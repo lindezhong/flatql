@@ -1,0 +1,11 @@
+#!/usr/bin/env luajit
+-- The flatql command line (sqlite3-like). LuaJIT is preferred (its FFI gives the full fs
+-- backend, ARCHITECTURE.md#fs-backends); an install script may rewrite the shebang to lua.
+-- Run from a checkout, the library is found next to this file.
+local script = arg and arg[0] or ""
+local dir = script:match("^(.*)[/\\]bin[/\\][^/\\]+$")
+  or (script:match("^bin[/\\][^/\\]+$") and ".")
+if dir then
+  package.path = dir .. "/lua/?.lua;" .. dir .. "/lua/?/init.lua;" .. package.path
+end
+os.exit(require("flatql.cli").main(arg))
