@@ -1,0 +1,107 @@
+# flatql
+
+A pure-Lua, SQLite-like embedded SQL engine whose tables are plain JSON, CSV and YAML
+files.
+
+flatql is a library (`require("flatql")`) and a `sqlite3`-like command line (`flatql`).
+It runs on Lua 5.1 to 5.4 and LuaJIT with no C dependency, and edits its files in place
+without losing their layout or comments, so a database stays readable, hand-editable and
+friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
+key-value store): it speaks SQL (SQLite's dialect) over text files.
+
+> **Status: in development.** This repository holds the tooling (phase 0). The features
+> below are planned in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
+
+## Features
+
+| Feature | Phase |
+|---|---|
+| Databases as a directory (each table a file, each subdirectory a database), a single file, or `:memory:` | 1 |
+| JSON (with comments: JSONC), CSV (RFC 4180) and a YAML subset; lossless write-back of what SQL did not change | 1 |
+| `CREATE` / `DROP TABLE`, `INSERT` / `SELECT` / `UPDATE` / `DELETE`, `WHERE`, `ORDER BY`, `LIMIT`, `DISTINCT`, aggregates, `GROUP BY` / `HAVING` | 1 |
+| Types declared in `schema.sql` and enforced as SQLite's STRICT tables, or inferred from the data; native `true` / `false` | 1 |
+| Atomic, journaled commits; optimistic concurrency between processes (REPEATABLE READ by default); read-only handles | 1 |
+| A metadata database `flatql` (`flatql.tables`, `flatql.columns`, ...) with SQLite's column names | 1 |
+| A command line with dot commands and output modes | 1 |
+| Joins, subqueries, `CASE`, `UNION` / `INTERSECT` / `EXCEPT`, `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints | 2 |
+| `ATTACH`, `CREATE DATABASE`, transactions across databases; SQL isolation levels, `SERIALIZABLE` with file locks | 2 |
+| Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2 |
+| `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE`, `VACUUM` | 3 |
+
+## Requirements
+
+- Lua 5.1, 5.2, 5.3, 5.4 or LuaJIT 2.1. Nothing else: no C module, no external program.
+- On LuaJIT (and so in Neovim) flatql uses LuaJIT's built-in FFI for the file system;
+  on PUC Lua it uses LuaFileSystem when installed, and plain `io` / `os` otherwise (then
+  without directory listing, `mkdir` or file locks).
+
+## Installation (planned)
+
+```sh
+luarocks install flatql          # the library and the flatql command
+```
+
+As a Neovim plugin's dependency, the library only needs `lua/flatql/` on the
+runtimepath, e.g. with lazy.nvim:
+
+```lua
+{ "you/your-plugin.nvim", dependencies = { "lindezhong/flatql" } }
+```
+
+## Quick start (planned)
+
+```lua
+local flatql = require("flatql")
+local db = flatql.open("notes")       -- a directory; notes/todo.json is table todo
+db:exec("CREATE TABLE IF NOT EXISTS todo (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN)")
+db:exec("INSERT INTO todo (title, done) VALUES (?, ?)", { "write the parser", false })
+for row in db:rows("SELECT id, title FROM todo WHERE NOT done ORDER BY id") do
+  print(row.id, row.title)
+end
+db:close()
+```
+
+```sh
+flatql notes "SELECT count(*) FROM todo WHERE done"
+flatql people.csv "SELECT name FROM people WHERE age > 30"
+flatql                                  # an in-memory REPL, as sqlite3
+```
+
+## Limitations
+
+- Each commit rewrites the whole file of every changed table: flatql is meant for data
+  people read and edit (thousands to about a hundred thousand rows per table), not for
+  large or write-heavy data, where SQLite is the better tool.
+- Integers are exact up to ±(2⁵³−1) on every Lua version (Lua 5.1 and LuaJIT have only
+  doubles); beyond that arithmetic gives REAL, and such literals in data files are errors.
+- Text is UTF-8; other encodings (e.g. GBK CSV files) must be converted first.
+- Without LuaJIT or LuaFileSystem, a commit survives a process crash but not a power
+  loss (no fsync).
+
+## Development
+
+How the code is put together is in [ARCHITECTURE.md](ARCHITECTURE.md), with its
+conventions. Everything the recipes need is built or downloaded into `deps/` by
+`make deps`, at the versions and checksums of `scripts/pins.sh`: Lua 5.1, Lua 5.4 and
+LuaJIT built from source, LuaRocks and busted for each of them, luacheck, StyLua and
+lua-language-server. Nothing is installed on the system; the bootstrap needs a C
+compiler, `make`, `git`, `curl`, `tar` and `unzip`, on Linux or macOS.
+
+```sh
+make deps                             # build and download into deps/ (once; offline after)
+make test                             # lint, then the specs on Lua 5.1, LuaJIT and Lua 5.4
+make test LUA=jit FILE=spec/smoke_spec.lua   # one interpreter, one file (no lint)
+make lint                             # stylua --check, luacheck, lua-language-server
+make fmt                              # format with StyLua
+UPDATE_GOLDEN=1 make test             # rewrite the golden files of spec/golden/
+make bench                            # benchmarks on LuaJIT and Lua 5.4, against the baseline
+make bench LUA=5.4 TAGS=noop          # one interpreter, the cases tagged #noop
+make bench-baseline                   # keep the last benchmark results as the baseline
+make clean-deps                       # remove deps/
+```
+
+`FLATQL_FS=ffi|lfs|stdlib` forces the file system backend of a test run.
+
+## License
+
+[MIT](LICENSE)
