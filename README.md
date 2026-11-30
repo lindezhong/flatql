@@ -21,9 +21,9 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Databases as a directory (each table a file, each subdirectory a database), a single file, or `:memory:` | 1 |
 | JSON (with comments: JSONC), CSV (RFC 4180) and a YAML subset; lossless write-back of what SQL did not change | 1 |
 | `CREATE` / `DROP TABLE`, `INSERT` / `SELECT` / `UPDATE` / `DELETE`, `WHERE`, `ORDER BY`, `LIMIT`, `DISTINCT`, aggregates, `GROUP BY` / `HAVING` | 1 |
-| Types declared in `schema.sql` and enforced as SQLite's STRICT tables, or inferred from the data; native `true` / `false` | 1 |
+| Types declared by `CREATE TABLE` and enforced as SQLite's STRICT tables, or inferred from the data; native `true` / `false` | 1 |
 | Atomic, journaled commits; optimistic concurrency between processes (REPEATABLE READ by default); read-only handles | 1 |
-| A metadata database `flatql` (`flatql.tables`, `flatql.columns`, ...) with SQLite's column names | 1 |
+| Metadata kept in the database itself: a hidden `.flatql/` directory of JSON tables (`flatql.tables`, `flatql.columns`, ...), queryable, hand-editable, with SQLite's column names | 1 |
 | A command line with dot commands and output modes | 1 |
 | Joins, subqueries, `CASE`, `UNION` / `INTERSECT` / `EXCEPT`, `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints | 2 |
 | `ATTACH`, `CREATE DATABASE`, transactions across databases; SQL isolation levels, `SERIALIZABLE` with file locks | 2 |

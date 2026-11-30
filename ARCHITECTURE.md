@@ -27,7 +27,8 @@ unless the [Status](#status) table says so.
 ## Overview
 
 A handle (`flatql.open`) mounts a directory, a file or `:memory:` as the `main` database,
-plus `temp`, the read-only `flatql` metadata database and whatever is attached. Each
+plus `temp`, the `flatql` metadata database (the unit's hidden `.flatql/` directory, whose
+tables are JSON files like any other) and whatever is attached. Each
 statement is tokenized, parsed into an AST, resolved and planned into a tree of
 iterators, and run. Reads come from tables decoded from their files and cached; writes
 are kept in memory by the transaction until it commits, when every changed file is
@@ -63,7 +64,7 @@ flatql's own and those of the extensions the database declares.
    ▼         ▼                              ┌────────────┐  ┌───────────────┐
 ┌───────┐ ┌───────────────┐                 │ types (P1) │  │ txn (P1)      │
 │ meta  │ │ catalog (P1)  │                 │ values,    │  │ snapshots,    │
-│flatql.│ │ schema.sql,   │                 │ compare,   │  │ commit 1-5,   │
+│flatql.│ │ .flatql/ JSON │                 │ compare,   │  │ commit 1-5,   │
 │ *     │ │ inference     │                 │ key        │  │ journal, lock │
 └───────┘ └───────────────┘                 └────────────┘  └───────────────┘
                                                                │        ║
@@ -109,17 +110,27 @@ open(path, opts)
   │
   ├─ fs: pick a backend (ffi, lfs, stdlib, or opts.fs)                     see fs backends
   ├─ databases: the storage units — the root (with its subdirectories) or the file;
-  │             temp (memory), flatql (virtual)                             P1
+  │             temp (memory); flatql (.flatql/)                            P1
   ├─ txn: a journal in a unit? its writer alive → wait (busy_timeout); dead → recover
-  ├─ catalog: schema.sql of each database, kept as text (CREATE statements verbatim)
-  ├─ extension: CREATE EXTENSION lines → find each in the search path, check its version,
+  ├─ catalog: the system tables of .flatql/ (tables, columns, indexes, ...), checked
+  ├─ extension: .flatql/extensions.json → find each in the search path, check its version,
   │             upgrade it or mark its tables pending                       P2
   └─ discovery: the tables — listed (ffi, lfs) or registered + probed by name (stdlib)
 ```
 
 - A **storage unit** is what can be opened on its own: a directory (with its
-  subdirectory databases) or a single file. Each unit has its own journal, lock file,
-  isolation level (`PRAGMA isolation_level`) and extension declarations, all at its root.
+  subdirectory databases) or a single file. Each unit has its own journal, lock file and
+  metadata, all at its root.
+- **Metadata** is the `flatql` database: `.flatql/` at the unit's root (a single file's is
+  the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
+  JSON files written like any table (so losslessly, comments kept): `tables`, `columns`,
+  `indexes`, `index_columns`, `databases`, `extensions`, `settings`, `backups`, with
+  SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
+  same commit as the data; hand edits are checked on open (file and line). Computed,
+  read-only tables show the session: `database_list`, `table_list` (inferred tables
+  too), `extension_status`.
+- Everything flatql creates starts with `.` (hidden on Linux and macOS; `ffi_windows` sets
+  the hidden attribute); a database name may not start with `.`.
 - Names are case-insensitive for ASCII only (SQLite's rule); file names are matched by
   their ASCII-lowercased key, two files with the same key are an error, new files keep
   the spelling of their CREATE statement, and data keys match column names exactly.
@@ -286,8 +297,8 @@ datefns/
   Built-in formats and functions are found the same way. An extension may not shadow a
   built-in, and two enabled extensions may not provide the same name.
 - Data-meaning extensions (types, formats, index types, collations in a schema) must be
-  declared with `CREATE EXTENSION` in the unit's root schema.sql; query-only ones may be
-  loaded for a session (`LOAD`).
+  declared with `CREATE EXTENSION` (recorded in `.flatql/extensions.json`); query-only
+  ones may be loaded for a session (`LOAD`).
 - Each unit records a data version; the directory has one code version. On open:
 
 ```
@@ -302,7 +313,7 @@ no path                                           → its tables unavailable
   (Dijkstra, as PostgreSQL's `find_update_path`), each step's `row` hook on every row of
   the affected tables (`nil` deletes the row; `decode_old` reads a changed format), the
   new code validates every row, a backup of the old files is written, then the commit.
-- Backups: `.<file>.flatql-backup-<id>` and the index `.flatql-backups`; `backup_keep`
+- Backups: `.<file>.flatql-backup-<id>`, recorded in `.flatql/backups.json`; `backup_keep`
   (3) per extension; a restore marks the backup so the same upgrade is not retried.
 
 ## Interfaces
