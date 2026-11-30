@@ -1,0 +1,4 @@
+{ "results": [
+  { "kb": 0, "name": "noop", "ns": 9.59063, "ops": 2097152, "samples": 11 },
+  { "kb": 16.0547, "name": "table insert 1k", "ns": 13591.3, "ops": 2048, "samples": 11 }
+], "runtime": "5.4" }

@@ -8,4 +8,12 @@ return {
     ROOT = { "spec" },
     pattern = "_spec",
   },
+  bench = {
+    ROOT = { "bench" },
+    pattern = "_bench",
+    output = "bench/output.lua",
+    -- The cases add to one report (bench/report.lua) that the output handler prints:
+    -- busted must not give each file its own package.loaded.
+    ["auto-insulate"] = false,
+  },
 }

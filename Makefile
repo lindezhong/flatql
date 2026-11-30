@@ -26,5 +26,17 @@ lint: deps
 fmt: deps
 	@$(RUN) scripts/lint.lua fmt
 
+# Benchmarks (busted task bench) on LuaJIT and Lua 5.4: a report against bench/baseline/,
+# never a failure for being slower. bench-baseline keeps the last results as the baseline.
+bench: deps
+	@$(RUN) scripts/bench.lua $(LUA) $(TAGS)
+
+bench-baseline:
+	@$(RUN) scripts/bench.lua --baseline $(LUA)
+
+# Reference results computed by the local sqlite3 (design 13.9): phase 1.
+golden:
+	@echo "make golden: not yet (phase 1)" >&2; exit 1
+
 clean-deps:
 	rm -rf deps
