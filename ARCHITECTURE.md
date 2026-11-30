@@ -1,0 +1,385 @@
+# Architecture
+
+How flatql is put together: where a statement goes, how tables become files and files
+tables, how a commit reaches the disk, and which module owns what. What flatql does is in
+[README.md](README.md); this file is for people changing the code. Diagrams name modules
+under `lua/flatql/`.
+
+flatql is built in phases. Phase 0 (this repository today) is the tooling: interpreters,
+lint, tests, benchmarks. Every module below is marked with the phase that brings it:
+**P1** (the first usable version), **P2**, **P3**. Nothing marked is implemented yet
+unless the [Status](#status) table says so.
+
+## Status
+
+| Part | Phase | State |
+|---|---|---|
+| Tooling: `deps/`, lint, fmt, tests, benchmarks | P0 | done |
+| Values, UTF-8, codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
+| SQL: lexer, parser, planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
+| Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
+| CLI REPL, metadata database `flatql` | P1 | planned |
+| JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
+| Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
+| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2 | planned |
+| `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE | P3 | planned |
+
+## Overview
+
+A handle (`flatql.open`) mounts a directory, a file or `:memory:` as the `main` database,
+plus `temp`, the read-only `flatql` metadata database and whatever is attached. Each
+statement is tokenized, parsed into an AST, resolved and planned into a tree of
+iterators, and run. Reads come from tables decoded from their files and cached; writes
+are kept in memory by the transaction until it commits, when every changed file is
+re-serialized from its concrete syntax tree (so what was not changed keeps its bytes) and
+replaced on disk through a journaled protocol. The file system is reached through one
+interface with four backends. Functions, aggregates, collations, data types, file
+formats, index types and CLI output modes are all found by name in the handle's realm:
+flatql's own and those of the extensions the database declares.
+
+```
+──►  a call           ┄┄►  a lookup by name in the handle's realm      ══►  a disk write
+
+┌────────────┐    ┌──────────────────────────┐
+│ bin/flatql │───►│ cli (P1)                 │┄┄► cli modes
+└────────────┘    │ REPL, dot commands,      │
+                  │ .mode, .import, .load    │
+                  └──────────────────────────┘
+                               │ exec / rows
+                               ▼
+┌───────────────────────────────────────────────┐     ┌───────────────────────────┐
+│ init (P1): open · exec · rows · transaction · │────►│ extension (P1 inside, P2  │
+│ close · NULL · real · blob · readonly         │     │ open): search path,       │
+└───────────────────────────────────────────────┘     │ .control, realm, versions │
+        │ open          │ sql                         └───────────────────────────┘
+        ▼               ▼                                           ┆
+┌───────────────┐   ┌───────┐   ┌────────┐   ┌──────────┐   ┌─────────────┐
+│ databases (P1)│   │ lexer │──►│ parser │──►│ planner  │──►│ executor    │┄┄► functions,
+│ storage units,│   └───────┘   └────────┘   │ resolve, │   │ iterators,  │    aggregates,
+│ main, temp,   │                            │ indexes  │   │ sort        │    collations,
+│ attach, use   │                            └──────────┘   └─────────────┘    types
+└───────────────┘                                  │              │
+   │         │                                     ▼              ▼
+   ▼         ▼                              ┌────────────┐  ┌───────────────┐
+┌───────┐ ┌───────────────┐                 │ types (P1) │  │ txn (P1)      │
+│ meta  │ │ catalog (P1)  │                 │ values,    │  │ snapshots,    │
+│flatql.│ │ schema.sql,   │                 │ compare,   │  │ commit 1-5,   │
+│ *     │ │ inference     │                 │ key        │  │ journal, lock │
+└───────┘ └───────────────┘                 └────────────┘  └───────────────┘
+                                                               │        ║
+                                                               ▼        ║ tmp, journal,
+                                              ┌──────────────────┐      ║ rename
+                                              │ storage (P1)     │      ║
+                                              │ rows ⇄ CST       │      ▼
+                                              │ codec: json, csv,│  ┌───────────────────┐
+                                              │ yaml (+ formats) │─►│ fs (P1): ffi_posix│
+                                              └──────────────────┘  │ ffi_windows · lfs │
+                                                       ┆            │ · stdlib          │
+                                                       └┄┄► formats └───────────────────┘
+```
+
+## Layers
+
+| Layer | Modules | Owns |
+|---|---|---|
+| API | `init`, `cli`, `bin/flatql` | handles, options, results, errors as `flatql.Error`; the REPL |
+| SQL | `lexer`, `parser`, `planner`, `executor`, `sort` | text → AST → iterator tree → rows |
+| Values | `types`, `functions`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
+| Data | `databases`, `catalog`, `meta`, `storage/`, `codec/` | what a handle sees: databases, tables, columns, their files |
+| Transactions | `txn` | changes kept in memory, snapshots, commit, journal, locks, recovery |
+| System | `fs/` | the file system: read, write, rename, list, lock, sync |
+| Extensions | `extension` | the realm, the search path, control files, versions, upgrades, backups |
+
+A module calls only its own layer and the layers below it; `fs/` is the only module that
+touches the file system, `txn` the only one that writes to it.
+
+## Opening a database
+
+`flatql.open(path, opts)` (and `flatql <path>`) decides the mode from the path:
+
+| path | Mode |
+|---|---|
+| a directory | directory: the root is `main`, each first-level subdirectory a database |
+| a `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file (or a declared extension format) | one file: a database of one table |
+| `:memory:` | memory: nothing is read or written |
+| missing, no extension | a directory, created on the first write |
+
+```
+open(path, opts)
+  │
+  ├─ fs: pick a backend (ffi, lfs, stdlib, or opts.fs)                     see fs backends
+  ├─ databases: the storage units — the root (with its subdirectories) or the file;
+  │             temp (memory), flatql (virtual)                             P1
+  ├─ txn: a journal in a unit? its writer alive → wait (busy_timeout); dead → recover
+  ├─ catalog: schema.sql of each database, kept as text (CREATE statements verbatim)
+  ├─ extension: CREATE EXTENSION lines → find each in the search path, check its version,
+  │             upgrade it or mark its tables pending                       P2
+  └─ discovery: the tables — listed (ffi, lfs) or registered + probed by name (stdlib)
+```
+
+- A **storage unit** is what can be opened on its own: a directory (with its
+  subdirectory databases) or a single file. Each unit has its own journal, lock file,
+  isolation level (`PRAGMA isolation_level`) and extension declarations, all at its root.
+- Names are case-insensitive for ASCII only (SQLite's rule); file names are matched by
+  their ASCII-lowercased key, two files with the same key are an error, new files keep
+  the spelling of their CREATE statement, and data keys match column names exactly.
+- Unqualified table names look in `temp`, then in the current database (`USE`).
+
+## A statement
+
+```
+"SELECT name FROM notes WHERE id = ?"
+  │
+  ▼ lexer       tokens: SQLite's tokenize.c rules (quoting, numbers, comments, keywords,
+  │             the %fallback keywords usable as identifiers)
+  ▼ parser      AST: recursive descent over parse.y's grammar, Pratt for expressions with
+  │             parse.y's precedence
+  ▼ planner     resolve names (resolve.c semantics: temp first, ambiguity errors, ORDER BY
+  │             aliases), types and collations of expressions, a primary-key equality →
+  │             the hash index; otherwise a full scan
+  ▼ executor    an iterator tree (Volcano): scan · filter · project · sort · group ·
+  │             limit; hash grouping by types.key; stable merge sort (sort.lua)
+  ▼ rows        a row at a time to db:rows / the CLI
+```
+
+DML changes the transaction's copy of the tables (and their indexes) in memory; nothing
+reaches a file before COMMIT. A statement outside an explicit transaction is one.
+
+## Values
+
+At run time a SQL value is a Lua value, told apart by type and metatable
+(`types.lua`; SQLite's `Mem` flags, `vdbeInt.h`):
+
+| Lua value | SQL type |
+|---|---|
+| `flatql.NULL` (a sentinel) | NULL |
+| `number` | INTEGER (always an integer, \|n\| ≤ 2⁵³−1) |
+| `{ n = x }` with REAL_MT | REAL (`1.0` included) |
+| `string` | TEXT (valid UTF-8 at every entry point) |
+| `{ s = bytes }` with BLOB_MT | BLOB |
+| `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
+
+- Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
+  become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
+- One formatter for REAL (`format_real`, SQLite's `%!.17g` with its round-trip
+  shortening): CAST, the CLI and every file format use it; `tostring` is never used.
+- `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key).
+- String functions are ported byte loop by byte loop from `func.c`, so they agree with
+  SQLite even on invalid UTF-8.
+
+## Storage and CST
+
+```
+file text ──codec.parse──► CST (document → records → fields; every token, its leading
+    ▲                          whitespace and comments, its trailing comment)
+    │                                    │ value view
+    │                                    ▼
+    │                      storage: rows and columns (13.8: numbers built by a callback)
+    │                                    │ changes of the transaction
+    │                                    ▼
+    └────serialize◄──── CST edited in place: a value token replaced, a missing key added,
+                        a record removed with its comments, a record appended
+```
+
+- `serialize(parse(text)) == text` for every valid input: what SQL did not change keeps
+  its bytes (layout, comments, key order, number spelling, quoting, BOM, line endings).
+- A value set to what it was is not touched; a key missing in a record stays missing.
+- New content (appended records, new files) uses the canonical form: JSON one record per
+  line, YAML block style, CSV quoted only when needed; new CSV files use CRLF.
+- Read-only queries use a fast value-only decode; the CST is built only for files a
+  transaction writes, and kept after the commit.
+- A format is `cst` (as above), `rewrite` (re-encoded whole on every commit) or
+  `readonly`; json, csv and yaml are `cst` and are written as formats like any other.
+- `VACUUM` (P3) rewrites a file in the canonical form, keeping its comments.
+
+## Commit
+
+```
+COMMIT (one storage unit)
+  1 check     directories, targets writable; on Windows each target opened r+b (a file
+  │           locked by another program fails here, before anything changed)
+  2 prepare   new directories; every file written as <name>.flatql-tmp; fsync (ffi)
+  3 journal   .flatql-journal: each operation and each tmp's size; fsync (ffi)
+  │           then the optimistic check: every file read or written still equals its
+  │           snapshot, else BUSY_SNAPSHOT (see Concurrency)
+  4 apply     POSIX: rename(tmp, target) for each
+  │           Windows: 4a move targets to .flatql-old (fully undoable)
+  │                    4b move tmps in   4c delete .flatql-old
+  5 done      remove the journal
+```
+
+Recovery reads only the disk, so it can run again after a crash in the middle:
+
+| target | tmp | old | state | action |
+|---|---|---|---|---|
+| yes | yes | no | not applied | apply (POSIX: rename; Windows: 4a) |
+| no | yes | yes / no | moved out, or a new file | 4b |
+| yes | no | yes | moved in | 4c |
+| yes | no | no | done | — |
+
+- Sizes in the journal are checked first: a truncated tmp (power loss) stops recovery.
+- `.flatql-rollback` marks a Windows undo in progress: recovery goes backwards.
+- A transaction writing several units (P2) writes a super-journal after every unit's
+  journal (and, on Windows, after every 4a): its existence is the commit point. Unit
+  journals are removed before it, so a unit journal without its super-journal means
+  "not committed": that unit rolls back.
+- Without fsync (lfs, stdlib backends) a process crash is safe and a power loss is best
+  effort.
+
+## Concurrency
+
+| Isolation level | Reads | Checked at commit | How |
+|---|---|---|---|
+| READ UNCOMMITTED | as READ COMMITTED | | |
+| READ COMMITTED | latest committed, per statement | write set | optimistic |
+| **REPEATABLE READ** (default) | each file fixed at its first read | read and write sets | optimistic |
+| SERIALIZABLE (P2) | SHARED lock held to the end | write set | locks (ffi, lfs) |
+
+- Every level uses the same lock file (`.flatql-lock`, byte-range locks as `os_unix.c` /
+  `os_win.c`) and differs only in when it locks: so processes on different levels mix.
+- The optimistic check compares bytes with the snapshot, so it also catches an editor
+  that saved the file. `BUSY` is a lock not obtained; `BUSY_SNAPSHOT` a stale read.
+- A journal found on open: ffi / lfs take the lock to tell a live writer from a crashed
+  one; stdlib trusts the journal's age (30 s). Readers wait rather than read a unit
+  mid-commit.
+- Cached tables are revalidated per transaction: stat (size, mtime, inode) with ffi /
+  lfs, the raw text otherwise.
+
+## fs backends
+
+```
+fs/init.lua picks the first that works (or opts.fs):
+  ffi_posix / ffi_windows   LuaJIT's ffi: libc / Win32       everything
+  lfs                       LuaFileSystem if installed       no fsync; Windows: no atomic replace
+  stdlib                    io and os only                   no listing, no mkdir, no lock,
+                                                             no fsync; Windows: no rmdir
+```
+
+| Interface | |
+|---|---|
+| `read`, `write`, `remove`, `rename`, `replace` | `replace` is atomic or `nil, "unsupported"` |
+| `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | |
+| `lock`, `unlock`, `sync`, `sleep`, `abspath` | |
+| `capabilities()` | what the upper layers look at, never the backend's name |
+
+Callers may add single capabilities (`opts.mkdir`, `opts.listdir`), e.g. a Neovim plugin
+passing `vim.uv` functions from its own code.
+
+## Extensions
+
+An extension is a directory found in the search path (`opts.extension_path`,
+`--ext-dir`, `FLATQL_EXTENSION_PATH`), never in the data directory; there is no trust
+mechanism and no sandbox: code in the search path is trusted.
+
+```
+datefns/
+├── datefns.control          comment, version, flatql_api, requires, compatible, provides
+├── lua/flatql/
+│   ├── functions/<name>.lua    aggregates/<name>.lua    collations/<name>.lua
+│   ├── types/<name>/           formats/<ext>/           index_types/<name>/
+│   └── cli/modes/<name>.lua
+├── lua/datefns/...          its own modules (realm:require)
+└── upgrade/<from>--<to>/    one edge of the version graph: init.lua (+ its files)
+```
+
+- Objects are found by lowercase name, when first used; nothing is listed or registered.
+  Built-in formats and functions are found the same way. An extension may not shadow a
+  built-in, and two enabled extensions may not provide the same name.
+- Data-meaning extensions (types, formats, index types, collations in a schema) must be
+  declared with `CREATE EXTENSION` in the unit's root schema.sql; query-only ones may be
+  loaded for a session (`LOAD`).
+- Each unit records a data version; the directory has one code version. On open:
+
+```
+equal, or in `compatible`                        → load
+only query objects                               → load, tell the versions differ
+an upgrade path without downgrade edges           → upgrade (unless readonly or manual)
+only paths with downgrade edges                   → pending: ALTER EXTENSION ... UPDATE
+no path                                           → its tables unavailable
+```
+
+- An upgrade (automatic or `ALTER EXTENSION UPDATE`) is one transaction: fewest steps
+  (Dijkstra, as PostgreSQL's `find_update_path`), each step's `row` hook on every row of
+  the affected tables (`nil` deletes the row; `decode_old` reads a changed format), the
+  new code validates every row, a backup of the old files is written, then the commit.
+- Backups: `.<file>.flatql-backup-<id>` and the index `.flatql-backups`; `backup_keep`
+  (3) per extension; a restore marks the backup so the same upgrade is not retried.
+
+## Interfaces
+
+| Interface | Defined in | Implemented by |
+|---|---|---|
+| an fs backend | `fs/init.lua` | `fs/ffi_posix.lua`, `fs/ffi_windows.lua`, `fs/lfs.lua`, `fs/stdlib.lua` |
+| a format (level, infer, options, decode, parse, encode_value, new_record, encode) | `storage/init.lua` | `formats/<ext>/`: json, jsonc (alias), csv, yaml, yml (alias), extensions |
+| the generic CST (document, record, field, token, trivia) | `codec/cst.lua` | every `cst` format's `parse` |
+| a function (nargs, deterministic, returns_null_on_null, returns, fn) | `functions.lua` | `functions/<name>.lua` |
+| an aggregate (init, step, final; inverse, value) | `functions.lua` | `aggregates/<name>.lua` |
+| a collation (compare, key) | `types.lua` | `collations/<name>.lua` |
+| a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
+| an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
+| a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |
+| an error (`flatql.Error`: code, message, file, line) | `init.lua` | every error a caller sees |
+
+## Conventions
+
+The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions_spec.lua`:
+
+- Lua 5.1 / LuaJIT code that also runs on 5.2–5.4: no `goto`, `//`, bitwise operators or
+  `utf8` library; luacheck `std = "lua51"`; lua-language-server `runtime.version` 5.1.
+- No globals; every module starts with a comment saying what it does and ends with
+  `return M`.
+- No Neovim (`vim`), no external programs (`io.popen`, `os.execute`), no C modules; `ffi`
+  only in `fs/ffi_*.lua`; lfs only through `fs/lfs.lua`, and only if installed.
+- Formatting is StyLua's (`.stylua.toml`: 100 columns, 2 spaces, double quotes,
+  parentheses on every call); comments fit in 100 columns.
+- Public functions carry LuaLS annotations (`---@param`, `---@return`, `---@class`).
+- Errors a caller sees are `flatql.Error` values with a `code` (`BUSY`,
+  `BUSY_SNAPSHOT`, `READONLY`, `READONLY_RECOVERY`, ...) and, for data, the file and line.
+- SQL behaviour follows SQLite's source (`../sqlite`), cited as `file.c:line` where a rule
+  is ported; extension packaging follows PostgreSQL's (`commands/extension.c`).
+- Everything in the repository is English: code, comments, docs, commit messages.
+  Commits are small, `area: summary` in lower case (`build:`, `test:`, `bench:`,
+  `docs:`, or the module: `codec/csv:`, `txn:`, ...).
+
+## Testing and benchmarks
+
+- `spec/` mirrors `lua/flatql/`; files are `*_spec.lua`, run by busted on Lua 5.1,
+  LuaJIT and Lua 5.4 (`make test`, `LUA=`, `FILE=`). A spec that does not compile stops
+  the run before busted starts.
+- Golden files: `spec/helpers.lua`'s `golden(name, text)` compares with
+  `spec/golden/<name>.txt`; `UPDATE_GOLDEN=1` rewrites, a mismatch leaves `.actual`.
+- `FLATQL_FS=ffi|lfs|stdlib` forces the fs backend of a run (busted itself brings lfs);
+  the fs-dependent specs run once per backend.
+- Planned test data: SQLite-generated golden values for `types.lua` (`make golden`, 13.9
+  of the design), JSONTestSuite for the JSON codec, sqllogictest for SQL, fault injection
+  for the commit protocol, several processes for concurrency.
+- Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
+  `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
+  per call). `make bench` runs them on LuaJIT and Lua 5.4 and prints each case against
+  `bench/baseline/<rt>.json`; slower is reported, never a failure. `make bench-baseline`
+  keeps the last results.
+
+## Directory map
+
+```
+lua/flatql/
+  init.lua            the public API (P1); the version (P0)
+  cli.lua             the command line (P1; a stub today)
+  lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
+  types.lua, functions.lua, utf8util.lua                         values (P1)
+  databases.lua, catalog.lua, meta.lua                           data (P1)
+  txn.lua                                                        transactions (P1)
+  extension.lua                                                  extensions (P1 inside, P2)
+  fs/        init, ffi_posix, ffi_windows, lfs, stdlib           (P1)
+  codec/     cst and the formats' parsers                         (P1)
+  storage/   rows ⇄ CST, the format interface                     (P1)
+  formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/
+             built-in objects, found as extensions' are           (P1+)
+bin/flatql            the command (#!/usr/bin/env luajit)
+spec/                 busted specs; helpers.lua; meta/ (conventions); golden/
+bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
+                      baseline/
+scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
+                      deps); tools.lua, lint.lua, test.lua, bench.lua (run by deps' LuaJIT)
+deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/
+```
