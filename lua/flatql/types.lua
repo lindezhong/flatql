@@ -315,7 +315,8 @@ local function idiv(b, a)
 end
 
 local function fp_math(op, left, right)
-  local ra, rb = M.realvalue(right), M.realvalue(left)
+  -- Floats: on Lua 5.3+ an integer subtype would wrap around on overflow.
+  local ra, rb = M.realvalue(right) + 0.0, M.realvalue(left) + 0.0
   local r
   if op == "+" then
     r = rb + ra
