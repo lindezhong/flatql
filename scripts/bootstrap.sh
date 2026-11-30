@@ -135,8 +135,77 @@ interpreters() {
   "$DEPS/lua/jit/bin/luajit" -v
 }
 
+# LuaRocks for one interpreter: rt (5.1, 5.4, jit), its Lua version, its interpreter name
+# and its include directory; the rocks tree is the install prefix, deps/rocks/<rt>/.
+luarocks_for() {
+  rt=$1 lv=$2 exe=$3 inc=$4
+  stamped "luarocks-$rt" "$LUAROCKS_VERSION" && return 0
+  say "build luarocks $LUAROCKS_VERSION for $rt"
+  src=$(builddir "luarocks-$rt")
+  tar -xzf "$(fetch "$LUAROCKS_URL" "$LUAROCKS_SHA256")" -C "$src" --strip-components=1
+  rm -rf "$DEPS/rocks/$rt"
+  (cd "$src" && ./configure --prefix="$DEPS/rocks/$rt" --lua-version="$lv" \
+    --with-lua="$DEPS/lua/$rt" --with-lua-interpreter="$exe" \
+    --with-lua-include="$DEPS/lua/$rt/include$inc" && make && make install) \
+    >"$src.log" 2>&1 || fail "luarocks for $rt: build failed, see $src.log"
+  stamp "luarocks-$rt" "$LUAROCKS_VERSION"
+}
+
+# rock RT NAME VERSION: install a pinned rock into deps/rocks/<rt>/.
+rock() {
+  stamped "rock-$1-$2" "$3" && return 0
+  say "install $2 $3 for $1"
+  log="$DEPS/build/rock-$1-$2.log"
+  mkdir -p "$DEPS/build"
+  "$DEPS/rocks/$1/bin/luarocks" --tree "$DEPS/rocks/$1" install "$2" "$3" >"$log" 2>&1 ||
+    fail "$2 $3 for $1: install failed, see $log"
+  stamp "rock-$1-$2" "$3"
+}
+
+rocks() {
+  luarocks_for 5.1 5.1 lua ""
+  luarocks_for 5.4 5.4 lua ""
+  luarocks_for jit 5.1 luajit "/luajit-2.1"
+  for rt in 5.1 5.4 jit; do
+    rock "$rt" busted "$BUSTED_VERSION"
+  done
+  # luacheck runs on one interpreter only (make lint).
+  rock jit luacheck "$LUACHECK_VERSION"
+}
+
+# tool NAME VERSION URL SHA256 BIN: unpack a prebuilt release into deps/tools/NAME-VERSION/.
+tool() {
+  stamped "tool-$1" "$2" && return 0
+  say "install $1 $2"
+  dir="$DEPS/tools/$1-$2"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  archive=$(fetch "$3" "$4")
+  case "$archive" in
+  *.zip) unzip -q -o "$archive" -d "$dir" ;;
+  *) tar -xzf "$archive" -C "$dir" ;;
+  esac
+  [ -f "$dir/$5" ] || fail "$3: no $5 in the archive"
+  chmod 755 "$dir/$5"
+  stamp "tool-$1" "$2"
+}
+
+tools() {
+  eval "stylua_url=\$STYLUA_URL_$PLATFORM stylua_sha=\$STYLUA_SHA256_$PLATFORM"
+  eval "luals_url=\$LUALS_URL_$PLATFORM luals_sha=\$LUALS_SHA256_$PLATFORM"
+  # shellcheck disable=SC2154 # set by the evals above
+  tool stylua "$STYLUA_VERSION" "$stylua_url" "$stylua_sha" stylua
+  # shellcheck disable=SC2154
+  tool lua-language-server "$LUALS_VERSION" "$luals_url" "$luals_sha" bin/lua-language-server
+}
+
 case "${1:-all}" in
 lua) interpreters ;;
-all) interpreters ;;
+all)
+  interpreters
+  rocks
+  tools
+  say "ready"
+  ;;
 *) fail "unknown step $1" ;;
 esac
