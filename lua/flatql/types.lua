@@ -13,6 +13,7 @@ local M = {}
 
 local floor, ceil, fmod, huge = math.floor, math.ceil, math.fmod, math.huge
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
+local bigint = require("flatql.bigint")
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
 
 ---The largest integer an INTEGER holds: every interpreter flatql runs on has doubles,
@@ -329,20 +330,84 @@ local function fp_math(op, left, right)
       return NULL
     end
     r = rb / ra
-  else -- %: the integer parts, the result a REAL (vdbe.c, fp_math)
-    local ia, ib = M.intvalue(right), M.intvalue(left)
-    if ia == 0 then
-      return NULL
-    elseif ia == -1 then
-      ia = 1
-    end
-    r = fmod(ib, ia)
+  else -- %: the integer parts, the result a REAL (vdbe.c, fp_math), exact (design 13.4)
+    return M.remainder(left, right)
   end
   if r ~= r then
     return NULL
   end
   if r == 0 then
     r = 0 -- no -0.0
+  end
+  return M.real(r)
+end
+
+-- The exact integer part of a value, as the % of SQLite takes it (sqlite3VdbeIntValue)
+-- but without saturating (design 13.4): a REAL truncated, text by its integer prefix.
+-- Returns a number when it is within +-MAXINT, else a sign and a bigint magnitude; nil
+-- for an infinite REAL.
+local function exact_int(v)
+  local t = type(v)
+  if t == "number" then
+    return v
+  elseif t == "boolean" then
+    return v and 1 or 0
+  elseif getmetatable(v) == REAL_MT then
+    local x = v.n
+    if x ~= x or x == huge or x == -huge then
+      return nil
+    end
+    x = x >= 0 and floor(x) or ceil(x)
+    if x <= MAXINT and x >= -MAXINT then
+      return x + 0
+    end
+    return nil, x < 0, bigint.from_double(x)
+  end
+  local s = t == "string" and v or v.s
+  local i = find(s, NONSPACE) or (#s + 1)
+  local neg = byte(s, i) == 45
+  if neg or byte(s, i) == 43 then
+    i = i + 1
+  end
+  local digits = (s:match("^%d*", i)):gsub("^0+", "")
+  if #digits <= 15 then
+    local n = tonumber(digits) or 0
+    return neg and -n or n
+  end
+  return nil, neg, bigint.from_digits(digits)
+end
+
+---left % right when an operand is not an INTEGER (fp_math's %, vdbe.c): the remainder of
+---the exact integer parts, its sign the dividend's, as a REAL; NULL for a zero divisor or
+---an infinite operand. Exact for any size (design 13.4: where SQLite saturates the parts
+---at 2^63-1, flatql takes their mathematical value).
+---@param left flatql.Value
+---@param right flatql.Value
+---@return flatql.Value
+function M.remainder(left, right)
+  local a, _, abig = exact_int(right) -- the divisor's sign does not matter
+  local b, bneg, bbig = exact_int(left)
+  if (a == nil and abig == nil) or (b == nil and bbig == nil) then
+    return NULL
+  end
+  if a == 0 then
+    return NULL
+  end
+  if a and b then
+    if a == -1 then
+      a = 1
+    end
+    local r = fmod(b, a)
+    return M.real(r == 0 and 0 or r)
+  end
+  local am = abig or bigint.from_double(a --[[@as number]])
+  local bm = bbig or bigint.from_double(b --[[@as number]])
+  if b then
+    bneg = b < 0
+  end
+  local r = bigint.tonumber(bigint.mod(bm, am))
+  if r ~= 0 and bneg then
+    r = -r
   end
   return M.real(r)
 end

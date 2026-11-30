@@ -1,8 +1,9 @@
 -- flatql.types against SQLite's own results (spec/golden/sqlite/, written by make golden).
 -- Differences accepted here, each for a reason:
 --   * an INTEGER result beyond +-(2^53-1) is a REAL in flatql (design 13.2): skipped;
---   * a REAL beyond that range taken as an integer (% of a REAL) saturates at 2^53-1, not
---     at 2^63-1 (sqlite3RealToI64 with flatql's range): skipped;
+--   * the remainder of a REAL beyond that range: flatql takes its exact integer part, SQLite
+--     saturates it at 2^63-1 (design 13.4): skipped here, checked against exact values in
+--     types_spec;
 --   * a REAL's text: flatql rounds the digits correctly where SQLite rounds its own
 --     approximate digits (design 13.4): where they differ, flatql's must be the same double
 --     and the correctly rounded 17 digits (same_real), for at most 5% of the values;

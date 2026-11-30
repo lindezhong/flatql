@@ -173,6 +173,10 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
   become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
+- Values are bounded, computations exact: INTEGER stops at ±(2⁵³−1), but where an
+  operation needs the integer value of something larger (`%` of `1e300`, of the text
+  `'12345678901234567890'`), it takes the mathematical one (`bigint`, 24-bit limbs),
+  where SQLite saturates at 2⁶³−1.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of

@@ -104,6 +104,24 @@ describe("arithmetic", function()
     assert.are.equal("0", a("%", 7, -1))
   end)
 
+  it("takes the exact remainder of operands beyond 2^53 (expected values from Python)", function()
+    assert.are.equal("1.0r", a("%", T.real(1e300), 7))
+    assert.are.equal("-1.0r", a("%", T.real(-1e300), 7))
+    assert.are.equal("0.0r", a("%", T.real(1e300), 10))
+    assert.are.equal("3630557584031773.0r", a("%", T.real(1e300), T.MAXINT))
+    assert.are.equal("9007199254740991.0r", a("%", T.MAXINT, T.real(1e300)))
+    assert.are.equal("0.0r", a("%", T.real(1e300), T.real(1e299)))
+    assert.are.equal("1.0r", a("%", "12345678901234567890", T.real(7)))
+    assert.are.equal("-300008.0r", a("%", "-99999999999999999999999", T.real(1000003)))
+    assert.are.equal("128.0r", a("%", T.real(2 ^ 60), T.real(T.MAXINT)))
+    assert.are.equal(
+      "5008937431883668.0r",
+      a("%", T.real(1.7976931348623157e308), T.real(9007199254740881))
+    )
+    assert.are.equal("NULL", a("%", T.real(math.huge), 7))
+    assert.are.equal("1.0r", a("%", "1e300", T.real(7))) -- text: its integer prefix, 1
+  end)
+
   it("reads text as SQLite does and booleans as 1 / 0", function()
     assert.are.equal("4", a("+", "3", 1))
     assert.are.equal("4.5r", a("+", "3.5", 1))
