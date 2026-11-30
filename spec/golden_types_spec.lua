@@ -1,0 +1,139 @@
+-- flatql.types against SQLite's own results (spec/golden/sqlite/, written by make golden).
+-- Differences accepted here, each for a reason:
+--   * an INTEGER result beyond +-(2^53-1) is a REAL in flatql (design 13.2): skipped;
+--   * a REAL beyond that range taken as an integer (% of a REAL) saturates at 2^53-1, not
+--     at 2^63-1 (sqlite3RealToI64 with flatql's range): skipped;
+--   * a REAL's text may differ from SQLite's in its 17th significant digit when both are
+--     the same double (types.format_real: SQLite's 18 digits are approximate);
+--   * 'inf' / '-Inf' are numbers since SQLite trunk 732a2f0d97 (after the pinned 3.54.1,
+--     which reads them as 0): flatql follows trunk (KNOWN below).
+local KNOWN = { ["'inf'"] = true, ["'-Inf'"] = true }
+local T = require("flatql.types")
+local NULL = T.NULL
+
+local function rows(name)
+  local out = {}
+  for line in io.lines("spec/golden/sqlite/" .. name) do
+    if line:sub(1, 1) ~= "#" then
+      local r = {}
+      for field in (line .. "\t"):gmatch("([^\t]*)\t") do
+        r[#r + 1] = field
+      end
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+-- A SQL literal of the golden files as a flatql value.
+local function literal(s)
+  if s == "NULL" then
+    return NULL
+  end
+  local text = s:match("^'(.*)'$")
+  if text then
+    return (text:gsub("''", "'"):gsub("\\t", "\t"):gsub("\\n", "\n"))
+  end
+  local hex = s:match("^x'(.*)'$")
+  if hex then
+    return T.blob((hex:gsub("%x%x", function(h)
+      return string.char(tonumber(h, 16))
+    end)))
+  end
+  if s:find("[%.eE]") then
+    return T.real(assert(tonumber(s)))
+  end
+  return tonumber(s)
+end
+
+local function same_real(ours, theirs)
+  if ours == theirs then
+    return true
+  end
+  local function num(t)
+    return t == "Inf" and math.huge or (t == "-Inf" and -math.huge or tonumber(t))
+  end
+  return num(ours) ~= nil and num(ours) == num(theirs)
+end
+
+-- "" when v is what SQLite gave (typeof t, text r), else what differs; nil to skip.
+local function check(v, t, r)
+  local ours = T.typeof(v)
+  if t == "integer" and math.abs(assert(tonumber(r))) > T.MAXINT then
+    return nil
+  end
+  if ours ~= t then
+    return ("typeof %s, SQLite %s (%s)"):format(ours, t, r)
+  end
+  if t == "integer" then
+    return v == tonumber(r) and "" or ("%s, SQLite %s"):format(T.format_integer(v), r)
+  elseif t == "real" then
+    local text = T.format_real(v.n)
+    return same_real(text, r) and "" or ("%s, SQLite %s"):format(text, r)
+  elseif t == "text" then
+    return v == r and "" or ("%q, SQLite %q"):format(v, r)
+  end
+  return ""
+end
+
+local function run(name, eval)
+  local bad, skipped, total = {}, 0, 0
+  for _, r in ipairs(rows(name)) do
+    total = total + 1
+    local diff = eval(r)
+    if diff == nil then
+      skipped = skipped + 1
+    elseif diff ~= "" then
+      bad[#bad + 1] = table.concat(r, " ", 1, 3) .. ": " .. diff
+    end
+  end
+  assert.is_true(total > 0)
+  assert.are.same({}, bad)
+  return skipped
+end
+
+describe("types against SQLite", function()
+  it("arithmetic (arith.tsv)", function()
+    local skipped = run("arith.tsv", function(r)
+      local a, b = literal(r[1]), literal(r[3])
+      if r[2] == "%" then
+        for _, v in ipairs({ a, b }) do
+          if T.is_real(v) and math.abs(v.n) > T.MAXINT then
+            return nil
+          end
+        end
+      end
+      return check(T.arith(r[2], a, b), r[4], r[5])
+    end)
+    assert(skipped < 250, "too many results beyond 2^53: " .. skipped)
+  end)
+
+  it("comparison (compare.tsv)", function()
+    run("compare.tsv", function(r)
+      local a, b = literal(r[1]), literal(r[3])
+      local want = r[4]
+      if a == NULL or b == NULL then
+        return want == "NULL" and "" or ("NULL, SQLite " .. want)
+      end
+      local c = T.compare(a, b)
+      local ok = (r[2] == "<" and c < 0) or (r[2] == "=" and c == 0) or (r[2] == ">" and c > 0)
+      return (ok and "1" or "0") == want and "" or (("%d, SQLite %s"):format(c, want))
+    end)
+  end)
+
+  it("text to numbers (numeric.tsv)", function()
+    run("numeric.tsv", function(r)
+      if KNOWN[r[1]] then
+        return nil
+      end
+      return check(T.arith("+", literal(r[1]), 0), r[2], r[3])
+    end)
+  end)
+
+  it("REAL to text (format_real.tsv)", function()
+    run("format_real.tsv", function(r)
+      local text = T.format_real(assert(tonumber(r[1])))
+      return same_real(text, r[2]) and "" or ("%s, SQLite %s"):format(text, r[2])
+    end)
+  end)
+end)

@@ -102,6 +102,7 @@ UPDATE_GOLDEN=1 make test             # rewrite the golden files of spec/golden/
 make bench                            # benchmarks on LuaJIT and Lua 5.4, against the baseline
 make bench LUA=5.4 TAGS=noop          # one interpreter, the cases tagged #noop
 make bench-baseline                   # keep the last benchmark results as the baseline
+make golden                           # regenerate spec/golden/sqlite/ with the pinned SQLite
 make clean-deps                       # remove deps/
 ```
 

@@ -15,7 +15,8 @@ unless the [Status](#status) table says so.
 | Part | Phase | State |
 |---|---|---|
 | Tooling: `deps/`, lint, fmt, tests, benchmarks | P0 | done |
-| Values, UTF-8, codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
+| Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
+| Codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
 | SQL: lexer, parser, planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
 | Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
 | CLI REPL, metadata database `flatql` | P1 | planned |
@@ -371,9 +372,15 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
   `spec/golden/<name>.txt`; `UPDATE_GOLDEN=1` rewrites, a mismatch leaves `.actual`.
 - `FLATQL_FS=ffi|lfs|stdlib` forces the fs backend of a run (busted itself brings lfs);
   the fs-dependent specs run once per backend.
-- Planned test data: SQLite-generated golden values for `types.lua` (`make golden`, 13.9
-  of the design), JSONTestSuite for the JSON codec, sqllogictest for SQL, fault injection
-  for the commit protocol, several processes for concurrency.
+- SQLite's own results: `make golden` builds the SQLite release pinned in
+  `scripts/pins.sh` into `deps/sqlite/` and writes `spec/golden/sqlite/*.tsv` (arithmetic,
+  comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
+  `types` with them, skipping only the differences made on purpose (the 2⁵³ range, the
+  17th digit of a REAL's text, a fix in SQLite trunk after the pinned release), each
+  named in that file. The golden files are committed; regenerating them needs a C
+  compiler only.
+- Planned test data: JSONTestSuite for the JSON codec, sqllogictest for SQL, fault
+  injection for the commit protocol, several processes for concurrency.
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
   `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
   per call). `make bench` runs them on LuaJIT and Lua 5.4 and prints each case against

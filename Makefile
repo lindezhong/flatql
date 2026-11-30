@@ -11,7 +11,7 @@ FILE ?=
 TAGS ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps test lint fmt bench bench-baseline golden clean-deps
+.PHONY: deps deps-golden test lint fmt bench bench-baseline golden clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
@@ -34,9 +34,13 @@ bench: deps
 bench-baseline:
 	@$(RUN) scripts/bench.lua --baseline $(LUA)
 
-# Reference results computed by the local sqlite3 (design 13.9): phase 1.
-golden:
-	@echo "make golden: not yet (phase 1)" >&2; exit 1
+# Reference results computed by SQLite (the release pinned in scripts/pins.sh, built into
+# deps/sqlite/ by deps-golden) into spec/golden/sqlite/, which the specs compare with.
+deps-golden:
+	@sh scripts/bootstrap.sh golden
+
+golden: deps deps-golden
+	@$(RUN) scripts/golden.lua
 
 clean-deps:
 	rm -rf deps

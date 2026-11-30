@@ -202,6 +202,19 @@ tools() {
   tool lua-language-server "$LUALS_VERSION" "$luals_url" "$luals_sha" bin/lua-language-server
 }
 
+# SQLite's command line, for `make golden` only: the amalgamation compiled as it is.
+sqlite() {
+  stamped sqlite "$SQLITE_VERSION" && return 0
+  say "build sqlite $SQLITE_VERSION"
+  src=$(builddir sqlite)
+  unzip -q -o "$(fetch "$SQLITE_URL" "$SQLITE_SHA256")" -d "$src"
+  dir=$(find "$src" -maxdepth 1 -type d -name 'sqlite-amalgamation-*' | head -n 1)
+  mkdir -p "$DEPS/sqlite"
+  (cd "$dir" && cc -O1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION shell.c sqlite3.c \
+    -lm -o "$DEPS/sqlite/sqlite3") >"$src.log" 2>&1 || fail "sqlite: build failed, see $src.log"
+  stamp sqlite "$SQLITE_VERSION"
+}
+
 case "${1:-all}" in
 lua)
   interpreters
@@ -212,5 +225,6 @@ all)
   rocks
   tools
   ;;
+golden) sqlite ;;
 *) fail "unknown step $1" ;;
 esac
