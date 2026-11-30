@@ -11,6 +11,7 @@
 -- format_integer) and are made integers again at the API boundary (M.tolua).
 local M = {}
 
+local fpdecode = require("flatql.fpdecode")
 local floor, ceil, fmod, huge = math.floor, math.ceil, math.fmod, math.huge
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
@@ -415,8 +416,9 @@ local function fp10(digits, e)
   return tonumber(digits .. "e" .. e)
 end
 
----A REAL as text, as SQLite's "%!.17g" (vdbeMemRenderNum, vdbemem.c:107): 17 significant
----digits, fewer when they round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
+---A REAL as text, as SQLite's "%!.17g" (vdbeMemRenderNum, vdbemem.c:107), digit for digit
+---(the digits are SQLite's own approximation, fpdecode): 17 significant digits, fewer
+---when they round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
 ---trailing zeros removed but ".0" kept (the "!" flag, printf.c:738), exponent form below
 ---1e-4 and from 1e17.
 ---@param r number
@@ -433,16 +435,11 @@ function M.format_real(r)
   end
   local neg = r < 0
   local x = neg and -r or r
-  -- 18 significant digits (Fp2Convert10 with iRound 17 asks for 18), then rounded to 17 as
-  -- SQLite does. SQLite computes the 18 digits approximately (a 64-bit multiply by a
-  -- truncated power of ten), these are exact: in about 0.3% of values the 17th digit
-  -- differs from SQLite's, and both round-trip.
-  local lead, rest, ex = format("%.17e", x):match("^(%d)%.(%d+)e([%+%-]%d+)$")
-  local z = lead .. rest -- 18 digits
-  local e10 = tonumber(ex)
+  -- The digits SQLite computes (sqlite3Fp2Convert10 asked for 18, approximate: a 64-bit
+  -- multiply by a truncated power of ten, reproduced by fpdecode), then rounded to 17.
+  local z, exp = fpdecode.digits18(x) -- value ~= z * 10^exp
   local n = #z
-  local iDP = e10 + 1
-  local exp = iDP - n -- value = z * 10^exp
+  local iDP = n + exp
   local iRound = 17
   local function at(k) -- z[k], 0-based as in util.c
     return sub(z, k + 1, k + 1)

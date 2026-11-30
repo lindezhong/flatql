@@ -3,8 +3,6 @@
 --   * an INTEGER result beyond +-(2^53-1) is a REAL in flatql (design 13.2): skipped;
 --   * a REAL beyond that range taken as an integer (% of a REAL) saturates at 2^53-1, not
 --     at 2^63-1 (sqlite3RealToI64 with flatql's range): skipped;
---   * a REAL's text may differ from SQLite's in its 17th significant digit when both are
---     the same double (types.format_real: SQLite's 18 digits are approximate);
 --   * 'inf' / '-Inf' are numbers since SQLite trunk 732a2f0d97 (after the pinned 3.54.1,
 --     which reads them as 0): flatql follows trunk (KNOWN below).
 local KNOWN = { ["'inf'"] = true, ["'-Inf'"] = true }
@@ -46,16 +44,6 @@ local function literal(s)
   return tonumber(s)
 end
 
-local function same_real(ours, theirs)
-  if ours == theirs then
-    return true
-  end
-  local function num(t)
-    return t == "Inf" and math.huge or (t == "-Inf" and -math.huge or tonumber(t))
-  end
-  return num(ours) ~= nil and num(ours) == num(theirs)
-end
-
 -- "" when v is what SQLite gave (typeof t, text r), else what differs; nil to skip.
 local function check(v, t, r)
   local ours = T.typeof(v)
@@ -69,7 +57,7 @@ local function check(v, t, r)
     return v == tonumber(r) and "" or ("%s, SQLite %s"):format(T.format_integer(v), r)
   elseif t == "real" then
     local text = T.format_real(v.n)
-    return same_real(text, r) and "" or ("%s, SQLite %s"):format(text, r)
+    return text == r and "" or ("%s, SQLite %s"):format(text, r)
   elseif t == "text" then
     return v == r and "" or ("%q, SQLite %q"):format(v, r)
   end
@@ -133,7 +121,7 @@ describe("types against SQLite", function()
   it("REAL to text (format_real.tsv)", function()
     run("format_real.tsv", function(r)
       local text = T.format_real(assert(tonumber(r[1])))
-      return same_real(text, r[2]) and "" or ("%s, SQLite %s"):format(text, r[2])
+      return text == r[2] and "" or ("%s, SQLite %s"):format(text, r[2])
     end)
   end)
 end)
