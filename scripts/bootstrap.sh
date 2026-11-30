@@ -1,0 +1,142 @@
+#!/bin/sh
+# `make deps`: build and download every development dependency into deps/, at the versions
+# of scripts/pins.sh. Nothing is installed on the system; the bootstrap needs a C compiler,
+# make, git, curl, tar and unzip. It runs before any Lua exists, hence POSIX sh; everything
+# after it (lint, test, bench) is Lua run by deps/lua/jit/bin/luajit.
+#
+#   sh scripts/bootstrap.sh            everything
+#   sh scripts/bootstrap.sh lua        the interpreters only
+#
+# Each step leaves a stamp (deps/.stamp-<name>, holding its pinned version): a step whose
+# stamp matches is skipped, so this works offline once done and redoes only what a pin
+# change touches.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/scripts/pins.sh"
+DEPS="$ROOT/deps"
+CACHE="$DEPS/cache"
+mkdir -p "$CACHE"
+
+# Progress goes to stderr: stdout of fetch and builddir is their result.
+say() { printf 'deps: %s\n' "$*" >&2; }
+fail() {
+  printf 'deps: %s\n' "$*" >&2
+  exit 1
+}
+
+case "$(uname -s)" in
+Linux) OS=LINUX ;;
+Darwin) OS=MACOS ;;
+*) fail "unsupported system $(uname -s) (Linux and macOS only)" ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) ARCH=X64 ;;
+arm64 | aarch64) ARCH=ARM64 ;;
+*) fail "unsupported machine $(uname -m)" ;;
+esac
+PLATFORM="${OS}_${ARCH}"
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+# fetch URL SHA256: download into deps/cache/ once, checked against its SHA-256.
+fetch() {
+  file="$CACHE/$(basename "$1")"
+  if [ ! -f "$file" ] || [ "$(sha256 "$file")" != "$2" ]; then
+    say "download $1"
+    curl -fsSL -o "$file.part" "$1" || fail "cannot download $1"
+    got=$(sha256 "$file.part")
+    [ "$got" = "$2" ] || fail "$1: SHA-256 is $got, expected $2"
+    mv "$file.part" "$file"
+  fi
+  printf '%s\n' "$file"
+}
+
+stamped() { [ -f "$DEPS/.stamp-$1" ] && [ "$(cat "$DEPS/.stamp-$1")" = "$2" ]; }
+stamp() { printf '%s\n' "$2" >"$DEPS/.stamp-$1"; }
+
+# A fresh build directory under deps/build/.
+builddir() {
+  rm -rf "$DEPS/build/$1"
+  mkdir -p "$DEPS/build/$1"
+  printf '%s\n' "$DEPS/build/$1"
+}
+
+# Lua 5.1: POSIX with dlopen (C modules such as luafilesystem must load), without
+# readline (not needed, and its headers are often missing). This is the `linux` target of
+# lua-5.1.5/src/Makefile minus readline.
+lua51() {
+  stamped lua51 "$LUA51_VERSION" && return 0
+  say "build lua $LUA51_VERSION"
+  src=$(builddir lua51)
+  tar -xzf "$(fetch "$LUA51_URL" "$LUA51_SHA256")" -C "$src" --strip-components=1
+  libs="-ldl"
+  [ "$OS" = LINUX ] && libs="-Wl,-E -ldl"
+  (cd "$src/src" && make -j"$JOBS" all MYCFLAGS="-DLUA_USE_POSIX -DLUA_USE_DLOPEN" \
+    MYLIBS="$libs") >"$src.log" 2>&1 || fail "lua $LUA51_VERSION: build failed, see $src.log"
+  rm -rf "$DEPS/lua/5.1"
+  (cd "$src" && make install INSTALL_TOP="$DEPS/lua/5.1") >>"$src.log" 2>&1 ||
+    fail "lua $LUA51_VERSION: install failed, see $src.log"
+  stamp lua51 "$LUA51_VERSION"
+}
+
+# Lua 5.4: the `linux` / `macosx` system flags of lua-5.4.x/src/Makefile, without readline.
+lua54() {
+  stamped lua54 "$LUA54_VERSION" && return 0
+  say "build lua $LUA54_VERSION"
+  src=$(builddir lua54)
+  tar -xzf "$(fetch "$LUA54_URL" "$LUA54_SHA256")" -C "$src" --strip-components=1
+  if [ "$OS" = LINUX ]; then
+    flags="-DLUA_USE_LINUX"
+    libs="-Wl,-E -ldl"
+  else
+    flags="-DLUA_USE_MACOSX"
+    libs=""
+  fi
+  (cd "$src/src" && make -j"$JOBS" all SYSCFLAGS="$flags" SYSLIBS="$libs") >"$src.log" 2>&1 ||
+    fail "lua $LUA54_VERSION: build failed, see $src.log"
+  rm -rf "$DEPS/lua/5.4"
+  (cd "$src" && make install INSTALL_TOP="$DEPS/lua/5.4") >>"$src.log" 2>&1 ||
+    fail "lua $LUA54_VERSION: install failed, see $src.log"
+  stamp lua54 "$LUA54_VERSION"
+}
+
+# LuaJIT: the pinned commit of upstream v2.1 (its version number is derived from the
+# commit's time, so the clone keeps that commit's metadata).
+luajit() {
+  stamped luajit "$LUAJIT_COMMIT" && return 0
+  say "build luajit $LUAJIT_COMMIT"
+  src=$(builddir luajit)
+  (cd "$src" && git init -q && git remote add origin "$LUAJIT_GIT" &&
+    git fetch -q --depth 1 origin "$LUAJIT_COMMIT" && git checkout -q FETCH_HEAD) ||
+    fail "cannot fetch luajit $LUAJIT_COMMIT"
+  [ "$OS" = MACOS ] && export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+  (cd "$src" && make -j"$JOBS" PREFIX="$DEPS/lua/jit") >"$src.log" 2>&1 ||
+    fail "luajit: build failed, see $src.log"
+  rm -rf "$DEPS/lua/jit"
+  (cd "$src" && make install PREFIX="$DEPS/lua/jit") >>"$src.log" 2>&1 ||
+    fail "luajit: install failed, see $src.log"
+  stamp luajit "$LUAJIT_COMMIT"
+}
+
+interpreters() {
+  lua51
+  lua54
+  luajit
+  "$DEPS/lua/5.1/bin/lua" -v
+  "$DEPS/lua/5.4/bin/lua" -v
+  "$DEPS/lua/jit/bin/luajit" -v
+}
+
+case "${1:-all}" in
+lua) interpreters ;;
+all) interpreters ;;
+*) fail "unknown step $1" ;;
+esac

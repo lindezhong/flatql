@@ -1,0 +1,4 @@
+# Everything make deps builds or downloads; recreated from scripts/pins.sh.
+/deps/
+# Written next to a golden file when a test output differs from it.
+*.actual
