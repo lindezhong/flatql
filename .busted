@@ -1,0 +1,11 @@
+-- busted tasks: `default` is the specs (make test), `bench` the benchmarks (make bench).
+-- The library is found in lua/ as it would be once installed (require("flatql.x")).
+return {
+  _all = {
+    lpath = "lua/?.lua;lua/?/init.lua;./?.lua",
+  },
+  default = {
+    ROOT = { "spec" },
+    pattern = "_spec",
+  },
+}

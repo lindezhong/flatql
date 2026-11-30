@@ -130,6 +130,9 @@ interpreters() {
   lua51
   lua54
   luajit
+}
+
+versions() {
   "$DEPS/lua/5.1/bin/lua" -v
   "$DEPS/lua/5.4/bin/lua" -v
   "$DEPS/lua/jit/bin/luajit" -v
@@ -200,12 +203,14 @@ tools() {
 }
 
 case "${1:-all}" in
-lua) interpreters ;;
+lua)
+  interpreters
+  versions
+  ;;
 all)
   interpreters
   rocks
   tools
-  say "ready"
   ;;
 *) fail "unknown step $1" ;;
 esac
