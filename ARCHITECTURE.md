@@ -338,7 +338,9 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
 `spec/meta/doc_spec.lua`:
 
 - Lua 5.1 / LuaJIT code that also runs on 5.2–5.4: no `goto`, `//`, bitwise operators or
-  `utf8` library; luacheck `std = "lua51"`; lua-language-server `runtime.version` 5.1.
+  `utf8` library, and none of the 5.1 functions 5.2+ removed (`table.maxn`, `setfenv`,
+  `loadstring`, ...; `unpack` only as `local unpack = unpack or table.unpack`); luacheck
+  `std = "lua51"`; lua-language-server `runtime.version` 5.1.
 - No globals; every module starts with a comment saying what it does and ends with
   `return M`.
 - No Neovim (`vim`), no external programs (`io.popen`, `os.execute`), no C modules; `ffi`

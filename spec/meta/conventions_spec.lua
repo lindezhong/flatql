@@ -68,6 +68,16 @@ describe("the conventions checker", function()
     )
   end)
 
+  it("finds Lua 5.1 functions that Lua 5.2+ removed", function()
+    assert.are.same({ "table.maxn (not in Lua 5.2+)" }, messages(ok:format("x = table.maxn(t)")))
+    assert.are.same({ "setfenv (not in Lua 5.2+)" }, messages(ok:format("setfenv(1, {})")))
+    assert.are.same(
+      { "unpack without `local unpack = unpack or table.unpack`" },
+      messages(ok:format("f(unpack(t))"))
+    )
+    assert.are.same({}, messages(ok:format("local unpack = unpack or table.unpack\nf(unpack(t))")))
+  end)
+
   it("finds vim, external programs and ffi", function()
     assert.are.same({ "vim (flatql has no Neovim code)" }, messages(ok:format("x = vim.fn")))
     assert.are.same({ "io.popen (no external programs)" }, messages(ok:format("io.popen('ls')")))

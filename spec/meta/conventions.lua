@@ -72,6 +72,17 @@ local RULES = {
   { "%f[%w_]vim%f[^%w_]", "vim (flatql has no Neovim code)" },
   { "io%s*%.%s*popen", "io.popen (no external programs)" },
   { "os%s*%.%s*execute", "os.execute (no external programs)" },
+  -- Lua 5.1 functions that Lua 5.2+ removed: the code must run on 5.4 too.
+  { "table%s*%.%s*maxn", "table.maxn (not in Lua 5.2+)" },
+  { "table%s*%.%s*getn", "table.getn (not in Lua 5.2+)" },
+  { "math%s*%.%s*pow", "math.pow (not in Lua 5.3+)" },
+  { "math%s*%.%s*mod%f[^%w_]", "math.mod (not in Lua 5.2+)" },
+  { "math%s*%.%s*ldexp", "math.ldexp (not in Lua 5.3+)" },
+  { "string%s*%.%s*gfind", "string.gfind (not in Lua 5.2+)" },
+  { "%f[%w_.]setfenv%f[^%w_]", "setfenv (not in Lua 5.2+)" },
+  { "%f[%w_.]getfenv%f[^%w_]", "getfenv (not in Lua 5.2+)" },
+  { "%f[%w_.]loadstring%f[^%w_]", "loadstring (not in Lua 5.2+; use load)" },
+  { "%f[%w_.]module%s*%(", "module() (not in Lua 5.2+)" },
 }
 
 ---The problems of one file: { line, message } in order.
@@ -117,6 +128,9 @@ function M.check(path, src)
     if s then
       add(s, "ffi outside fs/ffi_*.lua")
     end
+  end
+  if code:find("%f[%w_.]unpack%s*%(") and not code:find("local%s+unpack%s*=") then
+    add(code:find("%f[%w_.]unpack%s*%("), "unpack without `local unpack = unpack or table.unpack`")
   end
   if not header then
     add(1, "no header comment (what the module does)")
