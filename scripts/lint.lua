@@ -51,6 +51,7 @@ end
 local failed = {}
 for _, step in ipairs({ { "stylua", stylua, true }, { "luacheck", luacheck }, { "luals", luals } }) do
   io.stdout:write("lint: ", step[1], "\n")
+  io.stdout:flush()
   if not step[2](step[3]) then
     failed[#failed + 1] = step[1]
   end

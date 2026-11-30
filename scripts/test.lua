@@ -18,6 +18,7 @@ end
 local failed = {}
 for _, rt in ipairs(tools.select(which)) do
   io.stdout:write("test: ", rt, "\n")
+  io.stdout:flush()
   local cmd = "FLATQL_RT=" .. rt .. " " .. tools.q(tools.runtimes[rt].busted) .. " --run=default"
   if file and file ~= "" then
     cmd = cmd .. " " .. tools.q(file)
