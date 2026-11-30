@@ -1,0 +1,803 @@
+-- Values (ARCHITECTURE.md#values): the runtime representation of SQL values and SQLite's
+-- rules for them, ported from the SQLite source (cited file.c:line, SQLite 3.55 trunk;
+-- the reference results come from SQLite 3.54.1, `make golden`).
+--
+--   NULL sentinel  -> NULL            number          -> INTEGER (integral, |n| <= MAXINT)
+--   { n = x } REAL_MT -> REAL         string          -> TEXT
+--   { s = b } BLOB_MT -> BLOB         boolean         -> BOOLEAN (1 / 0 in arithmetic)
+--
+-- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
+-- floating point so that it never wraps): they are never printed with tostring (see
+-- format_integer) and are made integers again at the API boundary (M.tolua).
+local M = {}
+
+local floor, ceil, fmod, huge = math.floor, math.ceil, math.fmod, math.huge
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
+local byte, sub, find, format = string.byte, string.sub, string.find, string.format
+
+---The largest integer an INTEGER holds: every interpreter flatql runs on has doubles,
+---exact up to 2^53 (design 13.2). SQLite's is 2^63-1.
+M.MAXINT = 2 ^ 53 - 1
+local MAXINT = M.MAXINT
+
+---@class flatql.Real
+---@field n number
+---@class flatql.Blob
+---@field s string
+---@alias flatql.Value table|number|string|boolean
+
+---The NULL value: a Lua table puts no nil in a row (design 8.1).
+M.NULL = setmetatable({}, {
+  __tostring = function()
+    return "NULL"
+  end,
+})
+local NULL = M.NULL
+
+M.REAL_MT = {
+  __tostring = function(r)
+    return M.format_real(r.n)
+  end,
+}
+M.BLOB_MT = {
+  __tostring = function(b)
+    return "x'" .. M.hex(b.s) .. "'"
+  end,
+}
+local REAL_MT, BLOB_MT = M.REAL_MT, M.BLOB_MT
+
+---A REAL value.
+---@param x number
+---@return flatql.Real
+function M.real(x)
+  return setmetatable({ n = x + 0.0 }, REAL_MT)
+end
+
+---A BLOB value.
+---@param s string the bytes
+---@return flatql.Blob
+function M.blob(s)
+  return setmetatable({ s = s }, BLOB_MT)
+end
+
+function M.is_real(v)
+  return getmetatable(v) == REAL_MT
+end
+
+function M.is_blob(v)
+  return getmetatable(v) == BLOB_MT
+end
+
+---The SQL type of a value: "null", "integer", "real", "text", "blob" or "boolean" (the
+---result of typeof(); design 13.10 for "boolean").
+---@param v any
+---@return string
+function M.typeof(v)
+  local t = type(v)
+  if t == "number" then
+    return "integer"
+  elseif t == "string" then
+    return "text"
+  elseif t == "boolean" then
+    return "boolean"
+  elseif v == NULL then
+    return "null"
+  end
+  local mt = getmetatable(v)
+  if mt == REAL_MT then
+    return "real"
+  elseif mt == BLOB_MT then
+    return "blob"
+  end
+  error("not a flatql value: " .. tostring(v), 2)
+end
+
+---Hex digits of some bytes, upper case (SQLite's hex()).
+---@param s string
+---@return string
+function M.hex(s)
+  return (s:gsub(".", function(c)
+    return format("%02X", byte(c))
+  end))
+end
+
+-- Text to numbers --------------------------------------------------------------------
+
+-- sqlite3Isspace: space, \t, \n, \v, \f, \r.
+local NONSPACE = "[^ \t\n\v\f\r]"
+
+---SQLite's sqlite3AtoF (util.c): the number at the start of s, ignoring leading and
+---trailing whitespace. Returns the value (0 when no prefix of s is a number), whether
+---the whole of s is that number, whether any prefix is one, and whether the number is
+---not an integer (has a "." or an exponent, or is Inf). The value itself is converted
+---by the C library (correctly rounded) where SQLite uses its own 19-digit mantissa: they
+---differ only beyond 19 significant digits.
+---@param s string
+---@return number value, boolean full, boolean prefix, boolean nonint
+function M.atof(s)
+  local i = find(s, NONSPACE) or (#s + 1)
+  local start = i
+  local c = byte(s, i)
+  if c == 45 or c == 43 then -- - +
+    i = i + 1
+  end
+  local _, e = find(s, "^%d*", i)
+  local int_digits = e >= i
+  i = e + 1
+  local nonint = false
+  if byte(s, i) == 46 then -- .
+    local _, e2 = find(s, "^%d*", i + 1)
+    if e2 <= i and not int_digits then
+      return 0, false, false, false
+    end
+    i, nonint = e2 + 1, true
+  elseif not int_digits then
+    -- No digits: only "Inf" (any case), exactly, after an optional sign (util.c:1260).
+    local rest = sub(s, i)
+    if rest:lower() == "inf" then
+      return (c == 45 and -huge or huge), true, true, true
+    end
+    return 0, false, false, false
+  end
+  c = byte(s, i)
+  if c == 101 or c == 69 then -- e E
+    local _, e3 = find(s, "^[%+%-]?%d+", i + 1)
+    if e3 then
+      i, nonint = e3 + 1, true
+    end
+  end
+  local value = tonumber(sub(s, start, i - 1)) or 0
+  local full = find(s, NONSPACE, i) == nil
+  return value, full, true, nonint
+end
+
+---SQLite's sqlite3Atoi64 (util.c), with flatql's range: the integer at the start of s and
+---a code: -1 no digits, 0 an integer that fits, 1 an integer followed by other text, 2 an
+---integer too large (the value is then +-MAXINT).
+---@param s string
+---@return number value, integer rc
+function M.atoi(s)
+  local i = find(s, NONSPACE) or (#s + 1)
+  local neg = false
+  local c = byte(s, i)
+  if c == 45 then
+    neg, i = true, i + 1
+  elseif c == 43 then
+    i = i + 1
+  end
+  local _, e = find(s, "^%d*", i)
+  if e < i then
+    return 0, -1
+  end
+  local digits = sub(s, i, e):gsub("^0+", "")
+  local rc = find(s, NONSPACE, e + 1) and 1 or 0
+  local u = #digits == 0 and 0 or tonumber(digits)
+  if #digits > 16 or u > MAXINT then
+    return neg and -MAXINT or MAXINT, 2
+  end
+  if neg then
+    u = -u
+  end
+  return u + 0, rc
+end
+
+---The numeric kind of a value, as SQLite's numericType / computeNumericType (vdbe.c): for
+---text and blobs, an integer when the text is one that fits, else a real.
+---@param v flatql.Value
+---@return "int"|"real"|"null" kind, number? value
+function M.numeric(v)
+  local t = type(v)
+  if t == "number" then
+    return "int", v
+  elseif t == "boolean" then
+    return "int", v and 1 or 0
+  elseif v == NULL then
+    return "null"
+  elseif getmetatable(v) == REAL_MT then
+    return "real", v.n
+  end
+  local s = t == "string" and v or v.s
+  local r, full, _, nonint = M.atof(s)
+  local ix, rc = M.atoi(s)
+  if full then
+    if not nonint and rc == 0 then
+      return "int", ix
+    end
+  elseif not nonint and rc <= 1 then
+    return "int", ix
+  end
+  return "real", r
+end
+
+---A REAL truncated to an INTEGER, saturating at +-MAXINT (sqlite3RealToI64, vdbemem.c:907).
+---@param r number
+---@return number
+function M.real_to_int(r)
+  if r ~= r then
+    return 0
+  elseif r <= -MAXINT then
+    return -MAXINT
+  elseif r >= MAXINT then
+    return MAXINT
+  end
+  local i = r >= 0 and floor(r) or ceil(r)
+  return i + 0
+end
+
+---A value as a double (sqlite3VdbeRealValue): text by its numeric prefix, NULL as 0.
+---@param v flatql.Value
+---@return number
+function M.realvalue(v)
+  local t = type(v)
+  if t == "number" then
+    return v
+  elseif t == "boolean" then
+    return v and 1 or 0
+  elseif t == "string" then
+    return (M.atof(v))
+  elseif v == NULL then
+    return 0
+  elseif getmetatable(v) == REAL_MT then
+    return v.n
+  end
+  return (M.atof(v.s))
+end
+
+---A value as an integer (sqlite3VdbeIntValue): REAL truncated, text by its integer prefix.
+---@param v flatql.Value
+---@return number
+function M.intvalue(v)
+  local t = type(v)
+  if t == "number" then
+    return v
+  elseif t == "boolean" then
+    return v and 1 or 0
+  elseif t == "string" then
+    return (M.atoi(v))
+  elseif v == NULL then
+    return 0
+  elseif getmetatable(v) == REAL_MT then
+    return M.real_to_int(v.n)
+  end
+  return (M.atoi(v.s))
+end
+
+---Truth of a value in WHERE, NOT, AND, OR (sqlite3VdbeBooleanValue, vdbemem.c:796): nil
+---for NULL.
+---@param v flatql.Value
+---@return boolean?
+function M.truth(v)
+  local t = type(v)
+  if t == "boolean" then
+    return v
+  elseif t == "number" then
+    return v ~= 0
+  elseif v == NULL then
+    return nil
+  end
+  return M.realvalue(v) ~= 0
+end
+
+-- Arithmetic -------------------------------------------------------------------------
+
+local function int_like(v)
+  local t = type(v)
+  return t == "number" or t == "boolean"
+end
+
+local function as_int(v)
+  if v == true then
+    return 1
+  elseif v == false then
+    return 0
+  end
+  return v
+end
+
+-- Truncating division of two integers (C's /), exact although computed in doubles.
+local function idiv(b, a)
+  local q = b / a
+  q = q >= 0 and floor(q) or ceil(q)
+  local r = b - q * a
+  -- The double quotient may be off by one near large values: fix it so that r has the
+  -- sign of b (or is 0) and |r| < |a|.
+  local sa = a > 0 and 1 or -1
+  local sb = b >= 0 and 1 or -1
+  while r ~= 0 and ((r > 0) ~= (b > 0) or (r < 0 and -r or r) >= (a < 0 and -a or a)) do
+    if (r > 0) == (b > 0) then
+      q = q + sa * sb
+    else
+      q = q - sa * sb
+    end
+    r = b - q * a
+  end
+  return q + 0
+end
+
+local function fp_math(op, left, right)
+  local ra, rb = M.realvalue(right), M.realvalue(left)
+  local r
+  if op == "+" then
+    r = rb + ra
+  elseif op == "-" then
+    r = rb - ra
+  elseif op == "*" then
+    r = rb * ra
+  elseif op == "/" then
+    if ra == 0 then
+      return NULL
+    end
+    r = rb / ra
+  else -- %: the integer parts, the result a REAL (vdbe.c, fp_math)
+    local ia, ib = M.intvalue(right), M.intvalue(left)
+    if ia == 0 then
+      return NULL
+    elseif ia == -1 then
+      ia = 1
+    end
+    r = fmod(ib, ia)
+  end
+  if r ~= r then
+    return NULL
+  end
+  if r == 0 then
+    r = 0 -- no -0.0
+  end
+  return M.real(r)
+end
+
+---left op right for op in + - * / %, as SQLite's OP_Add ... OP_Remainder (vdbe.c:1963):
+---integer arithmetic when both sides are integers (text that is an integer included)
+---and the result fits, else floating point; NULL with a NULL operand, a zero divisor or
+---a NaN result.
+---@param op "+"|"-"|"*"|"/"|"%"
+---@param left flatql.Value
+---@param right flatql.Value
+---@return flatql.Value
+function M.arith(op, left, right)
+  local ia, ib
+  if int_like(left) and int_like(right) then
+    ia, ib = as_int(right), as_int(left)
+  elseif left == NULL or right == NULL then
+    return NULL
+  else
+    local ka, va = M.numeric(right)
+    local kb, vb = M.numeric(left)
+    if ka ~= "int" or kb ~= "int" then
+      return fp_math(op, left, right)
+    end
+    ia, ib = va, vb
+  end
+  local r
+  if op == "+" then
+    r = ib + 0.0 + ia
+  elseif op == "-" then
+    r = ib + 0.0 - ia
+  elseif op == "*" then
+    r = (ib + 0.0) * ia
+  elseif op == "/" then
+    if ia == 0 then
+      return NULL
+    end
+    return idiv(ib, ia)
+  else
+    if ia == 0 then
+      return NULL
+    elseif ia == -1 then
+      ia = 1
+    end
+    r = fmod(ib --[[@as number]], ia --[[@as number]])
+    return r == 0 and 0 or r
+  end
+  if r > MAXINT or r < -MAXINT then
+    return fp_math(op, left, right)
+  end
+  return r == 0 and 0 or r
+end
+
+---Unary minus: 0 - v, as SQLite codes it (expr.c, TK_UMINUS).
+function M.negate(v)
+  return M.arith("-", 0, v)
+end
+
+-- Numbers to text --------------------------------------------------------------------
+
+---An INTEGER as text.
+---@param n number
+---@return string
+function M.format_integer(n)
+  return format("%d", n)
+end
+
+-- tonumber of digits * 10^e: sqlite3Fp10Convert2, correctly rounded by the C library.
+local function fp10(digits, e)
+  return tonumber(digits .. "e" .. e)
+end
+
+---A REAL as text, as SQLite's "%!.17g" (vdbeMemRenderNum, vdbemem.c:107): 17 significant
+---digits, fewer when they round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
+---trailing zeros removed but ".0" kept (the "!" flag, printf.c:738), exponent form below
+---1e-4 and from 1e17.
+---@param r number
+---@return string
+function M.format_real(r)
+  if r ~= r then
+    return "NaN"
+  elseif r == huge then
+    return "Inf"
+  elseif r == -huge then
+    return "-Inf"
+  elseif r == 0 then
+    return "0.0"
+  end
+  local neg = r < 0
+  local x = neg and -r or r
+  -- 18 significant digits (Fp2Convert10 with iRound 17 asks for 18), then rounded to 17 as
+  -- SQLite does. SQLite computes the 18 digits approximately (a 64-bit multiply by a
+  -- truncated power of ten), these are exact: in about 0.3% of values the 17th digit
+  -- differs from SQLite's, and both round-trip.
+  local lead, rest, ex = format("%.17e", x):match("^(%d)%.(%d+)e([%+%-]%d+)$")
+  local z = lead .. rest -- 18 digits
+  local e10 = tonumber(ex)
+  local n = #z
+  local iDP = e10 + 1
+  local exp = iDP - n -- value = z * 10^exp
+  local iRound = 17
+  local function at(k) -- z[k], 0-based as in util.c
+    return sub(z, k + 1, k + 1)
+  end
+  if at(15) == "9" and at(14) == "9" then
+    local jj = 14
+    while jj > 0 and at(jj - 1) == "9" do
+      jj = jj - 1
+    end
+    local v2
+    if jj == 0 then
+      v2 = "1"
+    else
+      v2 = format("%.0f", tonumber(sub(z, 1, jj)) + 1)
+    end
+    if x == fp10(v2, exp + n - jj) then
+      iRound = jj + 1
+    end
+  elseif iDP >= n or (at(15) == "0" and at(14) == "0" and at(13) == "0") then
+    local jj = 13
+    while at(jj - 1) == "0" do
+      jj = jj - 1
+    end
+    if x == fp10(sub(z, 1, jj), exp + n - jj) then
+      iRound = jj + 1
+    end
+  end
+  -- Round to iRound digits.
+  local d = { byte(z, 1, iRound) }
+  if byte(z, iRound + 1) >= 53 then -- '5'
+    local j = iRound
+    while true do
+      d[j] = d[j] + 1
+      if d[j] <= 57 then
+        break
+      end
+      d[j] = 48
+      if j == 1 then
+        table.insert(d, 1, 49)
+        iDP = iDP + 1
+        break
+      end
+      j = j - 1
+    end
+  end
+  local digits = string.char(unpack(d)):gsub("0+$", "")
+  if digits == "" then
+    digits = "0"
+  end
+  local nd = #digits
+  -- printf.c etGENERIC with precision 17: exponent form when exp < -4 or exp > 16.
+  local e = iDP - 1
+  local out
+  if e < -4 or e > 16 then
+    local frac = sub(digits, 2)
+    out = sub(digits, 1, 1) .. "." .. (frac == "" and "0" or frac)
+    out = out .. (e < 0 and "e-" or "e+") .. format("%02d", e < 0 and -e or e)
+  elseif e < 0 then
+    out = "0." .. string.rep("0", -e - 1) .. digits
+  elseif nd > e + 1 then
+    out = sub(digits, 1, e + 1) .. "." .. sub(digits, e + 2)
+  else
+    out = digits .. string.rep("0", e + 1 - nd) .. ".0"
+  end
+  return neg and ("-" .. out) or out
+end
+
+---Any value as text, as SQLite stringifies it (concatenation, CAST AS TEXT): NULL stays
+---NULL; booleans are 'true' / 'false' (design 13.10).
+---@param v flatql.Value
+---@return string|table
+function M.totext(v)
+  local t = type(v)
+  if t == "string" then
+    return v
+  elseif t == "number" then
+    return format("%d", v)
+  elseif t == "boolean" then
+    return v and "true" or "false"
+  elseif v == NULL then
+    return NULL
+  elseif getmetatable(v) == REAL_MT then
+    return M.format_real(v.n)
+  end
+  return v.s
+end
+
+-- Comparison and hashing -------------------------------------------------------------
+
+-- Lua compares strings with strcoll: in a locale other than C, that is not byte order.
+local function c_locale()
+  local l = os.setlocale(nil, "collate")
+  return l == "C" or l == "POSIX"
+end
+local fast_strcmp = c_locale()
+
+---Check the collation locale again (a host may call setlocale): the executor does it once
+---per statement.
+function M.refresh_locale()
+  fast_strcmp = c_locale()
+end
+
+---Compare two strings byte by byte (memcmp, then length): -1, 0 or 1.
+---@param a string
+---@param b string
+---@return integer
+function M.strcmp(a, b)
+  if a == b then
+    return 0
+  end
+  if fast_strcmp and not find(a, "%z") and not find(b, "%z") then
+    return a < b and -1 or 1
+  end
+  local n = #a < #b and #a or #b
+  local i = 1
+  while i <= n do
+    local j = i + 63 > n and n or i + 63
+    if sub(a, i, j) ~= sub(b, i, j) then
+      for k = i, j do
+        local x, y = byte(a, k), byte(b, k)
+        if x ~= y then
+          return x < y and -1 or 1
+        end
+      end
+    end
+    i = j + 1
+  end
+  return #a < #b and -1 or (#a > #b and 1 or 0)
+end
+
+local function class(v)
+  local t = type(v)
+  if t == "number" or t == "boolean" then
+    return 1
+  elseif t == "string" then
+    return 2
+  elseif v == NULL then
+    return 0
+  elseif getmetatable(v) == REAL_MT then
+    return 1
+  end
+  return 3
+end
+
+---Compare two values in SQLite's order (sqlite3MemCompare): NULL < numbers (BOOLEAN as
+---1 / 0) < text < blobs; text by the collation's compare (bytes by default). -1, 0 or 1.
+---@param a flatql.Value
+---@param b flatql.Value
+---@param collate (fun(a: string, b: string): integer)?
+---@return integer
+function M.compare(a, b, collate)
+  local ca, cb = class(a), class(b)
+  if ca ~= cb then
+    return ca < cb and -1 or 1
+  end
+  if ca == 1 then
+    local x, y = M.realvalue(a), M.realvalue(b)
+    return x < y and -1 or (x > y and 1 or 0)
+  elseif ca == 2 then
+    return (collate or M.strcmp)(a --[[@as string]], b --[[@as string]])
+  elseif ca == 3 then
+    return M.strcmp(a.s, b.s)
+  end
+  return 0
+end
+
+---A Lua table key for a value, equal for values SQL finds equal (design 13.6): numbers
+---(1, 1.0 and true share a key), text and blobs apart, NULL itself.
+---@param v flatql.Value
+---@return any
+function M.key(v)
+  local t = type(v)
+  if t == "number" then
+    return v
+  elseif t == "string" then
+    if byte(v, 1) == 255 then
+      return "\255t" .. v
+    end
+    return v
+  elseif t == "boolean" then
+    return v and 1 or 0
+  elseif v == NULL then
+    return NULL
+  elseif getmetatable(v) == REAL_MT then
+    return v.n
+  end
+  return "\255b" .. v.s
+end
+
+-- Declared types ---------------------------------------------------------------------
+
+---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL and ANY by name,
+---then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER; CHAR, CLOB, TEXT ->
+---TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; no type and NUMERIC affinity -> ANY.
+---@param name string? the type name, with its parameters (VARCHAR(20))
+---@return "INTEGER"|"REAL"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+function M.affinity(name)
+  local u = (name or ""):upper():gsub("%s*%(.*$", "")
+  if u == "BOOLEAN" or u == "BOOL" then
+    return "BOOLEAN"
+  elseif u == "ANY" or u == "" then
+    return "ANY"
+  elseif find(u, "INT", 1, true) then
+    return "INTEGER"
+  elseif find(u, "CHAR", 1, true) or find(u, "CLOB", 1, true) or find(u, "TEXT", 1, true) then
+    return "TEXT"
+  elseif find(u, "BLOB", 1, true) then
+    return "BLOB"
+  elseif find(u, "REAL", 1, true) or find(u, "FLOA", 1, true) or find(u, "DOUB", 1, true) then
+    return "REAL"
+  end
+  return "ANY"
+end
+
+local function integral(x)
+  return x == floor(x) and x <= MAXINT and x >= -MAXINT
+end
+
+---A value converted, without loss, to a declared type (STRICT tables, stricttables.html;
+---design 7.7 and 13.10 for BOOLEAN): the converted value, or nil when it cannot be.
+---NULL converts to NULL (NOT NULL is checked elsewhere).
+---@param v flatql.Value
+---@param decl "INTEGER"|"REAL"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+---@return flatql.Value?
+function M.coerce(v, decl)
+  if v == NULL or decl == "ANY" then
+    return v
+  end
+  local t = type(v)
+  local real = t == "table" and getmetatable(v) == REAL_MT
+  if decl == "INTEGER" then
+    if t == "number" then
+      return v
+    elseif t == "boolean" then
+      return v and 1 or 0
+    elseif real then
+      return integral(v.n) and v.n + 0 or nil
+    elseif t == "string" then
+      local r, full, _, nonint = M.atof(v)
+      if not full then
+        return nil
+      end
+      if not nonint then
+        local ix, rc = M.atoi(v)
+        if rc == 0 then
+          return ix
+        end
+      end
+      return integral(r) and r + 0 or nil
+    end
+    return nil
+  elseif decl == "REAL" then
+    if t == "number" then
+      return M.real(v)
+    elseif t == "boolean" then
+      return M.real(v and 1 or 0)
+    elseif real then
+      return v
+    elseif t == "string" then
+      local r, full = M.atof(v)
+      return full and M.real(r) or nil
+    end
+    return nil
+  elseif decl == "TEXT" then
+    if t == "table" and not real then
+      return nil
+    end
+    return M.totext(v)
+  elseif decl == "BLOB" then
+    return (t == "table" and getmetatable(v) == BLOB_MT) and v or nil
+  elseif decl == "BOOLEAN" then
+    if t == "boolean" then
+      return v
+    elseif t == "number" or real then
+      local x = real and v.n or v
+      if x == 1 then
+        return true
+      elseif x == 0 then
+        return false
+      end
+      return nil
+    elseif t == "string" then
+      local l = v:lower()
+      if l == "true" then
+        return true
+      elseif l == "false" then
+        return false
+      end
+    end
+    return nil
+  end
+  error("unknown declared type " .. tostring(decl), 2)
+end
+
+-- The API boundary -------------------------------------------------------------------
+
+local tointeger = rawget(math, "tointeger") -- Lua 5.3+
+
+---A value as the API gives it to Lua code (design 13.7): REAL and BLOB unboxed, INTEGER
+---an integer number on Lua 5.3+.
+---@param v flatql.Value
+---@return any
+function M.tolua(v)
+  local t = type(v)
+  if t == "number" then
+    return tointeger and tointeger(v) or v
+  elseif t == "table" then
+    local mt = getmetatable(v)
+    if mt == REAL_MT then
+      return v.n
+    elseif mt == BLOB_MT then
+      return v.s
+    end
+  end
+  return v
+end
+
+---A value given by Lua code (a bound parameter, design 13.7): numbers by math.type on 5.3+,
+---else integral and in range -> INTEGER; REAL / BLOB boxes and NULL as they are. Raises
+---for anything else.
+---@param v any
+---@return flatql.Value
+function M.fromlua(v)
+  local t = type(v)
+  if t == "number" then
+    if v ~= v then
+      return NULL
+    end
+    local mtype = rawget(math, "type") -- Lua 5.3+
+    if mtype then
+      if mtype(v) == "integer" then
+        if v > MAXINT or v < -MAXINT then
+          require("flatql.error").raise(
+            "RANGE",
+            "integer %d is outside flatql's range (+-(2^53-1))",
+            v
+          )
+        end
+        return v
+      end
+      return M.real(v)
+    end
+    if integral(v) then
+      return v
+    end
+    return M.real(v)
+  elseif t == "string" or t == "boolean" or v == NULL then
+    return v
+  elseif t == "table" then
+    local mt = getmetatable(v)
+    if mt == REAL_MT or mt == BLOB_MT then
+      return v
+    end
+  end
+  require("flatql.error").raise("MISUSE", "cannot bind a Lua %s", t)
+  return NULL
+end
+
+return M
