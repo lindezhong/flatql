@@ -323,7 +323,8 @@ no path                                           → its tables unavailable
 ## Conventions
 
 The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions_spec.lua`;
-the Markdown files by `spec/meta/markdown_spec.lua`:
+the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
+`spec/meta/doc_spec.lua`:
 
 - Lua 5.1 / LuaJIT code that also runs on 5.2–5.4: no `goto`, `//`, bitwise operators or
   `utf8` library; luacheck `std = "lua51"`; lua-language-server `runtime.version` 5.1.
@@ -340,6 +341,10 @@ the Markdown files by `spec/meta/markdown_spec.lua`:
   `BUSY_SNAPSHOT`, `READONLY`, `READONLY_RECOVERY`, ...) and, for data, the file and line.
 - SQL behaviour follows SQLite's source (`../sqlite`), cited as `file.c:line` where a rule
   is ported; extension packaging follows PostgreSQL's (`commands/extension.c`).
+- Documentation changes with the code, in the same commit: a feature brings its chapter
+  of the user guide (`doc/<chapter>.md`, linked from `doc/README.md`), and updates
+  README.md (what flatql does) and this file (how it is built) where they no longer
+  describe it. Both are short today and grow with the phases.
 - Everything in the repository is English: code, comments, docs, commit messages.
   Commits are small, `area: summary` in lower case (`build:`, `test:`, `bench:`,
   `docs:`, or the module: `codec/csv:`, `txn:`, ...).
@@ -379,6 +384,7 @@ lua/flatql/
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/
              built-in objects, found as extensions' are           (P1+)
 bin/flatql            the command (#!/usr/bin/env luajit)
+doc/                  the user guide: README.md (the chapters) and one file per chapter
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/

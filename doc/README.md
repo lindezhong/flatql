@@ -1,0 +1,20 @@
+# flatql user guide
+
+How to use flatql, one chapter per file. A chapter is written in the same commit as the
+feature it describes, so each one below is linked once it exists; until then it is listed
+with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status)).
+
+| Chapter | What it covers | Phase |
+|---|---|---|
+| Getting started | installing, a first database from Lua and from the command line | 1 |
+| Databases | directories, single files and `:memory:`; databases in subdirectories, `USE`, `temp`; `ATTACH`, `CREATE DATABASE` | 1, 2 |
+| Tables and files | JSON (JSONC), CSV and YAML tables; how files are read and written back; `USING` and `WITH` | 1 |
+| Schema and types | `schema.sql`, declared and inferred types, STRICT rules, booleans, numbers | 1 |
+| SQL | the statements and expressions supported, and where flatql differs from SQLite | 1, 2, 3 |
+| Functions | the built-in scalar and aggregate functions | 1 |
+| Transactions and concurrency | commits, isolation levels, `busy_timeout`, read-only handles, errors | 1, 2 |
+| Lua API | `flatql.open` and its options, `exec`, `rows`, `transaction`, values, errors | 1 |
+| Command line | arguments, dot commands, output modes | 1 |
+| Metadata | the `flatql` database: `flatql.databases`, `tables`, `columns`, `indexes` | 1 |
+| Extensions | using and writing extensions; versions, upgrades and backups | 2, 3 |
+| Performance and limits | what a commit costs, sizes flatql is meant for, benchmarks | 1 |
