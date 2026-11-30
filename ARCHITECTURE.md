@@ -322,7 +322,8 @@ no path                                           → its tables unavailable
 
 ## Conventions
 
-The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions_spec.lua`:
+The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions_spec.lua`;
+the Markdown files by `spec/meta/markdown_spec.lua`:
 
 - Lua 5.1 / LuaJIT code that also runs on 5.2–5.4: no `goto`, `//`, bitwise operators or
   `utf8` library; luacheck `std = "lua51"`; lua-language-server `runtime.version` 5.1.
@@ -332,6 +333,8 @@ The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions
   only in `fs/ffi_*.lua`; lfs only through `fs/lfs.lua`, and only if installed.
 - Formatting is StyLua's (`.stylua.toml`: 100 columns, 2 spaces, double quotes,
   parentheses on every call); comments fit in 100 columns.
+- Markdown files fit in 100 columns (display columns: a wide character counts 2), except
+  table rows, which cannot be wrapped (`spec/meta/markdown_spec.lua`).
 - Public functions carry LuaLS annotations (`---@param`, `---@return`, `---@class`).
 - Errors a caller sees are `flatql.Error` values with a `code` (`BUSY`,
   `BUSY_SNAPSHOT`, `READONLY`, `READONLY_RECOVERY`, ...) and, for data, the file and line.
