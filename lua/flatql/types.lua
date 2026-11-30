@@ -11,7 +11,6 @@
 -- format_integer) and are made integers again at the API boundary (M.tolua).
 local M = {}
 
-local fpdecode = require("flatql.fpdecode")
 local floor, ceil, fmod, huge = math.floor, math.ceil, math.fmod, math.huge
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
@@ -416,9 +415,9 @@ local function fp10(digits, e)
   return tonumber(digits .. "e" .. e)
 end
 
----A REAL as text, as SQLite's "%!.17g" (vdbeMemRenderNum, vdbemem.c:107), digit for digit
----(the digits are SQLite's own approximation, fpdecode): 17 significant digits, fewer
----when they round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
+---A REAL as text, with SQLite's rules for "%!.17g" (vdbeMemRenderNum, vdbemem.c:107) but
+---correctly rounded digits (design 13.4): 17 significant digits, fewer when they
+---round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
 ---trailing zeros removed but ".0" kept (the "!" flag, printf.c:738), exponent form below
 ---1e-4 and from 1e17.
 ---@param r number
@@ -435,11 +434,13 @@ function M.format_real(r)
   end
   local neg = r < 0
   local x = neg and -r or r
-  -- The digits SQLite computes (sqlite3Fp2Convert10 asked for 18, approximate: a 64-bit
-  -- multiply by a truncated power of ten, reproduced by fpdecode), then rounded to 17.
-  local z, exp = fpdecode.digits18(x) -- value ~= z * 10^exp
+  -- How many significant digits: 17, fewer when they round-trip, decided as SQLite does
+  -- (sqlite3FpDecode's iRound==17 case, util.c:1487) on 18 digits of the double.
+  local lead, rest, ex = format("%.17e", x):match("^(%d)%.(%d+)e([%+%-]%d+)$")
+  local z = lead .. rest -- 18 digits, value = z * 10^exp
   local n = #z
-  local iDP = n + exp
+  local iDP = tonumber(ex) + 1
+  local exp = iDP - n
   local iRound = 17
   local function at(k) -- z[k], 0-based as in util.c
     return sub(z, k + 1, k + 1)
@@ -467,24 +468,12 @@ function M.format_real(r)
       iRound = jj + 1
     end
   end
-  -- Round to iRound digits.
-  local d = { byte(z, 1, iRound) }
-  if byte(z, iRound + 1) >= 53 then -- '5'
-    local j = iRound
-    while true do
-      d[j] = d[j] + 1
-      if d[j] <= 57 then
-        break
-      end
-      d[j] = 48
-      if j == 1 then
-        table.insert(d, 1, 49)
-        iDP = iDP + 1
-        break
-      end
-      j = j - 1
-    end
-  end
+  -- The digits themselves: the double correctly rounded to iRound digits (the C library),
+  -- the closest text of that length. SQLite rounds its own approximate 18 digits instead
+  -- and is one off in the last digit for about 1.6% of values (design 13.4).
+  local l2, r2, e2 = format("%." .. (iRound - 1) .. "e", x):match("^(%d)%.?(%d*)e([%+%-]%d+)$")
+  iDP = tonumber(e2) + 1
+  local d = { byte(l2 .. r2, 1, -1) }
   local digits = string.char(unpack(d)):gsub("0+$", "")
   if digits == "" then
     digits = "0"

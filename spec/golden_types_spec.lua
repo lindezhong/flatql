@@ -3,11 +3,42 @@
 --   * an INTEGER result beyond +-(2^53-1) is a REAL in flatql (design 13.2): skipped;
 --   * a REAL beyond that range taken as an integer (% of a REAL) saturates at 2^53-1, not
 --     at 2^63-1 (sqlite3RealToI64 with flatql's range): skipped;
+--   * a REAL's text: flatql rounds the digits correctly where SQLite rounds its own
+--     approximate digits (design 13.4): where they differ, flatql's must be the same double
+--     and the correctly rounded 17 digits (same_real), for at most 5% of the values;
 --   * 'inf' / '-Inf' are numbers since SQLite trunk 732a2f0d97 (after the pinned 3.54.1,
 --     which reads them as 0): flatql follows trunk (KNOWN below).
 local KNOWN = { ["'inf'"] = true, ["'-Inf'"] = true }
 local T = require("flatql.types")
 local NULL = T.NULL
+
+-- The text of a double correctly rounded to 17 significant digits, trailing zeros gone.
+local function rounded17(x)
+  local m, e = ("%.16e"):format(x):match("^(-?[%d.]+)e(.*)$")
+  return m:gsub("0+$", ""):gsub("%.$", ""), tonumber(e)
+end
+
+-- Whether ours may stand for SQLite's text of x: equal, or the same double with ours the
+-- correctly rounded 17 digits.
+local real_diffs = 0
+local function same_real(x, ours, theirs)
+  if ours == theirs then
+    return true
+  end
+  if tonumber(ours) ~= x or tonumber(theirs) ~= x then
+    return false
+  end
+  local m1, e1 = rounded17(x)
+  local m2, e2 = ours:match("^(-?[%d.]+)e?(.*)$")
+  local digits = function(m)
+    return (m:gsub("[-.]", ""):gsub("^0+", ""):gsub("0+$", ""))
+  end
+  if digits(m1) ~= digits(m2) then
+    return false
+  end
+  real_diffs = real_diffs + 1
+  return e2 == "" or tonumber(e2) == e1
+end
 
 local function rows(name)
   local out = {}
@@ -57,7 +88,7 @@ local function check(v, t, r)
     return v == tonumber(r) and "" or ("%s, SQLite %s"):format(T.format_integer(v), r)
   elseif t == "real" then
     local text = T.format_real(v.n)
-    return text == r and "" or ("%s, SQLite %s"):format(text, r)
+    return same_real(v.n, text, r) and "" or ("%s, SQLite %s"):format(text, r)
   elseif t == "text" then
     return v == r and "" or ("%q, SQLite %q"):format(v, r)
   end
@@ -120,8 +151,10 @@ describe("types against SQLite", function()
 
   it("REAL to text (format_real.tsv)", function()
     run("format_real.tsv", function(r)
-      local text = T.format_real(assert(tonumber(r[1])))
-      return text == r[2] and "" or ("%s, SQLite %s"):format(text, r[2])
+      local x = assert(tonumber(r[1]))
+      local text = T.format_real(x)
+      return same_real(x, text, r[2]) and "" or ("%s, SQLite %s"):format(text, r[2])
     end)
+    assert(real_diffs < 0.05 * 2033, "too many REAL texts differ from SQLite: " .. real_diffs)
   end)
 end)

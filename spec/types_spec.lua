@@ -136,6 +136,9 @@ describe("format_real", function()
     { math.huge, "Inf" },
     { -math.huge, "-Inf" },
     { 123456.789, "123456.789" },
+    -- Correctly rounded (SQLite prints 0.33333333333333332, its approximate digits).
+    { 1 / 3, "0.33333333333333331" },
+    { 10.841890484299554, "10.841890484299554" },
   }
   for _, c in ipairs(cases) do
     it(("%.17g -> %s"):format(c[1], c[2]), function()

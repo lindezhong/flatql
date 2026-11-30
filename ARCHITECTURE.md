@@ -173,11 +173,11 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
   become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
-- One formatter for REAL (`format_real`, SQLite's `%!.17g` with its round-trip
-  shortening), digit for digit: `fpdecode` ports SQLite's own approximate decimal digits
-  (`sqlite3Fp2Convert10`, its powers of ten, 64-bit products in 16-bit limbs because Lua
-  5.1 has only doubles). CAST, the CLI and every file format use it; `tostring` is never
-  used.
+- One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
+  significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
+  correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
+  values end one digit apart from SQLite's, flatql's always the closer to the exact value.
+  CAST, the CLI and every file format use it; `tostring` is never used.
 - `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
@@ -378,8 +378,9 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` and writes `spec/golden/sqlite/*.tsv` (arithmetic,
   comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
-  `types` with them, skipping only the differences made on purpose (the 2⁵³ range and a
-  fix in SQLite trunk after the pinned release), each named in that file. The golden
+  `types` with them, accepting only the differences made on purpose (the 2⁵³ range,
+  correctly rounded REAL text, a fix in SQLite trunk after the pinned release), each
+  named and checked in that file. The golden
   files are committed; regenerating them needs a C compiler only.
 - Planned test data: JSONTestSuite for the JSON codec, sqllogictest for SQL, fault
   injection for the commit protocol, several processes for concurrency.
