@@ -379,8 +379,8 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
   `scripts/pins.sh` into `deps/sqlite/` and writes `spec/golden/sqlite/*.tsv` (arithmetic,
   comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
   `types` with them, skipping only the differences made on purpose (the 2⁵³ range and a
-  fix in SQLite trunk after the pinned release), each named in that file. The golden files are committed; regenerating them needs a C
-  compiler only.
+  fix in SQLite trunk after the pinned release), each named in that file. The golden
+  files are committed; regenerating them needs a C compiler only.
 - Planned test data: JSONTestSuite for the JSON codec, sqllogictest for SQL, fault
   injection for the commit protocol, several processes for concurrency.
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
