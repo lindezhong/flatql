@@ -2,8 +2,8 @@
 
 How flatql is put together: where a statement goes, how tables become files and files
 tables, how a commit reaches the disk, and which module owns what. What flatql does is in
-[README.md](README.md); this file is for people changing the code. Diagrams name modules
-under `lua/flatql/`.
+[README.md](README.md), how to use it in the user guide, [doc/](doc/README.md); this file
+is for people changing the code. Diagrams name modules under `lua/flatql/`.
 
 flatql is built in phases. Phase 0 (this repository today) is the tooling: interpreters,
 lint, tests, benchmarks. Every module below is marked with the phase that brings it:
@@ -344,7 +344,7 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
 - Documentation changes with the code, in the same commit: a feature brings its chapter
   of the user guide (`doc/<chapter>.md`, linked from `doc/README.md`), and updates
   README.md (what flatql does) and this file (how it is built) where they no longer
-  describe it. Both are short today and grow with the phases.
+  describe it.
 - Everything in the repository is English: code, comments, docs, commit messages.
   Commits are small, `area: summary` in lower case (`build:`, `test:`, `bench:`,
   `docs:`, or the module: `codec/csv:`, `txn:`, ...).
