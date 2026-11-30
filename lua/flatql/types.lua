@@ -636,9 +636,10 @@ end
 
 ---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL and ANY by name,
 ---then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER; CHAR, CLOB, TEXT ->
----TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; no type and NUMERIC affinity -> ANY.
+---TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; any other name (NUMERIC, DECIMAL(10,2),
+---DATE, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no conversion).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
----@return "INTEGER"|"REAL"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+---@return "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
 function M.affinity(name)
   local u = (name or ""):upper():gsub("%s*%(.*$", "")
   if u == "BOOLEAN" or u == "BOOL" then
@@ -654,7 +655,7 @@ function M.affinity(name)
   elseif find(u, "REAL", 1, true) or find(u, "FLOA", 1, true) or find(u, "DOUB", 1, true) then
     return "REAL"
   end
-  return "ANY"
+  return "NUMERIC"
 end
 
 local function integral(x)
@@ -665,7 +666,7 @@ end
 ---design 7.7 and 13.10 for BOOLEAN): the converted value, or nil when it cannot be.
 ---NULL converts to NULL (NOT NULL is checked elsewhere).
 ---@param v flatql.Value
----@param decl "INTEGER"|"REAL"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+---@param decl "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
 ---@return flatql.Value?
 function M.coerce(v, decl)
   if v == NULL or decl == "ANY" then
@@ -704,6 +705,29 @@ function M.coerce(v, decl)
     elseif t == "string" then
       local r, full = M.atof(v)
       return full and M.real(r) or nil
+    end
+    return nil
+  elseif decl == "NUMERIC" then
+    -- SQLite's NUMERIC affinity (applyAffinity, vdbe.c; sqlite3VdbeIntegerAffinity,
+    -- vdbemem.c): an integer when the value is one, else a REAL; text must be a number.
+    if t == "number" then
+      return v
+    elseif t == "boolean" then
+      return v and 1 or 0
+    elseif real then
+      return integral(v.n) and v.n + 0 or v
+    elseif t == "string" then
+      local r, full, _, nonint = M.atof(v)
+      if not full then
+        return nil
+      end
+      if not nonint then
+        local ix, rc = M.atoi(v)
+        if rc == 0 then
+          return ix
+        end
+      end
+      return integral(r) and r + 0 or M.real(r)
     end
     return nil
   elseif decl == "TEXT" then
