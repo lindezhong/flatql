@@ -51,7 +51,9 @@ SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
 
 # sqllogictest's test files, for `make slt` only (reported, not part of `make test`). Its
 # home (sqlite.org/sqllogictest, a Fossil repository) refuses scripted downloads, so this
-# is a commit of a Git mirror kept in sync with it; the checksum fixes the content.
+# is a commit of a Git mirror kept in sync with it; the checksum fixes the content. Its
+# test/ was checked identical, file by file, to the official check-in ab599cbdd0 (trunk,
+# 2026-10-07 13:13:26 UTC) of the Fossil repository.
 SLT_COMMIT=c93ac416f05635ff5cc490009add936d9753d01d
 SLT_URL=https://github.com/gregrahn/sqllogictest/archive/c93ac416f05635ff5cc490009add936d9753d01d.tar.gz
 SLT_SHA256=0b02c1f4ab85a6c3fc69ace07bb05d24a2b256b99503f78700b2832fb1296b80
