@@ -22,8 +22,9 @@ Examples that change data never change the files in this directory (nor what git
 - to only look, open the database read-only: `flatql -readonly example/basics/db` (a write
   then fails with `READONLY` and no file is created).
 
-So an example is always what flatql does, and running it leaves the repository as it was. Examples come in the same commit as the feature
-they show; until then a topic is listed with the phase that brings it.
+So an example is always what flatql does, and running it leaves the repository as it was.
+Examples come in the same commit as the feature they show; until then a topic is listed
+with the phase that brings it.
 
 | Topic | What it shows | Phase |
 |---|---|---|
