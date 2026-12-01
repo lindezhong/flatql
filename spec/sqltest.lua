@@ -26,6 +26,9 @@ function M.parse(text)
   while i <= #lines do
     local line = lines[i]
     if line == "" then
+      if #pending > 0 and pending[#pending] ~= "" then
+        pending[#pending + 1] = "" -- a comment block's blank line is kept
+      end
       i = i + 1
     elseif line:match("^#") or line:match("^onlyif ") or line:match("^skipif ") then
       pending[#pending + 1] = line

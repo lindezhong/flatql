@@ -1,4 +1,5 @@
 # Creating a table, inserting, querying, updating, deleting.
+
 statement ok
 CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, score REAL, tag TEXT) STRICT
 

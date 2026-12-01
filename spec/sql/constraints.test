@@ -1,5 +1,6 @@
 # Declared types (STRICT), NOT NULL, PRIMARY KEY, UNIQUE, defaults; a failed statement
 # leaves nothing behind.
+
 statement ok
 CREATE TABLE c (id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT NOT NULL, n INT, r REAL) STRICT
 

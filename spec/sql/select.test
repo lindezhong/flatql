@@ -1,4 +1,5 @@
 # SELECT: aliases, ORDER BY, LIMIT, DISTINCT, GROUP BY, HAVING, aggregates.
+
 statement ok
 CREATE TABLE s (id INTEGER PRIMARY KEY, dept TEXT, name TEXT, pay INT, bonus REAL) STRICT
 
