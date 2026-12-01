@@ -21,12 +21,14 @@ local NULL = T.NULL
 local truth, compare = T.truth, T.compare
 
 -- A column's affinity in comparisons (datatype3.html, 4.2): ANY and BLOB columns convert
--- nothing (SQLite's BLOB affinity); BOOLEAN acts as a number (design 13.10).
+-- nothing (SQLite's BLOB affinity); BOOLEAN acts as a number (design 13.10); a JSON column
+-- reads text that is JSON as JSON (design 13.11).
 local AFFINITY = {
   INTEGER = "numeric",
   REAL = "numeric",
   NUMERIC = "numeric",
   BOOLEAN = "numeric",
+  JSON = "json",
   TEXT = "text",
   BLOB = "blob",
   ANY = "blob",
@@ -49,7 +51,12 @@ end
 -- else the one there is.
 local function compare_affinity(a, b)
   if a and b then
-    return (a == "numeric" or b == "numeric") and "numeric" or nil
+    if a == "numeric" or b == "numeric" then
+      return "numeric"
+    elseif a == "json" or b == "json" then
+      return "json"
+    end
+    return nil
   end
   return a or b
 end
@@ -81,11 +88,21 @@ local function text_aff(v)
   return v
 end
 
+-- JSON affinity (design 13.11): text that is JSON compares as JSON.
+local function json_aff(v)
+  if type(v) == "string" then
+    return T.parse_json(v) or v
+  end
+  return v
+end
+
 local function apply(aff, a, b)
   if aff == "numeric" then
     return numeric_aff(a), numeric_aff(b)
   elseif aff == "text" then
     return text_aff(a), text_aff(b)
+  elseif aff == "json" then
+    return json_aff(a), json_aff(b)
   end
   return a, b
 end

@@ -223,6 +223,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `string` | TEXT (valid UTF-8 at every entry point) |
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
+| `{ s = text }` with JSON_MT | JSON (its text as written; its tree parsed when needed) |
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
   become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
@@ -236,6 +237,13 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   values end one digit apart from SQLite's, flatql's always the closer to the exact value.
   CAST, the CLI and every file format use it; `tostring` is never used.
 - `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key).
+- JSON (`jsonvalue.lua`, design 13.11): one type, `JSONB` an alias, PostgreSQL's ideas
+  on SQLite's functions. The text is kept (so files are written back as they were); SQL
+  sees a tree and compares, groups and sorts as jsonb does (key order and duplicates
+  ignored, numbers exact at any size, null < string < number < boolean < array <
+  object); text compared with or stored into a JSON column is read as JSON first (JSON
+  affinity); a Lua table parameter is JSON, a JSON result is its text. `->`, `->>` and
+  the JSON functions come in phase 2.
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
 

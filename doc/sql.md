@@ -72,6 +72,7 @@ accepted and changes nothing).
 | contains `BLOB` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
+| `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs |
 | `ANY` or none | anything, as it is | — | — |
 | any other name (`NUMERIC`, `DECIMAL(10,2)`, `DATE`) | INTEGER or REAL | numeric text | other text |
 
@@ -92,6 +93,11 @@ accepted and changes nothing).
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.
 - **Types** are always enforced (above), with more type names than `STRICT` allows.
+- **JSON** is a type (as in PostgreSQL; `JSONB` is the same): a value keeps its text as
+  written, `typeof()` is `'json'`, and comparisons, `GROUP BY`, `DISTINCT`, `UNIQUE` and
+  `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals
+  `'{"b":2,"a":1.0}'`. Text compared with a JSON column is read as JSON. In SQLite JSON
+  is text. The `->` / `->>` operators and the JSON functions come in phase 2.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`), not `sqlite_schema` and `PRAGMA`.
 

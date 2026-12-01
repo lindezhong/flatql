@@ -164,3 +164,61 @@ statement error
 USE nope
 ----
 no such database: nope
+
+# JSON values (design 13.11): kept as written, compared as jsonb.
+onlyif flatql
+statement ok
+CREATE TABLE docs (id INTEGER PRIMARY KEY, meta JSON, tags JSONB)
+
+onlyif flatql
+statement ok
+INSERT INTO docs (meta, tags) VALUES ('{"b": 2, "a": 1.0}', '["x"]'), ('{"a":1,"b":2}', '[]'), ('[1, 2]', NULL), (5, 'true')
+
+onlyif flatql
+query
+SELECT id, meta, typeof(meta), typeof(tags) FROM docs ORDER BY id
+----
+1,{"b": 2, "a": 1.0},'json','json'
+2,{"a":1,"b":2},'json','json'
+3,[1, 2],'json','null'
+4,5,'json','json'
+
+onlyif flatql
+query
+SELECT count(*) FROM docs WHERE meta = '{"a": 1, "b": 2}'
+----
+2
+
+onlyif flatql
+query
+SELECT count(*), min(id) FROM docs GROUP BY meta ORDER BY min(id)
+----
+2,1
+1,3
+1,4
+
+onlyif flatql
+query
+SELECT meta FROM docs WHERE id > 1 ORDER BY meta
+----
+5
+[1, 2]
+{"a":1,"b":2}
+
+onlyif flatql
+statement error
+INSERT INTO docs (meta) VALUES ('{not json')
+----
+cannot store TEXT value in JSON column docs.meta
+
+onlyif flatql
+statement error
+INSERT INTO docs (meta) VALUES (x'00')
+----
+cannot store BLOB value in JSON column docs.meta
+
+onlyif flatql
+query
+SELECT length(meta), meta || '!' FROM docs WHERE id = 3
+----
+6,'[1, 2]!'

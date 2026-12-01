@@ -54,10 +54,15 @@ time it appears, and keeps it.
 | TEXT | a string | a string, which must be valid UTF-8 |
 | BLOB | a string | `flatql.blob(s)` |
 | BOOLEAN | `true` / `false` | `true` / `false` |
+| JSON | its text (a string) | a table (encoded as JSON) |
 
 A row's numbers do not say whether they were INTEGER or REAL:
 `flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"text"`,
 `"blob"`, `"boolean"`, `"null"`), by name or number.
+
+For JSON, `flatql.json_decode(text)` gives Lua tables (null as `flatql.NULL`; arrays and
+objects marked so that `[]` and `{}` stay apart); `flatql.json_array(t)` and
+`flatql.json_object(t)` mark a table for a parameter (an empty table is an array).
 
 Integers are exact up to ±(2⁵³−1) on every Lua (5.1 and LuaJIT have only doubles); a
 result beyond that is a REAL, an integer parameter beyond it an error.

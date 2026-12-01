@@ -18,6 +18,8 @@ local function quote(v)
     return "'" .. v:gsub("'", "''") .. "'"
   elseif t == "blob" then
     return "x'" .. T.hex(v.s):lower() .. "'"
+  elseif t == "json" then
+    return v.s -- as written
   end
   return tostring(v)
 end

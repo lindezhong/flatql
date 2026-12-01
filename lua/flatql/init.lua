@@ -25,6 +25,28 @@ M.real = T.real
 ---A BLOB from a Lua string.
 M.blob = T.blob
 
+---A JSON text as Lua values: objects and arrays as tables (marked so that {} and [] stay
+---apart: flatql.json_array / flatql.json_object), null as flatql.NULL. Raises MISUSE for
+---text that is not JSON.
+---@param text string
+---@return any
+function M.json_decode(text)
+  local tree, err = require("flatql.jsonvalue").parse(text)
+  if not tree then
+    E.raise("MISUSE", "not JSON: %s", tostring(err))
+  end
+  ---@cast tree table
+  return require("flatql.jsonvalue").to_lua(tree, NULL)
+end
+
+---Mark a Lua table as a JSON array or object for parameters (an empty table is an array).
+function M.json_array(t)
+  return setmetatable(t or {}, require("flatql.jsonvalue").ARRAY_MT)
+end
+function M.json_object(t)
+  return setmetatable(t or {}, require("flatql.jsonvalue").OBJECT_MT)
+end
+
 ---@class flatql.Database
 ---@field realm table
 ---@field dbs table

@@ -5,6 +5,7 @@
 --   NULL sentinel  -> NULL            number          -> INTEGER (integral, |n| <= MAXINT)
 --   { n = x } REAL_MT -> REAL         string          -> TEXT
 --   { s = b } BLOB_MT -> BLOB         boolean         -> BOOLEAN (1 / 0 in arithmetic)
+--   { s = text } JSON_MT -> JSON      (design 13.11: its text kept, its tree parsed on use)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -14,6 +15,7 @@ local M = {}
 local floor, ceil, fmod, huge = math.floor, math.ceil, math.fmod, math.huge
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local bigint = require("flatql.bigint")
+local jsonvalue = require("flatql.jsonvalue")
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
 
 ---The largest integer an INTEGER holds: every interpreter flatql runs on has doubles,
@@ -45,7 +47,12 @@ M.BLOB_MT = {
     return "x'" .. M.hex(b.s) .. "'"
   end,
 }
-local REAL_MT, BLOB_MT = M.REAL_MT, M.BLOB_MT
+M.JSON_MT = {
+  __tostring = function(j)
+    return j.s
+  end,
+}
+local REAL_MT, BLOB_MT, JSON_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT
 
 ---A REAL value.
 ---@param x number
@@ -69,8 +76,45 @@ function M.is_blob(v)
   return getmetatable(v) == BLOB_MT
 end
 
----The SQL type of a value: "null", "integer", "real", "text", "blob" or "boolean" (the
----result of typeof(); design 13.10 for "boolean").
+---A JSON value from its text, which must be JSON (JSONC); tree: its parsed form, when known.
+---@param text string
+---@param tree table?
+---@return table
+function M.json(text, tree)
+  return setmetatable({ s = text, tree = tree }, JSON_MT)
+end
+
+function M.is_json(v)
+  return getmetatable(v) == JSON_MT
+end
+
+---A JSON value's tree (jsonvalue.lua), parsed once.
+function M.json_tree(v)
+  local tree = v.tree ---@type table?
+  if not tree then
+    local err
+    tree, err = jsonvalue.parse(v.s)
+    if not tree then
+      error("not JSON: " .. tostring(err), 2)
+    end
+    v.tree = tree
+  end
+  return tree
+end
+
+---A JSON value from text when the text is JSON, else nil (JSON affinity, design 13.11).
+---@param s string
+---@return table?
+function M.parse_json(s)
+  local tree = jsonvalue.parse(s)
+  if tree then
+    return M.json(s, tree)
+  end
+  return nil
+end
+
+---The SQL type of a value: "null", "integer", "real", "text", "blob", "boolean" or "json"
+---(the result of typeof(); design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -89,6 +133,8 @@ function M.typeof(v)
     return "real"
   elseif mt == BLOB_MT then
     return "blob"
+  elseif mt == JSON_MT then
+    return "json"
   end
   error("not a flatql value: " .. tostring(v), 2)
 end
@@ -632,8 +678,12 @@ local function class(v)
     return 2
   elseif v == NULL then
     return 0
-  elseif getmetatable(v) == REAL_MT then
+  end
+  local mt = getmetatable(v)
+  if mt == REAL_MT then
     return 1
+  elseif mt == JSON_MT then
+    return 4
   end
   return 3
 end
@@ -656,6 +706,8 @@ function M.compare(a, b, collate)
     return (collate or M.strcmp)(a --[[@as string]], b --[[@as string]])
   elseif ca == 3 then
     return M.strcmp(a.s, b.s)
+  elseif ca == 4 then
+    return jsonvalue.compare(M.json_tree(a), M.json_tree(b))
   end
   return 0
 end
@@ -677,8 +729,12 @@ function M.key(v)
     return v and 1 or 0
   elseif v == NULL then
     return NULL
-  elseif getmetatable(v) == REAL_MT then
+  end
+  local mt = getmetatable(v)
+  if mt == REAL_MT then
     return v.n
+  elseif mt == JSON_MT then
+    return "\255j" .. jsonvalue.key(M.json_tree(v))
   end
   return "\255b" .. v.s
 end
@@ -717,11 +773,13 @@ end
 ---TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; any other name (NUMERIC, DECIMAL(10,2),
 ---DATE, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no conversion).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
----@return "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+---@return "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"JSON"|"BLOB"|"ANY"
 function M.affinity(name)
   local u = (name or ""):upper():gsub("%s*%(.*$", "")
   if u == "BOOLEAN" or u == "BOOL" then
     return "BOOLEAN"
+  elseif u == "JSON" or u == "JSONB" then
+    return "JSON"
   elseif u == "ANY" or u == "" then
     return "ANY"
   elseif find(u, "INT", 1, true) then
@@ -744,7 +802,7 @@ end
 ---design 7.7 and 13.10 for BOOLEAN): the converted value, or nil when it cannot be.
 ---NULL converts to NULL (NOT NULL is checked elsewhere).
 ---@param v flatql.Value
----@param decl "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"BLOB"|"ANY"
+---@param decl "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"JSON"|"BLOB"|"ANY"
 ---@return flatql.Value?
 function M.coerce(v, decl)
   if v == NULL or decl == "ANY" then
@@ -809,10 +867,24 @@ function M.coerce(v, decl)
     end
     return nil
   elseif decl == "TEXT" then
-    if t == "table" and not real then
-      return nil
+    if t == "table" and not real and getmetatable(v) ~= JSON_MT then
+      return nil -- a BLOB (a JSON value becomes its text)
     end
     return M.totext(v)
+  elseif decl == "JSON" then
+    -- Design 13.11: JSON as it is, text that is JSON, numbers and booleans as JSON scalars.
+    if t == "table" and getmetatable(v) == JSON_MT then
+      return v
+    elseif t == "string" then
+      return M.parse_json(v)
+    elseif t == "number" then
+      return M.json(M.format_integer(v))
+    elseif t == "boolean" then
+      return M.json(v and "true" or "false")
+    elseif real and v.n == v.n and v.n ~= huge and v.n ~= -huge then
+      return M.json(M.format_real(v.n))
+    end
+    return nil
   elseif decl == "BLOB" then
     return (t == "table" and getmetatable(v) == BLOB_MT) and v or nil
   elseif decl == "BOOLEAN" then
@@ -855,8 +927,8 @@ function M.tolua(v)
     local mt = getmetatable(v)
     if mt == REAL_MT then
       return v.n
-    elseif mt == BLOB_MT then
-      return v.s
+    elseif mt == BLOB_MT or mt == JSON_MT then
+      return v.s -- JSON: its text (design 13.7)
     end
   end
   return v
@@ -895,9 +967,15 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if mt == REAL_MT or mt == BLOB_MT then
+    if mt == REAL_MT or mt == BLOB_MT or mt == JSON_MT then
       return v
     end
+    -- Any other table is JSON (design 13.7, 13.11).
+    local text, err = jsonvalue.from_lua(v, NULL)
+    if not text then
+      require("flatql.error").raise("MISUSE", "a table parameter is not JSON: %s", tostring(err))
+    end
+    return M.json(text --[[@as string]])
   end
   require("flatql.error").raise("MISUSE", "cannot bind a Lua %s", t)
   return NULL
