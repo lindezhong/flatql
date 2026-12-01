@@ -10,9 +10,19 @@ SELECT id, title FROM notes WHERE NOT done ORDER BY id;
 -- 1  | write the parser
 ```
 
-A topic that needs data has its database next to its SQL, in `db/`. The tests run every
-example on a copy of that database and compare the results with the comments, so an
-example is always what flatql does. Examples come in the same commit as the feature
+A topic that needs data has its database next to its SQL, in `db/`. The statements of a
+file run in order on one database: a `SELECT` after an `INSERT` sees the new row.
+
+Examples that change data never change the files in this directory (nor what git sees):
+
+- the tests run every example on a temporary copy of its `db/`, compare the results with
+  the comments, and fail if any file under `example/` changed while they ran;
+- to run a topic yourself, `make example TOPIC=basics` copies its `db/` to
+  `deps/example/basics/` (git-ignored, fresh each time) and runs its files there;
+- to only look, open the database read-only: `flatql -readonly example/basics/db` (a write
+  then fails with `READONLY` and no file is created).
+
+So an example is always what flatql does, and running it leaves the repository as it was. Examples come in the same commit as the feature
 they show; until then a topic is listed with the phase that brings it.
 
 | Topic | What it shows | Phase |
