@@ -1,0 +1,145 @@
+-- The parser: statements as S-expressions against golden files (spec/golden/parser/),
+-- errors with their place, and what later phases bring refused with UNSUPPORTED.
+local P = require("flatql.parser")
+local helpers = require("spec.helpers")
+
+local function dump_all(sqls)
+  local out = {}
+  for _, sql in ipairs(sqls) do
+    out[#out + 1] = "-- " .. sql:gsub("\n", " ")
+    for _, s in ipairs(P.parse(sql)) do
+      out[#out + 1] = P.dump(s)
+    end
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+local function err(sql)
+  local ok, e = pcall(P.parse, sql)
+  assert(not ok, "parsed: " .. sql)
+  ---@cast e flatql.Error
+  return ("%s %d:%d %s"):format(e.code, e.line or 0, e.col or 0, e.message)
+end
+
+describe("parser", function()
+  it("parses expressions with SQLite's precedence (golden)", function()
+    helpers.golden(
+      "parser/expressions",
+      dump_all({
+        "SELECT 1 + 2 * 3 - 4 / 5 % 6",
+        "SELECT a OR b AND NOT c = d",
+        "SELECT NOT a = b, -a * b, - - 1, +x",
+        "SELECT a || b || c, a < b = c > d",
+        "SELECT a IS b, a IS NOT b, a IS DISTINCT FROM b, a IS NOT DISTINCT FROM b",
+        "SELECT a ISNULL, a NOTNULL, a NOT NULL, a IS NULL, a IS NOT NULL",
+        "SELECT a BETWEEN 1 AND 2 AND b, a NOT BETWEEN b + 1 AND c * 2",
+        "SELECT a IN (1, 2), a NOT IN (), a IN ('x')",
+        "SELECT a LIKE 'x%', a NOT GLOB '*' , a LIKE b ESCAPE '\\', a REGEXP b",
+        'SELECT a COLLATE nocase = b, x COLLATE "rtrim"',
+        "SELECT count(*), count(DISTINCT a), max(a, b, 3), f()",
+        "SELECT 42, 4_2, 1.5, .5, 1e3, 0x10, 9007199254740991, 9007199254740992, 'it''s', x'00ff', NULL",
+        "SELECT ?, ?, ?5, ?, :a, @b, :a, $c",
+        'SELECT t.a, main.t.a, "q", "t"."a", [b], `c`',
+        "SELECT replace, key, left.x FROM t", -- %fallback and JOIN_KW names
+      })
+    )
+  end)
+
+  it("parses statements (golden)", function()
+    helpers.golden(
+      "parser/statements",
+      dump_all({
+        "SELECT * FROM t",
+        "SELECT DISTINCT t.*, a AS x, b y, c 'z' FROM main.notes AS n WHERE x > 1 GROUP BY a, b HAVING count(*) > 1 ORDER BY 1, a DESC, b ASC NULLS FIRST LIMIT 10 OFFSET 5",
+        "SELECT a FROM t LIMIT 10, 5",
+        "SELECT 1; ;; SELECT 2;",
+        "INSERT INTO t VALUES (1, 'a'), (2, 'b')",
+        "INSERT INTO sales.t (a, b) SELECT a, b FROM u WHERE a > 0",
+        "INSERT INTO t DEFAULT VALUES",
+        "UPDATE t SET a = a + 1, b = 'x' WHERE id = ?",
+        "UPDATE main.t AS x SET a = 1",
+        "DELETE FROM t WHERE a IS NULL",
+        "DELETE FROM t",
+        [[CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            done BOOLEAN DEFAULT false,
+            score REAL DEFAULT -1.5,
+            price DECIMAL(10, 2) DEFAULT (0 + 1),
+            tag VARCHAR(20) COLLATE nocase UNIQUE,
+            CONSTRAINT k UNIQUE (title, tag DESC)
+          ) USING csv WITH (delimiter = ';', header = 1)]],
+        "CREATE TEMP TABLE t (a, b DOUBLE PRECISION, PRIMARY KEY (a, b))",
+        "CREATE TABLE s.t (x) STRICT",
+        "DROP TABLE t",
+        "DROP TABLE IF EXISTS sales.t",
+        "USE sales",
+      })
+    )
+  end)
+
+  it("keeps each statement's text and its number of parameters", function()
+    local s = P.parse("select ?, :a; delete from t where x = ?3")
+    assert.are.equal("select ?, :a", s[1].sql)
+    assert.are.equal(2, s[1].nparams)
+    assert.are.equal("delete from t where x = ?3", s[2].sql)
+    assert.are.equal(3, s[2].nparams)
+  end)
+
+  it("says where the syntax is wrong", function()
+    assert.are.equal('SYNTAX 1:10 near "t": syntax error', err("SELECT * t; FORM"))
+    assert.are.equal('SYNTAX 1:15 near "t": syntax error', err("SELECT a FORM t"))
+    assert.are.equal("SYNTAX 1:9 incomplete input", err("SELECT ("))
+    assert.are.equal('SYNTAX 1:8 near "t": syntax error', err("DELETE t\nWHERE x"))
+    assert.are.equal(
+      "SYNTAX 1:8 hex literal too big: 0x20000000000000",
+      err("SELECT 0x20000000000000")
+    )
+    assert.are.equal("RANGE 1:8 variable number must be between ?1 and ?32766", err("SELECT ?0"))
+    assert.are.equal(
+      'ERROR 1:34 table "t" has more than one primary key',
+      err("CREATE TABLE t (a PRIMARY KEY, b PRIMARY KEY)")
+    )
+  end)
+
+  it("refuses what later phases bring, naming the phase", function()
+    local cases = {
+      { "SELECT * FROM a JOIN b", "joins is not supported yet (phase 2)" },
+      { "SELECT * FROM a, b", "joins is not supported yet (phase 2)" },
+      { "SELECT (SELECT 1)", "subqueries is not supported yet (phase 2)" },
+      { "SELECT a IN (SELECT b FROM t)", "subqueries is not supported yet (phase 2)" },
+      { "SELECT CASE WHEN a THEN 1 END", "CASE is not supported yet (phase 2)" },
+      { "SELECT CAST(a AS TEXT)", "CAST is not supported yet (phase 2)" },
+      {
+        "SELECT a FROM t UNION SELECT b FROM u",
+        "compound queries is not supported yet (phase 2)",
+      },
+      { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
+      { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
+      { "SELECT a -> '$.x'", "JSON operators -> and ->> is not supported yet (phase 3)" },
+      { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
+      { "BEGIN", "transactions is not supported yet (phase 2)" },
+      {
+        "WITH x AS (SELECT 1) SELECT * FROM x",
+        "WITH (common table expressions) is not supported yet (phase 3)",
+      },
+      { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
+      { "CREATE VIEW v AS SELECT 1", "views is not supported yet (phase 2)" },
+      { "CREATE DATABASE sales", "CREATE DATABASE is not supported yet (phase 2)" },
+      { "CREATE EXTENSION x", "extensions is not supported yet (phase 2)" },
+      { "CREATE TABLE t (a CHECK (a > 0))", "CHECK constraints is not supported yet (phase 2)" },
+      { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
+      { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
+      { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },
+      { "ATTACH 'x' AS y", "ATTACH is not supported yet (phase 2)" },
+      { "PRAGMA isolation_level", "PRAGMA is not supported yet (phase 2)" },
+    }
+    for _, c in ipairs(cases) do
+      local ok, e = pcall(P.parse, c[1])
+      assert(not ok, c[1])
+      ---@cast e flatql.Error
+      assert.are.equal("UNSUPPORTED", e.code, c[1])
+      assert.are.equal(c[2], e.message, c[1])
+    end
+  end)
+end)

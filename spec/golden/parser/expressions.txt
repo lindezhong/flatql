@@ -1,0 +1,91 @@
+-- SELECT 1 + 2 * 3 - 4 / 5 % 6
+(select
+  (column (- (+ 1 (* 2 3)) (% (/ 4 5) 6))))
+-- SELECT a OR b AND NOT c = d
+(select
+  (column (OR (col a) (AND (col b) (NOT (= (col c) (col d)))))))
+-- SELECT NOT a = b, -a * b, - - 1, +x
+(select
+  (column (NOT (= (col a) (col b))))
+  (column (* (- (col a)) (col b)))
+  (column (- (- 1)))
+  (column (+ (col x))))
+-- SELECT a || b || c, a < b = c > d
+(select
+  (column (|| (|| (col a) (col b)) (col c)))
+  (column (= (< (col a) (col b)) (> (col c) (col d)))))
+-- SELECT a IS b, a IS NOT b, a IS DISTINCT FROM b, a IS NOT DISTINCT FROM b
+(select
+  (column (is (col a) (col b)))
+  (column (is-not (col a) (col b)))
+  (column (is-distinct-from (col a) (col b)))
+  (column (is-not-distinct-from (col a) (col b))))
+-- SELECT a ISNULL, a NOTNULL, a NOT NULL, a IS NULL, a IS NOT NULL
+(select
+  (column (isnull (col a)))
+  (column (notnull (col a)))
+  (column (notnull (col a)))
+  (column (is (col a) NULL))
+  (column (is-not (col a) NULL)))
+-- SELECT a BETWEEN 1 AND 2 AND b, a NOT BETWEEN b + 1 AND c * 2
+(select
+  (column (AND (between (col a) 1 2) (col b)))
+  (column (not-between (col a) (+ (col b) 1) (* (col c) 2))))
+-- SELECT a IN (1, 2), a NOT IN (), a IN ('x')
+(select
+  (column (in (col a) (1 2)))
+  (column (not-in (col a) ()))
+  (column (in (col a) ('x'))))
+-- SELECT a LIKE 'x%', a NOT GLOB '*' , a LIKE b ESCAPE '\', a REGEXP b
+(select
+  (column (like (col a) 'x%'))
+  (column (not-glob (col a) '*'))
+  (column (like (col a) (col b) escape '\'))
+  (column (regexp (col a) (col b))))
+-- SELECT a COLLATE nocase = b, x COLLATE "rtrim"
+(select
+  (column (= (collate (col a) nocase) (col b)))
+  (column (collate (col x) rtrim)))
+-- SELECT count(*), count(DISTINCT a), max(a, b, 3), f()
+(select
+  (column (count *))
+  (column (count distinct (col a)))
+  (column (max (col a) (col b) 3))
+  (column (f)))
+-- SELECT 42, 4_2, 1.5, .5, 1e3, 0x10, 9007199254740991, 9007199254740992, 'it''s', x'00ff', NULL
+(select
+  (column 42)
+  (column 42)
+  (column 1.5r)
+  (column 0.5r)
+  (column 1000.0r)
+  (column 16)
+  (column 9007199254740991)
+  (column 9007199254740992.0r)
+  (column 'it''s')
+  (column x'00FF')
+  (column NULL))
+-- SELECT ?, ?, ?5, ?, :a, @b, :a, $c
+(select
+  (column (param ? 1))
+  (column (param ? 2))
+  (column (param ?5 5))
+  (column (param ? 6))
+  (column (param :a 7))
+  (column (param @b 8))
+  (column (param :a 7))
+  (column (param $c 9)))
+-- SELECT t.a, main.t.a, "q", "t"."a", [b], `c`
+(select
+  (column (col t.a))
+  (column (col main.t.a))
+  (column (col "q))
+  (column (col "t.a))
+  (column (col b))
+  (column (col c)))
+-- SELECT replace, key, left.x FROM t
+(select
+  (column (col replace))
+  (column (col key))
+  (column (col left.x))
+  (from t))

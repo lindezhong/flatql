@@ -1,0 +1,1225 @@
+-- The parser (ARCHITECTURE.md#a-statement): SQL text to a list of statement ASTs. The
+-- grammar is SQLite's (src/parse.y), hand-written as recursive descent with a Pratt parser
+-- for expressions (parse.y's precedence). What flatql does not support yet is recognized
+-- and refused with UNSUPPORTED, naming the phase that brings it.
+--
+-- Statements (every one has .sql, its text, and .pos / .line):
+--   { kind = "select", distinct, columns, from, where, group_by, having, order_by,
+--     limit, offset }
+--       columns: { { expr = e, alias = name? } | { star = true, table = name? } }
+--       from: { schema?, name, alias? } or nil;  order_by: { { expr, desc, nulls } }
+--   { kind = "insert", schema?, table, columns?, rows? | select? | default_values }
+--   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
+--   { kind = "delete", schema?, table, alias?, where? }
+--   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
+--     unique, using?, with }
+--       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
+--                 default_sql?, collate? };  pk: { order = "ASC"|"DESC"|nil }
+--       primary_key / unique[i]: { columns = { { name, desc, collate } } }
+--   { kind = "drop_table", schema?, name, if_exists }
+--   { kind = "use", name }
+-- Expressions:
+--   literal { value }            param { name, index }       column { schema?, table?,
+--   unary { op, expr }           binary { op, left, right }    name, quoted }
+--   is { left, right, negated, distinct_from }    isnull { expr, negated }
+--   between { expr, low, high, negated }          inlist { expr, list, negated }
+--   like { op, expr, pattern, escape?, negated }   collate { expr, collation }
+--   call { name, args, distinct, star }
+local M = {}
+
+local E = require("flatql.error")
+local T = require("flatql.types")
+local lexer = require("flatql.lexer")
+
+local FALLBACK, JOIN_KW = lexer.FALLBACK, lexer.JOIN_KW
+
+-- parse.y's precedence, lowest first (%left / %right lines 309-320).
+local PREC = {
+  OR = 1,
+  AND = 2,
+  NOT = 3,
+  EQ = 4, -- IS MATCH LIKE_KW BETWEEN IN ISNULL NOTNULL NE EQ
+  CMP = 5, -- GT LE LT GE
+  ESCAPE = 6,
+  BIT = 7, -- BITAND BITOR LSHIFT RSHIFT
+  ADD = 8,
+  MUL = 9,
+  CONCAT = 10, -- CONCAT PTR
+  COLLATE = 11,
+  UNARY = 12, -- BITNOT, unary + -
+}
+
+local BINARY = {
+  ["="] = { PREC.EQ, "=" },
+  ["=="] = { PREC.EQ, "=" },
+  ["!="] = { PREC.EQ, "!=" },
+  ["<>"] = { PREC.EQ, "!=" },
+  ["<"] = { PREC.CMP, "<" },
+  ["<="] = { PREC.CMP, "<=" },
+  [">"] = { PREC.CMP, ">" },
+  [">="] = { PREC.CMP, ">=" },
+  ["+"] = { PREC.ADD, "+" },
+  ["-"] = { PREC.ADD, "-" },
+  ["*"] = { PREC.MUL, "*" },
+  ["/"] = { PREC.MUL, "/" },
+  ["%"] = { PREC.MUL, "%" },
+  ["||"] = { PREC.CONCAT, "||" },
+}
+local BITWISE = { ["&"] = true, ["|"] = true, ["<<"] = true, [">>"] = true }
+
+local LIKE_KW = { LIKE = true, GLOB = true, REGEXP = true, MATCH = true }
+
+-- What a later phase brings, by the keyword that starts it.
+local LATER_STATEMENTS = {
+  WITH = { "WITH (common table expressions)", 3 },
+  BEGIN = { "transactions", 2 },
+  COMMIT = { "transactions", 2 },
+  END = { "transactions", 2 },
+  ROLLBACK = { "transactions", 2 },
+  SAVEPOINT = { "savepoints", 2 },
+  RELEASE = { "savepoints", 2 },
+  ATTACH = { "ATTACH", 2 },
+  DETACH = { "DETACH", 2 },
+  ALTER = { "ALTER TABLE", 3 },
+  PRAGMA = { "PRAGMA", 2 },
+  VACUUM = { "VACUUM", 3 },
+  REINDEX = { "REINDEX", 3 },
+  ANALYZE = { "ANALYZE", 3 },
+  EXPLAIN = { "EXPLAIN", 3 },
+  REPLACE = { "REPLACE INTO", 3 },
+  VALUES = { "VALUES as a statement", 2 },
+}
+
+---Parse SQL text into statements (empty statements between semicolons are skipped).
+---@param sql string
+---@param file string? the name used in errors (default "<sql>")
+---@return table[]
+function M.parse(sql, file)
+  file = file or "<sql>"
+  local toks = lexer.tokenize(sql, file)
+  local i = 1
+  local nvar, varnames = 0, {}
+
+  local function peek(k)
+    return toks[i + (k or 0)]
+  end
+
+  local function fail_at(t, code, msg, ...)
+    E.raise_at(code, { file = file, line = t.line, col = t.col }, msg, ...)
+  end
+
+  local function near(t)
+    if t.type == "eof" then
+      return "incomplete input"
+    end
+    return ('near "%s": syntax error'):format(sql:sub(t.pos, t.stop))
+  end
+
+  local function syntax(t)
+    t = t or peek()
+    fail_at(t, "SYNTAX", near(t))
+  end
+
+  local function later(t, what, phase)
+    fail_at(t, "UNSUPPORTED", "%s is not supported yet (phase %d)", what, phase)
+  end
+
+  local function is_kw(word, k)
+    local t = peek(k)
+    return t.type == "keyword" and t.value == word
+  end
+
+  local function is_op(op, k)
+    local t = peek(k)
+    return t.type == "op" and t.value == op
+  end
+
+  local function accept_kw(word)
+    if is_kw(word) then
+      i = i + 1
+      return true
+    end
+    return false
+  end
+
+  local function accept_op(op)
+    if is_op(op) then
+      i = i + 1
+      return true
+    end
+    return false
+  end
+
+  local function expect_kw(word)
+    if not accept_kw(word) then
+      syntax()
+    end
+  end
+
+  local function expect_op(op)
+    if not accept_op(op) then
+      syntax()
+    end
+  end
+
+  -- A name: an identifier, a %fallback keyword, a JOIN_KW (parse.y: nm ::= idj | STRING),
+  -- and a string where `strings` allows it.
+  local function is_name(k, strings)
+    local t = peek(k)
+    if t.type == "id" then
+      return true
+    elseif t.type == "keyword" then
+      return FALLBACK[t.value] or JOIN_KW[t.value] or false
+    end
+    return strings and t.type == "string" or false
+  end
+
+  local function name(strings)
+    local t = peek()
+    if not is_name(0, strings) then
+      syntax(t)
+    end
+    i = i + 1
+    if t.type == "keyword" then
+      return sql:sub(t.pos, t.stop), nil, t -- a keyword as a name keeps its spelling
+    end
+    return t.value, t.quoted, t
+  end
+
+  -- [schema.]name
+  local function qualified()
+    local a = name(true)
+    if accept_op(".") then
+      return a, (name(true))
+    end
+    return nil, a
+  end
+
+  local parse_expr, parse_select
+
+  local function literal_number(t)
+    local text = t.value
+    if t.type == "float" then
+      return T.real(assert(tonumber(text)))
+    end
+    if text:sub(1, 2):lower() == "0x" then
+      local digits = text:sub(3):gsub("^0+", "")
+      local v = tonumber(digits ~= "" and digits or "0", 16)
+      if #digits > 14 or v > T.MAXINT then
+        fail_at(t, "SYNTAX", "hex literal too big: %s", text) -- expr.c codeInteger
+      end
+      return v
+    end
+    -- A decimal integer beyond the range is a REAL (expr.c codeInteger, design 13.2).
+    local digits = text:gsub("^0+", "")
+    local v = tonumber(digits ~= "" and digits or "0")
+    if #digits > 16 or v > T.MAXINT then
+      return T.real(assert(tonumber(text)))
+    end
+    return v
+  end
+
+  local function variable(t)
+    local z = t.value
+    local index
+    if z == "?" then
+      nvar = nvar + 1
+      index = nvar
+    elseif z:sub(1, 1) == "?" then
+      index = tonumber(z:sub(2))
+      if not index or index < 1 or index > 32766 then
+        fail_at(t, "RANGE", "variable number must be between ?1 and ?32766")
+      end
+      ---@cast index integer
+      if index > nvar then
+        nvar = index
+      end
+    else
+      index = varnames[z]
+      if not index then
+        nvar = nvar + 1
+        index = nvar
+        varnames[z] = index
+      end
+    end
+    return { kind = "param", name = z, index = index }
+  end
+
+  local function expr_list(stop)
+    local list = {}
+    if is_op(stop) then
+      return list
+    end
+    repeat
+      list[#list + 1] = parse_expr()
+    until not accept_op(",")
+    return list
+  end
+
+  -- A function call after its name: f(args), f(DISTINCT x), count(*).
+  local function call(fname, t)
+    expect_op("(")
+    local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
+    if accept_op("*") then
+      node.star = true
+    else
+      if accept_kw("DISTINCT") then
+        node.distinct = true
+      else
+        accept_kw("ALL")
+      end
+      node.args = expr_list(")")
+      if is_kw("ORDER") then
+        later(peek(), "ORDER BY in a function's arguments", 2)
+      end
+    end
+    expect_op(")")
+    if is_kw("FILTER") or is_kw("OVER") then
+      later(peek(), "window functions and FILTER", 3)
+    elseif is_kw("WITHIN") then
+      later(peek(), "WITHIN GROUP", 3)
+    end
+    node.line, node.col = t.line, t.col
+    return node
+  end
+
+  -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
+  local function prefix()
+    local t = peek()
+    if t.type == "integer" or t.type == "float" then
+      i = i + 1
+      return { kind = "literal", value = literal_number(t) }
+    elseif t.type == "string" then
+      i = i + 1
+      return { kind = "literal", value = t.value }
+    elseif t.type == "blob" then
+      i = i + 1
+      return { kind = "literal", value = T.blob(t.value) }
+    elseif t.type == "variable" then
+      i = i + 1
+      return variable(t)
+    elseif t.type == "op" then
+      if t.value == "(" then
+        i = i + 1
+        if is_kw("SELECT") or is_kw("WITH") or is_kw("VALUES") then
+          later(peek(), "subqueries", 2)
+        end
+        local e = parse_expr()
+        if is_op(",") then
+          later(peek(), "row values", 2)
+        end
+        expect_op(")")
+        return e
+      elseif t.value == "-" or t.value == "+" then
+        i = i + 1
+        return { kind = "unary", op = t.value, expr = parse_expr(PREC.UNARY) }
+      elseif t.value == "~" then
+        later(t, "bitwise operators", 3)
+      end
+      syntax(t)
+    elseif t.type == "keyword" then
+      local kw = t.value
+      if kw == "NULL" then
+        i = i + 1
+        return { kind = "literal", value = T.NULL }
+      elseif kw == "NOT" then
+        i = i + 1
+        if is_kw("EXISTS") then
+          later(peek(), "EXISTS", 2)
+        end
+        return { kind = "unary", op = "NOT", expr = parse_expr(PREC.NOT) }
+      elseif kw == "CASE" then
+        later(t, "CASE", 2)
+      elseif kw == "CAST" and is_op("(", 1) then
+        later(t, "CAST", 2)
+      elseif kw == "EXISTS" then
+        later(t, "EXISTS", 2)
+      elseif kw == "RAISE" then
+        later(t, "RAISE (triggers)", 3)
+      elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
+        later(t, kw, 2)
+      end
+    end
+    if is_name(0, false) then
+      local n1, q1 = name(false)
+      if is_op("(") then
+        return call(n1, t)
+      end
+      if accept_op(".") then
+        if is_op("*") then
+          syntax(peek())
+        end
+        local n2, q2 = name(true)
+        if accept_op(".") then
+          local n3, q3 = name(true)
+          return { kind = "column", schema = n1, table = n2, name = n3, quoted = q3 }
+        end
+        return { kind = "column", table = n1, name = n2, quoted = q2 }
+      end
+      return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col }
+    end
+    syntax(t)
+  end
+
+  -- x [NOT] IN ( list ): the list (a subquery or a table is phase 2).
+  local function in_list(left, negated)
+    if not is_op("(") then
+      later(peek(), "IN with a table name", 2)
+    end
+    i = i + 1
+    if is_kw("SELECT") or is_kw("WITH") or is_kw("VALUES") then
+      later(peek(), "subqueries", 2)
+    end
+    local list = expr_list(")")
+    expect_op(")")
+    return { kind = "inlist", expr = left, list = list, negated = negated }
+  end
+
+  -- Infix and postfix operators of precedence >= min (Pratt).
+  function parse_expr(min)
+    min = min or 0
+    local left = prefix()
+    while true do
+      local t = peek()
+      local v = t.value
+      if t.type == "op" and BINARY[v] then
+        local p, op = BINARY[v][1], BINARY[v][2]
+        if p < min then
+          break
+        end
+        i = i + 1
+        left = { kind = "binary", op = op, left = left, right = parse_expr(p + 1) }
+      elseif t.type == "op" and BITWISE[v] then
+        if PREC.BIT < min then
+          break
+        end
+        later(t, "bitwise operators", 3)
+      elseif t.type == "op" and (v == "->" or v == "->>") then
+        if PREC.CONCAT < min then
+          break
+        end
+        later(t, "JSON operators -> and ->>", 3)
+      elseif t.type == "keyword" then
+        local kw = v
+        if kw == "OR" or kw == "AND" then
+          local p = PREC[kw]
+          if p < min then
+            break
+          end
+          i = i + 1
+          left = { kind = "binary", op = kw, left = left, right = parse_expr(p + 1) }
+        elseif kw == "COLLATE" then
+          if PREC.COLLATE < min then
+            break
+          end
+          i = i + 1
+          left = { kind = "collate", expr = left, collation = (name(true)) }
+        elseif PREC.EQ < min then
+          break
+        elseif kw == "IS" then
+          i = i + 1
+          local negated = accept_kw("NOT")
+          local distinct = false
+          if accept_kw("DISTINCT") then
+            expect_kw("FROM")
+            distinct = true
+          end
+          local right = parse_expr(PREC.EQ + 1)
+          left =
+            { kind = "is", left = left, right = right, negated = negated, distinct_from = distinct }
+        elseif kw == "ISNULL" or kw == "NOTNULL" then
+          i = i + 1
+          left = { kind = "isnull", expr = left, negated = kw == "NOTNULL" }
+        elseif kw == "NOT" and is_kw("NULL", 1) then
+          i = i + 2
+          left = { kind = "isnull", expr = left, negated = true }
+        elseif kw == "NOT" or kw == "IN" or kw == "BETWEEN" or LIKE_KW[kw] then
+          local negated = false
+          if kw == "NOT" then
+            local nxt = peek(1)
+            if
+              not (
+                nxt.type == "keyword"
+                and (nxt.value == "IN" or nxt.value == "BETWEEN" or LIKE_KW[nxt.value])
+              )
+            then
+              break
+            end
+            i, negated, kw = i + 1, true, nxt.value
+          end
+          i = i + 1
+          if kw == "IN" then
+            left = in_list(left, negated)
+          elseif kw == "BETWEEN" then
+            local low = parse_expr(PREC.EQ + 1)
+            expect_kw("AND")
+            local high = parse_expr(PREC.EQ + 1)
+            left = { kind = "between", expr = left, low = low, high = high, negated = negated }
+          else
+            local pattern = parse_expr(PREC.EQ + 1)
+            local escape
+            if accept_kw("ESCAPE") then
+              escape = parse_expr(PREC.ESCAPE)
+            end
+            left = {
+              kind = "like",
+              op = kw,
+              expr = left,
+              pattern = pattern,
+              escape = escape,
+              negated = negated,
+            }
+          end
+        else
+          break
+        end
+      else
+        break
+      end
+    end
+    return left
+  end
+
+  -- SELECT ... (a single table, phase 1).
+  function parse_select()
+    local start = peek()
+    expect_kw("SELECT")
+    local s = { kind = "select", distinct = false, columns = {} }
+    if accept_kw("DISTINCT") then
+      s.distinct = true
+    else
+      accept_kw("ALL")
+    end
+    repeat
+      if accept_op("*") then
+        s.columns[#s.columns + 1] = { star = true }
+      elseif is_name() and is_op(".", 1) and is_op("*", 2) then
+        local tname = name()
+        i = i + 2
+        s.columns[#s.columns + 1] = { star = true, table = tname }
+      else
+        local e = parse_expr()
+        local alias
+        if accept_kw("AS") then
+          alias = name(true)
+        elseif is_name(0, true) and not is_kw("FROM") then
+          alias = name(true)
+        end
+        s.columns[#s.columns + 1] = { expr = e, alias = alias }
+      end
+    until not accept_op(",")
+    if accept_kw("FROM") then
+      if is_op("(") then
+        later(peek(), "subqueries in FROM", 2)
+      end
+      local schema, tname = qualified()
+      if is_op("(") then
+        later(peek(), "table-valued functions", 3)
+      end
+      local alias
+      if accept_kw("AS") then
+        alias = name(true)
+      elseif is_name(0, true) and not JOIN_KW[peek().value] then
+        alias = name(true)
+      end
+      s.from = { schema = schema, name = tname, alias = alias }
+      if is_op(",") or is_kw("JOIN") or (peek().type == "keyword" and JOIN_KW[peek().value]) then
+        later(peek(), "joins", 2)
+      end
+      if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
+        later(peek(), "INDEXED BY", 3)
+      end
+    end
+    if accept_kw("WHERE") then
+      s.where = parse_expr()
+    end
+    if accept_kw("GROUP") then
+      expect_kw("BY")
+      s.group_by = {}
+      repeat
+        s.group_by[#s.group_by + 1] = parse_expr()
+      until not accept_op(",")
+      if accept_kw("HAVING") then
+        s.having = parse_expr()
+      end
+    elseif accept_kw("HAVING") then
+      s.having = parse_expr()
+    end
+    if is_kw("WINDOW") then
+      later(peek(), "window functions", 3)
+    end
+    if is_kw("UNION") or is_kw("INTERSECT") or is_kw("EXCEPT") then
+      later(peek(), "compound queries", 2)
+    end
+    if accept_kw("ORDER") then
+      expect_kw("BY")
+      s.order_by = {}
+      repeat
+        local term = { expr = parse_expr() }
+        if accept_kw("ASC") then
+          term.desc = false
+        elseif accept_kw("DESC") then
+          term.desc = true
+        end
+        if accept_kw("NULLS") then
+          if accept_kw("FIRST") then
+            term.nulls = "first"
+          else
+            expect_kw("LAST")
+            term.nulls = "last"
+          end
+        end
+        s.order_by[#s.order_by + 1] = term
+      until not accept_op(",")
+    end
+    if accept_kw("LIMIT") then
+      local a = parse_expr()
+      if accept_kw("OFFSET") then
+        s.limit, s.offset = a, parse_expr()
+      elseif accept_op(",") then
+        s.offset, s.limit = a, parse_expr() -- LIMIT x, y is LIMIT y OFFSET x
+      else
+        s.limit = a
+      end
+    end
+    s.line, s.col = start.line, start.col
+    return s
+  end
+
+  local function parse_insert()
+    expect_kw("INSERT")
+    if accept_kw("OR") then
+      later(toks[i - 1], "INSERT OR ...", 3)
+    end
+    expect_kw("INTO")
+    local schema, tname = qualified()
+    local s = { kind = "insert", schema = schema, table = tname }
+    if is_kw("AS") then
+      later(peek(), "INSERT ... AS (upsert)", 3)
+    end
+    if accept_op("(") then
+      s.columns = {}
+      repeat
+        s.columns[#s.columns + 1] = (name(true))
+      until not accept_op(",")
+      expect_op(")")
+    end
+    if accept_kw("DEFAULT") then
+      expect_kw("VALUES")
+      s.default_values = true
+    elseif accept_kw("VALUES") then
+      s.rows = {}
+      repeat
+        expect_op("(")
+        s.rows[#s.rows + 1] = expr_list(")")
+        expect_op(")")
+      until not accept_op(",")
+    elseif is_kw("SELECT") then
+      s.select = parse_select()
+    elseif is_kw("WITH") then
+      later(peek(), "WITH (common table expressions)", 3)
+    else
+      syntax()
+    end
+    if is_kw("ON") then
+      later(peek(), "upsert (ON CONFLICT)", 3)
+    elseif is_kw("RETURNING") then
+      later(peek(), "RETURNING", 3)
+    end
+    return s
+  end
+
+  local function parse_update()
+    expect_kw("UPDATE")
+    if accept_kw("OR") then
+      later(toks[i - 1], "UPDATE OR ...", 3)
+    end
+    local schema, tname = qualified()
+    local s = { kind = "update", schema = schema, table = tname, set = {} }
+    if accept_kw("AS") then
+      s.alias = name(true)
+    elseif is_name() and not is_kw("SET") then
+      s.alias = name()
+    end
+    expect_kw("SET")
+    repeat
+      if is_op("(") then
+        later(peek(), "SET (columns) = (values)", 2)
+      end
+      local column = name(true)
+      expect_op("=")
+      s.set[#s.set + 1] = { column = column, expr = parse_expr() }
+    until not accept_op(",")
+    if is_kw("FROM") then
+      later(peek(), "UPDATE ... FROM", 3)
+    end
+    if accept_kw("WHERE") then
+      s.where = parse_expr()
+    end
+    if is_kw("RETURNING") then
+      later(peek(), "RETURNING", 3)
+    elseif is_kw("ORDER") or is_kw("LIMIT") then
+      later(peek(), "UPDATE ... ORDER BY / LIMIT", 3)
+    end
+    return s
+  end
+
+  local function parse_delete()
+    expect_kw("DELETE")
+    expect_kw("FROM")
+    local schema, tname = qualified()
+    local s = { kind = "delete", schema = schema, table = tname }
+    if accept_kw("AS") then
+      s.alias = name(true)
+    elseif is_name() and not is_kw("WHERE") then
+      s.alias = name()
+    end
+    if accept_kw("WHERE") then
+      s.where = parse_expr()
+    end
+    if is_kw("RETURNING") then
+      later(peek(), "RETURNING", 3)
+    elseif is_kw("ORDER") or is_kw("LIMIT") then
+      later(peek(), "DELETE ... ORDER BY / LIMIT", 3)
+    end
+    return s
+  end
+
+  -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
+  -- (parse.y typetoken).
+  local function type_name()
+    local words = {}
+    while is_name(0, true) and not (is_kw("GENERATED") and is_kw("ALWAYS", 1)) do
+      words[#words + 1] = (name(true))
+    end
+    if #words == 0 then
+      return nil
+    end
+    local text = table.concat(words, " ")
+    if accept_op("(") then
+      local args = {}
+      repeat
+        local sign = ""
+        if accept_op("-") then
+          sign = "-"
+        else
+          accept_op("+")
+        end
+        local t = peek()
+        if t.type ~= "integer" and t.type ~= "float" and not is_name() then
+          syntax(t)
+        end
+        i = i + 1
+        args[#args + 1] = sign .. t.value
+      until not accept_op(",")
+      expect_op(")")
+      text = text .. "(" .. table.concat(args, ",") .. ")"
+    end
+    return text
+  end
+
+  -- An indexed-column list: ( name [COLLATE c] [ASC|DESC], ... ) (parse.y sortlist).
+  local function key_columns()
+    expect_op("(")
+    local cols = {}
+    repeat
+      local c = { name = (name(true)) }
+      if accept_kw("COLLATE") then
+        c.collate = name(true)
+      end
+      if accept_kw("ASC") then
+        c.desc = false
+      elseif accept_kw("DESC") then
+        c.desc = true
+      end
+      cols[#cols + 1] = c
+    until not accept_op(",")
+    if is_kw("AUTOINCREMENT") then
+      later(peek(), "AUTOINCREMENT in a table constraint", 3)
+    end
+    expect_op(")")
+    return cols
+  end
+
+  local function no_conflict_clause()
+    if is_kw("ON") and is_kw("CONFLICT", 1) then
+      later(peek(), "ON CONFLICT clauses", 3)
+    end
+  end
+
+  local function parse_create_table(start, temp)
+    local s = { kind = "create_table", temp = temp, columns = {}, unique = {}, with = {} }
+    if accept_kw("IF") then
+      expect_kw("NOT")
+      expect_kw("EXISTS")
+      s.if_not_exists = true
+    end
+    s.schema, s.name = qualified()
+    if is_kw("AS") then
+      later(peek(), "CREATE TABLE ... AS SELECT", 3)
+    end
+    expect_op("(")
+    local in_tcons = false
+    repeat
+      if accept_kw("CONSTRAINT") then
+        name(true) -- the constraint's name: recorded nowhere, as SQLite
+      end
+      if is_kw("PRIMARY") or is_kw("UNIQUE") or is_kw("CHECK") or is_kw("FOREIGN") then
+        in_tcons = true
+        local t = peek()
+        if accept_kw("PRIMARY") then
+          expect_kw("KEY")
+          if s.primary_key then
+            fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
+          end
+          s.primary_key = { columns = key_columns() }
+          no_conflict_clause()
+        elseif accept_kw("UNIQUE") then
+          s.unique[#s.unique + 1] = { columns = key_columns() }
+          no_conflict_clause()
+        elseif is_kw("CHECK") then
+          later(t, "CHECK constraints", 2)
+        else
+          later(t, "foreign keys", 3)
+        end
+      elseif in_tcons then
+        syntax()
+      else
+        local c = { notnull = false, unique = false, autoincrement = false }
+        local nt
+        c.name, c.quoted, nt = name(true)
+        c.line, c.col = nt.line, nt.col
+        c.type = type_name()
+        while true do
+          local t = peek()
+          if accept_kw("CONSTRAINT") then
+            name(true)
+          elseif accept_kw("NOT") then
+            expect_kw("NULL")
+            no_conflict_clause()
+            c.notnull = true
+          elseif accept_kw("NULL") then
+            no_conflict_clause()
+          elseif accept_kw("PRIMARY") then
+            expect_kw("KEY")
+            if c.pk or s.primary_key then
+              fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
+            end
+            c.pk = {}
+            if accept_kw("ASC") then
+              c.pk.order = "ASC"
+            elseif accept_kw("DESC") then
+              c.pk.order = "DESC"
+            end
+            no_conflict_clause()
+            if accept_kw("AUTOINCREMENT") then
+              c.autoincrement = true
+            end
+            s.primary_key = { columns = { { name = c.name, desc = c.pk.order == "DESC" } } }
+          elseif accept_kw("UNIQUE") then
+            no_conflict_clause()
+            c.unique = true
+            s.unique[#s.unique + 1] = { columns = { { name = c.name } } }
+          elseif accept_kw("DEFAULT") then
+            local from = peek()
+            if accept_op("(") then
+              c.default = parse_expr()
+              expect_op(")")
+            elseif is_op("-") or is_op("+") then
+              local sign = peek().value
+              i = i + 1
+              local lit = prefix()
+              if lit.kind ~= "literal" then
+                syntax(from)
+              end
+              c.default = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
+            elseif is_name() and not is_op("(", 1) then
+              -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
+              local v = name()
+              c.default = { kind = "literal", value = v, bare = true }
+            else
+              local lit = prefix()
+              if lit.kind ~= "literal" then
+                syntax(from)
+              end
+              c.default = lit
+            end
+            c.default_sql = sql:sub(from.pos, toks[i - 1].stop)
+          elseif accept_kw("COLLATE") then
+            c.collate = name(true)
+          elseif is_kw("CHECK") then
+            later(t, "CHECK constraints", 2)
+          elseif is_kw("REFERENCES") then
+            later(t, "foreign keys", 3)
+          elseif is_kw("GENERATED") or is_kw("AS") then
+            later(t, "generated columns", 3)
+          else
+            break
+          end
+        end
+        s.columns[#s.columns + 1] = c
+      end
+    until not accept_op(",")
+    expect_op(")")
+    -- Table options: SQLite's (STRICT, WITHOUT ROWID) and flatql's (USING, WITH).
+    while true do
+      if accept_kw("USING") then
+        s.using = name(true)
+      elseif accept_kw("WITH") then
+        expect_op("(")
+        repeat
+          local k = name(true)
+          expect_op("=")
+          local t = peek()
+          local v
+          if t.type == "string" or t.type == "integer" or t.type == "float" then
+            i = i + 1
+            v = t.value
+          elseif is_name() then
+            v = name()
+          else
+            syntax(t)
+          end
+          s.with[#s.with + 1] = { key = k, value = v }
+        until not accept_op(",")
+        expect_op(")")
+      elseif is_kw("WITHOUT") then
+        later(peek(), "WITHOUT ROWID", 3)
+      elseif is_name() and peek().value:upper() == "STRICT" then
+        i = i + 1 -- declared tables are always strict in flatql
+      else
+        break
+      end
+      accept_op(",")
+    end
+    s.line, s.col = start.line, start.col
+    return s
+  end
+
+  local function parse_create()
+    local start = peek()
+    expect_kw("CREATE")
+    local temp = accept_kw("TEMP") or accept_kw("TEMPORARY")
+    if accept_kw("TABLE") then
+      return parse_create_table(start, temp)
+    end
+    local t = peek()
+    if is_kw("VIRTUAL") then
+      later(t, "virtual tables", 3)
+    elseif is_kw("INDEX") or is_kw("UNIQUE") then
+      later(t, "CREATE INDEX", 3)
+    elseif is_kw("VIEW") then
+      later(t, "views", 2)
+    elseif is_kw("TRIGGER") then
+      later(t, "triggers", 3)
+    elseif is_kw("DATABASE") then
+      later(t, "CREATE DATABASE", 2)
+    elseif t.type == "id" and t.value:upper() == "EXTENSION" then
+      later(t, "extensions", 2)
+    end
+    syntax(t)
+  end
+
+  local function parse_drop()
+    expect_kw("DROP")
+    if accept_kw("TABLE") then
+      local s = { kind = "drop_table" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.schema, s.name = qualified()
+      return s
+    end
+    local t = peek()
+    if is_kw("INDEX") then
+      later(t, "DROP INDEX", 3)
+    elseif is_kw("VIEW") then
+      later(t, "views", 2)
+    elseif is_kw("TRIGGER") then
+      later(t, "triggers", 3)
+    elseif is_kw("DATABASE") then
+      later(t, "DROP DATABASE", 2)
+    elseif t.type == "id" and t.value:upper() == "EXTENSION" then
+      later(t, "extensions", 2)
+    end
+    syntax(t)
+  end
+
+  local function parse_statement()
+    local t = peek()
+    if t.type == "keyword" then
+      local kw = t.value
+      if kw == "SELECT" then
+        return parse_select()
+      elseif kw == "INSERT" then
+        return parse_insert()
+      elseif kw == "UPDATE" then
+        return parse_update()
+      elseif kw == "DELETE" then
+        return parse_delete()
+      elseif kw == "CREATE" then
+        return parse_create()
+      elseif kw == "DROP" then
+        return parse_drop()
+      elseif LATER_STATEMENTS[kw] then
+        later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
+      end
+    elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
+      i = i + 1
+      return { kind = "use", name = (name(true)) }
+    end
+    syntax(t)
+  end
+
+  local statements = {}
+  while peek().type ~= "eof" do
+    if not accept_op(";") then
+      local first = peek()
+      nvar, varnames = 0, {}
+      local s = parse_statement()
+      local t = peek()
+      if t.type ~= "eof" and not is_op(";") then
+        syntax(t)
+      end
+      s.pos, s.line = first.pos, first.line
+      s.sql = sql:sub(first.pos, toks[i - 1].stop)
+      s.nparams = nvar
+      statements[#statements + 1] = s
+    end
+  end
+  return statements
+end
+
+-- AST dumps --------------------------------------------------------------------------
+
+local function dump_value(v)
+  local t = T.typeof(v)
+  if t == "null" then
+    return "NULL"
+  elseif t == "integer" then
+    return T.format_integer(v)
+  elseif t == "real" then
+    return T.format_real(v.n) .. "r"
+  elseif t == "text" then
+    return "'" .. v:gsub("'", "''") .. "'"
+  elseif t == "blob" then
+    return "x'" .. T.hex(v.s) .. "'"
+  end
+  return tostring(v)
+end
+
+local dump_expr
+
+local function dump_list(list)
+  local out = {}
+  for k, e in ipairs(list) do
+    out[k] = dump_expr(e)
+  end
+  return table.concat(out, " ")
+end
+
+function dump_expr(e)
+  local k = e.kind
+  if k == "literal" then
+    return dump_value(e.value)
+  elseif k == "param" then
+    return ("(param %s %d)"):format(e.name, e.index)
+  elseif k == "column" then
+    local parts = {}
+    for _, part in ipairs({ e.schema or false, e.table or false, e.name }) do
+      if part then
+        parts[#parts + 1] = part
+      end
+    end
+    return "(col " .. (e.quoted == '"' and '"' or "") .. table.concat(parts, ".") .. ")"
+  elseif k == "unary" then
+    return ("(%s %s)"):format(e.op, dump_expr(e.expr))
+  elseif k == "binary" then
+    return ("(%s %s %s)"):format(e.op, dump_expr(e.left), dump_expr(e.right))
+  elseif k == "is" then
+    local op = (e.negated and "is-not" or "is") .. (e.distinct_from and "-distinct-from" or "")
+    if e.distinct_from then
+      op = e.negated and "is-not-distinct-from" or "is-distinct-from"
+    end
+    return ("(%s %s %s)"):format(op, dump_expr(e.left), dump_expr(e.right))
+  elseif k == "isnull" then
+    return ("(%s %s)"):format(e.negated and "notnull" or "isnull", dump_expr(e.expr))
+  elseif k == "between" then
+    return ("(%sbetween %s %s %s)"):format(
+      e.negated and "not-" or "",
+      dump_expr(e.expr),
+      dump_expr(e.low),
+      dump_expr(e.high)
+    )
+  elseif k == "inlist" then
+    return ("(%sin %s (%s))"):format(
+      e.negated and "not-" or "",
+      dump_expr(e.expr),
+      dump_list(e.list)
+    )
+  elseif k == "like" then
+    return ("(%s%s %s %s%s)"):format(
+      e.negated and "not-" or "",
+      e.op:lower(),
+      dump_expr(e.expr),
+      dump_expr(e.pattern),
+      e.escape and (" escape " .. dump_expr(e.escape)) or ""
+    )
+  elseif k == "collate" then
+    return ("(collate %s %s)"):format(dump_expr(e.expr), e.collation)
+  elseif k == "call" then
+    local args = e.star and "*" or dump_list(e.args)
+    return ("(%s%s%s)"):format(
+      e.name,
+      e.distinct and " distinct" or "",
+      args ~= "" and (" " .. args) or ""
+    )
+  end
+  error("unknown expression " .. tostring(k))
+end
+M.dump_expr = dump_expr
+
+local function q(schema, name)
+  return (schema and (schema .. ".") or "") .. name
+end
+
+---A statement as an S-expression, one clause per line (the parser's golden files).
+---@param s table
+---@return string
+function M.dump(s)
+  local lines = {}
+  local function add(fmt, ...)
+    lines[#lines + 1] = "  " .. fmt:format(...)
+  end
+  local k = s.kind
+  if k == "select" then
+    lines[1] = "(select" .. (s.distinct and " distinct" or "")
+    for _, c in ipairs(s.columns) do
+      if c.star then
+        add(c.table and ("(* " .. c.table .. ")") or "(*)")
+      else
+        add("(column %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
+      end
+    end
+    if s.from then
+      add(
+        "(from %s%s)",
+        q(s.from.schema, s.from.name),
+        s.from.alias and (" as " .. s.from.alias) or ""
+      )
+    end
+    if s.where then
+      add("(where %s)", dump_expr(s.where))
+    end
+    if s.group_by then
+      add("(group-by %s)", dump_list(s.group_by))
+    end
+    if s.having then
+      add("(having %s)", dump_expr(s.having))
+    end
+    for _, o in ipairs(s.order_by or {}) do
+      add(
+        "(order-by %s%s%s)",
+        dump_expr(o.expr),
+        o.desc == nil and "" or (o.desc and " desc" or " asc"),
+        o.nulls and (" nulls-" .. o.nulls) or ""
+      )
+    end
+    if s.limit then
+      add("(limit %s)", dump_expr(s.limit))
+    end
+    if s.offset then
+      add("(offset %s)", dump_expr(s.offset))
+    end
+  elseif k == "insert" then
+    lines[1] = "(insert " .. q(s.schema, s.table)
+    if s.columns then
+      add("(columns %s)", table.concat(s.columns, " "))
+    end
+    for _, row in ipairs(s.rows or {}) do
+      add("(values %s)", dump_list(row))
+    end
+    if s.default_values then
+      add("(default-values)")
+    end
+    if s.select then
+      for line in M.dump(s.select):gmatch("[^\n]+") do
+        lines[#lines + 1] = "  " .. line
+      end
+    end
+  elseif k == "update" then
+    lines[1] = "(update " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
+    for _, a in ipairs(s.set) do
+      add("(set %s %s)", a.column, dump_expr(a.expr))
+    end
+    if s.where then
+      add("(where %s)", dump_expr(s.where))
+    end
+  elseif k == "delete" then
+    lines[1] = "(delete " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
+    if s.where then
+      add("(where %s)", dump_expr(s.where))
+    end
+  elseif k == "create_table" then
+    lines[1] = ("(create-table%s%s %s"):format(
+      s.temp and " temp" or "",
+      s.if_not_exists and " if-not-exists" or "",
+      q(s.schema, s.name)
+    )
+    for _, c in ipairs(s.columns) do
+      local f = { c.name }
+      if c.type then
+        f[#f + 1] = "type=" .. c.type
+      end
+      if c.pk then
+        f[#f + 1] = "pk" .. (c.pk.order and ("-" .. c.pk.order:lower()) or "")
+      end
+      if c.autoincrement then
+        f[#f + 1] = "autoincrement"
+      end
+      if c.notnull then
+        f[#f + 1] = "not-null"
+      end
+      if c.unique then
+        f[#f + 1] = "unique"
+      end
+      if c.collate then
+        f[#f + 1] = "collate=" .. c.collate
+      end
+      if c.default then
+        f[#f + 1] = "default=" .. dump_expr(c.default) .. " [" .. c.default_sql .. "]"
+      end
+      add("(column %s)", table.concat(f, " "))
+    end
+    local function keys(cols)
+      local out = {}
+      for n, c in ipairs(cols) do
+        out[n] = c.name
+          .. (c.desc and " desc" or "")
+          .. (c.collate and (" collate " .. c.collate) or "")
+      end
+      return table.concat(out, ", ")
+    end
+    if s.primary_key then
+      add("(primary-key %s)", keys(s.primary_key.columns))
+    end
+    for _, u in ipairs(s.unique) do
+      add("(unique %s)", keys(u.columns))
+    end
+    if s.using then
+      add("(using %s)", s.using)
+    end
+    for _, w in ipairs(s.with) do
+      add("(with %s %s)", w.key, w.value)
+    end
+  elseif k == "drop_table" then
+    lines[1] = "(drop-table" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
+  elseif k == "use" then
+    lines[1] = "(use " .. s.name
+  end
+  lines[#lines] = lines[#lines] .. ")"
+  return table.concat(lines, "\n")
+end
+
+return M

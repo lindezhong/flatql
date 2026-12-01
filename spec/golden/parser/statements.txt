@@ -1,0 +1,86 @@
+-- SELECT * FROM t
+(select
+  (*)
+  (from t))
+-- SELECT DISTINCT t.*, a AS x, b y, c 'z' FROM main.notes AS n WHERE x > 1 GROUP BY a, b HAVING count(*) > 1 ORDER BY 1, a DESC, b ASC NULLS FIRST LIMIT 10 OFFSET 5
+(select distinct
+  (* t)
+  (column (col a) as x)
+  (column (col b) as y)
+  (column (col c) as z)
+  (from main.notes as n)
+  (where (> (col x) 1))
+  (group-by (col a) (col b))
+  (having (> (count *) 1))
+  (order-by 1)
+  (order-by (col a) desc)
+  (order-by (col b) asc nulls-first)
+  (limit 10)
+  (offset 5))
+-- SELECT a FROM t LIMIT 10, 5
+(select
+  (column (col a))
+  (from t)
+  (limit 5)
+  (offset 10))
+-- SELECT 1; ;; SELECT 2;
+(select
+  (column 1))
+(select
+  (column 2))
+-- INSERT INTO t VALUES (1, 'a'), (2, 'b')
+(insert t
+  (values 1 'a')
+  (values 2 'b'))
+-- INSERT INTO sales.t (a, b) SELECT a, b FROM u WHERE a > 0
+(insert sales.t
+  (columns a b)
+  (select
+    (column (col a))
+    (column (col b))
+    (from u)
+    (where (> (col a) 0))))
+-- INSERT INTO t DEFAULT VALUES
+(insert t
+  (default-values))
+-- UPDATE t SET a = a + 1, b = 'x' WHERE id = ?
+(update t
+  (set a (+ (col a) 1))
+  (set b 'x')
+  (where (= (col id) (param ? 1))))
+-- UPDATE main.t AS x SET a = 1
+(update main.t as x
+  (set a 1))
+-- DELETE FROM t WHERE a IS NULL
+(delete t
+  (where (is (col a) NULL)))
+-- DELETE FROM t
+(delete t)
+-- CREATE TABLE IF NOT EXISTS notes (             id INTEGER PRIMARY KEY AUTOINCREMENT,             title TEXT NOT NULL,             done BOOLEAN DEFAULT false,             score REAL DEFAULT -1.5,             price DECIMAL(10, 2) DEFAULT (0 + 1),             tag VARCHAR(20) COLLATE nocase UNIQUE,             CONSTRAINT k UNIQUE (title, tag DESC)           ) USING csv WITH (delimiter = ';', header = 1)
+(create-table if-not-exists notes
+  (column id type=INTEGER pk autoincrement)
+  (column title type=TEXT not-null)
+  (column done type=BOOLEAN default='false' [false])
+  (column score type=REAL default=(- 1.5r) [-1.5])
+  (column price type=DECIMAL(10,2) default=(+ 0 1) [(0 + 1)])
+  (column tag type=VARCHAR(20) unique collate=nocase)
+  (primary-key id)
+  (unique tag)
+  (unique title, tag desc)
+  (using csv)
+  (with delimiter ;)
+  (with header 1))
+-- CREATE TEMP TABLE t (a, b DOUBLE PRECISION, PRIMARY KEY (a, b))
+(create-table temp t
+  (column a)
+  (column b type=DOUBLE PRECISION)
+  (primary-key a, b))
+-- CREATE TABLE s.t (x) STRICT
+(create-table s.t
+  (column x))
+-- DROP TABLE t
+(drop-table t)
+-- DROP TABLE IF EXISTS sales.t
+(drop-table if-exists sales.t)
+-- USE sales
+(use sales)

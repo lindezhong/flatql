@@ -17,7 +17,8 @@ unless the [Status](#status) table says so.
 | Tooling: `deps/`, lint, fmt, tests, benchmarks | P0 | done |
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
 | Codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
-| SQL: lexer, parser, planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
+| SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
+| SQL: planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
 | Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
 | CLI REPL, metadata database `flatql` | P1 | planned |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
@@ -153,6 +154,28 @@ open(path, opts)
   │             limit; hash grouping by types.key; stable merge sort (sort.lua)
   ▼ rows        a row at a time to db:rows / the CLI
 ```
+
+The parser's output is plain tables (`parser.lua` documents each kind; `parser.dump`
+prints them as S-expressions, which `spec/golden/parser/` holds):
+
+```
+"SELECT a, count(*) FROM t WHERE a > ? GROUP BY a"
+(select
+  (column (col a))
+  (column (count *))
+  (from t)
+  (where (> (col a) (param ? 1)))
+  (group-by (col a)))
+```
+
+- Literals are already values (`types`): an integer beyond ±(2⁵³−1) is a REAL, a hex
+  literal beyond it an error; parameters are numbered as SQLite numbers them (`?`, `?N`,
+  `:a` once per name).
+- A double-quoted name keeps its quote: the resolver turns it into a string when no column
+  has that name (SQLite's default, DQS).
+- Syntax of later phases (joins, subqueries, `CASE`, `CAST`, compound queries, bitwise
+  operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
+  the phase; errors carry the line and column.
 
 DML changes the transaction's copy of the tables (and their indexes) in memory; nothing
 reaches a file before COMMIT. A statement outside an explicit transaction is one.
