@@ -15,7 +15,7 @@ TOPIC ?=
 SLT ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps deps-golden deps-slt test lint fmt bench bench-baseline golden example slt clean-deps
+.PHONY: deps deps-golden deps-slt deps-wine test test-wine lint fmt bench bench-baseline golden example slt clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
@@ -23,6 +23,14 @@ deps:
 # A full run lints first; `make test FILE=...` does not.
 test: deps $(if $(FILE),,lint)
 	@$(RUN) scripts/test.lua $(LUA) $(FILE)
+
+# The fs specs on Windows: a Windows LuaJIT (cross-compiled with llvm-mingw by deps-wine)
+# under Wine, which must be installed.
+deps-wine:
+	@sh scripts/bootstrap.sh wine
+
+test-wine: deps deps-wine
+	@$(RUN) scripts/test_wine.lua $(FILE)
 
 lint: deps
 	@$(RUN) scripts/lint.lua

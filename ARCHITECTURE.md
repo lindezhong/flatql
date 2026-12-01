@@ -16,7 +16,8 @@ unless the [Status](#status) table says so.
 |---|---|---|
 | Tooling: `deps/`, lint, fmt, tests, benchmarks | P0 | done |
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
-| Codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
+| fs backends: ffi_posix, ffi_windows (tested under Wine), lfs, stdlib; three-level locks | P1 | done |
+| Codecs (CSV, JSON / JSONC, YAML) with CST, storage, the catalog on disk | P1 | planned |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
 | Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
 | SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
@@ -350,17 +351,43 @@ Recovery reads only the disk, so it can run again after a crash in the middle:
 ```
 fs/init.lua picks the first that works (or opts.fs):
   ffi_posix / ffi_windows   LuaJIT's ffi: libc / Win32       everything
-  lfs                       LuaFileSystem if installed       no fsync; Windows: no atomic replace
+  lfs                       LuaFileSystem if installed       no fsync; Windows: no atomic
+                                                             replace, no lock
   stdlib                    io and os only                   no listing, no mkdir, no lock,
-                                                             no fsync; Windows: no rmdir
+                                                             no fsync, no stat; Windows: no
+                                                             rmdir, no atomic replace
 ```
 
 | Interface | |
 |---|---|
 | `read`, `write`, `remove`, `rename`, `replace` | `replace` is atomic or `nil, "unsupported"` |
-| `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | |
+| `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | `stat`: `size`, `mtime`, `mtime_nsec`, `inode` (text) |
 | `lock`, `unlock`, `sync`, `sleep`, `abspath` | |
 | `capabilities()` | what the upper layers look at, never the backend's name |
+
+- A failure is `nil, message, kind`, the kind one of `notfound`, `exists`, `denied`,
+  `busy`, `unsupported`, `io`.
+- The FFI backends declare every function and struct under a `flatql_` name redirected to
+  the real symbol (`__asm__("open")`), so declarations made by other code in the same
+  LuaJIT (Neovim plugins) never clash; struct layouts are per system and architecture
+  (Linux glibc / musl, macOS, x64 / arm64), only the fields used are read, and each struct
+  is padded at its end. Linux x64 and Windows x64 (Wine) are tested; the others are
+  declared from the system headers.
+- Windows: paths go through UTF-16 (`MultiByteToWideChar`); a failure another program can
+  cause (sharing and lock violations, access denied) is retried 10 times, 25 ms longer
+  each time (`os_win.c` `winRetryIoerr`); a new directory whose name starts with `.` gets
+  the hidden attribute. stdlib and lfs retry `EACCES` the same way.
+- Locks (`fs/lockfile.lua`): a lock file used for nothing else, SQLite's levels on byte
+  ranges of it, never waiting (the caller retries until `busy_timeout`):
+
+```
+byte 0        PENDING     held while getting EXCLUSIVE, so no new reader starts
+byte 1        RESERVED    one writer preparing; readers go on
+bytes 2-511   SHARED      a read lock per reader; EXCLUSIVE is a write lock on them all
+shared → reserved → exclusive; unlock drops all. One handle per lock file per process
+(closing another descriptor would drop POSIX locks); on Windows, EXCLUSIVE drops the
+process's own SHARED first (LockFileEx locks do not merge), as os_win.c does.
+```
 
 Callers may add single capabilities (`opts.mkdir`, `opts.listdir`), e.g. a Neovim plugin
 passing `vim.uv` functions from its own code.
@@ -461,8 +488,15 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   the run before busted starts.
 - Golden files: `spec/helpers.lua`'s `golden(name, text)` compares with
   `spec/golden/<name>.txt`; `UPDATE_GOLDEN=1` rewrites, a mismatch leaves `.actual`.
-- `FLATQL_FS=ffi|lfs|stdlib` forces the fs backend of a run (busted itself brings lfs);
-  the fs-dependent specs run once per backend.
+- `spec/fs/backend_spec.lua` runs the same cases on every backend available (LuaJIT: ffi,
+  lfs, stdlib; Lua 5.1 / 5.4: lfs, stdlib; busted itself brings lfs), or on the one
+  `FLATQL_FS=ffi|lfs|stdlib` names; locks are checked against a second process
+  (`helpers.child`).
+- Windows: `make deps-wine` cross-compiles the pinned LuaJIT with llvm-mingw
+  (`deps/lua/jit-win/`), `make test-wine` runs `spec/fs/` with it under Wine, in a prefix
+  of its own (`deps/wine/`), through `spec/wine/runner.lua` (a small busted: describe, it,
+  before_each, after_each, pending; luassert for the assertions). Real Windows machines
+  later.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` and writes `spec/golden/sqlite/*.tsv` (arithmetic,
   comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
@@ -506,7 +540,7 @@ lua/flatql/
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua                           data (P1)
   extension.lua                                                  extensions (P1 inside, P2)
-  fs/        init, ffi_posix, ffi_windows, lfs, stdlib           (P1)
+  fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst and the formats' parsers                         (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/
@@ -516,12 +550,13 @@ doc/                  the user guide: README.md (the chapters) and one file per 
 example/              runnable SQL examples, one directory per topic (with its db/), their
                       expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; sql/ (SQL
-                      tests, sqltest.lua); exampletest.lua (the examples' format)
+                      tests, sqltest.lua); exampletest.lua (the examples' format); fs/;
+                      wine/runner.lua (the specs under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
-                      example.lua, slt.lua, md5.lua (run by deps' LuaJIT)
+                      example.lua, slt.lua, md5.lua, test_wine.lua (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
-                      sqlite/, slt/, example/
+                      sqlite/, slt/, example/, lua/jit-win/, wine/
 ```

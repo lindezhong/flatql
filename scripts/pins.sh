@@ -57,3 +57,16 @@ SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
 SLT_COMMIT=c93ac416f05635ff5cc490009add936d9753d01d
 SLT_URL=https://github.com/gregrahn/sqllogictest/archive/c93ac416f05635ff5cc490009add936d9753d01d.tar.gz
 SLT_SHA256=0b02c1f4ab85a6c3fc69ace07bb05d24a2b256b99503f78700b2832fb1296b80
+
+# llvm-mingw, for `make deps-wine` only: it cross-compiles LuaJIT (the commit above) to a
+# Windows x64 luajit.exe, which `make test-wine` runs under Wine to test fs/ffi_windows.
+# The macOS build is universal.
+LLVM_MINGW_VERSION=20261117
+LLVM_MINGW_URL_LINUX_X64=https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz
+LLVM_MINGW_SHA256_LINUX_X64=e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701
+LLVM_MINGW_URL_LINUX_ARM64=https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64.tar.xz
+LLVM_MINGW_SHA256_LINUX_ARM64=6d9442ead9ace3b3e4c3389bfef69f93f873305e0705e6cc60978ac895320872
+LLVM_MINGW_URL_MACOS_X64=https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-macos-universal.tar.xz
+LLVM_MINGW_SHA256_MACOS_X64=98d340bbb8d46b09ad6886ffba88bd9d5415e131c316de48e6bd7647377446aa
+LLVM_MINGW_URL_MACOS_ARM64=https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-macos-universal.tar.xz
+LLVM_MINGW_SHA256_MACOS_ARM64=98d340bbb8d46b09ad6886ffba88bd9d5415e131c316de48e6bd7647377446aa

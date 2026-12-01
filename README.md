@@ -107,7 +107,8 @@ Everything the recipes need is built or downloaded into `deps/` by `make deps`, 
 versions and checksums of `scripts/pins.sh`: Lua 5.1, Lua 5.4 and LuaJIT built from
 source, LuaRocks and busted for each of them, luacheck, StyLua and lua-language-server.
 Nothing is installed on the system; the bootstrap needs a C compiler, `make`, `git`,
-`curl`, `tar` and `unzip`, on Linux or macOS.
+`curl`, `tar` and `unzip`, on Linux or macOS. `make test-wine` also needs Wine; it builds
+a Windows LuaJIT with llvm-mingw (pinned, into `deps/`).
 
 ```sh
 make deps                             # build and download into deps/ (once; offline after)
@@ -123,6 +124,7 @@ make golden                           # SQLite's results: spec/golden/sqlite/, s
 make example TOPIC=basics              # run an example topic, statement by statement
 make slt                              # sqllogictest on flatql: passed / failed / skipped (~6 min)
 make slt SLT=deps/slt/test/select1.test   # some of its files
+make test-wine                        # the fs specs on a Windows LuaJIT under Wine (needs wine)
 make clean-deps                       # remove deps/
 ```
 

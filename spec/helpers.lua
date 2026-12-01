@@ -50,9 +50,19 @@ function M.golden(name, actual)
   os.remove(actual_path)
 end
 
+M.windows = package.config:sub(1, 1) == "\\"
+
+local counter = 0
+
 ---A new empty directory; remove it with M.rmdir.
 ---@return string
 function M.tmpdir()
+  if M.windows then
+    counter = counter + 1
+    local path = ("%s\\flatql-%d-%d"):format(os.getenv("TEMP") or ".", os.time(), counter)
+    assert(os.execute('mkdir "' .. path .. '"'))
+    return path
+  end
   local path = os.tmpname()
   os.remove(path)
   assert(os.execute("mkdir -p '" .. path .. "'"))
@@ -62,8 +72,52 @@ end
 ---Remove a directory made by M.tmpdir and everything in it.
 ---@param path string
 function M.rmdir(path)
+  if M.windows then
+    assert(path:find("\\flatql%-%d+%-%d+$"), "not a temporary directory: " .. path)
+    os.execute('rmdir /s /q "' .. path .. '"')
+    return
+  end
   assert(path:match("^/tmp/") or path:match("^/var/"), "not a temporary directory: " .. path)
   os.execute("rm -rf '" .. path .. "'")
+end
+
+---The interpreter running the specs, to start another process of it (FLATQL_LUA, set by
+---the runners, else deps/lua/<runtime>/bin/).
+---@return string
+function M.interpreter()
+  local lua = os.getenv("FLATQL_LUA")
+  if lua and lua ~= "" then
+    return lua
+  end
+  local rt = M.runtime()
+  return rt == "jit" and "deps/lua/jit/bin/luajit" or ("deps/lua/" .. rt .. "/bin/lua")
+end
+
+---Run Lua code in another process of the same interpreter, with this one's package paths;
+---its output, trimmed.
+---@param code string
+---@return string
+function M.child(code)
+  local prelude = ("package.path = %q; package.cpath = %q; "):format(package.path, package.cpath)
+  local script = os.tmpname()
+  if M.windows then
+    script = (os.getenv("TEMP") or ".") .. "\\flatql-child-" .. os.time() .. ".lua"
+  end
+  local f = assert(io.open(script, "wb"))
+  f:write(prelude, code)
+  f:close()
+  local cmd
+  if M.windows then
+    -- cmd /c drops the first and the last quote of the line: quote the line once more.
+    cmd = ('""%s" "%s""'):format(M.interpreter(), script)
+  else
+    cmd = ("'%s' '%s'"):format(M.interpreter(), script)
+  end
+  local p = assert(io.popen(cmd))
+  local out = p:read("*a")
+  p:close()
+  os.remove(script)
+  return (out:gsub("%s+$", ""))
 end
 
 ---The fs backend this run forces (FLATQL_FS=ffi|lfs|stdlib), nil to let flatql choose.

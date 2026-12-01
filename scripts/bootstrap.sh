@@ -228,6 +228,37 @@ slt() {
   stamp slt "$SLT_COMMIT"
 }
 
+# A Windows LuaJIT for `make test-wine`: llvm-mingw into deps/tools/, then the pinned
+# LuaJIT cross-compiled to deps/lua/jit-win/ (luajit.exe and lua51.dll). Running it needs
+# Wine, which is not installed by this script.
+wine_luajit() {
+  stamped jit-win "$LUAJIT_COMMIT-$LLVM_MINGW_VERSION" && return 0
+  eval "mingw_url=\$LLVM_MINGW_URL_$PLATFORM mingw_sha=\$LLVM_MINGW_SHA256_$PLATFORM"
+  mingw="$DEPS/tools/llvm-mingw-$LLVM_MINGW_VERSION"
+  if ! stamped llvm-mingw "$LLVM_MINGW_VERSION"; then
+    say "install llvm-mingw $LLVM_MINGW_VERSION"
+    rm -rf "$mingw"
+    mkdir -p "$mingw"
+    # shellcheck disable=SC2154 # set by the eval above
+    tar -xJf "$(fetch "$mingw_url" "$mingw_sha")" -C "$mingw" --strip-components=1 ||
+      fail "llvm-mingw: cannot unpack"
+    stamp llvm-mingw "$LLVM_MINGW_VERSION"
+  fi
+  say "build luajit $LUAJIT_COMMIT for Windows x64"
+  src=$(builddir jit-win)
+  (cd "$src" && git init -q && git remote add origin "$LUAJIT_GIT" &&
+    git fetch -q --depth 1 origin "$LUAJIT_COMMIT" && git checkout -q FETCH_HEAD) ||
+    fail "cannot fetch luajit $LUAJIT_COMMIT"
+  (cd "$src/src" && PATH="$mingw/bin:$PATH" make -j"$JOBS" HOST_CC="cc" \
+    CROSS=x86_64-w64-mingw32- TARGET_SYS=Windows) >"$src.log" 2>&1 ||
+    fail "luajit for Windows: build failed, see $src.log"
+  rm -rf "$DEPS/lua/jit-win"
+  mkdir -p "$DEPS/lua/jit-win/lua"
+  cp "$src/src/luajit.exe" "$src/src/lua51.dll" "$DEPS/lua/jit-win/"
+  cp -R "$src/src/jit" "$DEPS/lua/jit-win/lua/jit"
+  stamp jit-win "$LUAJIT_COMMIT-$LLVM_MINGW_VERSION"
+}
+
 case "${1:-all}" in
 lua)
   interpreters
@@ -240,5 +271,6 @@ all)
   ;;
 golden) sqlite ;;
 slt) slt ;;
+wine) wine_luajit ;;
 *) fail "unknown step $1" ;;
 esac
