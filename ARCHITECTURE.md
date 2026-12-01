@@ -325,14 +325,17 @@ value     text (the literal), kind, data           replaced whole by set_value
   order mark or invalid bytes (a GBK file) are refused with a hint.
 - JSON: RFC 8259 plus comments and trailing commas (JSONC); a table is an array of
   objects, a key appears once in a record; other JSON parses but is no table; nesting
-  stops at 512.
+  stops at 512; a nested value is a JSON value, written spaced (`{"a": [1, 2]}`) when
+  SQL changes it.
 - CSV: RFC 4180 with any one-character delimiter (`WITH (delimiter = ';')`); an unquoted
   empty field is NULL, `""` empty text; a quote inside an unquoted field is an error;
   blank lines at the end are kept as they are.
 - YAML: a sequence of block or one-line flow mappings; plain, quoted and `|` block
-  scalars, one-line flow collections; the 1.2 core schema; new strings quoted whenever
-  they could read back as something else; a value keeps its quoting style (and `|`)
-  when replaced. What is outside the subset is refused, saying what.
+  scalars; nested block mappings and sequences and one-line flow collections, read as
+  JSON trees (design 13.11) and rewritten in their style; the 1.2 core schema; new
+  strings quoted whenever they could read back as something else; a value keeps its
+  quoting style (and `|`) when replaced. What is outside the subset is refused, saying
+  what.
 - `formats/<ext>/init.lua` (json, jsonc, csv, yaml, yml) are the descriptors of design
   16.13 over these codecs; storage (milestone 6) uses them.
 

@@ -63,16 +63,13 @@ describe("yaml codec", function()
       { "- a: 1\n---\n- a: 2\n", "CORRUPT 2:1 several documents in one file are not supported" },
       {
         "- a: x\n    y\n",
-        "CORRUPT 2:5 a nested block or a value over several lines is not supported",
+        "CORRUPT 2:5 bad indentation (or a value over several lines: not supported)",
       },
       {
-        "- a:\n    b: 1\n",
-        "CORRUPT 2:5 a nested block or a value over several lines is not supported",
+        "- a: 1\n  b:\n    c: 1\n   d: 2\n",
+        "CORRUPT 4:4 bad indentation (or a value over several lines: not supported)",
       },
-      {
-        "- a:\n  - 1\n",
-        "CORRUPT 2:3 a sequence inside a record is not supported (write it as [..])",
-      },
+      { "- a: [.inf]\n", "CORRUPT 1:7 inf is not a JSON number" },
       { "a: 1\n", "CORRUPT 1:1 a YAML table is a sequence of mappings (- key: value)" },
       { "- 1\n", "CORRUPT 1:3 a 'key: value' line expected" },
       { '- a: "open\n', "CORRUPT 1:6 a quoted value over several lines is not supported" },
@@ -182,6 +179,36 @@ describe("yaml codec", function()
           { "append", { { "number", "1" }, { "string", "one" } }, { "a", "b" } },
           { "append", { { "number", "2" }, { "null" } }, { "a", "b" } },
         }),
+        S.script(
+          fmt,
+          "nested values",
+          [[
+- id: 1
+  meta:   # about it
+    author: ann
+    tags:
+      - a
+      - b
+  flow: {x: 1}
+  plain: 3
+]],
+          {
+            { "set", 1, "meta", "json", '{"author": "bob", "tags": ["a"], "more": {"k": [1, 2]}}' },
+            { "set", 1, "flow", "json", '{"x": 2, "y": [true]}' },
+            { "set", 1, "plain", "json", "[1, 2]" },
+            { "add", 1, "extra", "json", '{"deep": {"x": null}}' },
+            {
+              "append",
+              {
+                { "number", "2" },
+                { "json", '{"a": [1, {"b": 2}]}' },
+                { "json", "[]" },
+                { "null" },
+              },
+              { "id", "meta", "flow", "plain" },
+            },
+          }
+        ),
         S.script(fmt, "indented items", "  - a: 1\n    b: 2\n", {
           { "append", { { "number", "3" }, { "number", "4" } } },
           { "add", 1, "c", "number", "5" },

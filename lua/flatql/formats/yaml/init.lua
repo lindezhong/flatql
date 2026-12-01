@@ -9,8 +9,8 @@ return {
   decode = yaml.decode,
   parse = yaml.parse,
   serialize = yaml.serialize,
-  encode_value = function(_, kind, data, old)
-    return yaml.encode_value(kind, data, old)
+  encode_value = function(doc, kind, data, old)
+    return yaml.encode_value(kind, data, old, doc and doc.eol)
   end,
   new_record = yaml.new_record,
   new_field = yaml.new_field,

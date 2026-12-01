@@ -187,6 +187,9 @@ function M.encode_value(kind, data, d)
     return kind, "plain", kind
   end
   local s = data
+  if kind == "json" then -- a jsonvalue tree: its compact text in the field
+    s = require("flatql.jsonvalue").encode(data)
+  end
   if s == "" or s:find('["\r\n]') or s:find(d, 1, true) or s:find("^%s") or s:find("%s$") then
     return '"' .. s:gsub('"', '""') .. '"', "quoted", s
   end

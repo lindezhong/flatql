@@ -1,19 +1,28 @@
 -- Shared by the codec specs: run edits on a parsed document and show each result, for the
 -- golden files of spec/golden/codec/.
 local cst = require("flatql.codec.cst")
+local jsonvalue = require("flatql.jsonvalue")
 
 local M = {}
 
 ---A literal from a format for a value: { text, kind, data }.
 function M.lit(fmt, doc, kind, data, old)
-  local t, k, d = fmt.encode_value(doc, kind, data, old)
-  return { text = t, kind = k, data = d }
+  if kind == "json" and type(data) == "string" then
+    data = assert(jsonvalue.parse(data))
+  end
+  local t, k, d, extra = fmt.encode_value(doc, kind, data, old)
+  local lit = { text = t, kind = k, data = d, extra = extra }
+  if extra then
+    lit.reindent, lit.indent = extra.reindent, extra.indent
+  end
+  return lit
 end
 
 ---Apply edits to a text and describe each step: the input, then after each edit what it
 ---was and the whole text.
 ---  { "set", record, field, kind, data }   { "add", record, key, kind, data }
 ---  { "delete", record }                   { "append", { { kind, data } ... }, columns? }
+--- kind "json" takes JSON text as its data (parsed here into a tree).
 ---@return string
 function M.script(fmt, title, text, edits)
   local out = { "=== " .. title, text, "" }
@@ -24,11 +33,11 @@ function M.script(fmt, title, text, edits)
     if op == "set" then
       local f = doc.records[e[2]].by_name[e[3]]
       local v = M.lit(fmt, doc, e[4], e[5], f.value)
-      cst.set_value(f, v.text, v.kind, v.data)
+      cst.set_value(f, v.text, v.kind, v.data, v.extra)
       out[#out + 1] = ("--- set record %d %s = %s"):format(e[2], e[3], v.text)
     elseif op == "add" then
       local v = M.lit(fmt, doc, e[4], e[5])
-      cst.add_field(fmt, doc, doc.records[e[2]], e[3], v.text, v.kind, v.data)
+      cst.add_field(fmt, doc, doc.records[e[2]], e[3], v.text, v.kind, v.data, v.extra)
       out[#out + 1] = ("--- add to record %d %s = %s"):format(e[2], e[3], v.text)
     elseif op == "delete" then
       cst.delete(doc, e[2])

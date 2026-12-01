@@ -76,6 +76,22 @@ a,b
 a,b
 x,
 
+=== JSON in a field
+id,meta
+1,"{""a"": 1}"
+
+
+--- set record 1 meta = "{""a"":[1,""x, y""]}"
+id,meta
+1,"{""a"":[1,""x, y""]}"
+
+
+--- append
+id,meta
+1,"{""a"":[1,""x, y""]}"
+2,"[1,2]"
+
+
 === blank lines at the end
 a
 1

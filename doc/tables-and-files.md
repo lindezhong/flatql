@@ -29,7 +29,8 @@ and nothing else.
 - A key appears once in an object; a missing key reads as NULL, and stays missing when
   the file is written back unless that row's value changes.
 - `null`, `true` / `false`, numbers and strings map to SQL values; a nested array or
-  object is read as its JSON text.
+  object is a JSON value (see [SQL](sql.md#where-flatql-differs-from-sqlite)), kept as
+  written until SQL changes it.
 
 ## CSV
 
@@ -72,14 +73,16 @@ flatql reads a subset of YAML that covers tables:
 | block mappings (`- key: value`), one-line flow mappings (`- {k: v}`) | anchors `&`, aliases `*`, merges `<<` |
 | plain, `'single'` and `"double"` quoted scalars on one line | tags (`!!str`) |
 | `\|` block scalars (`\|-`, `\|+`, an indentation digit) | several documents (`---` twice) |
-| one-line flow collections as values (`[a, b]`), read as their text | complex keys (`? `), `>` folded scalars |
-| comments, an optional `---` at the start | scalars over several lines, nested blocks |
+| nested block mappings and sequences, one-line flow collections (`[a, b]`): JSON values | complex keys (`? `), `>` folded scalars |
+| comments, an optional `---` at the start | scalars over several lines; `.inf` / `.nan` inside a nested value |
 
 - Types follow YAML 1.2's core schema: only `true` / `false` are booleans (`yes` and `no`
   are text), `null`, `~` and an empty value are NULL, `0x1F` and `0o17` are integers.
 - A string flatql writes is quoted whenever it could read back as something else
   (`"yes"`, `"12"`, `"2026-12-01"`, `"a: b"`); a value it replaces keeps its quoting
   style, and a `|` block stays a block.
+- A nested value SQL changes stays a block if it was one (indented as it was), else is
+  written as one-line flow; a nested value in a new row is a block.
 
 ## How a file is written back
 

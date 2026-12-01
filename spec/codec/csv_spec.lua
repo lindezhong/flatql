@@ -108,6 +108,10 @@ describe("csv codec", function()
         S.script(fmt, "a header only, without a line ending", "a,b", {
           { "append", { { "string", "x" }, { "null" } } },
         }),
+        S.script(fmt, "JSON in a field", 'id,meta\r\n1,"{""a"": 1}"\r\n', {
+          { "set", 1, "meta", "json", '{"a": [1, "x, y"]}' },
+          { "append", { { "number", "2" }, { "json", "[1,2]" } } },
+        }),
         S.script(fmt, "blank lines at the end", "a\r\n1\r\n\r\n", {
           { "append", { { "number", "2" } } },
           { "delete", 1 },

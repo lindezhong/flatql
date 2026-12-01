@@ -345,9 +345,10 @@ function M.key(node)
   return "{" .. concat(out, ",") .. "}"
 end
 
----A tree as compact JSON text (keys in their order, numbers as written).
+---A tree as JSON text (keys in their order, numbers as written): compact, or with a space
+---after each ',' and ':' (spaced).
 ---@return string
-function M.encode(node)
+function M.encode(node, spaced)
   local t = node.t
   if t == "z" then
     return "null"
@@ -360,15 +361,15 @@ function M.encode(node)
   elseif t == "a" then
     local out = {}
     for i = 1, node.n do
-      out[i] = M.encode(node[i])
+      out[i] = M.encode(node[i], spaced)
     end
-    return "[" .. concat(out, ",") .. "]"
+    return "[" .. concat(out, spaced and ", " or ",") .. "]"
   end
   local out = {}
   for i, k in ipairs(node.keys) do
-    out[i] = quote(k) .. ":" .. M.encode(node.map[k])
+    out[i] = quote(k) .. (spaced and ": " or ":") .. M.encode(node.map[k], spaced)
   end
-  return "{" .. concat(out, ",") .. "}"
+  return "{" .. concat(out, spaced and ", " or ",") .. "}"
 end
 
 -- Lua tables ------------------------------------------------------------------------

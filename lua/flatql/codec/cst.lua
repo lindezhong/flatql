@@ -77,8 +77,9 @@ end
 ---@param text string
 ---@param kind string
 ---@param data any
-function M.set_value(field, text, kind, data)
-  local v = { text = text, kind = kind, data = data }
+---@param extra table? what the format's encode_value gave besides (an indentation)
+function M.set_value(field, text, kind, data, extra)
+  local v = { text = text, kind = kind, data = data, indent = extra and extra.indent }
   for i, p in ipairs(field.parts) do
     if p == field.value then
       field.parts[i] = v
@@ -91,8 +92,8 @@ end
 ---Add a field a record does not have, after its last one (design 8.7): the format's
 ---new_field(doc, rec, key, literal, kind) gives the parts to insert there (after the last
 ---field, or at their .at).
-function M.add_field(fmt, doc, rec, key, text, kind, data)
-  local insert, field = fmt.new_field(doc, rec, key, text, kind, data)
+function M.add_field(fmt, doc, rec, key, text, kind, data, extra)
+  local insert, field = fmt.new_field(doc, rec, key, text, kind, data, extra)
   local at = #rec.parts + 1
   local last = rec.fields[#rec.fields]
   if insert.at then

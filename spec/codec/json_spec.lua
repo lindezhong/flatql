@@ -157,6 +157,11 @@ describe("json codec", function()
           { "delete", 1 },
           { "delete", 1 },
         }),
+        S.script(fmt, "nested values", '[\n  {"id": 1, "meta": {"a": [1,2]}}\n]\n', {
+          { "set", 1, "meta", "json", '{"a": [1, 2, 3], "b": {"c": null}}' },
+          { "add", 1, "tags", "json", '["x"]' },
+          { "append", { { "number", "2" }, { "json", "{}" }, { "json", '[{"k": 1}]' } } },
+        }),
         S.script(fmt, "a record with no fields", "[\n  {}\n]\n", {
           { "add", 1, "a", "number", "1" },
         }),

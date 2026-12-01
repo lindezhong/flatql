@@ -194,6 +194,109 @@
   b: null
 
 
+=== nested values
+- id: 1
+  meta:   # about it
+    author: ann
+    tags:
+      - a
+      - b
+  flow: {x: 1}
+  plain: 3
+
+
+--- set record 1 meta = 
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+- id: 1
+  meta:   # about it
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+  flow: {x: 1}
+  plain: 3
+
+
+--- set record 1 flow = {"x": 2, "y": [true]}
+- id: 1
+  meta:   # about it
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+  flow: {"x": 2, "y": [true]}
+  plain: 3
+
+
+--- set record 1 plain = [1, 2]
+- id: 1
+  meta:   # about it
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+  flow: {"x": 2, "y": [true]}
+  plain: [1, 2]
+
+
+--- add to record 1 extra = 
+    deep:
+      x: null
+- id: 1
+  meta:   # about it
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+  flow: {"x": 2, "y": [true]}
+  plain: [1, 2]
+  extra:
+    deep:
+      x: null
+
+
+--- append
+- id: 1
+  meta:   # about it
+    author: bob
+    tags:
+      - a
+    more:
+      k:
+        - 1
+        - 2
+  flow: {"x": 2, "y": [true]}
+  plain: [1, 2]
+  extra:
+    deep:
+      x: null
+- id: 2
+  meta:
+    a:
+      - 1
+      - b: 2
+  flow: []
+  plain: null
+
+
 === indented items
   - a: 1
     b: 2

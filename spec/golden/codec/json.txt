@@ -184,6 +184,31 @@
 [
 ]
 
+=== nested values
+[
+  {"id": 1, "meta": {"a": [1,2]}}
+]
+
+
+--- set record 1 meta = {"a": [1, 2, 3], "b": {"c": null}}
+[
+  {"id": 1, "meta": {"a": [1, 2, 3], "b": {"c": null}}}
+]
+
+
+--- add to record 1 tags = ["x"]
+[
+  {"id": 1, "meta": {"a": [1, 2, 3], "b": {"c": null}}, "tags": ["x"]}
+]
+
+
+--- append
+[
+  {"id": 1, "meta": {"a": [1, 2, 3], "b": {"c": null}}, "tags": ["x"]},
+  {"id": 2, "meta": {}}
+]
+
+
 === a record with no fields
 [
   {}

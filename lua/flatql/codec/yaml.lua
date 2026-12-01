@@ -84,6 +84,41 @@ local DQ = {
   P = "\226\128\169",
 }
 
+-- Trees (jsonvalue.lua's nodes) of nested values ------------------------------------
+
+-- A YAML float literal as a JSON number literal (.5 -> 0.5, 1. -> 1.0); nil for .inf / .nan.
+local function json_number(lit)
+  if lit == "inf" or lit == "-inf" or lit == "nan" then
+    return nil
+  end
+  local sign, rest = lit:match("^(-?)(.*)$")
+  rest = rest:gsub("^%.", "0."):gsub("%.([eE])", ".0%1"):gsub("%.$", ".0")
+  return sign .. rest
+end
+
+---The node of a scalar token: plain scalars by the core schema, quoted ones and blocks
+---as strings; nil and why when JSON cannot hold it (.inf, .nan).
+function M.scalar_node(tok)
+  if tok.kind == "plain" or tok.kind == "empty" then
+    local t = tok.type
+    if t == "null" then
+      return { t = "z" }
+    elseif t == "bool" then
+      return { t = "b", v = tok.data }
+    elseif t == "int" then
+      return { t = "n", v = tok.data }
+    elseif t == "float" then
+      local n = json_number(tok.data)
+      if not n then
+        return nil, tok.data .. " is not a JSON number"
+      end
+      return { t = "n", v = n }
+    end
+    return { t = "s", v = tok.data }
+  end
+  return { t = "s", v = tok.data }
+end
+
 -- The scanner -----------------------------------------------------------------------
 
 local function lines_of(text)
@@ -114,7 +149,7 @@ local function scan(text, ctx, want_cst)
   local number = ctx and ctx.number or function(lit, _)
     return lit
   end
-  local nested = ctx and ctx.nested or function(raw, _)
+  local nested = ctx and ctx.nested or function(raw, _, _)
     return raw
   end
   local L = lines_of(text)
@@ -236,6 +271,83 @@ local function scan(text, ctx, want_cst)
     fail(k, col, "a flow collection over several lines is not supported")
   end
 
+  local scalar, flow_tree
+
+  local function node_of(k, col, tok)
+    local node, why = M.scalar_node(tok)
+    if not node then
+      fail(k, col, "%s", why)
+    end
+    return node
+  end
+
+  -- The tree of the flow collection at (k, col), and the column after it.
+  function flow_tree(k, col)
+    local s = L[k].s
+    local open = sub(s, col, col)
+    local close = open == "[" and "]" or "}"
+    local node = open == "[" and { t = "a", n = 0 } or { t = "o", keys = {}, map = {} }
+    local j = col + 1
+    local function ws()
+      j = j + #s:match("^%s*", j)
+    end
+    local function item()
+      local c = sub(s, j, j)
+      if c == "[" or c == "{" then
+        local v
+        v, j = flow_tree(k, j)
+        return v
+      end
+      local at = j
+      local tok, after = scalar(k, j, true)
+      j = after
+      return node_of(k, at, tok)
+    end
+    ws()
+    while sub(s, j, j) ~= close do
+      if j > #s then
+        fail(k, col, "a flow collection over several lines is not supported")
+      end
+      if open == "{" then
+        local key
+        local c = sub(s, j, j)
+        if c == '"' or c == "'" then
+          local tok
+          tok, j = scalar(k, j, true)
+          key = tok.data
+        else
+          local colon = find(s, ":", j, true)
+          if not colon then
+            fail(k, j, "a 'key: value' entry expected")
+          end
+          key = sub(s, j, colon - 1):gsub("%s+$", "")
+          j = colon
+        end
+        local mid = s:match("^%s*:%s*", j)
+        if not mid then
+          fail(k, j, "':' expected after the key")
+        end
+        j = j + #mid
+        local v = item()
+        if node.map[key] == nil then
+          node.keys[#node.keys + 1] = key
+        end
+        node.map[key] = v
+      else
+        node.n = node.n + 1
+        node[node.n] = item()
+      end
+      ws()
+      if sub(s, j, j) == "," then
+        j = j + 1
+        ws()
+      elseif sub(s, j, j) ~= close then
+        fail(k, j, "',' or '%s' expected", close)
+      end
+    end
+    return node, j + 1
+  end
+
   local function unsupported_start(k, col, c, context)
     if c == "&" then
       fail(k, col, "anchors (&) are not supported")
@@ -254,7 +366,7 @@ local function scan(text, ctx, want_cst)
 
   -- The token of a scalar or flow value at (k, col); stop: the characters ending a plain
   -- scalar in flow context. Returns the token and the column after it.
-  local function scalar(k, col, flow_context)
+  function scalar(k, col, flow_context)
     local s = L[k].s
     local c = sub(s, col, col)
     unsupported_start(k, col, c, flow_context and "flow" or "block")
@@ -265,8 +377,12 @@ local function scan(text, ctx, want_cst)
       local e, v = squoted(k, col)
       return { text = sub(s, col, e), kind = "single", data = v }, e + 1
     elseif c == "[" or c == "{" then
-      local e = flow(k, col)
-      return { text = sub(s, col, e), kind = "flow", data = sub(s, col, e) }, e + 1
+      if flow_context then
+        local e = flow(k, col)
+        return { text = sub(s, col, e), kind = "flow", data = sub(s, col, e) }, e + 1
+      end
+      local tree, after = flow_tree(k, col)
+      return { text = sub(s, col, after - 1), kind = "flow", data = tree }, after
     end
     if (c == "-" or c == "?") and (sub(s, col + 1, col + 1) == " " or col == #s) then
       fail(
@@ -392,6 +508,102 @@ local function scan(text, ctx, want_cst)
     return sub(s, col, cpos - 1), name, cpos
   end
 
+  -- The next line from j that is not blank or a comment (or #L + 1).
+  local function content(j)
+    while j <= #L and trivia(L[j].s) do
+      j = j + 1
+    end
+    return j
+  end
+
+  local function is_dash(k, ind)
+    local s = L[k].s
+    return sub(s, ind + 1, ind + 2) == "- " or (#s == ind + 1 and sub(s, ind + 1) == "-")
+  end
+
+  local block_node
+
+  -- The value after a key's ':' or a dash at (k, col) in a nested block under indentation
+  -- ind: its node and the line after it.
+  local function nested_value(k, col, ind)
+    local s = L[k].s
+    local c = sub(s, col, col)
+    if c == "" or c == "#" then
+      local j = content(k + 1)
+      if j <= #L and (indent(j) > ind or (indent(j) == ind and is_dash(j, ind))) then
+        return block_node(j)
+      end
+      return { t = "z" }, k + 1
+    elseif c == "|" then
+      local tok, nxt = block(k, col, ind)
+      return { t = "s", v = tok.data }, nxt
+    end
+    local tok, after = scalar(k, col, false)
+    rest_of_line(k, after)
+    if tok.kind == "flow" then
+      return tok.data, k + 1
+    end
+    return node_of(k, col, tok), k + 1
+  end
+
+  -- The mapping whose keys are at indentation ind, its first key at (j, first) (first
+  -- defaults to ind + 1): its node and the line after it.
+  local function mapping_node(j, ind, first)
+    local node = { t = "o", keys = {}, map = {} }
+    local col = first or (ind + 1)
+    while true do
+      local _, key, cpos = key_at(j, col)
+      local vcol = cpos + 1 + #L[j].s:match("^[ \t]*", cpos + 1)
+      local v
+      v, j = nested_value(j, vcol, ind)
+      if node.map[key] == nil then
+        node.keys[#node.keys + 1] = key
+      end
+      node.map[key] = v
+      local nj = content(j)
+      if nj > #L or indent(nj) < ind or is_dash(nj, ind) then
+        return node, j
+      elseif indent(nj) > ind then
+        fail(nj, indent(nj) + 1, "a value over several lines is not supported")
+      end
+      j, col = nj, ind + 1
+    end
+  end
+
+  -- The block (a mapping or a sequence) whose first line is j: its node and the line
+  -- after its last content line.
+  function block_node(j)
+    local ind = indent(j)
+    if not is_dash(j, ind) then
+      return mapping_node(j, ind)
+    end
+    local node = { t = "a", n = 0 }
+    while true do
+      local s = L[j].s
+      local sp = s:match("^ *", ind + 2)
+      local col = ind + 2 + #sp
+      local rest = sub(s, col)
+      local v
+      local inline_map = rest ~= ""
+        and not rest:find("^[#%[{'\"|]")
+        and (find(rest, ":[ \t]") or rest:sub(-1) == ":")
+      if inline_map then
+        v, j = mapping_node(j, col - 1, col) -- "- key: value" starts a mapping
+      else
+        v, j = nested_value(j, col, ind)
+      end
+      node.n = node.n + 1
+      node[node.n] = v
+      local nj = content(j)
+      if nj > #L or indent(nj) < ind or (indent(nj) == ind and not is_dash(nj, ind)) then
+        return node, j
+      elseif indent(nj) > ind then
+        fail(nj, indent(nj) + 1, "bad indentation in a nested sequence")
+      end
+      j = nj
+    end
+  end
+
   -- A block field at (k, col) under a record whose keys are indented by kk: the field
   -- and the line after it.
   local function field(k, col, kk, indent_part)
@@ -401,7 +613,25 @@ local function scan(text, ctx, want_cst)
     local vcol = cpos + 1 + #ws
     local c = sub(s, vcol, vcol)
     local value, nxt, trail, eol
-    if c == "" or c == "#" then
+    local j = (c == "" or c == "#") and content(k + 1) or nil
+    if j and j <= #L and (indent(j) > kk or (indent(j) == kk and is_dash(j, kk))) then
+      -- A nested block: the lines under the key, a JSON value (design 13.11).
+      local tree, after = block_node(j)
+      local lines = {}
+      for x = k + 1, after - 1 do
+        lines[#lines + 1] = raw(x)
+      end
+      local body = L[k].eol .. table.concat(lines)
+      local last_eol = body:match("\r?\n$") or ""
+      value = {
+        text = body:sub(1, #body - #last_eol),
+        kind = "nested",
+        data = tree,
+        indent = sub(L[j].s, 1, indent(j)),
+      }
+      ws = sub(s, cpos + 1) -- spaces and a comment after the ':'
+      trail, eol, nxt = "", last_eol, after
+    elseif c == "" or c == "#" then
       value = { text = "", kind = "empty", data = NULL, type = "null" }
       trail, eol, nxt = sub(s, vcol), L[k].eol, k + 1
     elseif c == "|" then
@@ -597,14 +827,9 @@ local function scan(text, ctx, want_cst)
             if ind2 <= c0 then
               break
             elseif ind2 ~= kk then
-              fail(
-                j,
-                ind2 + 1,
-                ind2 > kk and "a nested block or a value over several lines is not supported"
-                  or "bad indentation"
-              )
+              fail(j, ind2 + 1, "bad indentation (or a value over several lines: not supported)")
             elseif sub(line, kk + 1, kk + 2) == "- " or sub(line, kk + 1) == "-" then
-              fail(j, kk + 1, "a sequence inside a record is not supported (write it as [..])")
+              fail(j, kk + 1, "a sequence item where a key was expected")
             end
             for _, t in ipairs(inner) do
               parts[#parts + 1] = t
@@ -640,8 +865,8 @@ local function scan(text, ctx, want_cst)
             else
               row[fld.key] = v.data
             end
-          elseif kind == "flow" then
-            row[fld.key] = nested(v.data, "flow")
+          elseif kind == "flow" or kind == "nested" then
+            row[fld.key] = nested(v.text, kind, v.data)
           else
             row[fld.key] = v.data
           end
@@ -677,6 +902,8 @@ function M.decode(text, ctx)
 end
 
 -- Encoding --------------------------------------------------------------------------
+
+local jsonvalue = require("flatql.jsonvalue")
 
 local YAML11 = {}
 for w in ("y Y yes Yes YES n N no No NO on On ON off Off OFF"):gmatch("%S+") do
@@ -715,10 +942,93 @@ function M.dquote(s)
     .. '"'
 end
 
----A literal for a value (kinds as JSON's encode_value; "raw" is flow text); a string
----keeps the quoting style of the value it replaces (old) when it can.
----@return string text, string kind, any data
-function M.encode_value(kind, data, old)
+local function key_text(name)
+  if M.plain_ok(name) then
+    return name
+  end
+  return M.dquote(name)
+end
+
+local function scalar_text(node)
+  local t = node.t
+  if t == "z" then
+    return "null"
+  elseif t == "b" then
+    return node.v and "true" or "false"
+  elseif t == "n" then
+    return node.v
+  elseif t == "s" then
+    return M.plain_ok(node.v) and node.v or M.dquote(node.v)
+  elseif t == "o" then
+    return "{}"
+  end
+  return "[]"
+end
+
+local function filled(node)
+  return (node.t == "o" and #node.keys > 0) or (node.t == "a" and node.n > 0)
+end
+
+-- The lines of a mapping or a sequence in block style, indented by ind.
+local function emit(node, ind, out)
+  if node.t == "o" then
+    for _, k in ipairs(node.keys) do
+      local v = node.map[k]
+      if filled(v) then
+        out[#out + 1] = ind .. key_text(k) .. ":"
+        emit(v, ind .. "  ", out)
+      else
+        out[#out + 1] = ind .. key_text(k) .. ": " .. scalar_text(v)
+      end
+    end
+    return
+  end
+  for i = 1, node.n do
+    local v = node[i]
+    if v.t == "o" and #v.keys > 0 then
+      local inner = {}
+      emit(v, ind .. "  ", inner)
+      inner[1] = ind .. "- " .. inner[1]:sub(#ind + 3)
+      for _, l in ipairs(inner) do
+        out[#out + 1] = l
+      end
+    elseif v.t == "a" and v.n > 0 then
+      out[#out + 1] = ind .. "-"
+      emit(v, ind .. "  ", out)
+    else
+      out[#out + 1] = ind .. "- " .. scalar_text(v)
+    end
+  end
+end
+
+---A tree in block style under a key indented by key_indent: its text, from the line
+---ending after the key's ':'.
+function M.block_text(tree, ind, eol)
+  local out = {}
+  emit(tree, ind, out)
+  return eol .. table.concat(out, eol)
+end
+
+---A literal for a value (kinds as JSON's encode_value; "json": data is a jsonvalue tree);
+---a value keeps the style of the one it replaces (old) when it can: a string its quotes,
+---a nested block stays a block; else a JSON value is a one-line flow collection, and a
+---new one (no old) a block placed by the record it goes in (reindent).
+---@return string text, string kind, any data, table? extra
+function M.encode_value(kind, data, old, eol)
+  eol = eol or "\n"
+  if kind == "json" then
+    if not filled(data) then
+      return scalar_text(data), (data.t == "o" or data.t == "a") and "flow" or "plain", data
+    elseif old and old.kind == "nested" then
+      return M.block_text(data, old.indent, eol), "nested", data, { indent = old.indent }
+    elseif old then
+      return jsonvalue.encode(data, true), "flow", data
+    end
+    local function reindent(key_indent)
+      return M.block_text(data, key_indent .. "  ", eol)
+    end
+    return reindent("  "), "nested", data, { reindent = reindent, indent = "    " }
+  end
   if kind == "null" then
     return "null", "plain", NULL
   elseif kind == "true" or kind == "false" then
@@ -734,7 +1044,7 @@ function M.encode_value(kind, data, old)
     local body = data:gsub("\n+$", "")
     local trailing = #data - #body
     local header = trailing == 0 and "|-" or (trailing == 1 and "|" or "|+")
-    local eol = old.text:match("\r\n") and "\r\n" or "\n"
+    eol = old.text:match("\r\n") and "\r\n" or eol
     local out = { header }
     for line in (body .. "\n"):gmatch("([^\n]*)\n") do
       out[#out + 1] = line == "" and "" or (old.indent .. line)
@@ -750,13 +1060,6 @@ function M.encode_value(kind, data, old)
     return M.dquote(data), "double", data
   end
   return data, "plain", data
-end
-
-local function key_text(name)
-  if M.plain_ok(name) then
-    return name
-  end
-  return M.dquote(name)
 end
 
 -- Append a line ending to the last piece of a record when its text lacks one.
@@ -789,8 +1092,12 @@ function M.new_record(doc, columns, literals)
   local parts = { "- " } ---@type (string|table)[]
   for i, name in ipairs(columns) do
     local v = literals[i]
-    local value = { text = v.text, kind = v.kind, data = v.data }
-    local fparts = { key_text(name), ":", " ", value, "", doc.eol }
+    local value = { text = v.text, kind = v.kind, data = v.data, indent = v.indent }
+    local ws = " "
+    if v.reindent then -- a nested block, under this record's keys
+      value.text, value.indent, ws = v.reindent(key_indent), key_indent .. "  ", ""
+    end
+    local fparts = { key_text(name), ":", ws, value, "", doc.eol }
     if i > 1 then
       table.insert(fparts, 1, key_indent)
     end
@@ -818,8 +1125,15 @@ end
 
 ---The parts for a field a record lacks: a line of its own under its keys, or ", k: v" in a
 ---flow record.
-function M.new_field(doc, rec, key, text, kind, data)
+function M.new_field(doc, rec, key, text, kind, data, extra)
   local value = { text = text, kind = kind, data = data }
+  local ws = " "
+  if extra and extra.reindent and not rec.flow then
+    value.text, ws = extra.reindent(rec.key_indent or "  "), ""
+    value.indent = (rec.key_indent or "  ") .. "  "
+  elseif extra and extra.reindent then
+    value.text, value.kind = jsonvalue.encode(data, true), "flow"
+  end
   if rec.flow then
     local field = { key = key, parts = { key_text(key), ": ", value }, value = value }
     if #rec.fields == 0 then
@@ -830,7 +1144,7 @@ function M.new_field(doc, rec, key, text, kind, data)
   ensure_eol(rec, doc.eol)
   local field = {
     key = key,
-    parts = { rec.key_indent or "  ", key_text(key), ":", " ", value, "", doc.eol },
+    parts = { rec.key_indent or "  ", key_text(key), ":", ws, value, "", doc.eol },
     value = value,
   }
   return { field }, field
