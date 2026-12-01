@@ -215,6 +215,19 @@ sqlite() {
   stamp sqlite "$SQLITE_VERSION"
 }
 
+# sqllogictest's test files (make slt): only test/ is kept, in deps/slt/test/.
+slt() {
+  stamped slt "$SLT_COMMIT" && return 0
+  say "unpack sqllogictest $SLT_COMMIT"
+  src=$(builddir slt)
+  tar -xzf "$(fetch "$SLT_URL" "$SLT_SHA256")" -C "$src" --strip-components=1
+  rm -rf "$DEPS/slt"
+  mkdir -p "$DEPS/slt"
+  mv "$src/test" "$DEPS/slt/test"
+  rm -rf "$src"
+  stamp slt "$SLT_COMMIT"
+}
+
 case "${1:-all}" in
 lua)
   interpreters
@@ -226,5 +239,6 @@ all)
   tools
   ;;
 golden) sqlite ;;
+slt) slt ;;
 *) fail "unknown step $1" ;;
 esac

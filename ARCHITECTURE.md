@@ -478,8 +478,16 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks
   that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.
-- Planned test data: JSONTestSuite for the JSON codec, the official sqllogictest, fault
-  injection for the commit protocol, several processes for concurrency.
+- sqllogictest: `make slt` runs its 622 files (`deps/slt/test/`, a pinned commit of a Git
+  mirror of sqlite.org/sqllogictest, `make deps-slt`) as the `sqlite` database of their
+  `skipif` / `onlyif` lines, and reports, without failing: passed, failed, skipped (a
+  record flatql refuses as UNSUPPORTED) and tainted (failed after a skipped statement of
+  the same file, whose tables then differ from SQLite's). The first failures of each file
+  go to `deps/slt/report.txt`. `scripts/slt.lua`, LuaJIT only (`scripts/md5.lua` uses
+  its `bit` library for the hashed results). At milestone 3: 5,034,816 passed, 0 failed,
+  890,473 skipped, 14,590 tainted, in about 6 minutes.
+- Planned test data: JSONTestSuite for the JSON codec, fault injection for the commit
+  protocol, several processes for concurrency.
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
   `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
   per call). `make bench` runs them on LuaJIT and Lua 5.4 and prints each case against
@@ -513,6 +521,7 @@ bench/                busted benchmarks; helpers.lua (measure); report.lua; outp
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
-                      example.lua (run by deps' LuaJIT)
-deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/
+                      example.lua, slt.lua, md5.lua (run by deps' LuaJIT)
+deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
+                      sqlite/, slt/, example/
 ```

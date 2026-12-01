@@ -7,13 +7,15 @@
 #   FILE=spec/x.lua   one spec file (then no lint first)
 #   TAGS=csv          busted tags of the benchmarks to run
 #   TOPIC=basics      the example/ topic `make example` runs
+#   SLT=deps/slt/test/select1.test   the sqllogictest files `make slt` runs (default all)
 LUA ?= all
 FILE ?=
 TAGS ?=
 TOPIC ?=
+SLT ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps deps-golden test lint fmt bench bench-baseline golden example clean-deps
+.PHONY: deps deps-golden deps-slt test lint fmt bench bench-baseline golden example slt clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
@@ -43,6 +45,14 @@ deps-golden:
 
 golden: deps deps-golden
 	@$(RUN) scripts/golden.lua
+
+# sqllogictest (the commit pinned in scripts/pins.sh) on flatql: a report of passed,
+# failed and skipped records, not part of `make test` (about 6 minutes for all of it).
+deps-slt:
+	@sh scripts/bootstrap.sh slt
+
+slt: deps deps-slt
+	@$(RUN) scripts/slt.lua $(SLT)
 
 # Run an example topic on a copy of its data in deps/example/ (example/README.md).
 example: deps
