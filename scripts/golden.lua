@@ -240,6 +240,66 @@ local function format_real()
   write("format_real.tsv", "a double (%.17g)\tSQLite's text of it", rows)
 end
 
+local function patterns()
+  local pats = {
+    "abc",
+    "a%",
+    "%c",
+    "%b%",
+    "a_c",
+    "_",
+    "%",
+    "",
+    "A%",
+    "a\\%",
+    "%\\_%",
+    "%%",
+    "_%_",
+    "a*",
+    "*c",
+    "*b*",
+    "a?c",
+    "[abc]*",
+    "[^a]*",
+    "[a-c]?c",
+    "*[c]",
+    "[]]*",
+    "[a-]*",
+    "中%",
+    "%文",
+    "_文",
+    "?文",
+    "[中]文",
+    "ab[",
+    "a*?",
+    "%a%b%c%",
+  }
+  local strs =
+    { "abc", "ABC", "a%c", "a_c", "", "a", "ac", "b", "]x", "-x", "中文", "abcabc", "a\\%" }
+  local stmts, rows = {}, {}
+  local function lit(x)
+    return "'" .. x:gsub("'", "''") .. "'"
+  end
+  for _, pat in ipairs(pats) do
+    for _, str in ipairs(strs) do
+      stmts[#stmts + 1] = ("SELECT 'x', %s LIKE %s, %s LIKE %s ESCAPE '\\', %s GLOB %s"):format(
+        lit(str),
+        lit(pat),
+        lit(str),
+        lit(pat),
+        lit(str),
+        lit(pat)
+      )
+      rows[#rows + 1] = { lit(pat), lit(str) }
+    end
+  end
+  for i, line in ipairs(sqlite(stmts)) do
+    local a, b, c = line:match("^x\t(.-)\t(.-)\t(.-)$")
+    rows[i][3], rows[i][4], rows[i][5] = a, b, c
+  end
+  write("pattern.tsv", "pattern\tstring\tLIKE\tLIKE ESCAPE '\\'\tGLOB", rows)
+end
+
 local f = io.open(SQLITE, "rb")
 if not f then
   io.stderr:write("golden: ", SQLITE, " is missing; run make deps-golden\n")
@@ -250,3 +310,4 @@ arith()
 compare()
 numeric()
 format_real()
+patterns()
