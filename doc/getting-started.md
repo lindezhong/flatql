@@ -1,7 +1,7 @@
 # Getting started
 
-> So far flatql opens `:memory:` databases only: directories and files come with the
-> storage layer, the command line after it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status)).
+> The command line is still to come (see [ARCHITECTURE.md](../ARCHITECTURE.md#status));
+> from Lua, flatql opens directories, single files and `:memory:`.
 
 ## From Lua
 
@@ -11,7 +11,7 @@ flatql is plain Lua: put `lua/` on `package.path` (or install the rock, once rel
 ```lua
 local flatql = require("flatql")
 
-local db = assert(flatql.open(":memory:"))
+local db = assert(flatql.open("notes"))       -- a directory; made at the first write
 assert(db:exec([[
   CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN DEFAULT false);
   INSERT INTO notes (title) VALUES ('write the parser'), ('write the executor');
@@ -30,6 +30,8 @@ db:close()
   column name and by number.
 - A statement that fails changes nothing; `db:transaction(fn)` makes several statements
   one change.
+- The directory now has `notes.json` (the table) and `.flatql/` (what `CREATE TABLE`
+  declared); edit the JSON by hand if you like: flatql keeps your layout and comments.
 
 The [Lua API](lua-api.md) chapter has the details, [SQL](sql.md) what flatql understands,
 and [Functions](functions.md) the built-in functions.

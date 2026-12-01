@@ -1,33 +1,325 @@
--- The databases of a session (ARCHITECTURE.md#opening-a-database): main, temp and the
--- `flatql` metadata database, which table a name means (temp first, then the current
--- database, as SQLite), and each table's rows with the hash indexes of its PRIMARY KEY and
--- UNIQUE constraints (design 14.4). Milestone 3: in memory only; directories and files
--- come with storage (milestone 6).
+-- The databases of a session (ARCHITECTURE.md#opening-a-database, design 7.1-7.6, 7.9):
+-- main, temp, the `flatql` metadata database and, in directory mode, a database per
+-- first-level subdirectory; which table a name means (temp first, then the current
+-- database, as SQLite); each table's rows (storage/) with the hash indexes of its PRIMARY
+-- KEY and UNIQUE constraints (design 14.4); and the commit that writes what changed.
+--
+-- A storage unit is :memory:, a directory (main is its root) or one file (main has that
+-- one table). Metadata is the rows of the system tables (catalog.lua): in .flatql/ at the
+-- root of a directory, in .<file>.flatql/ beside a file, in memory for :memory:.
+-- Milestone 6 commits by writing every changed file as a hidden tmp file and renaming it
+-- over its target; the journal and recovery come with milestone 7.
 local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local storage = require("flatql.storage")
+local txt = require("flatql.codec.text")
 
 local NULL = T.NULL
 local lower = catalog.lower
 
+local RESERVED = { main = true, temp = true, flatql = true }
+
 local Dbs = {}
 Dbs.__index = Dbs
+
+local function join(dir, name)
+  if dir == "" or dir == "." then
+    return name
+  end
+  return (dir:gsub("[/\\]$", "")) .. "/" .. name
+end
+M.join = join
+
+-- The hash indexes of a definition (design 14.4).
+local function indexes(realm, def)
+  local idx = {}
+  for i, ix in ipairs(def.indexes) do
+    local keyfns, labels = {}, {}
+    for n, cid in ipairs(ix.cols) do
+      local coll = ix.colls[n]
+      if coll and lower(coll) ~= "binary" then
+        keyfns[n] = realm:collation(coll).key
+      end
+      labels[n] = def.name .. "." .. def.columns[cid].name
+    end
+    idx[i] = { cols = ix.cols, keyfns = keyfns, map = {}, label = table.concat(labels, ", ") }
+  end
+  return idx
+end
+
+local function base(self)
+  return setmetatable({
+    realm = self.realm,
+    stores = {},
+    current = "main",
+    names = { "main", "temp", "flatql" },
+    dirty = {},
+    pending = { removes = {} },
+    dirs = {},
+    sys = {},
+  }, Dbs)
+end
 
 ---The databases of a new :memory: session.
 ---@param realm table for collations
 function M.new(realm)
-  return setmetatable({
-    catalog = catalog.new(),
-    realm = realm,
-    stores = {},
-    current = "main",
-    names = { "main", "temp", "flatql" },
-  }, Dbs)
+  local self = base({ realm = realm })
+  self.catalog = catalog.new()
+  self.unit = { kind = "memory" }
+  return self
 end
 
----The name of a database as the session knows it, or nil.
+-- Discovery ---------------------------------------------------------------------------
+
+local FORMAT_NAME = { json = "json", jsonc = "json", csv = "csv", yaml = "yaml", yml = "yaml" }
+
+-- The table files of a directory (and its subdirectories, when asked): files keyed by the
+-- ASCII-lowercased name without extension; two with one key are an error (design 7.9).
+local function scan(self, path, dbname, want_dirs)
+  local fs = self.fs
+  local files, dirs = {}, {}
+  if not fs.capabilities().listdir then
+    return files, dirs
+  end
+  local names, err, kind = fs.listdir(path)
+  if not names then
+    if kind == "notfound" then
+      return files, dirs
+    end
+    E.raise("IOERR", "%s", tostring(err))
+  end
+  for _, name in ipairs(names) do
+    if name:sub(1, 1) ~= "." then
+      local full = join(path, name)
+      local what = fs.exists(full)
+      if what == "directory" then
+        if want_dirs then
+          dirs[#dirs + 1] = name
+        end
+      else
+        local stem, ext = name:match("^(.+)%.([^.]+)$")
+        if stem and storage.format(ext) then
+          local key = lower(stem)
+          if files[key] then
+            E.raise(
+              "CORRUPT",
+              "%s and %s are both the table %s of %s (design 7.9)",
+              files[key].file,
+              name,
+              stem,
+              dbname
+            )
+          end
+          files[key] = { name = stem, path = full, ext = lower(ext), file = name }
+        end
+      end
+    end
+  end
+  return files, dirs
+end
+
+-- The file of a table that a listing did not show (stdlib, or a spelling the file system
+-- folds): its registered spelling, the SQL spelling, all lowercase, each extension.
+local function probe(self, info, spellings)
+  for _, sp in ipairs(spellings) do
+    for _, ext in ipairs(storage.EXTENSIONS) do
+      local path = join(info.path, sp .. "." .. ext)
+      if self.fs.exists(path) == "file" then
+        return { name = sp, path = path, ext = ext, file = sp .. "." .. ext }
+      end
+    end
+  end
+  return nil
+end
+
+local function check_name(name)
+  if name:sub(1, 1) == "." then
+    E.raise("ERROR", "a database name may not start with '.': %s", name)
+  elseif RESERVED[lower(name)] then
+    E.raise("CORRUPT", "a subdirectory may not be named %s (a reserved database name)", name)
+  end
+end
+
+local function mount(self, name, path)
+  check_name(name)
+  local key = lower(name)
+  if self.dirs[key] then
+    E.raise(
+      "CORRUPT",
+      "%s and %s are both the database %s (design 7.9)",
+      self.dirs[key].name,
+      name,
+      key
+    )
+  end
+  local files = scan(self, path, name, false)
+  self.dirs[key] = { name = name, path = path, files = files }
+  self.names[#self.names + 1] = key
+end
+
+-- The catalog: the system tables' files in the metadata directory (absent: empty).
+local function load_catalog(self)
+  local jsonfmt = storage.format("json")
+  local rows = {}
+  for _, t in ipairs(catalog.SYSTEM_NAMES) do
+    local def = catalog.system_def(t)
+    local path = join(self.unit.meta, t .. ".json")
+    local st
+    if self.unit.meta_exists and self.fs.exists(path) == "file" then
+      local text, err = self.fs.read(path)
+      if not text then
+        E.raise("IOERR", "%s", tostring(err))
+      end
+      st = storage.load(
+        text,
+        assert(jsonfmt),
+        { file = path, name = t, def = def, format_name = "json" }
+      )
+      st.source = text
+    else
+      st = storage.empty(assert(jsonfmt), def, { file = path, format_name = "json" })
+    end
+    st.system = true
+    self.sys[t] = st
+    rows[t] = st.rows
+  end
+  self.catalog = catalog.new(rows)
+  M.validate(self)
+end
+
+---Check hand-edited metadata (design 7.5): every column, index and index column belongs
+---to a recorded table, column numbers run 0, 1, 2..., DEFAULTs parse. Raises CORRUPT at
+---the file and line.
+function M.validate(self)
+  local parser = require("flatql.parser")
+  local function fail(t, row, fmt, ...)
+    local st = self.sys[t]
+    local rec = st and st.recof[row]
+    local line, col
+    if rec and st.source then
+      line, col = txt.where(st.source, rec.pos or 1)
+    end
+    E.raise_at("CORRUPT", { file = st and st.file, line = line, col = col }, fmt, ...)
+  end
+  local r = self.catalog.rows
+  local tables = {}
+  for _, row in ipairs(r.tables) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" then
+      fail("tables", row, "a table needs its schema and name")
+    end
+    tables[row[1] .. "\0" .. lower(row[2])] = { cids = {} }
+  end
+  for _, row in ipairs(r.columns) do
+    local t = nil ---@type table?
+    if type(row[1]) == "string" and type(row[2]) == "string" then
+      t = tables[row[1] .. "\0" .. lower(row[2])]
+    end
+    if not t then
+      fail("columns", row, "a column of a table tables.json does not record: %s", tostring(row[2]))
+    elseif type(row[3]) ~= "number" or type(row[4]) ~= "string" then
+      fail("columns", row, "a column needs its cid (a number) and name")
+    else
+      t.cids[#t.cids + 1] = row[3]
+    end
+    if row[7] ~= NULL and not pcall(parser.parse, "SELECT " .. tostring(row[7])) then
+      fail(
+        "columns",
+        row,
+        "the default value %s of column %s does not parse",
+        tostring(row[7]),
+        row[4]
+      )
+    end
+  end
+  for key, t in pairs(tables) do
+    table.sort(t.cids)
+    for i, cid in ipairs(t.cids) do
+      if cid ~= i - 1 then
+        E.raise_at(
+          "CORRUPT",
+          { file = self.sys.columns.file },
+          "the columns of %s are numbered %s: cid must run 0, 1, 2...",
+          (key:gsub("%z", ".")),
+          table.concat(t.cids, ", ")
+        )
+      end
+    end
+  end
+  for _, kind in ipairs({ "indexes", "index_columns" }) do
+    for _, row in ipairs(r[kind]) do
+      if
+        type(row[1]) ~= "string"
+        or type(row[2]) ~= "string"
+        or not tables[row[1] .. "\0" .. lower(row[2])]
+      then
+        fail(kind, row, "an index of a table tables.json does not record: %s", tostring(row[2]))
+      end
+    end
+  end
+end
+
+---The databases of a directory or a file (design 7.1, 7.2).
+---@param realm table
+---@param path string
+---@param opts { fs: table, readonly: boolean?, format: string?, meta: string? }
+function M.open(realm, path, opts)
+  local fs = opts.fs
+  local self = base({ realm = realm })
+  self.fs, self.readonly = fs, opts.readonly == true
+  self.format = (opts.format or "json"):lower()
+  if not storage.format(self.format) then
+    E.raise("MISUSE", "unknown format %s", self.format)
+  end
+  local what = fs.exists(path)
+  local stem, ext = path:match("([^/\\]+)%.([^./\\]+)$")
+  if what == "directory" or (what == nil and not (ext and storage.format(ext))) then
+    if what == nil and (self.readonly or ext) then
+      E.raise("CANTOPEN", "unable to open %s: no such directory", path)
+    end
+    self.unit = { kind = "dir", root = path, meta = join(path, ".flatql"), exists = what ~= nil }
+    self.unit.meta_exists = what ~= nil and fs.exists(self.unit.meta) == "directory"
+    local files, subdirs = scan(self, path, "main", true)
+    self.dirs.main = { name = "main", path = path, files = files }
+    for _, d in ipairs(subdirs) do
+      mount(self, d, join(path, d))
+    end
+  elseif ext and storage.format(ext) then
+    if what == nil and self.readonly then
+      E.raise("CANTOPEN", "unable to open %s: no such file", path)
+    end
+    local dir = path:match("^(.*)[/\\][^/\\]+$") or "."
+    local file = path:match("([^/\\]+)$")
+    local meta = opts.meta or join(dir, "." .. file .. ".flatql")
+    self.unit = { kind = "file", root = dir, file = path, table = stem, meta = meta, exists = true }
+    self.unit.meta_exists = fs.exists(meta) == "directory"
+    local files = {}
+    if what == "file" then
+      files[lower(stem)] = { name = stem, path = path, ext = lower(ext), file = file }
+    end
+    self.dirs.main = {
+      name = "main",
+      path = dir,
+      files = files,
+      single = { name = stem, ext = lower(ext), path = path },
+    }
+  else
+    E.raise(
+      "CANTOPEN",
+      "unable to open %s: not a directory nor a .json, .jsonc, .csv, .yaml or .yml file",
+      path
+    )
+  end
+  load_catalog(self)
+  return self
+end
+
+-- Names -------------------------------------------------------------------------------
+
+---The name of a database as the session knows it, or nil. In directory mode without a
+---listing, a subdirectory is mounted when first named (design 12.3).
 ---@param name string
 ---@return string?
 function Dbs:database(name)
@@ -35,6 +327,13 @@ function Dbs:database(name)
   for _, n in ipairs(self.names) do
     if n == l then
       return n
+    end
+  end
+  if self.unit.kind == "dir" and name:sub(1, 1) ~= "." and not RESERVED[l] then
+    local path = join(self.unit.root, name)
+    if self.fs.exists(path) == "directory" then
+      mount(self, name, path)
+      return l
     end
   end
   return nil
@@ -58,21 +357,104 @@ function Dbs:use(name)
   self.current = d
 end
 
--- A table's rows and indexes.
-local function new_store(self, def)
-  local s = { def = def, rows = {}, idx = {} }
-  for i, ix in ipairs(def.indexes) do
-    local keyfns, labels = {}, {}
-    for n, cid in ipairs(ix.cols) do
-      local coll = ix.colls[n]
-      if coll and lower(coll) ~= "binary" then
-        keyfns[n] = self.realm:collation(coll).key
-      end
-      labels[n] = def.name .. "." .. def.columns[cid].name
-    end
-    s.idx[i] = { cols = ix.cols, keyfns = keyfns, map = {}, label = table.concat(labels, ", ") }
+-- The file of a table, if it has one on disk.
+local function file_of(self, sc, name, def)
+  local info = self.dirs[sc]
+  if not info then
+    return nil
   end
-  return s
+  if info.single then -- one table, its file or none yet
+    if lower(name) == lower(info.single.name) then
+      return info.files[lower(name)]
+    end
+    return nil
+  end
+  local f = info.files[lower(name)]
+  if f then
+    return f
+  end
+  local spellings = { name, lower(name) }
+  if def then
+    table.insert(spellings, 1, def.name)
+  end
+  f = probe(self, info, spellings)
+  if f then
+    info.files[lower(name)] = f
+  end
+  return f
+end
+
+---Whether a schema has a table of that name (recorded or a file).
+function Dbs:exists(schema, name)
+  if schema == "flatql" then
+    return catalog.system_def(name) ~= nil
+  end
+  if self.catalog:def(schema, name) then
+    return true
+  end
+  return schema ~= "temp" and file_of(self, schema, name) ~= nil
+end
+
+-- Stores ------------------------------------------------------------------------------
+
+-- A new store's rows go through the hash indexes; a file breaking a UNIQUE constraint is
+-- CORRUPT.
+local function with_indexes(self, st, def)
+  st.def = def
+  st.idx = indexes(self.realm, def)
+  local ok, err = pcall(M.reindex, st)
+  if not ok then
+    local msg = E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err)
+    E.raise_at("CORRUPT", { file = st.file }, "%s", msg)
+  end
+  return st
+end
+
+local function load(self, sc, name, def)
+  if self.unit.kind == "memory" or sc == "temp" then
+    if not def then
+      return nil
+    end
+    return with_indexes(self, { def = def, rows = {} }, def)
+  end
+  local f = file_of(self, sc, name, def)
+  local planner = require("flatql.planner")
+  local function default(d, cid)
+    return planner.default_value({ realm = self.realm }, d, cid)
+  end
+  if f then
+    local text, err = self.fs.read(f.path)
+    if not text then
+      E.raise("IOERR", "%s", tostring(err))
+    end
+    local options = {}
+    if def and def.format_options then
+      options = def.format_options
+    end
+    local st = storage.load(text, assert(storage.format(f.ext)), {
+      file = f.path,
+      name = def and def.name or f.name,
+      def = def,
+      format_name = FORMAT_NAME[f.ext],
+      options = options,
+      default = default,
+    })
+    st.source, st.ext = text, f.ext
+    return with_indexes(self, st, st.def)
+  elseif def then
+    local info = self.dirs[sc]
+    local ext = (def.format or self.format):lower()
+    local fmt = storage.format(ext)
+    local path = info.single and info.single.path or join(info.path, def.name .. "." .. ext)
+    local st = storage.empty(
+      fmt,
+      def,
+      { file = path, format_name = FORMAT_NAME[ext], options = def.format_options }
+    )
+    st.ext = ext
+    return with_indexes(self, st, def)
+  end
+  return nil
 end
 
 ---The table a name means: its schema, definition and store. With no schema: temp, then
@@ -99,19 +481,16 @@ function Dbs:find(schema, name)
       end
     else
       local def = self.catalog:def(sc, name)
-      if def then
-        local key = sc .. "\0" .. lower(name)
-        local st = self.stores[key]
-        if not st or st.def ~= def then
-          local rows = st and st.rows
-          st = new_store(self, def)
-          if rows then
-            st.rows = rows
-            M.reindex(st)
-          end
-          self.stores[key] = st
-        end
-        return sc, def, st
+      local key = sc .. "\0" .. lower(name)
+      local st = self.stores[key]
+      if st and def and st.def ~= def then
+        with_indexes(self, st, def) -- the definition was derived again after a DDL
+      elseif not st then
+        st = load(self, sc, name, def)
+        self.stores[key] = st
+      end
+      if st then
+        return sc, st.def, st
       end
     end
   end
@@ -122,22 +501,220 @@ function Dbs:find(schema, name)
   E.raise("ERROR", "no such table: %s", name)
 end
 
----Whether a schema has a table of that name.
-function Dbs:exists(schema, name)
-  if schema == "flatql" then
-    return catalog.system_def(name) ~= nil
+---A table's file (for CREATE TABLE adopting it, design 7.5): { name, path, ext } or nil.
+function Dbs:data_file(schema, name)
+  if self.unit.kind == "memory" or schema == "temp" then
+    return nil
   end
-  return self.catalog:def(schema, name) ~= nil
+  return file_of(self, schema, name)
 end
 
----Forget a table's rows (DROP TABLE); returns the undo.
+---Forget a table's rows (DROP TABLE): its file goes at the commit; returns the undo.
 function Dbs:drop_store(schema, name)
+  local key = schema .. "\0" .. lower(name)
+  local st = self.stores[key]
+  local info = self.dirs[schema]
+  local f = info and info.files[lower(name)]
+  local path = (st and st.file and not st.new and st.file) or (f and f.path)
+  self.stores[key] = nil
+  if f then
+    info.files[lower(name)] = nil
+  end
+  if path then
+    self.pending.removes[path] = true
+  end
+  return function()
+    self.stores[key] = st
+    if f then
+      info.files[lower(name)] = f
+    end
+    if path then
+      self.pending.removes[path] = nil
+    end
+  end
+end
+
+---Forget the loaded rows of a table (they are read again, under a new definition); returns
+---the undo.
+function Dbs:drop_cached(schema, name)
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   self.stores[key] = nil
   return function()
     self.stores[key] = st
   end
+end
+
+---A store of a file changed: it is written at the commit.
+function Dbs:touch(st)
+  if st.file then
+    self.dirty[st] = true
+  end
+end
+
+---Whether writes to a schema are refused (a read-only handle; temp always takes them).
+function Dbs:readonly_schema(schema)
+  return self.readonly and schema ~= "temp"
+end
+
+-- Commit ------------------------------------------------------------------------------
+
+local function dir_of(path)
+  return path:match("^(.*)[/\\][^/\\]+$") or "."
+end
+
+local function tmp_of(path)
+  local dir, name = dir_of(path), path:match("([^/\\]+)$")
+  return join(dir, "." .. name .. ".flatql-tmp")
+end
+
+---Write what the transaction changed: each changed table file and system table as a
+---hidden tmp file, then over its target (atomic where the backend can: design 7.8 steps
+---1, 2, 4, 5; the journal is milestone 7); dropped tables' files removed. Raises IOERR.
+function Dbs:commit()
+  if self.unit.kind == "memory" or self.readonly then
+    -- Nothing to write: memory, or temp (all a read-only handle can change).
+    self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
+    return
+  end
+  local writes = {}
+  if self.catalog.changed then
+    for _, t in ipairs(catalog.SYSTEM_NAMES) do
+      local st = self.sys[t]
+      if storage.sync(st, catalog.persisted) then
+        writes[#writes + 1] = { st = st, path = st.file }
+      end
+    end
+  end
+  for st in pairs(self.dirty) do
+    if storage.sync(st) then
+      writes[#writes + 1] = { st = st, path = st.file }
+    end
+  end
+  local removes = {}
+  for path in pairs(self.pending.removes) do
+    removes[#removes + 1] = path
+  end
+  table.sort(removes)
+  self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
+  if #writes == 0 and #removes == 0 then
+    return
+  end
+  local fs = self.fs
+  local caps = fs.capabilities()
+  -- 1. check: the directories the files go in exist or can be made.
+  local need = {}
+  for _, w in ipairs(writes) do
+    local d = dir_of(w.path)
+    if fs.exists(d) ~= "directory" then
+      need[#need + 1] = d
+    end
+  end
+  table.sort(need, function(a, b)
+    return #a < #b
+  end)
+  for _, d in ipairs(need) do
+    if fs.exists(d) ~= "directory" then
+      if not caps.mkdir then
+        E.raise(
+          "IOERR",
+          "cannot create the directory %s with the %s backend: create it, or pass opts.mkdir",
+          d,
+          fs.name
+        )
+      end
+      local ok, err = fs.mkdir(d)
+      if not ok then
+        E.raise("IOERR", "%s", tostring(err))
+      end
+    end
+  end
+  -- 2. prepare: every file as its tmp.
+  local tmps = {}
+  local function cleanup()
+    for _, t in ipairs(tmps) do
+      fs.remove(t)
+    end
+  end
+  for _, w in ipairs(writes) do
+    local tmp = tmp_of(w.path)
+    w.text = storage.text(w.st)
+    local ok, err = fs.write(tmp, w.text)
+    if ok and caps.sync then
+      ok, err = fs.sync(tmp)
+    end
+    if not ok then
+      cleanup()
+      E.raise("IOERR", "%s", tostring(err))
+    end
+    tmps[#tmps + 1] = tmp
+  end
+  -- 4. apply: removes first (a table dropped and created again keeps its new file).
+  local written = {}
+  for _, w in ipairs(writes) do
+    written[w.path] = true
+  end
+  for _, path in ipairs(removes) do
+    if not written[path] and fs.exists(path) == "file" then
+      local ok, err = fs.remove(path)
+      if not ok then
+        cleanup()
+        E.raise("IOERR", "%s", tostring(err))
+      end
+    end
+  end
+  for i, w in ipairs(writes) do
+    local ok, err, kind = fs.replace(tmps[i], w.path)
+    if not ok and kind == "unsupported" then
+      -- Windows without an atomic replace: milestone 7 brings the three-phase protocol.
+      if fs.exists(w.path) == "file" then
+        ok, err = fs.remove(w.path)
+      end
+      if ok ~= nil or fs.exists(w.path) == nil then
+        ok, err = fs.rename(tmps[i], w.path)
+      end
+    end
+    if not ok then
+      cleanup()
+      E.raise("IOERR", "%s", tostring(err))
+    end
+  end
+  if caps.sync then
+    local dirs = {}
+    for _, w in ipairs(writes) do
+      dirs[dir_of(w.path)] = true
+    end
+    for d in pairs(dirs) do
+      fs.sync(d)
+    end
+  end
+  -- 5. done: the stores now stand for their files.
+  for _, w in ipairs(writes) do
+    w.st.new, w.st.source = nil, w.text
+  end
+  if #writes > 0 then
+    self.unit.exists = true
+    self.unit.meta_exists = self.unit.meta_exists or fs.exists(self.unit.meta) == "directory"
+  end
+end
+
+---After a failed commit: what is in memory no longer matches the files; read them again.
+function Dbs:invalidate()
+  if self.unit.kind == "memory" then
+    return
+  end
+  for key, st in pairs(self.stores) do
+    if st.file then
+      self.stores[key] = nil
+    end
+  end
+  for _, info in pairs(self.dirs) do
+    if not info.single then
+      info.files = scan(self, info.path, info.name, false)
+    end
+  end
+  self.dirty, self.pending.removes = {}, {}
+  load_catalog(self)
 end
 
 -- Indexes ----------------------------------------------------------------------------

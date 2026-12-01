@@ -1,0 +1,54 @@
+# Schema and types
+
+A column's type is declared by `CREATE TABLE`, or, for a file nobody declared, inferred
+from its data. Either way it decides what the column holds and how it compares.
+
+## Declared types
+
+The declared type is enforced on every write and when the file is read: a value is
+converted when nothing is lost, refused otherwise (as SQLite's `STRICT` tables). The type
+names and what they accept are in [SQL](sql.md#types). A value in the file that does not
+fit fails the read with the file, line and column:
+
+```
+notes.json:12:3: column age: TEXT value x does not fit its type INTEGER
+```
+
+A key in the data that the table does not declare is an error too (flatql never drops
+data silently), and so is a key that differs from a column only in case: the file's
+keys are matched exactly.
+
+A key a record lacks reads as the column's `DEFAULT` (or NULL), and stays absent when the
+file is written back unless that record's value changes.
+
+## Inferred types
+
+Without a declaration, the columns are the keys of the records in the order they first
+appear (a CSV file: its header), and each gets the narrowest type that holds all its
+values:
+
+| The column's values (NULLs aside) | JSON / YAML | CSV |
+|---|---|---|
+| integers | INTEGER | INTEGER, when each text is the integer as flatql writes it (`7`, not `007` or `+7`) |
+| integers and decimals | REAL | REAL, the same way (`2.5`, not `1.50`) |
+| `true` / `false` | BOOLEAN | BOOLEAN (`true`, `false` exactly) |
+| strings | TEXT | TEXT |
+| nested objects and arrays | JSON | (never: CSV text stays TEXT) |
+| anything else, or nothing | ANY | TEXT |
+
+An inferred type widens on a write instead of refusing it: INTEGER to REAL, else to ANY
+(TEXT in CSV). It is inferred again at the next open.
+
+## In the files
+
+| SQL | JSON | YAML | CSV |
+|---|---|---|---|
+| NULL | `null` | `null` | an empty field |
+| INTEGER, REAL | a number (a REAL that is whole is `1.0`) | the same | its text |
+| TEXT | a string | a string, quoted when it could read as something else | its text, quoted when needed |
+| BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
+| JSON | nested, as written | a nested block or flow collection | the JSON text |
+| BLOB | base64 text | base64 text | base64 text |
+
+Integers in a file must be within ±(2⁵³−1): a larger one is an error (write it as a
+decimal or as text).

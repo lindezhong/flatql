@@ -9,9 +9,9 @@ without losing their layout or comments, so a database stays readable, hand-edit
 friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
-> **Status: in development.** SQL runs on `:memory:` databases (phase 1, in progress);
-> directories, files and the command line come next. The features below come in three
-> phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
+> **Status: in development** (phase 1). From Lua, SQL runs on directories, single files
+> and `:memory:`; the commit journal, concurrency checks and the command line come next.
+> The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.
 
@@ -53,31 +53,20 @@ runtimepath, e.g. with lazy.nvim:
 
 ## Quick start
 
-Today, in memory (from the repository: `package.path = "lua/?.lua;lua/?/init.lua;" ..
-package.path`):
+From the repository (`package.path = "lua/?.lua;lua/?/init.lua;" .. package.path`):
 
 ```lua
 local flatql = require("flatql")
-local db = assert(flatql.open(":memory:"))
-assert(db:exec("CREATE TABLE todo (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN)"))
+local db = assert(flatql.open("notes"))   -- a directory; notes/todo.json is table todo
+assert(db:exec("CREATE TABLE IF NOT EXISTS todo (id INTEGER PRIMARY KEY, title TEXT, done BOOL)"))
 assert(db:exec("INSERT INTO todo (title, done) VALUES (?, ?)", { "write the parser", false }))
-for row in db:rows("SELECT id, title FROM todo WHERE NOT done ORDER BY id") do
-  print(row.id, row.title)
-end
-```
-
-With files, once the storage layer is in (planned):
-
-```lua
-local flatql = require("flatql")
-local db = flatql.open("notes")       -- a directory; notes/todo.json is table todo
-db:exec("CREATE TABLE IF NOT EXISTS todo (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN)")
-db:exec("INSERT INTO todo (title, done) VALUES (?, ?)", { "write the parser", false })
 for row in db:rows("SELECT id, title FROM todo WHERE NOT done ORDER BY id") do
   print(row.id, row.title)
 end
 db:close()
 ```
+
+The command line (planned):
 
 ```sh
 flatql notes "SELECT count(*) FROM todo WHERE done"

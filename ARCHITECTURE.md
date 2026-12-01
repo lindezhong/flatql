@@ -18,11 +18,12 @@ unless the [Status](#status) table says so.
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
 | fs backends: ffi_posix, ffi_windows (tested under Wine), lfs, stdlib; three-level locks | P1 | done |
 | Codecs with CST: JSON / JSONC (JSONTestSuite), CSV (RFC 4180), a YAML subset; formats | P1 | done |
-| Storage, the catalog on disk, directories and files as databases | P1 | planned |
+| Storage (rows ⇄ CST, inference), the catalog in `.flatql/`, directories and files as databases, commit without journal | P1 | done |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
 | Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
 | SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
-| Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
+| Read-only handles | P1 | done |
+| Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock | P1 | planned |
 | CLI REPL, metadata database `flatql` | P1 | planned |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
@@ -140,6 +141,14 @@ open(path, opts)
   their ASCII-lowercased key, two files with the same key are an error, new files keep
   the spelling of their CREATE statement, and data keys match column names exactly.
 - Unqualified table names look in `temp`, then in the current database (`USE`).
+- A table is recorded (`flatql.tables`, `flatql.columns`: declared types and
+  constraints, checked on reading), or only a file: then its columns and types are
+  inferred from the data (design 7.7) and widen on writes. `CREATE TABLE` over an
+  unrecorded file adopts it, checking its data against the declaration. A recorded table
+  without a file is empty; its file is made at the first write that leaves it rows.
+- Rows are read when a table is first used (`storage.load`, through the CST: the fast
+  value-only decode is milestone 9's). temp's metadata rows stay in memory.
+- `opts.readonly`: no write, no file created; temp still takes writes.
 
 ## A statement
 
@@ -341,11 +350,21 @@ value     text (the literal), kind, data           replaced whole by set_value
 
 ## Commit
 
+Today (milestone 6) `databases.commit` does steps 1, 2, 4 and 5 below: what changed is
+found by `storage.sync` (each dirty table, and the system tables when the catalog
+changed: a record per row that differs from what was read, a value per changed column),
+each file written as a hidden tmp (`.<name>.flatql-tmp`), dropped tables' files removed,
+then every tmp renamed over its target (`replace`: atomic on POSIX and with ffi on
+Windows; elsewhere remove and rename). A statement outside a transaction commits when it
+ends, `db:transaction` when its function returns. A failed commit undoes the
+transaction in memory and reads the files again. The journal (step 3), recovery and
+Windows' three phases come with milestone 7.
+
 ```
 COMMIT (one storage unit)
   1 check     directories, targets writable; on Windows each target opened r+b (a file
   │           locked by another program fails here, before anything changed)
-  2 prepare   new directories; every file written as <name>.flatql-tmp; fsync (ffi)
+  2 prepare   new directories; every file written as .<name>.flatql-tmp; fsync (ffi)
   3 journal   .flatql-journal: each operation and each tmp's size; fsync (ffi)
   │           then the optimistic check: every file read or written still equals its
   │           snapshot, else BUSY_SNAPSHOT (see Concurrency)

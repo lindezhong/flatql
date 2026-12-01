@@ -1,0 +1,161 @@
+-- Storage: a file's text as rows (declared types checked, or types inferred), and the
+-- rows' changes back into the text, only where they changed (golden).
+local S = require("flatql.storage")
+local T = require("flatql.types")
+local catalog = require("flatql.catalog")
+local parser = require("flatql.parser")
+local helpers = require("spec.helpers")
+
+local function def_of(sql)
+  local cat = catalog.new()
+  cat:add_table("main", parser.parse(sql)[1])
+  return cat:def("main", parser.parse(sql)[1].name)
+end
+
+local function load(text, ext, def)
+  return S.load(text, assert(S.format(ext)), {
+    file = "t." .. ext,
+    name = "t",
+    def = def,
+    format_name = ext:gsub("^jsonc$", "json"):gsub("^yml$", "yaml"),
+  })
+end
+
+local function types(store)
+  local out = {}
+  for i, c in ipairs(store.def.columns) do
+    out[i] = c.name .. ":" .. c.affinity
+  end
+  return table.concat(out, " ")
+end
+
+local function err(f)
+  local ok, e = pcall(f)
+  assert(not ok, "no error")
+  return ("%s %s:%s %s"):format(e.code, tostring(e.line), tostring(e.col), e.message)
+end
+
+describe("storage", function()
+  it("infers the narrowest types (design 7.7)", function()
+    assert.are.equal(
+      "i:INTEGER r:REAL b:BOOLEAN s:TEXT j:JSON m:ANY n:ANY",
+      types(
+        load(
+          '[{"i": 1, "r": 1, "b": true, "s": "x", "j": [1], "m": 1, "n": null}, {"i": 2, "r": 2.5, "b": false, "s": "y", "j": {}, "m": "x"}]',
+          "json"
+        )
+      )
+    )
+    assert.are.equal(
+      "i:INTEGER r:REAL b:BOOLEAN t:TEXT z:TEXT x:TEXT",
+      types(load("i,r,b,t,z,x\r\n1,1,true,007,,1.50\r\n-2,2.5,false,a,,2\r\n", "csv"))
+    )
+    assert.are.equal(
+      "a:INTEGER b:JSON",
+      types(load("- a: 1\n  b:\n    k: v\n- a: 2\n  b: [1]\n", "yaml"))
+    )
+    local st = load('[{"r": 1}, {"r": 2.5}]', "json")
+    assert.are.equal("real", T.typeof(st.rows[1][1]))
+  end)
+
+  it("checks the data against declared types, saying where", function()
+    local def = def_of("CREATE TABLE t (id INTEGER PRIMARY KEY, n INT, d BLOB)")
+    local st = load('[{"id": 1, "n": "2", "d": "AP8="}]', "json", def)
+    assert.are.same({ 1, 2 }, { st.rows[1][1], st.rows[1][2] })
+    assert.are.equal("\0\255", st.rows[1][3].s)
+    assert.are.equal(
+      "CORRUPT 3:3 column n: TEXT value x does not fit its type INT",
+      err(function()
+        load('[\n  {"id": 1},\n  {"id": 2, "n": "x"}\n]', "json", def)
+      end)
+    )
+    assert.are.equal(
+      'CORRUPT nil:nil the data has a column "extra" the table t does not declare',
+      err(function()
+        load('[{"id": 1, "extra": 2}]', "json", def)
+      end)
+    )
+    assert.are.equal(
+      'CORRUPT nil:nil column name case differs: the data has "N", the table declares "n"',
+      err(function()
+        load('[{"id": 1, "N": 2}]', "json", def)
+      end)
+    )
+    assert.are.equal(
+      "CORRUPT 1:2 the integer 9007199254740993 is beyond flatql's range (+-(2^53-1)); write it as 9007199254740993.0 or text",
+      err(function()
+        load('[{"id": 9007199254740993}]', "json")
+      end)
+    )
+    assert.are.equal(
+      "CORRUPT nil:nil duplicate column name: Name and name",
+      err(function()
+        load("Name,name\r\nx,y\r\n", "csv")
+      end)
+    )
+  end)
+
+  it("writes back only what changed (golden)", function()
+    local out = {}
+    local function case(title, ext, text, def, edit)
+      local st = load(text, ext, def)
+      edit(st)
+      local changed = S.sync(st)
+      out[#out + 1] = ("=== %s (%s)\n%s\n--- after\n%s"):format(
+        title,
+        changed and "changed" or "unchanged",
+        text,
+        S.text(st)
+      )
+    end
+    local function update(st, i, cid, v)
+      local old = st.rows[i]
+      local new = {}
+      for k = 1, #old do
+        new[k] = old[k]
+      end
+      new[cid] = v
+      st.rows[i] = new
+      S.replaced(st, old, new)
+    end
+    local def = def_of("CREATE TABLE t (id INTEGER PRIMARY KEY, price REAL, note TEXT, meta JSON)")
+    case(
+      "a value set to what it is: nothing",
+      "json",
+      '[\n  {"id": 1, "price": 1.50, "note": "x"}\n]\n',
+      def,
+      function(st)
+        update(st, 1, 2, T.real(1.5))
+        update(st, 1, 3, "x")
+      end
+    )
+    case(
+      "update, delete, insert; missing keys stay missing",
+      "json",
+      [[
+// prices
+[
+  {"id": 1, "price": 1.50, "note": "x"},  // one
+  {"id": 2, "price": 2e1, "note": null},
+  {"id": 3, "note": "three"}
+]
+]],
+      def,
+      function(st)
+        update(st, 1, 2, T.real(1.75))
+        update(st, 3, 4, T.json('{"k": [1, 2]}'))
+        table.remove(st.rows, 2)
+        st.rows[#st.rows + 1] = { 4, T.real(4), "new", T.NULL }
+      end
+    )
+    case("csv", "csv", 'id,price,note\r\n1,1.50,x\r\n2,3,"y, z"\r\n', nil, function(st)
+      update(st, 2, 3, "now")
+      st.rows[#st.rows + 1] = { 3, T.real(0.5), T.NULL }
+    end)
+    case("yaml", "yaml", "- id: 1\n  meta:\n    a: 1\n  note: x  # kept\n", nil, function(st)
+      update(st, 1, 2, T.json('{"a": 2}'))
+      st.rows[#st.rows + 1] = { 2, T.json('[1, {"b": true}]'), "yes" }
+    end)
+    helpers.golden("storage/writeback", table.concat(out, "\n"))
+  end)
+end)

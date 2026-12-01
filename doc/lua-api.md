@@ -6,8 +6,20 @@ local flatql = require("flatql")
 
 ## Opening and closing
 
-`flatql.open(path, opts)` returns a database handle, or `nil` and an error. The path is
-`":memory:"` so far (directories and files come with the storage layer).
+`flatql.open(path, opts)` returns a database handle, or `nil` and an error. The path is a
+directory, one `.json` / `.jsonc` / `.csv` / `.yaml` / `.yml` file, or `":memory:"` (see
+[Databases](databases.md)). A path that does not exist and has no extension is a
+directory made at the first write.
+
+| Option | |
+|---|---|
+| `readonly` | `true`: never write, never create a file (writes fail with `READONLY`; `temp` still takes them); the path must exist |
+| `format` | the format of new tables without `USING`: `"json"` (the default), `"csv"`, `"yaml"`, ... |
+| `meta` | one file's metadata directory (default `.<file>.flatql/` beside it) |
+| `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests) |
+| `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
+
+`db:fs_backend()` says which backend a handle uses.
 
 `db:close()` closes the handle; any later call fails with `MISUSE`.
 

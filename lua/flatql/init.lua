@@ -61,24 +61,45 @@ local function check_open(self)
   end
 end
 
----Open a database. Returns it, or nil and a flatql.Error.
----@param path string ":memory:" (directories and files: milestone 6)
----@param opts table?
+---Open a database (design 7): a directory (its subdirectories are databases), one
+---.json / .jsonc / .csv / .yaml / .yml file, or ":memory:". A path that does not exist and
+---has no extension is a directory, made at the first write. Returns it, or nil and a
+---flatql.Error.
+---@param path string
+---@param opts table? { fs, mkdir, listdir, readonly, format, meta } (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
-  local _ = opts
-  if path ~= ":memory:" then
-    return nil,
-      E.new("UNSUPPORTED", ("cannot open %s: only :memory: is supported yet"):format(path))
-  end
+  opts = opts or {}
   local r = realm.new()
+  local ok, dbs = E.pcall(function()
+    if path == ":memory:" then
+      return databases.new(r)
+    end
+    if type(path) ~= "string" or path == "" then
+      E.raise("MISUSE", 'open() takes a path or ":memory:"')
+    end
+    return databases.open(r, path, {
+      fs = require("flatql.fs").open(opts),
+      readonly = opts.readonly,
+      format = opts.format,
+      meta = opts.meta,
+    })
+  end)
+  if not ok then
+    return nil, dbs
+  end
   local db = setmetatable({
     realm = r,
-    dbs = databases.new(r),
+    dbs = dbs,
     journal = txn.new(),
     closed = false,
   }, DB)
   return db, nil
+end
+
+---The fs backend a handle uses ("ffi", "lfs" or "stdlib"; nil for :memory:).
+function DB:fs_backend()
+  return self.dbs.fs and self.dbs.fs.name or nil
 end
 
 -- The value of a parameter, from params by name (without its :, @ or $) or by number.
@@ -216,6 +237,12 @@ function DB:transaction(fn, opts)
     j.depth = j.depth + 1
     local res = pack(pcall(fn, self))
     j.depth = j.depth - 1
+    if res[1] and j.depth == 0 then
+      local cok, cerr = pcall(executor.commit, self, mark)
+      if not cok then
+        res = { false, cerr, n = 2 }
+      end
+    end
     if res[1] then
       j:release(mark)
       return unpack(res, 2, res.n)

@@ -96,16 +96,28 @@ end
 local Catalog = {}
 Catalog.__index = Catalog
 
----An empty catalog.
-function M.new()
-  local self = setmetatable({ rows = {}, defs = {} }, Catalog)
+---A catalog over the rows of its system tables: lists given (the stores of .flatql/'s
+---files, design 7.5), else empty ones. The lists are changed in place, never replaced, so
+---that they stay the rows of their stores.
+---@param rows table<string, table[]>?
+function M.new(rows)
+  local self = setmetatable({ rows = {}, defs = {}, changed = false }, Catalog)
   for _, name in ipairs(M.SYSTEM_NAMES) do
-    self.rows[name] = {}
+    self.rows[name] = rows and rows[name] or {}
   end
   return self
 end
 
--- Replace the rows, keeping the old lists for an undo.
+local function refill(list, from)
+  for i = #list, 1, -1 do
+    list[i] = nil
+  end
+  for i, r in ipairs(from) do
+    list[i] = r
+  end
+end
+
+-- Keep the rows for an undo, which puts them back in place.
 function Catalog:snapshot()
   local saved = {}
   for _, name in ipairs(M.SYSTEM_NAMES) do
@@ -113,12 +125,14 @@ function Catalog:snapshot()
     for i, r in ipairs(self.rows[name]) do
       copy[i] = r
     end
-    saved[name] = self.rows[name]
-    self.rows[name] = copy
+    saved[name] = copy
   end
   self.defs = {}
+  self.changed = true
   return function()
-    self.rows = saved
+    for _, name in ipairs(M.SYSTEM_NAMES) do
+      refill(self.rows[name], saved[name])
+    end
     self.defs = {}
   end
 end
@@ -139,11 +153,13 @@ local function json_object(pairs_)
 end
 
 ---Record a table from its CREATE TABLE statement (already checked by the caller for the
----schema and the name); returns the undo.
+---schema and the name), stored in format (the file extension; s.using when nil); returns
+---the undo.
 ---@param schema string
 ---@param s table the create_table statement
+---@param format string?
 ---@return fun() undo
-function Catalog:add_table(schema, s)
+function Catalog:add_table(schema, s, format)
   local columns = {}
   for i, c in ipairs(s.columns) do
     local k = lower(c.name)
@@ -177,7 +193,7 @@ function Catalog:add_table(schema, s)
   local name = s.name
   local opts = #s.with > 0 and json_object(s.with) or NULL
   local r = self.rows
-  r.tables[#r.tables + 1] = { schema, name, "table", s.using or NULL, opts, NULL }
+  r.tables[#r.tables + 1] = { schema, name, "table", format or s.using or NULL, opts, NULL }
   for i, c in ipairs(s.columns) do
     r.columns[#r.columns + 1] = {
       schema,
@@ -213,6 +229,11 @@ function Catalog:add_table(schema, s)
   return undo
 end
 
+---Whether a system table row is written to .flatql/ (temp's are the session's only).
+function M.persisted(row)
+  return row[1] ~= "temp"
+end
+
 local function matches(row, schema, lname)
   return row[1] == schema and lower(row[2]) == lname
 end
@@ -231,7 +252,7 @@ function Catalog:remove_table(schema, name)
         kept[#kept + 1] = row
       end
     end
-    self.rows[t] = kept
+    refill(self.rows[t], kept)
   end
   return undo
 end
@@ -282,13 +303,13 @@ function Catalog:def(schema, name)
         name = row[4],
         type = row[5] ~= NULL and row[5] or nil,
         affinity = T.affinity(row[5] ~= NULL and row[5] or nil),
-        notnull = row[6] == true or row[8] > 0, -- primary key columns are NOT NULL (STRICT)
+        notnull = row[6] == true or (tonumber(row[8]) or 0) > 0, -- a primary key is NOT NULL
         default_sql = row[7] ~= NULL and row[7] or nil,
-        pk = row[8],
+        pk = tonumber(row[8]) or 0,
         collation = row[9] ~= NULL and row[9] or nil,
         autoincrement = row[10] == true,
       }
-      if row[8] > 0 then
+      if (tonumber(row[8]) or 0) > 0 then
         pk[row[8]] = cid
       end
     end
@@ -307,10 +328,19 @@ function Catalog:def(schema, name)
       end
     end
   end
+  local options = {}
+  if trow[5] ~= NULL then
+    local tree = require("flatql.jsonvalue").parse(tostring(trow[5])) or { t = "z" }
+    for _, k in ipairs(tree.t == "o" and tree.keys or {}) do
+      local v = tree.map[k]
+      options[k] = v.t == "s" and v.v or require("flatql.jsonvalue").encode(v)
+    end
+  end
   d = {
     schema = schema,
     name = trow[2],
     format = trow[4] ~= NULL and trow[4] or nil,
+    format_options = options,
     columns = columns,
     by_name = by_name(columns),
     pk = #pk > 0 and pk or nil,

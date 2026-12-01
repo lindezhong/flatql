@@ -662,6 +662,26 @@ function M.context(session, scope, param)
   return { realm = session.realm, scope = scope, param = param }
 end
 
+---A column's DEFAULT value (NULL without one), compiled once per definition.
+---@param session table { realm }
+---@param def table
+---@param cid integer
+function M.default_value(session, def, cid)
+  local col = def.columns[cid]
+  if not col.default_sql then
+    return NULL
+  end
+  if not col.default_x then
+    local e = require("flatql.parser").parse("SELECT " .. col.default_sql)[1].columns[1].expr
+    local cx = M.context(session, nil, function()
+      return NULL
+    end)
+    cx.default_of = col.name
+    col.default_x = compile(e, cx)
+  end
+  return col.default_x.f({})
+end
+
 ---The value of a constant expression (LIMIT, OFFSET, VALUES, DEFAULT).
 function M.value(e, cx)
   return compile(e, cx).f({})

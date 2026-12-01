@@ -7,41 +7,44 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
-local parser = require("flatql.parser")
 local planner = require("flatql.planner")
 local databases = require("flatql.databases")
+local storage = require("flatql.storage")
 
 local NULL = T.NULL
 local truth = T.truth
 
-local function writable(schema, def, store)
+local function writable(session, schema, def, store)
   if store.readonly then
     E.raise("ERROR", "table %s.%s may not be modified", schema, def.name)
+  elseif session.dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
   end
 end
 
--- A column's DEFAULT, compiled once per definition.
 local function default_of(session, def, cid)
-  local col = def.columns[cid]
-  if not col.default_sql then
-    return NULL
-  end
-  if not col.default_x then
-    local e = parser.parse("SELECT " .. col.default_sql)[1].columns[1].expr
-    local cx = planner.context(session, nil, function()
-      return NULL
-    end)
-    cx.default_of = col.name
-    col.default_x = planner.compile(e, cx)
-  end
-  return col.default_x.f({})
+  return planner.default_value(session, def, cid)
 end
 
 -- A value checked against its column's declared type (STRICT: converted without loss, or
 -- refused; design 7.7).
-local function store_value(def, cid, v)
+local function store_value(def, cid, v, session)
   local col = def.columns[cid]
   local c = T.coerce(v, col.affinity)
+  if c == nil and def.inferred then
+    -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to
+    -- ANY (TEXT in CSV, which holds any value as text).
+    local old = col.affinity
+    local wide = (old == "INTEGER" and T.coerce(v, "REAL") ~= nil) and "REAL"
+      or (def.text and "TEXT" or "ANY")
+    col.affinity = wide
+    if session then
+      session.journal:push(function()
+        col.affinity = old
+      end)
+    end
+    c = T.coerce(v, wide)
+  end
   if c == nil then
     E.raise(
       "MISMATCH",
@@ -94,11 +97,12 @@ local function insert_row(session, def, st, row)
     row[cid] = n + 1
   end
   for i = 1, #def.columns do
-    row[i] = store_value(def, i, row[i])
+    row[i] = store_value(def, i, row[i], session)
   end
   check_notnull(def, row)
   databases.add_keys(st, row)
   st.rows[#st.rows + 1] = row
+  session.dbs:touch(st)
   if cid then
     local id = row[cid]
     if id > maxid(st) then
@@ -117,7 +121,7 @@ end
 
 local function run_insert(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
-  writable(schema, def, st)
+  writable(session, schema, def, st)
   local ncols = #def.columns
   local targets = {}
   if s.columns then
@@ -215,7 +219,7 @@ end
 
 local function run_update(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
-  writable(schema, def, st)
+  writable(session, schema, def, st)
   local cx, match = selected(session, s, def, st, schema, param)
   cx.clause = "set"
   local sets = {}
@@ -239,7 +243,7 @@ local function run_update(session, s, param)
         new[a.cid] = a.x.f(old) -- every SET reads the row as it was
       end
       for _, a in ipairs(sets) do
-        new[a.cid] = store_value(def, a.cid, new[a.cid])
+        new[a.cid] = store_value(def, a.cid, new[a.cid], session)
       end
       check_notnull(def, new)
       databases.remove_keys(st, old)
@@ -249,6 +253,8 @@ local function run_update(session, s, param)
         error(err, 0)
       end
       rows[pos] = new
+      storage.replaced(st, old, new)
+      session.dbs:touch(st)
       local saved_max = st.maxid
       if def.rowid then
         st.maxid = nil
@@ -267,7 +273,7 @@ end
 
 local function run_delete(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
-  writable(schema, def, st)
+  writable(session, schema, def, st)
   local _, match = selected(session, s, def, st, schema, param)
   local old, kept, removed = st.rows, {}, {}
   for _, row in ipairs(old) do
@@ -285,6 +291,7 @@ local function run_delete(session, s, param)
   end
   local saved_max = st.maxid
   st.rows, st.maxid = kept, nil
+  session.dbs:touch(st)
   session.journal:push(function()
     st.rows, st.maxid = old, saved_max
     for _, row in ipairs(removed) do
@@ -309,12 +316,39 @@ local function run_create_table(session, s)
   end
   if schema == "flatql" then
     E.raise("ERROR", "cannot create a table in the flatql database")
+  elseif dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
   end
-  if dbs:exists(schema, s.name) then
+  local unit = dbs.unit
+  if unit.kind == "file" and schema == "main" and s.name:lower() ~= unit.table:lower() then
+    E.raise("ERROR", "a database of one file has one table: %s", unit.table)
+  end
+  if dbs.catalog:def(schema, s.name) then
     if s.if_not_exists then
       return 0
     end
     E.raise("ERROR", "table %s already exists", s.name)
+  end
+  -- A file of that name not yet recorded is adopted: the declaration then checks its data
+  -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
+  local file = dbs:data_file(schema, s.name)
+  local format
+  if file then
+    if s.using and s.using:lower() ~= file.ext then
+      E.raise("ERROR", "the file %s is %s, not %s", file.file, file.ext, s.using)
+    end
+    format = file.ext
+  elseif unit.kind ~= "memory" and schema ~= "temp" then
+    format = (s.using or (unit.kind == "file" and dbs.dirs.main.single.ext) or dbs.format):lower()
+    if not storage.format(format) then
+      E.raise("ERROR", "unknown format %s (json, jsonc, csv, yaml, yml)", s.using)
+    end
+    local info = dbs.dirs[schema]
+    local path = info.single and info.single.path
+      or databases.join(info.path, s.name .. "." .. format)
+    if dbs.fs.exists(path) then
+      E.raise("ERROR", "the file %s already exists", path)
+    end
   end
   -- Collations exist, DEFAULTs are constant.
   for _, c in ipairs(s.columns) do
@@ -343,7 +377,14 @@ local function run_create_table(session, s)
       end
     end
   end
-  session.journal:push(dbs.catalog:add_table(schema, s))
+  session.journal:push(dbs.catalog:add_table(schema, s, format))
+  if file then
+    -- Read the adopted file under its new declaration now: data that does not fit fails
+    -- this statement.
+    local undo = dbs:drop_cached(schema, s.name)
+    session.journal:push(undo)
+    dbs:find(schema, s.name)
+  end
   return 0
 end
 
@@ -358,6 +399,10 @@ local function run_drop_table(session, s)
   end
   if schema == "flatql" then
     E.raise("ERROR", "table %s.%s may not be dropped", schema, def.name)
+  elseif dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  elseif dbs.unit.kind == "file" and schema == "main" then
+    E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
   local undo_rows = dbs:drop_store(schema, def.name)
   local undo_catalog = dbs.catalog:remove_table(schema, def.name)
@@ -399,6 +444,16 @@ function M.run(session, s, param)
     end
     error("unknown statement " .. tostring(k))
   end)
+  if ok and journal.depth == 0 then
+    -- Outside a transaction a statement is one: its changes reach the files now.
+    local cok, cerr = pcall(session.dbs.commit, session.dbs)
+    if not cok then
+      ok, res = false, cerr
+      journal:rollback(mark)
+      session.dbs:invalidate()
+      error(res, 0)
+    end
+  end
   if not ok then
     journal:rollback(mark)
     if E.is(res) and not res.line then
@@ -408,6 +463,17 @@ function M.run(session, s, param)
   end
   journal:release(mark)
   return res
+end
+
+---Commit what the transaction changed (db:transaction's end); on a failure undo back to
+---mark and read the files again.
+function M.commit(session, mark)
+  local ok, err = pcall(session.dbs.commit, session.dbs)
+  if not ok then
+    session.journal:rollback(mark)
+    session.dbs:invalidate()
+    error(err, 0)
+  end
 end
 
 return M

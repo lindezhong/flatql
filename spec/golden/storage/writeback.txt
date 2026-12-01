@@ -1,0 +1,53 @@
+=== a value set to what it is: nothing (unchanged)
+[
+  {"id": 1, "price": 1.50, "note": "x"}
+]
+
+--- after
+[
+  {"id": 1, "price": 1.50, "note": "x"}
+]
+
+=== update, delete, insert; missing keys stay missing (changed)
+// prices
+[
+  {"id": 1, "price": 1.50, "note": "x"},  // one
+  {"id": 2, "price": 2e1, "note": null},
+  {"id": 3, "note": "three"}
+]
+
+--- after
+// prices
+[
+  {"id": 1, "price": 1.75, "note": "x"},  // one
+  {"id": 3, "note": "three", "meta": {"k": [1, 2]}},
+  {"id": 4, "price": 4.0, "note": "new", "meta": null}
+]
+
+=== csv (changed)
+id,price,note
+1,1.50,x
+2,3,"y, z"
+
+--- after
+id,price,note
+1,1.50,x
+2,3,now
+3,0.5,
+
+=== yaml (changed)
+- id: 1
+  meta:
+    a: 1
+  note: x  # kept
+
+--- after
+- id: 1
+  meta:
+    a: 2
+  note: x  # kept
+- id: 2
+  meta:
+    - 1
+    - b: true
+  note: "yes"
