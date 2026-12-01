@@ -342,8 +342,8 @@ no path                                           → its tables unavailable
 ## Conventions
 
 The library (`lua/flatql/`) is checked by `make lint` and `spec/meta/conventions_spec.lua`;
-the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
-`spec/meta/doc_spec.lua`:
+the Markdown files by `spec/meta/markdown_spec.lua`, the indexes of the user guide and of
+the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 
 - Lua 5.1 / LuaJIT code that also runs on 5.2–5.4: no `goto`, `//`, bitwise operators or
   `utf8` library, and none of the 5.1 functions 5.2+ removed (`table.maxn`, `setfenv`,
@@ -363,7 +363,9 @@ the Markdown files by `spec/meta/markdown_spec.lua`, the user guide's index by
 - SQL behaviour follows SQLite's source (`../sqlite`), cited as `file.c:line` where a rule
   is ported; extension packaging follows PostgreSQL's (`commands/extension.c`).
 - Documentation changes with the code, in the same commit: a feature brings its chapter
-  of the user guide (`doc/<chapter>.md`, linked from `doc/README.md`), and updates
+  of the user guide (`doc/<chapter>.md`, linked from `doc/README.md`), its runnable
+  examples (`example/<topic>/*.sql`, linked from `example/README.md`, run and checked by
+  the specs), and updates
   README.md (what flatql does) and this file (how it is built) where they no longer
   describe it.
 - Everything in the repository is English: code, comments, docs, commit messages.
@@ -412,6 +414,8 @@ lua/flatql/
              built-in objects, found as extensions' are           (P1+)
 bin/flatql            the command (#!/usr/bin/env luajit)
 doc/                  the user guide: README.md (the chapters) and one file per chapter
+example/              runnable SQL examples, one directory per topic (with its db/), their
+                      expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/

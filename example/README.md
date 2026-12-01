@@ -1,0 +1,28 @@
+# flatql examples
+
+SQL that runs, one topic per directory. Each `.sql` file is a series of statements; after a
+statement that returns rows, the expected result follows as comments, a header line then
+one line per row, columns separated by ` | `:
+
+```sql
+SELECT id, title FROM notes WHERE NOT done ORDER BY id;
+-- id | title
+-- 1  | write the parser
+```
+
+A topic that needs data has its database next to its SQL, in `db/`. The tests run every
+example on a copy of that database and compare the results with the comments, so an
+example is always what flatql does. Examples come in the same commit as the feature
+they show; until then a topic is listed with the phase that brings it.
+
+| Topic | What it shows | Phase |
+|---|---|---|
+| basics | creating a table, inserting, querying, updating, deleting | 1 |
+| types | declared and inferred types, booleans, numbers and their limits | 1 |
+| files | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
+| databases | a directory of databases, `USE`, qualified names | 1 |
+| functions | the built-in functions and aggregates | 1 |
+| metadata | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
+| concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
+| joins | joins, subqueries, `CASE`, compound queries | 2 |
+| extensions | functions, formats and versions from an extension | 2 |

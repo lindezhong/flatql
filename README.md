@@ -11,8 +11,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 
 > **Status: in development.** This repository holds the tooling (phase 0). The features
 > below are planned in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
-> The user guide is [doc/](doc/README.md), one chapter per file, written as the features
-> land.
+> The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
+> examples are in [example/](example/README.md), both written as the features land.
 
 ## Features
 
@@ -83,8 +83,9 @@ flatql                                  # an in-memory REPL, as sqlite3
 ## Development
 
 How the code is put together is in [ARCHITECTURE.md](ARCHITECTURE.md), with its
-conventions; a change updates, in the same commit, the user guide chapter (`doc/`), this
-README and ARCHITECTURE.md where they no longer describe the code.
+conventions; a change updates, in the same commit, the user guide chapter (`doc/`), the
+examples (`example/`), this README and ARCHITECTURE.md where they no longer describe the
+code.
 
 Everything the recipes need is built or downloaded into `deps/` by `make deps`, at the
 versions and checksums of `scripts/pins.sh`: Lua 5.1, Lua 5.4 and LuaJIT built from
