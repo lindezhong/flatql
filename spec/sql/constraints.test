@@ -1,0 +1,200 @@
+# Declared types (STRICT), NOT NULL, PRIMARY KEY, UNIQUE, defaults; a failed statement
+# leaves nothing behind.
+statement ok
+CREATE TABLE c (id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT NOT NULL, n INT, r REAL) STRICT
+
+statement ok
+INSERT INTO c (code, name, n, r) VALUES ('a', 'first', '12', 3)
+
+query
+SELECT id, code, name, n, typeof(n), r, typeof(r) FROM c
+----
+1,'a','first',12,'integer',3.0,'real'
+
+statement error
+INSERT INTO c (code, name) VALUES ('a', 'dup')
+----
+UNIQUE constraint failed: c.code
+
+statement error
+INSERT INTO c (id, code, name) VALUES (1, 'b', 'dup id')
+----
+UNIQUE constraint failed: c.id
+
+statement error
+INSERT INTO c (code) VALUES ('c')
+----
+NOT NULL constraint failed: c.name
+
+statement error
+INSERT INTO c (code, name, n) VALUES ('d', 'x', 'abc')
+----
+cannot store TEXT value in INT column c.n
+
+statement error
+INSERT INTO c (code, name, n) VALUES ('d', 'x', 1.5)
+----
+cannot store REAL value in INT column c.n
+
+statement error
+INSERT INTO c (code, name, r) VALUES ('d', 'x', x'01')
+----
+cannot store BLOB value in REAL column c.r
+
+statement error
+INSERT INTO c (code, name) VALUES ('e', 'ok'), ('e', 'dup in the same statement')
+----
+UNIQUE constraint failed: c.code
+
+query
+SELECT count(*) FROM c
+----
+1
+
+statement ok
+INSERT INTO c (code, name) VALUES (NULL, 'null code'), (NULL, 'another null code')
+
+statement error
+UPDATE c SET code = 'a' WHERE name = 'null code'
+----
+UNIQUE constraint failed: c.code
+
+statement error
+UPDATE c SET name = NULL
+----
+NOT NULL constraint failed: c.name
+
+statement ok
+UPDATE c SET id = id + 10
+
+query
+SELECT id, code, name FROM c ORDER BY id
+----
+11,'a','first'
+12,NULL,'null code'
+13,NULL,'another null code'
+
+statement ok
+CREATE TABLE k (a INT, b TEXT, PRIMARY KEY (a, b)) STRICT
+
+statement ok
+INSERT INTO k VALUES (1, 'x'), (1, 'y'), (2, 'x')
+
+statement error
+INSERT INTO k VALUES (1, 'x')
+----
+UNIQUE constraint failed: k.a, k.b
+
+statement error
+INSERT INTO k VALUES (NULL, 'z')
+----
+NOT NULL constraint failed: k.a
+
+statement ok
+CREATE TABLE u (a TEXT COLLATE nocase UNIQUE, b INT) STRICT
+
+statement ok
+INSERT INTO u VALUES ('Abc', 1)
+
+statement error
+INSERT INTO u VALUES ('ABC', 2)
+----
+UNIQUE constraint failed: u.a
+
+query
+SELECT b FROM u WHERE a = 'aBc'
+----
+1
+
+statement error
+CREATE TABLE c (x INT) STRICT
+----
+table c already exists
+
+statement error
+CREATE TABLE bad (a INT, A TEXT) STRICT
+----
+duplicate column name: A
+
+statement error
+CREATE TABLE bad (a INT, PRIMARY KEY (nope)) STRICT
+----
+no such column: nope
+
+statement error
+CREATE TABLE bad (a INT PRIMARY KEY, b INT PRIMARY KEY) STRICT
+----
+table "bad" has more than one primary key
+
+statement error
+CREATE TABLE bad (a TEXT PRIMARY KEY AUTOINCREMENT) STRICT
+----
+AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY
+
+statement error
+CREATE TABLE bad (a INT DEFAULT (b)) STRICT
+----
+default value of column [a] is not constant
+
+statement error
+CREATE TABLE bad (a TEXT COLLATE nope) STRICT
+----
+no such collation sequence: nope
+
+statement error
+INSERT INTO c VALUES (1, 2)
+----
+table c has 5 columns but 2 values were supplied
+
+statement error
+INSERT INTO c (code) VALUES (1, 2)
+----
+2 values for 1 columns
+
+statement error
+INSERT INTO c (nope) VALUES (1)
+----
+table c has no column named nope
+
+statement error
+UPDATE c SET nope = 1
+----
+no such column: nope
+
+statement ok
+CREATE TABLE ai (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT) STRICT
+
+statement ok
+INSERT INTO ai (v) VALUES ('a'), ('b'), ('c')
+
+statement ok
+DELETE FROM ai WHERE id = 3
+
+statement ok
+INSERT INTO ai (v) VALUES ('d')
+
+statement ok
+CREATE TABLE ri (id INTEGER PRIMARY KEY, v TEXT) STRICT
+
+statement ok
+INSERT INTO ri (v) VALUES ('a'), ('b'), ('c')
+
+statement ok
+DELETE FROM ri WHERE id = 3
+
+statement ok
+INSERT INTO ri (v) VALUES ('d')
+
+query
+SELECT id, v FROM ai
+----
+1,'a'
+2,'b'
+4,'d'
+
+query
+SELECT id, v FROM ri
+----
+1,'a'
+2,'b'
+3,'d'

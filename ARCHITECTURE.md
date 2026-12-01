@@ -19,7 +19,7 @@ unless the [Status](#status) table says so.
 | Codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
 | Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
-| SQL: planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
+| SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
 | Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
 | CLI REPL, metadata database `flatql` | P1 | planned |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
@@ -148,12 +148,13 @@ open(path, opts)
   │             the %fallback keywords usable as identifiers)
   ▼ parser      AST: recursive descent over parse.y's grammar, Pratt for expressions with
   │             parse.y's precedence
-  ▼ planner     resolve names (resolve.c semantics: temp first, ambiguity errors, ORDER BY
-  │             aliases), types and collations of expressions, a primary-key equality →
-  │             the hash index; otherwise a full scan
-  ▼ executor    an iterator tree (Volcano): scan · filter · project · sort · group ·
-  │             limit; hash grouping by types.key; stable merge sort (sort.lua)
-  ▼ rows        a row at a time to db:rows / the CLI
+  ▼ planner     resolve names (resolve.c: temp first, aliases, DQS, TRUE / FALSE), compile
+  │             expressions into closures with their affinity and collation; a UNIQUE
+  │             column = constant → the hash index, otherwise a full scan
+  ▼ executor    scan · filter · group (hash by types.tuple_key) · having · project ·
+  │             distinct · sort (stable, sort.lua) · offset / limit; DML with STRICT
+  │             types, NOT NULL, PRIMARY KEY / UNIQUE; every change journaled (txn.lua)
+  ▼ rows        to db:rows / the CLI
 ```
 
 The parser's output is plain tables (`parser.lua` documents each kind; `parser.dump`
@@ -178,8 +179,34 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
-DML changes the transaction's copy of the tables (and their indexes) in memory; nothing
-reaches a file before COMMIT. A statement outside an explicit transaction is one.
+- Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
+  numeric type against text that is a number compares numbers, a TEXT column against a
+  number compares text; the collation is the explicit `COLLATE`, else the left column's,
+  else the right one's (`sqlite3BinaryCompareCollSeq`).
+- A row is an array by column number; in an aggregate query an expression sees the
+  group's row (its last row, or the row `min()` / `max()` chose when it is the only
+  aggregate, as `select.c`) followed by the aggregates' results.
+- Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
+  sorts, groups or removes rows.
+
+DML changes the tables in memory and pushes an undo for each change on the session's
+journal (`txn.lua`): a failed statement undoes back to where it began, a failed
+`db:transaction(fn)` back to its beginning (a nested one is a savepoint). Nothing reaches
+a file before COMMIT (milestones 6 and 7 add the files).
+
+```
+db:exec(sql)  → parse → for each statement: mark ─► run ─┬─ ok    → release (kept)
+                                                          └─ error → rollback to mark
+db:transaction(fn)  depth+1, mark ─► fn(db) ─┬─ returns → release (kept at depth 0)
+                                              └─ raises  → rollback to mark, raise again
+```
+
+The catalog is the rows of the system tables (`flatql.tables`, `columns`, `indexes`,
+`index_columns`; `catalog.lua`); a table's definition is derived from them (and cached
+until the next DDL), so DDL and the hand-edited `.flatql/*.json` of milestone 6 meet in
+one form. A PRIMARY KEY or UNIQUE constraint is an index row (`origin` `pk` / `u`, type
+`hash`) and a Lua table from the key of its columns to the row; NULLs are not indexed, so
+they never clash.
 
 ## Values
 
@@ -443,7 +470,15 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   correctly rounded REAL text, a fix in SQLite trunk after the pinned release), each
   named and checked in that file. The golden
   files are committed; regenerating them needs a C compiler only.
-- Planned test data: JSONTestSuite for the JSON codec, sqllogictest for SQL, fault
+- SQL against SQLite: `spec/sql/*.test` (a simplified sqllogictest, `spec/sqltest.lua`)
+  run statement by statement on `:memory:` (`spec/sql_spec.lua`); `make golden` fills in
+  each record's results (typed, as `.mode quote`) or error message by running the file
+  through the pinned SQLite. Records marked `onlyif flatql` are where flatql differs on
+  purpose (booleans, the 2⁵³ range, types beyond STRICT's, metadata), written by hand.
+- Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
+  statement's result with the comments under it (`spec/exampletest.lua`), then checks
+  that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.
+- Planned test data: JSONTestSuite for the JSON codec, the official sqllogictest, fault
   injection for the commit protocol, several processes for concurrency.
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
   `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
@@ -458,10 +493,10 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1; a stub today)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
+  txn.lua             the journal of undos (P1; the file commit: milestones 6, 7)
   types.lua, bigint.lua, utf8util.lua, pattern.lua             values (P1)
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua                           data (P1)
-  txn.lua                                                        transactions (P1)
   extension.lua                                                  extensions (P1 inside, P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib           (P1)
   codec/     cst and the formats' parsers                         (P1)
@@ -472,10 +507,12 @@ bin/flatql            the command (#!/usr/bin/env luajit)
 doc/                  the user guide: README.md (the chapters) and one file per chapter
 example/              runnable SQL examples, one directory per topic (with its db/), their
                       expected results as comments; README.md lists the topics
-spec/                 busted specs; helpers.lua; meta/ (conventions); golden/
+spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; sql/ (SQL
+                      tests, sqltest.lua); exampletest.lua (the examples' format)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
-                      deps); tools.lua, lint.lua, test.lua, bench.lua (run by deps' LuaJIT)
+                      deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
+                      example.lua (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/
 ```

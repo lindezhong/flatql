@@ -1,0 +1,56 @@
+-- A table of notes: create it, add rows, query, change and remove them.
+
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY,      -- NULL takes the next number
+  title TEXT NOT NULL,
+  done BOOLEAN DEFAULT false,
+  priority INTEGER DEFAULT 2
+);
+
+INSERT INTO notes (title) VALUES ('write the parser'), ('write the executor');
+INSERT INTO notes (title, done, priority) VALUES ('write the lexer', TRUE, 1);
+
+SELECT * FROM notes;
+-- id | title              | done  | priority
+-- 1  | write the parser   | false | 2
+-- 2  | write the executor | false | 2
+-- 3  | write the lexer    | true  | 1
+
+-- Filter, sort, limit.
+
+SELECT id, title FROM notes WHERE NOT done ORDER BY id;
+-- id | title
+-- 1  | write the parser
+-- 2  | write the executor
+
+SELECT title FROM notes ORDER BY priority, title DESC LIMIT 2;
+-- title
+-- write the lexer
+-- write the parser
+
+-- Aggregates, per group.
+
+SELECT done, count(*) AS n, min(priority) AS top FROM notes GROUP BY done;
+-- done  | n | top
+-- false | 2 | 2
+-- true  | 1 | 1
+
+-- Change and remove rows.
+
+UPDATE notes SET done = TRUE, priority = priority + 1 WHERE id = 1;
+
+DELETE FROM notes WHERE done AND priority > 2;
+
+SELECT id, title, done, priority FROM notes ORDER BY id;
+-- id | title              | done  | priority
+-- 2  | write the executor | false | 2
+-- 3  | write the lexer    | true  | 1
+
+-- A failed statement changes nothing: here the second row breaks the primary key.
+
+INSERT INTO notes (id, title) VALUES (10, 'new'), (2, 'clash');
+-- error: UNIQUE constraint failed: notes.id
+
+SELECT count(*) FROM notes;
+-- count(*)
+-- 2

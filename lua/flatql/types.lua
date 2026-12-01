@@ -683,6 +683,33 @@ function M.key(v)
   return "\255b" .. v.s
 end
 
+---One string key for several values (a row of a UNIQUE index, a GROUP BY or DISTINCT
+---key): equal exactly when every value is equal as key() sees it; text first goes through
+---its collation's key function, when there is one.
+---@param vals flatql.Value[]
+---@param n integer
+---@param keyfns (fun(s: string): string)[]? per value
+---@return string
+function M.tuple_key(vals, n, keyfns)
+  local parts = {}
+  for i = 1, n do
+    local v = vals[i]
+    if keyfns and keyfns[i] and type(v) == "string" then
+      v = keyfns[i](v)
+    end
+    local k = M.key(v)
+    local t = type(k)
+    if t == "number" then
+      parts[i] = k == 0 and "n0" or ("n" .. format("%.17g", k))
+    elseif t == "string" then
+      parts[i] = "s" .. #k .. ":" .. k
+    else
+      parts[i] = "z"
+    end
+  end
+  return table.concat(parts, "|")
+end
+
 -- Declared types ---------------------------------------------------------------------
 
 ---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL and ANY by name,

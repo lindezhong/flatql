@@ -1,0 +1,103 @@
+# SQL
+
+flatql speaks SQLite's dialect: the grammar is SQLite's (`parse.y`), names, types,
+comparisons, `NULL` and errors behave as SQLite's do, and the test suite compares flatql
+with SQLite statement by statement. This chapter lists what is supported and where flatql
+differs on purpose.
+
+## Statements
+
+```sql
+CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
+  column [type] [constraints...], ...,
+  [CONSTRAINT name] PRIMARY KEY (columns) | UNIQUE (columns)
+) [STRICT] [USING format] [WITH (option = value, ...)]
+
+DROP TABLE [IF EXISTS] [db.]name
+
+INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+
+SELECT [DISTINCT] columns [FROM [db.]table [[AS] alias]] [WHERE ...]
+  [GROUP BY ... [HAVING ...]] [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...]
+  [LIMIT n [OFFSET m]]            -- or LIMIT m, n
+
+UPDATE [db.]table [[AS] alias] SET column = expr, ... [WHERE ...]
+
+DELETE FROM [db.]table [[AS] alias] [WHERE ...]
+
+USE database
+```
+
+Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
+`UNIQUE`, `DEFAULT value | (expr)`, `COLLATE name`.
+
+- `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
+  aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
+  column has that name, as in SQLite.
+- With one `min()` or `max()` aggregate, the other result columns come from the row it
+  chose (`SELECT max(pay), name FROM staff`); otherwise from the group's last row.
+- Without `ORDER BY`, rows come in table order; rows that sort equal keep that order.
+
+## Expressions
+
+Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
+parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
+`+ - * / %`, `||`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`, `IS [NOT] NULL`,
+`ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE ...
+[ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, and calls of the
+[functions](functions.md). Precedence is SQLite's.
+
+- `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
+  compares `NULL` as a value.
+- Comparisons convert as SQLite's: a column of a numeric type compared with text that is
+  a number compares numbers (`qty = '3'`), a `TEXT` column compared with a number
+  compares text. Values of different kinds order as `NULL` < numbers < text < blobs.
+- Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
+  `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration.
+- `"name"` is a column, or a string when no column has that name (SQLite's default);
+  `'text'` is always a string. `TRUE` and `FALSE` are booleans unless a column has that
+  name.
+- Names of tables, columns and functions are case-insensitive (for ASCII letters).
+
+## Types
+
+A column's declared type decides what it stores, for every table: values are converted
+when nothing is lost and refused otherwise, as in SQLite's `STRICT` tables (`STRICT` is
+accepted and changes nothing).
+
+| Declared type | Stores | Converts | Refuses |
+|---|---|---|---|
+| contains `INT` | INTEGER | `'12'`, `3.0`, booleans | `'abc'`, `1.5`, blobs |
+| contains `CHAR`, `CLOB`, `TEXT` | TEXT | numbers, booleans to their text | blobs |
+| contains `BLOB` | BLOB | — | anything else |
+| contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
+| `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
+| `ANY` or none | anything, as it is | — | — |
+| any other name (`NUMERIC`, `DECIMAL(10,2)`, `DATE`) | INTEGER or REAL | numeric text | other text |
+
+`NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
+`INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
+`AUTOINCREMENT`, never a value used before).
+
+## Where flatql differs from SQLite
+
+- **Booleans** are values of their own: `TRUE`, JSON's `true`, a `BOOLEAN` column.
+  Arithmetic, comparisons, `sum()` and `WHERE` treat them as 1 and 0; they stay
+  booleans otherwise (`typeof(TRUE)` is `'boolean'`, `TRUE || ''` is `'true'`).
+  Comparisons and `LIKE` still give 1 / 0, as in SQLite.
+- **Integers** go up to ±(2⁵³−1); a result beyond is a REAL (SQLite: up to 2⁶³ − 1,
+  then REAL, or an error for `sum()`). Operations are exact: `1e300 % 7` takes the exact
+  integer value of `1e300`.
+- **REAL to text** uses SQLite's format (up to 17 significant digits, the fewest that
+  give the number back) with correctly rounded digits; about one value in sixty prints
+  its last digit differently from SQLite.
+- **Types** are always enforced (above), with more type names than `STRICT` allows.
+- **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
+  `flatql.indexes`, `flatql.index_columns`), not `sqlite_schema` and `PRAGMA`.
+
+## Not yet
+
+Joins, subqueries, `CASE`, `CAST`, compound queries, explicit transactions (`BEGIN`),
+`ATTACH`, views, `CHECK` and foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
+`RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
+`UNSUPPORTED`, the message naming the phase that brings them.

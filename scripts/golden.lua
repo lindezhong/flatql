@@ -502,6 +502,77 @@ local function functions()
   write("aggregates.tsv", "aggregate\tvalues of x\ttypeof\thex", rows)
 end
 
+-- The SQL test files: fill in SQLite's results (spec/sqltest.lua says how).
+local function sqltests()
+  local sqltest = require("spec.sqltest")
+  local p = assert(io.popen("ls spec/sql/*.test 2>/dev/null"))
+  for path in p:lines() do
+    local f = assert(io.open(path, "rb"))
+    local records = sqltest.parse(f:read("*a"))
+    f:close()
+    local input = os.tmpname()
+    local w = assert(io.open(input, "wb"))
+    w:write(".mode quote\n")
+    for k, r in ipairs(records) do
+      if not r.onlyif then
+        w:write(".print @@", k, "\n", r.sql, r.sql:match(";%s*$") and "\n" or ";\n")
+      end
+    end
+    w:write(".print @@end\n")
+    w:close()
+    local out = assert(io.popen(tools.q(SQLITE) .. " :memory: < " .. tools.q(input) .. " 2>&1"))
+    local got, k = {}, nil
+    for line in out:lines() do
+      local n = line:match("^@@(%S+)$")
+      if n then
+        k = tonumber(n)
+        if k then
+          got[k] = { rows = {} }
+        end
+      elseif k then
+        local msg = line:match("^Parse error near line %d+: (.*)$")
+          or line:match("^Runtime error near line %d+: (.*)$")
+          or line:match("^Error near line %d+: (.*)$")
+        if msg then
+          got[k].error = msg
+        elseif not got[k].error then
+          got[k].rows[#got[k].rows + 1] = line
+        end
+      end
+    end
+    out:close()
+    os.remove(input)
+    for k2, r in ipairs(records) do
+      if not r.onlyif then
+        local g = assert(got[k2], path .. ": no output for the record at line " .. r.line)
+        if r.kind == "ok" then
+          if g.error then
+            error(("%s:%d: SQLite fails: %s"):format(path, r.line, g.error))
+          end
+        elseif r.kind == "error" then
+          if not g.error then
+            error(("%s:%d: SQLite does not fail"):format(path, r.line))
+          end
+          r.results = { g.error }
+        else
+          if g.error then
+            error(("%s:%d: SQLite fails: %s"):format(path, r.line, g.error))
+          end
+          if r.sort then
+            table.sort(g.rows)
+          end
+          r.results = g.rows
+        end
+      end
+    end
+    local wf = assert(io.open(path, "wb"))
+    wf:write(sqltest.format(records))
+    wf:close()
+    io.stdout:write("golden: ", path, " (", #records, " records)\n")
+  end
+  p:close()
+end
+
 local f = io.open(SQLITE, "rb")
 if not f then
   io.stderr:write("golden: ", SQLITE, " is missing; run make deps-golden\n")
@@ -514,3 +585,4 @@ numeric()
 format_real()
 patterns()
 functions()
+sqltests()

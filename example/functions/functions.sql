@@ -1,0 +1,41 @@
+-- The built-in functions and aggregates.
+
+SELECT length('héllo'), upper('abc'), substr('flatql', 1, 4), replace('a-b-c', '-', '+');
+-- length('héllo') | upper('abc') | substr('flatql', 1, 4) | replace('a-b-c', '-', '+')
+-- 5               | ABC          | flat                   | a+b+c
+
+SELECT trim('  x  '), instr('flatql', 'ql'), hex('ab'), char(102, 113), unicode('é');
+-- trim('  x  ') | instr('flatql', 'ql') | hex('ab') | char(102, 113) | unicode('é')
+-- x             | 5                     | 6162      | fq             | 233
+
+SELECT abs(-3), round(2.5), round(1.005, 2), round(3.14159, 3), typeof(1.0);
+-- abs(-3) | round(2.5) | round(1.005, 2) | round(3.14159, 3) | typeof(1.0)
+-- 3       | 3.0        | 1.0             | 3.142             | real
+
+SELECT min(3, 1, 2), max('a', 'B'), max('a', 'B' COLLATE nocase);
+-- min(3, 1, 2) | max('a', 'B') | max('a', 'B' COLLATE nocase)
+-- 1            | a             | B
+
+SELECT 'abc' LIKE 'A%', 'abc' GLOB 'A*', 'a_c' LIKE 'a\_c' ESCAPE '\';
+-- 'abc' LIKE 'A%' | 'abc' GLOB 'A*' | 'a_c' LIKE 'a\_c' ESCAPE '\'
+-- 1               | 0               | 1
+
+CREATE TABLE sales (region TEXT, amount INTEGER);
+INSERT INTO sales VALUES ('north', 10), ('north', 30), ('south', 5), ('south', NULL), ('west', 7);
+
+SELECT region, count(*), count(amount), sum(amount), avg(amount), group_concat(amount, '+')
+FROM sales GROUP BY region;
+-- region | count(*) | count(amount) | sum(amount) | avg(amount) | group_concat(amount, '+')
+-- north  | 2        | 2             | 40          | 20.0        | 10+30
+-- south  | 2        | 1             | 5           | 5.0         | 5
+-- west   | 1        | 1             | 7           | 7.0         | 7
+
+SELECT count(DISTINCT region), total(amount), max(amount) FROM sales;
+-- count(DISTINCT region) | total(amount) | max(amount)
+-- 3                      | 52.0          | 30
+
+-- With one min() or max(), the other columns come from its row.
+
+SELECT max(amount), region FROM sales;
+-- max(amount) | region
+-- 30          | north

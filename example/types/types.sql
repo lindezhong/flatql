@@ -1,0 +1,45 @@
+-- Declared types are kept: a value is converted when that loses nothing, refused when
+-- it would (as SQLite's STRICT tables, for every table).
+
+CREATE TABLE prices (item TEXT, qty INTEGER, price REAL, amount DECIMAL(10, 2), paid BOOLEAN, note ANY);
+
+INSERT INTO prices VALUES ('pen', '3', 2, '1.50', 'true', 'any value');
+INSERT INTO prices VALUES ('ink', 1.0, '0.5', 7, 0, 42);
+
+SELECT item, qty, typeof(qty), price, typeof(price), amount, typeof(amount), paid, typeof(note) FROM prices;
+-- item | qty | typeof(qty) | price | typeof(price) | amount | typeof(amount) | paid  | typeof(note)
+-- pen  | 3   | integer     | 2.0   | real          | 1.5    | real           | true  | text
+-- ink  | 1   | integer     | 0.5   | real          | 7      | integer        | false | integer
+
+INSERT INTO prices (item, qty) VALUES ('cap', 'three');
+-- error: cannot store TEXT value in INTEGER column prices.qty
+
+INSERT INTO prices (item, qty) VALUES ('cap', 1.5);
+-- error: cannot store REAL value in INTEGER column prices.qty
+
+INSERT INTO prices (item, paid) VALUES ('cap', 2);
+-- error: cannot store INTEGER value in BOOLEAN column prices.paid
+
+-- Booleans act as 1 and 0 in arithmetic and comparisons, and stay booleans otherwise.
+
+SELECT TRUE + 1, TRUE = 1, typeof(TRUE), sum(paid), max(paid) FROM prices;
+-- TRUE + 1 | TRUE = 1 | typeof(TRUE) | sum(paid) | max(paid)
+-- 2        | 1        | boolean      | 1         | true
+
+-- Integers go up to 2^53 - 1; results beyond are REAL. Arithmetic is exact.
+
+SELECT 9007199254740991 + 0, 9007199254740991 + 1, 7 / 2, 7 / 2.0, 1e300 % 7;
+-- 9007199254740991 + 0 | 9007199254740991 + 1 | 7 / 2 | 7 / 2.0 | 1e300 % 7
+-- 9007199254740991     | 9007199254740992.0   | 3     | 3.5     | 1.0
+
+-- Comparisons convert as SQLite's do: a number column against text that is a number.
+
+SELECT item FROM prices WHERE qty = '3';
+-- item
+-- pen
+
+-- A double-quoted name that is not a column is a string (as SQLite by default).
+
+SELECT "item", "no such column" FROM prices WHERE item = 'pen';
+-- item | "no such column"
+-- pen  | no such column

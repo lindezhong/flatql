@@ -1,0 +1,47 @@
+# Functions
+
+The built-in functions are SQLite's, ported from its source and checked against its
+results. A string function reads a number as its text and a blob as its bytes; a boolean
+as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
+
+## Scalar functions
+
+| Function | Result |
+|---|---|
+| `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
+| `char(X, ...)` | the text of these Unicode code points |
+| `hex(X)` | the bytes of X (a blob, or the text of anything else) in upper-case hex |
+| `instr(X, Y)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
+| `length(X)` | characters of text, bytes of a blob, the length of a number's text |
+| `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
+| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
+| `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
+| `octet_length(X)` | the bytes of X's text or blob |
+| `replace(X, Y, Z)` | X with each Y replaced by Z |
+| `round(X [, N])` | X rounded to N decimal places (0 to 30), a REAL; halfway away from zero |
+| `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
+| `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'` or `'boolean'` |
+| `unicode(X)` | the code point of X's first character |
+
+`round` rounds the number as stored: `round(1.005, 2)` is `1.0`, because 1.005 is stored
+as 1.00499999999999989... (SQLite does the same).
+
+## Aggregates
+
+| Aggregate | Result |
+|---|---|
+| `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
+| `sum(X)` | the sum; INTEGER while the values are and the sum fits, else REAL; NULL with no values |
+| `total(X)` | the sum as a REAL; `0.0` with no values |
+| `avg(X)` | the average, a REAL; NULL with no values |
+| `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
+| `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
+
+`DISTINCT` (`count(DISTINCT x)`) counts each value once. NULLs are skipped by every
+aggregate but `count(*)`. `sum` adds integers exactly and goes on as a REAL past
+±(2⁵³−1), where SQLite raises `integer overflow`.
+
+## Collations
+
+`BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`
+(trailing spaces ignored), in `COLLATE` and in column declarations.

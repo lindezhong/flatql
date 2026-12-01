@@ -1,0 +1,333 @@
+-- The catalog (ARCHITECTURE.md#metadata): what tables exist and how they are declared, kept
+-- as the rows of the system tables of the `flatql` database (design 7.5): tables, columns,
+-- indexes, index_columns. The rows are the truth; a table's definition (def) is derived
+-- from them, so hand-edited .flatql/*.json files (milestone 6) and DDL meet in one form.
+-- Queries read the rows as they are: SELECT * FROM flatql.columns.
+local M = {}
+
+local E = require("flatql.error")
+local T = require("flatql.types")
+
+local NULL = T.NULL
+
+-- The system tables' columns, fixed (not recorded in columns.json). Names are SQLite's
+-- (PRAGMA table_info, index_list, index_xinfo), else PostgreSQL's.
+M.SYSTEM = {
+  tables = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "type", "TEXT" }, -- table / view
+    { "format", "TEXT" }, -- USING
+    { "format_options", "TEXT" }, -- WITH (...), as a JSON object
+    { "sql", "TEXT" }, -- a view's definition
+  },
+  columns = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    { "cid", "INTEGER" },
+    { "name", "TEXT" },
+    { "type", "TEXT" },
+    { "notnull", "BOOLEAN" },
+    { "dflt_value", "TEXT" }, -- the DEFAULT expression's text
+    { "pk", "INTEGER" }, -- position in the primary key, 0 if not in it
+    { "collation", "TEXT" },
+    { "autoincrement", "BOOLEAN" },
+  },
+  indexes = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    { "seq", "INTEGER" },
+    { "name", "TEXT" },
+    { "unique", "BOOLEAN" },
+    { "origin", "TEXT" }, -- pk, u (UNIQUE), c (CREATE INDEX, phase 3)
+    { "partial", "BOOLEAN" },
+    { "type", "TEXT" }, -- the index type: hash
+  },
+  index_columns = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    { "index_name", "TEXT" },
+    { "seqno", "INTEGER" },
+    { "cid", "INTEGER" },
+    { "name", "TEXT" },
+    { "desc", "BOOLEAN" },
+    { "coll", "TEXT" },
+  },
+}
+M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns" }
+
+local function lower(s)
+  return (s:gsub("%u", string.lower))
+end
+M.lower = lower
+
+local function by_name(columns)
+  local map = {}
+  for cid, c in ipairs(columns) do
+    map[lower(c.name)] = cid
+  end
+  return map
+end
+
+-- The definition of a system table: its columns, no constraints, read-only.
+local system_defs = {}
+for name, cols in pairs(M.SYSTEM) do
+  local columns = {}
+  for i, c in ipairs(cols) do
+    columns[i] = { name = c[1], type = c[2], affinity = T.affinity(c[2]), notnull = false, pk = 0 }
+  end
+  system_defs[name] = {
+    schema = "flatql",
+    name = name,
+    columns = columns,
+    by_name = by_name(columns),
+    indexes = {},
+    system = true,
+  }
+end
+
+---A system table's definition, or nil.
+---@param name string
+---@return table?
+function M.system_def(name)
+  return system_defs[lower(name)]
+end
+
+local Catalog = {}
+Catalog.__index = Catalog
+
+---An empty catalog.
+function M.new()
+  local self = setmetatable({ rows = {}, defs = {} }, Catalog)
+  for _, name in ipairs(M.SYSTEM_NAMES) do
+    self.rows[name] = {}
+  end
+  return self
+end
+
+-- Replace the rows, keeping the old lists for an undo.
+function Catalog:snapshot()
+  local saved = {}
+  for _, name in ipairs(M.SYSTEM_NAMES) do
+    local copy = {}
+    for i, r in ipairs(self.rows[name]) do
+      copy[i] = r
+    end
+    saved[name] = self.rows[name]
+    self.rows[name] = copy
+  end
+  self.defs = {}
+  return function()
+    self.rows = saved
+    self.defs = {}
+  end
+end
+
+local function json_object(pairs_)
+  local out = {}
+  for i, p in ipairs(pairs_) do
+    local function q(s)
+      return '"'
+        .. s:gsub('[%c"\\]', function(c)
+          return ("\\u%04x"):format(c:byte())
+        end)
+        .. '"'
+    end
+    out[i] = q(p.key) .. ": " .. q(p.value)
+  end
+  return "{" .. table.concat(out, ", ") .. "}"
+end
+
+---Record a table from its CREATE TABLE statement (already checked by the caller for the
+---schema and the name); returns the undo.
+---@param schema string
+---@param s table the create_table statement
+---@return fun() undo
+function Catalog:add_table(schema, s)
+  local columns = {}
+  for i, c in ipairs(s.columns) do
+    local k = lower(c.name)
+    if columns[k] then
+      E.raise("ERROR", "duplicate column name: %s", c.name)
+    end
+    columns[k] = i - 1
+  end
+  local function cid_of(name)
+    local cid = columns[lower(name)]
+    if not cid then
+      E.raise("ERROR", "no such column: %s", name)
+    end
+    return cid
+  end
+  local pk = {}
+  if s.primary_key then
+    for n, k in ipairs(s.primary_key.columns) do
+      pk[cid_of(k.name)] = n
+    end
+  end
+  for _, c in ipairs(s.columns) do
+    if c.autoincrement then
+      local ty = (c.type or ""):upper()
+      if ty ~= "INTEGER" or #s.primary_key.columns ~= 1 then
+        E.raise("ERROR", "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY")
+      end
+    end
+  end
+  local undo = self:snapshot()
+  local name = s.name
+  local opts = #s.with > 0 and json_object(s.with) or NULL
+  local r = self.rows
+  r.tables[#r.tables + 1] = { schema, name, "table", s.using or NULL, opts, NULL }
+  for i, c in ipairs(s.columns) do
+    r.columns[#r.columns + 1] = {
+      schema,
+      name,
+      i - 1,
+      c.name,
+      c.type or NULL,
+      c.notnull,
+      c.default_sql or NULL,
+      pk[i - 1] or 0,
+      c.collate or NULL,
+      c.autoincrement,
+    }
+  end
+  local seq = 0
+  local function index(origin, cols)
+    seq = seq + 1
+    local iname = ("flatql_autoindex_%s_%d"):format(name, seq)
+    r.indexes[#r.indexes + 1] = { schema, name, seq - 1, iname, true, origin, false, "hash" }
+    for n, k in ipairs(cols) do
+      local cid = cid_of(k.name)
+      local coll = k.collate or s.columns[cid + 1].collate or "BINARY"
+      r.index_columns[#r.index_columns + 1] =
+        { schema, name, iname, n - 1, cid, s.columns[cid + 1].name, k.desc == true, coll }
+    end
+  end
+  if s.primary_key then
+    index("pk", s.primary_key.columns)
+  end
+  for _, u in ipairs(s.unique) do
+    index("u", u.columns)
+  end
+  return undo
+end
+
+local function matches(row, schema, lname)
+  return row[1] == schema and lower(row[2]) == lname
+end
+
+---Remove a table's rows; returns the undo.
+---@param schema string
+---@param name string
+---@return fun() undo
+function Catalog:remove_table(schema, name)
+  local undo = self:snapshot()
+  local lname = lower(name)
+  for _, t in ipairs(M.SYSTEM_NAMES) do
+    local kept = {}
+    for _, row in ipairs(self.rows[t]) do
+      if not matches(row, schema, lname) then
+        kept[#kept + 1] = row
+      end
+    end
+    self.rows[t] = kept
+  end
+  return undo
+end
+
+---The tables of a schema, as recorded (names as written).
+---@param schema string
+---@return string[]
+function Catalog:tables(schema)
+  local out = {}
+  for _, row in ipairs(self.rows.tables) do
+    if row[1] == schema then
+      out[#out + 1] = row[2]
+    end
+  end
+  return out
+end
+
+---A table's definition derived from the rows, or nil when there is no such table:
+---{ schema, name, columns = { { name, type, affinity, notnull, default_sql, pk,
+---collation, autoincrement } }, by_name, pk = { cid... }?, rowid = cid?, indexes = { {
+---name, origin, cols = { cid... }, colls = { name... } } } }. Column indexes (cid) are
+---1-based here.
+---@param schema string
+---@param name string
+---@return table?
+function Catalog:def(schema, name)
+  local lname = lower(name)
+  local key = schema .. "\0" .. lname
+  local d = self.defs[key]
+  if d then
+    return d
+  end
+  local trow
+  for _, row in ipairs(self.rows.tables) do
+    if matches(row, schema, lname) then
+      trow = row
+      break
+    end
+  end
+  if not trow then
+    return nil
+  end
+  local columns, pk = {}, {}
+  for _, row in ipairs(self.rows.columns) do
+    if matches(row, schema, lname) then
+      local cid = row[3] + 1
+      columns[cid] = {
+        name = row[4],
+        type = row[5] ~= NULL and row[5] or nil,
+        affinity = T.affinity(row[5] ~= NULL and row[5] or nil),
+        notnull = row[6] == true or row[8] > 0, -- primary key columns are NOT NULL (STRICT)
+        default_sql = row[7] ~= NULL and row[7] or nil,
+        pk = row[8],
+        collation = row[9] ~= NULL and row[9] or nil,
+        autoincrement = row[10] == true,
+      }
+      if row[8] > 0 then
+        pk[row[8]] = cid
+      end
+    end
+  end
+  local indexes = {}
+  for _, row in ipairs(self.rows.indexes) do
+    if matches(row, schema, lname) then
+      indexes[#indexes + 1] = { name = row[4], origin = row[6], cols = {}, colls = {}, desc = {} }
+    end
+  end
+  for _, ix in ipairs(indexes) do
+    for _, row in ipairs(self.rows.index_columns) do
+      if matches(row, schema, lname) and row[3] == ix.name then
+        local n = row[4] + 1
+        ix.cols[n], ix.desc[n], ix.colls[n] = row[5] + 1, row[7], row[8]
+      end
+    end
+  end
+  d = {
+    schema = schema,
+    name = trow[2],
+    format = trow[4] ~= NULL and trow[4] or nil,
+    columns = columns,
+    by_name = by_name(columns),
+    pk = #pk > 0 and pk or nil,
+    indexes = indexes,
+  }
+  -- INTEGER PRIMARY KEY (exactly that type, ascending): NULL takes the next integer, as
+  -- SQLite's rowid alias.
+  if #pk == 1 then
+    local c = columns[pk[1]]
+    local pkix = indexes[1]
+    if (c.type or ""):upper() == "INTEGER" and not (pkix and pkix.desc[1]) then
+      d.rowid = pk[1]
+      d.autoincrement = c.autoincrement
+    end
+  end
+  self.defs[key] = d
+  return d
+end
+
+return M

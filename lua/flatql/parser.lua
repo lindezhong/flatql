@@ -6,7 +6,7 @@
 -- Statements (every one has .sql, its text, and .pos / .line):
 --   { kind = "select", distinct, columns, from, where, group_by, having, order_by,
 --     limit, offset }
---       columns: { { expr = e, alias = name? } | { star = true, table = name? } }
+--       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
 --       from: { schema?, name, alias? } or nil;  order_by: { { expr, desc, nulls } }
 --   { kind = "insert", schema?, table, columns?, rows? | select? | default_values }
 --   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
@@ -498,14 +498,16 @@ function M.parse(sql, file)
         i = i + 2
         s.columns[#s.columns + 1] = { star = true, table = tname }
       else
+        local from = peek()
         local e = parse_expr()
+        local text = sql:sub(from.pos, toks[i - 1].stop) -- the column's name without AS
         local alias
         if accept_kw("AS") then
           alias = name(true)
         elseif is_name(0, true) and not is_kw("FROM") then
           alias = name(true)
         end
-        s.columns[#s.columns + 1] = { expr = e, alias = alias }
+        s.columns[#s.columns + 1] = { expr = e, alias = alias, text = text }
       end
     until not accept_op(",")
     if accept_kw("FROM") then

@@ -1,6 +1,6 @@
 -- example/: its index (example/README.md) and its topics agree: every topic directory is
 -- linked from the index, every link points to an existing directory. Running the examples
--- and comparing their results is spec/examples_spec.lua (once flatql runs SQL).
+-- and comparing their results is spec/examples_spec.lua.
 local function topics()
   local out = {}
   local p = assert(io.popen("find example -mindepth 1 -maxdepth 1 -type d"))

@@ -1,0 +1,166 @@
+# Where flatql differs from SQLite on purpose: booleans (design 13.10), types other than
+# STRICT's, declared types always enforced, the flatql metadata database. Every record is
+# flatql's alone, its results written by hand.
+
+onlyif flatql
+statement ok
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN DEFAULT false, price DECIMAL(10, 2), n NUMERIC)
+
+onlyif flatql
+statement ok
+INSERT INTO notes (title, done, price, n) VALUES ('a', TRUE, '1.50', '12'), ('b', 0, 2, 3.0), ('c', 'true', NULL, '1e2')
+
+onlyif flatql
+query
+SELECT id, done, typeof(done), price, typeof(price), n, typeof(n) FROM notes
+----
+1,true,'boolean',1.5,'real',12,'integer'
+2,false,'boolean',2,'integer',3,'integer'
+3,true,'boolean',NULL,'null',100,'integer'
+
+onlyif flatql
+query
+SELECT TRUE, FALSE, typeof(TRUE), TRUE + 1, -TRUE, TRUE = 1, length(TRUE), TRUE || '', upper(false)
+----
+true,false,'boolean',2,-1,1,4,'true','FALSE'
+
+onlyif flatql
+query
+SELECT count(*), sum(done), max(done), min(done), avg(done) FROM notes
+----
+3,2,true,false,0.66666666666666663
+
+onlyif flatql
+query
+SELECT title FROM notes WHERE done ORDER BY title
+----
+'a'
+'c'
+
+onlyif flatql
+query
+SELECT title FROM notes WHERE NOT done
+----
+'b'
+
+onlyif flatql
+statement error
+INSERT INTO notes (title, done) VALUES ('d', 2)
+----
+cannot store INTEGER value in BOOLEAN column notes.done
+
+onlyif flatql
+statement error
+INSERT INTO notes (title, n) VALUES ('d', 'abc')
+----
+cannot store TEXT value in NUMERIC column notes.n
+
+onlyif flatql
+query
+SELECT tbl_name, cid, name, type, "notnull", dflt_value, pk FROM flatql.columns ORDER BY cid
+----
+'notes',0,'id','INTEGER',false,NULL,1
+'notes',1,'title','TEXT',false,NULL,0
+'notes',2,'done','BOOLEAN',false,'false',0
+'notes',3,'price','DECIMAL(10,2)',false,NULL,0
+'notes',4,'n','NUMERIC',false,NULL,0
+
+onlyif flatql
+query
+SELECT schema, name, type, format FROM flatql.tables
+----
+'main','notes','table',NULL
+
+onlyif flatql
+query
+SELECT i.name, i.origin, i.type FROM flatql.indexes AS i
+----
+'flatql_autoindex_notes_1','pk','hash'
+
+onlyif flatql
+statement error
+DELETE FROM flatql.columns
+----
+table flatql.columns may not be modified
+
+onlyif flatql
+statement error
+DROP TABLE flatql.tables
+----
+table flatql.tables may not be dropped
+
+onlyif flatql
+statement error
+CREATE TABLE flatql.x (a)
+----
+cannot create a table in the flatql database
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE notes (x TEXT)
+
+onlyif flatql
+query
+SELECT * FROM notes
+----
+
+onlyif flatql
+query
+SELECT count(*) FROM main.notes
+----
+3
+
+onlyif flatql
+statement ok
+DROP TABLE notes
+
+onlyif flatql
+query
+SELECT count(*) FROM notes
+----
+3
+
+onlyif flatql
+statement ok
+CREATE TABLE free (a, b ANY)
+
+onlyif flatql
+statement ok
+INSERT INTO free VALUES (1, 'x'), ('1', 1.5), (x'01', NULL), (TRUE, FALSE)
+
+onlyif flatql
+query
+SELECT a, typeof(a), b FROM free
+----
+1,'integer','x'
+'1','text',1.5
+x'01','blob',NULL
+true,'boolean',false
+
+onlyif flatql
+query
+SELECT count(*) FROM free WHERE a = 1
+----
+2
+
+onlyif flatql
+statement ok
+USE temp
+
+onlyif flatql
+statement ok
+CREATE TABLE scratch (a INT)
+
+onlyif flatql
+query
+SELECT schema, name FROM flatql.tables ORDER BY schema
+----
+'main','notes'
+'main','free'
+'temp','scratch'
+
+onlyif flatql
+statement error
+USE nope
+----
+no such database: nope

@@ -1,0 +1,124 @@
+# Creating a table, inserting, querying, updating, deleting.
+statement ok
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, score REAL, tag TEXT) STRICT
+
+statement ok
+INSERT INTO notes (title, score, tag) VALUES ('parser', 2.5, 'sql'), ('executor', NULL, 'sql'), ('codecs', 1, NULL)
+
+query
+SELECT * FROM notes
+----
+1,'parser',2.5,'sql'
+2,'executor',NULL,'sql'
+3,'codecs',1.0,NULL
+
+query
+SELECT id, title FROM notes WHERE score IS NULL
+----
+2,'executor'
+
+statement ok
+INSERT INTO notes VALUES (10, 'storage', 3, 'fs')
+
+statement ok
+INSERT INTO notes (title) VALUES ('after ten')
+
+query
+SELECT id, title FROM notes ORDER BY id DESC
+----
+11,'after ten'
+10,'storage'
+3,'codecs'
+2,'executor'
+1,'parser'
+
+statement ok
+UPDATE notes SET score = score * 2, tag = upper(tag) WHERE tag = 'sql'
+
+query
+SELECT id, score, tag FROM notes ORDER BY id
+----
+1,5.0,'SQL'
+2,NULL,'SQL'
+3,1.0,NULL
+10,3.0,'fs'
+11,NULL,NULL
+
+statement ok
+DELETE FROM notes WHERE id > 3
+
+query
+SELECT count(*), sum(score), max(title) FROM notes
+----
+3,6.0,'parser'
+
+statement ok
+INSERT INTO notes (title) VALUES ('next')
+
+query
+SELECT id FROM notes ORDER BY id
+----
+1
+2
+3
+4
+
+statement ok
+DELETE FROM notes
+
+query
+SELECT count(*) FROM notes
+----
+0
+
+statement ok
+DROP TABLE notes
+
+statement error
+SELECT * FROM notes
+----
+no such table: notes
+
+statement ok
+CREATE TABLE IF NOT EXISTS t (a INT, b ANY) STRICT
+
+statement ok
+CREATE TABLE IF NOT EXISTS t (x INT) STRICT
+
+statement ok
+INSERT INTO t VALUES (1, 'one'), (2, 2.0), (3, x'03'), (4, NULL)
+
+query
+SELECT a, b, typeof(b) FROM t
+----
+1,'one','text'
+2,2.0,'real'
+3,x'03','blob'
+4,NULL,'null'
+
+statement ok
+INSERT INTO t SELECT a + 10, b FROM t WHERE a < 3
+
+query
+SELECT a, b FROM t WHERE a > 10
+----
+11,'one'
+12,2.0
+
+statement ok
+DROP TABLE IF EXISTS nope
+
+statement ok
+CREATE TABLE d (a INT DEFAULT 7, b TEXT DEFAULT 'x', c REAL DEFAULT -1.5, e ANY DEFAULT (1 + 2)) STRICT
+
+statement ok
+INSERT INTO d DEFAULT VALUES
+
+statement ok
+INSERT INTO d (b) VALUES ('given')
+
+query
+SELECT * FROM d
+----
+7,'x',-1.5,3
+7,'given',-1.5,3

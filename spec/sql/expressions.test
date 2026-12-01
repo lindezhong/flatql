@@ -1,0 +1,78 @@
+# Operators, NULL logic, affinity in comparisons, IN, BETWEEN, LIKE, IS, COLLATE.
+query
+SELECT 1 + 2 * 3, 7 / 2, 7 % 3, 7.0 / 2, -7 / 2, 1 / 0, 'a' || 'b' || 1, 'x' || NULL
+----
+7,3,1,3.5,-3,NULL,'ab1',NULL
+
+query
+SELECT 1 AND NULL, 0 AND NULL, 1 OR NULL, 0 OR NULL, NOT NULL, NOT 0, NOT 'abc'
+----
+NULL,0,1,NULL,NULL,1,1
+
+query
+SELECT NULL = NULL, NULL IS NULL, 1 IS NOT NULL, 1 IS 1.0, NULL IS NOT 1, 1 IS DISTINCT FROM NULL
+----
+NULL,1,1,1,1,1
+
+query
+SELECT 1 = 1.0, '1' = 1, 'a' < 'b', 1 < 'a', x'00' > 'z', 2 BETWEEN 1 AND 3, 5 NOT BETWEEN 1 AND 3
+----
+1,0,1,1,1,1,1
+
+query
+SELECT 3 IN (1, 2, 3), 4 IN (1, 2), 4 IN (1, NULL), NULL IN (1), NULL IN (), 1 NOT IN (2, NULL)
+----
+1,0,NULL,NULL,0,NULL
+
+query
+SELECT 'abc' LIKE 'A%', 'abc' GLOB 'A*', 'a_c' LIKE 'a\_c' ESCAPE '\', 'abc' NOT LIKE '%b%', NULL LIKE 'a'
+----
+1,0,1,0,NULL
+
+query
+SELECT 'a' = 'A', 'a' = 'A' COLLATE nocase, 'a ' = 'a' COLLATE rtrim, 'B' < 'a' COLLATE nocase
+----
+0,1,1,0
+
+statement ok
+CREATE TABLE t (i INT, r REAL, s TEXT, a ANY, c TEXT COLLATE nocase) STRICT
+
+statement ok
+INSERT INTO t VALUES (5, 5.0, '5', '5', 'Abc')
+
+query
+SELECT i = '5', r = '5', s = 5, r = '5.0', a = 5, a = '5', c = 'ABC', c = 'abc' COLLATE binary FROM t
+----
+1,1,1,1,0,1,1,0
+
+query
+SELECT i < '10', s < 10, i IN ('5', 6), s IN (5), 5 IN (s), c IN ('ABC') FROM t
+----
+1,0,1,1,0,1
+
+query
+SELECT count(*) FROM t WHERE i = '5' AND s = 5
+----
+1
+
+# Results beyond +-(2^53-1) are REALs in flatql (design 13.2); SQLite's INTEGER goes to 2^63.
+onlyif flatql
+query
+SELECT 9007199254740991 + 1, -9007199254740991 - 1, 3000000000 * 3000000000, 5 % 2.5, -(-9007199254740991)
+----
+9007199254740992.0,-9007199254740992.0,9.0e+18,1.0,9007199254740991
+
+query
+SELECT 10 - 2 - 3, 2 * 3 % 4, 1 || 2 + 3, -2 * -3, NOT 1 = 2, 1 < 2 = 1
+----
+5,2,15,6,1,1
+
+query
+SELECT "x", 'it''s', 0x10 + 1, 1e3, .5, 1_000
+----
+'x','it''s',17,1000.0,0.5,1000
+
+query
+SELECT abs(-2), length('héllo'), substr('hello', 2, 3), typeof(1.0), 1
+----
+2,5,'ell','real',1

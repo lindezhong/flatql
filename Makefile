@@ -6,12 +6,14 @@
 #   LUA=5.1|jit|5.4   one interpreter (default: all three)
 #   FILE=spec/x.lua   one spec file (then no lint first)
 #   TAGS=csv          busted tags of the benchmarks to run
+#   TOPIC=basics      the example/ topic `make example` runs
 LUA ?= all
 FILE ?=
 TAGS ?=
+TOPIC ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps deps-golden test lint fmt bench bench-baseline golden clean-deps
+.PHONY: deps deps-golden test lint fmt bench bench-baseline golden example clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
@@ -41,6 +43,10 @@ deps-golden:
 
 golden: deps deps-golden
 	@$(RUN) scripts/golden.lua
+
+# Run an example topic on a copy of its data in deps/example/ (example/README.md).
+example: deps
+	@$(RUN) scripts/example.lua $(TOPIC)
 
 clean-deps:
 	rm -rf deps

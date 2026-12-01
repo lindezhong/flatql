@@ -1,0 +1,103 @@
+# Lua API
+
+```lua
+local flatql = require("flatql")
+```
+
+## Opening and closing
+
+`flatql.open(path, opts)` returns a database handle, or `nil` and an error. The path is
+`":memory:"` so far (directories and files come with the storage layer).
+
+`db:close()` closes the handle; any later call fails with `MISUSE`.
+
+## Running statements
+
+`db:exec(sql, params)` runs every statement of `sql` in order and returns `true`, or
+`nil` and an error at the first statement that fails. That statement changes nothing;
+those before it stay done. `assert(db:exec(...))` turns the error into a Lua error.
+
+`db:rows(sql, params)` runs one statement (more is `MISUSE`) and returns an iterator over
+its rows; it raises its errors. A statement that returns no rows (an `INSERT`) gives an
+empty iteration.
+
+```lua
+for row in db:rows("SELECT id, title AS t FROM notes WHERE id > ?", { 1 }) do
+  print(row.id, row.t, row[1], row[2])
+end
+```
+
+A row is a table with each value under its column's name and its number. The name is the
+`AS` alias, else the column's name, else the expression as written (`count(*)`); when two
+columns have the same name, the name gives the first and the number gives each.
+
+## Parameters
+
+`?`, `?N`, `:name`, `@name` and `$name` take their values from `params`:
+
+| In SQL | From `params` |
+|---|---|
+| `?` | the next number: `params[1]`, `params[2]`, ... |
+| `?N` | `params[N]` |
+| `:name`, `@name`, `$name` | `params.name` (or `params[":name"]`), else its number |
+
+A missing value is NULL. Numbering is SQLite's: a name takes the next number the first
+time it appears, and keeps it.
+
+## Values
+
+| SQL | In Lua (rows) | From Lua (parameters) |
+|---|---|---|
+| NULL | `flatql.NULL` | `flatql.NULL` (or a missing value) |
+| INTEGER | a number | a number that is an integer (an integer subtype on Lua 5.3+) |
+| REAL | a number | a number that is not an integer (a float on 5.3+); `flatql.real(x)` |
+| TEXT | a string | a string, which must be valid UTF-8 |
+| BLOB | a string | `flatql.blob(s)` |
+| BOOLEAN | `true` / `false` | `true` / `false` |
+
+A row's numbers do not say whether they were INTEGER or REAL:
+`flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"text"`,
+`"blob"`, `"boolean"`, `"null"`), by name or number.
+
+Integers are exact up to ±(2⁵³−1) on every Lua (5.1 and LuaJIT have only doubles); a
+result beyond that is a REAL, an integer parameter beyond it an error.
+
+## Transactions
+
+```lua
+db:transaction(function(db)
+  for _, t in ipairs(titles) do
+    assert(db:exec("INSERT INTO notes (title) VALUES (?)", { t }))
+  end
+end, { retry = 3 })
+```
+
+`db:transaction(fn, opts)` calls `fn(db)`: when it returns, its changes are kept and its
+results returned; when it raises, every change it made is undone and the error raised
+again. A transaction inside another is a savepoint: undoing it keeps the outer one's
+changes. `opts.retry` runs `fn` again when it fails with `BUSY_SNAPSHOT` (another process
+changed what it read; with files, later), at most that many times.
+
+## Databases
+
+`db:use(name)` makes a database the current one, as `USE name`; `db:current()` gives its
+name. A `:memory:` handle has `main`, `temp` (`CREATE TEMP TABLE`) and `flatql`, the
+metadata (`SELECT * FROM flatql.columns`).
+
+## Errors
+
+Every error is a `flatql.Error`: a table with `code`, `message` and, when it is about some
+text, `file`, `line` and `col`; `tostring(err)` gives all of it.
+
+| code | when |
+|---|---|
+| `SYNTAX` | the SQL does not parse |
+| `ERROR` | a statement cannot run: no such table, column or function, ... |
+| `CONSTRAINT` | a NOT NULL, PRIMARY KEY or UNIQUE constraint failed |
+| `MISMATCH` | a value does not fit its column's type; a non-integer `LIMIT` |
+| `UNSUPPORTED` | valid SQL that a later phase of flatql brings |
+| `MISUSE` | the API used wrongly: a closed handle, a bad parameter |
+| `RANGE` | a number out of flatql's range (an integer parameter beyond 2⁵³−1) |
+
+Codes for files and concurrency (`BUSY`, `BUSY_SNAPSHOT`, `READONLY`, `CANTOPEN`, `IOERR`,
+`CORRUPT`) come with the storage layer.

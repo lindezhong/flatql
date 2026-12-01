@@ -1,0 +1,232 @@
+# SELECT: aliases, ORDER BY, LIMIT, DISTINCT, GROUP BY, HAVING, aggregates.
+statement ok
+CREATE TABLE s (id INTEGER PRIMARY KEY, dept TEXT, name TEXT, pay INT, bonus REAL) STRICT
+
+statement ok
+INSERT INTO s VALUES (1, 'eng', 'ann', 100, 1.5), (2, 'eng', 'bob', 120, NULL), (3, 'ops', 'cid', 90, 2.0), (4, 'ops', 'dee', 90, 0.5), (5, NULL, 'eve', 70, NULL), (6, 'eng', 'fay', 120, 3.0)
+
+query
+SELECT name, pay * 2 AS double FROM s WHERE double > 200 ORDER BY double DESC, name
+----
+'bob',240
+'fay',240
+
+query
+SELECT name FROM s ORDER BY pay DESC, name LIMIT 3
+----
+'bob'
+'fay'
+'ann'
+
+query
+SELECT name FROM s ORDER BY id LIMIT 2 OFFSET 3
+----
+'dee'
+'eve'
+
+query
+SELECT name FROM s ORDER BY id LIMIT 4, 1
+----
+'eve'
+
+query
+SELECT name FROM s ORDER BY id LIMIT -1 OFFSET 4
+----
+'eve'
+'fay'
+
+query
+SELECT name, dept FROM s ORDER BY dept, name
+----
+'eve',NULL
+'ann','eng'
+'bob','eng'
+'fay','eng'
+'cid','ops'
+'dee','ops'
+
+query
+SELECT name, dept FROM s ORDER BY dept DESC NULLS FIRST, name
+----
+'eve',NULL
+'cid','ops'
+'dee','ops'
+'ann','eng'
+'bob','eng'
+'fay','eng'
+
+query
+SELECT name, bonus FROM s ORDER BY 2, 1
+----
+'bob',NULL
+'eve',NULL
+'dee',0.5
+'ann',1.5
+'cid',2.0
+'fay',3.0
+
+query
+SELECT DISTINCT dept FROM s ORDER BY 1
+----
+NULL
+'eng'
+'ops'
+
+query
+SELECT DISTINCT pay FROM s ORDER BY pay
+----
+70
+90
+100
+120
+
+query
+SELECT dept, count(*), sum(pay), avg(pay), min(name), max(bonus), total(bonus) FROM s GROUP BY dept
+----
+NULL,1,70,70.0,'eve',NULL,0.0
+'eng',3,340,113.33333333333333,'ann',3.0,4.5
+'ops',2,180,90.0,'cid',2.0,2.5
+
+query
+SELECT dept, count(bonus), count(DISTINCT pay), group_concat(name) FROM s GROUP BY 1 ORDER BY 1 DESC
+----
+'ops',2,1,'cid,dee'
+'eng',2,2,'ann,bob,fay'
+NULL,0,1,'eve'
+
+query
+SELECT dept, sum(pay) AS total FROM s GROUP BY dept HAVING total > 200
+----
+'eng',340
+
+query
+SELECT dept FROM s GROUP BY dept HAVING count(*) > 1 ORDER BY count(*) DESC, dept
+----
+'eng'
+'ops'
+
+query
+SELECT count(*), sum(pay), max(pay) FROM s WHERE pay > 1000
+----
+0,NULL,NULL
+
+query
+SELECT dept, count(*) FROM s WHERE pay > 1000 GROUP BY dept
+----
+
+query
+SELECT max(pay), name FROM s
+----
+120,'bob'
+
+query
+SELECT min(pay), name, id FROM s
+----
+70,'eve',5
+
+query
+SELECT dept, max(bonus), name FROM s GROUP BY dept
+----
+NULL,NULL,'eve'
+'eng',3.0,'fay'
+'ops',2.0,'cid'
+
+query
+SELECT pay / 50 AS band, count(*) FROM s GROUP BY band ORDER BY band
+----
+1,3
+2,3
+
+query
+SELECT x.name FROM s AS x WHERE x.id = 1
+----
+'ann'
+
+query
+SELECT main.s.name FROM s WHERE id = 2
+----
+'bob'
+
+query
+SELECT s.* FROM s WHERE id = 3
+----
+3,'ops','cid',90,2.0
+
+query
+SELECT count(*) FROM s WHERE id = '3' OR id = 4.0
+----
+2
+
+query
+SELECT name FROM s WHERE id = 6 AND pay = 120
+----
+'fay'
+
+query
+SELECT 1 + 1, 'a' AS b, count(*)
+----
+2,'a',1
+
+query
+SELECT count(*) FROM s HAVING count(*) > 100
+----
+
+statement error
+SELECT name FROM s ORDER BY 3
+----
+1st ORDER BY term out of range - should be between 1 and 1
+
+statement error
+SELECT name FROM s GROUP BY 0
+----
+1st GROUP BY term out of range - should be between 1 and 1
+
+statement error
+SELECT dept FROM s GROUP BY count(*)
+----
+aggregate functions are not allowed in the GROUP BY clause
+
+statement error
+SELECT count(*) FROM s WHERE count(*) > 1
+----
+misuse of aggregate: count()
+
+statement error
+SELECT count(max(pay)) FROM s
+----
+misuse of aggregate function max()
+
+statement error
+SELECT * LIMIT 1
+----
+no tables specified
+
+statement error
+SELECT name FROM s LIMIT 'x'
+----
+datatype mismatch
+
+statement error
+SELECT nope FROM s
+----
+no such column: nope
+
+statement error
+SELECT s.name FROM s AS x
+----
+no such column: s.name
+
+statement error
+SELECT y.* FROM s
+----
+no such table: y
+
+statement error
+SELECT foo(1)
+----
+no such function: foo
+
+statement error
+SELECT substr('a')
+----
+wrong number of arguments to function substr()
