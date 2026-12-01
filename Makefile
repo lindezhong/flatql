@@ -15,13 +15,17 @@ TOPIC ?=
 SLT ?=
 RUN := deps/lua/jit/bin/luajit
 
-.PHONY: deps deps-golden deps-slt deps-wine test test-wine lint fmt bench bench-baseline golden example slt clean-deps
+.PHONY: deps deps-golden deps-slt deps-wine deps-test test test-wine lint fmt bench bench-baseline golden example slt clean-deps
 
 deps:
 	@sh scripts/bootstrap.sh
 
+# Test data the specs read (JSONTestSuite), pinned in scripts/pins.sh.
+deps-test:
+	@sh scripts/bootstrap.sh test
+
 # A full run lints first; `make test FILE=...` does not.
-test: deps $(if $(FILE),,lint)
+test: deps deps-test $(if $(FILE),,lint)
 	@$(RUN) scripts/test.lua $(LUA) $(FILE)
 
 # The fs specs on Windows: a Windows LuaJIT (cross-compiled with llvm-mingw by deps-wine)

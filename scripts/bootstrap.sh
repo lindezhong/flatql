@@ -259,6 +259,19 @@ wine_luajit() {
   stamp jit-win "$LUAJIT_COMMIT-$LLVM_MINGW_VERSION"
 }
 
+# Test data of the specs: JSONTestSuite's test_parsing/ in deps/test/JSONTestSuite/.
+testdata() {
+  stamped jsontestsuite "$JSONTESTSUITE_COMMIT" && return 0
+  say "unpack JSONTestSuite $JSONTESTSUITE_COMMIT"
+  src=$(builddir jsontestsuite)
+  tar -xzf "$(fetch "$JSONTESTSUITE_URL" "$JSONTESTSUITE_SHA256")" -C "$src" --strip-components=1
+  rm -rf "$DEPS/test/JSONTestSuite"
+  mkdir -p "$DEPS/test/JSONTestSuite"
+  mv "$src/test_parsing" "$DEPS/test/JSONTestSuite/test_parsing"
+  rm -rf "$src"
+  stamp jsontestsuite "$JSONTESTSUITE_COMMIT"
+}
+
 case "${1:-all}" in
 lua)
   interpreters
@@ -272,5 +285,6 @@ all)
 golden) sqlite ;;
 slt) slt ;;
 wine) wine_luajit ;;
+test) testdata ;;
 *) fail "unknown step $1" ;;
 esac

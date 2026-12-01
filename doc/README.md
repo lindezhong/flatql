@@ -8,7 +8,7 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 |---|---|---|
 | [Getting started](getting-started.md) | installing, a first database from Lua and from the command line | 1 |
 | Databases | directories, single files and `:memory:`; databases in subdirectories, `USE`, `temp`; `ATTACH`, `CREATE DATABASE` | 1, 2 |
-| Tables and files | JSON (JSONC), CSV and YAML tables; how files are read and written back; `USING` and `WITH` | 1 |
+| [Tables and files](tables-and-files.md) | JSON (JSONC), CSV and YAML tables; how files are read and written back; `USING` and `WITH` | 1 |
 | Schema and types | declared and inferred types, STRICT rules, booleans, numbers; adopting existing files | 1 |
 | [SQL](sql.md) | the statements and expressions supported, and where flatql differs from SQLite | 1, 2, 3 |
 | [Functions](functions.md) | the built-in scalar and aggregate functions | 1 |

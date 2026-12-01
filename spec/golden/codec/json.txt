@@ -1,0 +1,197 @@
+=== layouts kept, comments with their records
+// notes
+[
+  {"id": 1, "title": "hello", "price": 1.50},  // first
+  // about two
+  {
+    "id": 2,
+    "title": null,
+    "price": 2e1
+  },
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- set record 1 title = "a \"quoted\", unicode é\n"
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50},  // first
+  // about two
+  {
+    "id": 2,
+    "title": null,
+    "price": 2e1
+  },
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- add to record 1 done = true
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+  // about two
+  {
+    "id": 2,
+    "title": null,
+    "price": 2e1
+  },
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- add to record 2 done = false
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+  // about two
+  {
+    "id": 2,
+    "title": null,
+    "price": 2e1,
+    "done": false
+  },
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- set record 2 title = null
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+  // about two
+  {
+    "id": 2,
+    "title": null,
+    "price": 2e1,
+    "done": false
+  },
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- delete record 2
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+--- append
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3},
+  {"id": 4, "title": "four", "price": 4.0}
+]
+
+
+--- delete record 3
+// notes
+[
+  {"id": 1, "title": "a \"quoted\", unicode é\n", "price": 1.50, "done": true},  // first
+
+  // independent of three
+
+  {"id": 3, "title": "x", "price": 3}
+]
+
+
+=== compact, one line
+[{"a":1,"b":"x"},{"a":2,"b":"y"}]
+
+--- add to record 1 c = null
+[{"a":1,"b":"x","c":null},{"a":2,"b":"y"}]
+
+--- delete record 2
+[{"a":1,"b":"x","c":null}]
+
+--- append
+[{"a":1,"b":"x","c":null},
+  {"a": 3, "b": "z"}]
+
+=== trailing commas and CRLF
+[
+  {"a": 1,},
+  {"a": 2},
+]
+
+
+--- add to record 1 b = 5
+[
+  {"a": 1, "b": 5,},
+  {"a": 2},
+]
+
+
+--- append
+[
+  {"a": 1, "b": 5,},
+  {"a": 2},
+  {"a": 3},
+]
+
+
+--- delete record 1
+[
+  {"a": 2},
+  {"a": 3},
+]
+
+
+=== empty
+[]
+
+--- append
+[
+  {"a": 1}
+]
+
+--- append
+[
+  {"a": 1},
+  {"a": 2}
+]
+
+--- delete record 1
+[
+  {"a": 2}
+]
+
+--- delete record 1
+[
+]
+
+=== a record with no fields
+[
+  {}
+]
+
+
+--- add to record 1 a = 1
+[
+  {"a": 1}
+]
+

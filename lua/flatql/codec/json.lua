@@ -1,0 +1,555 @@
+-- JSON with comments (ARCHITECTURE.md#storage-and-cst, design 8.2): RFC 8259, plus //
+-- and /* */ comments and trailing commas (JSONC), read from .json and .jsonc alike. One
+-- scanner serves two outputs: the CST (codec/cst.lua; parse) and the values only
+-- (decode). A table is an array of objects: a record per object, a field per member. Any
+-- other JSON parses (its document has no records) but does not decode as a table.
+--
+-- Values of fields: strings decoded; numbers as their literal (ctx.number makes them
+-- values, design 13.8); true, false, null; a nested array or object as its text
+-- (ctx.nested). In a record a key appears once; nested objects may repeat keys (RFC 8259
+-- leaves it open, and JSONTestSuite accepts it).
+local M = {}
+
+local T = require("flatql.types")
+local U8 = require("flatql.utf8util")
+local txt = require("flatql.codec.text")
+local cst = require("flatql.codec.cst")
+
+local byte, sub, find, char = string.byte, string.sub, string.find, string.char
+local concat = table.concat
+local NULL = T.NULL
+
+local MAX_DEPTH = 512
+
+local ESCAPES = { [34] = '"', [92] = "\\", [47] = "/", [98] = "\b", [102] = "\f", [110] = "\n" }
+ESCAPES[114], ESCAPES[116] = "\r", "\t"
+
+-- The scanner. cst: keep text and build records; else build values only.
+local function scan(text, ctx, want_cst)
+  local file = ctx and ctx.file
+  txt.check(text, file)
+  local nul = find(text, "\0", 1, true)
+  if nul then
+    txt.fail(text, file, nul, "a NUL byte is not JSON")
+  end
+  local n = #text
+  local number = ctx and ctx.number or function(lit, _)
+    return lit
+  end
+  local nested = ctx and ctx.nested or function(raw, _)
+    return raw
+  end
+
+  local function fail(pos, fmt, ...)
+    txt.fail(text, file, pos, fmt, ...)
+  end
+
+  -- Whitespace and comments from i: the index after them.
+  local function skip(i)
+    while true do
+      local _, e = find(text, "^[ \t\r\n]+", i)
+      if e then
+        i = e + 1
+      end
+      local c, c2 = byte(text, i, i + 1)
+      if c == 47 and c2 == 47 then -- //
+        local nl = find(text, "\n", i + 2, true)
+        i = nl or (n + 1)
+      elseif c == 47 and c2 == 42 then -- /*
+        local _, close = find(text, "*/", i + 2, true)
+        if not close then
+          fail(i, "unterminated comment")
+        end
+        i = close + 1
+      else
+        return i
+      end
+    end
+  end
+
+  -- Same-line trivia from i: spaces, tabs and comments, not the line's end.
+  local function skip_inline(i)
+    while true do
+      local _, e = find(text, "^[ \t]+", i)
+      if e then
+        i = e + 1
+      end
+      local c, c2 = byte(text, i, i + 1)
+      if c == 47 and c2 == 47 then
+        local nl = find(text, "\r?\n", i + 2)
+        i = nl or (n + 1)
+      elseif c == 47 and c2 == 42 then
+        local _, close = find(text, "*/", i + 2, true)
+        if not close then
+          fail(i, "unterminated comment")
+        end
+        i = close + 1
+      else
+        return i
+      end
+    end
+  end
+
+  -- A string at i (its opening quote): the index after it, and its value when decode.
+  local function str(i, decode)
+    local j = i + 1
+    local pieces = decode and {} or nil
+    while true do
+      local k = find(text, '["\\\1-\31]', j)
+      if not k then
+        fail(i, "unterminated string")
+      end
+      local c = byte(text, k)
+      if pieces and k > j then
+        pieces[#pieces + 1] = sub(text, j, k - 1)
+      end
+      if c == 34 then
+        return k + 1, pieces and concat(pieces)
+      elseif c ~= 92 then
+        fail(k, "a control character in a string must be escaped")
+      end
+      local e = byte(text, k + 1)
+      if e == 117 then -- \u
+        local hex = sub(text, k + 2, k + 5)
+        if not find(hex, "^%x%x%x%x$") then
+          fail(k, "bad \\u escape")
+        end
+        local cp = tonumber(hex, 16)
+        local stop = k + 6
+        if cp >= 0xD800 and cp <= 0xDBFF then
+          local lo = sub(text, k + 6, k + 11)
+          local h2 = lo:match("^\\u(%x%x%x%x)$")
+          local cp2 = h2 and tonumber(h2, 16)
+          if not cp2 or cp2 < 0xDC00 or cp2 > 0xDFFF then
+            fail(k, "a lone surrogate in a \\u escape")
+          end
+          cp = 0x10000 + (cp - 0xD800) * 1024 + (cp2 - 0xDC00)
+          stop = k + 12
+        elseif cp >= 0xDC00 and cp <= 0xDFFF then
+          fail(k, "a lone surrogate in a \\u escape")
+        end
+        if pieces then
+          pieces[#pieces + 1] = U8.encode(cp)
+        end
+        j = stop
+      else
+        local r = ESCAPES[e]
+        if not r then
+          fail(k, "bad escape")
+        end
+        if pieces then
+          pieces[#pieces + 1] = r
+        end
+        j = k + 2
+      end
+    end
+  end
+
+  -- A number at i: the index after it.
+  local function num(i)
+    local j = i
+    if byte(text, j) == 45 then -- -
+      j = j + 1
+    end
+    local c = byte(text, j)
+    if c == 48 then
+      j = j + 1
+    elseif c and c >= 49 and c <= 57 then
+      local _, e = find(text, "^%d*", j + 1)
+      j = e + 1
+    else
+      fail(i, "bad number")
+    end
+    if byte(text, j) == 46 then -- .
+      local _, e = find(text, "^%d+", j + 1)
+      if not e then
+        fail(i, "bad number")
+      end
+      j = e + 1
+    end
+    c = byte(text, j)
+    if c == 101 or c == 69 then -- e E
+      local _, e = find(text, "^[+-]?%d+", j + 1)
+      if not e then
+        fail(i, "bad number")
+      end
+      j = e + 1
+    end
+    return j
+  end
+
+  local value
+
+  -- An array or object at i, checked: the index after it.
+  local function container(i, depth)
+    if depth > MAX_DEPTH then
+      fail(i, "nested more than %d deep", MAX_DEPTH)
+    end
+    local open = byte(text, i)
+    local close = open == 91 and 93 or 125
+    local j = skip(i + 1)
+    local keys = nil
+    while true do
+      if byte(text, j) == close then
+        return j + 1
+      end
+      if open == 123 then
+        if byte(text, j) ~= 34 then
+          fail(j, "a key must be a string")
+        end
+        local _
+        j, _ = str(j)
+        j = skip(j)
+        if byte(text, j) ~= 58 then
+          fail(j, "':' expected")
+        end
+        j = skip(j + 1)
+      end
+      j = value(j, depth + 1)
+      j = skip(j)
+      local c = byte(text, j)
+      if c == 44 then -- , (a trailing one is JSONC)
+        j = skip(j + 1)
+      elseif c ~= close then
+        fail(j, open == 91 and "',' or ']' expected" or "',' or '}' expected")
+      end
+      local _ = keys
+    end
+  end
+
+  -- Any value at i: the index after it, its kind.
+  function value(i, depth)
+    local c = byte(text, i)
+    if c == 34 then
+      return (str(i)), "string"
+    elseif c == 123 then
+      return container(i, depth), "object"
+    elseif c == 91 then
+      return container(i, depth), "array"
+    elseif c == 116 and sub(text, i, i + 3) == "true" then
+      return i + 4, "true"
+    elseif c == 102 and sub(text, i, i + 4) == "false" then
+      return i + 5, "false"
+    elseif c == 110 and sub(text, i, i + 3) == "null" then
+      return i + 4, "null"
+    elseif c == 45 or (c and c >= 48 and c <= 57) then
+      return num(i), "number"
+    elseif not c then
+      fail(i, "a value expected, the text ended")
+    end
+    fail(i, "unexpected character")
+  end
+
+  -- A field's value: its token (cst) or its Lua value.
+  local function field_value(i)
+    local c = byte(text, i)
+    if c == 34 then
+      local j, s = str(i, true)
+      if want_cst then
+        return j, { text = sub(text, i, j - 1), kind = "string", data = s }
+      end
+      return j, s
+    end
+    local j, kind = value(i, 2)
+    if want_cst then
+      return j, { text = sub(text, i, j - 1), kind = kind }
+    end
+    if kind == "number" then
+      return j, number(sub(text, i, j - 1))
+    elseif kind == "true" then
+      return j, true
+    elseif kind == "false" then
+      return j, false
+    elseif kind == "null" then
+      return j, NULL
+    end
+    return j, nested(sub(text, i, j - 1), kind)
+  end
+
+  -- A record: the object at i, its members as fields. The index after it.
+  local function record(i, columns, seen)
+    local parts = { "{" } ---@type (string|table)[]
+    local row, keys = {}, {}
+    local j0 = i + 1
+    local j = skip(j0)
+    if want_cst then
+      parts[#parts + 1] = sub(text, j0, j - 1)
+    end
+    while byte(text, j) ~= 125 do
+      if byte(text, j) ~= 34 then
+        fail(j, "a key must be a string")
+      end
+      local ks = j
+      local key
+      j, key = str(j, true)
+      if keys[key] then
+        fail(ks, "the key %q appears twice in a record", key)
+      end
+      keys[key] = true
+      local ke = j
+      j = skip(j)
+      if byte(text, j) ~= 58 then
+        fail(j, "':' expected")
+      end
+      j = skip(j + 1)
+      local vs = j
+      local v
+      j, v = field_value(j)
+      if want_cst then
+        local f = { key = key, value = v }
+        f.parts = { sub(text, ks, ke - 1), sub(text, ke, vs - 1), v }
+        parts[#parts + 1] = f
+      else
+        row[key] = v
+        if not seen[key] then
+          seen[key] = true
+          columns[#columns + 1] = key
+        end
+      end
+      local after = j
+      j = skip(j)
+      local c = byte(text, j)
+      if c == 44 then
+        j = skip(j + 1)
+      elseif c ~= 125 then
+        fail(j, "',' or '}' expected")
+      end
+      if want_cst then
+        parts[#parts + 1] = sub(text, after, j - 1)
+      end
+    end
+    if want_cst then
+      parts[#parts + 1] = "}"
+      for _, k in ipairs(parts) do
+        if type(k) == "table" and not seen[k.key] then
+          seen[k.key] = true
+          columns[#columns + 1] = k.key
+        end
+      end
+    end
+    return j + 1, parts, row
+  end
+
+  -- The document: an array of objects is a table; anything else is JSON but no table.
+  local start = 1
+  if sub(text, 1, 3) == "\239\187\191" then
+    start = 4
+  end
+  local i = skip(start)
+  local columns, seen = {}, {}
+  local doc = { eol = find(text, "\r\n", 1, true) and "\r\n" or "\n" }
+  local function not_table(why, at)
+    -- Check the whole text, then say it is no table.
+    local j = skip(start)
+    if j > n then
+      fail(j, "the file is empty")
+    end
+    j = skip(value(j, 1))
+    if j <= n then
+      fail(j, "text after the JSON value")
+    end
+    if want_cst then
+      doc.head, doc.tail, doc.records = text, "", nil
+      doc.not_table = why
+      return doc
+    end
+    fail(at, "%s", why)
+  end
+  if byte(text, i) ~= 91 then
+    return not_table("a table is an array of objects (a [ was expected)", i)
+  end
+  local head_end = i
+  local records, rows = {}, {}
+  local j = i + 1
+  local lead_from = j
+  local trailing = false
+  while true do
+    local k = skip(j)
+    local c = byte(text, k)
+    if c == 93 then -- ]
+      local after = skip(k + 1)
+      if after <= n then
+        fail(after, "text after the JSON value")
+      end
+      if want_cst then
+        doc.head = sub(text, 1, head_end)
+        doc.tail = sub(text, lead_from)
+        doc.records = records
+        doc.trailing_comma = trailing
+      end
+      break
+    elseif c ~= 123 then
+      if c == nil then
+        fail(k, "']' expected, the text ended")
+      end
+      return not_table("a table is an array of objects (this element is no object)", k)
+    end
+    local e, parts, row = record(k, columns, seen)
+    local m = skip_inline(e)
+    local rec
+    if want_cst then
+      rec = { lead = sub(text, lead_from, k - 1), parts = parts, pos = k }
+    else
+      rows[#rows + 1] = row
+    end
+    if byte(text, m) == 44 then -- ,
+      local t = skip_inline(m + 1)
+      if want_cst then
+        rec.sep, rec.trail = sub(text, e, m), sub(text, m + 1, t - 1)
+      end
+      lead_from, j = t, t
+      trailing = true
+    else
+      local k2 = skip(m)
+      if byte(text, k2) ~= 93 then
+        fail(k2, "',' or ']' expected")
+      end
+      if want_cst then
+        rec.sep, rec.trail = "", sub(text, e, m - 1)
+      end
+      lead_from, j = m, m
+      trailing = false
+    end
+    if want_cst then
+      records[#records + 1] = cst.index(rec)
+    end
+  end
+  if want_cst then
+    doc.columns = columns
+    return doc
+  end
+  return { columns = columns, rows = rows }
+end
+
+---The CST of a JSON(C) text (codec/cst.lua). doc.records is nil when it is valid JSON
+---but no table (doc.not_table says why). Raises CORRUPT at the place of a syntax error.
+---@param text string
+---@param ctx { file: string? }?
+---@return table doc
+function M.parse(text, ctx)
+  return scan(text, ctx, true)
+end
+
+---The values of a JSON(C) table: { columns (keys in first-seen order), rows = { { [key]
+---= value } } } (a missing key is nil, null is NULL). Raises CORRUPT.
+---@param text string
+---@param ctx { file: string?, number: function?, nested: function? }?
+---@return table
+function M.decode(text, ctx)
+  return scan(text, ctx, false)
+end
+
+-- Encoding --------------------------------------------------------------------------
+
+local SHORT = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n" }
+SHORT["\r"], SHORT["\t"] = "\\r", "\\t"
+
+---A string as a JSON literal: ", \ and control characters escaped, the rest as it is.
+---@param s string
+---@return string
+function M.quote(s)
+  return '"'
+    .. s:gsub('[%c"\\]', function(c)
+      return SHORT[c] or (c == "\127" and c) or ("\\u%04x"):format(byte(c))
+    end)
+    .. '"'
+end
+
+---A literal for a value: kind "null", "true", "false", "number" (data: its literal,
+---given by the storage layer), "string" (data: the string) or "raw" (data: JSON text).
+---@return string text, string kind
+function M.encode_value(kind, data)
+  if kind == "null" or kind == "true" or kind == "false" then
+    return kind, kind
+  elseif kind == "string" then
+    return M.quote(data), "string"
+  end
+  return data, kind == "raw" and "json" or kind
+end
+
+-- The indentation that starts the last line of a text ("" when it has no line break).
+local function last_indent(s)
+  return s:match("\n([ \t]*)$") or s:match("\n([ \t]*)[^\n]*$") or ""
+end
+
+---A new record, a line of its own (design 8.8): {"k": v, ...} in the order of columns,
+---indented as the record before it (else 2 spaces), with the file's line ending.
+---@param doc table
+---@param columns string[]
+---@param literals table[] { text, kind, data } per column
+function M.new_record(doc, columns, literals)
+  local prev = doc.records[#doc.records]
+  local indent = "  "
+  if prev and prev.lead:find("\n") then
+    indent = last_indent(prev.lead)
+  end
+  local parts = { "{", "" } ---@type (string|table)[]
+  for i, name in ipairs(columns) do
+    local v = literals[i]
+    local value = { text = v.text, kind = v.kind, data = v.data }
+    parts[#parts + 1] = { key = name, parts = { M.quote(name), ": ", value }, value = value }
+    parts[#parts + 1] = i < #columns and ", " or ""
+  end
+  parts[#parts + 1] = "}"
+  local lead = doc.eol .. indent
+  return { lead = lead, parts = parts, sep = doc.trailing_comma and "," or "", trail = "" }
+end
+
+---Before an append: the record now last gets its comma; an empty table gets a line break
+---before its ].
+function M.prepare_append(doc)
+  local last = doc.records[#doc.records]
+  if last then
+    if last.sep == "" then
+      last.sep = ","
+    end
+  elseif not doc.tail:find("^%s*\n") then
+    doc.tail = doc.eol .. doc.tail
+  end
+end
+
+---The parts to insert after a record's last field for a new one, and the field:
+---", "key": v" on the record's line, or a line of its own indented as the last field.
+function M.new_field(_, rec, key, text, kind, data)
+  local value = { text = text, kind = kind, data = data }
+  local last = rec.fields[#rec.fields]
+  local colon = ": "
+  local before = ""
+  local at
+  if last then
+    colon = last.parts[2]
+    for i, p in ipairs(rec.parts) do
+      if p == last then
+        at = i
+      end
+    end
+    before = rec.parts[at - 1]
+  end
+  local field = { key = key, parts = { M.quote(key), colon, value }, value = value }
+  if not last then
+    return { field, at = 3 }, field
+  end
+  -- The space after the record's commas; with a single field, as its colon is spaced.
+  local ws = before:match(",([^,]*)$")
+  if not ws then
+    ws = before:find("\n") and before or (colon:find(" ") and " " or "")
+  end
+  local after = rec.parts[at + 1]
+  local comma, rest = after:match("^([ \t]*,)(.*)$")
+  if comma then -- a trailing comma: the new field after it, and one after the new field
+    rec.parts[at + 1] = comma
+    return { ws, field, "," .. rest, at = at + 2 }, field
+  end
+  return { "," .. ws, field }, field
+end
+
+---A new, empty table: "[" and "]" on lines of their own.
+function M.new_document()
+  return { head = "[", records = {}, tail = "\n]\n", eol = "\n", trailing_comma = false }
+end
+
+M.serialize = cst.serialize
+
+local _ = char
+
+return M

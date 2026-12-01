@@ -17,7 +17,8 @@ unless the [Status](#status) table says so.
 | Tooling: `deps/`, lint, fmt, tests, benchmarks | P0 | done |
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
 | fs backends: ffi_posix, ffi_windows (tested under Wine), lfs, stdlib; three-level locks | P1 | done |
-| Codecs (CSV, JSON / JSONC, YAML) with CST, storage, the catalog on disk | P1 | planned |
+| Codecs with CST: JSON / JSONC (JSONTestSuite), CSV (RFC 4180), a YAML subset; formats | P1 | done |
+| Storage, the catalog on disk, directories and files as databases | P1 | planned |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
 | Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
 | SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
@@ -293,6 +294,40 @@ file text ──codec.parse──► CST (document → records → fields; every
   `readonly`; json, csv and yaml are `cst` and are written as formats like any other.
 - `VACUUM` (P3) rewrites a file in the canonical form, keeping its comments.
 
+The generic CST (`codec/cst.lua`) and its edits:
+
+```
+document  head · record · record · … · tail       head "[", the CSV header line; tail "\n]"
+record    lead · parts · sep · trail               lead: whitespace, comments before it
+          parts: text and fields                   sep: "," (JSON), the line end (CSV)
+field     parts: key, ":", …, value                trail: comments after it on its line
+value     text (the literal), kind, data           replaced whole by set_value
+```
+
+- `delete`: the record, the comments right before it (after the lead's last blank line),
+  its trail and its separator; a record that was last without a separator takes the
+  separator off the record now last (no trailing comma or final newline appears).
+- `append` and `add_field` ask the format: `prepare_append` (the record now last gets its
+  comma, a file without a final line break gets one only where needed, `[]` makes way),
+  `new_record` (one line, indented as the record before it; YAML block style),
+  `new_field` (on the record's line, or a line of its own indented as its last field;
+  after a trailing comma).
+- One scanner per codec builds either the CST or the values only (`parse` / `decode`);
+  errors are `CORRUPT` with the file, line and column. Input must be UTF-8: a UTF-16 byte
+  order mark or invalid bytes (a GBK file) are refused with a hint.
+- JSON: RFC 8259 plus comments and trailing commas (JSONC); a table is an array of
+  objects, a key appears once in a record; other JSON parses but is no table; nesting
+  stops at 512.
+- CSV: RFC 4180 with any one-character delimiter (`WITH (delimiter = ';')`); an unquoted
+  empty field is NULL, `""` empty text; a quote inside an unquoted field is an error;
+  blank lines at the end are kept as they are.
+- YAML: a sequence of block or one-line flow mappings; plain, quoted and `|` block
+  scalars, one-line flow collections; the 1.2 core schema; new strings quoted whenever
+  they could read back as something else; a value keeps its quoting style (and `|`)
+  when replaced. What is outside the subset is refused, saying what.
+- `formats/<ext>/init.lua` (json, jsonc, csv, yaml, yml) are the descriptors of design
+  16.13 over these codecs; storage (milestone 6) uses them.
+
 ## Commit
 
 ```
@@ -520,8 +555,13 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   go to `deps/slt/report.txt`. `scripts/slt.lua`, LuaJIT only (`scripts/md5.lua` uses
   its `bit` library for the hashed results). At milestone 3: 5,034,816 passed, 0 failed,
   890,473 skipped, 14,590 tainted, in about 6 minutes.
-- Planned test data: JSONTestSuite for the JSON codec, fault injection for the commit
-  protocol, several processes for concurrency.
+- JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
+  parses and serializes back byte for byte, every `n_` case is refused except six that
+  JSONC accepts on purpose (trailing commas, comments; listed in
+  `spec/codec/json_spec.lua`). CSV and YAML: samples written back byte for byte, and
+  every edit against golden files (`spec/golden/codec/`).
+- Planned test data: fault injection for the commit protocol, several processes for
+  concurrency.
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
   `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
   per call). `make bench` runs them on LuaJIT and Lua 5.4 and prints each case against
@@ -541,7 +581,7 @@ lua/flatql/
   databases.lua, catalog.lua, meta.lua                           data (P1)
   extension.lua                                                  extensions (P1 inside, P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
-  codec/     cst and the formats' parsers                         (P1)
+  codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/
              built-in objects, found as extensions' are           (P1+)
@@ -549,7 +589,7 @@ bin/flatql            the command (#!/usr/bin/env luajit)
 doc/                  the user guide: README.md (the chapters) and one file per chapter
 example/              runnable SQL examples, one directory per topic (with its db/), their
                       expected results as comments; README.md lists the topics
-spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; sql/ (SQL
+spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; codec/; sql/ (SQL
                       tests, sqltest.lua); exampletest.lua (the examples' format); fs/;
                       wine/runner.lua (the specs under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
@@ -558,5 +598,5 @@ scripts/              pins.sh (every pinned version and checksum); bootstrap.sh 
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
                       example.lua, slt.lua, md5.lua, test_wine.lua (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
-                      sqlite/, slt/, example/, lua/jit-win/, wine/
+                      sqlite/, slt/, test/, example/, lua/jit-win/, wine/
 ```

@@ -1,0 +1,846 @@
+-- A YAML subset (ARCHITECTURE.md#storage-and-cst, design 8.4): a table is a sequence of
+-- mappings, a record per item, written in block style (- key: value, one field a line) or
+-- as one flow mapping (- {key: value, ...}); an empty table is [] or nothing. Values are
+-- plain, 'single' or "double" quoted scalars on one line, | block scalars, or flow
+-- collections on one line (kept as their text). Types follow the YAML 1.2 core schema:
+-- only true / false are booleans. Comments are kept. Anything else (anchors, aliases,
+-- tags, several documents, complex keys, > folded scalars, scalars over several lines,
+-- nested blocks) is refused with a message saying so.
+local M = {}
+
+local T = require("flatql.types")
+local U8 = require("flatql.utf8util")
+local txt = require("flatql.codec.text")
+local cst = require("flatql.codec.cst")
+
+local sub, find, byte = string.sub, string.find, string.byte
+local concat = table.concat
+local NULL = T.NULL
+
+-- Core schema (YAML 1.2, 10.3.2) ---------------------------------------------------
+
+local NULLS = { [""] = true, ["~"] = true, null = true, Null = true, NULL = true }
+local BOOLS = { ["true"] = true, True = true, TRUE = true, ["false"] = false }
+BOOLS.False, BOOLS.FALSE = false, false
+
+local function is_float(s)
+  local body = s:gsub("^[-+]", "")
+  local mant, exp = body:match("^([%d.]+)([eE][-+]?%d+)$")
+  if not mant then
+    mant = body
+  end
+  local _ = exp
+  return mant:find("^%d+%.%d*$") ~= nil
+    or mant:find("^%.%d+$") ~= nil
+    or (exp ~= nil and mant:find("^%d+$") ~= nil)
+end
+
+---What a plain scalar is: "null", "bool", "int", "float" or "string", and its value
+---(a decimal literal for numbers: 0x and 0o converted; "inf", "-inf", "nan").
+function M.resolve(s)
+  if NULLS[s] then
+    return "null", NULL
+  end
+  local b = BOOLS[s]
+  if b ~= nil then
+    return "bool", b
+  end
+  if s:find("^[-+]?%d+$") then
+    return "int", (s:gsub("^%+", ""))
+  elseif s:find("^0o[0-7]+$") then
+    return "int", ("%.0f"):format(tonumber(s:sub(3), 8))
+  elseif s:find("^0x%x+$") then
+    return "int", ("%.0f"):format(tonumber(s:sub(3), 16))
+  elseif is_float(s) then
+    return "float", (s:gsub("^%+", ""))
+  end
+  if s:find("^[-+]?%.inf$") or s:find("^[-+]?%.Inf$") or s:find("^[-+]?%.INF$") then
+    return "float", s:sub(1, 1) == "-" and "-inf" or "inf"
+  elseif s == ".nan" or s == ".NaN" or s == ".NAN" then
+    return "float", "nan"
+  end
+  return "string", s
+end
+
+-- Double-quoted escapes (YAML 1.2, 5.7).
+local DQ = {
+  ["0"] = "\0",
+  a = "\a",
+  b = "\b",
+  t = "\t",
+  ["\t"] = "\t",
+  n = "\n",
+  v = "\v",
+  f = "\f",
+  r = "\r",
+  e = "\27",
+  [" "] = " ",
+  ['"'] = '"',
+  ["/"] = "/",
+  ["\\"] = "\\",
+  N = "\194\133",
+  _ = "\194\160",
+  L = "\226\128\168",
+  P = "\226\128\169",
+}
+
+-- The scanner -----------------------------------------------------------------------
+
+local function lines_of(text)
+  local L = {}
+  local i, n = 1, #text
+  while i <= n do
+    local nl = find(text, "\n", i, true)
+    local s, eol
+    if nl then
+      if byte(text, nl - 1) == 13 and nl - 1 >= i then
+        s, eol = sub(text, i, nl - 2), "\r\n"
+      else
+        s, eol = sub(text, i, nl - 1), "\n"
+      end
+      L[#L + 1] = { s = s, eol = eol, pos = i }
+      i = nl + 1
+    else
+      L[#L + 1] = { s = sub(text, i), eol = "", pos = i }
+      i = n + 1
+    end
+  end
+  return L
+end
+
+local function scan(text, ctx, want_cst)
+  local file = ctx and ctx.file
+  txt.check(text, file)
+  local number = ctx and ctx.number or function(lit, _)
+    return lit
+  end
+  local nested = ctx and ctx.nested or function(raw, _)
+    return raw
+  end
+  local L = lines_of(text)
+  local bom = ""
+  if sub(text, 1, 3) == "\239\187\191" and L[1] then
+    L[1].s = sub(L[1].s, 4)
+    L[1].bom = true
+    bom = "\239\187\191" -- kept at the start of the head
+  end
+
+  local function fail(k, col, fmt, ...)
+    local line = L[k]
+    local pos = line and (line.pos + (line.bom and 3 or 0) + (col or 1) - 1) or (#text + 1)
+    txt.fail(text, file, pos, fmt, ...)
+  end
+  local function raw(k)
+    return L[k].s .. L[k].eol
+  end
+  local function trivia(s)
+    return s:find("^%s*$") ~= nil or s:find("^%s*#") ~= nil
+  end
+  local function indent(k)
+    local s = L[k].s
+    local sp = #s:match("^ *")
+    if sub(s, sp + 1, sp + 1) == "\t" then
+      fail(k, sp + 1, "a tab in indentation (YAML indents with spaces)")
+    end
+    return sp
+  end
+
+  -- What may follow a value on its line: spaces, then a comment.
+  local function rest_of_line(k, col)
+    local s = L[k].s
+    local r = sub(s, col)
+    if r:find("^%s*$") or r:find("^%s+#") then
+      return r
+    end
+    fail(k, col, "unexpected text after the value")
+  end
+
+  -- A double-quoted scalar at col: its end column and value.
+  local function dquoted(k, col)
+    local s = L[k].s
+    local j = col + 1
+    local out = {}
+    while true do
+      local e = find(s, '["\\]', j)
+      if not e then
+        fail(k, col, "a quoted value over several lines is not supported")
+      end
+      out[#out + 1] = sub(s, j, e - 1)
+      if byte(s, e) == 34 then
+        return e, concat(out)
+      end
+      local c = sub(s, e + 1, e + 1)
+      local hex = c == "x" and 2 or c == "u" and 4 or c == "U" and 8 or nil
+      if hex then
+        local h = sub(s, e + 2, e + 1 + hex)
+        if #h < hex or not h:find("^%x+$") then
+          fail(k, e, "bad \\%s escape", c)
+        end
+        local cp = tonumber(h, 16)
+        if cp >= 0xD800 and cp <= 0xDFFF or cp > 0x10FFFF then
+          fail(k, e, "\\%s%s is not a character", c, h)
+        end
+        out[#out + 1] = U8.encode(cp)
+        j = e + 2 + hex
+      elseif DQ[c] then
+        out[#out + 1] = DQ[c]
+        j = e + 2
+      elseif c == "" then
+        fail(k, e, "a quoted value over several lines is not supported")
+      else
+        fail(k, e, "bad escape \\%s", c)
+      end
+    end
+  end
+
+  -- A single-quoted scalar at col: its end column and value.
+  local function squoted(k, col)
+    local s = L[k].s
+    local j = col + 1
+    local out = {}
+    while true do
+      local e = find(s, "'", j, true)
+      if not e then
+        fail(k, col, "a quoted value over several lines is not supported")
+      end
+      out[#out + 1] = sub(s, j, e - 1)
+      if byte(s, e + 1) == 39 then
+        out[#out + 1] = "'"
+        j = e + 2
+      else
+        return e, concat(out)
+      end
+    end
+  end
+
+  -- A flow collection at col, on its line: its end column.
+  local function flow(k, col)
+    local s = L[k].s
+    local depth, j = 0, col
+    while j <= #s do
+      local c = byte(s, j)
+      if c == 91 or c == 123 then
+        depth = depth + 1
+      elseif c == 93 or c == 125 then
+        depth = depth - 1
+        if depth == 0 then
+          return j
+        end
+      elseif c == 34 then
+        j = dquoted(k, j)
+      elseif c == 39 then
+        j = squoted(k, j)
+      end
+      j = j + 1
+    end
+    fail(k, col, "a flow collection over several lines is not supported")
+  end
+
+  local function unsupported_start(k, col, c, context)
+    if c == "&" then
+      fail(k, col, "anchors (&) are not supported")
+    elseif c == "*" then
+      fail(k, col, "aliases (*) are not supported")
+    elseif c == "!" then
+      fail(k, col, "tags (!) are not supported")
+    elseif c == ">" then
+      fail(k, col, "folded block scalars (>) are not supported yet; use |")
+    elseif c == "%" or c == "@" or c == "`" then
+      fail(k, col, "a plain value may not start with %s (quote it)", c)
+    elseif context == "block" and (c == "," or c == "]" or c == "}") then
+      fail(k, col, "a plain value may not start with %s (quote it)", c)
+    end
+  end
+
+  -- The token of a scalar or flow value at (k, col); stop: the characters ending a plain
+  -- scalar in flow context. Returns the token and the column after it.
+  local function scalar(k, col, flow_context)
+    local s = L[k].s
+    local c = sub(s, col, col)
+    unsupported_start(k, col, c, flow_context and "flow" or "block")
+    if c == '"' then
+      local e, v = dquoted(k, col)
+      return { text = sub(s, col, e), kind = "double", data = v }, e + 1
+    elseif c == "'" then
+      local e, v = squoted(k, col)
+      return { text = sub(s, col, e), kind = "single", data = v }, e + 1
+    elseif c == "[" or c == "{" then
+      local e = flow(k, col)
+      return { text = sub(s, col, e), kind = "flow", data = sub(s, col, e) }, e + 1
+    end
+    if (c == "-" or c == "?") and (sub(s, col + 1, col + 1) == " " or col == #s) then
+      fail(
+        k,
+        col,
+        c == "-" and "a sequence as a value is not supported (write it as [..])"
+          or "complex keys (?) are not supported"
+      )
+    end
+    local e
+    if flow_context then
+      e = find(s, "[,%]}]", col) or (#s + 1)
+      local hash = find(s, " #", col, true)
+      if hash and hash < e then
+        e = hash
+      end
+    else
+      e = find(s, " #", col, true) or (#s + 1)
+    end
+    local v = sub(s, col, e - 1):gsub("%s+$", "")
+    if v:find(": ", 1, true) or v:sub(-1) == ":" then
+      fail(k, col, "a ': ' in a plain value (quote the value)")
+    end
+    local kind, data = M.resolve(v)
+    return { text = v, kind = "plain", data = data, type = kind }, col + #v
+  end
+
+  -- A | block scalar whose header is at (k, col) under a key indented by kk: the token
+  -- (its header, the rest of that line and its lines) and the line after it.
+  local function block(k, col, kk)
+    local s = L[k].s
+    local h = s:match("^|[1-9]?[-+]?", col) or s:match("^|[-+]?[1-9]?", col)
+    local after = col + #h
+    rest_of_line(k, after)
+    local ind_digit = tonumber(h:match("%d") or "")
+    local chomp = h:match("[-+]") or ""
+    local j = k + 1
+    local ci = ind_digit and (kk + ind_digit) or nil
+    local content, last_content = {}, k
+    while j <= #L do
+      local line = L[j].s
+      if line:find("^ *$") then
+        content[#content + 1] = { j = j, blank = true }
+        j = j + 1
+      else
+        local ind = #line:match("^ *")
+        if not ci then
+          if ind <= kk then
+            break
+          end
+          ci = ind
+        end
+        if ind < ci then
+          break
+        end
+        content[#content + 1] = { j = j }
+        last_content = j
+        j = j + 1
+      end
+    end
+    -- Blank lines after the last content line are the block's only when it keeps them.
+    local upto = last_content
+    if chomp == "+" then
+      upto = j - 1
+    end
+    local textp, vals = { sub(s, col), L[k].eol }, {}
+    for _, c in ipairs(content) do
+      if c.j <= upto then
+        textp[#textp + 1] = raw(c.j)
+        vals[#vals + 1] = c.blank and "" or sub(L[c.j].s, (ci or 0) + 1)
+      end
+    end
+    local body = concat(vals, "\n")
+    local trailing = 0
+    for x = #vals, 1, -1 do
+      if vals[x] ~= "" then
+        break
+      end
+      trailing = trailing + 1
+    end
+    if chomp == "-" then
+      body = body:gsub("\n*$", "")
+    elseif chomp == "" then
+      body = body:gsub("\n*$", "") .. (#vals > trailing and "\n" or "")
+    else
+      body = body .. (#vals > 0 and "\n" or "")
+    end
+    -- The last line's ending is the field's, as after any value.
+    local whole = concat(textp)
+    local eol = whole:match("\r?\n$") or ""
+    whole = whole:sub(1, #whole - #eol)
+    local token = { text = whole, kind = "block", data = body, indent = (" "):rep(ci or (kk + 2)) }
+    return token, upto + 1, eol
+  end
+
+  -- A key at (k, col): its raw text, its name, the column of the ':'.
+  local function key_at(k, col)
+    local s = L[k].s
+    local c = sub(s, col, col)
+    unsupported_start(k, col, c, "block")
+    local name, e
+    if c == '"' then
+      e, name = dquoted(k, col)
+    elseif c == "'" then
+      e, name = squoted(k, col)
+    else
+      if c == "?" then
+        fail(k, col, "complex keys (?) are not supported")
+      end
+      local colon = find(s, ":[ \t]", col) or (sub(s, -1) == ":" and #s or nil)
+      local hash = find(s, " #", col, true)
+      if not colon or (hash and hash < colon) then
+        fail(k, col, "a 'key: value' line expected")
+      end
+      name = sub(s, col, colon - 1):gsub("%s+$", "")
+      e = col + #name - 1
+    end
+    local colon = find(s, "^%s*:", e + 1)
+    if not colon then
+      fail(k, e + 1, "':' expected after the key")
+    end
+    local cpos = find(s, ":", e + 1, true)
+    return sub(s, col, cpos - 1), name, cpos
+  end
+
+  -- A block field at (k, col) under a record whose keys are indented by kk: the field
+  -- and the line after it.
+  local function field(k, col, kk, indent_part)
+    local s = L[k].s
+    local keyraw, name, cpos = key_at(k, col)
+    local ws = s:match("^[ \t]*", cpos + 1)
+    local vcol = cpos + 1 + #ws
+    local c = sub(s, vcol, vcol)
+    local value, nxt, trail, eol
+    if c == "" or c == "#" then
+      value = { text = "", kind = "empty", data = NULL, type = "null" }
+      trail, eol, nxt = sub(s, vcol), L[k].eol, k + 1
+    elseif c == "|" then
+      value, nxt, eol = block(k, vcol, kk)
+      trail = ""
+    else
+      local after
+      value, after = scalar(k, vcol, false)
+      trail, eol, nxt = rest_of_line(k, after), L[k].eol, k + 1
+    end
+    local parts = { keyraw, ":", ws, value, trail, eol }
+    if indent_part then
+      table.insert(parts, 1, indent_part)
+    end
+    return { key = name, parts = parts, value = value, line = k }, nxt
+  end
+
+  -- A flow mapping record at (k, col): its parts after "- ".
+  local function flow_record(k, col)
+    local s = L[k].s
+    local e = flow(k, col)
+    local parts = { "{" } ---@type (string|table)[]
+    local j = col + 1
+    while true do
+      local ws = s:match("^[ \t]*", j)
+      if ws ~= "" then
+        parts[#parts + 1] = ws
+        j = j + #ws
+      end
+      if sub(s, j, j) == "}" then
+        break
+      end
+      local kc = sub(s, j, j)
+      local keyraw, name, after
+      if kc == '"' or kc == "'" then
+        local q
+        if kc == '"' then
+          q, name = dquoted(k, j)
+        else
+          q, name = squoted(k, j)
+        end
+        keyraw, after = sub(s, j, q), q + 1
+      else
+        local colon = find(s, ":", j, true)
+        if not colon or colon > e then
+          fail(k, j, "a 'key: value' entry expected")
+        end
+        keyraw = sub(s, j, colon - 1)
+        name = keyraw:gsub("%s+$", "")
+        after = colon
+      end
+      local mid = s:match("^%s*:%s*", after)
+      if not mid then
+        fail(k, after, "':' expected after the key")
+      end
+      local value, vend = scalar(k, after + #mid, true)
+      parts[#parts + 1] = { key = name, parts = { keyraw, mid, value }, value = value, line = k }
+      j = vend
+      local sep = s:match("^%s*,?", j)
+      parts[#parts + 1] = sep
+      j = j + #sep
+      if not sep:find(",") then
+        local ws2 = s:match("^%s*", j)
+        if sub(s, j + #ws2, j + #ws2) ~= "}" then
+          fail(k, j, "',' or '}' expected")
+        end
+      end
+    end
+    parts[#parts + 1] = "}" .. rest_of_line(k, e + 1) .. L[k].eol
+    return parts
+  end
+
+  -- The document.
+  local doc = { eol = find(text, "\r\n", 1, true) and "\r\n" or "\n" }
+  local head = { bom }
+  local k = 1
+  local started = false
+  while k <= #L do
+    local s = L[k].s
+    if trivia(s) then
+      head[#head + 1] = raw(k)
+      k = k + 1
+    elseif not started and (s:find("^%-%-%-%s*$") or s:find("^%-%-%-%s+#")) then
+      started = true
+      head[#head + 1] = raw(k)
+      k = k + 1
+    elseif s:find("^%%") then
+      fail(k, 1, "directives (%%) are not supported")
+    else
+      break
+    end
+  end
+  local records, rows, columns, seen = {}, {}, {}, {}
+  local function finish(tail_from, tail)
+    doc.head = concat(head)
+    doc.tail = tail or ""
+    doc.records = records
+    doc.columns = columns
+    local _ = tail_from
+  end
+  if k > #L then
+    finish()
+    if want_cst then
+      return doc
+    end
+    return { columns = columns, rows = rows }
+  end
+  local first = L[k].s
+  if first:find("^%s*%[%s*%]%s*$") or first:find("^%s*%[%s*%]%s+#") then
+    local tail = { raw(k) }
+    doc.flow_empty = raw(k)
+    for j = k + 1, #L do
+      if not trivia(L[j].s) then
+        fail(j, 1, "text after the empty sequence")
+      end
+      tail[#tail + 1] = raw(j)
+    end
+    finish(nil, concat(tail))
+    if want_cst then
+      return doc
+    end
+    return { columns = columns, rows = rows }
+  end
+  local c0 = indent(k)
+  local function is_item(s)
+    local r = sub(s, c0 + 1)
+    return r == "-" or r:find("^%- ") ~= nil
+  end
+  if not is_item(first) then
+    fail(k, c0 + 1, "a YAML table is a sequence of mappings (- key: value)")
+  end
+
+  local pending = {}
+  while k <= #L do
+    local s = L[k].s
+    if trivia(s) then
+      pending[#pending + 1] = raw(k)
+      k = k + 1
+    else
+      if s:find("^%-%-%-") or s:find("^%.%.%.") then
+        fail(k, 1, "several documents in one file are not supported")
+      end
+      local ind = indent(k)
+      if ind ~= c0 or not is_item(s) then
+        fail(k, ind + 1, "a sequence item (- ...) expected at column %d", c0 + 1)
+      end
+      local after_dash = sub(s, c0 + 2)
+      local sp = after_dash:match("^ *")
+      local rest = sub(after_dash, #sp + 1)
+      local rec = { lead = concat(pending) .. sub(s, 1, c0), sep = "", trail = "", pos = L[k].pos }
+      pending = {}
+      local parts
+      local kk
+      if rest:sub(1, 1) == "{" then
+        parts = { "-" .. sp }
+        for _, p in ipairs(flow_record(k, c0 + 2 + #sp)) do
+          parts[#parts + 1] = p
+        end
+        rec.flow = true
+        k = k + 1
+      else
+        parts = {}
+        local j
+        local f
+        if rest == "" or rest:find("^#") then
+          parts[1] = "-" .. sub(s, c0 + 2) .. L[k].eol
+          j = k + 1
+          while j <= #L and trivia(L[j].s) do
+            parts[#parts + 1] = raw(j)
+            j = j + 1
+          end
+          if j > #L or indent(j) <= c0 then
+            fail(k, c0 + 1, "an empty sequence item (a record is a mapping)")
+          end
+          kk = indent(j)
+          rec.key_indent = sub(L[j].s, 1, kk)
+          f, j = field(j, kk + 1, kk, rec.key_indent)
+        else
+          kk = c0 + 1 + #sp
+          rec.key_indent = (" "):rep(kk)
+          parts[1] = "-" .. sp
+          f, j = field(k, kk + 1, kk, nil)
+        end
+        parts[#parts + 1] = f
+        local inner = {}
+        while j <= #L do
+          local line = L[j].s
+          if trivia(line) then
+            inner[#inner + 1] = raw(j)
+            j = j + 1
+          else
+            local ind2 = indent(j)
+            if ind2 <= c0 then
+              break
+            elseif ind2 ~= kk then
+              fail(
+                j,
+                ind2 + 1,
+                ind2 > kk and "a nested block or a value over several lines is not supported"
+                  or "bad indentation"
+              )
+            elseif sub(line, kk + 1, kk + 2) == "- " or sub(line, kk + 1) == "-" then
+              fail(j, kk + 1, "a sequence inside a record is not supported (write it as [..])")
+            end
+            for _, t in ipairs(inner) do
+              parts[#parts + 1] = t
+            end
+            inner = {}
+            f, j = field(j, kk + 1, kk, sub(line, 1, kk))
+            parts[#parts + 1] = f
+          end
+        end
+        pending = inner
+        k = j
+      end
+      rec.parts = parts
+      cst.index(rec)
+      -- Keys appear once; values for the rows.
+      local names, row = {}, {}
+      for _, fld in ipairs(rec.fields) do
+        if names[fld.key] then
+          fail(fld.line or k, 1, "the key %q appears twice in a record", fld.key)
+        end
+        names[fld.key] = true
+        if not seen[fld.key] then
+          seen[fld.key] = true
+          columns[#columns + 1] = fld.key
+        end
+        if not want_cst then
+          local v = fld.value
+          local kind = v.kind
+          if kind == "plain" or kind == "empty" then
+            local t = v.type
+            if t == "int" or t == "float" then
+              row[fld.key] = number(v.data, t)
+            else
+              row[fld.key] = v.data
+            end
+          elseif kind == "flow" then
+            row[fld.key] = nested(v.data, "flow")
+          else
+            row[fld.key] = v.data
+          end
+        end
+      end
+      if want_cst then
+        records[#records + 1] = rec
+      else
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  finish(nil, concat(pending))
+  if want_cst then
+    return doc
+  end
+  return { columns = columns, rows = rows }
+end
+
+---The CST of a YAML text (codec/cst.lua). Raises CORRUPT, with the line, for malformed or
+---unsupported YAML.
+---@param text string
+---@param ctx { file: string? }?
+---@return table doc
+function M.parse(text, ctx)
+  return scan(text, ctx, true)
+end
+
+---The values: { columns, rows = { { [key] = value } } }; numbers through
+---ctx.number(literal, "int" | "float"), flow collections through ctx.nested(text).
+function M.decode(text, ctx)
+  return scan(text, ctx, false)
+end
+
+-- Encoding --------------------------------------------------------------------------
+
+local YAML11 = {}
+for w in ("y Y yes Yes YES n N no No NO on On ON off Off OFF"):gmatch("%S+") do
+  YAML11[w] = true
+end
+
+---Whether a string can be written plain and read back as the same string (design 8.4:
+---anything that could be read as null, a boolean, a number or a date is quoted).
+function M.plain_ok(s)
+  if s == "" or s:find("^%s") or s:find("%s$") or s:find("%c") then
+    return false
+  end
+  if s:find("^[-?:,%[%]{}#&*!|>'\"%%@`]") then
+    return false
+  end
+  if s:find(": ", 1, true) or s:find(" #", 1, true) or s:sub(-1) == ":" then
+    return false
+  end
+  if M.resolve(s) ~= "string" or YAML11[s] then
+    return false
+  end
+  if s:find("^[-+.]?%d") or s:find("^%.") then
+    return false -- numbers, dates, times, versions: quoted to be safe
+  end
+  return true
+end
+
+local DQ_OUT = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r" }
+
+---A string in double quotes.
+function M.dquote(s)
+  return '"'
+    .. s:gsub('[%c"\\]', function(c)
+      return DQ_OUT[c] or ("\\x%02X"):format(byte(c))
+    end)
+    .. '"'
+end
+
+---A literal for a value (kinds as JSON's encode_value; "raw" is flow text); a string
+---keeps the quoting style of the value it replaces (old) when it can.
+---@return string text, string kind, any data
+function M.encode_value(kind, data, old)
+  if kind == "null" then
+    return "null", "plain", NULL
+  elseif kind == "true" or kind == "false" then
+    return kind, "plain", kind == "true"
+  elseif kind == "number" then
+    return data, "plain", data
+  elseif kind == "raw" then
+    return data, "flow", data
+  end
+  local style = old and old.kind
+  if style == "block" and data:find("\n") and not data:find("^[ \t]") then
+    -- Still a | block: indented as it was, chomping as the value's final line breaks.
+    local body = data:gsub("\n+$", "")
+    local trailing = #data - #body
+    local header = trailing == 0 and "|-" or (trailing == 1 and "|" or "|+")
+    local eol = old.text:match("\r\n") and "\r\n" or "\n"
+    local out = { header }
+    for line in (body .. "\n"):gmatch("([^\n]*)\n") do
+      out[#out + 1] = line == "" and "" or (old.indent .. line)
+    end
+    for _ = 2, trailing do
+      out[#out + 1] = ""
+    end
+    local token_text = table.concat(out, eol)
+    return token_text, "block", data
+  elseif style == "single" and not data:find("%c") then
+    return "'" .. data:gsub("'", "''") .. "'", "single", data
+  elseif style == "double" or not M.plain_ok(data) then
+    return M.dquote(data), "double", data
+  end
+  return data, "plain", data
+end
+
+local function key_text(name)
+  if M.plain_ok(name) then
+    return name
+  end
+  return M.dquote(name)
+end
+
+-- Append a line ending to the last piece of a record when its text lacks one.
+local function ensure_eol(rec, eol)
+  local t = cst.record_text(rec)
+  if t:find("\n$") then
+    return
+  end
+  local parts = rec.parts
+  while true do
+    local last = parts[#parts]
+    if type(last) == "string" then
+      parts[#parts] = last .. eol
+      return
+    elseif last.parts then
+      parts = last.parts
+    else
+      last.text = last.text .. eol
+      return
+    end
+  end
+end
+
+---A new record in block style, a field a line (design 8.8), indented as the record before
+---it (else not at all, keys under the dash + 2).
+function M.new_record(doc, columns, literals)
+  local prev = doc.records[#doc.records]
+  local dash = prev and (prev.lead:match("([ ]*)$") or "") or ""
+  local key_indent = dash .. "  "
+  local parts = { "- " } ---@type (string|table)[]
+  for i, name in ipairs(columns) do
+    local v = literals[i]
+    local value = { text = v.text, kind = v.kind, data = v.data }
+    local fparts = { key_text(name), ":", " ", value, "", doc.eol }
+    if i > 1 then
+      table.insert(fparts, 1, key_indent)
+    end
+    parts[#parts + 1] = { key = name, parts = fparts, value = value }
+  end
+  return { lead = dash, parts = parts, sep = "", trail = "", key_indent = key_indent }
+end
+
+---Before an append: the last record ends its line; [] gives way to the records; the
+---text before them ends its line.
+function M.prepare_append(doc)
+  local last = doc.records[#doc.records]
+  if last then
+    ensure_eol(last, doc.eol)
+    return
+  end
+  if doc.flow_empty then
+    doc.tail = doc.tail:sub(#doc.flow_empty + 1)
+    doc.flow_empty = nil
+  end
+  if doc.head ~= "" and not doc.head:find("\n$") then
+    doc.head = doc.head .. doc.eol
+  end
+end
+
+---The parts for a field a record lacks: a line of its own under its keys, or ", k: v" in a
+---flow record.
+function M.new_field(doc, rec, key, text, kind, data)
+  local value = { text = text, kind = kind, data = data }
+  if rec.flow then
+    local field = { key = key, parts = { key_text(key), ": ", value }, value = value }
+    if #rec.fields == 0 then
+      return { field, at = 3 }, field
+    end
+    return { ", ", field }, field
+  end
+  ensure_eol(rec, doc.eol)
+  local field = {
+    key = key,
+    parts = { rec.key_indent or "  ", key_text(key), ":", " ", value, "", doc.eol },
+    value = value,
+  }
+  return { field }, field
+end
+
+---A new, empty table (an empty file).
+function M.new_document()
+  return { head = "", records = {}, tail = "", eol = "\n" }
+end
+
+M.serialize = cst.serialize
+
+return M

@@ -70,3 +70,9 @@ LLVM_MINGW_URL_MACOS_X64=https://github.com/mstorsjo/llvm-mingw/releases/downloa
 LLVM_MINGW_SHA256_MACOS_X64=98d340bbb8d46b09ad6886ffba88bd9d5415e131c316de48e6bd7647377446aa
 LLVM_MINGW_URL_MACOS_ARM64=https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-macos-universal.tar.xz
 LLVM_MINGW_SHA256_MACOS_ARM64=98d340bbb8d46b09ad6886ffba88bd9d5415e131c316de48e6bd7647377446aa
+
+# Test data for the specs (make deps-test, run by make test): JSONTestSuite's parsing cases
+# for the JSON codec (deps/test/JSONTestSuite/test_parsing/).
+JSONTESTSUITE_COMMIT=1ef36fa01286573e846ac449e8683f8833c5b26a
+JSONTESTSUITE_URL=https://github.com/nst/JSONTestSuite/archive/1ef36fa01286573e846ac449e8683f8833c5b26a.tar.gz
+JSONTESTSUITE_SHA256=32ab2fb37cc26679dbd9164dbb7053bcef10134643d53cb0cef45de7680dcdcc

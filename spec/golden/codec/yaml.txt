@@ -1,0 +1,215 @@
+=== block records, comments with their records
+# notes
+- id: 1
+  title: hello   # greeting
+  done: false
+# about two
+- id: 2
+  title: |
+    line one
+    line two
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'quoted'
+  done: false
+
+
+--- set record 1 title = hello again
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+# about two
+- id: 2
+  title: |
+    line one
+    line two
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'quoted'
+  done: false
+
+
+--- set record 3 title = 'it''s'
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+# about two
+- id: 2
+  title: |
+    line one
+    line two
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+--- set record 2 title = |
+    line one
+    line 2 changed
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+# about two
+- id: 2
+  title: |
+    line one
+    line 2 changed
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+--- set record 2 title = "yes"
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+# about two
+- id: 2
+  title: "yes"
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+--- add to record 1 extra = 42
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+  extra: 42
+# about two
+- id: 2
+  title: "yes"
+  done: true
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+--- delete record 2
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+  extra: 42
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+--- append
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+  extra: 42
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+- id: 4
+  title: "four: 4"
+  done: true
+
+
+--- delete record 3
+# notes
+- id: 1
+  title: hello again   # greeting
+  done: false
+  extra: 42
+
+# independent of three
+
+- id: 3
+  title: 'it''s'
+  done: false
+
+
+=== flow records, no line ending at the end
+- {a: 1, b: x}
+- {a: 2, b: y}
+
+--- add to record 1 c = null
+- {a: 1, b: x, c: null}
+- {a: 2, b: y}
+
+--- set record 2 b = z w
+- {a: 1, b: x, c: null}
+- {a: 2, b: z w}
+
+--- append
+- {a: 1, b: x, c: null}
+- {a: 2, b: z w}
+- a: 3
+  b: v
+
+
+=== empty, as []
+# none yet
+[]
+
+
+--- append
+# none yet
+- a: 1
+  b: one
+
+
+--- append
+# none yet
+- a: 1
+  b: one
+- a: 2
+  b: null
+
+
+=== indented items
+  - a: 1
+    b: 2
+
+
+--- append
+  - a: 1
+    b: 2
+  - a: 3
+    b: 4
+
+
+--- add to record 1 c = 5
+  - a: 1
+    b: 2
+    c: 5
+  - a: 3
+    b: 4
+

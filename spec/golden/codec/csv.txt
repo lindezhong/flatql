@@ -1,0 +1,96 @@
+=== CRLF, quoted fields
+id,title,note
+1,hello,"kept ""as"" is"
+2,,x
+3,"a
+b",y
+
+
+--- set record 1 title = "now, with a comma"
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+2,,x
+3,"a
+b",y
+
+
+--- set record 2 title = ""
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+2,"",x
+3,"a
+b",y
+
+
+--- set record 3 note = 
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+2,"",x
+3,"a
+b",
+
+
+--- delete record 2
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+3,"a
+b",
+
+
+--- append
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+3,"a
+b",
+4,four,
+
+
+--- delete record 3
+id,title,note
+1,"now, with a comma","kept ""as"" is"
+3,"a
+b",
+
+
+=== LF, no line ending at the end
+a,b
+1,2
+
+--- append
+a,b
+1,2
+3,4
+
+--- delete record 2
+a,b
+1,2
+
+--- delete record 1
+a,b
+
+
+=== a header only, without a line ending
+a,b
+
+--- append
+a,b
+x,
+
+=== blank lines at the end
+a
+1
+
+
+
+--- append
+a
+1
+2
+
+
+
+--- delete record 1
+a
+2
+
+
