@@ -1,0 +1,14 @@
+-- total(X) (func.c totalFinalize): the sum as a REAL, 0.0 with no rows.
+local T = require("flatql.types")
+local acc = require("flatql.aggregates.sum").acc
+
+return {
+  nargs = 1,
+  init = acc.init,
+  step = function(_, st, x)
+    return acc.step(st, x)
+  end,
+  final = function(_, st)
+    return T.real(acc.value(st))
+  end,
+}

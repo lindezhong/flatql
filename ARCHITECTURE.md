@@ -18,6 +18,7 @@ unless the [Status](#status) table says so.
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
 | Codecs (CSV, JSON / JSONC, YAML) with CST, fs backends, storage, catalog | P1 | planned |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
+| Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
 | SQL: planner, executor (phase 1 subset), hash indexes, stable sort | P1 | planned |
 | Commit protocol and journal (one storage unit), optimistic concurrency, commit lock, readonly | P1 | planned |
 | CLI REPL, metadata database `flatql` | P1 | planned |
@@ -87,7 +88,7 @@ flatql's own and those of the extensions the database declares.
 |---|---|---|
 | API | `init`, `cli`, `bin/flatql` | handles, options, results, errors as `flatql.Error`; the REPL |
 | SQL | `lexer`, `parser`, `planner`, `executor`, `sort` | text → AST → iterator tree → rows |
-| Values | `types`, `functions`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
+| Values | `types`, `realm`, `pattern`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
 | Data | `databases`, `catalog`, `meta`, `storage/`, `codec/` | what a handle sees: databases, tables, columns, their files |
 | Transactions | `txn` | changes kept in memory, snapshots, commit, journal, locks, recovery |
 | System | `fs/` | the file system: read, write, rename, list, lock, sync |
@@ -208,6 +209,36 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 - `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
+
+## Functions and collations
+
+The realm (`realm.lua`) finds functions, aggregates and collations by lowercase name. Each
+is a descriptor table in a file of its own, named by the file (design 16.12): the built-in
+ones in `lua/flatql/{functions,aggregates,collations}/`, an extension's in the same
+directories of its own tree (phase 2).
+
+```
+f(a, b) in a query
+  realm:find_function("f", 2) ── aggregates/f.lua takes 2? ──► "aggregate", init/step/final
+                               └─ functions/f.lua takes 2?  ──► "scalar", fn
+                               └─ neither: "wrong number of arguments" / "no such function"
+realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
+                               an extension's fn: pcall, errors as "f: message", the result
+                               read as a bound parameter (13.7); built-ins return values
+```
+
+- An aggregate is `init`, then `step` once per row returning the new state, then `final`;
+  `min` / `max` also say whether the row was chosen, for bare columns (`select.c`).
+  `DISTINCT` arguments are removed by the executor, not by the aggregate.
+- `sum` adds integers exactly while within ±(2⁵³−1) and goes on as a REAL past it (SQLite
+  raises `integer overflow` at 2⁶³); `round` rounds the exact binary value, halfway away
+  from zero, as SQLite 3.54 does.
+- A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
+  GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM.
+- `pattern.lua` is SQLite's `patternCompare` for LIKE (ASCII case folding, `ESCAPE`) and
+  GLOB (`*`, `?`, `[...]`).
+- `spec/golden/sqlite/{functions,aggregates,pattern}.tsv` hold SQLite's results for each
+  case (`make golden`); the specs compare every one.
 
 ## Storage and CST
 
@@ -354,9 +385,9 @@ no path                                           → its tables unavailable
 | an fs backend | `fs/init.lua` | `fs/ffi_posix.lua`, `fs/ffi_windows.lua`, `fs/lfs.lua`, `fs/stdlib.lua` |
 | a format (level, infer, options, decode, parse, encode_value, new_record, encode) | `storage/init.lua` | `formats/<ext>/`: json, jsonc (alias), csv, yaml, yml (alias), extensions |
 | the generic CST (document, record, field, token, trivia) | `codec/cst.lua` | every `cst` format's `parse` |
-| a function (nargs, deterministic, returns_null_on_null, returns, fn) | `functions.lua` | `functions/<name>.lua` |
-| an aggregate (init, step, final; inverse, value) | `functions.lua` | `aggregates/<name>.lua` |
-| a collation (compare, key) | `types.lua` | `collations/<name>.lua` |
+| a function (nargs, deterministic, returns_null_on_null, returns, fn) | `realm.lua` | `functions/<name>.lua` |
+| an aggregate (init, step, final; inverse, value) | `realm.lua` | `aggregates/<name>.lua` |
+| a collation (compare, key) | `realm.lua` | `collations/<name>.lua` |
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |
@@ -373,7 +404,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   `loadstring`, ...; `unpack` only as `local unpack = unpack or table.unpack`); luacheck
   `std = "lua51"`; lua-language-server `runtime.version` 5.1.
 - No globals; every module starts with a comment saying what it does and ends with
-  `return M`.
+  `return M`; a descriptor (`functions/`, `aggregates/`, `collations/`) ends with
+  `return { ... }` instead.
 - No Neovim (`vim`), no external programs (`io.popen`, `os.execute`), no C modules; `ffi`
   only in `fs/ffi_*.lua`; lfs only through `fs/lfs.lua`, and only if installed.
 - Formatting is StyLua's (`.stylua.toml`: 100 columns, 2 spaces, double quotes,
@@ -426,7 +458,8 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1; a stub today)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
-  types.lua, functions.lua, utf8util.lua                         values (P1)
+  types.lua, bigint.lua, utf8util.lua, pattern.lua             values (P1)
+  realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua                           data (P1)
   txn.lua                                                        transactions (P1)
   extension.lua                                                  extensions (P1 inside, P2)

@@ -1,0 +1,20 @@
+-- min(X, Y, ...) (func.c minmaxFunc): the least argument, NULL if any is NULL; with one
+-- argument, min is the aggregate. Compared with the collation of the arguments.
+local T = require("flatql.types")
+
+return {
+  nargs = -1,
+  min_nargs = 2,
+  deterministic = true,
+  returns_null_on_null = true,
+  fn = function(ctx, ...)
+    local best = ...
+    for i = 2, select("#", ...) do
+      local v = select(i, ...)
+      if T.compare(best, v, ctx.collate) >= 0 then
+        best = v
+      end
+    end
+    return best
+  end,
+}

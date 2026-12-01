@@ -300,6 +300,208 @@ local function patterns()
   write("pattern.tsv", "pattern\tstring\tLIKE\tLIKE ESCAPE '\\'\tGLOB", rows)
 end
 
+-- Built-in functions and aggregates: an expression, SQLite's typeof() and hex() of it.
+local function functions()
+  local exprs = {
+    "length('abc')",
+    "length('中文')",
+    "length(x'0001')",
+    "length(12)",
+    "length(1.5)",
+    "length(-0.0)",
+    "length('a' || char(0) || 'b')",
+    "length(NULL)",
+    "octet_length('中文')",
+    "octet_length(12)",
+    "octet_length(x'00')",
+    "octet_length(NULL)",
+    "upper('abc ß é')",
+    "lower('ABC É')",
+    "upper(x'616263')",
+    "upper(1.5)",
+    "lower(NULL)",
+    "substr('abcdef', 2)",
+    "substr('abcdef', 2, 3)",
+    "substr('abcdef', 0)",
+    "substr('abcdef', 0, 2)",
+    "substr('abcdef', -2)",
+    "substr('abcdef', -2, 1)",
+    "substr('abcdef', -10, 7)",
+    "substr('abcdef', 3, -2)",
+    "substr('abcdef', 3, -10)",
+    "substr('abcdef', 10)",
+    "substr('abcdef', -10)",
+    "substr('中文字', 2, 1)",
+    "substr('中文字', -1)",
+    "substr(x'010203', 2)",
+    "substr(x'010203', -1)",
+    "substr(x'010203', 5)",
+    "substr(x'0102', 0, 1)",
+    "substr(12345, 2, 2)",
+    "substr('abc', NULL)",
+    "substr('abc', 1, NULL)",
+    "substr(NULL, 1)",
+    "substr('a' || char(0) || 'b', 1)",
+    "substring('abcdef', 2, 2)",
+    "substr('abc', 1.9)",
+    "substr('abc', '2')",
+    "trim('  x  ')",
+    "ltrim('  x  ')",
+    "rtrim('  x  ')",
+    "trim('xxaxx', 'x')",
+    "trim('abcba', 'ab')",
+    "ltrim('abcba', 'ba')",
+    "rtrim('abcba', 'ab')",
+    "trim('x', '')",
+    "trim('中a中', '中')",
+    "trim(NULL)",
+    "trim('x', NULL)",
+    "trim(123321, 1)",
+    "rtrim(1.50, '0')",
+    "replace('aaa', 'a', 'bb')",
+    "replace('abcabc', 'bc', '')",
+    "replace('a', '', 'x')",
+    "replace('a', '', NULL)",
+    "replace('a', 'a', NULL)",
+    "replace(NULL, 'a', 'b')",
+    "replace('a', NULL, 'b')",
+    "replace(12321, 2, 9)",
+    "replace('中文中', '中', 'x')",
+    "instr('abcabc', 'ca')",
+    "instr('abc', 'x')",
+    "instr('abc', '')",
+    "instr('中文字', '字')",
+    "instr(x'010203', x'0203')",
+    "instr(12345, 34)",
+    "instr(NULL, 'a')",
+    "instr('a', NULL)",
+    "instr(x'e4b8ade69687', '文')",
+    "hex('abc')",
+    "hex(x'00ff')",
+    "hex(12)",
+    "hex(1.5)",
+    "hex(NULL)",
+    "hex('')",
+    "unicode('a')",
+    "unicode('中文')",
+    "unicode('')",
+    "unicode(NULL)",
+    "unicode(65)",
+    "char(65, 66)",
+    "char(20013)",
+    "char(-1)",
+    "char(1114112)",
+    "char(NULL)",
+    "char()",
+    "char(1.9)",
+    "char('66')",
+    "abs(-3)",
+    "abs(3)",
+    "abs(-3.5)",
+    "abs('-5')",
+    "abs('x')",
+    "abs(NULL)",
+    "abs(-0.0)",
+    "abs(x'2d35')",
+    "round(2.5)",
+    "round(-2.5)",
+    "round(0.5)",
+    "round(1.005, 2)",
+    "round(0.285, 2)",
+    "round(-0.4)",
+    "round(1.15, 1)",
+    "round(2.675, 2)",
+    "round(0.125, 2)",
+    "round(1e300)",
+    "round('x')",
+    "round(3, NULL)",
+    "round(5.5, -1)",
+    "round(1234.5678, 40)",
+    "round(3)",
+    "round(99.95, 1)",
+    "round(-99.95, 1)",
+    "round(9.5)",
+    "round(0.0005, 3)",
+    "round(123, 2)",
+    "round('2.5')",
+    "round(NULL)",
+    "round(4503599627370497.0)",
+    "round(-0.5)",
+    "typeof(1)",
+    "typeof(1.0)",
+    "typeof('a')",
+    "typeof(x'')",
+    "typeof(NULL)",
+    "min(3, 1, 2)",
+    "max(3, 1, 2)",
+    "min(1, NULL)",
+    "max('a', 'B')",
+    "max('a', 'B' COLLATE nocase)",
+    "min(1, '1')",
+    "max(1, x'00')",
+    "min(2, 2.0)",
+    "max(2, 2.0)",
+    "min(2.0, 2)",
+  }
+  local stmts, rows = {}, {}
+  for _, e in ipairs(exprs) do
+    stmts[#stmts + 1] = ("SELECT typeof(%s), hex(%s)"):format(e, e)
+    rows[#rows + 1] = { e }
+  end
+  for i, line in ipairs(sqlite(stmts)) do
+    local t, h = line:match("^(.-)\t(.*)$")
+    rows[i][2], rows[i][3] = t, h
+  end
+  write("functions.tsv", "expression\ttypeof\thex", rows)
+
+  local aggs = {
+    { "count(x)", "(1), (NULL), (3)" },
+    { "count(*)", "(1), (NULL), (3)" },
+    { "count(x)", "" },
+    { "sum(x)", "(1), (2), (3)" },
+    { "sum(x)", "(1), (2.5), (NULL)" },
+    { "sum(x)", "(NULL)" },
+    { "sum(x)", "" },
+    { "sum(x)", "('1'), ('2.5'), ('x')" },
+    { "sum(x)", "(0.1), (0.2), (0.3)" },
+    { "sum(x)", "(1e100), (1.0), (-1e100)" },
+    { "sum(x)", "(9007199254740990), (1)" },
+    { "total(x)", "(1), (2)" },
+    { "total(x)", "" },
+    { "total(x)", "(NULL)" },
+    { "avg(x)", "(1), (2)" },
+    { "avg(x)", "(1), (NULL), (4)" },
+    { "avg(x)", "" },
+    { "min(x)", "(3), (1), (NULL), (2)" },
+    { "max(x)", "(3), ('a'), (x'00'), (NULL)" },
+    { "min(x)", "(NULL)" },
+    { "max(x)", "" },
+    { "min(x)", "(2), (2.0)" },
+    { "max(x)", "(2), (2.0)" },
+    { "group_concat(x)", "('a'), (NULL), ('b'), (3)" },
+    { "group_concat(x, '-')", "('a'), ('b'), ('c')" },
+    { "group_concat(x, NULL)", "('a'), ('b')" },
+    { "group_concat(x)", "(NULL)" },
+    { "group_concat(x)", "(''), ('a')" },
+    { "string_agg(x, '; ')", "(1), (2.5)" },
+  }
+  stmts, rows = {}, {}
+  for _, c in ipairs(aggs) do
+    local from = c[2] == "" and "(SELECT 1 AS x WHERE 0)"
+      or ("(SELECT column1 AS x FROM (VALUES %s))"):format(c[2])
+    stmts[#stmts + 1] = ("SELECT typeof(r), hex(r) FROM (SELECT %s AS r FROM %s)"):format(
+      c[1],
+      from
+    )
+    rows[#rows + 1] = { c[1], c[2] }
+  end
+  for i, line in ipairs(sqlite(stmts)) do
+    local t, h = line:match("^(.-)\t(.*)$")
+    rows[i][3], rows[i][4] = t, h
+  end
+  write("aggregates.tsv", "aggregate\tvalues of x\ttypeof\thex", rows)
+end
+
 local f = io.open(SQLITE, "rb")
 if not f then
   io.stderr:write("golden: ", SQLITE, " is missing; run make deps-golden\n")
@@ -311,3 +513,4 @@ compare()
 numeric()
 format_real()
 patterns()
+functions()

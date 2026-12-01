@@ -102,4 +102,14 @@ describe("the conventions checker", function()
       messages("-- a module\nlocal M = {}\nreturn M, 1\n")
     )
   end)
+
+  it("wants a descriptor to return its table", function()
+    local f = "lua/flatql/functions/f.lua"
+    assert.are.same({}, messages("-- f\nreturn {\n  nargs = 1,\n}\n", f))
+    assert.are.same({}, messages('-- g\nreturn require("flatql.functions.f")\n', f))
+    assert.are.same(
+      { "a descriptor does not end with `return { ... }`" },
+      messages("-- f\nlocal M = {}\nreturn M\n", f)
+    )
+  end)
 end)

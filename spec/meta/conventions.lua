@@ -1,6 +1,7 @@
 -- The checks of ARCHITECTURE.md#conventions that a linter does not make, on the library's
 -- source (lua/flatql/): Lua 5.1 syntax only, no vim, no external programs, ffi only in the
--- FFI fs backends, a header comment and `return M` at the end. The source is tokenized
+-- FFI fs backends, a header comment and `return M` at the end (`return { ... }` for a
+-- descriptor: functions/, aggregates/, collations/). The source is tokenized
 -- first so that strings and comments never count.
 local M = {}
 
@@ -136,7 +137,17 @@ function M.check(path, src)
     add(1, "no header comment (what the module does)")
   end
   local last = code:match("([^\n]*%S[^\n]*)%s*$") or ""
-  if not last:match("^return%s+[%a_][%w_]*%s*$") then
+  if
+    path:match("/functions/[%w_]+%.lua$")
+    or path:match("/aggregates/[%w_]+%.lua$")
+    or path:match("/collations/[%w_]+%.lua$")
+  then
+    -- A descriptor (design 16.12): `return { ... }`, or another descriptor required.
+    local tbl = (last:match("^}%s*$") and code:find("\nreturn%s+{")) or last:match("^return%s+{")
+    if not tbl and not last:match("^return%s+require") then
+      add(#code, "a descriptor does not end with `return { ... }`")
+    end
+  elseif not last:match("^return%s+[%a_][%w_]*%s*$") then
     add(#code, "does not end with `return M`")
   end
   table.sort(found, function(a, b)
