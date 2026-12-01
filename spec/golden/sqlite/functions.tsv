@@ -139,3 +139,16 @@ max(1, x'00')	blob	00
 min(2, 2.0)	real	322E30
 max(2, 2.0)	integer	32
 min(2.0, 2)	integer	32
+coalesce(NULL, 2, 3)	integer	32
+coalesce(NULL, NULL)	null	""
+coalesce(1, NULL)	integer	31
+ifnull(NULL, 'b')	text	62
+ifnull('a', 'b')	text	61
+nullif(1, 1)	null	""
+nullif(1, 2)	integer	31
+nullif(1, 1.0)	null	""
+nullif('a', 'A')	text	61
+nullif('a', 'A' COLLATE nocase)	null	""
+nullif(NULL, 1)	null	""
+nullif(1, NULL)	integer	31
+nullif('1', 1)	text	31

@@ -442,6 +442,19 @@ local function functions()
     "min(2, 2.0)",
     "max(2, 2.0)",
     "min(2.0, 2)",
+    "coalesce(NULL, 2, 3)",
+    "coalesce(NULL, NULL)",
+    "coalesce(1, NULL)",
+    "ifnull(NULL, 'b')",
+    "ifnull('a', 'b')",
+    "nullif(1, 1)",
+    "nullif(1, 2)",
+    "nullif(1, 1.0)",
+    "nullif('a', 'A')",
+    "nullif('a', 'A' COLLATE nocase)",
+    "nullif(NULL, 1)",
+    "nullif(1, NULL)",
+    "nullif('1', 1)",
   }
   local stmts, rows = {}, {}
   for _, e in ipairs(exprs) do

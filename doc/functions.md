@@ -10,12 +10,14 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 |---|---|
 | `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
+| `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL |
 | `hex(X)` | the bytes of X (a blob, or the text of anything else) in upper-case hex |
 | `instr(X, Y)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
 | `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
 | `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
+| `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)` | the bytes of X's text or blob |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
 | `round(X [, N])` | X rounded to N decimal places (0 to 30), a REAL; halfway away from zero |
