@@ -27,7 +27,9 @@ describe("lexer", function()
 
   it("unquotes names in each of SQLite's three ways", function()
     assert.are.same({ "id:a b", "id:c", 'id:d"e', "id:f`g" }, toks([["a b" [c] "d""e" `f``g`]]))
-    assert.is_true(L.tokenize('"x"')[1].quoted)
+    assert.are.equal('"', L.tokenize('"x"')[1].quoted)
+    assert.are.equal("`", L.tokenize("`x`")[1].quoted)
+    assert.are.equal("[", L.tokenize("[x]")[1].quoted)
     assert.is_nil(L.tokenize("x")[1].quoted)
   end)
 

@@ -2,9 +2,10 @@
 -- keywords from tool/mkkeywordhash.c) turned into a list of tokens for the parser.
 --
 -- A token is { type, value, pos, stop, line, col }:
---   "id"        an identifier; value is its name (quotes removed); quoted = true if it was
---               quoted ("x", `x`, [x]). A double-quoted name is always a name: flatql has
---               no "double-quoted string" fallback (SQLite's DQS misfeature).
+--   "id"        an identifier; value is its name (quotes removed); quoted is the quote it
+--               had: '"', '`' or '['. A double-quoted name that names no column is a
+--               string, as in SQLite by default (DQS, resolve.c EP_DblQuoted): the
+--               resolver decides, from quoted == '"'.
 --   "keyword"   a keyword; value is its upper-case spelling. Keywords of parse.y's
 --               %fallback ID list may also be used as names (the parser decides).
 --   "string"    a '...' literal; value is the text
@@ -184,14 +185,14 @@ function M.tokenize(sql, file)
       if c == "'" then
         push("string", text, start, stop)
       else
-        push("id", text, start, stop, true)
+        push("id", text, start, stop, c)
       end
     elseif c == "[" then
       local q = find(sql, "]", i + 1, true)
       if not q then
         fail(start, "unrecognized token: %s", sub(sql, start, start + 20))
       end
-      push("id", sub(sql, i + 1, q - 1), start, q, true)
+      push("id", sub(sql, i + 1, q - 1), start, q, "[")
       stop = q
     elseif (c == "x" or c == "X") and sub(sql, i + 1, i + 1) == "'" then
       local q = find(sql, "'", i + 2, true)
