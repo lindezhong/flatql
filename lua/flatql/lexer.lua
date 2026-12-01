@@ -1,0 +1,298 @@
+-- The tokenizer (ARCHITECTURE.md#a-statement): SQLite's rules (tokenize.c sqlite3GetToken;
+-- keywords from tool/mkkeywordhash.c) turned into a list of tokens for the parser.
+--
+-- A token is { type, value, pos, stop, line, col }:
+--   "id"        an identifier; value is its name (quotes removed); quoted = true if it was
+--               quoted ("x", `x`, [x]). A double-quoted name is always a name: flatql has
+--               no "double-quoted string" fallback (SQLite's DQS misfeature).
+--   "keyword"   a keyword; value is its upper-case spelling. Keywords of parse.y's
+--               %fallback ID list may also be used as names (the parser decides).
+--   "string"    a '...' literal; value is the text
+--   "blob"      an x'..' literal; value is the bytes
+--   "integer", "float"   value is the text without digit separators ("1_000" -> "1000")
+--   "variable"  a parameter: value is "?", "?N", ":a", "@a" or "$a"
+--   "op"        an operator or punctuation; value is its text
+--   "eof"       the end
+-- pos and stop are byte offsets in the SQL (stop inclusive); line and col are 1-based.
+local M = {}
+
+local E = require("flatql.error")
+
+local byte, sub, find, char = string.byte, string.sub, string.find, string.char
+
+-- tool/mkkeywordhash.c: every keyword SQLite knows. flatql recognizes them all, so that a
+-- statement it does not support yet fails with UNSUPPORTED, not as a name.
+local KEYWORDS = {}
+for kw in
+  ([[
+ABORT ACTION ADD AFTER ALL ALTER ALWAYS ANALYZE AND AS ASC ATTACH AUTOINCREMENT BEFORE
+BEGIN BETWEEN BY CASCADE CASE CAST CHECK COLLATE COLUMN COMMIT CONFLICT CONSTRAINT CREATE
+CROSS CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP DATABASE DEFAULT DEFERRED
+DEFERRABLE DELETE DESC DETACH DISTINCT DO DROP END EACH ELSE ESCAPE EXCEPT EXCLUSIVE
+EXCLUDE EXISTS EXPLAIN FAIL FILTER FIRST FOLLOWING FOR FOREIGN FROM FULL GENERATED GLOB
+GROUP GROUPS HAVING IF IGNORE IMMEDIATE IN INDEX INDEXED INITIALLY INNER INSERT INSTEAD
+INTERSECT INTO IS ISNULL JOIN KEY LAST LEFT LIKE LIMIT MATCH MATERIALIZED NATURAL NO NOT
+NOTHING NOTNULL NULL NULLS OF OFFSET ON OR ORDER OTHERS OUTER OVER PARTITION PLAN PRAGMA
+PRECEDING PRIMARY QUERY RAISE RANGE RECURSIVE REFERENCES REGEXP REINDEX RELEASE RENAME
+REPLACE RESTRICT RETURNING RIGHT ROLLBACK ROW ROWS SAVEPOINT SELECT SET TABLE TEMP
+TEMPORARY THEN TIES TO TRANSACTION TRIGGER UNBOUNDED UNION UNIQUE UPDATE USING VACUUM
+VALUES VIEW VIRTUAL WHEN WHERE WINDOW WITH WITHIN WITHOUT
+]]):gmatch("%S+")
+do
+  KEYWORDS[kw] = true
+end
+M.KEYWORDS = KEYWORDS
+
+-- parse.y %fallback ID (with COLUMNKW = COLUMN, LIKE_KW = LIKE GLOB REGEXP, CTIME_KW =
+-- CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP): keywords that may stand for a name.
+M.FALLBACK = {}
+for kw in
+  ([[
+ABORT ACTION AFTER ANALYZE ASC ATTACH BEFORE BEGIN BY CASCADE CAST COLUMN CONFLICT DATABASE
+DEFERRED DESC DETACH DO EACH END EXCLUSIVE EXPLAIN FAIL FOR IGNORE IMMEDIATE INITIALLY
+INSTEAD LIKE GLOB REGEXP MATCH NO PLAN QUERY KEY OF OFFSET PRAGMA RAISE RECURSIVE RELEASE
+REPLACE RESTRICT ROW ROWS ROLLBACK SAVEPOINT TEMP TRIGGER VACUUM VIEW VIRTUAL WITH WITHOUT
+NULLS FIRST LAST CURRENT FOLLOWING PARTITION PRECEDING RANGE UNBOUNDED EXCLUDE GROUPS
+OTHERS TIES GENERATED ALWAYS MATERIALIZED REINDEX RENAME CURRENT_DATE CURRENT_TIME
+CURRENT_TIMESTAMP IF
+]]):gmatch("%S+")
+do
+  M.FALLBACK[kw] = true
+end
+
+-- parse.y's JOIN_KW: names too where parse.y has `nm ::= id|STRING|JOIN_KW`.
+M.JOIN_KW = {
+  CROSS = true,
+  FULL = true,
+  INNER = true,
+  LEFT = true,
+  NATURAL = true,
+  OUTER = true,
+  RIGHT = true,
+}
+
+-- Operators, longest first.
+local OPS3 = { ["->>"] = true }
+local OPS2 = {
+  ["=="] = true,
+  ["<="] = true,
+  ["<>"] = true,
+  ["<<"] = true,
+  [">="] = true,
+  [">>"] = true,
+  ["!="] = true,
+  ["||"] = true,
+  ["->"] = true,
+}
+local OPS1 = {
+  ["-"] = true,
+  ["("] = true,
+  [")"] = true,
+  [";"] = true,
+  ["+"] = true,
+  ["*"] = true,
+  ["/"] = true,
+  ["%"] = true,
+  ["="] = true,
+  ["<"] = true,
+  [">"] = true,
+  [","] = true,
+  ["&"] = true,
+  ["~"] = true,
+  ["|"] = true,
+  ["."] = true,
+}
+
+-- IdChar (tokenize.c): letters, digits, _, $ and every byte >= 0x80 (UTF-8).
+local IDCHARS = "[%w_$\128-\255]"
+local IDSTART = "[%a_\128-\255]"
+
+---The tokens of a SQL text.
+---@param sql string
+---@param file string? the name used in errors (default "<sql>")
+---@return table[]
+function M.tokenize(sql, file)
+  file = file or "<sql>"
+  local tokens = {}
+  local n = #sql
+  local i = 1
+  local line, line_start = 1, 1
+
+  local function at(p) -- line and column of byte p
+    local l, s = line, line_start
+    -- p is never before the current token's start, which is at or after line_start
+    for q = s, p - 1 do
+      if byte(sql, q) == 10 then
+        l, s = l + 1, q + 1
+      end
+    end
+    return l, p - s + 1
+  end
+
+  local function fail(p, msg, ...)
+    local l, c = at(p)
+    E.raise_at("SYNTAX", { file = file, line = l, col = c }, msg, ...)
+  end
+
+  local function push(t, value, s, e, extra)
+    local l, c = at(s)
+    local tok = { type = t, value = value, pos = s, stop = e, line = l, col = c }
+    if extra then
+      tok.quoted = extra
+    end
+    tokens[#tokens + 1] = tok
+  end
+
+  local function advance_lines(s, e)
+    for q = s, e do
+      if byte(sql, q) == 10 then
+        line, line_start = line + 1, q + 1
+      end
+    end
+  end
+
+  while i <= n do
+    local c = sub(sql, i, i)
+    local start = i
+    local stop
+    local is_op = false
+    if find(c, "^[ \t\n\f\r\v]") then
+      stop = (find(sql, "[^ \t\n\f\r\v]", i) or (n + 1)) - 1
+    elseif c == "-" and sub(sql, i + 1, i + 1) == "-" then
+      stop = (find(sql, "\n", i, true) or (n + 1)) - 1
+    elseif c == "/" and sub(sql, i + 1, i + 1) == "*" then
+      local _, e = find(sql, "*/", i + 2, true)
+      stop = e or n -- an unterminated comment runs to the end (tokenize.c)
+    elseif c == "'" or c == '"' or c == "`" then
+      local j = i + 1
+      local parts = {}
+      while true do
+        local q = find(sql, c, j, true)
+        if not q then
+          fail(start, "unrecognized token: %s", sub(sql, start, start + 20))
+        end
+        parts[#parts + 1] = sub(sql, j, q - 1)
+        if sub(sql, q + 1, q + 1) == c then
+          parts[#parts + 1] = c
+          j = q + 2
+        else
+          stop = q
+          break
+        end
+      end
+      local text = table.concat(parts)
+      if c == "'" then
+        push("string", text, start, stop)
+      else
+        push("id", text, start, stop, true)
+      end
+    elseif c == "[" then
+      local q = find(sql, "]", i + 1, true)
+      if not q then
+        fail(start, "unrecognized token: %s", sub(sql, start, start + 20))
+      end
+      push("id", sub(sql, i + 1, q - 1), start, q, true)
+      stop = q
+    elseif (c == "x" or c == "X") and sub(sql, i + 1, i + 1) == "'" then
+      local q = find(sql, "'", i + 2, true)
+      local hex = q and sub(sql, i + 2, q - 1)
+      if not hex or find(hex, "%X") or #hex % 2 == 1 then
+        fail(start, "unrecognized token: %s", sub(sql, start, (q or n)))
+      end
+      ---@cast q integer
+      ---@cast hex string
+      push("blob", (hex:gsub("%x%x", function(h)
+        return char(tonumber(h, 16))
+      end)), start, q)
+      stop = q
+    elseif find(c, "%d") or (c == "." and find(sub(sql, i + 1, i + 1), "%d")) then
+      local t = "integer"
+      local j = i
+      local function digits(class)
+        local _, e = find(sql, "^[" .. class .. "_]*", j)
+        j = e + 1
+      end
+      if sub(sql, i, i + 1):lower() == "0x" and find(sub(sql, i + 2, i + 2), "%x") then
+        j = i + 2
+        digits("%x")
+      else
+        digits("%d")
+        if sub(sql, j, j) == "." then
+          t, j = "float", j + 1
+          digits("%d")
+        end
+        if find(sub(sql, j, j + 2), "^[eE][%+%-]?%d") then
+          t = "float"
+          j = j + (find(sub(sql, j + 1, j + 1), "[%+%-]") and 2 or 1)
+          digits("%d")
+        end
+      end
+      stop = j - 1
+      local text = sub(sql, i, stop)
+      if find(sql, "^" .. IDCHARS, j) then
+        local _, e = find(sql, "^" .. IDCHARS .. "*", j)
+        fail(start, "unrecognized token: %s", sub(sql, start, e))
+      end
+      -- Digit separators: each _ between two digits (sqlite3DequoteNumber, util.c).
+      if find(text, "_", 1, true) then
+        if find(text, "_[^%x]") or find(text, "[^%x]_") or find(text, "_$") then
+          fail(start, "unrecognized token: %s", text)
+        end
+        text = text:gsub("_", "")
+      end
+      push(t, text, start, stop)
+    elseif c == "?" then
+      local _, e = find(sql, "^%d*", i + 1)
+      stop = e
+      push("variable", sub(sql, i, stop), start, stop)
+    elseif c == ":" or c == "@" or c == "$" then
+      local _, e = find(sql, "^" .. IDCHARS .. "+", i + 1)
+      if not e then
+        fail(start, "unrecognized token: %s", c)
+      end
+      ---@cast e integer
+      -- TCL-style suffixes of tokenize.c: name::part and name(...).
+      while sub(sql, e + 1, e + 2) == "::" do
+        local _, e2 = find(sql, "^" .. IDCHARS .. "*", e + 3)
+        e = e2
+      end
+      if sub(sql, e + 1, e + 1) == "(" then
+        local close = find(sql, "[%s)]", e + 2)
+        if not close or sub(sql, close, close) ~= ")" then
+          fail(start, "unrecognized token: %s", sub(sql, start, close or n))
+        end
+        e = close
+      end
+      stop = e
+      push("variable", sub(sql, i, stop), start, stop)
+    elseif find(c, IDSTART) then
+      local _, e = find(sql, "^" .. IDCHARS .. "*", i)
+      stop = e
+      local word = sub(sql, i, stop)
+      local upper = word:upper()
+      if KEYWORDS[upper] then
+        push("keyword", upper, start, stop)
+      else
+        push("id", word, start, stop)
+      end
+    elseif OPS3[sub(sql, i, i + 2)] then
+      stop, is_op = i + 2, true
+    elseif OPS2[sub(sql, i, i + 1)] then
+      stop, is_op = i + 1, true
+    elseif OPS1[c] then
+      stop, is_op = i, true
+    else
+      fail(start, "unrecognized token: %s", c)
+    end
+    if is_op then
+      push("op", sub(sql, start, stop), start, stop)
+    end
+    advance_lines(i, stop)
+    i = stop + 1
+  end
+  local l, col = at(n + 1)
+  tokens[#tokens + 1] = { type = "eof", value = "", pos = n + 1, stop = n, line = l, col = col }
+  return tokens
+end
+
+return M
