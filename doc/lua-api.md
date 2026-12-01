@@ -16,7 +16,10 @@ directory made at the first write.
 | `readonly` | `true`: never write, never create a file (writes fail with `READONLY`; `temp` still takes them); the path must exist |
 | `format` | the format of new tables without `USING`: `"json"` (the default), `"csv"`, `"yaml"`, ... |
 | `meta` | one file's metadata directory (default `.<file>.flatql/` beside it) |
-| `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests) |
+| `busy_timeout` | milliseconds to wait for another process's commit before `BUSY` (default 0) |
+| `isolation_level` | `"repeatable_read"` (the default) or `"read_committed"` (see [Transactions and concurrency](transactions-and-concurrency.md)) |
+| `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
+| `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
 `db:fs_backend()` says which backend a handle uses.
@@ -93,7 +96,9 @@ end, { retry = 3 })
 results returned; when it raises, every change it made is undone and the error raised
 again. A transaction inside another is a savepoint: undoing it keeps the outer one's
 changes. `opts.retry` runs `fn` again when it fails with `BUSY_SNAPSHOT` (another process
-changed what it read; with files, later), at most that many times.
+changed a file it read), at most that many times. Its changes reach the files when the
+outermost transaction returns ([Transactions and
+concurrency](transactions-and-concurrency.md)).
 
 ## Databases
 
@@ -116,5 +121,8 @@ text, `file`, `line` and `col`; `tostring(err)` gives all of it.
 | `MISUSE` | the API used wrongly: a closed handle, a bad parameter |
 | `RANGE` | a number out of flatql's range (an integer parameter beyond 2⁵³−1) |
 
-Codes for files and concurrency (`BUSY`, `BUSY_SNAPSHOT`, `READONLY`, `CANTOPEN`, `IOERR`,
-`CORRUPT`) come with the storage layer.
+| `CANTOPEN` | `flatql.open` was given a path it cannot open |
+| `CORRUPT` | a file does not parse, or does not fit its table's declaration; a cut commit |
+| `IOERR` | a file operation failed |
+| `READONLY` | a write on a read-only handle |
+| `BUSY`, `BUSY_SNAPSHOT`, `READONLY_RECOVERY` | another process: see [Transactions and concurrency](transactions-and-concurrency.md#errors) |

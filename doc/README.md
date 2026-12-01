@@ -12,7 +12,7 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 | [Schema and types](schema-and-types.md) | declared and inferred types, STRICT rules, booleans, numbers; adopting existing files | 1 |
 | [SQL](sql.md) | the statements and expressions supported, and where flatql differs from SQLite | 1, 2, 3 |
 | [Functions](functions.md) | the built-in scalar and aggregate functions | 1 |
-| Transactions and concurrency | commits, isolation levels, `busy_timeout`, read-only handles, errors | 1, 2 |
+| [Transactions and concurrency](transactions-and-concurrency.md) | commits, isolation levels, `busy_timeout`, read-only handles, errors | 1, 2 |
 | [Lua API](lua-api.md) | `flatql.open` and its options, `exec`, `rows`, `transaction`, values, errors | 1 |
 | Command line | arguments, dot commands, output modes | 1 |
 | Metadata | the `flatql` database in `.flatql/`: its system tables (`tables`, `columns`, `indexes`, ...), hand edits, the computed `database_list` and `table_list` | 1 |

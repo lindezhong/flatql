@@ -66,7 +66,8 @@ end
 ---has no extension is a directory, made at the first write. Returns it, or nil and a
 ---flatql.Error.
 ---@param path string
----@param opts table? { fs, mkdir, listdir, readonly, format, meta } (doc/lua-api.md)
+---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
+---  isolation_level, three_phase } (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
@@ -78,11 +79,18 @@ function M.open(path, opts)
     if type(path) ~= "string" or path == "" then
       E.raise("MISUSE", 'open() takes a path or ":memory:"')
     end
+    local fs = opts.fs
+    if type(fs) ~= "table" then
+      fs = require("flatql.fs").open(opts)
+    end
     return databases.open(r, path, {
-      fs = require("flatql.fs").open(opts),
+      fs = fs,
       readonly = opts.readonly,
       format = opts.format,
       meta = opts.meta,
+      busy_timeout = opts.busy_timeout,
+      isolation_level = opts.isolation_level,
+      three_phase = opts.three_phase,
     })
   end)
   if not ok then
@@ -233,6 +241,9 @@ function DB:transaction(fn, opts)
   local retries = opts and opts.retry or 0
   local j = self.journal
   while true do
+    if j.depth == 0 then
+      self.dbs:begin()
+    end
     local mark = j:mark()
     j.depth = j.depth + 1
     local res = pack(pcall(fn, self))

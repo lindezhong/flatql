@@ -74,7 +74,7 @@ end
 function M.rmdir(path)
   if M.windows then
     assert(path:find("\\flatql%-%d+%-%d+$"), "not a temporary directory: " .. path)
-    os.execute('rmdir /s /q "' .. path .. '"')
+    os.execute('rmdir /s /q "' .. path .. '" >NUL 2>&1')
     return
   end
   assert(path:match("^/tmp/") or path:match("^/var/"), "not a temporary directory: " .. path)
@@ -93,15 +93,23 @@ function M.interpreter()
   return rt == "jit" and "deps/lua/jit/bin/luajit" or ("deps/lua/" .. rt .. "/bin/lua")
 end
 
----Run Lua code in another process of the same interpreter, with this one's package paths;
----its output, trimmed.
+local scripts = 0
+
+---Start Lua code in another process of the same interpreter, with this one's package
+---paths: { line = fn() -> the next line it printed, close = fn() -> all the rest, trimmed,
+---once it ended }.
+---@class spec.Child
+---@field line fun(): string?
+---@field close fun(): string
+
 ---@param code string
----@return string
-function M.child(code)
+---@return spec.Child
+function M.spawn(code)
   local prelude = ("package.path = %q; package.cpath = %q; "):format(package.path, package.cpath)
   local script = os.tmpname()
   if M.windows then
-    script = (os.getenv("TEMP") or ".") .. "\\flatql-child-" .. os.time() .. ".lua"
+    scripts = scripts + 1
+    script = ("%s\\flatql-child-%d-%d.lua"):format(os.getenv("TEMP") or ".", os.time(), scripts)
   end
   local f = assert(io.open(script, "wb"))
   f:write(prelude, code)
@@ -114,10 +122,25 @@ function M.child(code)
     cmd = ("'%s' '%s'"):format(M.interpreter(), script)
   end
   local p = assert(io.popen(cmd))
-  local out = p:read("*a")
-  p:close()
-  os.remove(script)
-  return (out:gsub("%s+$", ""))
+  return {
+    line = function()
+      return p:read("*l")
+    end,
+    close = function()
+      local out = p:read("*a")
+      p:close()
+      os.remove(script)
+      return (out:gsub("%s+$", ""))
+    end,
+  }
+end
+
+---Run Lua code in another process of the same interpreter, with this one's package paths;
+---its output, trimmed.
+---@param code string
+---@return string
+function M.child(code)
+  return M.spawn(code).close()
 end
 
 ---The fs backend this run forces (FLATQL_FS=ffi|lfs|stdlib), nil to let flatql choose.

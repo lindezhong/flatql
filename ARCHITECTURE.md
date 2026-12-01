@@ -18,12 +18,12 @@ unless the [Status](#status) table says so.
 | Values (`types`, `error`, `utf8util`), checked against SQLite's results | P1 | done |
 | fs backends: ffi_posix, ffi_windows (tested under Wine), lfs, stdlib; three-level locks | P1 | done |
 | Codecs with CST: JSON / JSONC (JSONTestSuite), CSV (RFC 4180), a YAML subset; formats | P1 | done |
-| Storage (rows ⇄ CST, inference), the catalog in `.flatql/`, directories and files as databases, commit without journal | P1 | done |
+| Storage (rows ⇄ CST, inference), the catalog in `.flatql/`, directories and files as databases | P1 | done |
 | SQL: lexer and parser (phase 1 grammar; later syntax refused as UNSUPPORTED) | P1 | done |
 | Built-in functions, aggregates, collations, LIKE / GLOB, checked against SQLite | P1 | done |
 | SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
 | Read-only handles | P1 | done |
-| Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock | P1 | planned |
+| Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock (fault injection, Wine) | P1 | done |
 | CLI REPL, metadata database `flatql` | P1 | planned |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
@@ -93,7 +93,7 @@ flatql's own and those of the extensions the database declares.
 | SQL | `lexer`, `parser`, `planner`, `executor`, `sort` | text → AST → iterator tree → rows |
 | Values | `types`, `realm`, `pattern`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
 | Data | `databases`, `catalog`, `meta`, `storage/`, `codec/` | what a handle sees: databases, tables, columns, their files |
-| Transactions | `txn` | changes kept in memory, snapshots, commit, journal, locks, recovery |
+| Transactions | `txn`, `commit` | changes kept in memory (`txn`); the commit protocol on disk, journal, locks, recovery (`commit`) |
 | System | `fs/` | the file system: read, write, rename, list, lock, sync |
 | Extensions | `extension` | the realm, the search path, control files, versions, upgrades, backups |
 
@@ -350,15 +350,15 @@ value     text (the literal), kind, data           replaced whole by set_value
 
 ## Commit
 
-Today (milestone 6) `databases.commit` does steps 1, 2, 4 and 5 below: what changed is
-found by `storage.sync` (each dirty table, and the system tables when the catalog
-changed: a record per row that differs from what was read, a value per changed column),
-each file written as a hidden tmp (`.<name>.flatql-tmp`), dropped tables' files removed,
-then every tmp renamed over its target (`replace`: atomic on POSIX and with ffi on
-Windows; elsewhere remove and rename). A statement outside a transaction commits when it
-ends, `db:transaction` when its function returns. A failed commit undoes the
-transaction in memory and reads the files again. The journal (step 3), recovery and
-Windows' three phases come with milestone 7.
+`databases.commit` finds what changed with `storage.sync` (each dirty table, and the
+system tables when the catalog changed: a record per row that differs from what was
+read, a value per changed column) and hands `commit.lua` a plan: files to write, files to
+remove, and the text each file read or written must still have. A statement outside a
+transaction commits when it ends, `db:transaction` when its function returns. A failed
+commit undoes the transaction in memory and reads the files again; the stores of a
+successful one keep their CSTs (design 14.3). The steps run under the unit's EXCLUSIVE
+lock (ffi, lfs). The journal is `.flatql-journal` at a directory's root, or
+`.<file>.flatql-journal` beside a single file, with paths relative to the unit.
 
 ```
 COMMIT (one storage unit)
@@ -368,8 +368,9 @@ COMMIT (one storage unit)
   3 journal   .flatql-journal: each operation and each tmp's size; fsync (ffi)
   │           then the optimistic check: every file read or written still equals its
   │           snapshot, else BUSY_SNAPSHOT (see Concurrency)
-  4 apply     POSIX: rename(tmp, target) for each
-  │           Windows: 4a move targets to .flatql-old (fully undoable)
+  4 apply     POSIX: rename(tmp, target) for each; remove dropped files
+  │           Windows (no atomic replace, or opts.three_phase):
+  │                    4a move targets to .<name>.flatql-old (fully undoable)
   │                    4b move tmps in   4c delete .flatql-old
   5 done      remove the journal
 ```
@@ -383,8 +384,15 @@ Recovery reads only the disk, so it can run again after a crash in the middle:
 | yes | no | yes | moved in | 4c |
 | yes | no | no | done | — |
 
+- A removed file is removed if it is still there; then every old file goes.
 - Sizes in the journal are checked first: a truncated tmp (power loss) stops recovery.
-- `.flatql-rollback` marks a Windows undo in progress: recovery goes backwards.
+- A journal that does not parse to its `"end": true` was cut while written: nothing was
+  applied yet, so it is removed.
+- `.flatql-rollback` marks a Windows undo in progress: recovery goes backwards. The
+  journal is removed before the marker, so a marker alone is just removed.
+- `spec/commit_spec.lua` crashes a commit after each of its file operations (an fs
+  wrapper that stops changing anything) and checks that reopening gives the files before
+  or after it, on every backend and both protocols, and under Wine.
 - A transaction writing several units (P2) writes a super-journal after every unit's
   journal (and, on Windows, after every 4a): its existence is the commit point. Unit
   journals are removed before it, so a unit journal without its super-journal means
@@ -401,13 +409,20 @@ Recovery reads only the disk, so it can run again after a crash in the middle:
 | **REPEATABLE READ** (default) | each file fixed at its first read | read and write sets | optimistic |
 | SERIALIZABLE (P2) | SHARED lock held to the end | write set | locks (ffi, lfs) |
 
+The level is `opts.isolation_level`; `.flatql/settings.json` and the SQL syntax are P2.
+A transaction starts with `databases:begin()` (each statement outside one:
+`executor.run`; `db:transaction`): a journal is settled (`commit.settle`), and cached
+stores whose files changed are dropped (all of them when a system table changed).
+`databases:find` records each store read; READ COMMITTED refreshes the stores it has not
+written at each statement (`databases:statement()`).
+
 - Every level uses the same lock file (`.flatql-lock`, byte-range locks as `os_unix.c` /
   `os_win.c`) and differs only in when it locks: so processes on different levels mix.
 - The optimistic check compares bytes with the snapshot, so it also catches an editor
   that saved the file. `BUSY` is a lock not obtained; `BUSY_SNAPSHOT` a stale read.
 - A journal found on open: ffi / lfs take the lock to tell a live writer from a crashed
   one; stdlib trusts the journal's age (30 s). Readers wait rather than read a unit
-  mid-commit.
+  mid-commit (up to `busy_timeout`, the delays of SQLite's `sqliteDefaultBusyCallback`).
 - Cached tables are revalidated per transaction: stat (size, mtime, inode) with ffi /
   lfs, the raw text otherwise.
 
@@ -605,7 +620,8 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1; a stub today)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
-  txn.lua             the journal of undos (P1; the file commit: milestones 6, 7)
+  txn.lua             the journal of undos in memory (P1)
+  commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua             values (P1)
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua                           data (P1)
@@ -621,7 +637,8 @@ example/              runnable SQL examples, one directory per topic (with its d
                       expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; codec/; sql/ (SQL
                       tests, sqltest.lua); exampletest.lua (the examples' format); fs/;
-                      wine/runner.lua (the specs under Wine)
+                      commit_spec.lua (crashes, concurrency); wine/runner.lua (the specs
+                      under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make

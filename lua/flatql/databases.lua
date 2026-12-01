@@ -7,13 +7,15 @@
 -- A storage unit is :memory:, a directory (main is its root) or one file (main has that
 -- one table). Metadata is the rows of the system tables (catalog.lua): in .flatql/ at the
 -- root of a directory, in .<file>.flatql/ beside a file, in memory for :memory:.
--- Milestone 6 commits by writing every changed file as a hidden tmp file and renaming it
--- over its target; the journal and recovery come with milestone 7.
+-- A commit hands what changed to commit.lua (journal, renames, recovery); a transaction
+-- starts by checking that what is cached is still what is on disk (design 7.10.7) and
+-- keeps what it read, which the commit checks again (design 7.10.4).
 local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local commit = require("flatql.commit")
 local storage = require("flatql.storage")
 local txt = require("flatql.codec.text")
 
@@ -60,6 +62,7 @@ local function base(self)
     pending = { removes = {} },
     dirs = {},
     sys = {},
+    reads = {},
   }, Dbs)
 end
 
@@ -70,6 +73,37 @@ function M.new(realm)
   self.catalog = catalog.new()
   self.unit = { kind = "memory" }
   return self
+end
+
+-- What stat says of a file, to tell cheaply that it did not change (design 7.10.7): a
+-- string, false when there is no file, nil when the backend cannot stat (the text is
+-- compared instead).
+local function stamp(fs, path)
+  if not fs.capabilities().stat then
+    return nil
+  end
+  local st = fs.stat(path)
+  if not st then
+    return false
+  end
+  return ("%d:%d:%d:%s"):format(st.size, st.mtime, st.mtime_nsec or 0, tostring(st.inode))
+end
+
+-- Whether a store's file is still what was read.
+local function fresh(self, st)
+  if st.stamp ~= nil then
+    return stamp(self.fs, st.file) == st.stamp
+  end
+  local text = self.fs.exists(st.file) == "file" and self.fs.read(st.file) or nil
+  return text == st.source
+end
+
+local function settle(self)
+  return commit.settle(
+    self.fs,
+    self.unit,
+    { readonly = self.readonly, busy_timeout = self.busy_timeout }
+  )
 end
 
 -- Discovery ---------------------------------------------------------------------------
@@ -182,6 +216,7 @@ local function load_catalog(self)
     else
       st = storage.empty(assert(jsonfmt), def, { file = path, format_name = "json" })
     end
+    st.stamp = stamp(self.fs, path)
     st.system = true
     self.sys[t] = st
     rows[t] = st.rows
@@ -261,14 +296,43 @@ function M.validate(self)
   end
 end
 
+local LEVELS = {
+  read_uncommitted = "read_committed", -- no dirty reads to allow (design 7.10.2)
+  read_committed = "read_committed",
+  repeatable_read = "repeatable_read",
+}
+
+---An isolation level's name as flatql keeps it (design 7.10.3): "read_committed" or
+---"repeatable_read" (the default). SERIALIZABLE, which locks, comes with phase 2.
+---@param name string?
+---@return string
+function M.isolation_level(name)
+  if name == nil then
+    return "repeatable_read"
+  end
+  local key = tostring(name):lower():gsub("[%s-]+", "_")
+  if key == "serializable" then
+    E.raise("UNSUPPORTED", "the isolation level SERIALIZABLE comes with phase 2")
+  end
+  local level = LEVELS[key]
+  if not level then
+    E.raise("MISUSE", "unknown isolation level %s", tostring(name))
+  end
+  return level
+end
+
 ---The databases of a directory or a file (design 7.1, 7.2).
 ---@param realm table
 ---@param path string
----@param opts { fs: table, readonly: boolean?, format: string?, meta: string? }
+---@param opts { fs: table, readonly: boolean?, format: string?, meta: string?,
+---  busy_timeout: number?, isolation_level: string?, three_phase: boolean? }
 function M.open(realm, path, opts)
   local fs = opts.fs
   local self = base({ realm = realm })
   self.fs, self.readonly = fs, opts.readonly == true
+  self.busy_timeout = tonumber(opts.busy_timeout) or 0
+  self.three_phase = opts.three_phase == true
+  self.isolation = M.isolation_level(opts.isolation_level)
   self.format = (opts.format or "json"):lower()
   if not storage.format(self.format) then
     E.raise("MISUSE", "unknown format %s", self.format)
@@ -280,6 +344,9 @@ function M.open(realm, path, opts)
       E.raise("CANTOPEN", "unable to open %s: no such directory", path)
     end
     self.unit = { kind = "dir", root = path, meta = join(path, ".flatql"), exists = what ~= nil }
+    if what ~= nil then
+      settle(self)
+    end
     self.unit.meta_exists = what ~= nil and fs.exists(self.unit.meta) == "directory"
     local files, subdirs = scan(self, path, "main", true)
     self.dirs.main = { name = "main", path = path, files = files }
@@ -294,6 +361,8 @@ function M.open(realm, path, opts)
     local file = path:match("([^/\\]+)$")
     local meta = opts.meta or join(dir, "." .. file .. ".flatql")
     self.unit = { kind = "file", root = dir, file = path, table = stem, meta = meta, exists = true }
+    settle(self)
+    what = fs.exists(path)
     self.unit.meta_exists = fs.exists(meta) == "directory"
     local files = {}
     if what == "file" then
@@ -439,7 +508,7 @@ local function load(self, sc, name, def)
       options = options,
       default = default,
     })
-    st.source, st.ext = text, f.ext
+    st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)
     return with_indexes(self, st, st.def)
   elseif def then
     local info = self.dirs[sc]
@@ -451,7 +520,7 @@ local function load(self, sc, name, def)
       def,
       { file = path, format_name = FORMAT_NAME[ext], options = def.format_options }
     )
-    st.ext = ext
+    st.ext, st.stamp = ext, stamp(self.fs, path)
     return with_indexes(self, st, def)
   end
   return nil
@@ -490,6 +559,9 @@ function Dbs:find(schema, name)
         self.stores[key] = st
       end
       if st then
+        if st.file then
+          self.reads[st] = true
+        end
         return sc, st.def, st
       end
     end
@@ -521,7 +593,12 @@ function Dbs:drop_store(schema, name)
     info.files[lower(name)] = nil
   end
   if path then
-    self.pending.removes[path] = true
+    -- What the commit expects to find there (design 7.10.4).
+    local text = st and st.source
+    if text == nil then
+      text = self.fs.exists(path) == "file" and self.fs.read(path) or false
+    end
+    self.pending.removes[path] = text
   end
   return function()
     self.stores[key] = st
@@ -557,27 +634,67 @@ function Dbs:readonly_schema(schema)
   return self.readonly and schema ~= "temp"
 end
 
--- Commit ------------------------------------------------------------------------------
-
 local function dir_of(path)
   return path:match("^(.*)[/\\][^/\\]+$") or "."
 end
 
-local function tmp_of(path)
-  local dir, name = dir_of(path), path:match("([^/\\]+)$")
-  return join(dir, "." .. name .. ".flatql-tmp")
+-- Transactions -------------------------------------------------------------------------
+
+---A transaction starts (each statement outside one): finish or wait for another process's
+---commit, and forget what changed on disk since it was read (design 7.10.7).
+function Dbs:begin()
+  self.reads = {}
+  if self.unit.kind == "memory" then
+    return
+  end
+  if self.stale or settle(self) then
+    self:invalidate()
+    return
+  end
+  for _, t in ipairs(catalog.SYSTEM_NAMES) do
+    if not fresh(self, self.sys[t]) then
+      self:invalidate()
+      return
+    end
+  end
+  for key, st in pairs(self.stores) do
+    if st.file and not fresh(self, st) then
+      self.stores[key] = nil
+    end
+  end
 end
 
----Write what the transaction changed: each changed table file and system table as a
----hidden tmp file, then over its target (atomic where the backend can: design 7.8 steps
----1, 2, 4, 5; the journal is milestone 7); dropped tables' files removed. Raises IOERR.
+---A statement starts inside a transaction: READ COMMITTED reads what is committed now,
+---except the tables this transaction changed.
+function Dbs:statement()
+  if self.unit.kind == "memory" or self.isolation ~= "read_committed" then
+    return
+  end
+  local pending = next(self.dirty) ~= nil or self.catalog.changed or next(self.pending.removes)
+  if not pending then
+    self:begin()
+    return
+  end
+  for key, st in pairs(self.stores) do
+    if st.file and not self.dirty[st] and not fresh(self, st) then
+      self.stores[key] = nil
+    end
+  end
+end
+
+---Write what the transaction changed (design 7.8, commit.lua): the changed table files and
+---system tables, the dropped tables' files removed; checked against what the transaction
+---read (REPEATABLE READ: all it read; READ COMMITTED: what it writes). Raises IOERR,
+---BUSY, BUSY_SNAPSHOT.
 function Dbs:commit()
+  local reads = self.reads
+  self.reads = {}
   if self.unit.kind == "memory" or self.readonly then
     -- Nothing to write: memory, or temp (all a read-only handle can change).
     self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
     return
   end
-  local writes = {}
+  local writes, expect = {}, {}
   if self.catalog.changed then
     for _, t in ipairs(catalog.SYSTEM_NAMES) do
       local st = self.sys[t]
@@ -591,130 +708,82 @@ function Dbs:commit()
       writes[#writes + 1] = { st = st, path = st.file }
     end
   end
+  table.sort(writes, function(a, b)
+    return a.path < b.path
+  end)
   local removes = {}
-  for path in pairs(self.pending.removes) do
+  for path, text in pairs(self.pending.removes) do
     removes[#removes + 1] = path
+    expect[path] = text
   end
   table.sort(removes)
   self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
   if #writes == 0 and #removes == 0 then
     return
   end
-  local fs = self.fs
-  local caps = fs.capabilities()
-  -- 1. check: the directories the files go in exist or can be made.
-  local need = {}
+  local mkdirs, seen = {}, {}
   for _, w in ipairs(writes) do
+    w.text = storage.text(w.st)
+    expect[w.path] = w.st.source or false
     local d = dir_of(w.path)
-    if fs.exists(d) ~= "directory" then
-      need[#need + 1] = d
+    if not seen[d] and self.fs.exists(d) ~= "directory" then
+      seen[d] = true
+      mkdirs[#mkdirs + 1] = d
     end
   end
-  table.sort(need, function(a, b)
+  table.sort(mkdirs, function(a, b)
     return #a < #b
   end)
-  for _, d in ipairs(need) do
-    if fs.exists(d) ~= "directory" then
-      if not caps.mkdir then
-        E.raise(
-          "IOERR",
-          "cannot create the directory %s with the %s backend: create it, or pass opts.mkdir",
-          d,
-          fs.name
-        )
+  if self.isolation == "repeatable_read" then
+    for st in pairs(reads) do
+      if expect[st.file] == nil then
+        expect[st.file] = st.source or false
       end
-      local ok, err = fs.mkdir(d)
-      if not ok then
-        E.raise("IOERR", "%s", tostring(err))
+    end
+    for _, t in ipairs(catalog.SYSTEM_NAMES) do
+      local st = self.sys[t]
+      if expect[st.file] == nil then
+        expect[st.file] = st.source or false
       end
     end
   end
-  -- 2. prepare: every file as its tmp.
-  local tmps = {}
-  local function cleanup()
-    for _, t in ipairs(tmps) do
-      fs.remove(t)
-    end
-  end
+  commit.commit(
+    self.fs,
+    self.unit,
+    { writes = writes, removes = removes, expect = expect, mkdirs = mkdirs },
+    { busy_timeout = self.busy_timeout, three_phase = self.three_phase }
+  )
+  -- The stores now stand for their files, CSTs and all (design 14.3).
   for _, w in ipairs(writes) do
-    local tmp = tmp_of(w.path)
-    w.text = storage.text(w.st)
-    local ok, err = fs.write(tmp, w.text)
-    if ok and caps.sync then
-      ok, err = fs.sync(tmp)
-    end
-    if not ok then
-      cleanup()
-      E.raise("IOERR", "%s", tostring(err))
-    end
-    tmps[#tmps + 1] = tmp
+    w.st.new, w.st.source, w.st.stamp = nil, w.text, stamp(self.fs, w.path)
   end
-  -- 4. apply: removes first (a table dropped and created again keeps its new file).
-  local written = {}
-  for _, w in ipairs(writes) do
-    written[w.path] = true
-  end
-  for _, path in ipairs(removes) do
-    if not written[path] and fs.exists(path) == "file" then
-      local ok, err = fs.remove(path)
-      if not ok then
-        cleanup()
-        E.raise("IOERR", "%s", tostring(err))
-      end
-    end
-  end
-  for i, w in ipairs(writes) do
-    local ok, err, kind = fs.replace(tmps[i], w.path)
-    if not ok and kind == "unsupported" then
-      -- Windows without an atomic replace: milestone 7 brings the three-phase protocol.
-      if fs.exists(w.path) == "file" then
-        ok, err = fs.remove(w.path)
-      end
-      if ok ~= nil or fs.exists(w.path) == nil then
-        ok, err = fs.rename(tmps[i], w.path)
-      end
-    end
-    if not ok then
-      cleanup()
-      E.raise("IOERR", "%s", tostring(err))
-    end
-  end
-  if caps.sync then
-    local dirs = {}
-    for _, w in ipairs(writes) do
-      dirs[dir_of(w.path)] = true
-    end
-    for d in pairs(dirs) do
-      fs.sync(d)
-    end
-  end
-  -- 5. done: the stores now stand for their files.
-  for _, w in ipairs(writes) do
-    w.st.new, w.st.source = nil, w.text
-  end
-  if #writes > 0 then
-    self.unit.exists = true
-    self.unit.meta_exists = self.unit.meta_exists or fs.exists(self.unit.meta) == "directory"
-  end
+  self.unit.exists = true
+  self.unit.meta_exists = self.unit.meta_exists or self.fs.exists(self.unit.meta) == "directory"
 end
 
----After a failed commit: what is in memory no longer matches the files; read them again.
+---After a failed commit, or when the files changed under the session: read them again
+---(finishing or waiting for another process's commit first). On a failure the session
+---stays stale and the next transaction tries again.
 function Dbs:invalidate()
   if self.unit.kind == "memory" then
     return
   end
+  self.stale = true
   for key, st in pairs(self.stores) do
     if st.file then
       self.stores[key] = nil
     end
   end
+  self.dirty, self.pending.removes, self.reads = {}, {}, {}
+  settle(self)
   for _, info in pairs(self.dirs) do
     if not info.single then
       info.files = scan(self, info.path, info.name, false)
     end
   end
-  self.dirty, self.pending.removes = {}, {}
+  self.unit.meta_exists = self.fs.exists(self.unit.meta) == "directory"
   load_catalog(self)
+  self.stale = false
 end
 
 -- Indexes ----------------------------------------------------------------------------

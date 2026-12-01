@@ -422,6 +422,11 @@ end
 function M.run(session, s, param)
   T.refresh_locale()
   local journal = session.journal
+  if journal.depth == 0 then
+    session.dbs:begin()
+  else
+    session.dbs:statement()
+  end
   local mark = journal:mark()
   local ok, res = pcall(function()
     local k = s.kind
@@ -450,7 +455,7 @@ function M.run(session, s, param)
     if not cok then
       ok, res = false, cerr
       journal:rollback(mark)
-      session.dbs:invalidate()
+      pcall(session.dbs.invalidate, session.dbs) -- failing, it is tried again at the next
       error(res, 0)
     end
   end
@@ -471,7 +476,7 @@ function M.commit(session, mark)
   local ok, err = pcall(session.dbs.commit, session.dbs)
   if not ok then
     session.journal:rollback(mark)
-    session.dbs:invalidate()
+    pcall(session.dbs.invalidate, session.dbs)
     error(err, 0)
   end
 end

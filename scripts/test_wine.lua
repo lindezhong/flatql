@@ -1,4 +1,4 @@
--- `make test-wine`: the specs that touch the file system (spec/fs/, spec/databases_spec.lua),
+-- `make test-wine`: the specs that touch the file system (spec/fs/, databases, commit),
 -- run by the Windows LuaJIT (make deps-wine) under Wine, in a Wine prefix of its own
 -- (deps/wine/), with spec/wine/runner.lua for busted. Wine itself must be installed.
 --   deps/lua/jit/bin/luajit scripts/test_wine.lua [FILE]
@@ -19,7 +19,9 @@ local files = {}
 if arg[1] and arg[1] ~= "" then
   files[1] = arg[1]
 else
-  local p = assert(io.popen("find spec/fs spec/databases_spec.lua -name '*_spec.lua' | sort"))
+  local p = assert(
+    io.popen("find spec/fs spec/databases_spec.lua spec/commit_spec.lua -name '*_spec.lua' | sort")
+  )
   for f in p:lines() do
     files[#files + 1] = f
   end
