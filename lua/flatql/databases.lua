@@ -16,6 +16,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local commit = require("flatql.commit")
+local meta = require("flatql.meta")
 local storage = require("flatql.storage")
 local txt = require("flatql.codec.text")
 
@@ -108,7 +109,7 @@ end
 
 -- Discovery ---------------------------------------------------------------------------
 
-local FORMAT_NAME = { json = "json", jsonc = "json", csv = "csv", yaml = "yaml", yml = "yaml" }
+local FORMAT_NAME = storage.FORMAT_NAME
 
 -- The table files of a directory (and its subdirectories, when asked): files keyed by the
 -- ASCII-lowercased name without extension; two with one key are an error (design 7.9).
@@ -359,11 +360,12 @@ function M.open(realm, path, opts)
     end
     local dir = path:match("^(.*)[/\\][^/\\]+$") or "."
     local file = path:match("([^/\\]+)$")
-    local meta = opts.meta or join(dir, "." .. file .. ".flatql")
-    self.unit = { kind = "file", root = dir, file = path, table = stem, meta = meta, exists = true }
+    local metadir = opts.meta or join(dir, "." .. file .. ".flatql")
+    self.unit =
+      { kind = "file", root = dir, file = path, table = stem, meta = metadir, exists = true }
     settle(self)
     what = fs.exists(path)
-    self.unit.meta_exists = fs.exists(meta) == "directory"
+    self.unit.meta_exists = fs.exists(metadir) == "directory"
     local files = {}
     if what == "file" then
       files[lower(stem)] = { name = stem, path = path, ext = lower(ext), file = file }
@@ -544,6 +546,11 @@ function Dbs:find(schema, name)
   end
   for _, sc in ipairs(schemas) do
     if sc == "flatql" then
+      local computed = meta.def(name)
+      if computed then
+        local rows = meta.rows(self, computed.name)
+        return sc, computed, { def = computed, rows = rows, idx = {}, readonly = true }
+      end
       local def = catalog.system_def(name)
       if def then
         return sc, def, { def = def, rows = self.catalog.rows[def.name], idx = {}, readonly = true }

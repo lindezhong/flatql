@@ -2,12 +2,22 @@
 -- them changes no file under example/. UPDATE_GOLDEN=1 writes the results instead.
 local flatql = require("flatql")
 local ex = require("spec.exampletest")
+local helpers = require("spec.helpers")
 
 local function read(path)
   local f = assert(io.open(path, "rb"))
   local s = f:read("*a")
   f:close()
   return s
+end
+
+-- Whether a shell command succeeded (os.execute differs between 5.1 and 5.2+).
+local function sh(cmd)
+  local a, _, c = os.execute(cmd)
+  if type(a) == "number" then
+    return a == 0
+  end
+  return a == true and (c == nil or c == 0)
 end
 
 local function lines_of(text)
@@ -42,7 +52,21 @@ describe("example", function()
   for _, path in ipairs(files) do
     it(path, function()
       local lines = lines_of(read(path))
-      local db = assert(flatql.open(":memory:"))
+      -- The topic's db/ (if any), copied: the example runs on the copy.
+      local data = path:match("^(.*)/[^/]+$") .. "/db"
+      local tmp, db
+      if sh("test -d '" .. data .. "'") then
+        tmp = helpers.tmpdir()
+        assert(sh("cp -R '" .. data .. "' '" .. tmp .. "/db'"))
+        db = assert(flatql.open(tmp .. "/db"))
+      else
+        db = assert(flatql.open(":memory:"))
+      end
+      finally(function()
+        if tmp then
+          helpers.rmdir(tmp)
+        end
+      end)
       local bad, writes = {}, {}
       for _, s in ipairs(ex.statements(lines)) do
         local got = ex.result(db, s.sql)

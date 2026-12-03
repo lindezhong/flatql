@@ -1,0 +1,9 @@
+# Who works on what.
+- name: Ana
+  role: lead
+  skills:
+    - sql
+    - lua
+- name: Ben
+  role: dev   # since 2024
+  skills: [csv]

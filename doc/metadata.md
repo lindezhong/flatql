@@ -1,0 +1,73 @@
+# Metadata
+
+What tables a database has and how they are declared is itself a database, named
+`flatql`. It has two kinds of tables: system tables stored as files, and tables computed
+from the session.
+
+```sql
+SELECT name, format FROM flatql.tables WHERE schema = 'sales';
+SELECT * FROM flatql.columns WHERE tbl_name = 'notes';
+SELECT schema, name, type_source FROM flatql.table_list;
+USE flatql;                     -- then: SELECT * FROM columns;
+```
+
+See [example/metadata](../example/metadata/metadata.sql).
+
+## Stored: `.flatql/`
+
+`CREATE TABLE` records a table as rows of four system tables, which are JSON files in a
+hidden directory: `mydb/.flatql/` for a directory (one for its subdirectories too, the
+`schema` column telling them apart), `.notes.csv.flatql/` beside a single file (or the
+`meta` option's directory), in memory for `:memory:`. `DROP TABLE` removes the rows. They
+change in the same commit as the data files.
+
+| Table | Like SQLite's | Columns |
+|---|---|---|
+| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (views: phase 2) |
+| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement` |
+| `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE), `partial`, `type` (`hash`) |
+| `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid`, `name`, `desc`, `coll` |
+
+`notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
+
+The files are written as any table is: the rows that changed, the rest of the file (your
+comments included) as it was. You may edit them by hand: flatql checks them when it opens
+the database, and an error (`CORRUPT`) names the file and line of anything wrong, e.g. a
+row of `columns.json` for a table `tables.json` does not record.
+
+In phase 1, SQL reads the system tables but does not write them (`DELETE FROM
+flatql.tables` fails); DDL and hand edits change them. Writing them with SQL comes in
+phase 2.
+
+A table with no rows in `tables` is not an error: its file is read and its columns'
+types are inferred ([Schema and types](schema-and-types.md)). `CREATE TABLE` over such a
+file adopts it, checking its data against the declaration.
+
+## Computed
+
+Read-only, made when queried, never stored.
+
+`flatql.database_list` (SQLite's `PRAGMA database_list`):
+
+| Column | |
+|---|---|
+| `seq`, `name` | main 0, temp 1, flatql 2, then the subdirectories by name |
+| `file` | the absolute path; `''` in memory |
+| `kind` | `dir`, `file`, `memory` or `temp` |
+| `origin` | `main`, `subdir` or `builtin` |
+| `is_current` | whether `USE` made it the current database |
+| `isolation_level` | `repeatable_read` or `read_committed` ([Transactions](transactions-and-concurrency.md)); NULL in memory |
+
+`flatql.table_list` (SQLite's `PRAGMA table_list`): every table, the inferred ones too
+(their files are read to count their columns).
+
+| Column | |
+|---|---|
+| `schema`, `name` | |
+| `type` | `table`; `virtual` for the computed tables |
+| `ncol` | the number of columns |
+| `file` | the absolute path; NULL before the table's first write, and in memory |
+| `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
+| `type_source` | `declared` (in `flatql.tables`) or `inferred` |
+
+The command line's `.tables`, `.schema` and `.databases` are queries of these tables.

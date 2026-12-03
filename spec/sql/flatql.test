@@ -222,3 +222,45 @@ query
 SELECT length(meta), meta || '!' FROM docs WHERE id = 3
 ----
 6,'[1, 2]!'
+
+# The computed tables (design 7.4.1).
+onlyif flatql
+statement ok
+USE main
+
+onlyif flatql
+query
+SELECT seq, name, file, kind, origin, is_current, isolation_level FROM flatql.database_list
+----
+0,'main','','memory','main',true,NULL
+1,'temp','','temp','builtin',false,NULL
+2,'flatql','','memory','builtin',false,NULL
+
+onlyif flatql
+statement ok
+CREATE TEMP TABLE pad (a, b TEXT)
+
+onlyif flatql
+query
+SELECT schema, name, type, ncol, file, format, format_level, type_source FROM flatql.table_list WHERE schema = 'temp'
+----
+'temp','docs','table',3,NULL,NULL,NULL,'declared'
+'temp','pad','table',2,NULL,NULL,NULL,'declared'
+'temp','scratch','table',1,NULL,NULL,NULL,'declared'
+
+onlyif flatql
+query
+SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
+----
+'columns','table',10
+'database_list','virtual',7
+'index_columns','table',8
+'indexes','table',8
+'table_list','virtual',8
+'tables','table',6
+
+onlyif flatql
+statement error
+DELETE FROM flatql.table_list
+----
+table flatql.table_list may not be modified

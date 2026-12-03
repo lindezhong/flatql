@@ -51,6 +51,8 @@ int flatql_FindClose(void *h) __asm__("FindClose");
 int flatql_FlushFileBuffers(void *h) __asm__("FlushFileBuffers");
 uint32_t flatql_GetLastError(void) __asm__("GetLastError");
 void flatql_Sleep(uint32_t ms) __asm__("Sleep");
+void *flatql_GetStdHandle(uint32_t which) __asm__("GetStdHandle");
+int flatql_GetConsoleMode(void *h, uint32_t *mode) __asm__("GetConsoleMode");
 int flatql_LockFileEx(void *h, uint32_t flags, uint32_t reserved, uint32_t low, uint32_t high,
   flatql_overlapped *ov) __asm__("LockFileEx");
 int flatql_UnlockFileEx(void *h, uint32_t reserved, uint32_t low, uint32_t high,
@@ -373,6 +375,14 @@ end
 
 function M.sleep(ms)
   C.flatql_Sleep(ms)
+end
+
+---Whether a standard stream ("stdin", "stdout") is a console (GetConsoleMode succeeds).
+function M.isatty(stream)
+  -- STD_INPUT_HANDLE (DWORD)-10, STD_OUTPUT_HANDLE (DWORD)-11
+  local h = C.flatql_GetStdHandle(stream == "stdin" and 4294967286 or 4294967285)
+  local mode = ffi.new("uint32_t[1]")
+  return C.flatql_GetConsoleMode(h, mode) ~= 0
 end
 
 ---{ size, mtime (seconds since 1970), mtime_nsec, inode (the file index, as text) }.

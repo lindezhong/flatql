@@ -1,0 +1,237 @@
+-- The command line (cli.lua): sessions run through cli.main with streams of strings, their
+-- output compared with spec/golden/cli/*.txt (paths of the temporary directory written
+-- <dir>); and bin/flatql once as a real process with stdin from a pipe.
+local cli = require("flatql.cli")
+local complete = require("flatql.complete").complete
+local helpers = require("spec.helpers")
+
+local function write(path, text)
+  local f = assert(io.open(path, "wb"))
+  f:write(text)
+  f:close()
+end
+
+local function read(path)
+  local f = io.open(path, "rb")
+  if not f then
+    return nil
+  end
+  local s = f:read("*a")
+  f:close()
+  return s
+end
+
+local function sink()
+  local buf = {}
+  return {
+    write = function(self, ...)
+      for i = 1, select("#", ...) do
+        buf[#buf + 1] = tostring((select(i, ...)))
+      end
+      return self
+    end,
+    flush = function() end,
+    close = function() end,
+    text = function()
+      return table.concat(buf)
+    end,
+  }
+end
+
+-- Run the command line: its status, stdout and stderr (input: lines for stdin).
+local function run(args, input, interactive)
+  local lines, i = {}, 0
+  for l in ((input or "") .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = l
+  end
+  if input == nil or input == "" then
+    lines = {}
+  end
+  local out, err = sink(), sink()
+  local env = {
+    stdin = {
+      read = function()
+        i = i + 1
+        return lines[i]
+      end,
+    },
+    stdout = out,
+    stderr = err,
+    interactive = interactive or false,
+  }
+  local rc = cli.main(args, env)
+  return rc, out.text(), err.text()
+end
+
+describe("complete (sqlite3_complete)", function()
+  it("says whether text ends a statement", function()
+    local yes = {
+      "SELECT 1;",
+      "SELECT 1; ",
+      "SELECT 1; -- done\n",
+      "SELECT ';';",
+      'SELECT "a;b";',
+      "SELECT [a;b];",
+      "SELECT 1 /* ; */;",
+      "SELECT 1;SELECT 2;",
+      ";",
+      "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1; END;",
+      "CREATE TEMP TABLE t (a);",
+      "EXPLAIN SELECT 1;",
+    }
+    local no = {
+      "",
+      "  ",
+      "SELECT 1",
+      "SELECT ';",
+      "SELECT 1; -- done",
+      "SELECT 1 /* ;",
+      "SELECT 1; SELECT 2",
+      "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1;",
+      "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1; END",
+      "SELECT [a;",
+    }
+    for _, s in ipairs(yes) do
+      assert(complete(s), s)
+    end
+    for _, s in ipairs(no) do
+      assert(not complete(s), s)
+    end
+  end)
+end)
+
+describe("cli", function()
+  local dir
+  before_each(function()
+    dir = helpers.tmpdir()
+    write(
+      dir .. "/notes.json",
+      '// my notes\n[\n  {"id": 1, "title": "买菜", "done": false, "tags": ["home"]},\n'
+        .. '  {"id": 2, "title": "write, \\"docs\\"", "done": true, "tags": null}\n]\n'
+    )
+    write(dir .. "/prices.csv", "item,price\r\napple,1.5\r\npear,\r\n")
+  end)
+  after_each(function()
+    helpers.rmdir(dir)
+  end)
+
+  -- One golden file: each case's command, status, stdout and stderr.
+  local function transcript(name, cases)
+    local out = {}
+    for _, c in ipairs(cases) do
+      local rc, o, e = run(c.args, c.input, c.interactive)
+      local shown = {}
+      for k, a in ipairs(c.args) do
+        shown[k] = a:find("[%s;]") and ("'" .. a .. "'") or a
+      end
+      local text = ("$ flatql %s%s\n%s"):format(
+        table.concat(shown, " "),
+        c.input and (" <<\n" .. c.input .. "\n<<") or "",
+        o
+      )
+      if e ~= "" then
+        text = text .. "[stderr]\n" .. e
+      end
+      text = text .. ("[status %d]\n"):format(rc)
+      local d = dir:gsub("%p", "%%%0")
+      out[#out + 1] = (text:gsub(d, "<dir>"))
+    end
+    helpers.golden("cli/" .. name, table.concat(out, "\n"))
+  end
+
+  it("shows results in every output mode", function()
+    local q = "SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes"
+    local cases = {}
+    for _, m in ipairs({ "list", "csv", "json", "table", "yaml", "line" }) do
+      cases[#cases + 1] = { args = { "-" .. m, dir, q } }
+    end
+    cases[#cases + 1] = { args = { "-header", "-separator", ", ", "-nullvalue", "-", dir, q } }
+    cases[#cases + 1] = { args = { "-csv", "-header", dir, "SELECT * FROM prices" } }
+    cases[#cases + 1] = { args = { "-table", dir, "SELECT * FROM notes WHERE id > 5" } }
+    transcript("modes", cases)
+  end)
+
+  it("runs dot commands", function()
+    write(dir .. "/script.sql", "CREATE TABLE logged (a);\n.print read a script\n")
+    transcript("dot", {
+      { args = { dir, ".tables", ".databases" } },
+      {
+        args = { dir },
+        input = table.concat({
+          "CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,",
+          "  due TEXT DEFAULT 'never', UNIQUE (name, due)) USING yaml WITH (indent = 4);",
+          "CREATE TEMP TABLE scratch (a);",
+          ".schema",
+          ".schema n%",
+          ".mode table",
+          ".headers on",
+          ".show",
+          "SELECT name, type_source FROM flatql.table_list WHERE schema = 'main';",
+          ".mode nope",
+          ".frobnicate",
+          ".h off",
+          ".head off",
+          "SELECT 1 AS x;",
+          ".use flatql",
+          ".tables",
+        }, "\n"),
+      },
+      {
+        args = { dir },
+        input = table.concat({
+          ".import " .. dir .. "/prices.csv fruit",
+          ".mode csv",
+          "SELECT item, price, typeof(price) FROM fruit;",
+          ".save " .. dir .. "/copy",
+          ".open " .. dir .. "/copy",
+          ".tables",
+          ".schema fruit",
+          ".output " .. dir .. "/out.txt",
+          "SELECT count(*) FROM notes;",
+          ".output",
+          ".read " .. dir .. "/script.sql",
+          ".tables",
+        }, "\n"),
+      },
+    })
+    assert.are.equal("2\r\n", read(dir .. "/out.txt"))
+  end)
+
+  it("reports errors with their lines, and stops at the first with -bail", function()
+    transcript("errors", {
+      { args = { dir }, input = "SELECT 1;\nSELECT\n  nope;\nSELECT 2;" },
+      { args = { "-bail", dir }, input = "SELECT 1;\nSELECT nope;\nSELECT 2;" },
+      { args = { dir, "SELECT 1", "SELECT nope", "SELECT 2" } },
+      { args = { dir }, input = "SELECT 'unfinished" },
+      { args = { "-readonly", dir, "INSERT INTO notes (id) VALUES (3)" } },
+      { args = { dir .. "/missing.csv", "-readonly" } },
+      { args = { "-nope" } },
+      { args = { "-version" } },
+    })
+  end)
+
+  it("prompts on a terminal", function()
+    transcript("interactive", {
+      {
+        args = { dir },
+        input = "SELECT 1,\n  2;\nUSE flatql;\nSELECT count(*) FROM tables;\n.quit",
+        interactive = true,
+      },
+      { args = {}, input = ".exit 3", interactive = true },
+    })
+  end)
+
+  it("runs as a command, reading a pipe", function()
+    local cmd = ("printf 'SELECT 1;\\nSELECT 2;\\n' | '%s' bin/flatql '%s'"):format(
+      helpers.interpreter(),
+      dir
+    )
+    if helpers.windows then
+      return
+    end
+    local p = assert(io.popen(cmd))
+    local out = p:read("*a")
+    p:close()
+    assert.are.equal("1\n2\n", out)
+  end)
+end)

@@ -1,0 +1,82 @@
+$ flatql <dir> .tables .databases
+notes   prices
+main: <dir> r/w (current)
+temp: "" r/w
+flatql: <dir>/.flatql r/o
+[status 0]
+
+$ flatql <dir> <<
+CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
+  due TEXT DEFAULT 'never', UNIQUE (name, due)) USING yaml WITH (indent = 4);
+CREATE TEMP TABLE scratch (a);
+.schema
+.schema n%
+.mode table
+.headers on
+.show
+SELECT name, type_source FROM flatql.table_list WHERE schema = 'main';
+.mode nope
+.frobnicate
+.h off
+.head off
+SELECT 1 AS x;
+.use flatql
+.tables
+<<
+-- inferred from notes.json
+CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
+-- inferred from prices.csv
+CREATE TABLE prices (item TEXT, price REAL) USING csv;
+CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, due TEXT DEFAULT 'never', UNIQUE (name, due)) USING yaml WITH (indent = '4');
+CREATE TEMP TABLE scratch (a);
+-- inferred from notes.json
+CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
+    database: <dir>
+     headers: on
+        mode: table
+   nullvalue: ""
+      output: stdout
+   separator: "|"
+     timeout: 0
+       timer: off
++--------+-------------+
+| name   | type_source |
++--------+-------------+
+| notes  | inferred    |
+| prices | inferred    |
+| tasks  | declared    |
++--------+-------------+
++---+
+| x |
++---+
+| 1 |
++---+
+main.notes     main.tasks     columns        index_columns  table_list
+main.prices    temp.scratch   database_list  indexes        tables
+[stderr]
+Error: unknown mode nope: csv, json, line, list, table, yaml
+Error: unknown command or invalid arguments: "frobnicate". Enter ".help" for help
+Error: unknown command or invalid arguments: "h". Enter ".help" for help
+[status 1]
+
+$ flatql <dir> <<
+.import <dir>/prices.csv fruit
+.mode csv
+SELECT item, price, typeof(price) FROM fruit;
+.save <dir>/copy
+.open <dir>/copy
+.tables
+.schema fruit
+.output <dir>/out.txt
+SELECT count(*) FROM notes;
+.output
+.read <dir>/script.sql
+.tables
+<<
+apple,1.5,real
+pear,,null
+fruit   notes   prices  tasks
+CREATE TABLE fruit (item TEXT, price REAL) USING json;
+read a script
+fruit   logged  notes   prices  tasks
+[status 0]

@@ -136,6 +136,7 @@ M.sync = unsupported
 M.stat = unsupported
 M.lock = unsupported
 M.unlock = unsupported
+M.isatty = unsupported
 
 ---Wait ms milliseconds (a busy wait on os.clock: nothing else is portable).
 function M.sleep(ms)

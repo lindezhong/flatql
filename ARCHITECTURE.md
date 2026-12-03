@@ -24,7 +24,8 @@ unless the [Status](#status) table says so.
 | SQL on `:memory:`: planner, executor, catalog, PRIMARY KEY / UNIQUE hash indexes, stable sort, the Lua API; checked against SQLite | P1 | done |
 | Read-only handles | P1 | done |
 | Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock (fault injection, Wine) | P1 | done |
-| CLI REPL, metadata database `flatql` | P1 | planned |
+| Metadata: computed `database_list` / `table_list`; CREATE text from the catalog | P1 | done |
+| CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2 | planned |
@@ -426,6 +427,32 @@ written at each statement (`databases:statement()`).
 - Cached tables are revalidated per transaction: stat (size, mtime, inode) with ffi /
   lfs, the raw text otherwise.
 
+## Metadata
+
+The `flatql` database has two kinds of tables. The stored system tables (`tables`,
+`columns`, `indexes`, `index_columns`; `catalog.SYSTEM`) are the catalog's rows, loaded
+from `.flatql/*.json` as stores of the json format and written back by the commit like
+any table; a definition (`catalog:def`) is derived from them, and `catalog.create_sql`
+turns one back into its CREATE TABLE text (the text itself is never kept). The computed
+tables (`meta.lua`: `database_list`, `table_list`) have fixed definitions and rows made
+by `meta.rows` each time `databases:find` resolves them; `table_list` finds every table,
+the inferred ones by loading their stores. Both kinds are read-only stores to the
+executor in phase 1.
+
+## CLI
+
+`cli.main(args, env)` (`bin/flatql` calls it with the standard streams; the specs with
+strings) parses sqlite3-style options, opens the database through `flatql.open`, then
+runs the commands after the path, or reads stdin line by line: a line starting with `.`
+is a dot command, other lines gather until `complete.lua` (a port of `sqlite3_complete`,
+`complete.c`) says a statement ended. Statements go through `parser.parse` and
+`executor.run`, as `db:exec` does, so a SELECT's names and raw values reach the output
+mode: a descriptor found in the realm (`realm:mode`, `cli/modes/<name>.lua`: `header`,
+`row`, `footer`, with `opts.text` for a value's text and `opts.state` per result). The
+dot commands about tables are queries of the `flatql` database. Whether stdin is a
+terminal comes from the fs backend (`fs.isatty`: ffi only; elsewhere it is taken for a
+script).
+
 ## fs backends
 
 ```
@@ -618,13 +645,13 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 ```
 lua/flatql/
   init.lua            the public API (P1); the version (P0)
-  cli.lua             the command line (P1; a stub today)
+  cli.lua             the command line (P1); complete.lua (sqlite3_complete)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua             values (P1)
   realm.lua           functions, aggregates, collations by name (P1)
-  databases.lua, catalog.lua, meta.lua                           data (P1)
+  databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   extension.lua                                                  extensions (P1 inside, P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
@@ -637,8 +664,8 @@ example/              runnable SQL examples, one directory per topic (with its d
                       expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; codec/; sql/ (SQL
                       tests, sqltest.lua); exampletest.lua (the examples' format); fs/;
-                      commit_spec.lua (crashes, concurrency); wine/runner.lua (the specs
-                      under Wine)
+                      commit_spec.lua (crashes, concurrency); cli_spec.lua (sessions,
+                      golden/cli/); wine/runner.lua (the specs under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make

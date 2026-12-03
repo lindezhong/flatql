@@ -33,6 +33,9 @@ end
 
 M.EXTENSIONS = { "json", "jsonc", "csv", "yaml", "yml" }
 
+---The format a file extension is in (aliases to their format): json, csv, yaml.
+M.FORMAT_NAME = { json = "json", jsonc = "json", csv = "csv", yaml = "yaml", yml = "yaml" }
+
 -- Tokens to values ------------------------------------------------------------------
 
 -- A number literal of a file (design 13.8): an integer within +-(2^53-1) is an INTEGER,

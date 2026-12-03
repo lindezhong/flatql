@@ -10,8 +10,8 @@ friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor fl
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
 > **Status: in development** (phase 1). From Lua, SQL runs on directories, single files
-> and `:memory:`, with journaled commits and concurrency checks; the command line comes
-> next.
+> and `:memory:`, with journaled commits and concurrency checks, from Lua and from the
+> command line; benchmarks and the first release come next.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.
@@ -67,12 +67,12 @@ end
 db:close()
 ```
 
-The command line (planned):
+The command line, `bin/flatql` ([doc/command-line.md](doc/command-line.md)):
 
 ```sh
-flatql notes "SELECT count(*) FROM todo WHERE done"
-flatql people.csv "SELECT name FROM people WHERE age > 30"
-flatql                                  # an in-memory REPL, as sqlite3
+bin/flatql notes "SELECT count(*) FROM todo WHERE done"
+bin/flatql -table people.csv "SELECT name FROM people WHERE age > 30"
+bin/flatql notes                            # a REPL, as sqlite3: .tables, .schema, .mode, ...
 ```
 
 ## Limitations

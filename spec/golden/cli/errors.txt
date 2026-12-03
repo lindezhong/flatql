@@ -1,0 +1,54 @@
+$ flatql <dir> <<
+SELECT 1;
+SELECT
+  nope;
+SELECT 2;
+<<
+1
+2
+[stderr]
+Error: near line 2: no such column: nope
+[status 1]
+
+$ flatql -bail <dir> <<
+SELECT 1;
+SELECT nope;
+SELECT 2;
+<<
+1
+[stderr]
+Error: near line 2: no such column: nope
+[status 1]
+
+$ flatql <dir> 'SELECT 1' 'SELECT nope' 'SELECT 2'
+1
+[stderr]
+Error: no such column: nope
+[status 1]
+
+$ flatql <dir> <<
+SELECT 'unfinished
+<<
+[stderr]
+Error: near line 1: unrecognized token: 'unfinished
+[status 1]
+
+$ flatql -readonly <dir> 'INSERT INTO notes (id) VALUES (3)'
+[stderr]
+Error: attempt to write a readonly database
+[status 1]
+
+$ flatql <dir>/missing.csv -readonly
+[stderr]
+Error: unable to open database "<dir>/missing.csv": unable to open <dir>/missing.csv: no such file
+[status 1]
+
+$ flatql -nope
+[stderr]
+flatql: unknown option: -nope
+Use -help for a list of options.
+[status 1]
+
+$ flatql -version
+0.0.0
+[status 0]

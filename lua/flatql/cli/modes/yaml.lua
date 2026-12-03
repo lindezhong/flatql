@@ -1,0 +1,34 @@
+-- The yaml output mode: a sequence of mappings, one per row, written as flatql writes YAML
+-- files (codec/yaml.lua): text plain when it reads back as the same text, else in double
+-- quotes; NULL as null; JSON values in flow style; BLOBs as !!binary.
+local T = require("flatql.types")
+local Y = require("flatql.codec.yaml")
+local base64 = require("flatql.storage.base64")
+
+local function text(s)
+  return Y.plain_ok(s) and s or Y.dquote(s)
+end
+
+local function value(v)
+  local ty = T.typeof(v)
+  if ty == "null" then
+    return "null"
+  elseif ty == "text" then
+    return text(v)
+  elseif ty == "json" then
+    return v.s:find("\n") and require("flatql.jsonvalue").encode(T.json_tree(v), true) or v.s
+  elseif ty == "blob" then
+    return "!!binary " .. base64.encode(v.s)
+  end
+  return T.totext(v)
+end
+
+return {
+  row = function(values, opts)
+    local t = {}
+    for i, name in ipairs(opts.names) do
+      t[i] = (i == 1 and "- " or "  ") .. text(name) .. ": " .. value(values[i]) .. "\n"
+    end
+    return table.concat(t)
+  end,
+}

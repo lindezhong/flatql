@@ -1,6 +1,6 @@
 -- `make example TOPIC=basics`: run a topic of example/ and show each statement with its
 -- result. The topic's db/ (when it has one) is copied to deps/example/<topic>/ first, fresh
--- each time, so running an example never changes example/ (example/README.md).
+-- for each file, so running an example never changes example/ (example/README.md).
 --   deps/lua/jit/bin/luajit scripts/example.lua <topic>
 package.path = "./?.lua;./lua/?.lua;./lua/?/init.lua;" .. package.path
 local tools = require("scripts.tools")
@@ -25,18 +25,19 @@ if #files == 0 then
 end
 
 local work = "deps/example/" .. topic
-tools.run("rm -rf " .. tools.q(work) .. " && mkdir -p " .. tools.q(work))
-tools.run(
-  "test -d "
-    .. tools.q(dir .. "/db")
-    .. " && cp -R "
-    .. tools.q(dir .. "/db")
-    .. " "
-    .. tools.q(work)
-    .. " || true"
-)
 
 for _, path in ipairs(files) do
+  -- A fresh copy of db/ for each file, as the tests run it.
+  tools.run("rm -rf " .. tools.q(work) .. " && mkdir -p " .. tools.q(work))
+  tools.run(
+    "test -d "
+      .. tools.q(dir .. "/db")
+      .. " && cp -R "
+      .. tools.q(dir .. "/db")
+      .. " "
+      .. tools.q(work)
+      .. " || true"
+  )
   io.stdout:write("== ", path, "\n")
   local f = assert(io.open(path, "rb"))
   local lines = {}
@@ -44,7 +45,9 @@ for _, path in ipairs(files) do
     lines[#lines + 1] = l
   end
   f:close()
-  local db = assert(flatql.open(":memory:")) -- milestone 6: the copy in deps/example/
+  local data = work .. "/db"
+  local has_db = tools.run("test -d " .. tools.q(data))
+  local db = assert(flatql.open(has_db and data or ":memory:"))
   for _, s in ipairs(ex.statements(lines)) do
     io.stdout:write("\n", s.sql, "\n")
     for _, l in ipairs(ex.result(db, s.sql)) do

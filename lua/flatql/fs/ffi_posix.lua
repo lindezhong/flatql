@@ -22,6 +22,7 @@ local DECL = [[
 typedef struct { long tv_sec; long tv_nsec; } flatql_timespec;
 int flatql_open(const char *path, int flags, ...) __asm__("open");
 int flatql_close(int fd) __asm__("close");
+int flatql_isatty(int fd) __asm__("isatty");
 int flatql_fsync(int fd) __asm__("fsync");
 int flatql_rmdir(const char *path) __asm__("rmdir");
 int flatql_nanosleep(const flatql_timespec *req, flatql_timespec *rem) __asm__("nanosleep");
@@ -255,6 +256,11 @@ function M.sync(path)
     return r1, r2, r3
   end
   return true
+end
+
+---Whether a standard stream ("stdin", "stdout") is a terminal.
+function M.isatty(stream)
+  return C.flatql_isatty(stream == "stdin" and 0 or 1) == 1
 end
 
 function M.sleep(ms)

@@ -30,10 +30,10 @@ with the phase that brings it.
 |---|---|---|
 | [basics](basics/) | creating a table, inserting, querying, updating, deleting | 1 |
 | [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
-| files | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
-| databases | a directory of databases, `USE`, qualified names | 1 |
+| [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
+| [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
 | [functions](functions/) | the built-in functions and aggregates | 1 |
-| metadata | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
+| [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
 | joins | joins, subqueries, `CASE`, compound queries | 2 |
 | extensions | functions, formats and versions from an extension | 2 |

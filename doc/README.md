@@ -14,7 +14,7 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 | [Functions](functions.md) | the built-in scalar and aggregate functions | 1 |
 | [Transactions and concurrency](transactions-and-concurrency.md) | commits, isolation levels, `busy_timeout`, read-only handles, errors | 1, 2 |
 | [Lua API](lua-api.md) | `flatql.open` and its options, `exec`, `rows`, `transaction`, values, errors | 1 |
-| Command line | arguments, dot commands, output modes | 1 |
-| Metadata | the `flatql` database in `.flatql/`: its system tables (`tables`, `columns`, `indexes`, ...), hand edits, the computed `database_list` and `table_list` | 1 |
+| [Command line](command-line.md) | arguments, dot commands, output modes | 1 |
+| [Metadata](metadata.md) | the `flatql` database in `.flatql/`: its system tables (`tables`, `columns`, `indexes`, ...), hand edits, the computed `database_list` and `table_list` | 1 |
 | Extensions | using and writing extensions; versions, upgrades and backups | 2, 3 |
 | Performance and limits | what a commit costs, sizes flatql is meant for, benchmarks | 1 |

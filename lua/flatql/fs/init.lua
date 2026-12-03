@@ -65,6 +65,7 @@ local OPS = {
   "lock",
   "unlock",
   "abspath",
+  "isatty",
 }
 
 ---A file system: the chosen backend's functions, with opts' additions.

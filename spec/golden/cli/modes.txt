@@ -1,0 +1,69 @@
+$ flatql -list <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+1|买菜|false|["home"]||0.5
+2|write, "docs"|true|||1.0
+[status 0]
+
+$ flatql -csv <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+1,买菜,false,"[""home""]",,0.5
+2,"write, ""docs""",true,,,1.0
+[status 0]
+
+$ flatql -json <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+[{"id":1,"title":"买菜","done":false,"tags":["home"],"n":null,"half":0.5},
+{"id":2,"title":"write, \"docs\"","done":true,"tags":null,"n":null,"half":1.0}]
+[status 0]
+
+$ flatql -table <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
++----+---------------+-------+----------+---+------+
+| id | title         | done  | tags     | n | half |
++----+---------------+-------+----------+---+------+
+| 1  | 买菜          | false | ["home"] |   | 0.5  |
+| 2  | write, "docs" | true  |          |   | 1.0  |
++----+---------------+-------+----------+---+------+
+[status 0]
+
+$ flatql -yaml <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+- id: 1
+  title: 买菜
+  done: false
+  tags: ["home"]
+  "n": null
+  half: 0.5
+- id: 2
+  title: write, "docs"
+  done: true
+  tags: null
+  "n": null
+  half: 1.0
+[status 0]
+
+$ flatql -line <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+   id = 1
+title = 买菜
+ done = false
+ tags = ["home"]
+    n = 
+ half = 0.5
+
+   id = 2
+title = write, "docs"
+ done = true
+ tags = 
+    n = 
+ half = 1.0
+[status 0]
+
+$ flatql -header -separator ', ' -nullvalue - <dir> 'SELECT id, title, done, tags, NULL AS n, 0.5 * id AS half FROM notes'
+id, title, done, tags, n, half
+1, 买菜, false, ["home"], -, 0.5
+2, write, "docs", true, -, -, 1.0
+[status 0]
+
+$ flatql -csv -header <dir> 'SELECT * FROM prices'
+item,price
+apple,1.5
+pear,
+[status 0]
+
+$ flatql -table <dir> 'SELECT * FROM notes WHERE id > 5'
+[status 0]

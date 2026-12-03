@@ -1,6 +1,7 @@
 -- The realm (ARCHITECTURE.md#functions-and-collations): functions, aggregates and
--- collations by name. Each one is a descriptor table in its own file (design 16.12):
--- functions/<name>.lua, aggregates/<name>.lua, collations/<name>.lua, named by the file.
+-- collations by name, and the command line's output modes. Each one is a descriptor table
+-- in its own file (design 16.12): functions/<name>.lua, aggregates/<name>.lua,
+-- collations/<name>.lua, cli/modes/<name>.lua, named by the file.
 -- Phase 1 has the built-in ones; extensions add theirs to the same lookup in phase 2.
 local M = {}
 
@@ -38,6 +39,7 @@ M.BUILTIN = {
   },
   aggregates = { "avg", "count", "group_concat", "max", "min", "string_agg", "sum", "total" },
   collations = { "binary", "nocase", "rtrim" },
+  ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
 }
 
 local function load(kind)
@@ -60,6 +62,7 @@ function M.new()
     functions = load("functions"),
     aggregates = load("aggregates"),
     collations = load("collations"),
+    modes = load("cli.modes"),
   }, Realm)
 end
 
@@ -108,6 +111,13 @@ function Realm:collation(name)
     E.raise("ERROR", "no such collation sequence: %s", name)
   end
   return c
+end
+
+---A command-line output mode (design 16.12: header, row, footer), or nil.
+---@param name string
+---@return table?
+function Realm:mode(name)
+  return self.modes[name:lower()]
 end
 
 -- An error raised by a function becomes an SQL error named after it (design 16.12).

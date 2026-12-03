@@ -1,0 +1,6 @@
+// Things to do. Comments and the layout stay as they are when SQL changes a row.
+[
+  {"id": 1, "title": "buy milk", "done": false, "tags": ["home"]},
+  {"id": 2, "title": "write the docs", "done": true, "tags": ["work", "docs"]},  // finished
+  {"id": 3, "title": "call Ana", "done": false}
+]

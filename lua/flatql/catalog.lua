@@ -360,4 +360,107 @@ function Catalog:def(schema, name)
   return d
 end
 
+-- CREATE TABLE text ---------------------------------------------------------------------
+
+---A name as SQL can read it back: as it is, or in double quotes (a keyword, or not a plain
+---identifier).
+---@param name string
+---@return string
+function M.quote_name(name)
+  if name:find("^[%a_][%w_]*$") and not require("flatql.lexer").KEYWORDS[name:upper()] then
+    return name
+  end
+  return '"' .. name:gsub('"', '""') .. '"'
+end
+local quote_name = M.quote_name
+
+local function quote_text(s)
+  return "'" .. tostring(s):gsub("'", "''") .. "'"
+end
+
+---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
+---made from them, as .schema shows it). Single-column keys are written on their column.
+---@param def table a definition from Catalog:def
+---@return string
+function M.create_sql(def)
+  local parts = {}
+  local inline, tables = {}, {}
+  for _, ix in ipairs(def.indexes or {}) do
+    local one = #ix.cols == 1
+    local c = one and def.columns[ix.cols[1]]
+    local coll = one and ix.colls[1]
+    local same_coll = c and lower(coll or "binary") == lower(c.collation or "binary")
+    if one and same_coll and not inline[ix.cols[1]] then
+      inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1] }
+    else
+      local cols = {}
+      for n, cid in ipairs(ix.cols) do
+        local col = def.columns[cid]
+        local t = quote_name(col.name)
+        if ix.colls[n] and lower(ix.colls[n]) ~= lower(col.collation or "binary") then
+          t = t .. " COLLATE " .. ix.colls[n]
+        end
+        if ix.desc[n] then
+          t = t .. " DESC"
+        end
+        cols[n] = t
+      end
+      tables[#tables + 1] = (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE (")
+        .. table.concat(cols, ", ")
+        .. ")"
+    end
+  end
+  for cid, c in ipairs(def.columns) do
+    local t = { quote_name(c.name) }
+    if c.type then
+      t[#t + 1] = c.type
+    end
+    local k = inline[cid]
+    if k and k.pk then
+      t[#t + 1] = "PRIMARY KEY" .. (k.desc and " DESC" or "")
+      if c.autoincrement then
+        t[#t + 1] = "AUTOINCREMENT"
+      end
+    elseif c.notnull then
+      t[#t + 1] = "NOT NULL"
+    end
+    if k and not k.pk then
+      t[#t + 1] = "UNIQUE"
+    end
+    if c.default_sql then
+      t[#t + 1] = "DEFAULT " .. c.default_sql
+    end
+    if c.collation then
+      t[#t + 1] = "COLLATE " .. c.collation
+    end
+    parts[#parts + 1] = table.concat(t, " ")
+  end
+  for _, t in ipairs(tables) do
+    parts[#parts + 1] = t
+  end
+  local temp = def.schema == "temp"
+  local sql = ("CREATE %sTABLE %s%s (%s)"):format(
+    temp and "TEMP " or "",
+    def.schema and def.schema ~= "main" and not temp and (quote_name(def.schema) .. ".") or "",
+    quote_name(def.name),
+    table.concat(parts, ", ")
+  )
+  if def.format then
+    sql = sql .. " USING " .. def.format
+  end
+  local keys = {}
+  for k in pairs(def.format_options or {}) do
+    keys[#keys + 1] = k
+  end
+  table.sort(keys)
+  if #keys > 0 then
+    local opts = {}
+    for i, k in ipairs(keys) do
+      opts[i] = quote_name(k) .. " = " .. quote_text(def.format_options[k])
+    end
+    sql = sql .. " WITH (" .. table.concat(opts, ", ") .. ")"
+  end
+  return sql
+end
+
 return M

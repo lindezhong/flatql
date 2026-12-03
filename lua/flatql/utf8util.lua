@@ -90,6 +90,56 @@ function M.skip(s, i)
   return i
 end
 
+-- East Asian Wide and Fullwidth ranges (UAX #11, main blocks) take two columns; combining
+-- marks and zero-width characters none.
+local WIDE = {
+  { 0x1100, 0x115F },
+  { 0x2E80, 0x303E },
+  { 0x3041, 0x33FF },
+  { 0x3400, 0x4DBF },
+  { 0x4E00, 0x9FFF },
+  { 0xA000, 0xA4CF },
+  { 0xAC00, 0xD7A3 },
+  { 0xF900, 0xFAFF },
+  { 0xFE30, 0xFE4F },
+  { 0xFF00, 0xFF60 },
+  { 0xFFE0, 0xFFE6 },
+  { 0x1F300, 0x1F64F },
+  { 0x1F900, 0x1F9FF },
+  { 0x20000, 0x3FFFD },
+}
+local ZERO = {
+  { 0x0300, 0x036F },
+  { 0x200B, 0x200F },
+  { 0x20D0, 0x20FF },
+  { 0xFE00, 0xFE0F },
+  { 0xFE20, 0xFE2F },
+}
+
+local function within(ranges, cp)
+  for _, r in ipairs(ranges) do
+    if cp >= r[1] and cp <= r[2] then
+      return true
+    end
+  end
+  return false
+end
+
+---The columns s takes on a terminal (for the command line's table and line modes).
+---@param s string
+---@return integer
+function M.width(s)
+  local w, i, n = 0, 1, #s
+  while i <= n do
+    local cp
+    cp, i = M.read(s, i)
+    if cp >= 0x20 and not within(ZERO, cp) then
+      w = w + (cp >= 0x1100 and within(WIDE, cp) and 2 or 1)
+    end
+  end
+  return w
+end
+
 ---The number of characters of s as SQLite's length() counts them (func.c lengthFunc):
 ---up to the first NUL; any byte >= 0x80 starts a character that takes the continuation
 ---bytes after it.

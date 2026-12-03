@@ -1,0 +1,93 @@
+-- Whether SQL text ends a statement (ARCHITECTURE.md#cli): SQLite's sqlite3_complete
+-- (complete.c:144), its state machine as it is, CREATE TRIGGER ... END; included. The
+-- command line reads lines until this is true.
+local M = {}
+
+local byte, sub, find = string.byte, string.sub, string.find
+
+local SEMI, WS, OTHER, EXPLAIN, CREATE, TEMP, TRIGGER, END = 1, 2, 3, 4, 5, 6, 7, 8
+
+-- complete.c's trans[state][token], states 0-7 (NOTHING, START, NORMAL, EXPLAIN, CREATE,
+-- TRIGGER, SEMI, END), tokens in the order above.
+local TRANS = {
+  [0] = { 1, 0, 2, 3, 4, 2, 2, 2 },
+  [1] = { 1, 1, 2, 3, 4, 2, 2, 2 },
+  [2] = { 1, 2, 2, 2, 2, 2, 2, 2 },
+  [3] = { 1, 3, 3, 2, 4, 2, 2, 2 },
+  [4] = { 1, 4, 2, 2, 2, 4, 5, 2 },
+  [5] = { 6, 5, 5, 5, 5, 5, 5, 5 },
+  [6] = { 6, 6, 5, 5, 5, 5, 5, 7 },
+  [7] = { 1, 7, 5, 5, 5, 5, 5, 5 },
+}
+
+local WORDS = {
+  create = CREATE,
+  temp = TEMP,
+  temporary = TEMP,
+  trigger = TRIGGER,
+  ["end"] = END,
+  explain = EXPLAIN,
+}
+
+-- IdChar: ASCII letters, digits, _ and $, and every byte of a non-ASCII character.
+local function idchar(c)
+  return c
+    and (
+      (c >= 48 and c <= 57)
+      or (c >= 65 and c <= 90)
+      or (c >= 97 and c <= 122)
+      or c == 95
+      or c == 36
+      or c >= 128
+    )
+end
+
+---Whether sql is one or more complete statements: it ends with a semicolon that is not in
+---a string, an identifier or a comment (nor inside a trigger's body).
+---@param sql string
+---@return boolean
+function M.complete(sql)
+  local state, i, n = 0, 1, #sql
+  while i <= n do
+    local c = byte(sql, i)
+    local token
+    if c == 59 then -- ;
+      token = SEMI
+    elseif c == 32 or c == 13 or c == 9 or c == 10 or c == 12 then
+      token = WS
+    elseif c == 47 and byte(sql, i + 1) == 42 then -- /*
+      local e = find(sql, "*/", i + 2, true)
+      if not e then
+        return false
+      end
+      i, token = e + 1, WS
+    elseif c == 45 and byte(sql, i + 1) == 45 then -- --
+      local e = find(sql, "\n", i, true)
+      if not e then
+        return false
+      end
+      i, token = e, WS
+    elseif c == 91 or c == 96 or c == 34 or c == 39 then -- [ ` " '
+      local close = c == 91 and "]" or sub(sql, i, i)
+      local e = find(sql, close, i + 1, true)
+      if not e then
+        return false
+      end
+      i, token = e, OTHER
+    elseif idchar(c) then
+      local j = i
+      while idchar(byte(sql, j + 1)) do
+        j = j + 1
+      end
+      token = WORDS[sub(sql, i, j):lower()] or OTHER
+      i = j
+    else
+      token = OTHER
+    end
+    state = TRANS[state][token]
+    i = i + 1
+  end
+  return state == 1
+end
+
+return M
