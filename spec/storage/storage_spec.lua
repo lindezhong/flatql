@@ -95,6 +95,68 @@ describe("storage", function()
     )
   end)
 
+  it("reads the same rows without a CST (load_fast), and makes one when asked", function()
+    local samples = {
+      {
+        "json",
+        '// c\n[{"i": 1, "r": 2.5, "s": "x\\n", "b": true, "j": {"k": [1, null]}, "n": null},\n'
+          .. ' {"i": -3, "r": 1e2, "s": "", "b": false, "j": [], "m": "only here"},]',
+      },
+      { "csv", 'a,b,c\r\n1,"x, y",\r\n2.5,"",true\r\n' },
+      {
+        "yaml",
+        "- a: 1\n  b:\n    k: [1, 2]\n  c: 'q'\n- a: x  # c\n  b: [true]\n  c: |\n    l\n",
+      },
+    }
+    local function dump(st)
+      local out = { types(st) }
+      for _, row in ipairs(st.rows) do
+        local t = {}
+        for i = 1, #st.def.columns do
+          local v = row[i]
+          t[i] = T.typeof(v) .. ":" .. tostring(T.totext(v))
+        end
+        out[#out + 1] = table.concat(t, " ")
+      end
+      return table.concat(out, "\n")
+    end
+    for _, sm in ipairs(samples) do
+      local ext, text = sm[1], sm[2]
+      local opts = { file = "t." .. ext, name = "t", format_name = ext }
+      local full = S.load(text, assert(S.format(ext)), opts)
+      local fast = S.load_fast(text, assert(S.format(ext)), opts)
+      assert.is_true(fast.lazy)
+      assert.is_nil(fast.doc)
+      assert.are.equal(dump(full), dump(fast), ext)
+      local first = fast.rows[1]
+      S.materialize(
+        fast,
+        text,
+        { file = "t." .. ext, name = "t", format_name = ext, def = fast.def }
+      )
+      assert.is_nil(fast.lazy)
+      assert.are_not.equal(first, fast.rows[1])
+      assert.are.equal(dump(full), dump(fast), ext)
+      assert.is_false(S.sync(fast))
+      assert.are.equal(text, S.text(fast))
+    end
+    local def = def_of("CREATE TABLE t (id INTEGER PRIMARY KEY, n INT)")
+    local bad = '[\n  {"id": 1},\n  {"id": 2, "n": "x"}\n]'
+    local function fast_err(text, d)
+      return err(function()
+        S.load_fast(text, assert(S.format("json")), { file = "t.json", name = "t", def = d })
+      end)
+    end
+    assert.are.equal(
+      "CORRUPT 3:3 column n: TEXT value x does not fit its type INT",
+      fast_err(bad, def)
+    )
+    assert.are.equal(
+      "CORRUPT 1:2 the integer 9007199254740993 is beyond flatql's range (+-(2^53-1)); write it as 9007199254740993.0 or text",
+      fast_err('[{"id": 9007199254740993}]')
+    )
+  end)
+
   it("writes back only what changed (golden)", function()
     local out = {}
     local function case(title, ext, text, def, edit)

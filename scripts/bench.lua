@@ -33,6 +33,8 @@ for _, rt in ipairs(runtimes(arg[1])) do
   local cmd = "FLATQL_RT=" .. rt .. " " .. tools.q(tools.runtimes[rt].busted) .. " --run=bench"
   if tags and tags ~= "" then
     cmd = cmd .. " --tags=" .. tools.q(tags)
+  else
+    cmd = cmd .. " --exclude-tags=large" -- 100k rows: TAGS=large
   end
   if not tools.run(cmd) then
     failed[#failed + 1] = rt

@@ -20,6 +20,7 @@ local function writable(session, schema, def, store)
   elseif session.dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
+  session.dbs:materialize(store)
 end
 
 local function default_of(session, def, cid)

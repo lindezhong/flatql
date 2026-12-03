@@ -162,25 +162,9 @@ local function inferred_def(name, columns, types)
   return { name = name, columns = cols, by_name = by_name, indexes = {}, inferred = true }
 end
 
----Read a table from its text.
----@param text string
----@param fmt table the format descriptor
----@param opts table { file, name, format_name, def?, options?, default?, infer? }
----@return table store
-function M.load(text, fmt, opts)
-  local file = opts.file
-  local doc = fmt.parse(text, { file = file, options = opts.options })
-  if not doc.records then
-    txt.fail(text, file, 1, "%s", doc.not_table or "not a table")
-  end
-  local def = opts.def
-  local function at(rec)
-    return function(fmt_, ...)
-      txt.fail(text, file, rec.pos or 1, fmt_, ...)
-    end
-  end
-  -- The columns: declared ones must cover the data's keys, exactly (design 7.6, 7.9).
-  local columns = doc.columns or {}
+-- The declared columns must cover the data's keys, exactly (design 7.6, 7.9); without a
+-- declaration no two keys may differ only in case.
+local function check_columns(columns, def, file)
   if def then
     for _, key in ipairs(columns) do
       if not def.by_name[lower(key)] then
@@ -213,16 +197,13 @@ function M.load(text, fmt, opts)
       seen[l] = key
     end
   end
-  -- Raw values, record by record.
-  local raws = {}
-  for r, rec in ipairs(doc.records) do
-    local where = at(rec)
-    local row = {}
-    for _, f in ipairs(rec.fields) do
-      row[f.key] = token_value(f.value, where)
-    end
-    raws[r] = row
-  end
+end
+
+-- The definition (declared, or inferred from the raw values) and the rows by column
+-- number, converted to the columns' types; where(r) reports an error at record r.
+local function convert(columns, raws, fmt, opts, where)
+  local def = opts.def
+  check_columns(columns, def, opts.file)
   if not def then
     local types = {}
     for i, c in ipairs(columns) do
@@ -235,20 +216,8 @@ function M.load(text, fmt, opts)
     def = inferred_def(opts.name, columns, types)
     def.text = (opts.infer or fmt.infer) == "text"
   end
-  -- Rows by column number, converted to the column's type.
-  local store = {
-    def = def,
-    rows = {},
-    fmt = fmt,
-    fmt_name = opts.format_name,
-    doc = doc,
-    recof = {},
-    orig = {},
-    file = file,
-  }
-  for r, rec in ipairs(doc.records) do
-    local where = at(rec)
-    local raw = raws[r]
+  local rows = {}
+  for r, raw in ipairs(raws) do
     local row = {}
     for cid, col in ipairs(def.columns) do
       local v = raw[col.name]
@@ -264,7 +233,7 @@ function M.load(text, fmt, opts)
           c = T.coerce(v, aff)
         end
         if c == nil then
-          where(
+          where(r)(
             "column %s: %s value %s does not fit its type %s",
             col.name,
             T.typeof(v):upper(),
@@ -276,7 +245,50 @@ function M.load(text, fmt, opts)
       end
       row[cid] = v
     end
-    store.rows[r] = row
+    rows[r] = row
+  end
+  return def, rows
+end
+
+---Read a table from its text, with its CST (to write it back).
+---@param text string
+---@param fmt table the format descriptor
+---@param opts table { file, name, format_name, def?, options?, default?, infer? }
+---@return table store
+function M.load(text, fmt, opts)
+  local file = opts.file
+  local doc = fmt.parse(text, { file = file, options = opts.options })
+  if not doc.records then
+    txt.fail(text, file, 1, "%s", doc.not_table or "not a table")
+  end
+  local function where(r)
+    local rec = doc.records[r]
+    return function(fmt_, ...)
+      txt.fail(text, file, rec.pos or 1, fmt_, ...)
+    end
+  end
+  local raws = {}
+  for r, rec in ipairs(doc.records) do
+    local w = where(r)
+    local row = {}
+    for _, f in ipairs(rec.fields) do
+      row[f.key] = token_value(f.value, w)
+    end
+    raws[r] = row
+  end
+  local def, rows = convert(doc.columns or {}, raws, fmt, opts, where)
+  local store = {
+    def = def,
+    rows = rows,
+    fmt = fmt,
+    fmt_name = opts.format_name,
+    doc = doc,
+    recof = {},
+    orig = {},
+    file = file,
+  }
+  for r, rec in ipairs(doc.records) do
+    local row = rows[r]
     store.recof[row] = rec
     local copy = {}
     for i = 1, #def.columns do
@@ -285,6 +297,71 @@ function M.load(text, fmt, opts)
     store.orig[rec] = copy
   end
   return store
+end
+
+local FAST = {}
+
+---Read a table from its text, values only (design 14.3: a read needs no CST): far less
+---memory and time. The store is `lazy`; M.materialize gives it its CST before a write.
+---Any error is found again by M.load, which says where it is.
+---@param text string
+---@param fmt table
+---@param opts table as M.load's
+---@return table store
+function M.load_fast(text, fmt, opts)
+  local ok, store = pcall(function()
+    local function fail()
+      error(FAST, 0)
+    end
+    local t = fmt.decode(text, {
+      file = opts.file,
+      options = opts.options,
+      number = function(lit)
+        return number(lit, fail)
+      end,
+      nested = function(raw, _, tree)
+        if tree then -- YAML: a tree; its text as JSON
+          return T.json(jsonvalue.encode(tree, true), tree)
+        end
+        return T.json(raw)
+      end,
+    })
+    local def, rows = convert(t.columns, t.rows, fmt, opts, function()
+      return fail
+    end)
+    return {
+      def = def,
+      rows = rows,
+      fmt = fmt,
+      fmt_name = opts.format_name,
+      file = opts.file,
+      lazy = true,
+    }
+  end)
+  if ok then
+    return store
+  end
+  return M.load(text, fmt, opts) -- raises, saying where
+end
+
+---Give a lazy store (M.load_fast) its CST from the text it was read from: its rows become
+---the CST's (same values; the old row tables are dropped, so indexes must be rebuilt).
+---@param store table
+---@param text string
+---@param opts table as M.load's (def: the store's)
+function M.materialize(store, text, opts)
+  if not store.lazy then
+    return
+  end
+  local full = M.load(text, store.fmt, opts)
+  local rows = store.rows
+  for i = #rows, 1, -1 do
+    rows[i] = nil
+  end
+  for i, r in ipairs(full.rows) do
+    rows[i] = r
+  end
+  store.doc, store.recof, store.orig, store.lazy = full.doc, full.recof, full.orig, nil
 end
 
 ---A store for a table that has no file yet (created on its first write).

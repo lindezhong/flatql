@@ -26,6 +26,7 @@ unless the [Status](#status) table says so.
 | Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock (fault injection, Wine) | P1 | done |
 | Metadata: computed `database_list` / `table_list`; CREATE text from the catalog | P1 | done |
 | CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
+| Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs for 0.0.1 | P1 | done |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2 | planned |
@@ -300,6 +301,13 @@ file text ──codec.parse──► CST (document → records → fields; every
     └────serialize◄──── CST edited in place: a value token replaced, a missing key added,
                         a record removed with its comments, a record appended
 ```
+
+A table that is only read needs no CST: `databases` loads it with `storage.load_fast`
+(the codec's `decode`, values only: a tenth of the memory, half the time) and marks the
+store `lazy`. The executor's first write to it (`writable`) calls `databases:materialize`:
+the source text, kept with the store, is parsed again with its CST, the rows replaced by
+the CST's (equal values) and the indexes rebuilt. An error found by the fast path is
+found again by `storage.load`, which says where.
 
 - `serialize(parse(text)) == text` for every valid input: what SQL did not change keeps
   its bytes (layout, comments, key order, number spelling, quoting, BOM, line endings).
@@ -632,13 +640,19 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   JSONC accepts on purpose (trailing commas, comments; listed in
   `spec/codec/json_spec.lua`). CSV and YAML: samples written back byte for byte, and
   every edit against golden files (`spec/golden/codec/`).
-- Planned test data: fault injection for the commit protocol, several processes for
-  concurrency.
+- The commit protocol: `spec/commit_spec.lua` crashes a commit after each file operation
+  and runs other processes for the locks (see [Commit](#commit)). The command line:
+  `spec/cli_spec.lua`, sessions against `spec/golden/cli/`. The rockspecs list every
+  module (`spec/meta/rockspec_spec.lua`).
 - Benchmarks: `bench/*_bench.lua` are busted files (task `bench`) whose cases call
   `measure(name, fn)` (`bench/helpers.lua`: CPU time, the median of samples, allocation
   per call). `make bench` runs them on LuaJIT and Lua 5.4 and prints each case against
   `bench/baseline/<rt>.json`; slower is reported, never a failure. `make bench-baseline`
-  keeps the last results.
+  keeps the last results. `bench/flatql_bench.lua`: open, queries, primary key lookups,
+  one-row commits and retained memory for 1k and 10k rows of each format (100k: `TAGS=
+  large`, one sample each), and 1k INSERTs in a transaction and one by one; the data is
+  generated in `deps/bench/data/`, written to on copies in `deps/bench/work/`. The
+  numbers are in `doc/performance-and-limits.md`.
 
 ## Directory map
 

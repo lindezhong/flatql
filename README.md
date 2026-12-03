@@ -11,7 +11,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 
 > **Status: in development** (phase 1). From Lua, SQL runs on directories, single files
 > and `:memory:`, with journaled commits and concurrency checks, from Lua and from the
-> command line; benchmarks and the first release come next.
+> command line. Phase 1 is complete; its release, 0.0.1, is prepared (`rockspecs/`).
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.
@@ -79,7 +79,10 @@ bin/flatql notes                            # a REPL, as sqlite3: .tables, .sche
 
 - Each commit rewrites the whole file of every changed table: flatql is meant for data
   people read and edit (thousands to about a hundred thousand rows per table), not for
-  large or write-heavy data, where SQLite is the better tool.
+  large or write-heavy data, where SQLite is the better tool. On LuaJIT a table of 10k
+  rows opens in 50-200 ms, keeps about 5 MB, and a one-row UPDATE commits in 25-45 ms;
+  at 100k rows, 1-3 s, 30 MB and 0.3-0.5 s
+  ([doc/performance-and-limits.md](doc/performance-and-limits.md)).
 - Integers are exact up to ±(2⁵³−1) on every Lua version (Lua 5.1 and LuaJIT have only
   doubles); beyond that arithmetic gives REAL, and such literals in data files are errors.
 - Text is UTF-8; other encodings (e.g. GBK CSV files) must be converted first.

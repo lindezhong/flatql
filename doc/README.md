@@ -17,4 +17,4 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 | [Command line](command-line.md) | arguments, dot commands, output modes | 1 |
 | [Metadata](metadata.md) | the `flatql` database in `.flatql/`: its system tables (`tables`, `columns`, `indexes`, ...), hand edits, the computed `database_list` and `table_list` | 1 |
 | Extensions | using and writing extensions; versions, upgrades and backups | 2, 3 |
-| Performance and limits | what a commit costs, sizes flatql is meant for, benchmarks | 1 |
+| [Performance and limits](performance-and-limits.md) | what a commit costs, sizes flatql is meant for, benchmarks | 1 |

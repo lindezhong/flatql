@@ -1,0 +1,218 @@
+-- flatql's own costs (design 14.8): a table of 1k and 10k rows (100k: tag #large) in each
+-- format, its data generated once in deps/bench/data/ and declared with CREATE TABLE
+-- (adopted); every case that writes works on a copy in deps/bench/work/.
+--   open + count       a new handle, the file read and decoded (values only)
+--   cached sum         a query on a handle that has the rows
+--   pk lookup          WHERE id = ? through the PRIMARY KEY's hash index
+--   update 1 row       an UPDATE and its commit (the file rewritten, journal and all)
+--   insert 1k: txn / autocommit   1000 INSERTs in one transaction, or each its own commit
+--   retained           the memory a handle keeps for the table (kb; ns not measured)
+local flatql = require("flatql")
+local measure = require("bench.helpers").measure
+local report = require("bench.report")
+
+local function sh(cmd)
+  local a, _, c = os.execute(cmd)
+  if type(a) == "number" then
+    return a == 0
+  end
+  return a == true and (c == nil or c == 0)
+end
+
+local function exists(path)
+  local f = io.open(path, "rb")
+  if f then
+    f:close()
+    return true
+  end
+  return false
+end
+
+local function write(path, text)
+  local f = assert(io.open(path, "wb"))
+  f:write(text)
+  f:close()
+end
+
+-- Row i of the table: id, name, price (REAL), qty, done, note (sometimes missing / NULL).
+local function row(i)
+  local price = ("%d.%02d"):format(i % 1000, i % 100)
+  local note = i % 5 == 0 and "" or ("note " .. i)
+  return i, "item " .. i, price, i % 97, i % 3 == 0, note
+end
+
+local GEN = {
+  json = function(n)
+    local out = {}
+    for i = 1, n do
+      local id, name, price, qty, done, note = row(i)
+      out[i] = ('  {"id": %d, "name": "%s", "price": %s, "qty": %d, "done": %s%s}'):format(
+        id,
+        name,
+        price,
+        qty,
+        tostring(done),
+        note ~= "" and (', "note": "' .. note .. '"') or ""
+      )
+    end
+    return "[\n" .. table.concat(out, ",\n") .. "\n]\n"
+  end,
+  csv = function(n)
+    local out = { "id,name,price,qty,done,note" }
+    for i = 1, n do
+      local id, name, price, qty, done, note = row(i)
+      out[i + 1] = ("%d,%s,%s,%d,%s,%s"):format(id, name, price, qty, tostring(done), note)
+    end
+    return table.concat(out, "\r\n") .. "\r\n"
+  end,
+  yaml = function(n)
+    local out = {}
+    for i = 1, n do
+      local id, name, price, qty, done, note = row(i)
+      out[i] = ("- id: %d\n  name: %s\n  price: %s\n  qty: %d\n  done: %s\n%s"):format(
+        id,
+        name,
+        price,
+        qty,
+        tostring(done),
+        note ~= "" and ("  note: " .. note .. "\n") or ""
+      )
+    end
+    return table.concat(out)
+  end,
+}
+
+local DECL = "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL, "
+  .. "qty INTEGER, done BOOLEAN, note TEXT) USING %s"
+
+-- The data directory of a format and size, made once.
+local function data(fmt, n)
+  local dir = ("deps/bench/data/%s-%d"):format(fmt, n)
+  if not exists(dir .. "/.flatql/tables.json") then
+    assert(sh("rm -rf '" .. dir .. "' && mkdir -p '" .. dir .. "'"))
+    write(dir .. "/items." .. fmt, GEN[fmt](n))
+    local db = assert(flatql.open(dir))
+    assert(db:exec(DECL:format(fmt)))
+    db:close()
+  end
+  return dir
+end
+
+-- A fresh copy of it to write to.
+local function work(fmt, n)
+  local dir = ("deps/bench/work/%s-%d"):format(fmt, n)
+  assert(
+    sh(
+      "rm -rf '"
+        .. dir
+        .. "' && mkdir -p deps/bench/work && cp -R '"
+        .. data(fmt, n)
+        .. "' '"
+        .. dir
+        .. "'"
+    )
+  )
+  return dir
+end
+
+local function first(db, sql, params)
+  local it = db:rows(sql, params)
+  local r = it()
+  return r and r[1]
+end
+
+local SIZES = { { 1000, "1k", "" }, { 10000, "10k", "" }, { 100000, "100k", " #large" } }
+
+for _, size in ipairs(SIZES) do
+  local n, label, tag = size[1], size[2], size[3]
+  -- The large ones once each: a sample is seconds long.
+  local opts = n >= 100000 and { samples = 1, warmup = 0, min_time = 0 } or { samples = 5 }
+  for _, fmt in ipairs({ "json", "csv", "yaml" }) do
+    local name = ("%s %s"):format(fmt, label)
+    describe(name .. " #" .. fmt .. tag, function()
+      local dir = data(fmt, n)
+
+      it("open + count", function()
+        measure(name .. ": open + count", function()
+          local db = assert(flatql.open(dir, { readonly = true }))
+          assert(first(db, "SELECT count(*) FROM items") == n)
+        end, opts)
+      end)
+
+      it("queries on an open handle", function()
+        local db = assert(flatql.open(dir, { readonly = true }))
+        first(db, "SELECT count(*) FROM items")
+        measure(name .. ": cached sum", function()
+          first(db, "SELECT sum(price) FROM items")
+        end, opts)
+        local k = 0
+        measure(name .. ": pk lookup", function()
+          k = k % n + 1
+          assert(first(db, "SELECT name FROM items WHERE id = ?", { k }))
+        end)
+      end)
+
+      it("keeps the table in memory", function()
+        collectgarbage("collect")
+        collectgarbage("collect")
+        local before = collectgarbage("count")
+        local db = assert(flatql.open(dir, { readonly = true }))
+        first(db, "SELECT count(*) FROM items")
+        collectgarbage("collect")
+        collectgarbage("collect")
+        report.add({
+          name = name .. ": retained",
+          ns = 0,
+          kb = collectgarbage("count") - before,
+          samples = 1,
+          ops = 1,
+        })
+        assert(db)
+      end)
+
+      it("updates a row and commits", function()
+        local db = assert(flatql.open(work(fmt, n)))
+        local k = 0
+        measure(name .. ": update 1 row", function()
+          k = k % n + 1
+          assert(db:exec("UPDATE items SET qty = qty + 1 WHERE id = ?", { k }))
+        end, opts)
+      end)
+    end)
+  end
+end
+
+for _, fmt in ipairs({ "json", "csv", "yaml" }) do
+  describe("inserts " .. fmt .. " #" .. fmt, function()
+    local function inserts(db, n)
+      for i = 1, n do
+        local id, nm, price, qty, done, note = row(i)
+        assert(
+          db:exec(
+            "INSERT INTO b VALUES (?, ?, ?, ?, ?, ?)",
+            { id, nm, flatql.real(assert(tonumber(price))), qty, done, note }
+          )
+        )
+      end
+    end
+    it("in a transaction and one by one", function()
+      local dir = ("deps/bench/work/insert-%s"):format(fmt)
+      assert(sh("rm -rf '" .. dir .. "' && mkdir -p '" .. dir .. "'"))
+      local db = assert(flatql.open(dir))
+      local decl = DECL:gsub("items", "b"):format(fmt)
+      local once = { samples = 3, warmup = 1, min_time = 0 }
+      measure(fmt .. ": insert 1k, one transaction", function()
+        assert(db:exec(decl))
+        db:transaction(function()
+          inserts(db, 1000)
+        end)
+        assert(db:exec("DROP TABLE b"))
+      end, once)
+      measure(fmt .. ": insert 1k, autocommit", function()
+        assert(db:exec(decl))
+        inserts(db, 1000)
+        assert(db:exec("DROP TABLE b"))
+      end, once)
+    end)
+  end)
+end

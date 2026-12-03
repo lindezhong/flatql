@@ -502,15 +502,18 @@ local function load(self, sc, name, def)
     if def and def.format_options then
       options = def.format_options
     end
-    local st = storage.load(text, assert(storage.format(f.ext)), {
+    local load_opts = {
       file = f.path,
       name = def and def.name or f.name,
       def = def,
       format_name = FORMAT_NAME[f.ext],
       options = options,
       default = default,
-    })
+    }
+    -- Values only, until a write needs the CST (Dbs:materialize).
+    local st = storage.load_fast(text, assert(storage.format(f.ext)), load_opts)
     st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)
+    st.load_opts = load_opts
     return with_indexes(self, st, st.def)
   elseif def then
     local info = self.dirs[sc]
@@ -586,6 +589,20 @@ function Dbs:data_file(schema, name)
     return nil
   end
   return file_of(self, schema, name)
+end
+
+---A store about to be written: read with its CST first when it was read for values only
+---(design 14.3), its indexes rebuilt over the new rows.
+function Dbs:materialize(st)
+  if st.lazy then
+    local o = {}
+    for k, v in pairs(st.load_opts) do
+      o[k] = v
+    end
+    o.def = st.def
+    storage.materialize(st, st.source, o)
+    M.reindex(st)
+  end
 end
 
 ---Forget a table's rows (DROP TABLE): its file goes at the commit; returns the undo.
