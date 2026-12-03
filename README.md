@@ -9,9 +9,9 @@ without losing their layout or comments, so a database stays readable, hand-edit
 friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
-> **Status: in development** (phase 1). From Lua, SQL runs on directories, single files
-> and `:memory:`, with journaled commits and concurrency checks, from Lua and from the
-> command line. Phase 1 is complete; its release, 0.0.1, is prepared (`rockspecs/`).
+> **Status: 0.0.1** (phase 1). SQL runs on directories, single files and `:memory:`,
+> with journaled commits and concurrency checks, from Lua and from the command line.
+> 0.0.1 is tagged (`v0.0.1`, `rockspecs/`) but not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.

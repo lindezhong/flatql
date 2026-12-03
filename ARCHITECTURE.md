@@ -26,7 +26,7 @@ unless the [Status](#status) table says so.
 | Commit journal and recovery, Windows three-phase apply, optimistic concurrency, commit lock (fault injection, Wine) | P1 | done |
 | Metadata: computed `database_list` / `table_list`; CREATE text from the catalog | P1 | done |
 | CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
-| Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs for 0.0.1 | P1 | done |
+| Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs; 0.0.1 tagged | P1 | done |
 | JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2 | planned |
