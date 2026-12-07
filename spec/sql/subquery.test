@@ -1,0 +1,352 @@
+# Subqueries: scalar, EXISTS, IN (SELECT ...), IN table, in FROM; correlated.
+
+statement ok
+create table a(x, y)
+
+statement ok
+create table b(x, z)
+
+statement ok
+create table c(x, w)
+
+statement ok
+insert into a values (1, 'a1'), (2, 'a2'), (NULL, 'an')
+
+statement ok
+insert into b values (2, 'b2'), (3, 'b3'), (2, 'b2b')
+
+statement ok
+insert into c values (3,'c3'),(1,'c1')
+
+query
+select (select max(x) from b), (select z from b where x = 3)
+----
+3,'b3'
+
+query
+select y, (select count(*) from b where b.x = a.x) from a order by 1
+----
+'a1',0
+'a2',2
+'an',0
+
+query
+select y from a where exists (select 1 from b where b.x = a.x) order by 1
+----
+'a2'
+
+query
+select y from a where not exists (select 1 from b where b.x = a.x) order by 1
+----
+'a1'
+'an'
+
+query
+select y from a where x in (select x from b) order by 1
+----
+'a2'
+
+query
+select y from a where x not in (select x from b) order by 1
+----
+'a1'
+
+query
+select y from a where x not in (select x from c) order by 1
+----
+'a2'
+
+statement error
+select y from a where x in b order by 1
+----
+sub-select returns 2 columns - expected 1
+
+query
+select y from a where (x, y) in (select x, 'a2' from b) order by 1
+----
+'a2'
+
+statement error
+select 1 in (select 1, 2)
+----
+sub-select returns 2 columns - expected 1
+
+statement error
+select (select 1, 2)
+----
+sub-select returns 2 columns - expected 1
+
+statement error
+select (1,2) in (select 1)
+----
+sub-select returns 1 columns - expected 2
+
+query
+select * from (select x, y from a where x > 1) s order by 1
+----
+2,'a2'
+
+query
+select s.y, b.z from (select * from a) s join b on s.x = b.x order by 1, 2
+----
+'a2','b2'
+'a2','b2b'
+
+query
+select * from (select 1, 1, 2 as x, 3 as x)
+----
+1,1,2,3
+
+query
+select * from (select true, 1 as "true")
+----
+1,1
+
+query
+select count(*) from (select * from a, b)
+----
+9
+
+query
+select * from (values (1, 'a'), (2, 'b')) v where column1 > 1
+----
+2,'b'
+
+query
+select y from a where x = (select max(x) from b where x < 3)
+----
+'a2'
+
+query
+select y, (select z from b where b.x = a.x order by z limit 1) from a order by 1
+----
+'a1',NULL
+'a2','b2'
+'an',NULL
+
+query
+select y from a where x in (select x from b where z like '%b') order by 1
+----
+'a2'
+
+query
+select (select count(*) from a where a.x < b.x) from b order by 1
+----
+1
+1
+2
+
+query
+select null in (select 1 where 0), null in (select 1), 1 in (select null)
+----
+0,NULL,NULL
+
+query
+select x in (select x from b) from a order by 1
+----
+NULL
+0
+1
+
+query
+select (select x) from a order by 1
+----
+NULL
+1
+2
+
+query
+select (select a.x from b limit 1) from a order by 1
+----
+NULL
+1
+2
+
+query
+select (select (select a.y)) from a order by 1
+----
+'a1'
+'a2'
+'an'
+
+query
+select count(*) from a where x in (select x from b where b.z in (select z from b where z <> 'b3'))
+----
+1
+
+query
+select a.y from a where exists (select * from b where b.x = a.x and exists (select 1 from c where c.x = b.x + a.x - 2))
+----
+
+query
+select y from a order by (select count(*) from b where b.x = a.x), y
+----
+'a1'
+'an'
+'a2'
+
+statement ok
+create table p(id integer primary key, name text collate nocase, n numeric)
+
+statement ok
+create table q(pid text, tag text, v integer)
+
+statement ok
+create table r(name text unique, k)
+
+statement ok
+insert into p values (1, 'Ann', 10), (2, 'bob', 20), (3, 'Cy', 30)
+
+statement ok
+insert into q values ('1', 'x', 10), ('2', 'y', 21), ('2.0', 'z', 20), ('4', 'w', 0), (NULL, 'n', NULL)
+
+statement ok
+insert into r values ('ann', 1), ('BOB', 2), ('cy', '3')
+
+query
+select p.id from p where p.id in (select pid from q) order by 1
+----
+1
+2
+
+query
+select p.id from p where p.id in (select v / 10 from q) order by 1
+----
+1
+2
+
+query
+select q.tag from q where q.pid in (select id from p) order by 1
+----
+'x'
+'y'
+'z'
+
+query
+select q.tag from q where q.pid in (select id + 0 from p) order by 1
+----
+'x'
+'y'
+
+query
+select p.name from p where p.name in (select name from r) order by 1
+----
+'Ann'
+'bob'
+'Cy'
+
+query
+select r.name from r where r.name in (select name from p) order by 1
+----
+
+query
+select p.name from p where p.name in (select 'ANN') order by 1
+----
+'Ann'
+
+query
+select * from (select name from p) s where s.name = 'ANN'
+----
+'Ann'
+
+query
+select * from (select name || '' as n from p) s where s.n = 'ANN'
+----
+
+query
+select * from (select id from p) s where s.id = '1'
+----
+1
+
+query
+select * from (select id + 0 as i from p) s where s.i = '1'
+----
+
+query
+select * from (select cast(pid as integer) as i from q) s where s.i = '2' order by 1
+----
+2
+2
+
+query
+select id from p where id = (select pid from q where tag = 'x')
+----
+1
+
+query
+select id from p where n = (select v from q where tag = 'z')
+----
+2
+
+query
+select tag from q where pid = (select id from p where name = 'BOB')
+----
+'y'
+'z'
+
+query
+select tag from q where pid in (select id from p where p.n = q.v) order by 1
+----
+'x'
+'z'
+
+query
+select (select count(*) from q where q.pid = p.id) from p order by 1
+----
+0
+1
+2
+
+query
+select name from p where exists (select 1 from r where r.name = p.name) order by 1
+----
+
+query
+select name from p where exists (select 1 from r where p.name = r.name) order by 1
+----
+'Ann'
+'bob'
+'Cy'
+
+query
+select (select name from r where r.k = p.id) from p order by 1
+----
+'BOB'
+'ann'
+'cy'
+
+query
+select (select name from r where r.k = p.id) from p where (select name from r where r.k = p.id) is not null order by 1
+----
+'BOB'
+'ann'
+'cy'
+
+# x IN (SELECT y ...) compares as x = y (the collation of x if it has one, else of y):
+# SQLite answers by the index of r.name when it has one (BINARY), by NOCASE otherwise.
+onlyif flatql
+query
+select r.name from r where r.name in (select name collate nocase from p) order by 1
+----
+'BOB'
+'ann'
+'cy'
+
+statement ok
+insert into c select x, z from b where x = 2
+
+query
+select * from c order by 1, 2
+----
+1,'c1'
+2,'b2'
+2,'b2b'
+3,'c3'
+
+# An aggregate of only an outer query's columns belongs to the outer query in SQLite;
+# flatql refuses it until phase 3.
+onlyif flatql
+statement error
+select (select count(a.x) from b) from a
+----
+an aggregate of an outer query's columns is not supported yet (phase 3)

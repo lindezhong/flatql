@@ -1,0 +1,306 @@
+# Compound queries (UNION [ALL], INTERSECT, EXCEPT) and VALUES.
+
+statement ok
+create table a(x, y)
+
+statement ok
+create table b(x, z)
+
+statement ok
+create table c(x, w)
+
+statement ok
+insert into a values (1, 'a1'), (2, 'a2'), (NULL, 'an')
+
+statement ok
+insert into b values (2, 'b2'), (3, 'b3'), (2, 'b2b')
+
+statement ok
+insert into c values (3,'c3'),(1,'c1')
+
+query
+select x from a union select x from b
+----
+NULL
+1
+2
+3
+
+query
+select x from a union all select x from b order by 1
+----
+NULL
+1
+2
+2
+2
+3
+
+query
+select x from a intersect select x from b
+----
+2
+
+query
+select x from a except select x from b
+----
+NULL
+1
+
+query
+select x from a except select x from b except select x from c
+----
+NULL
+
+query
+select x, y from a union select x, z from b order by 2 desc
+----
+3,'b3'
+2,'b2b'
+2,'b2'
+NULL,'an'
+2,'a2'
+1,'a1'
+
+query
+select x as k from a union select x from b order by k
+----
+NULL
+1
+2
+3
+
+query
+select x from a union select x from b order by x
+----
+NULL
+1
+2
+3
+
+statement error
+select x from a union select 1 order by b.x
+----
+1st ORDER BY term does not match any column in the result set
+
+statement error
+select 1, 2 union select 3
+----
+SELECTs to the left and right of UNION do not have the same number of result columns
+
+statement error
+select 1 as a union select 2 order by b
+----
+1st ORDER BY term does not match any column in the result set
+
+statement error
+select 3 as a union select 2 order by 3
+----
+1st ORDER BY term out of range - should be between 1 and 1
+
+query
+values (1, 'a'), (2, 'b')
+----
+1,'a'
+2,'b'
+
+statement error
+values (2), (1) order by 1
+----
+near "order": syntax error
+
+statement error
+values (1,2) union all values (3)
+----
+all VALUES must have the same number of terms
+
+query
+select 1 union select null union select 'x' union select x'00'
+----
+NULL
+1
+'x'
+x'00'
+
+query
+select x from a union select x from b limit 2
+----
+NULL
+1
+
+query
+select x from a union select x from b limit 2 offset 1
+----
+1
+2
+
+query
+select x from a where x = (select x from b union select 9)
+----
+2
+
+query
+select (select y from a where a.x = b.x union select 'zz' order by 1 limit 1) from b order by 1
+----
+'a2'
+'a2'
+'zz'
+
+query
+select x, count(*) from (select x from a union all select x from b) group by x order by 1
+----
+NULL,1
+1,1
+2,3
+3,1
+
+query
+select max(x) from (select x from a union select x from b)
+----
+3
+
+statement error
+values (2), (1) order by 1
+----
+near "order": syntax error
+
+statement error
+select 1 order by 1 union select 2
+----
+ORDER BY clause should come after UNION not before
+
+statement error
+select 1 limit 1 union all select 2
+----
+LIMIT clause should come after UNION ALL not before
+
+statement error
+select 1 union values (2) order by 1
+----
+near "order": syntax error
+
+query
+values (1) union select 2 order by 1
+----
+1
+2
+
+query
+select 1 union select 1.0
+----
+1.0
+
+query
+select 1 union select 1.0 union select 5
+----
+1.0
+5
+
+query
+select 5 union select 1 union select 1.0
+----
+1.0
+5
+
+query
+select 1 union all select 1.0 union select 7
+----
+1
+7
+
+query
+select 'A' collate nocase union select 'a' union select 'z'
+----
+'a'
+'z'
+
+query
+select 'b' union select 'A' union select 'a' collate nocase union select 'B'
+----
+'a'
+'B'
+
+query
+select 1 intersect select 1.0
+----
+1
+
+query
+select 1.0 except select 1 union select 1
+----
+1
+
+statement ok
+create table p(id integer primary key, name text collate nocase, n numeric)
+
+statement ok
+create table q(pid text, tag text, v integer)
+
+statement ok
+create table r(name text unique, k)
+
+statement ok
+insert into p values (1, 'Ann', 10), (2, 'bob', 20), (3, 'Cy', 30)
+
+statement ok
+insert into q values ('1', 'x', 10), ('2', 'y', 21), ('2.0', 'z', 20), ('4', 'w', 0), (NULL, 'n', NULL)
+
+statement ok
+insert into r values ('ann', 1), ('BOB', 2), ('cy', '3')
+
+query
+select p.name from p where p.name in (select 'ANN' union select 'x') order by 1
+----
+'Ann'
+
+query
+select r.name from r where name in (select name from p union select name from r) order by 1
+----
+'BOB'
+'ann'
+'cy'
+
+query
+select name from p union select name from r order by 1
+----
+'ann'
+'BOB'
+'cy'
+
+query
+select name from r union select name from p order by 1
+----
+'Ann'
+'BOB'
+'Cy'
+'ann'
+'bob'
+'cy'
+
+query
+select name from r union select name from p
+----
+'Ann'
+'BOB'
+'Cy'
+'ann'
+'bob'
+'cy'
+
+query
+select name from p intersect select name from r
+----
+'Ann'
+'bob'
+'Cy'
+
+query
+select name from r except select name from p
+----
+'BOB'
+'ann'
+'cy'
+
+query
+select name collate nocase from r except select name from p
+----

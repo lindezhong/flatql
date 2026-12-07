@@ -117,7 +117,7 @@ make bench LUA=5.4 TAGS=noop          # one interpreter, the cases tagged #noop
 make bench-baseline                   # keep the last benchmark results as the baseline
 make golden                           # SQLite's results: spec/golden/sqlite/, spec/sql/*.test
 make example TOPIC=basics              # run an example topic, statement by statement
-make slt                              # sqllogictest on flatql: passed / failed / skipped (~8 min)
+make slt                              # sqllogictest on flatql: passed / failed / skipped (~9 min)
 make slt SLT=deps/slt/test/select1.test   # some of its files
 make test-wine                        # the fs specs on a Windows LuaJIT under Wine (needs wine)
 make clean-deps                       # remove deps/

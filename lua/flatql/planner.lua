@@ -172,21 +172,30 @@ local function ordinal(n)
   return n .. suffix
 end
 
-local compile
+local compile, subquery, exists, in_select
 
 -- A column of a table of FROM: its value at the table's offset in the row (the tables'
 -- columns side by side, design 14.5). cx.used, when there is one, collects the tables an
--- expression reads.
-local function colref(scope, cid, cx)
+-- expression reads. With env, a column of an outer query: read from the outer row that
+-- the subquery is computed for (env.row, set by the subquery's expression).
+local function colref(scope, cid, cx, env)
   local col = scope.def.columns[cid]
   if cx and cx.used then
     cx.used[scope.index] = true
   end
   local at = scope.offset + cid
-  return {
+  local f
+  if env then
+    f = function()
+      return env.row[at]
+    end
+  else
     f = function(row)
       return row[at]
-    end,
+    end
+  end
+  return {
+    f = f,
     aff = AFFINITY[col.affinity],
     coll = col.collation and scope.realm:collation(col.collation) or nil,
     cid = cid,
@@ -199,7 +208,7 @@ end
 -- resolve.c lookupName over the tables of FROM: a name in two tables is ambiguous, unless
 -- the second joins it by USING (or NATURAL): then an INNER or LEFT JOIN takes the left
 -- table's column, a RIGHT JOIN the right one's, a FULL JOIN coalesce() of both.
-local function lookup_name(e, cx)
+local function lookup_name(e, cx, env)
   local lname = lower(e.name)
   local cnt, fj = 0, nil
   local msc, mcid ---@type table, integer
@@ -217,7 +226,7 @@ local function lookup_name(e, cx)
             cnt, fj = 0, nil -- RIGHT JOIN: the right-most table
           else
             fj = fj or {}
-            fj[#fj + 1] = { kind = "colref", src = msc.index, cid = mcid }
+            fj[#fj + 1] = { kind = "colref", scope = msc, cid = mcid, env = env }
           end
         end
         if not skip then
@@ -228,10 +237,10 @@ local function lookup_name(e, cx)
     end
   end
   if cnt == 1 then
-    return colref(msc, mcid, cx)
+    return colref(msc, mcid, cx, env)
   elseif cnt > 1 then
     if fj and #fj == cnt - 1 then
-      fj[#fj + 1] = { kind = "colref", src = msc.index, cid = mcid }
+      fj[#fj + 1] = { kind = "colref", scope = msc, cid = mcid, env = env }
       local x = compile({ kind = "call", name = "coalesce", args = fj, defer = true }, cx)
       x.name = msc.def.columns[mcid].name
       return x
@@ -244,6 +253,9 @@ end
 local function resolve_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
+    if cx.in_agg then
+      cx.agg_inner = true
+    end
     return found
   end
   if not e.table then
@@ -258,6 +270,27 @@ local function resolve_column(e, cx)
       end
       return x
     end
+  end
+  -- A column of an outer query (resolve.c lookupName goes on to pNC->pNext): the queries
+  -- in between depend on the outer row (correlated).
+  local level = cx.outer
+  while level do
+    level.env = level.env or {}
+    local x = lookup_name(e, level, level.env)
+    if x then
+      if cx.in_agg then
+        cx.agg_outer = true
+      end
+      local c = cx
+      while c ~= level do
+        c.correlated = true
+        c = c.outer
+      end
+      return x
+    end
+    level = level.outer
+  end
+  if not e.table then
     -- A double-quoted name that is no column is a string (DQS, SQLite's default).
     if e.quoted == '"' then
       return const(e.name)
@@ -522,12 +555,19 @@ local function call(e, cx)
     if e.distinct and n ~= 1 then
       E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
     end
-    cx.in_agg = true
+    cx.in_agg, cx.agg_inner, cx.agg_outer = true, false, false
     local args = {}
     for i = 1, n do
       args[i] = compile(e.args[i], cx)
     end
     cx.in_agg = false
+    if cx.agg_outer and not cx.agg_inner then
+      -- SQLite makes it an aggregate of the outer query (resolve.c NC_MinMaxAgg, pNC->nRef).
+      E.raise(
+        "UNSUPPORTED",
+        "an aggregate of an outer query's columns is not supported yet (phase 3)"
+      )
+    end
     local slots = cx.agg.slots
     local k = #slots + 1
     local coll = args[1] and args[1].coll
@@ -700,6 +740,9 @@ local function case(e, cx)
 end
 
 local function inlist(e, cx)
+  if e.select or e.table then
+    return in_select(e, cx)
+  end
   local ls = vector_items(e.expr, cx)
   if ls then
     -- (a, b) IN ((1, 2), (3, 4)): the equalities joined by OR.
@@ -758,6 +801,159 @@ local function inlist(e, cx)
   return fold(r, r.f)
 end
 
+-- Subqueries -------------------------------------------------------------------------
+
+-- A subquery's rows for the statement being run: computed once when they do not depend on
+-- an outer row (vdbe.c OP_Once), else each time. max: the rows needed (nil: all).
+local function rows_of(cx, plan, max)
+  if plan.correlated then
+    return function()
+      return plan.run(max)
+    end
+  end
+  local session = cx.session
+  local at, rows
+  return function()
+    local r = session.runs
+    if rows == nil or at ~= r then
+      rows, at = plan.run(max), r
+    end
+    return rows
+  end
+end
+
+-- get() computed for a row of the query the subquery is in: the subquery's columns of
+-- outer queries read it as env.row.
+local function for_row(cx, get)
+  cx.env = cx.env or {}
+  local env = cx.env
+  return function(row)
+    local saved = env.row
+    env.row = row
+    local rows = get()
+    env.row = saved
+    return rows
+  end
+end
+
+-- (SELECT ...): its first row's value, NULL without rows; the affinity of its column
+-- (expr.c sqlite3ExprAffinity, TK_SELECT), no collation.
+function subquery(e, cx)
+  local plan = M.select(cx.session, e.select, cx.param, cx)
+  if #plan.names ~= 1 then
+    E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
+  end
+  local get = for_row(cx, rows_of(cx, plan, 1))
+  return {
+    f = function(row)
+      local r = get(row)[1]
+      if r then
+        return r[1]
+      end
+      return NULL
+    end,
+    aff = plan.last[1].aff,
+  }
+end
+
+-- EXISTS (SELECT ...): 1 when it has a row, else 0.
+function exists(e, cx)
+  local plan = M.select(cx.session, e.select, cx.param, cx)
+  local get = for_row(cx, rows_of(cx, plan, 1))
+  return {
+    f = function(row)
+      return #get(row) > 0 and 1 or 0
+    end,
+  }
+end
+
+-- x IN (SELECT ...) and x IN table (expr.c sqlite3ExprCodeIN): 1 when a row equals x, else
+-- NULL when x is NULL or a row compared NULL, else 0; 0 without rows. Each column compares
+-- with the affinity of x and the column (exprINAffinity) and their collation; a single
+-- column is a hash set, built once while the rows do not change.
+function in_select(e, cx)
+  local sel = e.select
+    or {
+      kind = "select",
+      columns = { { star = true } },
+      from = { { schema = e.table.schema, name = e.table.name } },
+    }
+  local plan = M.select(cx.session, sel, cx.param, cx)
+  local lhs = vector_items(e.expr, cx) or { compile(e.expr, cx) }
+  local n = #lhs
+  if #plan.names ~= n then
+    E.raise("ERROR", "sub-select returns %d columns - expected %d", #plan.names, n)
+  end
+  local affs, cmps, keyfns, lfs = {}, {}, {}, {}
+  for i = 1, n do
+    local m = plan.last[i]
+    affs[i] = compare_affinity(lhs[i].aff, m.aff)
+    local coll = collation(lhs[i], m)
+    cmps[i] = cmpfn(coll)
+    keyfns[i] = coll and coll.key or false
+    lfs[i] = lhs[i].f
+  end
+  local get = for_row(cx, rows_of(cx, plan))
+  local neg = e.negated
+  local yes, no = neg and 0 or 1, neg and 1 or 0
+  local last_rows, set, has_null
+  local lv = {}
+  return {
+    f = function(row)
+      for i = 1, n do
+        lv[i] = lfs[i](row)
+      end
+      local rows = get(row)
+      if #rows == 0 then
+        return no
+      end
+      if n == 1 then
+        local v = (apply(affs[1], lv[1], NULL))
+        if v == NULL then
+          return NULL
+        end
+        if rows ~= last_rows then
+          set, has_null = {}, false
+          for _, r in ipairs(rows) do
+            local w = (apply(affs[1], r[1], NULL))
+            if w == NULL then
+              has_null = true
+            else
+              set[T.tuple_key({ w }, 1, keyfns)] = true
+            end
+          end
+          last_rows = rows
+        end
+        if set[T.tuple_key({ v }, 1, keyfns)] then
+          return yes
+        end
+        return has_null and NULL or no
+      end
+      local null = false
+      for _, r in ipairs(rows) do
+        local eq, nul = true, false
+        for i = 1, n do
+          local a, b = lv[i], r[i]
+          if a == NULL or b == NULL then
+            nul = true
+          else
+            a, b = apply(affs[i], a, b)
+            if compare(a, b, cmps[i]) ~= 0 then
+              eq = false
+              break
+            end
+          end
+        end
+        if eq and not nul then
+          return yes
+        end
+        null = null or eq
+      end
+      return null and NULL or no
+    end,
+  }
+end
+
 function compile(e, cx)
   local k = e.kind
   if k == "compiled" then
@@ -789,7 +985,11 @@ function compile(e, cx)
   elseif k == "column" then
     return resolve_column(e, cx)
   elseif k == "colref" then
-    return colref(cx.scopes[e.src or 1], e.cid, cx)
+    return colref(e.scope or cx.scopes[e.src or 1], e.cid, cx, e.env)
+  elseif k == "subquery" then
+    return subquery(e, cx)
+  elseif k == "exists" then
+    return exists(e, cx)
   elseif k == "unary" then
     local x = compile(e.expr, cx)
     local f = x.f
@@ -1052,13 +1252,24 @@ function M.value(e, cx)
   return compile(e, cx).f({})
 end
 
----The rows an index can give for a WHERE, instead of a scan (design 14.4): a conjunct
----`column = constant` on the only column of a UNIQUE index (the PRIMARY KEY included),
----with the comparison's affinity and collation those of the index. nil when none applies.
----@return table[]? rows
-function M.lookup(where, cx, store)
+---How an index can give the rows for a WHERE, instead of a scan (design 14.4): a conjunct
+---`column = value` on the only column of a UNIQUE index (the PRIMARY KEY included), with
+---the comparison's affinity and collation those of the index, where the value reads no
+---column of this query (a constant, a parameter, a column of an outer query). Chosen when
+---the statement is planned; the function gives the rows when it runs. nil when none
+---applies.
+---@return (fun(): table[])?
+function M.lookup_plan(where, cx, store)
   if not where or not store or #store.idx == 0 then
     return nil
+  end
+  local function side(e)
+    local saved = cx.used
+    cx.used = {}
+    local x = compile(e, cx)
+    local free = next(cx.used) == nil
+    cx.used = saved
+    return x, free
   end
   local function try(e)
     if e.kind == "binary" and e.op == "AND" then
@@ -1067,28 +1278,39 @@ function M.lookup(where, cx, store)
     if e.kind ~= "binary" or e.op ~= "=" then
       return nil
     end
-    local l, r = compile(e.left, cx), compile(e.right, cx)
-    if r.cid and l.const then
-      l, r = r, l
+    local l, lfree = side(e.left)
+    local r, rfree = side(e.right)
+    -- The comparison's collation and affinity, from its sides as written.
+    local coll, aff = collation(l, r), compare_affinity(l.aff, r.aff)
+    if r.cid and not rfree and lfree then
+      l, r, lfree, rfree = r, l, rfree, lfree
     end
-    if not (l.cid and r.const) then
+    if not (l.cid and not lfree and rfree) then
       return nil
     end
-    local coll = collation(l, r)
     local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
     for _, ix in ipairs(store.idx) do
       if #ix.cols == 1 and ix.cols[1] == l.cid and ix.keyfns[1] == keyfn then
-        local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
-        if v == NULL then
-          return {}
+        local rf = r.f
+        return function()
+          local _, v = apply(aff, NULL, rf({}))
+          if v == NULL then
+            return {}
+          end
+          return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
         end
-        local row = ix.map[T.tuple_key({ v }, 1, ix.keyfns)]
-        return { row }
       end
     end
     return nil
   end
   return try(where)
+end
+
+---The rows an index gives for a WHERE now (lookup_plan), or nil.
+---@return table[]? rows
+function M.lookup(where, cx, store)
+  local get = M.lookup_plan(where, cx, store)
+  return get and get()
 end
 
 -- SELECT -----------------------------------------------------------------------------
@@ -1134,18 +1356,72 @@ local function limit_value(e, cx)
   E.raise("MISMATCH", "datatype mismatch")
 end
 
----Plan a SELECT: the names of its columns and a function giving its rows (arrays).
----@param session table { dbs, realm }
----@param s table the select statement
----@param param fun(e: table): flatql.Value
----@return table plan { names, run }
-function M.select(session, s, param)
+-- A FROM subquery's columns as a table's (select.c sqlite3ColumnsFromExprList,
+-- sqlite3SubqueryColumnTypes): its result names, a TRUE / FALSE name as columnN, a name
+-- seen before made unique with ":N"; each column's affinity (none when its expression
+-- has none) and collation.
+local AFF_NAME = { numeric = "NUMERIC", text = "TEXT", json = "JSON", blob = "BLOB" }
+local function subquery_def(plan, alias, k)
+  local columns, by_name = {}, {}
+  for i, name in ipairs(plan.names) do
+    local nm = name
+    local l = lower(nm)
+    if l == "true" or l == "false" then
+      nm = "column" .. i
+    end
+    local cnt = 0
+    while by_name[lower(nm)] do
+      cnt = cnt + 1
+      nm = (nm:gsub(":%d+$", "")) .. ":" .. cnt
+    end
+    local m = plan.cols[i]
+    columns[i] = {
+      name = nm,
+      affinity = AFF_NAME[m.aff],
+      collation = m.coll and m.coll.name or nil,
+    }
+    by_name[lower(nm)] = i
+  end
+  return { name = alias or ("(subquery-%d)"):format(k), columns = columns, by_name = by_name }
+end
+
+-- What a plan tells of its columns: affinity, collation and whether it is a column (whose
+-- collation is BINARY at least), for comparisons with it (IN, FROM subqueries).
+local function column_meta(x)
+  return {
+    aff = x.aff,
+    coll = x.coll,
+    column = x.column,
+    explicit = x.explicit,
+    cid = x.cid,
+    src = x.src,
+  }
+end
+
+-- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
+-- belong to the compound it is part of).
+local function select_core(session, s, param, outer, whole)
   local rlm = session.realm
   local cx = M.context(session, nil, param)
+  cx.outer = outer
   local scopes = cx.scopes
   local ncols = 0
+  local subs = {}
   for k, f in ipairs(s.from or {}) do
-    local schema, def, store = session.dbs:find(f.schema, f.name)
+    local schema, def, store
+    if f.select then
+      -- A subquery in FROM: its rows when the statement runs (it sees the queries outside
+      -- this one, not this one's tables).
+      local plan = M.select(session, f.select, param, outer)
+      def = subquery_def(plan, f.alias, k)
+      store = { idx = {}, rows = {} }
+      subs[#subs + 1] = { store = store, get = rows_of(cx, plan) }
+      if plan.correlated then
+        cx.correlated = true
+      end
+    else
+      schema, def, store = session.dbs:find(f.schema, f.name)
+    end
     scopes[k] = {
       def = def,
       schema = schema,
@@ -1272,7 +1548,7 @@ function M.select(session, s, param)
   -- ORDER BY: result column numbers, aliases (first), expressions.
   local terms, keys = {}, {}
   cx.clause = "order"
-  for i, o in ipairs(s.order_by or {}) do
+  for i, o in ipairs(whole and s.order_by or {}) do
     local e = o.expr
     local t = { desc = o.desc == true }
     if o.nulls then
@@ -1310,14 +1586,15 @@ function M.select(session, s, param)
   end
 
   local lcx = M.context(session, nil, param)
-  local limit = s.limit and limit_value(s.limit, lcx)
-  local offset = s.offset and limit_value(s.offset, lcx) or 0
+  local limit = whole and s.limit and limit_value(s.limit, lcx)
+  local offset = whole and s.offset and limit_value(s.offset, lcx) or 0
   if offset < 0 then
     offset = 0
   end
   if limit and limit < 0 then
     limit = nil ---@diagnostic disable-line: cast-local-type
   end
+  local lookup = scope and not joined and #subs == 0 and M.lookup_plan(s.where, cx, scope.store)
 
   local ncol = #cols
   local fs = {}
@@ -1346,20 +1623,28 @@ function M.select(session, s, param)
   end
 
   local function source()
+    for _, sb in ipairs(subs) do
+      sb.store.rows = sb.get()
+    end
     if not scope then
       return { {} }
     elseif joined then
       return joined()
     end
-    return M.lookup(s.where, cx, scope.store) or scope.store.rows
+    return lookup and lookup() or scope.store.rows
   end
 
-  local function run()
+  -- max: the rows the caller needs at most (EXISTS and a scalar subquery need one).
+  local function run(max)
     local out = {}
     local rows = source()
+    local lim = limit
+    if max and (not lim or max < lim) then
+      lim = max
+    end
     if not is_agg then
       -- Stop early when nothing reorders or removes rows.
-      local stop = (#terms == 0 and not s.distinct and limit) and (limit + offset) or nil
+      local stop = (#terms == 0 and not s.distinct and lim) and (lim + offset) or nil
       for _, row in ipairs(rows) do
         if not where or truth(where.f(row)) then
           emit(out, row)
@@ -1496,14 +1781,324 @@ function M.select(session, s, param)
       end)
     end
     local result = {}
-    local last = limit and (offset + limit) or #out
+    local last = lim and (offset + lim) or #out
     for i = offset + 1, last < #out and last or #out do
       result[#result + 1] = out[i].vals
     end
     return result
   end
 
-  return { names = names, run = run }
+  local meta, alias_index = {}, {}
+  for i, c in ipairs(cols) do
+    meta[i] = column_meta(c.x)
+  end
+  for name, a in pairs(aliases) do
+    alias_index[name] = a.index
+  end
+  local exprs = {}
+  for i, c in ipairs(cols) do
+    exprs[i] = c.ast
+  end
+  return {
+    names = names,
+    run = run,
+    cols = meta,
+    last = meta,
+    correlated = cx.correlated,
+    cx = cx,
+    exprs = exprs,
+    aliases = alias_index,
+  }
+end
+
+-- VALUES (...), (...): columns column1, column2, ... (as SQLite names them).
+local function values_core(session, s, param, outer)
+  local cx = M.context(session, nil, param)
+  cx.outer = outer
+  local rows = {}
+  for r, list in ipairs(s.values) do
+    rows[r] = {}
+    for i, e in ipairs(list) do
+      rows[r][i] = compile(e, cx).f
+    end
+  end
+  local names, meta, aliases = {}, {}, {}
+  for i, e in ipairs(s.values[1]) do
+    names[i] = "column" .. i
+    aliases["column" .. i] = i
+    meta[i] = column_meta(compile(e, cx))
+  end
+  local n = #names
+  return {
+    names = names,
+    run = function(max)
+      local out = {}
+      for r, fs in ipairs(rows) do
+        if max and r > max then
+          break
+        end
+        local vals = {}
+        for i = 1, n do
+          vals[i] = fs[i]({})
+        end
+        out[r] = vals
+      end
+      return out
+    end,
+    cols = meta,
+    last = meta,
+    correlated = cx.correlated,
+    cx = cx,
+    exprs = s.values[1],
+    aliases = aliases,
+  }
+end
+
+-- Whether an ORDER BY term of a compound names result column j of a SELECT of it: the
+-- same expression, or the same column (select.c resolveOrderByTermToExprList).
+local function same_term(base, plan, j)
+  local dump = require("flatql.parser").dump_expr
+  local ok1, a = pcall(dump, base)
+  local ok2, b = pcall(dump, plan.exprs[j])
+  if ok1 and ok2 and a == b then
+    return true
+  end
+  if base.kind == "column" then
+    local ok, x = pcall(compile, base, plan.cx)
+    local m = plan.cols[j]
+    return ok and x.cid ~= nil and x.cid == m.cid and x.src == m.src
+  end
+  return false
+end
+
+-- A compound SELECT (select.c multiSelect), or VALUES: the SELECTs' rows combined left to
+-- right. UNION, INTERSECT and EXCEPT compare rows by each column's collation (the first
+-- SELECT's that has one, multiSelectCollSeq), keep one of equal rows as SQLite does (the
+-- first of a side; UNION: the right side's over the left's) and give their rows sorted,
+-- as SQLite's temporary index does; UNION ALL appends. ORDER BY names result
+-- columns: by number, by an alias, or as a SELECT's column expression.
+local function compound(session, s, param, outer)
+  local rlm = session.realm
+  local cores, ops = {}, {}
+  local function core(c)
+    if c.values then
+      return values_core(session, c, param, outer)
+    end
+    return select_core(session, c, param, outer, false)
+  end
+  cores[1] = core(s)
+  for k, c in ipairs(s.compound or {}) do
+    cores[k + 1] = core(c.select)
+    ops[k + 1] = c.op
+  end
+  local n = #cores[1].names
+  for k = 2, #cores do
+    if #cores[k].names ~= n then
+      if ops[k] == "union all" and s.values and s.compound[k - 1].select.values then
+        E.raise("ERROR", "all VALUES must have the same number of terms")
+      end
+      E.raise(
+        "ERROR",
+        "SELECTs to the left and right of %s do not have the same number of result columns",
+        ops[k]:upper()
+      )
+    end
+  end
+
+  -- Each column's collation and affinity: the first SELECT's that has one.
+  local meta, keyfns, sorted = {}, {}, {}
+  local correlated = false
+  for _, c in ipairs(cores) do
+    correlated = correlated or c.correlated or false
+  end
+  for i = 1, n do
+    local m = { column = nil }
+    for _, c in ipairs(cores) do
+      local cm = c.cols[i]
+      if cm.coll or cm.column or cm.explicit then
+        m.coll, m.column = cm.coll, true
+        break
+      end
+    end
+    for _, c in ipairs(cores) do
+      if c.cols[i].aff then
+        m.aff = c.cols[i].aff
+        break
+      end
+    end
+    meta[i] = m
+    keyfns[i] = m.coll and m.coll.key or false
+    sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true }
+  end
+  local by_all = order_compare(sorted)
+
+  -- ORDER BY (select.c resolveCompoundOrderBy).
+  local terms = {}
+  for i, o in ipairs(s.order_by or {}) do
+    local e = o.expr
+    local base = e.kind == "collate" and e.expr or e
+    local col
+    if base.kind == "literal" and type(base.value) == "number" then
+      if base.value < 1 or base.value > n then
+        E.raise(
+          "ERROR",
+          "%s ORDER BY term out of range - should be between 1 and %d",
+          ordinal(i),
+          n
+        )
+      end
+      col = base.value
+    else
+      for _, c in ipairs(cores) do
+        if base.kind == "column" and not base.table then
+          col = c.aliases[lower(base.name)]
+        end
+        for j = 1, n do
+          if col then
+            break
+          end
+          if same_term(base, c, j) then
+            col = j
+          end
+        end
+        if col then
+          break
+        end
+      end
+    end
+    if not col then
+      E.raise("ERROR", "%s ORDER BY term does not match any column in the result set", ordinal(i))
+    end
+    local coll = meta[col].coll
+    if e.kind == "collate" then
+      coll = rlm:collation(e.collation)
+    end
+    local desc = o.desc == true
+    local nulls_first = not desc
+    if o.nulls then
+      nulls_first = o.nulls == "first"
+    end
+    terms[i] = { col = col, cmp = cmpfn(coll), desc = desc, nulls_first = nulls_first }
+  end
+  local by_terms = order_compare(terms)
+
+  local lcx = M.context(session, nil, param)
+  local limit = s.limit and limit_value(s.limit, lcx)
+  local offset = s.offset and limit_value(s.offset, lcx) or 0
+  if offset < 0 then
+    offset = 0
+  end
+  if limit and limit < 0 then
+    limit = nil ---@diagnostic disable-line: cast-local-type
+  end
+
+  local function key(r)
+    return T.tuple_key(r, n, keyfns)
+  end
+  local function run(max)
+    local acc = {}
+    for i, r in ipairs(cores[1].run()) do
+      acc[i] = r
+    end
+    for k = 2, #cores do
+      local rows, op = cores[k].run(), ops[k]
+      if op == "union all" then
+        for _, r in ipairs(rows) do
+          acc[#acc + 1] = r
+        end
+      else
+        local seen, out = {}, {}
+        if op == "union" then
+          -- Each side keeps the first of its equal rows; the right side's replaces the
+          -- left's (SQLite's temporary index overwrites an equal key).
+          local at = {}
+          for _, r in ipairs(acc) do
+            local kk = key(r)
+            if not at[kk] then
+              out[#out + 1] = r
+              at[kk] = #out
+            end
+          end
+          for _, r in ipairs(rows) do
+            local kk = key(r)
+            if not seen[kk] then
+              seen[kk] = true
+              if at[kk] then
+                out[at[kk]] = r
+              else
+                out[#out + 1] = r
+                at[kk] = #out
+              end
+            end
+          end
+        else
+          local right = {}
+          for _, r in ipairs(rows) do
+            right[key(r)] = true
+          end
+          local want = op == "intersect"
+          for _, r in ipairs(acc) do
+            local kk = key(r)
+            if not seen[kk] and (right[kk] or false) == want then
+              seen[kk] = true
+              out[#out + 1] = r
+            end
+          end
+        end
+        sort.sort(out, by_all)
+        acc = out
+      end
+    end
+    if #terms > 0 then
+      local keyed = {}
+      for i, r in ipairs(acc) do
+        local kv = {}
+        for t, term in ipairs(terms) do
+          kv[t] = r[term.col]
+        end
+        keyed[i] = { r = r, k = kv }
+      end
+      sort.sort(keyed, function(a, b)
+        return by_terms(a.k, b.k)
+      end)
+      for i, x in ipairs(keyed) do
+        acc[i] = x.r
+      end
+    end
+    local lim = limit
+    if max and (not lim or max < lim) then
+      lim = max
+    end
+    local result = {}
+    local last = lim and (offset + lim) or #acc
+    for i = offset + 1, last < #acc and last or #acc do
+      result[#result + 1] = acc[i]
+    end
+    return result
+  end
+
+  return {
+    names = cores[1].names,
+    run = run,
+    cols = meta,
+    last = cores[#cores].cols,
+    correlated = correlated,
+  }
+end
+
+---Plan a SELECT (a compound one, VALUES): the names of its columns, a function giving its
+---rows (arrays of values), what comparisons need of its columns (cols; last: of the last
+---SELECT, as a subquery's value is compared) and whether it reads an outer query's row.
+---@param session table { dbs, realm }
+---@param s table the select statement
+---@param param fun(e: table): flatql.Value
+---@param outer table? the context of the query it is a subquery of
+---@return table plan { names, run, cols, last, correlated }
+function M.select(session, s, param, outer)
+  if not s.compound and not s.values then
+    return select_core(session, s, param, outer, true)
+  end
+  return compound(session, s, param, outer)
 end
 
 return M

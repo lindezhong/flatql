@@ -17,9 +17,11 @@ DROP TABLE [IF EXISTS] [db.]name
 
 INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
 
-SELECT [DISTINCT] columns [FROM tables] [WHERE ...]
-  [GROUP BY ... [HAVING ...]] [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...]
-  [LIMIT n [OFFSET m]]            -- or LIMIT m, n
+SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
+  [UNION [ALL] | INTERSECT | EXCEPT  SELECT ... | VALUES ...]...
+  [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
+
+VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 UPDATE [db.]table [[AS] alias] SET column = expr, ... [WHERE ...]
 
@@ -27,7 +29,8 @@ DELETE FROM [db.]table [[AS] alias] [WHERE ...]
 
 USE database
 
-tables:  [db.]table [[AS] alias] [join [db.]table [[AS] alias] [ON expr | USING (columns)]]...
+tables:  table [join table [ON expr | USING (columns)]]...
+table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 ```
 
@@ -57,17 +60,52 @@ Tables are joined one at a time. With only inner joins, the next is the first ta
 FROM order that an `=` ties to the tables joined so far (so `FROM a, b, c WHERE a.x =
 c.x AND c.y = b.y` joins c before b, never making all pairs of a and b); with an outer
 join, FROM's order. An `=` between the tables joined so far and the next one, in `ON`,
-`USING` or `WHERE`, is a hash join: the rows of the next table are hashed once (or found through its
-`PRIMARY KEY` or `UNIQUE` index when the key is that column), with the comparison's
-affinity and collation. Other conditions are checked on each pair of rows; a condition
-on one table alone filters its rows before the join.
+`USING` or `WHERE`, is a hash join: the rows of the next table are hashed once (or
+found through its `PRIMARY KEY` or `UNIQUE` index when the key is that column), with the
+comparison's affinity and collation. Other conditions are checked on each pair of rows;
+a condition on one table alone filters its rows before the join.
+
+### Subqueries
+
+```sql
+SELECT name, (SELECT count(*) FROM orders o WHERE o.customer_id = c.id) FROM customers c
+SELECT * FROM t WHERE x IN (SELECT y FROM u)        -- also (a, b) IN (SELECT ...), x IN u
+SELECT * FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.k = t.k)
+SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
+```
+
+- A subquery may use the columns of the queries around it (a correlated subquery); it is
+  then computed for each of their rows, else once per statement.
+- `(SELECT ...)` is its first row's value, `NULL` without rows; it must have one column.
+  `EXISTS` is 1 when there is a row. `x IN (SELECT ...)` is 1 when a row equals `x`,
+  `NULL` when none does but one compared `NULL` (or `x` is `NULL`), else 0; it compares
+  as `x = y` (affinity, then `x`'s collation, else the subquery column's).
+- A subquery in `FROM` is a table: its columns are the result names (`:1`, `:2`
+  appended to a name seen before), with the affinity of their expression (a column's,
+  a `CAST`'s; none for others) and collation.
+- `x = (SELECT ...)` with a column of a `PRIMARY KEY` or `UNIQUE` index finds the row
+  through it, as `x = constant` does; a correlated subquery does so for each outer row.
+- Not yet: an aggregate of only an outer query's columns (`(SELECT count(t.x) FROM u)`,
+  which SQLite counts in the outer query) is refused with `UNSUPPORTED`; a subquery of
+  several columns compared as a row value (`(a, b) = (SELECT x, y ...)`) is an error.
+
+### Compound queries
+
+`UNION ALL` appends the rows; `UNION`, `INTERSECT` and `EXCEPT` remove equal rows and
+give the rest sorted (as SQLite's temporary index does), each column compared with the
+collation of the first `SELECT` that has one. Every `SELECT` has the same number of
+columns; the names are the first one's. `ORDER BY` and `LIMIT` come last and apply to
+the whole; `ORDER BY` names a result column by number, alias or expression. Of equal
+rows with different values (`1` and `1.0`; `'A'` and `'a'` under `NOCASE`), each side
+keeps its first, and `UNION` the right side's, as SQLite does.
 
 ## Expressions
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`, `IS [NOT] NULL`,
-`ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE ...
+`ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list | SELECT ... | table)`,
+`[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ...
 [ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), and calls of the
@@ -154,8 +192,7 @@ accepted and changes nothing).
 
 ## Not yet
 
-Subqueries (in `FROM` too, so parenthesized joins), compound queries, explicit
-transactions (`BEGIN`),
+Parenthesized joins (`FROM (a JOIN b)`), explicit transactions (`BEGIN`),
 `ATTACH`, views, `CHECK` and foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
 `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
 `UNSUPPORTED`, the message naming the phase that brings them.

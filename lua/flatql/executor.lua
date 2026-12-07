@@ -423,6 +423,8 @@ end
 function M.run(session, s, param)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
+  -- A subquery that reads no outer row is computed once per statement (planner rows_of).
+  session.runs = (session.runs or 0) + 1
   local journal = session.journal
   if journal.depth == 0 then
     session.dbs:begin()

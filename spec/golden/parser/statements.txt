@@ -105,3 +105,36 @@
   (join comma c)
   (join inner d (on 1))
   (join left e (using k)))
+-- SELECT (SELECT max(x) FROM u WHERE u.k = t.k), EXISTS (SELECT 1), NOT EXISTS (SELECT 2)
+(select
+  (column (select (column (max (col x))) (from u) (where (= (col u.k) (col t.k)))))
+  (column (exists (select (column 1))))
+  (column (NOT (exists (select (column 2))))))
+-- SELECT * FROM t WHERE a IN (SELECT b FROM u) AND (a, b) NOT IN v AND c IN main.w
+(select
+  (*)
+  (from t)
+  (where (AND (AND (in (col a) (select (column (col b)) (from u))) (not-in (row (col a) (col b)) v)) (in (col c) main.w))))
+-- SELECT * FROM (SELECT 1 AS a) AS s, (VALUES (1, 2), (3, 4)) v
+(select
+  (*)
+  (from (select (column 1 as a)) as s)
+  (join comma (select (values 1 2) (values 3 4)) as v))
+-- SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2
+(select
+  (column (col a))
+  (from t)
+  (union-all (select (column (col b)) (from u)))
+  (intersect (select (values 1)))
+  (except (select (column 2))))
+-- SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3
+(select
+  (column (col a))
+  (from t)
+  (union (select (column (col b)) (from u)))
+  (order-by 1 desc)
+  (limit 3))
+-- VALUES (1, 'a'), (2, 'b')
+(select
+  (values 1 'a')
+  (values 2 'b'))

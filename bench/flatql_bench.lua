@@ -10,6 +10,8 @@
 --   join: hash / index / left / nested loop   three tables of 10k rows in :memory:,
 --                      joined on a plain column (a hash), on an INTEGER PRIMARY KEY (its
 --                      index), by LEFT JOIN; 300 x 300 rows on `<` (no key)
+--   subquery: correlated / IN / union   10k rows: a scalar subquery and EXISTS per row
+--                      through a PRIMARY KEY, IN (SELECT ...) as a hash set, UNION of two
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -185,8 +187,8 @@ for _, size in ipairs(SIZES) do
   end
 end
 
-describe("joins #join", function()
-  it("hash, index, left and nested loop joins", function()
+describe("joins and subqueries #join", function()
+  it("joins, subqueries and a compound", function()
     local db = assert(flatql.open(":memory:"))
     assert(db:exec([[
       CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER, v INTEGER);
@@ -211,6 +213,18 @@ describe("joins #join", function()
     end, opts)
     measure("join 300: nested loop", function()
       first(db, "SELECT count(*) FROM a JOIN b ON a.id < b.id WHERE a.id <= 300 AND b.id <= 300")
+    end, opts)
+    measure("subquery 10k: correlated scalar", function()
+      first(db, "SELECT count((SELECT c.name FROM c WHERE c.id = a.b_id)) FROM a")
+    end, opts)
+    measure("subquery 10k: correlated EXISTS", function()
+      first(db, "SELECT count(*) FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.id = a.b_id)")
+    end, opts)
+    measure("subquery 10k: IN (SELECT)", function()
+      first(db, "SELECT count(*) FROM a WHERE v IN (SELECT v FROM c)")
+    end, opts)
+    measure("compound 10k: UNION", function()
+      first(db, "SELECT count(*) FROM (SELECT v FROM a UNION SELECT v FROM b)")
     end, opts)
   end)
 end)

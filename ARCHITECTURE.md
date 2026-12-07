@@ -30,7 +30,8 @@ unless the [Status](#status) table says so.
 | Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY`; `printf`, `quote`, `iif`, `concat`, ...; dates and times | P2 | done |
 | JSON: `->`, `->>`, the `json_*` functions and aggregates | P2 | done |
 | Joins: INNER, LEFT, RIGHT, FULL, CROSS, NATURAL, USING; hash joins | P2 | done |
-| Subqueries, compound queries, views, CHECK | P2 | planned |
+| Subqueries (correlated, in FROM), compound queries, VALUES | P2 | done |
+| Views, CHECK | P2 | planned |
 | Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
@@ -193,7 +194,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax of later phases (subqueries, compound queries, bitwise
+- Syntax of later phases (parenthesized joins, bitwise
   operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
@@ -224,6 +225,18 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   first, the rest is checked on each pair in a scratch row. An inner join's ON is WHERE
   unless a RIGHT or FULL JOIN is in the FROM, and no WHERE term moves before a RIGHT or
   FULL JOIN (it would change which rows have no match).
+- Subqueries: a plan (`M.select`) compiled inside its outer query's context
+  (`cx.outer`). A name not found in the query's tables is looked up in the outer ones; it
+  reads the outer row from `env.row`, which the subquery's expression sets before it runs
+  the plan, and marks the queries in between correlated. A plan that is not correlated
+  runs once per statement (`session.runs`, as `OP_Once`); an index lookup is chosen when
+  the plan is made and its value (a constant, a parameter, an outer column) computed
+  each run. `IN (SELECT ...)` of one column is a hash set; a FROM subquery is a scope
+  whose store's rows are the plan's, filled when the query runs.
+- Compound queries combine the plans of their SELECTs (`compound`): UNION / INTERSECT /
+  EXCEPT by `tuple_key` with the first SELECT's collations, the result sorted as
+  SQLite's temporary index gives it; ORDER BY resolves to result columns as
+  `resolveCompoundOrderBy`.
 
 DML changes the tables in memory and pushes an undo for each change on the session's
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed
@@ -673,7 +686,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   go to `deps/slt/report.txt`. `scripts/slt.lua`, LuaJIT only (`scripts/md5.lua` uses
   its `bit` library for the hashed results). At milestone 3: 5,034,816 passed, 0 failed,
   890,473 skipped, 14,590 tainted, in about 6 minutes; with joins (phase 2a N3):
-  5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes.
+  5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes; with
+  subqueries and compound queries (N4): 5,851,241 passed, 0 failed, 64,328 skipped, 24,310
+  tainted (the new ones query views, which come with N5), in about 9 minutes.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

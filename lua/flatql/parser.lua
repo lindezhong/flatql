@@ -4,12 +4,16 @@
 -- and refused with UNSUPPORTED, naming the phase that brings it.
 --
 -- Statements (every one has .sql, its text, and .pos / .line):
---   { kind = "select", distinct, columns, from, where, group_by, having, order_by,
---     limit, offset }
+--   { kind = "select", distinct, columns | values, from, where, group_by, having,
+--     compound, order_by, limit, offset }
 --       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
---       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? }, the
---         second on with join = ","|"inner"|"cross"|"left"|"right"|"full", natural,
---         on = expr?, using = { names }?;  order_by: { { expr, desc, nulls } }
+--       values: { { exprs }, ... } (VALUES in place of SELECT columns FROM ...)
+--       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? } or
+--         { select, alias? }, the second on with join = ","|"inner"|"cross"|"left"|
+--         "right"|"full", natural, on = expr?, using = { names }?
+--       compound: { { op = "union"|"union all"|"intersect"|"except", select }, ... }, the
+--         selects after the first (without ORDER BY / LIMIT, which apply to the whole)
+--       order_by: { { expr, desc, nulls } }
 --   { kind = "insert", schema?, table, columns?, rows? | select? | default_values }
 --   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
 --   { kind = "delete", schema?, table, alias?, where? }
@@ -27,6 +31,8 @@
 --   between { expr, low, high, negated }          inlist { expr, list, negated }
 --   like { op, expr, pattern, escape?, negated }   collate { expr, collation }
 --   call { name, args, distinct, star }
+--   subquery { select }   exists { select }   inlist { expr, list | select | table,
+--                                                     negated }
 local M = {}
 
 local E = require("flatql.error")
@@ -91,7 +97,6 @@ local LATER_STATEMENTS = {
   ANALYZE = { "ANALYZE", 3 },
   EXPLAIN = { "EXPLAIN", 3 },
   REPLACE = { "REPLACE INTO", 3 },
-  VALUES = { "VALUES as a statement", 2 },
 }
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
@@ -306,8 +311,12 @@ function M.parse(sql, file)
     elseif t.type == "op" then
       if t.value == "(" then
         i = i + 1
-        if is_kw("SELECT") or is_kw("WITH") or is_kw("VALUES") then
-          later(peek(), "subqueries", 2)
+        if is_kw("WITH") then
+          later(peek(), "WITH (common table expressions)", 3)
+        elseif is_kw("SELECT") or is_kw("VALUES") then
+          local sub = parse_select()
+          expect_op(")")
+          return { kind = "subquery", select = sub, line = t.line, col = t.col }
         end
         local e = parse_expr()
         if accept_op(",") then
@@ -335,9 +344,6 @@ function M.parse(sql, file)
         return { kind = "literal", value = T.NULL }
       elseif kw == "NOT" then
         i = i + 1
-        if is_kw("EXISTS") then
-          later(peek(), "EXISTS", 2)
-        end
         return { kind = "unary", op = "NOT", expr = parse_expr(PREC.NOT) }
       elseif kw == "CASE" then
         -- CASE [base] WHEN x THEN y ... [ELSE z] END (parse.y: CASE case_operand ...).
@@ -367,8 +373,14 @@ function M.parse(sql, file)
         end
         expect_op(")")
         return { kind = "cast", expr = e, type = ty, line = t.line, col = t.col }
-      elseif kw == "EXISTS" then
-        later(t, "EXISTS", 2)
+      elseif kw == "EXISTS" and is_op("(", 1) then
+        i = i + 2
+        if is_kw("WITH") then
+          later(peek(), "WITH (common table expressions)", 3)
+        end
+        local sub = parse_select()
+        expect_op(")")
+        return { kind = "exists", select = sub, line = t.line, col = t.col }
       elseif kw == "RAISE" then
         later(t, "RAISE (triggers)", 3)
       elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
@@ -399,14 +411,27 @@ function M.parse(sql, file)
     syntax(t)
   end
 
-  -- x [NOT] IN ( list ): the list (a subquery or a table is phase 2).
+  -- x [NOT] IN ( list ) | ( select ) | [schema.]table
   local function in_list(left, negated)
     if not is_op("(") then
-      later(peek(), "IN with a table name", 2)
+      local schema, tname = qualified()
+      if is_op("(") then
+        later(peek(), "table-valued functions", 3)
+      end
+      return {
+        kind = "inlist",
+        expr = left,
+        table = { schema = schema, name = tname },
+        negated = negated,
+      }
     end
     i = i + 1
-    if is_kw("SELECT") or is_kw("WITH") or is_kw("VALUES") then
-      later(peek(), "subqueries", 2)
+    if is_kw("WITH") then
+      later(peek(), "WITH (common table expressions)", 3)
+    elseif is_kw("SELECT") or is_kw("VALUES") then
+      local sub = parse_select()
+      expect_op(")")
+      return { kind = "inlist", expr = left, select = sub, negated = negated }
     end
     local list = expr_list(")")
     expect_op(")")
@@ -576,12 +601,20 @@ function M.parse(sql, file)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
-      if is_op("(") then
-        later(peek(), "subqueries in FROM", 2)
-      end
-      local schema, tname = qualified()
-      if is_op("(") then
-        later(peek(), "table-valued functions", 3)
+      local schema, tname, sub
+      if accept_op("(") then
+        if is_kw("WITH") then
+          later(peek(), "WITH (common table expressions)", 3)
+        elseif not (is_kw("SELECT") or is_kw("VALUES")) then
+          later(peek(), "parenthesized joins", 3)
+        end
+        sub = parse_select()
+        expect_op(")")
+      else
+        schema, tname = qualified()
+        if is_op("(") then
+          later(peek(), "table-valued functions", 3)
+        end
       end
       local alias
       if accept_kw("AS") then
@@ -592,7 +625,7 @@ function M.parse(sql, file)
       if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
         later(peek(), "INDEXED BY", 3)
       end
-      local item = { schema = schema, name = tname, alias = alias, join = join }
+      local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       local t = peek()
       if accept_kw("ON") then
         item.on = parse_expr()
@@ -644,9 +677,23 @@ function M.parse(sql, file)
     end
   end
 
-  -- SELECT ...
-  function parse_select()
+  -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
+  local function select_core()
     local start = peek()
+    if accept_kw("VALUES") then
+      local s = { kind = "select", values = {}, line = start.line, col = start.col }
+      repeat
+        local t = peek()
+        expect_op("(")
+        local row = expr_list(")")
+        expect_op(")")
+        if #s.values > 0 and #row ~= #s.values[1] then
+          fail_at(t, "ERROR", "all VALUES must have the same number of terms")
+        end
+        s.values[#s.values + 1] = row
+      until not accept_op(",")
+      return s
+    end
     expect_kw("SELECT")
     local s = { kind = "select", distinct = false, columns = {} }
     if accept_kw("DISTINCT") then
@@ -695,8 +742,36 @@ function M.parse(sql, file)
     if is_kw("WINDOW") then
       later(peek(), "window functions", 3)
     end
-    if is_kw("UNION") or is_kw("INTERSECT") or is_kw("EXCEPT") then
-      later(peek(), "compound queries", 2)
+    s.line, s.col = start.line, start.col
+    return s
+  end
+
+  -- SELECT ... [UNION [ALL] | INTERSECT | EXCEPT SELECT ...]... [ORDER BY] [LIMIT]
+  function parse_select()
+    local start = peek()
+    if is_kw("WITH") then
+      later(start, "WITH (common table expressions)", 3)
+    end
+    local s = select_core()
+    while true do
+      local op
+      if accept_kw("UNION") then
+        op = accept_kw("ALL") and "union all" or "union"
+      elseif accept_kw("INTERSECT") then
+        op = "intersect"
+      elseif accept_kw("EXCEPT") then
+        op = "except"
+      else
+        break
+      end
+      s.compound = s.compound or {}
+      s.compound[#s.compound + 1] = { op = op, select = select_core() }
+    end
+    -- ORDER BY and LIMIT belong to the last SELECT (parse.y oneselect), so not after VALUES,
+    -- and apply to the whole compound.
+    local last = s.compound and s.compound[#s.compound].select or s
+    if last.values then
+      return s
     end
     if accept_kw("ORDER") then
       expect_kw("BY")
@@ -711,6 +786,17 @@ function M.parse(sql, file)
       else
         s.limit = a
       end
+    end
+    local t = peek()
+    if is_kw("UNION") or is_kw("INTERSECT") or is_kw("EXCEPT") then
+      local op = t.value .. (t.value == "UNION" and is_kw("ALL", 1) and " ALL" or "")
+      fail_at(
+        t,
+        "ERROR",
+        "%s clause should come after %s not before",
+        s.order_by and "ORDER BY" or "LIMIT",
+        op
+      )
     end
     s.line, s.col = start.line, start.col
     return s
@@ -1080,7 +1166,7 @@ function M.parse(sql, file)
     local t = peek()
     if t.type == "keyword" then
       local kw = t.value
-      if kw == "SELECT" then
+      if kw == "SELECT" or kw == "VALUES" then
         return parse_select()
       elseif kw == "INSERT" then
         return parse_insert()
@@ -1139,6 +1225,10 @@ local function dump_value(v)
   return tostring(v)
 end
 
+local function q(schema, name)
+  return (schema and (schema .. ".") or "") .. name
+end
+
 local dump_expr
 
 local function dump_list(list)
@@ -1183,11 +1273,19 @@ function dump_expr(e)
       dump_expr(e.high)
     )
   elseif k == "inlist" then
-    return ("(%sin %s (%s))"):format(
-      e.negated and "not-" or "",
-      dump_expr(e.expr),
-      dump_list(e.list)
-    )
+    local rhs
+    if e.select then
+      rhs = M.dump_inline(e.select)
+    elseif e.table then
+      rhs = q(e.table.schema, e.table.name)
+    else
+      rhs = "(" .. dump_list(e.list) .. ")"
+    end
+    return ("(%sin %s %s)"):format(e.negated and "not-" or "", dump_expr(e.expr), rhs)
+  elseif k == "subquery" then
+    return M.dump_inline(e.select)
+  elseif k == "exists" then
+    return "(exists " .. M.dump_inline(e.select) .. ")"
   elseif k == "like" then
     return ("(%s%s %s %s%s)"):format(
       e.negated and "not-" or "",
@@ -1231,8 +1329,11 @@ function dump_expr(e)
 end
 M.dump_expr = dump_expr
 
-local function q(schema, name)
-  return (schema and (schema .. ".") or "") .. name
+---A statement's dump on one line (a subquery inside an expression or FROM).
+---@param s table
+---@return string
+function M.dump_inline(s)
+  return (M.dump(s):gsub("\n%s*", " "))
 end
 
 ---A statement as an S-expression, one clause per line (the parser's golden files).
@@ -1246,7 +1347,10 @@ function M.dump(s)
   local k = s.kind
   if k == "select" then
     lines[1] = "(select" .. (s.distinct and " distinct" or "")
-    for _, c in ipairs(s.columns) do
+    for _, row in ipairs(s.values or {}) do
+      add("(values %s)", dump_list(row))
+    end
+    for _, c in ipairs(s.columns or {}) do
       if c.star then
         add(c.table and ("(* " .. c.table .. ")") or "(*)")
       else
@@ -1258,7 +1362,7 @@ function M.dump(s)
       if f.natural then
         parts[#parts + 1] = "natural"
       end
-      parts[#parts + 1] = q(f.schema, f.name)
+      parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
       if f.alias then
         parts[#parts + 1] = "as " .. f.alias
       end
@@ -1278,6 +1382,9 @@ function M.dump(s)
     end
     if s.having then
       add("(having %s)", dump_expr(s.having))
+    end
+    for _, c in ipairs(s.compound or {}) do
+      add("(%s %s)", (c.op:gsub(" ", "-")), M.dump_inline(c.select))
     end
     for _, o in ipairs(s.order_by or {}) do
       add(

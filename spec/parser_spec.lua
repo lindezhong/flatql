@@ -83,6 +83,12 @@ describe("parser", function()
         "SELECT * FROM a, b ON a.x = b.x JOIN c USING (x, y) CROSS JOIN d AS dd",
         "SELECT * FROM a AS x LEFT JOIN b y ON x.k = y.k NATURAL RIGHT OUTER JOIN c",
         "SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)",
+        "SELECT (SELECT max(x) FROM u WHERE u.k = t.k), EXISTS (SELECT 1), NOT EXISTS (SELECT 2)",
+        "SELECT * FROM t WHERE a IN (SELECT b FROM u) AND (a, b) NOT IN v AND c IN main.w",
+        "SELECT * FROM (SELECT 1 AS a) AS s, (VALUES (1, 2), (3, 4)) v",
+        "SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2",
+        "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3",
+        "VALUES (1, 'a'), (2, 'b')",
       })
     )
   end)
@@ -106,6 +112,19 @@ describe("parser", function()
     )
     assert.are.equal("RANGE 1:8 variable number must be between ?1 and ?32766", err("SELECT ?0"))
     assert.are.equal("ERROR 1:17 unknown join type: LEFT b", err("SELECT * FROM a LEFT b JOIN c"))
+    assert.are.equal(
+      "ERROR 1:16 all VALUES must have the same number of terms",
+      err("VALUES (1, 2), (3)")
+    )
+    assert.are.equal(
+      "ERROR 1:21 ORDER BY clause should come after UNION ALL not before",
+      err("SELECT 1 ORDER BY 1 UNION ALL SELECT 2")
+    )
+    assert.are.equal(
+      "ERROR 1:18 LIMIT clause should come after EXCEPT not before",
+      err("SELECT 1 LIMIT 1 EXCEPT SELECT 2")
+    )
+    assert.are.equal('SYNTAX 1:12 near "ORDER": syntax error', err("VALUES (2) ORDER BY 1"))
     assert.are.equal("ERROR 1:17 unknown join type: outer", err("SELECT * FROM a outer JOIN b"))
     assert.are.equal(
       "ERROR 1:17 a NATURAL join may not have an ON or USING clause",
@@ -120,11 +139,10 @@ describe("parser", function()
 
   it("refuses what later phases bring, naming the phase", function()
     local cases = {
-      { "SELECT (SELECT 1)", "subqueries is not supported yet (phase 2)" },
-      { "SELECT a IN (SELECT b FROM t)", "subqueries is not supported yet (phase 2)" },
+      { "SELECT * FROM (a JOIN b)", "parenthesized joins is not supported yet (phase 3)" },
       {
-        "SELECT a FROM t UNION SELECT b FROM u",
-        "compound queries is not supported yet (phase 2)",
+        "SELECT (WITH x AS (SELECT 1) SELECT 2)",
+        "WITH (common table expressions) is not supported yet (phase 3)",
       },
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
