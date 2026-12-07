@@ -550,7 +550,11 @@ local function call(e, cx)
     elseif cx.clause == "group" then
       E.raise("ERROR", "aggregate functions are not allowed in the GROUP BY clause")
     elseif not cx.agg then
-      E.raise("ERROR", "misuse of aggregate: %s()", e.name)
+      E.raise(
+        "ERROR",
+        cx.check and "misuse of aggregate function %s()" or "misuse of aggregate: %s()",
+        e.name
+      )
     end
     if e.distinct and n ~= 1 then
       E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
@@ -619,6 +623,12 @@ local function call(e, cx)
   end
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
+  if cx.check then
+    -- sqlite3NotPureFunc: the current time where a result must not change.
+    ctx.not_pure = function()
+      E.raise("ERROR", "non-deterministic use of %s() in a CHECK constraint", lower(e.name))
+    end
+  end
   local buf = {}
   local x = {
     f = function(row)
@@ -1247,6 +1257,61 @@ function M.default_value(session, def, cid)
   return col.default_x.f({})
 end
 
+-- What a CHECK constraint may not hold (resolve.c NC_IsCheck): subqueries, parameters.
+local function check_allowed(node)
+  local k = node.kind
+  if k == "subquery" or k == "exists" or (k == "inlist" and (node.select or node.table)) then
+    E.raise("ERROR", "subqueries prohibited in CHECK constraints")
+  elseif k == "param" then
+    E.raise("ERROR", "parameters prohibited in CHECK constraints")
+  end
+  for _, v in pairs(node) do
+    if type(v) == "table" and getmetatable(v) == nil then
+      check_allowed(v)
+    end
+  end
+end
+
+---A table's CHECK constraints, compiled once per definition: a function raising
+---`CHECK constraint failed: name` (the expression's text without a name) for a row where
+---one is false; NULL passes (insert.c sqlite3GenerateConstraintChecks). Without CHECKs,
+---nil. Also what CREATE TABLE checks of them (checks: the statement's).
+---@param session table
+---@param def table
+---@param checks table[]? { expr, sql, name } (CREATE TABLE's); else def.checks
+---@return (fun(row: table))?
+function M.checks(session, def, checks)
+  if not checks and def.check_fn ~= nil then
+    return def.check_fn or nil
+  end
+  local list = checks or def.checks or {}
+  local fns = {}
+  for i, c in ipairs(list) do
+    local e = c.expr or require("flatql.parser").parse("SELECT " .. c.sql)[1].columns[1].expr
+    check_allowed(e)
+    local cx = M.context(session, { def = def, schema = def.schema }, function()
+      return NULL
+    end)
+    cx.check = true
+    fns[i] = { f = compile(e, cx).f, name = c.name or c.sql }
+  end
+  local fn = false ---@type (fun(row: table))|false
+  if #fns > 0 then
+    fn = function(row)
+      for _, c in ipairs(fns) do
+        local v = c.f(row)
+        if v ~= NULL and T.truth(v) == false then
+          E.raise("CONSTRAINT", "CHECK constraint failed: %s", c.name)
+        end
+      end
+    end
+  end
+  if not checks then
+    def.check_fn = fn
+  end
+  return fn or nil
+end
+
 ---The value of a constant expression (LIMIT, OFFSET, VALUES, DEFAULT).
 function M.value(e, cx)
   return compile(e, cx).f({})
@@ -1361,10 +1426,10 @@ end
 -- seen before made unique with ":N"; each column's affinity (none when its expression
 -- has none) and collation.
 local AFF_NAME = { numeric = "NUMERIC", text = "TEXT", json = "JSON", blob = "BLOB" }
-local function subquery_def(plan, alias, k)
+local function subquery_def(plan, alias, k, names)
   local columns, by_name = {}, {}
   for i, name in ipairs(plan.names) do
-    local nm = name
+    local nm = names and names[i] or name
     local l = lower(nm)
     if l == "true" or l == "false" then
       nm = "column" .. i
@@ -1398,6 +1463,80 @@ local function column_meta(x)
   }
 end
 
+-- Every table a query names without a database, in db (attach.c sqlite3FixSelect: a view
+-- reads its own database's tables). Walks the whole tree: FROM, subqueries, IN table.
+local function fix_schema(node, db, seen)
+  seen = seen or {}
+  if seen[node] then
+    return
+  end
+  seen[node] = true
+  if node.from then
+    for _, f in ipairs(node.from) do
+      if not f.select and not f.schema then
+        f.schema = db
+      end
+    end
+  end
+  if node.kind == "inlist" and node.table and not node.table.schema then
+    node.table.schema = db
+  end
+  for _, v in pairs(node) do
+    if type(v) == "table" and getmetatable(v) == nil then
+      fix_schema(v, db, seen)
+    end
+  end
+end
+
+---A view's query (its select and column names), parsed once per definition; a view not
+---TEMP reads the tables of its database.
+---@param def table a view's definition
+---@return table select, string[]? columns
+function M.view_query(def)
+  if not def.query then
+    local s = require("flatql.parser").parse(def.sql)[1]
+    if def.schema ~= "temp" then
+      fix_schema(s.select, def.schema)
+    end
+    def.query, def.query_columns = s.select, s.columns
+  end
+  return def.query, def.query_columns
+end
+
+-- A view's plan (select.c, a view is a subquery in FROM). A view that names itself, at
+-- any depth, is circularly defined.
+local function view_plan(session, schema, def, param)
+  local key = schema .. "\0" .. lower(def.name)
+  local busy = session.views_busy or {}
+  session.views_busy = busy
+  if busy[key] then
+    E.raise("ERROR", "view %s is circularly defined", def.name)
+  end
+  local sel, names = M.view_query(def)
+  busy[key] = true
+  local ok, plan = pcall(M.select, session, sel, param, nil)
+  busy[key] = nil
+  if not ok then
+    error(plan, 0)
+  end
+  if names and #names ~= #plan.names then
+    E.raise("ERROR", "expected %d columns for '%s' but got %d", #names, def.name, #plan.names)
+  end
+  return plan, names
+end
+
+---A view's columns (names, affinities), as a query of it sees them.
+---@param session table
+---@param schema string
+---@param def table a view's definition
+---@return table def a definition of its columns
+function M.view_def(session, schema, def)
+  local plan, names = view_plan(session, schema, def, function()
+    return NULL
+  end)
+  return subquery_def(plan, def.name, 1, names)
+end
+
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of).
 local function select_core(session, s, param, outer, whole)
@@ -1421,6 +1560,13 @@ local function select_core(session, s, param, outer, whole)
       end
     else
       schema, def, store = session.dbs:find(f.schema, f.name)
+      if def.view then
+        -- Its query, as a subquery (it sees no query around it).
+        local plan, names = view_plan(session, schema, def, param)
+        def = subquery_def(plan, f.alias or def.name, k, names)
+        store = { idx = {}, rows = {} }
+        subs[#subs + 1] = { store = store, get = rows_of(cx, plan) }
+      end
     end
     scopes[k] = {
       def = def,

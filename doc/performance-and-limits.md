@@ -48,4 +48,4 @@ takes about twice as long:
 | memory | the tables a handle has used, about 3 to 7 times their files' size (read only; more once written to); LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
-| SQL | no views, `CHECK` or `BEGIN` yet ([SQL](sql.md)) |
+| SQL | no `BEGIN` yet ([SQL](sql.md)) |

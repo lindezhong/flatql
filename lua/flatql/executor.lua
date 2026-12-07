@@ -1,8 +1,8 @@
 -- The executor (ARCHITECTURE.md#a-statement): runs one parsed statement on a session's
 -- databases. SELECT runs the planner's plan; INSERT, UPDATE and DELETE change a table's
--- rows and indexes, checking its declared types (STRICT), NOT NULL, PRIMARY KEY and UNIQUE;
--- CREATE and DROP TABLE change the catalog. Every change pushes its undo on the session's
--- journal, so a statement that fails leaves nothing behind (txn.lua).
+-- rows and indexes, checking its declared types (STRICT), NOT NULL, CHECK, PRIMARY KEY and
+-- UNIQUE; CREATE and DROP TABLE and VIEW change the catalog. Every change pushes its undo
+-- on the session's journal, so a statement that fails leaves nothing behind (txn.lua).
 local M = {}
 
 local E = require("flatql.error")
@@ -15,7 +15,9 @@ local NULL = T.NULL
 local truth = T.truth
 
 local function writable(session, schema, def, store)
-  if store.readonly then
+  if def.view then
+    E.raise("ERROR", "cannot modify %s because it is a view", def.name)
+  elseif store.readonly then
     E.raise("ERROR", "table %s.%s may not be modified", schema, def.name)
   elseif session.dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
@@ -59,11 +61,16 @@ local function store_value(def, cid, v, session)
   return c
 end
 
-local function check_notnull(def, row)
+-- NOT NULL, then CHECK (insert.c sqlite3GenerateConstraintChecks); UNIQUE comes after.
+local function check_row(session, def, row)
   for cid, col in ipairs(def.columns) do
     if col.notnull and row[cid] == NULL then
       E.raise("CONSTRAINT", "NOT NULL constraint failed: %s.%s", def.name, col.name)
     end
+  end
+  local checks = planner.checks(session, def)
+  if checks then
+    checks(row)
   end
 end
 
@@ -100,7 +107,7 @@ local function insert_row(session, def, st, row)
   for i = 1, #def.columns do
     row[i] = store_value(def, i, row[i], session)
   end
-  check_notnull(def, row)
+  check_row(session, def, row)
   databases.add_keys(st, row)
   st.rows[#st.rows + 1] = row
   session.dbs:touch(st)
@@ -246,7 +253,7 @@ local function run_update(session, s, param)
       for _, a in ipairs(sets) do
         new[a.cid] = store_value(def, a.cid, new[a.cid], session)
       end
-      check_notnull(def, new)
+      check_row(session, def, new)
       databases.remove_keys(st, old)
       local ok, err = pcall(databases.add_keys, st, new)
       if not ok then
@@ -302,33 +309,21 @@ local function run_delete(session, s, param)
   return #removed
 end
 
+local create_schema
+
 local function run_create_table(session, s)
   local dbs = session.dbs
-  local schema
-  if s.temp then
-    if s.schema and dbs:database(s.schema) ~= "temp" then
-      E.raise("ERROR", "temporary table name must be unqualified")
-    end
-    schema = "temp"
-  elseif s.schema then
-    schema = dbs:need_database(s.schema)
-  else
-    schema = dbs.current
-  end
-  if schema == "flatql" then
-    E.raise("ERROR", "cannot create a table in the flatql database")
-  elseif dbs:readonly_schema(schema) then
-    E.raise("READONLY", "attempt to write a readonly database")
-  end
+  local schema = create_schema(session, s, "table")
   local unit = dbs.unit
   if unit.kind == "file" and schema == "main" and s.name:lower() ~= unit.table:lower() then
     E.raise("ERROR", "a database of one file has one table: %s", unit.table)
   end
-  if dbs.catalog:def(schema, s.name) then
+  local old = dbs.catalog:def(schema, s.name)
+  if old then
     if s.if_not_exists then
       return 0
     end
-    E.raise("ERROR", "table %s already exists", s.name)
+    E.raise("ERROR", "%s %s already exists", old.view and "view" or "table", s.name)
   end
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
@@ -379,14 +374,121 @@ local function run_create_table(session, s)
     end
   end
   session.journal:push(dbs.catalog:add_table(schema, s, format))
+  -- CHECKs name the table's columns, hold no subquery or parameter.
+  planner.checks(session, assert(dbs.catalog:def(schema, s.name)), s.checks)
   if file then
     -- Read the adopted file under its new declaration now: data that does not fit fails
-    -- this statement.
+    -- this statement, CHECKs too.
     local undo = dbs:drop_cached(schema, s.name)
     session.journal:push(undo)
-    dbs:find(schema, s.name)
+    local _, d, st = dbs:find(schema, s.name)
+    local checks = planner.checks(session, d)
+    if checks then
+      for _, row in ipairs(st.rows) do
+        checks(row)
+      end
+    end
   end
   return 0
+end
+
+-- The database of a CREATE (TABLE or VIEW): temp, the one named, else the current one.
+function create_schema(session, s, what)
+  local dbs = session.dbs
+  local schema
+  if s.temp then
+    if s.schema and dbs:database(s.schema) ~= "temp" then
+      E.raise("ERROR", "temporary %s name must be unqualified", what)
+    end
+    schema = "temp"
+  elseif s.schema then
+    schema = dbs:need_database(s.schema)
+  else
+    schema = dbs.current
+  end
+  if schema == "flatql" then
+    E.raise("ERROR", "cannot create a %s in the flatql database", what)
+  elseif dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  return schema
+end
+
+-- The databases a query names (FROM, subqueries, IN table): a view not TEMP may read only
+-- its own (attach.c sqlite3FixSrcList), and the flatql database.
+local function check_view_tables(session, node, schema, name, seen)
+  if seen[node] then
+    return
+  end
+  seen[node] = true
+  local function check(db)
+    local d = db and session.dbs:database(db)
+    if d and d ~= schema and d ~= "flatql" then
+      E.raise("ERROR", "view %s cannot reference objects in database %s", name, db)
+    end
+  end
+  for _, f in ipairs(node.from or {}) do
+    if not f.select then
+      check(f.schema)
+    end
+  end
+  if node.kind == "inlist" and node.table then
+    check(node.table.schema)
+  end
+  for _, v in pairs(node) do
+    if type(v) == "table" and getmetatable(v) == nil then
+      check_view_tables(session, v, schema, name, seen)
+    end
+  end
+end
+
+-- CREATE VIEW: recorded with its query's text; the query is planned when a statement
+-- reads the view (as SQLite, which checks its names then).
+local function run_create_view(session, s)
+  local dbs = session.dbs
+  local schema = create_schema(session, s, "view")
+  local unit = dbs.unit
+  if unit.kind == "file" and schema == "main" then
+    E.raise("ERROR", "a database of one file has one table: %s", unit.table)
+  end
+  if dbs:exists(schema, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    local old = dbs.catalog:def(schema, s.name)
+    E.raise("ERROR", "%s %s already exists", old and old.view and "view" or "table", s.name)
+  end
+  if schema ~= "temp" then
+    check_view_tables(session, s.select, schema, s.name, {})
+  end
+  session.journal:push(dbs.catalog:add_view(schema, s))
+  return 0
+end
+
+local function run_drop_view(session, s)
+  local dbs = session.dbs
+  local schemas
+  if s.schema then
+    schemas = { dbs:need_database(s.schema) }
+  else
+    schemas = { "temp", dbs.current }
+  end
+  for _, schema in ipairs(schemas) do
+    local def = dbs.catalog:def(schema, s.name)
+    if def and not def.view then
+      E.raise("ERROR", "use DROP TABLE to delete table %s", def.name)
+    elseif def then
+      if dbs:readonly_schema(schema) then
+        E.raise("READONLY", "attempt to write a readonly database")
+      end
+      session.journal:push(dbs.catalog:remove_table(schema, def.name))
+      return 0
+    end
+  end
+  if s.if_exists then
+    return 0
+  end
+  E.raise("ERROR", "no such view: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
 end
 
 local function run_drop_table(session, s)
@@ -398,7 +500,9 @@ local function run_drop_table(session, s)
     end
     error(schema, 0)
   end
-  if schema == "flatql" then
+  if def.view then
+    E.raise("ERROR", "use DROP VIEW to delete view %s", def.name)
+  elseif schema == "flatql" then
     E.raise("ERROR", "table %s.%s may not be dropped", schema, def.name)
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
@@ -447,6 +551,10 @@ function M.run(session, s, param)
       return { changes = run_create_table(session, s) }
     elseif k == "drop_table" then
       return { changes = run_drop_table(session, s) }
+    elseif k == "create_view" then
+      return { changes = run_create_view(session, s) }
+    elseif k == "drop_view" then
+      return { changes = run_drop_view(session, s) }
     elseif k == "use" then
       session.dbs:use(s.name)
       return { changes = 0 }

@@ -168,20 +168,38 @@ local function table_list(dbs)
       table.sort(names, by_name)
       for _, n in ipairs(names) do
         local _, def, st = dbs:find(sc, n)
-        local declared = dbs.catalog:def(sc, n) ~= nil
-        local ext = st.ext
-        local fmt = ext and storage.format(ext)
-        local exists = st.file and not st.new and dbs.fs.exists(st.file) == "file"
-        rows[#rows + 1] = {
-          sc == "main" and "main" or (info and info.name or sc),
-          def.name,
-          "table",
-          #def.columns,
-          exists and abspath(dbs, st.file) or NULL,
-          ext and storage.FORMAT_NAME[ext] or NULL,
-          fmt and fmt.level or NULL,
-          declared and "declared" or "inferred",
-        }
+        local dbname = sc == "main" and "main" or (info and info.name or sc)
+        if def.view then
+          -- Its columns are its query's (NULL when it does not plan now, or reads this
+          -- list itself).
+          local ok, ncol = false, nil
+          if not dbs.listing then
+            dbs.listing = true
+            ok, ncol = pcall(function()
+              local planner = require("flatql.planner")
+              return #planner.view_def({ dbs = dbs, realm = dbs.realm }, sc, def).columns
+            end)
+            dbs.listing = nil
+          end
+          rows[#rows + 1] =
+            { dbname, def.name, "view", ok and ncol or NULL, NULL, NULL, NULL, "declared" }
+        else
+          ---@cast st -nil
+          local declared = dbs.catalog:def(sc, n) ~= nil
+          local ext = st.ext
+          local fmt = ext and storage.format(ext)
+          local exists = st.file and not st.new and dbs.fs.exists(st.file) == "file"
+          rows[#rows + 1] = {
+            dbname,
+            def.name,
+            "table",
+            #def.columns,
+            exists and abspath(dbs, st.file) or NULL,
+            ext and storage.FORMAT_NAME[ext] or NULL,
+            fmt and fmt.level or NULL,
+            declared and "declared" or "inferred",
+          }
+        end
       end
     end
   end

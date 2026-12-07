@@ -226,9 +226,9 @@ local function load_catalog(self)
   M.validate(self)
 end
 
----Check hand-edited metadata (design 7.5): every column, index and index column belongs
----to a recorded table, column numbers run 0, 1, 2..., DEFAULTs parse. Raises CORRUPT at
----the file and line.
+---Check hand-edited metadata (design 7.5): every column, index, index column and
+---constraint belongs to a recorded table, column numbers run 0, 1, 2..., DEFAULTs, CHECKs
+---and views parse. Raises CORRUPT at the file and line.
 function M.validate(self)
   local parser = require("flatql.parser")
   local function fail(t, row, fmt, ...)
@@ -246,7 +246,15 @@ function M.validate(self)
     if type(row[1]) ~= "string" or type(row[2]) ~= "string" then
       fail("tables", row, "a table needs its schema and name")
     end
-    tables[row[1] .. "\0" .. lower(row[2])] = { cids = {} }
+    if row[3] == "view" then
+      local ok, s = pcall(parser.parse, tostring(row[6]))
+      if not ok or #s ~= 1 or s[1].kind ~= "create_view" then
+        fail("tables", row, "the view %s is not CREATE VIEW ... AS SELECT ...", row[2])
+      end
+    elseif row[3] ~= "table" then
+      fail("tables", row, "the type of %s is %s: table or view", row[2], tostring(row[3]))
+    end
+    tables[row[1] .. "\0" .. lower(row[2])] = { cids = {}, view = row[3] == "view" }
   end
   for _, row in ipairs(r.columns) do
     local t = nil ---@type table?
@@ -284,15 +292,27 @@ function M.validate(self)
       end
     end
   end
-  for _, kind in ipairs({ "indexes", "index_columns" }) do
+  for _, kind in ipairs({ "indexes", "index_columns", "constraints" }) do
     for _, row in ipairs(r[kind]) do
-      if
-        type(row[1]) ~= "string"
-        or type(row[2]) ~= "string"
-        or not tables[row[1] .. "\0" .. lower(row[2])]
-      then
-        fail(kind, row, "an index of a table tables.json does not record: %s", tostring(row[2]))
+      local t = type(row[1]) == "string"
+        and type(row[2]) == "string"
+        and tables[row[1] .. "\0" .. lower(row[2])]
+      if not t or t.view then
+        fail(
+          kind,
+          row,
+          "%s of a table tables.json does not record: %s",
+          kind == "constraints" and "a constraint" or "an index",
+          tostring(row[2])
+        )
       end
+    end
+  end
+  for _, row in ipairs(r.constraints) do
+    if row[4] ~= "c" then
+      fail("constraints", row, "the type of a constraint is c (CHECK), not %s", tostring(row[4]))
+    elseif row[5] == NULL or not pcall(parser.parse, "SELECT " .. tostring(row[5])) then
+      fail("constraints", row, "the CHECK %s of %s does not parse", tostring(row[5]), row[2])
     end
   end
 end
@@ -531,11 +551,11 @@ local function load(self, sc, name, def)
   return nil
 end
 
----The table a name means: its schema, definition and store. With no schema: temp, then
----the current database.
+---The table a name means: its schema, definition and store (none for a view). With no
+---schema: temp, then the current database.
 ---@param schema string?
 ---@param name string
----@return string schema, table def, table store
+---@return string schema, table def, table? store
 function Dbs:find(schema, name)
   local schemas
   if schema then
@@ -560,6 +580,9 @@ function Dbs:find(schema, name)
       end
     else
       local def = self.catalog:def(sc, name)
+      if def and def.view then
+        return sc, def, nil -- the planner plans its query
+      end
       local key = sc .. "\0" .. lower(name)
       local st = self.stores[key]
       if st and def and st.def ~= def then

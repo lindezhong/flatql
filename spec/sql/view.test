@@ -1,0 +1,758 @@
+# Views: CREATE VIEW, DROP VIEW, their columns, read-only, circular, TEMP.
+
+statement ok
+create table t(a)
+
+statement ok
+create view v as select a from t
+
+statement error
+create view v as select 1
+----
+view v already exists
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement error
+create view t as select 1
+----
+table t already exists
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement error
+create table v(a)
+----
+view v already exists
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v(x, y) as select 1
+
+statement error
+select * from v
+----
+expected 2 columns for 'v' but got 1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v(x) as select 1 as a, 2
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement error
+insert into v values (1)
+----
+cannot modify v because it is a view
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement error
+update v set x = 1
+----
+cannot modify v because it is a view
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement error
+delete from v
+----
+cannot modify v because it is a view
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement error
+drop table v
+----
+use DROP VIEW to delete view v
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement error
+drop view t
+----
+use DROP TABLE to delete table t
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+drop view v
+----
+no such view: v
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+drop view if exists v
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select * from nosuch
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select * from nosuch
+
+statement error
+select * from v
+----
+no such table: main.nosuch
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create view v as select ?
+----
+parameters are not allowed in views
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1 as a, 2 as a
+
+query
+select * from v
+----
+1,2
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view if not exists v as select 1
+
+statement ok
+create view if not exists v as select 2
+
+query
+select * from v
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1
+
+statement ok
+create view w as select * from v
+
+statement ok
+drop view v
+
+statement error
+select * from w
+----
+no such table: main.v
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1 as a
+
+statement ok
+drop view v
+
+statement ok
+create view v as select * from v
+
+statement error
+select * from v
+----
+view v is circularly defined
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+create view v as select a from t order by a limit 2
+
+statement ok
+insert into t values (3),(1),(2)
+
+query
+select * from v
+----
+1
+2
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a collate nocase)
+
+statement ok
+insert into t values ('A')
+
+statement ok
+create view v as select a from t
+
+query
+select * from v where a = 'a'
+----
+'A'
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select nosuch
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create view v as select 1 as a
+
+statement error
+select nosuch from v
+----
+no such column: nosuch
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values (1),(2)
+
+statement ok
+create view v as select a, a*2 as b from t
+
+query
+select * from v where b > 2
+----
+2,4
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values (1),(2)
+
+statement ok
+create view v as select a, a*2 as b from t
+
+query
+select v.a from v join t on t.a = v.a order by 1
+----
+1
+2
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values (1),(2)
+
+statement ok
+create view v as select a from t
+
+query
+select * from v, v as w order by 1, 2
+----
+1,1
+1,2
+2,1
+2,2
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values(1)
+
+statement ok
+create view v as select a from t
+
+query
+select (select count(*) from v) from t
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a integer)
+
+statement ok
+create view v as select a from t
+
+statement ok
+insert into t values ('1')
+
+query
+select typeof(a) from v where a = '1'
+----
+'integer'
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values (1),(5)
+
+statement ok
+create view v(k) as select a from t
+
+query
+select * from t where a in v
+----
+1
+5
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+insert into t values (1),(5)
+
+statement ok
+create view v as select a from t where a > 2
+
+query
+select main.v.a from main.v
+----
+5
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create temp table t(a)
+
+statement ok
+insert into t values (9)
+
+statement ok
+create table main.t(a)
+
+statement ok
+insert into main.t values (1)
+
+statement ok
+create view v as select a from t
+
+query
+select * from v
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create temp table t(a)
+
+statement ok
+insert into t values (9)
+
+statement ok
+create table main.t(a)
+
+statement ok
+insert into main.t values (1)
+
+statement ok
+create temp view v as select a from t
+
+query
+select * from v
+----
+9
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a)
+
+statement ok
+create view v as select 1
+
+statement ok
+drop view v
+
+statement error
+drop view v
+----
+no such view: v
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t

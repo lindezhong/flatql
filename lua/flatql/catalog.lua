@@ -1,6 +1,7 @@
 -- The catalog (ARCHITECTURE.md#metadata): what tables exist and how they are declared, kept
 -- as the rows of the system tables of the `flatql` database (design 7.5): tables, columns,
--- indexes, index_columns. The rows are the truth; a table's definition (def) is derived
+-- indexes, index_columns, constraints. Views are rows of tables (type 'view', sql their
+-- CREATE VIEW). The rows are the truth; a table's definition (def) is derived
 -- from them, so hand-edited .flatql/*.json files (milestone 6) and DDL meet in one form.
 -- Queries read the rows as they are: SELECT * FROM flatql.columns.
 local M = {}
@@ -19,7 +20,7 @@ M.SYSTEM = {
     { "type", "TEXT" }, -- table / view
     { "format", "TEXT" }, -- USING
     { "format_options", "TEXT" }, -- WITH (...), as a JSON object
-    { "sql", "TEXT" }, -- a view's definition
+    { "sql", "TEXT" }, -- a view's CREATE VIEW statement
   },
   columns = {
     { "schema", "TEXT" },
@@ -53,8 +54,16 @@ M.SYSTEM = {
     { "desc", "BOOLEAN" },
     { "coll", "TEXT" },
   },
+  -- PostgreSQL's pg_constraint: CHECK constraints (type 'c'), in their declaration's order.
+  constraints = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    { "name", "TEXT" }, -- CONSTRAINT name, NULL without one
+    { "type", "TEXT" }, -- c (CHECK)
+    { "sql", "TEXT" }, -- the expression's text
+  },
 }
-M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns" }
+M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns", "constraints" }
 
 local function lower(s)
   return (s:gsub("%u", string.lower))
@@ -226,6 +235,30 @@ function Catalog:add_table(schema, s, format)
   for _, u in ipairs(s.unique) do
     index("u", u.columns)
   end
+  for _, c in ipairs(s.checks or {}) do
+    r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql }
+  end
+  return undo
+end
+
+---Record a view from its CREATE VIEW statement, as CREATE VIEW name [(columns)] AS query
+---(its text as written); returns the undo.
+---@param schema string
+---@param s table the create_view statement
+---@return fun() undo
+function Catalog:add_view(schema, s)
+  local undo = self:snapshot()
+  local r = self.rows
+  local cols = {}
+  for i, c in ipairs(s.columns or {}) do
+    cols[i] = M.quote_name(c)
+  end
+  local sql = ("CREATE VIEW %s%s AS %s"):format(
+    M.quote_name(s.name),
+    #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
+    s.select_sql
+  )
+  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql }
   return undo
 end
 
@@ -273,8 +306,9 @@ end
 ---A table's definition derived from the rows, or nil when there is no such table:
 ---{ schema, name, columns = { { name, type, affinity, notnull, default_sql, pk,
 ---collation, autoincrement } }, by_name, pk = { cid... }?, rowid = cid?, indexes = { {
----name, origin, cols = { cid... }, colls = { name... } } } }. Column indexes (cid) are
----1-based here.
+---name, origin, cols = { cid... }, colls = { name... } } }, checks = { { name?, sql } } }.
+---Column indexes (cid) are 1-based here. A view's: { schema, name, view = true, sql,
+---columns = {} }.
 ---@param schema string
 ---@param name string
 ---@return table?
@@ -294,6 +328,26 @@ function Catalog:def(schema, name)
   end
   if not trow then
     return nil
+  end
+  if trow[3] == "view" then
+    -- Its columns are its query's, known when a statement plans it (planner).
+    d = {
+      schema = schema,
+      name = trow[2],
+      view = true,
+      sql = tostring(trow[6]),
+      columns = {},
+      by_name = {},
+      indexes = {},
+    }
+    self.defs[key] = d
+    return d
+  end
+  local checks = {}
+  for _, row in ipairs(self.rows.constraints) do
+    if matches(row, schema, lname) and row[4] == "c" then
+      checks[#checks + 1] = { name = row[3] ~= NULL and row[3] or nil, sql = tostring(row[5]) }
+    end
   end
   local columns, pk = {}, {}
   for _, row in ipairs(self.rows.columns) do
@@ -345,6 +399,7 @@ function Catalog:def(schema, name)
     by_name = by_name(columns),
     pk = #pk > 0 and pk or nil,
     indexes = indexes,
+    checks = checks,
   }
   -- INTEGER PRIMARY KEY (exactly that type, ascending): NULL takes the next integer, as
   -- SQLite's rowid alias.
@@ -383,6 +438,15 @@ end
 ---@param def table a definition from Catalog:def
 ---@return string
 function M.create_sql(def)
+  if def.view then
+    -- The text as recorded (CREATE VIEW name AS ...), with TEMP or the database.
+    if def.schema == "temp" then
+      return (def.sql:gsub("^CREATE VIEW ", "CREATE TEMP VIEW "))
+    elseif def.schema and def.schema ~= "main" then
+      return (def.sql:gsub("^CREATE VIEW ", "CREATE VIEW " .. quote_name(def.schema) .. "."))
+    end
+    return def.sql
+  end
   local parts = {}
   local inline, tables = {}, {}
   for _, ix in ipairs(def.indexes or {}) do
@@ -437,6 +501,12 @@ function M.create_sql(def)
   end
   for _, t in ipairs(tables) do
     parts[#parts + 1] = t
+  end
+  for _, c in ipairs(def.checks or {}) do
+    parts[#parts + 1] = (c.name and ("CONSTRAINT " .. quote_name(c.name) .. " ") or "")
+      .. "CHECK ("
+      .. c.sql
+      .. ")"
   end
   local temp = def.schema == "temp"
   local sql = ("CREATE %sTABLE %s%s (%s)"):format(

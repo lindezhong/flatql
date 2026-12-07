@@ -18,11 +18,15 @@
 --   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
 --   { kind = "delete", schema?, table, alias?, where? }
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
---     unique, using?, with }
+--     unique, checks, using?, with }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
 --                 default_sql?, collate? };  pk: { order = "ASC"|"DESC"|nil }
 --       primary_key / unique[i]: { columns = { { name, desc, collate } } }
+--       checks[i]: { expr, sql (its text), name? } (column and table CHECKs in order)
 --   { kind = "drop_table", schema?, name, if_exists }
+--   { kind = "create_view", schema?, name, temp, if_not_exists, columns?, select,
+--     select_sql (its text) }
+--   { kind = "drop_view", schema?, name, if_exists }
 --   { kind = "use", name }
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -963,8 +967,28 @@ function M.parse(sql, file)
     end
   end
 
+  -- CHECK (expr): the expression, its text (inside the parentheses, trimmed: the name of
+  -- an unnamed constraint, build.c sqlite3AddCheckConstraint) and the constraint's name.
+  local function check_constraint(s, cname)
+    expect_kw("CHECK")
+    local open = peek()
+    expect_op("(")
+    local e = parse_expr()
+    local close = peek()
+    expect_op(")")
+    local text = sql:sub(open.stop + 1, close.pos - 1):gsub("^%s+", ""):gsub("%s+$", "")
+    s.checks[#s.checks + 1] = { expr = e, sql = text, name = cname }
+  end
+
   local function parse_create_table(start, temp)
-    local s = { kind = "create_table", temp = temp, columns = {}, unique = {}, with = {} }
+    local s = {
+      kind = "create_table",
+      temp = temp,
+      columns = {},
+      unique = {},
+      checks = {},
+      with = {},
+    }
     if accept_kw("IF") then
       expect_kw("NOT")
       expect_kw("EXISTS")
@@ -977,8 +1001,9 @@ function M.parse(sql, file)
     expect_op("(")
     local in_tcons = false
     repeat
+      local cname -- a table constraint's name: CHECK's is recorded (parse.y tcons)
       if accept_kw("CONSTRAINT") then
-        name(true) -- the constraint's name: recorded nowhere, as SQLite
+        cname = name(true)
       end
       if is_kw("PRIMARY") or is_kw("UNIQUE") or is_kw("CHECK") or is_kw("FOREIGN") then
         in_tcons = true
@@ -994,7 +1019,7 @@ function M.parse(sql, file)
           s.unique[#s.unique + 1] = { columns = key_columns() }
           no_conflict_clause()
         elseif is_kw("CHECK") then
-          later(t, "CHECK constraints", 2)
+          check_constraint(s, cname)
         else
           later(t, "foreign keys", 3)
         end
@@ -1006,10 +1031,11 @@ function M.parse(sql, file)
         c.name, c.quoted, nt = name(true)
         c.line, c.col = nt.line, nt.col
         c.type = type_name()
+        local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
         while true do
           local t = peek()
           if accept_kw("CONSTRAINT") then
-            name(true)
+            ccname = name(true)
           elseif accept_kw("NOT") then
             expect_kw("NULL")
             no_conflict_clause()
@@ -1064,7 +1090,7 @@ function M.parse(sql, file)
           elseif accept_kw("COLLATE") then
             c.collate = name(true)
           elseif is_kw("CHECK") then
-            later(t, "CHECK constraints", 2)
+            check_constraint(s, ccname)
           elseif is_kw("REFERENCES") then
             later(t, "foreign keys", 3)
           elseif is_kw("GENERATED") or is_kw("AS") then
@@ -1124,8 +1150,31 @@ function M.parse(sql, file)
       later(t, "virtual tables", 3)
     elseif is_kw("INDEX") or is_kw("UNIQUE") then
       later(t, "CREATE INDEX", 3)
-    elseif is_kw("VIEW") then
-      later(t, "views", 2)
+    elseif accept_kw("VIEW") then
+      local s = { kind = "create_view", temp = temp }
+      if accept_kw("IF") then
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        s.if_not_exists = true
+      end
+      s.schema, s.name = qualified()
+      if accept_op("(") then
+        s.columns = {}
+        repeat
+          s.columns[#s.columns + 1] = name(true)
+        until not accept_op(",")
+        expect_op(")")
+      end
+      expect_kw("AS")
+      local nv = nvar
+      local from = peek()
+      s.select = parse_select()
+      s.select_sql = sql:sub(from.pos, toks[i - 1].stop)
+      if nvar > nv then
+        fail_at(start, "ERROR", "parameters are not allowed in views")
+      end
+      s.line, s.col = start.line, start.col
+      return s
     elseif is_kw("TRIGGER") then
       later(t, "triggers", 3)
     elseif is_kw("DATABASE") then
@@ -1147,11 +1196,18 @@ function M.parse(sql, file)
       s.schema, s.name = qualified()
       return s
     end
+    if accept_kw("VIEW") then
+      local s = { kind = "drop_view" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.schema, s.name = qualified()
+      return s
+    end
     local t = peek()
     if is_kw("INDEX") then
       later(t, "DROP INDEX", 3)
-    elseif is_kw("VIEW") then
-      later(t, "views", 2)
     elseif is_kw("TRIGGER") then
       later(t, "triggers", 3)
     elseif is_kw("DATABASE") then
@@ -1475,6 +1531,9 @@ function M.dump(s)
     for _, u in ipairs(s.unique) do
       add("(unique %s)", keys(u.columns))
     end
+    for _, c in ipairs(s.checks) do
+      add("(check%s %s [%s])", c.name and (" " .. c.name) or "", dump_expr(c.expr), c.sql)
+    end
     if s.using then
       add("(using %s)", s.using)
     end
@@ -1483,6 +1542,16 @@ function M.dump(s)
     end
   elseif k == "drop_table" then
     lines[1] = "(drop-table" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
+  elseif k == "create_view" then
+    lines[1] = ("(create-view%s%s %s%s %s"):format(
+      s.temp and " temp" or "",
+      s.if_not_exists and " if-not-exists" or "",
+      q(s.schema, s.name),
+      s.columns and (" (" .. table.concat(s.columns, ", ") .. ")") or "",
+      M.dump_inline(s.select)
+    )
+  elseif k == "drop_view" then
+    lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
   end

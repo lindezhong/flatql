@@ -21,6 +21,10 @@ keys are matched exactly.
 A key a record lacks reads as the column's `DEFAULT` (or NULL), and stays absent when the
 file is written back unless that record's value changes.
 
+`CHECK` constraints are checked on writes, not on reads: a row of the file that breaks
+one is read (and found by queries); `CREATE TABLE` over an existing file checks every
+row, and an `UPDATE` of a row checks it again.
+
 ## Inferred types
 
 Without a declaration, the columns are the keys of the records in the order they first

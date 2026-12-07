@@ -89,6 +89,11 @@ describe("parser", function()
         "SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2",
         "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3",
         "VALUES (1, 'a'), (2, 'b')",
+        "CREATE TABLE t (a INT CONSTRAINT pos CHECK (a > 0) CHECK ( a < 10 ), b, CHECK (a < b))",
+        "CREATE TEMP VIEW IF NOT EXISTS v (x, y) AS SELECT a, b FROM t UNION SELECT 1, 2",
+        "CREATE VIEW s.v AS VALUES (1)",
+        "DROP VIEW v",
+        "DROP VIEW IF EXISTS s.v",
       })
     )
   end)
@@ -125,6 +130,10 @@ describe("parser", function()
       err("SELECT 1 LIMIT 1 EXCEPT SELECT 2")
     )
     assert.are.equal('SYNTAX 1:12 near "ORDER": syntax error', err("VALUES (2) ORDER BY 1"))
+    assert.are.equal(
+      "ERROR 1:1 parameters are not allowed in views",
+      err("CREATE VIEW v AS SELECT ?")
+    )
     assert.are.equal("ERROR 1:17 unknown join type: outer", err("SELECT * FROM a outer JOIN b"))
     assert.are.equal(
       "ERROR 1:17 a NATURAL join may not have an ON or USING clause",
@@ -153,10 +162,8 @@ describe("parser", function()
         "WITH (common table expressions) is not supported yet (phase 3)",
       },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
-      { "CREATE VIEW v AS SELECT 1", "views is not supported yet (phase 2)" },
       { "CREATE DATABASE sales", "CREATE DATABASE is not supported yet (phase 2)" },
       { "CREATE EXTENSION x", "extensions is not supported yet (phase 2b)" },
-      { "CREATE TABLE t (a CHECK (a > 0))", "CHECK constraints is not supported yet (phase 2)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
       { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },

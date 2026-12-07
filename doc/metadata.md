@@ -15,25 +15,27 @@ See [example/metadata](../example/metadata/metadata.sql).
 
 ## Stored: `.flatql/`
 
-`CREATE TABLE` records a table as rows of four system tables, which are JSON files in a
-hidden directory: `mydb/.flatql/` for a directory (one for its subdirectories too, the
-`schema` column telling them apart), `.notes.csv.flatql/` beside a single file (or the
-`meta` option's directory), in memory for `:memory:`. `DROP TABLE` removes the rows. They
-change in the same commit as the data files.
+`CREATE TABLE` and `CREATE VIEW` record a table or view as rows of five system tables,
+which are JSON files in a hidden directory: `mydb/.flatql/` for a directory (one for its
+subdirectories too, the `schema` column telling them apart), `.notes.csv.flatql/` beside a
+single file (or the `meta` option's directory), in memory for `:memory:`. `DROP TABLE`
+and `DROP VIEW` remove the rows. They change in the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
 |---|---|---|
-| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (views: phase 2) |
+| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table` or `view`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`) |
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement` |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE), `partial`, `type` (`hash`) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid`, `name`, `desc`, `coll` |
+| `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), in the order declared |
 
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
 The files are written as any table is: the rows that changed, the rest of the file (your
 comments included) as it was. You may edit them by hand: flatql checks them when it opens
 the database, and an error (`CORRUPT`) names the file and line of anything wrong, e.g. a
-row of `columns.json` for a table `tables.json` does not record.
+row of `columns.json` for a table `tables.json` does not record, or a view or CHECK whose
+text does not parse.
 
 In phase 1, SQL reads the system tables but does not write them (`DELETE FROM
 flatql.tables` fails); DDL and hand edits change them. Writing them with SQL comes in
@@ -64,9 +66,9 @@ Read-only, made when queried, never stored.
 | Column | |
 |---|---|
 | `schema`, `name` | |
-| `type` | `table`; `virtual` for the computed tables |
-| `ncol` | the number of columns |
-| `file` | the absolute path; NULL before the table's first write, and in memory |
+| `type` | `table`, `view`; `virtual` for the computed tables |
+| `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
+| `file` | the absolute path; NULL before the table's first write, for a view, and in memory |
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
 | `type_source` | `declared` (in `flatql.tables`) or `inferred` |
 

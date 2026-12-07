@@ -199,6 +199,41 @@ for _, backend in ipairs(backends) do
       assert.are.equal("CORRUPT", err.code)
       assert.are.equal(3, err.line)
       assert.are.equal("a column of a table tables.json does not record: u", err.message)
+      write(p(".flatql", "columns.json"), "[]\n")
+      write(
+        p(".flatql", "constraints.json"),
+        '[\n  {"schema": "main", "tbl_name": "t", "type": "c", "sql": "a >"}\n]\n'
+      )
+      err = open_fails(dir, opts)
+      assert.are.equal(2, err.line)
+      assert.are.equal("the CHECK a > of t does not parse", err.message)
+      write(p(".flatql", "constraints.json"), "[]\n")
+      write(
+        p(".flatql", "tables.json"),
+        '[\n  {"schema": "main", "name": "t", "type": "table"},\n'
+          .. '  {"schema": "main", "name": "v", "type": "view", "sql": "SELECT 1"}\n]\n'
+      )
+      err = open_fails(dir, opts)
+      assert.are.equal(3, err.line)
+      assert.are.equal("the view v is not CREATE VIEW ... AS SELECT ...", err.message)
+    end)
+
+    it("keeps views and CHECK constraints in .flatql/, and checks an adopted file", function()
+      write(p("orders.csv"), "id,amount\r\n1,10\r\n2,-5\r\n")
+      local db = assert(flatql.open(dir, opts))
+      local err = fails(db, "CREATE TABLE orders (id INTEGER, amount INTEGER CHECK (amount > 0))")
+      assert.are.equal("CHECK constraint failed: amount > 0", err.message)
+      assert.is_nil(read(p(".flatql", "tables.json")))
+      assert(db:exec("CREATE TABLE orders (id INTEGER, amount INTEGER CHECK (amount > -10))"))
+      assert(db:exec("CREATE VIEW pos AS SELECT id FROM orders WHERE amount > 0"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert.are.same({ "1" }, all(db, "SELECT * FROM pos"))
+      assert.are.equal(
+        "CHECK constraint failed: amount > -10",
+        fails(db, "INSERT INTO orders VALUES (3, -20)").message
+      )
+      assert.are.equal("id,amount\r\n1,10\r\n2,-5\r\n", read(p("orders.csv")))
     end)
 
     it("opens one file as a database of one table", function()

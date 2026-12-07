@@ -5,6 +5,6 @@ return {
   nargs = 0,
   deterministic = false,
   fn = function(ctx)
-    return date.call(ctx, date.date)
+    return date.current(ctx, date.date)
   end,
 }

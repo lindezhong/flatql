@@ -7,7 +7,9 @@ flatql: <dir>/.flatql r/o
 
 $ flatql <dir> <<
 CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
-  due TEXT DEFAULT 'never', UNIQUE (name, due)) USING yaml WITH (indent = 4);
+  due TEXT DEFAULT 'never', UNIQUE (name, due),
+  CONSTRAINT dated CHECK (due <> '')) USING yaml WITH (indent = 4);
+CREATE VIEW open_tasks AS SELECT name FROM tasks WHERE due <> 'never';
 CREATE TEMP TABLE scratch (a);
 .schema
 .schema n%
@@ -25,9 +27,10 @@ SELECT 1 AS x;
 <<
 -- inferred from notes.json
 CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
+CREATE VIEW open_tasks AS SELECT name FROM tasks WHERE due <> 'never';
 -- inferred from prices.csv
 CREATE TABLE prices (item TEXT, price REAL) USING csv;
-CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, due TEXT DEFAULT 'never', UNIQUE (name, due)) USING yaml WITH (indent = '4');
+CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, due TEXT DEFAULT 'never', UNIQUE (name, due), CONSTRAINT dated CHECK (due <> '')) USING yaml WITH (indent = '4');
 CREATE TEMP TABLE scratch (a);
 -- inferred from notes.json
 CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
@@ -39,20 +42,22 @@ CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
    separator: "|"
      timeout: 0
        timer: off
-+--------+-------------+
-| name   | type_source |
-+--------+-------------+
-| notes  | inferred    |
-| prices | inferred    |
-| tasks  | declared    |
-+--------+-------------+
++------------+-------------+
+| name       | type_source |
++------------+-------------+
+| notes      | inferred    |
+| open_tasks | declared    |
+| prices     | inferred    |
+| tasks      | declared    |
++------------+-------------+
 +---+
 | x |
 +---+
 | 1 |
 +---+
-main.notes     main.tasks     columns        index_columns  table_list
-main.prices    temp.scratch   database_list  indexes        tables
+main.notes       main.tasks       constraints      indexes
+main.open_tasks  temp.scratch     database_list    table_list
+main.prices      columns          index_columns    tables
 [stderr]
 Error: unknown mode nope: csv, json, line, list, table, yaml
 Error: unknown command or invalid arguments: "frobnicate". Enter ".help" for help
@@ -61,12 +66,15 @@ Error: unknown command or invalid arguments: "h". Enter ".help" for help
 
 $ flatql <dir> <<
 .import <dir>/prices.csv fruit
+CREATE VIEW cheap AS SELECT item FROM fruit WHERE price < 2;
 .mode csv
 SELECT item, price, typeof(price) FROM fruit;
 .save <dir>/copy
 .open <dir>/copy
 .tables
 .schema fruit
+.schema cheap
+SELECT * FROM cheap;
 .output <dir>/out.txt
 SELECT count(*) FROM notes;
 .output
@@ -75,8 +83,11 @@ SELECT count(*) FROM notes;
 <<
 apple,1.5,real
 pear,,null
-fruit   notes   prices  tasks
+cheap       fruit       notes       open_tasks  prices      tasks
 CREATE TABLE fruit (item TEXT, price REAL) USING json;
+CREATE VIEW cheap AS SELECT item FROM fruit WHERE price < 2;
+apple
 read a script
-fruit   logged  notes   prices  tasks
+cheap       logged      open_tasks  tasks
+fruit       notes       prices
 [status 0]

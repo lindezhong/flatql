@@ -512,6 +512,17 @@ function DOT.import(S, args)
   end)
 end
 
+-- A table of .save: its declaration, in its format, and its rows.
+local function save_table(target, def, st)
+  local format = def.format or (st.ext and storage.FORMAT_NAME[st.ext])
+  assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
+  local cols = {}
+  for i, c in ipairs(def.columns) do
+    cols[i] = c.name
+  end
+  insert_all(target, nil, def.name, cols, st.rows)
+end
+
 function DOT.save(S, args)
   local path = args[1]
   if not path then
@@ -529,15 +540,18 @@ function DOT.save(S, args)
   end
   local list = query(S, "SELECT name FROM flatql.table_list WHERE schema = 'main'")
   target:transaction(function()
+    local views = {}
     for _, r in ipairs(list) do
       local _, def, st = db.dbs:find("main", r[1])
-      local format = def.format or (st.ext and storage.FORMAT_NAME[st.ext])
-      assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
-      local cols = {}
-      for i, c in ipairs(def.columns) do
-        cols[i] = c.name
+      if def.view then
+        views[#views + 1] = def -- created after the tables they read
+      else
+        ---@cast st -nil
+        save_table(target, def, st)
       end
-      insert_all(target, nil, def.name, cols, st.rows)
+    end
+    for _, def in ipairs(views) do
+      assert(target:exec(catalog.create_sql(def)))
     end
   end)
   target:close()

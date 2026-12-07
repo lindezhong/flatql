@@ -1,0 +1,559 @@
+# CHECK constraints: column and table, named, NULL passes, prohibited content.
+
+statement ok
+create table t(a check (a > 0))
+
+statement error
+insert into t values (0)
+----
+CHECK constraint failed: a > 0
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a, constraint pos check (a > 0))
+
+statement error
+insert into t values (0)
+----
+CHECK constraint failed: pos
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a constraint pos check (a > 0) check (a < 10))
+
+statement error
+insert into t values (11)
+----
+CHECK constraint failed: pos
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0))
+
+statement ok
+insert into t values (null)
+
+query
+select * from t
+----
+NULL
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a not null check (a > 0))
+
+statement error
+insert into t values (null)
+----
+NOT NULL constraint failed: t.a
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (a > (select 1)))
+----
+subqueries prohibited in CHECK constraints
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (a > ?))
+----
+parameters prohibited in CHECK constraints
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (a > max(a)))
+----
+misuse of aggregate function max()
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (b > 0))
+----
+no such column: b
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a, b, check (a < b))
+
+statement ok
+insert into t values (1, 2)
+
+statement error
+update t set a = 5
+----
+CHECK constraint failed: a < b
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a text check (typeof(a) = 'text'))
+
+statement ok
+insert into t values (1)
+
+query
+select typeof(a) from t
+----
+'text'
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0) unique)
+
+statement ok
+insert into t values (1)
+
+statement error
+insert into t values (1)
+----
+UNIQUE constraint failed: t.a
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0) )
+
+statement ok
+insert into t values ('x')
+
+query
+select * from t
+----
+'x'
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a))
+
+statement ok
+insert into t values (0.5)
+
+statement error
+insert into t values ('abc')
+----
+CHECK constraint failed: a
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > date('now')))
+
+statement error
+insert into t values (1)
+----
+non-deterministic use of date() in a CHECK constraint
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > current_date))
+
+statement ok
+insert into t values ('9')
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > date('2020-01-01')))
+
+statement ok
+insert into t values ('9')
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (date(a, 'localtime') is not null))
+
+statement error
+insert into t values ('2020-01-01')
+----
+non-deterministic use of date() in a CHECK constraint
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (t.a > 0))
+
+statement ok
+insert into t values (1)
+
+query
+select 1
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a in (1,2)))
+
+statement error
+insert into t values (3)
+----
+CHECK constraint failed: a in (1,2)
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (exists (select 1)))
+----
+subqueries prohibited in CHECK constraints
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement error
+create table t(a check (a in t))
+----
+subqueries prohibited in CHECK constraints
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a, check (a > 0), constraint c2 check (a < 5))
+
+statement error
+insert into t values (7)
+----
+CHECK constraint failed: c2
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (abs(a) > 0 and a is not null))
+
+statement error
+insert into t values (0)
+----
+CHECK constraint failed: abs(a) > 0 and a is not null
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0))
+
+statement ok
+insert into t values (1)
+
+statement ok
+update t set a = 0 where a = 5
+
+query
+select * from t
+----
+1
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0))
+
+statement error
+insert into t values (1), (2), (-1)
+----
+CHECK constraint failed: a > 0
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t
+
+statement ok
+create table t(a check (a > 0))
+
+statement ok
+insert into t values (1), (2)
+
+statement error
+update t set a = a - 1
+----
+CHECK constraint failed: a > 0
+
+statement ok
+DROP VIEW IF EXISTS w
+
+statement ok
+DROP VIEW IF EXISTS v
+
+statement ok
+DROP TABLE IF EXISTS temp.t
+
+statement ok
+DROP TABLE IF EXISTS main.t

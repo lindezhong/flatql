@@ -31,7 +31,7 @@ unless the [Status](#status) table says so.
 | JSON: `->`, `->>`, the `json_*` functions and aggregates | P2 | done |
 | Joins: INNER, LEFT, RIGHT, FULL, CROSS, NATURAL, USING; hash joins | P2 | done |
 | Subqueries (correlated, in FROM), compound queries, VALUES | P2 | done |
-| Views, CHECK | P2 | planned |
+| Views, CHECK | P2 | done |
 | Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
@@ -137,7 +137,8 @@ open(path, opts)
 - **Metadata** is the `flatql` database: `.flatql/` at the unit's root (a single file's is
   the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
   JSON files written like any table (so losslessly, comments kept): `tables`, `columns`,
-  `indexes`, `index_columns`, `databases`, `extensions`, `settings`, `backups`, with
+  `indexes`, `index_columns`, `constraints`, `databases`, `extensions`, `settings`,
+  `backups`, with
   SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
@@ -195,7 +196,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
 - Syntax of later phases (parenthesized joins, bitwise
-  operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
+  operators, transactions, CTEs, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
 - Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
@@ -237,6 +238,13 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   EXCEPT by `tuple_key` with the first SELECT's collations, the result sorted as
   SQLite's temporary index gives it; ORDER BY resolves to result columns as
   `resolveCompoundOrderBy`.
+- A view is a FROM subquery made from its recorded text (`planner.view_query`, parsed once
+  per definition, its unqualified tables put in the view's database as SQLite's
+  `sqlite3FixSelect`); `session.views_busy` catches a view reading itself. `dbs:find`
+  gives a view's definition without a store; writing one fails in the executor.
+- CHECK constraints are compiled once per definition (`planner.checks`, a function of the
+  new row) and run after NOT NULL, before the UNIQUE keys; `date('now')` and the like
+  raise there through the function context's `not_pure` (`sqlite3NotPureFunc`).
 
 DML changes the tables in memory and pushes an undo for each change on the session's
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed
@@ -251,7 +259,8 @@ db:transaction(fn)  depth+1, mark ─► fn(db) ─┬─ returns → release (k
 ```
 
 The catalog is the rows of the system tables (`flatql.tables`, `columns`, `indexes`,
-`index_columns`; `catalog.lua`); a table's definition is derived from them (and cached
+`index_columns`, `constraints`; `catalog.lua`); a table's definition is derived from them
+(and cached
 until the next DDL), so DDL and the hand-edited `.flatql/*.json` of milestone 6 meet in
 one form. A PRIMARY KEY or UNIQUE constraint is an index row (`origin` `pk` / `u`, type
 `hash`) and a Lua table from the key of its columns to the row; NULLs are not indexed, so
@@ -489,10 +498,11 @@ written at each statement (`databases:statement()`).
 ## Metadata
 
 The `flatql` database has two kinds of tables. The stored system tables (`tables`,
-`columns`, `indexes`, `index_columns`; `catalog.SYSTEM`) are the catalog's rows, loaded
-from `.flatql/*.json` as stores of the json format and written back by the commit like
-any table; a definition (`catalog:def`) is derived from them, and `catalog.create_sql`
-turns one back into its CREATE TABLE text (the text itself is never kept). The computed
+`columns`, `indexes`, `index_columns`, `constraints`; `catalog.SYSTEM`) are the catalog's
+rows, loaded from `.flatql/*.json` as stores of the json format and written back by the
+commit like any table; a definition (`catalog:def`) is derived from them, and
+`catalog.create_sql` turns one back into its CREATE TABLE text (a table's text is never
+kept; a view's is, in `tables.sql`, as SQLite keeps it). The computed
 tables (`meta.lua`: `database_list`, `table_list`) have fixed definitions and rows made
 by `meta.rows` each time `databases:find` resolves them; `table_list` finds every table,
 the inferred ones by loading their stores. Both kinds are read-only stores to the
@@ -688,7 +698,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   890,473 skipped, 14,590 tainted, in about 6 minutes; with joins (phase 2a N3):
   5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes; with
   subqueries and compound queries (N4): 5,851,241 passed, 0 failed, 64,328 skipped, 24,310
-  tainted (the new ones query views, which come with N5), in about 9 minutes.
+  tainted (the new ones query views, which come with N5), in about 9 minutes; with views
+  and CHECK (N5): 5,919,293 passed, 0 failed, 20,578 skipped, 8 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

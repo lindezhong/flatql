@@ -10,10 +10,14 @@ differs on purpose.
 ```sql
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...], ...,
-  [CONSTRAINT name] PRIMARY KEY (columns) | UNIQUE (columns)
+  [CONSTRAINT name] PRIMARY KEY (columns) | UNIQUE (columns) | CHECK (expr)
 ) [STRICT] [USING format] [WITH (option = value, ...)]
 
 DROP TABLE [IF EXISTS] [db.]name
+
+CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
+
+DROP VIEW [IF EXISTS] [db.]name
 
 INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
 
@@ -35,7 +39,8 @@ join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUT
 ```
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
-`UNIQUE`, `DEFAULT value | (expr)`, `COLLATE name`.
+`UNIQUE`, `CHECK (expr)`, `DEFAULT value | (expr)`, `COLLATE name`, each after an optional
+`CONSTRAINT name`.
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
@@ -64,6 +69,36 @@ join, FROM's order. An `=` between the tables joined so far and the next one, in
 found through its `PRIMARY KEY` or `UNIQUE` index when the key is that column), with the
 comparison's affinity and collation. Other conditions are checked on each pair of rows;
 a condition on one table alone filters its rows before the join.
+
+### Views
+
+```sql
+CREATE VIEW big_orders AS SELECT id, amount FROM orders WHERE amount > 100;
+CREATE VIEW totals (customer, n) AS SELECT customer_id, count(*) FROM orders GROUP BY 1;
+SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
+```
+
+- A view is its query, run where the view is named as a subquery in `FROM` would be; its
+  columns are the query's (or the names given), with their affinity and collation. It is
+  recorded in [`flatql.tables`](metadata.md) (`type` `view`, `sql` its `CREATE VIEW`),
+  has no file, and cannot be written (`cannot modify v because it is a view`).
+- Its tables are looked up when a statement reads it, not when it is created (as in
+  SQLite): a view of a table dropped since fails then (`no such table: main.t`), and one
+  that reads itself is `circularly defined`. The query may not have parameters.
+- Unqualified names in a view are tables of the view's own database, whatever `USE` made
+  current; a view may not name tables of another one (`view v cannot reference objects
+  in database sales`) unless it is `TEMP`, or the `flatql` database.
+
+### CHECK constraints
+
+`CHECK (expr)`, on a column or the table, is checked for every row `INSERT` or `UPDATE`
+writes (after `NOT NULL`, before `UNIQUE`): a row for which it is false fails the statement
+with `CHECK constraint failed: name`, the constraint's name or else its text. `NULL`
+passes, as in SQLite. The expression may use the table's columns, not subqueries,
+parameters, aggregates or the current time (`date('now')`: `non-deterministic use of
+date() in a CHECK constraint`; `CURRENT_DATE` is allowed, as in SQLite). `CREATE TABLE`
+over an existing file checks its rows too. CHECKs are rows of
+[`flatql.constraints`](metadata.md).
 
 ### Subqueries
 
@@ -188,11 +223,12 @@ accepted and changes nothing).
   read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
   JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
-  `flatql.indexes`, `flatql.index_columns`), not `sqlite_schema` and `PRAGMA`.
+  `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`), not `sqlite_schema`
+  and `PRAGMA`.
 
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), explicit transactions (`BEGIN`),
-`ATTACH`, views, `CHECK` and foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
+`ATTACH`, foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
 `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
 `UNSUPPORTED`, the message naming the phase that brings them.

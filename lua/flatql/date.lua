@@ -320,6 +320,14 @@ end
 -- 1970-01-01 as iJD.
 local UNIX_JD = 210866760000000
 
+-- sqlite3NotPureFunc (vdbeapi.c): the current time, local time or UTC are not allowed
+-- where the result must not change (a CHECK constraint): ctx.not_pure raises there.
+local function not_pure(ctx)
+  if ctx.not_pure then
+    ctx.not_pure()
+  end
+end
+
 -- setDateTimeToCurrent (date.c:406): now is the statement's time (ctx.now(), milliseconds
 -- since 1970), the same for all of a statement (sqlite3StmtCurrentTime).
 local function set_now(ctx, p)
@@ -361,6 +369,7 @@ local function parse_date_or_time(ctx, z, p)
   elseif not parse_hhmmss(z, 1, p, true) then
     return false
   elseif iequal(z, "now") then
+    not_pure(ctx)
     return set_now(ctx, p)
   end
   local r = atof(z)
@@ -368,6 +377,7 @@ local function parse_date_or_time(ctx, z, p)
     set_raw_number(p, r)
     return false
   elseif iequal(z, "subsec") or iequal(z, "subsecond") then
+    not_pure(ctx)
     p.useSubsec = true
     return set_now(ctx, p)
   end
@@ -704,6 +714,7 @@ local function parse_modifier(z, p, idx)
     end
   elseif c == "l" then
     if lz == "localtime" then
+      not_pure(p.ctx)
       if not p.isLocal then
         to_localtime(p)
       end
@@ -725,6 +736,7 @@ local function parse_modifier(z, p, idx)
         return false
       end
     elseif lz == "utc" then
+      not_pure(p.ctx)
       if not p.isUtc then
         -- Guess the UTC time whose local time is this one, up to 4 times.
         local subsec = p.useSubsec
@@ -825,7 +837,9 @@ end
 ---@return table?
 function M.parse(ctx, args, n)
   local p = new()
+  p.ctx = ctx
   if n == 0 then
+    not_pure(ctx)
     if set_now(ctx, p) then
       return nil
     end
@@ -872,6 +886,20 @@ function M.call(ctx, out, ...)
   if not p then
     return T.NULL
   end
+  return out(p)
+end
+
+---CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP (date.c ctimeFunc): out(p) for the
+---statement's time; allowed in a CHECK constraint, unlike date('now').
+---@param ctx table
+---@param out fun(p: table): flatql.Value
+---@return flatql.Value
+function M.current(ctx, out)
+  local p = new()
+  if set_now(ctx, p) then
+    return T.NULL
+  end
+  compute_jd(p)
   return out(p)
 end
 
