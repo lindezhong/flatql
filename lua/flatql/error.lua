@@ -20,6 +20,7 @@ M.codes = {
   SYNTAX = true, -- a statement does not parse
   UNSUPPORTED = true, -- valid SQL that this version of flatql does not support yet
   MISUSE = true, -- the API was used wrongly (a closed handle, a bad argument)
+  TOOBIG = true, -- a string or blob would be too large (SQLITE_TOOBIG)
 }
 
 ---@class flatql.Error

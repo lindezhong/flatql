@@ -147,6 +147,31 @@ function M.digits(a)
   return s == "" and "0" or s
 end
 
+---The exact decimal value of a finite double other than zero: its digits (without leading
+---or trailing zeros) and the power of ten of the last one, |x| = digits * 10^exp. A double
+---is m * 2^e: for e < 0 that is m * 5^-e * 10^e.
+---@param x number
+---@return string digits, integer exp
+function M.decimal(x)
+  if x < 0 then
+    x = -x
+  end
+  local e = 0
+  while x ~= floor(x) do
+    x, e = x * 2, e - 1 -- exact: a double with a fraction is below 2^52
+  end
+  local a = M.from_double(x)
+  local k = -e
+  while k > 0 do
+    local s = k > 9 and 9 or k -- 5^9 * 2^24 < 2^53
+    mul_add(a, 5 ^ s, 0)
+    k = k - s
+  end
+  local d = M.digits(a)
+  local stripped = d:gsub("0+$", "")
+  return stripped, e + (#d - #stripped)
+end
+
 ---A magnitude as the nearest double (correctly rounded, through its decimal digits).
 ---@param a integer[]
 ---@return number

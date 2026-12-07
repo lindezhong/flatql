@@ -421,6 +421,24 @@ end
 
 local function call(e, cx)
   local n = e.star and 0 or #e.args
+  local lname = lower(e.name)
+  if (lname == "iif" or lname == "if") and not e.star and not e.distinct then
+    -- iif(c1, v1 [, c2, v2 ...] [, else]) is a CASE, its branches computed only when chosen
+    -- (func.c INLINEFUNC_iif).
+    if n < 2 then
+      E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
+    end
+    local node = { kind = "case", whens = {} }
+    local k = 1
+    while k + 1 <= n do
+      node.whens[#node.whens + 1] = { when = e.args[k], ["then"] = e.args[k + 1] }
+      k = k + 2
+    end
+    if k == n then
+      node["else"] = e.args[n]
+    end
+    return compile(node, cx)
+  end
   local kind, d = cx.realm:find_function(e.name, n)
   if e.star and lower(e.name) ~= "count" then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)

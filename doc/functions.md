@@ -11,22 +11,57 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 | `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
 | `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL |
+| `concat(X, ...)` | the text of the arguments that are not NULL, joined |
+| `concat_ws(SEP, X, ...)` | the same, joined by SEP; NULL when SEP is NULL |
+| `format(F, ...)`, `printf(F, ...)` | the arguments formatted by F (below) |
+| `glob(P, X)`, `like(P, X [, E])` | `X GLOB P`, `X LIKE P [ESCAPE E]` |
 | `hex(X)` | the bytes of X (a blob, or the text of anything else) in upper-case hex |
+| `iif(C, X [, C2, X2 ...] [, Y])`, `if(...)` | X for the first true C, else Y (NULL without Y); only the chosen argument is computed |
 | `instr(X, Y)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
+| `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a REAL from 0.0 to 1.0) |
 | `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
 | `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)` | the bytes of X's text or blob |
+| `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE` |
+| `random()` | a random INTEGER between ±(2⁵³−1) |
+| `randomblob(N)` | N random bytes (at least one) |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
 | `round(X [, N])` | X rounded to N decimal places (0 to 30), a REAL; halfway away from zero |
+| `sign(X)` | -1, 0 or 1 for a number or text that is one; NULL otherwise |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
-| `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'` or `'boolean'` |
+| `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'`, `'boolean'` or `'json'` |
+| `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
 | `unicode(X)` | the code point of X's first character |
+| `unistr(X)` | X with `\XXXX`, `\uXXXX`, `\+XXXXXX`, `\UXXXXXXXX` escapes made characters, `\\` a backslash |
+| `unistr_quote(X)` | `quote(X)`, text with control characters written as `unistr('...')` |
+| `zeroblob(N)` | N zero bytes |
 
 `round` rounds the number as stored: `round(1.005, 2)` is `1.0`, because 1.005 is stored
 as 1.00499999999999989... (SQLite does the same).
+
+`random()` and `randomblob()` use Lua's `math.random`: they are not for secrets.
+
+### printf
+
+`printf(F, ...)` (and `format`) is SQLite's printf: `%d %i %u`, `%x %X %o`, `%f %e %E %g
+%G`, `%s %z`, `%c`, `%q %Q %w` (text quoted for SQL), `%j %J` (for JSON), `%r` (`1st`,
+`2nd`), `%%`, with the flags `-+ #0`, `,` (thousands) and `!` (widths in characters, and
+up to 20 digits), widths and precisions (`*` takes them from the arguments). A missing
+argument is 0, NULL or `''`; an unknown conversion ends the text.
+
+```sql
+SELECT printf('%-8s|%5.2f|%,d|%05d|%x', 'apple', 3.14159, 1234567, 42, 255);
+-- 'apple   | 3.14|1,234,567|00042|ff'
+```
+
+Numbers are rounded from the double's exact value, halfway away from zero, to at most 16
+significant digits (20 with `!`): `printf('%.20f', 0.1)` is `0.10000000000000000000`.
+SQLite rounds its own approximation of the double and can differ in the last digits
+(`printf('%!.20f', 0.1)`: flatql `0.10000000000000000555`, SQLite
+`0.1000000000000000056`).
 
 ## Aggregates
 

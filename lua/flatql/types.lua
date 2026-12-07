@@ -526,27 +526,12 @@ local function fp10(digits, e)
   return tonumber(digits .. "e" .. e)
 end
 
----A REAL as text, with SQLite's rules for "%!.17g" (vdbeMemRenderNum, vdbemem.c:107) but
----correctly rounded digits (design 13.4): 17 significant digits, fewer when they
----round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
----trailing zeros removed but ".0" kept (the "!" flag, printf.c:738), exponent form below
----1e-4 and from 1e17.
----@param r number
----@return string
-function M.format_real(r)
-  if r ~= r then
-    return "NaN"
-  elseif r == huge then
-    return "Inf"
-  elseif r == -huge then
-    return "-Inf"
-  elseif r == 0 then
-    return "0.0"
-  end
-  local neg = r < 0
-  local x = neg and -r or r
-  -- How many significant digits: 17, fewer when they round-trip, decided as SQLite does
-  -- (sqlite3FpDecode's iRound==17 case, util.c:1487) on 18 digits of the double.
+---How many significant digits "%!.17g" shows of x > 0: 17, fewer when they round-trip,
+---decided as SQLite decides (sqlite3FpDecode's iRound==17 case, util.c:1487) on 18
+---digits of the double.
+---@param x number
+---@return integer
+function M.digits17(x)
   local lead, rest, ex = format("%.17e", x):match("^(%d)%.(%d+)e([%+%-]%d+)$")
   local z = lead .. rest -- 18 digits, value = z * 10^exp
   local n = #z
@@ -579,11 +564,34 @@ function M.format_real(r)
       iRound = jj + 1
     end
   end
+  return iRound
+end
+
+---A REAL as text, with SQLite's rules for "%!.17g" (vdbeMemRenderNum, vdbemem.c:107) but
+---correctly rounded digits (design 13.4): 17 significant digits, fewer when they
+---round-trip (sqlite3FpDecode's iRound==17 case, util.c:1487),
+---trailing zeros removed but ".0" kept (the "!" flag, printf.c:738), exponent form below
+---1e-4 and from 1e17.
+---@param r number
+---@return string
+function M.format_real(r)
+  if r ~= r then
+    return "NaN"
+  elseif r == huge then
+    return "Inf"
+  elseif r == -huge then
+    return "-Inf"
+  elseif r == 0 then
+    return "0.0"
+  end
+  local neg = r < 0
+  local x = neg and -r or r
+  local iRound = M.digits17(x)
   -- The digits themselves: the double correctly rounded to iRound digits (the C library),
   -- the closest text of that length. SQLite rounds its own approximate 18 digits instead
   -- and is one off in the last digit for about 1.6% of values (design 13.4).
   local l2, r2, e2 = format("%." .. (iRound - 1) .. "e", x):match("^(%d)%.?(%d*)e([%+%-]%d+)$")
-  iDP = tonumber(e2) + 1
+  local iDP = tonumber(e2) + 1
   local d = { byte(l2 .. r2, 1, -1) }
   local digits = string.char(unpack(d)):gsub("0+$", "")
   if digits == "" then

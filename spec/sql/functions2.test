@@ -1,0 +1,140 @@
+# Scalar functions of phase 2: printf / format, quote, iif, concat, sign, unhex, unistr,
+# zeroblob, random, like(), glob(), likely(); SQLite's results.
+
+query
+SELECT printf('%d|%5d|%-5d|%05d|%+d|% d|%,d|%i|%u', 42, 42, 42, 42, 42, 42, 1234567, -7, 7)
+----
+'42|   42|42   |00042|+42| 42|1,234,567|-7|7'
+
+query
+SELECT printf('%x|%X|%#x|%#X|%o|%#o|%u|%x|%o', 255, 255, 255, 255, 8, 8, -1, -1, -2)
+----
+'ff|FF|0xff|0XFF|10|010|18446744073709551615|ffffffffffffffff|1777777777777777777776'
+
+query
+SELECT printf('%r %r %r %r %r %r %r', 1, 2, 3, 4, 11, 112, 1000001)
+----
+'1st 2nd 3rd 4th 11th 112th 1000001st'
+
+query
+SELECT printf('%08.3f|%+.2e|%010d|%-+8d|%#.0f|%.0f|%.0f|%.1f|%.2f|%,.2f|%,f', -3.14159, 12345.678, -42, 42, 3.0, 0.5, 1.5, 0.25, 2.675, 1234567.891, 123.0)
+----
+'-003.142|+1.23e+04|-000000042|+42     |3.|1|2|0.3|2.67|1,234,567.89|123.000000'
+
+query
+SELECT printf('%f|%.2f|%10.3f|%-10.1f|%e|%.3E|%g|%g|%g|%G|%#g|%.3g|%g', 3.14159, 2.675, -1.5, 2.25, 123456.789, 0.000123, 100.0, 0.0001, 1e20, 1e-10, 1.5, 1234567, 0.00001234)
+----
+'3.141590|2.67|    -1.500|2.3       |1.234568e+05|1.230E-04|100|0.0001|1e+20|1E-10|1.50000|1.23e+06|1.234e-05'
+
+query
+SELECT printf('%!.17g|%!.17g|%!.17g|%!.15g|%.20f|%f|%e', 0.1, 49.47, 1e100, 1/3.0, 0.1, 1e300 * 1e10, -1e300 * 1e10)
+----
+'0.1|49.47|1.0e+100|0.333333333333333|0.10000000000000000000|Inf|-Inf'
+
+query
+SELECT printf('%s|%10s|%-10s|%.2s|%!.3s|%!5s|%c|%.3c|%%|%z|%5.1s', 'abc', 'abc', 'abc', 'abc', 'héllo', 'é', 'xyz', 'é', 'z', 'hello')
+----
+'abc|       abc|abc       |ab|hél|    é|x|ééé|%|z|    h'
+
+query
+SELECT printf('%q|%Q|%Q|%w|%j|%J|%J|%#q|%#Q', 'it''s', 'it''s', NULL, 'a"b', 'a"b', 'x', NULL, 'a\b', 'plain')
+----
+'it''''s|''it''''s''|NULL|a""b|a\"b|"x"|null|a\\b|''plain'''
+
+query
+SELECT printf('%d %d', 1), printf('%s|%d|%f', NULL, NULL, NULL), printf('%.*f|%*d|%-*d|', 2, 3.14159, 5, 7, 4, 1), printf('%y and more', 1), printf('100%'), printf(NULL), printf('%d', '12abc'), printf('%d', 3.9)
+----
+'1 0','|0|0.000000','3.14|    7|1   |','','100%',NULL,'12','3'
+
+query
+SELECT format('%s=%d', 'x', 5), format('%5.2f', 1)
+----
+'x=5',' 1.00'
+
+# flatql shows the double's exact digits where SQLite has 18 approximate ones (design 13.4).
+onlyif flatql
+query
+SELECT printf('%!.20f|%!.17g', 0.1, 1/3.0)
+----
+'0.10000000000000000555|0.33333333333333331'
+
+query
+SELECT quote(1.5), quote('a''b'), quote(x'00ff'), quote(NULL), quote(10), quote(1e300), quote(0.1), quote(-0.0)
+----
+'1.5','''a''''b''','X''00FF''','NULL','10','1.0e+300','0.1','0.0'
+
+onlyif flatql
+query
+SELECT quote(true), quote(false), quote(CAST('[1, 2]' AS JSON))
+----
+'TRUE','FALSE','''[1, 2]'''
+
+query
+SELECT iif(1, 2), iif(0, 2), iif(0, 1, 0, 2, 3), iif(0, 1, 0, 2), if(1, 'a', 'b'), iif(0, abs(-9223372036854775807 - 1), 'x'), iif(NULL, 1, 2)
+----
+2,NULL,3,NULL,'a','x',2
+
+statement error
+SELECT iif(1)
+----
+wrong number of arguments to function iif()
+
+query
+SELECT concat(1, NULL, 'a', 2.5, x'41'), concat_ws('-', 1, NULL, 'a'), concat_ws(NULL, 1, 2), concat(NULL), concat_ws(',', NULL)
+----
+'1a2.5A','1-a',NULL,'',''
+
+statement error
+SELECT concat()
+----
+wrong number of arguments to function concat()
+
+statement error
+SELECT concat_ws(',')
+----
+wrong number of arguments to function concat_ws()
+
+query
+SELECT sign(-3), sign(0.0), sign('x'), sign('-2.5'), sign(NULL), sign(x'01'), sign(' 4 '), sign(0)
+----
+-1,0,NULL,-1,NULL,NULL,1,0
+
+query
+SELECT unhex('4142'), unhex('41 42', ' '), unhex('4g'), unhex('414'), unhex(NULL), unhex('41-42', '-'), typeof(unhex('')), unhex('41é42', 'é'), unhex(' 4142', ' '), unhex('4142', NULL)
+----
+x'4142',x'4142',NULL,NULL,NULL,x'4142','blob',x'4142',x'4142',NULL
+
+query
+SELECT unistr('a\u00e9\U0001F600\\b\0041\+00004a'), unistr_quote('a''b'), unistr(NULL)
+----
+'aé😀\bAJ','''a''''b''',NULL
+
+statement error
+SELECT unistr('\x')
+----
+invalid Unicode escape
+
+query
+SELECT zeroblob(3), length(zeroblob(-1)), typeof(randomblob(0)), length(randomblob(-5)), length(randomblob(4)), typeof(random()), random() <> random() OR random() <> random()
+----
+x'000000',0,'blob',1,4,'integer',1
+
+query
+SELECT like('a%', 'abc'), like('a!%', 'a%c', '!'), like('a!%', 'a%', '!'), glob('a*', 'abc'), glob('A*', 'abc'), like(NULL, 'a'), like('A%', 'abc'), like('a', 'a', NULL)
+----
+1,0,1,1,0,NULL,1,NULL
+
+statement error
+SELECT like('a', 'b', 'xy')
+----
+ESCAPE expression must be a single character
+
+query
+SELECT likely(5), unlikely('x'), likelihood(3, 0.5), likelihood(NULL, 0.0)
+----
+5,'x',3,NULL
+
+statement error
+SELECT likelihood(3, 2)
+----
+second argument to likelihood() must be a constant between 0.0 and 1.0

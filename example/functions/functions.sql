@@ -39,3 +39,18 @@ SELECT count(DISTINCT region), total(amount), max(amount) FROM sales;
 SELECT max(amount), region FROM sales;
 -- max(amount) | region
 -- 30          | north
+
+-- Phase 2: CASE, CAST, iif, printf, concat_ws, an aggregate's ORDER BY.
+
+SELECT region, CASE WHEN sum(amount) >= 20 THEN 'big' ELSE 'small' END AS size,
+  printf('%6.2f', avg(amount)) AS average, group_concat(amount, '+' ORDER BY amount DESC) AS parts
+FROM sales GROUP BY region;
+-- region | size  | average | parts
+-- north  | big   |  20.00  | 30+10
+-- south  | small |   5.00  | 5
+-- west   | small |   7.00  | 7
+
+SELECT CAST('12abc' AS INTEGER), CAST(7 AS TEXT) || '!', iif(1 > 2, 'yes', 'no'),
+  concat_ws('-', 'a', NULL, 'b'), quote('it''s');
+-- CAST('12abc' AS INTEGER) | CAST(7 AS TEXT) || '!' | iif(1 > 2, 'yes', 'no') | concat_ws('-', 'a', NULL, 'b') | quote('it''s')
+-- 12                       | 7!                     | no                      | a-b                            | 'it''s'
