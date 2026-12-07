@@ -84,3 +84,24 @@
 (drop-table if-exists sales.t)
 -- USE sales
 (use sales)
+-- SELECT * FROM a, b ON a.x = b.x JOIN c USING (x, y) CROSS JOIN d AS dd
+(select
+  (*)
+  (from a)
+  (join comma b (on (= (col a.x) (col b.x))))
+  (join inner c (using x y))
+  (join cross d as dd))
+-- SELECT * FROM a AS x LEFT JOIN b y ON x.k = y.k NATURAL RIGHT OUTER JOIN c
+(select
+  (*)
+  (from a as x)
+  (join left b as y (on (= (col x.k) (col y.k))))
+  (join right natural c))
+-- SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)
+(select
+  (*)
+  (from a)
+  (join full b)
+  (join comma c)
+  (join inner d (on 1))
+  (join left e (using k)))

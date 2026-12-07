@@ -29,7 +29,8 @@ unless the [Status](#status) table says so.
 | Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs; 0.0.1 tagged | P1 | done |
 | Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY`; `printf`, `quote`, `iif`, `concat`, ...; dates and times | P2 | done |
 | JSON: `->`, `->>`, the `json_*` functions and aggregates | P2 | done |
-| JOIN, subqueries, compound queries, views, CHECK | P2 | planned |
+| Joins: INNER, LEFT, RIGHT, FULL, CROSS, NATURAL, USING; hash joins | P2 | done |
+| Subqueries, compound queries, views, CHECK | P2 | planned |
 | Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
@@ -166,7 +167,8 @@ open(path, opts)
   │             parse.y's precedence
   ▼ planner     resolve names (resolve.c: temp first, aliases, DQS, TRUE / FALSE), compile
   │             expressions into closures with their affinity and collation; a UNIQUE
-  │             column = constant → the hash index, otherwise a full scan
+  │             column = constant → the hash index, otherwise a full scan; joins
+  │             (join.lua) one table at a time, hashed on `=` between the sides
   ▼ executor    scan · filter · group (hash by types.tuple_key) · having · project ·
   │             distinct · sort (stable, sort.lua) · offset / limit; DML with STRICT
   │             types, NOT NULL, PRIMARY KEY / UNIQUE; every change journaled (txn.lua)
@@ -191,15 +193,17 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax of later phases (joins, subqueries, compound queries, bitwise
+- Syntax of later phases (subqueries, compound queries, bitwise
   operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
 - Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
   numeric type against text that is a number compares numbers, a TEXT column against a
-  number compares text; the collation is the explicit `COLLATE`, else the left column's,
-  else the right one's (`sqlite3BinaryCompareCollSeq`).
-- A row is an array by column number; in an aggregate query an expression sees the
+  number compares text; the collation is the explicit `COLLATE`, else the left column's
+  (BINARY when it declares none), else the right one's (`sqlite3BinaryCompareCollSeq`).
+- A row is an array by column number, the tables of FROM side by side (each scope has an
+  offset; one table's rows are its store's arrays as they are); in an aggregate query an
+  expression sees the
   group's row (its last row, or the row `min()` / `max()` chose when it is the only
   aggregate, as `select.c`) followed by the aggregates' results.
 - Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
@@ -210,6 +214,16 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   row's arguments in its group and steps them, sorted, when the group ends.
 - Constant expressions are computed once at compile time (`fold`), keeping their affinity
   and collation (`CAST('5' AS TEXT) = 5` compares text).
+- Joins (`join.lua`): FROM is a list as SQLite's SrcList, joined one table at a time,
+  in FROM's order with an outer join, else greedily: the next is the first table an `=`
+  ties to those joined (no cross product where a condition links the tables). Names
+  resolve as `lookupName` (USING columns once; RIGHT / FULL JOIN take the right one /
+  `coalesce()`). WHERE and ON are split at AND and each term compiled with the set of
+  tables it reads, then placed: `=` between the tables so far and the next is a hash key
+  (or a probe of the next table's UNIQUE index), a term of one table filters its rows
+  first, the rest is checked on each pair in a scratch row. An inner join's ON is WHERE
+  unless a RIGHT or FULL JOIN is in the FROM, and no WHERE term moves before a RIGHT or
+  FULL JOIN (it would change which rows have no match).
 
 DML changes the tables in memory and pushes an undo for each change on the session's
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed
@@ -658,7 +672,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   the same file, whose tables then differ from SQLite's). The first failures of each file
   go to `deps/slt/report.txt`. `scripts/slt.lua`, LuaJIT only (`scripts/md5.lua` uses
   its `bit` library for the hashed results). At milestone 3: 5,034,816 passed, 0 failed,
-  890,473 skipped, 14,590 tainted, in about 6 minutes.
+  890,473 skipped, 14,590 tainted, in about 6 minutes; with joins (phase 2a N3):
+  5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

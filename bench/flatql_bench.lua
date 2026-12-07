@@ -7,6 +7,9 @@
 --   update 1 row       an UPDATE and its commit (the file rewritten, journal and all)
 --   insert 1k: txn / autocommit   1000 INSERTs in one transaction, or each its own commit
 --   retained           the memory a handle keeps for the table (kb; ns not measured)
+--   join: hash / index / left / nested loop   three tables of 10k rows in :memory:,
+--                      joined on a plain column (a hash), on an INTEGER PRIMARY KEY (its
+--                      index), by LEFT JOIN; 300 x 300 rows on `<` (no key)
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -181,6 +184,36 @@ for _, size in ipairs(SIZES) do
     end)
   end
 end
+
+describe("joins #join", function()
+  it("hash, index, left and nested loop joins", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[
+      CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER, v INTEGER);
+      CREATE TABLE b (id INTEGER PRIMARY KEY, c_id INTEGER, v INTEGER);
+      CREATE TABLE c (id INTEGER PRIMARY KEY, v INTEGER, name TEXT)]]))
+    db:transaction(function()
+      for i = 1, 10000 do
+        assert(db:exec("INSERT INTO a VALUES (?, ?, ?)", { i, (i * 7) % 10000 + 1, i % 5000 }))
+        assert(db:exec("INSERT INTO b VALUES (?, ?, ?)", { i, (i * 3) % 10000 + 1, i % 5000 }))
+        assert(db:exec("INSERT INTO c VALUES (?, ?, ?)", { i, i % 5000, "c" .. i }))
+      end
+    end)
+    local opts = { samples = 3 }
+    measure("join 10k: hash, 3 tables", function()
+      first(db, "SELECT count(*) FROM a JOIN b ON a.v = b.v + 1 JOIN c ON c.v = b.v")
+    end, opts)
+    measure("join 10k: index, 3 tables", function()
+      first(db, "SELECT count(*) FROM a JOIN b ON b.id = a.b_id JOIN c ON c.id = b.c_id")
+    end, opts)
+    measure("join 10k: left", function()
+      first(db, "SELECT count(c.id) FROM a LEFT JOIN c ON c.v = a.v + 2500")
+    end, opts)
+    measure("join 300: nested loop", function()
+      first(db, "SELECT count(*) FROM a JOIN b ON a.id < b.id WHERE a.id <= 300 AND b.id <= 300")
+    end, opts)
+  end)
+end)
 
 for _, fmt in ipairs({ "json", "csv", "yaml" }) do
   describe("inserts " .. fmt .. " #" .. fmt, function()

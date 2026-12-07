@@ -7,7 +7,9 @@
 --   { kind = "select", distinct, columns, from, where, group_by, having, order_by,
 --     limit, offset }
 --       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
---       from: { schema?, name, alias? } or nil;  order_by: { { expr, desc, nulls } }
+--       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? }, the
+--         second on with join = ","|"inner"|"cross"|"left"|"right"|"full", natural,
+--         on = expr?, using = { names }?;  order_by: { { expr, desc, nulls } }
 --   { kind = "insert", schema?, table, columns?, rows? | select? | default_values }
 --   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
 --   { kind = "delete", schema?, table, alias?, where? }
@@ -534,7 +536,115 @@ function M.parse(sql, file)
     return terms
   end
 
-  -- SELECT ... (a single table, phase 1).
+  -- parse.y joinop's keywords to a join type (select.c sqlite3JoinType): NATURAL, LEFT,
+  -- RIGHT, FULL, INNER, CROSS, OUTER (only with LEFT, RIGHT or FULL).
+  local JOIN_BITS = {
+    natural = { natural = true },
+    left = { left = true, outer = true },
+    outer = { outer = true },
+    right = { right = true, outer = true },
+    full = { left = true, right = true, outer = true },
+    inner = { inner = true },
+    cross = { inner = true, cross = true },
+  }
+  local function join_type(words)
+    local bits, bad = {}, false
+    for _, w in ipairs(words) do
+      local b = JOIN_BITS[w:lower()]
+      if not b then
+        bad = true
+        break
+      end
+      for k in pairs(b) do
+        bits[k] = true
+      end
+    end
+    if bad or (bits.inner and bits.outer) or (bits.outer and not bits.left and not bits.right) then
+      return nil
+    end
+    local kind = bits.left and bits.right and "full"
+      or bits.left and "left"
+      or bits.right and "right"
+      or bits.cross and "cross"
+      or "inner"
+    return kind, bits.natural or false
+  end
+
+  -- FROM's list of tables (parse.y seltablist): table [AS alias], then joinop table
+  -- [AS alias] [ON expr | USING (names)] ...
+  local function from_list()
+    local list = {}
+    local join, natural, jt = nil, false, nil
+    while true do
+      if is_op("(") then
+        later(peek(), "subqueries in FROM", 2)
+      end
+      local schema, tname = qualified()
+      if is_op("(") then
+        later(peek(), "table-valued functions", 3)
+      end
+      local alias
+      if accept_kw("AS") then
+        alias = name(true)
+      elseif is_name(0, true) and not JOIN_KW[peek().value] then
+        alias = name(true)
+      end
+      if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
+        later(peek(), "INDEXED BY", 3)
+      end
+      local item = { schema = schema, name = tname, alias = alias, join = join }
+      local t = peek()
+      if accept_kw("ON") then
+        item.on = parse_expr()
+      elseif accept_kw("USING") then
+        expect_op("(")
+        item.using = {}
+        repeat
+          item.using[#item.using + 1] = (name())
+        until not accept_op(",")
+        expect_op(")")
+      end
+      if (item.on or item.using) and not join then
+        -- build.c sqlite3SrcListAppendFromTerm
+        fail_at(t, "ERROR", "a JOIN clause is required before %s", item.on and "ON" or "USING")
+      end
+      if natural then
+        item.natural = true
+        if item.on or item.using then
+          fail_at(jt, "ERROR", "a NATURAL join may not have an ON or USING clause")
+        end
+      end
+      list[#list + 1] = item
+      -- joinop: , | JOIN | JOIN_KW JOIN | JOIN_KW nm JOIN | JOIN_KW nm nm JOIN
+      jt = peek()
+      if accept_op(",") then
+        join, natural = ",", false
+      elseif accept_kw("JOIN") then
+        join, natural = "inner", false
+      elseif jt.type == "keyword" and JOIN_KW[jt.value] then
+        local words = { sql:sub(jt.pos, jt.stop) }
+        i = i + 1
+        while not is_kw("JOIN") do
+          if #words == 3 or not is_name() then
+            syntax()
+          end
+          local w = peek()
+          words[#words + 1] = sql:sub(w.pos, w.stop)
+          i = i + 1
+        end
+        i = i + 1
+        local kind, nat = join_type(words)
+        if not kind then
+          fail_at(jt, "ERROR", "unknown join type: %s", table.concat(words, " "))
+        end
+        join, natural = kind, nat == true
+      else
+        return list
+      end
+    end
+  end
+
+  -- SELECT ...
   function parse_select()
     local start = peek()
     expect_kw("SELECT")
@@ -565,26 +675,7 @@ function M.parse(sql, file)
       end
     until not accept_op(",")
     if accept_kw("FROM") then
-      if is_op("(") then
-        later(peek(), "subqueries in FROM", 2)
-      end
-      local schema, tname = qualified()
-      if is_op("(") then
-        later(peek(), "table-valued functions", 3)
-      end
-      local alias
-      if accept_kw("AS") then
-        alias = name(true)
-      elseif is_name(0, true) and not JOIN_KW[peek().value] then
-        alias = name(true)
-      end
-      s.from = { schema = schema, name = tname, alias = alias }
-      if is_op(",") or is_kw("JOIN") or (peek().type == "keyword" and JOIN_KW[peek().value]) then
-        later(peek(), "joins", 2)
-      end
-      if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
-        later(peek(), "INDEXED BY", 3)
-      end
+      s.from = from_list()
     end
     if accept_kw("WHERE") then
       s.where = parse_expr()
@@ -1162,12 +1253,22 @@ function M.dump(s)
         add("(column %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
       end
     end
-    if s.from then
-      add(
-        "(from %s%s)",
-        q(s.from.schema, s.from.name),
-        s.from.alias and (" as " .. s.from.alias) or ""
-      )
+    for _, f in ipairs(s.from or {}) do
+      local parts = { f.join and ("(join " .. (f.join == "," and "comma" or f.join)) or "(from" }
+      if f.natural then
+        parts[#parts + 1] = "natural"
+      end
+      parts[#parts + 1] = q(f.schema, f.name)
+      if f.alias then
+        parts[#parts + 1] = "as " .. f.alias
+      end
+      if f.on then
+        parts[#parts + 1] = "(on " .. dump_expr(f.on) .. ")"
+      end
+      if f.using then
+        parts[#parts + 1] = "(using " .. table.concat(f.using, " ") .. ")"
+      end
+      add("%s)", table.concat(parts, " "))
     end
     if s.where then
       add("(where %s)", dump_expr(s.where))

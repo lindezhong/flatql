@@ -1,0 +1,659 @@
+# Joins: INNER, LEFT, RIGHT, FULL, CROSS, NATURAL, USING; names across tables.
+
+statement ok
+create table a(x, y)
+
+statement ok
+create table b(x, z)
+
+statement ok
+create table c(x, w)
+
+statement ok
+insert into a values (1, 'a1'), (2, 'a2'), (NULL, 'an')
+
+statement ok
+insert into b values (2, 'b2'), (3, 'b3'), (2, 'b2b')
+
+statement ok
+insert into c values (3,'c3'),(1,'c1')
+
+query rowsort
+select * from a, b
+----
+1,'a1',2,'b2'
+1,'a1',2,'b2b'
+1,'a1',3,'b3'
+2,'a2',2,'b2'
+2,'a2',2,'b2b'
+2,'a2',3,'b3'
+NULL,'an',2,'b2'
+NULL,'an',2,'b2b'
+NULL,'an',3,'b3'
+
+query rowsort
+select * from a join b on a.x = b.x
+----
+2,'a2',2,'b2'
+2,'a2',2,'b2b'
+
+query rowsort
+select * from a left join b on a.x = b.x
+----
+1,'a1',NULL,NULL
+2,'a2',2,'b2'
+2,'a2',2,'b2b'
+NULL,'an',NULL,NULL
+
+query rowsort
+select * from a right join b on a.x = b.x
+----
+2,'a2',2,'b2'
+2,'a2',2,'b2b'
+NULL,NULL,3,'b3'
+
+query rowsort
+select * from a full join b on a.x = b.x
+----
+1,'a1',NULL,NULL
+2,'a2',2,'b2'
+2,'a2',2,'b2b'
+NULL,'an',NULL,NULL
+NULL,NULL,3,'b3'
+
+query rowsort
+select * from a join b using (x)
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+query rowsort
+select x, * from a full join b using (x)
+----
+1,1,'a1',NULL
+2,2,'a2','b2'
+2,2,'a2','b2b'
+3,3,NULL,'b3'
+NULL,NULL,'an',NULL
+
+query rowsort
+select * from a natural join b
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+query rowsort
+select * from a natural left join b
+----
+1,'a1',NULL
+2,'a2','b2'
+2,'a2','b2b'
+NULL,'an',NULL
+
+query rowsort
+select * from a full join b using(x) join c using(x)
+----
+1,'a1',NULL,'c1'
+3,NULL,'b3','c3'
+
+query rowsort
+select * from a left join b on a.x = b.x and b.z = 'b2'
+----
+1,'a1',NULL,NULL
+2,'a2',2,'b2'
+NULL,'an',NULL,NULL
+
+query rowsort
+select * from a left join b on a.x = b.x where b.z is null
+----
+1,'a1',NULL,NULL
+NULL,'an',NULL,NULL
+
+query rowsort
+select * from a right join b on a.x = b.x where a.y is null
+----
+NULL,NULL,3,'b3'
+
+query rowsort
+select a.y, c.w from a join b on a.x = b.x right join c on c.x = b.x
+----
+NULL,'c1'
+NULL,'c3'
+
+query
+select count(*), sum(b.x) from a, b where a.x < b.x
+----
+4,10
+
+query rowsort
+select a.y, count(b.x) from a left join b on a.x = b.x group by a.y
+----
+'a1',0
+'a2',2
+'an',0
+
+statement error
+select x from a, b
+----
+ambiguous column name: x
+
+query rowsort
+select a.* from a join b using (x)
+----
+2,'a2'
+2,'a2'
+
+query rowsort
+select b.*, a.y from a join b using (x)
+----
+2,'b2','a2'
+2,'b2b','a2'
+
+query rowsort
+select * from a join b on a.x = c.x join c
+----
+1,'a1',2,'b2',1,'c1'
+1,'a1',2,'b2b',1,'c1'
+1,'a1',3,'b3',1,'c1'
+
+statement error
+select * from a left join b on a.x = c.x join c
+----
+ON clause references tables to its right
+
+query rowsort
+select * from a cross join b where a.x = b.x and b.z like '%b'
+----
+2,'a2',2,'b2b'
+
+statement error
+select * from a, a
+----
+ambiguous column name: main.a.x
+
+statement error
+select x from a, a
+----
+ambiguous column name: x
+
+statement error
+select * from a join b using (zz)
+----
+cannot join using column zz - column not present in both tables
+
+query rowsort
+select * from a x1 join a x2 on x1.x = x2.x + 1
+----
+2,'a2',1,'a1'
+
+query
+select * from a join b on 1 order by 1, 2, 3, 4 limit 3
+----
+NULL,'an',2,'b2'
+NULL,'an',2,'b2b'
+NULL,'an',3,'b3'
+
+query rowsort
+select * from a left join b on 0
+----
+1,'a1',NULL,NULL
+2,'a2',NULL,NULL
+NULL,'an',NULL,NULL
+
+query rowsort
+select * from a join b on a.x = '2' and b.x = a.x
+----
+
+query rowsort
+select x1.y, x2.y from a x1 left join a x2 on x2.x = x1.x + 1
+----
+'a1','a2'
+'a2',NULL
+'an',NULL
+
+query rowsort
+select * from a natural join b natural join c
+----
+
+query rowsort
+select * from a join b using (x) join c using (x)
+----
+
+query rowsort
+select * from a right join b using (x)
+----
+2,'a2','b2'
+2,'a2','b2b'
+3,NULL,'b3'
+
+query rowsort
+select x from a right join b using (x)
+----
+2
+2
+3
+
+query rowsort
+select x from a left join b using (x)
+----
+1
+2
+2
+NULL
+
+query rowsort
+select a.x, b.x, x from a full join b using (x)
+----
+1,NULL,1
+2,2,2
+2,2,2
+NULL,3,3
+NULL,NULL,NULL
+
+query rowsort
+select * from a right join b on a.x = b.x left join c on c.x = b.x
+----
+2,'a2',2,'b2',NULL,NULL
+2,'a2',2,'b2b',NULL,NULL
+NULL,NULL,3,'b3',3,'c3'
+
+query rowsort
+select * from a left join b on b.x = a.x left join c on c.x = a.x
+----
+1,'a1',NULL,NULL,1,'c1'
+2,'a2',2,'b2',NULL,NULL
+2,'a2',2,'b2b',NULL,NULL
+NULL,'an',NULL,NULL,NULL,NULL
+
+query rowsort
+select * from a, b left join c on c.x = a.x
+----
+1,'a1',2,'b2',1,'c1'
+1,'a1',2,'b2b',1,'c1'
+1,'a1',3,'b3',1,'c1'
+2,'a2',2,'b2',NULL,NULL
+2,'a2',2,'b2b',NULL,NULL
+2,'a2',3,'b3',NULL,NULL
+NULL,'an',2,'b2',NULL,NULL
+NULL,'an',2,'b2b',NULL,NULL
+NULL,'an',3,'b3',NULL,NULL
+
+query rowsort
+select * from a join b on b.x > a.x
+----
+1,'a1',2,'b2'
+1,'a1',2,'b2b'
+1,'a1',3,'b3'
+2,'a2',3,'b3'
+
+query
+select * from a join b on a.x = b.x join c on a.x = c.x
+----
+
+query
+select * from a natural cross join b
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+statement error
+select * from a right join b on a.x = c.x join c
+----
+ON clause references tables to its right
+
+statement error
+select * from a join b on c.x = 1 right join c on 1
+----
+ON clause references tables to its right
+
+query rowsort
+select a.x, count(*) from a, b group by a.x
+----
+1,3
+2,3
+NULL,3
+
+query rowsort
+select distinct b.z from a, b
+----
+'b2'
+'b2b'
+'b3'
+
+query
+select y, z from a, b where y = 'a1' and z = 'b3'
+----
+'a1','b3'
+
+query
+select b.x from a join b on a.x = b.x where a.y = 'a2' order by b.z
+----
+2
+2
+
+query
+select * from a join b using (x, x)
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+query rowsort
+select * from a join b using (X)
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+query rowsort
+select * from a join b using ("x")
+----
+2,'a2','b2'
+2,'a2','b2b'
+
+query rowsort
+select y, z from a join b on a.x == b.x
+----
+'a2','b2'
+'a2','b2b'
+
+query rowsort
+select * from a natural join a
+----
+1,'a1'
+2,'a2'
+
+query
+select count(*) from a natural full join a
+----
+4
+
+query rowsort
+select * from a left join b on a.x = b.x and a.y = 'a1'
+----
+1,'a1',NULL,NULL
+2,'a2',NULL,NULL
+NULL,'an',NULL,NULL
+
+query rowsort
+select * from a join b on a.x = b.x || ''
+----
+
+query rowsort
+select * from a join b on a.y || 'b' = b.z
+----
+
+query rowsort
+select a.x, b.x from a, b where a.x is b.x
+----
+2,2
+2,2
+
+# Typed tables: the comparison's affinity and collation decide what matches, by a
+# hash or an index as by a scan.
+
+statement ok
+create table p(id integer primary key, name text collate nocase, n numeric)
+
+statement ok
+create table q(pid text, tag text, v integer)
+
+statement ok
+create table r(name text unique, k)
+
+statement ok
+insert into p values (1, 'Ann', 10), (2, 'bob', 20), (3, 'Cy', 30)
+
+statement ok
+insert into q values ('1', 'x', 10), ('2', 'y', 21), ('2.0', 'z', 20), ('4', 'w', 0), (NULL, 'n', NULL)
+
+statement ok
+insert into r values ('ann', 1), ('BOB', 2), ('cy', '3')
+
+query rowsort
+select p.id, q.tag from p join q on p.id = q.pid
+----
+1,'x'
+2,'y'
+2,'z'
+
+query rowsort
+select p.id, q.tag from p join q on q.pid = p.id
+----
+1,'x'
+2,'y'
+2,'z'
+
+query rowsort
+select p.id, q.tag from p left join q on p.n = q.v
+----
+1,'x'
+2,'z'
+3,NULL
+
+query rowsort
+select p.name, r.k from p join r on p.name = r.name
+----
+'Ann',1
+'Cy','3'
+'bob',2
+
+query rowsort
+select p.name, r.k from p join r on r.name = p.name
+----
+
+query rowsort
+select p.name, r.k from p join r on r.name = p.name collate binary
+----
+
+query rowsort
+select p.name, r.k from p left join r on r.name collate nocase = p.name
+----
+'Ann',1
+'Cy','3'
+'bob',2
+
+query rowsort
+select p.name, r.k from p join r on r.k = p.id
+----
+'Ann',1
+'Cy','3'
+'bob',2
+
+query rowsort
+select p.name, r.k from p join r on p.id = r.k
+----
+'Ann',1
+'Cy','3'
+'bob',2
+
+query rowsort
+select q.tag, p.name from q join p on p.id = q.pid
+----
+'x','Ann'
+'y','bob'
+'z','bob'
+
+query rowsort
+select q.tag, p.name from q left join p on p.id = q.pid
+----
+'n',NULL
+'w',NULL
+'x','Ann'
+'y','bob'
+'z','bob'
+
+query rowsort
+select q.tag, p.name from q left join p on q.pid = p.id where p.id = 2
+----
+'y','bob'
+'z','bob'
+
+query rowsort
+select q.tag, p.name from q, p where p.id = 2 and q.v > 0
+----
+'x','bob'
+'y','bob'
+'z','bob'
+
+query rowsort
+select q.tag, p.name from q right join p on q.pid = p.id
+----
+'x','Ann'
+'y','bob'
+'z','bob'
+NULL,'Cy'
+
+query rowsort
+select p.name, r.name from p full join r on r.name = p.name
+----
+'Ann',NULL
+'Cy',NULL
+'bob',NULL
+NULL,'BOB'
+NULL,'ann'
+NULL,'cy'
+
+query rowsort
+select q.tag, p.id from q join p on p.id = q.pid + 0
+----
+'x',1
+'y',2
+'z',2
+
+query rowsort
+select q.tag, p.id from q join p on p.id = cast(q.pid as integer)
+----
+'x',1
+'y',2
+'z',2
+
+query rowsort
+select q.tag, r.name from q join r on r.k = q.v / 10
+----
+'x','ann'
+'y','BOB'
+'z','BOB'
+
+query
+select * from p join q on p.id = q.pid and p.n = q.v
+----
+1,'Ann',10,'1','x',10
+2,'bob',20,'2.0','z',20
+
+query rowsort
+select p.name, q.tag from p join q on p.id in (1, 2) and q.v = p.n
+----
+'Ann','x'
+'bob','z'
+
+query rowsort
+select p.name, r.k from p join r on r.name = p.name
+----
+
+query rowsort
+select p.name, r.name from p full join r on r.name = p.name
+----
+'Ann',NULL
+'Cy',NULL
+'bob',NULL
+NULL,'BOB'
+NULL,'ann'
+NULL,'cy'
+
+query rowsort
+select max(r.name, p.name) from p, r
+----
+'BOB'
+'Cy'
+'ann'
+'ann'
+'bob'
+'bob'
+'cy'
+'cy'
+'cy'
+
+query rowsort
+select max(p.name, r.name) from p, r
+----
+'Ann'
+'BOB'
+'Cy'
+'Cy'
+'Cy'
+'bob'
+'bob'
+'cy'
+'cy'
+
+query rowsort
+select max('ANN' collate binary, p.name) from p
+----
+'Ann'
+'Cy'
+'bob'
+
+query rowsort
+select max(p.name, 'ANN' collate binary) from p
+----
+'Ann'
+'Cy'
+'bob'
+
+query
+select count(*) from p, r where r.name = p.name
+----
+0
+
+query
+select count(*) from p, r where p.name = r.name
+----
+3
+
+query
+select count(*) from p, r where +r.name = p.name
+----
+0
+
+query
+select count(*) from p, r where cast(r.name as text) = p.name
+----
+0
+
+query
+select count(*) from p, r where r.name || '' = p.name
+----
+3
+
+query
+select count(*) from p, r where r.name in (p.name)
+----
+0
+
+query
+select count(*) from p, r where r.name between p.name and p.name
+----
+0
+
+query rowsort
+select instr(r.name, 'b') from r
+----
+0
+0
+0
+
+query rowsort
+select replace(p.name, 'b', 'X') from p
+----
+'Ann'
+'Cy'
+'XoX'
+
+query
+select p.name from p where p.name = 'ANN'
+----
+'Ann'
+
+query
+select p.name from p where 'ANN' = p.name
+----
+'Ann'

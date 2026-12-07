@@ -35,5 +35,6 @@ with the phase that brings it.
 | [functions](functions/) | the built-in functions and aggregates | 1 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
-| joins | joins, subqueries, `CASE`, compound queries | 2 |
+| [joins](joins/) | joins across JSON, CSV and YAML tables: `INNER`, `LEFT`, `FULL`, `USING`, `NATURAL` | 2 |
+| subqueries | subqueries, compound queries | 2 |
 | extensions | functions, formats and versions from an extension | 2 |

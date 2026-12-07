@@ -17,7 +17,7 @@ DROP TABLE [IF EXISTS] [db.]name
 
 INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
 
-SELECT [DISTINCT] columns [FROM [db.]table [[AS] alias]] [WHERE ...]
+SELECT [DISTINCT] columns [FROM tables] [WHERE ...]
   [GROUP BY ... [HAVING ...]] [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...]
   [LIMIT n [OFFSET m]]            -- or LIMIT m, n
 
@@ -26,6 +26,9 @@ UPDATE [db.]table [[AS] alias] SET column = expr, ... [WHERE ...]
 DELETE FROM [db.]table [[AS] alias] [WHERE ...]
 
 USE database
+
+tables:  [db.]table [[AS] alias] [join [db.]table [[AS] alias] [ON expr | USING (columns)]]...
+join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 ```
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
@@ -37,6 +40,27 @@ Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`
 - With one `min()` or `max()` aggregate, the other result columns come from the row it
   chose (`SELECT max(pay), name FROM staff`); otherwise from the group's last row.
 - Without `ORDER BY`, rows come in table order; rows that sort equal keep that order.
+  With joins, rows come in the order of the first table, each followed by its matches
+  in the order of the next; for a `RIGHT` or `FULL JOIN` the right table's rows without
+  a match come after. Inner joins may be done in another order than FROM's (below), and
+  so may SQLite's: use `ORDER BY`.
+
+### Joins
+
+`LEFT`, `RIGHT` and `FULL JOIN` give the rows without a match with NULLs for the other
+side; `,`, `CROSS JOIN` and `JOIN` (`INNER`) are the same. `USING (x)` joins on equal
+`x` and `NATURAL` on every column the two sides share; `*` then shows `x` once, and a
+plain `x` is the left table's (the right one's for `RIGHT JOIN`, `coalesce()` of both
+for `FULL JOIN`). A name in two tables must be qualified (`ambiguous column name`).
+
+Tables are joined one at a time. With only inner joins, the next is the first table in
+FROM order that an `=` ties to the tables joined so far (so `FROM a, b, c WHERE a.x =
+c.x AND c.y = b.y` joins c before b, never making all pairs of a and b); with an outer
+join, FROM's order. An `=` between the tables joined so far and the next one, in `ON`,
+`USING` or `WHERE`, is a hash join: the rows of the next table are hashed once (or found through its
+`PRIMARY KEY` or `UNIQUE` index when the key is that column), with the comparison's
+affinity and collation. Other conditions are checked on each pair of rows; a condition
+on one table alone filters its rows before the join.
 
 ## Expressions
 
@@ -130,7 +154,8 @@ accepted and changes nothing).
 
 ## Not yet
 
-Joins, subqueries, compound queries, explicit transactions (`BEGIN`),
+Subqueries (in `FROM` too, so parenthesized joins), compound queries, explicit
+transactions (`BEGIN`),
 `ATTACH`, views, `CHECK` and foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
 `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
 `UNSUPPORTED`, the message naming the phase that brings them.

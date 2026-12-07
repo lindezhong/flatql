@@ -80,6 +80,9 @@ describe("parser", function()
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",
         "USE sales",
+        "SELECT * FROM a, b ON a.x = b.x JOIN c USING (x, y) CROSS JOIN d AS dd",
+        "SELECT * FROM a AS x LEFT JOIN b y ON x.k = y.k NATURAL RIGHT OUTER JOIN c",
+        "SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)",
       })
     )
   end)
@@ -102,6 +105,13 @@ describe("parser", function()
       err("SELECT 0x20000000000000")
     )
     assert.are.equal("RANGE 1:8 variable number must be between ?1 and ?32766", err("SELECT ?0"))
+    assert.are.equal("ERROR 1:17 unknown join type: LEFT b", err("SELECT * FROM a LEFT b JOIN c"))
+    assert.are.equal("ERROR 1:17 unknown join type: outer", err("SELECT * FROM a outer JOIN b"))
+    assert.are.equal(
+      "ERROR 1:17 a NATURAL join may not have an ON or USING clause",
+      err("SELECT * FROM a NATURAL JOIN b ON 1")
+    )
+    assert.are.equal("ERROR 1:17 a JOIN clause is required before ON", err("SELECT * FROM a ON 1"))
     assert.are.equal(
       'ERROR 1:34 table "t" has more than one primary key',
       err("CREATE TABLE t (a PRIMARY KEY, b PRIMARY KEY)")
@@ -110,8 +120,6 @@ describe("parser", function()
 
   it("refuses what later phases bring, naming the phase", function()
     local cases = {
-      { "SELECT * FROM a JOIN b", "joins is not supported yet (phase 2)" },
-      { "SELECT * FROM a, b", "joins is not supported yet (phase 2)" },
       { "SELECT (SELECT 1)", "subqueries is not supported yet (phase 2)" },
       { "SELECT a IN (SELECT b FROM t)", "subqueries is not supported yet (phase 2)" },
       {

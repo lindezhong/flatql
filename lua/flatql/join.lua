@@ -1,0 +1,590 @@
+-- Joins (design 14.5): the rows of a FROM with several tables, for planner.select. A row
+-- is the tables' columns side by side (each table at its scope's offset). The tables are
+-- joined one by one: in FROM's order when there is an outer join, else each next the
+-- first that an `=` ties to those joined (join_order). The terms of WHERE and ON are
+-- split at AND and each is used as early as it can be:
+--
+-- - `left = right` between the tables before and the table joined is a hash join key
+--   (the comparison's affinity and collation applied to both sides; a UNIQUE index of a
+--   bare column is probed instead of building the hash);
+-- - a term of the joined table alone filters its rows first (an index when it can);
+-- - the rest is checked on each joined row.
+--
+-- An INNER JOIN's ON (and USING) is WHERE, as in SQLite, unless the FROM has a RIGHT or
+-- FULL JOIN; a WHERE term is moved before a join only when no RIGHT or FULL JOIN follows
+-- (it would decide which rows of the right table have no match).
+local M = {}
+
+local E = require("flatql.error")
+local T = require("flatql.types")
+local planner = require("flatql.planner")
+local lower = require("flatql.catalog").lower
+
+local NULL, truth = T.NULL, T.truth
+local compile, apply = planner.compile, planner.apply_affinity
+local compare_affinity, collation = planner.compare_affinity, planner.collation
+
+-- The ANDed terms of an expression.
+local function conjuncts(e, out)
+  if e.kind == "binary" and e.op == "AND" then
+    conjuncts(e.left, out)
+    conjuncts(e.right, out)
+  else
+    out[#out + 1] = e
+  end
+  return out
+end
+
+-- Compile with cx.used collecting the tables read: x, the set and its largest index.
+local function compile_used(e, cx)
+  local saved = cx.used
+  cx.used = {}
+  local x = compile(e, cx)
+  local used = cx.used
+  cx.used = saved
+  local max = 0
+  for k in pairs(used) do
+    if k > max then
+      max = k
+    end
+  end
+  return x, used, max
+end
+
+local function only(used, j)
+  for k in pairs(used) do
+    if k ~= j then
+      return false
+    end
+  end
+  return next(used) ~= nil
+end
+
+-- Compile with table j at offset 0: an expression of that table alone, read from its own
+-- rows.
+local function compile_bare(e, cx, j)
+  local sc = cx.scopes[j]
+  local saved = sc.offset
+  sc.offset = 0
+  local ok, x = pcall(compile, e, cx)
+  sc.offset = saved
+  if not ok then
+    error(x, 0)
+  end
+  return x
+end
+
+-- The USING columns of the join of table j (NATURAL: the right table's columns that a
+-- table on the left has), as `left = right` terms (select.c sqlite3ProcessJoin). With a
+-- RIGHT or FULL JOIN in the FROM, the left side is coalesce() of every table on the left
+-- that has the column (each but the first must have it by USING).
+local function using_terms(scopes, j, has_right)
+  local sc = scopes[j]
+  local names = sc.using
+  if sc.natural then
+    names = {}
+    for _, col in ipairs(sc.def.columns) do
+      for k = 1, j - 1 do
+        if scopes[k].def.by_name[lower(col.name)] then
+          names[#names + 1] = col.name
+          break
+        end
+      end
+    end
+  end
+  if not names then
+    return {}
+  end
+  sc.using_set = {}
+  local terms = {}
+  for _, name in ipairs(names) do
+    local lname = lower(name)
+    local rcid = sc.def.by_name[lname]
+    local lk
+    for k = 1, j - 1 do
+      if scopes[k].def.by_name[lname] then
+        lk = k
+        break
+      end
+    end
+    if not rcid or not lk then
+      E.raise("ERROR", "cannot join using column %s - column not present in both tables", name)
+    end
+    sc.using_set[lname] = true
+    local left = { kind = "colref", src = lk, cid = scopes[lk].def.by_name[lname] }
+    if has_right then
+      local args = { left }
+      for k = lk + 1, j - 1 do
+        local cid = scopes[k].def.by_name[lname]
+        if cid then
+          if not (scopes[k].using_set and scopes[k].using_set[lname]) then
+            E.raise("ERROR", "ambiguous reference to %s in USING()", name)
+          end
+          args[#args + 1] = { kind = "colref", src = k, cid = cid }
+        end
+      end
+      if #args > 1 then
+        left = { kind = "call", name = "coalesce", args = args, defer = true }
+      end
+    end
+    terms[#terms + 1] = {
+      kind = "binary",
+      op = "=",
+      left = left,
+      right = { kind = "colref", src = j, cid = rcid },
+    }
+  end
+  return terms
+end
+
+---Set up the scopes' join fields (using_set first: names resolve by it) before any
+---expression of the SELECT is compiled.
+---@param scopes table[]
+---@return table[][] per table, its USING terms
+function M.prepare(scopes)
+  local has_right = false
+  for j = 2, #scopes do
+    has_right = has_right or scopes[j].right
+  end
+  local using = {}
+  for j = 2, #scopes do
+    using[j] = using_terms(scopes, j, has_right)
+  end
+  return using
+end
+
+-- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
+-- (planner.lookup's rule).
+local function index_rows(store, terms)
+  if #store.idx == 0 then
+    return nil
+  end
+  for _, t in ipairs(terms) do
+    local l, r = t.bl, t.br
+    if l then
+      if r.cid and l.const then
+        l, r = r, l
+      end
+      if l.cid and r.const then
+        local coll = collation(l, r)
+        local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
+        for _, ix in ipairs(store.idx) do
+          if #ix.cols == 1 and ix.cols[1] == l.cid and ix.keyfns[1] == keyfn then
+            local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
+            if v == NULL then
+              return {}
+            end
+            return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function all_true_pre(pre, row)
+  for i = 1, #pre do
+    if not truth(pre[i].f(row)) then
+      return false
+    end
+  end
+  return true
+end
+
+local function all_true(terms, row)
+  for i = 1, #terms do
+    if not truth(terms[i](row)) then
+      return false
+    end
+  end
+  return true
+end
+
+-- The order to join the tables in (positions to scope indexes). With an outer join, the
+-- FROM's order; else each next table is the first in FROM order that an `=` term ties to
+-- the tables joined so far (the FROM's next when none is: a cross product), as SQLite's
+-- planner avoids cross products by reordering inner joins (where.c).
+local function join_order(scopes, terms, outer)
+  local n = #scopes
+  local order = {}
+  for t = 1, n do
+    order[t] = t
+  end
+  if outer then
+    return order
+  end
+  local joined = { [1] = true }
+  local function tied(t)
+    for _, term in ipairs(terms) do
+      local lu, ru = term.lu, term.ru
+      if lu then
+        for _ = 1, 2 do
+          local ok = next(lu) ~= nil and only(ru, t)
+          for k in pairs(lu) do
+            ok = ok and joined[k] == true
+          end
+          if ok then
+            return true
+          end
+          lu, ru = ru, lu
+        end
+      end
+    end
+    return false
+  end
+  local rest = {}
+  for t = 2, n do
+    rest[#rest + 1] = t
+  end
+  for p = 2, n do
+    local pick = 1
+    for i, t in ipairs(rest) do
+      if tied(t) then
+        pick = i
+        break
+      end
+    end
+    local t = table.remove(rest, pick)
+    order[p] = t
+    joined[t] = true
+  end
+  return order
+end
+
+---Plan the joins: a function giving the joined rows that pass WHERE.
+---@param cx table the SELECT's context (scopes with offsets, aliases)
+---@param where table? WHERE's expression
+---@param using table[][] from M.prepare
+---@return fun(): table[]
+function M.plan(cx, where, using)
+  local scopes = cx.scopes
+  local n = #scopes
+  local width = scopes[n].offset + #scopes[n].def.columns
+  local has_right, outer = false, false
+  for j = 2, n do
+    has_right = has_right or scopes[j].right
+    outer = outer or scopes[j].left or scopes[j].right
+  end
+
+  -- The terms: WHERE's, then each join's USING and ON (an ON of its own join when the
+  -- join is outer, or any join is RIGHT or FULL; else WHERE's).
+  local terms = {}
+  local function add(e, on)
+    local x, used = compile_used(e, cx)
+    local t = { e = e, x = x, used = used, on = on }
+    if e.kind == "binary" and e.op == "=" then
+      t.lx, t.lu = compile_used(e.left, cx)
+      t.rx, t.ru = compile_used(e.right, cx)
+    end
+    terms[#terms + 1] = t
+  end
+  if where then
+    for _, e in ipairs(conjuncts(where, {})) do
+      add(e)
+    end
+  end
+  for j = 2, n do
+    local sc = scopes[j]
+    local list = {}
+    for _, e in ipairs(using[j]) do
+      list[#list + 1] = e
+    end
+    if sc.on then
+      conjuncts(sc.on, list)
+    end
+    for _, e in ipairs(list) do
+      add(e, (sc.left or sc.right or has_right) and j or nil)
+    end
+  end
+
+  local order = join_order(scopes, terms, outer)
+  local pos = {}
+  for p, t in ipairs(order) do
+    pos[t] = p
+  end
+  local function last(used)
+    local m = 0
+    for k in pairs(used) do
+      if pos[k] > m then
+        m = pos[k]
+      end
+    end
+    return m
+  end
+  local function before(used, p)
+    return next(used) ~= nil and last(used) < p
+  end
+  local right_after = {} -- right_after[p]: a RIGHT or FULL JOIN after position p
+  local seen_right = false
+  for p = n, 1, -1 do
+    right_after[p] = seen_right
+    seen_right = seen_right or (p > 1 and scopes[order[p]].right) or false
+  end
+
+  local steps = {}
+  for p = 1, n do
+    steps[p] = { match = {}, post = {} }
+  end
+  local final = {}
+  for _, t in ipairs(terms) do
+    local m = last(t.used)
+    if t.on then
+      if m > t.on then
+        E.raise("ERROR", "ON clause references tables to its right")
+      end
+      local st = steps[t.on].match
+      st[#st + 1] = t
+    else
+      local p = m > 0 and m or 1
+      local sc = scopes[order[p]]
+      if right_after[p] then
+        final[#final + 1] = t.x.f
+      elseif p == 1 or not (sc.left or sc.right) then
+        local st = steps[p].match
+        st[#st + 1] = t
+      else
+        local st = steps[p].post
+        st[#st + 1] = t.x.f
+      end
+    end
+  end
+
+  -- Each step's terms: hash keys, filters of the table alone, the rest.
+  for p = 1, n do
+    local st, j = steps[p], order[p]
+    local sc = scopes[j]
+    st.keys, st.pre, st.rest = {}, {}, {}
+    local prefilter = p == 1 or not sc.right
+    for _, t in ipairs(st.match) do
+      local e = t.e
+      local placed = false
+      if p > 1 and t.lx then
+        local lx, lu, ru, re = t.lx, t.lu, t.ru, e.right
+        -- The comparison's affinity and collation, from the sides as written.
+        local aff, coll = compare_affinity(t.lx.aff, t.rx.aff), collation(t.lx, t.rx)
+        if only(lu, j) and before(ru, p) then
+          lx, re = t.rx, e.left
+          lu, ru = ru, lu
+        end
+        if before(lu, p) and only(ru, j) then
+          st.keys[#st.keys + 1] = {
+            l = lx.f,
+            r = compile_bare(re, cx, j),
+            aff = aff,
+            keyfn = coll and lower(coll.name) ~= "binary" and coll.key or false,
+          }
+          placed = true
+        end
+      end
+      if not placed and prefilter and (p == 1 or only(t.used, j)) then
+        local pf = { f = compile_bare(e, cx, j).f }
+        if t.lx then
+          pf.bl, pf.br = compile_bare(e.left, cx, j), compile_bare(e.right, cx, j)
+        end
+        st.pre[#st.pre + 1] = pf
+        placed = true
+      end
+      if not placed then
+        st.rest[#st.rest + 1] = t.x.f
+      end
+    end
+    for _, k in ipairs(st.keys) do
+      -- k.r is a bare column of the table when its compiled form says so.
+      local x = k.r
+      if x.cid and x.src == j then
+        k.rx = x
+      end
+      k.r = x.f
+    end
+  end
+
+  -- The rows of table j that its own terms (those of step p) allow.
+  local function table_rows(p, j)
+    local st, store = steps[p], scopes[j].store
+    local rows = index_rows(store, st.pre) or store.rows
+    if #st.pre == 0 then
+      return rows
+    end
+    local out = {}
+    for _, r in ipairs(rows) do
+      if all_true_pre(st.pre, r) then
+        out[#out + 1] = r
+      end
+    end
+    return out
+  end
+
+  -- A UNIQUE index that gives the matches of the single key, when there is one.
+  local function key_index(st, sc)
+    if sc.right or #st.keys ~= 1 or #st.pre > 0 then
+      return nil
+    end
+    local k = st.keys[1]
+    local rx = k.rx
+    if not rx then
+      return nil
+    end
+    for _, ix in ipairs(sc.store.idx) do
+      if #ix.cols == 1 and ix.cols[1] == rx.cid and (ix.keyfns[1] or false) == k.keyfn then
+        return ix
+      end
+    end
+    return nil
+  end
+
+  return function()
+    local rows = {}
+    do
+      local j = order[1]
+      local off, ncol = scopes[j].offset, #scopes[j].def.columns
+      for _, r in ipairs(table_rows(1, j)) do
+        if off > 0 then
+          local w = {}
+          for i = 1, ncol do
+            w[off + i] = r[i]
+          end
+          r = w
+        end
+        rows[#rows + 1] = r
+      end
+    end
+    for p = 2, n do
+      local st, j = steps[p], order[p]
+      local sc = scopes[j]
+      local off, ncol = sc.offset, #sc.def.columns
+      local rest, post, keys = st.rest, st.post, st.keys
+      local nkeys = #keys
+      local out = {}
+      local function emit(row)
+        if all_true(post, row) then
+          out[#out + 1] = row
+        end
+      end
+      -- The probe key of a row: nil when a value is NULL.
+      local keyfns, kbuf = {}, {}
+      for i, k in ipairs(keys) do
+        keyfns[i] = k.keyfn
+      end
+      local function key_of(row, side)
+        for i = 1, nkeys do
+          local k = keys[i]
+          local v = (apply(k.aff, k[side](row), NULL))
+          if v == NULL then
+            return nil
+          end
+          kbuf[i] = v
+        end
+        return T.tuple_key(kbuf, nkeys, keyfns)
+      end
+
+      local ix = key_index(st, sc)
+      local rrows, buckets
+      if not ix then
+        rrows = table_rows(p, j)
+        if nkeys > 0 then
+          buckets = {}
+          for ri, r in ipairs(rrows) do
+            local k = key_of(r, "r")
+            if k then
+              local b = buckets[k]
+              if not b then
+                b = {}
+                buckets[k] = b
+              end
+              b[#b + 1] = ri
+            end
+          end
+        end
+      end
+      local matched = sc.right and {} or nil
+      local all = {}
+      if not ix and not buckets then
+        for ri = 1, #rrows do
+          all[ri] = ri
+        end
+      end
+      -- Candidates are checked in one scratch row; a row is made for each match only.
+      local scratch = {}
+      local function copy()
+        local row = {}
+        for i = 1, width do
+          row[i] = scratch[i]
+        end
+        return row
+      end
+      local function try(r)
+        for i = 1, ncol do
+          scratch[off + i] = r[i]
+        end
+        if not all_true(rest, scratch) then
+          return false
+        end
+        emit(copy())
+        return true
+      end
+      for _, l in ipairs(rows) do
+        local found = false
+        for i = 1, width do
+          scratch[i] = l[i]
+        end
+        if ix then
+          local v = (apply(keys[1].aff, keys[1].l(l), NULL))
+          local r = v ~= NULL and ix.map[T.tuple_key({ v }, 1, ix.keyfns)] or nil
+          if r and try(r) then
+            found = true
+          end
+        else
+          local cands
+          if buckets then
+            local k = key_of(l, "l")
+            cands = k and buckets[k]
+          else
+            cands = all
+          end
+          for _, ri in ipairs(cands or {}) do
+            if try(rrows[ri]) then
+              found = true
+              if matched then
+                matched[ri] = true
+              end
+            end
+          end
+        end
+        if not found and sc.left then
+          for i = 1, ncol do
+            scratch[off + i] = NULL
+          end
+          emit(copy())
+        end
+      end
+      if matched then
+        for ri, r in ipairs(rrows) do
+          if not matched[ri] then
+            -- The tables before are NULL (those after are filled in later).
+            for i = 1, width do
+              scratch[i] = NULL
+            end
+            for i = 1, ncol do
+              scratch[off + i] = r[i]
+            end
+            emit(copy())
+          end
+        end
+      end
+      rows = out
+    end
+    if #final > 0 then
+      local kept = {}
+      for _, row in ipairs(rows) do
+        if all_true(final, row) then
+          kept[#kept + 1] = row
+        end
+      end
+      rows = kept
+    end
+    return rows
+  end
+end
+
+return M

@@ -113,13 +113,17 @@ M.apply_affinity = apply
 
 -- sqlite3BinaryCompareCollSeq (expr.c): an explicit COLLATE on the left, then on the right,
 -- then the left column's, then the right one's.
+-- A column has a collation even when it declares none (BINARY, nil here): it wins over
+-- the right side's (expr.c sqlite3ExprCollSeq).
 local function collation(l, r)
   if l.explicit then
     return l.coll
   elseif r.explicit then
     return r.coll
+  elseif l.coll or l.column then
+    return l.coll
   end
-  return l.coll or r.coll
+  return r.coll
 end
 M.collation = collation
 
@@ -170,26 +174,77 @@ end
 
 local compile
 
-local function colref(scope, cid)
+-- A column of a table of FROM: its value at the table's offset in the row (the tables'
+-- columns side by side, design 14.5). cx.used, when there is one, collects the tables an
+-- expression reads.
+local function colref(scope, cid, cx)
   local col = scope.def.columns[cid]
+  if cx and cx.used then
+    cx.used[scope.index] = true
+  end
+  local at = scope.offset + cid
   return {
     f = function(row)
-      return row[cid]
+      return row[at]
     end,
     aff = AFFINITY[col.affinity],
     coll = col.collation and scope.realm:collation(col.collation) or nil,
     cid = cid,
+    src = scope.index,
     name = col.name,
+    column = true,
   }
 end
 
-local function resolve_column(e, cx)
-  local scope = cx.scope
-  if scope and (not e.table or scope_matches(scope, e.schema, e.table)) then
-    local cid = scope.def.by_name[lower(e.name)]
-    if cid then
-      return colref(scope, cid)
+-- resolve.c lookupName over the tables of FROM: a name in two tables is ambiguous, unless
+-- the second joins it by USING (or NATURAL): then an INNER or LEFT JOIN takes the left
+-- table's column, a RIGHT JOIN the right one's, a FULL JOIN coalesce() of both.
+local function lookup_name(e, cx)
+  local lname = lower(e.name)
+  local cnt, fj = 0, nil
+  local msc, mcid ---@type table, integer
+  for _, sc in ipairs(cx.scopes) do
+    if not e.table or scope_matches(sc, e.schema, e.table) then
+      local cid = sc.def.by_name[lname]
+      if cid then
+        local skip = false
+        if cnt > 0 then
+          if not (sc.using_set and sc.using_set[lname]) then
+            fj = nil -- ambiguous
+          elseif not sc.right then
+            skip = true -- INNER or LEFT JOIN: the left-most table
+          elseif not sc.left then
+            cnt, fj = 0, nil -- RIGHT JOIN: the right-most table
+          else
+            fj = fj or {}
+            fj[#fj + 1] = { kind = "colref", src = msc.index, cid = mcid }
+          end
+        end
+        if not skip then
+          cnt = cnt + 1
+          msc, mcid = sc, cid
+        end
+      end
     end
+  end
+  if cnt == 1 then
+    return colref(msc, mcid, cx)
+  elseif cnt > 1 then
+    if fj and #fj == cnt - 1 then
+      fj[#fj + 1] = { kind = "colref", src = msc.index, cid = mcid }
+      local x = compile({ kind = "call", name = "coalesce", args = fj, defer = true }, cx)
+      x.name = msc.def.columns[mcid].name
+      return x
+    end
+    E.raise("ERROR", "ambiguous column name: %s", qualified(e))
+  end
+  return nil
+end
+
+local function resolve_column(e, cx)
+  local found = lookup_name(e, cx)
+  if found then
+    return found
   end
   if not e.table then
     -- A result column's alias (WHERE, GROUP BY, HAVING; resolve.c resolveAlias).
@@ -512,18 +567,14 @@ local function call(e, cx)
     }
   end
   local args, fs, allconst = {}, {}, true
-  local coll
+  -- The first argument with a collation (a column has BINARY at least; expr.c:5846).
+  local coll, found = nil, false
   for i = 1, n do
-    args[i] = compile(e.args[i], cx)
-    fs[i] = args[i].f
-    allconst = allconst and args[i].const
-    if not coll and args[i].explicit then
-      coll = args[i].coll
-    end
-  end
-  if not coll then
-    for i = 1, n do
-      coll = coll or args[i].coll
+    local a = compile(e.args[i], cx)
+    args[i], fs[i] = a, a.f
+    allconst = allconst and a.const
+    if not found and (a.coll or a.column or a.explicit) then
+      coll, found = a.coll, true
     end
   end
   local ctx =
@@ -539,9 +590,10 @@ local function call(e, cx)
     const = allconst and d.deterministic,
     aff = d.affinity, -- "json" for a function that returns JSON (design 13.11)
   }
-  -- min / max return an argument: they keep its collation (and so do their results).
-  if d.name == "min" or d.name == "max" then
-    x.coll = coll
+  if e.defer and args[1] then
+    -- A coalesce() made for a FULL JOIN's USING column: its first column's affinity and
+    -- collation (expr.c SQLITE_AFF_DEFER).
+    x.aff, x.coll = args[1].aff, args[1].coll
   end
   return fold(x, x.f)
 end
@@ -603,7 +655,7 @@ local function case(e, cx)
   if base then
     allconst = base.const
     bf = base.f
-    local v = { aff = base.aff, coll = base.coll, explicit = base.explicit }
+    local v = { aff = base.aff, coll = base.coll, explicit = base.explicit, column = base.column }
     v.f = function()
       return cur
     end
@@ -726,6 +778,7 @@ function compile(e, cx)
       -- A CAST keeps its operand's collation (expr.c sqlite3ExprCollSeq).
       coll = x.coll,
       explicit = x.explicit,
+      column = x.column,
       const = x.const,
     }
     return fold(r, r.f)
@@ -736,7 +789,7 @@ function compile(e, cx)
   elseif k == "column" then
     return resolve_column(e, cx)
   elseif k == "colref" then
-    return colref(cx.scope, e.cid)
+    return colref(cx.scopes[e.src or 1], e.cid, cx)
   elseif k == "unary" then
     local x = compile(e.expr, cx)
     local f = x.f
@@ -872,7 +925,7 @@ function compile(e, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
-    local v = { f = nil, aff = x.aff, coll = x.coll, explicit = x.explicit }
+    local v = { f = nil, aff = x.aff, coll = x.coll, explicit = x.explicit, column = x.column }
     local cur
     v.f = function()
       return cur
@@ -966,10 +1019,12 @@ end
 ---@param scope table? { def, schema, alias, store }
 ---@param param fun(e: table): flatql.Value
 function M.context(session, scope, param)
+  local scopes = {}
   if scope then
-    scope.realm = session.realm
+    scope.realm, scope.index, scope.offset = session.realm, 1, scope.offset or 0
+    scopes[1] = scope
   end
-  return { realm = session.realm, scope = scope, param = param, session = session }
+  return { realm = session.realm, scopes = scopes, param = param, session = session }
 end
 
 ---A column's DEFAULT value (NULL without one), compiled once per definition.
@@ -1086,25 +1141,71 @@ end
 ---@return table plan { names, run }
 function M.select(session, s, param)
   local rlm = session.realm
-  local scope
-  if s.from then
-    local schema, def, store = session.dbs:find(s.from.schema, s.from.name)
-    scope = { def = def, schema = schema, alias = s.from.alias, store = store }
+  local cx = M.context(session, nil, param)
+  local scopes = cx.scopes
+  local ncols = 0
+  for k, f in ipairs(s.from or {}) do
+    local schema, def, store = session.dbs:find(f.schema, f.name)
+    scopes[k] = {
+      def = def,
+      schema = schema,
+      alias = f.alias,
+      store = store,
+      realm = rlm,
+      index = k,
+      offset = ncols,
+      left = f.join == "left" or f.join == "full",
+      right = f.join == "right" or f.join == "full",
+      natural = f.natural,
+      using = f.using,
+      on = f.on,
+    }
+    ncols = ncols + #def.columns
   end
-  local cx = M.context(session, scope, param)
-  local ncols = scope and #scope.def.columns or 0
+  local scope = scopes[1]
+  local joins = #scopes > 1 and require("flatql.join")
+  local using = joins and joins.prepare(scopes)
 
-  -- Result columns, * expanded.
+  -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
   for _, c in ipairs(s.columns) do
     if c.star then
       if not scope then
         E.raise("ERROR", "no tables specified")
-      elseif c.table and not scope_matches(scope, nil, c.table) then
-        E.raise("ERROR", "no such table: %s", c.table)
       end
-      for cid, col in ipairs(scope.def.columns) do
-        cols[#cols + 1] = { ast = { kind = "colref", cid = cid }, name = col.name }
+      local seen = false
+      for k, sc in ipairs(scopes) do
+        if not c.table or scope_matches(sc, nil, c.table) then
+          seen = true
+          -- With a RIGHT or FULL JOIN after it, a USING column is the name (coalesce()).
+          local right_after, later_using = false, {}
+          for m = k + 1, #scopes do
+            right_after = right_after or scopes[m].right
+            for name in pairs(scopes[m].using_set or {}) do
+              later_using[name] = true
+            end
+          end
+          for cid, col in ipairs(sc.def.columns) do
+            local lname = lower(col.name)
+            local ast
+            if not joins then
+              ast = { kind = "colref", cid = cid }
+            elseif not c.table and k > 1 and sc.using_set and sc.using_set[lname] then
+              ast = nil -- the right table's USING column: once, from the left
+            elseif not c.table and right_after and later_using[lname] then
+              ast = { kind = "column", name = col.name }
+            else
+              local visible = sc.alias or sc.def.name
+              ast = { kind = "column", schema = sc.schema, table = visible, name = col.name }
+            end
+            if ast then
+              cols[#cols + 1] = { ast = ast, name = col.name }
+            end
+          end
+        end
+      end
+      if not seen then
+        E.raise("ERROR", "no such table: %s", c.table)
       end
     else
       cols[#cols + 1] = { ast = c.expr, alias = c.alias, text = c.text }
@@ -1127,7 +1228,12 @@ function M.select(session, s, param)
   end
 
   cx.clause = "where"
-  local where = s.where and compile(s.where, cx)
+  local where, joined
+  if joins then
+    joined = joins.plan(cx, s.where, using --[[@as table[][] ]])
+  else
+    where = s.where and compile(s.where, cx)
+  end
   if is_agg then
     cx.agg = { slots = {}, base = ncols }
   end
@@ -1242,6 +1348,8 @@ function M.select(session, s, param)
   local function source()
     if not scope then
       return { {} }
+    elseif joined then
+      return joined()
     end
     return M.lookup(s.where, cx, scope.store) or scope.store.rows
   end
