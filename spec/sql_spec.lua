@@ -19,7 +19,7 @@ local function quote(v)
   elseif t == "blob" then
     return "x'" .. T.hex(v.s):lower() .. "'"
   elseif t == "json" then
-    return v.s -- as written
+    return "'" .. v.s:gsub("'", "''") .. "'" -- its text as written, as SQLite shows JSON text
   end
   return tostring(v)
 end

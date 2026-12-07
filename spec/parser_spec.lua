@@ -46,6 +46,7 @@ describe("parser", function()
         "SELECT (a, b) = (1, 2), (a, b) IN ((1, 2), (3, 4)), ((1, 2)) < (3, 4)",
         "SELECT group_concat(a, ',' ORDER BY b DESC, c), count(DISTINCT a ORDER BY a)",
         "SELECT CURRENT_DATE, current_time, CURRENT_TIMESTAMP",
+        "SELECT a -> '$.x', a ->> 'y' || 'z', a -> 'b' ->> 0, a || b -> c",
       })
     )
   end)
@@ -119,7 +120,6 @@ describe("parser", function()
       },
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
-      { "SELECT a -> '$.x'", "JSON operators -> and ->> is not supported yet (phase 2)" },
       { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
       { "BEGIN", "transactions is not supported yet (phase 2)" },
       {

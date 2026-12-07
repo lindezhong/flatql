@@ -69,7 +69,7 @@ onlyif flatql
 query
 SELECT CAST('{"a": [1, 2]}' AS JSON), typeof(CAST('[1]' AS JSON)), CAST(12 AS JSON), CAST(true AS JSON), CAST('"x"' AS JSONB), CAST(1.5 AS JSON)
 ----
-{"a": [1, 2]},'json',12,true,"x",1.5
+'{"a": [1, 2]}','json','12','true','"x"','1.5'
 
 onlyif flatql
 statement error

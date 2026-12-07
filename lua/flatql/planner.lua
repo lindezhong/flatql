@@ -508,6 +508,7 @@ local function call(e, cx)
       f = function(row)
         return row[at]
       end,
+      aff = d.affinity,
     }
   end
   local args, fs, allconst = {}, {}, true
@@ -536,6 +537,7 @@ local function call(e, cx)
       return realm.call(d, ctx, buf, n)
     end,
     const = allconst and d.deterministic,
+    aff = d.affinity, -- "json" for a function that returns JSON (design 13.11)
   }
   -- min / max return an argument: they keep its collation (and so do their results).
   if d.name == "min" or d.name == "max" then
@@ -784,6 +786,18 @@ function compile(e, cx)
           return text(a) .. text(b)
         end,
         const = l.const and r.const,
+      }
+      return fold(x, x.f)
+    elseif op == "->" or op == "->>" then
+      -- json.c jsonExtractFunc with JSON_ABPATH: -> gives JSON, ->> an SQL value.
+      local arrow, sql = require("flatql.json").arrow, op == "->>"
+      local lf, rf = l.f, r.f
+      local x = {
+        f = function(row)
+          return arrow(lf(row), rf(row), sql)
+        end,
+        const = l.const and r.const,
+        aff = not sql and "json" or nil,
       }
       return fold(x, x.f)
     elseif op == "+" or op == "-" or op == "*" or op == "/" or op == "%" then

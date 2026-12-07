@@ -178,10 +178,10 @@ onlyif flatql
 query
 SELECT id, meta, typeof(meta), typeof(tags) FROM docs ORDER BY id
 ----
-1,{"b": 2, "a": 1.0},'json','json'
-2,{"a":1,"b":2},'json','json'
-3,[1, 2],'json','null'
-4,5,'json','json'
+1,'{"b": 2, "a": 1.0}','json','json'
+2,'{"a":1,"b":2}','json','json'
+3,'[1, 2]','json','null'
+4,'5','json','json'
 
 onlyif flatql
 query
@@ -201,9 +201,9 @@ onlyif flatql
 query
 SELECT meta FROM docs WHERE id > 1 ORDER BY meta
 ----
-5
-[1, 2]
-{"a":1,"b":2}
+'5'
+'[1, 2]'
+'{"a":1,"b":2}'
 
 onlyif flatql
 statement error

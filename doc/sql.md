@@ -122,8 +122,9 @@ accepted and changes nothing).
 - **JSON** is a type (as in PostgreSQL; `JSONB` is the same): a value keeps its text as
   written, `typeof()` is `'json'`, and comparisons, `GROUP BY`, `DISTINCT`, `UNIQUE` and
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals
-  `'{"b":2,"a":1.0}'`. Text compared with a JSON column is read as JSON. In SQLite JSON
-  is text. The `->` / `->>` operators and the JSON functions come in phase 2.
+  `'{"b":2,"a":1.0}'`. Text compared with a JSON column or a JSON function's result is
+  read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
+  JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`), not `sqlite_schema` and `PRAGMA`.
 

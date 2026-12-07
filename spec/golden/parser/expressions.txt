@@ -112,3 +112,9 @@
   (column (current_date))
   (column (current_time))
   (column (current_timestamp)))
+-- SELECT a -> '$.x', a ->> 'y' || 'z', a -> 'b' ->> 0, a || b -> c
+(select
+  (column (-> (col a) '$.x'))
+  (column (|| (->> (col a) 'y') 'z'))
+  (column (->> (-> (col a) 'b') 0))
+  (column (-> (|| (col a) (col b)) (col c))))

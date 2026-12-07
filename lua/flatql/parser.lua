@@ -64,6 +64,8 @@ local BINARY = {
   ["/"] = { PREC.MUL, "/" },
   ["%"] = { PREC.MUL, "%" },
   ["||"] = { PREC.CONCAT, "||" },
+  ["->"] = { PREC.CONCAT, "->" },
+  ["->>"] = { PREC.CONCAT, "->>" },
 }
 local BITWISE = { ["&"] = true, ["|"] = true, ["<<"] = true, [">>"] = true }
 
@@ -428,11 +430,6 @@ function M.parse(sql, file)
           break
         end
         later(t, "bitwise operators", 3)
-      elseif t.type == "op" and (v == "->" or v == "->>") then
-        if PREC.CONCAT < min then
-          break
-        end
-        later(t, "JSON operators -> and ->>", 2)
       elseif t.type == "keyword" then
         local kw = v
         if kw == "OR" or kw == "AND" then

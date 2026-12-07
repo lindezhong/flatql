@@ -104,6 +104,53 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 - SQLite 3.54 adds nothing for `'+24:00'` and writes the year -44 as `-044` in
   `strftime`; flatql does as SQLite 3.55 does (a day; `-0044`).
 
+## JSON
+
+SQLite's JSON functions, ported from its `json.c` (3.55). A JSON argument is text that is
+JSON or JSON5 (comments, trailing commas, unquoted keys, hexadecimal, `Infinity`, ...),
+or a JSON value; anything else is `malformed JSON`. Functions that make JSON give a JSON
+value (`typeof` is `'json'`, written minified, JSON5 made JSON); SQLite gives text.
+
+A path starts with `$`, then `.key`, `."key"` or `[N]`, where `N` can count from the end
+(`[#-1]` is the last element; `[#]` is one past it, for appending).
+
+| Function / operator | Result |
+|---|---|
+| `X -> P` | the JSON at P in X, NULL when there is none |
+| `X ->> P` | the value at P as SQL: text, a number, a boolean, NULL; an array or object as JSON |
+| `json(X)` | X minified |
+| `json_extract(X, P, ...)` | one path: as `->>`; several: a JSON array of the values |
+| `json_type(X [, P])` | `'null'`, `'true'`, `'false'`, `'integer'`, `'real'`, `'text'`, `'array'` or `'object'` |
+| `json_valid(X [, F])` | 1 when X is JSON (F = 1, the default) or JSON5 (F = 2), else 0 |
+| `json_error_position(X)` | the character where X stops being JSON5, 0 when it is |
+| `json_array_length(X [, P])` | the elements of the array, 0 for another value |
+| `json_array(V, ...)`, `json_object(K, V, ...)` | an array, an object of the values |
+| `json_quote(V)` | V as JSON: text as a string, a number, `null` |
+| `json_set(X, P, V, ...)` | X with V at each P, there or not |
+| `json_insert(X, P, V, ...)` | X with V at each P that is not there |
+| `json_replace(X, P, V, ...)` | X with V at each P that is there |
+| `json_array_insert(X, P, V, ...)` | X with V inserted before the element at P |
+| `json_remove(X, P, ...)` | X without the elements at the paths |
+| `json_patch(X, Y)` | X merged with Y by RFC 7396 |
+| `json_pretty(X [, I])` | X with one element a line, indented by I (four spaces) |
+
+On the right of `->` and `->>` a number is an array index (`-1` the last element), other
+text a key, unless it starts with `$` (a path) or `[` (`[2]`). NULL in, NULL out: a NULL
+JSON argument or path gives NULL (`json_set` skips a NULL path).
+
+In SQLite text values go into JSON as strings unless they come from a JSON function
+(`json_array('[1]')` is `["[1]"]`, `json_array(json('[1]'))` is `[[1]]`); in flatql JSON
+values go in as JSON, so a value of a JSON column does too. The differences:
+
+- `->>`, `json_extract` give JSON's `true` and `false` as booleans (SQLite: 1 and 0) and
+  integers beyond ±(2⁵³−1) as REAL.
+- Booleans go into JSON as `true` and `false`.
+- There is no JSONB: no `jsonb_*` functions; a blob is not JSON (SQLite reads JSONB
+  blobs, and `json_array(x'00')` gives `[null]` where flatql raises `JSON cannot hold
+  BLOB values`); `json_valid(X, 4)` and `(X, 8)` are 0.
+- 3.55 behavior where 3.54 differs: `json_array_insert`; keys `true`, `null`, `NaN` in
+  JSON5; `json_error_position` after a complete value.
+
 ## Aggregates
 
 | Aggregate | Result |
@@ -114,12 +161,15 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 | `avg(X)` | the average, a REAL; NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
+| `json_group_array(X)` | a JSON array of the values, NULL as `null`; `[]` with no rows |
+| `json_group_object(K, V)` | a JSON object of the pairs, rows with a NULL key left out; `{}` with no rows |
 
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
 order, as in SQLite 3.44 and later; without it they come in the order of the rows.
-NULLs are skipped by every aggregate but `count(*)`. `sum` adds integers exactly and goes
-on as a REAL past ±(2⁵³−1), where SQLite raises `integer overflow`.
+NULLs are skipped by every aggregate but `count(*)` and `json_group_array`. `sum` adds
+integers exactly and goes on as a REAL past ±(2⁵³−1), where SQLite raises `integer
+overflow`.
 
 ## Collations
 

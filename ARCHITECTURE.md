@@ -28,7 +28,8 @@ unless the [Status](#status) table says so.
 | CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
 | Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs; 0.0.1 tagged | P1 | done |
 | Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY`; `printf`, `quote`, `iif`, `concat`, ...; dates and times | P2 | done |
-| JOIN, subqueries, compound queries, views, CHECK, JSON and date functions | P2 | planned |
+| JSON: `->`, `->>`, the `json_*` functions and aggregates | P2 | done |
+| JOIN, subqueries, compound queries, views, CHECK | P2 | planned |
 | Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
@@ -261,8 +262,13 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   sees a tree and compares, groups and sorts as jsonb does (key order and duplicates
   ignored, numbers exact at any size, null < string < number < boolean < array <
   object); text compared with or stored into a JSON column is read as JSON first (JSON
-  affinity); a Lua table parameter is JSON, a JSON result is its text. `->`, `->>` and
-  the JSON functions come in phase 2.
+  affinity); a Lua table parameter is JSON, a JSON result is its text.
+- JSON functions (`json.lua`, design 13.11): `json.c` (3.55) ported over a tree of nodes
+  (`{t, ...}` with `json.c`'s node types, JSON5 literals kept as written) in place of
+  JSONB: the parser, path lookup and edits, minified and pretty output, RFC 7396 merge.
+  A parsed argument is cached on the JSON value and in a 4-entry cache of texts, as
+  `json.c`'s `jsonParseCached`. `->` and `->>` compile to `json.arrow`; descriptors with
+  `affinity = "json"` make their results compare as JSON.
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
 
