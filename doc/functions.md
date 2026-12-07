@@ -63,6 +63,47 @@ SQLite rounds its own approximation of the double and can differ in the last dig
 (`printf('%!.20f', 0.1)`: flatql `0.10000000000000000555`, SQLite
 `0.1000000000000000056`).
 
+## Dates and times
+
+SQLite's date and time functions, ported from its `date.c` (3.55). A time value is text
+(`'2024-01-15'`, `'2024-01-15 13:45:30.123'`, `'2024-01-15T13:45Z'`, `'13:45'`, with an
+optional `+HH:MM` / `-HH:MM` / `Z` zone), a number (a julian day; seconds since 1970 with
+`'unixepoch'` or `'auto'`) or `'now'`; modifiers change it in order. The result is NULL
+when the value or a modifier is not one.
+
+| Function | Result |
+|---|---|
+| `date(T, MOD, ...)` | `YYYY-MM-DD` |
+| `time(T, MOD, ...)` | `HH:MM:SS` (`HH:MM:SS.SSS` with `'subsec'`) |
+| `datetime(T, MOD, ...)` | `YYYY-MM-DD HH:MM:SS` |
+| `julianday(T, MOD, ...)` | the julian day, a REAL |
+| `unixepoch(T, MOD, ...)` | seconds since 1970, an INTEGER (a REAL with `'subsec'`) |
+| `strftime(F, T, MOD, ...)` | T as F says: `%Y %m %d %H %M %S %f %s %j %J %w %u %U %V %W %G %g %F %T %R %e %k %I %l %p %P %%` |
+| `timediff(A, B)` | what to add to B to make A: `+YYYY-MM-DD HH:MM:SS.SSS` |
+
+Without T, a function takes `'now'`. The modifiers: `'NNN days'` (`seconds`, `minutes`,
+`hours`, `months`, `years`), `'+HH:MM[:SS.SSS]'`, `'+YYYY-MM-DD [HH:MM]'`, `'start of
+day'` / `month` / `year`, `'end of day'` / `month` / `year`, `'weekday N'` (the next day
+N, 0 is Sunday), `'floor'` / `'ceiling'` (a month or year added past the month's end),
+`'unixepoch'`, `'julianday'`, `'auto'`, `'localtime'`, `'utc'`, `'subsec'`.
+
+```sql
+SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
+  datetime(1700000000, 'unixepoch'), strftime('%Y week %V', '2024-01-01'),
+  timediff('2024-03-15', '2023-01-31');
+-- '2024-03-02', '2024-02-29', '2023-11-14 22:13:20', '2024 week 01',
+-- '+0001-01-13 00:00:00.000'
+```
+
+- `'now'`, `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are the statement's
+  time: the same for every row and every call of one statement (SQLite reads its clock
+  again at each step). The clock has milliseconds with LuaJIT, seconds otherwise; tests
+  can set it (`clock` in [`flatql.open`](lua-api.md)).
+- Times are UTC; `'localtime'` and `'utc'` convert with the system's time zone (Lua's
+  `os.date`).
+- SQLite 3.54 adds nothing for `'+24:00'` and writes the year -44 as `-044` in
+  `strftime`; flatql does as SQLite 3.55 does (a day; `-0044`).
+
 ## Aggregates
 
 | Aggregate | Result |

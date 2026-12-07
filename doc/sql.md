@@ -45,7 +45,9 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 `+ - * / %`, `||`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`, `IS [NOT] NULL`,
 `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE ...
 [ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
-and calls of the [functions](functions.md). Precedence is SQLite's.
+`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
+[dates and times](functions.md#dates-and-times)), and calls of the
+[functions](functions.md). Precedence is SQLite's.
 
 ```sql
 CASE x WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'many' END  -- x = 1, then x = 2

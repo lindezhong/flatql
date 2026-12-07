@@ -67,7 +67,7 @@ end
 ---flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
----  isolation_level, three_phase } (doc/lua-api.md)
+---  isolation_level, three_phase, clock } (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
@@ -100,6 +100,7 @@ function M.open(path, opts)
     realm = r,
     dbs = dbs,
     journal = txn.new(),
+    clock = opts.clock,
     closed = false,
   }, DB)
   return db, nil

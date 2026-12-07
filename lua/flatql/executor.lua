@@ -422,6 +422,7 @@ end
 ---@return table
 function M.run(session, s, param)
   T.refresh_locale()
+  session.now = nil -- a statement's own time (date.lua)
   local journal = session.journal
   if journal.depth == 0 then
     session.dbs:begin()

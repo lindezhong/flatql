@@ -107,3 +107,8 @@
 (select
   (column (group_concat (col a) ',' (order-by (col b) desc) (order-by (col c))))
   (column (count distinct (col a) (order-by (col a)))))
+-- SELECT CURRENT_DATE, current_time, CURRENT_TIMESTAMP
+(select
+  (column (current_date))
+  (column (current_time))
+  (column (current_timestamp)))

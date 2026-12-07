@@ -51,6 +51,7 @@ int flatql_FindClose(void *h) __asm__("FindClose");
 int flatql_FlushFileBuffers(void *h) __asm__("FlushFileBuffers");
 uint32_t flatql_GetLastError(void) __asm__("GetLastError");
 void flatql_Sleep(uint32_t ms) __asm__("Sleep");
+void flatql_GetSystemTimeAsFileTime(flatql_filetime *t) __asm__("GetSystemTimeAsFileTime");
 void *flatql_GetStdHandle(uint32_t which) __asm__("GetStdHandle");
 int flatql_GetConsoleMode(void *h, uint32_t *mode) __asm__("GetConsoleMode");
 int flatql_LockFileEx(void *h, uint32_t flags, uint32_t reserved, uint32_t low, uint32_t high,
@@ -371,6 +372,13 @@ function M.sync(path)
     return r1, r2, r3
   end
   return true
+end
+
+---The time in milliseconds since 1970 (from 100 ns ticks since 1601).
+function M.clock()
+  local t = ffi.new("flatql_filetime")
+  C.flatql_GetSystemTimeAsFileTime(t)
+  return math.floor((t.high * 4294967296 + t.low) / 10000) - 11644473600000
 end
 
 function M.sleep(ms)

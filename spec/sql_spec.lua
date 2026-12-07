@@ -62,7 +62,12 @@ describe("SQL", function()
       local f = assert(io.open(path, "rb"))
       local records = sqltest.parse(f:read("*a"))
       f:close()
-      local db = assert(flatql.open(":memory:"))
+      -- A fixed clock: 'now' is 2023-11-14 22:13:20.123 (UTC) in onlyif flatql records.
+      local db = assert(flatql.open(":memory:", {
+        clock = function()
+          return 1700000000123
+        end,
+      }))
       local bad = {}
       for _, r in ipairs(records) do
         local where = ("%s:%d"):format(path, r.line)

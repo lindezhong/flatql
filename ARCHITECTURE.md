@@ -27,7 +27,7 @@ unless the [Status](#status) table says so.
 | Metadata: computed `database_list` / `table_list`; CREATE text from the catalog | P1 | done |
 | CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
 | Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs; 0.0.1 tagged | P1 | done |
-| Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY`; `printf`, `quote`, `iif`, `concat`, ... | P2 | done |
+| Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY`; `printf`, `quote`, `iif`, `concat`, ...; dates and times | P2 | done |
 | JOIN, subqueries, compound queries, views, CHECK, JSON and date functions | P2 | planned |
 | Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
@@ -297,6 +297,10 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),
   where SQLite rounds an 18-digit approximation (`sqlite3FpDecode`).
+- `date.lua` is SQLite's `date.c` (3.55, with its fixes after the pinned 3.54.1): a
+  DateTime table with the C struct's fields, C's integer arithmetic. `'now'` is the
+  statement's time: `executor.run` forgets `session.now`, the first date function of the
+  statement reads `session.clock` (the `clock` option, else `date.clock`).
 - `iif` / `if` are not functions: the planner compiles them as `CASE`, so only the chosen
   branch is computed (SQLite's `INLINEFUNC_iif`).
 - `spec/golden/sqlite/{functions,aggregates,pattern}.tsv` hold SQLite's results for each
@@ -677,7 +681,7 @@ lua/flatql/
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
-  types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua values (P1, P2)
+  types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   extension.lua                                                  extensions (P1 inside, P2)

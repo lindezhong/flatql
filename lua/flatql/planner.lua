@@ -419,6 +419,19 @@ local function logical(op, l, r)
   return fold(x, x.f)
 end
 
+-- The statement's time, for the date functions: the session's clock read once a statement
+-- (sqlite3StmtCurrentTime), in milliseconds since 1970; executor.run forgets it.
+local function now(session)
+  return function()
+    local t = session.now
+    if not t then
+      t = (session.clock or require("flatql.date").clock)()
+      session.now = t
+    end
+    return t
+  end
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
@@ -512,7 +525,8 @@ local function call(e, cx)
       coll = coll or args[i].coll
     end
   end
-  local ctx = { types = T, name = e.name, collate = cmpfn(coll) }
+  local ctx =
+    { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
   local buf = {}
   local x = {
     f = function(row)
@@ -941,7 +955,7 @@ function M.context(session, scope, param)
   if scope then
     scope.realm = session.realm
   end
-  return { realm = session.realm, scope = scope, param = param }
+  return { realm = session.realm, scope = scope, param = param, session = session }
 end
 
 ---A column's DEFAULT value (NULL without one), compiled once per definition.

@@ -368,7 +368,10 @@ function M.parse(sql, file)
       elseif kw == "RAISE" then
         later(t, "RAISE (triggers)", 3)
       elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
-        later(t, kw, 2)
+        -- A call without arguments (parse.y TK_CTIME_KW), and so its column name is the
+        -- keyword as written.
+        i = i + 1
+        return { kind = "call", name = kw:lower(), args = {}, line = t.line, col = t.col }
       end
     end
     if is_name(0, false) then

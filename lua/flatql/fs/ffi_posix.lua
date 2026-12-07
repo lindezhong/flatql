@@ -26,6 +26,7 @@ int flatql_isatty(int fd) __asm__("isatty");
 int flatql_fsync(int fd) __asm__("fsync");
 int flatql_rmdir(const char *path) __asm__("rmdir");
 int flatql_nanosleep(const flatql_timespec *req, flatql_timespec *rem) __asm__("nanosleep");
+int flatql_clock_gettime(int clock, flatql_timespec *ts) __asm__("clock_gettime");
 char *flatql_realpath(const char *path, char *resolved) __asm__("realpath");
 void flatql_free(void *p) __asm__("free");
 char *flatql_strerror(int errnum) __asm__("strerror");
@@ -261,6 +262,13 @@ end
 ---Whether a standard stream ("stdin", "stdout") is a terminal.
 function M.isatty(stream)
   return C.flatql_isatty(stream == "stdin" and 0 or 1) == 1
+end
+
+---The time in milliseconds since 1970 (CLOCK_REALTIME, 0 on Linux and macOS).
+function M.clock()
+  local ts = ffi.new("flatql_timespec")
+  C.flatql_clock_gettime(0, ts)
+  return tonumber(ts.tv_sec) * 1000 + math.floor(tonumber(ts.tv_nsec) / 1000000)
 end
 
 function M.sleep(ms)

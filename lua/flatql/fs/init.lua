@@ -41,6 +41,17 @@ local function backend(name)
   return got.mod, got.why
 end
 
+---The time in milliseconds since 1970: the ffi backend's clock where it works, else
+---os.time()'s seconds (for the date functions' 'now').
+---@return number
+function M.clock()
+  local mod = backend("ffi")
+  if mod then
+    return mod.clock()
+  end
+  return os.time() * 1000
+end
+
 ---Whether a backend works here, and if not why.
 ---@param name "ffi"|"lfs"|"stdlib"
 ---@return boolean ok, string? why

@@ -20,6 +20,7 @@ directory made at the first write.
 | `isolation_level` | `"repeatable_read"` (the default) or `"read_committed"` (see [Transactions and concurrency](transactions-and-concurrency.md)) |
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
+| `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
 `db:fs_backend()` says which backend a handle uses.

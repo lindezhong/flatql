@@ -45,6 +45,7 @@ describe("parser", function()
         "SELECT CAST(a AS TEXT), CAST(1 + 2 AS DECIMAL(10, 2)), CAST(x AS DOUBLE PRECISION) || 'a'",
         "SELECT (a, b) = (1, 2), (a, b) IN ((1, 2), (3, 4)), ((1, 2)) < (3, 4)",
         "SELECT group_concat(a, ',' ORDER BY b DESC, c), count(DISTINCT a ORDER BY a)",
+        "SELECT CURRENT_DATE, current_time, CURRENT_TIMESTAMP",
       })
     )
   end)

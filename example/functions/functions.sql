@@ -54,3 +54,10 @@ SELECT CAST('12abc' AS INTEGER), CAST(7 AS TEXT) || '!', iif(1 > 2, 'yes', 'no')
   concat_ws('-', 'a', NULL, 'b'), quote('it''s');
 -- CAST('12abc' AS INTEGER) | CAST(7 AS TEXT) || '!' | iif(1 > 2, 'yes', 'no') | concat_ws('-', 'a', NULL, 'b') | quote('it''s')
 -- 12                       | 7!                     | no                      | a-b                            | 'it''s'
+
+-- Dates: text in, text out; modifiers in order.
+
+SELECT date('2024-01-31', '+1 month', 'floor'), datetime(1700000000, 'unixepoch'),
+  strftime('%Y week %V', '2024-01-01'), date('2024-05-15', 'start of month', '-1 day');
+-- date('2024-01-31', '+1 month', 'floor') | datetime(1700000000, 'unixepoch') | strftime('%Y week %V', '2024-01-01') | date('2024-05-15', 'start of month', '-1 day')
+-- 2024-02-29                              | 2023-11-14 22:13:20                | 2024 week 01                         | 2024-04-30
