@@ -27,10 +27,12 @@ unless the [Status](#status) table says so.
 | Metadata: computed `database_list` / `table_list`; CREATE text from the catalog | P1 | done |
 | CLI: sqlite3's options, REPL (`sqlite3_complete`), dot commands, six output modes | P1 | done |
 | Reads without a CST (`storage.load_fast`, the CST made at the first write); benchmarks; rockspecs; 0.0.1 tagged | P1 | done |
-| JOIN, subqueries, compound queries, explicit transactions, savepoints, super-journal | P2 | planned |
+| Expressions: `CASE`, `CAST`, row values, an aggregate's `ORDER BY` | P2 | done |
+| JOIN, subqueries, compound queries, views, CHECK, JSON and date functions | P2 | planned |
+| Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
-| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2 | planned |
-| `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE | P3 | planned |
+| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
+| `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
 ## Overview
 
@@ -188,7 +190,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax of later phases (joins, subqueries, `CASE`, `CAST`, compound queries, bitwise
+- Syntax of later phases (joins, subqueries, compound queries, bitwise
   operators, transactions, views, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
@@ -201,6 +203,12 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   aggregate, as `select.c`) followed by the aggregates' results.
 - Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
   sorts, groups or removes rows.
+- Row values (`(a, b) < (1, 2)`) exist only inside comparisons, `IN` and `BETWEEN`, which
+  compile them element by element (`codeVectorCompare`); `CASE x WHEN y` compiles each
+  WHEN as the comparison `x = y`. An aggregate with `ORDER BY` in its arguments keeps each
+  row's arguments in its group and steps them, sorted, when the group ends.
+- Constant expressions are computed once at compile time (`fold`), keeping their affinity
+  and collation (`CAST('5' AS TEXT) = 5` compares text).
 
 DML changes the tables in memory and pushes an undo for each change on the session's
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed

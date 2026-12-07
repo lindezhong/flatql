@@ -911,6 +911,84 @@ function M.coerce(v, decl)
   error("unknown declared type " .. tostring(decl), 2)
 end
 
+---Text (or a blob's bytes) as NUMERIC casts it (sqlite3VdbeMemNumerify, vdbemem.c:923):
+---an integer when the text is one, or its numeric prefix is a REAL that is one; else a REAL
+---(0 when no prefix is a number).
+---@param s string
+---@return flatql.Value
+local function numerify(s)
+  local r, _, _, nonint = M.atof(s)
+  if not nonint then
+    local ix, rc = M.atoi(s)
+    if rc < 2 then
+      return ix
+    end
+  end
+  if integral(r) then
+    return r + 0
+  end
+  return M.real(r)
+end
+
+---A value converted by CAST (sqlite3VdbeMemCast, vdbemem.c:956), which, unlike a column's
+---type, converts whatever it loses: the type name gives an affinity as a column's does
+---(T.affinity), ANY being NUMERIC as in SQLite (build.c:1748). BOOLEAN and JSON are
+---flatql's (design 13.10, 13.11); text that is no JSON raises an error.
+---@param v flatql.Value
+---@param name string the type name
+---@return flatql.Value
+function M.cast(v, name)
+  if v == NULL then
+    return NULL
+  end
+  local aff = M.affinity(name)
+  local t = type(v)
+  local real = t == "table" and getmetatable(v) == REAL_MT
+  if aff == "INTEGER" then
+    return M.intvalue(v)
+  elseif aff == "REAL" then
+    return M.real(M.realvalue(v))
+  elseif aff == "NUMERIC" or aff == "ANY" then
+    if t == "number" or real then
+      return v
+    elseif t == "boolean" then
+      return v and 1 or 0
+    end
+    return numerify(t == "string" and v or v.s)
+  elseif aff == "TEXT" then
+    return M.totext(v)
+  elseif aff == "BLOB" then
+    if t == "table" and getmetatable(v) == BLOB_MT then
+      return v
+    end
+    return M.blob(M.totext(v) --[[@as string]])
+  elseif aff == "BOOLEAN" then
+    -- Numbers: not 0; 'true' / 'false' in any case; other text as a number (design 13.10).
+    if t == "boolean" then
+      return v
+    end
+    local s = t == "string" and v or (not real and t == "table" and v.s)
+    if s then
+      local l = s:lower()
+      if l == "true" then
+        return true
+      elseif l == "false" then
+        return false
+      end
+    end
+    return M.realvalue(v) ~= 0
+  end
+  -- JSON
+  if t == "table" and getmetatable(v) == BLOB_MT then
+    require("flatql.error").raise("MISMATCH", "cannot CAST a BLOB AS JSON")
+  end
+  local j = M.coerce(v, "JSON")
+  if j == nil then
+    require("flatql.error").raise("ERROR", "malformed JSON")
+  end
+  return j --[[@as flatql.Value]]
+end
+
 -- The API boundary -------------------------------------------------------------------
 
 local tointeger = rawget(math, "tointeger") -- Lua 5.3+

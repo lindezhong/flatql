@@ -1,0 +1,159 @@
+# CASE, CAST, row values and ORDER BY in an aggregate's arguments (phase 2).
+
+query
+SELECT CASE 1 WHEN 1 THEN 'one' WHEN 2 THEN 'two' END, CASE 3 WHEN 1 THEN 'one' ELSE 'other' END, CASE 5 WHEN 1 THEN 1 END
+----
+'one','other',NULL
+
+query
+SELECT CASE WHEN NULL THEN 1 WHEN 0 THEN 2 WHEN 'x' THEN 3 ELSE 4 END, CASE WHEN 1 > 0 THEN 'yes' END, CASE NULL WHEN NULL THEN 1 ELSE 0 END
+----
+4,'yes',0
+
+query
+SELECT CASE 'a' WHEN 'A' THEN 1 ELSE 0 END, CASE 'a' WHEN 'A' COLLATE nocase THEN 1 ELSE 0 END, CASE 1 WHEN '1' THEN 1 ELSE 0 END, CASE 1.0 WHEN 1 THEN 'eq' END
+----
+0,1,0,'eq'
+
+query
+SELECT CAST('1e3' AS INTEGER), CAST('12abc' AS INTEGER), CAST(' 3.9' AS INTEGER), CAST(3.9 AS INTEGER), CAST(-3.9 AS INTEGER), CAST('0x10' AS INTEGER), CAST(x'3132' AS INTEGER), CAST(NULL AS INTEGER)
+----
+1,12,3,3,-3,0,12,NULL
+
+query
+SELECT CAST('abc' AS REAL), CAST('2.5e1' AS REAL), CAST(3 AS REAL), CAST(' 1 ' AS DOUBLE PRECISION), CAST('1.5' AS FLOAT)
+----
+0.0,25.0,3.0,1.0,1.5
+
+query
+SELECT CAST('1e3x' AS NUMERIC), CAST('3.0' AS NUMERIC), CAST(4.0 AS NUMERIC), CAST(' 7 ' AS NUMERIC), CAST('-0' AS NUMERIC), CAST('' AS NUMERIC), CAST('1.5' AS DECIMAL(10, 2)), CAST('x' AS foo)
+----
+1000,3,4.0,7,0,0,1.5,0
+
+query
+SELECT CAST(12 AS TEXT), CAST(1.5 AS TEXT), CAST(x'414243' AS TEXT), CAST(12 AS BLOB), CAST('ab' AS BLOB), CAST(x'00' AS BLOB), CAST(1e100 AS VARCHAR(5))
+----
+'12','1.5','ABC',x'3132',x'6162',x'00','1.0e+100'
+
+query
+SELECT typeof(CAST(1 AS TEXT)), typeof(CAST('1' AS INT)), typeof(CAST('1' AS ANY)), typeof(CAST(1 AS REAL)), CAST('5' AS TEXT) = 5, CAST(5 AS TEXT) = '5'
+----
+'text','integer','integer','real',1,1
+
+query
+SELECT CAST('abc' AS TEXT) COLLATE nocase = 'ABC', CAST('abc' COLLATE nocase AS TEXT) = 'ABC'
+----
+1,1
+
+# Integers beyond +-(2^53-1) are flatql's limit (design 13.2): CAST saturates there.
+onlyif flatql
+query
+SELECT CAST(1e30 AS INTEGER), CAST(-1e30 AS INTEGER), CAST('99999999999999999999' AS INTEGER)
+----
+9007199254740991,-9007199254740991,9007199254740991
+
+# BOOLEAN and JSON are flatql's (design 13.10, 13.11).
+onlyif flatql
+query
+SELECT CAST(1 AS BOOLEAN), CAST(0 AS BOOLEAN), CAST(0.5 AS BOOLEAN), CAST('TRUE' AS BOOLEAN), CAST('false' AS BOOL), CAST('abc' AS BOOLEAN), CAST('2' AS BOOLEAN), CAST(NULL AS BOOLEAN)
+----
+true,false,true,true,false,false,true,NULL
+
+onlyif flatql
+query
+SELECT CAST(true AS INTEGER), CAST(false AS REAL), CAST(true AS TEXT), typeof(CAST(true AS BOOLEAN))
+----
+1,0.0,'true','boolean'
+
+onlyif flatql
+query
+SELECT CAST('{"a": [1, 2]}' AS JSON), typeof(CAST('[1]' AS JSON)), CAST(12 AS JSON), CAST(true AS JSON), CAST('"x"' AS JSONB), CAST(1.5 AS JSON)
+----
+{"a": [1, 2]},'json',12,true,"x",1.5
+
+onlyif flatql
+statement error
+SELECT CAST('{a' AS JSON)
+----
+malformed JSON
+
+onlyif flatql
+statement error
+SELECT CAST(x'00' AS JSON)
+----
+cannot CAST a BLOB AS JSON
+
+query
+SELECT (1, 2) = (1, 2), (1, 2) = (1, 3), (1, 2) != (1, 3), (1, NULL) = (1, 2), (1, NULL) = (2, 2), (1, NULL) != (2, 2)
+----
+1,0,1,NULL,0,1
+
+query
+SELECT (1, 2) < (1, 3), (1, 2) < (1, 2), (1, 2) <= (1, 2), (2, 0) > (1, 9), (1, 2, 3) >= (1, 2, 4), (NULL, 1) < (2, 0), (1, NULL) < (2, 0), (1, NULL) < (1, 0)
+----
+1,0,1,1,0,NULL,1,NULL
+
+query
+SELECT (1, 2) IS (1, 2), (1, NULL) IS (1, NULL), (1, NULL) IS NOT (1, 2), (1, 'a') IS ('1', 'a'), ('a', 'b') = ('A', 'B' COLLATE nocase)
+----
+1,1,1,0,0
+
+query
+SELECT (1, 2) IN ((1, 2), (3, 4)), (3, 5) IN ((1, 2), (3, 4)), (1, 2) NOT IN ((1, 2)), (1, NULL) IN ((1, 2)), (2, 1) NOT IN ((1, 1), (2, NULL))
+----
+1,0,0,NULL,NULL
+
+query
+SELECT (1, 2) BETWEEN (0, 5) AND (1, 2), (1, 3) BETWEEN (0, 5) AND (1, 2), (1, 3) NOT BETWEEN (0, 5) AND (1, 2)
+----
+1,0,1
+
+statement error
+SELECT (1, 2) = (1, 2, 3)
+----
+row value misused
+
+statement error
+SELECT (1, 2) + 1
+----
+row value misused
+
+statement error
+SELECT (1, 2)
+----
+row value misused
+
+statement ok
+CREATE TABLE t (g TEXT, x INTEGER, y TEXT)
+
+statement ok
+INSERT INTO t VALUES ('a', 3, 'c'), ('a', 1, 'a'), ('b', 2, 'b'), ('a', 2, NULL), ('b', 5, 'a')
+
+query
+SELECT g, group_concat(x, ',' ORDER BY x), group_concat(x, ',' ORDER BY x DESC), group_concat(y ORDER BY y NULLS FIRST) FROM t GROUP BY g ORDER BY g
+----
+'a','1,2,3','3,2,1','a,c'
+'b','2,5','5,2','a,b'
+
+query
+SELECT group_concat(DISTINCT g ORDER BY g DESC), string_agg(y, '/' ORDER BY x), group_concat(x ORDER BY y DESC, x) FROM t
+----
+'b,a','a/b/c/a','3,2,1,5,2'
+
+query
+SELECT g, CASE WHEN sum(x) > 5 THEN 'big' ELSE 'small' END, CAST(avg(x) AS INTEGER) FROM t GROUP BY g ORDER BY 1
+----
+'a','big',2
+'b','big',3
+
+query
+SELECT count(*) FROM t WHERE (g, x) IN (('a', 1), ('b', 5)) AND CASE g WHEN 'a' THEN x < 3 ELSE 1 END
+----
+2
+
+query
+SELECT x, CASE WHEN x % 2 = 0 THEN 'even' ELSE 'odd' END AS parity FROM t WHERE (g, x) > ('a', 2) ORDER BY parity, x
+----
+2,'even'
+3,'odd'
+5,'odd'

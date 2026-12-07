@@ -41,6 +41,10 @@ describe("parser", function()
         "SELECT ?, ?, ?5, ?, :a, @b, :a, $c",
         'SELECT t.a, main.t.a, "q", "t"."a", [b], `c`',
         "SELECT replace, key, left.x FROM t", -- %fallback and JOIN_KW names
+        "SELECT CASE a WHEN 1 THEN 'x' WHEN 2 THEN 'y' ELSE 'z' END, CASE WHEN a > 1 THEN b END",
+        "SELECT CAST(a AS TEXT), CAST(1 + 2 AS DECIMAL(10, 2)), CAST(x AS DOUBLE PRECISION) || 'a'",
+        "SELECT (a, b) = (1, 2), (a, b) IN ((1, 2), (3, 4)), ((1, 2)) < (3, 4)",
+        "SELECT group_concat(a, ',' ORDER BY b DESC, c), count(DISTINCT a ORDER BY a)",
       })
     )
   end)
@@ -108,15 +112,13 @@ describe("parser", function()
       { "SELECT * FROM a, b", "joins is not supported yet (phase 2)" },
       { "SELECT (SELECT 1)", "subqueries is not supported yet (phase 2)" },
       { "SELECT a IN (SELECT b FROM t)", "subqueries is not supported yet (phase 2)" },
-      { "SELECT CASE WHEN a THEN 1 END", "CASE is not supported yet (phase 2)" },
-      { "SELECT CAST(a AS TEXT)", "CAST is not supported yet (phase 2)" },
       {
         "SELECT a FROM t UNION SELECT b FROM u",
         "compound queries is not supported yet (phase 2)",
       },
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
-      { "SELECT a -> '$.x'", "JSON operators -> and ->> is not supported yet (phase 3)" },
+      { "SELECT a -> '$.x'", "JSON operators -> and ->> is not supported yet (phase 2)" },
       { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
       { "BEGIN", "transactions is not supported yet (phase 2)" },
       {
@@ -126,7 +128,7 @@ describe("parser", function()
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "CREATE VIEW v AS SELECT 1", "views is not supported yet (phase 2)" },
       { "CREATE DATABASE sales", "CREATE DATABASE is not supported yet (phase 2)" },
-      { "CREATE EXTENSION x", "extensions is not supported yet (phase 2)" },
+      { "CREATE EXTENSION x", "extensions is not supported yet (phase 2b)" },
       { "CREATE TABLE t (a CHECK (a > 0))", "CHECK constraints is not supported yet (phase 2)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },

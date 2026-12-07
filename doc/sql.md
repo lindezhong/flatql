@@ -44,8 +44,17 @@ Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`, `IS [NOT] NULL`,
 `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE ...
-[ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, and calls of the
-[functions](functions.md). Precedence is SQLite's.
+[ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
+and calls of the [functions](functions.md). Precedence is SQLite's.
+
+```sql
+CASE x WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'many' END  -- x = 1, then x = 2
+CASE WHEN qty > 10 THEN 'bulk' END                          -- NULL when no WHEN holds
+CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc' -> 12
+(year, month) >= (2026, 6)                                  -- row values
+(a, b) IN ((1, 2), (3, 4))
+group_concat(name, ', ' ORDER BY name)                      -- an aggregate's ORDER BY
+```
 
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
@@ -58,6 +67,17 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
   `'text'` is always a string. `TRUE` and `FALSE` are booleans unless a column has that
   name.
 - Names of tables, columns and functions are case-insensitive (for ASCII letters).
+- `CASE x WHEN y` compares as `x = y` does, with its conversions and collation.
+- `CAST` converts whatever it loses, unlike a column's type: to `INTEGER` it takes the
+  integer at the start of text (`'12abc'` is 12, `'abc'` 0) and truncates REALs; to
+  `REAL` the number at the start; to `NUMERIC` an INTEGER when the number is one; to
+  `TEXT` and `BLOB` the text. The type name decides as in a column (`CAST(x AS
+  VARCHAR(5))` is `TEXT`; `ANY` and unknown names are `NUMERIC`). A `CAST` keeps its
+  operand's collation.
+- Row values compare element by element: `=` is every pair equal, `<` decides by the
+  first pair that differs (`NULL` when that pair has a `NULL`), `IS` takes `NULL` as a
+  value. They go in comparisons, `IN` and `BETWEEN`, with the same number of elements on
+  each side.
 
 ## Types
 
@@ -93,6 +113,10 @@ accepted and changes nothing).
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.
 - **Types** are always enforced (above), with more type names than `STRICT` allows.
+- **`CAST`** to `BOOLEAN` gives `false` for 0 and `'false'`, `true` for other numbers and
+  `'true'` (any case), and reads other text as a number (`'abc'` is `false`). `CAST(x AS
+  JSON)` reads text as JSON (an error when it is not) and makes numbers and booleans
+  JSON scalars. To `INTEGER` it saturates at ±(2⁵³−1).
 - **JSON** is a type (as in PostgreSQL; `JSONB` is the same): a value keeps its text as
   written, `typeof()` is `'json'`, and comparisons, `GROUP BY`, `DISTINCT`, `UNIQUE` and
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals
@@ -103,7 +127,7 @@ accepted and changes nothing).
 
 ## Not yet
 
-Joins, subqueries, `CASE`, `CAST`, compound queries, explicit transactions (`BEGIN`),
+Joins, subqueries, compound queries, explicit transactions (`BEGIN`),
 `ATTACH`, views, `CHECK` and foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
 `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
 `UNSUPPORTED`, the message naming the phase that brings them.

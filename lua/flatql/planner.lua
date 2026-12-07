@@ -49,6 +49,9 @@ end
 
 -- sqlite3CompareAffinity (expr.c): both sides have one -> numeric if either is, else none;
 -- else the one there is.
+local COMPARISON =
+  { ["="] = true, ["!="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
+
 local function compare_affinity(a, b)
   if a and b then
     if a == "numeric" or b == "numeric" then
@@ -223,9 +226,11 @@ end
 -- Expressions ------------------------------------------------------------------------
 
 local function fold(x, f)
-  -- An expression of constants is computed once.
+  -- An expression of constants is computed once (keeping its affinity and collation).
   if x.const then
-    return const(f(nil))
+    local c = const(f(nil))
+    c.aff, c.coll, c.explicit = x.aff, x.coll, x.explicit
+    return c
   end
   return x
 end
@@ -270,6 +275,107 @@ local function comparison(op, l, r)
     end,
     const = l.const and r.const,
   }
+  return fold(x, x.f)
+end
+
+-- Row values ---------------------------------------------------------------------------
+
+local function vector_items(e, cx)
+  if e.kind ~= "vector" then
+    return nil
+  end
+  local xs = {}
+  for i, a in ipairs(e.list) do
+    if a.kind == "vector" then
+      E.raise("ERROR", "row value misused")
+    end
+    xs[i] = compile(a, cx)
+  end
+  return xs
+end
+
+-- A comparison of two row values (codeVectorCompare, expr.c:764): = and != element by
+-- element as AND; <, <=, >, >= by the first elements that differ, NULL when one of those
+-- is NULL; IS / IS NOT with NULL equal to NULL. Each pair compares with its own affinity
+-- and collation.
+local function vector_compare(op, ls, rs)
+  local n = #ls
+  if #rs ~= n then
+    E.raise("ERROR", "row value misused")
+  end
+  local lf, rf, affs, colls = {}, {}, {}, {}
+  local allconst = true
+  for i = 1, n do
+    lf[i], rf[i] = ls[i].f, rs[i].f
+    affs[i] = compare_affinity(ls[i].aff, rs[i].aff)
+    colls[i] = cmpfn(collation(ls[i], rs[i]))
+    allconst = allconst and ls[i].const and rs[i].const
+  end
+  -- The comparison of pair i: nil when one side is NULL.
+  local function cmp(i, row)
+    local a, b = lf[i](row), rf[i](row)
+    if a == NULL or b == NULL then
+      return nil, a == b
+    end
+    a, b = apply(affs[i], a, b)
+    return compare(a, b, colls[i])
+  end
+  local f
+  if op == "is" or op == "is not" then
+    local want = op == "is"
+    f = function(row)
+      for i = 1, n do
+        local c, both_null = cmp(i, row)
+        if not (c == 0 or both_null) then
+          return want and 0 or 1
+        end
+      end
+      return want and 1 or 0
+    end
+  elseif op == "=" or op == "!=" then
+    local eq, ne = op == "=" and 1 or 0, op == "=" and 0 or 1
+    f = function(row)
+      local null = false
+      for i = 1, n do
+        local c = cmp(i, row)
+        if c == nil then
+          null = true
+        elseif c ~= 0 then
+          return ne
+        end
+      end
+      if null then
+        return NULL
+      end
+      return eq
+    end
+  else
+    local test = ({
+      ["<"] = function(c)
+        return c < 0
+      end,
+      ["<="] = function(c)
+        return c <= 0
+      end,
+      [">"] = function(c)
+        return c > 0
+      end,
+      [">="] = function(c)
+        return c >= 0
+      end,
+    })[op]
+    f = function(row)
+      for i = 1, n do
+        local c = cmp(i, row)
+        if c == nil then
+          return NULL
+        elseif c ~= 0 or i == n then
+          return test(c) and 1 or 0
+        end
+      end
+    end
+  end
+  local x = { f = f, const = allconst }
   return fold(x, x.f)
 end
 
@@ -339,10 +445,28 @@ local function call(e, cx)
     local slots = cx.agg.slots
     local k = #slots + 1
     local coll = args[1] and args[1].coll
+    -- f(x ORDER BY y): the rows' arguments kept and stepped in that order at the end
+    -- (SQLite 3.44, select.c: the aggregate's ORDER BY).
+    local order
+    if e.order_by then
+      cx.in_agg = true
+      order = {}
+      for i, o in ipairs(e.order_by) do
+        local ox = compile(o.expr, cx)
+        local desc = o.desc == true
+        local nulls_first = not desc
+        if o.nulls then
+          nulls_first = o.nulls == "first"
+        end
+        order[i] = { x = ox, cmp = cmpfn(ox.coll), desc = desc, nulls_first = nulls_first }
+      end
+      cx.in_agg = false
+    end
     slots[k] = {
       d = d,
       args = args,
       n = n,
+      order = order,
       distinct = e.distinct,
       keyfns = coll and { coll.key } or nil,
       ctx = { types = T, name = e.name, collate = cmpfn(coll) },
@@ -432,7 +556,80 @@ local function like(e, cx)
   return fold(r, r.f)
 end
 
+-- CASE (expr.c sqlite3ExprCodeTarget, TK_CASE): with a base, each WHEN is base = WHEN,
+-- with that comparison's affinity and collation, the base computed once per row; without,
+-- each WHEN is a truth value. No WHEN matching: ELSE, or NULL.
+local function case(e, cx)
+  local n = #e.whens
+  local tests, thens = {}, {}
+  local allconst = true
+  local cur
+  local base = e.base and compile(e.base, cx)
+  local bf
+  if base then
+    allconst = base.const
+    bf = base.f
+    local v = { aff = base.aff, coll = base.coll, explicit = base.explicit }
+    v.f = function()
+      return cur
+    end
+    for i, w in ipairs(e.whens) do
+      local wx = compile(w.when, cx)
+      allconst = allconst and wx.const
+      tests[i] = comparison("=", v, wx).f
+    end
+  else
+    for i, w in ipairs(e.whens) do
+      local wx = compile(w.when, cx)
+      allconst = allconst and wx.const
+      tests[i] = wx.f
+    end
+  end
+  for i, w in ipairs(e.whens) do
+    local tx = compile(w["then"], cx)
+    allconst = allconst and tx.const
+    thens[i] = tx.f
+  end
+  local ex = e["else"] and compile(e["else"], cx)
+  local ef = ex and ex.f
+  allconst = allconst and (not ex or ex.const)
+  local r = {
+    f = function(row)
+      if bf then
+        cur = bf(row)
+      end
+      for i = 1, n do
+        if truth(tests[i](row)) then
+          return thens[i](row)
+        end
+      end
+      if ef then
+        return ef(row)
+      end
+      return NULL
+    end,
+    const = allconst,
+  }
+  return fold(r, r.f)
+end
+
 local function inlist(e, cx)
+  local ls = vector_items(e.expr, cx)
+  if ls then
+    -- (a, b) IN ((1, 2), (3, 4)): the equalities joined by OR.
+    local r = const(0)
+    for _, item in ipairs(e.list) do
+      local rs = vector_items(item, cx)
+      if not rs then
+        E.raise("ERROR", "row value misused")
+      end
+      r = logical("OR", r, vector_compare("=", ls, rs))
+    end
+    if e.negated then
+      return compile({ kind = "unary", op = "NOT", expr = { kind = "compiled", x = r } }, cx)
+    end
+    return r
+  end
   local x = compile(e.expr, cx)
   local list = {}
   local allconst = x.const
@@ -477,7 +674,28 @@ end
 
 function compile(e, cx)
   local k = e.kind
-  if k == "literal" then
+  if k == "compiled" then
+    return e.x
+  elseif k == "vector" then
+    E.raise("ERROR", "row value misused")
+  elseif k == "case" then
+    return case(e, cx)
+  elseif k == "cast" then
+    local x = compile(e.expr, cx)
+    local f, name = x.f, e.type
+    local decl = T.affinity(name)
+    local r = {
+      f = function(row)
+        return T.cast(f(row), name)
+      end,
+      aff = AFFINITY[decl == "ANY" and "NUMERIC" or decl],
+      -- A CAST keeps its operand's collation (expr.c sqlite3ExprCollSeq).
+      coll = x.coll,
+      explicit = x.explicit,
+      const = x.const,
+    }
+    return fold(r, r.f)
+  elseif k == "literal" then
     return const(e.value)
   elseif k == "param" then
     return const(cx.param(e))
@@ -513,6 +731,13 @@ function compile(e, cx)
     return fold(r, r.f)
   elseif k == "binary" then
     local op = e.op
+    if e.left.kind == "vector" or e.right.kind == "vector" then
+      local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
+      if not (ls and rs) or not COMPARISON[op] then
+        E.raise("ERROR", "row value misused")
+      end
+      return vector_compare(op, ls, rs)
+    end
     local l, r = compile(e.left, cx), compile(e.right, cx)
     if op == "AND" or op == "OR" then
       return logical(op, l, r)
@@ -541,6 +766,17 @@ function compile(e, cx)
     end
     return comparison(op, l, r)
   elseif k == "is" then
+    if e.left.kind == "vector" or e.right.kind == "vector" then
+      local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
+      if not (ls and rs) then
+        E.raise("ERROR", "row value misused")
+      end
+      local want = not e.negated
+      if e.distinct_from then
+        want = not want
+      end
+      return vector_compare(want and "is" or "is not", ls, rs)
+    end
     local l, r = compile(e.left, cx), compile(e.right, cx)
     local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
     local lf, rf = l.f, r.f
@@ -575,6 +811,19 @@ function compile(e, cx)
     }
     return fold(r, r.f)
   elseif k == "between" then
+    if e.expr.kind == "vector" then
+      -- (a, b) BETWEEN x AND y: x <= (a, b) AND (a, b) <= y, the row value computed twice.
+      local both = {
+        kind = "binary",
+        op = "AND",
+        left = { kind = "binary", op = ">=", left = e.expr, right = e.low },
+        right = { kind = "binary", op = "<=", left = e.expr, right = e.high },
+      }
+      if e.negated then
+        return compile({ kind = "unary", op = "NOT", expr = both }, cx)
+      end
+      return compile(both, cx)
+    end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
     local v = { f = nil, aff = x.aff, coll = x.coll, explicit = x.explicit }
@@ -636,7 +885,17 @@ local function has_agg(e, rlm)
       return true
     end
   end
-  for _, key in ipairs({ "expr", "left", "right", "low", "high", "pattern", "escape" }) do
+  for _, key in ipairs({
+    "expr",
+    "left",
+    "right",
+    "low",
+    "high",
+    "pattern",
+    "escape",
+    "base",
+    "else",
+  }) do
     if e[key] and has_agg(e[key], rlm) then
       return true
     end
@@ -646,6 +905,11 @@ local function has_agg(e, rlm)
       if has_agg(a, rlm) then
         return true
       end
+    end
+  end
+  for _, w in ipairs(e.whens or {}) do
+    if has_agg(w.when, rlm) or has_agg(w["then"], rlm) then
+      return true
     end
   end
   return false
@@ -952,14 +1216,16 @@ function M.select(session, s, param)
       end
     else
       local slots = cx.agg.slots
-      local minmax = #slots == 1 and (slots[1].d.name == "min" or slots[1].d.name == "max")
+      local minmax = #slots == 1
+        and (slots[1].d.name == "min" or slots[1].d.name == "max")
+        and not slots[1].order
       local gkeyfns = {}
       for i, g in ipairs(groups or {}) do
         gkeyfns[i] = g.coll and g.coll.key or false
       end
       local by, list = {}, {}
       local function new_group(gvals, row)
-        local g = { vals = gvals, states = {}, seen = {}, rep = row }
+        local g = { vals = gvals, states = {}, seen = {}, pending = {}, rep = row }
         for k, slot in ipairs(slots) do
           g.states[k] = realm.init(slot.d, slot.ctx)
         end
@@ -994,7 +1260,18 @@ function M.select(session, s, param)
               skip = seen[dk] ~= nil
               seen[dk] = true
             end
-            if not skip then
+            if not skip and slot.order then
+              local args, okeys = {}, {}
+              for i = 1, slot.n do
+                args[i] = buf[i]
+              end
+              for i, o in ipairs(slot.order) do
+                okeys[i] = o.x.f(row)
+              end
+              local pending = g.pending[k] or {}
+              g.pending[k] = pending
+              pending[#pending + 1] = { args = args, keys = okeys }
+            elseif not skip then
               local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
               g.states[k] = st
               if minmax and chosen then
@@ -1030,6 +1307,16 @@ function M.select(session, s, param)
           env[i] = g.rep[i]
         end
         for k, slot in ipairs(slots) do
+          local pending = g.pending[k]
+          if pending then
+            local cmp = order_compare(slot.order)
+            sort.sort(pending, function(a, b)
+              return cmp(a.keys, b.keys)
+            end)
+            for _, p in ipairs(pending) do
+              g.states[k] = realm.step(slot.d, slot.ctx, g.states[k], p.args, slot.n)
+            end
+          end
           env[ncols + k] = realm.final(slot.d, slot.ctx, g.states[k])
         end
         if not having or truth(having.f(env)) then

@@ -89,3 +89,21 @@
   (column (col key))
   (column (col left.x))
   (from t))
+-- SELECT CASE a WHEN 1 THEN 'x' WHEN 2 THEN 'y' ELSE 'z' END, CASE WHEN a > 1 THEN b END
+(select
+  (column (case (col a) (when 1 'x') (when 2 'y') (else 'z')))
+  (column (case (when (> (col a) 1) (col b)))))
+-- SELECT CAST(a AS TEXT), CAST(1 + 2 AS DECIMAL(10, 2)), CAST(x AS DOUBLE PRECISION) || 'a'
+(select
+  (column (cast (col a) TEXT))
+  (column (cast (+ 1 2) DECIMAL(10,2)))
+  (column (|| (cast (col x) DOUBLE PRECISION) 'a')))
+-- SELECT (a, b) = (1, 2), (a, b) IN ((1, 2), (3, 4)), ((1, 2)) < (3, 4)
+(select
+  (column (= (row (col a) (col b)) (row 1 2)))
+  (column (in (row (col a) (col b)) ((row 1 2) (row 3 4))))
+  (column (< (row 1 2) (row 3 4))))
+-- SELECT group_concat(a, ',' ORDER BY b DESC, c), count(DISTINCT a ORDER BY a)
+(select
+  (column (group_concat (col a) ',' (order-by (col b) desc) (order-by (col c))))
+  (column (count distinct (col a) (order-by (col a)))))

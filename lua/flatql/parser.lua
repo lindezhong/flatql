@@ -121,7 +121,7 @@ function M.parse(sql, file)
   end
 
   local function later(t, what, phase)
-    fail_at(t, "UNSUPPORTED", "%s is not supported yet (phase %d)", what, phase)
+    fail_at(t, "UNSUPPORTED", "%s is not supported yet (phase %s)", what, tostring(phase))
   end
 
   local function is_kw(word, k)
@@ -195,7 +195,7 @@ function M.parse(sql, file)
     return nil, a
   end
 
-  local parse_expr, parse_select
+  local parse_expr, parse_select, type_name, order_terms
 
   local function literal_number(t)
     local text = t.value
@@ -269,8 +269,9 @@ function M.parse(sql, file)
         accept_kw("ALL")
       end
       node.args = expr_list(")")
-      if is_kw("ORDER") then
-        later(peek(), "ORDER BY in a function's arguments", 2)
+      if accept_kw("ORDER") then
+        expect_kw("BY")
+        node.order_by = order_terms()
       end
     end
     expect_op(")")
@@ -305,8 +306,14 @@ function M.parse(sql, file)
           later(peek(), "subqueries", 2)
         end
         local e = parse_expr()
-        if is_op(",") then
-          later(peek(), "row values", 2)
+        if accept_op(",") then
+          -- A row value (parse.y: LP nexprlist COMMA expr RP).
+          local list = { e }
+          repeat
+            list[#list + 1] = parse_expr()
+          until not accept_op(",")
+          expect_op(")")
+          return { kind = "vector", list = list, line = t.line, col = t.col }
         end
         expect_op(")")
         return e
@@ -329,9 +336,33 @@ function M.parse(sql, file)
         end
         return { kind = "unary", op = "NOT", expr = parse_expr(PREC.NOT) }
       elseif kw == "CASE" then
-        later(t, "CASE", 2)
+        -- CASE [base] WHEN x THEN y ... [ELSE z] END (parse.y: CASE case_operand ...).
+        i = i + 1
+        local node = { kind = "case", whens = {}, line = t.line, col = t.col }
+        if not is_kw("WHEN") then
+          node.base = parse_expr()
+        end
+        expect_kw("WHEN")
+        repeat
+          local w = parse_expr()
+          expect_kw("THEN")
+          node.whens[#node.whens + 1] = { when = w, ["then"] = parse_expr() }
+        until not accept_kw("WHEN")
+        if accept_kw("ELSE") then
+          node["else"] = parse_expr()
+        end
+        expect_kw("END")
+        return node
       elseif kw == "CAST" and is_op("(", 1) then
-        later(t, "CAST", 2)
+        i = i + 2
+        local e = parse_expr()
+        expect_kw("AS")
+        local ty = type_name()
+        if not ty then
+          syntax(peek())
+        end
+        expect_op(")")
+        return { kind = "cast", expr = e, type = ty, line = t.line, col = t.col }
       elseif kw == "EXISTS" then
         later(t, "EXISTS", 2)
       elseif kw == "RAISE" then
@@ -398,7 +429,7 @@ function M.parse(sql, file)
         if PREC.CONCAT < min then
           break
         end
-        later(t, "JSON operators -> and ->>", 3)
+        later(t, "JSON operators -> and ->>", 2)
       elseif t.type == "keyword" then
         local kw = v
         if kw == "OR" or kw == "AND" then
@@ -480,6 +511,29 @@ function M.parse(sql, file)
     return left
   end
 
+  -- ORDER BY's terms: expr [ASC | DESC] [NULLS FIRST | LAST], ...
+  function order_terms()
+    local terms = {}
+    repeat
+      local term = { expr = parse_expr() }
+      if accept_kw("ASC") then
+        term.desc = false
+      elseif accept_kw("DESC") then
+        term.desc = true
+      end
+      if accept_kw("NULLS") then
+        if accept_kw("FIRST") then
+          term.nulls = "first"
+        else
+          expect_kw("LAST")
+          term.nulls = "last"
+        end
+      end
+      terms[#terms + 1] = term
+    until not accept_op(",")
+    return terms
+  end
+
   -- SELECT ... (a single table, phase 1).
   function parse_select()
     local start = peek()
@@ -555,24 +609,7 @@ function M.parse(sql, file)
     end
     if accept_kw("ORDER") then
       expect_kw("BY")
-      s.order_by = {}
-      repeat
-        local term = { expr = parse_expr() }
-        if accept_kw("ASC") then
-          term.desc = false
-        elseif accept_kw("DESC") then
-          term.desc = true
-        end
-        if accept_kw("NULLS") then
-          if accept_kw("FIRST") then
-            term.nulls = "first"
-          else
-            expect_kw("LAST")
-            term.nulls = "last"
-          end
-        end
-        s.order_by[#s.order_by + 1] = term
-      until not accept_op(",")
+      s.order_by = order_terms()
     end
     if accept_kw("LIMIT") then
       local a = parse_expr()
@@ -689,7 +726,7 @@ function M.parse(sql, file)
 
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
-  local function type_name()
+  function type_name()
     local words = {}
     while is_name(0, true) and not (is_kw("GENERATED") and is_kw("ALWAYS", 1)) do
       words[#words + 1] = (name(true))
@@ -917,7 +954,7 @@ function M.parse(sql, file)
     elseif is_kw("DATABASE") then
       later(t, "CREATE DATABASE", 2)
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
-      later(t, "extensions", 2)
+      later(t, "extensions", "2b")
     end
     syntax(t)
   end
@@ -943,7 +980,7 @@ function M.parse(sql, file)
     elseif is_kw("DATABASE") then
       later(t, "DROP DATABASE", 2)
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
-      later(t, "extensions", 2)
+      later(t, "extensions", "2b")
     end
     syntax(t)
   end
@@ -1072,11 +1109,32 @@ function dump_expr(e)
     return ("(collate %s %s)"):format(dump_expr(e.expr), e.collation)
   elseif k == "call" then
     local args = e.star and "*" or dump_list(e.args)
-    return ("(%s%s%s)"):format(
+    local order = ""
+    for _, o in ipairs(e.order_by or {}) do
+      order = order .. " (order-by " .. dump_expr(o.expr) .. (o.desc and " desc" or "") .. ")"
+    end
+    return ("(%s%s%s%s)"):format(
       e.name,
       e.distinct and " distinct" or "",
-      args ~= "" and (" " .. args) or ""
+      args ~= "" and (" " .. args) or "",
+      order
     )
+  elseif k == "vector" then
+    return ("(row %s)"):format(dump_list(e.list))
+  elseif k == "case" then
+    local parts = { "(case" }
+    if e.base then
+      parts[#parts + 1] = dump_expr(e.base)
+    end
+    for _, w in ipairs(e.whens) do
+      parts[#parts + 1] = ("(when %s %s)"):format(dump_expr(w.when), dump_expr(w["then"]))
+    end
+    if e["else"] then
+      parts[#parts + 1] = "(else " .. dump_expr(e["else"]) .. ")"
+    end
+    return table.concat(parts, " ") .. ")"
+  elseif k == "cast" then
+    return ("(cast %s %s)"):format(dump_expr(e.expr), e.type)
   end
   error("unknown expression " .. tostring(k))
 end

@@ -27,10 +27,12 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Atomic, journaled commits; optimistic concurrency between processes (REPEATABLE READ by default); read-only handles | 1 |
 | Metadata kept in the database itself: a hidden `.flatql/` directory of JSON tables (`flatql.tables`, `flatql.columns`, ...), queryable, hand-editable, with SQLite's column names | 1 |
 | A command line with dot commands and output modes | 1 |
-| Joins, subqueries, `CASE`, `UNION` / `INTERSECT` / `EXCEPT`, `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints | 2 |
+| Joins (inner, outer, `NATURAL`, `USING`), subqueries, `CASE`, `CAST`, row values, `UNION` / `INTERSECT` / `EXCEPT`, views, `CHECK` | 2 |
+| JSON operators (`->`, `->>`) and functions, date and time functions | 2 |
+| `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements | 2 |
 | `ATTACH`, `CREATE DATABASE`, transactions across databases; SQL isolation levels, `SERIALIZABLE` with file locks | 2 |
-| Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2 |
-| `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE`, `VACUUM` | 3 |
+| Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
+| `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3 |
 
 ## Requirements
 

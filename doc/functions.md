@@ -39,9 +39,11 @@ as 1.00499999999999989... (SQLite does the same).
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
 
-`DISTINCT` (`count(DISTINCT x)`) counts each value once. NULLs are skipped by every
-aggregate but `count(*)`. `sum` adds integers exactly and goes on as a REAL past
-±(2⁵³−1), where SQLite raises `integer overflow`.
+`DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
+(`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
+order, as in SQLite 3.44 and later; without it they come in the order of the rows.
+NULLs are skipped by every aggregate but `count(*)`. `sum` adds integers exactly and goes
+on as a REAL past ±(2⁵³−1), where SQLite raises `integer overflow`.
 
 ## Collations
 
