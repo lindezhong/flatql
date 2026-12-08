@@ -31,13 +31,16 @@ and `DROP VIEW` remove the rows. They change in the same commit as the data file
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
+| `backups` | flatql's | `id`, `extname`, `from_version`, `to_version`, `created` (UTC), `files` (JSON: `[{"file", "bytes"}]`), `restored`: the backups of extensions' upgrades ([Extensions](extensions.md#backups)) |
 
 ### `flatql.settings`
 
-One setting so far: `isolation_level`, the database's default isolation level
+Two settings: `isolation_level`, the database's default isolation level
 (`read_committed`, `repeatable_read` or `serializable`; see [Transactions and
-concurrency](transactions-and-concurrency.md#choosing-the-level)). `PRAGMA isolation_level
-= serializable` writes it, or edit `.flatql/settings.json`:
+concurrency](transactions-and-concurrency.md#choosing-the-level)), and `backup_keep`, how
+many backups of upgrades to keep per extension (default 3; 0: none; see
+[Extensions](extensions.md#backups)). `PRAGMA isolation_level = serializable` writes one,
+or edit `.flatql/settings.json`:
 
 ```json
 [

@@ -13,7 +13,8 @@
 --     fails the upgrade, naming the table and row
 --   ⑥ written back: changed values in place (cst), the file whole when decode_old read
 --     it; flatql.extensions' extversion set to the code's
---   ⑧ committed with the statement (backups, step ⑦, are written before: X6)
+--   ⑦ the files as they were backed up (backup.lua), by the same commit
+--   ⑧ committed with the statement
 local M = {}
 
 local E = require("flatql.error")
@@ -183,13 +184,10 @@ local function rewrite_store(session, d, sc, name, decode_old, path, ctx)
   ctx.columns = storage.column_names(def)
   local st = storage.empty(fmt, def, { file = ctx.file, options = def.format_options })
   st.source, st.ext = text, ctx.ext -- the commit expects the old text there
-  local deleted = 0
   for pos, row in ipairs(old.rows) do
     ctx.row = pos
     local new = migrate(path, def, row, ctx)
-    if new == nil then
-      deleted = deleted + 1
-    else
+    if new ~= nil then
       for cid = 1, #def.columns do
         new[cid] = executor.store_value(def, cid, new[cid], session)
       end
@@ -198,7 +196,7 @@ local function rewrite_store(session, d, sc, name, decode_old, path, ctx)
     end
   end
   session.journal:push(d:replace_store(sc, name, st)) -- indexes: UNIQUE checked here
-  return deleted
+  return text
 end
 
 -- An error of the upgrade, saying where.
@@ -284,7 +282,7 @@ function M.run(session, d, name, target, manual)
     end
   end
   local ctx = { extension = name, from = from, to = to, types = T }
-  local tables = {}
+  local tables, originals = {}, {}
   d.upgrading = name
   local ok, err = pcall(function()
     for _, t in ipairs(affected(d, exts)) do
@@ -294,15 +292,18 @@ function M.run(session, d, name, target, manual)
         local f = d:data_file(t.sc, t.name)
         if f then
           ctx.file, ctx.ext = f.path, f.ext
-          rewrite_store(session, d, t.sc, t.name, decode_old, path, ctx)
+          local text = rewrite_store(session, d, t.sc, t.name, decode_old, path, ctx)
           tables[#tables + 1] = t.name
+          originals[#originals + 1] = { path = f.path, text = text }
         end
       else
         local _, def, st = d:find(t.sc, t.name)
         ctx.columns, ctx.ext, ctx.file = storage.column_names(def), st and st.ext, st and st.file
         if st and st.file and d.fs.exists(st.file) == "file" then
+          local text = st.source or d.fs.read(st.file)
           update_store(session, d, def, st, path, ctx)
           tables[#tables + 1] = t.name
+          originals[#originals + 1] = { path = st.file, text = text }
         end
       end
     end
@@ -312,6 +313,7 @@ function M.run(session, d, name, target, manual)
     located(err, ctx)
   end
   ctx.table = nil
+  local id = require("flatql.backup").take(session, d, name, from, to, originals)
   session.journal:push(d.catalog:set_extension(name, to))
   local state, extversion = d.ext_state[name], pkg.extversion
   d.ext_state[name] = { state = "enabled", version = to, code = to }
@@ -322,11 +324,12 @@ function M.run(session, d, name, target, manual)
   declare.notify(
     session,
     "notice",
-    "extension %s upgraded from %s to %s (%s)",
+    "extension %s upgraded from %s to %s (%s%s)",
     name,
     from,
     to,
-    #tables > 0 and ("tables: " .. table.concat(tables, ", ")) or "no table to rewrite"
+    #tables > 0 and ("tables: " .. table.concat(tables, ", ")) or "no table to rewrite",
+    id and ("; backup " .. id) or ""
   )
   return #tables
 end

@@ -247,8 +247,9 @@ accepted and changes nothing).
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema`. `PRAGMA` has `table_info`, `table_list` and `database_list` (giving
   flatql's own columns: [Metadata](metadata.md)), `busy_timeout`, `foreign_keys` (always
-  0) and `isolation_level` ([Transactions and
-  concurrency](transactions-and-concurrency.md#choosing-the-level)); any other `PRAGMA`
+  0), `isolation_level` ([Transactions and
+  concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
+  ([Extensions](extensions.md#backups)); any other `PRAGMA`
   fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).

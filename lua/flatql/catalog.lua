@@ -78,6 +78,17 @@ M.SYSTEM = {
     { "extname", "TEXT" },
     { "extversion", "TEXT" },
   },
+  -- The backups of the files an upgrade rewrote (design 16.8), each file beside its
+  -- original as .<name>.flatql-backup-<id>.
+  backups = {
+    { "id", "INTEGER" },
+    { "extname", "TEXT" },
+    { "from_version", "TEXT" },
+    { "to_version", "TEXT" },
+    { "created", "TEXT" }, -- UTC, YYYY-MM-DD HH:MM:SS
+    { "files", "TEXT" }, -- JSON: [{"file": path from the unit's root, "bytes": n}]
+    { "restored", "BOOLEAN" },
+  },
 }
 M.SYSTEM_NAMES = {
   "tables",
@@ -88,6 +99,7 @@ M.SYSTEM_NAMES = {
   "settings",
   "databases",
   "extensions",
+  "backups",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -98,6 +110,14 @@ M.SETTINGS = {
   isolation_level = function(v)
     local ok, level = pcall(require("flatql.databases").isolation_level, v)
     return ok and level or nil
+  end,
+  -- How many backups of upgrades to keep per extension (design 16.8; 0: none written).
+  backup_keep = function(v)
+    local n = tonumber(v)
+    if n and n >= 0 and n == math.floor(n) and n < 2 ^ 31 then
+      return tostring(math.floor(n))
+    end
+    return nil
   end,
 }
 
@@ -473,6 +493,73 @@ function Catalog:remove_extension(name)
     end
   end
   refill(self.rows.extensions, kept)
+  return undo
+end
+
+---The backups recorded: { { id, extname, from, to, created, files, restored } }, by id.
+---@return table[]
+function Catalog:backups()
+  local out = {}
+  for _, row in ipairs(self.rows.backups) do
+    if type(row[1]) == "number" then
+      out[#out + 1] = {
+        id = row[1],
+        extname = row[2],
+        from = row[3],
+        to = row[4],
+        created = row[5],
+        files = row[6],
+        restored = row[7] == true,
+        row = row,
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.id < b.id
+  end)
+  return out
+end
+
+---Record a backup; returns the undo.
+---@param b table { id, extname, from, to, created, files }
+---@return fun() undo
+function Catalog:add_backup(b)
+  local undo = self:snapshot()
+  local r = self.rows.backups
+  r[#r + 1] = { b.id, b.extname, b.from, b.to, b.created, b.files, false }
+  return undo
+end
+
+---Forget backups (by id); returns the undo.
+---@param ids table { [id] = true }
+---@return fun() undo
+function Catalog:remove_backups(ids)
+  local undo = self:snapshot()
+  local kept = {}
+  for _, row in ipairs(self.rows.backups) do
+    if not ids[row[1]] then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.backups, kept)
+  return undo
+end
+
+---Mark a backup restored; returns the undo.
+---@param id integer
+---@return fun() undo
+function Catalog:mark_restored(id)
+  local undo = self:snapshot()
+  for _, row in ipairs(self.rows.backups) do
+    if row[1] == id then
+      local old = row[7]
+      row[7] = true -- in place: the file keeps the record where it is
+      return function()
+        row[7] = old
+        undo()
+      end
+    end
+  end
   return undo
 end
 

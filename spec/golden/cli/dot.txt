@@ -55,12 +55,13 @@ CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
 +---+
 | 1 |
 +---+
-main.notes              columns                 extensions
-main.open_tasks         constraints             index_columns
-main.prices             database_list           indexes
-main.tasks              databases               settings
-temp.scratch            extension_status        table_list
-available_extensions    extension_update_paths  tables
+main.notes              columns                 index_columns
+main.open_tasks         constraints             indexes
+main.prices             database_list           settings
+main.tasks              databases               table_list
+temp.scratch            extension_status        tables
+available_extensions    extension_update_paths
+backups                 extensions
 [stderr]
 Error: unknown mode nope: csv, json, line, list, table, yaml
 Error: unknown command or invalid arguments: "frobnicate". Enter ".help" for help

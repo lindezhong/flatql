@@ -251,8 +251,13 @@ function M.decide(d, name, version, opts)
   end
   st.from, st.to = version, pkg.version
   local update = ("ALTER EXTENSION %s UPDATE"):format(name)
+  local undone = require("flatql.backup").restored(d, name, version, pkg.version)
+  if undone then
+    d.ext_state[name] = require("flatql.backup").restored_state(name, undone, pkg.version)
+    return
+  end
   if up then
-    if opts.readonly or opts.manual or (d.restored and d.restored(name, version, pkg.version)) then
+    if opts.readonly or opts.manual then
       st.state = "pending_upgrade"
       st.reason = ("extension %s is to be upgraded from %s to %s (%s)"):format(
         name,

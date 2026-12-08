@@ -70,7 +70,7 @@ local function base(self)
     dirty = {},
     -- What the commit does besides writing the dirty stores: files to remove (with the
     -- text expected there), directories to make (CREATE DATABASE) and to remove (DROP).
-    pending = { removes = {}, mkdirs = {}, rmdirs = {} },
+    pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} },
     dirs = {},
     attached = {}, -- { name, key, path, dbs } in ATTACH order
     by_attached = {},
@@ -393,7 +393,7 @@ function M.validate(self)
   for _, row in ipairs(r.settings) do
     local check = catalog.SETTINGS[row[1]]
     if not check then
-      fail("settings", row, "unknown setting %s (isolation_level)", tostring(row[1]))
+      fail("settings", row, "unknown setting %s (isolation_level, backup_keep)", tostring(row[1]))
     elseif not check(row[2]) then
       fail("settings", row, "%s cannot be %s", row[1], tostring(row[2]))
     end
@@ -424,6 +424,20 @@ function M.validate(self)
       fail("extensions", row, "extension %s is declared twice", name)
     end
     declared[lower(name)] = true
+  end
+  local ids = {}
+  for _, row in ipairs(r.backups) do
+    local id = row[1]
+    if type(id) ~= "number" or id < 1 or id ~= math.floor(id) then
+      fail("backups", row, "a backup needs an id, a positive integer")
+    elseif ids[id] then
+      fail("backups", row, "backup %d is recorded twice", id)
+    elseif type(row[2]) ~= "string" or type(row[3]) ~= "string" or type(row[4]) ~= "string" then
+      fail("backups", row, "backup %d needs its extname, from_version and to_version", id)
+    elseif type(row[6]) ~= "string" or not pcall(require("flatql.backup").files, row[6]) then
+      fail("backups", row, "the files of backup %d are not a JSON list of files", id)
+    end
+    ids[id] = true
   end
   for _, row in ipairs(r.constraints) do
     if row[4] ~= "c" then
@@ -800,6 +814,37 @@ local function lookup(self, sc, name)
     return st.def, st, true
   end
   return nil, nil, false
+end
+
+---Write a file as it is with the transaction's commit (a backup, a restored file): text,
+---and what must be there until then (nil: anything); returns the undo.
+---@param path string
+---@param text string
+---@param expect string|false|nil
+---@return fun() undo
+function Dbs:write_file(path, text, expect)
+  local files = self.pending.files
+  local old = files[path]
+  files[path] = { text = text, expect = expect }
+  self.touched = true
+  return function()
+    files[path] = old
+  end
+end
+
+---Remove a file with the transaction's commit (an old backup); returns the undo.
+---@param path string
+---@return fun() undo
+function Dbs:remove_file(path)
+  local text = self.fs.exists(path) == "file" and self.fs.read(path) or nil
+  if not text then
+    return function() end
+  end
+  self.pending.removes[path] = text
+  self.touched = true
+  return function()
+    self.pending.removes[path] = nil
+  end
 end
 
 ---Put a store in place of a table's (an upgrade that rewrites a file whole); returns the
@@ -1388,7 +1433,7 @@ function Dbs:finish()
   self.need_access, self.touched = nil, nil
   -- Committed, or rolled back (the undo put the rows back; what was to be written is not).
   self.dirty, self.catalog.changed = {}, false
-  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }
   if self.held then
     self.held = nil
     self.fs.unlock(commit.paths(self.unit).lock)
@@ -1436,7 +1481,7 @@ local function plan_of(self)
   local reads = self.reads
   self.reads = {}
   local pending = self.pending
-  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }
   if self.unit.kind == "memory" or self.readonly then
     -- Nothing to write: memory, or temp (all a read-only handle can change).
     self.dirty, self.catalog.changed = {}, false
@@ -1455,6 +1500,10 @@ local function plan_of(self)
     if storage.sync(st) then
       writes[#writes + 1] = { st = st, path = st.file }
     end
+  end
+  for path, f in pairs(pending.files) do
+    writes[#writes + 1] = { path = path, text = f.text }
+    expect[path] = f.expect
   end
   table.sort(writes, function(a, b)
     return a.path < b.path
@@ -1482,8 +1531,8 @@ local function plan_of(self)
     return nil
   end
   for _, w in ipairs(writes) do
-    w.text = storage.text(w.st)
-    if expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
+    w.text = w.text or storage.text(w.st)
+    if w.st and expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
       expect[w.path] = w.st.source or false
     end
     local d = dir_of(w.path)
@@ -1514,7 +1563,9 @@ end
 -- After the commit: the stores now stand for their files, CSTs and all (design 14.3).
 local function committed(self, plan)
   for _, w in ipairs(plan.writes) do
-    w.st.new, w.st.source, w.st.stamp = nil, w.text, stamp(self.fs, w.path)
+    if w.st then
+      w.st.new, w.st.source, w.st.stamp = nil, w.text, stamp(self.fs, w.path)
+    end
   end
   self.unit.exists = true
   self.unit.meta_exists = self.unit.meta_exists or self.fs.exists(self.unit.meta) == "directory"
@@ -1596,7 +1647,7 @@ function Dbs:invalidate()
     end
   end
   self.dirty, self.reads = {}, {}
-  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }
   settle(self)
   self.unit.meta_exists = self.fs.exists(self.unit.meta) == "directory"
   load_catalog(self)

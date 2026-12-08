@@ -745,6 +745,21 @@ local function run_pragma(session, s)
     end
     session.journal:push(dbs.catalog:set_setting("isolation_level", level))
     return { changes = 0 }
+  elseif name == "backup_keep" then
+    -- The backups of upgrades kept per extension (design 16.8), main's or the schema's.
+    local schema = s.schema and dbs:need_database(s.schema) or "main"
+    local d = dbs:unit_of(schema)
+    if s.value == nil then
+      return { names = { "backup_keep" }, rows = { { require("flatql.backup").keep(d) } } }
+    end
+    local n = require("flatql.catalog").SETTINGS.backup_keep(s.value)
+    if not n then
+      E.raise("ERROR", "backup_keep takes a number of backups, 0 or more")
+    elseif dbs:readonly_schema(schema) then
+      E.raise("READONLY", "attempt to write a readonly database")
+    end
+    session.journal:push(d.catalog:set_setting("backup_keep", n))
+    return { changes = 0 }
   elseif name == "busy_timeout" then
     if s.value ~= nil then
       local n = tonumber(s.value)
@@ -823,6 +838,7 @@ local WRITES = {
   create_extension = true,
   drop_extension = true,
   alter_extension = true,
+  restore_backup = true,
 }
 
 -- Where a statement's error happened, when the error does not say.
@@ -921,6 +937,8 @@ function M.run(session, s, param, cache)
       return { changes = require("flatql.declare").drop(session, s) }
     elseif k == "alter_extension" then
       return { changes = require("flatql.declare").alter(session, s) }
+    elseif k == "restore_backup" then
+      return { changes = require("flatql.backup").restore(session, s) }
     elseif k == "load" then
       -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
       dbs.realm:enable(s.name, "session")

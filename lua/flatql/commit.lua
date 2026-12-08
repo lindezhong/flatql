@@ -142,6 +142,8 @@ local function relative(unit, path)
   return nil
 end
 
+M.relative, M.sibling, M.join = relative, sibling, join
+
 -- A path as the journal keeps it: relative to the unit, else absolute with "outside".
 local function journal_path(unit, fs, key, path)
   local rel = relative(unit, path)

@@ -87,6 +87,27 @@ local function upgrade_declared(db)
   d.upgrades = {}
 end
 
+---Restore the backup of an upgrade (design 16.8; flatql.backups): its files as they were
+---before it, the extension's version back to the one they are of. schema: the database
+---the backup is of (default the current one). true, or nil and the error.
+---@param id integer
+---@param schema string?
+---@return boolean? ok, flatql.Error? err
+function DB:restore_backup(id, schema)
+  local ok, err = E.pcall(
+    executor.run,
+    self,
+    { kind = "restore_backup", id = id, schema = schema },
+    function()
+      return NULL
+    end
+  )
+  if not ok then
+    return nil, err
+  end
+  return true
+end
+
 ---Open a database (design 7): a directory (its subdirectories are databases), one
 ---.json / .jsonc / .csv / .yaml / .yml file, or ":memory:". A path that does not exist and
 ---has no extension is a directory, made at the first write. Returns it, or nil and a

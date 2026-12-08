@@ -131,7 +131,7 @@ describe("an upgrade", function()
     setup()
     local db = open("v2")
     assert.are.same({
-      "notice: extension vkit upgraded from 1.0 to 2.0 (tables: kv, data)",
+      "notice: extension vkit upgraded from 1.0 to 2.0 (tables: kv, data; backup 1)",
     }, messages(db))
     assert.are.equal("a=X\nb=Z\n", read(dir .. "/data.vk"))
     assert.are.equal("q=W\n", read(dir .. "/kv.vk"))
@@ -175,7 +175,7 @@ describe("an upgrade", function()
     messages(db)
     assert(db:exec("ALTER EXTENSION main.vkit UPDATE"))
     assert.are.same(
-      { "notice: extension vkit upgraded from 1.0 to 2.0 (tables: kv, data)" },
+      { "notice: extension vkit upgraded from 1.0 to 2.0 (tables: kv, data; backup 1)" },
       messages(db)
     )
     assert.are.same({ "q|W" }, all(db, "SELECT * FROM kv"))
@@ -249,7 +249,7 @@ describe("an upgrade", function()
     assert(old:exec("ALTER EXTENSION vkit UPDATE"))
     assert.are.same({
       "warning: extension vkit: the update path 2.0--1.0 goes through a downgrade",
-      "notice: extension vkit upgraded from 2.0 to 1.0 (tables: kv, data)",
+      "notice: extension vkit upgraded from 2.0 to 1.0 (tables: kv, data; backup 2)",
     }, messages(old))
     assert.are.equal("a:x\nb:z\n", read(dir .. "/data.vk"))
   end)
@@ -330,7 +330,7 @@ describe("an upgrade", function()
     )
     local newer = assert(flatql.open(dir, { extension_path = { ext } }))
     assert.are.same(
-      { "notice: extension textkit upgraded from 1.0 to 1.1 (tables: todo)" },
+      { "notice: extension textkit upgraded from 1.0 to 1.1 (tables: todo; backup 1)" },
       messages(newer)
     )
     assert.are.equal("# mine\nTODO: one\n\ndone: two\n", read(dir .. "/todo.txt"))

@@ -149,6 +149,10 @@ extensions, before `FLATQL_EXTENSION_PATH`'s directories; `on_event` receives th
 they give (`{ kind = "notice", message }`), else `db:events()` returns them.
 [Extensions](extensions.md) tells how to use and write them.
 
+`db:restore_backup(id [, db])` puts back the files an extension's upgrade rewrote, as
+`flatql.backups` records them ([Backups](extensions.md#backups)): `true`, or `nil` and the
+error.
+
 ```lua
 local db = assert(flatql.open("data", { extension_path = "extensions", on_event = print }))
 assert(db:exec("LOAD textkit"))

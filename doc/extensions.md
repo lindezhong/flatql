@@ -9,6 +9,7 @@ has one, `textkit`, and a topic that uses it.
 - [Writing an extension](#writing-an-extension): the package, each kind of object
 - [File formats](#file-formats): the format interface (flatql_api 1)
 - [Versions and upgrades](#versions-and-upgrades): `upgrade/`, `ALTER EXTENSION UPDATE`
+- [Backups](#backups): what an upgrade rewrote, `.restore`
 - [Checking a package](#checking-a-package): `-check-ext`
 
 ## Using extensions
@@ -260,8 +261,9 @@ Every step's `row` runs in turn, on every table in a format the extension provid
 new rows are checked as an INSERT's (types, NOT NULL, CHECK, UNIQUE). The upgrade is one
 transaction, holding the database's exclusive lock: changed records are edited in place
 (a `cst` format; the file whole when a step has `decode_old`), `extversion` is set, and
-all of it commits together, or, on the first error (`upgrading extension x from 1.0 to
-2.0: table t, row 3: ...`), nothing changes and the extension waits.
+all of it commits together with a [backup](#backups) of the files, or, on the first error
+(`upgrading extension x from 1.0 to 2.0: table t, row 3: ...`), nothing changes and the
+extension waits.
 
 ```sql
 ALTER EXTENSION textkit UPDATE;        -- [db.]name, [TO '1.1'] (the code's version)
@@ -271,6 +273,27 @@ A backend that cannot list directories (`stdlib`) finds the steps in the control
 `upgrades = '1.0--1.1, 1.1--2.0'`. `flatql.extension_update_paths` shows every path
 ([Metadata](metadata.md#computed)). An attached database's extensions are not upgraded
 when it is attached: `ALTER EXTENSION db.x UPDATE`.
+
+## Backups
+
+An upgrade's commit also writes the files it rewrote as they were, each beside its file as
+`.<name>.flatql-backup-<id>` (hidden, never a table), and records them in
+`flatql.backups`: the upgrade and its backup are on disk together or not at all. A
+database keeps the latest `backup_keep` backups of each extension (3;
+`PRAGMA backup_keep = 5`, 0 for none); older ones go with the next upgrade.
+
+```sql
+SELECT id, extname, from_version, to_version, created, restored FROM flatql.backups;
+-- 1|textkit|1.0|1.1|2026-12-08 12:00:00|false
+```
+
+`db:restore_backup(1)` (the command line's `.restore 1`) puts the files back and sets the
+extension's version to the one they are of, in one commit; what was written to those
+tables since the upgrade is lost. It is refused once the data is of another version (a
+later upgrade: restore that one's backup first). With the old code in the search path the
+tables are as they were; with the new one they wait, and opening the database does not
+upgrade them again by itself (the same step made the data you undid): run
+`ALTER EXTENSION x UPDATE` when its code is fixed.
 
 ## Checking a package
 

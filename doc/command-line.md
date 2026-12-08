@@ -87,6 +87,7 @@ that names only it: `.tab` is `.tables`.
 | `.separator SEP`, `.nullvalue TEXT` | as the options |
 | `.output ?FILE?` | write results to FILE; without it, back to the screen |
 | `.read FILE` | run the statements and commands of FILE |
+| `.restore ID ?DB?` | restore the backup ID of an extension's upgrade (`flatql.backups`; [Extensions](extensions.md#backups)) |
 | `.timeout MS` | wait up to MS milliseconds for another process's commit ([busy_timeout](transactions-and-concurrency.md#waiting-busy_timeout)) |
 | `.timer on\|off` | the CPU time of each statement |
 | `.print TEXT` | print TEXT |

@@ -699,9 +699,13 @@ no path                                           → its tables unavailable
   the file read by that decoder and written whole by the new code (`Dbs:replace_store`).
   The automatic ones run in `flatql.open` once the handle exists; one that fails leaves
   the extension pending, the files untouched, a warning saying why.
-  A backup of the old files is written before the commit (X6).
-- Backups: `.<file>.flatql-backup-<id>`, recorded in `.flatql/backups.json`; `backup_keep`
-  (3) per extension; a restore marks the backup so the same upgrade is not retried.
+- Backups (`backup.lua`): the upgrade's commit plan also writes each rewritten file's old
+  text as `.<file>.flatql-backup-<id>` (`Dbs:write_file`: a file written as it is, with
+  the commit's tmp, journal and rename), recorded in `.flatql/backups.json`, so the
+  backup is synced before any table file is replaced and exists exactly when the upgrade
+  does; `backup_keep` (3) per extension, older backups removed by the same commit. A
+  restore is a commit too (each file's text, `extversion` back, the record marked
+  `restored`); `versions.decide` does not upgrade that from → to by itself again.
 
 ## Interfaces
 
@@ -827,7 +831,7 @@ lua/flatql/
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
-  extension.lua, declare.lua, versions.lua, upgrade.lua         extensions (P1 inside, P2)
+  extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)

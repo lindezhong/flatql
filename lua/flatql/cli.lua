@@ -53,6 +53,7 @@ local HELP = [[
 .print TEXT...           print TEXT
 .quit                    exit
 .read FILE               run the SQL and commands of FILE
+.restore ID ?DB?         restore the backup ID of an upgrade (flatql.backups)
 .save PATH               copy the main database's tables to a directory database PATH
 .schema ?PATTERN?        the CREATE TABLE statements (of tables LIKE PATTERN)
 .separator SEP           the list mode's separator
@@ -380,6 +381,16 @@ function DOT.load(S, args)
     E.raise("MISUSE", "usage: .load NAME")
   end
   need_db(S).dbs.realm:enable(args[1], "session")
+end
+
+function DOT.restore(S, args)
+  if not args[1] then
+    E.raise("MISUSE", "usage: .restore ID ?DB?")
+  end
+  local ok, err = need_db(S):restore_backup(tonumber(args[1]) or args[1], args[2])
+  if not ok then
+    error(err, 0)
+  end
 end
 
 function DOT.headers(S, args)
