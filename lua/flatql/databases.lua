@@ -1535,10 +1535,16 @@ local function plan_of(self)
     if w.st and expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
       expect[w.path] = w.st.source or false
     end
+    -- Its directory, and theirs that are missing too (a backup in .flatql/backup/sub/).
     local d = dir_of(w.path)
-    if not seen[d] and self.fs.exists(d) ~= "directory" then
+    while d ~= "." and d ~= "" and not seen[d] and self.fs.exists(d) ~= "directory" do
       seen[d] = true
       mkdirs[#mkdirs + 1] = d
+      local up = dir_of(d)
+      if up == d then
+        break
+      end
+      d = up
     end
   end
   table.sort(mkdirs, function(a, b)

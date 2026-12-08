@@ -91,8 +91,8 @@ describe("backups", function()
     setup()
     local db = open("v2")
     assert.are.equal("a=X\n", read(dir .. "/data.vk"))
-    assert.are.equal("a:x\ndrop:y\n", read(dir .. "/.data.vk.flatql-backup-1"))
-    assert.are.equal("q:w\n", read(dir .. "/.kv.vk.flatql-backup-1"))
+    assert.are.equal("a:x\ndrop:y\n", read(dir .. "/.flatql/backup/.data.vk.flatql-backup-1"))
+    assert.are.equal("q:w\n", read(dir .. "/.flatql/backup/.kv.vk.flatql-backup-1"))
     assert.are.same({
       '1|vkit|1.0|2.0|2026-12-08 12:00:00|[{"file": "data.vk", "bytes": 11}, {"file": "kv.vk", '
         .. '"bytes": 4}]|false',
@@ -104,11 +104,41 @@ describe("backups", function()
     )
   end)
 
+  it("keeps a subdirectory database's under its path, a single file's in its own", function()
+    setup()
+    local db = open("v1")
+    assert(db:exec("CREATE DATABASE sub"))
+    assert(db:exec("CREATE TABLE sub.t (k TEXT, v TEXT) USING vk"))
+    assert(db:exec("INSERT INTO sub.t VALUES ('s', 'u')"))
+    db:close()
+    open("v2"):close()
+    assert.are.equal("s:u\n", read(dir .. "/.flatql/backup/sub/.t.vk.flatql-backup-1"))
+    assert.are.equal("s=U\n", read(dir .. "/sub/t.vk"))
+    -- A single file with its own declarations.
+    local one = helpers.tmpdir()
+    write(one .. "/f.vk", "a:b\n")
+    helpers.mkdir(one .. "/.f.vk.flatql")
+    write(one .. "/.f.vk.flatql/extensions.json", '[{"extname": "vkit", "extversion": "1.0"}]\n')
+    assert(flatql.open(one .. "/f.vk", { extension_path = { V .. "/v2" } })):close()
+    assert.are.equal("a=B\n", read(one .. "/f.vk"))
+    assert.are.equal("a:b\n", read(one .. "/.f.vk.flatql/backup/.f.vk.flatql-backup-1"))
+    helpers.rmdir(one)
+  end)
+
+  it("keeps them beside the files where backup/ cannot be made", function()
+    setup()
+    local db = assert(flatql.open(dir, { fs = "stdlib", extension_path = { V .. "/v2" } }))
+    assert.are.same({ "q|W" }, all(db, "SELECT * FROM kv"))
+    assert.are.equal("q:w\n", read(dir .. "/.kv.vk.flatql-backup-1"))
+    assert(db:restore_backup(1))
+    assert.are.equal("q:w\n", read(dir .. "/kv.vk"))
+  end)
+
   it("writes none when the upgrade rolls back", function()
     setup()
     local db = open("v2", { extension_upgrade = "manual" })
     assert(db:exec("BEGIN; ALTER EXTENSION vkit UPDATE; ROLLBACK"))
-    assert.is_nil(read(dir .. "/.data.vk.flatql-backup-1"))
+    assert.is_nil(read(dir .. "/.flatql/backup/.data.vk.flatql-backup-1"))
     assert.are.same({}, all(db, "SELECT * FROM flatql.backups"))
   end)
 
@@ -157,10 +187,10 @@ describe("backups", function()
     setup()
     local db = open("v2")
     assert.are.equal("no such backup: 7", refused(db, 7).message)
-    os.remove(dir .. "/.kv.vk.flatql-backup-1")
+    os.remove(dir .. "/.flatql/backup/.kv.vk.flatql-backup-1")
     local err = refused(db, 1)
     assert.are.equal("IOERR", err.code)
-    assert.are.equal("backup 1: .kv.vk.flatql-backup-1 is missing", err.message)
+    assert.are.equal("backup 1: .flatql/backup/.kv.vk.flatql-backup-1 is missing", err.message)
     assert.are.equal("a=X\n", read(dir .. "/data.vk")) -- nothing restored
     db:close()
     -- Back to 1.0 through the downgrade (backup 2): backup 1 is of data now gone.
@@ -188,8 +218,8 @@ describe("backups", function()
       { "2|2.0|1.0" },
       all(old, "SELECT id, from_version, to_version FROM flatql.backups")
     )
-    assert.is_nil(read(dir .. "/.data.vk.flatql-backup-1"))
-    assert.are.equal("a=X\n", read(dir .. "/.data.vk.flatql-backup-2"))
+    assert.is_nil(read(dir .. "/.flatql/backup/.data.vk.flatql-backup-1"))
+    assert.are.equal("a=X\n", read(dir .. "/.flatql/backup/.data.vk.flatql-backup-2"))
     assert(old:exec("PRAGMA backup_keep = 0"))
     old:close()
     local db2 = open("v2") -- no backup
@@ -245,8 +275,8 @@ local FILES = {
   "kv.vk",
   ".flatql/extensions.json",
   ".flatql/backups.json",
-  ".data.vk.flatql-backup-1",
-  ".kv.vk.flatql-backup-1",
+  ".flatql/backup/.data.vk.flatql-backup-1",
+  ".flatql/backup/.kv.vk.flatql-backup-1",
 }
 
 for _, backend in ipairs(backends) do

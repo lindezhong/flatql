@@ -276,9 +276,12 @@ when it is attached: `ALTER EXTENSION db.x UPDATE`.
 
 ## Backups
 
-An upgrade's commit also writes the files it rewrote as they were, each beside its file as
-`.<name>.flatql-backup-<id>` (hidden, never a table), and records them in
-`flatql.backups`: the upgrade and its backup are on disk together or not at all. A
+An upgrade's commit also writes the files it rewrote as they were, each as
+`.<name>.flatql-backup-<id>` in the metadata directory's `backup/` (`.flatql/backup/`, a
+subdirectory database's files under its name there, `.flatql/backup/sub/`; a single
+file's in `.<file>.flatql/backup/`), and records them in `flatql.backups`: the upgrade and
+its backup are on disk together or not at all. A backend that cannot make directories
+(`stdlib`) without `backup/` there puts each beside its file, hidden, never a table. A
 database keeps the latest `backup_keep` backups of each extension (3;
 `PRAGMA backup_keep = 5`, 0 for none); older ones go with the next upgrade.
 

@@ -700,8 +700,10 @@ no path                                           → its tables unavailable
   The automatic ones run in `flatql.open` once the handle exists; one that fails leaves
   the extension pending, the files untouched, a warning saying why.
 - Backups (`backup.lua`): the upgrade's commit plan also writes each rewritten file's old
-  text as `.<file>.flatql-backup-<id>` (`Dbs:write_file`: a file written as it is, with
-  the commit's tmp, journal and rename), recorded in `.flatql/backups.json`, so the
+  text as `.<file>.flatql-backup-<id>` in the metadata directory's `backup/` (under the
+  file's path from the unit's root; beside the file where `backup/` cannot be made)
+  (`Dbs:write_file`: a file written as it is, with the commit's tmp, journal and rename,
+  missing directories made first), recorded in `.flatql/backups.json`, so the
   backup is synced before any table file is replaced and exists exactly when the upgrade
   does; `backup_keep` (3) per extension, older backups removed by the same commit. A
   restore is a commit too (each file's text, `extversion` back, the record marked

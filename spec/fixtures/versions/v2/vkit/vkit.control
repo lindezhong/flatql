@@ -1,3 +1,4 @@
 version = '2.0'
 flatql_api = 1
 provides = 'formats/vk'
+upgrades = '1.0--2.0'

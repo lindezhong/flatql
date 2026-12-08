@@ -78,8 +78,8 @@ M.SYSTEM = {
     { "extname", "TEXT" },
     { "extversion", "TEXT" },
   },
-  -- The backups of the files an upgrade rewrote (design 16.8), each file beside its
-  -- original as .<name>.flatql-backup-<id>.
+  -- The backups of the files an upgrade rewrote (design 16.8): each file as
+  -- .<name>.flatql-backup-<id> in the metadata directory's backup/ (backup.lua).
   backups = {
     { "id", "INTEGER" },
     { "extname", "TEXT" },

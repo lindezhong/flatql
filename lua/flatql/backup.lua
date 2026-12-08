@@ -1,7 +1,10 @@
 -- Backups of upgrades and their restore (design 16.8, 2b X6).
 --
--- An upgrade (upgrade.lua) that rewrites files keeps their text as it was: each beside its
--- file as .<name>.flatql-backup-<id>, recorded in flatql.backups (.flatql/backups.json).
+-- An upgrade (upgrade.lua) that rewrites files keeps their text as it was: each as
+-- .<name>.flatql-backup-<id> in the unit's metadata directory's backup/ (.flatql/backup/,
+-- a file of a subdirectory database under its path there: .flatql/backup/sub/), recorded
+-- in flatql.backups (.flatql/backups.json). Without a metadata directory, or with a
+-- backend that cannot make backup/, beside its file.
 -- The backup files are written by the upgrade's own commit (commit.lua): prepared and
 -- synced as tmp files before any table file is replaced, and in place exactly when the
 -- upgrade is, so there is never an upgrade without its backup nor a backup of an upgrade
@@ -58,12 +61,44 @@ local function absolute(d, file)
   return commit.join(d.unit.root, file)
 end
 
----Where a file's backup of that id is.
----@param path string
+-- The directory backups go in: <meta>/backup, or nil (beside each file).
+local function backup_dir(d)
+  local meta = d.unit.meta
+  if not meta then
+    return nil
+  end
+  local dir = commit.join(meta, "backup")
+  if d.fs.exists(dir) == "directory" or d.fs.capabilities().mkdir then
+    return dir
+  end
+  return nil
+end
+
+---Where a file's backup of that id is (file: its path from the unit's root).
+---@param d table the unit's Dbs
+---@param file string
 ---@param id integer
 ---@return string
-function M.path_of(path, id)
-  return commit.sibling(path, ".flatql-backup-" .. id)
+function M.path_of(d, file, id)
+  local name = ".flatql-backup-" .. id
+  local dir = backup_dir(d)
+  if dir and not (file:find("^[/\\]") or file:find("^%a:[/\\]")) then
+    return commit.sibling(commit.join(dir, file), name)
+  end
+  -- Beside the file; a backup taken where backup/ could not be made is found there too.
+  return commit.sibling(absolute(d, file), name)
+end
+
+-- A backup's file: where path_of says, else beside the file (taken without backup/).
+local function find_backup(d, file, id)
+  local p = M.path_of(d, file, id)
+  if d.fs.exists(p) ~= "file" then
+    local beside = commit.sibling(absolute(d, file), ".flatql-backup-" .. id)
+    if d.fs.exists(beside) == "file" then
+      return beside
+    end
+  end
+  return p
 end
 
 ---How many backups a unit keeps per extension (backup_keep).
@@ -111,8 +146,9 @@ function M.take(session, d, name, from, to, originals)
   local id = (all[#all] and all[#all].id or 0) + 1
   local files = {}
   for i, o in ipairs(originals) do
-    journal:push(d:write_file(M.path_of(o.path, id), o.text, nil))
-    files[i] = { file = commit.relative(d.unit, o.path) or o.path, bytes = #o.text }
+    local file = commit.relative(d.unit, o.path) or o.path
+    journal:push(d:write_file(M.path_of(d, file, id), o.text, nil))
+    files[i] = { file = file, bytes = #o.text }
   end
   local ms = (session.clock or require("flatql.date").clock)()
   journal:push(d.catalog:add_backup({
@@ -135,7 +171,7 @@ function M.take(session, d, name, from, to, originals)
     local b = mine[i]
     ids[b.id] = true
     for _, f in ipairs(M.files(b.files)) do
-      journal:push(d:remove_file(M.path_of(absolute(d, f.file), b.id)))
+      journal:push(d:remove_file(find_backup(d, f.file, b.id)))
     end
   end
   if drop > 0 then
@@ -188,18 +224,13 @@ function M.restore(session, s)
   local paths = {}
   for i, f in ipairs(M.files(b.files)) do
     local path = absolute(d, f.file)
-    local text = fs.read(M.path_of(path, b.id))
+    local bpath = find_backup(d, f.file, b.id)
+    local shown = commit.relative(d.unit, bpath) or bpath
+    local text = fs.read(bpath)
     if not text then
-      E.raise("IOERR", "backup %d: %s is missing", b.id, M.path_of(f.file, b.id))
+      E.raise("IOERR", "backup %d: %s is missing", b.id, shown)
     elseif #text ~= f.bytes then
-      E.raise(
-        "CORRUPT",
-        "backup %d: %s has %d bytes, not %d",
-        b.id,
-        M.path_of(f.file, b.id),
-        #text,
-        f.bytes
-      )
+      E.raise("CORRUPT", "backup %d: %s has %d bytes, not %d", b.id, shown, #text, f.bytes)
     end
     for st in pairs(d.dirty) do
       if st.file == path then

@@ -78,7 +78,7 @@ does not know appeared in it meanwhile.
 
 An extension's upgrade ([Extensions](extensions.md#versions-and-upgrades)) is one such
 commit, under the exclusive lock: the rewritten tables, the new `extversion` and the
-backups of the old files (`.<name>.flatql-backup-<id>`) are its files, so after a crash
+backups of the old files (in `.flatql/backup/`) are its files, so after a crash
 the database is all before the upgrade or all after it, backups included.
 
 ### Several databases
