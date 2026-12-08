@@ -9,9 +9,11 @@ without losing their layout or comments, so a database stays readable, hand-edit
 friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
-> **Status: 0.0.1** (phase 1). SQL runs on directories, single files and `:memory:`,
-> with journaled commits and concurrency checks, from Lua and from the command line.
-> 0.0.1 is tagged (`v0.0.1`, `rockspecs/`) but not on LuaRocks yet.
+> **Status: 0.1.0** (phase 2a). SQL runs on directories, single files and `:memory:`,
+> with joins, subqueries, views, explicit transactions, isolation levels and several
+> databases, from Lua and from the command line; SQLite's sqllogictest suite passes
+> wherever flatql has the feature. 0.1.0 is tagged (`v0.1.0`, `rockspecs/`) but not on
+> LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.
@@ -30,7 +32,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Joins (inner, outer, `NATURAL`, `USING`), subqueries, `CASE`, `CAST`, row values, `UNION` / `INTERSECT` / `EXCEPT`, views, `CHECK` | 2 |
 | JSON operators (`->`, `->>`) and functions, date and time functions | 2 |
 | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements; SQL isolation levels, `SERIALIZABLE` with file locks; `PRAGMA` | 2 |
-| `ATTACH`, `CREATE DATABASE`, transactions across databases | 2 |
+| `ATTACH`, `CREATE DATABASE`, atomic transactions across databases | 2 |
 | Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
 | `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3 |
 
@@ -82,7 +84,7 @@ bin/flatql notes                            # a REPL, as sqlite3: .tables, .sche
 - Each commit rewrites the whole file of every changed table: flatql is meant for data
   people read and edit (thousands to about a hundred thousand rows per table), not for
   large or write-heavy data, where SQLite is the better tool. On LuaJIT a table of 10k
-  rows opens in 50-200 ms, keeps about 5 MB, and a one-row UPDATE commits in 25-45 ms;
+  rows opens in 50-200 ms, keeps about 5 MB, and a one-row UPDATE commits in 20-45 ms;
   at 100k rows, 1-3 s, 30 MB and 0.3-0.5 s
   ([doc/performance-and-limits.md](doc/performance-and-limits.md)).
 - Integers are exact up to ±(2⁵³−1) on every Lua version (Lua 5.1 and LuaJIT have only

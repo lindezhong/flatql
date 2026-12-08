@@ -5,8 +5,8 @@ tables, how a commit reaches the disk, and which module owns what. What flatql d
 [README.md](README.md), how to use it in the user guide, [doc/](doc/README.md); this file
 is for people changing the code. Diagrams name modules under `lua/flatql/`.
 
-flatql is built in phases. Phase 0 (this repository today) is the tooling: interpreters,
-lint, tests, benchmarks. Every module below is marked with the phase that brings it:
+flatql is built in phases. Phase 0 is the tooling: interpreters, lint, tests,
+benchmarks. Every module below is marked with the phase that brings it:
 **P1** (the first usable version), **P2**, **P3**. Nothing marked is implemented yet
 unless the [Status](#status) table says so.
 
@@ -34,6 +34,7 @@ unless the [Status](#status) table says so.
 | Views, CHECK | P2 | done |
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
 | `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
+| Join order by row counts; benchmarks of joins, subqueries, prepared statements, commits across databases; 0.1.0 tagged | P2 | done |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
@@ -217,8 +218,10 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
 - Constant expressions are computed once at compile time (`fold`), keeping their affinity
   and collation (`CAST('5' AS TEXT) = 5` compares text).
 - Joins (`join.lua`): FROM is a list as SQLite's SrcList, joined one table at a time,
-  in FROM's order with an outer join, else greedily: the next is the first table an `=`
-  ties to those joined (no cross product where a condition links the tables). Names
+  in FROM's order with an outer join, else by row counts when the query runs
+  (`join_order`): the smallest table first, then the smallest an `=` ties to those joined
+  (no cross product where a condition links the tables), each order planned once and
+  kept with the statement's plan. Names
   resolve as `lookupName` (USING columns once; RIGHT / FULL JOIN take the right one /
   `coalesce()`). WHERE and ON are split at AND and each term compiled with the set of
   tables it reads, then placed: `=` between the tables so far and the next is a hash key
@@ -739,7 +742,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes; with
   subqueries and compound queries (N4): 5,851,241 passed, 0 failed, 64,328 skipped, 24,310
   tainted (the new ones query views, which come with N5), in about 9 minutes; with views
-  and CHECK (N5): 5,919,293 passed, 0 failed, 20,578 skipped, 8 tainted.
+  and CHECK (N5), and still at 0.1.0: 5,919,293 passed, 0 failed, 20,578 skipped, 8
+  tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

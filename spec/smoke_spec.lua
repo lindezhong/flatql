@@ -4,7 +4,7 @@ local helpers = require("spec.helpers")
 describe("flatql", function()
   it("loads and has a version", function()
     local flatql = require("flatql")
-    assert.are.equal("0.0.1", flatql._VERSION)
+    assert.are.equal("0.1.0", flatql._VERSION)
   end)
 
   it("runs on the requested interpreter", function()

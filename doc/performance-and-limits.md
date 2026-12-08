@@ -18,11 +18,11 @@ takes about twice as long:
 | open and first query: json | 7 ms | 70 ms | 1.4 s |
 | open and first query: csv | 4 ms | 44 ms | 0.9 s |
 | open and first query: yaml | 14 ms | 190 ms | 2.9 s |
-| a query over every row, after that | 0.08 ms | 0.9 ms | 20-30 ms |
-| a lookup by primary key | 40 µs | 50 µs | 50 µs |
-| UPDATE of one row and its commit: json | 2.3 ms | 36 ms | 0.4 s |
-| the same: csv | 1.5 ms | 26 ms | 0.27 s |
-| the same: yaml | 2.3 ms | 42 ms | 0.5 s |
+| a query over every row, after that | 0.05 ms | 0.3-0.9 ms | 20-30 ms |
+| a lookup by primary key | 20 µs | 20 µs | 20 µs |
+| UPDATE of one row and its commit: json | 2.2 ms | 31-39 ms | 0.35 s |
+| the same: csv | 1.8 ms | 22 ms | 0.27 s |
+| the same: yaml | 2.7 ms | 42 ms | 0.5 s |
 | memory the open table keeps | 0.4 MB | 5 MB | 30 MB |
 
 - **Opening** reads and decodes the file. A table only read is decoded to its values;
@@ -34,10 +34,38 @@ takes about twice as long:
   backends).
 - **A commit** writes every changed file whole: its cost grows with the size of the
   files a transaction changed, not with the number of rows changed. Put many changes in
-  one transaction: 1000 INSERTs take 50 ms in one, and 1.2 to 2 s as 1000 statements that
+  one transaction: 1000 INSERTs take 30 ms in one, and 1 to 2 s as 1000 statements that
   each commit.
-- The SQL of each statement is parsed every time it runs: a loop of small statements
-  spends most of its time there.
+- **A commit to several databases** (`ATTACH`) costs each database's commit plus a
+  super-journal: an UPDATE of one row in each of two 1k-row json tables commits in 7 to
+  10 ms.
+- **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
+  `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
+  new SQL text each time.
+
+### Joins and subqueries
+
+Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
+
+| | |
+|---|---|
+| a 3-table join on plain columns (a hash join each) | 60 ms |
+| the same on INTEGER PRIMARY KEYs (probing their index) | 30 ms |
+| a LEFT JOIN, 10k rows by 10k | 27 ms |
+| two 10k tables and one of 100 rows written last in FROM | 7 ms |
+| 300 × 300 rows on `<` (a nested loop: 90,000 pairs) | 16 ms |
+| a correlated scalar subquery or EXISTS per row, through a PRIMARY KEY | 20 ms |
+| `IN (SELECT ...)` (a hash set), `UNION` of two tables | 20 ms |
+
+- A join of tables is a hash join on each `=` between them (an index probe on a UNIQUE
+  or PRIMARY KEY column instead), filtering each table by its own terms first; other
+  conditions are checked on each pair.
+- Inner joins are ordered by the tables' numbers of rows when the query runs: the
+  smallest first, then each next the smallest that an `=` ties to those joined. A FROM
+  with an outer join keeps its order. Intermediate results have no size limit: a join
+  that multiplies rows keeps them all in memory.
+- An uncorrelated subquery runs once; a correlated one runs per row, through an index
+  when its `WHERE` allows.
 
 ## Limits
 
@@ -48,4 +76,13 @@ takes about twice as long:
 | memory | the tables a handle has used, about 3 to 7 times their files' size (read only; more once written to); LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
-| SQL | no `BEGIN` yet ([SQL](sql.md)) |
+| SQL | no `CREATE INDEX`, window functions, CTEs, upsert, `RETURNING` nor `ALTER TABLE` yet ([SQL](sql.md#not-yet)) |
+| attached databases | 10 per handle |
+
+## Checked against SQLite
+
+`make slt` runs SQLite's sqllogictest suite (622 files) on flatql, comparing with the
+results SQLite gives; a record flatql cannot run (an index, a trigger, a window function)
+is skipped, and a record that fails after a skipped statement of its file (its tables are
+then not SQLite's) is tainted, not failed. In 0.1.0:
+5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted.

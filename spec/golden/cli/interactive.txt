@@ -5,7 +5,7 @@ USE flatql;
 SELECT count(*) FROM tables;
 .quit
 <<
-flatql 0.0.1
+flatql 0.1.0
 Enter ".help" for usage hints.
 flatql>    ...> 1|2
 flatql> flatql(flatql)> 0
@@ -14,7 +14,7 @@ flatql(flatql)> [status 0]
 $ flatql  <<
 .exit 3
 <<
-flatql 0.0.1
+flatql 0.1.0
 Enter ".help" for usage hints.
 Connected to a transient in-memory database.
 Use ".open PATH" to reopen on a persistent database.
