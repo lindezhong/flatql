@@ -239,6 +239,63 @@ function M.load_object(fs, env, pkg, kind, name)
   return d
 end
 
+local REQUIRED = {
+  functions = { "fn" },
+  aggregates = { "step", "final" },
+  collations = { "compare", "key" },
+  ["cli/modes"] = { "row" },
+}
+local FORMAT_LEVEL = {
+  cst = {
+    "decode",
+    "parse",
+    "serialize",
+    "encode_value",
+    "new_record",
+    "new_field",
+    "prepare_append",
+    "new_document",
+  },
+  rewrite = { "decode", "encode" },
+  readonly = { "decode" },
+}
+
+---An extension's descriptor checked: the fields its kind needs (design 16.12, 16.13).
+---@param pkg table
+---@param kind string functions, aggregates, collations, cli/modes, formats
+---@param name string
+---@param d table
+function M.check_object(pkg, kind, name, d)
+  local need = REQUIRED[kind]
+  if kind == "formats" and not d.alias then
+    need = FORMAT_LEVEL[d.level or ""]
+    if not need then
+      E.raise(
+        "ERROR",
+        "extension %s: format %s: level must be cst, rewrite or readonly",
+        pkg.name,
+        name
+      )
+    end
+  end
+  for _, f in ipairs(need or {}) do
+    if type(d[f]) ~= "function" then
+      E.raise("ERROR", "extension %s: %s %s has no %s function", pkg.name, kind, name, f)
+    end
+  end
+  if kind == "functions" or kind == "aggregates" then
+    local a = d.nargs
+    if type(a) ~= "number" and type(a) ~= "table" then
+      E.raise("ERROR", "extension %s: %s %s has no nargs", pkg.name, kind, name)
+    end
+  end
+  if kind == "aggregates" and d.init == nil then
+    d.init = function()
+      return nil
+    end
+  end
+end
+
 ---With a backend that lists directories: the objects a package's files provide, as
 ---"kind/name" ids (to check provides against).
 ---@param fs table
@@ -265,6 +322,225 @@ function M.scan(fs, pkg)
     end
   end
   return out
+end
+
+-- The author's checks (check) ----------------------------------------------------------
+
+-- A sample's rows as lists, for comparing two decodes.
+local function rows_of(t)
+  local out = {}
+  for i, r in ipairs(t.rows or {}) do
+    local cells = {}
+    for k, c in ipairs(t.columns or {}) do
+      local v = r[c]
+      cells[k] = v == nil and "<missing>" or tostring(v)
+    end
+    out[i] = table.concat(cells, "\0")
+  end
+  return out
+end
+
+local function same_list(a, b)
+  if #a ~= #b then
+    return false
+  end
+  for i = 1, #a do
+    if a[i] ~= b[i] then
+      return false
+    end
+  end
+  return true
+end
+
+-- A format against the package's samples/*.<ext>: decode reads each; a cst format parses
+-- it into as many records and serializes it back byte for byte; a rewrite format's
+-- encode of the rows decodes to the same rows.
+local function check_format(fs, pkg, name, d, problem)
+  if d.alias then
+    return 0
+  end
+  local dir = join(pkg.dir, "samples")
+  local n = 0
+  local listed = fs.capabilities().listdir and fs.listdir(dir) or {}
+  table.sort(listed)
+  for _, f in ipairs(listed) do
+    local ext = f:match("%.([^.]+)$")
+    if ext and ext:lower() == name then
+      n = n + 1
+      local file = join(dir, f)
+      local text = assert(fs.read(file))
+      local ctx = { file = file, options = {} }
+      for k, o in pairs(d.options or {}) do
+        ctx.options[k] = o.default
+      end
+      local ok, t = pcall(d.decode, text, ctx)
+      if not ok then
+        problem("formats/%s: %s: decode fails: %s", name, f, tostring(t))
+      elseif d.level == "cst" then
+        local pok, doc = pcall(d.parse, text, ctx)
+        if not pok then
+          problem("formats/%s: %s: parse fails: %s", name, f, tostring(doc))
+        else
+          local back = d.serialize(doc)
+          if back ~= text then
+            problem("formats/%s: %s: serialize(parse(text)) is not the text", name, f)
+          end
+          if #(doc.records or {}) ~= #(t.rows or {}) then
+            problem(
+              "formats/%s: %s: parse has %d records, decode %d rows",
+              name,
+              f,
+              #(doc.records or {}),
+              #(t.rows or {})
+            )
+          end
+        end
+      elseif d.level == "rewrite" then
+        local lists = {}
+        for i, r in ipairs(t.rows or {}) do
+          local l = {}
+          for k, c in ipairs(t.columns or {}) do
+            l[k] = r[c]
+          end
+          lists[i] = l
+        end
+        local eok, again = pcall(function()
+          return d.decode(d.encode(t.columns or {}, lists, ctx), ctx)
+        end)
+        if not eok then
+          problem("formats/%s: %s: encode fails: %s", name, f, tostring(again))
+        elseif not same_list(rows_of(t), rows_of(again)) then
+          problem("formats/%s: %s: decode(encode(rows)) is not the rows", name, f)
+        end
+      end
+    end
+  end
+  if n == 0 then
+    problem("formats/%s: no samples/*.%s to check it against", name, name)
+  end
+  return n
+end
+
+-- A collation against strings made up of letters, digits and spaces (the same each run),
+-- and their upper- and lower-case variants: compare gives 0 exactly when the keys are
+-- equal, and is antisymmetric.
+local function check_collation(name, d, problem)
+  local seed = 12345
+  local function random(n)
+    seed = (seed * 16807) % 2147483647 -- Park-Miller: exact in doubles on every Lua
+    return seed % n
+  end
+  local alphabet = { "a", "A", "b", "B", "z", "0", "1", "2", "9", "00", "10", " ", "-", "é" }
+  local strings = { "" }
+  for _ = 1, 300 do
+    local t = {}
+    for k = 1, random(7) do
+      t[k] = alphabet[random(#alphabet) + 1]
+    end
+    strings[#strings + 1] = table.concat(t)
+  end
+  local pairs_ = {}
+  for i = 1, #strings do
+    local s = strings[i]
+    -- Near neighbours, and the variants a collation folds or does not.
+    for _, t in ipairs({ s:upper(), s:lower(), s .. " ", "0" .. s }) do
+      pairs_[#pairs_ + 1] = { s, t }
+    end
+    for j = i + 1, math.min(#strings, i + 40) do
+      pairs_[#pairs_ + 1] = { s, strings[j] }
+    end
+  end
+  for _, p in ipairs(pairs_) do
+    do
+      local a, b = p[1], p[2]
+      local c, r = d.compare(a, b), d.compare(b, a)
+      local sign = c < 0 and -1 or (c > 0 and 1 or 0)
+      local rsign = r < 0 and -1 or (r > 0 and 1 or 0)
+      if sign ~= -rsign then
+        problem("collations/%s: compare(%q, %q) and compare(%q, %q) disagree", name, a, b, b, a)
+        return
+      elseif (c == 0) ~= (d.key(a) == d.key(b)) then
+        problem(
+          "collations/%s: compare(%q, %q) is %d but the keys are %s",
+          name,
+          a,
+          b,
+          c,
+          c == 0 and "different" or "equal"
+        )
+        return
+      end
+    end
+  end
+end
+
+---Check a package as its author would before publishing it (design 16.12, 16.13): its
+---.control parses, provides matches its files, every object loads and has what its kind
+---needs, a format reads its samples (samples/*.<ext>) and writes them back, a collation's
+---key agrees with its compare. Returns whether it passed and the report's lines.
+---@param dir string the package's directory (its name is the directory's)
+---@param fs table? a file system backend (default: flatql.fs's)
+---@return boolean ok, string[] report
+function M.check(dir, fs)
+  fs = fs or require("flatql.fs").open({})
+  dir = dir:gsub("[/\\]+$", "")
+  local parent, name = dir:match("^(.*)[/\\]([^/\\]+)$")
+  if not parent then
+    parent, name = ".", dir
+  end
+  local report, problems = {}, 0
+  local function problem(fmt, ...)
+    problems = problems + 1
+    report[#report + 1] = "problem: " .. fmt:format(...)
+  end
+  local ok, pkg = E.pcall(M.find, fs, { parent }, name)
+  if not ok then
+    return false, { "problem: " .. (pkg.message or tostring(pkg)) }
+  elseif not pkg then
+    return false, { ("problem: no %s.control in %s"):format(name, dir) }
+  end
+  local found = M.scan(fs, pkg)
+  local listed = {}
+  for _, p in ipairs(pkg.provides) do
+    listed[p.id] = true
+    if found and not found[p.id] then
+      problem("provides %s, which has no file (%s)", p.id, M.KINDS[p.kind]:format(p.name))
+    end
+  end
+  for id in pairs(found or {}) do
+    if not listed[id] then
+      problem("has %s, which provides does not list", id)
+    end
+  end
+  local env = M.environment(fs, { [name] = pkg })
+  local samples = 0
+  for _, p in ipairs(pkg.provides) do
+    local lok, d = E.pcall(function()
+      local o = M.load_object(fs, env, pkg, p.kind, p.name)
+      M.check_object(pkg, p.kind, p.name, o)
+      return o
+    end)
+    if not lok then
+      problem("%s", d.message or tostring(d))
+    elseif p.kind == "formats" then
+      samples = samples + check_format(fs, pkg, p.name, d, problem)
+    elseif p.kind == "collations" then
+      check_collation(p.name, d, problem)
+    end
+  end
+  table.insert(
+    report,
+    1,
+    ("%s %s (flatql_api %d): %d objects, %d samples, %d problems"):format(
+      name,
+      pkg.version,
+      pkg.flatql_api,
+      #pkg.provides,
+      samples,
+      problems
+    )
+  )
+  return problems == 0, report
 end
 
 return M

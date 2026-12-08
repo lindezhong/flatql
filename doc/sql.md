@@ -37,7 +37,7 @@ DROP DATABASE [IF EXISTS] name
 ATTACH [DATABASE] expr AS name
 DETACH [DATABASE] name
 
-LOAD extension              -- for this connection (doc/lua-api.md#extensions)
+LOAD extension              -- for this connection (extensions.md)
 CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION 'v'] [CASCADE]
 DROP EXTENSION [IF EXISTS] name [RESTRICT]
 

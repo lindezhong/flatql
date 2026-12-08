@@ -55,12 +55,13 @@ describe("example", function()
       -- The topic's db/ (if any), copied: the example runs on the copy.
       local data = path:match("^(.*)/[^/]+$") .. "/db"
       local tmp, db
+      local opts = { extension_path = { "example/extensions" } } -- the extensions topic's
       if sh("test -d '" .. data .. "'") then
         tmp = helpers.tmpdir()
         assert(sh("cp -R '" .. data .. "' '" .. tmp .. "/db'"))
-        db = assert(flatql.open(tmp .. "/db"))
+        db = assert(flatql.open(tmp .. "/db", opts))
       else
-        db = assert(flatql.open(":memory:"))
+        db = assert(flatql.open(":memory:", opts))
       end
       finally(function()
         if tmp then

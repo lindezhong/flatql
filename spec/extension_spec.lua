@@ -162,3 +162,118 @@ describe("LOAD", function()
     assert.is_nil(package.loaded["strkit.util"])
   end)
 end)
+
+describe("extension.check", function()
+  local helpers = require("spec.helpers")
+
+  local function write(path, text)
+    local f = assert(io.open(path, "wb"))
+    f:write(text)
+    f:close()
+  end
+
+  it("passes the example package", function()
+    local ok, report = extension.check("example/extensions/textkit")
+    assert(ok, table.concat(report, "\n"))
+    assert.are.same({ "textkit 1.0 (flatql_api 1): 5 objects, 3 samples, 0 problems" }, report)
+  end)
+
+  it("reports provides that do not match the files, and objects that do not load", function()
+    local ok, report = extension.check(EXT .. "/liar")
+    assert.is_false(ok)
+    assert.are.equal("liar 1 (flatql_api 1): 1 objects, 0 samples, 3 problems", report[1])
+    assert.are.equal(
+      "problem: provides functions/said, which has no file (lua/flatql/functions/said.lua)",
+      report[2]
+    )
+    assert.are.equal("problem: has functions/unsaid, which provides does not list", report[3])
+    local _, bad = extension.check(EXT .. "/badapi")
+    assert.matches("flatql_api 2 is not supported", bad[1])
+  end)
+
+  it("checks a format against its samples and a collation's key against compare", function()
+    local dir = helpers.tmpdir()
+    local pkg = dir .. "/sloppy"
+    helpers.mkdir(pkg .. "/lua/flatql/formats/ln")
+    helpers.mkdir(pkg .. "/lua/flatql/collations")
+    helpers.mkdir(pkg .. "/samples")
+    write(
+      pkg .. "/sloppy.control",
+      "version = '0.1'\nflatql_api = 1\nprovides = 'formats/ln, collations/loose'\n"
+    )
+    -- A cst format that loses the final line break.
+    write(
+      pkg .. "/lua/flatql/formats/ln/init.lua",
+      [[
+local function parse(text)
+  local recs = {}
+  for l in text:gmatch("[^\n]+") do
+    local v = { text = l, kind = "plain", data = l }
+    recs[#recs + 1] = { lead = "", parts = { { key = "l", parts = { v }, value = v } }, sep = "\n", trail = "" }
+  end
+  if recs[#recs] then recs[#recs].sep = "" end
+  return { head = "", records = recs, tail = "", columns = { "l" } }
+end
+local function f() end
+return {
+  level = "cst",
+  decode = function(text)
+    local rows = {}
+    for l in text:gmatch("[^\n]+") do rows[#rows + 1] = { l = l } end
+    return { columns = { "l" }, rows = rows }
+  end,
+  parse = parse,
+  serialize = function(doc)
+    local t = {}
+    for _, r in ipairs(doc.records) do t[#t + 1] = r.parts[1].value.text .. r.sep end
+    return table.concat(t)
+  end,
+  encode_value = f, new_record = f, new_field = f, prepare_append = f, new_document = f,
+}
+]]
+    )
+    -- Case-insensitive compare, case-sensitive key.
+    write(
+      pkg .. "/lua/flatql/collations/loose.lua",
+      [[
+return {
+  compare = function(a, b)
+    a, b = a:lower(), b:lower()
+    return a < b and -1 or (a > b and 1 or 0)
+  end,
+  key = function(s) return s end,
+}
+]]
+    )
+    write(pkg .. "/samples/two.ln", "a\nb\n")
+    local ok, report = extension.check(pkg)
+    helpers.rmdir(dir)
+    assert.is_false(ok)
+    assert.are.same({
+      "sloppy 0.1 (flatql_api 1): 2 objects, 1 samples, 2 problems",
+      "problem: formats/ln: two.ln: serialize(parse(text)) is not the text",
+      'problem: collations/loose: compare("é00b10", "é00B10") is 0 but the keys are different',
+    }, report)
+  end)
+end)
+
+describe("an extension's format", function()
+  it("raises its hooks' errors as flatql errors, named", function()
+    local helpers = require("spec.helpers")
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir, { extension_path = { "example/extensions" } }))
+    assert(db:exec("CREATE EXTENSION textkit; CREATE TABLE todo (line TEXT) USING txt"))
+    local err = fails(db, "INSERT INTO todo VALUES ('a\nb')")
+    assert.are.equal("MISMATCH", err.code)
+    assert.are.equal("format txt: a line cannot hold a line break", err.message)
+    assert(db:exec("INSERT INTO todo VALUES ('one'), ('two')"))
+    local f = assert(io.open(dir .. "/todo.txt", "rb"))
+    assert.are.equal("one\ntwo\n", f:read("*a"))
+    f:close()
+    -- Opened alone, declared by its directory.
+    local one =
+      assert(flatql.open(dir .. "/todo.txt", { extension_path = { "example/extensions" } }))
+    assert.are.same({ "one", "two" }, all(one, "SELECT line FROM todo"))
+    helpers.rmdir(dir)
+  end)
+end)

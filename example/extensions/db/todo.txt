@@ -1,0 +1,8 @@
+# Things to do, one per line (lines starting with # are comments)
+buy milk
+call Ana about the trip
+
+# work
+item 10: review the parser
+item 2: write the docs
+item 1: plan 0.2.0

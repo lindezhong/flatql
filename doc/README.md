@@ -16,5 +16,5 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 | [Lua API](lua-api.md) | `flatql.open` and its options, `exec`, `rows`, `transaction`, values, errors | 1 |
 | [Command line](command-line.md) | arguments, dot commands, output modes | 1 |
 | [Metadata](metadata.md) | the `flatql` database in `.flatql/`: its system tables (`tables`, `columns`, `indexes`, ...), hand edits, the computed `database_list` and `table_list` | 1 |
-| Extensions | using and writing extensions; versions, upgrades and backups | 2, 3 |
+| [Extensions](extensions.md) | using extensions (`LOAD`, `CREATE EXTENSION`), writing them: functions, aggregates, collations, output modes, file formats; checking a package; versions, upgrades and backups | 2b, 3 |
 | [Performance and limits](performance-and-limits.md) | what a commit costs, sizes flatql is meant for, benchmarks | 1 |

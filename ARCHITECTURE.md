@@ -35,7 +35,7 @@ unless the [Status](#status) table says so.
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
 | `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
 | Join order by row counts; benchmarks of joins, subqueries, prepared statements, commits across databases; 0.1.0 tagged | P2 | done |
-| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD, CREATE / DROP EXTENSION |
+| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD, CREATE / DROP EXTENSION, format extensions, `textkit`, `-check-ext` |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
 ## Overview
@@ -649,8 +649,17 @@ datefns/
   built-in, two enabled extensions may not provide the same name, and with a backend that
   lists directories `provides` must match the files.
 - An extension's descriptors are not `trusted`: calls go through `pcall`, an error
-  becomes `name: message`. A function may keep what it builds from a constant argument
-  (`ctx.auxdata(i, build)`, SQLite's `sqlite3_set_auxdata`) for the statement.
+  becomes `name: message`; a format's hooks are wrapped when it loads, so a plain error
+  becomes `format txt: message` (`CORRUPT` from `parse` / `decode`, `MISMATCH` from
+  `encode_value`). `extension.check_object` checks a descriptor has what its kind needs
+  (the realm when loading it, `check` for its author).
+- `extension.check(dir)` (CLI `-check-ext`) is the author's test: the control file,
+  `provides` against the files, every object loaded, each format against the package's
+  `samples/*.<ext>` (`cst`: `serialize(parse(t)) == t`; `rewrite`: decode, encode,
+  decode gives the same rows), each collation's `key` against its `compare` on generated
+  strings (Park-Miller, so every interpreter makes the same ones).
+- A function may keep what it builds from a constant argument (`ctx.auxdata(i, build)`,
+  SQLite's `sqlite3_set_auxdata`) for the statement.
 - Data-meaning extensions (types, formats, index types, collations in a schema) must be
   declared with `CREATE EXTENSION` (recorded in `.flatql/extensions.json`); query-only
   ones may be loaded for a session (`LOAD`). `declare.lua` runs CREATE / DROP EXTENSION

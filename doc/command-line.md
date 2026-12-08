@@ -38,6 +38,7 @@ names the current database when it is not `main`: `flatql(sales)>`.
 | `-batch` | no banner and no prompts, even on a terminal |
 | `-cmd COMMAND` | run COMMAND (SQL or a dot command) first |
 | `-csv`, `-json`, `-line`, `-list`, `-table`, `-yaml` | the output mode |
+| `-check-ext DIR` | check the extension package DIR ([Extensions](extensions.md#checking-a-package)) and exit |
 | `-ext-dir DIR` | look for extensions in DIR (again for more directories, in that order) before `FLATQL_EXTENSION_PATH` |
 | `-format FORMAT` | the format of new tables without `USING` (default `json`) |
 | `-header`, `-noheader` | column names on or off (list and csv modes) |

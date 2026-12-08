@@ -172,55 +172,31 @@ function M.new(opts)
   return self
 end
 
-local REQUIRED = {
-  functions = { "fn" },
-  aggregates = { "step", "final" },
-  collations = { "compare", "key" },
-  modes = { "row" },
-}
-local FORMAT_LEVEL = {
-  cst = {
-    "decode",
-    "parse",
-    "serialize",
-    "encode_value",
-    "new_record",
-    "new_field",
-    "prepare_append",
-    "new_document",
-  },
-  rewrite = { "decode", "encode" },
-  readonly = { "decode" },
-}
+-- The error code a failing hook of an extension's format raises (a message without one):
+-- reading a file it cannot read is a corrupt file, writing a value it cannot hold a
+-- mismatch.
+local HOOK_CODE = { parse = "CORRUPT", decode = "CORRUPT", encode_value = "MISMATCH" }
 
--- An extension's descriptor checked: the fields its kind needs (design 16.12, 16.13).
-local function check(pkg, kind, name, d)
-  local need = REQUIRED[kind]
-  if kind == "formats" and not d.alias then
-    need = FORMAT_LEVEL[d.level or ""]
-    if not need then
-      E.raise(
-        "ERROR",
-        "extension %s: format %s: level must be cst, rewrite or readonly",
-        pkg.name,
-        name
-      )
-    end
-  end
-  for _, f in ipairs(need or {}) do
-    if type(d[f]) ~= "function" then
-      E.raise("ERROR", "extension %s: %s %s has no %s function", pkg.name, kind, name, f)
-    end
-  end
-  if kind == "functions" or kind == "aggregates" then
-    local a = d.nargs
-    if type(a) ~= "number" and type(a) ~= "table" then
-      E.raise("ERROR", "extension %s: %s %s has no nargs", pkg.name, kind, name)
-    end
-  end
-  if kind == "aggregates" and d.init == nil then
-    d.init = function()
-      return nil
+-- An extension's format with its hooks guarded: an error that is not a flatql.Error
+-- becomes one, "format txt: message".
+local function guard_format(d, name)
+  for k, f in pairs(d) do
+    if type(f) == "function" then
+      local function pack(...)
+        return { n = select("#", ...), ... }
+      end
+      d[k] = function(...)
+        local r = pack(pcall(f, ...))
+        if not r[1] then
+          local err = r[2]
+          if type(err) == "table" then
+            error(err, 0)
+          end
+          local msg = tostring(err):gsub("^[^:\n]*:%d+: ", "")
+          E.raise(HOOK_CODE[k] or "ERROR", "format %s: %s", name, msg)
+        end
+        return unpack(r, 2, r.n)
+      end
     end
   end
 end
@@ -238,7 +214,7 @@ local function get(self, t, name)
   end
   local kind = pkg.kinds[t]
   d = extension.load_object(self:fs(), pkg.env, pkg, kind, name)
-  check(pkg, t, name, d)
+  extension.check_object(pkg, kind, name, d)
   if t == "formats" then
     if d.alias then
       local target = get(self, t, d.alias)
@@ -248,6 +224,7 @@ local function get(self, t, name)
       d = target
     else
       d.name = name
+      guard_format(d, name)
     end
   else
     d.name = name

@@ -58,7 +58,7 @@ is a database too, where it can be seen. Only a directory's `.flatql/` has rows 
 
 `CREATE EXTENSION textkit` adds `{"extname": "textkit", "extversion": "1.0"}`, `DROP
 EXTENSION` removes it; a table or view that uses a `LOAD`ed extension adds it too
-([Extensions](lua-api.md#extensions)). Every extension listed is enabled whenever the
+([Extensions](extensions.md)). Every extension listed is enabled whenever the
 database is opened, found in the search path; one that is not there (or of another
 version) does not stop the database from opening: what needs it fails when used. A
 directory's `.flatql/` declares them for its subdirectories too, and for one of its files

@@ -1,0 +1,6 @@
+[
+  {"who": "ana", "task": "item 10", "hours": 3},
+  {"who": "ana", "task": "item 2", "hours": 5},
+  {"who": "ben", "task": "item 2", "hours": 2},
+  {"who": "ben", "task": "item 1", "hours": 1.5}
+]

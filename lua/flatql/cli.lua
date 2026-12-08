@@ -26,6 +26,7 @@ OPTIONS:
    -batch               no prompts, even on a terminal
    -cmd COMMAND         run COMMAND (SQL or a dot command) before reading stdin
    -csv, -json, -line, -list, -table, -yaml   the output mode (default list)
+   -check-ext DIR       check the extension package DIR (for its author), then exit
    -ext-dir DIR         look for extensions in DIR (more than once: in that order)
    -format FORMAT       the format of new tables (default json)
    -header, -noheader   column names on or off (list and csv modes)
@@ -776,6 +777,19 @@ function M.main(args, env)
       elseif o == "version" then
         env.stdout:write(flatql._VERSION, "\n")
         return 0
+      elseif o == "check-ext" then
+        if args[i + 1] == nil then
+          env.stderr:write(("flatql: missing argument to %s\n"):format(a))
+          return 1
+        end
+        local passed, lines = require("flatql.extension").check(
+          args[i + 1],
+          S.open_opts.fs and require("flatql.fs").open({ fs = S.open_opts.fs })
+        )
+        for _, line in ipairs(lines) do
+          (passed and env.stdout or env.stderr):write(line, "\n")
+        end
+        return passed and 0 or 1
       elseif FLAGS[o] then
         FLAGS[o](S)
       elseif VALUED[o] then

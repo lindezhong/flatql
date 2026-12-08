@@ -47,7 +47,8 @@ for _, path in ipairs(files) do
   f:close()
   local data = work .. "/db"
   local has_db = tools.run("test -d " .. tools.q(data))
-  local db = assert(flatql.open(has_db and data or ":memory:"))
+  local opts = { extension_path = { "example/extensions" } } -- the extensions topic's
+  local db = assert(flatql.open(has_db and data or ":memory:", opts))
   for _, s in ipairs(ex.statements(lines)) do
     io.stdout:write("\n", s.sql, "\n")
     for _, l in ipairs(ex.result(db, s.sql)) do

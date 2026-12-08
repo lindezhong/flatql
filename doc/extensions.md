@@ -1,0 +1,229 @@
+# Extensions
+
+An extension adds functions, aggregates, collations, command-line output modes and file
+formats to flatql. It is a directory of Lua files; flatql runs it only when it is in the
+search path you give, never from a data directory. [example/extensions/](../example/extensions/)
+has one, `textkit`, and a topic that uses it.
+
+- [Using extensions](#using-extensions): the search path, `LOAD`, `CREATE EXTENSION`
+- [Writing an extension](#writing-an-extension): the package, each kind of object
+- [File formats](#file-formats): the format interface (flatql_api 1)
+- [Checking a package](#checking-a-package): `-check-ext`
+
+## Using extensions
+
+### The search path
+
+flatql looks for an extension `name` in each directory of the search path, in order, as
+`<dir>/name/name.control`; the first found is used.
+
+| From | |
+|---|---|
+| `flatql.open(path, { extension_path = { dir, ... } })` | a directory or a list of them, first |
+| `FLATQL_EXTENSION_PATH` | directories separated by `:` (`;` on Windows), after |
+| `flatql -ext-dir DIR` | the command line's, as many as given, before the variable |
+
+`flatql.available_extensions` lists what the search path has (its name, version,
+comment, `requires`); `flatql.extension_status` what this handle has enabled
+([Metadata](metadata.md#computed)).
+
+There is no sandbox: an extension's code can do what any Lua code can. Put in the
+search path only what you would `require`.
+
+### `LOAD`: for this session
+
+```sql
+LOAD textkit;
+SELECT slugify(title) FROM notes;
+```
+
+`LOAD` (the command line's `.load`) enables an extension for the handle that ran it:
+another handle, another program, the same database opened again later do not see it.
+`ROLLBACK` does not undo it. An extension that provides a file format cannot be loaded
+this way (its files would be tables for some readers and not others): declare it.
+
+### `CREATE EXTENSION`: for the database
+
+```sql
+CREATE EXTENSION textkit;              -- [IF NOT EXISTS] [VERSION '1.0'] [CASCADE]
+DROP EXTENSION textkit;                -- [IF EXISTS] [RESTRICT]
+```
+
+`CREATE EXTENSION` records the extension in the database's `.flatql/extensions.json`
+(`flatql.extensions`). From then on it is enabled whenever the database is opened, by
+whoever opens it, as long as their search path has it; nothing else to pass. `CASCADE`
+declares the extensions it `requires` too (without it they must be declared already);
+`VERSION` must be the version of the code found. Both statements are part of the
+transaction: `ROLLBACK` undoes them.
+
+`DROP EXTENSION` is refused while something uses the extension: a table in its format,
+a column or key with its collation, a DEFAULT, CHECK or view calling its functions, or
+another declared extension that `requires` it. Drop those first (there is no `CASCADE`).
+
+A table or view that uses a `LOAD`ed extension declares it, in the same transaction:
+data that needs an extension says so in its database. flatql tells you with a notice
+(`on_event`, or `db:events()`; the command line prints `notice: ...`):
+
+```sql
+LOAD textkit;
+CREATE TABLE words (w TEXT COLLATE natural);
+-- notice: extension textkit is now declared in this database (by CREATE TABLE words): it
+-- loads whenever the database is opened
+```
+
+Declarations belong to a storage unit: a directory (with its subdirectory databases), a
+single file (its `.<file>.flatql/`, or the `.flatql/` of the directory it is in), an
+attached database (its own).
+
+### When an extension is missing
+
+A declared extension that cannot be enabled (not in the search path, a version the code
+does not have nor lists as `compatible`, a `requires` that is itself missing) does not
+stop the database from opening. Its other tables work; what needs the extension fails
+when used, saying why, as SQLite does with a function that is gone:
+
+```
+SELECT * FROM todo;
+-- error: no such table: todo (unavailable: extension textkit is not in the search path
+-- (none given))
+```
+
+`flatql.extension_status` shows it as `unavailable`.
+
+## Writing an extension
+
+```
+textkit/
+├── textkit.control                    what it is (never run)
+├── lua/flatql/functions/slugify.lua   an object: a file named after it, returning a table
+├── lua/flatql/aggregates/median.lua
+├── lua/flatql/collations/natural.lua
+├── lua/flatql/cli/modes/markdown.lua
+├── lua/flatql/formats/txt/init.lua    a format: a directory named after its file extension
+├── lua/textkit/text.lua               its own modules: require("textkit.text")
+└── samples/todo.txt                   files of its formats, for -check-ext
+```
+
+### The control file
+
+PostgreSQL's format, `key = 'value'` lines and `#` comments; flatql reads it, never runs
+it.
+
+```
+comment = 'plain-text notes as a table, and text helpers'
+version = '1.0'
+flatql_api = 1
+requires = 'base'                      # optional: extensions to enable first
+compatible = '0.9'                     # optional: data versions this code reads as is
+provides = 'formats/txt, functions/slugify, aggregates/median, collations/natural'
+```
+
+`provides` lists every object, `kind/name`; where directories can be listed, the files
+must match it exactly. A name flatql has (`upper`, `nocase`, `json`) or that another
+enabled extension provides is refused. `types/...` and `index_types/...` come in phase 3.
+
+### How its code runs
+
+Objects load when first used. Each package's code runs with globals of its own (reading
+through to Lua's), and its `require` finds the package's `lua/<module>.lua` first: an
+extension does not change `package.path`, flatql's globals or another extension's.
+
+Values are flatql's (13 in the design): NULL is `ctx.types.NULL` (also `flatql.NULL`), a
+REAL a table (`ctx.types.real(x)` makes one), text a string, an INTEGER a number.
+`ctx.types` has flatql's conversions (`totext`, `numeric`, ...). What a function returns
+is read as a parameter is ([Lua API](lua-api.md#values)): `nil` is NULL, a whole number
+an INTEGER. An error it raises fails the statement, prefixed with its name
+(`slugify: ...`).
+
+### Functions
+
+```lua
+return {
+  nargs = 1,                     -- a count, -1 (any number, at least min_nargs), { 1, 2 }
+  deterministic = true,          -- the same result for the same arguments
+  returns_null_on_null = true,   -- NULL without calling fn when an argument is NULL
+  fn = function(ctx, s)
+    return text.slug(ctx.types.totext(s))
+  end,
+}
+```
+
+`ctx.auxdata(i, build)` keeps what `build(value)` makes of argument `i` for the
+statement when the argument is a constant (a compiled pattern): SQLite's
+`sqlite3_set_auxdata`.
+
+### Aggregates
+
+`init(ctx)` gives the first state, `step(ctx, state, ...)` the next one for each row,
+`final(ctx, state)` the result; `nargs` as for functions. An aggregate of the name wins
+over a function of it when both take the count of arguments given (`max(x)` and
+`max(x, y)`), as in SQLite.
+
+### Collations
+
+`compare(a, b)` returns a negative number, 0 or a positive number for two texts; `key(s)`
+is a string equal for two texts exactly when `compare` gives 0 (GROUP BY, DISTINCT and
+UNIQUE hash it). `-check-ext` tests that the two agree.
+
+### Output modes
+
+`header(names, opts)`, `row(values, opts)` and `footer(opts)` return text for the
+command line to print; `always_header = true` prints the header without `.headers on`.
+`opts` has `names`, `separator`, `nullvalue`, `text(v)` (a value as the command line
+shows it) and `state` (a table for the mode's own use during one result).
+
+## File formats
+
+A format makes the files of one extension (`formats/txt/` for `notes.txt`) tables. It
+says how its files are read and how changes go back, at one of three levels:
+
+| `level` | A commit | Needs |
+|---|---|---|
+| `cst` | edits the file in place: only the records that changed, everything else byte for byte | `decode`, `parse`, `serialize`, `encode_value`, `new_record`, `new_field`, `prepare_append`, `new_document` |
+| `rewrite` | writes the whole file from the rows | `decode`, `encode` |
+| `readonly` | fails with `READONLY`; the table is read | `decode` |
+
+- `decode(text, ctx)` returns `{ columns = { names }, rows = { { [name] = value } } }`,
+  a missing key a missing value; `ctx.file`, `ctx.options`.
+- `infer`: `"text"` when every value is text and types come from inference or the
+  declaration (as CSV), `"typed"` when the file has types of its own (as JSON).
+- `options = { comment = { type = "TEXT", default = "#" } }` declares what `WITH (...)`
+  may set (TEXT, INTEGER, BOOLEAN); anything else is refused at `CREATE TABLE`.
+- `rewrite`: `encode(columns, rows, ctx)` returns the file's text; `rows` are lists of
+  values by column number.
+
+A `cst` format parses into flatql's concrete syntax tree (document → records → fields →
+values, ARCHITECTURE.md#storage-and-cst) whose text, concatenated, is the file again
+exactly; flatql then edits it:
+
+| Hook | Does |
+|---|---|
+| `parse(text, ctx)` | the document: `{ head, records, tail, columns, ... }`; a record `{ lead, parts, sep, trail }`, a field `{ key, parts, value }`, a value `{ text, kind, data }` |
+| `serialize(doc)` | the text (`serialize(parse(t)) == t`) |
+| `classify(value)` | what a value is: `"string"`, `"number"` (its literal), `"null"`, `"true"`, `"false"`, `"json"` (JSON text) or `"tree"` |
+| `encode_value(doc, kind, data, old)` | the literal of a new value: `text, kind, data`; kinds `null`, `true`, `false`, `number`, `string`, and `nonfinite` / `json` / `tree` as below |
+| `new_record(doc, columns, literals)` | a new record of those literals |
+| `prepare_append(doc)` | what the file needs before a record is appended (a separator, a line ending) |
+| `new_field(doc, rec, key, text, kind, data)` | a value for a key a record lacks: the parts to insert and the field |
+| `new_document(columns, ctx)` | an empty document, for `CREATE TABLE ... USING` |
+
+`nonfinite = "literal"` gets NaN and infinities as `nonfinite` (`"nan"`, `"inf"`,
+`"-inf"`), `"text"` writes them as text; without it they cannot be written. `nested =
+"tree"` gets JSON values as decoded trees, else as JSON text. A hook's error fails the
+statement as `format txt: message`: `CORRUPT` when reading, `MISMATCH` for a value it
+cannot hold. textkit's
+[`txt`](../example/extensions/textkit/lua/flatql/formats/txt/init.lua) is a complete `cst`
+format in 150 lines.
+
+## Checking a package
+
+```
+$ flatql -check-ext example/extensions/textkit
+textkit 1.0 (flatql_api 1): 5 objects, 3 samples, 0 problems
+```
+
+`-check-ext DIR` (`require("flatql.extension").check(dir)` from Lua) reads the control
+file, matches `provides` with the files, loads every object and checks it has what its
+kind needs; a format reads each of `samples/*.<ext>` and writes it back (`cst`: the same
+bytes; `rewrite`: the same rows); a collation's `key` is compared with its `compare` on
+generated strings. Each problem is a line; the exit status is 1 when there is one.

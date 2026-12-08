@@ -1,0 +1,75 @@
+-- An extension (textkit/, in the search path the examples are run with:
+-- extension_path = { "example/extensions" }) adds a file format, a function, an
+-- aggregate and a collation. doc/extensions.md tells how to write one.
+
+-- Which extensions the search path has, and which are enabled: none yet.
+SELECT name, default_version, comment FROM flatql.available_extensions;
+-- name    | default_version | comment
+-- textkit | 1.0             | plain-text notes as a table, and text helpers
+
+-- todo.txt is not a table until an extension gives flatql its format.
+SELECT * FROM todo;
+-- error: no such table: todo
+
+-- CREATE EXTENSION declares it in .flatql/extensions.json: whoever opens this
+-- database with textkit in the search path gets it, without asking.
+CREATE EXTENSION textkit;
+
+SELECT extname, extversion, scope, state FROM flatql.extension_status;
+-- extname | extversion | scope    | state
+-- textkit | 1.0        | declared | enabled
+
+-- Each line that is not blank nor a comment is a row.
+SELECT line FROM todo;
+-- line
+-- buy milk
+-- call Ana about the trip
+-- item 10: review the parser
+-- item 2: write the docs
+-- item 1: plan 0.2.0
+
+SELECT name, format, format_level FROM flatql.table_list WHERE schema = 'main' ORDER BY name;
+-- name  | format | format_level
+-- hours | json   | cst
+-- todo  | txt    | cst
+
+-- COLLATE natural orders the numbers in text as numbers.
+SELECT line FROM todo WHERE line LIKE 'item%' ORDER BY line COLLATE natural;
+-- line
+-- item 1: plan 0.2.0
+-- item 2: write the docs
+-- item 10: review the parser
+
+SELECT line FROM todo WHERE line LIKE 'item%' ORDER BY line;
+-- line
+-- item 10: review the parser
+-- item 1: plan 0.2.0
+-- item 2: write the docs
+
+-- A function and an aggregate.
+SELECT slugify(line) AS slug FROM todo WHERE line LIKE 'call%';
+-- slug
+-- call-ana-about-the-trip
+
+SELECT who, median(hours) AS median, sum(hours) AS total FROM hours GROUP BY who;
+-- who | median | total
+-- ana | 4.0    | 8.0
+-- ben | 1.75   | 3.5
+
+-- Writes go back line by line: the comments and the blank line stay where they are.
+UPDATE todo SET line = 'buy oat milk' WHERE line = 'buy milk';
+DELETE FROM todo WHERE line LIKE 'item 1:%';
+INSERT INTO todo VALUES ('item 3: release');
+
+SELECT count(*) AS lines FROM todo;
+-- lines
+-- 5
+
+-- What a line cannot be, the format refuses.
+INSERT INTO todo VALUES ('# not a task');
+-- error: format txt: a line cannot be blank nor start with "#": "# not a task"
+
+-- A table that uses an extension keeps it from being dropped.
+CREATE TABLE tags (name TEXT COLLATE natural);
+DROP EXTENSION textkit;
+-- error: cannot drop extension textkit because table tags depends on it

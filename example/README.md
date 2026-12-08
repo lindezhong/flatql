@@ -38,4 +38,4 @@ with the phase that brings it.
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |
 | [joins](joins/) | joins across JSON, CSV and YAML tables (`INNER`, `LEFT`, `FULL`, `USING`, `NATURAL`), subqueries, `UNION`, `VALUES`, views, `CHECK` | 2 |
-| extensions | functions, formats and versions from an extension | 2 |
+| [extensions](extensions/) | `CREATE EXTENSION`, a file format, a function, an aggregate and a collation from an extension (`textkit/`, a package to copy) | 2b |

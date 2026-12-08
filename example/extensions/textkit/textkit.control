@@ -1,0 +1,5 @@
+# textkit: an example flatql extension (doc/extensions.md).
+comment = 'plain-text notes as a table, and text helpers'
+version = '1.0'
+flatql_api = 1
+provides = 'formats/txt, functions/slugify, aggregates/median, collations/natural, cli/modes/markdown'
