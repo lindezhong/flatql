@@ -19,7 +19,7 @@ M.COMPUTED = {
     { "name", "TEXT" },
     { "file", "TEXT" }, -- "" for memory, as SQLite
     { "kind", "TEXT" }, -- dir, file, memory, temp
-    { "origin", "TEXT" }, -- main, subdir, builtin
+    { "origin", "TEXT" }, -- main, subdir, create, attach, builtin
     { "is_current", "BOOLEAN" },
     { "isolation_level", "TEXT" },
   },
@@ -66,12 +66,12 @@ local function abspath(dbs, path)
   return p or path
 end
 
--- The databases in the order database_list shows them: main, temp, flatql, then the
--- subdirectories by name.
+-- The databases in the order database_list shows them: main, temp, flatql, the
+-- subdirectories (and CREATE DATABASE's) by name, then the attached ones as attached.
 local function databases(dbs)
   local subdirs = {}
   for _, n in ipairs(dbs.names) do
-    if n ~= "main" and n ~= "temp" and n ~= "flatql" then
+    if n ~= "main" and n ~= "temp" and n ~= "flatql" and not dbs.by_attached[n] then
       subdirs[#subdirs + 1] = n
     end
   end
@@ -80,7 +80,20 @@ local function databases(dbs)
   for _, n in ipairs(subdirs) do
     out[#out + 1] = n
   end
+  for _, a in ipairs(dbs.attached) do
+    out[#out + 1] = a.key
+  end
   return out
+end
+
+-- Where a unit's main is, and what it is.
+local function main_of(dbs, unit)
+  if unit.kind == "memory" then
+    return "", "memory"
+  elseif unit.kind == "file" then
+    return abspath(dbs, unit.file), "file"
+  end
+  return abspath(dbs, unit.root), "dir"
 end
 
 local function database_list(dbs)
@@ -90,30 +103,32 @@ local function database_list(dbs)
   local rows = {}
   for i, n in ipairs(databases(dbs)) do
     local file, kind, origin
-    if n == "temp" then
+    local a = dbs.by_attached[n]
+    if a then
+      file, kind = main_of(a.dbs, a.dbs.unit)
+      origin = "attach"
+    elseif n == "temp" then
       file, kind, origin = "", "temp", "builtin"
     elseif memory then
-      file, kind, origin = "", "memory", n == "main" and "main" or "builtin"
+      file, kind = "", "memory"
+      origin = (n == "main" and "main") or (n == "flatql" and "builtin") or "create"
     elseif n == "flatql" then
       file, kind, origin = abspath(dbs, unit.meta), "dir", "builtin"
     elseif n == "main" then
-      if unit.kind == "file" then
-        file, kind = abspath(dbs, unit.file), "file"
-      else
-        file, kind = abspath(dbs, unit.root), "dir"
-      end
+      file, kind = main_of(dbs, unit)
       origin = "main"
     else
-      file, kind, origin = abspath(dbs, dbs.dirs[n].path), "dir", "subdir"
+      file, kind = abspath(dbs, dbs.dirs[n].path), "dir"
+      origin = dbs.dirs[n].origin or "subdir"
     end
     rows[i] = {
       i - 1,
-      dbs.dirs[n] and dbs.dirs[n].name or n,
+      (a and a.name) or (dbs.dirs[n] and dbs.dirs[n].name) or n,
       file,
       kind,
       origin,
       dbs.current == n,
-      n == "temp" and NULL or level,
+      (n == "temp" or (a and a.dbs.unit.kind == "memory")) and NULL or level,
     }
   end
   return rows
@@ -158,17 +173,19 @@ local function table_list(dbs)
           names[#names + 1] = n
         end
       end
-      for _, n in ipairs(dbs.catalog:tables(sc)) do
+      local u, inner = dbs:unit_of(sc)
+      local a = dbs.by_attached[sc]
+      for _, n in ipairs(u.catalog:tables(inner)) do
         add(n)
       end
-      local info = dbs.dirs[sc]
+      local info = u.dirs[inner]
       for _, f in pairs(info and info.files or {}) do
         add(f.name)
       end
       table.sort(names, by_name)
       for _, n in ipairs(names) do
         local _, def, st = dbs:find(sc, n)
-        local dbname = sc == "main" and "main" or (info and info.name or sc)
+        local dbname = (a and a.name) or (sc == "main" and "main") or (info and info.name or sc)
         if def.view then
           -- Its columns are its query's (NULL when it does not plan now, or reads this
           -- list itself).
@@ -185,10 +202,10 @@ local function table_list(dbs)
             { dbname, def.name, "view", ok and ncol or NULL, NULL, NULL, NULL, "declared" }
         else
           ---@cast st -nil
-          local declared = dbs.catalog:def(sc, n) ~= nil
+          local declared = u.catalog:def(inner, n) ~= nil
           local ext = st.ext
           local fmt = ext and storage.format(ext)
-          local exists = st.file and not st.new and dbs.fs.exists(st.file) == "file"
+          local exists = st.file and not st.new and u.fs.exists(st.file) == "file"
           rows[#rows + 1] = {
             dbname,
             def.name,

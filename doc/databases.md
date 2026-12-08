@@ -10,7 +10,8 @@
 | missing, without an extension | a directory, made at the first write |
 
 Every handle also has `temp` (in memory: `CREATE TEMP TABLE`) and `flatql`, the
-metadata (`flatql.tables`, `flatql.columns`, ...).
+metadata (`flatql.tables`, `flatql.columns`, ...), and up to 10 attached databases
+(`ATTACH`, below).
 
 ## A directory
 
@@ -27,6 +28,8 @@ mydb/
   starts with `.`, are ignored. A subdirectory is a database (one level deep).
 - `SELECT * FROM sales.orders`, or `USE sales` (or `db:use("sales")`) and then
   `SELECT * FROM orders`. Unqualified names look in `temp`, then in the current database.
+  SQLite also looks in every attached database; flatql does not, so that adding a file to
+  one never changes what a name in another means.
 - Names are case-insensitive for ASCII letters, as in SQLite. Two files that differ only
   in case or extension (`Notes.json` and `notes.csv`), or two such directories, make the
   directory fail to open, as does a subdirectory named `main`, `temp` or `flatql`.
@@ -43,6 +46,56 @@ local db = flatql.open("people.csv")      -- the table people
 The database has that one table: `CREATE TABLE` of another one and `DROP TABLE` fail.
 Declaring it (`CREATE TABLE people (...)`) writes its metadata beside it, in
 `.people.csv.flatql/` (or the `meta` option's directory).
+
+## Creating and dropping databases
+
+```sql
+CREATE DATABASE sales;             -- the directory sales/, recorded in flatql.databases
+CREATE TABLE sales.orders (id INTEGER PRIMARY KEY, amount REAL);
+DROP DATABASE sales;               -- its tables' files, its directory, its metadata
+```
+
+- `CREATE DATABASE [IF NOT EXISTS] name` makes a subdirectory and records it in
+  [`flatql.databases`](metadata.md#flatqldatabases), so that it is a database even
+  where directories cannot be listed. On a subdirectory that exists already it only
+  records it.
+- `DROP DATABASE [IF EXISTS] name` drops every table of the database and removes its
+  directory. It fails when the directory holds a file that is not a table's (a
+  `README.txt`, a subdirectory): flatql never removes what it does not know. It checks
+  when the statement runs and again at `COMMIT`. Dropping the current database makes
+  `main` current.
+- Both are transactional: the directory is made or removed at `COMMIT`, and `ROLLBACK`
+  undoes them.
+- `main`, `temp` and `flatql` cannot be created nor dropped, nor can a name starting with
+  `.`. A database of one file or `:memory:` has no subdirectories: `CREATE DATABASE` there
+  fails (attach another database instead), except on `:memory:`, where the database is
+  in memory too.
+- With the `stdlib` backend, which cannot list a directory, `DROP DATABASE` cannot see
+  the files it does not know: it removes the tables' files, then moves the directory,
+  if it is not empty, aside as `.<name>.flatql-dropped` rather than lose anything.
+
+## Attaching another database
+
+```sql
+ATTACH DATABASE '/data/archive' AS archive;    -- a directory
+ATTACH 'people.csv' AS people;                 -- one file
+ATTACH ':memory:' AS scratch;
+INSERT INTO archive.orders SELECT * FROM orders WHERE year < 2020;
+DETACH archive;
+```
+
+`ATTACH [DATABASE] path AS name` opens another database in this handle under `name`, as
+`flatql.open(path)` would (the path is an expression: `ATTACH ? AS name` takes it from a
+parameter). It is a unit of its own: its own `.flatql/`, journal and lock, recovered from
+a crash when attached. Its tables are `name.table`; `USE name` makes it current. A
+transaction may write to several databases: they commit together, or none does (see
+[Transactions and concurrency](transactions-and-concurrency.md#several-databases)).
+
+`DETACH [DATABASE] name` closes it. Inside a transaction, a database the transaction has
+read or written cannot be detached (`database name is locked`). As in SQLite, `ROLLBACK`
+does not undo an `ATTACH`, a name in use (`main`, `temp`, any database) cannot be taken
+again, and a handle attaches 10 databases at most. Attached databases are not part of
+the handle's own metadata: `flatql.database_list` shows them with `origin = 'attach'`.
 
 ## Declared and inferred tables
 
@@ -62,11 +115,8 @@ function returns) the changed files are written back, each edited only where row
 changed (see [Tables and files](tables-and-files.md)). A file is written whole to a
 hidden temporary file first, then renamed over the old one, so a reader sees the old
 file or the new one, never half of one. A statement or transaction that fails writes
-nothing.
-
-> The commit journal that makes a commit of several files atomic across a crash, and
-> the checks against other processes, are the next step (see
-> [ARCHITECTURE.md](../ARCHITECTURE.md#status)).
+nothing. A commit of several files is atomic across a crash too, and checked against
+other processes (see [Transactions and concurrency](transactions-and-concurrency.md)).
 
 ## Read-only handles
 

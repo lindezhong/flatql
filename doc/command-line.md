@@ -77,7 +77,7 @@ that names only it: `.tab` is `.tables`.
 | `.schema ?PATTERN?` | the `CREATE TABLE` of each table; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
 | `.use NAME` | make NAME the current database (as `USE NAME`) |
 | `.open ?--readonly? PATH` | close this database and open PATH |
-| `.save PATH` | copy the tables of `main` to a directory database at PATH (made if needed) |
+| `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed) |
 | `.import FILE TABLE` | add the rows of a `.json` / `.csv` / `.yaml` file to TABLE, in one transaction; a new TABLE is created with the types inferred from the file |
 | `.mode ?MODE?` | set (or show) the output mode |
 | `.headers on\|off` | column names in list and csv modes |

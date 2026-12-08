@@ -279,7 +279,8 @@ function DOT.schema(S, args)
   for _, r in ipairs(tables(S, args[1])) do
     local schema, name = r[1], r[2]
     if schema ~= "flatql" then
-      local def = db.dbs.catalog:def(schema, name)
+      local u, inner = db.dbs:unit_of(db.dbs:database(schema) or schema)
+      local def = u.catalog:def(inner, name)
       if def then
         write(S, catalog.create_sql(def), ";\n")
       else
@@ -538,20 +539,36 @@ function DOT.save(S, args)
   if not target then
     error(err, 0)
   end
-  local list = query(S, "SELECT name FROM flatql.table_list WHERE schema = 'main'")
+  -- main, then each other database (a subdirectory, or CREATE DATABASE's) as one of the
+  -- target's (design 7.3); not temp, flatql nor the attached ones.
+  local dbnames = { "main" }
+  for _, r in
+    ipairs(query(S, "SELECT name FROM flatql.database_list WHERE origin IN ('subdir', 'create')"))
+  do
+    dbnames[#dbnames + 1] = r[1]
+  end
   target:transaction(function()
-    local views = {}
-    for _, r in ipairs(list) do
-      local _, def, st = db.dbs:find("main", r[1])
-      if def.view then
-        views[#views + 1] = def -- created after the tables they read
-      else
-        ---@cast st -nil
-        save_table(target, def, st)
+    for _, name in ipairs(dbnames) do
+      local key = db.dbs:database(name)
+      if name ~= "main" then
+        local q = catalog.quote_name(name)
+        assert(target:exec("CREATE DATABASE IF NOT EXISTS " .. q .. "; USE " .. q))
       end
-    end
-    for _, def in ipairs(views) do
-      assert(target:exec(catalog.create_sql(def)))
+      local list = query(S, "SELECT name FROM flatql.table_list WHERE schema = ?", { name })
+      local views = {}
+      for _, r in ipairs(list) do
+        local _, def, st = db.dbs:find(key, r[1])
+        if def.view then
+          views[#views + 1] = def -- created after the tables they read
+        else
+          ---@cast st -nil
+          save_table(target, def, st)
+        end
+      end
+      for _, def in ipairs(views) do
+        assert(target:exec(catalog.create_sql(def)))
+      end
+      assert(target:exec("USE main"))
     end
   end)
   target:close()

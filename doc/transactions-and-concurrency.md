@@ -72,6 +72,34 @@ parts: every file to replace or remove is first moved aside as `.<name>.flatql-o
 the commit fails with `BUSY`, the files untouched), then the tmps move in, then the old
 files go.
 
+`CREATE DATABASE` makes its directory before step 1; `DROP DATABASE` removes its directory
+in step 3, after the tables' files, and fails the commit, changing nothing, if a file it
+does not know appeared in it meanwhile.
+
+### Several databases
+
+A transaction may write to `main`, its subdirectories and attached databases (`ATTACH`,
+see [Databases](databases.md#attaching-another-database)). A directory and its
+subdirectories are one unit, with one journal; each attached database is a unit of its
+own. A commit to several units is still all or nothing, as SQLite's with its
+super-journal:
+
+1. each unit does steps 1 and 2, its journal naming the super-journal by its absolute
+   path (on Windows, each also moves its files aside);
+2. the super-journal, `.flatql-super-<random>` in the first unit's directory, lists every
+   unit's journal: once it is written, the commit has happened;
+3. each unit does step 3 and removes its journal; the super-journal goes last.
+
+Recovery reads a unit's journal alone: when the super-journal it names exists, the commit
+had happened and is finished; when it does not, the unit is put back as it was. So each
+unit can be opened, and recovered, without the others. A super-journal no journal names
+any more is removed. Units are locked in the order of their absolute paths, so two
+processes writing to the same two units cannot each wait for the other.
+
+A commit to several units needs their absolute paths: the `ffi` and `lfs` backends have
+them; `stdlib` takes the working directory from `PWD` and, without it, fails such a
+commit with `ERROR` (a commit to one unit works everywhere).
+
 ## Crashes
 
 When a process dies in the middle of a commit, the journal stays. The next time the
@@ -79,6 +107,8 @@ database is opened, or read by a process that has it open, flatql finishes that 
 (or, when it died while undoing a failed Windows commit, undoes it), looking only at
 which files exist. A crash during that recovery is safe: it runs again.
 
+- A journal of a commit to several databases is finished or undone as its super-journal
+  says (above).
 - A tmp of another size than the journal records was cut short by a power loss: flatql
   stops with `CORRUPT` and names the files to check by hand.
 - A read-only handle cannot finish a commit: `READONLY_RECOVERY` asks to open the database

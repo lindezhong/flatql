@@ -1,0 +1,285 @@
+# Several databases (design 7.4): ATTACH / DETACH (attach.c), and flatql's CREATE / DROP
+# DATABASE and USE.
+
+statement ok
+attach database ':memory:' as m
+
+statement ok
+create table m.t(a integer primary key, b text)
+
+statement ok
+insert into m.t values (1, 'one'), (2, 'two')
+
+query
+select * from m.t
+----
+1,'one'
+2,'two'
+
+statement ok
+create table t(x)
+
+statement ok
+insert into t values (1)
+
+query
+select t.x, m.t.b from t join m.t on m.t.a = t.x
+----
+1,'one'
+
+statement error
+attach ':memory:' as m
+----
+database m is already in use
+
+statement error
+attach ':memory:' as M
+----
+database M is already in use
+
+statement error
+attach ':memory:' as main
+----
+database main is already in use
+
+statement error
+attach ':memory:' as temp
+----
+database temp is already in use
+
+statement error
+detach main
+----
+cannot detach database main
+
+statement error
+detach temp
+----
+no such database: temp
+
+statement error
+detach nosuch
+----
+no such database: nosuch
+
+# DETACH in a transaction: a database it read is locked; one it did not is not.
+
+statement ok
+attach ':memory:' as n
+
+statement ok
+begin
+
+statement ok
+select * from m.t
+
+statement error
+detach m
+----
+database m is locked
+
+statement ok
+detach n
+
+statement ok
+commit
+
+statement ok
+detach m
+
+statement error
+select * from m.t
+----
+no such table: m.t
+
+# ATTACH is not undone by ROLLBACK (as SQLite).
+
+statement ok
+begin
+
+statement ok
+attach ':memory:' as r
+
+statement ok
+rollback
+
+statement ok
+create table r.u(a)
+
+statement ok
+detach r
+
+statement ok
+attach ':memory:' as a1
+
+statement ok
+attach ':memory:' as a2
+
+statement ok
+attach ':memory:' as a3
+
+statement ok
+attach ':memory:' as a4
+
+statement ok
+attach ':memory:' as a5
+
+statement ok
+attach ':memory:' as a6
+
+statement ok
+attach ':memory:' as a7
+
+statement ok
+attach ':memory:' as a8
+
+statement ok
+attach ':memory:' as a9
+
+statement ok
+attach ':memory:' as a10
+
+statement error
+attach ':memory:' as a11
+----
+too many attached databases - max 10
+
+# flatql: CREATE / DROP DATABASE, USE, and the attached in flatql.database_list.
+
+onlyif flatql
+query
+select name, kind, origin from flatql.database_list where name in ('main', 'a1', 'a10')
+----
+'main','memory','main'
+'a1','memory','attach'
+'a10','memory','attach'
+
+onlyif flatql
+statement ok
+create database sales
+
+onlyif flatql
+statement error
+create database sales
+----
+database sales already exists
+
+onlyif flatql
+statement ok
+create database if not exists sales
+
+onlyif flatql
+statement error
+create database flatql
+----
+flatql is a reserved database name
+
+onlyif flatql
+statement ok
+create table sales.orders(id integer primary key, amount real)
+
+onlyif flatql
+statement ok
+use sales
+
+onlyif flatql
+statement ok
+insert into orders values (1, 2.5)
+
+onlyif flatql
+query
+select name, origin, is_current from flatql.database_list where name = 'sales'
+----
+'sales','create',true
+
+onlyif flatql
+query
+select * from flatql.databases
+----
+'sales','create'
+
+onlyif flatql
+statement error
+drop database main
+----
+cannot drop database main
+
+onlyif flatql
+statement error
+drop database a1
+----
+cannot drop database a1: it is attached (DETACH it)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+drop database sales
+
+onlyif flatql
+query
+select name from flatql.database_list where is_current
+----
+'main'
+
+onlyif flatql
+statement error
+select * from sales.orders
+----
+no such table: sales.orders
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select * from sales.orders
+----
+1,2.5
+
+onlyif flatql
+statement ok
+drop database sales
+
+onlyif flatql
+statement error
+drop database sales
+----
+no such database: sales
+
+onlyif flatql
+statement ok
+drop database if exists sales
+
+onlyif flatql
+query
+select count(*) from flatql.tables where schema = 'sales'
+----
+0
+
+onlyif flatql
+statement ok
+use a1
+
+onlyif flatql
+statement ok
+create table here(a)
+
+onlyif flatql
+query
+select schema, name from flatql.table_list where schema = 'a1'
+----
+'a1','here'
+
+onlyif flatql
+statement ok
+detach a1
+
+onlyif flatql
+query
+select name from flatql.database_list where is_current
+----
+'main'

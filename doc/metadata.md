@@ -29,6 +29,7 @@ and `DROP VIEW` remove the rows. They change in the same commit as the data file
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid`, `name`, `desc`, `coll` |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
+| `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
 
 ### `flatql.settings`
 
@@ -45,6 +46,13 @@ concurrency](transactions-and-concurrency.md#choosing-the-level)). `PRAGMA isola
 
 An unknown name or value is an error (`CORRUPT`) when the database is opened.
 
+### `flatql.databases`
+
+`CREATE DATABASE sales` adds `{"name": "sales", "origin": "create"}`, `DROP DATABASE` removes
+it. A recorded database is one even where directories cannot be listed (the `stdlib`
+backend), and even before its directory holds a table. A subdirectory that is not recorded
+is a database too, where it can be seen. Only a directory's `.flatql/` has rows here.
+
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
 The files are written as any table is: the rows that changed, the rest of the file (your
@@ -53,9 +61,8 @@ the database, and an error (`CORRUPT`) names the file and line of anything wrong
 row of `columns.json` for a table `tables.json` does not record, or a view or CHECK whose
 text does not parse.
 
-In phase 1, SQL reads the system tables but does not write them (`DELETE FROM
-flatql.tables` fails); DDL and hand edits change them. Writing them with SQL comes in
-phase 2.
+SQL reads the system tables but does not write them (`DELETE FROM flatql.tables` fails);
+DDL and hand edits change them. Writing them with SQL comes in phase 3.
 
 A table with no rows in `tables` is not an error: its file is read and its columns'
 types are inferred ([Schema and types](schema-and-types.md)). `CREATE TABLE` over such a
@@ -69,10 +76,10 @@ Read-only, made when queried, never stored.
 
 | Column | |
 |---|---|
-| `seq`, `name` | main 0, temp 1, flatql 2, then the subdirectories by name |
+| `seq`, `name` | main 0, temp 1, flatql 2, the subdirectories by name, then the attached databases in the order attached |
 | `file` | the absolute path; `''` in memory |
 | `kind` | `dir`, `file`, `memory` or `temp` |
-| `origin` | `main`, `subdir` or `builtin` |
+| `origin` | `main`; `subdir` (a subdirectory), `create` (recorded in `flatql.databases`), `attach` (`ATTACH`); `builtin` |
 | `is_current` | whether `USE` made it the current database |
 | `isolation_level` | `read_committed`, `repeatable_read` or `serializable`, the last transaction's ([Transactions](transactions-and-concurrency.md)); NULL in memory |
 

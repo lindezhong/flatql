@@ -1,0 +1,5 @@
+[
+  {"id": 1, "year": 2019, "customer": "ann", "amount": 120},
+  {"id": 2, "year": 2019, "customer": "bob", "amount": 40},
+  {"id": 3, "year": 2024, "customer": "ann", "amount": 75}
+]

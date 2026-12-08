@@ -10,6 +10,11 @@
 -- A commit hands what changed to commit.lua (journal, renames, recovery); a transaction
 -- starts by checking that what is cached is still what is on disk (design 7.10.7) and
 -- keeps what it read, which the commit checks again (design 7.10.4).
+--
+-- ATTACH (design 7.4) opens another unit as a Dbs of its own, whose main is the attached
+-- database: names route to it (Dbs:unit_of), transactions begin, end and commit on every
+-- unit, and a commit writing two or more units goes through a super-journal
+-- (commit.commit_all).
 local M = {}
 
 local E = require("flatql.error")
@@ -24,6 +29,9 @@ local NULL = T.NULL
 local lower = catalog.lower
 
 local RESERVED = { main = true, temp = true, flatql = true }
+
+-- attach.c: SQLITE_MAX_ATTACHED.
+local MAX_ATTACHED = 10
 
 local Dbs = {}
 Dbs.__index = Dbs
@@ -60,19 +68,27 @@ local function base(self)
     current = "main",
     names = { "main", "temp", "flatql" },
     dirty = {},
-    pending = { removes = {} },
+    -- What the commit does besides writing the dirty stores: files to remove (with the
+    -- text expected there), directories to make (CREATE DATABASE) and to remove (DROP).
+    pending = { removes = {}, mkdirs = {}, rmdirs = {} },
     dirs = {},
+    attached = {}, -- { name, key, path, dbs } in ATTACH order
+    by_attached = {},
     sys = {},
     reads = {},
   }, Dbs)
 end
 
----The databases of a new :memory: session.
+---The databases of a new :memory: session. opts: what ATTACH opens other units with ({
+---fs = a function giving the fs backend, format, busy_timeout, three_phase }).
 ---@param realm table for collations
-function M.new(realm)
+---@param opts table?
+function M.new(realm, opts)
   local self = base({ realm = realm })
   self.catalog = catalog.new()
   self.unit = { kind = "memory" }
+  self.attach_opts = opts or {}
+  self.busy_timeout = tonumber(self.attach_opts.busy_timeout) or 0
   return self
 end
 
@@ -188,7 +204,7 @@ local function check_name(name)
   end
 end
 
-local function mount(self, name, path)
+local function mount(self, name, path, origin)
   check_name(name)
   local key = lower(name)
   if self.dirs[key] then
@@ -201,8 +217,41 @@ local function mount(self, name, path)
     )
   end
   local files = scan(self, path, name, false)
-  self.dirs[key] = { name = name, path = path, files = files }
+  self.dirs[key] = { name = name, path = path, files = files, origin = origin or "subdir" }
   self.names[#self.names + 1] = key
+end
+
+-- A directory unit's databases: main, every first-level subdirectory, and the databases
+-- CREATE DATABASE recorded (all a backend that cannot list directories knows, design
+-- 12.3); then the attached ones.
+local function discover(self)
+  local root = self.unit.root
+  self.dirs, self.names = {}, { "main", "temp", "flatql" }
+  local files, subdirs = scan(self, root, "main", true)
+  self.dirs.main = { name = "main", path = root, files = files }
+  for _, d in ipairs(subdirs) do
+    mount(self, d, join(root, d))
+  end
+end
+
+local function mount_recorded(self)
+  if self.unit.kind ~= "dir" then
+    return
+  end
+  for _, d in ipairs(self.catalog:databases()) do
+    local key = lower(d.name)
+    if self.dirs[key] then
+      self.dirs[key].origin = "create"
+    else
+      mount(self, d.name, join(self.unit.root, d.name), "create")
+    end
+  end
+end
+
+local function name_attached(self)
+  for _, a in ipairs(self.attached) do
+    self.names[#self.names + 1] = a.key
+  end
 end
 
 -- The catalog: the system tables' files in the metadata directory (absent: empty).
@@ -326,6 +375,21 @@ function M.validate(self)
       fail("settings", row, "%s cannot be %s", row[1], tostring(row[2]))
     end
   end
+  for _, row in ipairs(r.databases) do
+    if type(row[1]) ~= "string" or row[1]:sub(1, 1) == "." or RESERVED[lower(row[1])] then
+      fail("databases", row, "a database needs a name, not reserved nor starting with '.'")
+    elseif row[2] ~= "create" then
+      fail(
+        "databases",
+        row,
+        "the origin of database %s is create, not %s",
+        row[1],
+        tostring(row[2])
+      )
+    elseif self.unit.kind == "file" then
+      fail("databases", row, "a single file has no databases besides main: %s", row[1])
+    end
+  end
   for _, row in ipairs(r.constraints) do
     if row[4] ~= "c" then
       fail("constraints", row, "the type of a constraint is c (CHECK), not %s", tostring(row[4]))
@@ -386,11 +450,7 @@ function M.open(realm, path, opts)
       settle(self)
     end
     self.unit.meta_exists = what ~= nil and fs.exists(self.unit.meta) == "directory"
-    local files, subdirs = scan(self, path, "main", true)
-    self.dirs.main = { name = "main", path = path, files = files }
-    for _, d in ipairs(subdirs) do
-      mount(self, d, join(path, d))
-    end
+    discover(self)
   elseif ext and storage.format(ext) then
     if what == nil and self.readonly then
       E.raise("CANTOPEN", "unable to open %s: no such file", path)
@@ -421,7 +481,20 @@ function M.open(realm, path, opts)
     )
   end
   load_catalog(self)
+  mount_recorded(self)
+  if self.unit.kind == "dir" and fs.capabilities().listdir then
+    commit.clean_supers(fs, self.unit) -- a super-journal no unit journal names any more
+  end
   self.isolation = self:default_isolation()
+  self.attach_opts = {
+    fs = function()
+      return fs
+    end,
+    format = opts.format,
+    busy_timeout = opts.busy_timeout,
+    three_phase = opts.three_phase,
+    readonly = opts.readonly,
+  }
   return self
 end
 
@@ -451,7 +524,7 @@ function Dbs:database(name)
   end
   if self.unit.kind == "dir" and name:sub(1, 1) ~= "." and not RESERVED[l] then
     local path = join(self.unit.root, name)
-    if self.fs.exists(path) == "directory" then
+    if self.fs.exists(path) == "directory" and not self.pending.rmdirs[path] then
       mount(self, name, path)
       return l
     end
@@ -479,10 +552,30 @@ function Dbs:use(name)
 end
 
 ---A number that changes whenever a plan made before may be wrong now: a store read again
----or dropped, a definition changed, USE (prepared statements plan again then).
----@return integer
+---or dropped, a definition changed, USE, ATTACH (prepared statements plan again then);
+---with databases attached, a string of every unit's.
+---@return integer|string
 function Dbs:generation()
-  return (self.gen or 0) * 65536 + (self.catalog.gen or 0)
+  local g = (self.gen or 0) * 65536 + (self.catalog.gen or 0)
+  if #self.attached == 0 then
+    return g
+  end
+  local parts = { g }
+  for i, a in ipairs(self.attached) do
+    parts[i + 1] = a.dbs:generation()
+  end
+  return table.concat(parts, "/")
+end
+
+---The unit a database is in, and its name there: an attached database is its unit's main.
+---@param schema string a database's name as Dbs:database gives it
+---@return table dbs, string schema
+function Dbs:unit_of(schema)
+  local a = self.by_attached[schema]
+  if a then
+    return a.dbs, "main"
+  end
+  return self, schema
 end
 
 -- The file of a table, if it has one on disk.
@@ -519,6 +612,10 @@ end
 function Dbs:exists(schema, name)
   if schema == "flatql" then
     return catalog.system_def(name) ~= nil
+  end
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:exists(sc, name)
   end
   if self.catalog:def(schema, name) then
     return true
@@ -574,6 +671,7 @@ local function load(self, sc, name, def)
     local st = storage.load_fast(text, assert(storage.format(f.ext)), load_opts)
     st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)
     st.load_opts = load_opts
+    st.owner = self
     return with_indexes(self, st, st.def)
   elseif def then
     local info = self.dirs[sc]
@@ -585,10 +683,41 @@ local function load(self, sc, name, def)
       def,
       { file = path, format_name = FORMAT_NAME[ext], options = def.format_options }
     )
-    st.ext, st.stamp = ext, stamp(self.fs, path)
+    st.ext, st.stamp, st.owner = ext, stamp(self.fs, path), self
     return with_indexes(self, st, def)
   end
   return nil
+end
+
+-- A table of one of this unit's databases: its definition and store (none for a view),
+-- and whether there is one.
+local function lookup(self, sc, name)
+  local def = self.catalog:def(sc, name)
+  self.touched = true -- read in this transaction (DETACH: database is locked)
+  if def and def.view then
+    return def, nil, true -- the planner plans its query
+  end
+  local key = sc .. "\0" .. lower(name)
+  local st = self.stores[key]
+  if st and not def and not st.file then
+    self.stores[key] = nil -- a table without a file whose CREATE was undone
+    self.gen = (self.gen or 0) + 1
+    st = nil
+  end
+  if st and def and st.def ~= def then
+    with_indexes(self, st, def) -- the definition was derived again after a DDL
+    self.gen = (self.gen or 0) + 1
+  elseif not st then
+    st = load(self, sc, name, def)
+    self.stores[key] = st
+  end
+  if st then
+    if st.file then
+      self.reads[st] = true
+    end
+    return st.def, st, true
+  end
+  return nil, nil, false
 end
 
 ---The table a name means: its schema, definition and store (none for a view). With no
@@ -619,29 +748,11 @@ function Dbs:find(schema, name)
         return sc, def, { def = def, rows = self.catalog.rows[def.name], idx = {}, readonly = true }
       end
     else
-      local def = self.catalog:def(sc, name)
-      if def and def.view then
-        return sc, def, nil -- the planner plans its query
-      end
-      local key = sc .. "\0" .. lower(name)
-      local st = self.stores[key]
-      if st and not def and not st.file then
-        self.stores[key] = nil -- a table without a file whose CREATE was undone
-        self.gen = (self.gen or 0) + 1
-        st = nil
-      end
-      if st and def and st.def ~= def then
-        with_indexes(self, st, def) -- the definition was derived again after a DDL
-        self.gen = (self.gen or 0) + 1
-      elseif not st then
-        st = load(self, sc, name, def)
-        self.stores[key] = st
-      end
-      if st then
-        if st.file then
-          self.reads[st] = true
-        end
-        return sc, st.def, st
+      local d, inner = self:unit_of(sc)
+      local def, st, found = lookup(d, inner, name)
+      if found then
+        ---@cast def -nil
+        return sc, def, st
       end
     end
   end
@@ -654,6 +765,10 @@ end
 
 ---A table's file (for CREATE TABLE adopting it, design 7.5): { name, path, ext } or nil.
 function Dbs:data_file(schema, name)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:data_file(sc, name)
+  end
   if self.unit.kind == "memory" or schema == "temp" then
     return nil
   end
@@ -677,6 +792,11 @@ end
 
 ---Forget a table's rows (DROP TABLE): its file goes at the commit; returns the undo.
 function Dbs:drop_store(schema, name)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    d.touched = true
+    return d:drop_store(sc, name)
+  end
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   local info = self.dirs[schema]
@@ -710,6 +830,10 @@ end
 ---Forget the loaded rows of a table (they are read again, under a new definition); returns
 ---the undo.
 function Dbs:drop_cached(schema, name)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:drop_cached(sc, name)
+  end
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   self.stores[key] = nil
@@ -723,17 +847,309 @@ end
 ---A store of a file changed: it is written at the commit.
 function Dbs:touch(st)
   if st.file then
-    self.dirty[st] = true
+    local d = st.owner or self
+    d.dirty[st] = true
+    d.touched = true
   end
 end
 
 ---Whether writes to a schema are refused (a read-only handle; temp always takes them).
 function Dbs:readonly_schema(schema)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:readonly_schema(sc)
+  end
   return self.readonly and schema ~= "temp"
 end
 
 local function dir_of(path)
   return path:match("^(.*)[/\\][^/\\]+$") or "."
+end
+
+-- Databases: CREATE / DROP DATABASE, ATTACH / DETACH (design 7.4) ----------------------
+
+local function remove_name(self, key)
+  for i, n in ipairs(self.names) do
+    if n == key then
+      table.remove(self.names, i)
+      return i
+    end
+  end
+end
+
+local function single_file(self, what)
+  if self.unit.kind == "file" then
+    E.raise(
+      "ERROR",
+      "%s needs a directory: %s is a single file (ATTACH another database instead)",
+      what,
+      self.unit.file
+    )
+  end
+end
+
+---CREATE DATABASE (design 7.4): the database exists now, its directory is made at the
+---commit; recorded in flatql.databases. A subdirectory already there and not recorded is
+---recorded. Returns the undo, or nil when if_not_exists found it.
+---@param name string
+---@param if_not_exists boolean?
+---@return fun()?
+function Dbs:create_database(name, if_not_exists)
+  single_file(self, "CREATE DATABASE")
+  local key = lower(name)
+  if name:sub(1, 1) == "." then
+    E.raise("ERROR", "a database name may not start with '.': %s", name)
+  elseif RESERVED[key] then
+    E.raise("ERROR", "%s is a reserved database name", name)
+  end
+  local existing = self:database(name)
+  local info = existing and self.dirs[existing]
+  local adopt = info and info.origin == "subdir" -- a directory nobody recorded
+  if existing and not adopt then
+    if if_not_exists then
+      return nil
+    end
+    E.raise("ERROR", "database %s already exists", name)
+  end
+  local undo_catalog = self.catalog:add_database(name)
+  if self.unit.kind == "memory" then
+    self.names[#self.names + 1] = key
+    return function()
+      remove_name(self, key)
+      undo_catalog()
+    end
+  end
+  if adopt then
+    info.origin = "create"
+    return function()
+      info.origin = "subdir"
+      undo_catalog()
+    end
+  end
+  local path = join(self.unit.root, name)
+  local dropped = self.pending.rmdirs[path]
+  if dropped then
+    self.pending.rmdirs[path] = nil -- dropped and made again: the directory stays
+  elseif self.fs.exists(path) ~= "directory" then
+    if not self.fs.capabilities().mkdir then
+      E.raise(
+        "ERROR",
+        "cannot create the directory %s with the %s backend: create it, or pass opts.mkdir",
+        path,
+        self.fs.name
+      )
+    end
+    self.pending.mkdirs[path] = true
+  end
+  self.dirs[key] = { name = name, path = path, files = {}, origin = "create" }
+  self.names[#self.names + 1] = key
+  self.gen = (self.gen or 0) + 1
+  return function()
+    self.dirs[key] = nil
+    remove_name(self, key)
+    self.pending.mkdirs[path] = nil
+    self.pending.rmdirs[path] = dropped
+    self.gen = (self.gen or 0) + 1
+    undo_catalog()
+  end
+end
+
+-- What a directory holds that is not a table's file (DROP DATABASE refuses to remove it):
+-- subdirectories and other files; flatql's own hidden files do not count.
+local function strangers(self, path)
+  local out = {}
+  if not self.fs.capabilities().listdir then
+    return out -- cannot tell (stdlib): what is left keeps the directory, set aside
+  end
+  local names = self.fs.listdir(path) or {}
+  table.sort(names)
+  for _, n in ipairs(names) do
+    if n:sub(1, 1) ~= "." then
+      local ext = n:match("%.([^.]+)$")
+      if self.fs.exists(join(path, n)) == "directory" or not (ext and storage.format(ext)) then
+        out[#out + 1] = n
+      end
+    end
+  end
+  return out
+end
+M.strangers = strangers
+
+---DROP DATABASE (design 7.4): its tables and records go now, its files and directory at
+---the commit. Refused for main, temp, flatql, an attached database, and a directory
+---holding files that are not tables'. Returns the undo, or nil when if_exists found none.
+---@param name string
+---@param if_exists boolean?
+---@return fun()?
+function Dbs:drop_database(name, if_exists)
+  single_file(self, "DROP DATABASE")
+  local found = self:database(name)
+  if not found then
+    if if_exists then
+      return nil
+    end
+    E.raise("ERROR", "no such database: %s", name)
+  end
+  local key = tostring(found)
+  if RESERVED[key] then
+    E.raise("ERROR", "cannot drop database %s", name)
+  elseif self.by_attached[key] then
+    E.raise("ERROR", "cannot drop database %s: it is attached (DETACH it)", name)
+  end
+  local info = self.dirs[key]
+  if info then
+    local odd = strangers(self, info.path)
+    if #odd > 0 then
+      E.raise(
+        "ERROR",
+        "cannot drop database %s: its directory holds %s, which %s not a table's file",
+        name,
+        table.concat(odd, ", "),
+        #odd == 1 and "is" or "are"
+      )
+    end
+  end
+  local undos = {}
+  local seen = {}
+  local function drop(t)
+    if not seen[lower(t)] then
+      seen[lower(t)] = true
+      undos[#undos + 1] = self:drop_store(key, t)
+    end
+  end
+  for _, t in ipairs(self.catalog:tables(key)) do
+    drop(t)
+  end
+  if info then
+    local files = {}
+    for _, f in pairs(info.files) do
+      files[#files + 1] = f.name
+    end
+    table.sort(files)
+    for _, t in ipairs(files) do
+      drop(t)
+    end
+  end
+  undos[#undos + 1] = self.catalog:remove_database(key)
+  local at = remove_name(self, key)
+  local current = self.current
+  if current == key then
+    self.current = "main"
+  end
+  local made
+  if info then
+    self.dirs[key] = nil
+    made = self.pending.mkdirs[info.path]
+    if made then
+      self.pending.mkdirs[info.path] = nil -- made in this transaction: nothing to remove
+    else
+      self.pending.rmdirs[info.path] = {
+        aside = join(self.unit.root, "." .. info.name .. ".flatql-dropped"),
+      }
+    end
+  end
+  self.gen = (self.gen or 0) + 1
+  return function()
+    if info then
+      self.dirs[key] = info
+      self.pending.rmdirs[info.path] = nil
+      self.pending.mkdirs[info.path] = made
+    end
+    table.insert(self.names, at or #self.names + 1, key)
+    self.current = current
+    self.gen = (self.gen or 0) + 1
+    for i = #undos, 1, -1 do
+      undos[i]()
+    end
+  end
+end
+
+---ATTACH path AS name (attach.c): another unit, a directory or a file that exists, or
+---:memory:; its main becomes the database name until DETACH. Not undone by a rollback
+---(as SQLite). The transaction running goes on in it too.
+---@param path string
+---@param name string
+function Dbs:attach(path, name)
+  local key = lower(name)
+  if name:sub(1, 1) == "." or RESERVED[key] or self:database(name) then
+    E.raise("ERROR", "database %s is already in use", name)
+  elseif #self.attached >= MAX_ATTACHED then
+    E.raise("ERROR", "too many attached databases - max %d", MAX_ATTACHED)
+  end
+  local o = self.attach_opts or {}
+  local child
+  if path == ":memory:" then
+    child = M.new(self.realm, o)
+  else
+    local fs = o.fs and o.fs()
+    if not fs then
+      E.raise("ERROR", "unable to open database: %s (no file system backend)", path)
+    end
+    local what = fs.exists(path)
+    if not what then
+      E.raise("CANTOPEN", "unable to open database: %s", path)
+    end
+    local ok, res = pcall(M.open, self.realm, path, {
+      fs = fs,
+      readonly = o.readonly,
+      format = o.format,
+      busy_timeout = self.busy_timeout,
+      three_phase = o.three_phase,
+    })
+    if not ok then
+      if E.is(res) and res.code == "CANTOPEN" then
+        E.raise("CANTOPEN", "unable to open database: %s", path)
+      end
+      error(res, 0)
+    end
+    child = res
+  end
+  child.attached_as = name
+  local entry = { name = name, key = key, path = path, dbs = child }
+  self.attached[#self.attached + 1] = entry
+  self.by_attached[key] = entry
+  self.names[#self.names + 1] = key
+  self.gen = (self.gen or 0) + 1
+  -- In the transaction running now (the ATTACH statement's own at least).
+  child:begin(self.isolation)
+end
+
+---DETACH name (attach.c:325): not main, temp, flatql nor a subdirectory; not a database
+---this transaction read or wrote (database x is locked).
+---@param name string
+---@param in_transaction boolean
+function Dbs:detach(name, in_transaction)
+  local key = lower(name)
+  local a = self.by_attached[key]
+  if not a then
+    -- SQLite: main cannot be detached, temp is no attached database. A subdirectory and
+    -- flatql cannot be either.
+    if key ~= "temp" and self:database(name) then
+      E.raise("ERROR", "cannot detach database %s", name)
+    end
+    E.raise("ERROR", "no such database: %s", name)
+  end
+  if in_transaction and a.dbs.touched then
+    E.raise("ERROR", "database %s is locked", name)
+  end
+  a.dbs:finish()
+  for i, e in ipairs(self.attached) do
+    if e == a then
+      table.remove(self.attached, i)
+      break
+    end
+  end
+  self.by_attached[key] = nil
+  remove_name(self, key)
+  if self.current == key then
+    self.current = "main"
+  end
+  self.gen = (self.gen or 0) + 1
+end
+
+---The attached databases: { name, key, path, dbs } in ATTACH order.
+function Dbs:attachments()
+  return self.attached
 end
 
 -- Transactions -------------------------------------------------------------------------
@@ -810,7 +1226,11 @@ end
 ---@param mode string?
 function Dbs:begin(level, mode)
   self.reads = {}
+  self.touched = nil
   self.isolation = level or self:default_isolation()
+  for _, a in ipairs(self.attached) do
+    a.dbs:begin(self.isolation, mode) -- every unit at the session's level
+  end
   if self.unit.kind == "memory" then
     return
   end
@@ -833,6 +1253,9 @@ end
 ---transaction's first read, RESERVED before its first write (design 7.10.3).
 ---@param write boolean
 function Dbs:access(write)
+  for _, a in ipairs(self.attached) do
+    a.dbs:access(write)
+  end
   if self.need_access then
     self.need_access = nil
     take(self, "shared")
@@ -855,9 +1278,13 @@ end
 
 ---The transaction ended (committed or rolled back): its locks go.
 function Dbs:finish()
-  self.need_access = nil
+  for _, a in ipairs(self.attached) do
+    a.dbs:finish()
+  end
+  self.need_access, self.touched = nil, nil
   -- Committed, or rolled back (the undo put the rows back; what was to be written is not).
-  self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
+  self.dirty, self.catalog.changed = {}, false
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
   if self.held then
     self.held = nil
     self.fs.unlock(commit.paths(self.unit).lock)
@@ -867,12 +1294,26 @@ end
 ---A statement starts inside a transaction: READ COMMITTED reads what is committed now,
 ---except the tables this transaction changed.
 function Dbs:statement()
+  for _, a in ipairs(self.attached) do
+    a.dbs:statement()
+  end
   if self.unit.kind == "memory" or self.isolation ~= "read_committed" then
     return
   end
-  local pending = next(self.dirty) ~= nil or self.catalog.changed or next(self.pending.removes)
+  local pending = next(self.dirty) ~= nil
+    or self.catalog.changed
+    or next(self.pending.removes)
+    or next(self.pending.mkdirs)
+    or next(self.pending.rmdirs)
   if not pending then
-    self:begin(self.isolation)
+    -- Begin again, this unit only (the attached ones did above).
+    local attached = self.attached
+    self.attached = {}
+    local ok, err = pcall(self.begin, self, self.isolation)
+    self.attached = attached
+    if not ok then
+      error(err, 0)
+    end
     return
   end
   for key, st in pairs(self.stores) do
@@ -883,17 +1324,19 @@ function Dbs:statement()
   end
 end
 
----Write what the transaction changed (design 7.8, commit.lua): the changed table files and
----system tables, the dropped tables' files removed; checked against what the transaction
----read (REPEATABLE READ: all it read; READ COMMITTED: what it writes). Raises IOERR,
----BUSY, BUSY_SNAPSHOT.
-function Dbs:commit()
+-- What a unit's commit writes (commit.commit's plan), or nil when nothing: the changed
+-- table files and system tables, dropped tables' files and databases' directories, new
+-- databases' directories; and what must still be on disk (REPEATABLE READ: all the
+-- transaction read; READ COMMITTED and SERIALIZABLE: what it writes).
+local function plan_of(self)
   local reads = self.reads
   self.reads = {}
+  local pending = self.pending
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
   if self.unit.kind == "memory" or self.readonly then
     -- Nothing to write: memory, or temp (all a read-only handle can change).
-    self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
-    return
+    self.dirty, self.catalog.changed = {}, false
+    return nil
   end
   local writes, expect = {}, {}
   if self.catalog.changed then
@@ -913,16 +1356,27 @@ function Dbs:commit()
     return a.path < b.path
   end)
   local removes = {}
-  for path, text in pairs(self.pending.removes) do
+  for path, text in pairs(pending.removes) do
     removes[#removes + 1] = path
     expect[path] = text
   end
   table.sort(removes)
-  self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
-  if #writes == 0 and #removes == 0 then
-    return
+  local rmdirs = {}
+  for path, d in pairs(pending.rmdirs) do
+    rmdirs[#rmdirs + 1] = { path = path, aside = d.aside }
   end
+  table.sort(rmdirs, function(a, b)
+    return a.path < b.path
+  end)
+  self.dirty, self.catalog.changed = {}, false
   local mkdirs, seen = {}, {}
+  for path in pairs(pending.mkdirs) do
+    seen[path] = true
+    mkdirs[#mkdirs + 1] = path
+  end
+  if #writes == 0 and #removes == 0 and #rmdirs == 0 and #mkdirs == 0 then
+    return nil
+  end
   for _, w in ipairs(writes) do
     w.text = storage.text(w.st)
     if expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
@@ -935,7 +1389,7 @@ function Dbs:commit()
     end
   end
   table.sort(mkdirs, function(a, b)
-    return #a < #b
+    return #a < #b or (#a == #b and a < b)
   end)
   if self.isolation == "repeatable_read" then
     for st in pairs(reads) do
@@ -950,24 +1404,58 @@ function Dbs:commit()
       end
     end
   end
-  commit.commit(
-    self.fs,
-    self.unit,
-    { writes = writes, removes = removes, expect = expect, mkdirs = mkdirs },
-    { busy_timeout = self.busy_timeout, three_phase = self.three_phase }
-  )
-  -- The stores now stand for their files, CSTs and all (design 14.3).
-  for _, w in ipairs(writes) do
+  return { writes = writes, removes = removes, expect = expect, mkdirs = mkdirs, rmdirs = rmdirs }
+end
+
+-- After the commit: the stores now stand for their files, CSTs and all (design 14.3).
+local function committed(self, plan)
+  for _, w in ipairs(plan.writes) do
     w.st.new, w.st.source, w.st.stamp = nil, w.text, stamp(self.fs, w.path)
   end
   self.unit.exists = true
   self.unit.meta_exists = self.unit.meta_exists or self.fs.exists(self.unit.meta) == "directory"
 end
 
+---Write what the transaction changed (design 7.8, commit.lua), in every unit it changed:
+---one unit commits alone, two or more through a super-journal (commit.commit_all). Raises
+---IOERR, BUSY, BUSY_SNAPSHOT.
+function Dbs:commit()
+  local units = {}
+  local function add(d)
+    local plan = plan_of(d)
+    if plan then
+      units[#units + 1] = { dbs = d, unit = d.unit, plan = plan }
+    end
+  end
+  add(self)
+  for _, a in ipairs(self.attached) do
+    add(a.dbs)
+  end
+  if #units == 0 then
+    return
+  end
+  local opts = { busy_timeout = self.busy_timeout, three_phase = self.three_phase }
+  if #units == 1 then
+    local u = units[1]
+    commit.commit(u.dbs.fs, u.unit, u.plan, {
+      busy_timeout = self.busy_timeout,
+      three_phase = u.dbs.three_phase,
+    })
+  else
+    commit.commit_all(units[1].dbs.fs, units, opts)
+  end
+  for _, u in ipairs(units) do
+    committed(u.dbs, u.plan)
+  end
+end
+
 ---After a failed commit, or when the files changed under the session: read them again
 ---(finishing or waiting for another process's commit first). On a failure the session
 ---stays stale and the next transaction tries again.
 function Dbs:invalidate()
+  for _, a in ipairs(self.attached) do
+    a.dbs:invalidate()
+  end
   if self.unit.kind == "memory" then
     return
   end
@@ -978,15 +1466,20 @@ function Dbs:invalidate()
       self.gen = (self.gen or 0) + 1
     end
   end
-  self.dirty, self.pending.removes, self.reads = {}, {}, {}
+  self.dirty, self.reads = {}, {}
+  self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
   settle(self)
-  for _, info in pairs(self.dirs) do
-    if not info.single then
-      info.files = scan(self, info.path, info.name, false)
-    end
-  end
   self.unit.meta_exists = self.fs.exists(self.unit.meta) == "directory"
+  if self.unit.kind == "dir" then
+    discover(self) -- databases made or dropped by another process
+  end
   load_catalog(self)
+  mount_recorded(self)
+  name_attached(self)
+  if not self:database(self.current) then
+    self.current = "main"
+  end
+  self.gen = (self.gen or 0) + 1
   self.stale = false
 end
 

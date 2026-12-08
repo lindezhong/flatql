@@ -80,6 +80,9 @@ describe("parser", function()
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",
         "USE sales",
+        "CREATE DATABASE sales; CREATE DATABASE IF NOT EXISTS 'x y'",
+        "DROP DATABASE sales; DROP DATABASE IF EXISTS x",
+        "ATTACH DATABASE '/data/a' AS a; ATTACH ? AS \"b c\"; DETACH a; DETACH DATABASE b",
         "SELECT * FROM a, b ON a.x = b.x JOIN c USING (x, y) CROSS JOIN d AS dd",
         "SELECT * FROM a AS x LEFT JOIN b y ON x.k = y.k NATURAL RIGHT OUTER JOIN c",
         "SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)",
@@ -170,12 +173,10 @@ describe("parser", function()
         "WITH (common table expressions) is not supported yet (phase 3)",
       },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
-      { "CREATE DATABASE sales", "CREATE DATABASE is not supported yet (phase 2)" },
       { "CREATE EXTENSION x", "extensions is not supported yet (phase 2b)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
       { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },
-      { "ATTACH 'x' AS y", "ATTACH is not supported yet (phase 2)" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

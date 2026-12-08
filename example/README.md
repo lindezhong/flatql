@@ -36,5 +36,6 @@ with the phase that brings it.
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
+| [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |
 | [joins](joins/) | joins across JSON, CSV and YAML tables (`INNER`, `LEFT`, `FULL`, `USING`, `NATURAL`), subqueries, `UNION`, `VALUES`, views, `CHECK` | 2 |
 | extensions | functions, formats and versions from an extension | 2 |

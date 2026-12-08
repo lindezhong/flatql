@@ -32,6 +32,10 @@ UPDATE [db.]table [[AS] alias] SET column = expr, ... [WHERE ...]
 DELETE FROM [db.]table [[AS] alias] [WHERE ...]
 
 USE database
+CREATE DATABASE [IF NOT EXISTS] name
+DROP DATABASE [IF EXISTS] name
+ATTACH [DATABASE] expr AS name
+DETACH [DATABASE] name
 
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]
@@ -242,9 +246,12 @@ accepted and changes nothing).
   fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
+- **Databases**: `CREATE DATABASE`, `DROP DATABASE` and `USE` are flatql's (MySQL's
+  words). An unqualified table name is looked for in `temp` and the current database, not
+  in every attached one as SQLite does ([Databases](databases.md#a-directory)).
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), `ATTACH`, foreign keys, `CREATE INDEX`, window
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, window
 functions, CTEs, upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and
 refused with `UNSUPPORTED`, the message naming the phase that brings them.

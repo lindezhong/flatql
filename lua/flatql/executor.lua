@@ -314,11 +314,12 @@ local create_schema
 local function run_create_table(session, s)
   local dbs = session.dbs
   local schema = create_schema(session, s, "table")
-  local unit = dbs.unit
-  if unit.kind == "file" and schema == "main" and s.name:lower() ~= unit.table:lower() then
+  local d, sc = dbs:unit_of(schema) -- an attached database is its unit's main
+  local unit = d.unit
+  if unit.kind == "file" and sc == "main" and s.name:lower() ~= unit.table:lower() then
     E.raise("ERROR", "a database of one file has one table: %s", unit.table)
   end
-  local old = dbs.catalog:def(schema, s.name)
+  local old = d.catalog:def(sc, s.name)
   if old then
     if s.if_not_exists then
       return 0
@@ -334,15 +335,15 @@ local function run_create_table(session, s)
       E.raise("ERROR", "the file %s is %s, not %s", file.file, file.ext, s.using)
     end
     format = file.ext
-  elseif unit.kind ~= "memory" and schema ~= "temp" then
-    format = (s.using or (unit.kind == "file" and dbs.dirs.main.single.ext) or dbs.format):lower()
+  elseif unit.kind ~= "memory" and sc ~= "temp" then
+    format = (s.using or (unit.kind == "file" and d.dirs.main.single.ext) or d.format):lower()
     if not storage.format(format) then
       E.raise("ERROR", "unknown format %s (json, jsonc, csv, yaml, yml)", s.using)
     end
-    local info = dbs.dirs[schema]
+    local info = d.dirs[sc]
     local path = info.single and info.single.path
       or databases.join(info.path, s.name .. "." .. format)
-    if dbs.fs.exists(path) and dbs.pending.removes[path] == nil then
+    if d.fs.exists(path) and d.pending.removes[path] == nil then
       E.raise("ERROR", "the file %s already exists", path)
     end
   end
@@ -373,16 +374,16 @@ local function run_create_table(session, s)
       end
     end
   end
-  session.journal:push(dbs.catalog:add_table(schema, s, format))
+  session.journal:push(d.catalog:add_table(sc, s, format))
   -- CHECKs name the table's columns, hold no subquery or parameter.
-  planner.checks(session, assert(dbs.catalog:def(schema, s.name)), s.checks)
+  planner.checks(session, assert(d.catalog:def(sc, s.name)), s.checks)
   if file then
     -- Read the adopted file under its new declaration now: data that does not fit fails
     -- this statement, CHECKs too.
     local undo = dbs:drop_cached(schema, s.name)
     session.journal:push(undo)
-    local _, d, st = dbs:find(schema, s.name)
-    local checks = planner.checks(session, d)
+    local _, adopted, st = dbs:find(schema, s.name)
+    local checks = planner.checks(session, adopted)
     if checks then
       for _, row in ipairs(st.rows) do
         checks(row)
@@ -447,21 +448,22 @@ end
 local function run_create_view(session, s)
   local dbs = session.dbs
   local schema = create_schema(session, s, "view")
-  local unit = dbs.unit
-  if unit.kind == "file" and schema == "main" then
+  local d, sc = dbs:unit_of(schema)
+  local unit = d.unit
+  if unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "a database of one file has one table: %s", unit.table)
   end
   if dbs:exists(schema, s.name) then
     if s.if_not_exists then
       return 0
     end
-    local old = dbs.catalog:def(schema, s.name)
+    local old = d.catalog:def(sc, s.name)
     E.raise("ERROR", "%s %s already exists", old and old.view and "view" or "table", s.name)
   end
   if schema ~= "temp" then
     check_view_tables(session, s.select, schema, s.name, {})
   end
-  session.journal:push(dbs.catalog:add_view(schema, s))
+  session.journal:push(d.catalog:add_view(sc, s))
   return 0
 end
 
@@ -474,14 +476,15 @@ local function run_drop_view(session, s)
     schemas = { "temp", dbs.current }
   end
   for _, schema in ipairs(schemas) do
-    local def = dbs.catalog:def(schema, s.name)
+    local d, sc = dbs:unit_of(schema)
+    local def = d.catalog:def(sc, s.name)
     if def and not def.view then
       E.raise("ERROR", "use DROP TABLE to delete table %s", def.name)
     elseif def then
       if dbs:readonly_schema(schema) then
         E.raise("READONLY", "attempt to write a readonly database")
       end
-      session.journal:push(dbs.catalog:remove_table(schema, def.name))
+      session.journal:push(d.catalog:remove_table(sc, def.name))
       return 0
     end
   end
@@ -506,15 +509,55 @@ local function run_drop_table(session, s)
     E.raise("ERROR", "table %s.%s may not be dropped", schema, def.name)
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
-  elseif dbs.unit.kind == "file" and schema == "main" then
+  end
+  local d, sc = dbs:unit_of(schema)
+  if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
   local undo_rows = dbs:drop_store(schema, def.name)
-  local undo_catalog = dbs.catalog:remove_table(schema, def.name)
+  local undo_catalog = d.catalog:remove_table(sc, def.name)
   session.journal:push(function()
     undo_catalog()
     undo_rows()
   end)
+  return 0
+end
+
+-- Databases (design 7.4) ----------------------------------------------------------------
+
+local function writable_unit(session)
+  if session.dbs.readonly then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+end
+
+local function run_create_database(session, s)
+  writable_unit(session)
+  local undo = session.dbs:create_database(s.name, s.if_not_exists)
+  if undo then
+    session.journal:push(undo)
+  end
+  return 0
+end
+
+local function run_drop_database(session, s)
+  writable_unit(session)
+  local undo = session.dbs:drop_database(s.name, s.if_exists)
+  if undo then
+    session.journal:push(undo)
+  end
+  return 0
+end
+
+-- ATTACH: the file is an expression (attach.c), a parameter often.
+local function run_attach(session, s, param)
+  local cx = planner.context(session, nil, param)
+  local v = planner.compile(s.file, cx).f({})
+  if v == NULL or type(v) == "table" and not T.is_real(v) then
+    E.raise("ERROR", "unable to open database: the file name must be text")
+  end
+  local path = T.is_real(v) and T.format_real(v.n) or tostring(v)
+  session.dbs:attach(path, s.name)
   return 0
 end
 
@@ -687,6 +730,9 @@ local function run_pragma(session, s)
       end
       ---@cast n number
       dbs.busy_timeout = n > 0 and math.floor(n) or 0
+      for _, a in ipairs(dbs:attachments()) do
+        a.dbs.busy_timeout = dbs.busy_timeout
+      end
     end
     return { names = { "timeout" }, rows = { { dbs.busy_timeout or 0 } } }
   elseif name == "foreign_keys" then
@@ -749,6 +795,8 @@ local WRITES = {
   drop_table = true,
   create_view = true,
   drop_view = true,
+  create_database = true,
+  drop_database = true,
 }
 
 -- Where a statement's error happened, when the error does not say.
@@ -829,6 +877,15 @@ function M.run(session, s, param, cache)
       return run_pragma(session, s)
     elseif k == "use" then
       dbs:use(s.name)
+      return { changes = 0 }
+    elseif k == "create_database" then
+      return { changes = run_create_database(session, s) }
+    elseif k == "drop_database" then
+      return { changes = run_drop_database(session, s) }
+    elseif k == "attach" then
+      return { changes = run_attach(session, s, param) }
+    elseif k == "detach" then
+      dbs:detach(s.name, not autocommit)
       return { changes = 0 }
     end
     error("unknown statement " .. tostring(k))

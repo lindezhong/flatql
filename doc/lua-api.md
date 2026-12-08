@@ -134,7 +134,9 @@ most that many times. Its changes reach the files when the outermost transaction
 
 `db:use(name)` makes a database the current one, as `USE name`; `db:current()` gives its
 name. A `:memory:` handle has `main`, `temp` (`CREATE TEMP TABLE`) and `flatql`, the
-metadata (`SELECT * FROM flatql.columns`).
+metadata (`SELECT * FROM flatql.columns`). `CREATE DATABASE`, `ATTACH` and `DETACH` are SQL
+statements ([Databases](databases.md)); a `:memory:` handle can attach a directory or a
+file, and a transaction writing to several commits them together.
 
 ## Errors
 

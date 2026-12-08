@@ -32,6 +32,9 @@
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
 --   { kind = "set_isolation", scope = "transaction" | "session", isolation }
 --   { kind = "pragma", schema?, name, value? }
+--   { kind = "attach", file (an expression), name }   { kind = "detach", name }
+--   { kind = "create_database", name, if_not_exists }
+--   { kind = "drop_database", name, if_exists }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -91,8 +94,6 @@ local LIKE_KW = { LIKE = true, GLOB = true, REGEXP = true, MATCH = true }
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
   WITH = { "WITH (common table expressions)", 3 },
-  ATTACH = { "ATTACH", 2 },
-  DETACH = { "DETACH", 2 },
   ALTER = { "ALTER TABLE", 3 },
   VACUUM = { "VACUUM", 3 },
   REINDEX = { "REINDEX", 3 },
@@ -1176,7 +1177,15 @@ function M.parse(sql, file)
     elseif is_kw("TRIGGER") then
       later(t, "triggers", 3)
     elseif is_kw("DATABASE") then
-      later(t, "CREATE DATABASE", 2)
+      i = i + 1
+      local s = { kind = "create_database" }
+      if accept_kw("IF") then
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        s.if_not_exists = true
+      end
+      s.name = (name(true))
+      return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
       later(t, "extensions", "2b")
     end
@@ -1209,7 +1218,14 @@ function M.parse(sql, file)
     elseif is_kw("TRIGGER") then
       later(t, "triggers", 3)
     elseif is_kw("DATABASE") then
-      later(t, "DROP DATABASE", 2)
+      i = i + 1
+      local s = { kind = "drop_database" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.name = (name(true))
+      return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
       later(t, "extensions", "2b")
     end
@@ -1386,6 +1402,18 @@ function M.parse(sql, file)
         or kw == "PRAGMA"
       then
         return parse_transaction(kw)
+      elseif kw == "ATTACH" then
+        -- attach.c: ATTACH [DATABASE] expr AS name (the name a name or a string).
+        i = i + 1
+        accept_kw("DATABASE")
+        local s = { kind = "attach", file = parse_expr() }
+        expect_kw("AS")
+        s.name = (name(true))
+        return s
+      elseif kw == "DETACH" then
+        i = i + 1
+        accept_kw("DATABASE")
+        return { kind = "detach", name = (name(true)) }
       elseif LATER_STATEMENTS[kw] then
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       end
@@ -1716,6 +1744,14 @@ function M.dump(s)
     lines[1] = ("(%s %s"):format(k:gsub("_", "-"), s.name)
   elseif k == "set_isolation" then
     lines[1] = ("(set-isolation %s %s"):format(s.scope, s.isolation)
+  elseif k == "attach" then
+    lines[1] = ("(attach %s %s"):format(dump_expr(s.file), s.name)
+  elseif k == "detach" then
+    lines[1] = "(detach " .. s.name
+  elseif k == "create_database" then
+    lines[1] = "(create-database" .. (s.if_not_exists and " if-not-exists" or "") .. " " .. s.name
+  elseif k == "drop_database" then
+    lines[1] = "(drop-database" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
   elseif k == "pragma" then
     lines[1] = "(pragma "
       .. q(s.schema, s.name)

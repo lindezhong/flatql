@@ -61,6 +61,7 @@ local TABLES = {
   ".flatql/index_columns.json",
   ".flatql/constraints.json",
   ".flatql/settings.json",
+  ".flatql/databases.json",
 }
 local INTERNAL = { ".flatql-journal", ".flatql-rollback" }
 for _, t in ipairs(TABLES) do
@@ -241,6 +242,119 @@ for _, backend in ipairs(backends) do
         end
       )
     end
+
+    -- The super-journals left in a directory (none when the backend cannot list).
+    local function supers(dir)
+      local out = {}
+      if base.capabilities().listdir then
+        for _, n in ipairs(base.listdir(dir) or {}) do
+          if n:find("^%.flatql%-super%-") then
+            out[#out + 1] = n
+          end
+        end
+      end
+      return out
+    end
+
+    for _, three in ipairs({ false, true }) do
+      local protocol = three and "three phases" or "rename"
+      it(
+        "commits two units together, wherever it crashes (super-journal, " .. protocol .. ")",
+        function()
+          local a, b = newdir(), newdir()
+          setup(a)
+          write(p(b, "notes.json"), '[\n  {"id": 1, "t": "x"}\n]\n')
+          mkdir(p(b, ".flatql")) -- as restore() makes it: the same file operations each run
+          local function change2(db)
+            assert(db:exec("ATTACH '" .. b .. "' AS b"))
+            db:transaction(function()
+              assert(db:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
+              assert(db:exec("DROP TABLE gone"))
+              assert(db:exec("INSERT INTO b.notes VALUES (2, 'y')"))
+              assert(db:exec("CREATE TABLE b.fresh (id INTEGER PRIMARY KEY, v TEXT)"))
+              assert(db:exec("INSERT INTO b.fresh VALUES (1, 'new')"))
+            end)
+          end
+          local before_a, before_b = snapshot(a), snapshot(b)
+          local counter = crashing(base, math.huge)
+          change2(assert(flatql.open(a, { fs = counter, three_phase = three })))
+          local after_a, after_b = snapshot(a), snapshot(b)
+          assert.is_false(same(before_a, after_a))
+          assert.is_false(same(before_b, after_b))
+          assert.are.same({}, leftovers(a))
+          assert.are.same({}, leftovers(b))
+          assert.are.same({}, supers(a))
+          local n = counter.changes()
+          local seen = { before = 0, after = 0 }
+          for k = 1, n do
+            local da, db_ = newdir(), newdir()
+            restore(da, before_a)
+            restore(db_, before_b)
+            local h = assert(flatql.open(da, { fs = crashing(base, k), three_phase = three }))
+            local err = fails(function()
+              assert(h:exec("ATTACH '" .. db_ .. "' AS b"))
+              h:transaction(function()
+                assert(h:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
+                assert(h:exec("DROP TABLE gone"))
+                assert(h:exec("INSERT INTO b.notes VALUES (2, 'y')"))
+                assert(h:exec("CREATE TABLE b.fresh (id INTEGER PRIMARY KEY, v TEXT)"))
+                assert(h:exec("INSERT INTO b.fresh VALUES (1, 'new')"))
+              end)
+            end)
+            assert(err == CRASH or type(err) == "table", tostring(err))
+            -- Each unit recovers alone, in either order.
+            local first, second = da, db_
+            if k % 2 == 0 then
+              first, second = db_, da
+            end
+            local r1, e1 = reopen(first)
+            assert(r1, e1 and e1.message)
+            local r2, e2 = reopen(second)
+            assert(r2, e2 and e2.message)
+            local now_a, now_b = snapshot(da), snapshot(db_)
+            if same(now_a, before_a) then
+              assert(same(now_b, before_b), "only one unit committed after change " .. k)
+              seen.before = seen.before + 1
+            else
+              assert.are.same(after_a, now_a, "crash after change " .. k)
+              assert.are.same(after_b, now_b, "crash after change " .. k)
+              seen.after = seen.after + 1
+            end
+            assert.are.same({}, leftovers(da), "crash after change " .. k)
+            assert.are.same({}, leftovers(db_), "crash after change " .. k)
+            assert.are.same({}, supers(da), "crash after change " .. k)
+          end
+          assert(seen.before > 0 and seen.after > 0)
+        end
+      )
+    end
+
+    it("undoes every unit of a commit when one unit's 4a fails", function()
+      local a, b = newdir(), newdir()
+      setup(a)
+      write(p(b, "orders.csv"), "id\r\n1\r\n")
+      local before_a, before_b = snapshot(a), snapshot(b)
+      local function held(op, path)
+        return op == "rename" and path == p(b, "orders.csv")
+      end
+      local db =
+        assert(flatql.open(a, { fs = crashing(base, math.huge, held), three_phase = true }))
+      assert(db:exec("ATTACH '" .. b .. "' AS b"))
+      local err = fails(function()
+        db:transaction(function()
+          assert(db:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
+          assert(db:exec("INSERT INTO b.orders VALUES (2)"))
+        end)
+      end)
+      assert.are.equal("BUSY", err.code)
+      assert.is_true(same(before_a, snapshot(a)))
+      assert.is_true(same(before_b, snapshot(b)))
+      assert.are.same({}, leftovers(a))
+      assert.are.same({}, leftovers(b))
+      assert.are.same({}, supers(a))
+      assert.are.same({ "1|a", "2|b" }, all(db, "SELECT * FROM notes"))
+      assert.are.same({ "1" }, all(db, "SELECT * FROM b.orders"))
+    end)
 
     it("undoes a three-phase commit whose 4a fails, and one that crashed while undoing", function()
       local dir = newdir()

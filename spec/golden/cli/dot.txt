@@ -55,10 +55,10 @@ CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
 +---+
 | 1 |
 +---+
-main.notes       temp.scratch     index_columns    tables
-main.open_tasks  columns          indexes
-main.prices      constraints      settings
-main.tasks       database_list    table_list
+main.notes       temp.scratch     databases        table_list
+main.open_tasks  columns          index_columns    tables
+main.prices      constraints      indexes
+main.tasks       database_list    settings
 [stderr]
 Error: unknown mode nope: csv, json, line, list, table, yaml
 Error: unknown command or invalid arguments: "frobnicate". Enter ".help" for help
@@ -70,9 +70,13 @@ $ flatql <dir> <<
 CREATE VIEW cheap AS SELECT item FROM fruit WHERE price < 2;
 .mode csv
 SELECT item, price, typeof(price) FROM fruit;
+CREATE DATABASE sales; CREATE TABLE sales.o (id INTEGER PRIMARY KEY, n REAL);
+INSERT INTO sales.o VALUES (1, 2.5);
 .save <dir>/copy
 .open <dir>/copy
 .tables
+.databases
+SELECT * FROM sales.o;
 .schema fruit
 .schema cheap
 SELECT * FROM cheap;
@@ -84,11 +88,17 @@ SELECT count(*) FROM notes;
 <<
 apple,1.5,real
 pear,,null
-cheap       fruit       notes       open_tasks  prices      tasks
+cheap       notes       prices      sales.o
+fruit       open_tasks  tasks
+main: <dir>/copy r/w (current)
+temp: "" r/w
+flatql: <dir>/copy/.flatql r/o
+sales: <dir>/copy/sales r/w
+1,2.5
 CREATE TABLE fruit (item TEXT, price REAL) USING json;
 CREATE VIEW cheap AS SELECT item FROM fruit WHERE price < 2;
 apple
 read a script
 cheap       logged      open_tasks  tasks
-fruit       notes       prices
+fruit       notes       prices      sales.o
 [status 0]

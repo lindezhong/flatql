@@ -74,7 +74,19 @@ function M.open(path, opts)
   local r = realm.new()
   local ok, dbs = E.pcall(function()
     if path == ":memory:" then
-      return databases.new(r)
+      -- ATTACH opens the file system backend when it first needs one.
+      local fs
+      return databases.new(r, {
+        fs = function()
+          if not fs then
+            fs = type(opts.fs) == "table" and opts.fs or require("flatql.fs").open(opts)
+          end
+          return fs
+        end,
+        format = opts.format,
+        busy_timeout = opts.busy_timeout,
+        three_phase = opts.three_phase,
+      })
     end
     if type(path) ~= "string" or path == "" then
       E.raise("MISUSE", 'open() takes a path or ":memory:"')

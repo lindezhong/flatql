@@ -81,6 +81,123 @@ for _, backend in ipairs(backends) do
       return table.concat({ dir, ... }, "/")
     end
 
+    local function exists(path)
+      return require("flatql.fs").open({ fs = "stdlib" }).exists(path)
+    end
+
+    it("makes a database's directory at COMMIT, and removes it at DROP DATABASE", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("BEGIN; CREATE DATABASE sales; CREATE TABLE sales.orders (id, amount)"))
+      assert(db:exec("INSERT INTO sales.orders VALUES (1, 10)"))
+      assert.is_nil(exists(p("sales")))
+      assert(db:exec("ROLLBACK"))
+      assert.is_nil(exists(p("sales")))
+      assert(db:exec("CREATE DATABASE sales"))
+      assert.are.equal("directory", exists(p("sales")))
+      assert.are.equal(
+        '[\n  {"name": "sales", "origin": "create"}\n]\n',
+        read(p(".flatql", "databases.json"))
+      )
+      assert(
+        db:exec("CREATE TABLE sales.orders (id, amount); INSERT INTO sales.orders VALUES (1, 10)")
+      )
+      assert.are.equal('[\n  {"id": 1, "amount": 10}\n]\n', read(p("sales", "orders.json")))
+      -- Another handle sees it, without listing directories too (stdlib: it is recorded).
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same(
+        { "sales|create" },
+        all(other, "SELECT name, origin FROM flatql.database_list WHERE name = 'sales'")
+      )
+      assert(db:exec("DROP DATABASE sales"))
+      assert.is_nil(exists(p("sales")))
+      assert.are.equal("[\n]\n", read(p(".flatql", "databases.json")))
+      assert.are.same({}, all(db, "SELECT * FROM flatql.columns"))
+    end)
+
+    it("refuses to drop a directory holding other files, when it drops it and at COMMIT", function()
+      mkdir(p("logs"))
+      write(p("logs", "access.csv"), "ip\r\n1.2.3.4\r\n")
+      write(p("logs", "README.txt"), "mine")
+      local db = assert(flatql.open(dir, opts))
+      local _, err = db:exec("DROP DATABASE logs")
+      if backend ~= "stdlib" then
+        assert.are.equal(
+          "cannot drop database logs: its directory holds README.txt, which is not a table's file",
+          assert(err).message
+        )
+        os.remove(p("logs", "README.txt"))
+        assert(db:exec("BEGIN; DROP DATABASE logs"))
+        write(p("logs", "later.txt"), "added meanwhile")
+        _, err = db:exec("COMMIT")
+        assert.truthy(assert(err).message:find("later.txt", 1, true))
+        assert.are.equal("ip\r\n1.2.3.4\r\n", read(p("logs", "access.csv")))
+        assert.are.same({ "1.2.3.4" }, all(db, "SELECT * FROM logs.access"))
+      else
+        -- Without a listing the table files go and the directory, still holding the
+        -- user's file, is set aside: no database any more, nothing lost.
+        assert.is_nil(err)
+        assert.is_nil(exists(p("logs", "access.csv")))
+        assert.are.equal("mine", read(p(".logs.flatql-dropped", "README.txt")))
+        assert.is_nil(db:exec("SELECT * FROM logs.access"))
+      end
+    end)
+
+    it("drops a database and makes it again in one transaction", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE DATABASE s; CREATE TABLE s.t (a); INSERT INTO s.t VALUES ('old')"))
+      assert(db:exec("BEGIN; DROP DATABASE s; CREATE DATABASE s; CREATE TABLE s.u (b)"))
+      assert(db:exec("INSERT INTO s.u VALUES ('new'); COMMIT"))
+      assert.is_nil(exists(p("s", "t.json")))
+      assert.are.equal('[\n  {"b": "new"}\n]\n', read(p("s", "u.json")))
+      assert.is_nil(db:exec("SELECT * FROM s.t"))
+    end)
+
+    it("attaches a directory and a file, and writes to them with main in one commit", function()
+      local other = helpers.tmpdir()
+      write(p("notes.json"), '[\n  {"id": 1}\n]\n')
+      write(other .. "/old.json", '[\n  {"id": 1, "t": "a"}\n]\n')
+      write(other .. "/people.csv", "name\r\nann\r\n")
+      local ok, perr = pcall(function()
+        local db = assert(flatql.open(dir, opts))
+        assert(db:exec("ATTACH ? AS arc", { other }))
+        assert(db:exec("ATTACH DATABASE '" .. other .. "/people.csv' AS people"))
+        assert.are.same(
+          { "arc|dir|attach", "people|file|attach" },
+          all(db, "SELECT name, kind, origin FROM flatql.database_list WHERE origin = 'attach'")
+        )
+        assert(db:exec([[BEGIN; INSERT INTO notes VALUES (2); INSERT INTO arc.old VALUES (2, 'b');
+          INSERT INTO people.people VALUES ('bo'); CREATE TABLE arc.fresh (x);
+          INSERT INTO arc.fresh VALUES (1); COMMIT]]))
+        assert.are.equal('[\n  {"id": 1},\n  {"id": 2}\n]\n', read(p("notes.json")))
+        assert.are.equal("name\r\nann\r\nbo\r\n", read(other .. "/people.csv"))
+        -- The attached directory is a unit of its own: its .flatql/, opened alone.
+        local alone = assert(flatql.open(other, opts))
+        assert.are.same({ "1|a", "2|b" }, all(alone, "SELECT * FROM old"))
+        assert.are.same({ "1" }, all(alone, "SELECT * FROM fresh"))
+        assert.is_nil(io.open(p(".flatql", "tables.json")))
+        assert(db:exec("USE arc; DETACH arc"))
+        assert.are.same(
+          { "main" },
+          all(db, "SELECT name FROM flatql.database_list WHERE is_current")
+        )
+        local _, err = db:exec("ATTACH '" .. other .. "/nothing' AS z")
+        assert.are.equal("unable to open database: " .. other .. "/nothing", assert(err).message)
+      end)
+      helpers.rmdir(other)
+      assert(ok, perr)
+    end)
+
+    it("removes a super-journal no unit journal names any more", function()
+      if not F.open({ fs = backend }).capabilities().listdir then
+        return
+      end
+      local gone = (dir .. "/x"):gsub("\\", "\\\\") -- a JSON string: Windows' \ escaped
+      write(p(".flatql-super-1"), '{"flatql": "super-journal", "journals": ["' .. gone .. '"]}')
+      write(p(".flatql-journal-x"), "")
+      assert(flatql.open(dir, opts))
+      assert.is_nil(io.open(p(".flatql-super-1")))
+    end)
+
     it("keeps BEGIN's changes off disk until COMMIT, and drops them at ROLLBACK", function()
       write(p("notes.json"), '[\n  {"id": 1, "t": "a"}\n]\n')
       local before = read(p("notes.json"))

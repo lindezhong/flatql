@@ -67,8 +67,17 @@ M.SYSTEM = {
     { "name", "TEXT" },
     { "setting", "TEXT" },
   },
+  -- The databases CREATE DATABASE made (design 7.4): their directories are subdirectories.
+  databases = {
+    { "name", "TEXT" },
+    { "origin", "TEXT" }, -- create
+  },
 }
-M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns", "constraints", "settings" }
+M.SYSTEM_NAMES =
+  { "tables", "columns", "indexes", "index_columns", "constraints", "settings", "databases" }
+
+-- The system tables whose rows are a table's: schema and table name first.
+local TABLE_ROWS = { "tables", "columns", "indexes", "index_columns", "constraints" }
 
 ---The settings flatql knows, and whether a value is one of them (normalized), else nil.
 M.SETTINGS = {
@@ -327,7 +336,7 @@ end
 function Catalog:remove_table(schema, name)
   local undo = self:snapshot()
   local lname = lower(name)
-  for _, t in ipairs(M.SYSTEM_NAMES) do
+  for _, t in ipairs(TABLE_ROWS) do
     local kept = {}
     for _, row in ipairs(self.rows[t]) do
       if not matches(row, schema, lname) then
@@ -336,6 +345,51 @@ function Catalog:remove_table(schema, name)
     end
     refill(self.rows[t], kept)
   end
+  return undo
+end
+
+---The databases CREATE DATABASE recorded: { { name, origin } }.
+---@return table[]
+function Catalog:databases()
+  local out = {}
+  for _, row in ipairs(self.rows.databases) do
+    out[#out + 1] = { name = row[1], origin = row[2] }
+  end
+  return out
+end
+
+---Record a database CREATE DATABASE made; returns the undo.
+---@param name string
+---@return fun() undo
+function Catalog:add_database(name)
+  local undo = self:snapshot()
+  local r = self.rows.databases
+  r[#r + 1] = { name, "create" }
+  return undo
+end
+
+---Forget a database: its record, and every row of its tables; returns the undo.
+---@param name string
+---@return fun() undo
+function Catalog:remove_database(name)
+  local undo = self:snapshot()
+  local lname = lower(name)
+  for _, t in ipairs(TABLE_ROWS) do
+    local kept = {}
+    for _, row in ipairs(self.rows[t]) do
+      if not (type(row[1]) == "string" and lower(row[1]) == lname) then
+        kept[#kept + 1] = row
+      end
+    end
+    refill(self.rows[t], kept)
+  end
+  local kept = {}
+  for _, row in ipairs(self.rows.databases) do
+    if not (type(row[1]) == "string" and lower(row[1]) == lname) then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.databases, kept)
   return undo
 end
 

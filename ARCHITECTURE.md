@@ -33,7 +33,7 @@ unless the [Status](#status) table says so.
 | Subqueries (correlated, in FROM), compound queries, VALUES | P2 | done |
 | Views, CHECK | P2 | done |
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
-| `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
+| `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
@@ -480,10 +480,22 @@ Recovery reads only the disk, so it can run again after a crash in the middle:
 - `spec/commit_spec.lua` crashes a commit after each of its file operations (an fs
   wrapper that stops changing anything) and checks that reopening gives the files before
   or after it, on every backend and both protocols, and under Wine.
-- A transaction writing several units (P2) writes a super-journal after every unit's
-  journal (and, on Windows, after every 4a): its existence is the commit point. Unit
-  journals are removed before it, so a unit journal without its super-journal means
-  "not committed": that unit rolls back.
+- A transaction writing several units (`commit.commit_all`) writes a super-journal
+  (`.flatql-super-<hex>` in the first unit's root, JSON listing every unit journal's
+  absolute path) after every unit's journal (and, on Windows, after every 4a): its
+  existence is the commit point. Each unit journal names it (`"super"`). Unit journals
+  are removed before it, so a unit journal whose super-journal is missing means "not
+  committed": that unit rolls back (`reverse`). A super-journal no unit journal names is
+  removed when its directory is opened. Units lock in the order of their absolute lock
+  paths. `spec/commit_spec.lua` crashes a two-unit commit after each file operation and
+  recovers each unit alone, in either order.
+- An attached database is a whole `Dbs` of its own (`databases.lua`: `attached`,
+  `unit_of`); the parent routes a schema name to it and runs `begin`, `statement`,
+  `finish` and `commit` over every unit.
+- `CREATE DATABASE` adds a `mkdir` before step 1 (with the parents), `DROP DATABASE` an
+  `rmdir` op in the journal after the files: step 1 lists the directory again and fails
+  on a file the commit does not remove; when `rmdir` fails anyway (stdlib), the directory
+  is renamed to its `aside` (`.<name>.flatql-dropped`), so recovery never blocks on it.
 - Without fsync (lfs, stdlib backends) a process crash is safe and a power loss is best
   effort.
 
