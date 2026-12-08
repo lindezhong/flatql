@@ -19,17 +19,18 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
 DROP VIEW [IF EXISTS] [db.]name
 
-INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+[WITH ...] INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
 
+[WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
   [UNION [ALL] | INTERSECT | EXCEPT  SELECT ... | VALUES ...]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
-UPDATE [db.]table [[AS] alias] SET column = expr, ... [WHERE ...]
+[WITH ...] UPDATE [db.]table [AS alias] SET column = expr, ... [WHERE ...]
 
-DELETE FROM [db.]table [[AS] alias] [WHERE ...]
+[WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...]
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -56,6 +57,7 @@ PRAGMA [db.]name [= value | (value)]
 tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
+cte:     name [(columns)] AS [[NOT] MATERIALIZED] (SELECT ...)
 ```
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
@@ -154,6 +156,44 @@ columns; the names are the first one's. `ORDER BY` and `LIMIT` come last and app
 the whole; `ORDER BY` names a result column by number, alias or expression. Of equal
 rows with different values (`1` and `1.0`; `'A'` and `'a'` under `NOCASE`), each side
 keeps its first, and `UNION` the right side's, as SQLite does.
+
+### Common table expressions
+
+```sql
+WITH big AS (SELECT * FROM orders WHERE qty >= 5)
+SELECT name FROM customers WHERE id IN (SELECT customer_id FROM big);
+
+WITH RECURSIVE chain(name, level) AS (
+  SELECT name, 0 FROM staff WHERE boss IS NULL
+  UNION ALL
+  SELECT s.name, level + 1 FROM staff s JOIN chain ON s.boss = chain.name
+)
+SELECT * FROM chain;
+```
+
+- A `WITH` clause names queries that the statement then reads as tables: a `SELECT`
+  (also one in a subquery or a view's definition), or the queries of an `INSERT`,
+  `UPDATE` or `DELETE` (never their target table). A CTE hides a table of its name; one
+  without a database name is looked for in the innermost `WITH` first. Its query sees the
+  CTEs of its own `WITH` (before and after it) and of those around, not those around a
+  query reading it; a view sees none of the query reading it.
+- A CTE read several times is computed once per statement. `MATERIALIZED` and `NOT
+  MATERIALIZED` are accepted and change nothing.
+- A CTE is recursive when it is a compound whose last `SELECT`s, joined by `UNION` or
+  `UNION ALL`, each name it once in their `FROM` (`RECURSIVE` is optional, as in SQLite).
+  The `SELECT`s before them run first and their rows go into a queue; each row taken from
+  the queue is a row of the CTE, and the recursive `SELECT`s run with that one row as the
+  CTE's table, their rows going into the queue. `UNION` never queues a row twice (so a
+  walk of a graph with cycles ends), `UNION ALL` does. The CTE's `ORDER BY` decides which
+  queued row comes next (otherwise first in, first out); its `LIMIT` and `OFFSET` count
+  the CTE's rows.
+- A recursion that never ends stops when the query reading it needs no more rows: `SELECT
+  n FROM c WHERE n % 3 = 0 LIMIT 3` reads `c` one row at a time (in SQLite as well) as long
+  as nothing sorts, groups, joins or removes duplicates of its rows.
+- Errors as SQLite's: `circular reference: c` (a CTE reading itself outside a recursion),
+  `multiple references to recursive table: c`, `multiple recursive references: c` (in a
+  subquery of a recursive `SELECT`), `recursive aggregate queries not supported`, `table c
+  has 2 values for 1 columns`, `duplicate WITH table name: c`.
 
 ## Expressions
 
@@ -260,5 +300,5 @@ accepted and changes nothing).
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, window
-functions, CTEs, upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and
+functions, upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and
 refused with `UNSUPPORTED`, the message naming the phase that brings them.

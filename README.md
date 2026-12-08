@@ -36,7 +36,10 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements; SQL isolation levels, `SERIALIZABLE` with file locks; `PRAGMA` | 2 |
 | `ATTACH`, `CREATE DATABASE`, atomic transactions across databases | 2 |
 | Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
-| `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3 |
+| Common table expressions (`WITH`, `WITH RECURSIVE`) | 3a |
+| Window functions, `UPSERT`, `RETURNING`, `INSERT OR ...`, `UPDATE ... FROM` | 3a |
+| `CREATE INDEX`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3b |
+| Index types and data types from extensions | 3c |
 
 ## Requirements
 

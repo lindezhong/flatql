@@ -194,3 +194,48 @@
 (pragma busy_timeout -5)
 (pragma foreign_keys off)
 (pragma isolation_level read committed)
+-- WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) SELECT n FROM c
+(select
+  (with recursive
+    (c (n) (select (column 1) (union-all (select (column (+ (col n) 1)) (from c) (where (< (col n) 5)))))))
+  (column (col n))
+  (from c))
+-- WITH a AS MATERIALIZED (SELECT 1), b(x, y) AS NOT MATERIALIZED (VALUES (1, 2)) SELECT * FROM a, b
+(select
+  (with
+    (a materialized (select (column 1)))
+    (b (x y) not-materialized (select (values 1 2))))
+  (*)
+  (from a)
+  (join comma b))
+-- SELECT (WITH x AS (SELECT 1) SELECT * FROM x), EXISTS (WITH y AS (SELECT 2) SELECT * FROM y)
+(select
+  (column (select (with (x (select (column 1)))) (*) (from x)))
+  (column (exists (select (with (y (select (column 2)))) (*) (from y)))))
+-- SELECT * FROM (WITH x AS (SELECT 1) SELECT * FROM x) WHERE 1 IN (WITH y AS (SELECT 1) SELECT * FROM y)
+(select
+  (*)
+  (from (select (with (x (select (column 1)))) (*) (from x)))
+  (where (in 1 (select (with (y (select (column 1)))) (*) (from y)))))
+-- WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x; INSERT INTO t WITH x AS (SELECT 2) SELECT * FROM x
+(insert t
+  (with
+    (x (select (column 1))))
+  (select
+    (*)
+    (from x)))
+(insert t
+  (select
+    (with
+      (x (select (column 2))))
+    (*)
+    (from x)))
+-- WITH x AS (SELECT 1) UPDATE t SET a = (SELECT * FROM x); WITH x AS (SELECT 1) DELETE FROM t WHERE a IN x
+(update t
+  (with
+    (x (select (column 1))))
+  (set a (select (*) (from x))))
+(delete t
+  (with
+    (x (select (column 1))))
+  (where (in (col a) x)))

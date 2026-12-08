@@ -903,12 +903,13 @@ function M.run(session, s, param, cache)
         end
       end
       return { names = plan.names, rows = plan.run() }
-    elseif k == "insert" then
-      return { changes = run_insert(session, s, param) }
-    elseif k == "update" then
-      return { changes = run_update(session, s, param) }
-    elseif k == "delete" then
-      return { changes = run_delete(session, s, param) }
+    elseif k == "insert" or k == "update" or k == "delete" then
+      local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
+      if s.ctes then
+        -- Its WITH clause: for its SELECT and subqueries (never its target table).
+        return { changes = planner.with_ctes(session, s.ctes, nil, fn, session, s, param) }
+      end
+      return { changes = fn(session, s, param) }
     elseif k == "create_table" then
       return { changes = run_create_table(session, s) }
     elseif k == "drop_table" then

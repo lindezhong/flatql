@@ -38,7 +38,10 @@ unless the [Status](#status) table says so.
 | Extensions: format API v1, the search path, LOAD, CREATE / DROP EXTENSION; functions, aggregates, collations, CLI modes, file formats; `textkit`, `-check-ext` | P2b | done |
 | Versions, upgrade paths, automatic upgrades and ALTER EXTENSION UPDATE; backups and restore | P2b | done |
 | Benchmarks of extension calls, an extension's format, an upgrade; 0.2.0 tagged | P2b | done |
-| `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
+| CTEs (`WITH`, `WITH RECURSIVE`, a recursion read one row at a time); SQLite's own tests imported into `spec/sql/sqlite/` | P3a | done |
+| Window functions, FILTER, RETURNING, UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
+| `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
 
@@ -200,7 +203,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
 - Syntax of later phases (parenthesized joins, bitwise
-  operators, transactions, CTEs, ...) is recognized and refused as `UNSUPPORTED` naming
+  operators, window functions, ...) is recognized and refused as `UNSUPPORTED` naming
   the phase; errors carry the line and column.
 
 - Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
@@ -244,10 +247,23 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   EXCEPT by `tuple_key` with the first SELECT's collations, the result sorted as
   SQLite's temporary index gives it; ORDER BY resolves to result columns as
   `resolveCompoundOrderBy`.
+- CTEs: a WITH clause is pushed on `session.ctes` while the query it belongs to is
+  planned (`with_ctes`), so a FROM name without a database finds the innermost CTE of that
+  name first (`searchWith`). A CTE is planned once per statement in the scope where it is
+  defined, its plan and rows shared by every reference (`cte_plan`); while it is planned
+  a reference to it is a circular one. A recursive CTE is a compound whose last SELECTs
+  name it (`compound(..., rec)`, as `generateWithRecursiveQuery`): those SELECTs are
+  planned with the CTE's name bound to a store holding one row, and the plan's `stream`
+  takes rows from a queue (FIFO, or a heap by ORDER BY then arrival), runs the recursive
+  SELECTs on each, and queues their rows (UNION: through a `tuple_key` set). A SELECT
+  reading only such a stream, with nothing that sorts, groups, joins or removes rows,
+  streams too, so an outer LIMIT ends a recursion without end (SQLite's co-routine).
 - A view is a FROM subquery made from its recorded text (`planner.view_query`, parsed once
-  per definition, its unqualified tables put in the view's database as SQLite's
-  `sqlite3FixSelect`); `session.views_busy` catches a view reading itself. `dbs:find`
-  gives a view's definition without a store; writing one fails in the executor.
+  per definition and database name, its unqualified tables, but for its CTEs, put in the
+  view's database as SQLite's `sqlite3FixSelect`; an attached database's view reads that
+  database); `session.views_busy` catches a view reading itself, and it sees no CTE of
+  the query reading it. `dbs:find` gives a view's definition without a store; writing one
+  fails in the executor.
 - CHECK constraints are compiled once per definition (`planner.checks`, a function of the
   new row) and run after NOT NULL, before the UNIQUE keys; `date('now')` and the like
   raise there through the function context's `not_pure` (`sqlite3NotPureFunc`).
@@ -788,6 +804,12 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   each record's results (typed, as `.mode quote`) or error message by running the file
   through the pinned SQLite. Records marked `onlyif flatql` are where flatql differs on
   purpose (booleans, the 2⁵³ range, types beyond STRICT's, metadata), written by hand.
+  `spec/sql/sqlite/` holds tests of SQLite's own (`test/*.test` of the pinned release),
+  converted once into this format from the SQL of their `do_execsql_test` /
+  `do_catchsql_test` (the TCL around them left out); a record flatql does not run is
+  marked `skipif flatql` after a comment saying why, with an `onlyif flatql` record
+  instead where a statement only needed another spelling (no `WITHOUT ROWID`, no rowid).
+  `reset` starts a new database, as their `reset_db`.
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks
   that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.

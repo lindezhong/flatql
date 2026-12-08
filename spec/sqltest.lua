@@ -7,8 +7,12 @@
 --                         ('text', 1, 1.0, x'00', NULL), sorted when rowsort
 --
 -- A record after `onlyif flatql` is flatql's alone (where it differs from SQLite on
--- purpose) and its results are written by hand; `make golden` fills in every other
--- record's results by running the file through SQLite, in place.
+-- purpose) and its results are written by hand; one after `skipif flatql` is SQLite's
+-- alone (a comment before it says why flatql does not run it). `make golden` fills in
+-- every other record's results by running the file through SQLite, in place. A `reset`
+-- line before a record starts a new database (:memory:) for it and the records after.
+--
+-- spec/sql/sqlite/ has tests imported from SQLite's own (test/*.test, TCL), once.
 local M = {}
 
 ---The records of a test file: { kind, sort, sql, results = { lines }, onlyif, line }, and
@@ -30,7 +34,12 @@ function M.parse(text)
         pending[#pending + 1] = "" -- a comment block's blank line is kept
       end
       i = i + 1
-    elseif line:match("^#") or line:match("^onlyif ") or line:match("^skipif ") then
+    elseif
+      line:match("^#")
+      or line:match("^onlyif ")
+      or line:match("^skipif ")
+      or line == "reset"
+    then
       pending[#pending + 1] = line
       i = i + 1
     else
@@ -41,6 +50,8 @@ function M.parse(text)
         if db then
           r.onlyif = db
         end
+        r.skipif = r.skipif or p:match("^skipif (%S+)")
+        r.reset = r.reset or p == "reset"
       end
       local kind, rest = line:match("^(%S+)%s*(.-)%s*$")
       r.kind = kind == "query" and "query" or (rest == "ok" and "ok" or "error")

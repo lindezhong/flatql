@@ -106,6 +106,12 @@ describe("parser", function()
         "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
         "PRAGMA table_list; PRAGMA main.table_info(t); PRAGMA table_info('t')",
         "PRAGMA busy_timeout = -5; PRAGMA foreign_keys = off; PRAGMA isolation_level = 'read committed'",
+        "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) SELECT n FROM c",
+        "WITH a AS MATERIALIZED (SELECT 1), b(x, y) AS NOT MATERIALIZED (VALUES (1, 2)) SELECT * FROM a, b",
+        "SELECT (WITH x AS (SELECT 1) SELECT * FROM x), EXISTS (WITH y AS (SELECT 2) SELECT * FROM y)",
+        "SELECT * FROM (WITH x AS (SELECT 1) SELECT * FROM x) WHERE 1 IN (WITH y AS (SELECT 1) SELECT * FROM y)",
+        "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x; INSERT INTO t WITH x AS (SELECT 2) SELECT * FROM x",
+        "WITH x AS (SELECT 1) UPDATE t SET a = (SELECT * FROM x); WITH x AS (SELECT 1) DELETE FROM t WHERE a IN x",
       })
     )
   end)
@@ -153,6 +159,14 @@ describe("parser", function()
     )
     assert.are.equal("ERROR 1:17 a JOIN clause is required before ON", err("SELECT * FROM a ON 1"))
     assert.are.equal(
+      "ERROR 1:23 duplicate WITH table name: X",
+      err("WITH x AS (SELECT 1), X AS (SELECT 2) SELECT 3")
+    )
+    assert.are.equal(
+      'SYNTAX 1:22 near "DROP": syntax error',
+      err("WITH x AS (SELECT 1) DROP TABLE t")
+    )
+    assert.are.equal(
       'ERROR 1:34 table "t" has more than one primary key',
       err("CREATE TABLE t (a PRIMARY KEY, b PRIMARY KEY)")
     )
@@ -161,17 +175,9 @@ describe("parser", function()
   it("refuses what later phases bring, naming the phase", function()
     local cases = {
       { "SELECT * FROM (a JOIN b)", "parenthesized joins is not supported yet (phase 3)" },
-      {
-        "SELECT (WITH x AS (SELECT 1) SELECT 2)",
-        "WITH (common table expressions) is not supported yet (phase 3)",
-      },
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
-      {
-        "WITH x AS (SELECT 1) SELECT * FROM x",
-        "WITH (common table expressions) is not supported yet (phase 3)",
-      },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },

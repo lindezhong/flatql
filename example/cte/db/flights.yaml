@@ -1,0 +1,5 @@
+- {src: LHR, dst: JFK}
+- {src: JFK, dst: SFO}
+- {src: SFO, dst: NRT}
+- {src: NRT, dst: LHR}
+- {src: LHR, dst: CDG}

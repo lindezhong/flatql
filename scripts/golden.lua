@@ -518,7 +518,7 @@ end
 -- The SQL test files: fill in SQLite's results (spec/sqltest.lua says how).
 local function sqltests()
   local sqltest = require("spec.sqltest")
-  local p = assert(io.popen("ls spec/sql/*.test 2>/dev/null"))
+  local p = assert(io.popen("ls spec/sql/*.test spec/sql/sqlite/*.test 2>/dev/null"))
   for path in p:lines() do
     local f = assert(io.open(path, "rb"))
     local records = sqltest.parse(f:read("*a"))
@@ -527,6 +527,9 @@ local function sqltests()
     local w = assert(io.open(input, "wb"))
     w:write(".mode quote\n")
     for k, r in ipairs(records) do
+      if r.reset then
+        w:write(".open :memory:\n")
+      end
       if not r.onlyif then
         w:write(".print @@", k, "\n", r.sql, r.sql:match(";%s*$") and "\n" or ";\n")
       end

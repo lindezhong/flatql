@@ -1,0 +1,60 @@
+# Imported once from SQLite 3.54.1, test/with4.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (none); 0 statements whose outcome depended on them.
+
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE main.t1(a,b)
+
+statement ok
+CREATE TABLE aux.t2(x,y)
+
+statement ok
+INSERT INTO t1 VALUES(1,2)
+
+# a table name without a database: flatql looks in temp and main only
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(3,4)
+
+onlyif flatql
+statement ok
+INSERT INTO aux.t2 VALUES(3,4)
+
+statement error
+CREATE VIEW v1 AS SELECT * FROM t1, aux.t2
+----
+view v1 cannot reference objects in database aux
+
+statement error
+CREATE VIEW v2 AS WITH v(m,n) AS (SELECT x,y FROM aux.t2) SELECT * FROM t1, v
+----
+view v2 cannot reference objects in database aux
+
+statement error
+CREATE VIEW v2 AS WITH v(m,n) AS (SELECT 5,?2) SELECT * FROM t1, v
+----
+parameters are not allowed in views
+
+# triggers: not supported
+skipif flatql
+statement error
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+   WITH v(m,n) AS (SELECT x,y FROM aux.t2) SELECT * FROM t1, v;
+END
+----
+trigger r1 cannot reference objects in database aux
+
+# triggers: not supported
+skipif flatql
+statement error
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+   WITH v(m,n) AS (SELECT 5,?2) SELECT * FROM t1, v;
+END
+----
+trigger cannot use variables

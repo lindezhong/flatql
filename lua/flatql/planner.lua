@@ -1506,41 +1506,57 @@ local function column_meta(x)
 end
 
 -- Every table a query names without a database, in db (attach.c sqlite3FixSelect: a view
--- reads its own database's tables). Walks the whole tree: FROM, subqueries, IN table.
-local function fix_schema(node, db, seen)
+-- reads its own database's tables), but for the names of the CTEs in force there (ctes,
+-- lower-cased). Walks the whole tree: FROM, subqueries, IN table, WITH.
+local function fix_schema(node, db, seen, ctes)
   seen = seen or {}
   if seen[node] then
     return
   end
   seen[node] = true
+  if node.ctes then
+    local inner = {}
+    for k in pairs(ctes or {}) do
+      inner[k] = true
+    end
+    for _, c in ipairs(node.ctes.list) do
+      inner[lower(c.name)] = true
+    end
+    ctes = inner
+  end
+  ctes = ctes or {}
   if node.from then
     for _, f in ipairs(node.from) do
-      if not f.select and not f.schema then
+      if not f.select and not f.schema and not ctes[lower(f.name)] then
         f.schema = db
       end
     end
   end
   if node.kind == "inlist" and node.table and not node.table.schema then
-    node.table.schema = db
+    if not ctes[lower(node.table.name)] then
+      node.table.schema = db
+    end
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      fix_schema(v, db, seen)
+      fix_schema(v, db, seen, ctes)
     end
   end
 end
 
----A view's query (its select and column names), parsed once per definition; a view not
----TEMP reads the tables of its database.
+---A view's query (its select and column names), parsed once per definition and database
+---name; a view not TEMP reads the tables of its database (schema: the name it is found
+---by, an attached database's, where its definition says main).
 ---@param def table a view's definition
+---@param schema string
 ---@return table select, string[]? columns
-function M.view_query(def)
-  if not def.query then
+function M.view_query(def, schema)
+  if not def.query or def.query_schema ~= schema then
     local s = require("flatql.parser").parse(def.sql)[1]
-    if def.schema ~= "temp" then
-      fix_schema(s.select, def.schema)
+    if schema ~= "temp" then
+      fix_schema(s.select, schema)
     end
-    def.query, def.query_columns = s.select, s.columns
+    def.query, def.query_columns, def.query_schema = s.select, s.columns, schema
   end
   return def.query, def.query_columns
 end
@@ -1554,9 +1570,12 @@ local function view_plan(session, schema, def, param)
   if busy[key] then
     E.raise("ERROR", "view %s is circularly defined", def.name)
   end
-  local sel, names = M.view_query(def)
+  local sel, names = M.view_query(def, schema)
   busy[key] = true
+  local ctes = session.ctes
+  session.ctes = nil -- a view does not see the WITH clauses around the query reading it
   local ok, plan = pcall(M.select, session, sel, param, nil)
+  session.ctes = ctes
   busy[key] = nil
   if not ok then
     error(plan, 0)
@@ -1579,6 +1598,80 @@ function M.view_def(session, schema, def)
   return subquery_def(plan, def.name, 1, names)
 end
 
+-- Common table expressions --------------------------------------------------------------
+
+-- The WITH clauses in force while a statement is planned are session.ctes, the innermost
+-- first: { list = { [lower name] = cte }, up = the clause outside, outer = the context of
+-- the query around the one the clause belongs to }. A cte is { ast, name, env, plan, err }
+-- and, while its recursive SELECTs are planned, { rec_term, rec_def, rec_store }.
+local function with_env(session, ctes, outer)
+  local env = { up = session.ctes, outer = outer, list = {} }
+  for _, c in ipairs(ctes.list) do
+    env.list[lower(c.name)] = { ast = c, name = c.name, env = env }
+  end
+  return env
+end
+
+---fn(...) with the WITH clause ctes in force (and the clauses before after it, even when
+---it fails).
+---@param session table
+---@param ctes table a statement's WITH clause (parser: { recursive, list })
+---@param outer table? the context of the query around the statement
+---@param fn function
+---@return any
+function M.with_ctes(session, ctes, outer, fn, ...)
+  local saved = session.ctes
+  session.ctes = with_env(session, ctes, outer)
+  local ok, res = pcall(fn, ...)
+  session.ctes = saved
+  if not ok then
+    error(res, 0)
+  end
+  return res
+end
+
+-- The CTE a FROM name without a database names: the innermost of that name (select.c
+-- searchWith).
+local function find_cte(session, name)
+  local l = lower(name)
+  local env = session.ctes
+  while env do
+    local c = env.list[l]
+    if c then
+      return c
+    end
+    env = env.up
+  end
+  return nil
+end
+
+-- A CTE's plan, made once for the statement: every reference reads the same rows. Its
+-- query sees the WITH clause it is part of and those outside that, not those around the
+-- reference (select.c resolveFromTermToCte sets pParse->pWith). While it is planned a
+-- reference to it is circular, but for the recursive ones (compound()).
+local function cte_plan(session, c, param)
+  if c.err then
+    E.raise("ERROR", c.err, c.name)
+  end
+  if not c.plan then
+    local saved = session.ctes
+    session.ctes = c.env
+    c.err = "circular reference: %s"
+    local ok, plan = pcall(M.select, session, c.ast.select, param, c.env.outer, c)
+    c.err = nil
+    session.ctes = saved
+    if not ok then
+      error(plan, 0)
+    end
+    local names = c.ast.columns
+    if names and #names ~= #plan.names then
+      E.raise("ERROR", "table %s has %d values for %d columns", c.name, #plan.names, #names)
+    end
+    c.plan = plan
+  end
+  return c.plan
+end
+
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of).
 local function select_core(session, s, param, outer, whole)
@@ -1596,18 +1689,35 @@ local function select_core(session, s, param, outer, whole)
       local plan = M.select(session, f.select, param, outer)
       def = subquery_def(plan, f.alias, k)
       store = { idx = {}, rows = {} }
-      subs[#subs + 1] = { store = store, get = rows_of(cx, plan) }
+      subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
       if plan.correlated then
         cx.correlated = true
       end
     else
-      schema, def, store = session.dbs:find(f.schema, f.name)
-      if def.view then
-        -- Its query, as a subquery (it sees no query around it).
-        local plan, names = view_plan(session, schema, def, param)
-        def = subquery_def(plan, f.alias or def.name, k, names)
+      local cte = not f.schema and session.ctes and find_cte(session, f.name)
+      if cte and cte.rec_term == s then
+        -- The recursive table of a recursive SELECT: the row it runs for.
+        local rd = cte.rec_def
+        def = { name = f.alias or rd.name, columns = rd.columns, by_name = rd.by_name }
+        store = cte.rec_store
+      elseif cte then
+        local plan = cte_plan(session, cte, param)
+        def = subquery_def(plan, f.alias or cte.name, k, cte.ast.columns)
         store = { idx = {}, rows = {} }
-        subs[#subs + 1] = { store = store, get = rows_of(cx, plan) }
+        cte.get = cte.get or rows_of(cx, plan)
+        subs[#subs + 1] = { store = store, get = cte.get, plan = plan }
+        if plan.correlated then
+          cx.correlated = true
+        end
+      else
+        schema, def, store = session.dbs:find(f.schema, f.name)
+        if def.view then
+          -- Its query, as a subquery (it sees no query around it).
+          local plan, names = view_plan(session, schema, def, param)
+          def = subquery_def(plan, f.alias or def.name, k, names)
+          store = { idx = {}, rows = {} }
+          subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
+        end
       end
     end
     scopes[k] = {
@@ -1802,6 +1912,19 @@ local function select_core(session, s, param, outer, whole)
     out[#out + 1] = { vals = vals, keys = k }
   end
 
+  -- A query reading only a subquery that gives its rows one at a time (a recursive CTE,
+  -- which may never end), and keeping its rows in that order, reads them so: a LIMIT stops
+  -- it (SQLite runs such a subquery as a co-routine).
+  local can_stream = not is_agg
+    and not joined
+    and #subs == 1
+    and scope ~= nil
+    and subs[1].store == scope.store
+    and subs[1].plan.stream ~= nil
+    and #terms == 0
+    and not s.distinct
+  local streamed ---@type (fun(): fun(): table?)?
+
   local function source()
     for _, sb in ipairs(subs) do
       sb.store.rows = sb.get()
@@ -1818,7 +1941,7 @@ local function select_core(session, s, param, outer, whole)
   local function run(max)
     local limit, offset = limits()
     local out = {}
-    local rows = source()
+    local rows = not streamed and source() or {}
     local lim = limit
     if max and (not lim or max < lim) then
       lim = max
@@ -1826,11 +1949,22 @@ local function select_core(session, s, param, outer, whole)
     if not is_agg then
       -- Stop early when nothing reorders or removes rows.
       local stop = (#terms == 0 and not s.distinct and lim) and (lim + offset) or nil
-      for _, row in ipairs(rows) do
-        if not where or truth(where.f(row)) then
-          emit(out, row)
-          if stop and #out >= stop then
-            break
+      if streamed then
+        for row in streamed() do
+          if not where or truth(where.f(row)) then
+            emit(out, row)
+            if stop and #out >= stop then
+              break
+            end
+          end
+        end
+      else
+        for _, row in ipairs(rows) do
+          if not where or truth(where.f(row)) then
+            emit(out, row)
+            if stop and #out >= stop then
+              break
+            end
           end
         end
       end
@@ -1980,15 +2114,48 @@ local function select_core(session, s, param, outer, whole)
   for i, c in ipairs(cols) do
     exprs[i] = c.ast
   end
+  local stream
+  if can_stream then
+    streamed = subs[1].plan.stream
+    -- Its rows one at a time, as run() gives them.
+    stream = function()
+      local limit, offset = limits()
+      local it = subs[1].plan.stream()
+      local skipped, given = 0, 0
+      return function()
+        while not (limit and given >= limit) do
+          local row = it()
+          if row == nil then
+            return nil
+          end
+          if not where or truth(where.f(row)) then
+            if skipped < offset then
+              skipped = skipped + 1
+            else
+              given = given + 1
+              local vals = {}
+              for i = 1, ncol do
+                vals[i] = fs[i](row)
+              end
+              return vals
+            end
+          end
+        end
+        return nil
+      end
+    end
+  end
   return {
     names = names,
     run = run,
+    stream = stream,
     cols = meta,
     last = meta,
     correlated = cx.correlated,
     cx = cx,
     exprs = exprs,
     aliases = alias_index,
+    agg = is_agg,
   }
 end
 
@@ -2058,19 +2225,94 @@ end
 -- first of a side; UNION: the right side's over the left's) and give their rows sorted,
 -- as SQLite's temporary index does; UNION ALL appends. ORDER BY names result
 -- columns: by number, by an alias, or as a SELECT's column expression.
-local function compound(session, s, param, outer)
+--
+-- rec: the CTE it is the query of. When the last SELECTs, joined by the last operator
+-- (UNION or UNION ALL), each name the CTE in their FROM, it is recursive (select.c
+-- resolveFromTermToCte, generateWithRecursiveQuery): the SELECTs before them (the setup)
+-- fill a queue; each row taken from it is a result row, and the recursive SELECTs run with
+-- that row as the CTE's table, adding theirs to the queue. UNION adds no row twice; ORDER
+-- BY makes the queue a priority queue (equal rows first in, first out); LIMIT and OFFSET
+-- count the result rows, so a LIMIT ends a recursion that would not end.
+local function compound(session, s, param, outer, rec)
   local rlm = session.realm
-  local cores, ops = {}, {}
+  local cores, ops, selects = {}, {}, { s }
+  for k, c in ipairs(s.compound or {}) do
+    selects[k + 1] = c.select
+    ops[k + 1] = c.op
+  end
+  local first_rec
+  if rec then
+    local last = ops[#selects]
+    local k = #selects
+    while k >= 2 and ops[k] == last and (last == "union" or last == "union all") do
+      local refs = 0
+      for _, f in ipairs(selects[k].from or {}) do
+        if not f.select and not f.schema and lower(f.name) == lower(rec.name) then
+          refs = refs + 1
+        end
+      end
+      if refs == 0 then
+        break
+      end
+      if refs > 1 then
+        E.raise("ERROR", "multiple references to recursive table: %s", rec.name)
+      end
+      first_rec = k
+      k = k - 1
+    end
+  end
   local function core(c)
     if c.values then
       return values_core(session, c, param, outer)
     end
     return select_core(session, c, param, outer, false)
   end
-  cores[1] = core(s)
-  for k, c in ipairs(s.compound or {}) do
-    cores[k + 1] = core(c.select)
-    ops[k + 1] = c.op
+  for k, c in ipairs(selects) do
+    if k == first_rec then
+      -- The recursive table: the setup's columns (the CTE's names for them).
+      local names = rec.ast.columns
+      local n1 = #cores[1].names
+      if names and #names ~= n1 then
+        E.raise("ERROR", "table %s has %d values for %d columns", rec.name, n1, #names)
+      end
+      local m = {}
+      for i = 1, n1 do
+        m[i] = {}
+        for j = 1, k - 1 do
+          local cm = cores[j].cols[i]
+          if cm and (cm.coll or cm.column or cm.explicit) then
+            m[i].coll = cm.coll
+            break
+          end
+        end
+        for j = 1, k - 1 do
+          local cm = cores[j].cols[i]
+          if cm and cm.aff then
+            m[i].aff = cm.aff
+            break
+          end
+        end
+      end
+      rec.rec_def = subquery_def({ names = cores[1].names, cols = m }, rec.name, 1, names)
+      rec.rec_store = { idx = {}, rows = {} }
+      rec.err = "multiple recursive references: %s"
+    end
+    if first_rec and k >= first_rec then
+      rec.rec_term = c
+      cores[k] = core(c)
+      rec.rec_term = nil
+      if cores[k].agg then
+        E.raise("ERROR", "recursive aggregate queries not supported")
+      end
+    else
+      cores[k] = core(c)
+    end
+    -- The CTE's columns against its first SELECT's, before the SELECTs' against each other
+    -- (select.c resolveFromTermToCte checks it when it expands the CTE).
+    local names = k == 1 and rec and rec.ast.columns
+    if names and #names ~= #cores[1].names then
+      E.raise("ERROR", "table %s has %d values for %d columns", rec.name, #cores[1].names, #names)
+    end
   end
   local n = #cores[1].names
   for k = 2, #cores do
@@ -2168,13 +2410,13 @@ local function compound(session, s, param, outer)
   local function key(r)
     return T.tuple_key(r, n, keyfns)
   end
-  local function run(max)
-    local limit, offset = limits()
+  -- The rows of SELECTs from to to combined.
+  local function combine(from, to)
     local acc = {}
-    for i, r in ipairs(cores[1].run()) do
+    for i, r in ipairs(cores[from].run()) do
       acc[i] = r
     end
-    for k = 2, #cores do
+    for k = from + 1, to do
       local rows, op = cores[k].run(), ops[k]
       if op == "union all" then
         for _, r in ipairs(rows) do
@@ -2223,6 +2465,150 @@ local function compound(session, s, param, outer)
         acc = out
       end
     end
+    return acc
+  end
+
+  if first_rec then
+    local store, union = rec.rec_store, ops[#cores] == "union"
+    local function less(a, b)
+      local c = by_terms(a.k, b.k)
+      if c ~= 0 then
+        return c < 0
+      end
+      return a.seq < b.seq
+    end
+    local function stream()
+      local limit, offset = limits()
+      local seen = union and {} or nil
+      local queue, head, tail, seq = {}, 1, 0, 0
+      local function push(r)
+        if seen then
+          local kk = key(r)
+          if seen[kk] then
+            return
+          end
+          seen[kk] = true
+        end
+        if #terms == 0 then
+          tail = tail + 1
+          queue[tail] = r
+          return
+        end
+        -- A binary heap by ORDER BY, then by arrival.
+        seq = seq + 1
+        local kv = {}
+        for t, term in ipairs(terms) do
+          kv[t] = r[term.col]
+        end
+        local item = { r = r, k = kv, seq = seq }
+        local i = #queue + 1
+        queue[i] = item
+        while i > 1 do
+          local p = math.floor(i / 2)
+          if not less(queue[i], queue[p]) then
+            break
+          end
+          queue[i], queue[p] = queue[p], queue[i]
+          i = p
+        end
+      end
+      local function pop()
+        if #terms == 0 then
+          local r = queue[head]
+          if r == nil then
+            return nil
+          end
+          queue[head] = nil
+          head = head + 1
+          return r
+        end
+        local top = queue[1]
+        if top == nil then
+          return nil
+        end
+        local last = queue[#queue]
+        queue[#queue] = nil
+        if #queue > 0 then
+          queue[1] = last
+          local i, size = 1, #queue
+          while true do
+            local l, r = 2 * i, 2 * i + 1
+            local m = i
+            if l <= size and less(queue[l], queue[m]) then
+              m = l
+            end
+            if r <= size and less(queue[r], queue[m]) then
+              m = r
+            end
+            if m == i then
+              break
+            end
+            queue[i], queue[m] = queue[m], queue[i]
+            i = m
+          end
+        end
+        return top.r
+      end
+      for _, r in ipairs(combine(1, first_rec - 1)) do
+        push(r)
+      end
+      local pending
+      local skipped, given = 0, 0
+      return function()
+        while true do
+          if pending then
+            -- The recursive step of the row given last (after it, as SQLite: a LIMIT
+            -- reached ends before it).
+            store.rows = { pending }
+            pending = nil
+            for k = first_rec, #cores do
+              for _, r in ipairs(cores[k].run()) do
+                push(r)
+              end
+            end
+          end
+          if limit and given >= limit then
+            return nil
+          end
+          local r = pop()
+          if r == nil then
+            return nil
+          end
+          pending = r
+          if skipped < offset then
+            skipped = skipped + 1
+          else
+            given = given + 1
+            return r
+          end
+        end
+      end
+    end
+    return {
+      names = cores[1].names,
+      run = function(max)
+        local out = {}
+        if max == 0 then
+          return out
+        end
+        for r in stream() do
+          out[#out + 1] = r
+          if max and #out >= max then
+            break
+          end
+        end
+        return out
+      end,
+      stream = stream,
+      cols = meta,
+      last = cores[#cores].cols,
+      correlated = correlated,
+    }
+  end
+
+  local function run(max)
+    local limit, offset = limits()
+    local acc = combine(1, #cores)
     if #terms > 0 then
       local keyed = {}
       for i, r in ipairs(acc) do
@@ -2260,19 +2646,30 @@ local function compound(session, s, param, outer)
   }
 end
 
----Plan a SELECT (a compound one, VALUES): the names of its columns, a function giving its
----rows (arrays of values), what comparisons need of its columns (cols; last: of the last
----SELECT, as a subquery's value is compared) and whether it reads an outer query's row.
+local function plan_select(session, s, param, outer, rec)
+  if not s.compound and not s.values then
+    return select_core(session, s, param, outer, true)
+  end
+  return compound(session, s, param, outer, rec)
+end
+
+---Plan a SELECT (a compound one, VALUES, one with a WITH clause): the names of its
+---columns, a function giving its rows (arrays of values), what comparisons need of its
+---columns (cols; last: of the last SELECT, as a subquery's value is compared), whether it
+---reads an outer query's row, and (stream) a function giving its rows one at a time when
+---it can.
 ---@param session table { dbs, realm }
 ---@param s table the select statement
 ---@param param fun(e: table): flatql.Value
 ---@param outer table? the context of the query it is a subquery of
----@return table plan { names, run, cols, last, correlated }
-function M.select(session, s, param, outer)
-  if not s.compound and not s.values then
-    return select_core(session, s, param, outer, true)
+---@param rec table? the CTE it is the query of
+---@return table plan { names, run, stream?, cols, last, correlated }
+function M.select(session, s, param, outer, rec)
+  if s.ctes then
+    local ctes = s.ctes
+    return M.with_ctes(session, ctes, outer, plan_select, session, s, param, outer, rec)
   end
-  return compound(session, s, param, outer)
+  return plan_select(session, s, param, outer, rec)
 end
 
 return M

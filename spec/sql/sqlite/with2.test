@@ -1,0 +1,512 @@
+# Imported once from SQLite 3.54.1, test/with2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_catchsql_test 1, do_execsql_test 10, do_xfer_test 7, if 1, load_static_extension 1, proc 2, sqlite3_limit 1, subst 2); 16 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t2(i)
+
+statement ok
+INSERT INTO t2 VALUES(2)
+
+statement ok
+INSERT INTO t2 VALUES(3)
+
+statement ok
+INSERT INTO t2 VALUES(5)
+
+query rowsort
+WITH x1   AS (SELECT i FROM t2),
+     i(a) AS (
+       SELECT min(i)-1 FROM x1 UNION SELECT a+1 FROM i WHERE a<10
+     )
+SELECT a FROM i WHERE a NOT IN x1
+----
+1
+10
+4
+6
+7
+8
+9
+
+# CREATE TABLE ... AS SELECT: not supported
+skipif flatql
+statement ok
+CREATE TABLE t3 AS SELECT 3 AS x
+
+onlyif flatql
+statement ok
+CREATE TABLE t3(x); INSERT INTO t3 VALUES (3)
+
+# CREATE TABLE ... AS SELECT: not supported
+skipif flatql
+statement ok
+CREATE TABLE t4 AS SELECT 4 AS x
+
+onlyif flatql
+statement ok
+CREATE TABLE t4(x); INSERT INTO t4 VALUES (4)
+
+query rowsort
+WITH x1 AS (SELECT * FROM t3),
+     x2 AS (
+       WITH t3 AS (SELECT * FROM t4)
+       SELECT * FROM x1
+     )
+SELECT * FROM x2
+----
+3
+
+query rowsort
+WITH x2 AS (
+       WITH t3 AS (SELECT * FROM t4)
+       SELECT * FROM t3
+     )
+SELECT * FROM x2
+----
+4
+
+query rowsort
+WITH x2 AS (
+       WITH t3 AS (SELECT * FROM t4)
+       SELECT * FROM main.t3
+     )
+SELECT * FROM x2
+----
+3
+
+query rowsort
+WITH r(i) AS (
+  VALUES('.')
+  UNION ALL
+  SELECT i || '.' FROM r, (
+    SELECT x FROM x INTERSECT SELECT y FROM y
+  ) WHERE length(i) < 10
+),
+x(x) AS ( VALUES(1) UNION ALL VALUES(2) UNION ALL VALUES(3) ),
+y(y) AS ( VALUES(2) UNION ALL VALUES(4) UNION ALL VALUES(6) )
+SELECT * FROM r
+----
+'.'
+'..'
+'...'
+'....'
+'.....'
+'......'
+'.......'
+'........'
+'.........'
+'..........'
+
+query
+WITH r(i) AS (
+  VALUES('.')
+  UNION ALL
+  SELECT i || '.' FROM r, ( SELECT x FROM x WHERE x=2 ) WHERE length(i) < 10
+),
+x(x) AS ( VALUES(1) UNION ALL VALUES(2) UNION ALL VALUES(3) )
+SELECT * FROM r ORDER BY length(i) DESC
+----
+'..........'
+'.........'
+'........'
+'.......'
+'......'
+'.....'
+'....'
+'...'
+'..'
+'.'
+
+query rowsort
+WITH
+t4(x) AS (
+  VALUES(4)
+  UNION ALL
+  SELECT x+1 FROM t4 WHERE x<10
+)
+SELECT * FROM t4
+----
+10
+4
+5
+6
+7
+8
+9
+
+query rowsort
+WITH
+t4(x) AS (
+  VALUES(4)
+  UNION ALL
+  SELECT x+1 FROM main.t4 WHERE x<10
+)
+SELECT * FROM t4
+----
+4
+5
+
+query rowsort
+WITH
+t4(x) AS (
+  VALUES(4)
+  UNION ALL
+  SELECT x+1 FROM (SELECT * FROM main.t4) WHERE x<10
+)
+SELECT * FROM t4
+----
+4
+5
+
+statement error
+WITH
+t4(x) AS (
+  VALUES(4)
+  UNION ALL
+  SELECT x+1 FROM t4, main.t4, t4 WHERE x<10
+)
+SELECT * FROM t4
+----
+multiple references to recursive table: t4
+
+statement error
+WITH i(x, y) AS ( VALUES(1, (SELECT x FROM i)) )
+SELECT * FROM i
+----
+circular reference: i
+
+statement error
+WITH
+i(x) AS ( SELECT * FROM j ),
+j(x) AS ( SELECT * FROM k ),
+k(x) AS ( SELECT * FROM i )
+SELECT * FROM i
+----
+circular reference: i
+
+statement error
+WITH
+i(x) AS ( SELECT * FROM (SELECT * FROM j) ),
+j(x) AS ( SELECT * FROM (SELECT * FROM i) )
+SELECT * FROM i
+----
+circular reference: i
+
+statement error
+WITH
+i(x) AS ( SELECT * FROM (SELECT * FROM j) ),
+j(x) AS ( SELECT * FROM (SELECT * FROM i) )
+SELECT * FROM j
+----
+circular reference: j
+
+statement error
+WITH
+i(x) AS (
+  WITH j(x) AS ( SELECT * FROM i )
+  SELECT * FROM j
+)
+SELECT * FROM i
+----
+circular reference: i
+
+statement error
+WITH x() AS ( SELECT 1,2,3 )
+SELECT * FROM x
+----
+near ")": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1)
+INSERT INTO t2 VALUES(1, 2,)
+----
+near ")": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1)
+INSERT INTO t2 SELECT a, b, FROM t1
+----
+near "FROM": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1)
+INSERT INTO t2 SELECT a, b FROM abc
+----
+no such table: abc
+
+statement error
+WITH x AS (SELECT * FROM t1)
+INSERT INTO t2 SELECT a, b, FROM t1 a a a
+----
+near "FROM": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1)
+DELETE FROM t2 WHERE;
+----
+near ";": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1) DELETE FROM t2 WHERE;
+----
+near ";": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1) DELETE FROM t2 WHRE 1
+----
+near "WHRE": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1) UPDATE t2 SET a = 10, b =;
+----
+near ";": syntax error
+
+statement error
+WITH x AS (SELECT * FROM t1) UPDATE t2 SET a = 10, b = 1 WHERE a===b
+----
+near "=": syntax error
+
+statement error
+WITH x(a,b) AS (
+  SELECT 1, 1
+  UNION ALL
+  SELECT a*b,a+b FROM x WHERE c=2
+)
+SELECT * FROM x
+----
+no such column: c
+
+reset
+query rowsort
+WITH xyz(a) AS (
+  WITH abc AS ( SELECT 1234 ) SELECT * FROM abc
+)
+SELECT * FROM xyz AS one, xyz AS two, (
+  SELECT * FROM xyz UNION ALL SELECT * FROM xyz
+)
+----
+1234,1234,1234
+1234,1234,1234
+
+# window functions: not yet
+skipif flatql
+query rowsort
+WITH
+  cst(rsx, rsy) AS  (
+    SELECT 100, 100
+  ),
+  cst2(minx, maxx, stepx, miny, maxy, stepy, qualitativex, qualitativey) AS (
+    SELECT NULL, NULL, NULL, NULL, NULL, NULL, 0, 0
+  ),
+  ds0(m, n, x, y, x2, y2, title, size, mark, label, markmode) AS (
+    SELECT 1, 2, 3, 4, 5, 6, 7 , 8, 9, 10, 11
+  ),
+  ds(m, n, x, y, x2, y2, title, size, mark, label, markmode) AS (
+    SELECT m, n, x,
+      y, x2,
+      y2,
+      title, size, mark, label, markmode
+    FROM ds0
+    WINDOW w AS (PARTITION BY m, x ORDER BY n)
+  ),
+  d(m, n, x, y, x2, y2, labelx,labely,title,size,mark,label,markmode) AS (
+    SELECT m, n, x, y,  x2, y2, x, y, title, size, mark, label, markmode
+    FROM ds, cst2
+  ),
+  ylabels(y, label) AS (
+    SELECT y, MIN(labely) FROM d GROUP BY y
+  ),
+  yaxis(maxy, miny, stepy , minstepy) AS (
+    WITH
+      xt0(minx, maxx) AS (
+        SELECT  coalesce(miny, min(min(y2),
+                min(y))), coalesce(maxy, max(max(y2),
+                max(y))) + qualitativey
+         FROM d, cst2
+      ),
+      xt1(mx, mn) AS (SELECT maxx, minx FROM xt0),
+      xt2(mx, mn, step) AS (SELECT mx, mn, (mx-mn)  FROM xt1),
+      xt3(mx, mn, ms) AS (
+        SELECT mx, mn, first_value(rs) OVER (order by x desc) AS ms
+          FROM (SELECT mx, mn, step, f,(mx-mn) as rng,
+                       1.0*step/f as rs, 1.0*(mx-mn)/(step/f) AS x
+                  FROM xt2, (SELECT 1 AS f UNION ALL SELECT 2
+                              UNION ALL SELECT 4
+                              UNION ALL SELECT 5)) AS src
+                 WHERE x < 10 limit 1),
+      xt4(minstepy) AS (
+        SELECT MIN(abs(y2-y)) FROM d WHERE y2 != y
+      )
+    SELECT (mx/ms)*ms, (mn/ms)*ms, coalesce(stepy, ms),
+                   coalesce(minstepy, ms, stepy)  FROM xt3, cst2,xt4
+  ),
+  distinct_mark_n_m(mark, ze, zem, title) AS (
+    SELECT DISTINCT mark, n AS ze, m AS zem, title FROM ds0
+  ),
+  facet0(m, mi, title, radial) AS (
+    SELECT md, row_number() OVER () - 1, title, 'radial'
+                    IN (SELECT mark FROM distinct_mark_n_m WHERE zem = md)
+    FROM (SELECT DISTINCT zem AS md, title AS title
+                     FROM distinct_mark_n_m ORDER BY 2, 1)
+  ),
+  facet(m, mi, xorigin, yorigin, title, radial) AS (
+    SELECT m, mi,
+      rsx * 1.2 * IFNULL(CASE WHEN (
+        0
+      ) > 0 THEN mi / (
+        0
+      ) ELSE mi % (
+        2
+      )  END, mi),
+      rsy  * 1.2 * IFNULL(CASE WHEN (
+        2
+      ) > 0 THEN mi / (
+        2
+      ) ELSE mi / (
+        0
+      )  END, 0),
+      title, radial FROM facet0, cst
+  ),
+  radygrid(m, mi, tty, wty, ttx, ttx2, xorigin, yorigin) AS (
+    SELECT m, mi,  rsy / 2 / ((maxy-miny)/stepy) * (value-1) AS tty,
+           coalesce(NULL, miny + stepy * (value-1)) AS wty,
+           xorigin, xorigin+rsx, xorigin + rsx / 2,
+           yorigin + rsy / 2
+      FROM generate_series(1), yaxis, cst,
+           facet LEFT JOIN ylabels ON ylabels.y = (miny + (value-1) * stepy)
+     WHERE radial AND stop = 1+1.0*(maxy-miny)/stepy
+  ),
+  ypos(m, mi, pcx, pcy, radial) AS (
+    SELECT m, mi, xorigin, yorigin + CASE
+      WHEN 0 BETWEEN miny AND maxy THEN
+        rsy - (0 - miny) * rsy / (maxy-miny)
+      WHEN 0 >= maxy THEN 0
+      ELSE  rsy
+    END, radial FROM yaxis, cst, facet WHERE NOT radial
+    UNION ALL
+    SELECT m, mi, xorigin + rsx / 2, yorigin + (CASE
+      WHEN 0 BETWEEN miny AND maxy THEN
+        rsy - (0 - miny) * rsy / 2 / (maxy-miny)
+      WHEN 0 >= maxy THEN 0
+      ELSE  rsy
+    END ) / 2, radial FROM yaxis, cst, facet WHERE radial
+  )
+SELECT * FROM radygrid , ypos
+----
+
+reset
+# a result column's alias in a subquery of WHERE: not supported
+skipif flatql
+query rowsort
+SELECT 1 AS c WHERE (
+  SELECT (
+    WITH t1(a) AS (VALUES( c ))
+    SELECT ( SELECT t1a.a FROM t1 AS t1a, t1 AS t1x )
+    FROM t1 AS xyz GROUP BY 1
+  )
+)
+----
+1
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE VIEW v2(c) AS
+    WITH x AS (
+      WITH y AS (
+         WITH z AS(SELECT * FROM t1)
+         SELECT * FROM v2
+      ) SELECT a
+    ) SELECT * from t1
+
+# ALTER TABLE: not yet
+skipif flatql
+statement ok
+ALTER TABLE t1 RENAME COLUMN a TO b
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(b)'
+
+statement ok
+INSERT INTO t1 VALUES(55)
+
+statement ok
+DROP VIEW v2
+
+statement ok
+CREATE VIEW v2(c) AS
+    WITH x AS (
+      WITH y AS (
+         WITH z AS(SELECT * FROM t1)
+         SELECT * FROM v2
+      ) SELECT a
+    ) SELECT * from t1, x
+
+statement error
+SELECT * FROM v2
+----
+no such column: a
+
+statement ok
+DROP VIEW v2
+
+statement ok
+CREATE VIEW v2(c) AS
+    WITH x AS (
+      WITH y AS (
+         WITH z AS(SELECT * FROM t1)
+         SELECT * FROM v2
+      ) SELECT *
+    ) SELECT * from t1, x
+
+statement error
+SELECT * FROM v2
+----
+no tables specified
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+INSERT INTO t1 VALUES(1),('hello'),(4.25),(NULL),(x'3c626c6f623e')
+
+statement ok
+CREATE VIEW v2(c) AS WITH x AS (WITH y AS (WITH z AS(SELECT * FROM t1) SELECT * FROM v2) SELECT a) SELECT * from t1
+
+statement ok
+CREATE VIEW v3(c) AS WITH x AS (WITH y AS (WITH z AS(SELECT * FROM v2) SELECT * FROM v3) SELECT a) SELECT * from t1
+
+# ALTER TABLE: not yet
+skipif flatql
+statement ok
+ALTER TABLE t1 RENAME TO t1x
+
+query rowsort
+SELECT quote(c) FROM v3
+----
+'''hello'''
+'1'
+'4.25'
+'NULL'
+'X''3C626C6F623E'''
+
+reset
+query rowsort
+WITH
+  t1(x) AS (SELECT 111),
+  t2(y) AS (SELECT 222),
+  t3(z) AS (SELECT * FROM t2 WHERE false UNION ALL SELECT * FROM t2)
+SELECT * FROM t1, t3
+----
+111,222

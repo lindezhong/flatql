@@ -6,6 +6,18 @@ local flatql = require("flatql")
 local sqltest = require("spec.sqltest")
 local T = require("flatql.types")
 
+-- Text as SQLite's .mode quote shows it (printf.c %#Q): with a control character in it,
+-- unistr('...') with \uXXXX for those and \\ for a backslash.
+local function quote_text(s)
+  if s:find("[%z\1-\31]") then
+    s = s:gsub("'", "''"):gsub("\\", "\\\\"):gsub("[%z\1-\31]", function(c)
+      return ("\\u%04x"):format(c:byte())
+    end)
+    return "unistr('" .. s .. "')"
+  end
+  return "'" .. s:gsub("'", "''") .. "'"
+end
+
 local function quote(v)
   local t = T.typeof(v)
   if t == "null" then
@@ -15,11 +27,11 @@ local function quote(v)
   elseif t == "real" then
     return T.format_real(v.n)
   elseif t == "text" then
-    return "'" .. v:gsub("'", "''") .. "'"
+    return quote_text(v)
   elseif t == "blob" then
     return "x'" .. T.hex(v.s):lower() .. "'"
   elseif t == "json" then
-    return "'" .. v.s:gsub("'", "''") .. "'" -- its text as written, as SQLite shows JSON text
+    return quote_text(v.s) -- its text as written, as SQLite shows JSON text
   end
   return tostring(v)
 end
@@ -50,7 +62,7 @@ local function same_line(a, b)
 end
 
 local files = {}
-local p = assert(io.popen("ls spec/sql/*.test"))
+local p = assert(io.popen("ls spec/sql/*.test spec/sql/sqlite/*.test 2>/dev/null"))
 for path in p:lines() do
   files[#files + 1] = path
 end
@@ -58,25 +70,33 @@ p:close()
 
 describe("SQL", function()
   for _, path in ipairs(files) do
-    it(path:match("([^/]+)%.test$"), function()
+    it(path:match("^spec/sql/(.+)%.test$"), function()
       local f = assert(io.open(path, "rb"))
       local records = sqltest.parse(f:read("*a"))
       f:close()
       -- A fixed clock: 'now' is 2023-11-14 22:13:20.123 (UTC) in onlyif flatql records.
-      local db = assert(flatql.open(":memory:", {
-        clock = function()
-          return 1700000000123
-        end,
-      }))
+      local function fresh()
+        return assert(flatql.open(":memory:", {
+          clock = function()
+            return 1700000000123
+          end,
+        }))
+      end
+      local db = fresh()
       local bad = {}
       for _, r in ipairs(records) do
         local where = ("%s:%d"):format(path, r.line)
-        if r.kind == "ok" then
+        if r.reset then
+          db:close()
+          db = fresh()
+        end
+        local kind = r.skipif ~= "flatql" and r.kind -- skipif: the comment says why
+        if kind == "ok" then
           local ok, err = db:exec(r.sql)
           if not ok then
             bad[#bad + 1] = where .. ": " .. tostring(err)
           end
-        elseif r.kind == "error" then
+        elseif kind == "error" then
           local ok, err = db:exec(r.sql)
           if ok then
             bad[#bad + 1] = where .. ": no error, expected " .. tostring(r.results[1])
@@ -87,7 +107,7 @@ describe("SQL", function()
               tostring(r.results[1])
             )
           end
-        else
+        elseif kind == "query" then
           local ok, lines = pcall(function()
             local out = {}
             for row in db:rows(r.sql) do

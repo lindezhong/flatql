@@ -97,7 +97,6 @@ local LIKE_KW = { LIKE = true, GLOB = true, REGEXP = true, MATCH = true }
 
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
-  WITH = { "WITH (common table expressions)", 3 },
   ALTER = { "ALTER TABLE", 3 },
   VACUUM = { "VACUUM", 3 },
   REINDEX = { "REINDEX", 3 },
@@ -318,9 +317,7 @@ function M.parse(sql, file)
     elseif t.type == "op" then
       if t.value == "(" then
         i = i + 1
-        if is_kw("WITH") then
-          later(peek(), "WITH (common table expressions)", 3)
-        elseif is_kw("SELECT") or is_kw("VALUES") then
+        if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
           local sub = parse_select()
           expect_op(")")
           return { kind = "subquery", select = sub, line = t.line, col = t.col }
@@ -382,9 +379,6 @@ function M.parse(sql, file)
         return { kind = "cast", expr = e, type = ty, line = t.line, col = t.col }
       elseif kw == "EXISTS" and is_op("(", 1) then
         i = i + 2
-        if is_kw("WITH") then
-          later(peek(), "WITH (common table expressions)", 3)
-        end
         local sub = parse_select()
         expect_op(")")
         return { kind = "exists", select = sub, line = t.line, col = t.col }
@@ -433,9 +427,7 @@ function M.parse(sql, file)
       }
     end
     i = i + 1
-    if is_kw("WITH") then
-      later(peek(), "WITH (common table expressions)", 3)
-    elseif is_kw("SELECT") or is_kw("VALUES") then
+    if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
       local sub = parse_select()
       expect_op(")")
       return { kind = "inlist", expr = left, select = sub, negated = negated }
@@ -610,9 +602,7 @@ function M.parse(sql, file)
     while true do
       local schema, tname, sub
       if accept_op("(") then
-        if is_kw("WITH") then
-          later(peek(), "WITH (common table expressions)", 3)
-        elseif not (is_kw("SELECT") or is_kw("VALUES")) then
+        if not (is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH")) then
           later(peek(), "parenthesized joins", 3)
         end
         sub = parse_select()
@@ -753,13 +743,51 @@ function M.parse(sql, file)
     return s
   end
 
-  -- SELECT ... [UNION [ALL] | INTERSECT | EXCEPT SELECT ...]... [ORDER BY] [LIMIT]
-  function parse_select()
+  -- WITH [RECURSIVE] name [(columns)] AS [[NOT] MATERIALIZED] (select), ... (parse.y with,
+  -- wqlist). A name twice is an error (build.c sqlite3WithAdd). RECURSIVE changes nothing:
+  -- a CTE is recursive when its query names it (select.c resolveFromTermToCte).
+  local function with_clause()
+    expect_kw("WITH")
+    local w = { recursive = accept_kw("RECURSIVE"), list = {} }
+    local seen = {}
+    repeat
+      local t = peek()
+      local c = { name = (name(true)) }
+      if accept_op("(") then
+        c.columns = {}
+        repeat
+          c.columns[#c.columns + 1] = (name(true))
+        until not accept_op(",")
+        expect_op(")")
+      end
+      expect_kw("AS")
+      if accept_kw("MATERIALIZED") then
+        c.materialized = true
+      elseif is_kw("NOT") and is_kw("MATERIALIZED", 1) then
+        i = i + 2
+        c.materialized = false
+      end
+      expect_op("(")
+      c.select = parse_select()
+      expect_op(")")
+      if seen[c.name:lower()] then
+        fail_at(t, "ERROR", "duplicate WITH table name: %s", c.name)
+      end
+      seen[c.name:lower()] = true
+      w.list[#w.list + 1] = c
+    until not accept_op(",")
+    return w
+  end
+
+  -- [WITH ...] SELECT ... [UNION [ALL] | INTERSECT | EXCEPT SELECT ...]... [ORDER BY]
+  -- [LIMIT]; with: a WITH clause already read (a statement's).
+  function parse_select(with)
     local start = peek()
-    if is_kw("WITH") then
-      later(start, "WITH (common table expressions)", 3)
+    if not with and is_kw("WITH") then
+      with = with_clause()
     end
     local s = select_core()
+    s.ctes = with
     while true do
       local op
       if accept_kw("UNION") then
@@ -837,10 +865,8 @@ function M.parse(sql, file)
         s.rows[#s.rows + 1] = expr_list(")")
         expect_op(")")
       until not accept_op(",")
-    elseif is_kw("SELECT") then
+    elseif is_kw("SELECT") or is_kw("WITH") then
       s.select = parse_select()
-    elseif is_kw("WITH") then
-      later(peek(), "WITH (common table expressions)", 3)
     else
       syntax()
     end
@@ -859,10 +885,8 @@ function M.parse(sql, file)
     end
     local schema, tname = qualified()
     local s = { kind = "update", schema = schema, table = tname, set = {} }
-    if accept_kw("AS") then
+    if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
-    elseif is_name() and not is_kw("SET") then
-      s.alias = name()
     end
     expect_kw("SET")
     repeat
@@ -892,10 +916,8 @@ function M.parse(sql, file)
     expect_kw("FROM")
     local schema, tname = qualified()
     local s = { kind = "delete", schema = schema, table = tname }
-    if accept_kw("AS") then
+    if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
-    elseif is_name() and not is_kw("WHERE") then
-      s.alias = name()
     end
     if accept_kw("WHERE") then
       s.where = parse_expr()
@@ -1428,7 +1450,27 @@ function M.parse(sql, file)
     local t = peek()
     if t.type == "keyword" then
       local kw = t.value
-      if kw == "SELECT" or kw == "VALUES" then
+      if kw == "WITH" then
+        -- A statement's WITH: before SELECT, INSERT, UPDATE or DELETE (parse.y cmd).
+        local with = with_clause()
+        local u = peek()
+        local s
+        if is_kw("SELECT") or is_kw("VALUES") then
+          return parse_select(with)
+        elseif is_kw("INSERT") then
+          s = parse_insert()
+        elseif is_kw("UPDATE") then
+          s = parse_update()
+        elseif is_kw("DELETE") then
+          s = parse_delete()
+        elseif is_kw("REPLACE") then
+          later(u, "REPLACE INTO", 3)
+        else
+          syntax(u)
+        end
+        s.ctes = with
+        return s
+      elseif kw == "SELECT" or kw == "VALUES" then
         return parse_select()
       elseif kw == "INSERT" then
         return parse_insert()
@@ -1857,6 +1899,25 @@ function M.dump(s)
     lines[1] = "(pragma "
       .. q(s.schema, s.name)
       .. (s.value ~= nil and (" " .. tostring(s.value)) or "")
+  end
+  if s.ctes then
+    -- (with [recursive] (name (columns) [materialized] select)...) after the first line
+    local w = { "  (with" .. (s.ctes.recursive and " recursive" or "") }
+    for _, c in ipairs(s.ctes.list) do
+      local m = c.materialized == true and " materialized"
+        or c.materialized == false and " not-materialized"
+        or ""
+      w[#w + 1] = ("    (%s%s%s %s)"):format(
+        c.name,
+        c.columns and (" (" .. table.concat(c.columns, " ") .. ")") or "",
+        m,
+        M.dump_inline(c.select)
+      )
+    end
+    w[#w] = w[#w] .. ")"
+    for j = #w, 1, -1 do
+      table.insert(lines, 2, w[j])
+    end
   end
   lines[#lines] = lines[#lines] .. ")"
   return table.concat(lines, "\n")

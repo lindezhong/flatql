@@ -1,0 +1,1126 @@
+# Imported once from SQLite 3.54.1, test/with1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, do_eqp_test 1, do_execsql_test 5, do_test 6, foreach 1, if 1, insert_into_tree 3, limit_test 9, proc 3, sqlite3 1); 17 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(x INTEGER, y INTEGER)
+
+query rowsort
+WITH x(a) AS ( SELECT * FROM t1) SELECT 10
+----
+10
+
+query rowsort
+SELECT * FROM ( WITH x AS ( SELECT * FROM t1) SELECT 10 )
+----
+10
+
+statement ok
+WITH x(a) AS ( SELECT * FROM t1) INSERT INTO t1 VALUES(1,2)
+
+statement ok
+WITH x(a) AS ( SELECT * FROM t1) DELETE FROM t1
+
+statement ok
+WITH x(a) AS ( SELECT * FROM t1) UPDATE t1 SET x = y
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(x)
+
+statement ok
+INSERT INTO t1 VALUES(1)
+
+statement ok
+INSERT INTO t1 VALUES(2)
+
+query rowsort
+WITH tmp AS ( SELECT * FROM t1 ) SELECT x FROM tmp
+----
+1
+2
+
+query rowsort
+WITH tmp(a) AS ( SELECT * FROM t1 ) SELECT a FROM tmp
+----
+1
+2
+
+query rowsort
+SELECT * FROM (
+  WITH tmp(a) AS ( SELECT * FROM t1 ) SELECT a FROM tmp
+)
+----
+1
+2
+
+query rowsort
+WITH tmp1(a) AS ( SELECT * FROM t1 ),
+     tmp2(x) AS ( SELECT * FROM tmp1)
+SELECT * FROM tmp2
+----
+1
+2
+
+query rowsort
+WITH tmp2(x) AS ( SELECT * FROM tmp1),
+     tmp1(a) AS ( SELECT * FROM t1 )
+SELECT * FROM tmp2
+----
+1
+2
+
+statement error
+WITH tmp2(x) AS ( SELECT * FROM tmp1 ),
+     tmp1(a) AS ( SELECT * FROM tmp2 )
+SELECT * FROM tmp1
+----
+circular reference: tmp1
+
+statement ok
+CREATE TABLE t2(x INTEGER)
+
+statement error
+WITH tmp(a) AS (SELECT * FROM t1),
+     tmp(a) AS (SELECT * FROM t1)
+SELECT * FROM tmp
+----
+duplicate WITH table name: tmp
+
+statement ok
+CREATE TABLE t3(x)
+
+statement ok
+CREATE TABLE t4(x)
+
+statement ok
+INSERT INTO t3 VALUES('T3')
+
+statement ok
+INSERT INTO t4 VALUES('T4')
+
+query rowsort
+WITH t3(a) AS (SELECT * FROM t4)
+SELECT * FROM t3
+----
+'T4'
+
+query rowsort
+WITH tmp  AS ( SELECT * FROM t3 ),
+     tmp2 AS ( WITH tmp AS ( SELECT * FROM t4 ) SELECT * FROM tmp )
+SELECT * FROM tmp2
+----
+'T4'
+
+query rowsort
+WITH tmp  AS ( SELECT * FROM t3 ),
+     tmp2 AS ( WITH xxxx AS ( SELECT * FROM t4 ) SELECT * FROM tmp )
+SELECT * FROM tmp2
+----
+'T3'
+
+statement error
+WITH tmp AS ( SELECT * FROM t3 ),
+SELECT * FROM tmp
+----
+near "SELECT": syntax error
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(x)
+
+statement ok
+INSERT INTO t1 VALUES(1)
+
+statement ok
+INSERT INTO t1 VALUES(2)
+
+statement ok
+INSERT INTO t1 VALUES(3)
+
+statement ok
+INSERT INTO t1 VALUES(4)
+
+statement ok
+WITH dset AS ( SELECT 2 UNION ALL SELECT 4 )
+DELETE FROM t1 WHERE x IN dset
+
+query rowsort
+SELECT * FROM t1
+----
+1
+3
+
+statement ok
+WITH iset AS ( SELECT 2 UNION ALL SELECT 4 )
+INSERT INTO t1 SELECT * FROM iset
+
+query rowsort
+SELECT * FROM t1
+----
+1
+2
+3
+4
+
+statement ok
+WITH uset(a, b) AS ( SELECT 2, 8 UNION ALL SELECT 4, 9 )
+UPDATE t1 SET x = COALESCE( (SELECT b FROM uset WHERE a=x), x )
+
+query rowsort
+SELECT * FROM t1
+----
+1
+3
+8
+9
+
+query rowsort
+WITH i(x) AS ( VALUES(1) UNION ALL SELECT x+1 FROM i)
+SELECT x FROM i LIMIT 10
+----
+1
+10
+2
+3
+4
+5
+6
+7
+8
+9
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE edge(xfrom, xto, seq, PRIMARY KEY(xfrom, xto)) WITHOUT ROWID
+
+onlyif flatql
+statement ok
+CREATE TABLE edge(xfrom, xto, seq, PRIMARY KEY(xfrom, xto))
+
+statement ok
+INSERT INTO edge VALUES(0, 1, 10)
+
+statement ok
+INSERT INTO edge VALUES(1, 2, 20)
+
+statement ok
+INSERT INTO edge VALUES(0, 3, 30)
+
+statement ok
+INSERT INTO edge VALUES(2, 4, 40)
+
+statement ok
+INSERT INTO edge VALUES(3, 4, 40)
+
+statement ok
+INSERT INTO edge VALUES(2, 5, 50)
+
+statement ok
+INSERT INTO edge VALUES(3, 6, 60)
+
+statement ok
+INSERT INTO edge VALUES(5, 7, 70)
+
+statement ok
+INSERT INTO edge VALUES(3, 7, 70)
+
+statement ok
+INSERT INTO edge VALUES(4, 8, 80)
+
+statement ok
+INSERT INTO edge VALUES(7, 8, 80)
+
+statement ok
+INSERT INTO edge VALUES(8, 9, 90)
+
+query rowsort
+WITH RECURSIVE
+  ancest(id, mtime) AS
+    (VALUES(0, 0)
+     UNION
+     SELECT edge.xto, edge.seq FROM edge, ancest
+      WHERE edge.xfrom=ancest.id
+      ORDER BY 2
+    )
+SELECT * FROM ancest
+----
+0,0
+1,10
+2,20
+3,30
+4,40
+5,50
+6,60
+7,70
+8,80
+9,90
+
+query rowsort
+WITH RECURSIVE
+  ancest(id, mtime) AS
+    (VALUES(0, 0)
+     UNION ALL
+     SELECT edge.xto, edge.seq FROM edge, ancest
+      WHERE edge.xfrom=ancest.id
+      ORDER BY 2
+    )
+SELECT * FROM ancest
+----
+0,0
+1,10
+2,20
+3,30
+4,40
+4,40
+5,50
+6,60
+7,70
+7,70
+8,80
+8,80
+8,80
+8,80
+9,90
+9,90
+9,90
+9,90
+
+query rowsort
+WITH RECURSIVE
+  ancest(id, mtime) AS
+    (VALUES(0, 0)
+     UNION ALL
+     SELECT edge.xto, edge.seq FROM edge, ancest
+      WHERE edge.xfrom=ancest.id
+      ORDER BY 2 LIMIT 4 OFFSET 2
+    )
+SELECT * FROM ancest
+----
+2,20
+3,30
+4,40
+4,40
+
+query rowsort
+WITH i(x) AS ( VALUES(1) UNION ALL SELECT (x+1)%10 FROM i)
+SELECT x FROM i LIMIT 20
+----
+0
+0
+1
+1
+2
+2
+3
+3
+4
+4
+5
+5
+6
+6
+7
+7
+8
+8
+9
+9
+
+query rowsort
+WITH i(x) AS ( VALUES(1) UNION SELECT (x+1)%10 FROM i)
+SELECT x FROM i LIMIT 20
+----
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+
+statement error
+WITH i(x, y) AS ( VALUES(1) )
+SELECT * FROM i
+----
+table i has 1 values for 2 columns
+
+statement error
+WITH i(x) AS ( VALUES(1,2) )
+SELECT * FROM i
+----
+table i has 2 values for 1 columns
+
+statement ok
+CREATE TABLE t5(a, b)
+
+statement error
+WITH i(x) AS ( SELECT * FROM t5 )
+SELECT * FROM i
+----
+table i has 2 values for 1 columns
+
+statement error
+WITH i(x) AS ( SELECT 1, 2 UNION ALL SELECT 1 )
+SELECT * FROM i
+----
+table i has 2 values for 1 columns
+
+statement error
+WITH i(x) AS ( SELECT 1 UNION ALL SELECT 1, 2 )
+SELECT * FROM i
+----
+SELECTs to the left and right of UNION ALL do not have the same number of result columns
+
+statement error
+WITH i(x) AS ( SELECT 1 UNION ALL SELECT x+1, x*2 FROM i )
+SELECT * FROM i
+----
+SELECTs to the left and right of UNION ALL do not have the same number of result columns
+
+statement error
+WITH i(x) AS ( SELECT 1, 2 UNION SELECT x+1 FROM i )
+SELECT * FROM i
+----
+table i has 2 values for 1 columns
+
+query rowsort
+WITH x(i) AS (
+  SELECT 1
+  UNION ALL
+  SELECT i+1 FROM x WHERE i<10
+)
+SELECT count(*) FROM x
+----
+10
+
+statement error
+WITH t(id) AS (
+  VALUES(2)
+  UNION ALL
+  SELECT i FROM tree WHERE p IN (SELECT id FROM t)
+)
+SELECT id FROM t
+----
+no such table: tree
+
+statement error
+WITH t(id) AS (
+  VALUES(2)
+  UNION ALL
+  SELECT i FROM tree, t WHERE p = id AND p IN (SELECT id FROM t)
+)
+SELECT id FROM t
+----
+no such table: tree
+
+statement error
+WITH t(id) AS (
+  SELECT i FROM tree WHERE 2 IN (SELECT id FROM t)
+  UNION ALL
+  SELECT i FROM tree, t WHERE p = id
+)
+SELECT id FROM t
+----
+no such table: tree
+
+query rowsort
+WITH RECURSIVE
+  xaxis(x) AS (VALUES(-2.0) UNION ALL SELECT x+0.05 FROM xaxis WHERE x<1.2),
+  yaxis(y) AS (VALUES(-1.0) UNION ALL SELECT y+0.1 FROM yaxis WHERE y<1.0),
+  m(iter, cx, cy, x, y) AS (
+    SELECT 0, x, y, 0.0, 0.0 FROM xaxis, yaxis
+    UNION ALL
+    SELECT iter+1, cx, cy, x*x-y*y + cx, 2.0*x*y + cy FROM m
+     WHERE (x*x + y*y) < 4.0 AND iter<28
+  ),
+  m2(iter, cx, cy) AS (
+    SELECT max(iter), cx, cy FROM m GROUP BY cx, cy
+  ),
+  a(t) AS (
+    SELECT group_concat( substr(' .+*#', 1+min(iter/7,4), 1), '')
+    FROM m2 GROUP BY cy
+  )
+SELECT group_concat(rtrim(t),x'0a') FROM a
+----
+unistr('                                    ....#\u000a                                   ..#*..\u000a                                 ..+####+.\u000a                            .......+####....   +\u000a                           ..##+*##########+.++++\u000a                          .+.##################+.\u000a              .............+###################+.+\u000a              ..++..#.....*#####################+.\u000a             ...+#######++#######################.\u000a          ....+*################################.\u000a #############################################...\u000a          ....+*################################.\u000a             ...+#######++#######################.\u000a              ..++..#.....*#####################+.\u000a              .............+###################+.+\u000a                          .+.##################+.\u000a                           ..##+*##########+.++++\u000a                            .......+####....   +\u000a                                 ..+####+.\u000a                                   ..#*..\u000a                                    ....#\u000a                                    +.')
+
+query rowsort
+WITH RECURSIVE
+  input(sud) AS (
+    VALUES('53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79')
+  ),
+  /* A table filled with digits 1..9, inclusive. */
+  digits(z, lp) AS (
+    VALUES('1', 1)
+    UNION ALL SELECT
+    CAST(lp+1 AS TEXT), lp+1 FROM digits WHERE lp<9
+  ),
+  /* The tricky bit. */
+  x(s, ind) AS (
+    SELECT sud, instr(sud, '.') FROM input
+    UNION ALL
+    SELECT
+      substr(s, 1, ind-1) || z || substr(s, ind+1),
+      instr( substr(s, 1, ind-1) || z || substr(s, ind+1), '.' )
+     FROM x, digits AS z
+    WHERE ind>0
+      AND NOT EXISTS (
+            SELECT 1
+              FROM digits AS lp
+             WHERE z.z = substr(s, ((ind-1)/9)*9 + lp, 1)
+                OR z.z = substr(s, ((ind-1)%9) + (lp-1)*9 + 1, 1)
+                OR z.z = substr(s, (((ind-1)/3) % 3) * 3
+                        + ((ind-1)/27) * 27 + lp
+                        + ((lp-1) / 3) * 6, 1)
+         )
+  )
+SELECT s FROM x WHERE ind=0
+----
+'534678912672195348198342567859761423426853791713924856961537284287419635345286179'
+
+statement error
+WITH t(a) AS (
+  SELECT 1 AS b UNION ALL SELECT a+1 AS c FROM t WHERE a<5 ORDER BY a
+)
+SELECT * FROM t
+----
+1st ORDER BY term does not match any column in the result set
+
+query rowsort
+WITH t(a) AS (
+  SELECT 1 AS b UNION ALL SELECT a+1 AS c FROM t WHERE a<5 ORDER BY b
+)
+SELECT * FROM t
+----
+1
+2
+3
+4
+5
+
+query rowsort
+WITH t(a) AS (
+  SELECT 1 AS b UNION ALL SELECT a+1 AS c FROM t WHERE a<5 ORDER BY c
+)
+SELECT * FROM t
+----
+1
+2
+3
+4
+5
+
+statement ok
+CREATE TABLE tst(a,b)
+
+statement ok
+INSERT INTO tst VALUES('a', 'A')
+
+statement ok
+INSERT INTO tst VALUES('b', 'B')
+
+statement ok
+INSERT INTO tst VALUES('c', 'C')
+
+query
+SELECT a COLLATE nocase FROM tst UNION ALL SELECT b FROM tst ORDER BY 1
+----
+'a'
+'A'
+'b'
+'B'
+'c'
+'C'
+
+query
+SELECT a FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
+----
+'A'
+'B'
+'C'
+'a'
+'b'
+'c'
+
+query
+SELECT a||'' FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
+----
+'a'
+'A'
+'b'
+'B'
+'c'
+'C'
+
+# foreign keys and WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE org(
+  name TEXT PRIMARY KEY,
+  boss TEXT REFERENCES org
+) WITHOUT ROWID
+
+onlyif flatql
+statement ok
+CREATE TABLE org(
+  name TEXT PRIMARY KEY,
+  boss TEXT
+)
+
+statement ok
+INSERT INTO org VALUES('Alice',NULL)
+
+statement ok
+INSERT INTO org VALUES('Bob','Alice')
+
+statement ok
+INSERT INTO org VALUES('Cindy','Alice')
+
+statement ok
+INSERT INTO org VALUES('Dave','Bob')
+
+statement ok
+INSERT INTO org VALUES('Emma','Bob')
+
+statement ok
+INSERT INTO org VALUES('Fred','Cindy')
+
+statement ok
+INSERT INTO org VALUES('Gail','Cindy')
+
+statement ok
+INSERT INTO org VALUES('Harry','Dave')
+
+statement ok
+INSERT INTO org VALUES('Ingrid','Dave')
+
+statement ok
+INSERT INTO org VALUES('Jim','Emma')
+
+statement ok
+INSERT INTO org VALUES('Kate','Emma')
+
+statement ok
+INSERT INTO org VALUES('Lanny','Fred')
+
+statement ok
+INSERT INTO org VALUES('Mary','Fred')
+
+statement ok
+INSERT INTO org VALUES('Noland','Gail')
+
+statement ok
+INSERT INTO org VALUES('Olivia','Gail')
+
+statement ok
+INSERT INTO org VALUES('Xaviar',NULL)
+
+statement ok
+INSERT INTO org VALUES('Xia','Xaviar')
+
+statement ok
+INSERT INTO org VALUES('Xerxes','Xaviar')
+
+statement ok
+INSERT INTO org VALUES('Xena','Xia')
+
+query rowsort
+WITH RECURSIVE
+  under_alice(name,level) AS (
+     VALUES('Alice','0')
+     UNION ALL
+     SELECT org.name, under_alice.level+1
+       FROM org, under_alice
+      WHERE org.boss=under_alice.name
+      ORDER BY 2
+  )
+SELECT group_concat(substr('...............',1,level*3) || name,x'0a')
+  FROM under_alice
+----
+unistr('Alice\u000a...Bob\u000a...Cindy\u000a......Dave\u000a......Emma\u000a......Fred\u000a......Gail\u000a.........Harry\u000a.........Ingrid\u000a.........Jim\u000a.........Kate\u000a.........Lanny\u000a.........Mary\u000a.........Noland\u000a.........Olivia')
+
+query rowsort
+WITH RECURSIVE
+  under_alice(name,level) AS (
+     VALUES('Alice','0')
+     UNION ALL
+     SELECT org.name, under_alice.level+1
+       FROM org, under_alice
+      WHERE org.boss=under_alice.name
+      ORDER BY 2 DESC
+  )
+SELECT group_concat(substr('...............',1,level*3) || name,x'0a')
+  FROM under_alice
+----
+unistr('Alice\u000a...Bob\u000a......Dave\u000a.........Harry\u000a.........Ingrid\u000a......Emma\u000a.........Jim\u000a.........Kate\u000a...Cindy\u000a......Fred\u000a.........Lanny\u000a.........Mary\u000a......Gail\u000a.........Noland\u000a.........Olivia')
+
+query rowsort
+WITH RECURSIVE
+  under_alice(name,level) AS (
+     VALUES('Alice','0')
+     UNION ALL
+     SELECT org.name, under_alice.level+1
+       FROM org, under_alice
+      WHERE org.boss=under_alice.name
+  )
+SELECT group_concat(substr('...............',1,level*3) || name,x'0a')
+  FROM under_alice
+----
+unistr('Alice\u000a...Bob\u000a...Cindy\u000a......Dave\u000a......Emma\u000a......Fred\u000a......Gail\u000a.........Harry\u000a.........Ingrid\u000a.........Jim\u000a.........Kate\u000a.........Lanny\u000a.........Mary\u000a.........Noland\u000a.........Olivia')
+
+query
+WITH RECURSIVE
+  t1(x) AS (VALUES(2) UNION ALL SELECT x+2 FROM t1 WHERE x<20),
+  t2(y) AS (VALUES(3) UNION ALL SELECT y+3 FROM t2 WHERE y<20)
+SELECT x FROM t1 EXCEPT SELECT y FROM t2 ORDER BY 1
+----
+2
+4
+8
+10
+14
+16
+20
+
+statement error
+WITH RECURSIVE c(i) AS (SELECT * UNION ALL SELECT i+1 FROM c WHERE i<10)
+SELECT i FROM c
+----
+no tables specified
+
+statement error
+WITH RECURSIVE c(i) AS (SELECT 5,* UNION ALL SELECT i+1 FROM c WHERE i<10)
+SELECT i FROM c
+----
+no tables specified
+
+# SQLite reports the CTE's column count over the error before it (no tables specified)
+skipif flatql
+statement error
+WITH RECURSIVE c(i,j) AS (SELECT 5,* UNION ALL SELECT i+1,11 FROM c WHERE i<10)
+SELECT i FROM c
+----
+table c has 1 values for 2 columns
+
+query
+WITH x AS (SELECT * FROM t) SELECT 0 EXCEPT SELECT 0 ORDER BY 1 COLLATE binary
+----
+
+statement error
+WITH RECURSIVE
+  d(x) AS (VALUES(1) UNION ALL SELECT rowid+1 FROM d WHERE rowid<10)
+SELECT x FROM d
+----
+no such column: rowid
+
+statement error
+WITH RECURSIVE
+  i(x) AS (VALUES(1) UNION SELECT count(*) FROM i)
+SELECT * FROM i
+----
+recursive aggregate queries not supported
+
+# window functions: not yet
+skipif flatql
+statement error
+WITH RECURSIVE
+  i(x) AS (VALUES(1) UNION SELECT count(*) OVER () FROM i)
+  SELECT * FROM i
+----
+cannot use window functions in recursive queries
+
+# window functions: not yet
+skipif flatql
+statement error
+WITH RECURSIVE
+  t(id, parent) AS (VALUES(1,2)),
+  q(id, parent, rn) AS (
+      VALUES(1,2,3)
+      UNION ALL
+      SELECT t.*, ROW_NUMBER() OVER (ORDER BY t.id) AS rn
+      FROM q JOIN t ON t.parent = q.id
+      )
+    SELECT * FROM q
+----
+cannot use window functions in recursive queries
+
+query rowsort
+WITH x(a) AS (
+  WITH y(b) AS (SELECT 10)
+  SELECT 9 UNION ALL SELECT * FROM y
+)
+SELECT * FROM x
+----
+10
+9
+
+query rowsort
+WITH x AS (
+  WITH y(b) AS (SELECT 10)
+  SELECT * FROM y UNION ALL SELECT * FROM y
+)
+SELECT * FROM x
+----
+10
+10
+
+statement error
+WITH i AS (
+  WITH j AS (SELECT 5)
+  SELECT 5 FROM i UNION SELECT 8 FROM i
+)
+SELECT * FROM i
+----
+circular reference: i
+
+statement error
+WITH i AS (
+  WITH j AS (SELECT 5)
+  SELECT 5 FROM t1 UNION SELECT 8 FROM t11
+)
+SELECT * FROM i
+----
+no such table: t11
+
+query rowsort
+WITH
+x1 AS (SELECT 10),
+x2 AS (SELECT * FROM x1),
+x3 AS (
+  WITH x1 AS (SELECT 11)
+  SELECT * FROM x2 UNION ALL SELECT * FROM x2
+)
+SELECT * FROM x3
+----
+10
+10
+
+query rowsort
+WITH
+x1 AS (SELECT 10),
+x2 AS (SELECT * FROM x1),
+x3 AS (
+  WITH x1 AS (SELECT 11)
+  SELECT * FROM x2 UNION ALL SELECT * FROM x1
+)
+SELECT * FROM x3
+----
+10
+11
+
+query rowsort
+WITH
+x1 AS (SELECT 10),
+x2 AS (SELECT * FROM x1),
+x3 AS (
+  WITH
+    x1 AS ( SELECT 11 ),
+    x4 AS ( SELECT * FROM x2 )
+  SELECT * FROM x4 UNION ALL SELECT * FROM x1
+)
+SELECT * FROM x3
+----
+10
+11
+
+query rowsort
+WITH
+x1 AS (SELECT 10),
+x2 AS (SELECT * FROM x1),
+x3 AS (
+  WITH
+    x1 AS ( SELECT 11 ),
+    x4 AS ( SELECT * FROM x2 )
+  SELECT * FROM x4 UNION ALL SELECT * FROM x1
+)
+SELECT * FROM x3
+----
+10
+11
+
+query rowsort
+WITH
+x1 AS (SELECT 10),
+x2 AS (SELECT 11),
+x3 AS (
+  SELECT * FROM x1 UNION ALL SELECT * FROM x2
+),
+x4 AS (
+  WITH
+  x1 AS (SELECT 12),
+  x2 AS (SELECT 13)
+  SELECT * FROM x3
+)
+SELECT * FROM x4
+----
+10
+11
+
+query rowsort
+WITH xyz(x) AS (VALUES(NULL) UNION SELECT round(1<x) FROM xyz ORDER BY 1)
+SELECT quote(x) FROM xyz
+----
+'NULL'
+
+query rowsort
+WITH xyz(x) AS (
+  SELECT printf('%d', 5) * NULL
+  UNION SELECT round(1<1+x)
+  FROM xyz ORDER BY 1
+)
+SELECT 1 FROM xyz
+----
+1
+
+# bitwise operators: not supported
+skipif flatql
+query rowsort
+WITH c(i)AS(VALUES(9)UNION SELECT~i FROM c)SELECT max(5)>i fROM c
+----
+0
+
+query rowsort
+WITH c(i)AS(VALUES(5)UNIoN SELECT 0)SELECT min(1)-i fROM c
+----
+1
+
+query rowsort
+ WITH RECURSIVE t21(a,b) AS (
+  WITH t21(x) AS (VALUES(1))
+  SELECT x, x FROM t21 ORDER BY 1
+)
+SELECT * FROM t21 AS tA, t21 AS tB
+----
+1,1,1,1
+
+statement ok
+ /* This variant from chromium bug 922312 on 2019-01-16 */
+ WITH RECURSIVE t21(a,b) AS (
+  WITH t21(x) AS (VALUES(1))
+  SELECT x, x FROM t21 ORDER BY 1 LIMIT 5
+)
+SELECT * FROM t21 AS tA, t21 AS tB
+
+query rowsort
+SELECT printf('',
+   EXISTS (WITH RECURSIVE Table0 AS (WITH Table0 AS (SELECT DISTINCT 1)
+                                     SELECT *, * FROM Table0 ORDER BY 1 DESC)
+           SELECT * FROM Table0  NATURAL JOIN  Table0))
+----
+''
+
+statement ok
+CREATE VIEW v2 AS
+  WITH t4(Name) AS (VALUES ('A'), ('B'))
+  SELECT Name Name FROM t4
+
+statement ok
+CREATE VIEW v3 AS
+  WITH t4(Att, Val, Act) AS (VALUES
+    ('C', 'D', 'E'),
+    ('F', 'G', 'H')
+  )
+  SELECT D.Id Id, P.Name Protocol, T.Att Att, T.Val Val, T.Act Act
+  FROM t1 D
+  CROSS JOIN v2 P
+  CROSS JOIN t4 T
+
+reset
+# ATTACH of a temporary database (""): flatql attaches :memory:
+skipif flatql
+statement ok
+ATTACH "" AS aux
+
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE VIEW aux.v3 AS VALUES(1)
+
+statement ok
+CREATE VIEW main.v3 AS VALUES(3)
+
+statement ok
+CREATE VIEW aux.v2 AS SELECT * FROM v3
+
+statement ok
+CREATE VIEW main.v2 AS SELECT * FROM v3
+
+query rowsort
+SELECT * FROM main.v2 AS a, aux.v2 AS b, aux.v2 AS c, main.v2 AS d
+----
+3,1,1,3
+
+statement error
+WITH i(x) AS (
+  VALUES(1) UNION ALL SELECT x+1 FRO, a.b,O. * ,I¬i O, a.b,O. * ORDER BY 1
+)
+SELECT x,O. * O FROM i ¬I,I? 10
+----
+near "O": syntax error
+
+reset
+statement ok
+CREATE TABLE t (label VARCHAR(10), step INTEGER)
+
+statement ok
+INSERT INTO T VALUES('a', 1)
+
+statement ok
+INSERT INTO T VALUES('a', 1)
+
+statement ok
+INSERT INTO T VALUES('b', 1)
+
+query
+WITH RECURSIVE cte(label, step) AS (
+    SELECT DISTINCT * FROM t
+  UNION ALL
+    SELECT label, step + 1 FROM cte WHERE step < 3
+)
+SELECT * FROM cte ORDER BY +label, +step
+----
+'a',1
+'a',2
+'a',3
+'b',1
+'b',2
+'b',3
+
+query
+WITH RECURSIVE cte(label, step) AS (
+    SELECT * FROM t
+  UNION
+    SELECT label, step + 1 FROM cte WHERE step < 3
+)
+SELECT * FROM cte ORDER BY +label, +step
+----
+'a',1
+'a',2
+'a',3
+'b',1
+'b',2
+'b',3
+
+statement ok
+CREATE TABLE tworow(x)
+
+statement ok
+INSERT INTO tworow(x) VALUES(1),(2)
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+DELETE FROM t WHERE rowid=2
+
+onlyif flatql
+statement ok
+DELETE FROM t; INSERT INTO t VALUES('a', 1), ('b', 1)
+
+query
+WITH RECURSIVE cte(label, step) AS (
+    SELECT * FROM t
+  UNION ALL
+    SELECT DISTINCT label, step + 1 FROM cte, tworow WHERE step < 3
+)
+SELECT * FROM cte ORDER BY +label, +step
+----
+'a',1
+'a',2
+'a',3
+'b',1
+'b',2
+'b',3
+
+reset
+statement ok
+CREATE TABLE t1(k)
+
+statement ok
+CREATE TABLE log(k, cte_map, main_map)
+
+statement ok
+CREATE TABLE map(k, v)
+
+statement ok
+INSERT INTO map VALUES(1, 'main1'), (2, 'main2')
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
+  INSERT INTO log
+      WITH map(k,v) AS (VALUES(1,'cte1'),(2,'cte2'))
+      SELECT
+        new.k,
+        (SELECT v FROM map WHERE k=new.k),
+        (SELECT v FROM main.map WHERE k=new.k);
+END
+
+statement ok
+INSERT INTO t1 VALUES(1)
+
+statement ok
+INSERT INTO t1 VALUES(2)
+
+# the trigger above
+skipif flatql
+query
+SELECT k, cte_map, main_map, '|' FROM log ORDER BY k
+----
+1,'cte1','main1','|'
+2,'cte2','main2','|'
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(x INTEGER PRIMARY KEY)
+
+statement ok
+INSERT INTO t1 VALUES(1),(4),(999)
+
+query rowsort
+SELECT (
+  WITH RECURSIVE t2(y) AS (
+    SELECT 4
+    UNION
+    SELECT NULL
+    UNION
+    SELECT y+1 FROM t2 WHERE y=4 ORDER BY 1
+  )
+  SELECT 1 FROM t2 WHERE y=x
+) FROM t1
+----
+1
+NULL
+NULL
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a)
+
+# table-valued functions: not supported
+skipif flatql
+statement error
+WITH RECURSIVE cte1(x,y,z) AS (
+    VALUES(1,2,3) UNION ALL SELECT x,4,5 FROM t1 RIGHT JOIN cte1(x)
+)
+SELECT * FROM cte1
+----
+'cte1' is not a function

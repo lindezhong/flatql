@@ -39,3 +39,4 @@ with the phase that brings it.
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |
 | [joins](joins/) | joins across JSON, CSV and YAML tables (`INNER`, `LEFT`, `FULL`, `USING`, `NATURAL`), subqueries, `UNION`, `VALUES`, views, `CHECK` | 2 |
 | [extensions](extensions/) | `CREATE EXTENSION`, a file format, a function, an aggregate and a collation from an extension (`textkit/`, a package to copy) | 2b |
+| [cte](cte/) | `WITH` and `WITH RECURSIVE`: a hierarchy, a path up it, a graph with cycles, a series of dates | 3a |
