@@ -38,6 +38,7 @@
 --   { kind = "load", name }  (an extension, for this session: design 16.4)
 --   { kind = "create_extension", name, if_not_exists, version?, cascade }
 --   { kind = "drop_extension", name, if_exists }
+--   { kind = "alter_extension", schema?, name, version? }  (UPDATE [TO v])
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -1462,6 +1463,39 @@ function M.parse(sql, file)
         i = i + 1
         accept_kw("DATABASE")
         return { kind = "detach", name = (name(true)) }
+      elseif kw == "ALTER" then
+        -- PostgreSQL's ALTER EXTENSION [db.]name UPDATE [TO v] (the database flatql's).
+        local u = peek(1)
+        if u and u.type == "id" and not u.quoted and u.value:upper() == "EXTENSION" then
+          i = i + 2
+          local s = { kind = "alter_extension" }
+          s.schema, s.name = qualified()
+          local w = peek()
+          if
+            not (
+              (w.type == "id" and not w.quoted or w.type == "keyword")
+              and w.value:upper() == "UPDATE"
+            )
+          then
+            syntax(w)
+          end
+          i = i + 1
+          if accept_kw("TO") then
+            local v = peek()
+            if
+              v.type ~= "string"
+              and v.type ~= "integer"
+              and v.type ~= "float"
+              and v.type ~= "id"
+            then
+              syntax(v)
+            end
+            i = i + 1
+            s.version = v.value
+          end
+          return s
+        end
+        later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       elseif LATER_STATEMENTS[kw] then
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       end
@@ -1794,6 +1828,11 @@ function M.dump(s)
       .. s.name
       .. (s.version and (" version " .. s.version) or "")
       .. (s.cascade and " cascade" or "")
+  elseif k == "alter_extension" then
+    lines[1] = "(alter-extension "
+      .. q(s.schema, s.name)
+      .. " update"
+      .. (s.version and (" to " .. s.version) or "")
   elseif k == "drop_extension" then
     lines[1] = "(drop-extension" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
   elseif k == "begin" then

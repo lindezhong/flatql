@@ -21,7 +21,7 @@ if arg[1] and arg[1] ~= "" then
 else
   local p = assert(
     io.popen(
-      "find spec/fs spec/databases_spec.lua spec/commit_spec.lua spec/declare_spec.lua spec/extension_spec.lua -name '*_spec.lua' | sort"
+      "find spec/fs spec/databases_spec.lua spec/commit_spec.lua spec/declare_spec.lua spec/extension_spec.lua spec/upgrade_spec.lua -name '*_spec.lua' | sort"
     )
   )
   for f in p:lines() do

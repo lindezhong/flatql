@@ -23,6 +23,19 @@ function M.notify(session, kind, fmt, ...)
   end
 end
 
+---Give the notices the realm keeps (those of opening a database: an ATTACH's too).
+---@param session table
+function M.flush(session)
+  local q = session.dbs.realm.notices
+  if #q == 0 then
+    return
+  end
+  session.dbs.realm.notices = {}
+  for _, ev in ipairs(q) do
+    M.notify(session, ev.kind, "%s", ev.message)
+  end
+end
+
 -- The functions and collations an expression (or a whole statement) names.
 local function refs(node, out, seen)
   if type(node) ~= "table" or seen[node] then
@@ -197,6 +210,60 @@ function M.create(session, s)
   return 0
 end
 
+-- What a table's or view's definition names (its format: ext, for a table without one
+-- recorded): formats, collations, functions of DEFAULTs, CHECKs and its query.
+local function def_refs(def, ext)
+  local r = new_refs()
+  if def.view then
+    local ok, st = pcall(parser.parse, def.sql)
+    if ok then
+      refs(st, r, {})
+    end
+    return r
+  end
+  local format = def.format or ext
+  if format then
+    r.formats[format:lower()] = true
+  end
+  for _, c in ipairs(def.columns) do
+    if c.collation then
+      r.collations[c.collation:lower()] = true
+    end
+    if c.default_sql then
+      local ok, st = pcall(parser.parse, "SELECT " .. c.default_sql)
+      if ok then
+        refs(st, r, {})
+      end
+    end
+  end
+  for _, ix in ipairs(def.indexes or {}) do
+    for _, coll in pairs(ix.colls) do
+      if type(coll) == "string" then
+        r.collations[coll:lower()] = true
+      end
+    end
+  end
+  for _, c in ipairs(def.checks or {}) do
+    local ok, st = pcall(parser.parse, "SELECT " .. c.sql)
+    if ok then
+      refs(st, r, {})
+    end
+  end
+  return r
+end
+
+---The extensions a table's or view's definition uses (ext: a table's file extension).
+---@param realm table
+---@param def table
+---@param ext string?
+---@return string[]
+function M.owners_of(realm, def, ext)
+  if def.uses == nil or def.uses_gen ~= realm.generation then
+    def.uses, def.uses_gen = owners(realm, def_refs(def, ext)), realm.generation
+  end
+  return def.uses
+end
+
 -- What a unit has that uses an extension: "table t", "view v" (each of its tables and views
 -- read again: their formats, collations, DEFAULTs, CHECKs, queries).
 local function dependents(d, name)
@@ -205,41 +272,7 @@ local function dependents(d, name)
     local schema, tname = row[1], row[2]
     if schema ~= "temp" and type(tname) == "string" then
       local def = d.catalog:def(schema, tname)
-      local r = new_refs()
-      if def and def.view then
-        local ok, st = pcall(parser.parse, def.sql)
-        if ok then
-          refs(st, r, {})
-        end
-      elseif def then
-        if def.format then
-          r.formats[def.format:lower()] = true
-        end
-        for _, c in ipairs(def.columns) do
-          if c.collation then
-            r.collations[c.collation:lower()] = true
-          end
-          if c.default_sql then
-            local ok, st = pcall(parser.parse, "SELECT " .. c.default_sql)
-            if ok then
-              refs(st, r, {})
-            end
-          end
-        end
-        for _, ix in ipairs(def.indexes) do
-          for _, coll in pairs(ix.colls) do
-            if type(coll) == "string" then
-              r.collations[coll:lower()] = true
-            end
-          end
-        end
-        for _, c in ipairs(def.checks or {}) do
-          local ok, st = pcall(parser.parse, "SELECT " .. c.sql)
-          if ok then
-            refs(st, r, {})
-          end
-        end
-      end
+      local r = def and def_refs(def) or new_refs()
       for _, o in ipairs(owners(realm, r)) do
         if o == name then
           out[#out + 1] = (def and def.view and "view " or "table ")
@@ -250,6 +283,18 @@ local function dependents(d, name)
     end
   end
   return out
+end
+
+---ALTER EXTENSION [db.]name UPDATE [TO v] (design 16.4, 16.7); s.auto: the automatic
+---upgrade at open (no downgrade step).
+function M.alter(session, s)
+  local dbs = session.dbs
+  local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  if dbs.readonly or dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  local d = dbs:unit_of(schema)
+  return require("flatql.upgrade").run(session, d, s.name, s.version, not s.auto)
 end
 
 ---DROP EXTENSION [IF EXISTS] name [RESTRICT]: refused while another declared extension

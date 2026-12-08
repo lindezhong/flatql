@@ -107,15 +107,15 @@ Read-only, made when queried, never stored.
 | `type_source` | `declared` (in `flatql.tables`) or `inferred` |
 
 `flatql.extension_status`: the extensions this handle has enabled, in the order enabled
-(an extension's `requires` before it).
+(an extension's `requires` before it), then those main declares that it could not.
 
 | Column | |
 |---|---|
 | `extname` | |
-| `extversion` | the version the data was declared with (`flatql.extensions`); NULL for `LOAD` |
+| `extversion` | the version of the data (`flatql.extensions`); NULL for `LOAD` |
 | `code_version` | the package's (`version` in its `.control`) |
 | `scope` | `declared` (`CREATE EXTENSION`, in `flatql.extensions`) or `session` (`LOAD`) |
-| `state` | `enabled`, or `unavailable`: declared, but not in the search path, of a version the code does not have (nor lists as `compatible`), or requiring one of those |
+| `state` | `enabled`; `pending_upgrade`: the data is of another version the code can upgrade, not yet done (a read-only handle, `extension_upgrade = "manual"`, a path only through a downgrade, a failed upgrade); `unavailable`: not in the search path, no path from the data's version to the code's, or requiring one of those |
 | `location` | the package's directory (NULL when not found) |
 
 `flatql.available_extensions` (PostgreSQL's `pg_available_extensions`): the packages of
@@ -127,6 +127,17 @@ directories shows the enabled ones only.
 | `name`, `default_version`, `comment`, `requires`, `flatql_api` | from its `.control` (NULL when it does not parse) |
 | `installed_version` | the version the data was declared with |
 | `location` | the package's directory |
+
+`flatql.extension_update_paths` (PostgreSQL's `pg_extension_update_paths`): for each
+enabled extension, every version its package knows (its `upgrade/` steps, `compatible`)
+and the path from it to the code's version.
+
+| Column | |
+|---|---|
+| `extname` | |
+| `source`, `target` | from a version to the code's |
+| `path` | the versions it goes through, `1.0--1.1--2.0`; NULL when there is none |
+| `has_downgrade` | whether a step of it is a downgrade (only `ALTER EXTENSION` takes it) |
 
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
 are `PRAGMA table_list` and `PRAGMA database_list` (`PRAGMA main.table_list`: one

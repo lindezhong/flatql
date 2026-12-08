@@ -162,6 +162,8 @@ function M.new(opts)
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
     unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
+    notices = {}, -- for the handle to give its user (open's on_event, db:events())
+    generation = 0, -- changes when an extension is enabled or disabled
     pending = {}, -- [table][name] = package: provided, not loaded yet
     extension_path = opts.extension_path or {},
     fs_of = opts.fs,
@@ -311,79 +313,6 @@ function Realm:owner(t, name)
   return d and d.extension or nil
 end
 
----Enable an extension a unit declared (CREATE EXTENSION), at open: one that cannot be (not
----in the search path, an API or version it does not support, a clash) is unavailable,
----and what needs it fails when used, saying why (as SQLite with a function gone).
----@param name string
----@param version string the data's version
-function Realm:declare(name, version)
-  name = name:lower()
-  local have = self.packages[name]
-  if have and have.scope == "declared" and have.extversion == version then
-    return
-  end
-  local ok, err = E.pcall(function()
-    local pkg = self:enable(name, "declared")
-    pkg.extversion = version
-    if pkg.version ~= version then
-      local compatible = false
-      for _, v in ipairs(pkg.compatible) do
-        compatible = compatible or v == version
-      end
-      if not compatible then
-        self:disable(name)
-        E.raise(
-          "ERROR",
-          "extension %s: the data is of version %s, the code in %s of version %s",
-          name,
-          version,
-          pkg.dir,
-          pkg.version
-        )
-      end
-    end
-  end)
-  if not ok then
-    local reason = E.is(err) and err.message or tostring(err)
-    local found, pkg = pcall(extension.find, self:fs(), self.extension_path, name)
-    self.unavailable[name] = {
-      version = version,
-      reason = reason,
-      code_version = found and pkg and pkg.version or nil,
-      dir = found and pkg and pkg.dir or nil,
-    }
-  else
-    self.unavailable[name] = nil
-  end
-end
-
----Enable the extensions a unit declares (catalog:extensions()), each one's requires
----first.
----@param entries table[] { { name, version } }
-function Realm:declare_all(entries)
-  local version, done = {}, {}
-  for _, e in ipairs(entries) do
-    version[e.name] = e.version
-  end
-  local fs = self:fs()
-  local function visit(name)
-    if done[name] then
-      return
-    end
-    done[name] = true
-    local ok, pkg = pcall(extension.find, fs, self.extension_path, name)
-    for _, req in ipairs(ok and pkg and pkg.requires or {}) do
-      if version[req:lower()] then
-        visit(req:lower())
-      end
-    end
-    self:declare(name, version[name])
-  end
-  for _, e in ipairs(entries) do
-    visit(e.name)
-  end
-end
-
 ---Disable an enabled extension (an undone CREATE EXTENSION or LOAD, DROP EXTENSION): its
 ---objects are gone from the realm. What it required stays.
 ---@param name string
@@ -410,6 +339,7 @@ function Realm:disable(name)
     end
   end
   self.packages[name] = nil
+  self.generation = self.generation + 1
   for i, n in ipairs(self.order) do
     if n == name then
       table.remove(self.order, i)
@@ -503,6 +433,7 @@ function Realm:enable(name, scope, seen)
   pkg.env = extension.environment(fs, self.packages)
   self.packages[name] = pkg
   self.order[#self.order + 1] = name
+  self.generation = self.generation + 1
   return pkg
 end
 

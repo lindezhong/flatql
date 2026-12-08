@@ -150,7 +150,9 @@ build = {
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",
     ["flatql.txn"] = "lua/flatql/txn.lua",
     ["flatql.types"] = "lua/flatql/types.lua",
+    ["flatql.upgrade"] = "lua/flatql/upgrade.lua",
     ["flatql.utf8util"] = "lua/flatql/utf8util.lua",
+    ["flatql.versions"] = "lua/flatql/versions.lua",
   },
   install = {
     bin = { "bin/flatql" },

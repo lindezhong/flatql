@@ -279,8 +279,12 @@ local function load_catalog(self)
   M.validate(self)
   -- The extensions it declares, before its files are scanned: their formats make tables.
   local declared = self.catalog:extensions()
+  self.ext_state, self.upgrades = {}, {}
   if #declared > 0 then
-    self.realm:declare_all(declared)
+    require("flatql.versions").open_unit(self, declared, {
+      readonly = self.readonly,
+      manual = self.extension_upgrade == "manual",
+    })
   end
 end
 
@@ -297,13 +301,11 @@ local function declared_in(self, metadir)
   end
   local def = catalog.system_def("extensions")
   local st = storage.load(text, assert(self.realm:format("json")), { file = path, def = def })
-  local entries = {}
   for _, row in ipairs(st.rows) do
-    if type(row[1]) == "string" and type(row[2]) == "string" then
-      entries[#entries + 1] = { name = lower(row[1]), version = row[2] }
+    if type(row[1]) == "string" then
+      pcall(self.realm.enable, self.realm, lower(row[1]), "declared") -- decided at load_catalog
     end
   end
-  self.realm:declare_all(entries)
 end
 
 ---Check hand-edited metadata (design 7.5): every column, index, index column and
@@ -459,13 +461,15 @@ end
 ---@param realm table
 ---@param path string
 ---@param opts { fs: table, readonly: boolean?, format: string?, meta: string?,
----  busy_timeout: number?, isolation_level: string?, three_phase: boolean? }
+---  busy_timeout: number?, isolation_level: string?, three_phase: boolean?,
+---  extension_upgrade: string? }
 function M.open(realm, path, opts)
   local fs = opts.fs
   local self = base({ realm = realm })
   self.fs, self.readonly = fs, opts.readonly == true
   self.busy_timeout = tonumber(opts.busy_timeout) or 0
   self.three_phase = opts.three_phase == true
+  self.extension_upgrade = opts.extension_upgrade -- "manual": no automatic upgrade
   -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
   self.open_isolation = opts.isolation_level and M.isolation_level(opts.isolation_level)
   self.format = (opts.format or "json"):lower()
@@ -536,6 +540,8 @@ function M.open(realm, path, opts)
     busy_timeout = opts.busy_timeout,
     three_phase = opts.three_phase,
     readonly = opts.readonly,
+    -- An attached unit's upgrades are ALTER EXTENSION db.x UPDATE's.
+    extension_upgrade = "manual",
   }
   return self
 end
@@ -735,6 +741,28 @@ local function load(self, sc, name, def)
   return nil
 end
 
+-- A table that needs an extension this unit could not enable as it is (pending an upgrade,
+-- unavailable) fails, saying which and why (design 16.6); the others work.
+local function needs(self, def, st)
+  local states = self.ext_state
+  if not states then
+    return
+  end
+  local bad = false
+  for n, s in pairs(states) do
+    bad = bad or (s.state ~= "enabled" and n ~= self.upgrading)
+  end
+  if not bad then
+    return
+  end
+  for _, o in ipairs(require("flatql.declare").owners_of(self.realm, def, st and st.ext)) do
+    local s = states[o]
+    if s and s.state ~= "enabled" and o ~= self.upgrading then
+      E.raise("ERROR", "table %s needs extension %s: %s", def.name, o, s.reason)
+    end
+  end
+end
+
 -- A table of one of this unit's databases: its definition and store (none for a view),
 -- and whether there is one.
 local function lookup(self, sc, name)
@@ -754,16 +782,45 @@ local function lookup(self, sc, name)
     with_indexes(self, st, def) -- the definition was derived again after a DDL
     self.gen = (self.gen or 0) + 1
   elseif not st then
+    -- Before its file is read: the code may not read it until it is upgraded.
+    local f = self.ext_state and next(self.ext_state) and file_of(self, sc, name, def)
+    if f then
+      needs(self, def or { name = f.name, columns = {} }, { ext = f.ext })
+    elseif def then
+      needs(self, def)
+    end
     st = load(self, sc, name, def)
     self.stores[key] = st
   end
   if st then
+    needs(self, st.def, st)
     if st.file then
       self.reads[st] = true
     end
     return st.def, st, true
   end
   return nil, nil, false
+end
+
+---Put a store in place of a table's (an upgrade that rewrites a file whole); returns the
+---undo.
+---@param sc string
+---@param name string
+---@param st table
+---@return fun() undo
+function Dbs:replace_store(sc, name, st)
+  local key = sc .. "\0" .. lower(name)
+  local old = self.stores[key]
+  with_indexes(self, st, st.def)
+  st.owner = self
+  self.stores[key] = st
+  self.gen = (self.gen or 0) + 1
+  self:touch(st)
+  return function()
+    self.dirty[st] = nil
+    self.stores[key] = old
+    self.gen = (self.gen or 0) + 1
+  end
 end
 
 ---The table a name means: its schema, definition and store (none for a view). With no

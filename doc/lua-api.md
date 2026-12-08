@@ -23,6 +23,7 @@ directory made at the first write.
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
 | `on_event` | a function called with each notice, `{ kind = "notice", message }` (an extension declared, ...); without it `db:events()` returns them |
 | `extension_path` | a directory, or a list of them, to find extensions in, before `FLATQL_EXTENSION_PATH`'s ([Extensions](extensions.md)) |
+| `extension_upgrade` | `"manual"`: do not upgrade a declared extension's data when its code is newer; wait for `ALTER EXTENSION ... UPDATE` ([Versions and upgrades](extensions.md#versions-and-upgrades)) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
 `db:fs_backend()` says which backend a handle uses. `db:events()` returns the notices

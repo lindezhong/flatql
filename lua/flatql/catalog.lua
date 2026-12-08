@@ -442,6 +442,25 @@ function Catalog:add_extension(name, version)
   return undo
 end
 
+---Set the version an extension's data is of (an upgrade); returns the undo.
+---@param name string
+---@param version string
+---@return fun() undo
+function Catalog:set_extension(name, version)
+  local undo = self:snapshot()
+  for _, row in ipairs(self.rows.extensions) do
+    if type(row[1]) == "string" and lower(row[1]) == lower(name) then
+      local old = row[2]
+      row[2] = version -- in place: the file keeps the record where it is
+      return function()
+        row[2] = old
+        undo()
+      end
+    end
+  end
+  return undo
+end
+
 ---Forget an extension; returns the undo.
 ---@param name string
 ---@return fun() undo

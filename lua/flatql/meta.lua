@@ -39,8 +39,15 @@ M.COMPUTED = {
     { "extversion", "TEXT" }, -- the data's version (CREATE EXTENSION's); NULL when LOADed
     { "code_version", "TEXT" }, -- the package's (its .control)
     { "scope", "TEXT" }, -- declared, session
-    { "state", "TEXT" }, -- enabled, pending_upgrade, unavailable
+    { "state", "TEXT" }, -- enabled, pending_upgrade, unavailable (main's)
     { "location", "TEXT" },
+  },
+  extension_update_paths = {
+    { "extname", "TEXT" },
+    { "source", "TEXT" },
+    { "target", "TEXT" }, -- the code's version
+    { "path", "TEXT" }, -- "1.0--1.1--2.0"; NULL when there is none
+    { "has_downgrade", "BOOLEAN" },
   },
   available_extensions = {
     { "name", "TEXT" },
@@ -52,7 +59,13 @@ M.COMPUTED = {
     { "flatql_api", "INTEGER" },
   },
 }
-M.NAMES = { "available_extensions", "database_list", "extension_status", "table_list" }
+M.NAMES = {
+  "available_extensions",
+  "database_list",
+  "extension_status",
+  "extension_update_paths",
+  "table_list",
+}
 
 local defs = {}
 for name, cols in pairs(M.COMPUTED) do
@@ -247,34 +260,61 @@ local function text_or_null(v)
   return v
 end
 
+-- The extensions of the session: those this handle enabled, and those main declares (with
+-- what opening it made of them).
 local function extension_status(dbs)
   local r, rows = dbs.realm, {}
+  local names, seen = {}, {}
   for _, n in ipairs(r.order) do
-    local pkg = r.packages[n]
-    rows[#rows + 1] = {
-      n,
-      text_or_null(pkg.extversion),
-      pkg.version,
-      pkg.scope,
-      pkg.state or "enabled",
-      abspath(dbs, pkg.dir),
-    }
-  end
-  local names = {}
-  for n in pairs(r.unavailable) do
+    seen[n] = true
     names[#names + 1] = n
   end
-  table.sort(names)
+  local states = dbs.ext_state or {}
+  local extra = {}
+  for n in pairs(states) do
+    if not seen[n] then
+      extra[#extra + 1] = n
+    end
+  end
+  table.sort(extra)
+  for _, n in ipairs(extra) do
+    names[#names + 1] = n
+  end
   for _, n in ipairs(names) do
+    local pkg, st = r.packages[n], states[n]
     local u = r.unavailable[n]
     rows[#rows + 1] = {
       n,
-      u.version,
-      u.code_version or NULL,
-      "declared",
-      "unavailable",
-      u.dir and abspath(dbs, u.dir) or NULL,
+      text_or_null(dbs.catalog:extension(n)),
+      text_or_null(pkg and pkg.version or (st and st.code) or (u and u.code_version)),
+      pkg and pkg.scope or "declared",
+      st and st.state or (pkg and "enabled" or "unavailable"),
+      pkg and abspath(dbs, pkg.dir) or (u and u.dir and abspath(dbs, u.dir)) or NULL,
     }
+  end
+  return rows
+end
+
+-- PostgreSQL's pg_extension_update_paths, for every enabled extension: from each version
+-- its graph knows to the code's.
+local function extension_update_paths(dbs)
+  local r, rows = dbs.realm, {}
+  local versions = require("flatql.versions")
+  for _, n in ipairs(r.order) do
+    local pkg = r.packages[n]
+    local edges, vertices = versions.graph(r:fs(), pkg.env, pkg)
+    for _, v in ipairs(vertices) do
+      if v ~= pkg.version then
+        local path = versions.path(edges, vertices, v, pkg.version, true)
+        rows[#rows + 1] = {
+          n,
+          v,
+          pkg.version,
+          path and versions.show(v, path) or NULL,
+          path == nil and NULL or versions.has_downgrade(path),
+        }
+      end
+    end
   end
   return rows
 end
@@ -310,7 +350,7 @@ local function available_extensions(dbs)
     rows[#rows + 1] = {
       n,
       text_or_null(pkg.version),
-      text_or_null(pkg.extversion),
+      text_or_null(dbs.catalog:extension(n)),
       pkg.dir ~= "" and abspath(dbs, pkg.dir) or NULL,
       text_or_null(pkg.comment),
       #pkg.requires > 0 and table.concat(pkg.requires, ",") or NULL,
@@ -331,6 +371,8 @@ function M.rows(dbs, name)
     return extension_status(dbs)
   elseif name == "available_extensions" then
     return available_extensions(dbs)
+  elseif name == "extension_update_paths" then
+    return extension_update_paths(dbs)
   end
   return table_list(dbs)
 end

@@ -61,13 +61,40 @@ local function check_open(self)
   end
 end
 
+-- The upgrades opening found to do (design 16.6): each one ALTER EXTENSION x UPDATE of its
+-- own, without downgrade steps. One that fails leaves the extension pending, its tables
+-- failing with why, the files as they were.
+local function upgrade_declared(db)
+  local d = db.dbs
+  for _, name in ipairs(d.upgrades or {}) do
+    local s = { kind = "alter_extension", name = name, auto = true }
+    local ok, err = pcall(executor.run, db, s, function()
+      return NULL
+    end)
+    if not ok then
+      local st = d.ext_state[name]
+      local msg = E.is(err) and err.message or tostring(err)
+      st.reason = ("extension %s: the automatic upgrade from %s to %s failed (%s)"):format(
+        name,
+        st.from,
+        st.to,
+        msg
+      )
+      local q = d.realm.notices
+      q[#q + 1] = { kind = "warning", message = st.reason }
+    end
+  end
+  d.upgrades = {}
+end
+
 ---Open a database (design 7): a directory (its subdirectories are databases), one
 ---.json / .jsonc / .csv / .yaml / .yml file, or ":memory:". A path that does not exist and
 ---has no extension is a directory, made at the first write. Returns it, or nil and a
 ---flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
----  isolation_level, three_phase, clock, extension_path, on_event } (doc/lua-api.md)
+---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade }
+---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
@@ -105,6 +132,7 @@ function M.open(path, opts)
       busy_timeout = opts.busy_timeout,
       isolation_level = opts.isolation_level,
       three_phase = opts.three_phase,
+      extension_upgrade = opts.extension_upgrade,
     })
   end)
   if not ok then
@@ -121,6 +149,8 @@ function M.open(path, opts)
     on_event = opts.on_event, -- notices (design 16.4): opts.on_event, else db:events()
     events_queue = {},
   }, DB)
+  upgrade_declared(db)
+  require("flatql.declare").flush(db)
   return db, nil
 end
 

@@ -1,0 +1,4 @@
+version = '3.0'
+flatql_api = 1
+compatible = '2.1'
+provides = 'formats/vk'

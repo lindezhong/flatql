@@ -81,6 +81,9 @@ local function check_row(session, def, row)
   end
 end
 
+-- For an upgrade's rows (upgrade.lua): the checks every write makes.
+M.store_value, M.check_row = store_value, check_row
+
 -- The largest INTEGER PRIMARY KEY in a store (cached; nil after a delete).
 local function maxid(st)
   if st.maxid == nil then
@@ -819,6 +822,7 @@ local WRITES = {
   drop_database = true,
   create_extension = true,
   drop_extension = true,
+  alter_extension = true,
 }
 
 -- Where a statement's error happened, when the error does not say.
@@ -859,7 +863,9 @@ function M.run(session, s, param, cache)
   local dbs = session.dbs
   local autocommit = journal.depth == 0
   if autocommit then
-    local ok, err = pcall(dbs.begin, dbs, M.take_level(session))
+    -- An upgrade holds EXCLUSIVE (design 16.7 step 2).
+    local mode = k == "alter_extension" and "exclusive" or nil
+    local ok, err = pcall(dbs.begin, dbs, M.take_level(session), mode)
     if not ok then
       dbs:finish()
       error(located(err, s), 0)
@@ -913,6 +919,8 @@ function M.run(session, s, param, cache)
       return { changes = require("flatql.declare").create(session, s) }
     elseif k == "drop_extension" then
       return { changes = require("flatql.declare").drop(session, s) }
+    elseif k == "alter_extension" then
+      return { changes = require("flatql.declare").alter(session, s) }
     elseif k == "load" then
       -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
       dbs.realm:enable(s.name, "session")
@@ -941,6 +949,7 @@ function M.run(session, s, param, cache)
     dbs:finish()
   end
   journal:release(mark)
+  require("flatql.declare").flush(session)
   return res
 end
 

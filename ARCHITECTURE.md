@@ -144,7 +144,7 @@ open(path, opts)
   SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
-  too), `extension_status`, `available_extensions`.
+  too), `extension_status`, `available_extensions`, `extension_update_paths`.
 - Everything flatql creates starts with `.` (hidden on Linux and macOS; `ffi_windows` sets
   the hidden attribute); a database name may not start with `.`.
 - Names are case-insensitive for ASCII only (SQLite's rule); file names are matched by
@@ -677,7 +677,10 @@ datefns/
   name, and another declared extension's `requires` counts.
 - Notices (`on_event`, else `db:events()`; the CLI prints them to stderr) are how
   flatql says it changed something the statement did not name.
-- Each unit records a data version; the directory has one code version. On open:
+- Each unit records a data version; the search path has one code version. On open
+  `versions.open_unit` decides each declared extension (its `requires` first) and keeps
+  the outcome in the unit (`Dbs.ext_state`); a table whose definition or file extension
+  names one that is not `enabled` fails before its file is read, saying why:
 
 ```
 equal, or in `compatible`                        → load
@@ -687,10 +690,16 @@ only paths with downgrade edges                   → pending: ALTER EXTENSION .
 no path                                           → its tables unavailable
 ```
 
-- An upgrade (automatic or `ALTER EXTENSION UPDATE`) is one transaction: fewest steps
-  (Dijkstra, as PostgreSQL's `find_update_path`), each step's `row` hook on every row of
-  the affected tables (`nil` deletes the row; `decode_old` reads a changed format), the
-  new code validates every row, a backup of the old files is written, then the commit.
+- An upgrade (automatic or `ALTER EXTENSION UPDATE`, `upgrade.lua`) is one statement's
+  transaction, holding EXCLUSIVE: the path with fewest steps (`versions.path`: Dijkstra
+  with PostgreSQL's tie-break, `compatible` edges free, downgrade steps only for ALTER),
+  each step's `row` hook on every row of the tables in the extension's formats (`nil`
+  deletes the row), every new row checked as an INSERT's would be, then the commit:
+  changed records edited in place, or, when a step has `decode_old` (the text changed),
+  the file read by that decoder and written whole by the new code (`Dbs:replace_store`).
+  The automatic ones run in `flatql.open` once the handle exists; one that fails leaves
+  the extension pending, the files untouched, a warning saying why.
+  A backup of the old files is written before the commit (X6).
 - Backups: `.<file>.flatql-backup-<id>`, recorded in `.flatql/backups.json`; `backup_keep`
   (3) per extension; a restore marks the backup so the same upgrade is not retried.
 
@@ -818,7 +827,7 @@ lua/flatql/
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   realm.lua           functions, aggregates, collations by name (P1)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
-  extension.lua                                                  extensions (P1 inside, P2)
+  extension.lua, declare.lua, versions.lua, upgrade.lua         extensions (P1 inside, P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)

@@ -104,6 +104,13 @@ function M.parse_control(text, file)
   local api = tonumber(kv.flatql_api)
   if kv.version == nil or kv.version == "" then
     E.raise("ERROR", "%s: no version", file)
+  elseif not M.version_name(kv.version) then
+    E.raise(
+      "ERROR",
+      "%s: bad version name %s (no --, not starting or ending with -)",
+      file,
+      kv.version
+    )
   elseif api ~= M.API then
     E.raise(
       "ERROR",
@@ -129,6 +136,7 @@ function M.parse_control(text, file)
     flatql_api = api,
     requires = list(kv.requires),
     compatible = list(kv.compatible),
+    upgrades = list(kv.upgrades), -- the steps, for a backend that cannot list upgrade/
     provides = provides,
   }
 end
@@ -211,6 +219,91 @@ function M.environment(fs, packages)
     return require(mod)
   end
   return env
+end
+
+---Whether a version name is one (PostgreSQL's rule, extend.sgml: no "--", no "-" at either
+---end); versions have no order.
+---@param v string
+---@return boolean
+function M.version_name(v)
+  return v ~= "" and not v:find("--", 1, true) and v:sub(1, 1) ~= "-" and v:sub(-1) ~= "-"
+end
+
+---A package's upgrade steps (design 16.5): the directories upgrade/<from>--<to>/ (or, for a
+---backend that cannot list directories, its control file's upgrades = '<from>--<to>, ...'),
+---each { from, to, dir }, sorted.
+---@param fs table
+---@param pkg table
+---@return table[]
+function M.steps(fs, pkg)
+  local base = join(pkg.dir, "upgrade")
+  local names = {}
+  if fs.capabilities().listdir then
+    for _, n in ipairs(fs.listdir(base) or {}) do
+      if fs.exists(join(join(base, n), "init.lua")) == "file" then
+        names[#names + 1] = n
+      end
+    end
+  else
+    names = pkg.upgrades or {}
+  end
+  table.sort(names)
+  local out = {}
+  for _, n in ipairs(names) do
+    local from, to = n:match("^(.-)%-%-(.+)$")
+    if from and M.version_name(from) and M.version_name(to) and from ~= to then
+      out[#out + 1] = { from = from, to = to, name = n, dir = join(base, n) }
+    end
+  end
+  return out
+end
+
+---Load an upgrade step's init.lua: { downgrade, row, decode_old }. Its ctx.require loads
+---the step's own files (<step>/<module>.lua), in the package's environment.
+---@param fs table
+---@param env table
+---@param pkg table
+---@param step table from M.steps
+---@return table
+function M.load_step(fs, env, pkg, step)
+  if step.d then
+    return step.d
+  end
+  local file = join(step.dir, "init.lua")
+  local text, err = fs.read(file)
+  if not text then
+    E.raise("ERROR", "extension %s: upgrade %s: %s", pkg.name, step.name, tostring(err))
+  end
+  local f, cerr = compile(text, "@" .. file, env)
+  if not f then
+    E.raise("ERROR", "extension %s: %s", pkg.name, tostring(cerr))
+  end
+  local ok, d = pcall(f, step.name)
+  if not ok or type(d) ~= "table" then
+    E.raise(
+      "ERROR",
+      "extension %s: upgrade %s: %s",
+      pkg.name,
+      step.name,
+      ok and "init.lua does not return a table" or tostring(d)
+    )
+  end
+  local loaded = {}
+  step.require = function(mod)
+    if loaded[mod] == nil then
+      local path = join(step.dir, mod:gsub("%.", "/") .. ".lua")
+      local t = fs.read(path)
+      if not t then
+        error(("upgrade %s has no %s.lua"):format(step.name, mod), 2)
+      end
+      local g = assert(compile(t, "@" .. path, env))
+      local v = g(mod)
+      loaded[mod] = v == nil and true or v
+    end
+    return loaded[mod]
+  end
+  step.d = d
+  return d
 end
 
 ---Load one object of a package: its descriptor table.

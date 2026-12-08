@@ -8,6 +8,7 @@ has one, `textkit`, and a topic that uses it.
 - [Using extensions](#using-extensions): the search path, `LOAD`, `CREATE EXTENSION`
 - [Writing an extension](#writing-an-extension): the package, each kind of object
 - [File formats](#file-formats): the format interface (flatql_api 1)
+- [Versions and upgrades](#versions-and-upgrades): `upgrade/`, `ALTER EXTENSION UPDATE`
 - [Checking a package](#checking-a-package): `-check-ext`
 
 ## Using extensions
@@ -78,8 +79,8 @@ attached database (its own).
 ### When an extension is missing
 
 A declared extension that cannot be enabled (not in the search path, a version the code
-does not have nor lists as `compatible`, a `requires` that is itself missing) does not
-stop the database from opening. Its other tables work; what needs the extension fails
+cannot upgrade, a `requires` that is itself missing) does not stop the database from
+opening. Its other tables work; what needs the extension fails
 when used, saying why, as SQLite does with a function that is gone:
 
 ```
@@ -88,7 +89,14 @@ SELECT * FROM todo;
 -- (none given))
 ```
 
-`flatql.extension_status` shows it as `unavailable`.
+`flatql.extension_status` shows it as `unavailable`. A table in its format fails the
+same way while the extension waits for an upgrade ([below](#versions-and-upgrades)):
+
+```
+SELECT * FROM todo;
+-- error: table todo needs extension textkit: extension textkit is to be upgraded from
+-- 1.0 to 1.1 (ALTER EXTENSION textkit UPDATE)
+```
 
 ## Writing an extension
 
@@ -214,6 +222,55 @@ statement as `format txt: message`: `CORRUPT` when reading, `MISMATCH` for a val
 cannot hold. textkit's
 [`txt`](../example/extensions/textkit/lua/flatql/formats/txt/init.lua) is a complete `cst`
 format in 150 lines.
+
+## Versions and upgrades
+
+The data records the version of each extension it was declared with
+(`flatql.extensions.extversion`); the code in the search path has its own (`version` in
+the control file). When a database is opened and the two differ:
+
+| When | flatql |
+|---|---|
+| the data's version is in the code's `compatible` | uses it as it is |
+| the extension only provides functions, aggregates and output modes | uses it as it is, with a notice |
+| a path of upgrade steps leads from the data's version to the code's | upgrades the data, with a notice |
+| ... but the handle is read-only, or opened with `extension_upgrade = "manual"` | waits: its tables fail until `ALTER EXTENSION x UPDATE` |
+| the only paths go through a downgrade step | waits, as above |
+| no path | the extension is `unavailable` |
+
+An upgrade step is a directory `upgrade/<from>--<to>/` of the package (a version name has
+no `--` and neither starts nor ends with `-`) whose `init.lua` returns:
+
+```lua
+return {
+  downgrade = false,               -- true: taken only by ALTER EXTENSION, with a warning
+  row = function(row, ctx)         -- each row, by column name: the new row, or nil to
+    row.title = row.title:gsub("^todo:", "TODO:")      -- delete it
+    return row
+  end,
+  decode_old = function(text, ctx) -- when the format's text changed: the old text read
+    return ctx.require("old").decode(text, ctx)       -- as decode would (upgrade/<step>/old.lua)
+  end,
+}
+```
+
+The path is the one of fewest steps (PostgreSQL's rule: between two equally short ones, the
+one through the version whose name sorts first); a `compatible` version costs no step.
+Every step's `row` runs in turn, on every table in a format the extension provides; the
+new rows are checked as an INSERT's (types, NOT NULL, CHECK, UNIQUE). The upgrade is one
+transaction, holding the database's exclusive lock: changed records are edited in place
+(a `cst` format; the file whole when a step has `decode_old`), `extversion` is set, and
+all of it commits together, or, on the first error (`upgrading extension x from 1.0 to
+2.0: table t, row 3: ...`), nothing changes and the extension waits.
+
+```sql
+ALTER EXTENSION textkit UPDATE;        -- [db.]name, [TO '1.1'] (the code's version)
+```
+
+A backend that cannot list directories (`stdlib`) finds the steps in the control file:
+`upgrades = '1.0--1.1, 1.1--2.0'`. `flatql.extension_update_paths` shows every path
+([Metadata](metadata.md#computed)). An attached database's extensions are not upgraded
+when it is attached: `ALTER EXTENSION db.x UPDATE`.
 
 ## Checking a package
 

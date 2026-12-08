@@ -149,7 +149,7 @@ describe("CREATE EXTENSION", function()
       "strkit|1.0|declared|unavailable",
       "withfmt|1|declared|unavailable",
     }, all(bare, "SELECT extname, extversion, scope, state FROM flatql.extension_status"))
-    -- A version the code does not have (nor lists as compatible) is unavailable too.
+    -- Another version of an extension that only adds functions is used as it is.
     local ext = helpers.tmpdir()
     local control = assert(read(EXT .. "/base/base.control"))
     local function package(text)
@@ -163,12 +163,16 @@ describe("CREATE EXTENSION", function()
     package((control:gsub("version = '2.1'", "version = '3.0'")))
     local newer = assert(flatql.open(dir, { extension_path = { ext, EXT } }))
     assert.are.same(
-      { "base|2.1|3.0|unavailable" },
+      { "base|2.1|3.0|enabled" },
       all(
         newer,
         "SELECT extname, extversion, code_version, state FROM flatql.extension_status WHERE extname = 'base'"
       )
     )
+    assert.are.same({
+      "notice: extension base: the data is of version 2.1, the code of version 3.0; it only "
+        .. "adds what queries use, so it is used as it is",
+    }, messages(newer))
     package((control:gsub("version = '2.1'", "version = '3.0'")) .. "compatible = '1.9, 2.1'\n")
     local compatible = assert(flatql.open(dir, { extension_path = { ext, EXT } }))
     assert.are.same({ "6" }, all(compatible, "SELECT twice(3)"))
