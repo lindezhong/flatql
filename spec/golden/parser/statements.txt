@@ -239,3 +239,29 @@
   (with
     (x (select (column 1))))
   (where (in (col a) x)))
+-- SELECT row_number() OVER (), sum(a) FILTER (WHERE a > 1) OVER w, count(*) FILTER (WHERE b) FROM t WINDOW w AS (PARTITION BY b ORDER BY a DESC NULLS LAST)
+(select
+  (column (row_number (over (window))))
+  (column (sum (col a) (filter (> (col a) 1)) (over w)))
+  (column (count * (filter (col b))))
+  (from t)
+  (window-def w (window (partition (col b)) (order-by (col a) desc nulls-last))))
+-- SELECT sum(a) OVER (w ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES), avg(a) OVER (ORDER BY a RANGE 1.5 PRECEDING) FROM t WINDOW w AS (ORDER BY a)
+(select
+  (column (sum (col a) (over (window w (rows (preceding 2) current (exclude ties))))))
+  (column (avg (col a) (over (window (order-by (col a)) (range (preceding 1.5r) current)))))
+  (from t)
+  (window-def w (window (order-by (col a)))))
+-- SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t
+(select
+  (column (first_value (col a) (over (window (groups unbounded (following 1) (exclude no others))))))
+  (column (lag (col a) (over (window (order-by (col a)) (rows unbounded current (exclude current row))))))
+  (column (last_value (col a) (over (window (order-by (col a)) (groups (preceding 1) current (exclude group))))))
+  (from t))
+-- SELECT window, over, filter FROM t AS window WHERE over = filter
+(select
+  (column (col window))
+  (column (col over))
+  (column (col filter))
+  (from t as window)
+  (where (= (col over) (col filter))))

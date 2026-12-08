@@ -56,6 +56,15 @@ SELECT who, median(hours) AS median, sum(hours) AS total FROM hours GROUP BY who
 -- ana | 4.0    | 8.0
 -- ben | 1.75   | 3.5
 
+-- An extension's aggregate is a window function too: here a running median.
+SELECT who, hours, median(hours) OVER (PARTITION BY who ORDER BY hours) AS so_far
+FROM hours ORDER BY who, hours;
+-- who | hours | so_far
+-- ana | 3.0   | 3.0
+-- ana | 5.0   | 4.0
+-- ben | 1.5   | 1.5
+-- ben | 2.0   | 1.75
+
 -- Writes go back line by line: the comments and the blank line stay where they are.
 UPDATE todo SET line = 'buy oat milk' WHERE line = 'buy milk';
 DELETE FROM todo WHERE line LIKE 'item 1:%';

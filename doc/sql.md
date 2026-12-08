@@ -23,6 +23,7 @@ DROP VIEW [IF EXISTS] [db.]name
 
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
+  [WINDOW name AS (window), ...]
   [UNION [ALL] | INTERSECT | EXCEPT  SELECT ... | VALUES ...]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
 
@@ -58,6 +59,13 @@ tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 cte:     name [(columns)] AS [[NOT] MATERIALIZED] (SELECT ...)
+call:    f(args) [FILTER (WHERE expr)] [OVER (window) | OVER name]
+window:  [name] [PARTITION BY expr, ...] [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...]
+         [frame]
+frame:   ROWS | RANGE | GROUPS  start | BETWEEN start AND end
+         [EXCLUDE NO OTHERS | CURRENT ROW | GROUP | TIES]
+start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
+         | UNBOUNDED FOLLOWING
 ```
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
@@ -67,8 +75,11 @@ Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
   column has that name, as in SQLite.
-- With one `min()` or `max()` aggregate, the other result columns come from the row it
-  chose (`SELECT max(pay), name FROM staff`); otherwise from the group's last row.
+- A column outside an aggregate in an aggregate query comes from the group's first row;
+  with a `min()` or `max()`, from the row it chose (`SELECT max(pay), name FROM staff`),
+  as in SQLite 3.54 (with several of them, the last one's choice counts).
+- `FILTER (WHERE expr)` after an aggregate (`count(*) FILTER (WHERE pay > 50)`) gives it
+  only the rows where expr is true.
 - Without `ORDER BY`, rows come in table order; rows that sort equal keep that order.
   With joins, rows come in the order of the first table, each followed by its matches
   in the order of the next; for a `RIGHT` or `FULL JOIN` the right table's rows without
@@ -195,6 +206,41 @@ SELECT * FROM chain;
   subquery of a recursive `SELECT`), `recursive aggregate queries not supported`, `table c
   has 2 values for 1 columns`, `duplicate WITH table name: c`.
 
+### Window functions
+
+```sql
+SELECT name, dept, pay,
+       rank() OVER (PARTITION BY dept ORDER BY pay DESC),
+       sum(pay) OVER (ORDER BY start ROWS BETWEEN 2 PRECEDING AND CURRENT ROW),
+       pay - lag(pay, 1, pay) OVER w
+FROM staff
+WINDOW w AS (ORDER BY start);
+```
+
+- A window function's value for a row is computed over the rows of its partition (the
+  rows with its `PARTITION BY` values; all of them without one) after `WHERE`, `GROUP BY`
+  and `HAVING`, before `DISTINCT`, `ORDER BY` and `LIMIT`. They may be in the result
+  columns and `ORDER BY`, and their arguments may be aggregates of a grouped query (`rank()
+  OVER (ORDER BY sum(pay))`).
+- Rows with equal `ORDER BY` values are peers. The frame (the rows an aggregate sees) is
+  `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` by default: up to the last peer, so
+  without `ORDER BY` the whole partition. `ROWS` counts rows, `GROUPS` peer groups,
+  `RANGE n PRECEDING` / `FOLLOWING` the values of the one `ORDER BY` term (numbers move
+  by n; NULLs, text and blobs have only their peers). `EXCLUDE` leaves out the current
+  row, its peers, or its peers but itself. Offsets are constants: non-negative integers
+  (`ROWS`, `GROUPS`), non-negative numbers (`RANGE`).
+- Every aggregate, built in or from an extension, may be a window function. The others
+  are in [Functions](functions.md#window-functions).
+- `WINDOW` names windows; `OVER name` uses one as it is, `OVER (name ...)` adds an `ORDER
+  BY` (when it has none) and a frame (when it has none) to it.
+- Without `ORDER BY`, rows come in the order of the first window (its partitions and
+  order), as in SQLite.
+- Errors as SQLite's: `misuse of window function f()` (in `WHERE`, `GROUP BY`, `HAVING`,
+  another window function's arguments, an aggregate's), `f() may not be used as a window
+  function`, `no such window: w`, `cannot override ORDER BY clause of window: w`, `RANGE
+  with offset PRECEDING/FOLLOWING requires one ORDER BY expression`, `frame starting offset
+  must be a non-negative integer`, `cannot use window functions in recursive queries`.
+
 ## Expressions
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
@@ -299,6 +345,6 @@ accepted and changes nothing).
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, window
-functions, upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and
-refused with `UNSUPPORTED`, the message naming the phase that brings them.
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `WITHIN GROUP`,
+upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
+`UNSUPPORTED`, the message naming the phase that brings them.

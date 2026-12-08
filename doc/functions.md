@@ -169,7 +169,30 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 order, as in SQLite 3.44 and later; without it they come in the order of the rows.
 NULLs are skipped by every aggregate but `count(*)` and `json_group_array`. `sum` adds
 integers exactly and goes on as a REAL past ±(2⁵³−1), where SQLite raises `integer
-overflow`.
+overflow`. `FILTER (WHERE expr)` feeds an aggregate only the rows where expr is true; every
+aggregate is also a window function ([SQL](sql.md#window-functions)).
+
+## Window functions
+
+These take `OVER` and nothing else; a row's partition is its rows in the window's order.
+Only `first_value`, `last_value` and `nth_value` read the frame.
+
+| Function | Result |
+|---|---|
+| `row_number()` | the row's number in its partition, from 1 |
+| `rank()` | the number of its first peer (ties get the same rank, then a gap) |
+| `dense_rank()` | the number of its peer group, from 1 (no gaps) |
+| `percent_rank()` | (rank − 1) / (rows − 1), a REAL; `0.0` for a partition of one row |
+| `cume_dist()` | (rows up to its last peer) / rows, a REAL |
+| `ntile(N)` | which of N groups of nearly equal size the row falls in (the larger first); N of the partition's first row |
+| `lag(X [, N [, D]])` | X of the row N (1) rows before, else D (NULL); N and D of the current row; N may be negative |
+| `lead(X [, N [, D]])` | X of the row N (1) rows after, else D (NULL) |
+| `first_value(X)`, `last_value(X)` | X of the frame's first / last row; NULL for an empty frame |
+| `nth_value(X, N)` | X of the frame's Nth row (N of the current row, a positive integer), else NULL |
+
+`ntile` and `nth_value` raise SQLite's errors (`argument of ntile must be a positive
+integer`, `second argument to nth_value must be a positive integer`); `FILTER` with one of
+these is an error, as in SQLite.
 
 ## Collations
 

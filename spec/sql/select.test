@@ -231,3 +231,33 @@ statement error
 SELECT substr('a')
 ----
 wrong number of arguments to function substr()
+
+# Bare columns: of the group's first row; with min() or max(), of the row it chose (a NULL
+# before any value counts, so with only NULLs the last row).
+statement ok
+create table bare(x, b, g)
+
+statement ok
+insert into bare values (NULL, 1, 1), (NULL, 2, 1), (5, 3, 2), (NULL, 4, 2), (7, 5, 2), (1, 6, 2)
+
+query
+select g, count(*), b from bare group by g
+----
+1,2,1
+2,4,3
+
+query
+select g, max(x), b, min(x), b from bare group by g
+----
+1,NULL,2,NULL,2
+2,7,6,1,6
+
+query
+select max(x) filter (where b > 3), b, sum(x), b from bare
+----
+7,5,13,5
+
+query
+select max(x) filter (where b < 3), max(b), b from bare
+----
+NULL,6,6

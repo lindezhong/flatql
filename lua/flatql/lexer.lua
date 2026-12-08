@@ -108,6 +108,16 @@ local OPS1 = {
 local IDCHARS = "[%w_$\128-\255]"
 local IDSTART = "[%a_\128-\255]"
 
+local CONTEXTUAL = { WINDOW = true, OVER = true, FILTER = true }
+
+-- A token that may stand for a name (for WINDOW and OVER, below).
+local function is_name(t)
+  return t.type == "id"
+    or t.type == "string"
+    or t.type == "keyword"
+      and (M.FALLBACK[t.value] or M.JOIN_KW[t.value] or CONTEXTUAL[t.value] and t.value ~= "FILTER")
+end
+
 ---The tokens of a SQL text.
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -115,6 +125,7 @@ local IDSTART = "[%a_\128-\255]"
 function M.tokenize(sql, file)
   file = file or "<sql>"
   local tokens = {}
+  local contextual = {} -- where WINDOW, OVER and FILTER are (below)
   local n = #sql
   local i = 1
   local line, line_start = 1, 1
@@ -273,6 +284,9 @@ function M.tokenize(sql, file)
       local upper = word:upper()
       if KEYWORDS[upper] then
         push("keyword", upper, start, stop)
+        if CONTEXTUAL[upper] then
+          contextual[#contextual + 1] = #tokens
+        end
       else
         push("id", word, start, stop)
       end
@@ -293,6 +307,29 @@ function M.tokenize(sql, file)
   end
   local l, col = at(n + 1)
   tokens[#tokens + 1] = { type = "eof", value = "", pos = n + 1, stop = n, line = l, col = col }
+  -- WINDOW, OVER and FILTER are keywords only where a window clause, an OVER clause or a
+  -- FILTER clause can be, else names (tokenize.c analyzeWindowKeyword, analyzeOverKeyword,
+  -- analyzeFilterKeyword): WINDOW before a name and AS; OVER after ")" before "(" or a
+  -- name; FILTER after ")" before "(".
+  for _, k in ipairs(contextual) do
+    local t = tokens[k]
+    local w = t.value
+    local prev, nxt = tokens[k - 1], tokens[k + 1]
+    local after_rp = prev and prev.type == "op" and prev.value == ")"
+    local lp = nxt.type == "op" and nxt.value == "("
+    local keyword
+    if w == "WINDOW" then
+      local nn = tokens[k + 2]
+      keyword = is_name(nxt) and nn and nn.type == "keyword" and nn.value == "AS"
+    elseif w == "OVER" then
+      keyword = after_rp and (lp or is_name(nxt))
+    else
+      keyword = after_rp and lp
+    end
+    if not keyword then
+      t.type, t.value = "id", sub(sql, t.pos, t.stop)
+    end
+  end
   return tokens
 end
 

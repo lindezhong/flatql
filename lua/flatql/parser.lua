@@ -271,7 +271,90 @@ function M.parse(sql, file)
     return list
   end
 
-  -- A function call after its name: f(args), f(DISTINCT x), count(*).
+  -- A frame boundary (parse.y frame_bound_s, frame_bound_e): UNBOUNDED PRECEDING (a start)
+  -- or FOLLOWING (an end), CURRENT ROW, expr PRECEDING | FOLLOWING.
+  local function frame_bound(start)
+    if is_kw("UNBOUNDED") then
+      i = i + 1
+      expect_kw(start and "PRECEDING" or "FOLLOWING")
+      return { kind = "unbounded" }
+    elseif is_kw("CURRENT") and is_kw("ROW", 1) then
+      i = i + 2
+      return { kind = "current" }
+    end
+    local e = parse_expr()
+    if accept_kw("PRECEDING") then
+      return { kind = "preceding", expr = e }
+    end
+    expect_kw("FOLLOWING")
+    return { kind = "following", expr = e }
+  end
+
+  -- A window (parse.y window): [base] [PARTITION BY exprs] [ORDER BY terms] [frame]. A
+  -- frame is ROWS | RANGE | GROUPS, a start or BETWEEN start AND end (the end CURRENT ROW
+  -- by default), [EXCLUDE NO OTHERS | CURRENT ROW | GROUP | TIES]; without one, the frame
+  -- is RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (implicit: a window based on this
+  -- one may give its own).
+  local function window_spec()
+    local w = {}
+    local FRAME = { RANGE = "range", ROWS = "rows", GROUPS = "groups" }
+    local t = peek()
+    if is_name() and not (t.type == "keyword" and (t.value == "PARTITION" or FRAME[t.value])) then
+      w.base = (name())
+    end
+    if accept_kw("PARTITION") then
+      expect_kw("BY")
+      w.partition = {}
+      repeat
+        w.partition[#w.partition + 1] = parse_expr()
+      until not accept_op(",")
+    end
+    if accept_kw("ORDER") then
+      expect_kw("BY")
+      w.order_by = order_terms()
+    end
+    t = peek()
+    if t.type == "keyword" and FRAME[t.value] then
+      i = i + 1
+      local f = { type = FRAME[t.value] }
+      if accept_kw("BETWEEN") then
+        f.start = frame_bound(true)
+        expect_kw("AND")
+        f.finish = frame_bound(false)
+      else
+        f.start = frame_bound(true)
+        f.finish = { kind = "current" }
+      end
+      if accept_kw("EXCLUDE") then
+        if accept_kw("NO") then
+          expect_kw("OTHERS")
+          f.exclude = "no others"
+        elseif accept_kw("CURRENT") then
+          expect_kw("ROW")
+          f.exclude = "current row"
+        elseif accept_kw("GROUP") then
+          f.exclude = "group"
+        else
+          expect_kw("TIES")
+          f.exclude = "ties"
+        end
+      end
+      -- A start may not come after the end in UNBOUNDED PRECEDING, n PRECEDING, CURRENT
+      -- ROW, n FOLLOWING, UNBOUNDED FOLLOWING (window.c sqlite3WindowAlloc).
+      local s, e = f.start.kind, f.finish.kind
+      if
+        (s == "current" and e == "preceding")
+        or (s == "following" and (e == "preceding" or e == "current"))
+      then
+        fail_at(t, "ERROR", "unsupported frame specification")
+      end
+      w.frame = f
+    end
+    return w
+  end
+
+  -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
+  -- e) and OVER (window) | OVER name.
   local function call(fname, t)
     expect_op("(")
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
@@ -290,10 +373,28 @@ function M.parse(sql, file)
       end
     end
     expect_op(")")
-    if is_kw("FILTER") or is_kw("OVER") then
-      later(peek(), "window functions and FILTER", 3)
-    elseif is_kw("WITHIN") then
+    if is_kw("WITHIN") then
       later(peek(), "WITHIN GROUP", 3)
+    end
+    if accept_kw("FILTER") then
+      expect_op("(")
+      expect_kw("WHERE")
+      node.filter = parse_expr()
+      expect_op(")")
+    end
+    if accept_kw("OVER") then
+      if accept_op("(") then
+        node.over = window_spec()
+        expect_op(")")
+      else
+        node.over = { name = (name()) }
+      end
+      -- window.c sqlite3WindowAttach, expr.c sqlite3ExprAddFunctionOrderBy
+      if node.distinct then
+        fail_at(t, "ERROR", "DISTINCT is not supported for window functions")
+      elseif node.order_by then
+        fail_at(t, "ERROR", "ORDER BY may not be used with non-aggregate %s()", fname)
+      end
     end
     node.line, node.col = t.line, t.col
     return node
@@ -736,8 +837,17 @@ function M.parse(sql, file)
     elseif accept_kw("HAVING") then
       s.having = parse_expr()
     end
-    if is_kw("WINDOW") then
-      later(peek(), "window functions", 3)
+    if accept_kw("WINDOW") then
+      -- WINDOW name AS (window), ... (parse.y window_clause)
+      s.windows = {}
+      repeat
+        local w = { name = (name()) }
+        expect_kw("AS")
+        expect_op("(")
+        w.spec = window_spec()
+        expect_op(")")
+        s.windows[#s.windows + 1] = w
+      until not accept_op(",")
     end
     s.line, s.col = start.line, start.col
     return s
@@ -1602,6 +1712,41 @@ local function dump_list(list)
   return table.concat(out, " ")
 end
 
+-- A window as (window [base] (partition ...) (order-by ...) (rows|range|groups start end
+-- [exclude])).
+local function dump_window(w)
+  if w.name then
+    return w.name
+  end
+  local parts = { "(window" }
+  if w.base then
+    parts[#parts + 1] = w.base
+  end
+  if w.partition then
+    parts[#parts + 1] = "(partition " .. dump_list(w.partition) .. ")"
+  end
+  for _, o in ipairs(w.order_by or {}) do
+    parts[#parts + 1] = "(order-by "
+      .. dump_expr(o.expr)
+      .. (o.desc == nil and "" or (o.desc and " desc" or " asc"))
+      .. (o.nulls and (" nulls-" .. o.nulls) or "")
+      .. ")"
+  end
+  local f = w.frame
+  if f then
+    local function bound(b)
+      return b.expr and ("(" .. b.kind .. " " .. dump_expr(b.expr) .. ")") or b.kind
+    end
+    parts[#parts + 1] = ("(%s %s %s%s)"):format(
+      f.type,
+      bound(f.start),
+      bound(f.finish),
+      f.exclude and (" (exclude " .. f.exclude .. ")") or ""
+    )
+  end
+  return table.concat(parts, " ") .. ")"
+end
+
 function dump_expr(e)
   local k = e.kind
   if k == "literal" then
@@ -1664,6 +1809,12 @@ function dump_expr(e)
     local order = ""
     for _, o in ipairs(e.order_by or {}) do
       order = order .. " (order-by " .. dump_expr(o.expr) .. (o.desc and " desc" or "") .. ")"
+    end
+    if e.filter then
+      order = order .. " (filter " .. dump_expr(e.filter) .. ")"
+    end
+    if e.over then
+      order = order .. " (over " .. dump_window(e.over) .. ")"
     end
     return ("(%s%s%s%s)"):format(
       e.name,
@@ -1745,6 +1896,9 @@ function M.dump(s)
     end
     if s.having then
       add("(having %s)", dump_expr(s.having))
+    end
+    for _, w in ipairs(s.windows or {}) do
+      add("(window-def %s %s)", w.name, dump_window(w.spec))
     end
     for _, c in ipairs(s.compound or {}) do
       add("(%s %s)", (c.op:gsub(" ", "-")), M.dump_inline(c.select))

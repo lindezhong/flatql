@@ -1,0 +1,643 @@
+# Imported once from SQLite 3.54.1, test/windowB.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 2); 1 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 1)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 2)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 3)
+
+query rowsort
+SELECT sum(b) OVER win FROM t1
+WINDOW win AS (
+  ORDER BY a DESC NULLS FIRST RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING
+)
+----
+6
+6
+6
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+INSERT INTO t1 VALUES(1, NULL)
+
+statement ok
+INSERT INTO t1 VALUES(2, 45)
+
+statement ok
+INSERT INTO t1 VALUES(3, 66.2)
+
+statement ok
+INSERT INTO t1 VALUES(4, 'hello world')
+
+statement ok
+INSERT INTO t1 VALUES(5, 'hello world')
+
+statement ok
+INSERT INTO t1 VALUES(6, X'1234')
+
+statement ok
+INSERT INTO t1 VALUES(7, X'1234')
+
+statement ok
+INSERT INTO t1 VALUES(8, NULL)
+
+reset
+statement ok
+CREATE TABLE testjson(id INTEGER PRIMARY KEY, j TEXT, x TEXT)
+
+statement ok
+INSERT INTO testjson VALUES(1, '{"a":1}', 'a')
+
+statement ok
+INSERT INTO testjson VALUES(2, '{"b":2}', 'b')
+
+statement ok
+INSERT INTO testjson VALUES(3, '{"c":3}', 'c')
+
+statement ok
+INSERT INTO testjson VALUES(4, '{"d":4}', 'd')
+
+query rowsort
+SELECT json_group_array(json(j)) FROM testjson
+----
+'[{"a":1},{"b":2},{"c":3},{"d":4}]'
+
+query rowsort
+SELECT json_group_array(json(j)) OVER (ORDER BY id) FROM testjson
+----
+'[{"a":1},{"b":2},{"c":3},{"d":4}]'
+'[{"a":1},{"b":2},{"c":3}]'
+'[{"a":1},{"b":2}]'
+'[{"a":1}]'
+
+query rowsort
+SELECT json_group_array(json(j)) OVER (
+  ORDER BY id RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+  EXCLUDE TIES
+) FROM testjson
+----
+'[{"a":1},{"b":2},{"c":3},{"d":4}]'
+'[{"a":1},{"b":2},{"c":3}]'
+'[{"a":1},{"b":2}]'
+'[{"a":1}]'
+
+query rowsort
+SELECT json_group_array(json(j)) OVER (
+  ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+) FROM testjson
+----
+'[{"a":1},{"b":2},{"c":3}]'
+'[{"a":1},{"b":2}]'
+'[{"b":2},{"c":3},{"d":4}]'
+'[{"c":3},{"d":4}]'
+
+query rowsort
+SELECT json_group_array(json(j)) OVER (
+  ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING
+) FROM testjson
+----
+'[]'
+'[{"a":1},{"b":2}]'
+'[{"a":1}]'
+'[{"b":2},{"c":3}]'
+
+statement ok
+UPDATE testjson SET j = replace(j,char(125),',"e":9'||char(125))
+
+query rowsort
+SELECT j FROM testjson
+----
+'{"a":1,"e":9}'
+'{"b":2,"e":9}'
+'{"c":3,"e":9}'
+'{"d":4,"e":9}'
+
+query
+SELECT group_concat(x,'') OVER (
+  ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING
+) FROM testjson ORDER BY id
+----
+'bc'
+'cd'
+'d'
+NULL
+
+query rowsort
+SELECT json_group_array(json(j)) OVER (
+  ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING
+) FROM testjson
+----
+'[]'
+'[{"b":2,"e":9},{"c":3,"e":9}]'
+'[{"c":3,"e":9},{"d":4,"e":9}]'
+'[{"d":4,"e":9}]'
+
+query rowsort
+SELECT json_group_object(x,json(j)) OVER (
+  ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING
+) FROM testjson
+----
+'{"b":{"b":2,"e":9},"c":{"c":3,"e":9}}'
+'{"c":{"c":3,"e":9},"d":{"d":4,"e":9}}'
+'{"d":{"d":4,"e":9}}'
+'{}'
+
+query rowsort
+SELECT group_concat(x,'') FILTER (WHERE id!=2) OVER (
+  ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING
+) FROM testjson
+----
+'a'
+'a'
+'c'
+NULL
+
+query rowsort
+SELECT json_group_array(json(j)) FILTER (WHERE id!=2) OVER (
+  ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING
+) FROM testjson
+----
+'[]'
+'[{"a":1,"e":9}]'
+'[{"a":1,"e":9}]'
+'[{"c":3,"e":9}]'
+
+query rowsort
+SELECT json_group_object(x,json(j)) FILTER (WHERE id!=2) OVER (
+  ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING
+) FROM testjson
+----
+'{"a":{"a":1,"e":9}}'
+'{"a":{"a":1,"e":9}}'
+'{"c":{"c":3,"e":9}}'
+'{}'
+
+statement ok
+CREATE TABLE t1(id INT, k TEXT, v INT)
+
+statement ok
+INSERT INTO t1 VALUES
+  (1, 'a', 1),
+  (2, 'b', 2),
+  (3, 'c', 3),
+  (4, 'd', 4),
+  (5, 'f', 5),
+  (6, 'g', 6),
+  (7, 'h', 7)
+
+query rowsort
+SELECT id, json_group_object(if(id<>1,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{"b":2}'
+2,'{"b":2,"c":3}'
+3,'{"b":2,"c":3,"d":4}'
+4,'{"c":3,"d":4,"f":5}'
+5,'{"d":4,"f":5,"g":6}'
+6,'{"f":5,"g":6,"h":7}'
+7,'{"g":6,"h":7}'
+
+query rowsort
+SELECT id, json_group_object(if(id>4,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{}'
+2,'{}'
+3,'{}'
+4,'{"f":5}'
+5,'{"f":5,"g":6}'
+6,'{"f":5,"g":6,"h":7}'
+7,'{"g":6,"h":7}'
+
+query rowsort
+SELECT id, json_group_object(if(id>4,k||'@'),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{}'
+2,'{}'
+3,'{}'
+4,'{"f@":5}'
+5,'{"f@":5,"g@":6}'
+6,'{"f@":5,"g@":6,"h@":7}'
+7,'{"g@":6,"h@":7}'
+
+query rowsort
+SELECT id, json_group_object(k,v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{"a":1,"b":2}'
+2,'{"a":1,"b":2,"c":3}'
+3,'{"b":2,"c":3,"d":4}'
+4,'{"c":3,"d":4,"f":5}'
+5,'{"d":4,"f":5,"g":6}'
+6,'{"f":5,"g":6,"h":7}'
+7,'{"g":6,"h":7}'
+
+query rowsort
+SELECT id, json_group_object(if(id>1 AND id<7,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{"b":2}'
+2,'{"b":2,"c":3}'
+3,'{"b":2,"c":3,"d":4}'
+4,'{"c":3,"d":4,"f":5}'
+5,'{"d":4,"f":5,"g":6}'
+6,'{"f":5,"g":6}'
+7,'{"g":6}'
+
+query rowsort
+SELECT id, json_group_object(if(id>2 AND id<6,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{}'
+2,'{"c":3}'
+3,'{"c":3,"d":4}'
+4,'{"c":3,"d":4,"f":5}'
+5,'{"d":4,"f":5}'
+6,'{"f":5}'
+7,'{}'
+
+query rowsort
+SELECT id, json_group_object(if(id<2 OR id>6,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{"a":1}'
+2,'{"a":1}'
+3,'{}'
+4,'{}'
+5,'{}'
+6,'{"h":7}'
+7,'{"h":7}'
+
+query rowsort
+SELECT id, json_group_object(if(id<3 OR id>5,k),v) OVER
+            (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS jx
+  FROM t1
+----
+1,'{"a":1,"b":2}'
+2,'{"a":1,"b":2}'
+3,'{"b":2}'
+4,'{}'
+5,'{"g":6}'
+6,'{"g":6,"h":7}'
+7,'{"g":6,"h":7}'
+
+reset
+statement ok
+CREATE TABLE x(a)
+
+statement ok
+INSERT INTO x VALUES(1)
+
+statement ok
+INSERT INTO x VALUES(2)
+
+query rowsort
+WITH y AS (
+    SELECT Row_Number() OVER (win) FROM x WINDOW win AS (PARTITION BY a)
+)
+SELECT * FROM y
+----
+1
+1
+
+statement error
+WITH y AS (
+  SELECT Row_Number() OVER (win) FROM x WINDOW win AS (PARTITION
+BY fake_column))
+SELECT * FROM y;
+----
+no such column: fake_column
+
+reset
+statement ok
+CREATE TABLE t1(a, c)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a)
+
+statement ok
+INSERT INTO t1 VALUES(0, 421)
+
+statement ok
+INSERT INTO t1 VALUES(1, 844)
+
+statement ok
+INSERT INTO t1 VALUES(2, 1001)
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 0 PRECEDING AND 3 PRECEDING
+) FROM t1
+----
+0,NULL
+1,NULL
+2,NULL
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 123)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 111)
+
+statement ok
+INSERT INTO t1 VALUES('xyz', 222)
+
+statement ok
+INSERT INTO t1 VALUES('xyz', 333)
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 0 PRECEDING AND 3 PRECEDING
+) FROM t1
+----
+'xyz',555
+'xyz',555
+0,NULL
+1,NULL
+2,NULL
+NULL,234
+NULL,234
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING
+) FROM t1
+----
+'xyz',555
+'xyz',555
+0,NULL
+1,NULL
+2,NULL
+NULL,234
+NULL,234
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 0 PRECEDING AND 3 PRECEDING EXCLUDE NO OTHERS
+) FROM t1
+----
+'xyz',555
+'xyz',555
+0,NULL
+1,NULL
+2,NULL
+NULL,234
+NULL,234
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING EXCLUDE NO OTHERS
+) FROM t1
+----
+'xyz',555
+'xyz',555
+0,NULL
+1,NULL
+2,NULL
+NULL,234
+NULL,234
+
+reset
+statement ok
+CREATE TABLE t1(a, c)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a)
+
+statement ok
+INSERT INTO t1 VALUES(7,  997)
+
+statement ok
+INSERT INTO t1 VALUES(8,  997)
+
+statement ok
+INSERT INTO t1 VALUES('abc', 1001)
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING
+) FROM t1
+----
+'abc',1001
+7,NULL
+8,NULL
+
+query rowsort
+SELECT a, sum(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING EXCLUDE NO OTHERS
+) FROM t1
+----
+'abc',1001
+7,NULL
+8,NULL
+
+reset
+statement ok
+CREATE TABLE t1(a, c)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 46)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, 45)
+
+statement ok
+INSERT INTO t1 VALUES(7,  997)
+
+statement ok
+INSERT INTO t1 VALUES(7,  1000)
+
+statement ok
+INSERT INTO t1 VALUES(8,  997)
+
+statement ok
+INSERT INTO t1 VALUES(8,  1000)
+
+statement ok
+INSERT INTO t1 VALUES('abc', 1001)
+
+statement ok
+INSERT INTO t1 VALUES('abc', 1004)
+
+statement ok
+INSERT INTO t1 VALUES('xyz', 3333)
+
+query rowsort
+SELECT a, max(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING
+) FROM t1
+----
+'abc',1004
+'abc',1004
+'xyz',3333
+7,NULL
+7,NULL
+8,NULL
+8,NULL
+NULL,46
+NULL,46
+
+query rowsort
+SELECT a, min(c) OVER (
+  ORDER BY a RANGE BETWEEN 2 FOLLOWING AND 0 FOLLOWING
+) FROM t1
+----
+'abc',1001
+'abc',1001
+'xyz',3333
+7,NULL
+7,NULL
+8,NULL
+8,NULL
+NULL,45
+NULL,45
+
+query rowsort
+SELECT a, max(c) OVER (
+  ORDER BY a RANGE BETWEEN 0 PRECEDING AND 2 PRECEDING
+) FROM t1
+----
+'abc',1004
+'abc',1004
+'xyz',3333
+7,NULL
+7,NULL
+8,NULL
+8,NULL
+NULL,46
+NULL,46
+
+query rowsort
+SELECT a, min(c) OVER (
+  ORDER BY a RANGE BETWEEN 0 PRECEDING AND 2 PRECEDING
+) FROM t1
+----
+'abc',1001
+'abc',1001
+'xyz',3333
+7,NULL
+7,NULL
+8,NULL
+8,NULL
+NULL,45
+NULL,45
+
+reset
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+CREATE TABLE t1(a, c)
+
+statement ok
+INSERT INTO t1 VALUES('aa', 111)
+
+statement ok
+INSERT INTO t1 VALUES('BB', 660)
+
+statement ok
+INSERT INTO t1 VALUES('CC', 938)
+
+statement ok
+INSERT INTO t1 VALUES('dd', 979)
+
+statement ok
+COMMIT
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a COLLATE nocase)
+
+query rowsort
+SELECT sum(c) OVER
+  (ORDER BY a COLLATE nocase RANGE BETWEEN 10.0 PRECEDING AND 5.0 PRECEDING)
+FROM t1
+----
+111
+660
+938
+979
+
+statement ok
+CREATE TABLE seps(x)
+
+statement ok
+INSERT INTO seps(x) VALUES ('1'), ('22'), ('333'), ('4444')
+
+query rowsort
+SELECT group_concat('-', x)
+  OVER ( ORDER BY x ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING )
+FROM seps
+----
+'-22-'
+'-22-333-'
+'-333-4444-'
+'-4444-'
+
+reset
+statement ok
+CREATE TABLE t1(i INTEGER PRIMARY KEY, v)
+
+statement ok
+INSERT INTO t1 VALUES( 1, 'one' )
+
+statement ok
+INSERT INTO t1 VALUES( 2, 'two' )
+
+query rowsort
+SELECT
+  json_group_array( v ) OVER w,
+  json_group_array( v ) OVER w
+FROM t1
+window w as (
+  range between unbounded preceding and unbounded following
+)
+----
+'["one","two"]','["one","two"]'
+'["one","two"]','["one","two"]'
+
+query rowsort
+SELECT
+  group_concat( v ) OVER w,
+  json_group_array( v ) OVER w,
+  json_group_array( v ) OVER w,
+  group_concat( v ) OVER w
+FROM t1
+window w as (
+  range between unbounded preceding and unbounded following
+)
+----
+'one,two','["one","two"]','["one","two"]','one,two'
+'one,two','["one","two"]','["one","two"]','one,two'

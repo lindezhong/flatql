@@ -39,7 +39,8 @@ unless the [Status](#status) table says so.
 | Versions, upgrade paths, automatic upgrades and ALTER EXTENSION UPDATE; backups and restore | P2b | done |
 | Benchmarks of extension calls, an extension's format, an upgrade; 0.2.0 tagged | P2b | done |
 | CTEs (`WITH`, `WITH RECURSIVE`, a recursion read one row at a time); SQLite's own tests imported into `spec/sql/sqlite/` | P3a | done |
-| Window functions, FILTER, RETURNING, UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
+| Window functions (`window.lua`), aggregate FILTER | P3a | done |
+| RETURNING, UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
 | `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -178,8 +179,9 @@ open(path, opts)
   │             expressions into closures with their affinity and collation; a UNIQUE
   │             column = constant → the hash index, otherwise a full scan; joins
   │             (join.lua) one table at a time, hashed on `=` between the sides
-  ▼ executor    scan · filter · group (hash by types.tuple_key) · having · project ·
-  │             distinct · sort (stable, sort.lua) · offset / limit; DML with STRICT
+  ▼ executor    scan · filter · group (hash by types.tuple_key) · having · windows
+  │             (window.lua) · project · distinct · sort (stable, sort.lua) ·
+  │             offset / limit; DML with STRICT
   │             types, NOT NULL, PRIMARY KEY / UNIQUE; every change journaled (txn.lua)
   ▼ rows        to db:rows / the CLI
 ```
@@ -202,9 +204,12 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax of later phases (parenthesized joins, bitwise
-  operators, window functions, ...) is recognized and refused as `UNSUPPORTED` naming
-  the phase; errors carry the line and column.
+- Syntax of later phases (parenthesized joins, bitwise operators, `WITHIN GROUP`, ...)
+  is recognized and refused as `UNSUPPORTED` naming the phase; errors carry the line and
+  column.
+- `WINDOW`, `OVER` and `FILTER` are keywords only where SQLite's tokenizer takes them as
+  such (`analyzeWindowKeyword` and the others: `OVER` after `)` before `(` or a name),
+  else names, so `SELECT over FROM t AS window` works as in SQLite.
 
 - Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
   numeric type against text that is a number compares numbers, a TEXT column against a
@@ -258,6 +263,19 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   SELECTs on each, and queues their rows (UNION: through a `tuple_key` set). A SELECT
   reading only such a stream, with nothing that sorts, groups, joins or removes rows,
   streams too, so an outer LIMIT ends a recursion without end (SQLite's co-routine).
+- Window functions: a call with OVER compiles to a read of the row's value in
+  `cx.win.vals`, its arguments, PARTITION BY and ORDER BY to functions of the row
+  (`window_call`, `compile_window`; windows equal as ASTs are one, as
+  `sqlite3WindowCompare`). `run` keeps a copy of each row that would be emitted (after
+  WHERE, GROUP BY, HAVING), `window.compute` sorts them once per window, from the last
+  window to the first with a stable sort (so the first window's order is the rows'
+  order, as SQLite's nested sorts give it), splits partitions and peer groups, finds each
+  row's frame (ROWS by position, GROUPS by peer group, RANGE by a binary search for the
+  value moved by the offset in the window's order) and computes the functions; then the
+  rows are emitted in that order and DISTINCT, ORDER BY and LIMIT follow. An aggregate
+  steps once through a frame that starts at the partition's first row and excludes
+  nothing (taking `final` at each row: the built-ins' `final` leaves the state as it
+  was), else runs anew over each frame (O(rows × frame) until 3c's `inverse`).
 - A view is a FROM subquery made from its recorded text (`planner.view_query`, parsed once
   per definition and database name, its unqualified tables, but for its CTEs, put in the
   view's database as SQLite's `sqlite3FixSelect`; an attached database's view reads that
@@ -366,7 +384,9 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
 ```
 
 - An aggregate is `init`, then `step` once per row returning the new state, then `final`;
-  `min` / `max` also say whether the row was chosen, for bare columns (`select.c`).
+  `min` / `max` also say whether the row was chosen, for bare columns (`select.c`
+  `updateAccumulator`: a bare column is of the group's first row unless a `min` / `max`
+  chose another). `FILTER` is applied by the planner before `step`.
   `DISTINCT` arguments are removed by the executor, not by the aggregate.
 - `sum` adds integers exactly while within ±(2⁵³−1) and goes on as a REAL past it (SQLite
   raises `integer overflow` at 2⁶³); `round` rounds the exact binary value, halfway away
@@ -852,6 +872,7 @@ lua/flatql/
   init.lua            the public API (P1); the version (P0)
   cli.lua             the command line (P1); complete.lua (sqlite3_complete)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
+  window.lua          window functions: partitions, peers, frames (P3a)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)

@@ -154,6 +154,7 @@ build = {
     ["flatql.upgrade"] = "lua/flatql/upgrade.lua",
     ["flatql.utf8util"] = "lua/flatql/utf8util.lua",
     ["flatql.versions"] = "lua/flatql/versions.lua",
+    ["flatql.window"] = "lua/flatql/window.lua",
   },
   install = {
     bin = { "bin/flatql" },

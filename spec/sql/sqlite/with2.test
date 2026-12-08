@@ -292,7 +292,7 @@ SELECT * FROM xyz AS one, xyz AS two, (
 1234,1234,1234
 1234,1234,1234
 
-# window functions: not yet
+# table-valued functions: not supported
 skipif flatql
 query rowsort
 WITH

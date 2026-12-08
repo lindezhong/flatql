@@ -473,6 +473,14 @@ function Realm:find_function(name, n)
   E.raise("ERROR", "no such function: %s%s", name, self:unavailable_hint())
 end
 
+---Whether a scalar or aggregate function of this name exists (of any number of arguments).
+---@param name string
+---@return boolean
+function Realm:has_function(name)
+  local key = name:lower()
+  return get(self, "aggregates", key) ~= nil or get(self, "functions", key) ~= nil
+end
+
 ---A collation by name (case-insensitive).
 ---@param name string
 ---@return table

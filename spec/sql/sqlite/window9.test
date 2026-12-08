@@ -1,0 +1,381 @@
+# Imported once from SQLite 3.54.1, test/window9.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 1); 1 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE fruits(
+   name TEXT COLLATE NOCASE,
+   color TEXT COLLATE NOCASE
+)
+
+statement ok
+INSERT INTO fruits (name, color) VALUES ('apple', 'RED')
+
+statement ok
+INSERT INTO fruits (name, color) VALUES ('APPLE', 'yellow')
+
+statement ok
+INSERT INTO fruits (name, color) VALUES ('pear', 'YELLOW')
+
+statement ok
+INSERT INTO fruits (name, color) VALUES ('PEAR', 'green')
+
+query rowsort
+SELECT name, color, dense_rank() OVER (ORDER BY name) FROM fruits
+----
+'APPLE','yellow',1
+'PEAR','green',2
+'apple','RED',1
+'pear','YELLOW',2
+
+query rowsort
+SELECT name, color,
+  dense_rank() OVER (PARTITION BY name ORDER BY color)
+FROM fruits
+----
+'APPLE','yellow',2
+'PEAR','green',1
+'apple','RED',1
+'pear','YELLOW',2
+
+query rowsort
+SELECT name, color,
+  dense_rank() OVER (ORDER BY name),
+  dense_rank() OVER (PARTITION BY name ORDER BY color)
+FROM fruits
+----
+'APPLE','yellow',1,2
+'PEAR','green',2,1
+'apple','RED',1,1
+'pear','YELLOW',2,2
+
+query
+SELECT name, color,
+  dense_rank() OVER (ORDER BY name),
+  dense_rank() OVER (PARTITION BY name ORDER BY color)
+FROM fruits ORDER BY color
+----
+'PEAR','green',2,1
+'apple','RED',1,1
+'APPLE','yellow',1,2
+'pear','YELLOW',2,2
+
+statement ok
+CREATE TABLE t1(a BLOB, b INTEGER, c COLLATE nocase)
+
+# an INTEGER in a BLOB column: flatql's typed columns refuse it
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1, 2, 'abc')
+
+# an INTEGER in a BLOB column: flatql's typed columns refuse it
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(3, 4, 'ABC')
+
+# the rows above
+skipif flatql
+query rowsort
+SELECT c=='Abc' FROM t1
+----
+1
+1
+
+# the rows above
+skipif flatql
+query rowsort
+SELECT c=='Abc', rank() OVER (ORDER BY b) FROM t1
+----
+1,1
+1,2
+
+# the rows above
+skipif flatql
+query rowsort
+SELECT b=='2' FROM t1
+----
+0
+1
+
+# the rows above
+skipif flatql
+query rowsort
+SELECT b=='2', rank() OVER (ORDER BY a) FROM t1
+----
+0,2
+1,1
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE TABLE t2(a,b,c)
+
+query rowsort
+SELECT EXISTS(SELECT 1 FROM t1 ORDER BY sum(a) OVER ()) FROM t1
+----
+
+query
+SELECT sum(a) OVER () FROM t2
+ ORDER BY EXISTS(SELECT 1 FROM t2 ORDER BY sum(a) OVER ())
+----
+
+statement error
+SELECT a, sum(a) OVER (ORDER BY a DESC) FROM t2
+ORDER BY EXISTS(
+  SELECT 1 FROM t2 ORDER BY sum(a) OVER (ORDER BY a)
+) OVER (ORDER BY a);
+----
+near "OVER": syntax error
+
+statement error
+SELECT y, y+1, y+2 FROM (
+    SELECT c IN (
+      SELECT min(a) OVER (),
+      (abs(row_number() OVER())+22)/19,
+      max(a) OVER () FROM t1
+      ) AS y FROM t2
+    );
+----
+sub-select returns 3 columns - expected 1
+
+reset
+statement ok
+CREATE TABLE t1(a, b TEXT)
+
+statement ok
+INSERT INTO t1 VALUES('A', 1), ('A', 2), ('2', 1), ('2', 2)
+
+query rowsort
+SELECT b, b=count(*), '1,2'                   FROM t1 GROUP BY b
+----
+'1',0,'1,2'
+'2',1,'1,2'
+
+query rowsort
+SELECT b, b=count(*), group_concat(b) OVER () FROM t1 GROUP BY b
+----
+'1',0,'1,2'
+'2',1,'1,2'
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c, d, e)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a, b, c, d, e)
+
+reset
+statement ok
+CREATE TABLE t0(c0)
+
+statement ok
+INSERT INTO t0(c0) VALUES (0)
+
+query rowsort
+SELECT * FROM t0 WHERE
+EXISTS (
+  SELECT MIN(c0) OVER (), CUME_DIST() OVER () FROM t0
+) >=1 AND
+EXISTS (
+  SELECT MIN(c0) OVER (), CUME_DIST() OVER () FROM t0
+) <=1
+----
+0
+
+query rowsort
+SELECT * FROM t0 WHERE EXISTS (
+  SELECT MIN(c0) OVER (), CUME_DIST() OVER () FROM t0
+)
+BETWEEN 1 AND 1
+----
+0
+
+reset
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(x, y)
+
+statement ok
+INSERT INTO t1 VALUES(10, 1)
+
+statement ok
+INSERT INTO t1 VALUES(20, 2)
+
+statement ok
+INSERT INTO t1 VALUES(3, 3)
+
+statement ok
+INSERT INTO t1 VALUES(2, 4)
+
+statement ok
+INSERT INTO t1 VALUES(1, 5)
+
+query
+SELECT avg(x) OVER (ORDER BY y) AS z FROM t1 ORDER BY z
+----
+7.2
+8.75
+10.0
+11.0
+15.0
+
+query
+SELECT avg(x) OVER (ORDER BY y) z FROM t1 ORDER BY (z IS y)
+----
+10.0
+15.0
+11.0
+8.75
+7.2
+
+query
+SELECT avg(x) OVER (ORDER BY y) z FROM t1 ORDER BY (y IS z)
+----
+10.0
+15.0
+11.0
+8.75
+7.2
+
+query
+SELECT avg(x) OVER (ORDER BY y) z FROM t1 ORDER BY z + 0.0
+----
+7.2
+8.75
+10.0
+11.0
+15.0
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2), (3, 4)
+
+query rowsort
+SELECT min( sum(a) ) OVER () FROM t1
+----
+4
+
+query rowsort
+SELECT min( sum(a) ) OVER () FROM t1 GROUP BY a
+----
+1
+1
+
+statement ok
+CREATE VIEW v1 AS
+  SELECT 0 AS x
+    UNION
+  SELECT count() OVER() FROM (SELECT 0)
+  ORDER BY 1
+
+query rowsort
+SELECT(
+    SELECT x UNION
+    SELECT sum( avg((SELECT x FROM v1)) ) OVER()
+    ORDER BY 1
+)
+FROM v1
+----
+0.0
+0.0
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+INSERT INTO t1 VALUES(NULL,'bb',356)
+
+statement ok
+INSERT INTO t1 VALUES('CB','aa',158)
+
+statement ok
+INSERT INTO t1 VALUES('BB','aa',399)
+
+statement ok
+INSERT INTO t1 VALUES('FF','bb',938)
+
+statement error
+SELECT sum(c) OVER (
+  ORDER BY c RANGE BETWEEN 0 PRECEDING AND '-700' PRECEDING
+)
+FROM t1;
+----
+frame ending offset must be a non-negative number
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+INSERT INTO t1 VALUES(1, 'a')
+
+statement ok
+INSERT INTO t1 VALUES(2, 'b')
+
+statement ok
+INSERT INTO t1 VALUES(3, 'c')
+
+statement ok
+INSERT INTO t1 VALUES(4, 'd')
+
+statement ok
+INSERT INTO t1 VALUES(5, 'e')
+
+statement ok
+INSERT INTO t1 VALUES(6, 'f')
+
+query rowsort
+SELECT a, min(b) OVER win
+FROM t1
+WINDOW win AS (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING)
+----
+1,'a'
+2,'a'
+3,'a'
+4,'b'
+5,'c'
+6,'d'
+
+query rowsort
+SELECT a, min(b) FILTER (WHERE a%2) OVER win
+FROM t1
+WINDOW win AS (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING)
+----
+1,'a'
+2,'a'
+3,'a'
+4,'c'
+5,'c'
+6,'e'
+
+query rowsort
+SELECT a, min(b) FILTER (WHERE (a%2)=0) OVER win
+FROM t1
+WINDOW win AS (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING)
+----
+1,'b'
+2,'b'
+3,'b'
+4,'b'
+5,'d'
+6,'d'
+
+statement error
+SELECT a, nth_value(b, 1) FILTER (WHERE (a%2)=0) OVER win
+FROM t1
+WINDOW win AS (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING);
+----
+FILTER clause may only be used with aggregate window functions

@@ -1,0 +1,47 @@
+# Imported once from SQLite 3.54.1, test/windowC.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 1); 0 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE x1(i INTEGER PRIMARY KEY, x)
+
+reset
+# PRAGMA encoding: flatql's text is UTF-8
+skipif flatql
+statement ok
+PRAGMA encoding=UTF16le
+
+# UTF-16 text above
+skipif flatql
+query rowsort
+WITH separator(x) AS (VALUES(',a,'),(',bc,')),
+     value(y) AS (VALUES(1),(x'5585d09013455178cd11ce4a'))
+SELECT group_concat(y,x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING)
+FROM separator, value
+----
+'1'
+'1'
+'蕕郐䔓硑ᇍ䫎'
+NULL
+
+reset
+# PRAGMA encoding: flatql's text is UTF-8
+skipif flatql
+statement ok
+PRAGMA encoding=UTF16be
+
+# UTF-16 text above
+skipif flatql
+query rowsort
+WITH separator(x) AS (VALUES(',a,'),(',bc,')),
+     value(y) AS (VALUES(1),(x'5585d09013455178cd11ce4a'))
+SELECT group_concat(y,x) OVER (ORDER BY x ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING)
+FROM separator, value
+----
+'1'
+'1'
+'喅킐ፅ典촑칊'
+NULL

@@ -732,8 +732,6 @@ SELECT * FROM i
 ----
 recursive aggregate queries not supported
 
-# window functions: not yet
-skipif flatql
 statement error
 WITH RECURSIVE
   i(x) AS (VALUES(1) UNION SELECT count(*) OVER () FROM i)
@@ -741,8 +739,6 @@ WITH RECURSIVE
 ----
 cannot use window functions in recursive queries
 
-# window functions: not yet
-skipif flatql
 statement error
 WITH RECURSIVE
   t(id, parent) AS (VALUES(1,2)),

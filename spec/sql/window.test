@@ -1,0 +1,358 @@
+# Window functions and FILTER (more in sqlite/window*.test and sqlite/filter*.test).
+
+statement ok
+create table s(name, dept, pay, start)
+
+statement ok
+insert into s values ('ann', 'ops', 50, 3), ('bob', 'ops', 70, 1), ('cy', 'dev', 70, 2), ('dee', 'dev', 90, 5), ('eve', 'dev', 70, 4), ('fay', NULL, 40, 6)
+
+# Rankings in partitions; ties are peers.
+query
+select name, row_number() over w, rank() over w, dense_rank() over w, percent_rank() over w, cume_dist() over w from s window w as (partition by dept order by pay desc) order by dept, pay desc, name
+----
+'fay',1,1,1,0.0,1.0
+'dee',1,1,1,0.0,0.33333333333333332
+'cy',2,2,2,0.5,1.0
+'eve',3,2,2,0.5,1.0
+'bob',1,1,1,0.0,0.5
+'ann',2,2,2,1.0,1.0
+
+query
+select name, ntile(4) over (order by start), ntile(10) over (order by start) from s order by start
+----
+'bob',1,1
+'cy',1,2
+'ann',2,3
+'eve',2,4
+'dee',3,5
+'fay',4,6
+
+# Without ORDER BY every row is a peer: the frame is the partition.
+query
+select name, sum(pay) over (), count(*) over (partition by dept), rank() over () from s order by name
+----
+'ann',390,2,1
+'bob',390,2,1
+'cy',390,3,1
+'dee',390,3,1
+'eve',390,3,1
+'fay',390,1,1
+
+# A running total (the default frame ends at the last peer) against ROWS.
+query
+select name, sum(pay) over (order by pay), sum(pay) over (order by pay rows unbounded preceding) from s order by pay, name
+----
+'fay',40,40
+'ann',90,90
+'bob',300,160
+'cy',300,230
+'eve',300,300
+'dee',390,390
+
+# ROWS, GROUPS and RANGE with offsets.
+query
+select start, sum(pay) over (order by start rows between 1 preceding and 1 following), sum(pay) over (order by pay groups between 1 preceding and current row), sum(start) over (order by pay range between 20 preceding and 10 following) from s order by start
+----
+1,140,260,10
+2,190,260,10
+3,190,90,9
+4,210,260,10
+5,200,300,12
+6,130,40,9
+
+# RANGE with DESC; NULLs are their own peers; text stays as it is.
+statement ok
+create table r(k, v)
+
+statement ok
+insert into r values (1, 'a'), (2, 'b'), (4, 'c'), (NULL, 'd'), (NULL, 'e'), ('x', 'f'), (7.5, 'g')
+
+query
+select k, group_concat(v, '') over (order by k range between 2 preceding and 1 following) from r order by k, v
+----
+NULL,'de'
+NULL,'de'
+1,'ab'
+2,'ab'
+4,'bc'
+7.5,'g'
+'x','f'
+
+query
+select k, group_concat(v, '') over (order by k desc range between 2 preceding and current row) from r order by k, v
+----
+NULL,'de'
+NULL,'de'
+1,'ba'
+2,'cb'
+4,'c'
+7.5,'g'
+'x','f'
+
+query
+select k, group_concat(v, '') over (order by k nulls last range between 1 following and 3 following) from r order by k, v
+----
+NULL,'de'
+NULL,'de'
+1,'bc'
+2,'c'
+4,NULL
+7.5,NULL
+'x','f'
+
+# EXCLUDE.
+query
+select start, group_concat(name, '.') over (order by pay rows between unbounded preceding and unbounded following exclude current row) from s order by start
+----
+1,'fay.ann.cy.eve.dee'
+2,'fay.ann.bob.eve.dee'
+3,'fay.bob.cy.eve.dee'
+4,'fay.ann.bob.cy.dee'
+5,'fay.ann.bob.cy.eve'
+6,'ann.bob.cy.eve.dee'
+
+query
+select start, group_concat(name, '.') over (order by pay groups between current row and current row exclude ties), group_concat(name, '.') over (order by pay range current row exclude group) from s order by start
+----
+1,'bob',NULL
+2,'cy',NULL
+3,'ann',NULL
+4,'eve',NULL
+5,'dee',NULL
+6,'fay',NULL
+
+# first_value, last_value, nth_value over their frames.
+query
+select name, first_value(name) over w, last_value(name) over w, nth_value(name, 2) over w from s window w as (order by start rows between 1 preceding and 1 following) order by start
+----
+'bob','bob','cy','cy'
+'cy','bob','ann','cy'
+'ann','cy','eve','ann'
+'eve','ann','dee','eve'
+'dee','eve','fay','dee'
+'fay','dee','fay','fay'
+
+# lead and lag: offsets and defaults of the current row; a negative offset goes the other way.
+query
+select name, lag(name) over w, lead(name, 2) over w, lag(name, 1, '-') over w, lead(name, -1) over w, lag(pay, 1, pay) over w from s window w as (order by start) order by start
+----
+'bob',NULL,'ann','-',NULL,70
+'cy','bob','eve','bob','bob',70
+'ann','cy','dee','cy','cy',70
+'eve','ann','fay','ann','ann',50
+'dee','eve',NULL,'eve','eve',70
+'fay','dee',NULL,'dee','dee',90
+
+# Named windows: one based on another takes its PARTITION BY and ORDER BY.
+query
+select name, sum(pay) over (w rows 1 preceding), count(*) over w from s window w as (partition by dept order by start) order by start
+----
+'bob',70,1
+'cy',70,1
+'ann',120,2
+'eve',140,2
+'dee',160,3
+'fay',40,1
+
+query
+select name, max(pay) over b from s window a as (order by start), b as (a range unbounded preceding) order by start
+----
+'bob',70
+'cy',70
+'ann',70
+'eve',70
+'dee',90
+'fay',90
+
+# Window functions over groups: arguments may be aggregates.
+query
+select dept, sum(pay), rank() over (order by sum(pay) desc), sum(sum(pay)) over () from s group by dept order by dept
+----
+NULL,40,3,390
+'dev',230,1,390
+'ops',120,2,390
+
+# In ORDER BY; with DISTINCT and LIMIT, which come after them.
+query
+select name from s order by row_number() over (order by start desc) limit 3
+----
+'fay'
+'dee'
+'eve'
+
+query
+select distinct count(*) over (partition by dept) from s order by 1
+----
+1
+2
+3
+
+# Without ORDER BY the rows come in the first window's order.
+query
+select name, row_number() over (order by pay, name) from s
+----
+'fay',1
+'ann',2
+'bob',3
+'cy',4
+'eve',5
+'dee',6
+
+# FILTER: plain aggregates and window aggregates.
+query
+select count(*) filter (where pay > 50), sum(pay) filter (where dept = 'dev'), group_concat(name) filter (where start % 2 = 0) from s
+----
+4,230,'cy,eve,fay'
+
+query
+select dept, count(*) filter (where pay >= 70), max(pay) filter (where start > 2) from s group by dept order by dept
+----
+NULL,0,40
+'dev',3,90
+'ops',1,50
+
+query
+select name, count(*) filter (where pay = 70) over (order by start) from s order by start
+----
+'bob',1
+'cy',2
+'ann',2
+'eve',3
+'dee',3
+'fay',3
+
+# An aggregate as a window function from an extension works the same; here the built-ins.
+query
+select name, total(pay) over w, avg(pay) over w, min(pay) over w, group_concat(name) over w from s window w as (order by start rows between current row and 2 following) order by start
+----
+'bob',190.0,63.333333333333336,50,'bob,cy,ann'
+'cy',190.0,63.333333333333336,50,'cy,ann,eve'
+'ann',210.0,70.0,50,'ann,eve,dee'
+'eve',200.0,66.666666666666671,40,'eve,dee,fay'
+'dee',130.0,65.0,40,'dee,fay'
+'fay',40.0,40.0,40,'fay'
+
+# A window in a VALUES row, in a subquery, in a view.
+query
+values (count(*) over ())
+----
+1
+
+query
+select (select sum(x) over () from (select 1 as x union all select 2))
+----
+3
+
+statement ok
+create view ranked as select name, rank() over (order by pay desc) as r from s
+
+query
+select name from ranked where r = 1
+----
+'dee'
+
+# Errors.
+statement error
+select name from s where row_number() over () = 1
+----
+misuse of window function row_number()
+
+statement error
+select dept from s group by dept having rank() over () = 1
+----
+misuse of window function rank()
+
+statement error
+select sum(row_number() over ()) over () from s
+----
+misuse of window function row_number()
+
+statement error
+select abs(pay) over () from s
+----
+abs() may not be used as a window function
+
+statement error
+select row_number() from s
+----
+misuse of window function row_number()
+
+statement error
+select row_number(1) over () from s
+----
+wrong number of arguments to function row_number()
+
+statement error
+select sum(pay) over nope from s
+----
+no such window: nope
+
+statement error
+select sum(pay) over (w order by pay) from s window w as (order by start)
+----
+cannot override ORDER BY clause of window: w
+
+statement error
+select sum(pay) over (w partition by dept) from s window w as (order by start)
+----
+cannot override PARTITION clause of window: w
+
+statement error
+select sum(pay) over (w rows 1 preceding) from s window w as (rows 2 preceding)
+----
+cannot override frame specification of window: w
+
+statement error
+select sum(pay) over (range 1 preceding) from s
+----
+RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression
+
+statement error
+select sum(pay) over (order by pay rows -1 preceding) from s
+----
+frame starting offset must be a non-negative integer
+
+statement error
+select sum(pay) over (order by pay range between current row and 'a' following) from s
+----
+frame ending offset must be a non-negative number
+
+statement error
+select sum(pay) over (order by pay rows pay preceding) from s
+----
+frame starting offset must be a non-negative integer
+
+statement error
+select row_number() filter (where pay > 1) over () from s
+----
+FILTER clause may only be used with aggregate window functions
+
+statement error
+select abs(pay) filter (where 1) from s
+----
+FILTER may not be used with non-aggregate abs()
+
+statement error
+select ntile(0) over () from s
+----
+argument of ntile must be a positive integer
+
+statement error
+select nth_value(name, 0) over () from s
+----
+second argument to nth_value must be a positive integer
+
+statement error
+select rank() over () as k from s where k > 1
+----
+misuse of aliased window function k
+
+statement error
+with recursive c(n) as (select 1 union all select row_number() over () from c) select * from c
+----
+cannot use window functions in recursive queries
+
+statement error
+select name from s order by lead(pay) over () and sum(pay)
+----
+misuse of aggregate: sum()

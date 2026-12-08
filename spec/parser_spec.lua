@@ -112,6 +112,10 @@ describe("parser", function()
         "SELECT * FROM (WITH x AS (SELECT 1) SELECT * FROM x) WHERE 1 IN (WITH y AS (SELECT 1) SELECT * FROM y)",
         "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x; INSERT INTO t WITH x AS (SELECT 2) SELECT * FROM x",
         "WITH x AS (SELECT 1) UPDATE t SET a = (SELECT * FROM x); WITH x AS (SELECT 1) DELETE FROM t WHERE a IN x",
+        "SELECT row_number() OVER (), sum(a) FILTER (WHERE a > 1) OVER w, count(*) FILTER (WHERE b) FROM t WINDOW w AS (PARTITION BY b ORDER BY a DESC NULLS LAST)",
+        "SELECT sum(a) OVER (w ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES), avg(a) OVER (ORDER BY a RANGE 1.5 PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
+        "SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t",
+        "SELECT window, over, filter FROM t AS window WHERE over = filter",
       })
     )
   end)
@@ -167,6 +171,22 @@ describe("parser", function()
       err("WITH x AS (SELECT 1) DROP TABLE t")
     )
     assert.are.equal(
+      "ERROR 1:32 unsupported frame specification",
+      err("SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN CURRENT ROW AND 1 PRECEDING) FROM t")
+    )
+    assert.are.equal(
+      "ERROR 1:8 DISTINCT is not supported for window functions",
+      err("SELECT count(DISTINCT a) OVER () FROM t")
+    )
+    assert.are.equal(
+      "ERROR 1:8 ORDER BY may not be used with non-aggregate sum()",
+      err("SELECT sum(a ORDER BY a) OVER () FROM t")
+    )
+    assert.are.equal(
+      'SYNTAX 1:60 near "PRECEDING": syntax error',
+      err("SELECT sum(a) OVER (ROWS BETWEEN 1 PRECEDING AND UNBOUNDED PRECEDING) FROM t")
+    )
+    assert.are.equal(
       'ERROR 1:34 table "t" has more than one primary key',
       err("CREATE TABLE t (a PRIMARY KEY, b PRIMARY KEY)")
     )
@@ -177,7 +197,10 @@ describe("parser", function()
       { "SELECT * FROM (a JOIN b)", "parenthesized joins is not supported yet (phase 3)" },
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
-      { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
+      {
+        "SELECT percentile(a, 50) WITHIN GROUP (ORDER BY a)",
+        "WITHIN GROUP is not supported yet (phase 3)",
+      },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },

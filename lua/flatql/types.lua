@@ -256,6 +256,27 @@ function M.numeric(v)
   return "real", r
 end
 
+---applyNumericAffinity (vdbe.c): text that is a number, all of it, becomes that number;
+---other values stay as they are.
+---@param v flatql.Value
+---@return flatql.Value
+function M.numeric_affinity(v)
+  if type(v) ~= "string" then
+    return v
+  end
+  local r, full, _, nonint = M.atof(v)
+  if not full then
+    return v
+  end
+  if not nonint then
+    local i, rc = M.atoi(v)
+    if rc == 0 then
+      return i
+    end
+  end
+  return M.real(r)
+end
+
 ---A REAL truncated to an INTEGER, saturating at +-MAXINT (sqlite3RealToI64, vdbemem.c:907).
 ---@param r number
 ---@return number

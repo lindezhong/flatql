@@ -15,6 +15,7 @@ local U8 = require("flatql.utf8util")
 local pattern = require("flatql.pattern")
 local realm = require("flatql.realm")
 local sort = require("flatql.sort")
+local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
 
 local NULL = T.NULL
@@ -65,23 +66,7 @@ local function compare_affinity(a, b)
 end
 M.compare_affinity = compare_affinity
 
--- applyNumericAffinity (vdbe.c): text that is a number, all of it, becomes that number.
-local function numeric_aff(v)
-  if type(v) ~= "string" then
-    return v
-  end
-  local r, full, _, nonint = T.atof(v)
-  if not full then
-    return v
-  end
-  if not nonint then
-    local i, rc = T.atoi(v)
-    if rc == 0 then
-      return i
-    end
-  end
-  return T.real(r)
-end
+local numeric_aff = T.numeric_affinity
 
 local function text_aff(v)
   local t = type(v)
@@ -251,6 +236,30 @@ local function lookup_name(e, cx, env)
   return nil
 end
 
+-- Whether an expression has a window function (outside its subqueries).
+local function has_window(e)
+  if type(e) ~= "table" then
+    return false
+  elseif e.over then
+    return true
+  end
+  for k, v in pairs(e) do
+    if k ~= "select" and type(v) == "table" and has_window(v) then
+      return true
+    end
+  end
+  return false
+end
+
+-- resolve.c lookupName: an alias of a result column with a window function, where window
+-- functions may not be or in a subquery.
+local function window_alias(e, aliases)
+  local alias = not e.table and aliases and aliases[lower(e.name)]
+  if alias and has_window(alias.ast) then
+    E.raise("ERROR", "misuse of aliased window function %s", e.name)
+  end
+end
+
 local function resolve_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
@@ -263,6 +272,9 @@ local function resolve_column(e, cx)
     -- A result column's alias (WHERE, GROUP BY, HAVING; resolve.c resolveAlias).
     local alias = cx.aliases and cx.aliases[lower(e.name)]
     if alias and not alias.busy then
+      if cx.clause ~= "result" and cx.clause ~= "order" then
+        window_alias(e, cx.aliases)
+      end
       alias.busy = true
       local ok, x = pcall(compile, alias.ast, cx)
       alias.busy = false
@@ -289,6 +301,7 @@ local function resolve_column(e, cx)
       end
       return x
     end
+    window_alias(e, level.aliases)
     level = level.outer
   end
   if not e.table then
@@ -521,9 +534,234 @@ local function now(session)
   end
 end
 
+-- A call's result keeps the collation of its first argument with COLLATE in it
+-- (sqlite3ExprCollSeq: EP_Collate, which goes up the tree).
+local function explicit_coll(x, args)
+  for _, a in ipairs(args) do
+    if a.explicit then
+      x.coll, x.explicit = a.coll, true
+      return x
+    end
+  end
+  return x
+end
+
+-- Whether a frame offset is a constant as sqlite3ExprIsConstant(0, e) takes it: no column,
+-- function or subquery in it (else it is NULL, window.c sqlite3WindowOffsetExpr).
+local NOT_CONSTANT = {
+  call = true,
+  column = true,
+  colref = true,
+  subquery = true,
+  exists = true,
+  select = true,
+  current = true,
+  raise = true,
+}
+local function is_constant(e)
+  if type(e) ~= "table" then
+    return true
+  elseif
+    e.kind == "column"
+    and not e.table
+    and not e.quoted
+    and (lower(e.name) == "true" or lower(e.name) == "false")
+  then
+    return true
+  elseif NOT_CONSTANT[e.kind] or e.query or e.select then
+    return false
+  end
+  for _, v in pairs(e) do
+    if type(v) == "table" and not is_constant(v) then
+      return false
+    end
+  end
+  return true
+end
+
+-- The window of an OVER clause (window.c sqlite3WindowUpdate, sqlite3WindowChain): OVER
+-- name is that window; OVER (base ...) takes the base's PARTITION BY, its ORDER BY (when
+-- it gives none) and its frame (when it gives none).
+local function find_window(defs, name)
+  local w = defs[lower(name)]
+  if not w then
+    E.raise("ERROR", "no such window: %s", name)
+  end
+  return w
+end
+
+local function chain_window(spec, defs)
+  if spec.name then
+    return find_window(defs, spec.name)
+  elseif not spec.base then
+    return spec
+  end
+  local base = find_window(defs, spec.base)
+  local what
+  if spec.partition then
+    what = "PARTITION clause"
+  elseif base.order_by and spec.order_by then
+    what = "ORDER BY clause"
+  elseif base.frame then
+    what = "frame specification"
+  end
+  if what then
+    E.raise("ERROR", "cannot override %s of window: %s", what, spec.base)
+  end
+  return {
+    partition = base.partition,
+    order_by = spec.order_by or base.order_by,
+    frame = spec.frame,
+  }
+end
+
+local DEFAULT_FRAME =
+  { type = "range", start = { kind = "unbounded" }, finish = { kind = "current" } }
+
+-- A text for an AST that is the same for the same expressions (sqlite3ExprCompare): its
+-- nodes' fields but where they are in the SQL.
+local POSITION = { line = true, col = true, pos = true, stop = true, text = true }
+local function ast_key(e)
+  if type(e) ~= "table" then
+    return type(e) == "string" and ("%q"):format(e) or tostring(e)
+  elseif e == NULL then
+    return "NULL"
+  end
+  local keys = {}
+  for k in pairs(e) do
+    if not POSITION[k] then
+      keys[#keys + 1] = tostring(k)
+    end
+  end
+  table.sort(keys)
+  local parts = {}
+  for i, k in ipairs(keys) do
+    local v = e[k]
+    if v == nil then
+      v = e[tonumber(k)]
+    end
+    parts[i] = k .. "=" .. ast_key(v)
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- A window compiled (window.lua's form), once per window of the query: windows the same
+-- in PARTITION BY, ORDER BY and frame are one (window.c sqlite3WindowCompare).
+local function compile_window(spec, cx)
+  local W = cx.win
+  local key = ast_key({ spec.partition or false, spec.order_by or false, spec.frame or false })
+  local w = W.compiled[key]
+  if w then
+    return w
+  end
+  local frame = spec.frame or DEFAULT_FRAME
+  local order = spec.order_by or {}
+  if frame.type == "range" and (frame.start.expr or frame.finish.expr) and #order ~= 1 then
+    E.raise("ERROR", "RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression")
+  end
+  cx.in_window = true
+  local pfs, pterms = {}, {}
+  for i, p in ipairs(spec.partition or {}) do
+    local x = compile(p, cx)
+    pfs[i], pterms[i] = x.f, { cmp = cmpfn(x.coll), nulls_first = true }
+  end
+  local ofs, oterms = {}, {}
+  for i, o in ipairs(order) do
+    local x = compile(o.expr, cx)
+    local desc = o.desc == true
+    local nulls_first = not desc
+    if o.nulls then
+      nulls_first = o.nulls == "first"
+    end
+    ofs[i], oterms[i] = x.f, { cmp = cmpfn(x.coll), desc = desc, nulls_first = nulls_first }
+  end
+  cx.in_window = false
+  local range = frame.type == "range"
+  local bounds = {}
+  for _, which in ipairs({ "start", "finish" }) do
+    local b = frame[which]
+    if b.expr then
+      local ox = is_constant(b.expr) and compile(b.expr, M.context(cx.session, nil, cx.param))
+      bounds[which] = ox and ox.f or function()
+        return NULL
+      end
+    end
+  end
+  w = {
+    partition = { fs = pfs, terms = pterms },
+    order = { fs = ofs, terms = oterms },
+    frame = frame,
+    offsets = function()
+      local off = {}
+      for which, f in pairs(bounds) do
+        off[which] = window.offset(f({}), range, which)
+      end
+      return off
+    end,
+  }
+  W.compiled[key] = w
+  return w
+end
+
+-- f(...) [FILTER (WHERE e)] OVER window: its value for the row, which window.compute
+-- gives the query's rows before their result columns.
+local function window_call(e, cx, lname, n)
+  local builtin = window.BUILTIN[lname]
+  local d
+  if not builtin then
+    local kind
+    kind, d = cx.realm:find_function(e.name, n)
+    if kind ~= "aggregate" then
+      E.raise("ERROR", "%s() may not be used as a window function", e.name)
+    end
+  end
+  local W = cx.win
+  if not W or cx.in_agg or cx.in_window or cx.clause ~= "result" and cx.clause ~= "order" then
+    E.raise("ERROR", "misuse of window function %s()", e.name)
+  end
+  if builtin and not builtin.nargs[n] then
+    E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
+  end
+  local spec = chain_window(e.over, W.defs)
+  local w = compile_window(spec, cx)
+  if builtin and e.filter then
+    E.raise("ERROR", "FILTER clause may only be used with aggregate window functions")
+  end
+  cx.in_window = true
+  local args, xs = {}, {}
+  for i = 1, n do
+    xs[i] = compile(e.args[i], cx)
+    args[i] = xs[i].f
+  end
+  local coll = xs[1] and xs[1].coll
+  local filter = e.filter and compile(e.filter, cx).f
+  cx.in_window = false
+  local fns = W.fns
+  local k = #fns + 1
+  fns[k] = {
+    window = w,
+    name = builtin and lname,
+    d = d,
+    ctx = d and { types = T, name = e.name, collate = cmpfn(coll) },
+    args = args,
+    filter = filter,
+  }
+  return explicit_coll({
+    f = function(row)
+      return W.vals[row][k]
+    end,
+    aff = d and d.affinity,
+  }, xs)
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
+  if e.over then
+    return window_call(e, cx, lname, n)
+  elseif window.BUILTIN[lname] and not cx.realm:has_function(lname) then
+    E.raise("ERROR", "misuse of window function %s()", e.name)
+  end
   if (lname == "iif" or lname == "if") and not e.star and not e.distinct then
     -- iif(c1, v1 [, c2, v2 ...] [, else]) is a CASE, its branches computed only when chosen
     -- (func.c INLINEFUNC_iif).
@@ -565,6 +803,7 @@ local function call(e, cx)
     for i = 1, n do
       args[i] = compile(e.args[i], cx)
     end
+    local filter = e.filter and compile(e.filter, cx)
     cx.in_agg = false
     if cx.agg_outer and not cx.agg_inner then
       -- SQLite makes it an aggregate of the outer query (resolve.c NC_MinMaxAgg, pNC->nRef).
@@ -599,17 +838,23 @@ local function call(e, cx)
       n = n,
       order = order,
       distinct = e.distinct,
+      filter = filter,
       keyfns = coll and { coll.key } or nil,
       ctx = { types = T, name = e.name, collate = cmpfn(coll) },
       buf = {},
     }
     local at = cx.agg.base + k
-    return {
+    return explicit_coll({
       f = function(row)
         return row[at]
       end,
       aff = d.affinity,
-    }
+    }, args)
+  end
+  if e.filter then
+    E.raise("ERROR", "FILTER may not be used with non-aggregate %s()", e.name)
+  elseif e.order_by then
+    E.raise("ERROR", "ORDER BY may not be used with non-aggregate %s()", e.name)
   end
   local args, fs, allconst = {}, {}, true
   -- The first argument with a collation (a column has BINARY at least; expr.c:5846).
@@ -656,6 +901,7 @@ local function call(e, cx)
     const = allconst and d.deterministic,
     aff = d.affinity, -- "json" for a function that returns JSON (design 13.11)
   }
+  explicit_coll(x, args)
   if e.defer and args[1] then
     -- A coalesce() made for a FULL JOIN's USING column: its first column's affinity and
     -- collation (expr.c SQLITE_AFF_DEFER).
@@ -1201,19 +1447,34 @@ function compile(e, cx)
 end
 M.compile = compile
 
----Whether an expression has an aggregate call (outside nested aggregates' arguments).
+---An aggregate call in an expression (outside nested aggregates' arguments), or nil.
 ---@param e table
 ---@param rlm table the realm
----@return boolean
+---@return table?
 local function has_agg(e, rlm)
   if type(e) ~= "table" then
-    return false
+    return nil
   end
   if e.kind == "call" then
     local n = e.star and 0 or #e.args
-    local ok, kind = pcall(rlm.find_function, rlm, e.name, n)
-    if ok and kind == "aggregate" then
-      return true
+    if e.over then
+      -- A window function is not an aggregate; its arguments and window may have some.
+      local w = e.over
+      local found = has_agg(e.filter, rlm)
+      for _, p in ipairs(w.partition or {}) do
+        found = found or has_agg(p, rlm)
+      end
+      for _, o in ipairs(w.order_by or {}) do
+        found = found or has_agg(o.expr, rlm)
+      end
+      if found then
+        return found
+      end
+    else
+      local ok, kind = pcall(rlm.find_function, rlm, e.name, n)
+      if ok and kind == "aggregate" then
+        return e
+      end
     end
   end
   for _, key in ipairs({
@@ -1227,23 +1488,26 @@ local function has_agg(e, rlm)
     "base",
     "else",
   }) do
-    if e[key] and has_agg(e[key], rlm) then
-      return true
+    local found = e[key] and has_agg(e[key], rlm)
+    if found then
+      return found
     end
   end
   for _, key in ipairs({ "args", "list" }) do
     for _, a in ipairs(e[key] or {}) do
-      if has_agg(a, rlm) then
-        return true
+      local found = has_agg(a, rlm)
+      if found then
+        return found
       end
     end
   end
   for _, w in ipairs(e.whens or {}) do
-    if has_agg(w.when, rlm) or has_agg(w["then"], rlm) then
-      return true
+    local found = has_agg(w.when, rlm) or has_agg(w["then"], rlm)
+    if found then
+      return found
     end
   end
-  return false
+  return nil
 end
 
 ---A context to compile expressions in.
@@ -1793,12 +2057,33 @@ local function select_core(session, s, param, outer, whole)
   end
   cx.aliases = aliases
 
+  -- WINDOW name AS (window), ...: the first of a name counts (window.c windowFind); a
+  -- window may be based on one before it.
+  local W = { fns = {}, defs = {}, compiled = {} }
+  for _, wd in ipairs(s.windows or {}) do
+    local key = lower(wd.name)
+    if not W.defs[key] then
+      W.defs[key] = chain_window(wd.spec, W.defs)
+    end
+  end
+  cx.win = W
+
   local is_agg = s.group_by ~= nil or s.having ~= nil
+  local windowed = false
   for _, c in ipairs(cols) do
-    is_agg = is_agg or has_agg(c.ast, rlm)
+    is_agg = is_agg or has_agg(c.ast, rlm) ~= nil
+    windowed = windowed or has_window(c.ast)
   end
   for _, o in ipairs(s.order_by or {}) do
-    is_agg = is_agg or has_agg(o.expr, rlm)
+    windowed = windowed or has_window(o.expr)
+  end
+  for _, o in ipairs(s.order_by or {}) do
+    local agg = has_agg(o.expr, rlm)
+    if agg and windowed and not is_agg then
+      -- window.c disallowAggregatesInOrderByCb
+      E.raise("ERROR", "misuse of aggregate: %s()", agg.name)
+    end
+    is_agg = is_agg or agg ~= nil
   end
 
   cx.clause = "where"
@@ -1896,7 +2181,7 @@ local function select_core(session, s, param, outer, whole)
     distinct_keyfns[i] = c.x.coll and c.x.coll.key or false
   end
 
-  local function emit(out, row)
+  local function emit_row(out, row)
     local vals = {}
     for i = 1, ncol do
       vals[i] = fs[i](row)
@@ -1911,11 +2196,14 @@ local function select_core(session, s, param, outer, whole)
     end
     out[#out + 1] = { vals = vals, keys = k }
   end
+  local emit = emit_row
 
   -- A query reading only a subquery that gives its rows one at a time (a recursive CTE,
   -- which may never end), and keeping its rows in that order, reads them so: a LIMIT stops
   -- it (SQLite runs such a subquery as a co-routine).
+  local nwin = #W.fns
   local can_stream = not is_agg
+    and nwin == 0
     and not joined
     and #subs == 1
     and scope ~= nil
@@ -1942,6 +2230,19 @@ local function select_core(session, s, param, outer, whole)
     local limit, offset = limits()
     local out = {}
     local rows = not streamed and source() or {}
+    -- With window functions, the rows are kept (each a copy: its own window values) and
+    -- given their result columns once window.compute has the values.
+    local put, held = emit, nil
+    if nwin > 0 then
+      held = {}
+      put = function(_, row)
+        local c = {}
+        for i, v in pairs(row) do
+          c[i] = v
+        end
+        held[#held + 1] = c
+      end
+    end
     local lim = limit
     if max and (not lim or max < lim) then
       lim = max
@@ -1952,7 +2253,7 @@ local function select_core(session, s, param, outer, whole)
       if streamed then
         for row in streamed() do
           if not where or truth(where.f(row)) then
-            emit(out, row)
+            put(out, row)
             if stop and #out >= stop then
               break
             end
@@ -1961,7 +2262,7 @@ local function select_core(session, s, param, outer, whole)
       else
         for _, row in ipairs(rows) do
           if not where or truth(where.f(row)) then
-            emit(out, row)
+            put(out, row)
             if stop and #out >= stop then
               break
             end
@@ -1970,9 +2271,22 @@ local function select_core(session, s, param, outer, whole)
       end
     else
       local slots = cx.agg.slots
-      local minmax = #slots == 1
-        and (slots[1].d.name == "min" or slots[1].d.name == "max")
-        and not slots[1].order
+      -- Bare columns (select.c updateAccumulator): the row is copied when its "hit" is 0.
+      -- min() and max() set it (0 for the row they choose, else 1); one with a FILTER sets
+      -- it first to whether the row is the group's first, as does every row when there is
+      -- no min() or max(): the "accumulator flag", which a query without GROUP BY has only
+      -- when it has no min() or max() without FILTER.
+      local any_minmax, plain_minmax = false, false
+      for _, slot in ipairs(slots) do
+        slot.minmax = (slot.d.name == "min" or slot.d.name == "max")
+          and slot.d.trusted
+          and slot.n == 1
+          and not slot.order
+        any_minmax = any_minmax or slot.minmax
+        plain_minmax = plain_minmax or slot.minmax and not slot.filter
+      end
+      local has_acc = groups ~= nil or not plain_minmax
+      local acc_hit = has_acc and not any_minmax
       local gkeyfns = {}
       for i, g in ipairs(groups or {}) do
         gkeyfns[i] = g.coll and g.coll.key or false
@@ -1997,17 +2311,26 @@ local function select_core(session, s, param, outer, whole)
             gkey = T.tuple_key(gvals, #groups, gkeyfns)
           end
           local g = by[gkey]
+          local acc = 1
           if not g then
             g = new_group(gvals, row)
             by[gkey] = g
+            acc = 0
           end
+          local hit = acc_hit and acc or nil
           for k, slot in ipairs(slots) do
             local buf = slot.buf
             for i = 1, slot.n do
               buf[i] = slot.args[i].f(row)
             end
-            local skip = false
-            if slot.distinct then
+            local skip, filter = false, slot.filter
+            if filter then
+              if has_acc and slot.minmax then
+                hit = acc
+              end
+              skip = not truth(filter.f(row))
+            end
+            if not skip and slot.distinct then
               local seen = g.seen[k] or {}
               g.seen[k] = seen
               local dk = T.tuple_key(buf, 1, slot.keyfns)
@@ -2028,12 +2351,12 @@ local function select_core(session, s, param, outer, whole)
             elseif not skip then
               local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
               g.states[k] = st
-              if minmax and chosen then
-                g.rep, g.chosen = row, true
+              if any_minmax and slot.minmax then
+                hit = chosen and 0 or 1
               end
             end
           end
-          if not (minmax and g.chosen) then
+          if hit == nil or hit == 0 then
             g.rep = row
           end
         end
@@ -2074,8 +2397,15 @@ local function select_core(session, s, param, outer, whole)
           env[ncols + k] = realm.final(slot.d, slot.ctx, g.states[k])
         end
         if not having or truth(having.f(env)) then
-          emit(out, env)
+          put(out, env)
         end
+      end
+    end
+    if held then
+      local ordered
+      W.vals, ordered = window.compute(held, W.fns, order_compare)
+      for _, row in ipairs(ordered) do
+        emit_row(out, row)
       end
     end
     if s.distinct then
@@ -2156,6 +2486,7 @@ local function select_core(session, s, param, outer, whole)
     exprs = exprs,
     aliases = alias_index,
     agg = is_agg,
+    win = nwin > 0,
   }
 end
 
@@ -2163,18 +2494,36 @@ end
 local function values_core(session, s, param, outer)
   local cx = M.context(session, nil, param)
   cx.outer = outer
-  local rows = {}
+  local rows, selects = {}, {}
   for r, list in ipairs(s.values) do
     rows[r] = {}
-    for i, e in ipairs(list) do
-      rows[r][i] = compile(e, cx).f
+    local special = false
+    for _, e in ipairs(list) do
+      special = special or has_window(e) or r == 1 and has_agg(e, session.realm) ~= nil
+    end
+    if special then
+      -- A row with a window function (or the first with an aggregate) is a SELECT of
+      -- its values (SQLite makes each row of VALUES a SELECT).
+      local cols = {}
+      for i, e in ipairs(list) do
+        cols[i] = { expr = e }
+      end
+      local plan = select_core(session, { columns = cols }, param, outer, false)
+      selects[r] = plan
+      if plan.correlated then
+        cx.correlated = true
+      end
+    else
+      for i, e in ipairs(list) do
+        rows[r][i] = compile(e, cx).f
+      end
     end
   end
   local names, meta, aliases = {}, {}, {}
   for i, e in ipairs(s.values[1]) do
     names[i] = "column" .. i
     aliases["column" .. i] = i
-    meta[i] = column_meta(compile(e, cx))
+    meta[i] = selects[1] and selects[1].cols[i] or column_meta(compile(e, cx))
   end
   local n = #names
   return {
@@ -2186,8 +2535,12 @@ local function values_core(session, s, param, outer)
           break
         end
         local vals = {}
-        for i = 1, n do
-          vals[i] = fs[i]({})
+        if selects[r] then
+          vals = selects[r].run()[1]
+        else
+          for i = 1, n do
+            vals[i] = fs[i]({})
+          end
         end
         out[r] = vals
       end
@@ -2301,7 +2654,9 @@ local function compound(session, s, param, outer, rec)
       rec.rec_term = c
       cores[k] = core(c)
       rec.rec_term = nil
-      if cores[k].agg then
+      if cores[k].win then
+        E.raise("ERROR", "cannot use window functions in recursive queries")
+      elseif cores[k].agg then
         E.raise("ERROR", "recursive aggregate queries not supported")
       end
     else

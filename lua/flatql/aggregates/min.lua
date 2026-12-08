@@ -11,7 +11,9 @@ return {
   end,
   step = function(ctx, st, x)
     if x == NULL then
-      return st, false
+      -- A NULL before any value is the row too (minmaxStep skips the accumulator load
+      -- only when it has a value).
+      return st, st.best == NULL
     end
     if st.best == NULL or T.compare(st.best, x, ctx.collate) > 0 then
       st.best = x
