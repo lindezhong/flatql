@@ -1,0 +1,4 @@
+comment = 'required by strkit'
+version = '2.1'
+flatql_api = 1
+provides = 'functions/twice'

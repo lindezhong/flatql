@@ -624,13 +624,28 @@ local function call(e, cx)
   end
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
+  -- sqlite3_get_auxdata / set_auxdata: what a function builds from an argument that is the
+  -- same on every call of this statement (a pattern compiled once), kept here.
+  local aux = {}
+  local buf = {}
+  ctx.auxdata = function(i, build)
+    local a = args[i]
+    if a and a.const then
+      local v = aux[i]
+      if v == nil then
+        v = build(buf[i])
+        aux[i] = v
+      end
+      return v
+    end
+    return build(buf[i])
+  end
   if cx.check then
     -- sqlite3NotPureFunc: the current time where a result must not change.
     ctx.not_pure = function()
       E.raise("ERROR", "non-deterministic use of %s() in a CHECK constraint", lower(e.name))
     end
   end
-  local buf = {}
   local x = {
     f = function(row)
       for i = 1, n do

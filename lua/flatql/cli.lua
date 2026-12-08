@@ -26,6 +26,7 @@ OPTIONS:
    -batch               no prompts, even on a terminal
    -cmd COMMAND         run COMMAND (SQL or a dot command) before reading stdin
    -csv, -json, -line, -list, -table, -yaml   the output mode (default list)
+   -ext-dir DIR         look for extensions in DIR (more than once: in that order)
    -format FORMAT       the format of new tables (default json)
    -header, -noheader   column names on or off (list and csv modes)
    -help                show this message
@@ -43,6 +44,7 @@ local HELP = [[
 .headers on|off          column names on or off (list and csv modes)
 .help                    this message
 .import FILE TABLE       the rows of a .json/.csv/.yaml FILE into TABLE (made if new)
+.load NAME               load the extension NAME for this session (LOAD NAME)
 .mode ?MODE?             the output mode: csv, json, line, list, table, yaml
 .nullvalue TEXT          text for NULL values
 .open ?--readonly? PATH  close this database and open PATH
@@ -85,8 +87,13 @@ local function text_of(S)
   end
 end
 
+-- The realm modes and formats are found in: the open database's (with its extensions).
+local function realm_of(S)
+  return S.db and S.db.dbs.realm or S.realm
+end
+
 local function show(S, names, rows)
-  local mode = assert(S.realm:mode(S.mode))
+  local mode = assert(realm_of(S):mode(S.mode))
   local opts = {
     names = names,
     separator = S.separator,
@@ -358,10 +365,17 @@ function DOT.mode(S, args)
     return
   end
   local m = args[1]:lower()
-  if not S.realm:mode(m) then
-    E.raise("MISUSE", "unknown mode %s: csv, json, line, list, table, yaml", args[1])
+  if not realm_of(S):mode(m) then
+    E.raise("MISUSE", "unknown mode %s: %s", args[1], table.concat(realm_of(S):mode_names(), ", "))
   end
   S.mode = m
+end
+
+function DOT.load(S, args)
+  if not args[1] then
+    E.raise("MISUSE", "usage: .load NAME")
+  end
+  need_db(S).dbs.realm:enable(args[1], "session")
 end
 
 function DOT.headers(S, args)
@@ -449,7 +463,7 @@ end
 
 -- A table's rows read from a file (its format by extension, its types inferred).
 local function load_file(S, path)
-  local r = S.db and S.db.dbs.realm or S.realm -- the formats of the database's extensions
+  local r = realm_of(S) -- the formats of the database's extensions
   local ext = path:match("%.([^./\\]+)$")
   local fmt = ext and r:format(ext)
   if not fmt then
@@ -717,6 +731,11 @@ local VALUED = {
   end,
   fs = function(S, v) -- the fs backend (for tests): ffi, lfs, stdlib
     S.open_opts.fs = v
+  end,
+  ["ext-dir"] = function(S, v)
+    local p = S.open_opts.extension_path or {}
+    p[#p + 1] = v
+    S.open_opts.extension_path = p
   end,
 }
 

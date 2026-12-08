@@ -4,10 +4,15 @@
 -- functions/<name>.lua, aggregates/<name>.lua, collations/<name>.lua, cli/modes/<name>.lua,
 -- formats/<ext>/init.lua, named by the file. A format's file may be an alias,
 -- { alias = "yaml" }: another extension of that format (16.9).
+--
+-- Enabled extensions (extension.lua) add their objects: each is registered by name when
+-- the package is enabled (from its provides) and loaded when first used. A realm belongs
+-- to one handle: what one enables, another does not see.
 local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local extension = require("flatql.extension")
 
 local NULL = T.NULL
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
@@ -134,16 +139,131 @@ end
 local Realm = {}
 Realm.__index = Realm
 
----A realm with the built-in functions, aggregates and collations.
+-- An extension's kind of object -> the realm's table of them.
+local TABLE = {
+  functions = "functions",
+  aggregates = "aggregates",
+  collations = "collations",
+  ["cli/modes"] = "modes",
+  formats = "formats",
+}
+
+---A realm with the built-in functions, aggregates, collations, modes and formats.
+---@param opts table? { extension_path (string[]), fs = function returning the fs backend }
 ---@return table
-function M.new()
-  return setmetatable({
+function M.new(opts)
+  opts = opts or {}
+  local self = setmetatable({
     functions = load("functions"),
     aggregates = load("aggregates"),
     collations = load("collations"),
     modes = load("cli.modes"),
     formats = formats(load("formats")),
+    packages = {}, -- enabled extensions by name, in the order enabled (order)
+    order = {},
+    pending = {}, -- [table][name] = package: provided, not loaded yet
+    extension_path = opts.extension_path or {},
+    fs_of = opts.fs,
   }, Realm)
+  for _, t in pairs(TABLE) do
+    self.pending[t] = {}
+  end
+  return self
+end
+
+local REQUIRED = {
+  functions = { "fn" },
+  aggregates = { "step", "final" },
+  collations = { "compare", "key" },
+  modes = { "row" },
+}
+local FORMAT_LEVEL = {
+  cst = {
+    "decode",
+    "parse",
+    "serialize",
+    "encode_value",
+    "new_record",
+    "new_field",
+    "prepare_append",
+    "new_document",
+  },
+  rewrite = { "decode", "encode" },
+  readonly = { "decode" },
+}
+
+-- An extension's descriptor checked: the fields its kind needs (design 16.12, 16.13).
+local function check(pkg, kind, name, d)
+  local need = REQUIRED[kind]
+  if kind == "formats" and not d.alias then
+    need = FORMAT_LEVEL[d.level or ""]
+    if not need then
+      E.raise(
+        "ERROR",
+        "extension %s: format %s: level must be cst, rewrite or readonly",
+        pkg.name,
+        name
+      )
+    end
+  end
+  for _, f in ipairs(need or {}) do
+    if type(d[f]) ~= "function" then
+      E.raise("ERROR", "extension %s: %s %s has no %s function", pkg.name, kind, name, f)
+    end
+  end
+  if kind == "functions" or kind == "aggregates" then
+    local a = d.nargs
+    if type(a) ~= "number" and type(a) ~= "table" then
+      E.raise("ERROR", "extension %s: %s %s has no nargs", pkg.name, kind, name)
+    end
+  end
+  if kind == "aggregates" and d.init == nil then
+    d.init = function()
+      return nil
+    end
+  end
+end
+
+-- The object of a kind by name: built in, loaded, or provided by an enabled package and
+-- loaded now.
+local function get(self, t, name)
+  local d = self[t][name]
+  if d ~= nil then
+    return d
+  end
+  local pkg = self.pending[t][name]
+  if not pkg then
+    return nil
+  end
+  local kind = pkg.kinds[t]
+  d = extension.load_object(self:fs(), pkg.env, pkg, kind, name)
+  check(pkg, t, name, d)
+  if t == "formats" then
+    if d.alias then
+      local target = get(self, t, d.alias)
+      if not target then
+        E.raise("ERROR", "extension %s: format %s: bad alias %s", pkg.name, name, d.alias)
+      end
+      d = target
+    else
+      d.name = name
+    end
+  else
+    d.name = name
+  end
+  d.trusted, d.extension = false, pkg.name
+  self[t][name] = d
+  self.pending[t][name] = nil
+  return d
+end
+
+---The file system backend extensions are read with.
+function Realm:fs()
+  local fs = self.fs_of and self.fs_of()
+  if not fs then
+    E.raise("ERROR", "no file system to read extensions from")
+  end
+  return fs
 end
 
 ---The format of a file extension (case-insensitive), or nil. d.name is the format's name
@@ -151,7 +271,7 @@ end
 ---@param ext string
 ---@return table?
 function Realm:format(ext)
-  return self.formats[ext:lower()]
+  return get(self, "formats", ext:lower())
 end
 
 ---The extensions of the files that are tables, sorted.
@@ -161,8 +281,106 @@ function Realm:format_extensions()
   for ext in pairs(self.formats) do
     out[#out + 1] = ext
   end
+  for ext in pairs(self.pending.formats) do
+    out[#out + 1] = ext
+  end
   table.sort(out)
   return out
+end
+
+-- Whether a name of a kind is flatql's own.
+local function builtin(t, name)
+  local kind = t == "modes" and "cli.modes" or t
+  for _, n in ipairs(M.BUILTIN[kind]) do
+    if n == name then
+      return true
+    end
+  end
+  return false
+end
+
+---Enable an extension: find its package in the search path, check what it provides (not
+---flatql's names, nor another enabled package's; its files, when they can be listed), and
+---register its objects. Its requires are enabled first. scope: "session" (LOAD: no file
+---format, which changes what data means: CREATE EXTENSION) or "declared".
+---@param name string
+---@param scope "session"|"declared"
+---@param seen table? (the requires being enabled, against cycles)
+---@return table package
+function Realm:enable(name, scope, seen)
+  name = name:lower()
+  local have = self.packages[name]
+  if have then
+    if scope == "declared" then
+      have.scope = "declared"
+    end
+    return have
+  end
+  seen = seen or {}
+  if seen[name] then
+    E.raise("ERROR", "extension %s requires itself (through its requires)", name)
+  end
+  seen[name] = true
+  local fs = self:fs()
+  local pkg = extension.find(fs, self.extension_path, name)
+  if not pkg then
+    E.raise(
+      "ERROR",
+      "extension %s is not in the search path (%s)",
+      name,
+      #self.extension_path > 0 and table.concat(self.extension_path, ", ") or "none given"
+    )
+  end
+  ---@cast pkg -nil
+  for _, req in ipairs(pkg.requires) do
+    self:enable(req, scope, seen)
+  end
+  local found = extension.scan(fs, pkg)
+  local ids = {}
+  pkg.kinds = {}
+  for _, p in ipairs(pkg.provides) do
+    ids[p.id] = true
+    local t = TABLE[p.kind]
+    pkg.kinds[t] = p.kind
+    if scope == "session" and t == "formats" then
+      E.raise(
+        "ERROR",
+        "extension %s provides the file format %s, which changes what data means: "
+          .. "CREATE EXTENSION %s",
+        name,
+        p.name,
+        name
+      )
+    elseif builtin(t, p.name) then
+      E.raise("ERROR", "extension %s: %s is flatql's own", name, p.id)
+    end
+    local other = self.pending[t][p.name] or (self[t][p.name] and self[t][p.name].extension)
+    if other then
+      E.raise(
+        "ERROR",
+        "extension %s: %s is also provided by extension %s",
+        name,
+        p.id,
+        type(other) == "table" and other.name or other
+      )
+    end
+    if found and not found[p.id] then
+      E.raise("ERROR", "extension %s provides %s, which it has no file for", name, p.id)
+    end
+  end
+  for id in pairs(found or {}) do
+    if not ids[id] then
+      E.raise("ERROR", "extension %s has %s, which its provides does not list", name, id)
+    end
+  end
+  for _, p in ipairs(pkg.provides) do
+    self.pending[TABLE[p.kind]][p.name] = pkg
+  end
+  pkg.scope = scope
+  pkg.env = extension.environment(fs, self.packages)
+  self.packages[name] = pkg
+  self.order[#self.order + 1] = name
+  return pkg
 end
 
 -- Whether a descriptor takes n arguments: nargs is a count, -1 (any number, at least
@@ -189,7 +407,7 @@ end
 ---@return "aggregate"|"scalar", table
 function Realm:find_function(name, n)
   local key = name:lower()
-  local agg, fn = self.aggregates[key], self.functions[key]
+  local agg, fn = get(self, "aggregates", key), get(self, "functions", key)
   if agg and takes(agg, n) then
     return "aggregate", agg
   elseif fn and takes(fn, n) then
@@ -205,18 +423,33 @@ end
 ---@param name string
 ---@return table
 function Realm:collation(name)
-  local c = self.collations[name:lower()]
+  local c = get(self, "collations", name:lower())
   if not c then
     E.raise("ERROR", "no such collation sequence: %s", name)
   end
+  ---@cast c -nil
   return c
+end
+
+---The names of the command line's output modes, sorted (built in, and enabled extensions').
+---@return string[]
+function Realm:mode_names()
+  local out = {}
+  for n in pairs(self.modes) do
+    out[#out + 1] = n
+  end
+  for n in pairs(self.pending.modes) do
+    out[#out + 1] = n
+  end
+  table.sort(out)
+  return out
 end
 
 ---A command-line output mode (design 16.12: header, row, footer), or nil.
 ---@param name string
 ---@return table?
 function Realm:mode(name)
-  return self.modes[name:lower()]
+  return get(self, "modes", name:lower())
 end
 
 -- An error raised by a function becomes an SQL error named after it (design 16.12).

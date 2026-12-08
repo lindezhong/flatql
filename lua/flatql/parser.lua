@@ -35,6 +35,7 @@
 --   { kind = "attach", file (an expression), name }   { kind = "detach", name }
 --   { kind = "create_database", name, if_not_exists }
 --   { kind = "drop_database", name, if_exists }
+--   { kind = "load", name }  (an extension, for this session: design 16.4)
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -1420,6 +1421,9 @@ function M.parse(sql, file)
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
       i = i + 1
       return { kind = "use", name = (name(true)) }
+    elseif t.type == "id" and t.value:upper() == "LOAD" and not t.quoted then
+      i = i + 1
+      return { kind = "load", name = (name(true)) }
     end
     syntax(t)
   end
@@ -1734,6 +1738,8 @@ function M.dump(s)
     lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
+  elseif k == "load" then
+    lines[1] = "(load " .. s.name
   elseif k == "begin" then
     lines[1] = "(begin"
       .. (s.mode and (" " .. s.mode) or "")

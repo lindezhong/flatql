@@ -35,7 +35,7 @@ unless the [Status](#status) table says so.
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
 | `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
 | Join order by row counts; benchmarks of joins, subqueries, prepared statements, commits across databases; 0.1.0 tagged | P2 | done |
-| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
+| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
 ## Overview
@@ -143,7 +143,7 @@ open(path, opts)
   SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
-  too), `extension_status`.
+  too), `extension_status`, `available_extensions`.
 - Everything flatql creates starts with `.` (hidden on Linux and macOS; `ffi_windows` sets
   the hidden attribute); a database name may not start with `.`.
 - Names are case-insensitive for ASCII only (SQLite's rule); file names are matched by
@@ -624,8 +624,10 @@ passing `vim.uv` functions from its own code.
 ## Extensions
 
 An extension is a directory found in the search path (`opts.extension_path`,
-`--ext-dir`, `FLATQL_EXTENSION_PATH`), never in the data directory; there is no trust
-mechanism and no sandbox: code in the search path is trusted.
+`-ext-dir`, `FLATQL_EXTENSION_PATH`), never in the data directory; there is no trust
+mechanism and no sandbox: code in the search path is trusted. `extension.lua` finds a
+package and parses its `.control` (PostgreSQL's `key = 'value'` lines, never run);
+`realm:enable` registers what it provides.
 
 ```
 datefns/
@@ -638,9 +640,16 @@ datefns/
 └── upgrade/<from>--<to>/    one edge of the version graph: init.lua (+ its files)
 ```
 
-- Objects are found by lowercase name, when first used; nothing is listed or registered.
-  Built-in formats and functions are found the same way. An extension may not shadow a
-  built-in, and two enabled extensions may not provide the same name.
+- Enabling a package registers the names in its `provides` (its `requires` enabled
+  first); each object's file is loaded when first used, in the package's environment:
+  globals of its own over `_G` (`setfenv` on 5.1 / LuaJIT, `load`'s env on 5.2+) and a
+  `require` that finds the enabled packages' `lua/<module>.lua` before flatql's. The realm
+  is the handle's, so another handle never sees it. An extension may not shadow a
+  built-in, two enabled extensions may not provide the same name, and with a backend that
+  lists directories `provides` must match the files.
+- An extension's descriptors are not `trusted`: calls go through `pcall`, an error
+  becomes `name: message`. A function may keep what it builds from a constant argument
+  (`ctx.auxdata(i, build)`, SQLite's `sqlite3_set_auxdata`) for the statement.
 - Data-meaning extensions (types, formats, index types, collations in a schema) must be
   declared with `CREATE EXTENSION` (recorded in `.flatql/extensions.json`); query-only
   ones may be loaded for a session (`LOAD`).

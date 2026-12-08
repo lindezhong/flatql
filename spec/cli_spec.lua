@@ -219,6 +219,20 @@ describe("cli", function()
     })
   end)
 
+  it("loads extensions from -ext-dir, with their output modes", function()
+    local ext = "spec/fixtures/extensions"
+    local rc, out, err = run(
+      { "-ext-dir", ext, ":memory:" },
+      ".mode pipes\n.load strkit\n.mode pipes\n.headers on\nSELECT slugify('A B') AS s, 1 AS n;"
+    )
+    assert.are.equal(1, rc) -- the first .mode pipes failed: no extension had it yet
+    assert.are.equal("| s | n |\n| a-b | 1 |\n", out)
+    assert.matches("unknown mode pipes: csv, json, line, list, table, yaml", err, 1, true)
+    local rc2, _, err2 = run({ ":memory:", ".load strkit" })
+    assert.are.equal(1, rc2)
+    assert.matches("extension strkit is not in the search path (none given)", err2, 1, true)
+  end)
+
   it("prompts on a terminal", function()
     transcript("interactive", {
       {

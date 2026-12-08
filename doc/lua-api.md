@@ -21,6 +21,7 @@ directory made at the first write.
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
+| `extension_path` | a directory, or a list of them, to find extensions in, before `FLATQL_EXTENSION_PATH`'s ([Extensions](#extensions)) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
 `db:fs_backend()` says which backend a handle uses.
@@ -137,6 +138,28 @@ name. A `:memory:` handle has `main`, `temp` (`CREATE TEMP TABLE`) and `flatql`,
 metadata (`SELECT * FROM flatql.columns`). `CREATE DATABASE`, `ATTACH` and `DETACH` are SQL
 statements ([Databases](databases.md)); a `:memory:` handle can attach a directory or a
 file, and a transaction writing to several commits them together.
+
+## Extensions
+
+An extension is a directory of Lua files that adds functions, aggregates, collations and
+command-line output modes (file formats come with `CREATE EXTENSION`, in a later
+release). flatql runs extension code only from the directories it is given: the
+`extension_path` option, then `FLATQL_EXTENSION_PATH` (`:` between directories, `;` on
+Windows); never from the data directory.
+
+```lua
+local db = assert(flatql.open("data", { extension_path = "extensions" }))
+assert(db:exec("LOAD strkit"))   -- extensions/strkit/strkit.control
+for row in db:rows("SELECT slugify(title) FROM notes") do print(row[1]) end
+```
+
+`LOAD name` lasts for the handle: another handle does not see it, `ROLLBACK` does not
+undo it. An extension's code has globals of its own (`_G` read through), and its
+`require` finds its own modules first: flatql's `package.path` and globals do not change.
+An error raised by an extension function is the statement's error, prefixed with the
+function's name (`slugify: ...`). A name flatql already has, or that another loaded
+extension provides, is refused. `flatql.extension_status` and
+`flatql.available_extensions` list them ([Metadata](metadata.md#computed)).
 
 ## Errors
 

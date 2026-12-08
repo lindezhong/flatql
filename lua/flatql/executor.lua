@@ -905,6 +905,10 @@ function M.run(session, s, param, cache)
     elseif k == "detach" then
       dbs:detach(s.name, not autocommit)
       return { changes = 0 }
+    elseif k == "load" then
+      -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
+      dbs.realm:enable(s.name, "session")
+      return { changes = 0 }
     end
     error("unknown statement " .. tostring(k))
   end)

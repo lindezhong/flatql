@@ -37,6 +37,8 @@ DROP DATABASE [IF EXISTS] name
 ATTACH [DATABASE] expr AS name
 DETACH [DATABASE] name
 
+LOAD extension              -- for this connection (doc/lua-api.md#extensions)
+
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]
 ROLLBACK [TRANSACTION] [TO [SAVEPOINT] name]

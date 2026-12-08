@@ -95,6 +95,28 @@ Read-only, made when queried, never stored.
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
 | `type_source` | `declared` (in `flatql.tables`) or `inferred` |
 
+`flatql.extension_status`: the extensions this handle has enabled, in the order enabled
+(an extension's `requires` before it).
+
+| Column | |
+|---|---|
+| `extname` | |
+| `extversion` | the version the data was declared with; NULL for `LOAD` |
+| `code_version` | the package's (`version` in its `.control`) |
+| `scope` | `session` (`LOAD`) |
+| `state` | `enabled` |
+| `location` | the package's directory |
+
+`flatql.available_extensions` (PostgreSQL's `pg_available_extensions`): the packages of
+the search path, the first of a name being the one used; a backend that cannot list
+directories shows the enabled ones only.
+
+| Column | |
+|---|---|
+| `name`, `default_version`, `comment`, `requires`, `flatql_api` | from its `.control` (NULL when it does not parse) |
+| `installed_version` | the version the data was declared with |
+| `location` | the package's directory |
+
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
 are `PRAGMA table_list` and `PRAGMA database_list` (`PRAGMA main.table_list`: one
 database's). `PRAGMA table_info(t)` gives SQLite's columns (`cid`, `name`, `type`,

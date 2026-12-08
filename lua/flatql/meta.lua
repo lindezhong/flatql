@@ -3,6 +3,8 @@
 -- database_list and table_list, with flatql's added:
 --   database_list  seq, name, file, kind, origin, is_current, isolation_level
 --   table_list     schema, name, type, ncol, file, format, format_level, type_source
+--   extension_status       the enabled extensions (design 7.4.1)
+--   available_extensions   PostgreSQL's pg_available_extensions: those in the search path
 -- table_list has every table, the ones inferred from files too (reading those files).
 local M = {}
 
@@ -32,8 +34,25 @@ M.COMPUTED = {
     { "format_level", "TEXT" }, -- the format's level (design 16.13): cst
     { "type_source", "TEXT" }, -- declared, inferred
   },
+  extension_status = {
+    { "extname", "TEXT" },
+    { "extversion", "TEXT" }, -- the data's version (CREATE EXTENSION's); NULL when LOADed
+    { "code_version", "TEXT" }, -- the package's (its .control)
+    { "scope", "TEXT" }, -- declared, session
+    { "state", "TEXT" }, -- enabled, pending_upgrade, unavailable
+    { "location", "TEXT" },
+  },
+  available_extensions = {
+    { "name", "TEXT" },
+    { "default_version", "TEXT" },
+    { "installed_version", "TEXT" },
+    { "location", "TEXT" },
+    { "comment", "TEXT" },
+    { "requires", "TEXT" },
+    { "flatql_api", "INTEGER" },
+  },
 }
-M.NAMES = { "database_list", "table_list" }
+M.NAMES = { "available_extensions", "database_list", "extension_status", "table_list" }
 
 local defs = {}
 for name, cols in pairs(M.COMPUTED) do
@@ -221,13 +240,81 @@ local function table_list(dbs)
   return rows
 end
 
+local function text_or_null(v)
+  if v == nil or v == "" then
+    return NULL
+  end
+  return v
+end
+
+local function extension_status(dbs)
+  local r, rows = dbs.realm, {}
+  for _, n in ipairs(r.order) do
+    local pkg = r.packages[n]
+    rows[#rows + 1] = {
+      n,
+      text_or_null(pkg.extversion),
+      pkg.version,
+      pkg.scope,
+      pkg.state or "enabled",
+      abspath(dbs, pkg.dir),
+    }
+  end
+  return rows
+end
+
+-- The packages in the search path (each directory listed; the first of a name is the one
+-- found), and the enabled ones (all a backend without listing can tell).
+local function available_extensions(dbs)
+  local r, ext = dbs.realm, require("flatql.extension")
+  local fs = r:fs()
+  local names, seen = {}, {}
+  for _, n in ipairs(r.order) do
+    seen[n] = true
+    names[#names + 1] = n
+  end
+  if fs.capabilities().listdir then
+    for _, d in ipairs(r.extension_path) do
+      for _, n in ipairs(fs.listdir(d) or {}) do
+        if not seen[n] and fs.exists(ext.join(ext.join(d, n), n .. ".control")) == "file" then
+          seen[n] = true
+          names[#names + 1] = n
+        end
+      end
+    end
+  end
+  table.sort(names)
+  local rows = {}
+  for _, n in ipairs(names) do
+    local pkg = r.packages[n]
+    if not pkg then
+      local ok, found = pcall(ext.find, fs, r.extension_path, n)
+      pkg = ok and found or { name = n, dir = "", requires = {} }
+    end
+    rows[#rows + 1] = {
+      n,
+      text_or_null(pkg.version),
+      text_or_null(pkg.extversion),
+      pkg.dir ~= "" and abspath(dbs, pkg.dir) or NULL,
+      text_or_null(pkg.comment),
+      #pkg.requires > 0 and table.concat(pkg.requires, ",") or NULL,
+      pkg.flatql_api or NULL,
+    }
+  end
+  return rows
+end
+
 ---The rows of a computed table now.
 ---@param dbs table the session's databases
----@param name string database_list or table_list
+---@param name string one of M.NAMES
 ---@return table[]
 function M.rows(dbs, name)
   if name == "database_list" then
     return database_list(dbs)
+  elseif name == "extension_status" then
+    return extension_status(dbs)
+  elseif name == "available_extensions" then
+    return available_extensions(dbs)
   end
   return table_list(dbs)
 end

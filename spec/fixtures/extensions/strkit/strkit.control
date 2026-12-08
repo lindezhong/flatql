@@ -1,0 +1,6 @@
+# Test extension: string functions, an aggregate, a collation, an output mode.
+comment = 'string helpers for the specs'
+version = '1.0'
+flatql_api = 1
+requires = 'base'
+provides = 'functions/slugify, functions/regex_count, functions/boom, aggregates/longest, collations/natural, cli/modes/pipes'

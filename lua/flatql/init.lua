@@ -67,22 +67,28 @@ end
 ---flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
----  isolation_level, three_phase, clock } (doc/lua-api.md)
+---  isolation_level, three_phase, clock, extension_path } (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
-  local r = realm.new()
+  -- The file system backend, opened when first needed (by a :memory: handle: when it
+  -- attaches a database or loads an extension).
+  local the_fs
+  local function fs_of()
+    if not the_fs then
+      the_fs = type(opts.fs) == "table" and opts.fs or require("flatql.fs").open(opts)
+    end
+    return the_fs
+  end
+  local r
   local ok, dbs = E.pcall(function()
+    r = realm.new({
+      extension_path = require("flatql.extension").search_path(opts.extension_path),
+      fs = fs_of,
+    })
     if path == ":memory:" then
-      -- ATTACH opens the file system backend when it first needs one.
-      local fs
       return databases.new(r, {
-        fs = function()
-          if not fs then
-            fs = type(opts.fs) == "table" and opts.fs or require("flatql.fs").open(opts)
-          end
-          return fs
-        end,
+        fs = fs_of,
         format = opts.format,
         busy_timeout = opts.busy_timeout,
         three_phase = opts.three_phase,
@@ -91,12 +97,8 @@ function M.open(path, opts)
     if type(path) ~= "string" or path == "" then
       E.raise("MISUSE", 'open() takes a path or ":memory:"')
     end
-    local fs = opts.fs
-    if type(fs) ~= "table" then
-      fs = require("flatql.fs").open(opts)
-    end
     return databases.open(r, path, {
-      fs = fs,
+      fs = fs_of(),
       readonly = opts.readonly,
       format = opts.format,
       meta = opts.meta,

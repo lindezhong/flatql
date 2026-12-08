@@ -38,6 +38,7 @@ names the current database when it is not `main`: `flatql(sales)>`.
 | `-batch` | no banner and no prompts, even on a terminal |
 | `-cmd COMMAND` | run COMMAND (SQL or a dot command) first |
 | `-csv`, `-json`, `-line`, `-list`, `-table`, `-yaml` | the output mode |
+| `-ext-dir DIR` | look for extensions in DIR (again for more directories, in that order) before `FLATQL_EXTENSION_PATH` |
 | `-format FORMAT` | the format of new tables without `USING` (default `json`) |
 | `-header`, `-noheader` | column names on or off (list and csv modes) |
 | `-help`, `-version` | |
@@ -79,6 +80,7 @@ that names only it: `.tab` is `.tables`.
 | `.open ?--readonly? PATH` | close this database and open PATH |
 | `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed) |
 | `.import FILE TABLE` | add the rows of a `.json` / `.csv` / `.yaml` file to TABLE, in one transaction; a new TABLE is created with the types inferred from the file |
+| `.load NAME` | load the extension NAME for this session (`LOAD NAME`); its output modes join `.mode`'s |
 | `.mode ?MODE?` | set (or show) the output mode |
 | `.headers on\|off` | column names in list and csv modes |
 | `.separator SEP`, `.nullvalue TEXT` | as the options |
