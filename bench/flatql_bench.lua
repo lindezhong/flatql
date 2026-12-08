@@ -17,6 +17,13 @@
 --                      directory, committed together (two journals and a super-journal)
 --   subquery: correlated / IN / union   10k rows: a scalar subquery and EXISTS per row
 --                      through a PRIMARY KEY, IN (SELECT ...) as a hash set, UNION of two
+--   function 10k: built-in / extension   sum(abs(v)) over 10k rows in :memory:, abs
+--                      built-in and the same in an extension (pcall, values converted)
+--   txt 1k / 10k: open + count, update 1 row   textkit's txt format (an extension's cst
+--                      format) read, and a line changed and committed
+--   upgrade 10k        opening a directory of a 10k-line txt table declared with textkit
+--                      1.0 with a textkit 1.1 whose step changes every line: the rows
+--                      through the hook, checked, the file edited, its backup, the commit
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -323,3 +330,115 @@ for _, fmt in ipairs({ "json", "csv", "yaml" }) do
     end)
   end)
 end
+
+-- Extensions (2b): what calling into one costs, a format of one, an upgrade.
+local EXT = "deps/bench/ext"
+
+-- A package: name/name.control and its files ({ [path] = text }), made again each run.
+local function package(dir, name, control, files)
+  assert(sh("rm -rf '" .. dir .. "/" .. name .. "' && mkdir -p '" .. dir .. "/" .. name .. "'"))
+  write(dir .. "/" .. name .. "/" .. name .. ".control", control)
+  for path, text in pairs(files) do
+    local full = dir .. "/" .. name .. "/" .. path
+    assert(sh("mkdir -p '" .. full:match("^(.*)/[^/]+$") .. "'"))
+    write(full, text)
+  end
+end
+
+describe("extensions #ext", function()
+  it("calls a function of an extension", function()
+    package(
+      EXT .. "/fn",
+      "benchkit",
+      "version = '1.0'\nflatql_api = 1\nprovides = 'functions/xabs'\n",
+      {
+        ["lua/flatql/functions/xabs.lua"] = "return { nargs = 1, deterministic = true, "
+          .. "returns_null_on_null = true, fn = function(_, x) return math.abs(x) end }\n",
+      }
+    )
+    local db = assert(flatql.open(":memory:", { extension_path = { EXT .. "/fn" } }))
+    assert(db:exec("LOAD benchkit; CREATE TABLE a (v INTEGER)"))
+    db:transaction(function()
+      for i = 1, 10000 do
+        assert(db:exec("INSERT INTO a VALUES (?)", { i - 5000 }))
+      end
+    end)
+    local opts = { samples = 5 }
+    measure("function 10k: built-in", function()
+      first(db, "SELECT sum(abs(v)) FROM a")
+    end, opts)
+    measure("function 10k: extension", function()
+      first(db, "SELECT sum(xabs(v)) FROM a")
+    end, opts)
+  end)
+
+  -- A directory with notes.txt of n lines, textkit declared.
+  local function txt(n, dir)
+    assert(sh("rm -rf '" .. dir .. "' && mkdir -p '" .. dir .. "'"))
+    local out = { "# notes" }
+    for i = 1, n do
+      out[#out + 1] = "todo: item " .. i
+    end
+    write(dir .. "/notes.txt", table.concat(out, "\n") .. "\n")
+    local db = assert(flatql.open(dir, { extension_path = { "example/extensions" } }))
+    assert(db:exec("CREATE EXTENSION textkit"))
+    db:close()
+    return dir
+  end
+
+  for _, n in ipairs({ 1000, 10000 }) do
+    it("reads and writes a format of an extension (" .. n .. ")", function()
+      local name = ("txt %dk"):format(math.floor(n / 1000))
+      local dir = txt(n, "deps/bench/work/txt-" .. n)
+      local o = { extension_path = { "example/extensions" } }
+      measure(name .. ": open + count", function()
+        first(assert(flatql.open(dir, o)), "SELECT count(*) FROM notes")
+      end, { samples = 5 })
+      local db = assert(flatql.open(dir, o))
+      local k = 0
+      measure(name .. ": update 1 row", function()
+        k = k % n + 1
+        -- todo: <-> done: on line k (no key: the table is scanned)
+        assert(
+          db:exec(
+            "UPDATE notes SET line = CASE WHEN line LIKE 'todo:%' THEN 'done:' ELSE 'todo:' END "
+              .. "|| substr(line, 6) WHERE substr(line, 7) = 'item ' || ?",
+            { k }
+          )
+        )
+      end, { samples = 5 })
+    end)
+  end
+
+  it("upgrades a table of 10k rows", function()
+    -- textkit 1.1: its files, and a step that changes every line.
+    local files = {}
+    local src = "example/extensions/textkit/"
+    for _, f in ipairs({
+      "lua/textkit/text.lua",
+      "lua/flatql/formats/txt/init.lua",
+      "lua/flatql/functions/slugify.lua",
+      "lua/flatql/aggregates/median.lua",
+      "lua/flatql/collations/natural.lua",
+      "lua/flatql/cli/modes/markdown.lua",
+    }) do
+      local h = assert(io.open(src .. f, "rb"))
+      files[f] = h:read("*a")
+      h:close()
+    end
+    files["upgrade/1.0--1.1/init.lua"] =
+      'return { row = function(r) r.line = r.line:gsub("^todo:", "TODO:") return r end }\n'
+    local h = assert(io.open(src .. "textkit.control", "rb"))
+    local control = h:read("*a"):gsub("version = '1.0'", "version = '1.1'")
+    h:close()
+    package(EXT .. "/v11", "textkit", control, files)
+    local from = txt(10000, "deps/bench/data/upgrade-10k")
+    local to = "deps/bench/work/upgrade-10k"
+    measure("upgrade 10k", function()
+      assert(sh("rm -rf '" .. to .. "' && cp -R '" .. from .. "' '" .. to .. "'"))
+      local db = assert(flatql.open(to, { extension_path = { EXT .. "/v11" } }))
+      assert(#db:events() == 1)
+      db:close()
+    end, { samples = 3, warmup = 1, min_time = 0 })
+  end)
+end)

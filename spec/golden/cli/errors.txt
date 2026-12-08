@@ -50,5 +50,5 @@ Use -help for a list of options.
 [status 1]
 
 $ flatql -version
-0.1.0
+0.2.0
 [status 0]

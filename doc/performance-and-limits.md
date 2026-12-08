@@ -67,6 +67,24 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
 - An uncorrelated subquery runs once; a correlated one runs per row, through an index
   when its `WHERE` allows.
 
+### Extensions
+
+The `#ext` benchmarks, on LuaJIT (Lua 5.4):
+
+| | |
+|---|---|
+| `sum(abs(v))` over 10k rows: `abs` built-in / from an extension | 1.7 ms / 3.0 ms (6.2 ms / 7.3 ms) |
+| textkit's `txt` (a `cst` format), 1k lines: open and count / UPDATE one line and commit | 1.5 ms / 1.4 ms (2.3 ms / 3.3 ms) |
+| the same, 10k lines | 9.7 ms / 8.9 ms (18 ms / 30 ms) |
+| opening a 10k-line `txt` table with a newer textkit: the upgrade of every line, its backup, the commit | 65 ms (110 ms) |
+
+- A call into an extension goes through `pcall` and converts its result
+  ([Extensions](extensions.md#how-its-code-runs)): about 0.1 µs more per call than a
+  built-in on LuaJIT, a few percent of a query's time.
+- An upgrade costs about a write of every row of the tables it rewrites: each row
+  through the steps' hooks, checked, the file edited, plus the backup files in the same
+  commit.
+
 ## Limits
 
 | | |
@@ -84,5 +102,5 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
 `make slt` runs SQLite's sqllogictest suite (622 files) on flatql, comparing with the
 results SQLite gives; a record flatql cannot run (an index, a trigger, a window function)
 is skipped, and a record that fails after a skipped statement of its file (its tables are
-then not SQLite's) is tainted, not failed. In 0.1.0:
+then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted.

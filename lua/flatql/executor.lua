@@ -967,7 +967,9 @@ function M.run(session, s, param, cache)
     dbs:finish()
   end
   journal:release(mark)
-  require("flatql.declare").flush(session)
+  if session.dbs.realm.notices[1] then
+    require("flatql.declare").flush(session)
+  end
   return res
 end
 

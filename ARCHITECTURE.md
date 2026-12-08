@@ -35,7 +35,9 @@ unless the [Status](#status) table says so.
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
 | `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
 | Join order by row counts; benchmarks of joins, subqueries, prepared statements, commits across databases; 0.1.0 tagged | P2 | done |
-| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD, CREATE / DROP EXTENSION, format extensions, `textkit`, `-check-ext` |
+| Extensions: format API v1, the search path, LOAD, CREATE / DROP EXTENSION; functions, aggregates, collations, CLI modes, file formats; `textkit`, `-check-ext` | P2b | done |
+| Versions, upgrade paths, automatic upgrades and ALTER EXTENSION UPDATE; backups and restore | P2b | done |
+| Benchmarks of extension calls, an extension's format, an upgrade; 0.2.0 tagged | P2b | done |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
 ## Overview
@@ -800,8 +802,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   5,743,408 passed, 0 failed, 181,881 skipped, 14,590 tainted, in about 8 minutes; with
   subqueries and compound queries (N4): 5,851,241 passed, 0 failed, 64,328 skipped, 24,310
   tainted (the new ones query views, which come with N5), in about 9 minutes; with views
-  and CHECK (N5), and still at 0.1.0: 5,919,293 passed, 0 failed, 20,578 skipped, 8
-  tainted.
+  and CHECK (N5), and still at 0.1.0 and 0.2.0: 5,919,293 passed, 0 failed, 20,578
+  skipped, 8 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

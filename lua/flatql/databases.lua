@@ -759,8 +759,8 @@ end
 -- unavailable) fails, saying which and why (design 16.6); the others work.
 local function needs(self, def, st)
   local states = self.ext_state
-  if not states then
-    return
+  if not states or next(states) == nil then
+    return -- the common case, on every lookup: nothing declared
   end
   local bad = false
   for n, s in pairs(states) do
