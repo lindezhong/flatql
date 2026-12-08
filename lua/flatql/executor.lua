@@ -137,6 +137,23 @@ local function insert_row(session, def, st, row)
   end)
 end
 
+-- A statement's RETURNING clause compiled, or nil, and the list its rows go to.
+---@return flatql.Returning?, table[]?
+local function returning(session, s, def, schema, st, param)
+  if not s.returning then
+    return nil, nil
+  end
+  return planner.returning(session, s.returning, def, schema, st, param), {}
+end
+
+-- A statement's result: its changes, and with RETURNING its rows.
+local function result(n, ret, out)
+  if ret then
+    return { changes = n, names = ret.names, rows = out }
+  end
+  return { changes = n }
+end
+
 local function run_insert(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   writable(session, schema, def, st)
@@ -197,6 +214,7 @@ local function run_insert(session, s, param)
     end
     sources = plan.run()
   end
+  local ret, out = returning(session, s, def, schema, st, param)
   for _, vals in ipairs(sources) do
     local row, given = {}, {}
     for i, cid in ipairs(targets) do
@@ -208,8 +226,11 @@ local function run_insert(session, s, param)
       end
     end
     insert_row(session, def, st, row)
+    if ret then
+      out[#out + 1] = ret.values(row)
+    end
   end
-  return #sources
+  return result(#sources, ret, out)
 end
 
 -- The rows of a table a WHERE selects: by index when it can, else by scan.
@@ -248,6 +269,7 @@ local function run_update(session, s, param)
     end
     sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
   end
+  local ret, out = returning(session, s, def, schema, st, param)
   local n = 0
   local rows = st.rows
   for pos = 1, #rows do
@@ -284,15 +306,19 @@ local function run_update(session, s, param)
         st.maxid = saved_max
       end)
       n = n + 1
+      if ret then
+        out[#out + 1] = ret.values(new)
+      end
     end
   end
-  return n
+  return result(n, ret, out)
 end
 
 local function run_delete(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   writable(session, schema, def, st)
   local _, match = selected(session, s, def, st, schema, param)
+  local ret, out = returning(session, s, def, schema, st, param)
   local old, kept, removed = st.rows, {}, {}
   for _, row in ipairs(old) do
     if match(row) then
@@ -302,21 +328,46 @@ local function run_delete(session, s, param)
     end
   end
   if #removed == 0 then
-    return 0
+    return result(0, ret, out)
   end
-  for _, row in ipairs(removed) do
-    databases.remove_keys(st, row)
-  end
-  local saved_max = st.maxid
-  st.rows, st.maxid = kept, nil
+  local saved_max, done = st.maxid, 0
   session.dbs:touch(st)
   session.journal:push(function()
     st.rows, st.maxid = old, saved_max
-    for _, row in ipairs(removed) do
-      databases.add_keys(st, row)
+    for k = 1, done do
+      databases.add_keys(st, removed[k])
     end
   end)
-  return #removed
+  if ret and ret.per_row then
+    -- A subquery of RETURNING sees the table as each row's delete leaves it: the rows go
+    -- one at a time (as SQLite deletes them).
+    local left = old
+    for k, row in ipairs(removed) do
+      databases.remove_keys(st, row)
+      done = k
+      local rest = {}
+      for _, r in ipairs(left) do
+        if r ~= row then
+          rest[#rest + 1] = r
+        end
+      end
+      left = rest
+      st.rows, st.maxid = rest, nil
+      out[#out + 1] = ret.values(row)
+    end
+    return result(#removed, ret, out)
+  end
+  for k, row in ipairs(removed) do
+    databases.remove_keys(st, row)
+    done = k
+  end
+  st.rows, st.maxid = kept, nil
+  if ret then
+    for _, row in ipairs(removed) do
+      out[#out + 1] = ret.values(row)
+    end
+  end
+  return result(#removed, ret, out)
 end
 
 local create_schema
@@ -850,7 +901,8 @@ local function located(res, s)
 end
 
 ---Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
----{...}, rows = { {values}... } }; any other statement { changes = n }. A failure undoes
+---{...}, rows = { {values}... } }; any other statement { changes = n }, an INSERT, UPDATE
+---or DELETE with RETURNING both (its rows given once every change is done). A failure undoes
 ---the statement and raises. Outside a transaction (BEGIN, SAVEPOINT, db:transaction) a
 ---statement is one, committed when it ends.
 ---cache: a table of the statement's own where a SELECT keeps its plan, used again while
@@ -907,9 +959,9 @@ function M.run(session, s, param, cache)
       local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
       if s.ctes then
         -- Its WITH clause: for its SELECT and subqueries (never its target table).
-        return { changes = planner.with_ctes(session, s.ctes, nil, fn, session, s, param) }
+        return planner.with_ctes(session, s.ctes, nil, fn, session, s, param)
       end
-      return { changes = fn(session, s, param) }
+      return fn(session, s, param)
     elseif k == "create_table" then
       return { changes = run_create_table(session, s) }
     elseif k == "drop_table" then

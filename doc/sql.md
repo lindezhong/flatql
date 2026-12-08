@@ -20,6 +20,7 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 DROP VIEW [IF EXISTS] [db.]name
 
 [WITH ...] INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+  [RETURNING columns]
 
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
@@ -29,9 +30,9 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
-[WITH ...] UPDATE [db.]table [AS alias] SET column = expr, ... [WHERE ...]
+[WITH ...] UPDATE [db.]table [AS alias] SET column = expr, ... [WHERE ...] [RETURNING columns]
 
-[WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...]
+[WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -241,6 +242,26 @@ WINDOW w AS (ORDER BY start);
   with offset PRECEDING/FOLLOWING requires one ORDER BY expression`, `frame starting offset
   must be a non-negative integer`, `cannot use window functions in recursive queries`.
 
+### RETURNING
+
+```sql
+INSERT INTO notes (title) VALUES ('write docs') RETURNING id, created;
+UPDATE notes SET done = TRUE WHERE id < 3 RETURNING *;
+DELETE FROM notes WHERE done RETURNING id, title;
+```
+
+- `INSERT`, `UPDATE` and `DELETE` return a row for each row they change: an inserted or
+  updated row as it was stored (its defaults, its id, its values converted to the columns'
+  types), a deleted row as it was. The columns are a `SELECT`'s over the table, named as a
+  `SELECT`'s; `*` is the table's columns.
+- The rows are given once every change is done; a statement that fails returns none and
+  changes nothing.
+- The expressions see the target table under its own name only (not its `AS` alias, as in
+  SQLite). A subquery in them sees the table as the change of each row left it: an
+  `UPDATE ... RETURNING (SELECT sum(n) FROM t)` gives a running value, as in SQLite.
+- Errors as SQLite's: `misuse of aggregate function count()`, `misuse of window function
+  f()`, `RETURNING may not use "TABLE.*" wildcards`.
+
 ## Expressions
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
@@ -346,5 +367,5 @@ accepted and changes nothing).
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `WITHIN GROUP`,
-upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
+upsert, `ALTER TABLE` and bitwise operators are recognized and refused with
 `UNSUPPORTED`, the message naming the phase that brings them.

@@ -174,6 +174,8 @@ describe("cli", function()
           ".h off",
           ".head off",
           "SELECT 1 AS x;",
+          "INSERT INTO tasks (name) VALUES ('write') RETURNING id, name, due;",
+          "DELETE FROM tasks WHERE name = 'nothing' RETURNING id;",
           ".use flatql",
           ".tables",
         }, "\n"),

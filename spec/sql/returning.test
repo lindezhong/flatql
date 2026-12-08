@@ -1,0 +1,119 @@
+# RETURNING on INSERT, UPDATE and DELETE (more in sqlite/returning1.test).
+
+statement ok
+create table t(id integer primary key, name text not null, n integer default 7, at real)
+
+# INSERT: the row as stored, with its defaults, its id and its types' conversions.
+query
+insert into t(name, at) values ('a', 1), ('b', '2.5') returning *
+----
+1,'a',7,1.0
+2,'b',7,2.5
+
+query
+insert into t(name, n) values ('c', '42') returning id, n, typeof(n), n * 2 as twice
+----
+3,42,'integer',84
+
+query
+insert into t(name) select name || '2' from t where id < 3 returning id, name
+----
+4,'a2'
+5,'b2'
+
+# Names as a SELECT's: an alias, a column's name, the expression's text.
+query
+insert into t(name) values ('d') returning name as who, t.n, upper(name), 1 + 1
+----
+'d',7,'D',2
+
+# UPDATE: the new row; SET reads the row as it was.
+query
+update t set n = n + 1, name = name || '!' where id in (1, 2) returning id, name, n
+----
+1,'a!',8
+2,'b!',8
+
+# DELETE: the row as it was.
+query
+delete from t where id > 4 returning *
+----
+5,'b2',7,NULL
+6,'d',7,NULL
+
+# A subquery sees the table as each row's change left it, as SQLite does.
+query
+update t set n = 0 returning id, (select sum(n) from t)
+----
+1,57
+2,49
+3,7
+4,0
+
+query
+delete from t returning id, (select count(*) from t)
+----
+1,3
+2,2
+3,1
+4,0
+
+# None changed: no rows.
+query
+delete from t where id = 99 returning id
+----
+
+# With WITH; the CTE is for the statement's queries.
+statement ok
+create table u(k, v)
+
+query
+with src(k, v) as (values (1, 'x'), (2, 'y')) insert into u select * from src returning k, v
+----
+1,'x'
+2,'y'
+
+query
+with big as (select max(k) as m from u) update u set v = v || '+' where k = (select m from big) returning *
+----
+2,'y+'
+
+# A failed statement changes nothing and returns nothing.
+statement ok
+create table w(a unique)
+
+statement error
+insert into w values (1), (2), (1) returning a
+----
+UNIQUE constraint failed: w.a
+
+query
+select count(*) from w
+----
+0
+
+# Errors.
+statement error
+insert into t(name) values ('x') returning count(*)
+----
+misuse of aggregate function count()
+
+statement error
+delete from t returning row_number() over ()
+----
+misuse of window function row_number()
+
+statement error
+delete from t returning t.*
+----
+RETURNING may not use "TABLE.*" wildcards
+
+statement error
+update t as x set n = 1 returning x.n
+----
+no such column: x.n
+
+statement error
+delete from t returning nope
+----
+no such column: nope

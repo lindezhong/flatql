@@ -1,0 +1,749 @@
+# Imported once from SQLite 3.54.1, test/returning1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, do_test 4, foreach 1, sqlite3_test_control 1); 10 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY,b,c DEFAULT 'pax')
+
+query rowsort
+INSERT INTO t1(b) VALUES(10),('happy'),(NULL) RETURNING a,b,c
+----
+1,10,'pax'
+2,'happy','pax'
+3,NULL,'pax'
+
+query rowsort
+SELECT * FROM t1
+----
+1,10,'pax'
+2,'happy','pax'
+3,NULL,'pax'
+
+# rowid: flatql's tables have none (a is the INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+INSERT INTO t1(b,c) VALUES(5,99) RETURNING b,c,a,rowid
+----
+5,99,4,4
+
+onlyif flatql
+query rowsort
+INSERT INTO t1(b,c) VALUES(5,99) RETURNING b,c,a,a
+----
+5,99,4,4
+
+query rowsort
+SELECT * FROM t1
+----
+1,10,'pax'
+2,'happy','pax'
+3,NULL,'pax'
+4,5,99
+
+query rowsort
+INSERT INTO t1 DEFAULT VALUES RETURNING *
+----
+5,NULL,'pax'
+
+query rowsort
+SELECT * FROM t1
+----
+1,10,'pax'
+2,'happy','pax'
+3,NULL,'pax'
+4,5,99
+5,NULL,'pax'
+
+statement ok
+CREATE TABLE t2(x,y,z)
+
+statement ok
+INSERT INTO t2 VALUES(11,12,13),(21,'b','c'),(31,'b-value',4.75)
+
+query rowsort
+INSERT INTO t1 SELECT * FROM t2 RETURNING *
+----
+11,12,13
+21,'b','c'
+31,'b-value',4.75
+
+query rowsort
+SELECT *, '|' FROM t1
+----
+1,10,'pax','|'
+11,12,13,'|'
+2,'happy','pax','|'
+21,'b','c','|'
+3,NULL,'pax','|'
+31,'b-value',4.75,'|'
+4,5,99,'|'
+5,NULL,'pax','|'
+
+# rowid: flatql's tables have none (a is the INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+UPDATE t1 SET c='bellum' WHERE c='pax' RETURNING rowid, b, '|'
+----
+1,10,'|'
+2,'happy','|'
+3,NULL,'|'
+5,NULL,'|'
+
+onlyif flatql
+query rowsort
+UPDATE t1 SET c='bellum' WHERE c='pax' RETURNING a, b, '|'
+----
+1,10,'|'
+2,'happy','|'
+3,NULL,'|'
+5,NULL,'|'
+
+query rowsort
+SELECT *, '|' FROM t1
+----
+1,10,'bellum','|'
+11,12,13,'|'
+2,'happy','bellum','|'
+21,'b','c','|'
+3,NULL,'bellum','|'
+31,'b-value',4.75,'|'
+4,5,99,'|'
+5,NULL,'bellum','|'
+
+# rowid: flatql's tables have none (a is the INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+DELETE FROM t1 WHERE c='bellum' RETURNING rowid, *, '|'
+----
+1,1,10,'bellum','|'
+2,2,'happy','bellum','|'
+3,3,NULL,'bellum','|'
+5,5,NULL,'bellum','|'
+
+onlyif flatql
+query rowsort
+DELETE FROM t1 WHERE c='bellum' RETURNING a, *, '|'
+----
+1,1,10,'bellum','|'
+2,2,'happy','bellum','|'
+3,3,NULL,'bellum','|'
+5,5,NULL,'bellum','|'
+
+query rowsort
+SELECT *, '|' FROM t1
+----
+11,12,13,'|'
+21,'b','c','|'
+31,'b-value',4.75,'|'
+4,5,99,'|'
+
+# CREATE INDEX: not yet; a UNIQUE column instead of the index below
+skipif flatql
+statement ok
+CREATE TABLE t4(a INT, b INT DEFAULT 1234, c INT DEFAULT -16)
+
+onlyif flatql
+statement ok
+CREATE TABLE t4(a INT UNIQUE, b INT DEFAULT 1234, c INT DEFAULT -16)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t4a ON t4(a)
+
+statement ok
+INSERT INTO t4(a,b,c) VALUES(1,2,3)
+
+# upsert: not yet
+skipif flatql
+query rowsort
+INSERT INTO t4(a,b,c) VALUES(1,22,33)
+ON CONFLICT(a) DO UPDATE SET b=44
+RETURNING *
+----
+1,44,3
+
+# the upsert above
+skipif flatql
+query rowsort
+SELECT * FROM t4
+----
+1,44,3
+
+statement ok
+DELETE FROM t4
+
+statement ok
+INSERT INTO t4 VALUES(1,2,3),(4,5,6),(7,8,9)
+
+# upsert: not yet
+skipif flatql
+query rowsort
+INSERT INTO t4(a,b,c) VALUES(2,3,4),(4,5,6),(5,6,7)
+ON CONFLICT(a) DO UPDATE SET b=100
+RETURNING *, '|'
+----
+2,3,4,'|'
+4,100,6,'|'
+5,6,7,'|'
+
+reset
+statement ok
+CREATE TABLE t1(xyz)
+
+# generated columns: not supported
+skipif flatql
+statement ok
+CREATE TABLE t2(a as (1+1), b)
+
+# the table above (generated columns)
+skipif flatql
+query rowsort
+UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
+----
+
+# the table above (generated columns)
+skipif flatql
+statement ok
+INSERT INTO t2(b) VALUES('abc')
+
+# the table above (generated columns)
+skipif flatql
+query rowsort
+UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
+----
+NULL
+
+# the table above (generated columns)
+skipif flatql
+statement ok
+INSERT INTO t2(b) VALUES('abc')
+
+statement ok
+INSERT INTO t1(xyz) VALUES(1)
+
+# the table above (generated columns)
+skipif flatql
+query rowsort
+UPDATE t2 SET b='123' WHERE b='abc' RETURNING b
+----
+'123'
+
+# the table above (generated columns)
+skipif flatql
+statement ok
+INSERT INTO t2(b) VALUES('abc')
+
+# the table above (generated columns)
+skipif flatql
+query rowsort
+UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
+----
+'123'
+
+reset
+statement ok
+CREATE TABLE t1(id INTEGER PRIMARY KEY)
+
+statement ok
+CREATE TABLE t2(x INT, y INT)
+
+statement ok
+INSERT INTO t1 VALUES(1),(2),(4),(9)
+
+statement ok
+INSERT INTO t2 VALUES(3,7), (4,25), (5,99)
+
+# UPDATE ... FROM: not yet
+skipif flatql
+statement error
+UPDATE t1 SET id=id+y FROM t2 WHERE t1.id=t2.x RETURNING t2.*;
+----
+RETURNING may not use "TABLE.*" wildcards
+
+# UPDATE ... FROM: not yet
+skipif flatql
+query rowsort
+UPDATE t1 SET id=id+y FROM t2 WHERE t1.id=t2.x RETURNING *, '|'
+----
+29,'|'
+
+reset
+statement ok
+CREATE TABLE t1(a INT, b INT)
+
+statement ok
+CREATE TABLE t2(x INT, y INT)
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+
+statement ok
+INSERT INTO t2(x,y) VALUES(1,30)
+
+statement error
+UPDATE t1 SET b=b+1 RETURNING new.b;
+----
+no such column: new.b
+
+statement error
+UPDATE t1 SET b=b+1 RETURNING old.b;
+----
+no such column: old.b
+
+statement error
+UPDATE t1 SET b=b+1 RETURNING another.b;
+----
+no such column: another.b
+
+# UPDATE ... FROM: not yet
+skipif flatql
+statement error
+UPDATE t1 SET b=b+y FROM t2 WHERE t2.x=t1.a RETURNING t2.x;
+----
+no such column: t2.x
+
+statement error
+UPDATE t1 AS alias SET b=123 RETURNING alias.b;
+----
+no such column: alias.b
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE TABLE t2(b,c)
+
+statement ok
+INSERT INTO t1 VALUES(1)
+
+statement ok
+INSERT INTO t2 VALUES(3,40)
+
+statement error
+INSERT INTO t1 VALUES(3) RETURNING a, (SELECT c FROM t2 WHERE new.a=t2.b) AS x;
+----
+no such column: new.a
+
+statement error
+INSERT INTO t1 VALUES(3) RETURNING a, (SELECT c FROM t2 WHERE old.a=t2.b) AS x;
+----
+no such column: old.a
+
+# table-valued PRAGMA functions: not supported
+skipif flatql
+statement error
+UPDATE pragma_encoding SET encoding='UTF-8' RETURNING a, b, *;
+----
+table pragma_encoding may not be modified
+
+reset
+statement ok
+CREATE TABLE t1_a(a, b)
+
+statement ok
+CREATE VIEW t1 AS SELECT a, b FROM t1_a
+
+statement ok
+INSERT INTO t1_a VALUES('x', 'y')
+
+statement ok
+INSERT INTO t1_a VALUES('x', 'y')
+
+statement ok
+INSERT INTO t1_a VALUES('x', 'y')
+
+statement ok
+CREATE TABLE log(op, r, a, b)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 INSTEAD OF INSERT ON t1 BEGIN
+  INSERT INTO log VALUES('insert', new.rowid, new.a, new.b);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr2 INSTEAD OF UPDATE ON t1 BEGIN
+  INSERT INTO log VALUES('update', new.rowid, new.a, new.b);
+END
+
+reset
+statement ok
+CREATE TEMP TABLE t1(a,b)
+
+statement ok
+CREATE TEMP TABLE t2(c,d)
+
+statement ok
+CREATE TEMP TABLE t3(e,f)
+
+statement ok
+CREATE TEMP TABLE log(op,x,y)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t1r1 AFTER INSERT ON t1 BEGIN
+   INSERT INTO log(op,x,y) VALUES('I1',new.a,new.b);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t1r2 BEFORE DELETE ON t1 BEGIN
+   INSERT INTO log(op,x,y) VALUES('D1',old.a,old.b);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t2r3 AFTER UPDATE ON t1 BEGIN
+   INSERT INTO log(op,x,y) VALUES('U1',new.a,new.b);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t2r1 BEFORE INSERT ON t2 BEGIN
+   INSERT INTO log(op,x,y) VALUES('I2',new.c,new.d);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t3r1 AFTER DELETE ON t3 BEGIN
+   INSERT INTO log(op,x,y) VALUES('D3',old.e,old.f);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER t3r2 BEFORE UPDATE ON t3 BEGIN
+   INSERT INTO log(op,x,y) VALUES('U3',new.e,new.f);
+END
+
+query rowsort
+INSERT INTO t1(a,b) VALUES(1,2),('happy','glad') RETURNING a, b, '|'
+----
+'happy','glad','|'
+1,2,'|'
+
+query rowsort
+UPDATE t1 SET b=9 WHERE a=1 RETURNING a, b, 'x'
+----
+1,9,'x'
+
+query rowsort
+DELETE FROM t1 WHERE a<>'xray' RETURNING a, b, '@'
+----
+'happy','glad','@'
+1,9,'@'
+
+# the trigger above
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'D1','happy','glad'
+'D1',1,9
+'I1','happy','glad'
+'I1',1,2
+'U1',1,9
+
+statement ok
+DELETE FROM log
+
+query rowsort
+INSERT INTO t2 VALUES('bravo','charlie') RETURNING d, c, 'z'
+----
+'charlie','bravo','z'
+
+# the trigger above
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'I2','bravo','charlie'
+
+statement ok
+DELETE FROM log
+
+query rowsort
+INSERT INTO t3(e) VALUES(1),(2),(3) RETURNING 'I', e
+----
+'I',1
+'I',2
+'I',3
+
+query rowsort
+UPDATE t3 SET f=e+100 RETURNING 'U', e, f
+----
+'U',1,101
+'U',2,102
+'U',3,103
+
+query rowsort
+DELETE FROM t3 WHERE f>100 RETURNING 'D', e, f
+----
+'D',1,101
+'D',2,102
+'D',3,103
+
+# the trigger above
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'D3',1,101
+'D3',2,102
+'D3',3,103
+'U3',1,101
+'U3',2,102
+'U3',3,103
+
+statement ok
+DELETE FROM log
+
+reset
+statement ok
+CREATE TEMP TABLE t1(a,b)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN SELECT 1; END
+
+query rowsort
+DELETE FROM t1 RETURNING *
+----
+
+# triggers: not supported
+skipif flatql
+statement ok
+DROP TRIGGER r1
+
+statement ok
+INSERT INTO t1 VALUES(5,30)
+
+query rowsort
+SELECT * FROM t1
+----
+5,30
+
+reset
+# foreign keys: not supported
+skipif flatql
+query rowsort
+PRAGMA foreign_keys(1)
+----
+
+statement ok
+CREATE TABLE Parent(id INTEGER PRIMARY KEY)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE Child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES Parent(id))
+
+# foreign keys: not supported
+skipif flatql
+statement error
+INSERT INTO child(parent_id) VALUES(123) RETURNING id;
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+CREATE TABLE t1(x REAL)
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c)
+
+statement ok
+INSERT INTO t1 VALUES(1,2,3),('a','b','c')
+
+statement ok
+CREATE TEMP TABLE t2(x,y,z)
+
+query rowsort
+INSERT INTO t2 SELECT * FROM t1 RETURNING *
+----
+'a','b','c'
+1,2,3
+
+query rowsort
+SELECT * FROM t2
+----
+'a','b','c'
+1,2,3
+
+reset
+statement ok
+CREATE TABLE bug(id INTEGER PRIMARY KEY NOT NULL, x)
+
+statement ok
+INSERT INTO bug(id,x) VALUES(20, NULL)
+
+query rowsort
+UPDATE bug SET x=NULL WHERE id = 20 RETURNING quote(x), x IS NULL
+----
+'NULL',1
+
+statement ok
+CREATE TABLE v0(c1 INT)
+
+statement ok
+CREATE VIEW view_2(c1) AS SELECT CASE WHEN c1 COLLATE TRUE THEN TRUE ELSE TRUE END FROM v0
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER x1 INSTEAD OF INSERT ON view_2 BEGIN SELECT true; END
+
+# the INSTEAD OF trigger above
+skipif flatql
+statement error
+INSERT INTO view_2 DEFAULT VALUES RETURNING *;
+----
+no such collation sequence: TRUE
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(a)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER UPDATE ON t1 BEGIN VALUES(0); END
+
+reset
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT)
+
+statement ok
+INSERT INTO t1 VALUES(1,10),(2,20),(3,30),(4,40),(6,60),(8,80)
+
+statement ok
+BEGIN
+
+query rowsort
+DELETE FROM t1 WHERE a<>3
+  RETURNING a,
+            (SELECT min(a) FROM t1),
+            (SELECT max(a) FROM t1),
+            (SELECT round(avg(a),2) FROM t1)
+----
+1,2,8,4.6
+2,3,8,5.25
+4,3,8,5.67
+6,3,8,5.5
+8,3,3,3.0
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+query rowsort
+DELETE FROM t1
+  RETURNING a,
+            (SELECT min(a) FROM t1),
+            (SELECT max(a) FROM t1),
+            (SELECT round(avg(a),2) FROM t1)
+----
+1,2,8,4.6
+2,3,8,5.25
+3,4,8,6.0
+4,6,8,7.0
+6,8,8,8.0
+8,NULL,NULL,NULL
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+query rowsort
+DELETE FROM t1
+  RETURNING a,
+            (SELECT min(t2.a)+t1.a*100 FROM t1 AS t2),
+            (SELECT max(t2.a)+t1.a*100 FROM t1 AS t2),
+            (SELECT round(avg(t2.a),2)+t1.a*100 FROM t1 AS t2)
+----
+1,102,108,104.6
+2,203,208,205.25
+3,304,308,306.0
+4,406,408,407.0
+6,608,608,608.0
+8,NULL,NULL,NULL
+
+statement ok
+ROLLBACK
+
+reset
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+reset
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+statement ok
+CREATE TABLE xyz (a)
+
+# sqlite_schema: flatql has none
+skipif flatql
+statement error
+INSERT INTO sqlite_temp_schema DEFAULT VALUES
+  RETURNING
+  (SELECT * FROM xyz AS sqlite_master WHERE a=sqlite_master.name);
+----
+table sqlite_temp_master may not be modified
+
+reset
+# PRAGMA recursive_triggers: not supported
+skipif flatql
+statement ok
+PRAGMA recursive_triggers = 1
+
+statement ok
+CREATE TABLE t1(x, y)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t1insert AFTER INSERT ON t1 WHEN new.x<5 BEGIN
+  INSERT INTO t1 VALUES(new.x+1, new.y);
+END
+
+query rowsort
+INSERT INTO t1 VALUES(1, 'one') RETURNING *
+----
+1,'one'
+
+# the trigger above
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,'one'
+2,'one'
+3,'one'
+4,'one'
+5,'one'

@@ -2789,7 +2789,7 @@ SELECT * FROM t2
 4,2
 4,4
 
-# RETURNING: not yet
+# the INSTEAD OF trigger above
 skipif flatql
 query rowsort
 UPDATE t2 SET c=99 WHERE b=4 RETURNING *
@@ -2831,8 +2831,6 @@ skipif flatql
 statement ok
 DROP TRIGGER x1
 
-# RETURNING: not yet
-skipif flatql
 statement error
 UPDATE t2 SET c=99 WHERE b=4 RETURNING *;
 ----

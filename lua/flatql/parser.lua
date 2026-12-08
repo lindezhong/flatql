@@ -14,9 +14,12 @@
 --       compound: { { op = "union"|"union all"|"intersect"|"except", select }, ... }, the
 --         selects after the first (without ORDER BY / LIMIT, which apply to the whole)
 --       order_by: { { expr, desc, nulls } }
---   { kind = "insert", schema?, table, columns?, rows? | select? | default_values }
---   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where? }
---   { kind = "delete", schema?, table, alias?, where? }
+--   { kind = "insert", schema?, table, columns?, rows? | select? | default_values,
+--     returning? }
+--   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where?,
+--     returning? }
+--   { kind = "delete", schema?, table, alias?, where?, returning? }
+--     returning: result columns as a SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
 --     unique, checks, using?, with }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
@@ -775,6 +778,33 @@ function M.parse(sql, file)
     end
   end
 
+  -- Result columns (parse.y selcollist): *, table.*, expr [[AS] alias], ...; a column's
+  -- text is its name without an alias.
+  local function result_columns()
+    local cols = {}
+    repeat
+      if accept_op("*") then
+        cols[#cols + 1] = { star = true }
+      elseif is_name() and is_op(".", 1) and is_op("*", 2) then
+        local tname = name()
+        i = i + 2
+        cols[#cols + 1] = { star = true, table = tname }
+      else
+        local from = peek()
+        local e = parse_expr()
+        local text = sql:sub(from.pos, toks[i - 1].stop)
+        local alias
+        if accept_kw("AS") then
+          alias = name(true)
+        elseif is_name(0, true) and not is_kw("FROM") then
+          alias = name(true)
+        end
+        cols[#cols + 1] = { expr = e, alias = alias, text = text }
+      end
+    until not accept_op(",")
+    return cols
+  end
+
   -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
   local function select_core()
     local start = peek()
@@ -799,26 +829,7 @@ function M.parse(sql, file)
     else
       accept_kw("ALL")
     end
-    repeat
-      if accept_op("*") then
-        s.columns[#s.columns + 1] = { star = true }
-      elseif is_name() and is_op(".", 1) and is_op("*", 2) then
-        local tname = name()
-        i = i + 2
-        s.columns[#s.columns + 1] = { star = true, table = tname }
-      else
-        local from = peek()
-        local e = parse_expr()
-        local text = sql:sub(from.pos, toks[i - 1].stop) -- the column's name without AS
-        local alias
-        if accept_kw("AS") then
-          alias = name(true)
-        elseif is_name(0, true) and not is_kw("FROM") then
-          alias = name(true)
-        end
-        s.columns[#s.columns + 1] = { expr = e, alias = alias, text = text }
-      end
-    until not accept_op(",")
+    s.columns = result_columns()
     if accept_kw("FROM") then
       s.from = from_list()
     end
@@ -982,8 +993,9 @@ function M.parse(sql, file)
     end
     if is_kw("ON") then
       later(peek(), "upsert (ON CONFLICT)", 3)
-    elseif is_kw("RETURNING") then
-      later(peek(), "RETURNING", 3)
+    end
+    if accept_kw("RETURNING") then
+      s.returning = result_columns()
     end
     return s
   end
@@ -1013,9 +1025,10 @@ function M.parse(sql, file)
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
-    if is_kw("RETURNING") then
-      later(peek(), "RETURNING", 3)
-    elseif is_kw("ORDER") or is_kw("LIMIT") then
+    if accept_kw("RETURNING") then
+      s.returning = result_columns()
+    end
+    if is_kw("ORDER") or is_kw("LIMIT") then
       later(peek(), "UPDATE ... ORDER BY / LIMIT", 3)
     end
     return s
@@ -1032,9 +1045,10 @@ function M.parse(sql, file)
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
-    if is_kw("RETURNING") then
-      later(peek(), "RETURNING", 3)
-    elseif is_kw("ORDER") or is_kw("LIMIT") then
+    if accept_kw("RETURNING") then
+      s.returning = result_columns()
+    end
+    if is_kw("ORDER") or is_kw("LIMIT") then
       later(peek(), "DELETE ... ORDER BY / LIMIT", 3)
     end
     return s
@@ -1933,6 +1947,13 @@ function M.dump(s)
         lines[#lines + 1] = "  " .. line
       end
     end
+    for _, c in ipairs(s.returning or {}) do
+      if c.star then
+        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
+      else
+        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
+      end
+    end
   elseif k == "update" then
     lines[1] = "(update " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
     for _, a in ipairs(s.set) do
@@ -1941,10 +1962,24 @@ function M.dump(s)
     if s.where then
       add("(where %s)", dump_expr(s.where))
     end
+    for _, c in ipairs(s.returning or {}) do
+      if c.star then
+        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
+      else
+        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
+      end
+    end
   elseif k == "delete" then
     lines[1] = "(delete " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
     if s.where then
       add("(where %s)", dump_expr(s.where))
+    end
+    for _, c in ipairs(s.returning or {}) do
+      if c.star then
+        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
+      else
+        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
+      end
     end
   elseif k == "create_table" then
     lines[1] = ("(create-table%s%s %s"):format(

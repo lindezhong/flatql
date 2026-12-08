@@ -40,7 +40,8 @@ unless the [Status](#status) table says so.
 | Benchmarks of extension calls, an extension's format, an upgrade; 0.2.0 tagged | P2b | done |
 | CTEs (`WITH`, `WITH RECURSIVE`, a recursion read one row at a time); SQLite's own tests imported into `spec/sql/sqlite/` | P3a | done |
 | Window functions (`window.lua`), aggregate FILTER | P3a | done |
-| RETURNING, UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
+| RETURNING | P3a | done |
+| UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
 | `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -290,6 +291,12 @@ DML changes the tables in memory and pushes an undo for each change on the sessi
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed
 `db:transaction(fn)` back to its beginning (a nested one is a savepoint). Nothing reaches
 a file before COMMIT (milestones 6 and 7 add the files).
+
+A `RETURNING` clause is compiled against the target table (`planner.returning`) and
+evaluated on each row as it is stored (DELETE: as it was); the statement returns `{
+changes, names, rows }`, so `db:rows` and the CLI show it as a query. A subquery in it
+runs again for each row (a fresh `session.runs` key), and DELETE then removes the rows one
+at a time, so the subquery sees the table as SQLite's would.
 
 ```
 db:exec(sql)  → parse → for each statement: mark ─► run ─┬─ ok    → release (kept)

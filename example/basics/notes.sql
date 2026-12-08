@@ -54,3 +54,13 @@ INSERT INTO notes (id, title) VALUES (10, 'new'), (2, 'clash');
 SELECT count(*) FROM notes;
 -- count(*)
 -- 2
+
+-- RETURNING: the rows a change made, as stored (with defaults and the new id) or removed.
+
+INSERT INTO notes (title) VALUES ('write the docs') RETURNING id, done, priority;
+-- id | done  | priority
+-- 4  | false | 2
+
+DELETE FROM notes WHERE done RETURNING title;
+-- title
+-- write the lexer

@@ -791,7 +791,8 @@ local function call(e, cx)
     elseif not cx.agg then
       E.raise(
         "ERROR",
-        cx.check and "misuse of aggregate function %s()" or "misuse of aggregate: %s()",
+        (cx.check or cx.clause == "returning") and "misuse of aggregate function %s()"
+          or "misuse of aggregate: %s()",
         e.name
       )
     end
@@ -1601,6 +1602,82 @@ end
 ---The value of a constant expression (LIMIT, OFFSET, VALUES, DEFAULT).
 function M.value(e, cx)
   return compile(e, cx).f({})
+end
+
+-- Whether an expression has a subquery.
+local function has_subquery(e)
+  if type(e) ~= "table" then
+    return false
+  elseif e.select or e.query then
+    return true
+  end
+  for _, v in pairs(e) do
+    if type(v) == "table" and has_subquery(v) then
+      return true
+    end
+  end
+  return false
+end
+
+---@class flatql.Returning
+---@field names string[]
+---@field values fun(row: table): table
+---@field per_row boolean
+
+---A RETURNING clause (trigger.c codeReturningTrigger): its columns' names, as a SELECT's
+---from the table, and values(row) giving its values for a row of the table as it is
+---changed. Names are the table's (not the statement's alias); * is the table's columns,
+---`t.*` an error; aggregates and window functions are misused. A subquery in it is run
+---again for each row, so it sees the table as the row's change left it (SQLite makes a
+---subquery reading the table correlated).
+---@param session table
+---@param cols table[] the parsed RETURNING list
+---@param def table the table's definition
+---@param schema string
+---@param store table
+---@param param fun(e: table): flatql.Value
+---@return flatql.Returning
+function M.returning(session, cols, def, schema, store, param)
+  local cx = M.context(session, { def = def, schema = schema, store = store }, param)
+  cx.clause = "returning"
+  local names, fs, per_row = {}, {}, false
+  for _, c in ipairs(cols) do
+    if c.star and c.table then
+      E.raise("ERROR", 'RETURNING may not use "TABLE.*" wildcards')
+    elseif c.star then
+      for cid, col in ipairs(def.columns) do
+        local x = compile({ kind = "colref", cid = cid }, cx)
+        names[#names + 1], fs[#fs + 1] = col.name, x.f
+      end
+    else
+      local x = compile(c.expr, cx)
+      names[#names + 1] = c.alias or (c.expr.kind == "column" and x.name) or c.text
+      fs[#fs + 1] = x.f
+      per_row = per_row or has_subquery(c.expr)
+    end
+  end
+  local n = #fs
+  local function values(row)
+    local vals = {}
+    for i = 1, n do
+      vals[i] = fs[i](row)
+    end
+    return vals
+  end
+  if per_row then
+    local plain = values
+    values = function(row)
+      local saved = session.runs
+      session.runs = {} -- a run of its own for rows_of (a new key), the statement's after
+      local ok, vals = pcall(plain, row)
+      session.runs = saved
+      if not ok then
+        error(vals, 0)
+      end
+      return vals
+    end
+  end
+  return { names = names, values = values, per_row = per_row }
 end
 
 ---How an index can give the rows for a WHERE, instead of a scan (design 14.4): a conjunct

@@ -65,6 +65,9 @@ describe("parser", function()
         "UPDATE t SET a = a + 1, b = 'x' WHERE id = ?",
         "UPDATE main.t AS x SET a = 1",
         "DELETE FROM t WHERE a IS NULL",
+        "INSERT INTO t DEFAULT VALUES RETURNING *, a + 1 AS b, c d",
+        "UPDATE t SET a = 1 WHERE b RETURNING t.*",
+        "DELETE FROM t RETURNING a",
         "DELETE FROM t",
         [[CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,7 +207,10 @@ describe("parser", function()
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
-      { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },
+      {
+        "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING",
+        "upsert (ON CONFLICT) is not supported yet (phase 3)",
+      },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

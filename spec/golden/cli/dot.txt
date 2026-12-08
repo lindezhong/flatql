@@ -22,6 +22,8 @@ SELECT name, type_source FROM flatql.table_list WHERE schema = 'main';
 .h off
 .head off
 SELECT 1 AS x;
+INSERT INTO tasks (name) VALUES ('write') RETURNING id, name, due;
+DELETE FROM tasks WHERE name = 'nothing' RETURNING id;
 .use flatql
 .tables
 <<
@@ -55,6 +57,11 @@ CREATE TABLE notes (id INTEGER, title TEXT, done BOOLEAN, tags JSON) USING json;
 +---+
 | 1 |
 +---+
++----+-------+-------+
+| id | name  | due   |
++----+-------+-------+
+| 1  | write | never |
++----+-------+-------+
 main.notes              columns                 index_columns
 main.open_tasks         constraints             indexes
 main.prices             database_list           settings

@@ -28,7 +28,7 @@ with the phase that brings it.
 
 | Topic | What it shows | Phase |
 |---|---|---|
-| [basics](basics/) | creating a table, inserting, querying, updating, deleting | 1 |
+| [basics](basics/) | creating a table, inserting, querying, updating, deleting, `RETURNING` | 1, 3a |
 | [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |

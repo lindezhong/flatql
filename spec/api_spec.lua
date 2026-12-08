@@ -157,6 +157,31 @@ describe("the Lua API", function()
     assert.are.equal("MISUSE", assert(perr).code)
   end)
 
+  it("gives RETURNING rows from rows(), exec() and prepared statements", function()
+    local rows =
+      all(db, "INSERT INTO t (name) VALUES ('a'), ('b') RETURNING id, upper(name), name AS n")
+    assert.are.equal(2, #rows)
+    assert.are.equal(1, rows[1].id)
+    assert.are.equal("A", rows[1]["upper(name)"])
+    assert.are.equal("b", rows[2].n)
+    -- exec() runs it, the rows dropped
+    assert.is_true(db:exec("UPDATE t SET x = 1 RETURNING *"))
+    local del = assert(db:prepare("DELETE FROM t WHERE id = ? RETURNING name, x"))
+    local got = {}
+    for row in del:rows({ 2 }) do
+      got[#got + 1] = row.name .. row.x
+    end
+    assert.are.same({ "b1" }, got)
+    -- in a transaction, the rows of a statement undone with it
+    assert.has_error(function()
+      db:transaction(function()
+        all(db, "DELETE FROM t RETURNING id")
+        error("undo")
+      end)
+    end)
+    assert.are.equal(1, #all(db, "SELECT * FROM t"))
+  end)
+
   it("switches the current database", function()
     assert.are.equal("main", db:current())
     assert.is_true(db:use("temp"))

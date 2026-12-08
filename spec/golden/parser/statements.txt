@@ -54,6 +54,20 @@
 -- DELETE FROM t WHERE a IS NULL
 (delete t
   (where (is (col a) NULL)))
+-- INSERT INTO t DEFAULT VALUES RETURNING *, a + 1 AS b, c d
+(insert t
+  (default-values)
+  (returning (*))
+  (returning (+ (col a) 1) as b)
+  (returning (col c) as d))
+-- UPDATE t SET a = 1 WHERE b RETURNING t.*
+(update t
+  (set a 1)
+  (where (col b))
+  (returning (* t)))
+-- DELETE FROM t RETURNING a
+(delete t
+  (returning (col a)))
 -- DELETE FROM t
 (delete t)
 -- CREATE TABLE IF NOT EXISTS notes (             id INTEGER PRIMARY KEY AUTOINCREMENT,             title TEXT NOT NULL,             done BOOLEAN DEFAULT false,             score REAL DEFAULT -1.5,             price DECIMAL(10, 2) DEFAULT (0 + 1),             tag VARCHAR(20) COLLATE nocase UNIQUE,             CONSTRAINT k UNIQUE (title, tag DESC)           ) USING csv WITH (delimiter = ';', header = 1)
