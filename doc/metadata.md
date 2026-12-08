@@ -30,6 +30,7 @@ and `DROP VIEW` remove the rows. They change in the same commit as the data file
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
+| `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
 
 ### `flatql.settings`
 
@@ -52,6 +53,16 @@ An unknown name or value is an error (`CORRUPT`) when the database is opened.
 it. A recorded database is one even where directories cannot be listed (the `stdlib`
 backend), and even before its directory holds a table. A subdirectory that is not recorded
 is a database too, where it can be seen. Only a directory's `.flatql/` has rows here.
+
+### `flatql.extensions`
+
+`CREATE EXTENSION textkit` adds `{"extname": "textkit", "extversion": "1.0"}`, `DROP
+EXTENSION` removes it; a table or view that uses a `LOAD`ed extension adds it too
+([Extensions](lua-api.md#extensions)). Every extension listed is enabled whenever the
+database is opened, found in the search path; one that is not there (or of another
+version) does not stop the database from opening: what needs it fails when used. A
+directory's `.flatql/` declares them for its subdirectories too, and for one of its files
+opened alone.
 
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
@@ -101,11 +112,11 @@ Read-only, made when queried, never stored.
 | Column | |
 |---|---|
 | `extname` | |
-| `extversion` | the version the data was declared with; NULL for `LOAD` |
+| `extversion` | the version the data was declared with (`flatql.extensions`); NULL for `LOAD` |
 | `code_version` | the package's (`version` in its `.control`) |
-| `scope` | `session` (`LOAD`) |
-| `state` | `enabled` |
-| `location` | the package's directory |
+| `scope` | `declared` (`CREATE EXTENSION`, in `flatql.extensions`) or `session` (`LOAD`) |
+| `state` | `enabled`, or `unavailable`: declared, but not in the search path, of a version the code does not have (nor lists as `compatible`), or requiring one of those |
+| `location` | the package's directory (NULL when not found) |
 
 `flatql.available_extensions` (PostgreSQL's `pg_available_extensions`): the packages of
 the search path, the first of a name being the one used; a backend that cannot list

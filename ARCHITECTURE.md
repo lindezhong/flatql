@@ -35,7 +35,7 @@ unless the [Status](#status) table says so.
 | Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
 | `ATTACH`, `CREATE DATABASE`, super-journal | P2 | done |
 | Join order by row counts; benchmarks of joins, subqueries, prepared statements, commits across databases; 0.1.0 tagged | P2 | done |
-| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD |
+| Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | in progress: formats (API v1), LOAD, CREATE / DROP EXTENSION |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
 ## Overview
@@ -127,9 +127,10 @@ open(path, opts)
   │             temp (memory); flatql (.flatql/)                            P1
   ├─ txn: a journal in a unit? its writer alive → wait (busy_timeout); dead → recover
   ├─ catalog: the system tables of .flatql/ (tables, columns, indexes, ...), checked
-  ├─ extension: .flatql/extensions.json → find each in the search path, check its version,
-  │             upgrade it or mark its tables pending                       P2
-  └─ discovery: the tables — listed (ffi, lfs) or registered + probed by name (stdlib)
+  ├─ extension: .flatql/extensions.json → enable each (requires first) from the search
+  │             path; missing or of another version: unavailable           P2b
+  └─ discovery: the tables — listed (ffi, lfs) or registered + probed by name (stdlib);
+                the enabled extensions' formats included
 ```
 
 - A **storage unit** is what can be opened on its own: a directory (with its
@@ -652,7 +653,21 @@ datefns/
   (`ctx.auxdata(i, build)`, SQLite's `sqlite3_set_auxdata`) for the statement.
 - Data-meaning extensions (types, formats, index types, collations in a schema) must be
   declared with `CREATE EXTENSION` (recorded in `.flatql/extensions.json`); query-only
-  ones may be loaded for a session (`LOAD`).
+  ones may be loaded for a session (`LOAD`). `declare.lua` runs CREATE / DROP EXTENSION
+  and, after a CREATE TABLE or VIEW, declares the `LOAD`ed extensions the definition
+  names (its format, collations, the functions of DEFAULTs, CHECKs and the query: an AST
+  walk, the realm saying which extension owns each name), with a notice. Each changes
+  the catalog with an undo that also puts the realm back, so ROLLBACK undoes both; a
+  format coming or going lists the directories again (`Dbs:rescan`).
+- A declared extension that cannot be enabled at open is `unavailable` (the realm keeps
+  why): the unit opens, its other tables work, and "no such function / collation
+  sequence / table" errors carry the reason (as SQLite opens a database whose function
+  is gone and fails when a statement needs it). A single file of an extension's format
+  is found through the declarations of its sidecar or its directory's `.flatql/`.
+- `DROP EXTENSION` is RESTRICT only: the unit's tables and views are walked for what they
+  name, and another declared extension's `requires` counts.
+- Notices (`on_event`, else `db:events()`; the CLI prints them to stderr) are how
+  flatql says it changed something the statement did not name.
 - Each unit records a data version; the directory has one code version. On open:
 
 ```

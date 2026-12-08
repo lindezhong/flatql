@@ -38,6 +38,8 @@ ATTACH [DATABASE] expr AS name
 DETACH [DATABASE] name
 
 LOAD extension              -- for this connection (doc/lua-api.md#extensions)
+CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION 'v'] [CASCADE]
+DROP EXTENSION [IF EXISTS] name [RESTRICT]
 
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]

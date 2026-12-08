@@ -80,7 +80,7 @@ that names only it: `.tab` is `.tables`.
 | `.open ?--readonly? PATH` | close this database and open PATH |
 | `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed) |
 | `.import FILE TABLE` | add the rows of a `.json` / `.csv` / `.yaml` file to TABLE, in one transaction; a new TABLE is created with the types inferred from the file |
-| `.load NAME` | load the extension NAME for this session (`LOAD NAME`); its output modes join `.mode`'s |
+| `.load NAME` | load the extension NAME for this session (`LOAD NAME`); its output modes join `.mode`'s. Notices (an extension declared by a table that uses it) are printed to stderr as `notice: ...` |
 | `.mode ?MODE?` | set (or show) the output mode |
 | `.headers on\|off` | column names in list and csv modes |
 | `.separator SEP`, `.nullvalue TEXT` | as the options |

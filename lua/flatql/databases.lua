@@ -277,6 +277,33 @@ local function load_catalog(self)
   end
   self.catalog = catalog.new(rows)
   M.validate(self)
+  -- The extensions it declares, before its files are scanned: their formats make tables.
+  local declared = self.catalog:extensions()
+  if #declared > 0 then
+    self.realm:declare_all(declared)
+  end
+end
+
+-- A single file of an extension's format: its metadata directory declares the extension
+-- (read before the file is known to be a table).
+local function declared_in(self, metadir)
+  local path = join(metadir, "extensions.json")
+  if self.fs.exists(path) ~= "file" then
+    return
+  end
+  local text, err = self.fs.read(path)
+  if not text then
+    E.raise("IOERR", "%s", tostring(err))
+  end
+  local def = catalog.system_def("extensions")
+  local st = storage.load(text, assert(self.realm:format("json")), { file = path, def = def })
+  local entries = {}
+  for _, row in ipairs(st.rows) do
+    if type(row[1]) == "string" and type(row[2]) == "string" then
+      entries[#entries + 1] = { name = lower(row[1]), version = row[2] }
+    end
+  end
+  self.realm:declare_all(entries)
 end
 
 ---Check hand-edited metadata (design 7.5): every column, index, index column and
@@ -384,6 +411,18 @@ function M.validate(self)
       fail("databases", row, "a single file has no databases besides main: %s", row[1])
     end
   end
+  local declared = {}
+  for _, row in ipairs(r.extensions) do
+    local name = row[1]
+    if type(name) ~= "string" or not name:find("^[%w_%-]+$") then
+      fail("extensions", row, "an extension needs a name (letters, digits, _ and -)")
+    elseif type(row[2]) ~= "string" or row[2] == "" then
+      fail("extensions", row, "extension %s needs its version", name)
+    elseif declared[lower(name)] then
+      fail("extensions", row, "extension %s is declared twice", name)
+    end
+    declared[lower(name)] = true
+  end
   for _, row in ipairs(r.constraints) do
     if row[4] ~= "c" then
       fail("constraints", row, "the type of a constraint is c (CHECK), not %s", tostring(row[4]))
@@ -435,6 +474,12 @@ function M.open(realm, path, opts)
   end
   local what = fs.exists(path)
   local stem, ext = path:match("([^/\\]+)%.([^./\\]+)$")
+  if what == "file" and ext and not self.realm:format(ext) then
+    local dir = path:match("^(.*)[/\\][^/\\]+$") or "."
+    -- Declared beside it, or by the directory database it is in.
+    declared_in(self, opts.meta or join(dir, "." .. path:match("([^/\\]+)$") .. ".flatql"))
+    declared_in(self, join(dir, ".flatql"))
+  end
   if what == "directory" or (what == nil and not (ext and self.realm:format(ext))) then
     if what == nil and (self.readonly or ext) then
       E.raise("CANTOPEN", "unable to open %s: no such directory", path)
@@ -444,6 +489,7 @@ function M.open(realm, path, opts)
       settle(self)
     end
     self.unit.meta_exists = what ~= nil and fs.exists(self.unit.meta) == "directory"
+    load_catalog(self)
     discover(self)
   elseif ext and self.realm:format(ext) then
     if what == nil and self.readonly then
@@ -474,7 +520,9 @@ function M.open(realm, path, opts)
       path
     )
   end
-  load_catalog(self)
+  if self.unit.kind == "file" then
+    load_catalog(self)
+  end
   mount_recorded(self)
   if self.unit.kind == "dir" and fs.capabilities().listdir then
     commit.clean_supers(fs, self.unit) -- a super-journal no unit journal names any more
@@ -670,6 +718,15 @@ local function load(self, sc, name, def)
     local info = self.dirs[sc]
     local ext = (def.format or self.format):lower()
     local fmt = self.realm:format(ext)
+    if not fmt then
+      E.raise(
+        "ERROR",
+        "table %s is in the format %s, which no enabled extension provides%s",
+        def.name,
+        ext,
+        self.realm:unavailable_hint()
+      )
+    end
     local path = info.single and info.single.path or join(info.path, def.name .. "." .. ext)
     local st = storage.empty(fmt, def, { file = path, options = def.format_options })
     st.ext, st.stamp, st.owner = ext, stamp(self.fs, path), self
@@ -745,11 +802,12 @@ function Dbs:find(schema, name)
       end
     end
   end
+  local hint = self.realm:unavailable_hint() -- a table of an extension's format, maybe
   if schema then
-    E.raise("ERROR", "no such table: %s.%s", schema, name)
+    E.raise("ERROR", "no such table: %s.%s%s", schema, name, hint)
   end
   ---@diagnostic disable-next-line: missing-return (E.raise does not return)
-  E.raise("ERROR", "no such table: %s", name)
+  E.raise("ERROR", "no such table: %s%s", name, hint)
 end
 
 ---A table's file (for CREATE TABLE adopting it, design 7.5): { name, path, ext } or nil.
@@ -1438,6 +1496,31 @@ function Dbs:commit()
   end
 end
 
+---List the directories again: the formats the enabled extensions provide changed which
+---files are tables.
+function Dbs:rescan()
+  for _, a in ipairs(self.attached) do
+    a.dbs:rescan()
+  end
+  -- A table read in a format no longer enabled is gone (and one now readable is found).
+  for key, st in pairs(self.stores) do
+    if st.ext and not self.realm:format(st.ext) then
+      self.stores[key] = nil
+    end
+  end
+  self.gen = (self.gen or 0) + 1
+  if self.unit.kind ~= "dir" then
+    return
+  end
+  discover(self)
+  mount_recorded(self)
+  name_attached(self)
+  if not self:database(self.current) then
+    self.current = "main"
+  end
+  self.gen = (self.gen or 0) + 1
+end
+
 ---After a failed commit, or when the files changed under the session: read them again
 ---(finishing or waiting for another process's commit first). On a failure the session
 ---stays stale and the next transaction tries again.
@@ -1459,10 +1542,10 @@ function Dbs:invalidate()
   self.pending = { removes = {}, mkdirs = {}, rmdirs = {} }
   settle(self)
   self.unit.meta_exists = self.fs.exists(self.unit.meta) == "directory"
+  load_catalog(self)
   if self.unit.kind == "dir" then
     discover(self) -- databases made or dropped by another process
   end
-  load_catalog(self)
   mount_recorded(self)
   name_attached(self)
   if not self:database(self.current) then

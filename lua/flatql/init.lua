@@ -67,7 +67,7 @@ end
 ---flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
----  isolation_level, three_phase, clock, extension_path } (doc/lua-api.md)
+---  isolation_level, three_phase, clock, extension_path, on_event } (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
@@ -118,8 +118,19 @@ function M.open(path, opts)
     cache = { map = {}, n = 0, tick = 0 }, -- parsed SQL (compiled)
     clock = opts.clock,
     closed = false,
+    on_event = opts.on_event, -- notices (design 16.4): opts.on_event, else db:events()
+    events_queue = {},
   }, DB)
   return db, nil
+end
+
+---The notices since the last call (when open had no on_event): { { kind, message } },
+---taken.
+---@return table[]
+function DB:events()
+  local q = self.events_queue
+  self.events_queue = {}
+  return q
 end
 
 ---The fs backend a handle uses ("ffi", "lfs" or "stdlib"; nil for :memory:).

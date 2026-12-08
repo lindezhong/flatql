@@ -36,6 +36,8 @@
 --   { kind = "create_database", name, if_not_exists }
 --   { kind = "drop_database", name, if_exists }
 --   { kind = "load", name }  (an extension, for this session: design 16.4)
+--   { kind = "create_extension", name, if_not_exists, version?, cascade }
+--   { kind = "drop_extension", name, if_exists }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -1188,7 +1190,34 @@ function M.parse(sql, file)
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
-      later(t, "extensions", "2b")
+      -- PostgreSQL's CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION v] [CASCADE].
+      i = i + 1
+      local s = { kind = "create_extension" }
+      if accept_kw("IF") then
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        s.if_not_exists = true
+      end
+      s.name = (name(true))
+      accept_kw("WITH")
+      local function word_is(w)
+        local u = peek()
+        return (u.type == "id" and not u.quoted or u.type == "keyword") and u.value:upper() == w
+      end
+      if word_is("VERSION") then
+        i = i + 1
+        local v = peek()
+        if v.type ~= "string" and v.type ~= "integer" and v.type ~= "float" and v.type ~= "id" then
+          syntax(v)
+        end
+        i = i + 1
+        s.version = v.value
+      end
+      if word_is("CASCADE") then
+        i = i + 1
+        s.cascade = true
+      end
+      return s
     end
     syntax(t)
   end
@@ -1228,7 +1257,25 @@ function M.parse(sql, file)
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
-      later(t, "extensions", "2b")
+      i = i + 1
+      local s = { kind = "drop_extension" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.name = (name(true))
+      local u = peek()
+      local w = (u.type == "keyword" or u.type == "id" and not u.quoted) and u.value:upper()
+      if w == "CASCADE" then
+        fail_at(
+          u,
+          "UNSUPPORTED",
+          "DROP EXTENSION ... CASCADE is not supported: drop what uses it first"
+        )
+      elseif w == "RESTRICT" then
+        i = i + 1
+      end
+      return s
     end
     syntax(t)
   end
@@ -1740,6 +1787,15 @@ function M.dump(s)
     lines[1] = "(use " .. s.name
   elseif k == "load" then
     lines[1] = "(load " .. s.name
+  elseif k == "create_extension" then
+    lines[1] = "(create-extension"
+      .. (s.if_not_exists and " if-not-exists" or "")
+      .. " "
+      .. s.name
+      .. (s.version and (" version " .. s.version) or "")
+      .. (s.cascade and " cascade" or "")
+  elseif k == "drop_extension" then
+    lines[1] = "(drop-extension" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
   elseif k == "begin" then
     lines[1] = "(begin"
       .. (s.mode and (" " .. s.mode) or "")

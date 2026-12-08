@@ -72,9 +72,23 @@ M.SYSTEM = {
     { "name", "TEXT" },
     { "origin", "TEXT" }, -- create
   },
+  -- PostgreSQL's pg_extension: the extensions CREATE EXTENSION declared (design 16.4),
+  -- enabled whenever the unit is opened.
+  extensions = {
+    { "extname", "TEXT" },
+    { "extversion", "TEXT" },
+  },
 }
-M.SYSTEM_NAMES =
-  { "tables", "columns", "indexes", "index_columns", "constraints", "settings", "databases" }
+M.SYSTEM_NAMES = {
+  "tables",
+  "columns",
+  "indexes",
+  "index_columns",
+  "constraints",
+  "settings",
+  "databases",
+  "extensions",
+}
 
 -- The system tables whose rows are a table's: schema and table name first.
 local TABLE_ROWS = { "tables", "columns", "indexes", "index_columns", "constraints" }
@@ -390,6 +404,56 @@ function Catalog:remove_database(name)
     end
   end
   refill(self.rows.databases, kept)
+  return undo
+end
+
+---The extensions CREATE EXTENSION declared, in the order declared: { { name, version } }.
+---@return table[]
+function Catalog:extensions()
+  local out = {}
+  for _, row in ipairs(self.rows.extensions) do
+    if type(row[1]) == "string" then
+      out[#out + 1] = { name = lower(row[1]), version = tostring(row[2]) }
+    end
+  end
+  return out
+end
+
+---The version an extension was declared with, or nil.
+---@param name string
+---@return string?
+function Catalog:extension(name)
+  for _, e in ipairs(self:extensions()) do
+    if e.name == lower(name) then
+      return e.version
+    end
+  end
+  return nil
+end
+
+---Declare an extension; returns the undo.
+---@param name string
+---@param version string
+---@return fun() undo
+function Catalog:add_extension(name, version)
+  local undo = self:snapshot()
+  local r = self.rows.extensions
+  r[#r + 1] = { lower(name), version }
+  return undo
+end
+
+---Forget an extension; returns the undo.
+---@param name string
+---@return fun() undo
+function Catalog:remove_extension(name)
+  local undo = self:snapshot()
+  local kept = {}
+  for _, row in ipairs(self.rows.extensions) do
+    if not (type(row[1]) == "string" and lower(row[1]) == lower(name)) then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.extensions, kept)
   return undo
 end
 

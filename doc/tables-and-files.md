@@ -85,6 +85,16 @@ flatql reads a subset of YAML that covers tables:
 - A nested value SQL changes stays a block if it was one (indented as it was), else is
   written as one-line flow; a nested value in a new row is a block.
 
+## Formats of extensions
+
+A file whose extension a declared extension's format has (`CREATE EXTENSION textkit`
+providing `txt`) is a table as the built-in ones are, in a directory or opened alone (the
+directory's `.flatql/extensions.json`, or the file's own metadata directory, declares
+it). The format says how it is written back: like the built-in ones (`cst`), whole at
+each commit (`rewrite`), or not at all (`readonly`); `flatql.table_list.format_level`
+shows which. Without the extension the file is not a table: `no such table: notes
+(unavailable: ...)`.
+
 ## How a file is written back
 
 | SQL | In the file |

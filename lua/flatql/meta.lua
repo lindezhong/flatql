@@ -260,6 +260,22 @@ local function extension_status(dbs)
       abspath(dbs, pkg.dir),
     }
   end
+  local names = {}
+  for n in pairs(r.unavailable) do
+    names[#names + 1] = n
+  end
+  table.sort(names)
+  for _, n in ipairs(names) do
+    local u = r.unavailable[n]
+    rows[#rows + 1] = {
+      n,
+      u.version,
+      u.code_version or NULL,
+      "declared",
+      "unavailable",
+      u.dir and abspath(dbs, u.dir) or NULL,
+    }
+  end
   return rows
 end
 

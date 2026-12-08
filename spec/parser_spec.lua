@@ -173,7 +173,6 @@ describe("parser", function()
         "WITH (common table expressions) is not supported yet (phase 3)",
       },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
-      { "CREATE EXTENSION x", "extensions is not supported yet (phase 2b)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
       { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },

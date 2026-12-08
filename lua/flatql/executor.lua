@@ -395,6 +395,7 @@ local function run_create_table(session, s)
   session.journal:push(d.catalog:add_table(sc, s, format))
   -- CHECKs name the table's columns, hold no subquery or parameter.
   planner.checks(session, assert(d.catalog:def(sc, s.name)), s.checks)
+  require("flatql.declare").table_created(session, d, sc, s, format)
   if file then
     -- Read the adopted file under its new declaration now: data that does not fit fails
     -- this statement, CHECKs too.
@@ -482,6 +483,7 @@ local function run_create_view(session, s)
     check_view_tables(session, s.select, schema, s.name, {})
   end
   session.journal:push(d.catalog:add_view(sc, s))
+  require("flatql.declare").view_created(session, d, sc, s)
   return 0
 end
 
@@ -815,6 +817,8 @@ local WRITES = {
   drop_view = true,
   create_database = true,
   drop_database = true,
+  create_extension = true,
+  drop_extension = true,
 }
 
 -- Where a statement's error happened, when the error does not say.
@@ -905,6 +909,10 @@ function M.run(session, s, param, cache)
     elseif k == "detach" then
       dbs:detach(s.name, not autocommit)
       return { changes = 0 }
+    elseif k == "create_extension" then
+      return { changes = require("flatql.declare").create(session, s) }
+    elseif k == "drop_extension" then
+      return { changes = require("flatql.declare").drop(session, s) }
     elseif k == "load" then
       -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
       dbs.realm:enable(s.name, "session")

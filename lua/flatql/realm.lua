@@ -161,6 +161,7 @@ function M.new(opts)
     formats = formats(load("formats")),
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
+    unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
     pending = {}, -- [table][name] = package: provided, not loaded yet
     extension_path = opts.extension_path or {},
     fs_of = opts.fs,
@@ -299,6 +300,147 @@ local function builtin(t, name)
   return false
 end
 
+---What a "no such ..." error adds when declared extensions could not be enabled: they may
+---be what provided it.
+---@return string
+function Realm:unavailable_hint()
+  local names = {}
+  for n in pairs(self.unavailable) do
+    names[#names + 1] = n
+  end
+  if #names == 0 then
+    return ""
+  end
+  table.sort(names)
+  local parts = {}
+  for i, n in ipairs(names) do
+    parts[i] = self.unavailable[n].reason
+  end
+  return " (unavailable: " .. table.concat(parts, "; ") .. ")"
+end
+
+---The extension that provides an object of a kind (functions, aggregates, collations,
+---modes, formats), or nil (flatql's own, or none).
+---@param t string
+---@param name string
+---@return string?
+function Realm:owner(t, name)
+  name = name:lower()
+  local pkg = self.pending[t][name]
+  if pkg then
+    return pkg.name
+  end
+  local d = self[t][name]
+  return d and d.extension or nil
+end
+
+---Enable an extension a unit declared (CREATE EXTENSION), at open: one that cannot be (not
+---in the search path, an API or version it does not support, a clash) is unavailable,
+---and what needs it fails when used, saying why (as SQLite with a function gone).
+---@param name string
+---@param version string the data's version
+function Realm:declare(name, version)
+  name = name:lower()
+  local have = self.packages[name]
+  if have and have.scope == "declared" and have.extversion == version then
+    return
+  end
+  local ok, err = E.pcall(function()
+    local pkg = self:enable(name, "declared")
+    pkg.extversion = version
+    if pkg.version ~= version then
+      local compatible = false
+      for _, v in ipairs(pkg.compatible) do
+        compatible = compatible or v == version
+      end
+      if not compatible then
+        self:disable(name)
+        E.raise(
+          "ERROR",
+          "extension %s: the data is of version %s, the code in %s of version %s",
+          name,
+          version,
+          pkg.dir,
+          pkg.version
+        )
+      end
+    end
+  end)
+  if not ok then
+    local reason = E.is(err) and err.message or tostring(err)
+    local found, pkg = pcall(extension.find, self:fs(), self.extension_path, name)
+    self.unavailable[name] = {
+      version = version,
+      reason = reason,
+      code_version = found and pkg and pkg.version or nil,
+      dir = found and pkg and pkg.dir or nil,
+    }
+  else
+    self.unavailable[name] = nil
+  end
+end
+
+---Enable the extensions a unit declares (catalog:extensions()), each one's requires
+---first.
+---@param entries table[] { { name, version } }
+function Realm:declare_all(entries)
+  local version, done = {}, {}
+  for _, e in ipairs(entries) do
+    version[e.name] = e.version
+  end
+  local fs = self:fs()
+  local function visit(name)
+    if done[name] then
+      return
+    end
+    done[name] = true
+    local ok, pkg = pcall(extension.find, fs, self.extension_path, name)
+    for _, req in ipairs(ok and pkg and pkg.requires or {}) do
+      if version[req:lower()] then
+        visit(req:lower())
+      end
+    end
+    self:declare(name, version[name])
+  end
+  for _, e in ipairs(entries) do
+    visit(e.name)
+  end
+end
+
+---Disable an enabled extension (an undone CREATE EXTENSION or LOAD, DROP EXTENSION): its
+---objects are gone from the realm. What it required stays.
+---@param name string
+function Realm:disable(name)
+  name = name:lower()
+  local pkg = self.packages[name]
+  if not pkg then
+    return
+  end
+  for _, p in ipairs(pkg.provides) do
+    local t = TABLE[p.kind]
+    if self.pending[t][p.name] == pkg then
+      self.pending[t][p.name] = nil
+    end
+    local d = self[t][p.name]
+    if d and d.extension == name then
+      self[t][p.name] = nil
+    end
+  end
+  -- An alias format's other names.
+  for ext, d in pairs(self.formats) do
+    if d.extension == name then
+      self.formats[ext] = nil
+    end
+  end
+  self.packages[name] = nil
+  for i, n in ipairs(self.order) do
+    if n == name then
+      table.remove(self.order, i)
+      break
+    end
+  end
+end
+
 ---Enable an extension: find its package in the search path, check what it provides (not
 ---flatql's names, nor another enabled package's; its files, when they can be listed), and
 ---register its objects. Its requires are enabled first. scope: "session" (LOAD: no file
@@ -333,6 +475,10 @@ function Realm:enable(name, scope, seen)
   end
   ---@cast pkg -nil
   for _, req in ipairs(pkg.requires) do
+    local u = self.unavailable[req:lower()]
+    if u then
+      E.raise("ERROR", "extension %s requires %s, which is unavailable: %s", name, req, u.reason)
+    end
     self:enable(req, scope, seen)
   end
   local found = extension.scan(fs, pkg)
@@ -416,7 +562,7 @@ function Realm:find_function(name, n)
     E.raise("ERROR", "wrong number of arguments to function %s()", name)
   end
   ---@diagnostic disable-next-line: missing-return (E.raise does not return)
-  E.raise("ERROR", "no such function: %s", name)
+  E.raise("ERROR", "no such function: %s%s", name, self:unavailable_hint())
 end
 
 ---A collation by name (case-insensitive).
@@ -425,7 +571,7 @@ end
 function Realm:collation(name)
   local c = get(self, "collations", name:lower())
   if not c then
-    E.raise("ERROR", "no such collation sequence: %s", name)
+    E.raise("ERROR", "no such collation sequence: %s%s", name, self:unavailable_hint())
   end
   ---@cast c -nil
   return c

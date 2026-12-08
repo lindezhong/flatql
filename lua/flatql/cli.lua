@@ -331,6 +331,9 @@ local function open(S, path, readonly)
   if readonly ~= nil then
     opts.readonly = readonly
   end
+  opts.on_event = function(ev)
+    S.env.stderr:write(ev.kind, ": ", ev.message, "\n")
+  end
   local db, err = flatql.open(path, opts)
   if not db then
     local e = assert(err)

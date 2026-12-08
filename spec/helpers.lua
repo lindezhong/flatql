@@ -69,6 +69,16 @@ function M.tmpdir()
   return path
 end
 
+---Make a directory and the ones it is in (inside one of M.tmpdir's).
+---@param path string
+function M.mkdir(path)
+  if M.windows then
+    os.execute('mkdir "' .. path:gsub("/", "\\") .. '" >NUL 2>&1')
+    return
+  end
+  assert(os.execute("mkdir -p '" .. path .. "'"))
+end
+
 ---Remove a directory made by M.tmpdir and everything in it.
 ---@param path string
 function M.rmdir(path)

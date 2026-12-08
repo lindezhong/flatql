@@ -21,10 +21,12 @@ directory made at the first write.
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
+| `on_event` | a function called with each notice, `{ kind = "notice", message }` (an extension declared, ...); without it `db:events()` returns them |
 | `extension_path` | a directory, or a list of them, to find extensions in, before `FLATQL_EXTENSION_PATH`'s ([Extensions](#extensions)) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
-`db:fs_backend()` says which backend a handle uses.
+`db:fs_backend()` says which backend a handle uses. `db:events()` returns the notices
+since its last call (when `on_event` was not given).
 
 `db:close()` closes the handle, rolling back a transaction still open (`BEGIN` without
 `COMMIT`); any later call fails with `MISUSE`.
@@ -141,11 +143,10 @@ file, and a transaction writing to several commits them together.
 
 ## Extensions
 
-An extension is a directory of Lua files that adds functions, aggregates, collations and
-command-line output modes (file formats come with `CREATE EXTENSION`, in a later
-release). flatql runs extension code only from the directories it is given: the
-`extension_path` option, then `FLATQL_EXTENSION_PATH` (`:` between directories, `;` on
-Windows); never from the data directory.
+An extension is a directory of Lua files that adds functions, aggregates, collations,
+command-line output modes and file formats. flatql runs extension code only from the
+directories it is given: the `extension_path` option, then `FLATQL_EXTENSION_PATH` (`:`
+between directories, `;` on Windows); never from the data directory.
 
 ```lua
 local db = assert(flatql.open("data", { extension_path = "extensions" }))
@@ -153,8 +154,29 @@ assert(db:exec("LOAD strkit"))   -- extensions/strkit/strkit.control
 for row in db:rows("SELECT slugify(title) FROM notes") do print(row[1]) end
 ```
 
+`CREATE EXTENSION name` declares it in the database (`.flatql/extensions.json`): it is
+enabled whenever the database is opened, by any program, as long as the search path has
+it. `CASCADE` declares what it `requires` too; `VERSION` must be the code's. `DROP
+EXTENSION` is refused while a table or view uses it (its format, a collation, a function
+of a DEFAULT, CHECK or view) or another declared extension requires it. Both are undone
+by `ROLLBACK`. An extension that provides a file format can only be declared: its files
+become tables.
+
 `LOAD name` lasts for the handle: another handle does not see it, `ROLLBACK` does not
-undo it. An extension's code has globals of its own (`_G` read through), and its
+undo it. A table or view that uses a `LOAD`ed extension declares it, in the same
+transaction, with a notice: data that needs an extension says so.
+
+```lua
+local db = assert(flatql.open("data", { extension_path = "extensions", on_event = print }))
+db:exec("LOAD strkit")
+db:exec("CREATE TABLE words (w TEXT COLLATE natural)")
+-- {kind = "notice", message = "extension strkit is now declared in this database ..."}
+```
+
+Opened without the extension (another machine, no search path), the database still
+opens and its other tables work; using what needs it fails, saying why: `no such
+collation sequence: natural (unavailable: extension strkit is not in the search path
+(none given))`. An extension's code has globals of its own (`_G` read through), and its
 `require` finds its own modules first: flatql's `package.path` and globals do not change.
 An error raised by an extension function is the statement's error, prefixed with the
 function's name (`slugify: ...`). A name flatql already has, or that another loaded
