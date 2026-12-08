@@ -9,9 +9,12 @@
 --   retained           the memory a handle keeps for the table (kb; ns not measured)
 --   join: hash / index / left / nested loop   three tables of 10k rows in :memory:,
 --                      joined on a plain column (a hash), on an INTEGER PRIMARY KEY (its
---                      index), by LEFT JOIN; 300 x 300 rows on `<` (no key)
+--                      index), by LEFT JOIN; 300 x 300 rows on `<` (no key); two 10k
+--                      tables and one of 100 rows written last in FROM (joined first)
 --   1k lookups: prepared / same SQL / SQL each time   1000 lookups by PRIMARY KEY through
 --                      db:prepare, db:rows with one SQL text, a new text each (parsed each)
+--   update 1 row in 2 databases   json 1k: an UPDATE in main and one in an attached
+--                      directory, committed together (two journals and a super-journal)
 --   subquery: correlated / IN / union   10k rows: a scalar subquery and EXISTS per row
 --                      through a PRIMARY KEY, IN (SELECT ...) as a hash set, UNION of two
 local flatql = require("flatql")
@@ -189,18 +192,51 @@ for _, size in ipairs(SIZES) do
   end
 end
 
+describe("a commit to two databases #json", function()
+  it("updates a row in each", function()
+    local a, b = "deps/bench/work/two-a", "deps/bench/work/two-b"
+    for _, d in ipairs({ a, b }) do
+      assert(
+        sh(
+          "rm -rf '"
+            .. d
+            .. "' && mkdir -p deps/bench/work && cp -R '"
+            .. data("json", 1000)
+            .. "' '"
+            .. d
+            .. "'"
+        )
+      )
+    end
+    local db = assert(flatql.open(a))
+    assert(db:exec("ATTACH ? AS other", { b }))
+    local k = 0
+    measure("json 1k: update 1 row in 2 databases", function()
+      k = k % 1000 + 1
+      db:transaction(function()
+        assert(db:exec("UPDATE items SET qty = qty + 1 WHERE id = ?", { k }))
+        assert(db:exec("UPDATE other.items SET qty = qty + 1 WHERE id = ?", { k }))
+      end)
+    end, { samples = 5 })
+  end)
+end)
+
 describe("joins and subqueries #join", function()
   it("joins, subqueries and a compound", function()
     local db = assert(flatql.open(":memory:"))
     assert(db:exec([[
       CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER, v INTEGER);
       CREATE TABLE b (id INTEGER PRIMARY KEY, c_id INTEGER, v INTEGER);
-      CREATE TABLE c (id INTEGER PRIMARY KEY, v INTEGER, name TEXT)]]))
+      CREATE TABLE c (id INTEGER PRIMARY KEY, v INTEGER, name TEXT);
+      CREATE TABLE s (id INTEGER PRIMARY KEY, name TEXT)]]))
     db:transaction(function()
       for i = 1, 10000 do
         assert(db:exec("INSERT INTO a VALUES (?, ?, ?)", { i, (i * 7) % 10000 + 1, i % 5000 }))
         assert(db:exec("INSERT INTO b VALUES (?, ?, ?)", { i, (i * 3) % 10000 + 1, i % 5000 }))
         assert(db:exec("INSERT INTO c VALUES (?, ?, ?)", { i, i % 5000, "c" .. i }))
+      end
+      for i = 1, 100 do
+        assert(db:exec("INSERT INTO s VALUES (?, ?)", { i * 97, "s" .. i }))
       end
     end)
     local opts = { samples = 3 }
@@ -212,6 +248,9 @@ describe("joins and subqueries #join", function()
     end, opts)
     measure("join 10k: left", function()
       first(db, "SELECT count(c.id) FROM a LEFT JOIN c ON c.v = a.v + 2500")
+    end, opts)
+    measure("join 10k: small table last in FROM", function()
+      first(db, "SELECT count(*) FROM a JOIN b ON b.v = a.v JOIN s ON s.id = a.id")
     end, opts)
     measure("join 300: nested loop", function()
       first(db, "SELECT count(*) FROM a JOIN b ON a.id < b.id WHERE a.id <= 300 AND b.id <= 300")

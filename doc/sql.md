@@ -76,14 +76,15 @@ side; `,`, `CROSS JOIN` and `JOIN` (`INNER`) are the same. `USING (x)` joins on 
 plain `x` is the left table's (the right one's for `RIGHT JOIN`, `coalesce()` of both
 for `FULL JOIN`). A name in two tables must be qualified (`ambiguous column name`).
 
-Tables are joined one at a time. With only inner joins, the next is the first table in
-FROM order that an `=` ties to the tables joined so far (so `FROM a, b, c WHERE a.x =
-c.x AND c.y = b.y` joins c before b, never making all pairs of a and b); with an outer
-join, FROM's order. An `=` between the tables joined so far and the next one, in `ON`,
-`USING` or `WHERE`, is a hash join: the rows of the next table are hashed once (or
-found through its `PRIMARY KEY` or `UNIQUE` index when the key is that column), with the
-comparison's affinity and collation. Other conditions are checked on each pair of rows;
-a condition on one table alone filters its rows before the join.
+Tables are joined one at a time. With only inner joins, the first is the table with the
+fewest rows, and the next the smallest that an `=` ties to the tables joined so far (so
+`FROM a, b, c WHERE a.x = c.x AND c.y = b.y` never makes all pairs of a and b), decided
+when the query runs; with an outer join, FROM's order. An `=` between the tables joined
+so far and the next one, in `ON`, `USING` or `WHERE`, is a hash join: the rows of the
+next table are hashed once (or found through its `PRIMARY KEY` or `UNIQUE` index when
+the key is that column), with the comparison's affinity and collation. Other conditions
+are checked on each pair of rows; a condition on one table alone filters its rows before
+the join.
 
 ### Views
 
