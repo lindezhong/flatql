@@ -160,7 +160,7 @@ describe("cli", function()
         input = table.concat({
           "CREATE TABLE tasks (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,",
           "  due TEXT DEFAULT 'never', UNIQUE (name, due),",
-          "  CONSTRAINT dated CHECK (due <> '')) USING yaml WITH (indent = 4);",
+          "  CONSTRAINT dated CHECK (due <> '')) USING csv WITH (delimiter = ';');",
           "CREATE VIEW open_tasks AS SELECT name FROM tasks WHERE due <> 'never';",
           "CREATE TEMP TABLE scratch (a);",
           ".schema",

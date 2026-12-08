@@ -47,7 +47,8 @@ line title",false
 - An unquoted empty field is NULL, `""` is the empty string.
 - Values are text until the table's declared types (or inference) say otherwise.
 - `CREATE TABLE ... USING csv WITH (delimiter = ';')` picks another delimiter; a tab
-  reads TSV.
+  reads TSV. `delimiter` is the one option of csv (json and yaml have none): another
+  name fails (`the csv format has no option quote`).
 - Each line keeps its line ending (CRLF or LF); new files use CRLF. A byte order mark is
   kept.
 

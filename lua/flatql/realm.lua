@@ -1,8 +1,9 @@
 -- The realm (ARCHITECTURE.md#functions-and-collations): functions, aggregates and
--- collations by name, and the command line's output modes. Each one is a descriptor table
--- in its own file (design 16.12): functions/<name>.lua, aggregates/<name>.lua,
--- collations/<name>.lua, cli/modes/<name>.lua, named by the file.
--- Phase 1 has the built-in ones; extensions add theirs to the same lookup in phase 2.
+-- collations by name, the command line's output modes and the file formats by extension.
+-- Each one is a descriptor table in its own file (design 16.12, 16.13):
+-- functions/<name>.lua, aggregates/<name>.lua, collations/<name>.lua, cli/modes/<name>.lua,
+-- formats/<ext>/init.lua, named by the file. A format's file may be an alias,
+-- { alias = "yaml" }: another extension of that format (16.9).
 local M = {}
 
 local E = require("flatql.error")
@@ -94,13 +95,37 @@ M.BUILTIN = {
   },
   collations = { "binary", "nocase", "rtrim" },
   ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
+  formats = { "csv", "json", "jsonc", "yaml", "yml" },
 }
+
+-- The formats by extension: each canonical descriptor named (d.name: its directory), an
+-- alias the descriptor it names.
+local function formats(found)
+  local out = {}
+  for ext, d in pairs(found) do
+    local seen = {}
+    local name = ext
+    while d.alias do
+      if seen[d.alias] or not found[d.alias] then
+        E.raise("ERROR", "format %s: bad alias %s", ext, tostring(d.alias))
+      end
+      seen[d.alias] = true
+      name, d = d.alias, found[d.alias]
+    end
+    d.name = name
+    out[ext] = d
+  end
+  return out
+end
 
 local function load(kind)
   local out = {}
   for _, name in ipairs(M.BUILTIN[kind]) do
     local d = require("flatql." .. kind .. "." .. name)
-    d.name, d.trusted = name, true
+    if not d.alias then
+      d.name = name
+    end
+    d.trusted = true
     out[name] = d
   end
   return out
@@ -117,7 +142,27 @@ function M.new()
     aggregates = load("aggregates"),
     collations = load("collations"),
     modes = load("cli.modes"),
+    formats = formats(load("formats")),
   }, Realm)
+end
+
+---The format of a file extension (case-insensitive), or nil. d.name is the format's name
+---(yaml for .yml).
+---@param ext string
+---@return table?
+function Realm:format(ext)
+  return self.formats[ext:lower()]
+end
+
+---The extensions of the files that are tables, sorted.
+---@return string[]
+function Realm:format_extensions()
+  local out = {}
+  for ext in pairs(self.formats) do
+    out[#out + 1] = ext
+  end
+  table.sort(out)
+  return out
 end
 
 -- Whether a descriptor takes n arguments: nargs is a count, -1 (any number, at least

@@ -456,20 +456,20 @@ function M.quote(s)
 end
 
 ---A literal for a value: kind "null", "true", "false", "number" (data: its literal,
----given by the storage layer), "string" (data: the string), "json" (data: a jsonvalue
----tree, written with spaces as new records are) or "raw" (data: JSON text).
+---given by the storage layer), "string" (data: the string), "tree" (data: a jsonvalue
+---tree, written with spaces as new records are) or "json" (data: JSON text).
 ---@return string text, string kind
 function M.encode_value(kind, data)
   if kind == "null" or kind == "true" or kind == "false" then
     return kind, kind
-  elseif kind == "json" then -- a jsonvalue tree
+  elseif kind == "tree" then -- a jsonvalue tree
     local KINDS = { o = "object", a = "array", s = "string", n = "number", z = "null" }
     local k = data.t == "b" and (data.v and "true" or "false") or KINDS[data.t]
     return require("flatql.jsonvalue").encode(data, true), k
   elseif kind == "string" then
     return M.quote(data), "string"
   end
-  return data, kind == "raw" and "json" or kind
+  return data, kind
 end
 
 -- The indentation that starts the last line of a text ("" when it has no line break).

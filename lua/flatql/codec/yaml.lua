@@ -1009,14 +1009,15 @@ function M.block_text(tree, ind, eol)
   return eol .. table.concat(out, eol)
 end
 
----A literal for a value (kinds as JSON's encode_value; "json": data is a jsonvalue tree);
+---A literal for a value (kinds as JSON's encode_value; "tree": data is a jsonvalue tree;
+---"nonfinite": data is "nan", "inf" or "-inf");
 ---a value keeps the style of the one it replaces (old) when it can: a string its quotes,
 ---a nested block stays a block; else a JSON value is a one-line flow collection, and a
 ---new one (no old) a block placed by the record it goes in (reindent).
 ---@return string text, string kind, any data, table? extra
 function M.encode_value(kind, data, old, eol)
   eol = eol or "\n"
-  if kind == "json" then
+  if kind == "tree" then
     if not filled(data) then
       return scalar_text(data), (data.t == "o" or data.t == "a") and "flow" or "plain", data
     elseif old and old.kind == "nested" then
@@ -1035,7 +1036,10 @@ function M.encode_value(kind, data, old, eol)
     return kind, "plain", kind == "true"
   elseif kind == "number" then
     return data, "plain", data
-  elseif kind == "raw" then
+  elseif kind == "nonfinite" then
+    local lit = data == "nan" and ".nan" or (data == "inf" and ".inf" or "-.inf")
+    return lit, "plain", lit
+  elseif kind == "json" then
     return data, "flow", data
   end
   local style = old and old.kind

@@ -7,7 +7,7 @@ local M = {}
 
 ---A literal from a format for a value: { text, kind, data }.
 function M.lit(fmt, doc, kind, data, old)
-  if kind == "json" and type(data) == "string" then
+  if kind == "tree" and type(data) == "string" then
     data = assert(jsonvalue.parse(data))
   end
   local t, k, d, extra = fmt.encode_value(doc, kind, data, old)
@@ -22,7 +22,7 @@ end
 ---was and the whole text.
 ---  { "set", record, field, kind, data }   { "add", record, key, kind, data }
 ---  { "delete", record }                   { "append", { { kind, data } ... }, columns? }
---- kind "json" takes JSON text as its data (parsed here into a tree).
+--- kind "tree" takes JSON text as its data (parsed here into a tree).
 ---@return string
 function M.script(fmt, title, text, edits)
   local out = { "=== " .. title, text, "" }

@@ -435,8 +435,18 @@ value     text (the literal), kind, data           replaced whole by set_value
   strings quoted whenever they could read back as something else; a value keeps its
   quoting style (and `|`) when replaced. What is outside the subset is refused, saying
   what.
-- `formats/<ext>/init.lua` (json, jsonc, csv, yaml, yml) are the descriptors of design
-  16.13 over these codecs; storage (milestone 6) uses them.
+- `formats/<ext>/init.lua` (json, csv, yaml; jsonc and yml are aliases, `{ alias =
+  "json" }`) are the descriptors of design 16.13 over these codecs, found by extension in
+  the realm (`realm:format(ext)`, `d.name` the format's name). The interface (flatql_api 1,
+  in `storage/init.lua`'s header) is what storage needs and nothing format-specific is
+  left in storage: `classify(token)` says how a CST value reads (string, number, null,
+  true, false, json text, tree); `nonfinite` and `nested` say how NaN, infinities and
+  JSON values are written (`encode_value` gets `nonfinite` / `tree` kinds only when the
+  format asks for them); `options` declares `WITH (...)` (checked at CREATE TABLE by
+  `storage.options`, an unknown one ignored when read back: flatql 0.1 recorded any).
+- A `rewrite` format gives `decode` and `encode(columns, rows, ctx)`: no CST, the file
+  encoded whole at each commit; a `readonly` one only `decode`, and a write to its table
+  fails with `READONLY` before anything changes (`spec/storage/format_api_spec.lua`).
 
 ## Commit
 

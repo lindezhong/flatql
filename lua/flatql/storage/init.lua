@@ -17,24 +17,90 @@ local txt = require("flatql.codec.text")
 local base64 = require("flatql.storage.base64")
 local jsonvalue = require("flatql.jsonvalue")
 
+local function lower(s)
+  return (s:gsub("%u", string.lower))
+end
+
 local NULL = T.NULL
 local MAXINT = T.MAXINT
 
----The format descriptor of a file extension (json, jsonc, csv, yaml, yml), or nil.
----@param ext string
----@return table?
-function M.format(ext)
-  local e = ext:lower()
-  if e == "json" or e == "jsonc" or e == "csv" or e == "yaml" or e == "yml" then
-    return require("flatql.formats." .. e)
+-- Formats are found by extension in the realm (realm:format). A format descriptor
+-- (design 16.13, flatql_api 1) has:
+--   level         "cst" (written back in place), "rewrite" (encode writes the whole file)
+--                 or "readonly" (a write fails)
+--   infer         "typed" (values as the file types them) or "text" (CSV: inferred from text)
+--   options       { name = { type = "TEXT" | "INTEGER" | "BOOLEAN", default = v } }: WITH (...)
+--   decode(text, ctx) -> { columns, rows }   every level: values only (ctx.number(literal),
+--                 ctx.nested(json_text, _, tree?) make numbers and nested values)
+--   classify(value) -> class, payload        how a CST value token reads (below); default:
+--                 its kind is the class, its data (else text) the payload
+--   nonfinite     "literal" (encode_value gets ("nonfinite", "nan" | "inf" | "-inf")), "text"
+--                 (written as text) or nil (NaN and infinities cannot be written: MISMATCH)
+--   nested        "tree" (encode_value gets ("tree", decoded tree)), else ("json", JSON text)
+--   cst: parse, serialize, encode_value(doc, kind, data, old), new_record, new_field,
+--        prepare_append, new_document(columns, ctx) (codec/cst.lua says what each does)
+--   rewrite: encode(columns, rows, ctx) -> text  (rows of SQL values by column number)
+-- The classes of a token: "string" (payload: the text), "number" (payload: the literal),
+-- "null", "true", "false", "json" (payload: JSON text), "tree" (payload: decoded tree).
+
+---A format's table options (WITH (...), design 16.13): given ({ name = text }) checked
+---against the format's declared ones and converted to their types, the defaults filled in.
+---An unknown option or a value of another type raises ERROR, at CREATE TABLE; reading a
+---table (lenient) an unknown option is left out (flatql 0.1 recorded any).
+---@param fmt table
+---@param given table?
+---@param lenient boolean?
+---@return table
+function M.options(fmt, given, lenient)
+  local decl = fmt.options or {}
+  local out = {}
+  for k, v in pairs(given or {}) do
+    local d = decl[lower(k)]
+    if not d and lenient then
+      d = false
+    elseif not d then
+      local names = {}
+      for n in pairs(decl) do
+        names[#names + 1] = n
+      end
+      table.sort(names)
+      E.raise(
+        "ERROR",
+        "the %s format has no option %s%s",
+        fmt.name,
+        k,
+        #names > 0 and " (" .. table.concat(names, ", ") .. ")" or ""
+      )
+    end
+    local ty = d and (d.type or "TEXT"):upper()
+    local x
+    if not d then
+      x = nil
+    elseif ty == "INTEGER" then
+      x = tonumber(v)
+      if not x or x ~= math.floor(x) then
+        x = nil
+      end
+    elseif ty == "BOOLEAN" then
+      local l = lower(tostring(v))
+      x = (l == "true" or l == "1") and true or ((l == "false" or l == "0") and false or nil)
+    else
+      x = tostring(v)
+    end
+    if x == nil and d then
+      E.raise("ERROR", "the %s format's option %s takes %s, not %s", fmt.name, k, ty, tostring(v))
+    end
+    if x ~= nil then
+      out[lower(k)] = x
+    end
   end
-  return nil
+  for k, d in pairs(decl) do
+    if out[k] == nil and d.default ~= nil then
+      out[k] = d.default
+    end
+  end
+  return out
 end
-
-M.EXTENSIONS = { "json", "jsonc", "csv", "yaml", "yml" }
-
----The format a file extension is in (aliases to their format): json, csv, yaml.
-M.FORMAT_NAME = { json = "json", jsonc = "json", csv = "csv", yaml = "yaml", yml = "yaml" }
 
 -- Tokens to values ------------------------------------------------------------------
 
@@ -63,33 +129,33 @@ local function number(lit, where)
 end
 
 -- The SQL value of a field's token, as the file says it (before any declared type).
-local function token_value(tok, where)
-  local k = tok.kind
-  if k == "string" or k == "single" or k == "double" or k == "block" or k == "quoted" then
-    return tok.data
-  elseif k == "plain" then
-    local t = tok.type
-    if t == nil then -- CSV: text
-      return tok.data
-    elseif t == "int" or t == "float" then
-      return number(tok.data, where)
+local function token_value(fmt, tok, where)
+  local class, payload
+  if fmt.classify then
+    class, payload = fmt.classify(tok)
+  else
+    class = tok.kind
+    payload = tok.data
+    if payload == nil then
+      payload = tok.text
     end
-    return tok.data -- YAML: null, a boolean, text
-  elseif k == "empty" or k == "null" then
-    return NULL
-  elseif k == "number" then
-    return number(tok.text, where)
-  elseif k == "true" then
-    return true
-  elseif k == "false" then
-    return false
-  elseif k == "object" or k == "array" then -- JSON: nested
-    return T.json(tok.text)
-  elseif k == "flow" or k == "nested" then -- YAML: nested, as a tree (its text: as JSON)
-    local tree = tok.data
-    return T.json(jsonvalue.encode(tree, true), tree)
   end
-  error("unknown token kind " .. tostring(k))
+  if class == "string" then
+    return payload
+  elseif class == "number" then
+    return number(payload, where)
+  elseif class == "null" then
+    return NULL
+  elseif class == "true" then
+    return true
+  elseif class == "false" then
+    return false
+  elseif class == "json" then
+    return T.json(payload)
+  elseif class == "tree" then -- its text: as JSON
+    return T.json(jsonvalue.encode(payload, true), payload)
+  end
+  error("unknown token class " .. tostring(class))
 end
 
 -- Inference (design 7.7) ------------------------------------------------------------
@@ -147,10 +213,6 @@ local function infer_text(values)
 end
 
 -- Loading ---------------------------------------------------------------------------
-
-local function lower(s)
-  return (s:gsub("%u", string.lower))
-end
 
 ---A table definition inferred from data: its columns, typed, without constraints.
 local function inferred_def(name, columns, types)
@@ -250,14 +312,50 @@ local function convert(columns, raws, fmt, opts, where)
   return def, rows
 end
 
+-- A table of a format without a CST (rewrite, readonly): its values, by decode. An error
+-- names the file (decode does not say where).
+local function load_values(text, fmt, opts)
+  local file = opts.file
+  local ok, t = pcall(fmt.decode, text, {
+    file = file,
+    options = M.options(fmt, opts.options, true),
+    number = function(lit)
+      return number(lit, function(f, ...)
+        error(f:format(...), 0)
+      end)
+    end,
+    nested = function(raw, _, tree)
+      if tree then
+        return T.json(jsonvalue.encode(tree, true), tree)
+      end
+      return T.json(raw)
+    end,
+  })
+  if not ok then
+    if type(t) == "table" then
+      error(t, 0)
+    end
+    E.raise_at("CORRUPT", { file = file }, "%s", tostring(t):gsub("^[^:\n]*:%d+: ", ""))
+  end
+  local def, rows = convert(t.columns or {}, t.rows or {}, fmt, opts, function()
+    return function(f, ...)
+      E.raise_at("CORRUPT", { file = file }, f, ...)
+    end
+  end)
+  return { def = def, rows = rows, fmt = fmt, file = file }
+end
+
 ---Read a table from its text, with its CST (to write it back).
 ---@param text string
 ---@param fmt table the format descriptor
----@param opts table { file, name, format_name, def?, options?, default?, infer? }
+---@param opts table { file, name, def?, options?, default?, infer? }
 ---@return table store
 function M.load(text, fmt, opts)
+  if fmt.level ~= "cst" then
+    return load_values(text, fmt, opts)
+  end
   local file = opts.file
-  local doc = fmt.parse(text, { file = file, options = opts.options })
+  local doc = fmt.parse(text, { file = file, options = M.options(fmt, opts.options, true) })
   if not doc.records then
     txt.fail(text, file, 1, "%s", doc.not_table or "not a table")
   end
@@ -272,7 +370,7 @@ function M.load(text, fmt, opts)
     local w = where(r)
     local row = {}
     for _, f in ipairs(rec.fields) do
-      row[f.key] = token_value(f.value, w)
+      row[f.key] = token_value(fmt, f.value, w)
     end
     raws[r] = row
   end
@@ -281,7 +379,6 @@ function M.load(text, fmt, opts)
     def = def,
     rows = rows,
     fmt = fmt,
-    fmt_name = opts.format_name,
     doc = doc,
     recof = {},
     orig = {},
@@ -309,13 +406,16 @@ local FAST = {}
 ---@param opts table as M.load's
 ---@return table store
 function M.load_fast(text, fmt, opts)
+  if fmt.level ~= "cst" then
+    return load_values(text, fmt, opts)
+  end
   local ok, store = pcall(function()
     local function fail()
       error(FAST, 0)
     end
     local t = fmt.decode(text, {
       file = opts.file,
-      options = opts.options,
+      options = M.options(fmt, opts.options, true),
       number = function(lit)
         return number(lit, fail)
       end,
@@ -333,7 +433,6 @@ function M.load_fast(text, fmt, opts)
       def = def,
       rows = rows,
       fmt = fmt,
-      fmt_name = opts.format_name,
       file = opts.file,
       lazy = true,
     }
@@ -367,12 +466,17 @@ end
 ---A store for a table that has no file yet (created on its first write).
 function M.empty(fmt, def, opts)
   opts = opts or {}
-  local doc = fmt.new_document(M.column_names(def), opts)
+  if fmt.level ~= "cst" then
+    return { def = def, rows = {}, fmt = fmt, file = opts.file, new = true }
+  end
+  local doc = fmt.new_document(
+    M.column_names(def),
+    { file = opts.file, options = M.options(fmt, opts.options, true) }
+  )
   return {
     def = def,
     rows = {},
     fmt = fmt,
-    fmt_name = opts.format_name,
     doc = doc,
     recof = {},
     orig = {},
@@ -399,8 +503,10 @@ end
 
 -- Writing back ----------------------------------------------------------------------
 
--- The (kind, data) a format encodes a value with (design 8.6).
-local function encoding(v, fmt_name)
+-- The (kind, data) a format encodes a value with (design 8.6): null, true, false,
+-- number (its literal), string, nonfinite ("nan", "inf", "-inf"), json (JSON text) or tree
+-- (the decoded JSON, for a format that writes it in its own style).
+local function encoding(v, fmt)
   local t = T.typeof(v)
   if t == "null" then
     return "null"
@@ -411,12 +517,12 @@ local function encoding(v, fmt_name)
   elseif t == "real" then
     local x = v.n
     if x ~= x or x == math.huge or x == -math.huge then
-      if fmt_name == "yaml" then
-        return "number", x ~= x and ".nan" or (x > 0 and ".inf" or "-.inf")
-      elseif fmt_name == "csv" then
+      if fmt.nonfinite == "literal" then
+        return "nonfinite", x ~= x and "nan" or (x > 0 and "inf" or "-inf")
+      elseif fmt.nonfinite == "text" then
         return "string", T.format_real(x)
       end
-      E.raise("MISMATCH", "JSON cannot hold %s", T.format_real(x))
+      E.raise("MISMATCH", "%s cannot hold %s", fmt.name:upper(), T.format_real(x))
     end
     return "number", T.format_real(x)
   elseif t == "text" then
@@ -424,11 +530,11 @@ local function encoding(v, fmt_name)
   elseif t == "blob" then
     return "string", base64.encode(v.s)
   elseif t == "json" then
-    -- JSON keeps its text (design 13.11); YAML writes the tree in its own style.
-    if fmt_name == "yaml" then
-      return "json", T.json_tree(v)
+    -- JSON keeps its text (design 13.11); a format may write the tree in its own style.
+    if fmt.nested == "tree" then
+      return "tree", T.json_tree(v)
     end
-    return "raw", v.s
+    return "json", v.s
   end
   error("cannot encode " .. t)
 end
@@ -438,7 +544,7 @@ local function same(a, b)
 end
 
 local function literal(store, v, old)
-  local kind, data = encoding(v, store.fmt_name)
+  local kind, data = encoding(v, store.fmt)
   local text, k, d, extra = store.fmt.encode_value(store.doc, kind, data, old)
   local lit = { text = text, kind = k, data = d, extra = extra }
   if extra then
@@ -453,6 +559,17 @@ end
 ---@param keep (fun(row: table): boolean)?
 ---@return boolean
 function M.sync(store, keep)
+  if store.fmt.level == "readonly" then
+    E.raise(
+      "READONLY",
+      "%s is in the %s format, which flatql only reads",
+      store.file,
+      store.fmt.name
+    )
+  elseif store.fmt.level ~= "cst" then
+    store.keep = keep
+    return true -- rewritten whole (M.text)
+  end
   local doc, def = store.doc, store.def
   local rows = store.rows
   if keep then
@@ -517,9 +634,27 @@ function M.sync(store, keep)
   return changed or store.new == true
 end
 
----The text of a store's document.
+---The text of a store's document; a rewrite format's: its rows encoded.
 function M.text(store)
-  return store.fmt.serialize(store.doc)
+  local fmt = store.fmt
+  if fmt.level ~= "cst" then
+    local rows = store.rows
+    if store.keep then
+      local kept = {}
+      for _, row in ipairs(rows) do
+        if store.keep(row) then
+          kept[#kept + 1] = row
+        end
+      end
+      rows = kept
+    end
+    return fmt.encode(
+      M.column_names(store.def),
+      rows,
+      { file = store.file, options = M.options(fmt, store.def.format_options, true) }
+    )
+  end
+  return fmt.serialize(store.doc)
 end
 
 return M

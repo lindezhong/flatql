@@ -21,6 +21,13 @@ local function writable(session, schema, def, store)
     E.raise("ERROR", "table %s.%s may not be modified", schema, def.name)
   elseif session.dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
+  elseif store.fmt and store.fmt.level == "readonly" then
+    E.raise(
+      "READONLY",
+      "table %s is in the %s format, which flatql only reads",
+      def.name,
+      store.fmt.name
+    )
   end
   session.dbs:materialize(store)
 end
@@ -337,9 +344,20 @@ local function run_create_table(session, s)
     format = file.ext
   elseif unit.kind ~= "memory" and sc ~= "temp" then
     format = (s.using or (unit.kind == "file" and d.dirs.main.single.ext) or d.format):lower()
-    if not storage.format(format) then
-      E.raise("ERROR", "unknown format %s (json, jsonc, csv, yaml, yml)", s.using)
+    local fmt = dbs.realm:format(format)
+    if not fmt then
+      E.raise(
+        "ERROR",
+        "unknown format %s (%s)",
+        s.using,
+        table.concat(dbs.realm:format_extensions(), ", ")
+      )
     end
+    local given = {}
+    for _, w in ipairs(s.with) do
+      given[w.key] = w.value
+    end
+    storage.options(fmt, given) -- raises on an option the format does not have
     local info = d.dirs[sc]
     local path = info.single and info.single.path
       or databases.join(info.path, s.name .. "." .. format)

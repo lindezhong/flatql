@@ -193,16 +193,16 @@ describe("yaml codec", function()
   plain: 3
 ]],
           {
-            { "set", 1, "meta", "json", '{"author": "bob", "tags": ["a"], "more": {"k": [1, 2]}}' },
-            { "set", 1, "flow", "json", '{"x": 2, "y": [true]}' },
-            { "set", 1, "plain", "json", "[1, 2]" },
-            { "add", 1, "extra", "json", '{"deep": {"x": null}}' },
+            { "set", 1, "meta", "tree", '{"author": "bob", "tags": ["a"], "more": {"k": [1, 2]}}' },
+            { "set", 1, "flow", "tree", '{"x": 2, "y": [true]}' },
+            { "set", 1, "plain", "tree", "[1, 2]" },
+            { "add", 1, "extra", "tree", '{"deep": {"x": null}}' },
             {
               "append",
               {
                 { "number", "2" },
-                { "json", '{"a": [1, {"b": 2}]}' },
-                { "json", "[]" },
+                { "tree", '{"a": [1, {"b": 2}]}' },
+                { "tree", "[]" },
                 { "null" },
               },
               { "id", "meta", "flow", "plain" },

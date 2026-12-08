@@ -285,7 +285,7 @@ function DOT.schema(S, args)
         write(S, catalog.create_sql(def), ";\n")
       else
         local _, d, st = db.dbs:find(schema, name)
-        local copy = declaration(d, schema, nil, st.ext and storage.FORMAT_NAME[st.ext])
+        local copy = declaration(d, schema, nil, st.fmt and st.fmt.name)
         write(S, "-- inferred from ", file_name(st.file), "\n", catalog.create_sql(copy), ";\n")
       end
     end
@@ -449,10 +449,16 @@ end
 
 -- A table's rows read from a file (its format by extension, its types inferred).
 local function load_file(S, path)
+  local r = S.db and S.db.dbs.realm or S.realm -- the formats of the database's extensions
   local ext = path:match("%.([^./\\]+)$")
-  local fmt = ext and storage.format(ext:lower())
+  local fmt = ext and r:format(ext)
   if not fmt then
-    E.raise("MISUSE", "cannot import %s: not a .json, .jsonc, .csv, .yaml or .yml file", path)
+    E.raise(
+      "MISUSE",
+      "cannot import %s: not a file of a format (%s)",
+      path,
+      table.concat(r:format_extensions(), ", ")
+    )
   end
   local text, err = S.fs.read(path)
   if not text then
@@ -461,7 +467,6 @@ local function load_file(S, path)
   return storage.load(text, assert(fmt), {
     file = path,
     name = file_name(path):gsub("%.[^.]*$", ""),
-    format_name = storage.FORMAT_NAME[ext:lower()],
   })
 end
 
@@ -515,7 +520,7 @@ end
 
 -- A table of .save: its declaration, in its format, and its rows.
 local function save_table(target, def, st)
-  local format = def.format or (st.ext and storage.FORMAT_NAME[st.ext])
+  local format = def.format or (st.fmt and st.fmt.name)
   assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
   local cols = {}
   for i, c in ipairs(def.columns) do

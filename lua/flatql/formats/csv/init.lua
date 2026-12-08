@@ -17,6 +17,15 @@ return {
   level = "cst",
   infer = "text",
   options = { delimiter = { type = "TEXT", default = "," } },
+  -- Every field is text; an empty unquoted one is NULL. NaN and infinities are written as
+  -- text, JSON as its text.
+  classify = function(tok)
+    if tok.kind == "empty" then
+      return "null"
+    end
+    return "string", tok.data
+  end,
+  nonfinite = "text",
   decode = function(text, ctx)
     return csv.decode(text, with_delimiter(ctx))
   end,

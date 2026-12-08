@@ -135,8 +135,6 @@ end
 
 -- Discovery ---------------------------------------------------------------------------
 
-local FORMAT_NAME = storage.FORMAT_NAME
-
 -- The table files of a directory (and its subdirectories, when asked): files keyed by the
 -- ASCII-lowercased name without extension; two with one key are an error (design 7.9).
 local function scan(self, path, dbname, want_dirs)
@@ -162,7 +160,7 @@ local function scan(self, path, dbname, want_dirs)
         end
       else
         local stem, ext = name:match("^(.+)%.([^.]+)$")
-        if stem and storage.format(ext) then
+        if stem and self.realm:format(ext) then
           local key = lower(stem)
           if files[key] then
             E.raise(
@@ -186,7 +184,7 @@ end
 -- folds): its registered spelling, the SQL spelling, all lowercase, each extension.
 local function probe(self, info, spellings)
   for _, sp in ipairs(spellings) do
-    for _, ext in ipairs(storage.EXTENSIONS) do
+    for _, ext in ipairs(self.realm:format_extensions()) do
       local path = join(info.path, sp .. "." .. ext)
       if self.fs.exists(path) == "file" then
         return { name = sp, path = path, ext = ext, file = sp .. "." .. ext }
@@ -256,7 +254,7 @@ end
 
 -- The catalog: the system tables' files in the metadata directory (absent: empty).
 local function load_catalog(self)
-  local jsonfmt = storage.format("json")
+  local jsonfmt = self.realm:format("json")
   local rows = {}
   for _, t in ipairs(catalog.SYSTEM_NAMES) do
     local def = catalog.system_def(t)
@@ -267,14 +265,10 @@ local function load_catalog(self)
       if not text then
         E.raise("IOERR", "%s", tostring(err))
       end
-      st = storage.load(
-        text,
-        assert(jsonfmt),
-        { file = path, name = t, def = def, format_name = "json" }
-      )
+      st = storage.load(text, assert(jsonfmt), { file = path, name = t, def = def })
       st.source = text
     else
-      st = storage.empty(assert(jsonfmt), def, { file = path, format_name = "json" })
+      st = storage.empty(assert(jsonfmt), def, { file = path })
     end
     st.stamp = stamp(self.fs, path)
     st.system = true
@@ -436,12 +430,12 @@ function M.open(realm, path, opts)
   -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
   self.open_isolation = opts.isolation_level and M.isolation_level(opts.isolation_level)
   self.format = (opts.format or "json"):lower()
-  if not storage.format(self.format) then
+  if not self.realm:format(self.format) then
     E.raise("MISUSE", "unknown format %s", self.format)
   end
   local what = fs.exists(path)
   local stem, ext = path:match("([^/\\]+)%.([^./\\]+)$")
-  if what == "directory" or (what == nil and not (ext and storage.format(ext))) then
+  if what == "directory" or (what == nil and not (ext and self.realm:format(ext))) then
     if what == nil and (self.readonly or ext) then
       E.raise("CANTOPEN", "unable to open %s: no such directory", path)
     end
@@ -451,7 +445,7 @@ function M.open(realm, path, opts)
     end
     self.unit.meta_exists = what ~= nil and fs.exists(self.unit.meta) == "directory"
     discover(self)
-  elseif ext and storage.format(ext) then
+  elseif ext and self.realm:format(ext) then
     if what == nil and self.readonly then
       E.raise("CANTOPEN", "unable to open %s: no such file", path)
     end
@@ -663,12 +657,11 @@ local function load(self, sc, name, def)
       file = f.path,
       name = def and def.name or f.name,
       def = def,
-      format_name = FORMAT_NAME[f.ext],
       options = options,
       default = default,
     }
     -- Values only, until a write needs the CST (Dbs:materialize).
-    local st = storage.load_fast(text, assert(storage.format(f.ext)), load_opts)
+    local st = storage.load_fast(text, assert(self.realm:format(f.ext)), load_opts)
     st.source, st.ext, st.stamp = text, f.ext, stamp(self.fs, f.path)
     st.load_opts = load_opts
     st.owner = self
@@ -676,13 +669,9 @@ local function load(self, sc, name, def)
   elseif def then
     local info = self.dirs[sc]
     local ext = (def.format or self.format):lower()
-    local fmt = storage.format(ext)
+    local fmt = self.realm:format(ext)
     local path = info.single and info.single.path or join(info.path, def.name .. "." .. ext)
-    local st = storage.empty(
-      fmt,
-      def,
-      { file = path, format_name = FORMAT_NAME[ext], options = def.format_options }
-    )
+    local st = storage.empty(fmt, def, { file = path, options = def.format_options })
     st.ext, st.stamp, st.owner = ext, stamp(self.fs, path), self
     return with_indexes(self, st, def)
   end
@@ -966,7 +955,7 @@ local function strangers(self, path)
   for _, n in ipairs(names) do
     if n:sub(1, 1) ~= "." then
       local ext = n:match("%.([^.]+)$")
-      if self.fs.exists(join(path, n)) == "directory" or not (ext and storage.format(ext)) then
+      if self.fs.exists(join(path, n)) == "directory" or not (ext and self.realm:format(ext)) then
         out[#out + 1] = n
       end
     end

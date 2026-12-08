@@ -5,6 +5,11 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local parser = require("flatql.parser")
 local helpers = require("spec.helpers")
+local R = require("flatql.realm").new()
+
+local function format(ext)
+  return R:format(ext)
+end
 
 local function def_of(sql)
   local cat = catalog.new()
@@ -13,11 +18,10 @@ local function def_of(sql)
 end
 
 local function load(text, ext, def)
-  return S.load(text, assert(S.format(ext)), {
+  return S.load(text, assert(format(ext)), {
     file = "t." .. ext,
     name = "t",
     def = def,
-    format_name = ext:gsub("^jsonc$", "json"):gsub("^yml$", "yaml"),
   })
 end
 
@@ -122,18 +126,14 @@ describe("storage", function()
     end
     for _, sm in ipairs(samples) do
       local ext, text = sm[1], sm[2]
-      local opts = { file = "t." .. ext, name = "t", format_name = ext }
-      local full = S.load(text, assert(S.format(ext)), opts)
-      local fast = S.load_fast(text, assert(S.format(ext)), opts)
+      local opts = { file = "t." .. ext, name = "t" }
+      local full = S.load(text, assert(format(ext)), opts)
+      local fast = S.load_fast(text, assert(format(ext)), opts)
       assert.is_true(fast.lazy)
       assert.is_nil(fast.doc)
       assert.are.equal(dump(full), dump(fast), ext)
       local first = fast.rows[1]
-      S.materialize(
-        fast,
-        text,
-        { file = "t." .. ext, name = "t", format_name = ext, def = fast.def }
-      )
+      S.materialize(fast, text, { file = "t." .. ext, name = "t", def = fast.def })
       assert.is_nil(fast.lazy)
       assert.are_not.equal(first, fast.rows[1])
       assert.are.equal(dump(full), dump(fast), ext)
@@ -144,7 +144,7 @@ describe("storage", function()
     local bad = '[\n  {"id": 1},\n  {"id": 2, "n": "x"}\n]'
     local function fast_err(text, d)
       return err(function()
-        S.load_fast(text, assert(S.format("json")), { file = "t.json", name = "t", def = d })
+        S.load_fast(text, assert(format("json")), { file = "t.json", name = "t", def = d })
       end)
     end
     assert.are.equal(

@@ -8,7 +8,6 @@ local M = {}
 
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
-local storage = require("flatql.storage")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -203,8 +202,7 @@ local function table_list(dbs)
         else
           ---@cast st -nil
           local declared = u.catalog:def(inner, n) ~= nil
-          local ext = st.ext
-          local fmt = ext and storage.format(ext)
+          local fmt = st.fmt
           local exists = st.file and not st.new and u.fs.exists(st.file) == "file"
           rows[#rows + 1] = {
             dbname,
@@ -212,7 +210,7 @@ local function table_list(dbs)
             "table",
             #def.columns,
             exists and abspath(dbs, st.file) or NULL,
-            ext and storage.FORMAT_NAME[ext] or NULL,
+            fmt and fmt.name or NULL,
             fmt and fmt.level or NULL,
             declared and "declared" or "inferred",
           }
