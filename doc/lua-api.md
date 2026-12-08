@@ -17,7 +17,7 @@ directory made at the first write.
 | `format` | the format of new tables without `USING`: `"json"` (the default), `"csv"`, `"yaml"`, ... |
 | `meta` | one file's metadata directory (default `.<file>.flatql/` beside it) |
 | `busy_timeout` | milliseconds to wait for another process's commit before `BUSY` (default 0) |
-| `isolation_level` | `"repeatable_read"` (the default) or `"read_committed"` (see [Transactions and concurrency](transactions-and-concurrency.md)) |
+| `isolation_level` | `"read_committed"`, `"repeatable_read"` or `"serializable"`, over the database's own default (`repeatable_read` unless `.flatql/settings.json` says otherwise; see [Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)) |
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
@@ -25,7 +25,8 @@ directory made at the first write.
 
 `db:fs_backend()` says which backend a handle uses.
 
-`db:close()` closes the handle; any later call fails with `MISUSE`.
+`db:close()` closes the handle, rolling back a transaction still open (`BEGIN` without
+`COMMIT`); any later call fails with `MISUSE`.
 
 ## Running statements
 
@@ -46,6 +47,34 @@ end
 A row is a table with each value under its column's name and its number. The name is the
 `AS` alias, else the column's name, else the expression as written (`count(*)`); when two
 columns have the same name, the name gives the first and the number gives each.
+
+`exec` and `rows` keep the last 32 SQL texts they parsed: a loop that runs the same text
+with other parameters parses it once, and plans a `SELECT` once while the tables it reads
+stay as they were.
+
+## Prepared statements
+
+`db:prepare(sql)` parses one statement (more is `MISUSE`) and returns a statement, or
+`nil` and an error:
+
+```lua
+local find = assert(db:prepare("SELECT title FROM notes WHERE id = ?"))
+for _, id in ipairs(ids) do
+  local row = find:rows({ id })()
+  print(row and row.title)
+end
+find:close()
+```
+
+| Method | |
+|---|---|
+| `stmt:rows(params)` | its rows, as `db:rows` gives them; raises its errors |
+| `stmt:exec(params)` | runs it: `true`, or `nil` and an error |
+| `stmt:close()` | forgets it; later calls fail with `MISUSE` |
+
+A `SELECT` is planned once, and again when something it depends on changed: a table's
+file changed by another process, a `CREATE`, `DROP` or `USE`, a rollback of one (as SQLite
+prepares a statement again on `SQLITE_SCHEMA`). Parameters are read on each run.
 
 ## Parameters
 
@@ -95,11 +124,11 @@ end, { retry = 3 })
 
 `db:transaction(fn, opts)` calls `fn(db)`: when it returns, its changes are kept and its
 results returned; when it raises, every change it made is undone and the error raised
-again. A transaction inside another is a savepoint: undoing it keeps the outer one's
-changes. `opts.retry` runs `fn` again when it fails with `BUSY_SNAPSHOT` (another process
-changed a file it read), at most that many times. Its changes reach the files when the
-outermost transaction returns ([Transactions and
-concurrency](transactions-and-concurrency.md)).
+again. A transaction inside another, or inside SQL's `BEGIN`, is a savepoint: undoing it
+keeps the outer one's changes; `COMMIT` and `ROLLBACK` in `fn` fail. `opts.retry` runs
+`fn` again when it fails with `BUSY_SNAPSHOT` (another process changed a file it read), at
+most that many times. Its changes reach the files when the outermost transaction returns
+([Transactions and concurrency](transactions-and-concurrency.md)).
 
 ## Databases
 
@@ -116,12 +145,11 @@ text, `file`, `line` and `col`; `tostring(err)` gives all of it.
 |---|---|
 | `SYNTAX` | the SQL does not parse |
 | `ERROR` | a statement cannot run: no such table, column or function, ... |
-| `CONSTRAINT` | a NOT NULL, PRIMARY KEY or UNIQUE constraint failed |
+| `CONSTRAINT` | a NOT NULL, PRIMARY KEY, UNIQUE or CHECK constraint failed |
 | `MISMATCH` | a value does not fit its column's type; a non-integer `LIMIT` |
 | `UNSUPPORTED` | valid SQL that a later phase of flatql brings |
-| `MISUSE` | the API used wrongly: a closed handle, a bad parameter |
+| `MISUSE` | the API used wrongly: a closed handle or statement, a bad parameter |
 | `RANGE` | a number out of flatql's range (an integer parameter beyond 2⁵³−1) |
-
 | `CANTOPEN` | `flatql.open` was given a path it cannot open |
 | `CORRUPT` | a file does not parse, or does not fit its table's declaration; a cut commit |
 | `IOERR` | a file operation failed |

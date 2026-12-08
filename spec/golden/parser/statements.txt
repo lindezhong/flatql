@@ -153,3 +153,33 @@
 (drop-view v)
 -- DROP VIEW IF EXISTS s.v
 (drop-view if-exists s.v)
+-- BEGIN
+(begin)
+-- BEGIN IMMEDIATE TRANSACTION ISOLATION LEVEL READ COMMITTED
+(begin immediate read_committed)
+-- BEGIN EXCLUSIVE; BEGIN DEFERRED ISOLATION LEVEL SERIALIZABLE
+(begin exclusive)
+(begin deferred serializable)
+-- COMMIT; END TRANSACTION; ROLLBACK; ROLLBACK TRANSACTION
+(commit)
+(commit)
+(rollback)
+(rollback)
+-- SAVEPOINT a; RELEASE a; RELEASE SAVEPOINT b; ROLLBACK TO a; ROLLBACK TRANSACTION TO SAVEPOINT b
+(savepoint a)
+(release a)
+(release b)
+(rollback-to a)
+(rollback-to b)
+-- SET TRANSACTION ISOLATION LEVEL REPEATABLE READ
+(set-isolation transaction repeatable_read)
+-- SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+(set-isolation session read_uncommitted)
+-- PRAGMA table_list; PRAGMA main.table_info(t); PRAGMA table_info('t')
+(pragma table_list)
+(pragma main.table_info t)
+(pragma table_info t)
+-- PRAGMA busy_timeout = -5; PRAGMA foreign_keys = off; PRAGMA isolation_level = 'read committed'
+(pragma busy_timeout -5)
+(pragma foreign_keys off)
+(pragma isolation_level read committed)

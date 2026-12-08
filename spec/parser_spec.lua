@@ -94,6 +94,15 @@ describe("parser", function()
         "CREATE VIEW s.v AS VALUES (1)",
         "DROP VIEW v",
         "DROP VIEW IF EXISTS s.v",
+        "BEGIN",
+        "BEGIN IMMEDIATE TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        "BEGIN EXCLUSIVE; BEGIN DEFERRED ISOLATION LEVEL SERIALIZABLE",
+        "COMMIT; END TRANSACTION; ROLLBACK; ROLLBACK TRANSACTION",
+        "SAVEPOINT a; RELEASE a; RELEASE SAVEPOINT b; ROLLBACK TO a; ROLLBACK TRANSACTION TO SAVEPOINT b",
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
+        "PRAGMA table_list; PRAGMA main.table_info(t); PRAGMA table_info('t')",
+        "PRAGMA busy_timeout = -5; PRAGMA foreign_keys = off; PRAGMA isolation_level = 'read committed'",
       })
     )
   end)
@@ -156,7 +165,6 @@ describe("parser", function()
       { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
       { "SELECT sum(a) OVER ()", "window functions and FILTER is not supported yet (phase 3)" },
-      { "BEGIN", "transactions is not supported yet (phase 2)" },
       {
         "WITH x AS (SELECT 1) SELECT * FROM x",
         "WITH (common table expressions) is not supported yet (phase 3)",
@@ -168,7 +176,6 @@ describe("parser", function()
       { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
       { "INSERT INTO t VALUES (1) RETURNING *", "RETURNING is not supported yet (phase 3)" },
       { "ATTACH 'x' AS y", "ATTACH is not supported yet (phase 2)" },
-      { "PRAGMA isolation_level", "PRAGMA is not supported yet (phase 2)" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

@@ -15,7 +15,7 @@ See [example/metadata](../example/metadata/metadata.sql).
 
 ## Stored: `.flatql/`
 
-`CREATE TABLE` and `CREATE VIEW` record a table or view as rows of five system tables,
+`CREATE TABLE` and `CREATE VIEW` record a table or view as rows of system tables,
 which are JSON files in a hidden directory: `mydb/.flatql/` for a directory (one for its
 subdirectories too, the `schema` column telling them apart), `.notes.csv.flatql/` beside a
 single file (or the `meta` option's directory), in memory for `:memory:`. `DROP TABLE`
@@ -28,6 +28,22 @@ and `DROP VIEW` remove the rows. They change in the same commit as the data file
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE), `partial`, `type` (`hash`) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid`, `name`, `desc`, `coll` |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), in the order declared |
+| `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
+
+### `flatql.settings`
+
+One setting so far: `isolation_level`, the database's default isolation level
+(`read_committed`, `repeatable_read` or `serializable`; see [Transactions and
+concurrency](transactions-and-concurrency.md#choosing-the-level)). `PRAGMA isolation_level
+= serializable` writes it, or edit `.flatql/settings.json`:
+
+```json
+[
+  {"name": "isolation_level", "setting": "serializable"}
+]
+```
+
+An unknown name or value is an error (`CORRUPT`) when the database is opened.
 
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
@@ -58,7 +74,7 @@ Read-only, made when queried, never stored.
 | `kind` | `dir`, `file`, `memory` or `temp` |
 | `origin` | `main`, `subdir` or `builtin` |
 | `is_current` | whether `USE` made it the current database |
-| `isolation_level` | `repeatable_read` or `read_committed` ([Transactions](transactions-and-concurrency.md)); NULL in memory |
+| `isolation_level` | `read_committed`, `repeatable_read` or `serializable`, the last transaction's ([Transactions](transactions-and-concurrency.md)); NULL in memory |
 
 `flatql.table_list` (SQLite's `PRAGMA table_list`): every table, the inferred ones too
 (their files are read to count their columns).
@@ -72,4 +88,7 @@ Read-only, made when queried, never stored.
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
 | `type_source` | `declared` (in `flatql.tables`) or `inferred` |
 
-The command line's `.tables`, `.schema` and `.databases` are queries of these tables.
+The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
+are `PRAGMA table_list` and `PRAGMA database_list` (`PRAGMA main.table_list`: one
+database's). `PRAGMA table_info(t)` gives SQLite's columns (`cid`, `name`, `type`,
+`notnull`, `dflt_value`, `pk`) for a table or a view.

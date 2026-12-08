@@ -60,6 +60,7 @@ local TABLES = {
   ".flatql/indexes.json",
   ".flatql/index_columns.json",
   ".flatql/constraints.json",
+  ".flatql/settings.json",
 }
 local INTERNAL = { ".flatql-journal", ".flatql-rollback" }
 for _, t in ipairs(TABLES) do
@@ -415,8 +416,14 @@ for _, backend in ipairs(backends) do
         end)
         assert.are.equal("BUSY_SNAPSHOT", err.code)
         assert.are.same({ "1", "2", "4" }, all(db1, "SELECT id FROM orders"))
-        local _, lerr = flatql.open(dir, { fs = base, isolation_level = "serializable" })
-        assert.are.equal("UNSUPPORTED", assert(lerr).code)
+        if not F.open({ fs = backend }).capabilities().lock then
+          -- SERIALIZABLE locks: without locks it reads, and refuses to write.
+          local db3 = assert(flatql.open(dir, { fs = base, isolation_level = "serializable" }))
+          assert.are.same({ "3" }, all(db3, "SELECT count(*) FROM orders"))
+          local _, werr = db3:exec("INSERT INTO orders VALUES (9)")
+          werr = assert(werr)
+          assert.truthy(werr.message:find("serializable", 1, true))
+        end
       end)
 
       it("sees an editor's change, and does not write over it", function()
@@ -459,6 +466,58 @@ for _, backend in ipairs(backends) do
           assert(db2:exec("INSERT INTO orders VALUES (3)"))
           child.close()
           assert.are.equal("id\r\n1\r\n3\r\n", read(p(dir, "orders.csv")))
+        end)
+
+        -- A child that opens the database, runs sql (a transaction it leaves open), says
+        -- "ready" and ends the transaction after ms.
+        local function holder(sql, ms)
+          return helpers.spawn(([[
+            local flatql = require("flatql")
+            local db = assert(flatql.open(%q, { fs = %q }))
+            for stmt in (%q):gmatch("[^;]+") do
+              assert(db:exec(stmt))
+            end
+            print("ready")
+            io.stdout:flush()
+            require("flatql.fs").open({ fs = %q }).sleep(%d)
+            assert(db:exec("COMMIT"))
+          ]]):format(dir, backend, sql, backend, ms))
+        end
+
+        it("SERIALIZABLE: a reader's SHARED lock holds a commit back until it ends", function()
+          if not F.open({ fs = backend }).capabilities().lock then
+            return
+          end
+          local child =
+            holder("BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM notes", 400)
+          assert.are.equal("ready", child.line())
+          local db = assert(flatql.open(dir, { fs = base }))
+          local _, err = db:exec("INSERT INTO orders VALUES (2)")
+          assert.are.equal("BUSY", assert(err).code)
+          assert.are.equal("id\r\n1\r\n", read(p(dir, "orders.csv")))
+          local db2 = assert(flatql.open(dir, { fs = base, busy_timeout = 10000 }))
+          assert(db2:exec("INSERT INTO orders VALUES (3)"))
+          child.close()
+          assert.are.equal("id\r\n1\r\n3\r\n", read(p(dir, "orders.csv")))
+        end)
+
+        it("SERIALIZABLE: one writer (RESERVED) at a time; readers go on", function()
+          if not F.open({ fs = backend }).capabilities().lock then
+            return
+          end
+          local child = holder("BEGIN IMMEDIATE; INSERT INTO orders VALUES (5)", 400)
+          assert.are.equal("ready", child.line())
+          local db = assert(flatql.open(dir, { fs = base, isolation_level = "serializable" }))
+          assert(db:exec("BEGIN"))
+          assert.are.same({ "1" }, all(db, "SELECT count(*) FROM orders"))
+          local _, err = db:exec("INSERT INTO notes VALUES (2, 'b')")
+          assert.are.equal("BUSY", assert(err).code)
+          assert(db:exec("ROLLBACK"))
+          child.close()
+          assert.are.equal("id\r\n1\r\n5\r\n", read(p(dir, "orders.csv")))
+          -- Now nobody holds a lock: a SERIALIZABLE transaction writes and commits.
+          assert(db:exec("BEGIN; INSERT INTO notes VALUES (2, 'b'); COMMIT"))
+          assert.are.same({ "2" }, all(db, "SELECT count(*) FROM notes"))
         end)
 
         it("tells a live commit's journal from a crashed one's", function()

@@ -8,7 +8,18 @@ sees when someone else writes.
 ## Transactions
 
 Outside a transaction every statement is one: its changes reach the files when it ends.
-`db:transaction(fn)` makes one of everything `fn` does (see [Lua API](lua-api.md#transactions)):
+In SQL, `BEGIN` starts a transaction and `COMMIT` (or `END`) or `ROLLBACK` ends it, as in
+SQLite:
+
+```sql
+BEGIN;
+UPDATE accounts SET balance = balance - 10 WHERE id = 1;
+UPDATE accounts SET balance = balance + 10 WHERE id = 2;
+COMMIT;
+```
+
+From Lua, `db:transaction(fn)` makes one of everything `fn` does (see
+[Lua API](lua-api.md#transactions)):
 
 ```lua
 db:transaction(function(db)
@@ -18,8 +29,27 @@ end, { retry = 3 })
 ```
 
 Until it ends nothing is written: every change, `CREATE TABLE` and `DROP TABLE` included,
-is kept in memory, and a transaction that fails leaves the files as they were. `BEGIN`,
-`COMMIT` and `ROLLBACK` in SQL come with phase 2.
+is kept in memory, and a transaction that fails or is rolled back leaves the files as they
+were. A statement that fails inside a transaction undoes only itself: the transaction goes
+on. `db:close()` rolls back a transaction still open.
+
+`BEGIN DEFERRED` (the default), `BEGIN IMMEDIATE` and `BEGIN EXCLUSIVE` take the
+`serializable` locks below when the transaction starts instead of when it first reads or
+writes; under the other levels they change nothing. `BEGIN ISOLATION LEVEL ...` sets the
+transaction's isolation level.
+
+### Savepoints
+
+`SAVEPOINT name` marks a point in a transaction, `ROLLBACK TO name` undoes what was done
+since (the savepoint stays), and `RELEASE name` forgets it and the savepoints after it.
+Outside a transaction `SAVEPOINT` starts one, which the `RELEASE` of that savepoint
+commits. Names are case-insensitive; the latest savepoint of a name is the one found.
+`COMMIT` and `ROLLBACK` end every savepoint. All as in SQLite.
+
+`db:transaction(fn)` inside a transaction (`BEGIN`'s, or another `db:transaction`) is a
+savepoint: when `fn` raises, what it did is undone and the transaction goes on. `fn` cannot
+end the transaction it is part of: `COMMIT` and `ROLLBACK` in it fail, and `ROLLBACK TO`
+and `RELEASE` cannot reach a savepoint made before it.
 
 ## What a commit does
 
@@ -69,13 +99,40 @@ changes to one file, even to different rows.
 |---|---|---|
 | `read_committed` | what is committed when each statement starts | the files it writes |
 | `repeatable_read` (the default) | each file as it was when the transaction first read it | the files it read or writes |
+| `serializable` | as `repeatable_read`, under a lock no commit gets past | the files it writes |
 
-Choose with `flatql.open(path, { isolation_level = "read_committed" })`. Under
-`repeatable_read` a transaction that read `prices.csv` to compute what it writes to
+Under `repeatable_read` a transaction that read `prices.csv` to compute what it writes to
 `orders.json` fails when `prices.csv` changed. `read_uncommitted` is `read_committed`: a
-transaction's changes are never on disk before it commits. `serializable`, which locks
-the files a transaction reads, comes with phase 2, as do `SET TRANSACTION` and
-`.flatql/settings.json`.
+transaction's changes are never on disk before it commits.
+
+### `serializable`
+
+A `serializable` transaction locks instead of checking: it waits, rather than failing at
+its commit. It takes the lock file's levels as SQLite takes its database's:
+
+- `SHARED` before it first reads: commits of other processes (at any level) wait until it
+  ends, so what it read cannot change;
+- `RESERVED` before it first writes: one writer at a time; a second one fails with `BUSY`
+  at once (waiting could never end: each would wait for the other's `SHARED`);
+- `EXCLUSIVE` at its commit, once every reader is done.
+
+Waits last up to `busy_timeout`. The `stdlib` backend cannot lock: a `serializable`
+transaction there reads (without a lock) and fails when it writes.
+
+### Choosing the level
+
+From the weakest to the strongest say:
+
+1. `.flatql/settings.json`, the database's own (`PRAGMA isolation_level = serializable`
+   writes it; see [Metadata](metadata.md#flatqlsettings));
+2. `flatql.open(path, { isolation_level = "read_committed" })`, for that handle;
+3. `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`, for the handle's
+   transactions from then on;
+4. `SET TRANSACTION ISOLATION LEVEL ...` (before `BEGIN`) or `BEGIN ISOLATION LEVEL ...`,
+   for the next transaction (outside `BEGIN`: the next statement).
+
+`PRAGMA isolation_level` gives the level of the transaction running (or the last one).
+Levels are written as in SQL (`READ COMMITTED`) or with an underscore (`read_committed`).
 
 Between transactions flatql keeps the tables it read in memory and checks, when a
 transaction starts, that their files did not change: with `ffi` and `lfs` by size,
@@ -86,9 +143,11 @@ never by a commit, which compares the text.
 ## Waiting: `busy_timeout`
 
 A commit holds the lock file `.flatql-lock` (`ffi` and `lfs` backends) from its first
-step to its last. A process that finds the lock taken, or a journal of a commit still in
-progress, waits up to `busy_timeout` milliseconds (`flatql.open(path, { busy_timeout =
-1000 })`; the default is 0, as in SQLite), then fails with `BUSY` (`database is locked`).
+step to its last, and a `serializable` transaction from its first read to its end. A
+process that finds the lock taken, or a journal of a commit still in progress, waits up
+to `busy_timeout` milliseconds (`flatql.open(path, { busy_timeout = 1000 })`, or `PRAGMA
+busy_timeout = 1000`; the default is 0, as in SQLite), then fails with `BUSY` (`database
+is locked`).
 
 A journal left by a process that died is told from one being written by the lock: its
 process held it, and the system released it when the process ended. The `stdlib` backend
@@ -98,7 +157,7 @@ cannot lock: it takes a journal younger than 30 seconds for a commit in progress
 
 | code | when | what to do |
 |---|---|---|
-| `BUSY` | the lock is taken, a commit is in progress, or a file is held open by another program (Windows) | wait and try again, or set `busy_timeout` |
+| `BUSY` | the lock is taken (a commit, a `serializable` reader or writer), a commit is in progress, or a file is held open by another program (Windows) | wait and try again, or set `busy_timeout` |
 | `BUSY_SNAPSHOT` | a file the transaction read or writes changed since | run the transaction again (`retry`) |
 | `READONLY` | a write on a read-only handle | open without `readonly` |
 | `READONLY_RECOVERY` | a read-only handle found a crashed commit | open once without `readonly` |

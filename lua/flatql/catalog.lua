@@ -1,6 +1,6 @@
 -- The catalog (ARCHITECTURE.md#metadata): what tables exist and how they are declared, kept
 -- as the rows of the system tables of the `flatql` database (design 7.5): tables, columns,
--- indexes, index_columns, constraints. Views are rows of tables (type 'view', sql their
+-- indexes, index_columns, constraints, settings. Views are rows of tables (type 'view', sql their
 -- CREATE VIEW). The rows are the truth; a table's definition (def) is derived
 -- from them, so hand-edited .flatql/*.json files (milestone 6) and DDL meet in one form.
 -- Queries read the rows as they are: SELECT * FROM flatql.columns.
@@ -62,8 +62,21 @@ M.SYSTEM = {
     { "type", "TEXT" }, -- c (CHECK)
     { "sql", "TEXT" }, -- the expression's text
   },
+  -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
+  settings = {
+    { "name", "TEXT" },
+    { "setting", "TEXT" },
+  },
 }
-M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns", "constraints" }
+M.SYSTEM_NAMES = { "tables", "columns", "indexes", "index_columns", "constraints", "settings" }
+
+---The settings flatql knows, and whether a value is one of them (normalized), else nil.
+M.SETTINGS = {
+  isolation_level = function(v)
+    local ok, level = pcall(require("flatql.databases").isolation_level, v)
+    return ok and level or nil
+  end,
+}
 
 local function lower(s)
   return (s:gsub("%u", string.lower))
@@ -138,11 +151,13 @@ function Catalog:snapshot()
   end
   self.defs = {}
   self.changed = true
+  self.gen = (self.gen or 0) + 1
   return function()
     for _, name in ipairs(M.SYSTEM_NAMES) do
       refill(self.rows[name], saved[name])
     end
     self.defs = {}
+    self.gen = self.gen + 1
   end
 end
 
@@ -262,6 +277,40 @@ function Catalog:add_view(schema, s)
   return undo
 end
 
+---A setting's value (flatql.settings), or nil.
+---@param name string
+---@return string?
+function Catalog:setting(name)
+  for _, row in ipairs(self.rows.settings) do
+    if row[1] == name and row[2] ~= NULL then
+      return tostring(row[2])
+    end
+  end
+  return nil
+end
+
+---Set a setting (flatql.settings); returns the undo.
+---@param name string
+---@param value string
+---@return fun() undo
+function Catalog:set_setting(name, value)
+  local undo = self:snapshot()
+  for _, row in ipairs(self.rows.settings) do
+    if row[1] == name then
+      -- Changed in place, so the file keeps the record where it is (storage.sync).
+      local old = row[2]
+      row[2] = value
+      return function()
+        row[2] = old
+        undo()
+      end
+    end
+  end
+  local r = self.rows.settings
+  r[#r + 1] = { name, value }
+  return undo
+end
+
 ---Whether a system table row is written to .flatql/ (temp's are the session's only).
 function M.persisted(row)
   return row[1] ~= "temp"
@@ -358,6 +407,7 @@ function Catalog:def(schema, name)
         type = row[5] ~= NULL and row[5] or nil,
         affinity = T.affinity(row[5] ~= NULL and row[5] or nil),
         notnull = row[6] == true or (tonumber(row[8]) or 0) > 0, -- a primary key is NOT NULL
+        declared_notnull = row[6] == true, -- NOT NULL as written (PRAGMA table_info)
         default_sql = row[7] ~= NULL and row[7] or nil,
         pk = tonumber(row[8]) or 0,
         collation = row[9] ~= NULL and row[9] or nil,

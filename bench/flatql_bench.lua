@@ -10,6 +10,8 @@
 --   join: hash / index / left / nested loop   three tables of 10k rows in :memory:,
 --                      joined on a plain column (a hash), on an INTEGER PRIMARY KEY (its
 --                      index), by LEFT JOIN; 300 x 300 rows on `<` (no key)
+--   1k lookups: prepared / same SQL / SQL each time   1000 lookups by PRIMARY KEY through
+--                      db:prepare, db:rows with one SQL text, a new text each (parsed each)
 --   subquery: correlated / IN / union   10k rows: a scalar subquery and EXISTS per row
 --                      through a PRIMARY KEY, IN (SELECT ...) as a hash set, UNION of two
 local flatql = require("flatql")
@@ -225,6 +227,25 @@ describe("joins and subqueries #join", function()
     end, opts)
     measure("compound 10k: UNION", function()
       first(db, "SELECT count(*) FROM (SELECT v FROM a UNION SELECT v FROM b)")
+    end, opts)
+    -- 1000 primary-key lookups: a prepared statement, the same SQL through db:rows (its
+    -- cache of parsed statements), and new SQL text each time (parsed and planned each).
+    local sql = "SELECT name FROM c WHERE id = ?"
+    local st = assert(db:prepare(sql))
+    measure("1k lookups: prepared", function()
+      for i = 1, 1000 do
+        st:rows({ i })()
+      end
+    end, opts)
+    measure("1k lookups: same SQL", function()
+      for i = 1, 1000 do
+        db:rows(sql, { i })()
+      end
+    end, opts)
+    measure("1k lookups: SQL each time", function()
+      for i = 1, 1000 do
+        db:rows("SELECT name FROM c WHERE id = " .. i)()
+      end
     end, opts)
   end)
 end)

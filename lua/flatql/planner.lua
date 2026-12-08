@@ -201,6 +201,7 @@ local function colref(scope, cid, cx, env)
     cid = cid,
     src = scope.index,
     name = col.name,
+    type = col.type, -- its declared type (a view's columns show it: select.c:2040)
     column = true,
   }
 end
@@ -991,7 +992,13 @@ function compile(e, cx)
   elseif k == "literal" then
     return const(e.value)
   elseif k == "param" then
-    return const(cx.param(e))
+    -- Read each run (a prepared statement's plan serves many), not folded.
+    local param = cx.param
+    return {
+      f = function()
+        return param(e)
+      end,
+    }
   elseif k == "column" then
     return resolve_column(e, cx)
   elseif k == "colref" then
@@ -1409,8 +1416,8 @@ end
 
 -- LIMIT and OFFSET must be integers (vdbe.c OP_MustBeInt): text that is a number counts,
 -- a REAL only when it is integral.
-local function limit_value(e, cx)
-  local v = numeric_aff(M.value(e, cx))
+local function limit_value(x)
+  local v = numeric_aff(x.f({}))
   if type(v) == "boolean" then
     return v and 1 or 0
   elseif type(v) == "number" then
@@ -1419,6 +1426,24 @@ local function limit_value(e, cx)
     return v.n
   end
   E.raise("MISMATCH", "datatype mismatch")
+end
+
+-- LIMIT and OFFSET, computed when the query runs (a parameter's value is the run's): a
+-- function giving the limit (nil: none) and the offset.
+local function limits_of(s, cx, whole)
+  local lx = whole and s.limit and compile(s.limit, cx)
+  local ox = whole and s.offset and compile(s.offset, cx)
+  return function()
+    local limit = lx and limit_value(lx) ---@type number?
+    local offset = ox and limit_value(ox) or 0
+    if offset < 0 then
+      offset = 0
+    end
+    if limit and limit < 0 then
+      limit = nil
+    end
+    return limit, offset
+  end
 end
 
 -- A FROM subquery's columns as a table's (select.c sqlite3ColumnsFromExprList,
@@ -1442,6 +1467,7 @@ local function subquery_def(plan, alias, k, names)
     local m = plan.cols[i]
     columns[i] = {
       name = nm,
+      type = m.type,
       affinity = AFF_NAME[m.aff],
       collation = m.coll and m.coll.name or nil,
     }
@@ -1457,6 +1483,7 @@ local function column_meta(x)
     aff = x.aff,
     coll = x.coll,
     column = x.column,
+    type = x.type,
     explicit = x.explicit,
     cid = x.cid,
     src = x.src,
@@ -1731,15 +1758,7 @@ local function select_core(session, s, param, outer, whole)
     keys[i] = t
   end
 
-  local lcx = M.context(session, nil, param)
-  local limit = whole and s.limit and limit_value(s.limit, lcx)
-  local offset = whole and s.offset and limit_value(s.offset, lcx) or 0
-  if offset < 0 then
-    offset = 0
-  end
-  if limit and limit < 0 then
-    limit = nil ---@diagnostic disable-line: cast-local-type
-  end
+  local limits = limits_of(s, M.context(session, nil, param), whole)
   local lookup = scope and not joined and #subs == 0 and M.lookup_plan(s.where, cx, scope.store)
 
   local ncol = #cols
@@ -1782,6 +1801,7 @@ local function select_core(session, s, param, outer, whole)
 
   -- max: the rows the caller needs at most (EXISTS and a scalar subquery need one).
   local function run(max)
+    local limit, offset = limits()
     local out = {}
     local rows = source()
     local lim = limit
@@ -2128,20 +2148,13 @@ local function compound(session, s, param, outer)
   end
   local by_terms = order_compare(terms)
 
-  local lcx = M.context(session, nil, param)
-  local limit = s.limit and limit_value(s.limit, lcx)
-  local offset = s.offset and limit_value(s.offset, lcx) or 0
-  if offset < 0 then
-    offset = 0
-  end
-  if limit and limit < 0 then
-    limit = nil ---@diagnostic disable-line: cast-local-type
-  end
+  local limits = limits_of(s, M.context(session, nil, param), true)
 
   local function key(r)
     return T.tuple_key(r, n, keyfns)
   end
   local function run(max)
+    local limit, offset = limits()
     local acc = {}
     for i, r in ipairs(cores[1].run()) do
       acc[i] = r

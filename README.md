@@ -29,8 +29,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | A command line with dot commands and output modes | 1 |
 | Joins (inner, outer, `NATURAL`, `USING`), subqueries, `CASE`, `CAST`, row values, `UNION` / `INTERSECT` / `EXCEPT`, views, `CHECK` | 2 |
 | JSON operators (`->`, `->>`) and functions, date and time functions | 2 |
-| `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements | 2 |
-| `ATTACH`, `CREATE DATABASE`, transactions across databases; SQL isolation levels, `SERIALIZABLE` with file locks | 2 |
+| `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements; SQL isolation levels, `SERIALIZABLE` with file locks; `PRAGMA` | 2 |
+| `ATTACH`, `CREATE DATABASE`, transactions across databases | 2 |
 | Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
 | `CREATE INDEX` and index types, data types, window functions, CTEs, `UPSERT`, `RETURNING`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3 |
 

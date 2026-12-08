@@ -99,12 +99,22 @@ local function fresh(self, st)
   return text == st.source
 end
 
+local take
+
 local function settle(self)
-  return commit.settle(
+  local recovered = commit.settle(
     self.fs,
     self.unit,
     { readonly = self.readonly, busy_timeout = self.busy_timeout }
   )
+  if recovered and self.held then
+    -- Recovery took the unit's EXCLUSIVE lock and let go of every level: take ours again
+    -- (a journal found while we held a lock was a dead process's).
+    local level = self.held
+    self.held = nil
+    take(self, level)
+  end
+  return recovered
 end
 
 -- Discovery ---------------------------------------------------------------------------
@@ -308,6 +318,14 @@ function M.validate(self)
       end
     end
   end
+  for _, row in ipairs(r.settings) do
+    local check = catalog.SETTINGS[row[1]]
+    if not check then
+      fail("settings", row, "unknown setting %s (isolation_level)", tostring(row[1]))
+    elseif not check(row[2]) then
+      fail("settings", row, "%s cannot be %s", row[1], tostring(row[2]))
+    end
+  end
   for _, row in ipairs(r.constraints) do
     if row[4] ~= "c" then
       fail("constraints", row, "the type of a constraint is c (CHECK), not %s", tostring(row[4]))
@@ -321,10 +339,11 @@ local LEVELS = {
   read_uncommitted = "read_committed", -- no dirty reads to allow (design 7.10.2)
   read_committed = "read_committed",
   repeatable_read = "repeatable_read",
+  serializable = "serializable",
 }
 
----An isolation level's name as flatql keeps it (design 7.10.3): "read_committed" or
----"repeatable_read" (the default). SERIALIZABLE, which locks, comes with phase 2.
+---An isolation level's name as flatql keeps it (design 7.10.3): "read_committed",
+---"repeatable_read" (the default) or "serializable".
 ---@param name string?
 ---@return string
 function M.isolation_level(name)
@@ -332,9 +351,6 @@ function M.isolation_level(name)
     return "repeatable_read"
   end
   local key = tostring(name):lower():gsub("[%s-]+", "_")
-  if key == "serializable" then
-    E.raise("UNSUPPORTED", "the isolation level SERIALIZABLE comes with phase 2")
-  end
   local level = LEVELS[key]
   if not level then
     E.raise("MISUSE", "unknown isolation level %s", tostring(name))
@@ -353,7 +369,8 @@ function M.open(realm, path, opts)
   self.fs, self.readonly = fs, opts.readonly == true
   self.busy_timeout = tonumber(opts.busy_timeout) or 0
   self.three_phase = opts.three_phase == true
-  self.isolation = M.isolation_level(opts.isolation_level)
+  -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
+  self.open_isolation = opts.isolation_level and M.isolation_level(opts.isolation_level)
   self.format = (opts.format or "json"):lower()
   if not storage.format(self.format) then
     E.raise("MISUSE", "unknown format %s", self.format)
@@ -404,7 +421,19 @@ function M.open(realm, path, opts)
     )
   end
   load_catalog(self)
+  self.isolation = self:default_isolation()
   return self
+end
+
+---The isolation level a transaction takes when nothing chose another for it: the open
+---option's, else the unit's setting (flatql.settings), else repeatable_read.
+---@return string
+function Dbs:default_isolation()
+  if self.open_isolation then
+    return self.open_isolation
+  end
+  local v = self.catalog:setting("isolation_level")
+  return M.isolation_level(v)
 end
 
 -- Names -------------------------------------------------------------------------------
@@ -446,6 +475,14 @@ function Dbs:use(name)
     E.raise("ERROR", "no such database: %s", name)
   end
   self.current = d
+  self.gen = (self.gen or 0) + 1
+end
+
+---A number that changes whenever a plan made before may be wrong now: a store read again
+---or dropped, a definition changed, USE (prepared statements plan again then).
+---@return integer
+function Dbs:generation()
+  return (self.gen or 0) * 65536 + (self.catalog.gen or 0)
 end
 
 -- The file of a table, if it has one on disk.
@@ -469,6 +506,9 @@ local function file_of(self, sc, name, def)
     table.insert(spellings, 1, def.name)
   end
   f = probe(self, info, spellings)
+  if f and self.pending.removes[f.path] ~= nil then
+    return nil -- a dropped table's file, removed at the commit: not this table's
+  end
   if f then
     info.files[lower(name)] = f
   end
@@ -585,8 +625,14 @@ function Dbs:find(schema, name)
       end
       local key = sc .. "\0" .. lower(name)
       local st = self.stores[key]
+      if st and not def and not st.file then
+        self.stores[key] = nil -- a table without a file whose CREATE was undone
+        self.gen = (self.gen or 0) + 1
+        st = nil
+      end
       if st and def and st.def ~= def then
         with_indexes(self, st, def) -- the definition was derived again after a DDL
+        self.gen = (self.gen or 0) + 1
       elseif not st then
         st = load(self, sc, name, def)
         self.stores[key] = st
@@ -618,6 +664,7 @@ end
 ---(design 14.3), its indexes rebuilt over the new rows.
 function Dbs:materialize(st)
   if st.lazy then
+    self.gen = (self.gen or 0) + 1
     local o = {}
     for k, v in pairs(st.load_opts) do
       o[k] = v
@@ -636,6 +683,7 @@ function Dbs:drop_store(schema, name)
   local f = info and info.files[lower(name)]
   local path = (st and st.file and not st.new and st.file) or (f and f.path)
   self.stores[key] = nil
+  self.gen = (self.gen or 0) + 1
   if f then
     info.files[lower(name)] = nil
   end
@@ -649,6 +697,7 @@ function Dbs:drop_store(schema, name)
   end
   return function()
     self.stores[key] = st
+    self.gen = (self.gen or 0) + 1
     if f then
       info.files[lower(name)] = f
     end
@@ -664,8 +713,10 @@ function Dbs:drop_cached(schema, name)
   local key = schema .. "\0" .. lower(name)
   local st = self.stores[key]
   self.stores[key] = nil
+  self.gen = (self.gen or 0) + 1
   return function()
     self.stores[key] = st
+    self.gen = (self.gen or 0) + 1
   end
 end
 
@@ -689,11 +740,51 @@ end
 
 ---A transaction starts (each statement outside one): finish or wait for another process's
 ---commit, and forget what changed on disk since it was read (design 7.10.7).
-function Dbs:begin()
-  self.reads = {}
-  if self.unit.kind == "memory" then
+-- Locks (design 7.10.5) ------------------------------------------------------------------
+
+local RANK = { shared = 1, reserved = 2, exclusive = 3 }
+
+-- Whether this unit's transactions lock: on disk, with a backend that can, and for a
+-- read-only handle only when the lock file is there (it makes none).
+local function lockable(self)
+  if self.unit.kind == "memory" or not self.fs.capabilities().lock then
+    return false
+  end
+  return not self.readonly or self.fs.exists(commit.paths(self.unit).lock) == "file"
+end
+
+-- Take a lock level on the unit (and keep it to the transaction's end), waiting up to
+-- busy_timeout; BUSY when it is not had. A SHARED holder asking for RESERVED does not
+-- wait: the one holding RESERVED waits for our SHARED to go (SQLite returns SQLITE_BUSY
+-- there too).
+function take(self, level)
+  if self.held and RANK[self.held] >= RANK[level] then
     return
   end
+  local path = commit.paths(self.unit).lock
+  local timeout = self.busy_timeout
+  if level == "reserved" and self.held == "shared" then
+    timeout = 0
+  end
+  local got = commit.wait(self.fs, timeout, function()
+    local ok, err, kind = self.fs.lock(path, level)
+    if ok then
+      return true
+    elseif kind == "busy" then
+      return false
+    end
+    E.raise("IOERR", "%s", tostring(err))
+    return false
+  end)
+  if not got then
+    E.raise("BUSY", "database is locked")
+  end
+  self.held = level
+end
+
+-- The tables read before this transaction are still what their files hold; else they are
+-- read again.
+local function validate(self)
   if self.stale or settle(self) then
     self:invalidate()
     return
@@ -707,7 +798,69 @@ function Dbs:begin()
   for key, st in pairs(self.stores) do
     if st.file and not fresh(self, st) then
       self.stores[key] = nil
+      self.gen = (self.gen or 0) + 1
     end
+  end
+end
+
+---A transaction starts, at an isolation level (the default one when nil) and in a mode:
+---deferred (nil), immediate (RESERVED now) or exclusive (EXCLUSIVE now). SERIALIZABLE
+---takes SHARED before its first statement reads (Dbs:access).
+---@param level string?
+---@param mode string?
+function Dbs:begin(level, mode)
+  self.reads = {}
+  self.isolation = level or self:default_isolation()
+  if self.unit.kind == "memory" then
+    return
+  end
+  if self.isolation == "serializable" and lockable(self) then
+    self.need_access = true -- validated once SHARED is held
+  else
+    validate(self)
+  end
+  if mode == "immediate" or mode == "exclusive" then
+    if self.need_access then
+      self:access(false)
+    end
+    if lockable(self) then
+      take(self, mode == "immediate" and "reserved" or "exclusive")
+    end
+  end
+end
+
+---A statement is about to read (write: and write): SERIALIZABLE takes SHARED before the
+---transaction's first read, RESERVED before its first write (design 7.10.3).
+---@param write boolean
+function Dbs:access(write)
+  if self.need_access then
+    self.need_access = nil
+    take(self, "shared")
+    validate(self)
+  end
+  if write and self.isolation == "serializable" and self.unit.kind ~= "memory" then
+    if not self.fs.capabilities().lock then
+      E.raise(
+        "ERROR",
+        "the isolation level is serializable, which takes locks the %s backend cannot: "
+          .. "write at read_committed or repeatable_read",
+        self.fs.name
+      )
+    end
+    if lockable(self) then
+      take(self, "reserved")
+    end
+  end
+end
+
+---The transaction ended (committed or rolled back): its locks go.
+function Dbs:finish()
+  self.need_access = nil
+  -- Committed, or rolled back (the undo put the rows back; what was to be written is not).
+  self.dirty, self.catalog.changed, self.pending.removes = {}, false, {}
+  if self.held then
+    self.held = nil
+    self.fs.unlock(commit.paths(self.unit).lock)
   end
 end
 
@@ -719,12 +872,13 @@ function Dbs:statement()
   end
   local pending = next(self.dirty) ~= nil or self.catalog.changed or next(self.pending.removes)
   if not pending then
-    self:begin()
+    self:begin(self.isolation)
     return
   end
   for key, st in pairs(self.stores) do
     if st.file and not self.dirty[st] and not fresh(self, st) then
       self.stores[key] = nil
+      self.gen = (self.gen or 0) + 1
     end
   end
 end
@@ -771,7 +925,9 @@ function Dbs:commit()
   local mkdirs, seen = {}, {}
   for _, w in ipairs(writes) do
     w.text = storage.text(w.st)
-    expect[w.path] = w.st.source or false
+    if expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
+      expect[w.path] = w.st.source or false
+    end
     local d = dir_of(w.path)
     if not seen[d] and self.fs.exists(d) ~= "directory" then
       seen[d] = true
@@ -819,6 +975,7 @@ function Dbs:invalidate()
   for key, st in pairs(self.stores) do
     if st.file then
       self.stores[key] = nil
+      self.gen = (self.gen or 0) + 1
     end
   end
   self.dirty, self.pending.removes, self.reads = {}, {}, {}

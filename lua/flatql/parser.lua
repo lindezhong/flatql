@@ -28,6 +28,11 @@
 --     select_sql (its text) }
 --   { kind = "drop_view", schema?, name, if_exists }
 --   { kind = "use", name }
+--   { kind = "begin", mode? (deferred | immediate | exclusive), isolation? }
+--   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
+--   { kind = "set_isolation", scope = "transaction" | "session", isolation }
+--   { kind = "pragma", schema?, name, value? }
+--     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
 --   unary { op, expr }           binary { op, left, right }    name, quoted }
@@ -86,16 +91,9 @@ local LIKE_KW = { LIKE = true, GLOB = true, REGEXP = true, MATCH = true }
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
   WITH = { "WITH (common table expressions)", 3 },
-  BEGIN = { "transactions", 2 },
-  COMMIT = { "transactions", 2 },
-  END = { "transactions", 2 },
-  ROLLBACK = { "transactions", 2 },
-  SAVEPOINT = { "savepoints", 2 },
-  RELEASE = { "savepoints", 2 },
   ATTACH = { "ATTACH", 2 },
   DETACH = { "DETACH", 2 },
   ALTER = { "ALTER TABLE", 3 },
-  PRAGMA = { "PRAGMA", 2 },
   VACUUM = { "VACUUM", 3 },
   REINDEX = { "REINDEX", 3 },
   ANALYZE = { "ANALYZE", 3 },
@@ -1218,6 +1216,149 @@ function M.parse(sql, file)
     syntax(t)
   end
 
+  -- A word that is a name or a keyword, upper-cased (ISOLATION, LEVEL, READ, ...).
+  local function word()
+    local t = peek()
+    if (t.type == "id" and not t.quoted) or t.type == "keyword" then
+      i = i + 1
+      return t.value:upper()
+    end
+    syntax(t)
+  end
+
+  local function accept_word(w)
+    local t = peek()
+    if ((t.type == "id" and not t.quoted) or t.type == "keyword") and t.value:upper() == w then
+      i = i + 1
+      return true
+    end
+    return false
+  end
+
+  -- ISOLATION LEVEL {READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE}
+  -- (SQL-92), as flatql names the levels.
+  local function isolation_level()
+    if not accept_word("ISOLATION") then
+      syntax()
+    end
+    if not accept_word("LEVEL") then
+      syntax()
+    end
+    local t = peek()
+    local w = word()
+    if w == "READ" then
+      local w2 = word()
+      if w2 == "UNCOMMITTED" or w2 == "COMMITTED" then
+        return "read_" .. w2:lower()
+      end
+    elseif w == "REPEATABLE" and word() == "READ" then
+      return "repeatable_read"
+    elseif w == "SERIALIZABLE" then
+      return "serializable"
+    end
+    syntax(t)
+  end
+
+  -- Transactions (parse.y cmd ::= BEGIN / COMMIT / ROLLBACK / SAVEPOINT / RELEASE), SET
+  -- TRANSACTION, PRAGMA.
+  local function parse_transaction(kw)
+    i = i + 1
+    if kw == "BEGIN" then
+      local s = { kind = "begin" }
+      if accept_kw("DEFERRED") then
+        s.mode = "deferred"
+      elseif accept_kw("IMMEDIATE") then
+        s.mode = "immediate"
+      elseif accept_kw("EXCLUSIVE") then
+        s.mode = "exclusive"
+      end
+      local function is_isolation()
+        local t = peek()
+        return t.type == "id" and not t.quoted and t.value:upper() == "ISOLATION"
+      end
+      if accept_kw("TRANSACTION") and is_name() and not is_isolation() then
+        name(true) -- a transaction's name: ignored, as SQLite
+      end
+      if is_isolation() then
+        s.isolation = isolation_level() -- flatql's (PostgreSQL's BEGIN ISOLATION LEVEL)
+      end
+      return s
+    elseif kw == "COMMIT" or kw == "END" then
+      if accept_kw("TRANSACTION") and is_name() then
+        name(true)
+      end
+      return { kind = "commit" }
+    elseif kw == "ROLLBACK" then
+      local tx = accept_kw("TRANSACTION")
+      if accept_kw("TO") then
+        accept_kw("SAVEPOINT")
+        return { kind = "rollback_to", name = (name(true)) }
+      end
+      if tx and is_name() then
+        name(true)
+      end
+      return { kind = "rollback" }
+    elseif kw == "SAVEPOINT" then
+      return { kind = "savepoint", name = (name(true)) }
+    elseif kw == "RELEASE" then
+      accept_kw("SAVEPOINT")
+      return { kind = "release", name = (name(true)) }
+    elseif kw == "SET" then
+      if accept_kw("TRANSACTION") then
+        return { kind = "set_isolation", scope = "transaction", isolation = isolation_level() }
+      end
+      if not accept_word("SESSION") then
+        syntax()
+      end
+      if not accept_word("CHARACTERISTICS") then
+        syntax()
+      end
+      expect_kw("AS")
+      expect_kw("TRANSACTION")
+      return { kind = "set_isolation", scope = "session", isolation = isolation_level() }
+    end
+    -- PRAGMA [schema.]name [= value | (value)] (parse.y cmd ::= PRAGMA)
+    local s = { kind = "pragma" }
+    local a = name(true)
+    if accept_op(".") then
+      s.schema, s.name = a, name(true)
+    else
+      s.name = a
+    end
+    local function value()
+      local t = peek()
+      if t.type == "string" then
+        i = i + 1
+        return t.value
+      elseif t.type == "integer" or t.type == "float" then
+        i = i + 1
+        return t.value
+      elseif is_op("-") or is_op("+") then
+        local sign = t.value
+        i = i + 1
+        local n = peek()
+        if n.type ~= "integer" and n.type ~= "float" then
+          syntax(n)
+        end
+        i = i + 1
+        return sign == "-" and -n.value or n.value
+      end
+      -- A name or ON, YES, ... (parse.y nmnum), as written.
+      if (t.type == "id" and not t.quoted) or t.type == "keyword" or t.type == "id" then
+        i = i + 1
+        return t.value
+      end
+      syntax(t)
+    end
+    if accept_op("=") then
+      s.value = value()
+    elseif accept_op("(") then
+      s.value = value()
+      expect_op(")")
+    end
+    return s
+  end
+
   local function parse_statement()
     local t = peek()
     if t.type == "keyword" then
@@ -1234,6 +1375,17 @@ function M.parse(sql, file)
         return parse_create()
       elseif kw == "DROP" then
         return parse_drop()
+      elseif
+        kw == "BEGIN"
+        or kw == "COMMIT"
+        or kw == "END"
+        or kw == "ROLLBACK"
+        or kw == "SAVEPOINT"
+        or kw == "RELEASE"
+        or kw == "SET"
+        or kw == "PRAGMA"
+      then
+        return parse_transaction(kw)
       elseif LATER_STATEMENTS[kw] then
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       end
@@ -1554,6 +1706,20 @@ function M.dump(s)
     lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
+  elseif k == "begin" then
+    lines[1] = "(begin"
+      .. (s.mode and (" " .. s.mode) or "")
+      .. (s.isolation and (" " .. s.isolation) or "")
+  elseif k == "commit" or k == "rollback" then
+    lines[1] = "(" .. k
+  elseif k == "savepoint" or k == "release" or k == "rollback_to" then
+    lines[1] = ("(%s %s"):format(k:gsub("_", "-"), s.name)
+  elseif k == "set_isolation" then
+    lines[1] = ("(set-isolation %s %s"):format(s.scope, s.isolation)
+  elseif k == "pragma" then
+    lines[1] = "(pragma "
+      .. q(s.schema, s.name)
+      .. (s.value ~= nil and (" " .. tostring(s.value)) or "")
   end
   lines[#lines] = lines[#lines] .. ")"
   return table.concat(lines, "\n")

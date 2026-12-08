@@ -100,6 +100,8 @@ function M.open(path, opts)
     realm = r,
     dbs = dbs,
     journal = txn.new(),
+    savepoints = {}, -- SAVEPOINT's and db:transaction()'s, the latest last (executor)
+    cache = { map = {}, n = 0, tick = 0 }, -- parsed SQL (compiled)
     clock = opts.clock,
     closed = false,
   }, DB)
@@ -111,9 +113,12 @@ function DB:fs_backend()
   return self.dbs.fs and self.dbs.fs.name or nil
 end
 
--- The value of a parameter, from params by name (without its :, @ or $) or by number.
-local function binder(params)
-  return function(e)
+-- The value of a parameter, from box.params by name (without its :, @ or $) or by
+-- number: read when the parameter is, so one plan serves every run; box.vals keeps the
+-- run's values, converted once.
+local function binder(box)
+  local function value(e)
+    local params = box.params
     local v
     if params ~= nil then
       if type(params) ~= "table" then
@@ -138,6 +143,63 @@ local function binder(params)
     end
     return T.fromlua(v)
   end
+  return function(e)
+    local vals = box.vals
+    local v = vals[e]
+    if v == nil then
+      v = value(e)
+      vals[e] = v
+    end
+    return v
+  end
+end
+
+-- Parsed statements by their SQL text, the least recently used forgotten past
+-- CACHE_SIZE: each with the box its parameters are read from and its plan cache, so a
+-- loop running the same SQL parses it once (and plans a SELECT once while nothing
+-- changed).
+local CACHE_SIZE = 32
+
+local function compiled(self, sql)
+  local c = self.cache
+  local e = c.map[sql]
+  c.tick = c.tick + 1
+  if e then
+    e.used = c.tick
+    return e
+  end
+  local stmts = parser.parse(sql)
+  local box = {}
+  e = { stmts = stmts, box = box, bind = binder(box), caches = {}, used = c.tick }
+  for i = 1, #stmts do
+    e.caches[i] = {}
+  end
+  c.map[sql] = e
+  c.n = c.n + 1
+  if c.n > CACHE_SIZE then
+    local oldest, key
+    for k, v in pairs(c.map) do
+      if not oldest or v.used < oldest then
+        oldest, key = v.used, k
+      end
+    end
+    c.map[key] = nil
+    c.n = c.n - 1
+  end
+  return e
+end
+
+-- Run a cached or prepared statement with these parameters.
+local function run_with(self, e, i, params)
+  local box = e.box
+  local saved, saved_vals = box.params, box.vals
+  box.params, box.vals = params, {}
+  local ok, res = pcall(executor.run, self, e.stmts[i], e.bind, e.caches[i])
+  box.params, box.vals = saved, saved_vals
+  if not ok then
+    error(res, 0)
+  end
+  return res
 end
 
 local function run_all(self, sql, params)
@@ -145,13 +207,12 @@ local function run_all(self, sql, params)
   if type(sql) ~= "string" then
     E.raise("MISUSE", "SQL must be a string")
   end
-  local stmts = parser.parse(sql)
-  local bind = binder(params)
+  local e = compiled(self, sql)
   local last
-  for _, s in ipairs(stmts) do
-    last = executor.run(self, s, bind)
+  for i = 1, #e.stmts do
+    last = run_with(self, e, i, params)
   end
-  return stmts, last
+  return e.stmts, last
 end
 
 ---Run one or more statements. Returns true, or nil and a flatql.Error (nothing of the
@@ -169,18 +230,7 @@ end
 
 local Row = {}
 
----The rows of one statement, as an iterator of tables (by column name and by number;
----values as Lua values, design 13.7). Raises a flatql.Error.
----@param sql string
----@param params table?
----@return fun(): table?
-function DB:rows(sql, params)
-  check_open(self)
-  local stmts = parser.parse(sql)
-  if #stmts ~= 1 then
-    E.raise("MISUSE", "rows() takes one statement, not %d", #stmts)
-  end
-  local res = executor.run(self, stmts[1], binder(params))
+local function iterate(res)
   local names, rows = res.names or {}, res.rows or {}
   local i = 0
   return function()
@@ -199,6 +249,88 @@ function DB:rows(sql, params)
     end
     return setmetatable(row, { __index = Row, values = vals, names = names })
   end
+end
+
+---The rows of one statement, as an iterator of tables (by column name and by number;
+---values as Lua values, design 13.7). Raises a flatql.Error.
+---@param sql string
+---@param params table?
+---@return fun(): table?
+function DB:rows(sql, params)
+  check_open(self)
+  if type(sql) ~= "string" then
+    E.raise("MISUSE", "SQL must be a string")
+  end
+  local e = compiled(self, sql)
+  if #e.stmts ~= 1 then
+    E.raise("MISUSE", "rows() takes one statement, not %d", #e.stmts)
+  end
+  return iterate(run_with(self, e, 1, params))
+end
+
+---@class flatql.Statement
+---@field db flatql.Database
+---@field e table the statement, its parameters' box and its plan cache
+---@field closed boolean
+local Stmt = {}
+Stmt.__index = Stmt
+
+---A prepared statement: one statement parsed once, run with :rows(params) and
+---:exec(params); a SELECT is planned once, and again only when something it depends on
+---changed (a table's file read again, DDL, USE). Returns it, or nil and a flatql.Error.
+---@param sql string
+---@return flatql.Statement|nil stmt, flatql.Error? err
+function DB:prepare(sql)
+  local ok, res = E.pcall(function()
+    check_open(self)
+    if type(sql) ~= "string" then
+      E.raise("MISUSE", "SQL must be a string")
+    end
+    local stmts = parser.parse(sql)
+    if #stmts ~= 1 then
+      E.raise("MISUSE", "prepare() takes one statement, not %d", #stmts)
+    end
+    local box = {}
+    local e = { stmts = stmts, box = box, bind = binder(box), caches = { {} } }
+    return setmetatable({ db = self, e = e, closed = false }, Stmt)
+  end)
+  if not ok then
+    return nil, res
+  end
+  return res
+end
+
+local function run_stmt(self, params)
+  if self.closed then
+    E.raise("MISUSE", "the statement is closed")
+  end
+  check_open(self.db)
+  return run_with(self.db, self.e, 1, params)
+end
+
+---The statement's rows with these parameters, as db:rows gives them. Raises a
+---flatql.Error.
+---@param params table?
+---@return fun(): table?
+function Stmt:rows(params)
+  return iterate(run_stmt(self, params))
+end
+
+---Run the statement with these parameters. Returns true, or nil and a flatql.Error.
+---@param params table?
+---@return true? ok, flatql.Error? err
+function Stmt:exec(params)
+  local ok, err = E.pcall(run_stmt, self, params)
+  if not ok then
+    return nil, err
+  end
+  return true
+end
+
+---Forget the statement; later calls raise MISUSE.
+function Stmt:close()
+  self.closed = true
+  self.e.caches = { {} }
 end
 
 ---The SQL type of a value in a row from rows(): "integer", "real", "text", "blob",
@@ -233,7 +365,8 @@ end
 
 ---Run fn(db) as one transaction: everything it changed is kept if it returns, undone if
 ---it raises (the error is raised again). opts.retry: run fn again, up to that many times,
----when it fails with BUSY_SNAPSHOT. Transactions nest: an inner one is a savepoint.
+---when it fails with BUSY_SNAPSHOT. Transactions nest: an inner one, and one inside a
+---BEGIN of SQL, is a savepoint; fn cannot COMMIT or ROLLBACK what it is part of.
 ---@param fn fun(db: flatql.Database): ...
 ---@param opts { retry: integer? }?
 ---@return ...
@@ -242,14 +375,25 @@ function DB:transaction(fn, opts)
   local retries = opts and opts.retry or 0
   local j = self.journal
   while true do
-    if j.depth == 0 then
-      self.dbs:begin()
+    local outer = j.depth == 0
+    if outer then
+      local ok, err = pcall(self.dbs.begin, self.dbs, executor.take_level(self))
+      if not ok then
+        self.dbs:finish()
+        error(err, 0)
+      end
     end
     local mark = j:mark()
+    local sps = self.savepoints
+    local base = #sps
+    sps[base + 1] = { frame = true, mark = mark }
     j.depth = j.depth + 1
     local res = pack(pcall(fn, self))
     j.depth = j.depth - 1
-    if res[1] and j.depth == 0 then
+    for k = #sps, base + 1, -1 do
+      sps[k] = nil -- its savepoints end with it
+    end
+    if res[1] and outer then
       local cok, cerr = pcall(executor.commit, self, mark)
       if not cok then
         res = { false, cerr, n = 2 }
@@ -257,10 +401,16 @@ function DB:transaction(fn, opts)
     end
     if res[1] then
       j:release(mark)
+      if outer then
+        self.dbs:finish()
+      end
       return unpack(res, 2, res.n)
     end
     j:rollback(mark)
-    if not (E.is(res[2], "BUSY_SNAPSHOT") and retries > 0) then
+    if outer then
+      self.dbs:finish()
+    end
+    if not (E.is(res[2], "BUSY_SNAPSHOT") and retries > 0 and outer) then
       error(res[2], 0)
     end
     retries = retries - 1
@@ -286,8 +436,16 @@ function DB:current()
   return self.dbs.current
 end
 
----Close the database; later calls raise MISUSE.
+---Close the database; later calls raise MISUSE. A transaction still open (BEGIN without
+---COMMIT) is rolled back, as sqlite3_close does.
 function DB:close()
+  if not self.closed and self.journal.depth > 0 then
+    self.journal:rollback(0)
+    self.journal.depth, self.tx, self.savepoints = 0, nil, {}
+  end
+  if not self.closed and self.dbs.finish then
+    self.dbs:finish()
+  end
   self.closed = true
 end
 

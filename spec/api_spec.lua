@@ -97,6 +97,66 @@ describe("the Lua API", function()
     assert.are.equal("kept", rows[1].name)
   end)
 
+  it("runs BEGIN, SAVEPOINT and db:transaction() together", function()
+    assert(db:exec("BEGIN"))
+    assert(db:exec("INSERT INTO t (name) VALUES ('a')"))
+    -- Inside BEGIN db:transaction() is a savepoint: undone alone when fn raises.
+    assert.is_false(pcall(db.transaction, db, function()
+      assert(db:exec("INSERT INTO t (name) VALUES ('b')"))
+      error("stop")
+    end))
+    db:transaction(function()
+      assert(db:exec("SAVEPOINT s; INSERT INTO t (name) VALUES ('c')"))
+      -- fn cannot end what it is part of, nor reach a savepoint made before it.
+      local _, err = db:exec("COMMIT")
+      assert.are.equal("cannot commit inside db:transaction()", err.message)
+      _, err = db:exec("ROLLBACK")
+      assert.are.equal("cannot rollback inside db:transaction()", err.message)
+      assert(db:exec("ROLLBACK TO s"))
+    end)
+    assert(db:exec("COMMIT"))
+    local names = {}
+    for row in db:rows("SELECT name FROM t ORDER BY id") do
+      names[#names + 1] = row.name
+    end
+    assert.are.same({ "a" }, names)
+    local _, err = db:exec("SAVEPOINT x; COMMIT; RELEASE x")
+    assert.are.equal("no such savepoint: x", err.message)
+  end)
+
+  it("prepares a statement once and runs it with each set of parameters", function()
+    local ins = assert(db:prepare("INSERT INTO t (name, x) VALUES (:name, ?2)"))
+    for i = 1, 5 do
+      assert(ins:exec({ name = "n" .. i, [2] = i * 10 }))
+    end
+    local sel = assert(db:prepare("SELECT name FROM t WHERE x > ? ORDER BY id LIMIT ?"))
+    local function names(...)
+      local out = {}
+      for row in sel:rows({ ... }) do
+        out[#out + 1] = row.name
+      end
+      return table.concat(out, ",")
+    end
+    assert.are.equal("n3,n4", names(20, 2))
+    assert.are.equal("n5", names(40, 9))
+    assert(db:exec("UPDATE t SET x = 0 WHERE name = 'n5'"))
+    assert.are.equal("", names(40, 9))
+    -- The table made again: the statement is planned again.
+    assert(db:exec("DROP TABLE t; CREATE TABLE t (id INTEGER PRIMARY KEY, x, name)"))
+    assert(db:exec("INSERT INTO t (x, name) VALUES (50, 'new')"))
+    assert.are.equal("new", names(40, 9))
+    local _, err = db:prepare("SELECT 1; SELECT 2")
+    assert.are.equal("MISUSE", assert(err).code)
+    assert.is_true(ins:exec({ name = "again", [2] = 1 }))
+    sel:close()
+    assert.has_error(function()
+      sel:rows({ 1, 1 })
+    end)
+    local ok, perr = sel:exec({ 1, 1 })
+    assert.is_nil(ok)
+    assert.are.equal("MISUSE", assert(perr).code)
+  end)
+
   it("switches the current database", function()
     assert.are.equal("main", db:current())
     assert.is_true(db:use("temp"))

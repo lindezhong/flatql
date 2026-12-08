@@ -1,0 +1,453 @@
+# Transactions: BEGIN / COMMIT / END / ROLLBACK, SAVEPOINT / RELEASE / ROLLBACK TO
+# (vdbe.c OP_AutoCommit, OP_Savepoint), a failed statement inside a transaction, PRAGMA.
+
+statement ok
+create table t(a integer primary key, b text not null default 'x')
+
+statement error
+commit
+----
+cannot commit - no transaction is active
+
+statement error
+end
+----
+cannot commit - no transaction is active
+
+statement error
+rollback
+----
+cannot rollback - no transaction is active
+
+statement error
+release x
+----
+no such savepoint: x
+
+statement error
+rollback to x
+----
+no such savepoint: x
+
+statement ok
+begin
+
+statement error
+begin
+----
+cannot start a transaction within a transaction
+
+statement ok
+insert into t values (1, 'one')
+
+query
+select count(*) from t
+----
+1
+
+statement ok
+rollback
+
+query
+select count(*) from t
+----
+0
+
+statement ok
+begin transaction
+
+statement ok
+insert into t values (1, 'one')
+
+statement ok
+end transaction
+
+query
+select * from t
+----
+1,'one'
+
+# A statement that fails inside a transaction undoes itself only.
+
+statement ok
+begin immediate
+
+statement ok
+insert into t values (2, 'two')
+
+statement error
+insert into t values (3, 'three'), (2, 'again')
+----
+UNIQUE constraint failed: t.a
+
+query
+select a from t order by a
+----
+1
+2
+
+statement ok
+commit
+
+statement ok
+begin deferred
+
+statement ok
+commit
+
+statement ok
+begin exclusive transaction
+
+statement ok
+delete from t
+
+statement ok
+rollback
+
+query
+select a from t order by a
+----
+1
+2
+
+# SAVEPOINT outside a transaction starts one; RELEASE of that savepoint commits it.
+
+statement ok
+savepoint a
+
+statement ok
+insert into t values (3, 'three')
+
+statement ok
+savepoint b
+
+statement ok
+insert into t values (4, 'four')
+
+statement ok
+rollback to a
+
+query
+select a from t order by a
+----
+1
+2
+
+statement ok
+insert into t values (5, 'five')
+
+statement ok
+release a
+
+statement error
+rollback
+----
+cannot rollback - no transaction is active
+
+query
+select a from t order by a
+----
+1
+2
+5
+
+# ROLLBACK TO keeps the savepoint; RELEASE drops it and the ones after it.
+
+statement ok
+begin
+
+statement ok
+savepoint s1
+
+statement ok
+update t set b = 'ONE' where a = 1
+
+statement ok
+savepoint s2
+
+statement ok
+delete from t where a = 2
+
+statement ok
+rollback to s1
+
+statement ok
+insert into t values (6, 'six')
+
+statement ok
+rollback to s1
+
+statement ok
+release s1
+
+statement error
+release s2
+----
+no such savepoint: s2
+
+statement ok
+commit
+
+query
+select * from t order by a
+----
+1,'one'
+2,'two'
+5,'five'
+
+# Names are case-insensitive; the latest of a name is found first.
+
+statement ok
+savepoint x
+
+statement ok
+savepoint X
+
+statement ok
+insert into t values (7, 'seven')
+
+statement ok
+rollback to x
+
+query
+select count(*) from t
+----
+3
+
+statement ok
+release X
+
+statement ok
+insert into t values (8, 'eight')
+
+statement ok
+release x
+
+query
+select a from t order by a
+----
+1
+2
+5
+8
+
+# COMMIT ends every savepoint; ROLLBACK undoes a savepoint's released work too.
+
+statement ok
+begin
+
+statement ok
+savepoint a
+
+statement ok
+insert into t values (9, 'nine')
+
+statement ok
+release a
+
+statement ok
+rollback
+
+query
+select count(*) from t
+----
+4
+
+statement ok
+begin
+
+statement ok
+savepoint a
+
+statement ok
+commit
+
+statement error
+release a
+----
+no such savepoint: a
+
+# DDL is undone too.
+
+statement ok
+begin
+
+statement ok
+create table u(x)
+
+statement ok
+insert into u values (1)
+
+statement ok
+drop table t
+
+statement ok
+rollback
+
+statement error
+select * from u
+----
+no such table: u
+
+query
+select count(*) from t
+----
+4
+
+statement ok
+begin
+
+statement ok
+drop table t
+
+statement ok
+create table t(a, b)
+
+statement ok
+insert into t values ('new', 'row')
+
+query
+select * from t
+----
+'new','row'
+
+statement ok
+rollback
+
+query
+select count(*) from t
+----
+4
+
+# PRAGMA: table_info, busy_timeout, foreign_keys.
+
+query
+pragma table_info(t)
+----
+0,'a','INTEGER',0,NULL,1
+1,'b','TEXT',1,'''x''',0
+
+query
+pragma table_info('t')
+----
+0,'a','INTEGER',0,NULL,1
+1,'b','TEXT',1,'''x''',0
+
+query
+pragma table_info(nosuch)
+----
+
+statement ok
+create table w(a Int, b varchar(10), c numeric, d Real, e "Integer", f)
+
+query
+pragma table_info(w)
+----
+0,'a','INT',0,NULL,0
+1,'b','varchar(10)',0,NULL,0
+2,'c','numeric',0,NULL,0
+3,'d','REAL',0,NULL,0
+4,'e','INTEGER',0,NULL,0
+5,'f','',0,NULL,0
+
+statement ok
+create view v as select a, b || 1 as c, b from t
+
+query
+pragma table_info(v)
+----
+0,'a','INTEGER',0,NULL,0
+1,'c','',0,NULL,0
+2,'b','TEXT',0,NULL,0
+
+query
+pragma busy_timeout = 50
+----
+50
+
+query
+pragma busy_timeout
+----
+50
+
+query
+pragma foreign_keys
+----
+0
+
+statement ok
+pragma foreign_keys = off
+
+# flatql: the isolation level (design 7.10), and what it does not have.
+
+onlyif flatql
+query
+pragma isolation_level
+----
+'repeatable_read'
+
+onlyif flatql
+statement error
+pragma foreign_keys = on
+----
+foreign keys is not supported yet (phase 3)
+
+onlyif flatql
+statement error
+pragma journal_mode
+----
+PRAGMA journal_mode is not supported
+
+onlyif flatql
+statement ok
+set transaction isolation level read committed
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+query
+pragma isolation_level
+----
+'read_committed'
+
+onlyif flatql
+statement error
+set transaction isolation level serializable
+----
+SET TRANSACTION sets the next transaction: run it before BEGIN
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+pragma isolation_level
+----
+'repeatable_read'
+
+onlyif flatql
+statement ok
+begin isolation level serializable
+
+onlyif flatql
+query
+pragma isolation_level
+----
+'serializable'
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+set session characteristics as transaction isolation level read committed
+
+onlyif flatql
+query
+pragma isolation_level
+----
+'read_committed'

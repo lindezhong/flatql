@@ -33,6 +33,17 @@ DELETE FROM [db.]table [[AS] alias] [WHERE ...]
 
 USE database
 
+BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
+COMMIT | END [TRANSACTION]
+ROLLBACK [TRANSACTION] [TO [SAVEPOINT] name]
+SAVEPOINT name
+RELEASE [SAVEPOINT] name
+SET TRANSACTION ISOLATION LEVEL level
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL level
+  -- level: READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE
+
+PRAGMA [db.]name [= value | (value)]
+
 tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
@@ -223,12 +234,17 @@ accepted and changes nothing).
   read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
   JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
-  `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`), not `sqlite_schema`
-  and `PRAGMA`.
+  `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
+  `sqlite_schema`. `PRAGMA` has `table_info`, `table_list` and `database_list` (giving
+  flatql's own columns: [Metadata](metadata.md)), `busy_timeout`, `foreign_keys` (always
+  0) and `isolation_level` ([Transactions and
+  concurrency](transactions-and-concurrency.md#choosing-the-level)); any other `PRAGMA`
+  fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
+- **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
+  (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), explicit transactions (`BEGIN`),
-`ATTACH`, foreign keys, `CREATE INDEX`, window functions, CTEs, upsert,
-`RETURNING`, `ALTER TABLE` and bitwise operators are recognized and refused with
-`UNSUPPORTED`, the message naming the phase that brings them.
+Parenthesized joins (`FROM (a JOIN b)`), `ATTACH`, foreign keys, `CREATE INDEX`, window
+functions, CTEs, upsert, `RETURNING`, `ALTER TABLE` and bitwise operators are recognized and
+refused with `UNSUPPORTED`, the message naming the phase that brings them.

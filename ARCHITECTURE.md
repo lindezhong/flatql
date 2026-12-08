@@ -32,8 +32,8 @@ unless the [Status](#status) table says so.
 | Joins: INNER, LEFT, RIGHT, FULL, CROSS, NATURAL, USING; hash joins | P2 | done |
 | Subqueries (correlated, in FROM), compound queries, VALUES | P2 | done |
 | Views, CHECK | P2 | done |
-| Explicit transactions, savepoints, prepared statements, `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
-| Isolation level syntax, SERIALIZABLE read locks | P2 | planned |
+| Explicit transactions, savepoints, isolation levels (SERIALIZABLE with locks), `flatql.settings`, PRAGMA, prepared statements | P2 | done |
+| `ATTACH`, `CREATE DATABASE`, super-journal | P2 | planned |
 | Extensions: functions, aggregates, collations, CLI modes, file formats; versions and upgrades | P2b | planned |
 | `CREATE INDEX` and index types, data types, window functions, CTE, UPSERT, RETURNING, ALTER TABLE, SQL writes to the system tables | P3 | planned |
 
@@ -256,15 +256,33 @@ db:exec(sql)  → parse → for each statement: mark ─► run ─┬─ ok    
                                                           └─ error → rollback to mark
 db:transaction(fn)  depth+1, mark ─► fn(db) ─┬─ returns → release (kept at depth 0)
                                               └─ raises  → rollback to mark, raise again
+BEGIN         depth+1, session.tx = { mark }      COMMIT / ROLLBACK: commit or roll back
+SAVEPOINT x   session.savepoints += { x, mark }   ROLLBACK TO x: rollback to its mark
 ```
 
+`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `ROLLBACK TO` and `SET` are run by
+`executor.CONTROL`, outside the per-statement mark. `session.savepoints` is a stack shared
+with `db:transaction`, whose entry is a frame (`frame = true`): a name is looked up down to
+the nearest frame, and `COMMIT` / `ROLLBACK` fail while one is open (vdbe.c
+OP_Savepoint, OP_AutoCommit; a SAVEPOINT outside a transaction begins one that its
+RELEASE commits). At a transaction's end `databases:finish()` drops its locks and what it
+had pending (dirty stores, removals), which the undo does not track.
+
+`init.lua` keeps parsed statements by SQL text (32, least recently used out), each with a
+parameter box its binder reads at run time and a plan cache; `db:prepare` makes one such
+entry of its own. `executor.run` reuses a SELECT's plan while `databases:generation()` is
+unchanged: it moves when a store is dropped, read again or materialized, a definition is
+derived again, at `USE` and at every catalog snapshot (DDL). So plans may hold stores and
+indexes, but nothing computed from a parameter: parameters, `LIMIT` and `OFFSET` are read
+when the plan runs, and `now` per statement.
+
 The catalog is the rows of the system tables (`flatql.tables`, `columns`, `indexes`,
-`index_columns`, `constraints`; `catalog.lua`); a table's definition is derived from them
-(and cached
-until the next DDL), so DDL and the hand-edited `.flatql/*.json` of milestone 6 meet in
-one form. A PRIMARY KEY or UNIQUE constraint is an index row (`origin` `pk` / `u`, type
-`hash`) and a Lua table from the key of its columns to the row; NULLs are not indexed, so
-they never clash.
+`index_columns`, `constraints`, and `settings` for the database's own settings;
+`catalog.lua`); a table's definition is derived from them (and cached until the next
+DDL), so DDL and the hand-edited `.flatql/*.json` of milestone 6 meet in one form. A
+PRIMARY KEY or UNIQUE constraint is an index row (`origin` `pk` / `u`, type `hash`) and a
+Lua table from the key of its columns to the row; NULLs are not indexed, so they never
+clash.
 
 ## Values
 
@@ -476,9 +494,19 @@ Recovery reads only the disk, so it can run again after a crash in the middle:
 | READ UNCOMMITTED | as READ COMMITTED | | |
 | READ COMMITTED | latest committed, per statement | write set | optimistic |
 | **REPEATABLE READ** (default) | each file fixed at its first read | read and write sets | optimistic |
-| SERIALIZABLE (P2) | SHARED lock held to the end | write set | locks (ffi, lfs) |
+| SERIALIZABLE | SHARED lock held to the end | write set | locks (ffi, lfs) |
 
-The level is `opts.isolation_level`; `.flatql/settings.json` and the SQL syntax are P2.
+The level of a transaction is, from the weakest: `.flatql/settings.json`
+(`catalog:setting`), `opts.isolation_level`, `SET SESSION CHARACTERISTICS`, then `SET
+TRANSACTION` / `BEGIN ISOLATION LEVEL` (`executor.take_level`).
+
+SERIALIZABLE follows SQLite's pager: `databases:access(write)`, before each statement,
+takes SHARED at the transaction's first read (then validates the cached stores, as other
+levels do at `begin`) and RESERVED at its first write, without waiting when it already
+holds SHARED (two writers would wait on each other's SHARED); the commit's EXCLUSIVE
+waits for the readers. `BEGIN IMMEDIATE` / `EXCLUSIVE` take RESERVED / EXCLUSIVE at once.
+A read-only handle locks only when the lock file exists; the stdlib backend cannot lock,
+so it reads unlocked and refuses to write.
 A transaction starts with `databases:begin()` (each statement outside one:
 `executor.run`; `db:transaction`): a journal is settled (`commit.settle`), and cached
 stores whose files changed are dropped (all of them when a system table changed).

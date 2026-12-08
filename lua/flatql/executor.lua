@@ -342,7 +342,7 @@ local function run_create_table(session, s)
     local info = dbs.dirs[schema]
     local path = info.single and info.single.path
       or databases.join(info.path, s.name .. "." .. format)
-    if dbs.fs.exists(path) then
+    if dbs.fs.exists(path) and dbs.pending.removes[path] == nil then
       E.raise("ERROR", "the file %s already exists", path)
     end
   end
@@ -518,28 +518,298 @@ local function run_drop_table(session, s)
   return 0
 end
 
----Run one statement. A SELECT returns { names = {...}, rows = { {values}... } }; any
----other statement { changes = n }. A failure undoes the statement and raises.
----@param session table { dbs, realm, journal }
+-- Transactions (vdbe.c OP_AutoCommit, OP_Savepoint) ------------------------------------
+
+-- The isolation level of the next transaction: SET TRANSACTION's (once), else the
+-- session's (SET SESSION CHARACTERISTICS), else nil (the databases' default).
+function M.take_level(session)
+  local level = session.next_isolation
+  session.next_isolation = nil
+  return level or session.session_isolation
+end
+
+-- Whether a db:transaction() is running: its savepoint is a frame SQL cannot end.
+local function in_lua_transaction(session)
+  for _, sp in ipairs(session.savepoints) do
+    if sp.frame then
+      return true
+    end
+  end
+  return false
+end
+
+-- A transaction begins (BEGIN, or SAVEPOINT outside one).
+local function start(session, level, mode)
+  local ok, err = pcall(session.dbs.begin, session.dbs, level, mode)
+  if not ok then
+    session.dbs:finish()
+    error(err, 0)
+  end
+  local journal = session.journal
+  journal.depth = journal.depth + 1
+  session.tx = { mark = journal:mark() }
+end
+
+-- The transaction ends: committed (on a failure everything is undone and the error
+-- raised: the transaction is over either way) or rolled back.
+local function finish(session, keep)
+  local tx = session.tx
+  local journal = session.journal
+  session.tx, session.savepoints = nil, {}
+  journal.depth = journal.depth - 1
+  if keep then
+    local ok, err = pcall(M.commit, session, tx.mark)
+    session.dbs:finish()
+    if not ok then
+      error(err, 0)
+    end
+    journal:release(tx.mark)
+  else
+    journal:rollback(tx.mark)
+    session.dbs:finish()
+  end
+end
+
+-- The savepoint of that name, the latest first, not looking past a db:transaction().
+local function savepoint(session, name)
+  local sps = session.savepoints
+  local key = name:lower()
+  for i = #sps, 1, -1 do
+    if sps[i].frame then
+      break
+    elseif sps[i].name == key then
+      return i
+    end
+  end
+  E.raise("ERROR", "no such savepoint: %s", name)
+end
+
+local function level_of(name)
+  return databases.isolation_level(name)
+end
+
+local CONTROL = {}
+
+function CONTROL.begin(session, s)
+  if session.journal.depth > 0 then
+    E.raise("ERROR", "cannot start a transaction within a transaction")
+  end
+  local level = s.isolation and level_of(s.isolation) or M.take_level(session)
+  start(session, level, s.mode)
+end
+
+function CONTROL.commit(session)
+  if session.journal.depth == 0 then
+    E.raise("ERROR", "cannot commit - no transaction is active")
+  elseif in_lua_transaction(session) then
+    E.raise("ERROR", "cannot commit inside db:transaction()")
+  end
+  finish(session, true)
+end
+
+function CONTROL.rollback(session)
+  if session.journal.depth == 0 then
+    E.raise("ERROR", "cannot rollback - no transaction is active")
+  elseif in_lua_transaction(session) then
+    E.raise("ERROR", "cannot rollback inside db:transaction()")
+  end
+  finish(session, false)
+end
+
+function CONTROL.savepoint(session, s)
+  local starts = session.journal.depth == 0
+  if starts then
+    start(session, M.take_level(session))
+  end
+  local sps = session.savepoints
+  sps[#sps + 1] = { name = s.name:lower(), mark = session.journal:mark(), starts = starts }
+end
+
+function CONTROL.release(session, s)
+  local i = savepoint(session, s.name)
+  local sps = session.savepoints
+  local starts = sps[i].starts
+  for k = #sps, i, -1 do
+    sps[k] = nil
+  end
+  if starts then
+    finish(session, true) -- the savepoint that began the transaction commits it
+  end
+end
+
+function CONTROL.rollback_to(session, s)
+  local i = savepoint(session, s.name)
+  local sps = session.savepoints
+  session.journal:rollback(sps[i].mark)
+  for k = #sps, i + 1, -1 do
+    sps[k] = nil
+  end
+end
+
+function CONTROL.set_isolation(session, s)
+  local level = level_of(s.isolation)
+  if s.scope == "session" then
+    session.session_isolation = level
+  elseif session.journal.depth > 0 then
+    E.raise("ERROR", "SET TRANSACTION sets the next transaction: run it before BEGIN")
+  else
+    session.next_isolation = level
+  end
+end
+
+-- PRAGMA (pragma.c): the ones flatql has; the others are refused.
+local STD_TYPES = { ANY = true, BLOB = true, INT = true, INTEGER = true, REAL = true, TEXT = true }
+local function on(v)
+  local w = tostring(v):lower()
+  return w == "1" or w == "on" or w == "yes" or w == "true"
+end
+
+local function run_pragma(session, s)
+  local dbs = session.dbs
+  local name = s.name:lower()
+  if name == "isolation_level" then
+    if s.value == nil then
+      return { names = { "isolation_level" }, rows = { { dbs.isolation } } }
+    end
+    local level = require("flatql.catalog").SETTINGS.isolation_level(s.value)
+    if not level then
+      E.raise("ERROR", "unknown isolation level %s", tostring(s.value))
+    elseif dbs:readonly_schema("main") then
+      E.raise("READONLY", "attempt to write a readonly database")
+    end
+    session.journal:push(dbs.catalog:set_setting("isolation_level", level))
+    return { changes = 0 }
+  elseif name == "busy_timeout" then
+    if s.value ~= nil then
+      local n = tonumber(s.value)
+      if not n then
+        E.raise("ERROR", "busy_timeout takes a number of milliseconds")
+      end
+      ---@cast n number
+      dbs.busy_timeout = n > 0 and math.floor(n) or 0
+    end
+    return { names = { "timeout" }, rows = { { dbs.busy_timeout or 0 } } }
+  elseif name == "foreign_keys" then
+    if s.value == nil then
+      return { names = { "foreign_keys" }, rows = { { 0 } } }
+    elseif on(s.value) then
+      E.raise("UNSUPPORTED", "foreign keys is not supported yet (phase 3)")
+    end
+    return { changes = 0 }
+  elseif name == "table_info" then
+    local rows = {}
+    local names = { "cid", "name", "type", "notnull", "dflt_value", "pk" }
+    if s.value == nil then
+      return { names = names, rows = rows }
+    end
+    local ok, schema, def = pcall(dbs.find, dbs, s.schema, tostring(s.value))
+    if not ok then
+      if E.is(schema) and not E.is(schema, "ERROR") then
+        error(schema, 0)
+      end
+      return { names = names, rows = rows } -- no such table: no rows, as SQLite
+    end
+    if def.view then
+      def = planner.view_def(session, schema, def) -- pragma.c:1231
+    end
+    for cid, c in ipairs(def.columns) do
+      local ty = c.type or ""
+      if STD_TYPES[ty:upper()] then
+        ty = ty:upper() -- a standard type's name, as SQLite keeps it (build.c:1629)
+      end
+      rows[cid] = {
+        cid - 1,
+        c.name,
+        ty,
+        c.declared_notnull and 1 or 0,
+        c.default_sql or NULL,
+        c.pk or 0,
+      }
+    end
+    return { names = names, rows = rows }
+  elseif name == "table_list" or name == "database_list" then
+    local sql = "SELECT * FROM flatql." .. name
+    if s.schema and name == "table_list" then
+      sql = sql .. " WHERE schema = ?"
+    end
+    local q = require("flatql.parser").parse(sql)[1]
+    local plan = planner.select(session, q, function()
+      return s.schema and (dbs:database(s.schema) or s.schema) or NULL
+    end)
+    return { names = plan.names, rows = plan.run() }
+  end
+  E.raise("UNSUPPORTED", "PRAGMA %s is not supported", s.name)
+end
+
+local WRITES = {
+  insert = true,
+  update = true,
+  delete = true,
+  create_table = true,
+  drop_table = true,
+  create_view = true,
+  drop_view = true,
+}
+
+-- Where a statement's error happened, when the error does not say.
+local function located(res, s)
+  if E.is(res) and not res.line then
+    res.file, res.line, res.col = res.file or "<sql>", s.line, s.col
+  end
+  return res
+end
+
+---Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
+---{...}, rows = { {values}... } }; any other statement { changes = n }. A failure undoes
+---the statement and raises. Outside a transaction (BEGIN, SAVEPOINT, db:transaction) a
+---statement is one, committed when it ends.
+---cache: a table of the statement's own where a SELECT keeps its plan, used again while
+---nothing it depends on changed (Dbs:generation); param must then read the values of
+---each run (a prepared statement's).
+---@param session table { dbs, realm, journal, savepoints }
 ---@param s table a parsed statement
 ---@param param fun(e: table): flatql.Value the value of a parameter
+---@param cache table?
 ---@return table
-function M.run(session, s, param)
+function M.run(session, s, param, cache)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
   session.runs = (session.runs or 0) + 1
+  local k = s.kind
+  local control = CONTROL[k]
+  if control then
+    local ok, res = pcall(control, session, s)
+    if not ok then
+      error(located(res, s), 0)
+    end
+    return { changes = 0 }
+  end
   local journal = session.journal
-  if journal.depth == 0 then
-    session.dbs:begin()
+  local dbs = session.dbs
+  local autocommit = journal.depth == 0
+  if autocommit then
+    local ok, err = pcall(dbs.begin, dbs, M.take_level(session))
+    if not ok then
+      dbs:finish()
+      error(located(err, s), 0)
+    end
   else
-    session.dbs:statement()
+    dbs:statement()
   end
   local mark = journal:mark()
   local ok, res = pcall(function()
-    local k = s.kind
+    dbs:access(WRITES[k] or (k == "pragma" and s.value ~= nil) or false)
     if k == "select" then
-      local plan = planner.select(session, s, param)
+      local plan
+      if cache and cache.plan and cache.gen == dbs:generation() then
+        plan = cache.plan
+      else
+        plan = planner.select(session, s, param)
+        if cache then
+          cache.plan, cache.gen = plan, dbs:generation()
+        end
+      end
       return { names = plan.names, rows = plan.run() }
     elseif k == "insert" then
       return { changes = run_insert(session, s, param) }
@@ -555,28 +825,33 @@ function M.run(session, s, param)
       return { changes = run_create_view(session, s) }
     elseif k == "drop_view" then
       return { changes = run_drop_view(session, s) }
+    elseif k == "pragma" then
+      return run_pragma(session, s)
     elseif k == "use" then
-      session.dbs:use(s.name)
+      dbs:use(s.name)
       return { changes = 0 }
     end
     error("unknown statement " .. tostring(k))
   end)
-  if ok and journal.depth == 0 then
+  if ok and autocommit then
     -- Outside a transaction a statement is one: its changes reach the files now.
-    local cok, cerr = pcall(session.dbs.commit, session.dbs)
+    local cok, cerr = pcall(dbs.commit, dbs)
     if not cok then
-      ok, res = false, cerr
       journal:rollback(mark)
-      pcall(session.dbs.invalidate, session.dbs) -- failing, it is tried again at the next
-      error(res, 0)
+      pcall(dbs.invalidate, dbs) -- failing, it is tried again at the next
+      dbs:finish()
+      error(cerr, 0)
     end
   end
   if not ok then
     journal:rollback(mark)
-    if E.is(res) and not res.line then
-      res.file, res.line, res.col = res.file or "<sql>", s.line, s.col
+    if autocommit then
+      dbs:finish()
     end
-    error(res, 0)
+    error(located(res, s), 0)
+  end
+  if autocommit then
+    dbs:finish()
   end
   journal:release(mark)
   return res

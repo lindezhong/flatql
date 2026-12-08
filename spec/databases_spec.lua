@@ -81,6 +81,39 @@ for _, backend in ipairs(backends) do
       return table.concat({ dir, ... }, "/")
     end
 
+    it("keeps BEGIN's changes off disk until COMMIT, and drops them at ROLLBACK", function()
+      write(p("notes.json"), '[\n  {"id": 1, "t": "a"}\n]\n')
+      local before = read(p("notes.json"))
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("BEGIN; INSERT INTO notes VALUES (2, 'b'); CREATE TABLE u (x)"))
+      assert(db:exec("SAVEPOINT s; DELETE FROM notes; ROLLBACK TO s"))
+      assert.are.same({ "2" }, all(db, "SELECT count(*) FROM notes"))
+      assert.are.equal(before, read(p("notes.json")))
+      assert(db:exec("ROLLBACK"))
+      assert.are.equal(before, read(p("notes.json")))
+      assert.is_nil(io.open(p("u.json")))
+      -- A table dropped and made again in one transaction: the new one is empty.
+      assert(db:exec("BEGIN; DROP TABLE notes; CREATE TABLE notes (k, v)"))
+      assert.are.same({ "0" }, all(db, "SELECT count(*) FROM notes"))
+      assert(db:exec("INSERT INTO notes VALUES ('n', 1); COMMIT"))
+      assert.are.equal('[\n  {"k": "n", "v": 1}\n]\n', read(p("notes.json")))
+      -- close() rolls back what is still open.
+      assert(db:exec("BEGIN; DELETE FROM notes"))
+      db:close()
+      local db2 = assert(flatql.open(dir, opts))
+      assert.are.same({ "n|1" }, all(db2, "SELECT * FROM notes"))
+    end)
+
+    it("plans a prepared SELECT again when its table's file changed", function()
+      write(p("notes.json"), '[\n  {"id": 1, "t": "a"}\n]\n')
+      local db = assert(flatql.open(dir, opts))
+      local st = assert(db:prepare("SELECT t FROM notes WHERE id = ?"))
+      assert.are.equal("a", st:rows({ 1 })().t)
+      write(p("notes.json"), '[\n  {"id": 1, "t": "edited"},\n  {"id": 2, "t": "b"}\n]\n')
+      assert.are.equal("edited", st:rows({ 1 })().t)
+      assert.are.equal("b", st:rows({ 2 })().t)
+    end)
+
     it("reads a directory's tables and writes back only what changed", function()
       write(
         p("notes.json"),
