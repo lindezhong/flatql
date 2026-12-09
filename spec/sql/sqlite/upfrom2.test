@@ -1,0 +1,124 @@
+# Imported once from SQLite 3.54.1, test/upfrom2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 4); 0 statements whose outcome depended on them.
+
+reset
+statement ok
+CREATE TABLE data(x, y, z)
+
+statement ok
+CREATE VIEW t1 AS SELECT * FROM data
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t1_insert INSTEAD OF INSERT ON t1 BEGIN
+  INSERT INTO data VALUES(new.x, new.y, new.z);
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t1_update INSTEAD OF UPDATE ON t1 BEGIN
+  INSERT INTO log VALUES(old.z || '->' || new.z);
+END
+
+statement ok
+CREATE TABLE log(t TEXT)
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1, 'i',   'one')
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(2, 'ii',  'two')
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(3, 'iii', 'three')
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(4, 'iv',  'four')
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+WITH input(k, v) AS (
+    VALUES(3, 'thirty'), (1, 'ten')
+)
+UPDATE t1 SET z=v FROM input WHERE x=k
+
+reset
+statement ok
+CREATE TABLE x1(a, b, c)
+
+statement ok
+CREATE TABLE x2(a, b, c)
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+UPDATE t1 SET a = 1 FROM (
+    SELECT * FROM t1
+)
+
+statement ok
+UPDATE t1 SET a = 1 FROM (
+    SELECT * FROM t1 UNION ALL SELECT * FROM t1
+)
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+INSERT INTO t1(a) VALUES(11),(22),(33),(44),(55)
+
+statement ok
+CREATE VIEW t2(b,c) AS SELECT a, COUNT(*) OVER () FROM t1
+
+statement ok
+CREATE TABLE t3(x,y)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t2r1 INSTEAD OF UPDATE ON t2 BEGIN
+  INSERT INTO t3(x,y) VALUES(new.b,new.c);
+END
+
+query rowsort
+SELECT * FROM t2
+----
+11,5
+22,5
+33,5
+44,5
+55,5
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement ok
+UPDATE t2 SET c=t1.a FROM t1 WHERE t2.b=t1.a
+
+# the trigger on t2 above writes t3 (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t3
+----
+11,11
+22,22
+33,33
+44,44
+55,55

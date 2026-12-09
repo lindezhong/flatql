@@ -32,3 +32,18 @@ SELECT * FROM orders NATURAL JOIN products ORDER BY id;
 -- 2  | 1           | cake    | 1   | 4.25
 -- 3  | 2           | tea     | 5   | 3.5
 -- 4  | 4           | cake    | 3   | 4.25
+
+-- UPDATE ... FROM: each product's price from another table (a CTE here); RETURNING shows
+-- the rows changed.
+WITH new_prices(product, price) AS (VALUES ('tea', 3.75), ('jam', 2.5))
+UPDATE products SET price = n.price FROM new_prices AS n WHERE n.product = products.product
+RETURNING product, price;
+-- product | price
+-- tea     | 3.75
+-- jam     | 2.5
+
+-- DELETE ... ORDER BY ... LIMIT: the largest order only.
+-- (RETURNING comes before ORDER BY.)
+DELETE FROM orders RETURNING id, qty ORDER BY qty DESC LIMIT 1;
+-- id | qty
+-- 3  | 5

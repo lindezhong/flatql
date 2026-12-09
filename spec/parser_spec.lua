@@ -72,6 +72,8 @@ describe("parser", function()
         "REPLACE INTO main.t (a) SELECT 1",
         "UPDATE OR ROLLBACK t SET a = 1",
         "INSERT INTO t AS x (a) VALUES (1) ON CONFLICT (a, b COLLATE nocase DESC) WHERE a > 0 DO UPDATE SET n = excluded.n + x.n WHERE n < 5 ON CONFLICT DO NOTHING RETURNING *",
+        "UPDATE t AS x SET a = u.a FROM u JOIN v USING (k) WHERE u.k = x.k RETURNING a ORDER BY u.a DESC LIMIT 2 OFFSET 1",
+        "DELETE FROM t WHERE a > 0 ORDER BY b LIMIT 1, 2",
         "DELETE FROM t",
         [[CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -228,6 +230,7 @@ describe("parser", function()
         "WITHIN GROUP is not supported yet (phase 3)",
       },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
+      { "DELETE FROM t INDEXED BY i LIMIT 1", "INDEXED BY is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       {
         "CREATE TABLE t (a UNIQUE ON CONFLICT IGNORE)",

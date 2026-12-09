@@ -1,0 +1,28 @@
+# Imported once from SQLite 3.54.1, test/wherelimit3.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_eqp_test 2); 0 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a INT, b INT)
+
+statement ok
+WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<1000)
+  INSERT INTO t1 SELECT n, n FROM c
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t1a ON t1(a)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t1b ON t1(b)
+
+# ANALYZE: not yet
+skipif flatql
+statement ok
+ANALYZE

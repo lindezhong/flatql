@@ -18,10 +18,12 @@
 --     rows? | select? | default_values, upsert?, returning? }
 --     alg: "rollback" | "abort" | "fail" | "ignore" | "replace" (OR ..., REPLACE INTO)
 --     upsert: { { target? = order terms, target_where?, set? (nil: DO NOTHING), where? } }
---   { kind = "update", alg?, schema?, table, alias?, set = { { column, expr } }, where?,
---     returning? }
---   { kind = "delete", schema?, table, alias?, where?, returning? }
---     returning: result columns as a SELECT's
+--   { kind = "update", alg?, schema?, table, alias?, set = { { column, expr } }, from?,
+--     where?, returning?, order_by?, limit?, offset? }
+--   { kind = "delete", schema?, table, alias?, where?, returning?, order_by?, limit?,
+--     offset? }
+--     returning: result columns as a SELECT's; from, order_by, limit, offset: as a
+--     SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
 --     unique, checks, using?, with }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
@@ -829,6 +831,25 @@ function M.parse(sql, file)
     return cols
   end
 
+  -- [ORDER BY terms] [LIMIT n [OFFSET m | , m]] (parse.y orderby_opt limit_opt): of a
+  -- SELECT, and of an UPDATE or DELETE (SQLITE_ENABLE_UPDATE_DELETE_LIMIT).
+  local function order_limit(s)
+    if accept_kw("ORDER") then
+      expect_kw("BY")
+      s.order_by = order_terms()
+    end
+    if accept_kw("LIMIT") then
+      local a = parse_expr()
+      if accept_kw("OFFSET") then
+        s.limit, s.offset = a, parse_expr()
+      elseif accept_op(",") then
+        s.offset, s.limit = a, parse_expr() -- LIMIT x, y is LIMIT y OFFSET x
+      else
+        s.limit = a
+      end
+    end
+  end
+
   -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
   local function select_core()
     local start = peek()
@@ -953,20 +974,7 @@ function M.parse(sql, file)
     if last.values then
       return s
     end
-    if accept_kw("ORDER") then
-      expect_kw("BY")
-      s.order_by = order_terms()
-    end
-    if accept_kw("LIMIT") then
-      local a = parse_expr()
-      if accept_kw("OFFSET") then
-        s.limit, s.offset = a, parse_expr()
-      elseif accept_op(",") then
-        s.offset, s.limit = a, parse_expr() -- LIMIT x, y is LIMIT y OFFSET x
-      else
-        s.limit = a
-      end
-    end
+    order_limit(s)
     local t = peek()
     if is_kw("UNION") or is_kw("INTERSECT") or is_kw("EXCEPT") then
       local op = t.value .. (t.value == "UNION" and is_kw("ALL", 1) and " ALL" or "")
@@ -996,7 +1004,7 @@ function M.parse(sql, file)
     local set = {}
     repeat
       if is_op("(") then
-        later(peek(), "SET (columns) = (values)", 2)
+        later(peek(), "SET (columns) = (values)", 3)
       end
       local column = name(true)
       expect_op("=")
@@ -1108,10 +1116,13 @@ function M.parse(sql, file)
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
+    if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
+      later(peek(), "INDEXED BY", 3)
+    end
     expect_kw("SET")
     s.set = set_list()
-    if is_kw("FROM") then
-      later(peek(), "UPDATE ... FROM", 3)
+    if accept_kw("FROM") then
+      s.from = from_list()
     end
     if accept_kw("WHERE") then
       s.where = parse_expr()
@@ -1119,9 +1130,7 @@ function M.parse(sql, file)
     if accept_kw("RETURNING") then
       s.returning = result_columns()
     end
-    if is_kw("ORDER") or is_kw("LIMIT") then
-      later(peek(), "UPDATE ... ORDER BY / LIMIT", 3)
-    end
+    order_limit(s)
     return s
   end
 
@@ -1133,15 +1142,16 @@ function M.parse(sql, file)
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
+    if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
+      later(peek(), "INDEXED BY", 3)
+    end
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
     if accept_kw("RETURNING") then
       s.returning = result_columns()
     end
-    if is_kw("ORDER") or is_kw("LIMIT") then
-      later(peek(), "DELETE ... ORDER BY / LIMIT", 3)
-    end
+    order_limit(s)
     return s
   end
 
@@ -1963,6 +1973,56 @@ function M.dump_inline(s)
   return (M.dump(s):gsub("\n%s*", " "))
 end
 
+-- The FROM clause of a SELECT or an UPDATE.
+local function dump_from(s, add)
+  for _, f in ipairs(s.from or {}) do
+    local parts = { f.join and ("(join " .. (f.join == "," and "comma" or f.join)) or "(from" }
+    if f.natural then
+      parts[#parts + 1] = "natural"
+    end
+    parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    if f.alias then
+      parts[#parts + 1] = "as " .. f.alias
+    end
+    if f.on then
+      parts[#parts + 1] = "(on " .. dump_expr(f.on) .. ")"
+    end
+    if f.using then
+      parts[#parts + 1] = "(using " .. table.concat(f.using, " ") .. ")"
+    end
+    add("%s)", table.concat(parts, " "))
+  end
+end
+
+-- ORDER BY, LIMIT and OFFSET of a SELECT, an UPDATE or a DELETE.
+local function dump_order_limit(s, add)
+  for _, o in ipairs(s.order_by or {}) do
+    add(
+      "(order-by %s%s%s)",
+      dump_expr(o.expr),
+      o.desc == nil and "" or (o.desc and " desc" or " asc"),
+      o.nulls and (" nulls-" .. o.nulls) or ""
+    )
+  end
+  if s.limit then
+    add("(limit %s)", dump_expr(s.limit))
+  end
+  if s.offset then
+    add("(offset %s)", dump_expr(s.offset))
+  end
+end
+
+-- RETURNING of an INSERT, an UPDATE or a DELETE.
+local function dump_returning(s, add)
+  for _, c in ipairs(s.returning or {}) do
+    if c.star then
+      add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
+    else
+      add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
+    end
+  end
+end
+
 ---A statement as an S-expression, one clause per line (the parser's golden files).
 ---@param s table
 ---@return string
@@ -1984,23 +2044,7 @@ function M.dump(s)
         add("(column %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
       end
     end
-    for _, f in ipairs(s.from or {}) do
-      local parts = { f.join and ("(join " .. (f.join == "," and "comma" or f.join)) or "(from" }
-      if f.natural then
-        parts[#parts + 1] = "natural"
-      end
-      parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
-      if f.alias then
-        parts[#parts + 1] = "as " .. f.alias
-      end
-      if f.on then
-        parts[#parts + 1] = "(on " .. dump_expr(f.on) .. ")"
-      end
-      if f.using then
-        parts[#parts + 1] = "(using " .. table.concat(f.using, " ") .. ")"
-      end
-      add("%s)", table.concat(parts, " "))
-    end
+    dump_from(s, add)
     if s.where then
       add("(where %s)", dump_expr(s.where))
     end
@@ -2016,20 +2060,7 @@ function M.dump(s)
     for _, c in ipairs(s.compound or {}) do
       add("(%s %s)", (c.op:gsub(" ", "-")), M.dump_inline(c.select))
     end
-    for _, o in ipairs(s.order_by or {}) do
-      add(
-        "(order-by %s%s%s)",
-        dump_expr(o.expr),
-        o.desc == nil and "" or (o.desc and " desc" or " asc"),
-        o.nulls and (" nulls-" .. o.nulls) or ""
-      )
-    end
-    if s.limit then
-      add("(limit %s)", dump_expr(s.limit))
-    end
-    if s.offset then
-      add("(offset %s)", dump_expr(s.offset))
-    end
+    dump_order_limit(s, add)
   elseif k == "insert" then
     lines[1] = "(insert "
       .. (s.alg and ("or-" .. s.alg .. " ") or "")
@@ -2075,13 +2106,7 @@ function M.dump(s)
       end
       add("%s)", table.concat(parts, " "))
     end
-    for _, c in ipairs(s.returning or {}) do
-      if c.star then
-        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
-      else
-        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
-      end
-    end
+    dump_returning(s, add)
   elseif k == "update" then
     lines[1] = "(update "
       .. (s.alg and ("or-" .. s.alg .. " ") or "")
@@ -2090,28 +2115,19 @@ function M.dump(s)
     for _, a in ipairs(s.set) do
       add("(set %s %s)", a.column, dump_expr(a.expr))
     end
+    dump_from(s, add)
     if s.where then
       add("(where %s)", dump_expr(s.where))
     end
-    for _, c in ipairs(s.returning or {}) do
-      if c.star then
-        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
-      else
-        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
-      end
-    end
+    dump_returning(s, add)
+    dump_order_limit(s, add)
   elseif k == "delete" then
     lines[1] = "(delete " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
     if s.where then
       add("(where %s)", dump_expr(s.where))
     end
-    for _, c in ipairs(s.returning or {}) do
-      if c.star then
-        add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
-      else
-        add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
-      end
-    end
+    dump_returning(s, add)
+    dump_order_limit(s, add)
   elseif k == "create_table" then
     lines[1] = ("(create-table%s%s %s"):format(
       s.temp and " temp" or "",

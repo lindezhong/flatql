@@ -1,0 +1,387 @@
+# Imported once from SQLite 3.54.1, test/upfrom1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 2); 0 statements whose outcome depended on them.
+
+statement ok
+DROP TABLE IF EXISTS t2
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(a INTEGER PRIMARY KEY, b INTEGER, c INTEGER) WITHOUT ROWID
+
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE t2(a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)
+
+statement ok
+INSERT INTO t2 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(7, 8, 9)
+
+statement ok
+DROP TABLE IF EXISTS chng
+
+statement ok
+CREATE TABLE chng(a INTEGER, b INTEGER, c INTEGER)
+
+statement ok
+INSERT INTO chng VALUES(1, 100, 1000)
+
+statement ok
+INSERT INTO chng VALUES(7, 700, 7000)
+
+query rowsort
+SELECT * FROM t2
+----
+1,2,3
+4,5,6
+7,8,9
+
+statement ok
+UPDATE t2 SET b = chng.b, c = chng.c FROM chng WHERE chng.a = t2.a
+
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,100,1000
+4,5,6
+7,700,7000
+
+statement ok
+DELETE FROM t2
+
+statement ok
+INSERT INTO t2 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(7, 8, 9)
+
+# SET (columns) = (values): not yet
+skipif flatql
+statement ok
+UPDATE t2 SET (b, c) = (SELECT b, c FROM chng WHERE a=t2.a)
+  WHERE a IN (SELECT a FROM chng)
+
+# the same, a column at a time
+onlyif flatql
+statement ok
+UPDATE t2 SET b = (SELECT b FROM chng WHERE a=t2.a), c = (SELECT c FROM chng WHERE a=t2.a)
+  WHERE a IN (SELECT a FROM chng)
+
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,100,1000
+4,5,6
+7,700,7000
+
+statement ok
+DROP TABLE IF EXISTS t3
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t3(a INTEGER PRIMARY KEY, b INTEGER, c TEXT) WITHOUT ROWID
+
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE t3(a INTEGER PRIMARY KEY, b INTEGER, c TEXT)
+
+statement ok
+INSERT INTO t3 VALUES(1, 1, 'one')
+
+statement ok
+INSERT INTO t3 VALUES(2, 2, 'two')
+
+statement ok
+INSERT INTO t3 VALUES(3, 3, 'three')
+
+statement ok
+DROP TABLE IF EXISTS t4
+
+statement ok
+CREATE TABLE t4(x TEXT)
+
+statement ok
+INSERT INTO t4 VALUES('five')
+
+query
+SELECT * FROM t3 ORDER BY a
+----
+1,1,'one'
+2,2,'two'
+3,3,'three'
+
+statement ok
+UPDATE t3 SET c=x FROM t4
+
+query
+SELECT * FROM t3 ORDER BY a
+----
+1,1,'five'
+2,2,'five'
+3,3,'five'
+
+statement ok
+DROP TABLE IF EXISTS t2
+
+statement ok
+CREATE TABLE t2(a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)
+
+statement ok
+INSERT INTO t2 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(7, 8, 9)
+
+statement ok
+DROP TABLE IF EXISTS chng
+
+statement ok
+CREATE TABLE chng(a INTEGER, b INTEGER, c INTEGER)
+
+statement ok
+INSERT INTO chng VALUES(1, 100, 1000)
+
+statement ok
+INSERT INTO chng VALUES(7, 700, 7000)
+
+query rowsort
+SELECT * FROM t2
+----
+1,2,3
+4,5,6
+7,8,9
+
+statement ok
+UPDATE t2 SET b = chng.b, c = chng.c FROM chng WHERE chng.a = t2.a
+
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,100,1000
+4,5,6
+7,700,7000
+
+statement ok
+DELETE FROM t2
+
+statement ok
+INSERT INTO t2 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(7, 8, 9)
+
+# SET (columns) = (values): not yet
+skipif flatql
+statement ok
+UPDATE t2 SET (b, c) = (SELECT b, c FROM chng WHERE a=t2.a)
+  WHERE a IN (SELECT a FROM chng)
+
+# the same, a column at a time
+onlyif flatql
+statement ok
+UPDATE t2 SET b = (SELECT b FROM chng WHERE a=t2.a), c = (SELECT c FROM chng WHERE a=t2.a)
+  WHERE a IN (SELECT a FROM chng)
+
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,100,1000
+4,5,6
+7,700,7000
+
+statement ok
+DROP TABLE IF EXISTS t3
+
+statement ok
+CREATE TABLE t3(a INTEGER PRIMARY KEY, b INTEGER, c TEXT)
+
+statement ok
+INSERT INTO t3 VALUES(1, 1, 'one')
+
+statement ok
+INSERT INTO t3 VALUES(2, 2, 'two')
+
+statement ok
+INSERT INTO t3 VALUES(3, 3, 'three')
+
+statement ok
+DROP TABLE IF EXISTS t4
+
+statement ok
+CREATE TABLE t4(x TEXT)
+
+statement ok
+INSERT INTO t4 VALUES('five')
+
+query
+SELECT * FROM t3 ORDER BY a
+----
+1,1,'one'
+2,2,'two'
+3,3,'three'
+
+statement ok
+UPDATE t3 SET c=x FROM t4
+
+query
+SELECT * FROM t3 ORDER BY a
+----
+1,1,'five'
+2,2,'five'
+3,3,'five'
+
+statement ok
+DROP TABLE IF EXISTS t5
+
+statement ok
+DROP TABLE IF EXISTS m1
+
+statement ok
+DROP TABLE IF EXISTS m2
+
+statement ok
+CREATE TABLE t5(a INTEGER PRIMARY KEY, b TEXT, c TEXT)
+
+statement ok
+CREATE TABLE m1(x INTEGER PRIMARY KEY, y TEXT)
+
+statement ok
+CREATE TABLE m2(u INTEGER PRIMARY KEY, v TEXT)
+
+statement ok
+INSERT INTO t5 VALUES(1, 'one', 'ONE')
+
+statement ok
+INSERT INTO t5 VALUES(2, 'two', 'TWO')
+
+statement ok
+INSERT INTO t5 VALUES(3, 'three', 'THREE')
+
+statement ok
+INSERT INTO t5 VALUES(4, 'four', 'FOUR')
+
+statement ok
+INSERT INTO m1 VALUES(1, 'i')
+
+statement ok
+INSERT INTO m1 VALUES(2, 'ii')
+
+statement ok
+INSERT INTO m1 VALUES(3, 'iii')
+
+statement ok
+INSERT INTO m2 VALUES(1, 'I')
+
+statement ok
+INSERT INTO m2 VALUES(3, 'II')
+
+statement ok
+INSERT INTO m2 VALUES(4, 'III')
+
+statement ok
+UPDATE t5 SET b=y, c=v FROM m1 LEFT JOIN m2 ON (x=u) WHERE x=a
+
+query
+SELECT * FROM t5 ORDER BY a
+----
+1,'i','I'
+2,'ii',NULL
+3,'iii','II'
+4,'four','FOUR'
+
+reset
+statement ok
+CREATE TABLE t0(a)
+
+statement ok
+CREATE TABLE t1(b)
+
+statement ok
+UPDATE t1 SET b=sum(a) FROM t0
+
+query rowsort
+SELECT * FROM t0, t1
+----
+
+reset
+statement ok
+CREATE TABLE t1(x INT)
+
+statement ok
+INSERT INTO t1 VALUES(1)
+
+statement ok
+CREATE TABLE t2(y INT)
+
+statement ok
+INSERT INTO t2 VALUES(2)
+
+statement ok
+WITH t1 AS (SELECT y+100 AS x FROM t2)
+  UPDATE t1 SET x=(SELECT x FROM t1)
+
+query rowsort
+SELECT x, y FROM t1, t2
+----
+102,2
+
+statement ok
+WITH t1 AS (SELECT y+100 AS x FROM t2)
+  UPDATE t1 SET x=x+y FROM t2
+
+query rowsort
+SELECT x, y FROM t1, t2
+----
+104,2
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+INSERT INTO t1(a) VALUES(5)
+
+statement ok
+CREATE VIEW t2 AS SELECT a FROM t1 UNION ALL SELECT a FROM t1
+
+statement ok
+CREATE TABLE t3(b,c)
+
+statement ok
+INSERT INTO t3(b,c) VALUES(1,2)
+
+# SET (columns) = (values): not yet
+skipif flatql
+statement ok
+UPDATE t3 SET (c,b) = (SELECT 3,4) FROM t1, t2
+
+# the same, a column at a time
+onlyif flatql
+statement ok
+UPDATE t3 SET c = 3, b = 4 FROM t1, t2
+
+query rowsort
+SELECT * FROM t3
+----
+4,3

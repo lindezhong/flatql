@@ -86,6 +86,22 @@
   (on-conflict ((col a) (collate (col b) nocase) desc) (where (> (col a) 0)) (do-update (set n (+ (col excluded.n) (col x.n))) (where (< (col n) 5))))
   (on-conflict (do-nothing))
   (returning (*)))
+-- UPDATE t AS x SET a = u.a FROM u JOIN v USING (k) WHERE u.k = x.k RETURNING a ORDER BY u.a DESC LIMIT 2 OFFSET 1
+(update t as x
+  (set a (col u.a))
+  (from u)
+  (join inner v (using k))
+  (where (= (col u.k) (col x.k)))
+  (returning (col a))
+  (order-by (col u.a) desc)
+  (limit 2)
+  (offset 1))
+-- DELETE FROM t WHERE a > 0 ORDER BY b LIMIT 1, 2
+(delete t
+  (where (> (col a) 0))
+  (order-by (col b))
+  (limit 2)
+  (offset 1))
 -- DELETE FROM t
 (delete t)
 -- CREATE TABLE IF NOT EXISTS notes (             id INTEGER PRIMARY KEY AUTOINCREMENT,             title TEXT NOT NULL,             done BOOLEAN DEFAULT false,             score REAL DEFAULT -1.5,             price DECIMAL(10, 2) DEFAULT (0 + 1),             tag VARCHAR(20) COLLATE nocase UNIQUE,             CONSTRAINT k UNIQUE (title, tag DESC)           ) USING csv WITH (delimiter = ';', header = 1)

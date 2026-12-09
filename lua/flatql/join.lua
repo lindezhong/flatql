@@ -296,6 +296,7 @@ function M.plan(cx, where, using)
       add(e)
     end
   end
+  cx.in_on = true -- an UPDATE's target is not seen (planner lookup_name)
   for j = 2, n do
     local sc = scopes[j]
     local list = {}
@@ -309,6 +310,7 @@ function M.plan(cx, where, using)
       add(e, (sc.left or sc.right or has_right) and j or nil)
     end
   end
+  cx.in_on = nil
 
   -- The plan of one order.
   local function build(order)

@@ -1,0 +1,270 @@
+# Imported once from SQLite 3.54.1, test/upfrom4.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 2); 0 statements whose outcome depended on them.
+
+statement ok
+DROP TABLE IF EXISTS t5
+
+statement ok
+DROP TABLE IF EXISTS m1
+
+statement ok
+DROP TABLE IF EXISTS m2
+
+statement ok
+CREATE TABLE t5(a INTEGER PRIMARY KEY, b TEXT, c TEXT)
+
+statement ok
+CREATE TABLE m1(x INTEGER PRIMARY KEY, y TEXT)
+
+statement ok
+CREATE TABLE m2(u INTEGER PRIMARY KEY, v TEXT)
+
+statement ok
+INSERT INTO t5 VALUES(1, 'one', 'ONE')
+
+statement ok
+INSERT INTO t5 VALUES(2, 'two', 'TWO')
+
+statement ok
+INSERT INTO t5 VALUES(3, 'three', 'THREE')
+
+statement ok
+INSERT INTO t5 VALUES(4, 'four', 'FOUR')
+
+statement ok
+INSERT INTO m1 VALUES(1, 'i')
+
+statement ok
+INSERT INTO m1 VALUES(2, 'ii')
+
+statement ok
+INSERT INTO m1 VALUES(3, 'iii')
+
+statement ok
+INSERT INTO m2 VALUES(1, 'I')
+
+statement ok
+INSERT INTO m2 VALUES(3, 'II')
+
+statement ok
+INSERT INTO m2 VALUES(4, 'III')
+
+query rowsort
+SELECT * FROM t5
+----
+1,'one','ONE'
+2,'two','TWO'
+3,'three','THREE'
+4,'four','FOUR'
+
+statement ok
+BEGIN
+
+statement ok
+UPDATE t5 SET b=y, c=v FROM m1 LEFT JOIN m2 ON (x=u) WHERE x=a
+
+query
+SELECT * FROM t5 ORDER BY a
+----
+1,'i','I'
+2,'ii',NULL
+3,'iii','II'
+4,'four','FOUR'
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+UPDATE t5 SET b=y, c=v FROM m2 RIGHT JOIN m1 ON (x=u) WHERE x=a
+
+query
+SELECT * FROM t5 ORDER BY a
+----
+1,'i','I'
+2,'ii',NULL
+3,'iii','II'
+4,'four','FOUR'
+
+statement ok
+ROLLBACK
+
+reset
+statement ok
+CREATE TABLE t1(a INT PRIMARY KEY, b INT, c INT)
+
+statement ok
+INSERT INTO t1(a) VALUES(1),(2),(8),(19)
+
+statement ok
+CREATE TABLE c1(x INTEGER PRIMARY KEY, b INT)
+
+statement ok
+INSERT INTO c1(x,b) VALUES(1,1),(8,8),(17,17),(NULL,NULL)
+
+statement ok
+CREATE TABLE c2(x INT,c INT)
+
+statement ok
+INSERT INTO c2(x,c) VALUES(2,2),(8,8),(NULL,NULL)
+
+statement ok
+CREATE TABLE dual(dummy TEXT)
+
+statement ok
+INSERT INTO dual VALUES('X')
+
+statement ok
+BEGIN
+
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,NULL,NULL
+2,NULL,NULL
+8,NULL,NULL
+19,NULL,NULL
+
+statement ok
+UPDATE t1 SET b=c1.b, c=c2.c
+  FROM dual, c1 NATURAL RIGHT JOIN c2
+ WHERE x=a
+
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,NULL,NULL
+2,NULL,2
+8,8,8
+19,NULL,NULL
+
+statement ok
+ROLLBACK
+
+statement ok
+CREATE TABLE t2(x)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER AFTER INSERT ON t2 BEGIN
+  UPDATE t1 SET b=c1.b, c=c2.c
+    FROM dual, c1 NATURAL RIGHT JOIN c2
+   WHERE x=a;
+END
+
+statement ok
+BEGIN
+
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,NULL,NULL
+2,NULL,NULL
+8,NULL,NULL
+19,NULL,NULL
+
+statement ok
+INSERT INTO t2(x) VALUES(1)
+
+# the trigger on t2 above updates t1 (triggers: not supported)
+skipif flatql
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,NULL,NULL
+2,NULL,2
+8,8,8
+19,NULL,NULL
+
+statement ok
+ROLLBACK
+
+reset
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(x,y,z PRIMARY KEY) WITHOUT ROWID
+
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE t2(x,y,z PRIMARY KEY)
+
+statement ok
+INSERT INTO t2 VALUES(89,-89,6)
+
+statement ok
+CREATE TABLE t1(a INT,b TEXT,c TEXT,d REAL) STRICT
+
+statement ok
+INSERT INTO t1 VALUES(1,'xyz','def',4.5)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t1tr BEFORE UPDATE ON t1 BEGIN
+  INSERT INTO t1(a,b) VALUES(1000,'uvw');
+  UPDATE t1 SET b=NULL FROM (SELECT CAST(a AS varchar) FROM t1 ORDER BY b) NATURAL LEFT FULL JOIN t1 AS text;
+END
+
+# bitwise operators: not yet
+skipif flatql
+statement ok
+UPDATE t1 SET b=b|100
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,'100','def',4.5
+1000,NULL,NULL,NULL
+
+reset
+statement ok
+CREATE TABLE t1(abc INT, def INT)
+
+statement ok
+INSERT INTO t1 VALUES(0,0)
+
+statement ok
+INSERT INTO t1 VALUES(0,0)
+
+statement ok
+INSERT INTO t1 VALUES(0,0)
+
+statement ok
+CREATE TABLE dual(dummy TEXT)
+
+statement ok
+INSERT INTO dual(dummy) VALUES('X')
+
+# SET (columns) = (values): not yet
+skipif flatql
+statement ok
+UPDATE t1
+  SET (abc, def)=(SELECT  x, 123)
+  FROM dual LEFT JOIN (SELECT 789 AS 'x' FROM dual) AS d2
+  LIMIT 2
+
+# the same, a column at a time
+onlyif flatql
+statement ok
+UPDATE t1
+  SET abc = (SELECT x), def = 123
+  FROM dual LEFT JOIN (SELECT 789 AS 'x' FROM dual) AS d2
+  LIMIT 2
+
+query rowsort
+SELECT * FROM t1
+----
+0,0
+789,123
+789,123

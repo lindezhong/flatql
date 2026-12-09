@@ -182,7 +182,7 @@ local function writer(session, def, st, alg, upsert)
     w.order = st.check_order
   end
   w.rowid_ix = def.rowid and st.idx[1] or nil
-  w.gone, w.posof, w.upsert = nil, nil, upsert -- gone: the rows REPLACE deleted
+  w.gone, w.posof, w.upsert, w.vals = nil, nil, upsert, nil -- gone: rows REPLACE deleted
   return w
 end
 
@@ -639,7 +639,102 @@ local function selected(session, s, def, st, schema, param)
     end
 end
 
--- An UPDATE's row changed by its SET (w.sets), each reading the row as it was.
+-- UPDATE ... FROM, and the ORDER BY / LIMIT of an UPDATE or a DELETE, as SQLite runs them
+-- (update.c updateFromSelect, delete.c sqlite3LimitWhere): a SELECT picks the rows to
+-- change, SELECT pos, set... FROM from..., t WHERE ... [GROUP BY pos] [ORDER BY ...]
+-- [LIMIT ...], where pos is a row's rowid (its INTEGER PRIMARY KEY, else its position in
+-- the table: a column of the target that no name reaches) and set... the SET values with
+-- FROM (computed over the join). FROM's
+-- tables are joined first, the target after them (parse.y:1025 makes a FROM of several
+-- tables a subquery: its RIGHT JOIN does not reach the target). A row
+-- the join gives twice takes its last (SQLite's temporary table keeps a rowid's last
+-- write; which one is arbitrary in SQLite); with LIMIT, GROUP BY pos makes one of each
+-- (that query's bare columns). Gives the rows in the table's order and, with FROM, a map
+-- from each to its SELECT row.
+local function picked(session, s, def, st, schema, param)
+  if s.order_by and not s.limit then
+    E.raise("ERROR", "ORDER BY without LIMIT on %s", s.kind:upper())
+  end
+  local n = #def.columns
+  local columns = {}
+  for i, c in ipairs(def.columns) do
+    columns[i] = c
+  end
+  columns[n + 1] = { name = "" }
+  local tdef = setmetatable({ columns = columns }, { __index = def })
+  local rowid = def.rowid
+  local rows = {}
+  for i, r in ipairs(st.rows) do
+    local c = {}
+    for k = 1, n do
+      c[k] = r[k]
+    end
+    c[n + 1] = rowid and r[rowid] or i
+    rows[i] = c
+  end
+  local from = {}
+  for i, f in ipairs(s.from or {}) do
+    from[i] = f
+  end
+  from[#from + 1] = {
+    given = { def = tdef, store = { idx = {}, rows = rows }, schema = schema },
+    name = def.name,
+    alias = s.alias,
+    join = s.from and "," or nil,
+  }
+  local pos = { kind = "colref", src = #from, cid = n + 1 }
+  local cols = { { expr = pos } }
+  for i, a in ipairs(s.from and s.set or {}) do
+    cols[i + 1] = { expr = a.expr }
+  end
+  local q = {
+    kind = "select",
+    columns = cols,
+    from = from,
+    where = s.where,
+    group_by = s.from and s.limit and { pos } or nil,
+    order_by = s.order_by,
+    limit = s.limit,
+    offset = s.offset,
+  }
+  local plan = planner.select(session, q, param)
+  for _, o in ipairs(not s.from and s.order_by or {}) do
+    -- Not an aggregate query: the ORDER BY's aggregate has no value (expr.c:5454).
+    local agg = planner.has_agg(o.expr, session.realm)
+    if agg then
+      E.raise("ERROR", "misuse of aggregate: %s()", agg.name)
+    end
+  end
+  -- select.c:7832 (SF_UFSrcCheck): the target may not be in FROM again under its name.
+  for _, f in ipairs(s.from or {}) do
+    if
+      not f.select
+      and (f.alias or ""):lower() == (s.alias or ""):lower()
+      and not (not f.schema and planner.find_cte(session, f.name))
+      and select(2, session.dbs:find(f.schema, f.name)) == def
+    then
+      E.raise("ERROR", "target object/alias may not appear in FROM clause: %s", s.alias or def.name)
+    end
+  end
+  local by_pos = {}
+  for _, r in ipairs(plan.run()) do
+    by_pos[r[1]] = r
+  end
+  local olds, vals = {}, s.from and {} or nil
+  for i, row in ipairs(st.rows) do
+    local r = by_pos[rowid and row[rowid] or i]
+    if r then
+      olds[#olds + 1] = row
+      if vals then
+        vals[row] = r
+      end
+    end
+  end
+  return olds, vals
+end
+
+-- An UPDATE's row changed by its SET (w.sets), each reading the row as it was; with FROM,
+-- the values picked computed (w.vals).
 local function update_values(w, old)
   if w.gone and w.gone[old] then
     return
@@ -649,8 +744,13 @@ local function update_values(w, old)
   for i = 1, #old do
     new[i] = old[i]
   end
-  for _, a in ipairs(sets) do
-    new[a.cid] = a.x.f(old)
+  local v = w.vals and w.vals[old]
+  for i, a in ipairs(sets) do
+    if v then
+      new[a.cid] = v[i + 1]
+    else
+      new[a.cid] = a.x.f(old)
+    end
   end
   for _, a in ipairs(sets) do
     new[a.cid] = store_value(def, a.cid, new[a.cid], session)
@@ -663,33 +763,57 @@ end
 local function run_update(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   writable(session, schema, def, st)
-  local cx, match = selected(session, s, def, st, schema, param)
-  cx.clause = "set"
   local sets = {}
   for i, a in ipairs(s.set) do
     local cid = def.by_name[a.column:lower()]
     if not cid then
       E.raise("ERROR", "no such column: %s", a.column)
     end
-    sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
+    sets[i] = { cid = cid }
+  end
+  -- The rows to change found first (a REPLACE may delete some of them on the way).
+  local olds, vals = {}, nil
+  local cx
+  if s.from or s.limit or s.order_by then
+    olds, vals = picked(session, s, def, st, schema, param)
+    cx =
+      planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+  else
+    local match
+    cx, match = selected(session, s, def, st, schema, param)
+    for _, row in ipairs(st.rows) do
+      if match(row) then
+        olds[#olds + 1] = row
+      end
+    end
+  end
+  if not s.from then
+    cx.clause = "set"
+    for i, a in ipairs(s.set) do
+      sets[i].x = planner.compile(a.expr, cx)
+    end
   end
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
-  -- The rows to change found first (a REPLACE may delete some of them on the way).
-  local olds = {}
-  for _, row in ipairs(st.rows) do
-    if match(row) then
-      olds[#olds + 1] = row
-    end
-  end
-  w.sets = sets
+  w.sets, w.vals = sets, vals
   return result(each_row(w, olds, update_values, ret, out), ret, out)
 end
 
 local function run_delete(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   writable(session, schema, def, st)
-  local _, match = selected(session, s, def, st, schema, param)
+  local match
+  if s.limit or s.order_by then
+    local set = {}
+    for _, row in ipairs((picked(session, s, def, st, schema, param))) do
+      set[row] = true
+    end
+    match = function(row)
+      return set[row] == true
+    end
+  else
+    match = select(2, selected(session, s, def, st, schema, param))
+  end
   local ret, out = returning(session, s, def, schema, st, param)
   local old, kept, removed = st.rows, {}, {}
   for _, row in ipairs(old) do

@@ -202,17 +202,25 @@ tools() {
   tool lua-language-server "$LUALS_VERSION" "$luals_url" "$luals_sha" bin/lua-language-server
 }
 
-# SQLite's command line, for `make golden` only: the amalgamation compiled as it is.
+# SQLite's command line, for `make golden` only: the amalgamation (sqlite3.c, shell.c)
+# generated from the canonical source with UPDATE / DELETE ... ORDER BY / LIMIT
+# (--update-limit regenerates the parser; the build's scripts run in its bundled jimsh, no
+# tclsh needed), then compiled as the plain amalgamation is: none of the options the
+# source's own CLI build adds (DQS=0, math functions, FTS, ...), which change results.
 sqlite() {
-  stamped sqlite "$SQLITE_VERSION" && return 0
+  stamped sqlite "$SQLITE_VERSION+update-limit" && return 0
   say "build sqlite $SQLITE_VERSION"
   src=$(builddir sqlite)
   unzip -q -o "$(fetch "$SQLITE_URL" "$SQLITE_SHA256")" -d "$src"
-  dir=$(find "$src" -maxdepth 1 -type d -name 'sqlite-amalgamation-*' | head -n 1)
+  dir=$(find "$src" -maxdepth 1 -type d -name 'sqlite-src-*' | head -n 1)
   mkdir -p "$DEPS/sqlite"
-  (cd "$dir" && cc -O1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION shell.c sqlite3.c \
-    -lm -o "$DEPS/sqlite/sqlite3") >"$src.log" 2>&1 || fail "sqlite: build failed, see $src.log"
-  stamp sqlite "$SQLITE_VERSION"
+  (cd "$dir" &&
+    ./configure --update-limit --disable-tcl --disable-shared &&
+    make sqlite3.c shell.c &&
+    cc -O1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+      -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT shell.c sqlite3.c -lm -o "$DEPS/sqlite/sqlite3") \
+    >"$src.log" 2>&1 || fail "sqlite: build failed, see $src.log"
+  stamp sqlite "$SQLITE_VERSION+update-limit"
 }
 
 # sqllogictest's test files (make slt): only test/ is kept, in deps/slt/test/.

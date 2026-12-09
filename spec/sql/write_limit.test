@@ -1,0 +1,323 @@
+# UPDATE / DELETE ... ORDER BY / LIMIT (SQLite's SQLITE_ENABLE_UPDATE_DELETE_LIMIT; more in
+# sqlite/wherelimit*.test, whose TCL tests these follow).
+
+statement ok
+create table t1(x int, y int)
+
+statement ok
+insert into t1 with recursive c(i) as (select 0 union all select i + 1 from c where i < 24) select i / 5 + 1, i % 5 + 1 from c
+
+# Errors: ORDER BY needs a LIMIT, OFFSET needs a LIMIT, LIMIT must be an integer.
+statement error
+delete from t1 order by x
+----
+ORDER BY without LIMIT on DELETE
+
+statement error
+delete from t1 where x = 1 order by x
+----
+ORDER BY without LIMIT on DELETE
+
+statement error
+update t1 set y = 1 where x = 1 order by x
+----
+ORDER BY without LIMIT on UPDATE
+
+statement error
+delete from t1 where x = 1 offset 2
+----
+near "offset": syntax error
+
+statement error
+update t1 set y = 1 where x = 1 offset 2
+----
+near "offset": syntax error
+
+statement error
+delete from t1 limit 'x'
+----
+datatype mismatch
+
+statement error
+update t1 set y = 0 limit 1.5
+----
+datatype mismatch
+
+statement error
+delete from t1 limit null
+----
+datatype mismatch
+
+statement error
+delete from t1 limit 1 offset 'a'
+----
+datatype mismatch
+
+# RETURNING comes before ORDER BY (parse.y where_opt_ret).
+statement error
+delete from t1 order by x limit 1 returning x
+----
+near "returning": syntax error
+
+# An alias names the table in ORDER BY too (not in RETURNING: SQLite does not see it there).
+query
+delete from t1 as a where a.x = 9 returning x order by a.y limit 1
+----
+
+statement ok
+begin
+
+# LIMIT, OFFSET, LIMIT a, b (a is the offset); a negative LIMIT is none, a negative OFFSET 0.
+query
+delete from t1 returning x, y order by x, y limit 5
+----
+1,1
+1,2
+1,3
+1,4
+1,5
+
+query
+delete from t1 returning x, y order by x, y limit 5 offset 2
+----
+2,3
+2,4
+2,5
+3,1
+3,2
+
+query
+select count(*) from t1
+----
+15
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement ok
+delete from t1 order by x limit 5 offset -2
+
+query
+select count(*) from t1
+----
+20
+
+statement ok
+delete from t1 order by x limit 2, -5
+
+query
+select count(*) from t1
+----
+2
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement ok
+delete from t1 order by x limit -2, 5
+
+query
+select count(*) from t1
+----
+20
+
+statement ok
+delete from t1 order by x limit -2, -5
+
+query
+select count(*) from t1
+----
+0
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement ok
+delete from t1 order by x limit 50 offset 30
+
+query
+select count(*) from t1
+----
+25
+
+statement ok
+delete from t1 order by x limit 30, 50
+
+query
+select count(*) from t1
+----
+25
+
+statement ok
+delete from t1 order by x limit 5 offset 20
+
+query
+select count(*) from t1
+----
+20
+
+statement ok
+rollback
+
+# With WHERE: the LIMIT counts the rows WHERE keeps.
+statement ok
+begin
+
+statement ok
+delete from t1 where x = 2 order by y limit 5 offset 2
+
+query
+select x, y from t1 where x = 2
+----
+2,1
+2,2
+
+statement ok
+delete from t1 where x = 3 order by y desc limit 2
+
+query
+select x, y from t1 where x = 3
+----
+3,1
+3,2
+3,3
+
+statement ok
+delete from t1 where x = 6 limit 5 offset 5
+
+query
+select count(*) from t1
+----
+20
+
+statement ok
+rollback
+
+# UPDATE: the rows changed, in the table's order (not the ORDER BY's), RETURNING them.
+statement ok
+begin
+
+query
+update t1 set y = y * 10 where x = 2 returning x, y order by y desc limit 2 offset 1
+----
+2,30
+2,40
+
+query
+update t1 set y = -1 returning x, y order by x desc, y limit 3
+----
+5,-1
+5,-1
+5,-1
+
+query
+select x, y from t1 where y < 0 or y >= 10
+----
+2,30
+2,40
+5,-1
+5,-1
+5,-1
+
+statement ok
+rollback
+
+# ORDER BY: an expression, a subquery, COLLATE, NULLS; a number is a column of SQLite's
+# SELECT rowid ...: 1 is the INTEGER PRIMARY KEY (a table without one: the row's place).
+statement ok
+create table n(k integer primary key, s text)
+
+statement ok
+insert into n values (1, 'b'), (2, 'A'), (3, 'c'), (4, null), (5, 'a')
+
+query
+delete from n returning k order by s collate nocase, k limit 2
+----
+2
+4
+
+statement ok
+insert into n values (2, 'A'), (4, null)
+
+query rowsort
+update n set s = s || '!' returning k, s order by s nulls last limit 2
+----
+2,'A!'
+5,'a!'
+
+query
+delete from n returning k order by 1 desc limit 1
+----
+5
+
+query
+delete from n returning k order by (select count(*) from n as m where m.s < n.s) limit 1
+----
+2
+
+statement error
+delete from n order by 2 limit 1
+----
+1st ORDER BY term out of range - should be between 1 and 1
+
+statement error
+delete from n order by nope limit 1
+----
+no such column: nope
+
+statement error
+delete from n order by count(*) limit 1
+----
+misuse of aggregate: count()
+
+# LIMIT may be a subquery or a parameter-free expression.
+query
+delete from n returning k limit (select count(*) from n) - 2
+----
+1
+
+query
+select k from n order by k
+----
+3
+4
+
+# UPDATE OR ...: the algorithm applies to the rows the LIMIT keeps.
+statement ok
+create table u(a integer primary key, b unique)
+
+statement ok
+insert into u values (1, 1), (2, 2), (3, 3)
+
+statement ok
+update or ignore u set b = 2 order by a desc limit 2
+
+query
+select * from u
+----
+1,1
+2,2
+3,3
+
+statement ok
+update or replace u set b = 1 order by a desc limit 1
+
+query
+select * from u
+----
+2,2
+3,1
+
+statement error
+update u set b = 2 limit 1 offset 1
+----
+UNIQUE constraint failed: u.b

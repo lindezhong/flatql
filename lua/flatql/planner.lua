@@ -201,8 +201,11 @@ local function lookup_name(e, cx, env)
   local msc, mcid ---@type table, integer
   for _, sc in ipairs(cx.scopes) do
     -- An upsert's excluded. only by that name, and only when no table of FROM has it
-    -- (resolve.c lookupName: pUpsert when cnt==0, so a table named excluded wins).
-    local visible = not sc.qualified_only or (e.table and cnt == 0)
+    -- (resolve.c lookupName: pUpsert when cnt==0, so a table named excluded wins). The
+    -- target of an UPDATE ... FROM not from FROM's ON clauses (parse.y:1025 makes those
+    -- tables a subquery).
+    local visible = (not sc.qualified_only or (e.table and cnt == 0))
+      and not (sc.target and cx.in_on)
     if visible and (not e.table or scope_matches(sc, e.schema, e.table)) then
       local cid = sc.def.by_name[lname]
       if cid then
@@ -795,7 +798,12 @@ local function call(e, cx)
     elseif not cx.agg then
       E.raise(
         "ERROR",
-        (cx.check or cx.clause == "returning" or cx.clause == "set")
+        (
+          cx.check
+          or cx.clause == "returning"
+          or cx.clause == "set"
+          or (cx.clause == "where" and not cx.agg_select)
+        )
             and "misuse of aggregate function %s()"
           or "misuse of aggregate: %s()",
         e.name
@@ -1994,6 +2002,8 @@ local function find_cte(session, name)
   end
   return nil
 end
+M.find_cte = find_cte
+M.has_agg = has_agg
 
 -- A CTE's plan, made once for the statement: every reference reads the same rows. Its
 -- query sees the WITH clause it is part of and those outside that, not those around the
@@ -2043,6 +2053,10 @@ local function select_core(session, s, param, outer, whole)
       if plan.correlated then
         cx.correlated = true
       end
+    elseif f.given then
+      -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
+      -- executor's SELECT, update.c updateFromSelect): never a CTE.
+      schema, def, store = f.given.schema, f.given.def, f.given.store
     else
       local cte = not f.schema and session.ctes and find_cte(session, f.name)
       if cte and cte.rec_term == s then
@@ -2081,6 +2095,7 @@ local function select_core(session, s, param, outer, whole)
       left = f.join == "left" or f.join == "full",
       right = f.join == "right" or f.join == "full",
       natural = f.natural,
+      target = f.given ~= nil,
       using = f.using,
       on = f.on,
     }
@@ -2154,11 +2169,17 @@ local function select_core(session, s, param, outer, whole)
   end
   cx.win = W
 
-  local is_agg = s.group_by ~= nil or s.having ~= nil
+  local is_agg = s.group_by ~= nil
   local windowed = false
   for _, c in ipairs(cols) do
     is_agg = is_agg or has_agg(c.ast, rlm) ~= nil
     windowed = windowed or has_window(c.ast)
+  end
+  -- An aggregate query by its GROUP BY or result columns: an aggregate in its WHERE is
+  -- then caught later, with the other message (resolve.c:2009, expr.c:5454).
+  cx.agg_select = is_agg
+  if s.having and not is_agg then
+    E.raise("ERROR", "HAVING clause on a non-aggregate query") -- resolve.c:2030
   end
   for _, o in ipairs(s.order_by or {}) do
     windowed = windowed or has_window(o.expr)

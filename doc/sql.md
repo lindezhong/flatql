@@ -34,9 +34,11 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 [WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
-  SET column = expr, ... [WHERE ...] [RETURNING columns]
+  SET column = expr, ... [FROM tables] [WHERE ...] [RETURNING columns]
+  [ORDER BY ...] [LIMIT n [OFFSET m]]
 
 [WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
+  [ORDER BY ...] [LIMIT n [OFFSET m]]
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -368,6 +370,32 @@ accepted and changes nothing).
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
 `AUTOINCREMENT`, never a value used before).
 
+### UPDATE ... FROM, ORDER BY and LIMIT
+
+```sql
+UPDATE stock SET qty = qty + d.qty
+  FROM deliveries AS d WHERE d.item = stock.item;
+DELETE FROM log ORDER BY at LIMIT 100;     -- the 100 oldest
+UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
+```
+
+- `UPDATE ... FROM` joins the target with the tables of `FROM` (tables, views,
+  subqueries, CTEs, joins); `WHERE` and `SET` see them all, `RETURNING` only the target.
+  A target row the join finds twice changes once, with one of its rows (SQLite: an
+  arbitrary one; flatql: the last). Several tables in `FROM` are joined first, the target
+  after them, as SQLite does: their `ON` clauses do not see the target, and a `RIGHT
+  JOIN` among them keeps its rows. The target may not be in `FROM` again under the same
+  name (`target object/alias may not appear in FROM clause: t`); with an alias it may.
+- `ORDER BY` and `LIMIT` (SQLite's, when compiled with
+  `SQLITE_ENABLE_UPDATE_DELETE_LIMIT`) pick the rows to change: those `WHERE` keeps,
+  sorted, then `LIMIT` and `OFFSET` as a `SELECT`'s. They come after `RETURNING`. The
+  rows are then changed (and returned) in the table's order, not the `ORDER BY`'s. With
+  `FROM`, each target row counts once. A number in `ORDER BY` is a column of SQLite's
+  `SELECT rowid, set values ...`: 1 is the `INTEGER PRIMARY KEY` (the row's place in
+  the table without one).
+- Errors as SQLite's: `ORDER BY without LIMIT on DELETE`, `datatype mismatch` for a
+  `LIMIT` that is not an integer, `misuse of aggregate: count()` in `ORDER BY`.
+
 ## Where flatql differs from SQLite
 
 - **Booleans** are values of their own: `TRUE`, JSON's `true`, a `BOOLEAN` column.
@@ -407,7 +435,8 @@ accepted and changes nothing).
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `WITHIN GROUP`,
-`ON CONFLICT` on a column's or table's constraint (a table `CHECK`'s is accepted and does
-nothing, as in SQLite), `ALTER TABLE` and bitwise operators are recognized and refused
-with `UNSUPPORTED`, the message naming the phase that brings them.
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `INDEXED BY`,
+`WITHIN GROUP`, `SET (a, b) = (...)`, `ON CONFLICT` on a column's or table's constraint (a
+table `CHECK`'s is accepted and does nothing, as in SQLite), `ALTER TABLE` and bitwise
+operators are recognized and refused with `UNSUPPORTED`, the message naming the phase
+that brings them.

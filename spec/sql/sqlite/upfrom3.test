@@ -1,0 +1,78 @@
+# Imported once from SQLite 3.54.1, test/upfrom3.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 3); 0 statements whose outcome depended on them.
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE u1(a, b, c, PRIMARY KEY(b, c)) WITHOUT ROWID
+
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE u1(a, b, c, PRIMARY KEY(b, c))
+
+statement ok
+INSERT INTO u1 VALUES(0, 0, 0)
+
+statement ok
+INSERT INTO u1 VALUES(1, 0, 1)
+
+statement ok
+INSERT INTO u1 VALUES(2, 1, 0)
+
+statement ok
+INSERT INTO u1 VALUES(3, 1, 1)
+
+statement ok
+CREATE TABLE map(f, t)
+
+statement ok
+INSERT INTO map VALUES(0, 10)
+
+statement ok
+INSERT INTO map VALUES(1, 11)
+
+statement ok
+UPDATE u1 SET c=t FROM map WHERE c=f
+
+query
+SELECT * FROM u1 ORDER BY a
+----
+0,0,10
+1,0,11
+2,1,10
+3,1,11
+
+statement ok
+UPDATE u1 SET b=t FROM map WHERE b=f
+
+query
+SELECT * FROM u1 ORDER BY a
+----
+0,10,10
+1,10,11
+2,11,10
+3,11,11
+
+statement ok
+CREATE TABLE map2(o1, o2, n1, n2)
+
+statement ok
+INSERT INTO map2 VALUES
+  (10, 10, 50, 50), (10, 11, 50, 60),
+  (11, 10, 60, 50), (11, 11, 60, 60)
+
+statement ok
+UPDATE u1 SET b=n1, c=n2 FROM map2 WHERE b=o1 AND c=o2
+
+query
+SELECT * FROM u1 ORDER BY a
+----
+0,50,50
+1,50,60
+2,60,50
+3,60,60

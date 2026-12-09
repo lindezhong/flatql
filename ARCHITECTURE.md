@@ -42,7 +42,8 @@ unless the [Status](#status) table says so.
 | Window functions (`window.lua`), aggregate FILTER | P3a | done |
 | RETURNING | P3a | done |
 | UPSERT and conflict resolution (`INSERT OR`, `REPLACE INTO`, `UPDATE OR`) | P3a | done |
-| UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
+| UPDATE ... FROM, UPDATE / DELETE ... ORDER BY / LIMIT | P3a | done |
+| Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 | P3a | planned |
 | `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -301,6 +302,14 @@ DO NOTHING or an update of the row in the way, compiled over that row and `exclu
 by side (a second scope only a qualified name reaches). FAIL leaves the rows before the
 failing one (a mark per row; `executor.run` then keeps the statement), ROLLBACK ends the
 transaction.
+
+UPDATE ... FROM and an UPDATE's or DELETE's ORDER BY / LIMIT are SQLite's rewrite
+(update.c updateFromSelect, delete.c sqlite3LimitWhere): `executor.picked` plans a SELECT
+of the target's rowid (its INTEGER PRIMARY KEY, else its place) and, with FROM, the SET
+values, over FROM's tables and the target (a FROM item `given` its def and rows, the
+rowid a column no name reaches; joined after FROM's tables, which its ON clauses do not
+see), with GROUP BY rowid when there is a LIMIT. The rows it gives are then changed as
+any UPDATE's or DELETE's.
 
 A `RETURNING` clause is compiled against the target table (`planner.returning`) and
 evaluated on each row as it is stored (DELETE: as it was); the statement returns `{
@@ -830,7 +839,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   before_each, after_each, pending; luassert for the assertions). Real Windows machines
   later.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
-  `scripts/pins.sh` into `deps/sqlite/` and writes `spec/golden/sqlite/*.tsv` (arithmetic,
+  `scripts/pins.sh` into `deps/sqlite/` (from its canonical source: the amalgamation
+  generated with `--update-limit`, compiled with no other option, so that `UPDATE` /
+  `DELETE ... LIMIT` parse) and writes `spec/golden/sqlite/*.tsv` (arithmetic,
   comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
   `types` with them, accepting only the differences made on purpose (the 2⁵³ range,
   correctly rounded REAL text, a fix in SQLite trunk after the pinned release), each

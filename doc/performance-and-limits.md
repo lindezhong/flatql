@@ -66,6 +66,10 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
   that multiplies rows keeps them all in memory.
 - An uncorrelated subquery runs once; a correlated one runs per row, through an index
   when its `WHERE` allows.
+- `UPDATE ... FROM` is such a join, and so is the choice of the rows an `UPDATE` or
+  `DELETE` with `ORDER BY` / `LIMIT` changes: both copy the target's rows for it (and use
+  none of its indexes), so they cost a scan of the target even when `WHERE` names a
+  primary key.
 
 ### Extensions
 

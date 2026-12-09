@@ -1,0 +1,173 @@
+# UPDATE ... FROM (more in sqlite/upfrom*.test).
+
+statement ok
+create table item(id integer primary key, name text unique, price int, stock int default 0)
+
+statement ok
+insert into item(id, name, price) values (1, 'apple', 10), (2, 'pear', 20), (3, 'plum', 30), (4, 'fig', 40)
+
+statement ok
+create table delivery(name text, qty int)
+
+statement ok
+insert into delivery values ('apple', 5), ('plum', 7), ('kiwi', 9)
+
+# Each row of the target the join finds changes once; SET and RETURNING see the row as it
+# was and the tables of FROM. RETURNING sees only the target.
+query
+update item set stock = stock + d.qty from delivery as d where d.name = item.name returning id, name, stock
+----
+1,'apple',5
+3,'plum',7
+
+statement error
+update item set stock = 0 from delivery where delivery.name = item.name returning delivery.qty
+----
+no such column: delivery.qty
+
+# A subquery, a CTE, a join of several tables in FROM.
+query
+update item set price = s.total from (select name, sum(qty) as total from delivery group by name) as s where s.name = item.name returning name, price
+----
+'apple',5
+'plum',7
+
+query
+with cheap(n) as (select 'pear') update item set price = 1 from cheap where cheap.n = item.name returning name, price
+----
+'pear',1
+
+statement ok
+create table alias(old text, new text)
+
+statement ok
+insert into alias values ('fig', 'plum')
+
+query
+update item set stock = d.qty from alias as a join delivery as d on d.name = a.new where a.old = item.name returning name, stock
+----
+'fig',7
+
+# FROM's tables are joined before the target: a RIGHT JOIN keeps FROM's rows, and an ON
+# clause cannot read the target (SQLite makes several tables of FROM a subquery).
+statement ok
+create table m1(x integer primary key, y text)
+
+statement ok
+create table m2(u integer primary key, v text)
+
+statement ok
+insert into m1 values (1, 'i'), (2, 'ii'), (3, 'iii')
+
+statement ok
+insert into m2 values (1, 'I'), (3, 'II'), (4, 'III')
+
+query
+update item set name = y || '/' || coalesce(v, '-') from m2 right join m1 on x = u where x = id returning id, name
+----
+1,'i/I'
+2,'ii/-'
+3,'iii/II'
+
+statement error
+update item set name = y from m1 join m2 on u = item.id where x = id
+----
+no such column: item.id
+
+# The target's alias, and the target named again in FROM.
+query
+update item as i set stock = 100 from m1 where m1.x = i.id and m1.y = 'ii' returning id, stock
+----
+2,100
+
+statement error
+update item set stock = 0 from item
+----
+target object/alias may not appear in FROM clause: item
+
+statement error
+update item as i set stock = 0 from item as i
+----
+target object/alias may not appear in FROM clause: i
+
+statement error
+update item set stock = 0 from item where item.id = 1
+----
+ambiguous column name: item.id
+
+query
+update item set stock = prev.stock from item as prev where prev.id = item.id - 1 returning id, stock
+----
+2,5
+3,100
+4,7
+
+# A SET column must be the target's; SET's own names are checked first.
+statement error
+update item set nope = 1 from m1
+----
+no such column: nope
+
+# UPDATE OR ... with FROM: the conflicting row stays (IGNORE) or goes (REPLACE).
+statement ok
+create table tag(id integer primary key, label text unique)
+
+statement ok
+insert into tag values (1, 'red'), (2, 'green'), (3, 'blue')
+
+statement ok
+create table rename(from_label text, to_label text)
+
+statement ok
+insert into rename values ('red', 'green'), ('blue', 'navy')
+
+statement error
+update tag set label = to_label from rename where from_label = label
+----
+UNIQUE constraint failed: tag.label
+
+query
+update or ignore tag set label = to_label from rename where from_label = label returning id, label
+----
+3,'navy'
+
+query
+update or replace tag set label = to_label from rename where from_label = tag.label returning id, label
+----
+1,'green'
+
+query
+select * from tag
+----
+1,'green'
+3,'navy'
+
+# With ORDER BY / LIMIT: one row per target row (GROUP BY its rowid), then the ORDER BY and
+# LIMIT; a number in ORDER BY is a column of SELECT rowid, set values.
+statement ok
+create table w(k integer primary key, n int)
+
+statement ok
+insert into w values (1, 0), (2, 0), (3, 0), (4, 0)
+
+statement ok
+create table src(k int, n int)
+
+statement ok
+insert into src values (1, 10), (2, 20), (3, 30), (4, 40)
+
+query
+update w set n = src.n from src where src.k = w.k returning k, n order by src.n desc limit 2
+----
+3,30
+4,40
+
+query
+update w set n = src.n + 1 from src where src.k = w.k returning k, n order by 2 limit 1 offset 1
+----
+2,21
+
+statement error
+update w set n = 1 from src order by 3 limit 1
+----
+1st ORDER BY term out of range - should be between 1 and 2

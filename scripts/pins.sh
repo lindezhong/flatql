@@ -43,11 +43,13 @@ LUALS_SHA256_MACOS_X64=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448eb
 LUALS_URL_MACOS_ARM64=https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz
 LUALS_SHA256_MACOS_ARM64=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
 
-# SQLite, only to compute the reference results of `make golden` (deps-golden). The
-# release's published hash is SHA3-256 (92281c86...28e30); this is the same file's SHA-256.
+# SQLite, only to compute the reference results of `make golden` (deps-golden): the
+# canonical source, as UPDATE / DELETE ... LIMIT needs a parser generated with it (the
+# amalgamation's is not). Its files are those of the tag version-3.54.1 of SQLite's
+# repository (with compat/ besides); this is the archive's SHA-256.
 SQLITE_VERSION=3.54.1
-SQLITE_URL=https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
-SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
+SQLITE_URL=https://sqlite.org/2026/sqlite-src-3540100.zip
+SQLITE_SHA256=387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b
 
 # sqllogictest's test files, for `make slt` only (reported, not part of `make test`). Its
 # home (sqlite.org/sqllogictest, a Fossil repository) refuses scripted downloads, so this
