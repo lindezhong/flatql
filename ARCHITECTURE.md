@@ -41,7 +41,8 @@ unless the [Status](#status) table says so.
 | CTEs (`WITH`, `WITH RECURSIVE`, a recursion read one row at a time); SQLite's own tests imported into `spec/sql/sqlite/` | P3a | done |
 | Window functions (`window.lua`), aggregate FILTER | P3a | done |
 | RETURNING | P3a | done |
-| UPSERT and conflict resolution, UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
+| UPSERT and conflict resolution (`INSERT OR`, `REPLACE INTO`, `UPDATE OR`) | P3a | done |
+| UPDATE ... FROM, UPDATE / DELETE ... LIMIT; 0.3.0 | P3a | planned |
 | `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -291,6 +292,15 @@ DML changes the tables in memory and pushes an undo for each change on the sessi
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed
 `db:transaction(fn)` back to its beginning (a nested one is a savepoint). Nothing reaches
 a file before COMMIT (milestones 6 and 7 add the files).
+
+INSERT and UPDATE write each row through `admit` (insert.c
+sqlite3GenerateConstraintChecks): NOT NULL, CHECK, then the UNIQUE indexes in SQLite's
+order, a failure resolved by the statement's algorithm. REPLACE deletes the rows in the
+way (each an undo of its own); an upsert's clause for the index turns a conflict into
+DO NOTHING or an update of the row in the way, compiled over that row and `excluded.` side
+by side (a second scope only a qualified name reaches). FAIL leaves the rows before the
+failing one (a mark per row; `executor.run` then keeps the statement), ROLLBACK ends the
+transaction.
 
 A `RETURNING` clause is compiled against the target table (`planner.returning`) and
 evaluated on each row as it is stored (DELETE: as it was); the statement returns `{

@@ -156,6 +156,7 @@ local function ordinal(n)
   end
   return n .. suffix
 end
+M.ordinal = ordinal
 
 local compile, subquery, exists, in_select
 
@@ -199,7 +200,10 @@ local function lookup_name(e, cx, env)
   local cnt, fj = 0, nil
   local msc, mcid ---@type table, integer
   for _, sc in ipairs(cx.scopes) do
-    if not e.table or scope_matches(sc, e.schema, e.table) then
+    -- An upsert's excluded. only by that name, and only when no table of FROM has it
+    -- (resolve.c lookupName: pUpsert when cnt==0, so a table named excluded wins).
+    local visible = not sc.qualified_only or (e.table and cnt == 0)
+    if visible and (not e.table or scope_matches(sc, e.schema, e.table)) then
       local cid = sc.def.by_name[lname]
       if cid then
         local skip = false
@@ -791,7 +795,8 @@ local function call(e, cx)
     elseif not cx.agg then
       E.raise(
         "ERROR",
-        (cx.check or cx.clause == "returning") and "misuse of aggregate function %s()"
+        (cx.check or cx.clause == "returning" or cx.clause == "set")
+            and "misuse of aggregate function %s()"
           or "misuse of aggregate: %s()",
         e.name
       )
@@ -1566,7 +1571,7 @@ end
 ---@param session table
 ---@param def table
 ---@param checks table[]? { expr, sql, name } (CREATE TABLE's); else def.checks
----@return (fun(row: table))?
+---@return (fun(row: table, soft: boolean?): string?)?
 function M.checks(session, def, checks)
   if not checks and def.check_fn ~= nil then
     return def.check_fn or nil
@@ -1582,12 +1587,16 @@ function M.checks(session, def, checks)
     cx.check = true
     fns[i] = { f = compile(e, cx).f, name = c.name or c.sql }
   end
-  local fn = false ---@type (fun(row: table))|false
+  local fn = false ---@type (fun(row: table, soft: boolean?): string?)|false
   if #fns > 0 then
-    fn = function(row)
+    -- soft: the name of the first that fails returned, not raised.
+    fn = function(row, soft)
       for _, c in ipairs(fns) do
         local v = c.f(row)
         if v ~= NULL and T.truth(v) == false then
+          if soft then
+            return c.name
+          end
           E.raise("CONSTRAINT", "CHECK constraint failed: %s", c.name)
         end
       end

@@ -1,0 +1,180 @@
+# Imported once from SQLite 3.54.1, test/upsert5.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 2); 0 statements whose outcome depended on them.
+
+reset
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(a, b, c REAL, d, e, PRIMARY KEY(a,b)) WITHOUT ROWID
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t2c ON t2(c)
+
+# the unique index on t2 above (CREATE INDEX: not yet)
+skipif flatql
+statement error
+INSERT INTO t2(a,b,c,e,d) VALUES(1,2,3,4,5)
+    ON CONFLICT(c) DO UPDATE SET b=''
+    ON CONFLICT((SELECT t2 FROM nosuchtable)) DO NOTHING;
+----
+no such table: nosuchtable
+
+reset
+# CREATE INDEX: not yet; the index below as a constraint instead
+skipif flatql
+statement ok
+CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT)
+
+onlyif flatql
+statement ok
+CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, UNIQUE(bb))
+
+statement ok
+INSERT INTO t1 VALUES(11,22)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1bb ON t1(bb)
+
+statement ok
+REPLACE INTO t1 VALUES(11,33)
+  ON CONFLICT(bb) DO UPDATE SET aa = 44
+  ON CONFLICT(bb) DO UPDATE SET aa = 44
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT * FROM t1 NOT INDEXED
+----
+11,33
+
+onlyif flatql
+query rowsort
+SELECT * FROM t1
+----
+11,33
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT * FROM t1 INDEXED BY t1bb
+----
+11,33
+
+statement ok
+DROP TABLE t1
+
+# CREATE INDEX: not yet; the indexes below as constraints instead
+skipif flatql
+statement ok
+CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, cc INT)
+
+onlyif flatql
+statement ok
+CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, cc INT, UNIQUE(bb), UNIQUE(cc))
+
+statement ok
+INSERT INTO t1 VALUES(10,21,32),(11,22,33),(12,23,34)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1bb ON t1(bb)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1cc ON t1(cc)
+
+statement ok
+REPLACE INTO t1 VALUES(11,44,55)
+  ON CONFLICT(bb) DO UPDATE SET aa = 99
+  ON CONFLICT(cc) DO UPDATE SET aa = 99
+  ON CONFLICT(bb) DO UPDATE SET aa = 99
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# INDEXED BY: not yet
+skipif flatql
+query
+SELECT * FROM t1 NOT INDEXED ORDER BY +aa
+----
+10,21,32
+11,44,55
+12,23,34
+
+onlyif flatql
+query
+SELECT * FROM t1 ORDER BY +aa
+----
+10,21,32
+11,44,55
+12,23,34
+
+# INDEXED BY: not yet
+skipif flatql
+query
+SELECT * FROM t1 INDEXED BY t1bb ORDER BY +aa
+----
+10,21,32
+11,44,55
+12,23,34
+
+# INDEXED BY: not yet
+skipif flatql
+query
+SELECT * FROM t1 INDEXED BY t1cc ORDER BY +aa
+----
+10,21,32
+11,44,55
+12,23,34
+
+reset
+# generated columns: not supported
+skipif flatql
+statement ok
+CREATE TABLE t2(a, b GENERATED ALWAYS AS (a+1) VIRTUAL, c REAL, d UNIQUE)
+
+# the table t2 above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2(a, c, d) VALUES(555, 555, 555)
+
+# the table t2 above (generated columns: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+555,556,555.0,555
+
+# the table t2 above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2(c, d) VALUES(22, 555)
+  ON CONFLICT(d) DO UPDATE SET a = excluded.c
+
+# the table t2 above (generated columns: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+22.0,23.0,555.0,555

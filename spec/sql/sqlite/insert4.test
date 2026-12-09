@@ -1,0 +1,183 @@
+# Imported once from SQLite 3.54.1, test/insert4.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 48, proc 2, sqlite3_db_config 1, xfer_check 15, xferopt_test 7); 1 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a int, b int, check(b>a))
+
+statement ok
+CREATE TABLE t2(x int, y int)
+
+statement ok
+CREATE VIEW v2 AS SELECT y, x FROM t2
+
+statement ok
+CREATE TABLE t3(a int, b int)
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(x)
+
+statement error
+INSERT INTO t1(x) VALUES(5 COLLATE xyzzy) UNION SELECT 0;
+----
+no such collation sequence: xyzzy
+
+statement ok
+CREATE TABLE t8(
+  rid INTEGER,
+  pid INTEGER,
+  mid INTEGER,
+  px INTEGER DEFAULT(0) CHECK(px IN(0, 1))
+)
+
+statement ok
+CREATE TEMP TABLE x(
+  rid INTEGER,
+  pid INTEGER,
+  mid INTEGER,
+  px INTEGER DEFAULT(0) CHECK(px IN(0, 1))
+)
+
+statement ok
+CREATE TABLE t9(a, b, c)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t9a ON t9(a)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t9b ON t9(b) WHERE c=0
+
+statement ok
+INSERT INTO t9 VALUES(1, 1, 1)
+
+statement ok
+INSERT INTO t9 VALUES(2, 2, 2)
+
+statement ok
+INSERT INTO t9 VALUES(3, 3, 3)
+
+statement ok
+CREATE TABLE t10(a, b, c)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t10a ON t10(a)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX t10b ON t10(b) WHERE c=0
+
+statement ok
+INSERT INTO t10 SELECT * FROM t9
+
+query rowsort
+SELECT * FROM t10
+----
+1,1,1
+2,2,2
+3,3,3
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+CREATE TABLE src(x,y,z, CONSTRAINT c1 CHECK(rowid<=5))
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+CREATE TABLE dest(x,y,z, CONSTRAINT c2 CHECK(rowid<=5))
+
+# the table src above (rowid: flatql's tables have none)
+skipif flatql
+statement ok
+INSERT INTO src(x) VALUES(22),(33),(44)
+
+# the table src above (rowid: flatql's tables have none)
+skipif flatql
+statement ok
+UPDATE src SET y=x+100, z=x*100
+
+# the table dest above (rowid: flatql's tables have none)
+skipif flatql
+statement ok
+INSERT INTO dest(x) VALUES(55),(66),(77)
+
+# the table dest above (rowid: flatql's tables have none)
+skipif flatql
+statement ok
+UPDATE dest SET y=x+100, z=x*100
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table src above (rowid: flatql's tables have none)
+skipif flatql
+statement error
+INSERT INTO dest SELECT * FROM src;
+----
+CHECK constraint failed: c2
+
+# the table dest above (rowid: flatql's tables have none)
+skipif flatql
+query rowsort
+SELECT rowid, x FROM dest
+----
+1,55
+2,66
+3,77
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# ALTER TABLE: not yet
+skipif flatql
+statement ok
+ALTER TABLE src DROP CONSTRAINT c1
+
+# ALTER TABLE: not yet
+skipif flatql
+statement ok
+ALTER TABLE dest DROP CONSTRAINT c2
+
+# the table dest above (rowid: flatql's tables have none)
+skipif flatql
+query rowsort
+SELECT rowid, x FROM dest
+----
+1,55
+2,66
+3,77
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'

@@ -38,8 +38,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
 | Common table expressions (`WITH`, `WITH RECURSIVE`) | 3a |
 | Window functions (`OVER`, `WINDOW`, `ROWS` / `RANGE` / `GROUPS` frames), aggregate `FILTER` | 3a |
-| `RETURNING` | 3a |
-| `UPSERT`, `INSERT OR ...`, `UPDATE ... FROM` | 3a |
+| `RETURNING`, `UPSERT` (`ON CONFLICT`), `INSERT OR ...`, `REPLACE INTO`, `UPDATE OR ...` | 3a |
+| `UPDATE ... FROM` | 3a |
 | `CREATE INDEX`, `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3b |
 | Index types and data types from extensions | 3c |
 

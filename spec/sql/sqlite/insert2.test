@@ -1,0 +1,25 @@
+# Imported once from SQLite 3.54.1, test/insert2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 25, integrity_check 2); 0 statements whose outcome depended on them.
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes=off
+
+statement ok
+CREATE TABLE t5(a, b, c DEFAULT 'c', d)
+
+statement ok
+INSERT INTO t5(a) SELECT 456 UNION ALL SELECT 123 ORDER BY 1
+
+# rowid: flatql's tables have none
+skipif flatql
+query
+SELECT * FROM t5 ORDER BY rowid
+----
+123,NULL,'c',NULL
+456,NULL,'c',NULL

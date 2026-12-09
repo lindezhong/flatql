@@ -29,6 +29,7 @@ M.codes = {
 ---@field file string? the file (or "<sql>") the error is about
 ---@field line integer? 1-based
 ---@field col integer? 1-based
+---@field resolve string? a constraint's conflict algorithm when it is FAIL or ROLLBACK
 local Error = {}
 Error.__index = Error
 

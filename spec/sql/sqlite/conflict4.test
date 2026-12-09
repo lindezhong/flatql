@@ -1,0 +1,287 @@
+# Imported once from SQLite 3.54.1, test/conflict4.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (none); 1 statements whose outcome depended on them.
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t0(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b INT UNIQUE          ON CONFLICT FAIL,
+  c INT UNIQUE          ON CONFLICT ABORT
+)
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t0 VALUES (1, 20, 300) ON CONFLICT(c) DO NOTHING;
+----
+UNIQUE constraint failed: t0.b
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT * FROM t0 ORDER BY a
+----
+1,10,100
+2,20,200
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t0
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t0(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b INT UNIQUE          ON CONFLICT IGNORE,
+  c INT UNIQUE          ON CONFLICT ABORT
+)
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT * FROM t0 ORDER BY a
+----
+1,10,100
+2,20,200
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t0
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t0(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b INT UNIQUE          ON CONFLICT FAIL,
+  c INT UNIQUE          ON CONFLICT ABORT
+)
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t0 VALUES (1, 20, 300) ON CONFLICT(c) DO NOTHING;
+----
+UNIQUE constraint failed: t0.b
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT * FROM t0 ORDER BY a
+----
+1,10,100
+2,20,200
+
+# the table t0 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t0
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a INTEGER PRIMARY KEY,
+  b UNIQUE ON CONFLICT FAIL,
+  c UNIQUE
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1, 1, 1)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1 VALUES(3, 3, 3), (2, 1, 2) ON CONFLICT(c) DO NOTHING;
+----
+UNIQUE constraint failed: t1.b
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,1,1
+3,3,3
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DELETE FROM t1 WHERE a=3
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1 VALUES(3, 3, 3), (2, 1, 2);
+----
+UNIQUE constraint failed: t1.b
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT * FROM t1 ORDER BY a
+----
+1,1,1
+3,3,3
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# PRAGMA recursive_triggers: not supported
+skipif flatql
+statement ok
+PRAGMA recursive_triggers=ON
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b INT UNIQUE          ON CONFLICT FAIL,
+  c INT UNIQUE          ON CONFLICT ABORT
+)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t_ad AFTER DELETE ON t2 BEGIN
+  INSERT INTO t2 VALUES(99,30,999);
+END
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(1,10,100),(2,20,200)
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,10,100
+2,20,200
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement error
+INSERT INTO t2 VALUES(4,40,400),(1,30,300),(5,50,500)
+    ON CONFLICT(c) DO NOTHING;
+----
+UNIQUE constraint failed: t2.b
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query
+SELECT * FROM t2 ORDER BY a
+----
+1,10,100
+2,20,200
+
+reset
+# PRAGMA recursive_triggers: not supported
+skipif flatql
+statement ok
+PRAGMA recursive_triggers = ON
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+    a PRIMARY KEY ON CONFLICT REPLACE,
+    b UNIQUE
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(100, 'abcde')
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 AFTER DELETE ON t1 BEGIN
+  INSERT INTO t1 VALUES(200, 'HELLO');
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+INSERT INTO t1 VALUES(100, 'HELLO');
+----
+UNIQUE constraint failed: t1.b
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query
+SELECT * FROM t1 ORDER BY +a
+----
+100,'abcde'

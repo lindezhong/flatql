@@ -1,0 +1,909 @@
+# Imported once from SQLite 3.54.1, test/conflict3.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 1, integrity_check 2); 0 statements whose outcome depended on them.
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(
+  a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT ABORT
+)
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(4,5,6), (5,6,4)
+    ON CONFLICT(c) DO NOTHING
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(9,3,8),(10,11,12)
+    ON CONFLICT(c) DO NOTHING
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+10,11,12
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t2
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT FAIL,
+  c UNIQUE ON CONFLICT ABORT
+)
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(4,5,6), (5,6,4)
+    ON CONFLICT(c) DO NOTHING
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+) WITHOUT ROWID
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t2
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2(
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT FAIL,
+  c UNIQUE ON CONFLICT ABORT
+) WITHOUT ROWID
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t2(a,b,c) VALUES(4,5,6), (5,6,4)
+    ON CONFLICT(c) DO NOTHING
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t2 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  b UNIQUE ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL,
+  a INT PRIMARY KEY ON CONFLICT REPLACE
+) WITHOUT ROWID
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  b UNIQUE ON CONFLICT IGNORE,
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  c UNIQUE ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  c UNIQUE ON CONFLICT FAIL,
+  a INT PRIMARY KEY ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a UNIQUE ON CONFLICT REPLACE,
+  b INTEGER PRIMARY KEY ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a UNIQUE ON CONFLICT REPLACE,
+  b INT PRIMARY KEY ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a UNIQUE ON CONFLICT REPLACE,
+  b INT PRIMARY KEY ON CONFLICT IGNORE,
+  c UNIQUE ON CONFLICT FAIL
+) WITHOUT ROWID
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a UNIQUE ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c INTEGER PRIMARY KEY ON CONFLICT FAIL
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  a UNIQUE ON CONFLICT REPLACE,
+  b UNIQUE ON CONFLICT IGNORE,
+  c PRIMARY KEY ON CONFLICT FAIL
+) WITHOUT ROWID
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c) VALUES(3,2,5)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
+----
+UNIQUE constraint failed: t1.c
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query
+SELECT a,b,c FROM t1 ORDER BY a
+----
+1,2,3
+2,3,4
+4,5,6
+
+# the table t2 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+DROP TABLE t2
+
+statement ok
+CREATE TABLE t2(a INTEGER PRIMARY KEY, b TEXT)
+
+statement ok
+INSERT INTO t2 VALUES(111, '111')
+
+statement ok
+REPLACE INTO t2 VALUES(NULL, '112'), (111, '111B')
+
+query rowsort
+SELECT * FROM t2
+----
+111,'111B'
+112,'112'
+
+reset
+# PRAGMA recursive_triggers: not supported
+skipif flatql
+statement ok
+PRAGMA recursive_triggers = true
+
+statement ok
+CREATE TABLE t0 (c0 UNIQUE, c1 UNIQUE)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr0 AFTER DELETE ON t0 BEGIN
+  DELETE FROM t0;
+END
+
+statement ok
+INSERT INTO t0 VALUES(1, NULL)
+
+statement ok
+INSERT INTO t0 VALUES(0, NULL)
+
+# the trigger on t0 above (triggers: not supported)
+skipif flatql
+statement error
+UPDATE OR REPLACE t0 SET c1 = 1;
+----
+constraint failed
+
+# the trigger on t0 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t0
+----
+0,NULL
+1,NULL
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t2 (a PRIMARY KEY, b UNIQUE, c UNIQUE) WITHOUT ROWID
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr3 AFTER DELETE ON t2 BEGIN
+  DELETE FROM t2;
+END
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(1, 1, 1)
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(2, 2, 2)
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement error
+UPDATE OR REPLACE t2 SET c = 0;
+----
+constraint failed
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+1,1,1
+2,2,2
+
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+CREATE TABLE log(x)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE INDEX i1 ON t1(a)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tb BEFORE UPDATE ON t1 BEGIN
+  DELETE FROM t1;
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER ta AFTER UPDATE ON t1 BEGIN
+  INSERT INTO log VALUES('fired!');
+END
+
+statement ok
+UPDATE t1 SET b=3
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+
+query rowsort
+SELECT * FROM log
+----

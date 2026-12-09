@@ -1,0 +1,233 @@
+# Conflict resolution: INSERT OR ..., REPLACE INTO, UPDATE OR ... (more in sqlite/conflict*.test
+# and sqlite/insert*.test).
+
+statement ok
+create table t(id integer primary key, a unique, b not null default 'b', c check (c > 0))
+
+statement ok
+insert into t values (1, 1, 'x', 1), (2, 2, 'y', 2), (3, 3, 'z', 3)
+
+# ABORT (the default): the statement is undone.
+statement error
+insert or abort into t values (4, 4, 'w', 4), (5, 1, 'v', 5)
+----
+UNIQUE constraint failed: t.a
+
+query
+select count(*) from t
+----
+3
+
+# IGNORE: a row that breaks UNIQUE, NOT NULL or CHECK is left out; the others go in.
+query
+insert or ignore into t values (4, 1, 'v', 4), (5, 5, null, 5), (6, 6, 'u', -6), (7, 7, 't', 7), (1, 8, 's', 8) returning id
+----
+7
+
+# REPLACE: the rows in the way go (here two, by a and by id); the new row takes the place of
+# the row whose id it has.
+query
+insert or replace into t values (2, 3, 'r', 9) returning *
+----
+2,3,'r',9
+
+query
+select * from t
+----
+1,1,'x',1
+2,3,'r',9
+7,7,'t',7
+
+# REPLACE puts a NOT NULL column's DEFAULT for a NULL; without one, or for CHECK, it aborts.
+query
+replace into t values (8, 8, null, 8) returning b
+----
+'b'
+
+statement error
+replace into t values (9, 9, 'q', 0)
+----
+CHECK constraint failed: c > 0
+
+statement ok
+create table n(a unique, b not null)
+
+statement error
+replace into n values (1, null)
+----
+NOT NULL constraint failed: n.b
+
+# FAIL: the rows before the one that fails stay.
+statement error
+insert or fail into t values (10, 10, 'p', 10), (11, 11, 'o', 11), (12, 1, 'n', 12), (13, 13, 'm', 13)
+----
+UNIQUE constraint failed: t.a
+
+query
+select id from t where id >= 10 order by id
+----
+10
+11
+
+# ... in a transaction too, which goes on.
+statement ok
+begin
+
+statement ok
+insert into t values (20, 20, 'a', 20)
+
+statement error
+update or fail t set a = 20 where id in (10, 11)
+----
+UNIQUE constraint failed: t.a
+
+statement ok
+commit
+
+query
+select id, a from t where id >= 10 order by id
+----
+10,10
+11,11
+20,20
+
+# ROLLBACK: the transaction is rolled back and ends.
+statement ok
+begin
+
+statement ok
+insert into t values (30, 30, 'a', 30)
+
+statement error
+insert or rollback into t values (31, 31, 'a', 31), (32, 1, 'a', 32)
+----
+UNIQUE constraint failed: t.a
+
+query
+select count(*) from t where id >= 30
+----
+0
+
+statement error
+commit
+----
+cannot commit - no transaction is active
+
+statement ok
+savepoint s
+
+statement error
+update or rollback t set a = 1 where id = 20
+----
+UNIQUE constraint failed: t.a
+
+statement error
+release s
+----
+no such savepoint: s
+
+# Outside a transaction ROLLBACK is ABORT.
+statement error
+insert or rollback into t values (33, 33, 'a', 33), (34, 1, 'a', 34)
+----
+UNIQUE constraint failed: t.a
+
+query
+select count(*) from t where id >= 30
+----
+0
+
+# UPDATE OR ...: rows in order; IGNORE leaves a row as it was, REPLACE deletes the row in
+# the way (which is then not updated itself).
+statement ok
+create table u(k integer primary key, v unique)
+
+statement ok
+insert into u values (1, 1), (2, 2), (3, 3), (4, 10)
+
+query
+update or ignore u set v = v + 1 returning k, v
+----
+3,4
+4,11
+
+query
+select * from u
+----
+1,1
+2,2
+3,4
+4,11
+
+query
+update or replace u set v = v + 1 where k < 3 returning k, v
+----
+1,2
+
+query
+select * from u
+----
+1,2
+3,4
+4,11
+
+query
+update or replace u set k = 4 where k = 1 returning *
+----
+4,2
+
+query
+select * from u order by k
+----
+3,4
+4,2
+
+# REPLACE INTO, with WITH; IGNORE with SELECT.
+query
+with x(k, v) as (values (3, 30), (5, 50)) replace into u select * from x returning *
+----
+3,30
+5,50
+
+query
+insert or ignore into u select k + 1, v from u returning *
+----
+
+# The constraints are checked as SQLite does: NOT NULL, CHECK, then the INTEGER PRIMARY
+# KEY, then the UNIQUE constraints the last first.
+statement ok
+create table m(id integer primary key, a unique, b unique, c not null, d check (d))
+
+statement ok
+insert into m values (1, 1, 1, 1, 1)
+
+statement error
+insert into m values (1, 1, 1, null, 0)
+----
+NOT NULL constraint failed: m.c
+
+statement error
+insert into m values (1, 1, 1, 1, 0)
+----
+CHECK constraint failed: d
+
+statement error
+insert into m values (1, 1, 1, 1, 1)
+----
+UNIQUE constraint failed: m.id
+
+statement error
+insert into m values (2, 1, 1, 1, 1)
+----
+UNIQUE constraint failed: m.b
+
+# A column's type is not a constraint: no algorithm resolves it (flatql's columns are as
+# STRICT tables', design 7.7; SQLite would store the text).
+statement ok
+create table s(a integer unique)
+
+onlyif flatql
+statement error
+insert or ignore into s values ('x')
+----
+cannot store TEXT value in integer column s.a

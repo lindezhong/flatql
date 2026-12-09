@@ -1,0 +1,96 @@
+# Imported once from SQLite 3.54.1, test/conflict2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 66, foreach 6, integrity_check 3, verify_ex_errcode 4); 0 statements whose outcome depended on them.
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(
+  x TEXT PRIMARY KEY NOT NULL,
+  y TEXT NOT NULL,
+  z INTEGER
+)
+
+statement ok
+INSERT INTO t1 VALUES('alpha','beta',1)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1xy ON t1(x,y)
+
+statement ok
+REPLACE INTO t1(x,y,z) VALUES('alpha','gamma',1)
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT x,y FROM t1 INDEXED BY t1xy
+----
+'alpha','gamma'
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT x,y,z FROM t1 NOT INDEXED
+----
+'alpha','gamma',1
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  x TEXT PRIMARY KEY NOT NULL,
+  y TEXT NOT NULL,
+  z INTEGER
+) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES('alpha','beta',1)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1xy ON t1(x,y)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+REPLACE INTO t1(x,y,z) VALUES('alpha','gamma',1)
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT x,y FROM t1 INDEXED BY t1xy
+----
+'alpha','gamma'
+
+# INDEXED BY: not yet
+skipif flatql
+query rowsort
+SELECT x,y,z FROM t1 NOT INDEXED
+----
+'alpha','gamma',1

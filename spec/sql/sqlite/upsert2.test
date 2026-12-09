@@ -1,0 +1,327 @@
+# Imported once from SQLite 3.54.1, test/upsert2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (none); 0 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b int, c DEFAULT 0)
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,4)
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,8),(2,11),(3,1)
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
+
+query
+SELECT *, 'x' FROM t1 ORDER BY a
+----
+1,8,1,'x'
+2,11,0,'x'
+3,4,0,'x'
+
+statement ok
+DROP TABLE t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,4)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,8),(2,11),(3,1)
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query
+SELECT *, 'x' FROM t1 ORDER BY a
+----
+1,8,1,'x'
+2,11,0,'x'
+3,4,0,'x'
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b int, c DEFAULT 0)
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,4)
+
+statement ok
+WITH nx(a,b) AS (VALUES(1,8),(2,11),(3,1),(2,15),(1,4),(1,99))
+INSERT INTO t1(a,b) SELECT a, b FROM nx WHERE true
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
+
+query
+SELECT *, 'x' FROM t1 ORDER BY a
+----
+1,99,2,'x'
+2,15,1,'x'
+3,4,0,'x'
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,4)
+
+statement ok
+WITH nx(a,b) AS (VALUES(1,8),(2,11),(3,1),(2,15),(1,4),(1,99))
+INSERT INTO main.t1 AS t2(a,b) SELECT a, b FROM nx WHERE true
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=t2.c+1 WHERE t2.b<excluded.b
+
+query
+SELECT *, 'x' FROM t1 ORDER BY a
+----
+1,99,2,'x'
+2,15,1,'x'
+3,4,0,'x'
+
+statement error
+WITH nx(a,b) AS (VALUES(1,8),(2,11),(3,1),(2,15),(1,4),(1,99))
+INSERT INTO t1 AS t2(a,b) SELECT a, b FROM nx WHERE true
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=t1.c+1 WHERE t1.b<excluded.b;
+----
+no such column: t1.c
+
+statement ok
+DROP TABLE t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,4)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+WITH nx(a,b) AS (VALUES(1,8),(2,11),(3,1),(2,15),(1,4),(1,99))
+INSERT INTO t1(a,b) SELECT a, b FROM nx WHERE true
+  ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query
+SELECT *, 'x' FROM t1 ORDER BY a
+----
+1,99,2,'x'
+2,15,1,'x'
+3,4,0,'x'
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b int, c DEFAULT 0)
+
+statement ok
+CREATE TABLE record(x TEXT, y TEXT)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('before-insert',format('%d,%d,%d',new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('after-insert',printf('%d,%d,%d',new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r3 BEFORE UPDATE ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('before-update',format('%d,%d,%d/%d,%d,%d',
+                                    old.a,old.b,old.c,new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r4 AFTER UPDATE ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('after-update',printf('%d,%d,%d/%d,%d,%d',
+                                    old.a,old.b,old.c,new.a,new.b,new.c));
+END
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+
+statement ok
+DELETE FROM record
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+  ON CONFLICT(a) DO UPDATE SET c=t1.c+1
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'after-update','1,2,0/1,2,1'
+'before-insert','1,2,0'
+'before-update','1,2,0/1,2,1'
+
+statement ok
+DELETE FROM record
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2) ON CONFLICT DO NOTHING
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'before-insert','1,2,0'
+
+statement ok
+DELETE FROM record
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+  ON CONFLICT(a) DO UPDATE SET c=c+1 WHERE c<0
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'before-insert','1,2,0'
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,1
+
+statement ok
+DROP TABLE t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('before-insert',format('%d,%d,%d',new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('after-insert',printf('%d,%d,%d',new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r3 BEFORE UPDATE ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('before-update',format('%d,%d,%d/%d,%d,%d',
+                                    old.a,old.b,old.c,new.a,new.b,new.c));
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r4 AFTER UPDATE ON t1 BEGIN
+  INSERT INTO record(x,y)
+      VALUES('after-update',printf('%d,%d,%d/%d,%d,%d',
+                                    old.a,old.b,old.c,new.a,new.b,new.c));
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+
+statement ok
+DELETE FROM record
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+  ON CONFLICT(a) DO UPDATE SET c=t1.c+1
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'after-update','1,2,0/1,2,1'
+'before-insert','1,2,0'
+'before-update','1,2,0/1,2,1'
+
+statement ok
+DELETE FROM record
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2) ON CONFLICT DO NOTHING
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'before-insert','1,2,0'
+
+statement ok
+DELETE FROM record
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2)
+  ON CONFLICT(a) DO UPDATE SET c=c+1 WHERE c<0
+
+# the triggers above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM record
+----
+'before-insert','1,2,0'
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,2,1

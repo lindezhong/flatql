@@ -68,6 +68,24 @@
 -- DELETE FROM t RETURNING a
 (delete t
   (returning (col a)))
+-- INSERT OR IGNORE INTO t VALUES (1)
+(insert or-ignore t
+  (values 1))
+-- REPLACE INTO main.t (a) SELECT 1
+(insert or-replace main.t
+  (columns a)
+  (select
+    (column 1)))
+-- UPDATE OR ROLLBACK t SET a = 1
+(update or-rollback t
+  (set a 1))
+-- INSERT INTO t AS x (a) VALUES (1) ON CONFLICT (a, b COLLATE nocase DESC) WHERE a > 0 DO UPDATE SET n = excluded.n + x.n WHERE n < 5 ON CONFLICT DO NOTHING RETURNING *
+(insert t as x
+  (columns a)
+  (values 1)
+  (on-conflict ((col a) (collate (col b) nocase) desc) (where (> (col a) 0)) (do-update (set n (+ (col excluded.n) (col x.n))) (where (< (col n) 5))))
+  (on-conflict (do-nothing))
+  (returning (*)))
 -- DELETE FROM t
 (delete t)
 -- CREATE TABLE IF NOT EXISTS notes (             id INTEGER PRIMARY KEY AUTOINCREMENT,             title TEXT NOT NULL,             done BOOLEAN DEFAULT false,             score REAL DEFAULT -1.5,             price DECIMAL(10, 2) DEFAULT (0 + 1),             tag VARCHAR(20) COLLATE nocase UNIQUE,             CONSTRAINT k UNIQUE (title, tag DESC)           ) USING csv WITH (delimiter = ';', header = 1)

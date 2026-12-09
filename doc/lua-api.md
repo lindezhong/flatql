@@ -35,8 +35,9 @@ since its last call (when `on_event` was not given).
 ## Running statements
 
 `db:exec(sql, params)` runs every statement of `sql` in order and returns `true`, or
-`nil` and an error at the first statement that fails. That statement changes nothing;
-those before it stay done. `assert(db:exec(...))` turns the error into a Lua error.
+`nil` and an error at the first statement that fails. That statement changes nothing
+(but for `OR FAIL`'s rows before the failure, [SQL](sql.md#conflicts-and-upsert)); those
+before it stay done. `assert(db:exec(...))` turns the error into a Lua error.
 
 `db:rows(sql, params)` runs one statement (more is `MISUSE`) and returns an iterator over
 its rows; it raises its errors. A statement that returns no rows (an `INSERT`) gives an

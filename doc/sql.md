@@ -19,8 +19,11 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
 DROP VIEW [IF EXISTS] [db.]name
 
-[WITH ...] INSERT INTO [db.]table [(columns)] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+[WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
+  VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+  [ON CONFLICT [(columns) [WHERE ...]] DO NOTHING | DO UPDATE SET column = expr, ... [WHERE ...]]...
   [RETURNING columns]
+[WITH ...] REPLACE INTO ...   -- INSERT OR REPLACE INTO ...
 
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
@@ -30,7 +33,8 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
-[WITH ...] UPDATE [db.]table [AS alias] SET column = expr, ... [WHERE ...] [RETURNING columns]
+[WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
+  SET column = expr, ... [WHERE ...] [RETURNING columns]
 
 [WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
 
@@ -262,6 +266,43 @@ DELETE FROM notes WHERE done RETURNING id, title;
 - Errors as SQLite's: `misuse of aggregate function count()`, `misuse of window function
   f()`, `RETURNING may not use "TABLE.*" wildcards`.
 
+### Conflicts and UPSERT
+
+```sql
+INSERT OR IGNORE INTO tags (name) VALUES ('urgent'), ('later');
+REPLACE INTO settings (key, value) VALUES ('theme', 'dark');
+INSERT INTO counts (word, n) VALUES ('flat', 1)
+  ON CONFLICT (word) DO UPDATE SET n = n + excluded.n;
+```
+
+- A row that breaks a constraint is resolved by the statement's algorithm, as in SQLite:
+  `ABORT` (the default) undoes the statement; `FAIL` stops it, keeping its earlier rows;
+  `IGNORE` leaves the row out (or, in an `UPDATE`, unchanged) and goes on; `REPLACE`
+  deletes the rows in the way of a `UNIQUE` or `PRIMARY KEY` and puts a `NOT NULL`
+  column's `DEFAULT` for a `NULL` (without one, and for `CHECK`, it is `ABORT`);
+  `ROLLBACK` rolls back the transaction (`BEGIN` or `SAVEPOINT`) and ends it, and is
+  `ABORT` outside one and in `db:transaction()`. A value its column's type refuses is
+  not a constraint: always an error.
+- The constraints are checked in SQLite's order: `NOT NULL`, `CHECK`, the `INTEGER
+  PRIMARY KEY`, then the `UNIQUE` constraints and other `PRIMARY KEY`s, the last
+  declared first (a `PRIMARY KEY` declared after a `UNIQUE` is checked after it,
+  where SQLite checks it first). A row `REPLACE` puts in takes the place of the row
+  whose `INTEGER PRIMARY KEY` it has, in the table and in its file.
+- `ON CONFLICT (columns)` names a `PRIMARY KEY` or `UNIQUE` constraint (its columns in
+  any order; a `COLLATE` must be the constraint's); its `WHERE` is checked and ignored,
+  as flatql has no partial indexes. A conflict with that constraint does nothing, or
+  updates the row in the way: in `DO UPDATE`, a column's name is the row in the way (by
+  the table's alias when it has one), `excluded.column` the row proposed. A row
+  `DO UPDATE ... WHERE` leaves is neither inserted nor updated. Several clauses are
+  tried in order, the first for the constraint applies; one without columns, last,
+  applies to every constraint. Other constraints keep the statement's algorithm; `DO
+  UPDATE`'s own are `ABORT`'s.
+- `RETURNING` gives the rows inserted and updated. Because `ON` after a `FROM` table is
+  a join's, `INSERT ... SELECT ... FROM t ON CONFLICT` needs a `WHERE` (`WHERE true`), as
+  in SQLite.
+- Errors as SQLite's: `ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE
+  constraint` (`2nd ON CONFLICT ...` when there are several).
+
 ## Expressions
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
@@ -367,5 +408,6 @@ accepted and changes nothing).
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `WITHIN GROUP`,
-upsert, `ALTER TABLE` and bitwise operators are recognized and refused with
-`UNSUPPORTED`, the message naming the phase that brings them.
+`ON CONFLICT` on a column's or table's constraint (a table `CHECK`'s is accepted and does
+nothing, as in SQLite), `ALTER TABLE` and bitwise operators are recognized and refused
+with `UNSUPPORTED`, the message naming the phase that brings them.

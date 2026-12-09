@@ -100,11 +100,171 @@ local function maxid(st)
   return st.maxid
 end
 
-local function insert_row(session, def, st, row)
+-- Conflict resolution (insert.c sqlite3GenerateConstraintChecks) ------------------------
+
+-- A constraint failed under alg: FAIL keeps the statement's earlier rows, ROLLBACK ends
+-- the transaction (M.run reads err.resolve); ABORT, and REPLACE where it cannot replace,
+-- undo the statement.
+local function violated(alg, fmt, ...)
+  local err = E.new("CONSTRAINT", fmt:format(...))
+  if alg == "fail" or alg == "rollback" then
+    err.resolve = alg
+  end
+  error(err, 0)
+end
+
+-- The position of a row of the statement's store: found once for every row and kept while
+-- rows change in place or are appended (set_pos); a delete forgets them (w.posof = nil).
+local function pos_of(w, row)
+  local map = w.posof
+  if not map then
+    map = {}
+    for i, r in ipairs(w.st.rows) do
+      map[r] = i
+    end
+    w.posof = map
+  end
+  return map[row]
+end
+
+local function set_pos(w, row, pos)
+  local map = w.posof
+  if map then
+    map[row] = pos
+  end
+end
+
+-- The UNIQUE indexes in the order SQLite checks them: an upsert's targets in the order of
+-- their clauses, the INTEGER PRIMARY KEY after them (first when there are none), then the
+-- others latest first (build.c sqlite3CreateIndex puts a new index at the head of the
+-- table's list). flatql's PRIMARY KEY index is the first made whatever the order of the
+-- constraints, so it is checked last.
+local function check_order(def, st, targets)
+  if not targets and st.check_order_of == st.idx then
+    return st.check_order
+  end
+  local order, used = {}, {}
+  local function add(ix)
+    if not used[ix] then
+      used[ix] = true
+      order[#order + 1] = ix
+    end
+  end
+  for _, ix in ipairs(targets or {}) do
+    add(ix)
+  end
+  if def.rowid then
+    add(st.idx[1])
+  end
+  for k = #st.idx, 1, -1 do
+    add(st.idx[k])
+  end
+  if not targets then
+    st.check_order, st.check_order_of = order, st.idx -- kept while the indexes are
+  end
+  return order
+end
+
+-- What a statement writes with: its table, its conflict algorithm (alg: "abort", "fail",
+-- "ignore", "replace" or "rollback"), the order of the UNIQUE checks. One per store, made
+-- again for each statement (a statement writes one table, and none runs inside another's
+-- writing): a new table per statement costs a single-row INSERT about a tenth.
+local function writer(session, def, st, alg, upsert)
+  local w = st.writer
+  if not w then
+    w = { keys = {} } -- keys: the key in each index (w.order's) of the row admit checked
+    st.writer = w
+  end
+  w.session, w.def, w.st, w.alg = session, def, st, alg or "abort"
+  if upsert or st.check_order_of ~= st.idx then
+    w.order = check_order(def, st, upsert and upsert.targets)
+  else
+    w.order = st.check_order
+  end
+  w.rowid_ix = def.rowid and st.idx[1] or nil
+  w.gone, w.posof, w.upsert = nil, nil, upsert -- gone: the rows REPLACE deleted
+  return w
+end
+
+-- A row in the way of REPLACE deleted: out of its store and its indexes. Its position.
+local function remove_row(w, row)
+  local st, session = w.st, w.session
+  local pos = pos_of(w, row)
+  table.remove(st.rows, pos)
+  databases.remove_keys(st, row)
+  w.posof = nil
+  w.gone = w.gone or {}
+  w.gone[row] = true
+  local saved_max = st.maxid
+  st.maxid = nil
+  session.dbs:touch(st)
+  session.journal:push(function()
+    table.insert(st.rows, pos, row)
+    databases.add_keys(st, row)
+    st.maxid = saved_max
+  end)
+  return pos
+end
+
+-- Whether a row (an INSERT's, or an UPDATE's new values for old) may be stored: NOT NULL,
+-- CHECK, then the UNIQUE indexes, a failure resolved by alg. "ok" (REPLACE having deleted
+-- the rows in the way: with the position and the row that had its INTEGER PRIMARY KEY),
+-- "ignore", or "upsert" with the row in the way and the ON CONFLICT clause for it.
+local function admit(w, row, old, alg, upsert)
+  local def, session = w.def, w.session
+  for cid, col in ipairs(def.columns) do
+    if col.notnull and row[cid] == NULL then
+      if alg == "replace" and col.default_sql then
+        row[cid] = store_value(def, cid, default_of(session, def, cid), session)
+      end
+      if row[cid] == NULL then
+        if alg == "ignore" then
+          return "ignore"
+        end
+        violated(alg, "NOT NULL constraint failed: %s.%s", def.name, col.name)
+      end
+    end
+  end
+  local checks = planner.checks(session, def)
+  local failed = checks and checks(row, true)
+  if failed then
+    if alg == "ignore" then
+      return "ignore"
+    end
+    violated(alg, "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
+  end
+  local at, was
+  local keys = w.keys
+  for n, ix in ipairs(w.order) do
+    local k = databases.key(ix, row)
+    keys[n] = k or false
+    local other = k ~= nil and ix.map[k]
+    if other and other ~= old then
+      local clause = upsert and (upsert.by_index[ix] or upsert.any)
+      if clause then
+        return "upsert", other, clause
+      elseif alg == "ignore" then
+        return "ignore"
+      elseif alg == "replace" then
+        local pos = remove_row(w, other)
+        if ix == w.rowid_ix then
+          at, was = pos, other
+        elseif at and pos < at then
+          at = at - 1
+        end
+      else
+        violated(alg, "UNIQUE constraint failed: %s", ix.label)
+      end
+    end
+  end
+  return "ok", at, was
+end
+
+-- A new row's INTEGER PRIMARY KEY when it has none: the next integer, as SQLite's rowid
+-- (AUTOINCREMENT: never one used before).
+local function assign_id(def, st, row)
   local cid = def.rowid
-  local saved_max, saved_seq = st.maxid, st.seq
   if cid and row[cid] == NULL then
-    -- The next integer, as SQLite's rowid (AUTOINCREMENT: never one used before).
     local n = maxid(st)
     if def.autoincrement and (st.seq or 0) > n then
       n = st.seq
@@ -114,13 +274,31 @@ local function insert_row(session, def, st, row)
     end
     row[cid] = n + 1
   end
-  for i = 1, #def.columns do
-    row[i] = store_value(def, i, row[i], session)
+end
+
+-- An admitted row stored (its keys, admit's, free): appended, or where the row it
+-- replaced was (at).
+local function add_row(w, row, at, was)
+  local st, session, def = w.st, w.session, w.def
+  local saved_max, saved_seq = st.maxid, st.seq
+  local keys = w.keys
+  for n, ix in ipairs(w.order) do
+    local k = keys[n]
+    if k then
+      ix.map[k] = row
+    end
   end
-  check_row(session, def, row)
-  databases.add_keys(st, row)
-  st.rows[#st.rows + 1] = row
+  local pos = at or #st.rows + 1
+  if at then
+    table.insert(st.rows, at, row)
+    storage.replaced(st, was, row) -- it keeps the replaced row's place in its file
+    w.posof = nil
+  else
+    st.rows[pos] = row
+    set_pos(w, row, pos)
+  end
   session.dbs:touch(st)
+  local cid = def.rowid
   if cid then
     local id = row[cid]
     if id > maxid(st) then
@@ -131,10 +309,75 @@ local function insert_row(session, def, st, row)
     end
   end
   session.journal:push(function()
-    st.rows[#st.rows] = nil
+    table.remove(st.rows, pos)
     databases.remove_keys(st, row)
     st.maxid, st.seq = saved_max, saved_seq
   end)
+end
+
+-- A row changed in place to new, if admitted (alg). Whether it was.
+local function update_row(w, old, new, alg)
+  if admit(w, new, old, alg) == "ignore" then
+    return false
+  end
+  local st, session = w.st, w.session
+  databases.remove_keys(st, old)
+  local ok, err = pcall(databases.add_keys, st, new)
+  if not ok then
+    databases.add_keys(st, old)
+    error(err, 0)
+  end
+  local rows = st.rows
+  local pos = pos_of(w, old)
+  rows[pos] = new
+  set_pos(w, new, pos)
+  storage.replaced(st, old, new)
+  session.dbs:touch(st)
+  local saved_max = st.maxid
+  if w.def.rowid then
+    st.maxid = nil
+  end
+  session.journal:push(function()
+    databases.remove_keys(st, new)
+    databases.add_keys(st, old)
+    rows[pos] = old
+    st.maxid = saved_max
+  end)
+  return true
+end
+
+-- Each row of a statement written by fn(w, item), which counts the rows it changes in
+-- w.n; under FAIL a row that fails leaves nothing of itself (its earlier rows stay). fn is
+-- a function of the module, not a closure per statement, so that LuaJIT's traces of the
+-- loop hold from one statement to the next.
+local function each_row(w, items, fn, ret, out)
+  w.n, w.ret, w.out = 0, ret, out
+  if w.alg ~= "fail" then
+    for _, item in ipairs(items) do
+      fn(w, item)
+    end
+    return w.n
+  end
+  local journal = w.session.journal
+  for _, item in ipairs(items) do
+    local mark = journal:mark()
+    local ok, err = pcall(fn, w, item)
+    if not ok then
+      journal:rollback(mark)
+      error(err, 0)
+    end
+    journal:release(mark)
+  end
+  return w.n
+end
+
+-- A row changed: counted, and given to RETURNING.
+local function changed(w, row)
+  w.n = w.n + 1
+  local ret = w.ret
+  if ret then
+    w.out[#w.out + 1] = ret.values(row)
+  end
 end
 
 -- A statement's RETURNING clause compiled, or nil, and the list its rows go to.
@@ -152,6 +395,158 @@ local function result(n, ret, out)
     return { changes = n, names = ret.names, rows = out }
   end
   return { changes = n }
+end
+
+-- An INSERT's ON CONFLICT clauses (upsert.c sqlite3UpsertAnalyzeTarget): each target
+-- matched to a UNIQUE index (its columns in any order, a COLLATE the index's); DO UPDATE
+-- compiled over the row in the way (the table's columns, by its alias when it has one)
+-- followed by the row proposed (excluded.).
+local function plan_upsert(session, s, def, schema, st, param)
+  local n = #def.columns
+  local tcx =
+    planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+  local cx =
+    planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+  cx.scopes[2] = {
+    def = def,
+    schema = schema,
+    alias = "excluded",
+    store = st,
+    realm = session.realm,
+    index = 2,
+    offset = n,
+    qualified_only = true,
+  }
+  cx.clause = "set"
+  local up = { by_index = {}, targets = {} }
+  local count = #s.upsert
+  for k, c in ipairs(s.upsert) do
+    local clause = { nothing = c.set == nil }
+    if c.set then
+      clause.sets = {}
+      for i, a in ipairs(c.set) do
+        local cid = def.by_name[a.column:lower()]
+        if not cid then
+          E.raise("ERROR", "no such column: %s", a.column)
+        end
+        clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
+      end
+      clause.where = c.where and planner.compile(c.where, cx)
+    end
+    if not c.target then
+      up.any = clause
+    else
+      local terms = {}
+      for i, t in ipairs(c.target) do
+        local e, coll = t.expr, nil
+        if e.kind == "collate" then
+          e, coll = e.expr, e.collation
+        end
+        local x = planner.compile(e, tcx)
+        terms[i] = { cid = x.column and x.cid or nil, coll = coll and coll:lower() }
+      end
+      if c.target_where then
+        planner.compile(c.target_where, tcx) -- for its errors: flatql has no partial index
+      end
+      local found
+      for i, dix in ipairs(def.indexes) do
+        if #dix.cols == #terms then
+          local all = true
+          for m, cid in ipairs(dix.cols) do
+            local hit = false
+            for _, t in ipairs(terms) do
+              if t.cid == cid and (not t.coll or t.coll == (dix.colls[m] or "binary"):lower()) then
+                hit = true
+                break
+              end
+            end
+            if not hit then
+              all = false
+              break
+            end
+          end
+          if all then
+            found = st.idx[i]
+            break
+          end
+        end
+      end
+      if not found then
+        E.raise(
+          "ERROR",
+          "%sON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint",
+          count == 1 and "" or (planner.ordinal(k) .. " ")
+        )
+      end
+      if not up.by_index[found] then -- a later clause for the same index never fires
+        up.by_index[found] = clause
+        up.targets[#up.targets + 1] = found
+      end
+    end
+  end
+  return up
+end
+
+-- DO UPDATE on the row in the way (old) of a proposed row: the row it became, or nil when
+-- its WHERE leaves it. Its constraints are ABORT's (upsert.c sqlite3UpsertDoUpdate).
+local function do_update(w, clause, old, row)
+  local def, session = w.def, w.session
+  local n = #def.columns
+  local both = {}
+  for i = 1, n do
+    both[i], both[n + i] = old[i], row[i]
+  end
+  if clause.where and truth(clause.where.f(both)) ~= true then
+    return nil
+  end
+  local new = {}
+  for i = 1, n do
+    new[i] = old[i]
+  end
+  for _, a in ipairs(clause.sets) do
+    new[a.cid] = a.x.f(both)
+  end
+  for _, a in ipairs(clause.sets) do
+    new[a.cid] = store_value(def, a.cid, new[a.cid], session)
+  end
+  update_row(w, old, new, "abort")
+  return new
+end
+
+-- An INSERT's row of values (for w.targets) written.
+local function insert_values(w, vals)
+  local session, def, st = w.session, w.def, w.st
+  local ncols = #def.columns
+  local row, given = {}, {}
+  for i, cid in ipairs(w.targets) do
+    row[cid], given[cid] = vals[i], true
+  end
+  for cid = 1, ncols do
+    if not given[cid] then
+      row[cid] = default_of(session, def, cid)
+    end
+  end
+  if def.rowid and row[def.rowid] == NULL then
+    assign_id(def, st, row)
+  end
+  for i = 1, ncols do
+    row[i] = store_value(def, i, row[i], session)
+  end
+  local r, a, b = admit(w, row, nil, w.alg, w.upsert)
+  local done ---@type table?
+  if r == "ok" then
+    add_row(w, row, a, b)
+    done = row
+  elseif r == "upsert" then
+    ---@cast b table
+    done = not b.nothing and do_update(w, b, a, row) or nil
+  end
+  if done then
+    w.n = w.n + 1
+    if w.ret then
+      w.out[#w.out + 1] = w.ret.values(done)
+    end
+  end
 end
 
 local function run_insert(session, s, param)
@@ -214,23 +609,11 @@ local function run_insert(session, s, param)
     end
     sources = plan.run()
   end
+  local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
-  for _, vals in ipairs(sources) do
-    local row, given = {}, {}
-    for i, cid in ipairs(targets) do
-      row[cid], given[cid] = vals[i], true
-    end
-    for cid = 1, ncols do
-      if not given[cid] then
-        row[cid] = default_of(session, def, cid)
-      end
-    end
-    insert_row(session, def, st, row)
-    if ret then
-      out[#out + 1] = ret.values(row)
-    end
-  end
-  return result(#sources, ret, out)
+  local w = writer(session, def, st, s.alg, up)
+  w.targets = targets
+  return result(each_row(w, sources, insert_values, ret, out), ret, out)
 end
 
 -- The rows of a table a WHERE selects: by index when it can, else by scan.
@@ -256,6 +639,27 @@ local function selected(session, s, def, st, schema, param)
     end
 end
 
+-- An UPDATE's row changed by its SET (w.sets), each reading the row as it was.
+local function update_values(w, old)
+  if w.gone and w.gone[old] then
+    return
+  end
+  local def, session, sets = w.def, w.session, w.sets
+  local new = {}
+  for i = 1, #old do
+    new[i] = old[i]
+  end
+  for _, a in ipairs(sets) do
+    new[a.cid] = a.x.f(old)
+  end
+  for _, a in ipairs(sets) do
+    new[a.cid] = store_value(def, a.cid, new[a.cid], session)
+  end
+  if update_row(w, old, new, w.alg) then
+    changed(w, new)
+  end
+end
+
 local function run_update(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   writable(session, schema, def, st)
@@ -270,48 +674,16 @@ local function run_update(session, s, param)
     sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
   end
   local ret, out = returning(session, s, def, schema, st, param)
-  local n = 0
-  local rows = st.rows
-  for pos = 1, #rows do
-    local old = rows[pos]
-    if match(old) then
-      local new = {}
-      for i = 1, #old do
-        new[i] = old[i]
-      end
-      for _, a in ipairs(sets) do
-        new[a.cid] = a.x.f(old) -- every SET reads the row as it was
-      end
-      for _, a in ipairs(sets) do
-        new[a.cid] = store_value(def, a.cid, new[a.cid], session)
-      end
-      check_row(session, def, new)
-      databases.remove_keys(st, old)
-      local ok, err = pcall(databases.add_keys, st, new)
-      if not ok then
-        databases.add_keys(st, old)
-        error(err, 0)
-      end
-      rows[pos] = new
-      storage.replaced(st, old, new)
-      session.dbs:touch(st)
-      local saved_max = st.maxid
-      if def.rowid then
-        st.maxid = nil
-      end
-      session.journal:push(function()
-        databases.remove_keys(st, new)
-        databases.add_keys(st, old)
-        rows[pos] = old
-        st.maxid = saved_max
-      end)
-      n = n + 1
-      if ret then
-        out[#out + 1] = ret.values(new)
-      end
+  local w = writer(session, def, st, s.alg)
+  -- The rows to change found first (a REPLACE may delete some of them on the way).
+  local olds = {}
+  for _, row in ipairs(st.rows) do
+    if match(row) then
+      olds[#olds + 1] = row
     end
   end
-  return result(n, ret, out)
+  w.sets = sets
+  return result(each_row(w, olds, update_values, ret, out), ret, out)
 end
 
 local function run_delete(session, s, param)
@@ -999,7 +1371,9 @@ function M.run(session, s, param, cache)
     end
     error("unknown statement " .. tostring(k))
   end)
-  if ok and autocommit then
+  -- A constraint failing under FAIL keeps the statement's earlier rows (insert.c OE_Fail).
+  local keep = ok or (E.is(res) and res.resolve == "fail")
+  if keep and autocommit then
     -- Outside a transaction a statement is one: its changes reach the files now.
     local cok, cerr = pcall(dbs.commit, dbs)
     if not cok then
@@ -1009,10 +1383,12 @@ function M.run(session, s, param, cache)
       error(cerr, 0)
     end
   end
-  if not ok then
+  if not keep then
     journal:rollback(mark)
     if autocommit then
       dbs:finish()
+    elseif E.is(res) and res.resolve == "rollback" and not in_lua_transaction(session) then
+      finish(session, false) -- OR ROLLBACK: the transaction ends (db:transaction's: ABORT)
     end
     error(located(res, s), 0)
   end
@@ -1020,6 +1396,9 @@ function M.run(session, s, param, cache)
     dbs:finish()
   end
   journal:release(mark)
+  if not ok then
+    error(located(res, s), 0)
+  end
   if session.dbs.realm.notices[1] then
     require("flatql.declare").flush(session)
   end

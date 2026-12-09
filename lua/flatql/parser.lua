@@ -14,9 +14,11 @@
 --       compound: { { op = "union"|"union all"|"intersect"|"except", select }, ... }, the
 --         selects after the first (without ORDER BY / LIMIT, which apply to the whole)
 --       order_by: { { expr, desc, nulls } }
---   { kind = "insert", schema?, table, columns?, rows? | select? | default_values,
---     returning? }
---   { kind = "update", schema?, table, alias?, set = { { column, expr } }, where?,
+--   { kind = "insert", alg?, schema?, table, alias?, columns?,
+--     rows? | select? | default_values, upsert?, returning? }
+--     alg: "rollback" | "abort" | "fail" | "ignore" | "replace" (OR ..., REPLACE INTO)
+--     upsert: { { target? = order terms, target_where?, set? (nil: DO NOTHING), where? } }
+--   { kind = "update", alg?, schema?, table, alias?, set = { { column, expr } }, where?,
 --     returning? }
 --   { kind = "delete", schema?, table, alias?, where?, returning? }
 --     returning: result columns as a SELECT's
@@ -98,6 +100,18 @@ local BITWISE = { ["&"] = true, ["|"] = true, ["<<"] = true, [">>"] = true }
 
 local LIKE_KW = { LIKE = true, GLOB = true, REGEXP = true, MATCH = true }
 
+-- parse.y orconf / resolvetype: OR ROLLBACK | ABORT | FAIL | IGNORE | REPLACE.
+local ALGORITHMS = { ROLLBACK = true, ABORT = true, FAIL = true, IGNORE = true, REPLACE = true }
+
+-- The keywords that may follow a FROM term (parse.y seltablist and what ends a FROM).
+local FROM_FOLLOW = {}
+for kw in
+  ([[WHERE GROUP HAVING WINDOW ORDER LIMIT UNION INTERSECT EXCEPT JOIN NATURAL LEFT
+RIGHT FULL INNER CROSS OUTER ON USING RETURNING]]):gmatch("%S+")
+do
+  FROM_FOLLOW[kw] = true
+end
+
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
   ALTER = { "ALTER TABLE", 3 },
@@ -105,7 +119,6 @@ local LATER_STATEMENTS = {
   REINDEX = { "REINDEX", 3 },
   ANALYZE = { "ANALYZE", 3 },
   EXPLAIN = { "EXPLAIN", 3 },
-  REPLACE = { "REPLACE INTO", 3 },
 }
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
@@ -739,7 +752,18 @@ function M.parse(sql, file)
         expect_op(")")
       end
       if (item.on or item.using) and not join then
-        -- build.c sqlite3SrcListAppendFromTerm
+        -- build.c sqlite3SrcListAppendFromTerm, when the parser reduces the term: a token
+        -- that cannot follow it is a syntax error first (INSERT ... SELECT ... FROM t ON
+        -- CONFLICT DO, parse.y's upsert ambiguity).
+        local nx = peek()
+        if
+          not (
+            nx.type == "eof"
+            or (nx.type == "op" and (nx.value == "," or nx.value == ")" or nx.value == ";"))
+          ) and not (nx.type == "keyword" and FROM_FOLLOW[nx.value])
+        then
+          syntax(nx)
+        end
         fail_at(t, "ERROR", "a JOIN clause is required before %s", item.on and "ON" or "USING")
       end
       if natural then
@@ -958,16 +982,78 @@ function M.parse(sql, file)
     return s
   end
 
-  local function parse_insert()
-    expect_kw("INSERT")
-    if accept_kw("OR") then
-      later(toks[i - 1], "INSERT OR ...", 3)
+  local function conflict_algorithm()
+    local t = peek()
+    if t.type == "keyword" and ALGORITHMS[t.value] then
+      i = i + 1
+      return t.value:lower()
+    end
+    syntax(t)
+  end
+
+  -- SET column = expr, ... (UPDATE and an upsert's DO UPDATE).
+  local function set_list()
+    local set = {}
+    repeat
+      if is_op("(") then
+        later(peek(), "SET (columns) = (values)", 2)
+      end
+      local column = name(true)
+      expect_op("=")
+      set[#set + 1] = { column = column, expr = parse_expr() }
+    until not accept_op(",")
+    return set
+  end
+
+  -- parse.y upsert: ON CONFLICT [(target) [WHERE e]] DO NOTHING | DO UPDATE SET ... [WHERE
+  -- e], ...; a clause without a target ends the list.
+  local function upsert_clauses()
+    local list = {}
+    while is_kw("ON") do
+      local t = peek()
+      i = i + 1
+      expect_kw("CONFLICT")
+      local c = { line = t.line, col = t.col }
+      if accept_op("(") then
+        c.target = order_terms()
+        expect_op(")")
+        if accept_kw("WHERE") then
+          c.target_where = parse_expr()
+        end
+      end
+      expect_kw("DO")
+      if not accept_kw("NOTHING") then
+        expect_kw("UPDATE")
+        expect_kw("SET")
+        c.set = set_list()
+        if accept_kw("WHERE") then
+          c.where = parse_expr()
+        end
+      end
+      list[#list + 1] = c
+      if not c.target then
+        break
+      end
+    end
+    return list
+  end
+
+  local function parse_insert(replace)
+    local s
+    if replace then
+      expect_kw("REPLACE")
+      s = { kind = "insert", alg = "replace" }
+    else
+      expect_kw("INSERT")
+      s = { kind = "insert" }
+      if accept_kw("OR") then
+        s.alg = conflict_algorithm()
+      end
     end
     expect_kw("INTO")
-    local schema, tname = qualified()
-    local s = { kind = "insert", schema = schema, table = tname }
-    if is_kw("AS") then
-      later(peek(), "INSERT ... AS (upsert)", 3)
+    s.schema, s.table = qualified()
+    if accept_kw("AS") then
+      s.alias = name(true)
     end
     if accept_op("(") then
       s.columns = {}
@@ -976,23 +1062,37 @@ function M.parse(sql, file)
       until not accept_op(",")
       expect_op(")")
     end
-    if accept_kw("DEFAULT") then
+    local default_values = accept_kw("DEFAULT")
+    if default_values then
       expect_kw("VALUES")
       s.default_values = true
-    elseif accept_kw("VALUES") then
+    elseif is_kw("VALUES") then
+      local from = i
+      i = i + 1
       s.rows = {}
       repeat
         expect_op("(")
         s.rows[#s.rows + 1] = expr_list(")")
         expect_op(")")
       until not accept_op(",")
+      if
+        is_kw("UNION")
+        or is_kw("INTERSECT")
+        or is_kw("EXCEPT")
+        or is_kw("ORDER")
+        or is_kw("LIMIT")
+      then
+        -- VALUES (...) UNION SELECT ...: a query (parse.y select)
+        i, s.rows = from, nil
+        s.select = parse_select()
+      end
     elseif is_kw("SELECT") or is_kw("WITH") then
       s.select = parse_select()
     else
       syntax()
     end
-    if is_kw("ON") then
-      later(peek(), "upsert (ON CONFLICT)", 3)
+    if is_kw("ON") and not default_values then -- parse.y: no upsert after DEFAULT VALUES
+      s.upsert = upsert_clauses()
     end
     if accept_kw("RETURNING") then
       s.returning = result_columns()
@@ -1002,23 +1102,14 @@ function M.parse(sql, file)
 
   local function parse_update()
     expect_kw("UPDATE")
-    if accept_kw("OR") then
-      later(toks[i - 1], "UPDATE OR ...", 3)
-    end
+    local alg = accept_kw("OR") and conflict_algorithm() or nil
     local schema, tname = qualified()
-    local s = { kind = "update", schema = schema, table = tname, set = {} }
+    local s = { kind = "update", schema = schema, table = tname, alg = alg }
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
     expect_kw("SET")
-    repeat
-      if is_op("(") then
-        later(peek(), "SET (columns) = (values)", 2)
-      end
-      local column = name(true)
-      expect_op("=")
-      s.set[#s.set + 1] = { column = column, expr = parse_expr() }
-    until not accept_op(",")
+    s.set = set_list()
     if is_kw("FROM") then
       later(peek(), "UPDATE ... FROM", 3)
     end
@@ -1169,6 +1260,12 @@ function M.parse(sql, file)
           no_conflict_clause()
         elseif is_kw("CHECK") then
           check_constraint(s, cname)
+          -- parse.y tcons: a table CHECK takes ON CONFLICT, which does nothing (a CHECK
+          -- that fails is resolved by the statement's algorithm).
+          if is_kw("ON") and is_kw("CONFLICT", 1) then
+            i = i + 2
+            conflict_algorithm()
+          end
         else
           later(t, "foreign keys", 3)
         end
@@ -1588,7 +1685,7 @@ function M.parse(sql, file)
         elseif is_kw("DELETE") then
           s = parse_delete()
         elseif is_kw("REPLACE") then
-          later(u, "REPLACE INTO", 3)
+          s = parse_insert(true)
         else
           syntax(u)
         end
@@ -1598,6 +1695,8 @@ function M.parse(sql, file)
         return parse_select()
       elseif kw == "INSERT" then
         return parse_insert()
+      elseif kw == "REPLACE" then
+        return parse_insert(true)
       elseif kw == "UPDATE" then
         return parse_update()
       elseif kw == "DELETE" then
@@ -1932,7 +2031,10 @@ function M.dump(s)
       add("(offset %s)", dump_expr(s.offset))
     end
   elseif k == "insert" then
-    lines[1] = "(insert " .. q(s.schema, s.table)
+    lines[1] = "(insert "
+      .. (s.alg and ("or-" .. s.alg .. " ") or "")
+      .. q(s.schema, s.table)
+      .. (s.alias and (" as " .. s.alias) or "")
     if s.columns then
       add("(columns %s)", table.concat(s.columns, " "))
     end
@@ -1947,6 +2049,32 @@ function M.dump(s)
         lines[#lines + 1] = "  " .. line
       end
     end
+    for _, c in ipairs(s.upsert or {}) do
+      local parts = { "(on-conflict" }
+      if c.target then
+        local ts = {}
+        for n, t in ipairs(c.target) do
+          ts[n] = dump_expr(t.expr) .. (t.desc and " desc" or "")
+        end
+        parts[#parts + 1] = "(" .. table.concat(ts, " ") .. ")"
+      end
+      if c.target_where then
+        parts[#parts + 1] = "(where " .. dump_expr(c.target_where) .. ")"
+      end
+      if c.set then
+        local sets = {}
+        for n, a in ipairs(c.set) do
+          sets[n] = ("(set %s %s)"):format(a.column, dump_expr(a.expr))
+        end
+        parts[#parts + 1] = "(do-update "
+          .. table.concat(sets, " ")
+          .. (c.where and (" (where " .. dump_expr(c.where) .. ")") or "")
+          .. ")"
+      else
+        parts[#parts + 1] = "(do-nothing)"
+      end
+      add("%s)", table.concat(parts, " "))
+    end
     for _, c in ipairs(s.returning or {}) do
       if c.star then
         add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
@@ -1955,7 +2083,10 @@ function M.dump(s)
       end
     end
   elseif k == "update" then
-    lines[1] = "(update " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
+    lines[1] = "(update "
+      .. (s.alg and ("or-" .. s.alg .. " ") or "")
+      .. q(s.schema, s.table)
+      .. (s.alias and (" as " .. s.alias) or "")
     for _, a in ipairs(s.set) do
       add("(set %s %s)", a.column, dump_expr(a.expr))
     end

@@ -1,0 +1,144 @@
+# Imported once from SQLite 3.54.1, test/conflict.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 66, foreach 6, integrity_check 3, verify_ex_errcode 5); 0 statements whose outcome depended on them.
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(x NOT NULL DEFAULT NULL)
+
+statement error
+REPLACE INTO t1 DEFAULT VALUES;
+----
+NOT NULL constraint failed: t1.x
+
+reset
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(
+  x PRIMARY KEY,
+  UNIQUE(x,x),
+  UNIQUE(x,x) ON CONFLICT REPLACE
+)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(x) VALUES(1)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(x) VALUES(1);
+----
+UNIQUE constraint failed: t1.x
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1
+
+reset
+statement error
+CREATE TABLE t1(a INT CHECK( a!=5 ) ON CONFLICT ignore);
+----
+near "ON": syntax error
+
+statement ok
+CREATE TABLE t1(a INT, CHECK( a!=5 ) ON CONFLICT ignore)
+
+statement error
+INSERT INTO t1(a) VALUES(4),(5),(6);
+----
+CHECK constraint failed: a!=5
+
+query
+SELECT a FROM t1 ORDER BY a
+----
+
+statement ok
+INSERT OR IGNORE INTO t1(a) VALUES(4),(5),(6)
+
+query
+SELECT a FROM t1 ORDER BY a
+----
+4
+6
+
+statement ok
+DROP TABLE IF EXISTS t1
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY)
+
+statement ok
+BEGIN
+
+# flatql's INTEGER PRIMARY KEY refuses text as a STRICT column does (design 7.7)
+skipif flatql
+statement error
+INSERT OR REPLACE INTO t1 VALUES (1),('a');
+----
+datatype mismatch
+
+onlyif flatql
+statement error
+INSERT OR REPLACE INTO t1 VALUES (1),('a');
+----
+cannot store TEXT value in INTEGER column t1.a
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT count(*) FROM t1
+----
+0
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b)
+
+statement ok
+INSERT INTO t1 VALUES (1,'x'),(2,'y')
+
+statement ok
+BEGIN
+
+# flatql's INTEGER PRIMARY KEY refuses text as a STRICT column does (design 7.7)
+skipif flatql
+statement error
+UPDATE OR REPLACE t1 SET a = CASE a WHEN 1 THEN 10 ELSE 'z' END;
+----
+datatype mismatch
+
+onlyif flatql
+statement error
+UPDATE OR REPLACE t1 SET a = CASE a WHEN 1 THEN 10 ELSE 'z' END;
+----
+cannot store TEXT value in INTEGER column t1.a
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM t1
+----
+1,'x'
+2,'y'

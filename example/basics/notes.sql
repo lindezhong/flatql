@@ -64,3 +64,13 @@ INSERT INTO notes (title) VALUES ('write the docs') RETURNING id, done, priority
 DELETE FROM notes WHERE done RETURNING title;
 -- title
 -- write the lexer
+
+-- Conflicts: skip the rows in the way, or update them (UPSERT).
+
+INSERT OR IGNORE INTO notes (id, title) VALUES (4, 'taken'), (5, 'write the tests');
+
+INSERT INTO notes (id, title, priority) VALUES (5, 'write the tests', 1)
+  ON CONFLICT (id) DO UPDATE SET priority = excluded.priority
+  RETURNING id, title, priority;
+-- id | title           | priority
+-- 5  | write the tests | 1

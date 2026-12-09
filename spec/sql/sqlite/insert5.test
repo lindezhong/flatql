@@ -1,0 +1,23 @@
+# Imported once from SQLite 3.54.1, test/insert5.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 11, proc 1); 0 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a INT)
+
+statement ok
+INSERT INTO t1 VALUES(2)
+
+statement ok
+CREATE TABLE t2(c INT, d INT)
+
+statement ok
+INSERT INTO t2 VALUES(3,4),(10,NULL)
+
+query rowsort
+SELECT (SELECT c FROM t2 ORDER BY coalesce(d,a) LIMIT 1) FROM t1
+----
+10

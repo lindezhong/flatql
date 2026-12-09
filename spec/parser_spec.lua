@@ -68,6 +68,10 @@ describe("parser", function()
         "INSERT INTO t DEFAULT VALUES RETURNING *, a + 1 AS b, c d",
         "UPDATE t SET a = 1 WHERE b RETURNING t.*",
         "DELETE FROM t RETURNING a",
+        "INSERT OR IGNORE INTO t VALUES (1)",
+        "REPLACE INTO main.t (a) SELECT 1",
+        "UPDATE OR ROLLBACK t SET a = 1",
+        "INSERT INTO t AS x (a) VALUES (1) ON CONFLICT (a, b COLLATE nocase DESC) WHERE a > 0 DO UPDATE SET n = excluded.n + x.n WHERE n < 5 ON CONFLICT DO NOTHING RETURNING *",
         "DELETE FROM t",
         [[CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -193,6 +197,25 @@ describe("parser", function()
       'ERROR 1:34 table "t" has more than one primary key',
       err("CREATE TABLE t (a PRIMARY KEY, b PRIMARY KEY)")
     )
+    -- parse.y upsert: none after DEFAULT VALUES, one without a target ends the list, and
+    -- INSERT ... SELECT ... FROM t ON CONFLICT reads ON as a join's
+    assert.are.equal(
+      'SYNTAX 1:30 near "ON": syntax error',
+      err("INSERT INTO t DEFAULT VALUES ON CONFLICT DO NOTHING")
+    )
+    assert.are.equal(
+      'SYNTAX 1:49 near "ON": syntax error',
+      err("INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING ON CONFLICT (a) DO NOTHING")
+    )
+    assert.are.equal(
+      'SYNTAX 1:43 near "DO": syntax error',
+      err("INSERT INTO t SELECT a FROM u ON CONFLICT DO NOTHING")
+    )
+    assert.are.equal('SYNTAX 1:11 near "FOO": syntax error', err("INSERT OR FOO INTO t VALUES (1)"))
+    assert.are.equal(
+      'SYNTAX 1:29 near "ON": syntax error',
+      err("CREATE TABLE t (a CHECK (a) ON CONFLICT IGNORE)")
+    )
   end)
 
   it("refuses what later phases bring, naming the phase", function()
@@ -206,10 +229,9 @@ describe("parser", function()
       },
       { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
-      { "INSERT OR REPLACE INTO t VALUES (1)", "INSERT OR ... is not supported yet (phase 3)" },
       {
-        "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING",
-        "upsert (ON CONFLICT) is not supported yet (phase 3)",
+        "CREATE TABLE t (a UNIQUE ON CONFLICT IGNORE)",
+        "ON CONFLICT clauses is not supported yet (phase 3)",
       },
     }
     for _, c in ipairs(cases) do

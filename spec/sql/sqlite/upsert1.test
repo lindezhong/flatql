@@ -1,0 +1,554 @@
+# Imported once from SQLite 3.54.1, test/upsert1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (breakpoint 1, sqlite3 1, sqlite3_db_config 1); 15 statements whose outcome depended on them.
+
+# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
+skipif flatql
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT, c DEFAULT 0)
+
+onlyif flatql
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT, c DEFAULT 0, UNIQUE(b))
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1x1 ON t1(b)
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2) ON CONFLICT DO NOTHING
+
+statement ok
+INSERT INTO t1(a,b) VALUES(1,99),(99,2) ON CONFLICT DO NOTHING
+
+query rowsort
+SELECT * FROM t1
+----
+1,'2',0
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b) VALUES(2,3) ON CONFLICT(a) DO NOTHING
+
+statement ok
+INSERT INTO t1(a,b) VALUES(2,99) ON CONFLICT(a) DO NOTHING
+
+query rowsort
+SELECT * FROM t1
+----
+2,'3',0
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b) VALUES(3,4) ON CONFLICT(b) DO NOTHING
+
+statement ok
+INSERT INTO t1(a,b) VALUES(99,4) ON CONFLICT(b) DO NOTHING
+
+query rowsort
+SELECT * FROM t1
+----
+3,'4',0
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b) VALUES(5,6) ON CONFLICT(b COLLATE binary) DO NOTHING
+
+query rowsort
+SELECT * FROM t1
+----
+5,'6',0
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c DEFAULT 0)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1x1 ON t1(a+b)
+
+# the unique index on t1 above (CREATE INDEX: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(7,8) ON CONFLICT(a+b) DO NOTHING
+
+# the unique index on t1 above (CREATE INDEX: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(8,7),(9,6) ON CONFLICT(a+b) DO NOTHING
+
+# the unique index on t1 above (CREATE INDEX: not yet)
+skipif flatql
+statement error
+INSERT INTO t1(a,b) VALUES(8,7),(9,6) ON CONFLICT(a) DO NOTHING;
+----
+UNIQUE constraint failed: index 't1x1'
+
+statement ok
+DELETE FROM t1
+
+# DROP INDEX: not yet
+skipif flatql
+statement ok
+DROP INDEX t1x1
+
+statement ok
+DELETE FROM t1
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1x1 ON t1(b) WHERE b>10
+
+statement ok
+DELETE FROM t1
+
+statement ok
+DELETE FROM t1
+
+# the unique index on t1 above (CREATE INDEX: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b) VALUES(1,2),(3,2),(4,20),(5,20)
+       ON CONFLICT(b) WHERE b>10 DO NOTHING
+
+# the unique index on t1 above (CREATE INDEX: not yet)
+skipif flatql
+query
+SELECT *, 'x' FROM t1 ORDER BY b, a
+----
+1,2,0,'x'
+3,2,0,'x'
+4,20,0,'x'
+
+statement ok
+DROP TABLE IF EXISTS t2
+
+statement ok
+CREATE TABLE t2(a TEXT UNIQUE, b INT DEFAULT 1)
+
+statement ok
+INSERT INTO t2(a) VALUES('one'),('two'),('three')
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes=ON
+
+statement ok
+INSERT INTO t2(a) VALUES('one'),('one'),('three'),('four')
+    ON CONFLICT(a) DO UPDATE SET b=b+1
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes=OFF
+
+query
+SELECT a, b FROM t2 ORDER BY a
+----
+'four',1
+'one',3
+'three',2
+'two',1
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(x INTEGER PRIMARY KEY, y INT UNIQUE)
+
+statement ok
+INSERT INTO t1(x,y) SELECT 1,2 WHERE true
+  ON CONFLICT(x) DO UPDATE SET y=max(t1.y,excluded.y) AND true
+
+query rowsort
+SELECT * FROM t1
+----
+1,2
+
+statement ok
+DROP TABLE t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(b UNIQUE, a INT PRIMARY KEY) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT OR IGNORE INTO t1(a) VALUES('1') ON CONFLICT(a) DO NOTHING
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DELETE FROM t1
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT OR IGNORE INTO t1(a) VALUES('1'),(1) ON CONFLICT(a) DO NOTHING
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DROP TABLE t1
+
+# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
+skipif flatql
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c INT, d INT, e INT)
+
+onlyif flatql
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c INT, d INT, e INT, UNIQUE(b), UNIQUE(e))
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1b ON t1(b)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1e ON t1(e)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(e) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(a) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(b) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DROP TABLE t1
+
+# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
+skipif flatql
+statement ok
+CREATE TABLE t1(a INT, b INT, c INT, d INT, e INT)
+
+onlyif flatql
+statement ok
+CREATE TABLE t1(a INT, b INT, c INT, d INT, e INT, UNIQUE(a), UNIQUE(b), UNIQUE(e))
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1a ON t1(a)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1b ON t1(b)
+
+# CREATE INDEX: not yet (in the table above)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1e ON t1(e)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(e) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(a) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(b) DO UPDATE SET c=excluded.c
+
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DROP TABLE t1
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a INT PRIMARY KEY, b INT, c INT, d INT, e INT) WITHOUT ROWID
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1a ON t1(a)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1b ON t1(b)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1e ON t1(e)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(e) DO UPDATE SET c=excluded.c
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DELETE FROM t1
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(a) DO UPDATE SET c=excluded.c
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+DELETE FROM t1
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,3,4,5)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(a,b,c,d,e) VALUES(1,2,33,44,5)
+  ON CONFLICT(b) DO UPDATE SET c=excluded.c
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,2,33,4,5
+
+statement ok
+DROP TABLE IF EXISTS t0
+
+statement ok
+CREATE TABLE t0(c0 REAL UNIQUE, c1)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX test800i0 ON t0(0 || c1)
+
+statement ok
+INSERT INTO t0(c0, c1) VALUES (1, 2),  (2, 1)
+
+statement ok
+INSERT INTO t0(c0) VALUES (1) ON CONFLICT(c0) DO UPDATE SET c1=excluded.c0
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+# REINDEX: not yet
+skipif flatql
+statement ok
+REINDEX
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement error
+INSERT INTO t1 VALUES(3) ON CONFLICT(x) DO NOTHING;
+----
+table t1 has 5 columns but 1 values were supplied
+
+reset
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t0(c0 PRIMARY KEY, c1, c2 UNIQUE) WITHOUT ROWID
+
+# the table t0 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement error
+INSERT OR FAIL INTO t0(c2) VALUES (0), (NULL)
+  ON CONFLICT(c2) DO UPDATE SET c1 = c0;
+----
+NOT NULL constraint failed: t0.c0
+
+reset
+# ON CONFLICT clauses: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY ON CONFLICT REPLACE, b UNIQUE)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1(b) VALUES(22)
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(2,22) ON CONFLICT (b) DO NOTHING
+
+# the table t1 above (ON CONFLICT clauses: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,22
+
+reset
+statement ok
+CREATE TABLE t1(a INT, b INT)
+
+# CREATE INDEX: not yet
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1x ON t1(b+3)
+
+statement error
+INSERT INTO t1(a,b) VALUES(1,2) ON CONFLICT(b+?1) DO NOTHING;
+----
+ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
+
+reset
+statement ok
+CREATE TABLE t1(x INT, y TEXT)
+
+statement ok
+INSERT INTO t1 VALUES
+  (11, printf('%.9000c','a')),
+  (11, printf('%.9000c','a')),
+  (33, printf('%.9000c','b')),
+  (33, printf('%.9000c','b'))
+
+statement ok
+CREATE TABLE t2(x INT UNIQUE, y TEXT)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 BEFORE UPDATE ON t2 BEGIN
+  SELECT raise(ABORT,'Incorrect old.y value passed to trigger!')
+   WHERE old.y != new.y;
+END
+
+statement ok
+INSERT INTO t2(x, y) SELECT x, y FROM t1
+ WHERE true
+ ON CONFLICT (x) DO UPDATE SET y = excluded.y
