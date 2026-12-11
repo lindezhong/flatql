@@ -43,7 +43,7 @@ unless the [Status](#status) table says so.
 | RETURNING | P3a | done |
 | UPSERT and conflict resolution (`INSERT OR`, `REPLACE INTO`, `UPDATE OR`) | P3a | done |
 | UPDATE ... FROM, UPDATE / DELETE ... ORDER BY / LIMIT | P3a | done |
-| Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 | P3a | planned |
+| Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 tagged | P3a | done |
 | `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -877,7 +877,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   subqueries and compound queries (N4): 5,851,241 passed, 0 failed, 64,328 skipped, 24,310
   tainted (the new ones query views, which come with N5), in about 9 minutes; with views
   and CHECK (N5), and still at 0.1.0 and 0.2.0: 5,919,293 passed, 0 failed, 20,578
-  skipped, 8 tainted.
+  skipped, 8 tainted; at 0.3.0 (REPLACE INTO and INSERT OR run): 5,919,301 passed, 0
+  failed, 20,574 skipped, 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

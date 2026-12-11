@@ -73,6 +73,28 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
   none of its indexes), so they cost a scan of the target even when `WHERE` names a
   primary key.
 
+### Windows, recursive CTEs, UPSERT, RETURNING
+
+The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
+
+| | |
+|---|---|
+| `row_number() OVER (ORDER BY v)` | 34 ms (85 ms) |
+| a running sum, `PARTITION BY g ORDER BY id` (100 partitions) | 37 ms (100 ms) |
+| an 11-row sliding `avg()` (`ROWS BETWEEN 5 PRECEDING AND 5 FOLLOWING`) | 49 ms (130 ms) |
+| `sum()` over `RANGE BETWEEN 10 PRECEDING AND CURRENT ROW` on a value | 210 ms (470 ms) |
+| `WITH RECURSIVE` counting to 10k / walking a 10k-row tree (a join per level) | 6.5 ms / 53 ms (27 ms / 140 ms) |
+| 1000 `INSERT ... ON CONFLICT DO UPDATE`, prepared, half of them updates | 30 ms (81 ms) |
+| `UPDATE` of every row / the same with `RETURNING` two columns | 55 ms / 50 ms (105 ms / 110 ms) |
+
+- Each distinct window sorts the rows once, by its PARTITION BY and ORDER BY. An aggregate
+  over a frame whose start moves (a sliding `ROWS` or a `RANGE` offset) is computed again
+  for each row from its frame: the cost grows with the frame's width (an aggregate's
+  `inverse`, to slide it, comes in phase 3c).
+- A recursive CTE reads its queue one row at a time; each step runs the recursive
+  `SELECT` again (its joins hashed once, above).
+- `RETURNING` costs about the values it returns: the rows are built anyway.
+
 ### Extensions
 
 The `#ext` benchmarks, on LuaJIT (Lua 5.4):
@@ -109,4 +131,5 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 results SQLite gives; a record flatql cannot run (an index, a trigger, a window function)
 is skipped, and a record that fails after a skipped statement of its file (its tables are
 then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
-5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted.
+5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted; in 0.3.0 5,919,301
+pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run).

@@ -24,6 +24,15 @@
 --   upgrade 10k        opening a directory of a 10k-line txt table declared with textkit
 --                      1.0 with a textkit 1.1 whose step changes every line: the rows
 --                      through the hook, checked, the file edited, its backup, the commit
+--   window 10k: row_number / running sum / ROWS / RANGE   window functions over 10k rows
+--                      in :memory: (a partitioned running sum; an 11-row sliding avg; a
+--                      RANGE offset frame on a value)
+--   recursive 10k: count / tree   WITH RECURSIVE counting to 10k; the depth of a binary
+--                      tree of 10k rows walked from its root (a join per level)
+--   upsert 1k          1000 INSERT ... ON CONFLICT DO UPDATE through db:prepare in one
+--                      transaction (rolled back), half new keys and half updates
+--   update 10k / with RETURNING   one UPDATE of 10k rows (rolled back), and the same
+--                      returning two columns of each
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -292,6 +301,75 @@ describe("joins and subqueries #join", function()
       for i = 1, 1000 do
         db:rows("SELECT name FROM c WHERE id = " .. i)()
       end
+    end, opts)
+  end)
+end)
+
+describe("windows, recursive CTEs, UPSERT, RETURNING #sql3", function()
+  it("runs the queries and writes of 3a", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[
+      CREATE TABLE w (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER);
+      CREATE TABLE tree (id INTEGER PRIMARY KEY, parent INTEGER);
+      CREATE TABLE kv (k INTEGER PRIMARY KEY, n INTEGER)]]))
+    db:transaction(function()
+      for i = 1, 10000 do
+        assert(db:exec("INSERT INTO w VALUES (?, ?, ?)", { i, i % 100, (i * 37) % 1000 }))
+        assert(db:exec("INSERT INTO tree VALUES (?, ?)", { i, i > 1 and math.floor(i / 2) or nil }))
+      end
+      for i = 1, 1000, 2 do
+        assert(db:exec("INSERT INTO kv VALUES (?, 1)", { i }))
+      end
+    end)
+    local opts = { samples = 3 }
+    measure("window 10k: row_number", function()
+      first(db, "SELECT count(r) FROM (SELECT row_number() OVER (ORDER BY v) AS r FROM w)")
+    end, opts)
+    measure("window 10k: running sum", function()
+      first(db, "SELECT max(s) FROM (SELECT sum(v) OVER (PARTITION BY g ORDER BY id) AS s FROM w)")
+    end, opts)
+    measure("window 10k: ROWS sliding avg", function()
+      first(
+        db,
+        "SELECT max(a) FROM (SELECT avg(v) OVER (ORDER BY id ROWS BETWEEN 5 PRECEDING AND 5 FOLLOWING) AS a FROM w)"
+      )
+    end, opts)
+    measure("window 10k: RANGE offset", function()
+      first(
+        db,
+        "SELECT max(s) FROM (SELECT sum(id) OVER (ORDER BY v RANGE BETWEEN 10 PRECEDING AND CURRENT ROW) AS s FROM w)"
+      )
+    end, opts)
+    measure("recursive 10k: count", function()
+      first(
+        db,
+        "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 10000) SELECT count(*) FROM c"
+      )
+    end, opts)
+    measure("recursive 10k: tree", function()
+      first(
+        db,
+        "WITH RECURSIVE t(id, d) AS (SELECT 1, 0 UNION ALL SELECT tree.id, t.d + 1 FROM tree JOIN t ON tree.parent = t.id) SELECT max(d) FROM t"
+      )
+    end, opts)
+    local up =
+      assert(db:prepare("INSERT INTO kv VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1"))
+    measure("upsert 1k", function()
+      assert(db:exec("BEGIN"))
+      for i = 1, 1000 do
+        assert(up:exec({ i }))
+      end
+      assert(db:exec("ROLLBACK"))
+    end, opts)
+    measure("update 10k", function()
+      assert(db:exec("BEGIN"))
+      assert(db:exec("UPDATE w SET v = v + 1"))
+      assert(db:exec("ROLLBACK"))
+    end, opts)
+    measure("update 10k with RETURNING", function()
+      assert(db:exec("BEGIN"))
+      assert(db:exec("UPDATE w SET v = v + 1 RETURNING id, v"))
+      assert(db:exec("ROLLBACK"))
     end, opts)
   end)
 end)
