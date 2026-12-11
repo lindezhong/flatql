@@ -15,7 +15,8 @@
 --             "number", "null", "true", "false", "object", ...); data, its decoded form
 --
 -- A format gives parse (text -> document) and the hooks the edits need: new_record,
--- new_field and prepare_append (design 16.13).
+-- new_field and prepare_append (design 16.13); and, for ALTER TABLE, alter (rename_key
+-- and drop_key below do most of it).
 local M = {}
 
 local concat = table.concat
@@ -172,6 +173,81 @@ function M.append(fmt, doc, columns, literals)
   local rec = fmt.new_record(doc, columns, literals)
   doc.records[#doc.records + 1] = M.index(rec)
   return rec
+end
+
+-- ALTER TABLE ----------------------------------------------------------------------------
+
+---A key renamed in every record (RENAME COLUMN): the field's key text, the first part
+---of it that is not blank, becomes key_text(record, new).
+---@param doc table
+---@param old string
+---@param new string
+---@param key_text fun(rec: table, name: string): string
+function M.rename_key(doc, old, new, key_text)
+  for _, rec in ipairs(doc.records) do
+    local f = rec.by_name[old]
+    if f then
+      for i, p in ipairs(f.parts) do
+        if type(p) == "string" and p:find("%S") then
+          f.parts[i] = key_text(rec, new)
+          break
+        end
+      end
+      f.key = new
+      rec.by_name[old], rec.by_name[new] = nil, f
+    end
+  end
+  for i, c in ipairs(doc.columns or {}) do
+    if c == old then
+      doc.columns[i] = new
+    end
+  end
+end
+
+---A key removed from every record (DROP COLUMN): the field and the text between it and
+---the field before it (else the one after it), so the separators stay as they were.
+---fix(rec, at, dropped) may then mend the record's parts (a YAML item's first line).
+---@param doc table
+---@param name string
+---@param fix (fun(rec: table, at: integer, dropped: table))?
+function M.drop_key(doc, name, fix)
+  for _, rec in ipairs(doc.records) do
+    local f = rec.by_name[name]
+    if f then
+      local parts = rec.parts
+      local at, prev, nxt
+      for i, p in ipairs(parts) do
+        if p == f then
+          at = i
+        elseif type(p) == "table" and p.key ~= nil then
+          if not at then
+            prev = i
+          elseif not nxt then
+            nxt = i
+          end
+        end
+      end
+      local from, to = at, at
+      if prev then
+        from = prev + 1
+      elseif nxt then
+        to = nxt - 1
+      end
+      for _ = from, to do
+        table.remove(parts, from)
+      end
+      M.index(rec)
+      if fix then
+        fix(rec, from, f)
+      end
+    end
+  end
+  local cols = doc.columns or {}
+  for i = #cols, 1, -1 do
+    if cols[i] == name then
+      table.remove(cols, i)
+    end
+  end
 end
 
 return M

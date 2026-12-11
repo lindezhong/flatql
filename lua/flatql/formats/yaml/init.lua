@@ -33,6 +33,7 @@ return {
   end,
   new_record = yaml.new_record,
   new_field = yaml.new_field,
+  alter = yaml.alter,
   prepare_append = yaml.prepare_append,
   new_document = function()
     return yaml.new_document()

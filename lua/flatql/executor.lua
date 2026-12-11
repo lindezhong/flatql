@@ -1634,6 +1634,7 @@ local WRITES = {
   drop_view = true,
   create_index = true,
   drop_index = true,
+  alter_table = true,
   create_database = true,
   drop_database = true,
   create_extension = true,
@@ -1726,6 +1727,8 @@ function M.run(session, s, param, cache)
       return { changes = run_drop_index(session, s) }
     elseif k == "reindex" then
       return { changes = run_reindex(session, s) }
+    elseif k == "alter_table" then
+      return { changes = require("flatql.alter").run(session, s) }
     elseif k == "pragma" then
       return run_pragma(session, s)
     elseif k == "use" then

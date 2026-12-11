@@ -1,0 +1,229 @@
+# ALTER TABLE (more in sqlite/alter*.test).
+
+statement ok
+CREATE TABLE t (a, b, c CHECK (c > a))
+
+statement ok
+CREATE TABLE u (a, x)
+
+statement ok
+CREATE INDEX ti ON t (b) WHERE a > 0
+
+statement ok
+CREATE INDEX te ON t (a + b)
+
+statement ok
+INSERT INTO t VALUES (1, 2, 3), (2, 3, 4)
+
+statement ok
+CREATE VIEW v AS SELECT a, t.b, t.*, main.t.a AS m FROM t WHERE t.a > 0 ORDER BY 1
+
+# A double-quoted name that is a column is renamed with it (SQLite's DQS).
+statement ok
+CREATE VIEW q AS SELECT "c" AS q, (SELECT count(*) FROM t AS x WHERE x.a = t.a) AS n FROM t
+
+# RENAME COLUMN: in views, CHECKs, index expressions and WHEREs.
+statement ok
+ALTER TABLE t RENAME COLUMN a TO "new a"
+
+query
+SELECT * FROM v
+----
+1,2,1,2,3,1
+2,3,2,3,4,2
+
+query
+SELECT * FROM q
+----
+3,1
+4,1
+
+onlyif flatql
+query
+SELECT name, sql FROM flatql.tables WHERE type = 'view' ORDER BY name
+----
+'q','CREATE VIEW q AS SELECT "c" AS q, (SELECT count(*) FROM t AS x WHERE x."new a" = t."new a") AS n FROM t'
+'v','CREATE VIEW v AS SELECT "new a", t.b, t.*, main.t."new a" AS m FROM t WHERE t."new a" > 0 ORDER BY 1'
+
+onlyif flatql
+query
+SELECT sql FROM flatql.constraints WHERE tbl_name = 't'
+----
+'c > "new a"'
+
+onlyif flatql
+query
+SELECT name, where_sql FROM flatql.indexes WHERE tbl_name = 't' ORDER BY seq
+----
+'ti','"new a" > 0'
+'te',NULL
+
+onlyif flatql
+query
+SELECT index_name, name, expr FROM flatql.index_columns WHERE tbl_name = 't' ORDER BY index_name
+----
+'te',NULL,'"new a" + b'
+'ti','b',NULL
+
+statement error
+INSERT INTO t VALUES (5, 1, 1)
+----
+CHECK constraint failed: c > "new a"
+
+# COLUMN is optional; a name in another case is the same column.
+statement ok
+ALTER TABLE t RENAME b TO B
+
+statement error
+ALTER TABLE t RENAME COLUMN zz TO y
+----
+no such column: "zz"
+
+statement error
+ALTER TABLE t RENAME COLUMN b TO c
+----
+error in table t after rename: duplicate column name: c
+
+# A view that does not work fails the ALTER (before), or one the rename breaks (after).
+statement ok
+CREATE VIEW w AS SELECT m FROM v
+
+statement ok
+CREATE VIEW z AS SELECT b FROM (SELECT b FROM t) AS s
+
+statement error
+ALTER TABLE t RENAME COLUMN B TO bb
+----
+error in view z after rename: no such column: b
+
+statement ok
+DROP VIEW z
+
+statement ok
+CREATE VIEW bad AS SELECT nosuch FROM t
+
+statement error
+ALTER TABLE t RENAME COLUMN B TO bb
+----
+error in view bad: no such column: nosuch
+
+statement ok
+DROP VIEW bad
+
+statement error
+ALTER TABLE v RENAME COLUMN m TO n
+----
+cannot rename columns of view "v"
+
+# RENAME TO: the table's name where SQL names it (not an alias).
+statement ok
+ALTER TABLE t RENAME TO "T 2"
+
+query
+SELECT * FROM "T 2" ORDER BY 1
+----
+1,2,3
+2,3,4
+
+query
+SELECT * FROM v
+----
+1,2,1,2,3,1
+2,3,2,3,4,2
+
+query
+SELECT * FROM q
+----
+3,1
+4,1
+
+onlyif flatql
+query
+SELECT name, sql FROM flatql.tables WHERE type = 'view' ORDER BY name
+----
+'q','CREATE VIEW q AS SELECT "c" AS q, (SELECT count(*) FROM "T 2" AS x WHERE x."new a" = "T 2"."new a") AS n FROM "T 2"'
+'v','CREATE VIEW v AS SELECT "new a", "T 2".B, "T 2".*, main."T 2"."new a" AS m FROM "T 2" WHERE "T 2"."new a" > 0 ORDER BY 1'
+'w','CREATE VIEW w AS SELECT m FROM v'
+
+onlyif flatql
+query
+SELECT DISTINCT tbl_name FROM flatql.indexes WHERE tbl_name LIKE 'T%'
+----
+'T 2'
+
+statement error
+SELECT * FROM t
+----
+no such table: t
+
+statement error
+ALTER TABLE u RENAME TO "t 2"
+----
+there is already another table or index with this name: t 2
+
+statement error
+ALTER TABLE u RENAME TO ti
+----
+there is already another table or index with this name: ti
+
+statement error
+ALTER TABLE u RENAME TO sqlite_u
+----
+object name reserved for internal use: sqlite_u
+
+statement error
+ALTER TABLE nosuch RENAME TO y
+----
+no such table: nosuch
+
+statement error
+ALTER TABLE v RENAME TO y
+----
+view v may not be altered
+
+onlyif flatql
+statement error
+ALTER TABLE flatql.tables RENAME TO y
+----
+table tables may not be altered
+
+# The PRIMARY KEY's and UNIQUE's indexes follow the table's name.
+onlyif flatql
+statement ok
+CREATE TABLE k (a PRIMARY KEY, b UNIQUE)
+
+onlyif flatql
+statement ok
+ALTER TABLE k RENAME TO kk
+
+onlyif flatql
+query
+SELECT name FROM flatql.indexes WHERE tbl_name = 'kk' ORDER BY seq
+----
+'flatql_autoindex_kk_1'
+'flatql_autoindex_kk_2'
+
+# In a transaction: undone by ROLLBACK.
+statement ok
+BEGIN
+
+statement ok
+ALTER TABLE u RENAME TO u2
+
+statement ok
+ALTER TABLE u2 RENAME COLUMN x TO y
+
+statement ok
+INSERT INTO u2 VALUES (1, 2)
+
+statement ok
+ROLLBACK
+
+query
+SELECT * FROM u
+----
+
+statement error
+SELECT * FROM u2
+----
+no such table: u2

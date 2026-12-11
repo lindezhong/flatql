@@ -116,7 +116,6 @@ end
 
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
-  ALTER = { "ALTER TABLE", 3 },
   VACUUM = { "VACUUM", 3 },
   ANALYZE = { "ANALYZE", 3 },
   EXPLAIN = { "EXPLAIN", 3 },
@@ -231,12 +230,15 @@ function M.parse(sql, file)
   end
 
   -- [schema.]name
+  -- [schema.]name; then the name's token and the schema's (where ALTER TABLE ... RENAME
+  -- finds them).
   local function qualified()
-    local a = name(true)
+    local a, _, ta = name(true)
     if accept_op(".") then
-      return a, (name(true))
+      local b, _, tb = name(true)
+      return a, b, tb, ta
     end
-    return nil, a
+    return nil, a, ta, nil
   end
 
   local parse_expr, parse_select, type_name, order_terms
@@ -522,22 +524,32 @@ function M.parse(sql, file)
       end
     end
     if is_name(0, false) then
-      local n1, q1 = name(false)
+      local n1, q1, t1 = name(false)
       if is_op("(") then
         return call(n1, t)
       end
+      -- tok, ttok, stok: the tokens of the name, the table's and the schema's.
       if accept_op(".") then
         if is_op("*") then
           syntax(peek())
         end
-        local n2, q2 = name(true)
+        local n2, q2, t2 = name(true)
         if accept_op(".") then
-          local n3, q3 = name(true)
-          return { kind = "column", schema = n1, table = n2, name = n3, quoted = q3 }
+          local n3, q3, t3 = name(true)
+          return {
+            kind = "column",
+            schema = n1,
+            table = n2,
+            name = n3,
+            quoted = q3,
+            tok = t3,
+            ttok = t2,
+            stok = t1,
+          }
         end
-        return { kind = "column", table = n1, name = n2, quoted = q2 }
+        return { kind = "column", table = n1, name = n2, quoted = q2, tok = t2, ttok = t1 }
       end
-      return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col }
+      return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col, tok = t1 }
     end
     syntax(t)
   end
@@ -545,14 +557,14 @@ function M.parse(sql, file)
   -- x [NOT] IN ( list ) | ( select ) | [schema.]table
   local function in_list(left, negated)
     if not is_op("(") then
-      local schema, tname = qualified()
+      local schema, tname, ntok, stok = qualified()
       if is_op("(") then
         later(peek(), "table-valued functions", 3)
       end
       return {
         kind = "inlist",
         expr = left,
-        table = { schema = schema, name = tname },
+        table = { schema = schema, name = tname, ntok = ntok, stok = stok },
         negated = negated,
       }
     end
@@ -730,7 +742,7 @@ function M.parse(sql, file)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
-      local schema, tname, sub
+      local schema, tname, sub, ntok, stok
       if accept_op("(") then
         if not (is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH")) then
           later(peek(), "parenthesized joins", 3)
@@ -738,7 +750,7 @@ function M.parse(sql, file)
         sub = parse_select()
         expect_op(")")
       else
-        schema, tname = qualified()
+        schema, tname, ntok, stok = qualified()
         if is_op("(") then
           later(peek(), "table-valued functions", 3)
         end
@@ -750,6 +762,7 @@ function M.parse(sql, file)
         alias = name(true)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
+      item.ntok, item.stok = ntok, stok
       indexed(item)
       local t = peek()
       if accept_kw("ON") then
@@ -821,9 +834,9 @@ function M.parse(sql, file)
       if accept_op("*") then
         cols[#cols + 1] = { star = true }
       elseif is_name() and is_op(".", 1) and is_op("*", 2) then
-        local tname = name()
+        local tname, _, tt = name()
         i = i + 2
-        cols[#cols + 1] = { star = true, table = tname }
+        cols[#cols + 1] = { star = true, table = tname, ttok = tt }
       else
         local from = peek()
         local e = parse_expr()
@@ -1238,6 +1251,153 @@ function M.parse(sql, file)
     s.checks[#s.checks + 1] = { expr = e, sql = text, name = cname }
   end
 
+  -- A column definition (parse.y columnname carglist) into s: its constraints go to
+  -- s.primary_key, s.unique and s.checks as a table's would.
+  local function column_def(s)
+    local c = { notnull = false, unique = false, autoincrement = false }
+    local nt
+    c.name, c.quoted, nt = name(true)
+    c.line, c.col = nt.line, nt.col
+    c.type = type_name()
+    local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
+    while true do
+      local t = peek()
+      if accept_kw("CONSTRAINT") then
+        ccname = name(true)
+      elseif accept_kw("NOT") then
+        expect_kw("NULL")
+        c.notnull = true
+        c.notnull_conflict = conflict_clause() -- the last one's (build.c sqlite3AddNotNull)
+      elseif accept_kw("NULL") then
+        conflict_clause() -- does nothing (parse.y ccons ::= NULL onconf)
+      elseif accept_kw("PRIMARY") then
+        expect_kw("KEY")
+        if c.pk or s.primary_key then
+          fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
+        end
+        c.pk = {}
+        if accept_kw("ASC") then
+          c.pk.order = "ASC"
+        elseif accept_kw("DESC") then
+          c.pk.order = "DESC"
+        end
+        local conflict = conflict_clause()
+        if accept_kw("AUTOINCREMENT") then
+          c.autoincrement = true
+        end
+        s.primary_key = {
+          columns = { { name = c.name, desc = c.pk.order == "DESC" } },
+          conflict = conflict,
+        }
+      elseif accept_kw("UNIQUE") then
+        c.unique = true
+        s.unique[#s.unique + 1] = { columns = { { name = c.name } }, conflict = conflict_clause() }
+      elseif accept_kw("DEFAULT") then
+        local from = peek()
+        if accept_op("(") then
+          c.default = parse_expr()
+          expect_op(")")
+        elseif is_op("-") or is_op("+") then
+          local sign = peek().value
+          i = i + 1
+          local lit = prefix()
+          if lit.kind ~= "literal" then
+            syntax(from)
+          end
+          c.default = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
+        elseif is_name() and not is_op("(", 1) then
+          -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
+          local v = name()
+          c.default = { kind = "literal", value = v, bare = true }
+        else
+          local lit = prefix()
+          if lit.kind ~= "literal" then
+            syntax(from)
+          end
+          c.default = lit
+        end
+        c.default_sql = sql:sub(from.pos, toks[i - 1].stop)
+      elseif accept_kw("COLLATE") then
+        c.collate = name(true)
+      elseif is_kw("CHECK") then
+        check_constraint(s, ccname)
+      elseif is_kw("REFERENCES") then
+        later(t, "foreign keys", 3)
+      elseif is_kw("GENERATED") or is_kw("AS") then
+        later(t, "generated columns", 3)
+      else
+        break
+      end
+    end
+    s.columns[#s.columns + 1] = c
+    return c
+  end
+
+  -- ALTER TABLE [db.]t ... (parse.y:1892, SQLite 3.54): RENAME TO, RENAME [COLUMN],
+  -- ADD [COLUMN], DROP [COLUMN], ADD [CONSTRAINT name] CHECK, DROP CONSTRAINT,
+  -- ALTER [COLUMN] c SET / DROP NOT NULL.
+  local function parse_alter_table(start)
+    local s = { kind = "alter_table", line = start.line, col = start.col }
+    s.schema, s.table = qualified()
+    local function check_def(cname)
+      local tmp = { checks = {} }
+      check_constraint(tmp, cname)
+      s.action, s.check = "add_check", tmp.checks[1]
+      conflict_clause() -- does nothing, as a table CHECK's
+    end
+    if accept_kw("RENAME") then
+      if accept_kw("TO") then
+        s.action = "rename_table"
+        s.new, s.new_quoted = name(true)
+      else
+        accept_kw("COLUMN")
+        s.action = "rename_column"
+        s.column = name(true)
+        expect_kw("TO")
+        s.new, s.new_quoted = name(true)
+      end
+    elseif accept_kw("ADD") then
+      if accept_kw("CONSTRAINT") then
+        local cname = name(true)
+        check_def(cname)
+      elseif is_kw("CHECK") then
+        check_def(nil)
+      else
+        accept_kw("COLUMN")
+        local tmp = { columns = {}, unique = {}, checks = {}, name = s.table }
+        local c = column_def(tmp)
+        s.action, s.def = "add_column", c
+        s.primary_key, s.unique, s.checks = tmp.primary_key, tmp.unique, tmp.checks
+      end
+    elseif accept_kw("DROP") then
+      if accept_kw("CONSTRAINT") then
+        s.action = "drop_constraint"
+        s.name = name(true)
+      else
+        accept_kw("COLUMN")
+        s.action = "drop_column"
+        s.column = name(true)
+      end
+    elseif accept_kw("ALTER") then
+      accept_kw("COLUMN")
+      s.column = name(true)
+      if accept_kw("DROP") then
+        expect_kw("NOT")
+        expect_kw("NULL")
+        s.action = "drop_not_null"
+      else
+        expect_kw("SET")
+        expect_kw("NOT")
+        expect_kw("NULL")
+        s.action = "set_not_null"
+        s.conflict = conflict_clause()
+      end
+    else
+      syntax()
+    end
+    return s
+  end
+
   local function parse_create_table(start, temp)
     local s = {
       kind = "create_table",
@@ -1287,83 +1447,7 @@ function M.parse(sql, file)
       elseif in_tcons then
         syntax()
       else
-        local c = { notnull = false, unique = false, autoincrement = false }
-        local nt
-        c.name, c.quoted, nt = name(true)
-        c.line, c.col = nt.line, nt.col
-        c.type = type_name()
-        local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
-        while true do
-          local t = peek()
-          if accept_kw("CONSTRAINT") then
-            ccname = name(true)
-          elseif accept_kw("NOT") then
-            expect_kw("NULL")
-            c.notnull = true
-            c.notnull_conflict = conflict_clause() -- the last one's (build.c sqlite3AddNotNull)
-          elseif accept_kw("NULL") then
-            conflict_clause() -- does nothing (parse.y ccons ::= NULL onconf)
-          elseif accept_kw("PRIMARY") then
-            expect_kw("KEY")
-            if c.pk or s.primary_key then
-              fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
-            end
-            c.pk = {}
-            if accept_kw("ASC") then
-              c.pk.order = "ASC"
-            elseif accept_kw("DESC") then
-              c.pk.order = "DESC"
-            end
-            local conflict = conflict_clause()
-            if accept_kw("AUTOINCREMENT") then
-              c.autoincrement = true
-            end
-            s.primary_key = {
-              columns = { { name = c.name, desc = c.pk.order == "DESC" } },
-              conflict = conflict,
-            }
-          elseif accept_kw("UNIQUE") then
-            c.unique = true
-            s.unique[#s.unique + 1] =
-              { columns = { { name = c.name } }, conflict = conflict_clause() }
-          elseif accept_kw("DEFAULT") then
-            local from = peek()
-            if accept_op("(") then
-              c.default = parse_expr()
-              expect_op(")")
-            elseif is_op("-") or is_op("+") then
-              local sign = peek().value
-              i = i + 1
-              local lit = prefix()
-              if lit.kind ~= "literal" then
-                syntax(from)
-              end
-              c.default = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
-            elseif is_name() and not is_op("(", 1) then
-              -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
-              local v = name()
-              c.default = { kind = "literal", value = v, bare = true }
-            else
-              local lit = prefix()
-              if lit.kind ~= "literal" then
-                syntax(from)
-              end
-              c.default = lit
-            end
-            c.default_sql = sql:sub(from.pos, toks[i - 1].stop)
-          elseif accept_kw("COLLATE") then
-            c.collate = name(true)
-          elseif is_kw("CHECK") then
-            check_constraint(s, ccname)
-          elseif is_kw("REFERENCES") then
-            later(t, "foreign keys", 3)
-          elseif is_kw("GENERATED") or is_kw("AS") then
-            later(t, "generated columns", 3)
-          else
-            break
-          end
-        end
-        s.columns[#s.columns + 1] = c
+        column_def(s)
       end
     until not accept_op(",")
     expect_op(")")
@@ -1836,7 +1920,11 @@ function M.parse(sql, file)
           end
           return s
         end
-        later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
+        if is_kw("TABLE", 1) then
+          i = i + 2
+          return parse_alter_table(t)
+        end
+        syntax(peek(1))
       elseif kw == "REINDEX" then
         -- REINDEX [[db.]name] (parse.y): a collation, a table or an index.
         i = i + 1
@@ -2268,6 +2356,14 @@ function M.dump(s)
       s.columns and (" (" .. table.concat(s.columns, ", ") .. ")") or "",
       M.dump_inline(s.select)
     )
+  elseif k == "alter_table" then
+    local detail = s.new and (" " .. (s.column and (s.column .. " to ") or "") .. s.new)
+      or s.column and (" " .. s.column)
+      or s.name and (" " .. s.name)
+      or s.def and (" " .. s.def.name)
+      or s.check and (" (" .. s.check.sql .. ")")
+      or ""
+    lines[1] = ("(alter-table %s %s%s"):format(q(s.schema, s.table), s.action, detail)
   elseif k == "create_index" then
     lines[1] = ("(create-index%s%s %s on %s%s"):format(
       s.unique and " unique" or "",

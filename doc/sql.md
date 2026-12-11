@@ -25,6 +25,9 @@ CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
 DROP INDEX [IF EXISTS] [db.]name
 REINDEX [[db.]name]
 
+ALTER TABLE [db.]table RENAME TO name
+ALTER TABLE [db.]table RENAME [COLUMN] column TO name
+
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   VALUES (...), (...) | SELECT ... | DEFAULT VALUES
   [ON CONFLICT [(columns) [WHERE ...]] DO NOTHING | DO UPDATE SET column = expr, ... [WHERE ...]]...
@@ -209,6 +212,37 @@ without `ORDER BY` gives its rows in the table's order where SQLite gives the in
 `ORDER BY` a `DESC` keeps ties in the table's order where SQLite, walking the index
 backward, reverses them. A `LIMIT` without `ORDER BY` on `UPDATE` / `DELETE` takes the
 first rows in the table's order.
+
+### ALTER TABLE
+
+```sql
+ALTER TABLE orders RENAME COLUMN amount TO total;
+ALTER TABLE orders RENAME TO sales;
+```
+
+`ALTER TABLE` changes a declared table, its data file and the SQL that names it in one
+statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
+
+- `RENAME [COLUMN] a TO b`: every record's key `a` becomes `b` in the file (a CSV file's
+  header), the rest of the file as it was. Views (of the table's database and `temp`),
+  `CHECK`s and the expressions and `WHERE`s of indexes that name the column are rewritten
+  where they name it, as SQLite does: `SELECT a FROM t` becomes `SELECT b FROM t`, a quoted
+  name stays quoted. A name the table already has fails (`error in table t after rename:
+  duplicate column name: b`).
+- `RENAME TO name`: the data file takes the new name at the commit (`orders.json` to
+  `sales.json`), as do the `PRIMARY KEY`'s and `UNIQUE`'s indexes; where SQL names the
+  table (`FROM t`, `t.a`, `t.*`, `x IN t`, not an alias) it is rewritten. The name may not
+  be another table's, view's or index's, nor a file's of the database (`there is already
+  another table or index with this name: x`), nor start with `sqlite_`.
+- A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
+  such column: x`), as does one the change would break (`error in view v after rename:
+  ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.
+- A view (`view v may not be altered`), a system table and a table only inferred from its
+  file cannot be altered; nor can the one table of a [database of one
+  file](databases.md#one-file) be renamed.
+- A format of an extension takes part through its `alter` hook
+  ([Extensions](extensions.md#file-formats)); without one, renaming a column of its
+  table fails with `UNSUPPORTED`.
 
 ### Subqueries
 
@@ -505,6 +539,8 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
+- **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
+  (`error in view v after rename: no such table: main.t`).
 - **Databases**: `CREATE DATABASE`, `DROP DATABASE` and `USE` are flatql's (MySQL's
   words). An unqualified table name is looked for in `temp` and the current database, not
   in every attached one as SQLite does ([Databases](databases.md#a-directory)).
@@ -512,5 +548,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `WITHIN GROUP`, `SET (a, b) =
-(...)`, `ALTER TABLE` and bitwise operators are recognized and refused with `UNSUPPORTED`,
-the message naming the phase that brings them.
+(...)`, `ALTER TABLE`'s `ADD` / `DROP COLUMN` and constraint forms and bitwise operators
+are recognized and refused with `UNSUPPORTED`, the message naming the phase that brings
+them.

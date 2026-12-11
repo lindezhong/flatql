@@ -34,6 +34,7 @@ build = {
     ["flatql.aggregates.string_agg"] = "lua/flatql/aggregates/string_agg.lua",
     ["flatql.aggregates.sum"] = "lua/flatql/aggregates/sum.lua",
     ["flatql.aggregates.total"] = "lua/flatql/aggregates/total.lua",
+    ["flatql.alter"] = "lua/flatql/alter.lua",
     ["flatql.backup"] = "lua/flatql/backup.lua",
     ["flatql.bigint"] = "lua/flatql/bigint.lua",
     ["flatql.catalog"] = "lua/flatql/catalog.lua",

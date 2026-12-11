@@ -47,7 +47,8 @@ unless the [Status](#status) table says so.
 | `CREATE INDEX` (`index.lua`: ordered and hash, UNIQUE, partial, on expressions), `DROP INDEX`, `REINDEX` | P3b | done |
 | Queries through indexes: `=`, `IN`, `IS`, ranges, ORDER BY, min / max, joins, `INDEXED BY` | P3b | done |
 | `ON CONFLICT` on `PRIMARY KEY`, `UNIQUE`, `NOT NULL` constraints | P3b | done |
-| ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| `ALTER TABLE ... RENAME TO`, `RENAME COLUMN` (`alter.lua`: views, CHECKs, index expressions rewritten; the data file's keys and name) | P3b | done |
+| ALTER TABLE's other forms, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -388,6 +389,20 @@ index's order (`index.scan` binary-searches the bounds; `index.walk` goes backwa
 at a time, so ties stay in the table's order), the sort is dropped and LIMIT stops the
 loop; min() / max() take the first row WHERE keeps from the right end. SQLite's cost
 model is not copied: no statistics, the rule is the fit's rank.
+
+`ALTER TABLE` (`alter.lua`) changes the catalog's rows, the SQL texts that name the table
+and the store in one statement, each with its undo in the journal. A rename edits text as
+SQLite's renameColumnFunc does: each view (of the database and `temp`), CHECK, index
+expression and partial WHERE is parsed (the parser keeps a name's tokens on its node:
+`tok`, `ttok`, `ntok`) and planned while `session.renaming` hears from the planner each
+name it resolves (`lookup_name`, FROM, `t.*`); the tokens resolved to the table (or the
+column), and of that text's own tree, are replaced from the end, quoted when they were.
+Then every text is planned again, a failure failing the statement. The data moves by
+`storage.altered`: a new store over a copy of the document, edited by the format's
+`alter` hook (a key renamed in every record, a CSV header written again), the rows
+remapped to it, so changes not yet written go out at the commit as any; the old store is
+the undo. `RENAME TO` puts the new store under the new name (`Dbs:rename_store`): its
+file is written at the new path and the old one removed in the same commit.
 
 ## Values
 
@@ -942,6 +957,7 @@ lua/flatql/
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   window.lua          window functions: partitions, peers, frames (P3a)
   index.lua           a table's indexes in memory: maps, ordered lists, buckets (P3b)
+  alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)

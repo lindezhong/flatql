@@ -937,6 +937,80 @@ function Dbs:replace_store(sc, name, st)
   end
 end
 
+---The file a table of that name would have in a schema (ALTER TABLE ... RENAME TO), nil
+---in memory and temp; raises when a file is there already.
+---@param schema string
+---@param name string
+---@param ext string
+---@return string?
+function Dbs:new_path(schema, name, ext)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:new_path(sc, name, ext)
+  end
+  if self.unit.kind == "memory" or sc == "temp" then
+    return nil
+  end
+  local path = join(self.dirs[sc].path, name .. "." .. ext)
+  if self.fs.exists(path) and self.pending.removes[path] == nil then
+    E.raise("ERROR", "the file %s already exists", path)
+  end
+  return path
+end
+
+---A table's rows under its new name (ALTER TABLE ... RENAME TO): st, made for the new
+---name (its file written at the commit); the old file is removed then. Returns the undo.
+---@param schema string
+---@param old string
+---@param new string
+---@param st table
+---@return fun() undo
+function Dbs:rename_store(schema, old, new, st)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    d.touched = true
+    return d:rename_store(sc, old, new, st)
+  end
+  local okey, nkey = sc .. "\0" .. lower(old), sc .. "\0" .. lower(new)
+  local ost = self.stores[okey]
+  local info = self.dirs[sc]
+  local f = info and info.files[lower(old)]
+  local opath = ost and ost.file and not ost.new and ost.file
+  local was_dirty = ost and self.dirty[ost]
+  self.stores[okey] = nil
+  if ost then
+    self.dirty[ost] = nil -- its changes go to the new file
+  end
+  if f then
+    info.files[lower(old)] = nil
+  end
+  if opath then
+    self.pending.removes[opath] = ost.source or false
+  end
+  with_indexes(self, st, st.def)
+  st.owner = self
+  self.stores[nkey] = st
+  self.gen = (self.gen or 0) + 1
+  if opath or was_dirty then -- (a table with no file yet gets one when it is written)
+    self:touch(st)
+  end
+  return function()
+    self.dirty[st] = nil
+    self.stores[nkey] = nil
+    self.stores[okey] = ost
+    if ost then
+      self.dirty[ost] = was_dirty
+    end
+    if f then
+      info.files[lower(old)] = f
+    end
+    if opath then
+      self.pending.removes[opath] = nil
+    end
+    self.gen = (self.gen or 0) + 1
+  end
+end
+
 ---The table a name means: its schema, definition and store (none for a view). With no
 ---schema: temp, then the current database.
 ---@param schema string?
@@ -1640,7 +1714,8 @@ end
 local function committed(self, plan)
   for _, w in ipairs(plan.writes) do
     if w.st then
-      w.st.new, w.st.source, w.st.stamp = nil, w.text, stamp(self.fs, w.path)
+      w.st.new, w.st.altered, w.st.source = nil, nil, w.text
+      w.st.stamp = stamp(self.fs, w.path)
     end
   end
   self.unit.exists = true

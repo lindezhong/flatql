@@ -119,6 +119,7 @@ local function scan(text, ctx, want_cst)
     columns = columns,
     eol = eol ~= "" and eol or "\r\n",
     delimiter = d,
+    header = { bom = bom, cells = names, eol = eol }, -- for ALTER TABLE
   }
   local records, rows = {}, {}
   while i <= n do
@@ -230,12 +231,9 @@ function M.prepare_append(doc)
   doc.next_sep = ending
 end
 
----CSV has a value for every column: a column is added by ALTER TABLE (phase 3).
+---CSV has a value for every column (ALTER TABLE ... ADD COLUMN gives every line one).
 function M.new_field()
-  require("flatql.error").raise(
-    "UNSUPPORTED",
-    "adding a column to a CSV file comes with ALTER TABLE (phase 3)"
-  )
+  error("a CSV record has a field for every column")
 end
 
 ---A new file: the header line, CRLF line endings (RFC 4180).
@@ -255,6 +253,60 @@ function M.new_document(columns, d)
     delimiter = d,
     columns = columns,
   }
+end
+
+---ALTER TABLE's change to the columns (as JSON's alter; "add" with op.literal, the
+---DEFAULT's): the header line written again, its other names as they were; each line
+---loses or gains its field.
+function M.alter(doc, op)
+  local d = doc.delimiter
+  local h = doc.header
+  if not h then -- a new document's: from its names
+    h = { bom = "", cells = {}, eol = doc.head:match("\r?\n$") or "" }
+    for k, c in ipairs(doc.columns) do
+      local text, kind = M.encode_value("string", c, d)
+      h.cells[k] = { text = text, kind = kind, data = c }
+    end
+    doc.header = h
+  end
+  local function cell(name)
+    local text, kind = M.encode_value("string", name, d)
+    return { text = text, kind = kind, data = name }
+  end
+  if op.op == "rename" then
+    for k, c in ipairs(h.cells) do
+      if c.data == op.old then
+        h.cells[k] = cell(op.new)
+      end
+    end
+    cst.rename_key(doc, op.old, op.new, function()
+      return ""
+    end)
+  elseif op.op == "drop" then
+    for k = #h.cells, 1, -1 do
+      if h.cells[k].data == op.name then
+        table.remove(h.cells, k)
+      end
+    end
+    cst.drop_key(doc, op.name)
+  else
+    h.cells[#h.cells + 1] = cell(op.name)
+    local v = op.literal
+    for _, rec in ipairs(doc.records) do
+      local value = { text = v.text, kind = v.kind, data = v.data }
+      local f = { key = op.name, parts = { value }, value = value }
+      rec.parts[#rec.parts + 1] = d
+      rec.parts[#rec.parts + 1] = f
+      rec.fields[#rec.fields + 1] = f
+      rec.by_name[op.name] = f
+    end
+    doc.columns[#doc.columns + 1] = op.name
+  end
+  local texts = {}
+  for k, c in ipairs(h.cells) do
+    texts[k] = c.text
+  end
+  doc.head = h.bom .. table.concat(texts, d) .. h.eol
 end
 
 M.serialize = cst.serialize

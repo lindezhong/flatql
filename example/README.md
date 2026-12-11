@@ -35,6 +35,7 @@ with the phase that brings it.
 | [functions](functions/) | the built-in functions and aggregates | 1 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX` | 1, 3b |
 | [indexes](indexes/) | `CREATE INDEX` (ordered, hash, UNIQUE, partial, expression) and the queries that use them, `INDEXED BY` | 3b |
+| [alter](alter/) | `ALTER TABLE`: renaming a table or a column, and the views, CHECKs and indexes that follow | 3b |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |

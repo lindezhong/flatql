@@ -1159,6 +1159,46 @@ function M.new_document()
   return { head = "", records = {}, tail = "", eol = "\n" }
 end
 
+---ALTER TABLE's change to the keys of every record (as JSON's alter). A block item whose
+---first key goes: the next key moves up to its "- " line; an item left with no key is
+---{}.
+function M.alter(doc, op)
+  if op.op == "rename" then
+    cst.rename_key(doc, op.old, op.new, function(rec, name)
+      if rec.flow and name:find("[,%[%]{}]") then
+        return M.dquote(name)
+      end
+      return key_text(name)
+    end)
+  elseif op.op == "drop" then
+    cst.drop_key(doc, op.name, function(rec, at, dropped)
+      local parts = rec.parts
+      if rec.flow then
+        if #rec.fields == 0 and type(parts[at]) == "string" then
+          parts[at] = parts[at]:gsub("^(%s*),", "%1", 1)
+        end
+        return
+      end
+      if #rec.fields == 0 then
+        local eol = dropped.parts[#dropped.parts]
+        eol = type(eol) == "string" and eol:match("\r?\n$") or doc.eol
+        rec.parts, rec.flow = { "- ", "{", "}" .. eol }, true
+        cst.index(rec)
+        return
+      end
+      local first = dropped.parts[1]
+      local nf = parts[at]
+      if type(first) == "string" and first:find("%S") and type(nf) == "table" then
+        -- It was on the "- " line: the next one is, without its indentation.
+        local p1 = nf.parts[1]
+        if type(p1) == "string" and not p1:find("%S") then
+          table.remove(nf.parts, 1)
+        end
+      end
+    end)
+  end
+end
+
 M.serialize = cst.serialize
 
 return M

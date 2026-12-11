@@ -553,6 +553,24 @@ function M.new_document()
   return { head = "[", records = {}, tail = "\n]\n", eol = "\n", trailing_comma = false }
 end
 
+---ALTER TABLE's change to the keys of every record: op { op = "rename", old, new }, {
+---op = "drop", name } or { op = "add", name } (nothing: a missing key reads as the
+---column's DEFAULT).
+function M.alter(doc, op)
+  if op.op == "rename" then
+    cst.rename_key(doc, op.old, op.new, function(_, name)
+      return M.quote(name)
+    end)
+  elseif op.op == "drop" then
+    cst.drop_key(doc, op.name, function(rec, at)
+      -- The only field gone: the comma after it goes too ({"a": 1,} -> {}).
+      if #rec.fields == 0 and type(rec.parts[at]) == "string" then
+        rec.parts[at] = rec.parts[at]:gsub("^(%s*),", "%1", 1)
+      end
+    end)
+  end
+end
+
 M.serialize = cst.serialize
 
 local _ = char

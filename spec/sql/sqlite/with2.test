@@ -425,8 +425,6 @@ CREATE VIEW v2(c) AS
       ) SELECT a
     ) SELECT * from t1
 
-# ALTER TABLE: not yet
-skipif flatql
 statement ok
 ALTER TABLE t1 RENAME COLUMN a TO b
 
@@ -487,8 +485,6 @@ CREATE VIEW v2(c) AS WITH x AS (WITH y AS (WITH z AS(SELECT * FROM t1) SELECT * 
 statement ok
 CREATE VIEW v3(c) AS WITH x AS (WITH y AS (WITH z AS(SELECT * FROM v2) SELECT * FROM v3) SELECT a) SELECT * from t1
 
-# ALTER TABLE: not yet
-skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 

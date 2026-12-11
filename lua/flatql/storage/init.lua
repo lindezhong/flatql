@@ -631,7 +631,109 @@ function M.sync(store, keep)
       changed = true
     end
   end
-  return changed or store.new == true
+  return changed or store.new == true or store.altered == true
+end
+
+-- A document copied, node for node (values' decoded data shared): ALTER TABLE edits the
+-- copy, the old store keeps its own.
+local function copy_tree(t, seen)
+  local c = seen[t]
+  if c then
+    return c
+  end
+  c = {}
+  seen[t] = c
+  for k, v in pairs(t) do
+    if type(v) == "table" and k ~= "data" and getmetatable(v) == nil then
+      v = copy_tree(v, seen)
+    end
+    c[k] = v
+  end
+  return c
+end
+
+---A store under a new definition (ALTER TABLE): a new store; the old one stays as it was,
+---for the undo. map[cid] is the old column number of each new column, or false for one
+---added (its value: value). op is the format's alter op (codec/json.lua M.alter), made on
+---a copy of the document: the rows' changes not yet written are written at the commit, as
+---any. file: the new store's file when it moves (RENAME TO; it is then new there).
+---@param store table not lazy (Dbs:materialize)
+---@param def table
+---@param map (integer|false)[]
+---@param value any
+---@param op table?
+---@param file string?
+---@return table store
+function M.altered(store, def, map, value, op, file)
+  local new = {}
+  for k, v in pairs(store) do
+    new[k] = v
+  end
+  new.def, new.idx, new.ord, new.ord_last, new.check_order_of = def, {}, nil, nil, nil
+  new.maxid, new.keep = nil, nil
+  new.altered = op ~= nil or nil -- its document changed: written whatever the rows
+  if file then
+    new.file, new.new, new.source = file, true, nil
+  end
+  local function remap(row)
+    local r = {}
+    for cid, o in ipairs(map) do
+      if o then
+        r[cid] = row[o]
+      else
+        r[cid] = value
+      end
+    end
+    return r
+  end
+  local rows = {}
+  new.rows = rows
+  local fmt = store.fmt
+  if not (fmt and fmt.level == "cst" and store.doc) then
+    for i, row in ipairs(store.rows) do
+      rows[i] = remap(row)
+    end
+    return new
+  end
+  local seen = {}
+  local doc = copy_tree(store.doc, seen)
+  new.doc = doc
+  if op then
+    if not fmt.alter then
+      E.raise(
+        "UNSUPPORTED",
+        "the %s format cannot %s a column (its extension has no alter hook)",
+        fmt.name or "?",
+        op.op
+      )
+    end
+    if op.op == "add" then
+      op.literal = literal(new, value)
+    end
+    local ok, err = pcall(fmt.alter, doc, op)
+    if not ok then
+      if E.is(err) then
+        error(err, 0)
+      end
+      E.raise("ERROR", "format %s: %s", fmt.name or "?", tostring(err))
+    end
+  end
+  new.recof, new.orig = {}, {}
+  for rec, vals in pairs(store.orig) do
+    local r = seen[rec]
+    if r then
+      new.orig[r] = remap(vals)
+    end
+  end
+  for i, row in ipairs(store.rows) do
+    local r = remap(row)
+    rows[i] = r
+    local rec = store.recof[row]
+    if rec and seen[rec] then
+      new.recof[r] = seen[rec]
+    end
+  end
+  return new
 end
 
 ---The text of a store's document; a rewrite format's: its rows encoded.

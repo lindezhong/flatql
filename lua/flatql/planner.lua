@@ -231,6 +231,10 @@ local function lookup_name(e, cx, env)
       end
     end
   end
+  local rn = cnt > 0 and cx.session and cx.session.renaming
+  if rn then -- ALTER TABLE ... RENAME notes the names it renames (rename.lua)
+    rn.column(e, msc, mcid)
+  end
   if cnt == 1 then
     return colref(msc, mcid, cx, env)
   elseif cnt > 1 then
@@ -629,7 +633,9 @@ local DEFAULT_FRAME =
 
 -- A text for an AST that is the same for the same expressions (sqlite3ExprCompare): its
 -- nodes' fields but where they are in the SQL.
-local POSITION = { line = true, col = true, pos = true, stop = true, text = true }
+local POSITION =
+  { line = true, col = true, pos = true, stop = true, text = true, tok = true, ttok = true }
+POSITION.stok, POSITION.ntok = true, true
 local function ast_key(e)
   if type(e) ~= "table" then
     return type(e) == "string" and ("%q"):format(e) or tostring(e)
@@ -1171,7 +1177,7 @@ function in_select(e, cx)
     or {
       kind = "select",
       columns = { { star = true } },
-      from = { { schema = e.table.schema, name = e.table.name } },
+      from = { { schema = e.table.schema, name = e.table.name, ntok = e.table.ntok } },
     }
   local plan = M.select(cx.session, sel, cx.param, cx)
   local lhs = vector_items(e.expr, cx) or { compile(e.expr, cx) }
@@ -1653,6 +1659,7 @@ end
 
 -- What the parser records of where a node was written, not what it is.
 local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true, sql = true }
+PLACE.tok, PLACE.ttok, PLACE.stok, PLACE.ntok = true, true, true, true
 
 ---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
 ---as an UPSERT's target is matched with an index's expression or WHERE): names without
@@ -2526,6 +2533,9 @@ local function select_core(session, s, param, outer, whole)
         end
       else
         schema, def, store = session.dbs:find(f.schema, f.name)
+        if session.renaming then
+          session.renaming.table(f, schema, def)
+        end
         if def.view then
           -- Its query, as a subquery (it sees no query around it).
           local plan, names = view_plan(session, schema, def, param)
@@ -2551,6 +2561,7 @@ local function select_core(session, s, param, outer, whole)
       on = f.on,
       indexed_by = f.indexed_by and M.indexed_by(store, f.indexed_by),
       not_indexed = f.not_indexed,
+      from = f,
     }
     ncols = ncols + #def.columns
   end
@@ -2569,6 +2580,9 @@ local function select_core(session, s, param, outer, whole)
       for k, sc in ipairs(scopes) do
         if not c.table or scope_matches(sc, nil, c.table) then
           seen = true
+          if c.table and session.renaming then
+            session.renaming.star(c, sc)
+          end
           -- With a RIGHT or FULL JOIN after it, a USING column is the name (coalesce()).
           local right_after, later_using = false, {}
           for m = k + 1, #scopes do

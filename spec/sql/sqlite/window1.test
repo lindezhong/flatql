@@ -1575,7 +1575,7 @@ skipif flatql
 statement ok
 CREATE TABLE a0 AS SELECT 0
 
-# ALTER TABLE: not yet
+# the table a0 above (CREATE TABLE ... AS SELECT)
 skipif flatql
 statement error
 ALTER TABLE a0 RENAME TO S;

@@ -38,6 +38,7 @@ return {
   end,
   new_record = csv.new_record,
   new_field = csv.new_field,
+  alter = csv.alter,
   prepare_append = csv.prepare_append,
   new_document = function(columns, ctx)
     return csv.new_document(columns, with_delimiter(ctx).delimiter)

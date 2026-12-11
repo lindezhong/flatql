@@ -462,6 +462,43 @@ function M.persisted(row)
   return row[1] ~= "temp"
 end
 
+---Change rows of the tables' system tables (ALTER TABLE): fn(table name, row) returns a
+---new row in its place, or nil to keep it (rows are shared with the undo's copy, so they
+---are replaced, never changed); returns the undo.
+---@param fn fun(t: string, row: table): table?
+---@return fun() undo
+function Catalog:update(fn)
+  local undo = self:snapshot()
+  for _, t in ipairs(TABLE_ROWS) do
+    local list = self.rows[t]
+    for i, row in ipairs(list) do
+      local r = fn(t, row)
+      if r then
+        list[i] = r
+      end
+    end
+  end
+  return undo
+end
+
+---Remove rows of the tables' system tables: those keep(table name, row) is false for;
+---returns the undo.
+---@param keep fun(t: string, row: table): boolean
+---@return fun() undo
+function Catalog:remove_rows(keep)
+  local undo = self:snapshot()
+  for _, t in ipairs(TABLE_ROWS) do
+    local kept = {}
+    for _, row in ipairs(self.rows[t]) do
+      if keep(t, row) then
+        kept[#kept + 1] = row
+      end
+    end
+    refill(self.rows[t], kept)
+  end
+  return undo
+end
+
 ---Remove a table's rows; returns the undo.
 ---@param schema string
 ---@param name string
