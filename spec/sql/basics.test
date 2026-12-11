@@ -123,3 +123,19 @@ SELECT * FROM d
 ----
 7,'x',-1.5,3
 7,'given',-1.5,3
+
+# A subquery in SET reading the table being updated sees the rows changed before its row
+# (SQLite's too; only its automatic index, made once for a statement, can hide them).
+statement ok
+CREATE TABLE seen (k INTEGER PRIMARY KEY, v INTEGER)
+
+statement ok
+INSERT INTO seen VALUES (1, 1), (2, 1), (3, 2), (4, 3)
+
+query
+UPDATE seen SET v = v + (SELECT count(*) FROM seen AS a WHERE a.v = 3 AND a.k <> seen.k) RETURNING k, v
+----
+1,2
+2,2
+3,3
+4,4
