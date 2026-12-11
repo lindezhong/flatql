@@ -46,6 +46,7 @@ unless the [Status](#status) table says so.
 | Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 tagged | P3a | done |
 | `CREATE INDEX` (`index.lua`: ordered and hash, UNIQUE, partial, on expressions), `DROP INDEX`, `REINDEX` | P3b | done |
 | Queries through indexes: `=`, `IN`, `IS`, ranges, ORDER BY, min / max, joins, `INDEXED BY` | P3b | done |
+| `ON CONFLICT` on `PRIMARY KEY`, `UNIQUE`, `NOT NULL` constraints | P3b | done |
 | ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -302,7 +303,10 @@ a file before COMMIT (milestones 6 and 7 add the files).
 
 INSERT and UPDATE write each row through `admit` (insert.c
 sqlite3GenerateConstraintChecks): NOT NULL, CHECK, then the UNIQUE indexes in SQLite's
-order, a failure resolved by the statement's algorithm. REPLACE deletes the rows in the
+order (`check_order`: REPLACE constraints last, an INTEGER PRIMARY KEY's own REPLACE after
+every other), a failure resolved by the statement's algorithm, else by the constraint's
+ON CONFLICT (`notnull_conflict` of `flatql.columns`, `on_conflict` of `flatql.indexes`),
+else ABORT. REPLACE deletes the rows in the
 way (each an undo of its own); an upsert's clause for the index turns a conflict into
 DO NOTHING or an update of the row in the way, compiled over that row and `excluded.` side
 by side (a second scope only a qualified name reaches). FAIL leaves the rows before the

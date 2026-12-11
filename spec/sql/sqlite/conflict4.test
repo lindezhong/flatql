@@ -5,8 +5,6 @@
 # it says why.
 # Not imported: TCL commands (none); 1 statements whose outcome depended on them.
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t0(
   a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
@@ -14,13 +12,9 @@ CREATE TABLE t0(
   c INT UNIQUE          ON CONFLICT ABORT
 )
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement error
 INSERT INTO t0 VALUES (1, 20, 300) ON CONFLICT(c) DO NOTHING;
 ----
@@ -33,21 +27,15 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query
 SELECT * FROM t0 ORDER BY a
 ----
 1,10,100
 2,20,200
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 DROP TABLE t0
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t0(
   a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
@@ -55,8 +43,6 @@ CREATE TABLE t0(
   c INT UNIQUE          ON CONFLICT ABORT
 )
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
 
@@ -67,21 +53,15 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query
 SELECT * FROM t0 ORDER BY a
 ----
 1,10,100
 2,20,200
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 DROP TABLE t0
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t0(
   a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
@@ -89,13 +69,9 @@ CREATE TABLE t0(
   c INT UNIQUE          ON CONFLICT ABORT
 )
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t0 VALUES (1, 10, 100),(2, 20, 200)
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement error
 INSERT INTO t0 VALUES (1, 20, 300) ON CONFLICT(c) DO NOTHING;
 ----
@@ -108,21 +84,15 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query
 SELECT * FROM t0 ORDER BY a
 ----
 1,10,100
 2,20,200
 
-# the table t0 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 DROP TABLE t0
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   a INTEGER PRIMARY KEY,
@@ -130,40 +100,28 @@ CREATE TABLE t1(
   c UNIQUE
 )
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES(1, 1, 1)
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement error
 INSERT INTO t1 VALUES(3, 3, 3), (2, 1, 2) ON CONFLICT(c) DO NOTHING;
 ----
 UNIQUE constraint failed: t1.b
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query
 SELECT * FROM t1 ORDER BY a
 ----
 1,1,1
 3,3,3
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 DELETE FROM t1 WHERE a=3
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement error
 INSERT INTO t1 VALUES(3, 3, 3), (2, 1, 2);
 ----
 UNIQUE constraint failed: t1.b
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query
 SELECT * FROM t1 ORDER BY a
 ----
@@ -177,8 +135,6 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
@@ -187,8 +143,6 @@ skipif flatql
 statement ok
 PRAGMA recursive_triggers=ON
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(
   a INTEGER PRIMARY KEY ON CONFLICT REPLACE,
@@ -245,16 +199,12 @@ skipif flatql
 statement ok
 PRAGMA recursive_triggers = ON
 
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
     a PRIMARY KEY ON CONFLICT REPLACE,
     b UNIQUE
 )
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES(100, 'abcde')
 

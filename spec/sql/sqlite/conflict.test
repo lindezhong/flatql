@@ -17,8 +17,6 @@ REPLACE INTO t1 DEFAULT VALUES;
 NOT NULL constraint failed: t1.x
 
 reset
-# ON CONFLICT clauses: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   x PRIMARY KEY,
@@ -26,27 +24,19 @@ CREATE TABLE t1(
   UNIQUE(x,x) ON CONFLICT REPLACE
 )
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(x) VALUES(1)
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----
 1
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(x) VALUES(1);
 ----
 UNIQUE constraint failed: t1.x
 
-# the table t1 above (ON CONFLICT clauses: not yet)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

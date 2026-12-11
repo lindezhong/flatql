@@ -10,7 +10,8 @@ differs on purpose.
 ```sql
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...], ...,
-  [CONSTRAINT name] PRIMARY KEY (columns) | UNIQUE (columns) | CHECK (expr)
+  [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
+  | CHECK (expr)
 ) [STRICT] [USING format] [WITH (option = value, ...)]
 
 DROP TABLE [IF EXISTS] [db.]name
@@ -80,9 +81,13 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
          | UNBOUNDED FOLLOWING
 ```
 
-Column constraints: `PRIMARY KEY [ASC|DESC] [AUTOINCREMENT]`, `NOT NULL`, `NULL`,
-`UNIQUE`, `CHECK (expr)`, `DEFAULT value | (expr)`, `COLLATE name`, each after an optional
-`CONSTRAINT name`.
+Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT]`, `NOT NULL
+[ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg]`, `CHECK (expr)`, `DEFAULT value |
+(expr)`, `COLLATE name`, each after an optional `CONSTRAINT name`; `alg` is `ROLLBACK`,
+`ABORT`, `FAIL`, `IGNORE` or `REPLACE` ([Conflicts](#conflicts-and-upsert)).
+Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
+one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
+`conflicting ON CONFLICT clauses specified`).
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
@@ -349,11 +354,18 @@ INSERT INTO counts (word, n) VALUES ('flat', 1)
   `ROLLBACK` rolls back the transaction (`BEGIN` or `SAVEPOINT`) and ends it, and is
   `ABORT` outside one and in `db:transaction()`. A value its column's type refuses is
   not a constraint: always an error.
+- A statement that names no algorithm (`INSERT`, `UPDATE`) takes each constraint's: the
+  `ON CONFLICT` of its `NOT NULL`, `PRIMARY KEY` or `UNIQUE`, else `ABORT`. One that names
+  it (`INSERT OR ...`, `REPLACE INTO`, `UPDATE OR ...`) overrides them all. A `CHECK`'s
+  `ON CONFLICT` is accepted and does nothing, as in SQLite (insert.c:2102). The
+  constraints are recorded with theirs ([metadata](metadata.md)).
 - The constraints are checked in SQLite's order: `NOT NULL`, `CHECK`, the `INTEGER
   PRIMARY KEY`, then the `UNIQUE` constraints and other `PRIMARY KEY`s, the last
   declared first (a `PRIMARY KEY` declared after a `UNIQUE` is checked after it,
-  where SQLite checks it first). A row `REPLACE` puts in takes the place of the row
-  whose `INTEGER PRIMARY KEY` it has, in the table and in its file.
+  where SQLite checks it first), those whose own algorithm is `REPLACE` after the others;
+  the `INTEGER PRIMARY KEY`'s own `REPLACE` goes last when the table has other indexes
+  (insert.c:2329). A row `REPLACE` puts in takes the place of the row whose `INTEGER
+  PRIMARY KEY` it has, in the table and in its file.
 - `ON CONFLICT (columns)` names a `PRIMARY KEY` or `UNIQUE` constraint, or a `UNIQUE`
   index (its terms in any order; a `COLLATE` must be the index's); its `WHERE` must be a
   partial index's to name it. A conflict with that constraint does nothing, or
@@ -499,8 +511,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys,
-`WITHIN GROUP`, `SET (a, b) = (...)`, `ON CONFLICT` on a column's or table's constraint (a
-table `CHECK`'s is accepted and does nothing, as in SQLite), `ALTER TABLE` and bitwise
-operators are recognized and refused with `UNSUPPORTED`, the message naming the phase
-that brings them.
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `WITHIN GROUP`, `SET (a, b) =
+(...)`, `ALTER TABLE` and bitwise operators are recognized and refused with `UNSUPPORTED`,
+the message naming the phase that brings them.

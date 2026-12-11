@@ -293,6 +293,18 @@ local function declared_in(self, metadir)
   end
 end
 
+-- A constraint's ON CONFLICT as recorded: NULL (none) or an algorithm.
+local ALGORITHMS = "NULL, rollback, abort, fail, ignore or replace"
+local function conflict_ok(v)
+  return v == nil
+    or v == NULL
+    or v == "rollback"
+    or v == "abort"
+    or v == "fail"
+    or v == "ignore"
+    or v == "replace"
+end
+
 ---Check hand-edited metadata (design 7.5): every column, index, index column and
 ---constraint belongs to a recorded table, column numbers run 0, 1, 2..., DEFAULTs, CHECKs
 ---and views parse. Raises CORRUPT at the file and line.
@@ -343,6 +355,9 @@ function M.validate(self)
         tostring(row[7]),
         row[4]
       )
+    end
+    if not conflict_ok(row[11]) then
+      fail("columns", row, "the notnull_conflict of column %s is one of %s", row[4], ALGORITHMS)
     end
   end
   for key, t in pairs(tables) do
@@ -396,6 +411,10 @@ function M.validate(self)
         name,
         tostring(row[8])
       )
+    elseif not conflict_ok(row[10]) then
+      fail("indexes", row, "the on_conflict of index %s is one of %s", name, ALGORITHMS)
+    elseif row[10] ~= nil and row[10] ~= NULL and row[6] == "c" then
+      fail("indexes", row, "index %s has an on_conflict: CREATE INDEX takes none", name)
     end
     index_names[key] = { table = lower(row[2]), columns = 0 }
   end

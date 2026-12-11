@@ -230,10 +230,6 @@ describe("parser", function()
         "WITHIN GROUP is not supported yet (phase 3)",
       },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
-      {
-        "CREATE TABLE t (a UNIQUE ON CONFLICT IGNORE)",
-        "ON CONFLICT clauses is not supported yet (phase 3)",
-      },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

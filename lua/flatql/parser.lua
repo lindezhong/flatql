@@ -1216,10 +1216,13 @@ function M.parse(sql, file)
     return cols
   end
 
-  local function no_conflict_clause()
+  -- A constraint's ON CONFLICT alg (parse.y onconf), or nil.
+  local function conflict_clause()
     if is_kw("ON") and is_kw("CONFLICT", 1) then
-      later(peek(), "ON CONFLICT clauses", 3)
+      i = i + 2
+      return conflict_algorithm()
     end
+    return nil
   end
 
   -- CHECK (expr): the expression, its text (inside the parentheses, trimmed: the name of
@@ -1269,18 +1272,15 @@ function M.parse(sql, file)
             fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
           end
           s.primary_key = { columns = key_columns() }
-          no_conflict_clause()
+          s.primary_key.conflict = conflict_clause()
         elseif accept_kw("UNIQUE") then
-          s.unique[#s.unique + 1] = { columns = key_columns() }
-          no_conflict_clause()
+          local cols = key_columns()
+          s.unique[#s.unique + 1] = { columns = cols, conflict = conflict_clause() }
         elseif is_kw("CHECK") then
           check_constraint(s, cname)
           -- parse.y tcons: a table CHECK takes ON CONFLICT, which does nothing (a CHECK
           -- that fails is resolved by the statement's algorithm).
-          if is_kw("ON") and is_kw("CONFLICT", 1) then
-            i = i + 2
-            conflict_algorithm()
-          end
+          conflict_clause()
         else
           later(t, "foreign keys", 3)
         end
@@ -1299,10 +1299,10 @@ function M.parse(sql, file)
             ccname = name(true)
           elseif accept_kw("NOT") then
             expect_kw("NULL")
-            no_conflict_clause()
             c.notnull = true
+            c.notnull_conflict = conflict_clause() -- the last one's (build.c sqlite3AddNotNull)
           elseif accept_kw("NULL") then
-            no_conflict_clause()
+            conflict_clause() -- does nothing (parse.y ccons ::= NULL onconf)
           elseif accept_kw("PRIMARY") then
             expect_kw("KEY")
             if c.pk or s.primary_key then
@@ -1314,15 +1314,18 @@ function M.parse(sql, file)
             elseif accept_kw("DESC") then
               c.pk.order = "DESC"
             end
-            no_conflict_clause()
+            local conflict = conflict_clause()
             if accept_kw("AUTOINCREMENT") then
               c.autoincrement = true
             end
-            s.primary_key = { columns = { { name = c.name, desc = c.pk.order == "DESC" } } }
+            s.primary_key = {
+              columns = { { name = c.name, desc = c.pk.order == "DESC" } },
+              conflict = conflict,
+            }
           elseif accept_kw("UNIQUE") then
-            no_conflict_clause()
             c.unique = true
-            s.unique[#s.unique + 1] = { columns = { { name = c.name } } }
+            s.unique[#s.unique + 1] =
+              { columns = { { name = c.name } }, conflict = conflict_clause() }
           elseif accept_kw("DEFAULT") then
             local from = peek()
             if accept_op("(") then

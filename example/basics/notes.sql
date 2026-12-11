@@ -74,3 +74,13 @@ INSERT INTO notes (id, title, priority) VALUES (5, 'write the tests', 1)
   RETURNING id, title, priority;
 -- id | title           | priority
 -- 5  | write the tests | 1
+
+-- A constraint may carry its own algorithm, for statements that name none.
+CREATE TABLE tags (name TEXT UNIQUE ON CONFLICT IGNORE, note_id INTEGER);
+
+INSERT INTO tags VALUES ('home', 1), ('work', 2), ('home', 3);
+
+SELECT name, note_id FROM tags ORDER BY name;
+-- name | note_id
+-- home | 1
+-- work | 2

@@ -138,10 +138,13 @@ end
 -- The UNIQUE indexes in the order SQLite checks them: an upsert's targets in the order of
 -- their clauses, the INTEGER PRIMARY KEY after them (first when there are none), then the
 -- others latest first (build.c sqlite3CreateIndex puts a new index at the head of the
--- table's list). flatql's PRIMARY KEY index is the first made whatever the order of the
--- constraints, so it is checked last.
-local function check_order(def, st, targets)
-  if not targets and st.check_order_of == st.idx then
+-- table's list), those whose constraint says ON CONFLICT REPLACE after the rest
+-- (build.c:4655). flatql's PRIMARY KEY index is the first made whatever the order of the
+-- constraints, so it is checked last of its kind. defer: the INTEGER PRIMARY KEY's
+-- REPLACE (its own, the statement naming none) goes last when the table has other
+-- indexes (insert.c:2329).
+local function check_order(def, st, targets, defer)
+  if not targets and not defer and st.check_order_of == st.idx then
     return st.check_order
   end
   local order, used = {}, {}
@@ -154,18 +157,41 @@ local function check_order(def, st, targets)
   for _, ix in ipairs(targets or {}) do
     add(ix)
   end
+  if def.rowid and not defer then
+    add(st.idx[1])
+  end
+  for _, replace in ipairs({ false, true }) do
+    for k = #st.idx, 1, -1 do
+      local ix = st.idx[k]
+      if ix.map and (ix.on_conflict == "replace") == replace then -- a UNIQUE one
+        add(ix)
+      end
+    end
+  end
   if def.rowid then
     add(st.idx[1])
   end
-  for k = #st.idx, 1, -1 do
-    if st.idx[k].map then -- a UNIQUE one
-      add(st.idx[k])
-    end
-  end
-  if not targets then
+  if not targets and not defer then
     st.check_order, st.check_order_of = order, st.idx -- kept while the indexes are
   end
   return order
+end
+
+-- Whether a constraint of a table may say FAIL: then each row of a statement naming no
+-- algorithm is undone alone when it fails.
+local function may_fail(def)
+  local v = def.may_fail
+  if v == nil then
+    v = false
+    for _, c in ipairs(def.columns) do
+      v = v or c.notnull_conflict == "fail"
+    end
+    for _, ix in ipairs(def.indexes or {}) do
+      v = v or ix.on_conflict == "fail"
+    end
+    def.may_fail = v
+  end
+  return v
 end
 
 -- An expression's text parsed (an index's, as recorded).
@@ -183,9 +209,13 @@ local function writer(session, def, st, alg, upsert)
     w = { keys = {} } -- keys: the key in each index (w.order's) of the row admit checked
     st.writer = w
   end
-  w.session, w.def, w.st, w.alg = session, def, st, alg or "abort"
-  if upsert or st.check_order_of ~= st.idx then
-    w.order = check_order(def, st, upsert and upsert.targets)
+  -- alg: the statement's (OR alg, REPLACE INTO), nil when it names none: then each
+  -- constraint's own ON CONFLICT, else ABORT.
+  w.session, w.def, w.st, w.alg = session, def, st, alg
+  w.fail = alg == "fail" or (alg == nil and may_fail(def))
+  local defer = alg == nil and def.rowid and st.idx[1].on_conflict == "replace" and #st.idx > 1
+  if upsert or defer or st.check_order_of ~= st.idx then
+    w.order = check_order(def, st, upsert and upsert.targets, defer)
   else
     w.order = st.check_order
   end
@@ -215,21 +245,24 @@ local function remove_row(w, row)
 end
 
 -- Whether a row (an INSERT's, or an UPDATE's new values for old) may be stored: NOT NULL,
--- CHECK, then the UNIQUE indexes, a failure resolved by alg. "ok" (REPLACE having deleted
--- the rows in the way: with the position and the row that had its INTEGER PRIMARY KEY),
--- "ignore", or "upsert" with the row in the way and the ON CONFLICT clause for it.
+-- CHECK, then the UNIQUE indexes, a failure resolved by alg (the statement's), else by
+-- the constraint's ON CONFLICT, else ABORT (insert.c:2019, 2102, 2541; a CHECK's own is
+-- ignored). "ok" (REPLACE having deleted the rows in the way: with the position and the
+-- row that had its INTEGER PRIMARY KEY), "ignore", or "upsert" with the row in the way
+-- and the ON CONFLICT clause for it.
 local function admit(w, row, old, alg, upsert)
   local def, session = w.def, w.session
   for cid, col in ipairs(def.columns) do
     if col.notnull and row[cid] == NULL then
-      if alg == "replace" and col.default_sql then
+      local a = alg or col.notnull_conflict or "abort"
+      if a == "replace" and col.default_sql then
         row[cid] = store_value(def, cid, default_of(session, def, cid), session)
       end
       if row[cid] == NULL then
-        if alg == "ignore" then
+        if a == "ignore" then
           return "ignore"
         end
-        violated(alg, "NOT NULL constraint failed: %s.%s", def.name, col.name)
+        violated(a, "NOT NULL constraint failed: %s.%s", def.name, col.name)
       end
     end
   end
@@ -239,7 +272,7 @@ local function admit(w, row, old, alg, upsert)
     if alg == "ignore" then
       return "ignore"
     end
-    violated(alg, "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
+    violated(alg or "abort", "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
   end
   local at, was
   local keys = w.keys
@@ -249,11 +282,12 @@ local function admit(w, row, old, alg, upsert)
     local other = k ~= nil and ix.map[k]
     if other and other ~= old then
       local clause = upsert and (upsert.by_index[ix] or upsert.any)
+      local a = alg or ix.on_conflict or "abort"
       if clause then
         return "upsert", other, clause
-      elseif alg == "ignore" then
+      elseif a == "ignore" then
         return "ignore"
-      elseif alg == "replace" then
+      elseif a == "replace" then
         local pos = remove_row(w, other)
         if ix == w.rowid_ix then
           at, was = pos, other
@@ -261,7 +295,7 @@ local function admit(w, row, old, alg, upsert)
           at = at - 1
         end
       else
-        violated(alg, "UNIQUE constraint failed: %s", ix.label)
+        violated(a, "UNIQUE constraint failed: %s", ix.label)
       end
     end
   end
@@ -365,7 +399,7 @@ end
 -- loop hold from one statement to the next.
 local function each_row(w, items, fn, ret, out)
   w.n, w.ret, w.out = 0, ret, out
-  if w.alg ~= "fail" then
+  if not w.fail then
     for _, item in ipairs(items) do
       fn(w, item)
     end

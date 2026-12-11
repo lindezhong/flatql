@@ -231,3 +231,180 @@ statement error
 insert or ignore into s values ('x')
 ----
 cannot store TEXT value in integer column s.a
+
+# A constraint's own ON CONFLICT: the algorithm of a statement that names none.
+statement ok
+CREATE TABLE oc (a INTEGER PRIMARY KEY ON CONFLICT REPLACE, b UNIQUE ON CONFLICT IGNORE,
+  c NOT NULL ON CONFLICT FAIL DEFAULT 7)
+
+statement ok
+INSERT INTO oc VALUES (1, 'x', 1), (2, 'y', 2)
+
+statement ok
+INSERT INTO oc VALUES (1, 'z', 3)
+
+statement ok
+INSERT INTO oc VALUES (3, 'x', 4)
+
+query
+SELECT * FROM oc ORDER BY a
+----
+1,'z',3
+2,'y',2
+3,'x',4
+
+statement error
+INSERT INTO oc (a, b, c) VALUES (4, 'w', NULL)
+----
+NOT NULL constraint failed: oc.c
+
+# The statement's algorithm overrides them.
+statement ok
+INSERT OR REPLACE INTO oc (a, b, c) VALUES (4, 'w', NULL)
+
+statement error
+INSERT OR ABORT INTO oc VALUES (1, 'q', 9)
+----
+UNIQUE constraint failed: oc.a
+
+statement ok
+UPDATE oc SET b = 'y' WHERE a = 1
+
+query
+SELECT * FROM oc ORDER BY a
+----
+1,'z',3
+2,'y',2
+3,'x',4
+4,'w',7
+
+# FAIL keeps the statement's earlier rows.
+statement ok
+CREATE TABLE ocf (a NOT NULL ON CONFLICT FAIL, b)
+
+statement ok
+INSERT INTO ocf VALUES (1, 1), (2, 2)
+
+statement error
+INSERT INTO ocf SELECT CASE WHEN b = 2 THEN NULL ELSE b + 10 END, 0 FROM ocf
+----
+NOT NULL constraint failed: ocf.a
+
+query
+SELECT * FROM ocf ORDER BY a
+----
+1,1
+2,2
+11,0
+
+# ROLLBACK ends the transaction.
+statement ok
+CREATE TABLE ocr (a UNIQUE ON CONFLICT ROLLBACK, b NOT NULL ON CONFLICT IGNORE)
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO ocr VALUES (1, 1)
+
+statement ok
+INSERT INTO ocr VALUES (2, NULL)
+
+statement error
+INSERT INTO ocr VALUES (1, 5)
+----
+UNIQUE constraint failed: ocr.a
+
+statement error
+COMMIT
+----
+cannot commit - no transaction is active
+
+query
+SELECT count(*) FROM ocr
+----
+0
+
+# REPLACE constraints are checked after the others; an INTEGER PRIMARY KEY's REPLACE
+# last (build.c:4655, insert.c:2329).
+statement ok
+CREATE TABLE ocs (a, b, UNIQUE (a) ON CONFLICT REPLACE, UNIQUE (b))
+
+statement ok
+INSERT INTO ocs VALUES (1, 1), (2, 2)
+
+statement error
+INSERT INTO ocs VALUES (1, 2)
+----
+UNIQUE constraint failed: ocs.b
+
+statement ok
+INSERT INTO ocs VALUES (2, 3)
+
+query
+SELECT * FROM ocs ORDER BY a
+----
+1,1
+2,3
+
+statement ok
+CREATE TABLE oci (a INTEGER PRIMARY KEY ON CONFLICT REPLACE, b UNIQUE)
+
+statement ok
+INSERT INTO oci VALUES (1, 1), (2, 2)
+
+statement error
+INSERT INTO oci VALUES (1, 2)
+----
+UNIQUE constraint failed: oci.b
+
+query
+SELECT * FROM oci ORDER BY a
+----
+1,1
+2,2
+
+# Constraints on the same columns are one: their ON CONFLICT clauses may not differ.
+statement error
+CREATE TABLE ocd (a UNIQUE ON CONFLICT IGNORE, UNIQUE (a) ON CONFLICT REPLACE)
+----
+conflicting ON CONFLICT clauses specified
+
+statement ok
+CREATE TABLE ocd (a UNIQUE ON CONFLICT IGNORE, UNIQUE (a))
+
+statement ok
+INSERT INTO ocd VALUES (1), (1)
+
+query
+SELECT count(*) FROM ocd
+----
+1
+
+# A CHECK's ON CONFLICT does nothing.
+statement ok
+CREATE TABLE occ (a, CHECK (a > 0) ON CONFLICT IGNORE)
+
+statement error
+INSERT INTO occ VALUES (0)
+----
+CHECK constraint failed: a > 0
+
+# As recorded.
+onlyif flatql
+query
+SELECT name, notnull_conflict FROM flatql.columns WHERE tbl_name = 'oc' ORDER BY cid
+----
+'a',NULL
+'b',NULL
+'c','fail'
+
+onlyif flatql
+query
+SELECT tbl_name, origin, on_conflict FROM flatql.indexes WHERE tbl_name IN ('oc', 'ocd', 'ocs') ORDER BY tbl_name, seq
+----
+'oc','pk','replace'
+'oc','u','ignore'
+'ocd','u','ignore'
+'ocs','u','replace'
+'ocs','u',NULL

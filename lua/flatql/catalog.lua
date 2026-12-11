@@ -33,6 +33,7 @@ M.SYSTEM = {
     { "pk", "INTEGER" }, -- position in the primary key, 0 if not in it
     { "collation", "TEXT" },
     { "autoincrement", "BOOLEAN" },
+    { "notnull_conflict", "TEXT" }, -- NOT NULL ON CONFLICT's algorithm, NULL without one
   },
   indexes = {
     { "schema", "TEXT" },
@@ -44,6 +45,7 @@ M.SYSTEM = {
     { "partial", "BOOLEAN" },
     { "type", "TEXT" }, -- the index type: hash (PRIMARY KEY, UNIQUE), ordered or hash
     { "where_sql", "TEXT" }, -- a partial index's WHERE
+    { "on_conflict", "TEXT" }, -- a constraint's ON CONFLICT algorithm, NULL without one
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -279,25 +281,58 @@ function Catalog:add_table(schema, s, format)
       pk[i - 1] or 0,
       c.collate or NULL,
       c.autoincrement,
+      c.notnull_conflict or NULL,
     }
   end
+  -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
+  local ipk = s.primary_key
+    and #s.primary_key.columns == 1
+    and not s.primary_key.columns[1].desc
+    and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
   local seq = 0
-  local function index(origin, cols)
-    seq = seq + 1
-    local iname = ("flatql_autoindex_%s_%d"):format(name, seq)
-    r.indexes[#r.indexes + 1] = { schema, name, seq - 1, iname, true, origin, false, "hash", NULL }
+  local made = {} -- { key = columns and collations, row }
+  local function index(origin, cols, conflict)
+    local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
       local coll = k.collate or s.columns[cid + 1].collate or "BINARY"
+      terms[n] = { cid = cid, coll = coll, desc = k.desc == true }
+      parts[n] = cid .. " " .. lower(coll)
+    end
+    local key = table.concat(parts, ",")
+    -- A constraint of the same columns and collations as one before makes no index of its
+    -- own: the one before takes its ON CONFLICT, if it has none (build.c:4491).
+    for _, m in ipairs(made) do
+      if m.key == key then
+        local had = m.row[10]
+        if conflict and had ~= NULL and had ~= conflict then
+          undo() -- nothing of the table stays
+          E.raise("ERROR", "conflicting ON CONFLICT clauses specified")
+        end
+        if conflict and had == NULL then
+          m.row[10] = conflict
+        end
+        return
+      end
+    end
+    seq = seq + 1
+    local iname = ("flatql_autoindex_%s_%d"):format(name, seq)
+    local row =
+      { schema, name, seq - 1, iname, true, origin, false, "hash", NULL, conflict or NULL }
+    r.indexes[#r.indexes + 1] = row
+    if not (origin == "pk" and ipk) then
+      made[#made + 1] = { key = key, row = row }
+    end
+    for n, t in ipairs(terms) do
       r.index_columns[#r.index_columns + 1] =
-        { schema, name, iname, n - 1, cid, s.columns[cid + 1].name, k.desc == true, coll, NULL }
+        { schema, name, iname, n - 1, t.cid, s.columns[t.cid + 1].name, t.desc, t.coll, NULL }
     end
   end
   if s.primary_key then
-    index("pk", s.primary_key.columns)
+    index("pk", s.primary_key.columns, s.primary_key.conflict)
   end
   for _, u in ipairs(s.unique) do
-    index("u", u.columns)
+    index("u", u.columns, u.conflict)
   end
   for _, c in ipairs(s.checks or {}) do
     r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql }
@@ -339,7 +374,7 @@ function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql)
     end
   end
   r.indexes[#r.indexes + 1] =
-    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL }
+    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL, NULL }
   for n, t in ipairs(terms) do
     r.index_columns[#r.index_columns + 1] =
       { schema, tbl, name, n - 1, t.cid, t.name or NULL, t.desc == true, t.coll, t.expr or NULL }
@@ -700,6 +735,7 @@ function Catalog:def(schema, name)
         pk = tonumber(row[8]) or 0,
         collation = row[9] ~= NULL and row[9] or nil,
         autoincrement = row[10] == true,
+        notnull_conflict = row[11] ~= nil and row[11] ~= NULL and lower(tostring(row[11])) or nil,
       }
       if (tonumber(row[8]) or 0) > 0 then
         pk[row[8]] = cid
@@ -715,6 +751,7 @@ function Catalog:def(schema, name)
         unique = row[5] == true,
         type = row[8] ~= NULL and lower(tostring(row[8])) or "hash",
         where_sql = row[9] ~= NULL and tostring(row[9]) or nil,
+        on_conflict = row[10] ~= nil and row[10] ~= NULL and lower(tostring(row[10])) or nil,
         cols = {},
         colls = {},
         desc = {},
@@ -856,12 +893,14 @@ function M.create_sql(def)
     local coll = one and ix.colls[1]
     local same_coll = c and lower(coll or "binary") == lower(c.collation or "binary")
     -- CREATE INDEX's indexes are statements of their own (index_sqls).
+    local onconf = ix.on_conflict and (" ON CONFLICT " .. ix.on_conflict:upper()) or ""
     if ix.origin ~= "c" and one and same_coll and not inline[ix.cols[1]] then
-      inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1] }
+      inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1], onconf = onconf }
     elseif ix.origin ~= "c" then
       tables[#tables + 1] = (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE (")
         .. key_terms(def, ix)
         .. ")"
+        .. onconf
     end
   end
   for cid, c in ipairs(def.columns) do
@@ -871,15 +910,17 @@ function M.create_sql(def)
     end
     local k = inline[cid]
     if k and k.pk then
-      t[#t + 1] = "PRIMARY KEY" .. (k.desc and " DESC" or "")
+      t[#t + 1] = "PRIMARY KEY" .. (k.desc and " DESC" or "") .. k.onconf
       if c.autoincrement then
         t[#t + 1] = "AUTOINCREMENT"
       end
-    elseif c.notnull then
+    end
+    if c.notnull and not (k and k.pk and not c.notnull_conflict) then
       t[#t + 1] = "NOT NULL"
+        .. (c.notnull_conflict and (" ON CONFLICT " .. c.notnull_conflict:upper()) or "")
     end
     if k and not k.pk then
-      t[#t + 1] = "UNIQUE"
+      t[#t + 1] = "UNIQUE" .. k.onconf
     end
     if c.default_sql then
       t[#t + 1] = "DEFAULT " .. c.default_sql

@@ -291,6 +291,7 @@ function M.build(realm, def, old, compile)
         buckets = kind == "hash" and not unique and {} or nil,
       }
     end
+    ix.on_conflict = d.on_conflict -- a policy, not a structure: kept or not, it is this
     idx[i] = ix
   end
   return idx, reused

@@ -28,7 +28,7 @@ with the phase that brings it.
 
 | Topic | What it shows | Phase |
 |---|---|---|
-| [basics](basics/) | creating a table, inserting, querying, updating, deleting, `RETURNING`, UPSERT | 1, 3a |
+| [basics](basics/) | creating a table, inserting, querying, updating, deleting, `RETURNING`, UPSERT, a constraint's `ON CONFLICT` | 1, 3a, 3b |
 | [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
