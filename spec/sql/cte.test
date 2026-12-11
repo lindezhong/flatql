@@ -212,3 +212,16 @@ statement error
 with c as (select 1) select * from main.c
 ----
 no such table: main.c
+
+# A recursive step that joins a table: its hash is made once for the statement, not once a
+# step (the table does not change while the query runs).
+statement ok
+create table branch(src int, dst int)
+
+statement ok
+insert into branch with recursive c(i) as (select 1 union all select i + 1 from c where i < 300) select i / 2, i from c
+
+query
+with recursive walk(node, depth) as (select 1, 0 union all select branch.dst, walk.depth + 1 from branch join walk on branch.src = walk.node) select count(*), max(depth), sum(node) from walk
+----
+300,8,45150

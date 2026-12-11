@@ -242,7 +242,11 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   (or a probe of the next table's UNIQUE index), a term of one table filters its rows
   first, the rest is checked on each pair in a scratch row. An inner join's ON is WHERE
   unless a RIGHT or FULL JOIN is in the FROM, and no WHERE term moves before a RIGHT or
-  FULL JOIN (it would change which rows have no match).
+  FULL JOIN (it would change which rows have no match). A step's hash of a table with no
+  filter of its own and plain-column keys is kept for the statement (`session.runs`)
+  while the table's rows, their count and its writes (`databases:touch` counts them)
+  stay: a correlated subquery or a recursive CTE's step joins again without hashing
+  again (SQLite builds an automatic index once).
 - Subqueries: a plan (`M.select`) compiled inside its outer query's context
   (`cx.outer`). A name not found in the query's tables is looked up in the outer ones; it
   reads the outer row from `env.row`, which the subquery's expression sets before it runs

@@ -995,6 +995,7 @@ end
 
 ---A store of a file changed: it is written at the commit.
 function Dbs:touch(st)
+  st.writes = (st.writes or 0) + 1 -- what a join's cached hash checks (join.lua)
   if st.file then
     local d = st.owner or self
     d.dirty[st] = true

@@ -65,7 +65,9 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
   with an outer join keeps its order. Intermediate results have no size limit: a join
   that multiplies rows keeps them all in memory.
 - An uncorrelated subquery runs once; a correlated one runs per row, through an index
-  when its `WHERE` allows.
+  when its `WHERE` allows. A join run again in the same statement (in a correlated
+  subquery, or each step of a recursive CTE) hashes a table once, while nothing writes
+  it: a recursive walk of a 10k-row tree, a join per level, takes 50 ms.
 - `UPDATE ... FROM` is such a join, and so is the choice of the rows an `UPDATE` or
   `DELETE` with `ORDER BY` / `LIMIT` changes: both copy the target's rows for it (and use
   none of its indexes), so they cost a scan of the target even when `WHERE` names a

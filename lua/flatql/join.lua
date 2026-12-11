@@ -270,7 +270,7 @@ end
 ---@param using table[][] from M.prepare
 ---@return fun(): table[]
 function M.plan(cx, where, using)
-  local scopes = cx.scopes
+  local scopes, session = cx.scopes, cx.session
   local n = #scopes
   local width = scopes[n].offset + #scopes[n].def.columns
   local has_right, outer = false, false
@@ -404,11 +404,14 @@ function M.plan(cx, where, using)
           st.rest[#st.rest + 1] = t.x.f
         end
       end
+      st.bare_keys = true
       for _, k in ipairs(st.keys) do
         -- k.r is a bare column of the table when its compiled form says so.
         local x = k.r
-        if x.cid and x.src == j then
+        if x.cid and x.src == j and not x.outer then
           k.rx = x
+        else
+          st.bare_keys = false
         end
         k.r = x.f
       end
@@ -497,7 +500,22 @@ function M.plan(cx, where, using)
         local rrows, buckets
         if not ix then
           rrows = table_rows(p, j)
-          if nkeys > 0 then
+          -- The hash of the table's rows, kept while the statement runs and nothing writes
+          -- the table, when it depends on nothing else (no filter of its own, each key a
+          -- column): a recursive CTE's step, a correlated subquery, run the join again for
+          -- each row.
+          local store, hc = sc.store, st.hash
+          local cacheable = nkeys > 0 and st.bare_keys and #st.pre == 0
+          if
+            cacheable
+            and hc
+            and hc.run == session.runs
+            and hc.rows == rrows
+            and hc.n == #rrows
+            and hc.writes == store.writes
+          then
+            buckets = hc.buckets
+          elseif nkeys > 0 then
             buckets = {}
             for ri, r in ipairs(rrows) do
               local k = key_of(r, "r")
@@ -509,6 +527,15 @@ function M.plan(cx, where, using)
                 end
                 b[#b + 1] = ri
               end
+            end
+            if cacheable then
+              st.hash = {
+                run = session.runs,
+                rows = rrows,
+                n = #rrows,
+                writes = store.writes,
+                buckets = buckets,
+              }
             end
           end
         end

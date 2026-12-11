@@ -189,6 +189,7 @@ local function colref(scope, cid, cx, env)
     name = col.name,
     type = col.type, -- its declared type (a view's columns show it: select.c:2040)
     column = true,
+    outer = env ~= nil or nil, -- an outer query's column
   }
 end
 
