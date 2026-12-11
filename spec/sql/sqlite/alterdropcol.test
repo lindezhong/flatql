@@ -1,0 +1,345 @@
+# Imported once from SQLite 3.54.1, test/alterdropcol.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, foreach 3, sqlite3 1, sqlite3_db_config 2); 8 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM t1
+
+statement ok
+CREATE TABLE t2(x INTEGER PRIMARY KEY, y, z UNIQUE)
+
+statement ok
+CREATE INDEX t2y ON t2(y)
+
+statement ok
+CREATE TABLE t3(q, r, s)
+
+statement ok
+CREATE INDEX t3rs ON t3(r+s)
+
+statement error
+ALTER TABLE nosuch DROP COLUMN z;
+----
+no such table: nosuch
+
+statement error
+ALTER TABLE v1 DROP COLUMN c;
+----
+cannot drop column from view "v1"
+
+# sqlite_schema: flatql has none
+skipif flatql
+statement error
+ALTER TABLE sqlite_schema DROP COLUMN sql;
+----
+table sqlite_master may not be altered
+
+statement error
+ALTER TABLE t1 DROP COLUMN d;
+----
+no such column: "d"
+
+statement ok
+ALTER TABLE t1 DROP COLUMN b
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name = 't1'
+----
+'CREATE TABLE t1(a, c)'
+
+statement ok
+ALTER TABLE t1 DROP COLUMN c
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name = 't1'
+----
+'CREATE TABLE t1(a)'
+
+statement error
+ALTER TABLE t1 DROP COLUMN a;
+----
+cannot drop column "a": no other columns exist
+
+statement error
+ALTER TABLE t2 DROP COLUMN z;
+----
+cannot drop UNIQUE column: "z"
+
+statement error
+ALTER TABLE t2 DROP COLUMN x;
+----
+cannot drop PRIMARY KEY column: "x"
+
+statement error
+ALTER TABLE t2 DROP COLUMN y;
+----
+error in index t2y after drop column: no such column: y
+
+statement error
+ALTER TABLE t3 DROP COLUMN s;
+----
+error in index t3rs after drop column: no such column: s
+
+reset
+statement ok
+CREATE TABLE t12(a, b, c, CHECK(c>10))
+
+statement ok
+CREATE TABLE t13(a, b, c CHECK(c>10))
+
+statement error
+ALTER TABLE t12 DROP COLUMN c;
+----
+error in table t12 after drop column: no such column: c
+
+reset
+statement ok
+CREATE TABLE p1(a PRIMARY KEY, b UNIQUE)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c1(x, y, z REFERENCES p1(c))
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c2(x, y, z, w REFERENCES p1(b))
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE c1 DROP COLUMN z
+
+# the table c2 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE c2 DROP COLUMN z
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name IN ('c1', 'c2')
+----
+'CREATE TABLE c1(x, y)'
+'CREATE TABLE c2(x, y, w REFERENCES p1(b))'
+
+statement ok
+CREATE VIEW v1 AS SELECT d, e FROM p1
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement error
+ALTER TABLE c1 DROP COLUMN x;
+----
+error in view v1: no such column: d
+
+statement ok
+DROP VIEW v1
+
+statement ok
+CREATE VIEW v1 AS SELECT x, y FROM c1
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement error
+ALTER TABLE c1 DROP COLUMN x;
+----
+error in view v1 after drop column: no such column: x
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
+  INSERT INTO p1 VALUES(new.y, new.xyz);
+END
+
+# the trigger on c1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE c1 DROP COLUMN y;
+----
+error in trigger tr: no such column: new.xyz
+
+# triggers: not supported
+skipif flatql
+statement ok
+DROP TRIGGER tr
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
+  INSERT INTO p1 VALUES(new.y, new.z);
+END
+
+# the trigger on c1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE c1 DROP COLUMN y;
+----
+error in trigger tr: no such column: new.z
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c)
+
+statement ok
+CREATE TABLE t2(x,y,z)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=OFF
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c)
+
+statement ok
+CREATE TABLE t2(x,y,z)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=OFF
+
+reset
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(a, b, c, PRIMARY KEY(a COLLATE nocase, a)) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(4, 5, 6)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+ALTER TABLE t1 DROP COLUMN c
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE t1(a, b, PRIMARY KEY(a COLLATE nocase, a)) WITHOUT ROWID'
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+1,2
+4,5
+
+reset
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema = 1
+
+statement ok
+ALTER TABLE t1 DROP COLUMN b
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE t1(a INTEGER PRIMARY KEY)'
+
+reset
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c)
+
+statement ok
+INSERT INTO t1 VALUES(1, 'x', 0), (2, 'y', 1)
+
+statement ok
+CREATE VIEW v1 AS SELECT "a", "b" FROM "t1" WHERE "c" = 0
+
+statement ok
+CREATE TABLE t2(a INTEGER PRIMARY KEY, b, c)
+
+statement ok
+CREATE TABLE log(a, c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER UPDATE ON t2 BEGIN
+  INSERT INTO log SELECT "a", "c" FROM "t2" WHERE "a" = new."a";
+END
+
+statement ok
+INSERT INTO t2 VALUES(1, 'x', 0)
+
+query rowsort
+SELECT * FROM v1
+----
+1,'x'
+
+statement ok
+UPDATE t2 SET b = 'z'
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+1,0
+
+statement ok
+CREATE TABLE t3(a INTEGER PRIMARY KEY, b, c)
+
+statement ok
+CREATE VIEW v3 AS SELECT a, "nosuch" AS s FROM t3
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r3 AFTER UPDATE ON t3 BEGIN
+  INSERT INTO log VALUES(new.a, "lit");
+END
+
+statement ok
+ALTER TABLE t3 DROP COLUMN c
+
+# sqlite_schema: flatql has none
+skipif flatql
+query
+SELECT sql FROM sqlite_schema WHERE name IN ('v3','r3') ORDER BY name
+----
+unistr('CREATE TRIGGER r3 AFTER UPDATE ON t3 BEGIN\u000a  INSERT INTO log VALUES(new.a, ''lit'');\u000aEND')
+'CREATE VIEW v3 AS SELECT a, ''nosuch'' AS s FROM t3'

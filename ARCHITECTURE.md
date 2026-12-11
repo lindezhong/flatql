@@ -49,7 +49,8 @@ unless the [Status](#status) table says so.
 | `ON CONFLICT` on `PRIMARY KEY`, `UNIQUE`, `NOT NULL` constraints | P3b | done |
 | `ALTER TABLE ... RENAME TO`, `RENAME COLUMN` (`alter.lua`: views, CHECKs, index expressions rewritten; the data file's keys and name) | P3b | done |
 | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` (a CSV line's field, a record's key) | P3b | done |
-| ALTER TABLE's other forms, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| `ALTER TABLE ... ADD CHECK`, `DROP CONSTRAINT`, `ALTER COLUMN ... SET / DROP NOT NULL`; SQLite's `alter*.test` imported | P3b | done |
+| SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview

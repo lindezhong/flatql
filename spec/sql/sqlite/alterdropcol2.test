@@ -1,0 +1,66 @@
+# Imported once from SQLite 3.54.1, test/alterdropcol2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_atdc_error_test 14, proc 1); 0 statements whose outcome depended on them.
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t1(c, b, a, PRIMARY KEY(b, a)) WITHOUT ROWID
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3), (4, 5, 6)
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+ALTER TABLE t1 DROP c
+
+# the table t1 above (WITHOUT ROWID: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+2,3
+5,6
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE t1(b, a, PRIMARY KEY(b, a)) WITHOUT ROWID'
+
+statement ok
+CREATE TABLE yyy(q, w, e CHECK (e > 0), r)
+
+statement ok
+INSERT INTO yyy VALUES(1,1,1,1), (2,2,2,2)
+
+statement ok
+CREATE TABLE zzz(q, w, e, r, CHECK (e > 0))
+
+statement ok
+INSERT INTO zzz VALUES(1,1,1,1), (2,2,2,2)
+
+statement error
+INSERT INTO yyy VALUES(0,0,0,0);
+----
+CHECK constraint failed: e > 0
+
+statement error
+INSERT INTO yyy VALUES(0,0,0,0);
+----
+CHECK constraint failed: e > 0
+
+statement ok
+ALTER TABLE yyy DROP e
+
+statement error
+ALTER TABLE zzz DROP e;
+----
+error in table zzz after drop column: no such column: e

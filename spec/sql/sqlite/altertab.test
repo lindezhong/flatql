@@ -1,0 +1,1119 @@
+# Imported once from SQLite 3.54.1, test/altertab.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 5, do_test 3, forcedelete 3, proc 3, register_echo_module 1, register_tcl_module 1, sqlite3 2, sqlite3_test_control 2); 23 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t1(a, b, CHECK(t1.a != t1.b))
+
+statement ok
+CREATE TABLE t2(a, b)
+
+statement ok
+CREATE INDEX t2expr ON t2(a) WHERE t2.b>0
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE INDEX t2expr ON t2(a) WHERE t2.b>0'
+'CREATE TABLE t1(a, b, CHECK(t1.a != t1.b))'
+'CREATE TABLE t2(a, b)'
+
+statement ok
+ALTER TABLE t1 RENAME TO t1new
+
+statement ok
+CREATE TABLE t3(c, d)
+
+statement ok
+ALTER TABLE t3 RENAME TO t3new
+
+statement ok
+DROP TABLE t3new
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE INDEX t2expr ON t2(a) WHERE t2.b>0'
+'CREATE TABLE "t1new"(a, b, CHECK("t1new".a != "t1new".b))'
+'CREATE TABLE t2(a, b)'
+
+statement ok
+ALTER TABLE t2 RENAME TO t2new
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE INDEX t2expr ON "t2new"(a) WHERE "t2new".b>0'
+'CREATE TABLE "t1new"(a, b, CHECK("t1new".a != "t1new".b))'
+'CREATE TABLE "t2new"(a, b)'
+
+reset
+statement ok
+CREATE TABLE abc(a, b, c)
+
+statement ok
+INSERT INTO abc VALUES(1, 2, 3)
+
+statement error
+ALTER TABLE fff RENAME TO ggg;
+----
+no such table: fff
+
+reset
+statement ok
+CREATE TABLE txx(a, b, c)
+
+statement ok
+INSERT INTO txx VALUES(1, 2, 3)
+
+statement ok
+CREATE VIEW vvv AS SELECT main.txx.a, txx.b, c FROM txx
+
+statement ok
+CREATE VIEW uuu AS SELECT main.one.a, one.b, c FROM txx AS one
+
+statement ok
+CREATE VIEW temp.ttt AS SELECT main.txx.a, txx.b, one.b, main.one.a FROM txx AS one, txx
+
+query rowsort
+SELECT * FROM vvv
+----
+1,2,3
+
+statement ok
+ALTER TABLE txx RENAME TO "t xx"
+
+query rowsort
+SELECT * FROM vvv
+----
+1,2,3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name='vvv'
+----
+'CREATE VIEW vvv AS SELECT main."t xx".a, "t xx".b, c FROM "t xx"'
+
+query rowsort
+SELECT * FROM uuu
+----
+1,2,3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name='uuu'
+----
+'CREATE VIEW uuu AS SELECT main.one.a, one.b, c FROM "t xx" AS one'
+
+query rowsort
+SELECT * FROM ttt
+----
+1,2,2,1
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_temp_master WHERE name='ttt'
+----
+'CREATE VIEW ttt AS SELECT main."t xx".a, "t xx".b, one.b, main.one.a FROM "t xx" AS one, "t xx"'
+
+reset
+statement ok
+CREATE table t1(x, y)
+
+statement ok
+CREATE table t2(a, b)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
+  SELECT t1.x, * FROM t1, t2;
+  INSERT INTO t2 VALUES(new.x, new.y);
+END
+
+statement ok
+INSERT INTO t1 VALUES(1, 1)
+
+statement ok
+ALTER TABLE t1 RENAME TO t11
+
+statement ok
+INSERT INTO t11 VALUES(2, 2)
+
+statement ok
+ALTER TABLE t2 RENAME TO t22
+
+statement ok
+INSERT INTO t11 VALUES(3, 3)
+
+reset
+statement ok
+CREATE TABLE t9(a, b, c)
+
+statement ok
+CREATE TABLE t10(a, b, c)
+
+statement ok
+CREATE TEMP TABLE t9(a, b, c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER temp.t9t AFTER INSERT ON temp.t9 BEGIN
+  INSERT INTO t10 VALUES(new.a, new.b, new.c);
+END
+
+statement ok
+INSERT INTO temp.t9 VALUES(1, 2, 3)
+
+# the trigger on t9 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t10
+----
+1,2,3
+
+statement ok
+ALTER TABLE temp.t9 RENAME TO 't1234567890'
+
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+CREATE TABLE t2(a, b)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+statement ok
+INSERT INTO t2 VALUES(3, 4)
+
+statement ok
+CREATE VIEW v AS SELECT one.a, one.b, t2.a, t2.b FROM t1 AS one, t2
+
+query rowsort
+SELECT * FROM v
+----
+1,2,3,4
+
+statement error
+ALTER TABLE t2 RENAME TO one;
+----
+error in view v after rename: ambiguous column name: one.a
+
+query rowsort
+SELECT  *  FROM v
+----
+1,2,3,4
+
+statement ok
+DROP VIEW v
+
+statement ok
+CREATE VIEW temp.vv AS SELECT one.a, one.b, t2.a, t2.b FROM t1 AS one, t2
+
+query rowsort
+SELECT * FROM vv
+----
+1,2,3,4
+
+statement error
+ALTER TABLE t2 RENAME TO one;
+----
+error in view vv after rename: ambiguous column name: one.a
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'x2'
+----
+
+statement ok
+CREATE TABLE ddd(db, sql, zOld, zNew, bTemp)
+
+statement ok
+INSERT INTO ddd VALUES(
+    'main', 'CREATE TABLE x1(i INTEGER, t TEXT)', 'ddd', NULL, 0
+), (
+    'main', 'CREATE TABLE x1(i INTEGER, t TEXT)', NULL, 'eee', 0
+), (
+    'main', NULL, 'ddd', 'eee', 0
+)
+
+reset
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+PRAGMA foreign_keys = on
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.p1(a INTEGER PRIMARY KEY, b)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.c1(x INTEGER PRIMARY KEY, y REFERENCES p1(a))
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.p1 VALUES(1, 1)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.p1 VALUES(2, 2)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.c1 VALUES(NULL, 2)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.c2(x INTEGER PRIMARY KEY, y REFERENCES c1(a))
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.p1 RENAME TO ppp
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.c1 VALUES(NULL, 1)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_master WHERE name = 'c1'
+----
+'CREATE TABLE c1(x INTEGER PRIMARY KEY, y REFERENCES "ppp"(a))'
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM t2
+
+statement error
+ALTER TABLE t1 RENAME TO t3;
+----
+error in view v1: no such table: main.t2
+
+statement ok
+DROP VIEW v1
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t1 BEGIN
+  INSERT INTO t2 VALUES(new.a);
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME TO t3;
+----
+error in trigger tr: no such table: main.t2
+
+# triggers: not supported
+skipif flatql
+statement ok
+DROP TRIGGER tr
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.t1(x)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t1 WHEN new.a IS NULL BEGIN SELECT 1, 2, 3; END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER tr AFTER INSERT ON aux.t1 BEGIN SELECT 1, 2, 3; END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement ok
+ALTER TABLE main.t1 RENAME TO t3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_temp_master
+----
+'CREATE TRIGGER tr AFTER INSERT ON aux.t1 BEGIN SELECT 1, 2, 3; END'
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE type='trigger'
+----
+'CREATE TRIGGER tr AFTER INSERT ON "t3" WHEN new.a IS NULL BEGIN SELECT 1, 2, 3; END'
+
+reset
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.t1(a, b, c)
+
+statement ok
+CREATE TABLE main.t1(a, b, c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER tr AFTER INSERT ON aux.t1 BEGIN
+  SELECT trigger(new.a, new.b, new.c);
+END
+
+statement ok
+INSERT INTO main.t1 VALUES(1, 2, 3)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT name, tbl_name FROM sqlite_temp_master
+----
+'tr','t1'
+
+statement ok
+ALTER TABLE main.t1 RENAME TO t2
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT name, tbl_name FROM sqlite_temp_master
+----
+'tr','t1'
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.t1 RENAME TO t2
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT name, tbl_name FROM sqlite_temp_master
+----
+'tr','t2'
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE TABLE t2(w)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER temp.r1 AFTER INSERT ON main.t2 BEGIN
+  INSERT INTO t1(a) VALUES(new.w);
+END
+
+statement ok
+CREATE TEMP TABLE t2(x)
+
+statement ok
+ALTER TABLE main.t2 RENAME TO t3
+
+statement ok
+INSERT INTO t3 VALUES('WWW')
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+'WWW'
+
+reset
+statement ok
+CREATE TABLE t1(x, y)
+
+statement ok
+CREATE TABLE t2(a, b)
+
+statement ok
+CREATE TABLE log(c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
+  INSERT INTO log SELECT y FROM t1, t2;
+END
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t2 RENAME b TO y;
+----
+error in trigger tr1 after rename: ambiguous column name: y
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM t1
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER xyz AFTER INSERT ON t1 BEGIN
+  SELECT a, b FROM v1;
+END
+
+statement ok
+ALTER TABLE t1 RENAME TO tt1
+
+reset
+statement ok
+CREATE TABLE t1(a integer NOT NULL PRIMARY KEY)
+
+statement ok
+CREATE VIEW v1 AS SELECT a FROM t1
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 INSTEAD OF INSERT ON v1 BEGIN
+  UPDATE t1 SET a = NEW.a;
+END
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr2 INSTEAD OF INSERT ON v1 BEGIN
+  SELECT new.a;
+END
+
+statement ok
+CREATE TABLE t2 (b)
+
+# the trigger on v1 above (triggers: not supported)
+skipif flatql
+statement ok
+INSERT INTO v1 VALUES(1)
+
+statement ok
+ALTER TABLE t2 RENAME TO t3
+
+statement ok
+CREATE TABLE x(f1 integer NOT NULL)
+
+statement ok
+CREATE VIEW y AS SELECT f1 AS f1 FROM x
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER t INSTEAD OF UPDATE OF f1 ON y BEGIN
+  UPDATE x SET f1 = NEW.f1;
+END
+
+statement ok
+CREATE TABLE z (f1 integer NOT NULL PRIMARY KEY)
+
+statement ok
+ALTER TABLE z RENAME TO z2
+
+statement ok
+INSERT INTO x VALUES(1), (2), (3)
+
+statement ok
+ALTER TABLE x RENAME f1 TO f2
+
+query rowsort
+SELECT * FROM x
+----
+1
+2
+3
+
+# the trigger on y above (triggers: not supported)
+skipif flatql
+statement ok
+UPDATE y SET f1 = 'x' WHERE f1 = 1
+
+# the trigger on y above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM x
+----
+'x'
+'x'
+'x'
+
+# the trigger on y above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'y'
+----
+'CREATE VIEW y AS SELECT f2 AS f1 FROM x'
+
+reset
+statement ok
+CREATE TABLE sqlite1234 (id integer)
+
+statement ok
+ALTER TABLE sqlite1234 RENAME TO User
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL
+----
+'User','CREATE TABLE "User" (id integer)'
+
+reset
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t0 (c0 INTEGER, PRIMARY KEY(c0)) WITHOUT ROWID
+
+# the table t0 above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+ALTER TABLE t0 RENAME COLUMN c0 TO c1
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE TABLE t0 (c1 INTEGER, PRIMARY KEY(c1)) WITHOUT ROWID'
+
+reset
+statement ok
+CREATE TABLE t0 (c0 INTEGER, PRIMARY KEY(c0))
+
+statement ok
+ALTER TABLE t0 RENAME COLUMN c0 TO c1
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE TABLE t0 (c1 INTEGER, PRIMARY KEY(c1))'
+
+reset
+statement ok
+CREATE TABLE t1(x)
+
+# parenthesized joins: not yet
+skipif flatql
+statement ok
+CREATE VIEW t2 AS SELECT 1 FROM t1, (t1 AS a0, t1)
+
+statement ok
+ALTER TABLE t1 RENAME TO t3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE TABLE "t3"(x)'
+'CREATE VIEW t2 AS SELECT 1 FROM "t3", ("t3" AS a0, "t3")'
+
+statement ok
+INSERT INTO t3(x) VALUES(123)
+
+# the view t2 above (parenthesized joins: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+1
+
+statement ok
+INSERT INTO t3(x) VALUES('xyz')
+
+# the view t2 above (parenthesized joins: not yet)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+1
+1
+1
+1
+1
+1
+1
+1
+
+reset
+statement ok
+CREATE TABLE a(a)
+
+statement ok
+CREATE VIEW b AS SELECT(SELECT *FROM c JOIN a USING(d, a, a, a) JOIN a) IN()
+
+# a view that does not plan (no such table: c) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
+statement ok
+ALTER TABLE a RENAME a TO e
+
+reset
+statement ok
+CREATE TABLE a(b)
+
+statement ok
+CREATE VIEW c AS
+    SELECT NULL INTERSECT
+    SELECT NULL ORDER BY
+    likelihood(NULL, (d, (SELECT c)))
+
+# flatql finds the row value used as a value first
+skipif flatql
+statement error
+SELECT likelihood(NULL, (d, (SELECT c)));
+----
+second argument to likelihood() must be a constant between 0.0 and 1.0
+
+onlyif flatql
+statement error
+SELECT likelihood(NULL, (d, (SELECT c)));
+----
+row value misused
+
+statement error
+SELECT * FROM c;
+----
+1st ORDER BY term does not match any column in the result set
+
+statement error
+ALTER TABLE a RENAME TO e;
+----
+error in view c: 1st ORDER BY term does not match any column in the result set
+
+reset
+statement ok
+CREATE TABLE t1(a INT, b TEXT NOT NULL)
+
+# TEXT in an INT column: flatql's typed columns refuse it
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(1,2),('a','b')
+
+statement ok
+BEGIN
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+# PRAGMA schema_version: not supported
+skipif flatql
+statement ok
+PRAGMA schema_version=1234
+
+statement ok
+COMMIT
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+statement ok
+ALTER TABLE t1 ADD COLUMN c INT DEFAULT 78
+
+# the rows of t1 above (TEXT in an INT column: flatql's typed columns refuse it)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+'a','b',78
+1,'2',78
+
+reset
+statement ok
+CREATE TABLE gigo(a text)
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM idx WHERE x='abc'
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE TABLE gigo(a text)'
+'CREATE VIEW v1 AS SELECT * FROM idx WHERE x=''abc'''
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master
+----
+'CREATE TABLE gigo(a text)'
+'CREATE VIEW v1 AS SELECT * FROM idx WHERE x=''abc'''
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER AFTER INSERT ON t1 BEGIN
+  INSERT INTO nosuchtable VALUES(new.a) ON CONFLICT(a) DO NOTHING;
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME TO t2;
+----
+error in trigger AFTER: no such table: main.nosuchtable
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER AFTER INSERT ON t1 BEGIN
+  INSERT INTO v1 VALUES(new.a) ON CONFLICT(a) DO NOTHING;
+END
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM nosuchtable
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME TO t2;
+----
+error in trigger AFTER: no such table: main.nosuchtable
+
+reset
+statement ok
+CREATE TABLE xx(x)
+
+statement ok
+CREATE VIEW v3(b) AS WITH b AS (SELECT b FROM (SELECT * FROM t2)) VALUES(1)
+
+reset
+statement ok
+CREATE TABLE t1(k,v)
+
+statement ok
+CREATE TABLE t2_a(k,v)
+
+statement ok
+CREATE VIEW t2 AS SELECT * FROM t2_a
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t1 BEGIN
+  UPDATE t1
+     SET (k,v)=((WITH cte1(a) AS (SELECT 1 FROM t2) SELECT t2.k FROM t2, cte1),1);
+END
+
+statement ok
+ALTER TABLE t1 RENAME TO t1x
+
+statement ok
+INSERT INTO t2_a VALUES(2,3)
+
+statement ok
+INSERT INTO t1x VALUES(98,99)
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t1x
+----
+2,1
+
+reset
+statement ok
+create table t_sa (
+c_muyat INTEGER NOT NULL,
+c_d4u TEXT
+)
+
+statement ok
+create table t2 ( abc )
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER trig AFTER DELETE ON t_sa
+  BEGIN
+  DELETE FROM t_sa WHERE (
+      SELECT 123 FROM t2
+      WINDOW oamat7fzf AS ( PARTITION BY t_sa.c_d4u )
+  );
+  END
+
+statement ok
+alter table t_sa rename column c_muyat to c_dg
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+INSERT INTO t1 VALUES('a', 'b', 'c')
+
+statement ok
+CREATE VIEW v0 AS
+  WITH p AS ( SELECT 1 FROM t1 ),
+       g AS ( SELECT 1 FROM p, t1 )
+  SELECT 1 FROM g
+
+query rowsort
+SELECT * FROM v0
+----
+1
+
+statement ok
+ALTER TABLE t1 RENAME TO t2
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='v0'
+----
+unistr('CREATE VIEW v0 AS\u000a  WITH p AS ( SELECT 1 FROM "t2" ),\u000a       g AS ( SELECT 1 FROM p, "t2" )\u000a  SELECT 1 FROM g')
+
+statement ok
+CREATE VIEW v2 AS
+  WITH p AS ( SELECT 1 FROM t2 ),
+       g AS ( SELECT 1 FROM (
+         WITH i AS (SELECT 1 FROM p, t2)
+         SELECT * FROM i
+       )
+  )
+  SELECT 1 FROM g
+
+query rowsort
+SELECT * FROM v2
+----
+1
+
+statement ok
+ALTER TABLE t2 RENAME TO t3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='v2'
+----
+unistr('CREATE VIEW v2 AS\u000a  WITH p AS ( SELECT 1 FROM "t3" ),\u000a       g AS ( SELECT 1 FROM (\u000a         WITH i AS (SELECT 1 FROM p, "t3")\u000a         SELECT * FROM i\u000a       )\u000a  )\u000a  SELECT 1 FROM g')
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE TABLE t2(b,c)
+
+statement ok
+CREATE TABLE t4(b,c)
+
+statement ok
+INSERT INTO t2 VALUES(1,2),(1,3),(2,5)
+
+statement ok
+INSERT INTO t4 VALUES(1,2),(1,3),(2,5)
+
+statement ok
+CREATE VIEW v3 AS
+  WITH RECURSIVE t3(x,y,z) AS (
+      SELECT b,c,NULL FROM t4
+      UNION
+      SELECT x,y,NULL FROM t3, t2
+  )
+SELECT * FROM t3 AS xyz
+
+query rowsort
+SELECT * FROM v3
+----
+1,2,NULL
+1,3,NULL
+2,5,NULL
+
+statement ok
+ALTER TABLE t1 RENAME a TO a2
+
+statement ok
+ALTER TABLE t2 RENAME TO t5
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='v3'
+----
+unistr('CREATE VIEW v3 AS\u000a  WITH RECURSIVE t3(x,y,z) AS (\u000a      SELECT b,c,NULL FROM t4\u000a      UNION\u000a      SELECT x,y,NULL FROM t3, "t5"\u000a  )\u000aSELECT * FROM t3 AS xyz')
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c,d,e,f)
+
+statement ok
+CREATE TABLE t2(a,b,c)
+
+statement ok
+CREATE INDEX t1abc ON t1(a,b,c+d+e)
+
+statement ok
+CREATE VIEW v1(x,y) AS
+  SELECT t1.b,t2.b FROM t1,t2 WHERE t1.a=t2.a
+    GROUP BY 1 HAVING t2.c NOT NULL LIMIT 10
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 WHEN 'no' NOT NULL BEGIN
+  INSERT INTO t2(a,a,b,c) VALUES(new.b,new.a,new.c-7);
+  WITH c1(x) AS (
+    VALUES(0)
+      UNION ALL
+    SELECT current_time+x FROM c1 WHERE x
+      UNION ALL
+    SELECT 1+x FROM c1 WHERE x<1
+  ), c2(x) AS (VALUES(0),(1))
+  SELECT * FROM c1 AS x1, c2 AS x2, (
+    SELECT x+1 FROM c1 WHERE x IS NOT TRUE
+      UNION ALL
+    SELECT 1+x FROM c1 WHERE 1<x
+  ) AS x3, c2 x5;
+END
+
+statement ok
+ALTER TABLE t1 RENAME TO t1x
+
+# rowid: flatql's tables have none
+skipif flatql
+query
+SELECT sql FROM sqlite_schema ORDER BY rowid
+----
+'CREATE TABLE "t1x"(a,b,c,d,e,f)'
+'CREATE TABLE t2(a,b,c)'
+'CREATE INDEX t1abc ON "t1x"(a,b,c+d+e)'
+unistr('CREATE VIEW v1(x,y) AS\u000a  SELECT "t1x".b,t2.b FROM "t1x",t2 WHERE "t1x".a=t2.a\u000a    GROUP BY 1 HAVING t2.c NOT NULL LIMIT 10')
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "t1x" WHEN ''no'' NOT NULL BEGIN\u000a  INSERT INTO t2(a,a,b,c) VALUES(new.b,new.a,new.c-7);\u000a  WITH c1(x) AS (\u000a    VALUES(0)\u000a      UNION ALL\u000a    SELECT current_time+x FROM c1 WHERE x\u000a      UNION ALL\u000a    SELECT 1+x FROM c1 WHERE x<1\u000a  ), c2(x) AS (VALUES(0),(1))\u000a  SELECT * FROM c1 AS x1, c2 AS x2, (\u000a    SELECT x+1 FROM c1 WHERE x IS NOT TRUE\u000a      UNION ALL\u000a    SELECT 1+x FROM c1 WHERE 1<x\u000a  ) AS x3, c2 x5;\u000aEND')
+
+reset
+statement ok
+CREATE TABLE t1(q)
+
+statement ok
+CREATE VIEW vvv AS WITH x AS (WITH y AS (SELECT * FROM x) SELECT 1) SELECT 1
+
+query rowsort
+SELECT * FROM vvv
+----
+1
+
+statement ok
+ALTER TABLE t1 RENAME TO t1x
+
+statement ok
+ALTER TABLE t1x RENAME q TO x
+
+reset
+statement ok
+CREATE TABLE t1(x)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+  UPDATE t1 SET x=x FROM (SELECT*);
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME TO x;
+----
+error in trigger r1: no tables specified
+
+reset
+statement ok
+CREATE TABLE t1(a TEXT)
+
+statement ok
+INSERT INTO t1(a) VALUES('abc'),('def'),(NULL)
+
+statement ok
+CREATE TABLE t2(b TEXT)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r3 AFTER INSERT ON t1 BEGIN
+ UPDATE t2 SET (b,a)=(SELECT 1) FROM t1 JOIN t2 ON (SELECT * FROM (SELECT a));
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME COLUMN a TO b;
+----
+error in trigger r3 after rename: no such column: a
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query
+SELECT quote(a) FROM t1 ORDER BY +a
+----
+'NULL'
+'''abc'''
+'''def'''

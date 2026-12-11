@@ -1,0 +1,591 @@
+# Imported once from SQLite 3.54.1, test/altercons.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (append 1, do_test 2, forcedelete 1, foreach 6); 3 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE t2(x, y CONSTRAINT ccc UNIQUE)
+
+# flatql records the names of CHECKs only: another constraint's is no constraint's
+skipif flatql
+statement error
+ALTER TABLE t2 DROP CONSTRAINT ccc;
+----
+constraint may not be dropped: ccc
+
+onlyif flatql
+statement error
+ALTER TABLE t2 DROP CONSTRAINT ccc;
+----
+no such constraint: ccc
+
+statement error
+ALTER TABLE t2 DROP CONSTRAINT ddd;
+----
+no such constraint: ddd
+
+reset
+statement ok
+CREATE TABLE t2(x, y CONSTRAINT ccc UNIQUE)
+
+statement ok
+ALTER TABLE t2 ALTER x DROP NOT NULL
+
+statement ok
+ALTER TABLE t2 ALTER x DROP NOT NULL
+
+statement ok
+ALTER TABLE t2 ALTER x DROP NOT NULL
+
+reset
+statement ok
+CREATE TABLE t3(a INTEGER PRIMARY KEY, b)
+
+statement ok
+INSERT INTO t3 VALUES(1000, NULL)
+
+statement error
+ALTER TABLE t3 ALTER b SET NOT NULL;
+----
+constraint failed
+
+statement ok
+CREATE TABLE x1(a, b, c)
+
+statement error
+ALTER TABLE x1 ALTER d SET NOT NULL;
+----
+no such column: d
+
+statement error
+ALTER TABLE x2 ALTER c SET NOT NULL;
+----
+no such table: x2
+
+statement error
+ALTER TABLE temp.x1 ALTER c SET NOT NULL;
+----
+no such table: temp.x1
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t1 VALUES(4, 5, 6)
+
+statement error
+ALTER TABLE t1 ADD CONSTRAINT nn CHECK (c!=6);
+----
+constraint failed
+
+statement ok
+DELETE FROM t1 WHERE c=6
+
+statement ok
+ALTER TABLE t1 ADD CONSTRAINT nn CHECK (c!=6)
+
+statement error
+INSERT INTO t1 VALUES(4, 5, 6);
+----
+CHECK constraint failed: nn
+
+statement ok
+CREATE TABLE b1(a, b, CONSTRAINT abc CHECK (a!=2))
+
+statement error
+ALTER TABLE b1 ADD CONSTRAINT abc CHECK (a!=3);
+----
+constraint abc already exists
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE tbl_name='b1'
+----
+'CREATE TABLE b1(a, b, CONSTRAINT abc CHECK (a!=2))'
+
+statement ok
+CREATE TABLE abc(x,y)
+
+statement error
+ALTER TABLE abc ADD CHECK (z>=0);
+----
+no such column: z
+
+reset
+# generated columns: not supported
+skipif flatql
+statement ok
+CREATE TABLE x1(a, b AS (a+1))
+
+# the table x1 above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO x1 VALUES(1), (2), (3), (NULL)
+
+# the table x1 above (generated columns: not supported)
+skipif flatql
+statement error
+ALTER TABLE x1 ALTER b SET NOT NULL;
+----
+constraint failed
+
+# the table x1 above (generated columns: not supported)
+skipif flatql
+statement ok
+DELETE FROM x1 WHERE b IS NULL
+
+# the table x1 above (generated columns: not supported)
+skipif flatql
+query rowsort
+SELECT b FROM x1
+----
+2
+3
+4
+
+# rowid: flatql's tables have none
+skipif flatql
+statement error
+ALTER TABLE x1 ALTER rowid SET NOT NULL;
+----
+no such column: rowid
+
+statement ok
+CREATE VIEW v1 AS SELECT a, b FROM x1
+
+statement error
+ALTER TABLE v1 RENAME a TO c;
+----
+cannot rename columns of view "v1"
+
+statement error
+ALTER TABLE v1 ALTER a SET NOT NULL;
+----
+cannot edit constraints of view "v1"
+
+# sqlite_schema: flatql has none
+skipif flatql
+statement error
+ALTER TABLE sqlite_schema ALTER sql SET NOT NULL;
+----
+table sqlite_master may not be altered
+
+statement error
+ALTER TABLE v1 ALTER a DROP NOT NULL;
+----
+cannot edit constraints of view "v1"
+
+reset
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b NOT NULL, c CHECK (c!=555), d)
+
+statement ok
+INSERT INTO t1 VALUES(1, 1, 1, 1)
+
+statement ok
+INSERT INTO t1 VALUES(2, 2, 2, 2)
+
+statement ok
+INSERT INTO t1 VALUES(3, 3, 3, 3)
+
+statement ok
+ALTER TABLE t1 ALTER a SET NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER b SET NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER c SET NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER d SET NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE tbl_name = 't1'
+----
+'CREATE TABLE t1(a INTEGER PRIMARY KEY NOT NULL, b NOT NULL, c CHECK (c!=555) NOT NULL, d NOT NULL)'
+
+query rowsort
+SELECT * FROM t1 WHERE a=2
+----
+2,2,2,2
+
+statement ok
+ALTER TABLE t1 ALTER a DROP NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER b DROP NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER c DROP NOT NULL
+
+statement ok
+ALTER TABLE t1 ALTER d DROP NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE tbl_name = 't1'
+----
+'CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c CHECK (c!=555), d)'
+
+query rowsort
+SELECT * FROM t1 WHERE a=3
+----
+3,3,3,3
+
+reset
+statement ok
+CREATE TABLE t1(x, y, z)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.t1(x, y, z)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+CREATE TABLE aux.t2(x, y, z)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.t1 VALUES(1, 1, 1)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.t1 VALUES(2, 2, 2)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+INSERT INTO aux.t1 VALUES(3, 3, NULL)
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement error
+ALTER TABLE aux.t1 ALTER COLUMN z SET NOT NULL;
+----
+constraint failed
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+UPDATE aux.t1 SET z=x
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.t1 ALTER COLUMN z SET NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(x, y, z NOT NULL)'
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.t1 ALTER z DROP NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(x, y, z)'
+
+# the table t2 in aux above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
+statement ok
+ALTER TABLE t2 ALTER x SET NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(x NOT NULL, y, z)'
+
+# the table t2 in aux above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
+statement ok
+ALTER TABLE t2 ALTER x DROP NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(x, y, z)'
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement error
+ALTER TABLE aux.t1 ADD CONSTRAINT bill CHECK (y!=2);
+----
+constraint failed
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+UPDATE aux.t1 SET y=4 WHERE y=2
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.t1 ADD CONSTRAINT bill CHECK (y!=2)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(x, y, z, CONSTRAINT bill CHECK (y!=2))'
+
+# ATTACH of a file (test.db2): the import has none
+skipif flatql
+statement ok
+ALTER TABLE aux.t1 DROP CONSTRAINT bill
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(x, y, z)'
+
+# the table t2 in aux above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
+statement ok
+ALTER TABLE t2 ADD CONSTRAINT william CHECK (z!='')
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(x, y, z, CONSTRAINT william CHECK (z!=''''))'
+
+# the table t2 in aux above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
+statement ok
+ALTER TABLE t2 DROP CONSTRAINT william
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(x, y, z)'
+
+reset
+statement ok
+CREATE TABLE t1(x,y,z)
+
+statement ok
+INSERT INTO t1 VALUES(1,'two',x'3333')
+
+statement error
+ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( sqlite_drop_column(22,'CREATE TABLE a(b,c)', 0));
+----
+no such function: sqlite_drop_column
+
+# #2 is a token of SQLite's (a register, for its own use); flatql has no such token
+skipif flatql
+statement error
+ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( x>#2 );
+----
+near "#2": syntax error
+
+onlyif flatql
+statement error
+ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( x>#2 );
+----
+unrecognized token: #
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t1 VALUES(4, NULL, 6)
+
+statement ok
+INSERT INTO t1 VALUES(NULL, NULL, NULL)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(a, b, c)'
+
+statement error
+ALTER TABLE t1 ADD CONSTRAINT c5 CHECK (b>2);
+----
+constraint failed
+
+statement ok
+UPDATE t1 SET b=NULL WHERE b=2
+
+statement ok
+ALTER TABLE t1 ADD CONSTRAINT c5 CHECK (b>2)
+
+statement ok
+INSERT INTO t1 VALUES(7, NULL, 8)
+
+statement error
+INSERT INTO t1 VALUES(5, 1, 0);
+----
+CHECK constraint failed: c5
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+ALTER TABLE t1 ADD CHECK(a>0)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(a, CHECK(a>0))'
+
+statement ok
+ALTER TABLE t1 ADD CHECK(a<9)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(a, CHECK(a>0), CHECK(a<9))'
+
+statement ok
+INSERT INTO t1 VALUES(5)
+
+statement error
+INSERT INTO t1 VALUES(10);
+----
+CHECK constraint failed: a<9
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+ALTER TABLE t1 ADD CONSTRAINT c1 CHECK(a!=b)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(a, b, CONSTRAINT c1 CHECK(a!=b))'
+
+statement error
+INSERT INTO t1 VALUES(1, 1);
+----
+CHECK constraint failed: c1
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+ALTER TABLE t1 ALTER b SET NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t1'
+----
+'CREATE TABLE t1(a, b NOT NULL)'
+
+statement error
+INSERT INTO t1 VALUES(1, NULL);
+----
+NOT NULL constraint failed: t1.b
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE TABLE t2(a)
+
+statement ok
+INSERT INTO t2 VALUES(5)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE t1(a)'
+'CREATE TABLE t2(a)'
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t2 VALUES(6)
+
+# RAISE (triggers): not yet
+skipif flatql
+statement error
+ALTER TABLE t2 ADD CHECK(RAISE(ROLLBACK, 'x'));
+----
+x
+
+# the ALTER TABLE above (RAISE (triggers): not yet), which ends the transaction
+skipif flatql
+statement error
+COMMIT;
+----
+cannot commit - no transaction is active
+
+# the ALTER TABLE above (RAISE (triggers): not yet), which ends the transaction
+skipif flatql
+query rowsort
+SELECT a FROM t2
+----
+5

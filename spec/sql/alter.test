@@ -385,3 +385,106 @@ SELECT name, cid FROM flatql.columns WHERE tbl_name = 'g' ORDER BY cid
 'u',1
 'c',2
 'x',3
+
+# ADD CHECK, DROP CONSTRAINT, SET / DROP NOT NULL.
+statement ok
+CREATE TABLE k (a INT, b INT CONSTRAINT bpos CHECK (b > 0), c NOT NULL ON CONFLICT IGNORE, CONSTRAINT tc CHECK (a < 100))
+
+statement ok
+INSERT INTO k VALUES (1, 1, 1), (NULL, 2, 2)
+
+statement ok
+ALTER TABLE k ADD CONSTRAINT bsmall CHECK (b < 10)
+
+statement error
+ALTER TABLE k ADD CONSTRAINT BPOS CHECK (b < 20)
+----
+constraint BPOS already exists
+
+statement error
+ALTER TABLE k ADD CHECK (b < 2)
+----
+constraint failed
+
+statement error
+ALTER TABLE k ADD CHECK (nosuch > 0)
+----
+no such column: nosuch
+
+statement error
+ALTER TABLE k ADD CHECK ((SELECT 1))
+----
+subqueries prohibited in CHECK constraints
+
+statement ok
+ALTER TABLE k ADD CHECK (b < 3) ON CONFLICT FAIL
+
+statement error
+INSERT INTO k VALUES (1, 11, 1)
+----
+CHECK constraint failed: bsmall
+
+statement ok
+ALTER TABLE k DROP CONSTRAINT BSMALL
+
+statement error
+INSERT INTO k VALUES (1, 11, 1)
+----
+CHECK constraint failed: b < 3
+
+statement error
+ALTER TABLE k DROP CONSTRAINT nosuch
+----
+no such constraint: nosuch
+
+statement error
+ALTER TABLE k ALTER COLUMN a SET NOT NULL
+----
+constraint failed
+
+statement ok
+ALTER TABLE k ALTER b SET NOT NULL ON CONFLICT REPLACE
+
+statement ok
+ALTER TABLE k ALTER COLUMN c DROP NOT NULL
+
+statement ok
+INSERT INTO k VALUES (5, 2, NULL)
+
+statement error
+ALTER TABLE k ALTER COLUMN zz SET NOT NULL
+----
+no such column: zz
+
+statement error
+ALTER TABLE k ALTER COLUMN c SET NOT NULL ON CONFLICT IGNORE
+----
+constraint failed
+
+statement ok
+DELETE FROM k WHERE c IS NULL
+
+statement ok
+ALTER TABLE k ALTER COLUMN c SET NOT NULL ON CONFLICT IGNORE
+
+statement ok
+INSERT INTO k VALUES (6, 2, NULL)
+
+statement error
+ALTER TABLE v ADD CHECK (1)
+----
+cannot edit constraints of view "v"
+
+query
+SELECT * FROM k ORDER BY b
+----
+1,1,1
+NULL,2,2
+
+onlyif flatql
+query
+SELECT name, "notnull", notnull_conflict FROM flatql.columns WHERE tbl_name = 'k' ORDER BY cid
+----
+'a',false,NULL
+'b',true,'replace'
+'c',true,'ignore'

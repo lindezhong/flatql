@@ -1,0 +1,189 @@
+# Imported once from SQLite 3.54.1, test/alter.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (catchsql 1, db 1, do_realnum_test 1, do_test 73, execsql 1, forcedelete 2, foreach 3, if 3, integrity_check 2, proc 2, sqlite3_test_control 2); 0 statements whose outcome depended on them.
+
+statement error
+SELECT sqlite_rename_table(0,0,0,0,0,0,0);
+----
+no such function: sqlite_rename_table
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t16a(a TEXT, b REAL, c INT, PRIMARY KEY(a,b)) WITHOUT rowid
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t16a VALUES('abc',1.25,99)
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+ALTER TABLE t16a ADD COLUMN d TEXT DEFAULT 'xyzzy'
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+INSERT INTO t16a VALUES('cba',5.5,98,'fizzle')
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+query
+SELECT * FROM t16a ORDER BY a
+----
+'abc',1.25,99,'xyzzy'
+'cba',5.5,98,'fizzle'
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+statement ok
+ALTER TABLE t16a RENAME TO t16a_rn
+
+# the table t16a above (WITHOUT ROWID: not yet)
+skipif flatql
+query
+SELECT * FROM t16a_rn ORDER BY a
+----
+'abc',1.25,99,'xyzzy'
+'cba',5.5,98,'fizzle'
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c)
+
+statement ok
+CREATE TABLE log(a INTEGER PRIMARY KEY,b,c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
+  INSERT INTO logx(a,b,c) VALUES(new.a,new.b,new.c)
+  ON CONFLICT(a) DO UPDATE SET c=excluded.c, b=new.b;
+END
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE log RENAME COLUMN a TO x;
+----
+error in trigger tr1: no such table: main.logx
+
+reset
+statement ok
+CREATE TABLE t1(x)
+
+statement ok
+CREATE TABLE t2(c)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t2 BEGIN
+  UPDATE t2 SET (c)=(
+     EXISTS(SELECT 1 WHERE (WITH cte1(a) AS (SELECT 1 FROM t1 WHERE (SELECT 1 WHERE (WITH cte2(b) AS (VALUES(1))SELECT b FROM cte2)))SELECT a FROM cte1))
+  );
+END
+
+statement ok
+ALTER TABLE t2 RENAME TO t3
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_schema WHERE sql LIKE '%t2%'
+----
+
+# sqlite_schema: flatql has none
+skipif flatql
+query
+SELECT name FROM sqlite_schema WHERE sql LIKE '%t3%' ORDER BY name
+----
+'r1'
+'t3'
+
+reset
+statement ok
+CREATE TABLE t1(a INT) STRICT
+
+statement ok
+INSERT INTO t1(a) VALUES(45)
+
+statement error
+ALTER TABLE t1 ADD COLUMN b TEXT DEFAULT x'313233';
+----
+type mismatch on DEFAULT
+
+statement ok
+DELETE FROM t1
+
+statement ok
+ALTER TABLE t1 ADD COLUMN b TEXT DEFAULT x'313233'
+
+statement error
+INSERT INTO t1(a) VALUES(45);
+----
+cannot store BLOB value in TEXT column t1.b
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c,d)
+
+statement ok
+CREATE TABLE t2(a,b,c,d,x)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t2 BEGIN
+  SELECT unknown_function(a ORDER BY (SELECT group_concat(DISTINCT a ORDER BY a) FROM t1)) FROM t1;
+END
+
+statement ok
+ALTER TABLE t2 RENAME TO e
+
+# sqlite_schema: flatql has none
+skipif flatql
+query
+SELECT name, type FROM sqlite_schema ORDER BY name
+----
+'e','table'
+'r1','trigger'
+'t1','table'
+
+# triggers: not supported
+skipif flatql
+statement ok
+DROP TRIGGER r1
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON e BEGIN
+  SELECT unknown_function(a ORDER BY (SELECT group_concat(a ORDER BY a) FROM (SELECT b FROM t1))) FROM t1;
+END
+
+statement ok
+ALTER TABLE e RENAME TO t99
+
+# sqlite_schema: flatql has none
+skipif flatql
+query
+SELECT name, type FROM sqlite_schema ORDER BY name
+----
+'r2','trigger'
+'t1','table'
+'t99','table'
+
+reset
+statement ok
+CREATE TABLE t1(a,b)
+
+statement error
+ALTER TABLE t1 ADD COLUMN c CHECK( if(c<10,1,sqlite_fail('bummer',1)));
+----
+error in table t1 after add column: no such function: sqlite_fail

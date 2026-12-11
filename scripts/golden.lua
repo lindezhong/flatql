@@ -528,7 +528,8 @@ local function sqltests()
     w:write(".mode quote\n")
     for k, r in ipairs(records) do
       if r.reset then
-        w:write(".open :memory:\n")
+        -- A new database and no files (SQLite's tests forcedelete test.db2 to attach anew).
+        w:write(".open :memory:\n.shell rm -f test.db*\n")
       end
       if not r.onlyif then
         w:write(".print @@", k, "\n", r.sql, r.sql:match(";%s*$") and "\n" or ";\n")
@@ -536,7 +537,12 @@ local function sqltests()
     end
     w:write(".print @@end\n")
     w:close()
-    local out = assert(io.popen(tools.q(SQLITE) .. " :memory: < " .. tools.q(input) .. " 2>&1"))
+    -- In a directory of its own: a test's ATTACH 'test.db2' makes a file there.
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir " .. tools.q(dir)))
+    local shell = tools.q(os.getenv("PWD") .. "/" .. SQLITE) .. " :memory: < " .. tools.q(input)
+    local out = assert(io.popen("cd " .. tools.q(dir) .. " && " .. shell .. " 2>&1"))
     local got, k = {}, nil
     for line in out:lines() do
       local n = line:match("^@@(%S+)$")
@@ -558,6 +564,7 @@ local function sqltests()
     end
     out:close()
     os.remove(input)
+    os.execute("rm -rf " .. tools.q(dir))
     for k2, r in ipairs(records) do
       if not r.onlyif then
         local g = assert(got[k2], path .. ": no output for the record at line " .. r.line)

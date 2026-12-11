@@ -148,12 +148,12 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# ALTER TABLE: not yet
+# the table src above (rowid: flatql's tables have none)
 skipif flatql
 statement ok
 ALTER TABLE src DROP CONSTRAINT c1
 
-# ALTER TABLE: not yet
+# the table dest above (rowid: flatql's tables have none)
 skipif flatql
 statement ok
 ALTER TABLE dest DROP CONSTRAINT c2

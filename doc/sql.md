@@ -29,6 +29,9 @@ ALTER TABLE [db.]table RENAME TO name
 ALTER TABLE [db.]table RENAME [COLUMN] column TO name
 ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
 ALTER TABLE [db.]table DROP [COLUMN] column
+ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
+ALTER TABLE [db.]table DROP CONSTRAINT name
+ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
 
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   VALUES (...), (...) | SELECT ... | DEFAULT VALUES
@@ -250,6 +253,14 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   `UNIQUE`'s column (`cannot drop UNIQUE column: "u"`), nor the last one; a column an
   index, a table constraint, a `CHECK` or a view names fails (`error in index i after drop
   column: no such column: x`).
+- `ADD [CONSTRAINT name] CHECK (expr)`: a table `CHECK` the rows must pass (`constraint
+  failed`); its name may not be another `CHECK`'s (`constraint c already exists`).
+  `DROP CONSTRAINT name` drops the first `CHECK` of that name. flatql records the names
+  of `CHECK`s only: a named `NOT NULL`, `UNIQUE` or `DEFAULT` is `no such constraint`
+  (SQLite drops the first two's name or refuses, `constraint may not be dropped`).
+- `ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg]`: the rows may have no `NULL` there
+  (`constraint failed`); `DROP NOT NULL` drops it (a `PRIMARY KEY`'s column stays NOT
+  NULL).
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
   such column: x`), as does one the change would break (`error in view v after rename:
   ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.
@@ -564,6 +575,5 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `WITHIN GROUP`, `SET (a, b) =
-(...)`, `ALTER TABLE`'s constraint forms (`ADD CHECK`, `SET NOT NULL`...) and bitwise operators
-are recognized and refused with `UNSUPPORTED`, the message naming the phase that brings
-them.
+(...)` and bitwise operators are recognized and refused with `UNSUPPORTED`, the message
+naming the phase that brings them.

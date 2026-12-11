@@ -1,0 +1,328 @@
+# Imported once from SQLite 3.54.1, test/altertab2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 1); 2 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE p1(a PRIMARY KEY, b)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c1(x REFERENCES p1)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c2(x, FOREIGN KEY (x) REFERENCES p1)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c3(x, FOREIGN KEY (x) REFERENCES p1(a))
+
+statement ok
+ALTER TABLE p1 RENAME TO p2
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name LIKE 'c%'
+----
+'CREATE TABLE c1(x REFERENCES "p2")'
+'CREATE TABLE c2(x, FOREIGN KEY (x) REFERENCES "p2")'
+'CREATE TABLE c3(x, FOREIGN KEY (x) REFERENCES "p2"(a))'
+
+# PRAGMA legacy_alter_table: not supported
+skipif flatql
+statement ok
+PRAGMA legacy_alter_table = 1
+
+statement ok
+ALTER TABLE p2 RENAME TO p3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name LIKE 'c%'
+----
+'CREATE TABLE c1(x REFERENCES "p2")'
+'CREATE TABLE c2(x, FOREIGN KEY (x) REFERENCES "p2")'
+'CREATE TABLE c3(x, FOREIGN KEY (x) REFERENCES "p2"(a))'
+
+statement ok
+ALTER TABLE p3 RENAME TO p2
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+PRAGMA foreign_keys = 1
+
+statement ok
+ALTER TABLE p2 RENAME TO p3
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name LIKE 'c%'
+----
+'CREATE TABLE c1(x REFERENCES "p3")'
+'CREATE TABLE c2(x, FOREIGN KEY (x) REFERENCES "p3")'
+'CREATE TABLE c3(x, FOREIGN KEY (x) REFERENCES "p3"(a))'
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c,d,e,f)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
+  UPDATE t1 SET (c,d)=(a,b);
+END
+
+statement ok
+ALTER TABLE t1 RENAME TO t1x
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE type = 'trigger'
+----
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "t1x" WHEN new.a NOT NULL BEGIN\u000a  UPDATE "t1x" SET (c,d)=(a,b);\u000aEND')
+
+statement ok
+ALTER TABLE t1x RENAME a TO aaa
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE type = 'trigger'
+----
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "t1x" WHEN new.aaa NOT NULL BEGIN\u000a  UPDATE "t1x" SET (c,d)=(aaa,b);\u000aEND')
+
+statement ok
+ALTER TABLE t1x RENAME d TO ddd
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE type = 'trigger'
+----
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "t1x" WHEN new.aaa NOT NULL BEGIN\u000a  UPDATE "t1x" SET (c,ddd)=(aaa,b);\u000aEND')
+
+statement ok
+CREATE TABLE t2(a)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t2 WHEN new.a NOT NULL BEGIN
+  SELECT a, sum(a) OVER w1 FROM t2
+    WINDOW w1 AS (
+      PARTITION BY a ORDER BY a
+      ROWS BETWEEN 2 PRECEDING AND 3 FOLLOWING
+    ),
+    w2 AS (
+      PARTITION BY a
+      ORDER BY rowid ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
+    );
+END
+
+statement ok
+INSERT INTO t2 VALUES(1)
+
+statement ok
+ALTER TABLE t2 RENAME TO t2x
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'r2'
+----
+unistr('CREATE TRIGGER r2 AFTER INSERT ON "t2x" WHEN new.a NOT NULL BEGIN\u000a  SELECT a, sum(a) OVER w1 FROM "t2x"\u000a    WINDOW w1 AS (\u000a      PARTITION BY a ORDER BY a\u000a      ROWS BETWEEN 2 PRECEDING AND 3 FOLLOWING\u000a    ),\u000a    w2 AS (\u000a      PARTITION BY a\u000a      ORDER BY rowid ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING\u000a    );\u000aEND')
+
+statement ok
+ALTER TABLE t2x RENAME a TO aaaa
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'r2'
+----
+unistr('CREATE TRIGGER r2 AFTER INSERT ON "t2x" WHEN new.aaaa NOT NULL BEGIN\u000a  SELECT aaaa, sum(aaaa) OVER w1 FROM "t2x"\u000a    WINDOW w1 AS (\u000a      PARTITION BY aaaa ORDER BY aaaa\u000a      ROWS BETWEEN 2 PRECEDING AND 3 FOLLOWING\u000a    ),\u000a    w2 AS (\u000a      PARTITION BY aaaa\u000a      ORDER BY rowid ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING\u000a    );\u000aEND')
+
+statement ok
+INSERT INTO t2x VALUES(1)
+
+statement ok
+CREATE TABLE t3(a,b,c,d)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r3 AFTER INSERT ON t3 WHEN new.a NOT NULL BEGIN
+  SELECT a,b,c FROM t3 EXCEPT SELECT a,b,c FROM t3 ORDER BY a;
+  SELECT rowid, * FROM t3;
+END
+
+statement ok
+ALTER TABLE t3 RENAME TO t3x
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'r3'
+----
+unistr('CREATE TRIGGER r3 AFTER INSERT ON "t3x" WHEN new.a NOT NULL BEGIN\u000a  SELECT a,b,c FROM "t3x" EXCEPT SELECT a,b,c FROM "t3x" ORDER BY a;\u000a  SELECT rowid, * FROM "t3x";\u000aEND')
+
+statement ok
+ALTER TABLE t3x RENAME a TO abcd
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'r3'
+----
+unistr('CREATE TRIGGER r3 AFTER INSERT ON "t3x" WHEN new.abcd NOT NULL BEGIN\u000a  SELECT abcd,b,c FROM "t3x" EXCEPT SELECT abcd,b,c FROM "t3x" ORDER BY abcd;\u000a  SELECT rowid, * FROM "t3x";\u000aEND')
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c,d,e,f)
+
+statement ok
+INSERT INTO t1 VALUES(1,2,3,4,5,6)
+
+statement ok
+CREATE TABLE t2(x,y,z)
+
+query
+SELECT a,b,c FROM t1 UNION SELECT d,e,f FROM t1 ORDER BY b,c
+----
+1,2,3
+4,5,6
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+  INSERT INTO t2
+  SELECT a,b,c FROM t1 UNION SELECT d,e,f FROM t1 ORDER BY b,c;
+END
+
+statement ok
+INSERT INTO t1 VALUES(2,3,4,5,6,7)
+
+# the trigger on t1 above (triggers: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t2
+----
+1,2,3
+2,3,4
+4,5,6
+5,6,7
+
+statement ok
+ALTER TABLE t1 RENAME TO xyzzy
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name='r1'
+----
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "xyzzy" BEGIN\u000a  INSERT INTO t2\u000a  SELECT a,b,c FROM "xyzzy" UNION SELECT d,e,f FROM "xyzzy" ORDER BY b,c;\u000aEND')
+
+statement ok
+ALTER TABLE xyzzy RENAME c TO ccc
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name='r1'
+----
+unistr('CREATE TRIGGER r1 AFTER INSERT ON "xyzzy" BEGIN\u000a  INSERT INTO t2\u000a  SELECT a,b,ccc FROM "xyzzy" UNION SELECT d,e,f FROM "xyzzy" ORDER BY b,ccc;\u000aEND')
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+statement ok
+CREATE TABLE t2(a, b, c)
+
+statement ok
+CREATE TABLE t3(d, e, f)
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM t1
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t3 BEGIN
+  UPDATE t2 SET a = new.d;
+  SELECT a, b, c FROM v1;
+END
+
+statement ok
+INSERT INTO t3 VALUES(1, 2, 3)
+
+# the trigger on t3 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t1 RENAME a TO aaa;
+----
+error in trigger tr after rename: no such column: a
+
+statement ok
+INSERT INTO t3 VALUES(4, 5, 6)
+
+statement ok
+CREATE TABLE t4(a, b)
+
+statement ok
+CREATE VIEW v4 AS SELECT * FROM t4 WHERE (a=1 AND 0) OR b=2
+
+statement ok
+ALTER TABLE t4 RENAME a TO c
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name = 'v4'
+----
+'CREATE VIEW v4 AS SELECT * FROM t4 WHERE (c=1 AND 0) OR b=2'
+
+reset
+statement ok
+CREATE TABLE t0(c0)
+
+statement ok
+ALTER TABLE t0 RENAME TO t1
+
+reset
+statement ok
+CREATE TABLE t1(a,b,c,d)
+
+statement ok
+CREATE TABLE t2(a,b,c,d,x)
+
+# triggers: not supported
+skipif flatql
+statement ok
+CREATE TRIGGER AFTER INSERT ON t2 BEGIN
+  SELECT group_conct(
+      123 ORDER BY (
+        SELECT 1 FROM ( VALUES(a, 'b'), ('c') )
+        ))
+  FROM t1;
+END
+
+# the trigger on t2 above (triggers: not supported)
+skipif flatql
+statement error
+ALTER TABLE t2 RENAME TO newname;
+----
+error in trigger AFTER: all VALUES must have the same number of terms

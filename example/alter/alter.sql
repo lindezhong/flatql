@@ -61,3 +61,22 @@ SELECT * FROM sales;
 -- 1  | 120   | open
 -- 2  | 40    | open
 -- 3  | 300   | open
+
+-- Constraints: a CHECK the rows must pass, dropped by its name; NOT NULL set and dropped.
+ALTER TABLE sales ADD CONSTRAINT small CHECK (total < 1000);
+
+ALTER TABLE sales ADD CHECK (total < 200);
+-- error: constraint failed
+
+INSERT INTO sales (total) VALUES (5000);
+-- error: CHECK constraint failed: small
+
+ALTER TABLE sales DROP CONSTRAINT small;
+
+ALTER TABLE sales ALTER COLUMN status DROP NOT NULL;
+
+INSERT INTO sales (total, status) VALUES (5000, NULL);
+
+SELECT * FROM sales WHERE status IS NULL;
+-- id | total | status
+-- 4  | 5000  | NULL

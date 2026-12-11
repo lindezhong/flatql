@@ -1,0 +1,255 @@
+# Imported once from SQLite 3.54.1, test/altercons2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, foreach 1, proc 1, sqlite3 1); 7 statements whose outcome depended on them.
+
+reset
+statement ok
+CREATE TABLE x1(a PRIMARY KEY, b CHECK(a!=b) NOT NULL, c)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='x1'
+----
+'CREATE TABLE x1(a PRIMARY KEY, b CHECK(a!=b) NOT NULL, c)'
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='x1'
+----
+'CREATE TABLE x1(a PRIMARY KEY, b CHECK(a!=b) NOT NULL, c)'
+
+reset
+statement ok
+CREATE TABLE t1(x)
+
+statement ok
+ALTER TABLE t1 ALTER x SET NOT NULL
+
+reset
+# two CONSTRAINT names on one constraint: flatql's parser takes one
+skipif flatql
+statement ok
+CREATE TABLE abc(a, b, c, CONSTRAINT one CONSTRAINT two CHECK (b!=c))
+
+# the table abc above (two CONSTRAINT names on one constraint: flatql's parser takes one)
+skipif flatql
+statement ok
+ALTER TABLE abc DROP CONSTRAINT one
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE abc(a, b, c, CONSTRAINT two CHECK (b!=c))'
+
+reset
+statement error
+CREATE TABLE abc(a, b, c, CONSTRAINT two CHECK (b!=c), d);
+----
+near "d": syntax error
+
+# a table constraint before the columns: flatql's parser fails at the column after it
+skipif flatql
+statement error
+CREATE TABLE def(CONSTRAINT abc CHECK( b!=c ), a, b, c);
+----
+near "CONSTRAINT": syntax error
+
+onlyif flatql
+statement error
+CREATE TABLE def(CONSTRAINT abc CHECK( b!=c ), a, b, c);
+----
+near "a": syntax error
+
+reset
+statement ok
+CREATE TABLE abc(a, b CONSTRAINT two COLLATE nocase CHECK (a!=b), c CONSTRAINT one DEFAULT 'abc')
+
+# flatql records the names of CHECKs only: a DEFAULT's is no constraint's
+skipif flatql
+statement ok
+ALTER TABLE abc DROP CONSTRAINT one
+
+statement ok
+ALTER TABLE abc DROP CONSTRAINT two
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE abc(a, b COLLATE nocase CHECK (a!=b), c DEFAULT ''abc'')'
+
+reset
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE abc(a, b, c, CONSTRAINT one CHECK (a>b) FOREIGN KEY(a) REFERENCES abc)
+
+# the table abc above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE abc DROP CONSTRAINT one
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE abc(a, b, c, FOREIGN KEY(a) REFERENCES abc)'
+
+reset
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE abc(a, b, c, CONSTRAINT one FOREIGN KEY(a) REFERENCES abc)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE abc(a, b, c, CONSTRAINT one FOREIGN KEY(a) REFERENCES abc)'
+
+reset
+# generated columns: not supported
+skipif flatql
+statement ok
+CREATE TABLE abc(a, b NOT NULL AS (a+1))
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+ALTER TABLE abc ALTER b DROP NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE abc(a, b AS (a+1))'
+
+reset
+# generated columns: not supported
+skipif flatql
+statement ok
+CREATE TABLE abc(a, b GENERATED ALWAYS AS (a+1))
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO abc VALUES(1), (2)
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM abc
+----
+1,2
+2,3
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+ALTER TABLE abc ALTER b SET NOT NULL
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement error
+INSERT INTO abc VALUES(NULL);
+----
+NOT NULL constraint failed: abc.b
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO abc VALUES(3)
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+ALTER TABLE abc ALTER COLUMN b DROP NOT NULL
+
+# the table abc above (generated columns: not supported)
+skipif flatql
+statement ok
+INSERT INTO abc VALUES(NULL)
+
+reset
+statement ok
+CREATE TABLE t1(a, b, c)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE t1(a, b, c)'
+
+statement ok
+CREATE TABLE t2(a, b)
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(a, b)'
+
+statement ok
+ALTER TABLE t2 ALTER b DROP NOT NULL
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='t2'
+----
+'CREATE TABLE t2(a, b)'
+
+reset
+statement ok
+CREATE TABLE "Test" (
+    "IsActive" INTEGER,
+    CONSTRAINT "BooleanZeroOrOne" CHECK ("IsActive" IN (0, 1))
+)
+
+statement ok
+ALTER TABLE Test DROP CONSTRAINT BooleanZeroOrOne
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+unistr('CREATE TABLE "Test" (\u000a    "IsActive" INTEGER)')
+
+statement ok
+DROP TABLE Test
+
+statement ok
+CREATE TABLE "Test" (
+    "IsActive" INTEGER,
+    CONSTRAINT "BooleanZeroOrOne" CHECK ("IsActive" IN (0, 1))
+)
+
+statement ok
+ALTER TABLE Test DROP CONSTRAINT "BooleanZeroOrOne"
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+unistr('CREATE TABLE "Test" (\u000a    "IsActive" INTEGER)')
+
+statement ok
+CREATE TABLE t1(a, b CONSTRAINT "a""b" CHECK (b IS NOT NULL))
+
+statement ok
+ALTER TABLE t1 DROP CONSTRAINT "a""b"

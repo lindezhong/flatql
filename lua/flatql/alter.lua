@@ -452,10 +452,21 @@ local function add_column(session, s)
   session.journal:push(d.catalog:insert_rows(add))
   local ndef = assert(d.catalog:def(sc, def.name))
   if #s.checks > 0 then
-    planner.checks(session, ndef, s.checks) -- names the table's columns only
+    -- Names the table's columns only (SQLite tests the table's schema after the change).
+    local ok, err = pcall(planner.checks, session, ndef, s.checks)
+    if not ok then
+      E.raise("ERROR", "error in table %s after add column: %s", def.name, message(err))
+    end
   end
   if st then
     local value = planner.default_value(session, ndef, cid + 1)
+    if value ~= NULL and #rows > 0 then
+      -- The rows' value must fit the column's type (types are enforced: SQLite's STRICT).
+      value = T.coerce(value, ndef.columns[cid + 1].affinity)
+      if value == nil then
+        E.raise("ERROR", "type mismatch on DEFAULT")
+      end
+    end
     local map = identity(def)
     map[cid + 1] = false
     local nst = storage.altered(st, ndef, map, value, { op = "add", name = c.name })
@@ -558,11 +569,94 @@ local function drop_column(session, s)
   return 0
 end
 
+-- ADD [CONSTRAINT name] CHECK (expr) (alter.c, SQLite 3.54): a table's CHECK, which the
+-- rows must pass ("constraint failed").
+local function add_check(session, s)
+  local _, def, st, d, sc = target(session, s)
+  local k = s.check
+  if k.name then
+    for _, c in ipairs(def.checks) do
+      if c.name and lower(c.name) == lower(k.name) then
+        E.raise("ERROR", "constraint %s already exists", k.name)
+      end
+    end
+  end
+  local check = planner.checks(session, def, { k }) -- its errors: no such column...
+  if check and st then
+    for _, row in ipairs(st.rows) do
+      if check(row, true) then
+        E.raise("CONSTRAINT", "constraint failed")
+      end
+    end
+  end
+  session.journal:push(
+    d.catalog:insert_rows({ { "constraints", { sc, def.name, k.name or NULL, "c", k.sql, NULL } } })
+  )
+  return 0
+end
+
+-- DROP CONSTRAINT name: the first CHECK of that name (flatql records no other constraint's
+-- name: a named NOT NULL, UNIQUE or DEFAULT is "no such constraint").
+local function drop_constraint(session, s)
+  local _, def, _, d, sc = target(session, s)
+  local lt, ln = lower(def.name), lower(s.name)
+  local done = false
+  session.journal:push(d.catalog:remove_rows(function(t, row)
+    if
+      not done
+      and t == "constraints"
+      and row[1] == sc
+      and lower(row[2]) == lt
+      and type(row[3]) == "string"
+      and lower(row[3]) == ln
+    then
+      done = true
+      return false
+    end
+    return true
+  end))
+  if not done then
+    E.raise("ERROR", "no such constraint: %s", s.name)
+  end
+  return 0
+end
+
+-- ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg] / DROP NOT NULL.
+local function not_null(session, s)
+  local _, def, st, d, sc = target(session, s)
+  local cid = def.by_name[lower(s.column)]
+  if not cid then
+    E.raise("ERROR", "no such column: %s", s.column)
+  end
+  local set = s.action == "set_not_null"
+  if set and st then
+    for _, row in ipairs(st.rows) do
+      if row[cid] == NULL then
+        E.raise("CONSTRAINT", "constraint failed")
+      end
+    end
+  end
+  local lt = lower(def.name)
+  session.journal:push(d.catalog:update(function(t, row)
+    if t == "columns" and row[1] == sc and lower(row[2]) == lt and row[3] == cid - 1 then
+      local r = copy(row)
+      r[6] = set
+      r[11] = set and s.conflict or NULL
+      return r
+    end
+  end))
+  return 0
+end
+
 local ACTIONS = {
   rename_table = rename_table,
   rename_column = rename_column,
   add_column = add_column,
   drop_column = drop_column,
+  add_check = add_check,
+  drop_constraint = drop_constraint,
+  set_not_null = not_null,
+  drop_not_null = not_null,
 }
 
 ---Run an ALTER TABLE statement; returns its changes (0).

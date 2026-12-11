@@ -1,0 +1,91 @@
+# Imported once from SQLite 3.54.1, test/altercons3.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (foreach 1); 1 statements whose outcome depended on them.
+
+statement ok
+CREATE TABLE p1(a PRIMARY KEY)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c1(b CONSTRAINT fk REFERENCES p1(a))
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE c1 DROP CONSTRAINT fk
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='c1'
+----
+'CREATE TABLE c1(b)'
+
+reset
+statement ok
+CREATE TABLE p1(a PRIMARY KEY)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c1(b, CONSTRAINT fk FOREIGN KEY (b) REFERENCES p1(a))
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE c1 DROP CONSTRAINT fk
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='c1'
+----
+'CREATE TABLE c1(b)'
+
+reset
+statement ok
+CREATE TABLE generated(a PRIMARY KEY)
+
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE c1(b CONSTRAINT fk REFERENCES generated(a))
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE c1 DROP CONSTRAINT fk
+
+# the table c1 above (foreign keys: not supported)
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema WHERE name='c1'
+----
+'CREATE TABLE c1(b)'
+
+reset
+# foreign keys: not supported
+skipif flatql
+statement ok
+CREATE TABLE x1(a, b CONSTRAINT ott REFERENCES x2)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema = 1
+
+# the table x1 above (foreign keys: not supported)
+skipif flatql
+statement ok
+ALTER TABLE x1 DROP CONSTRAINT ott
+
+# sqlite_schema: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_schema
+----
+'CREATE TABLE x1(a, b)'
