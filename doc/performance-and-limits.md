@@ -41,9 +41,11 @@ takes about twice as long:
   10 ms.
 - **Indexes** are made when a table is first read (an ordered index sorts its rows: about
   as long as an `ORDER BY` of them) and kept in memory, a few dozen bytes a row each;
-  every write updates them. Queries look rows up through a `PRIMARY KEY` or `UNIQUE`
-  column compared with `=`; `CREATE INDEX`'s indexes are kept but not yet used to find
-  rows.
+  every write updates them. On 100k rows in `:memory:` (LuaJIT), `CREATE INDEX` on an
+  integer column takes 180 ms; through it `WHERE a = ?` takes 0.02 ms (1.4 ms by a scan),
+  a `BETWEEN` of 100 rows 0.1 ms (1.2 ms), `ORDER BY a LIMIT 10` 0.015 ms (440 ms: a
+  sort of every row), `min(a)` 0.03 ms (6 ms); an `UPDATE` of every row takes about
+  twice as long with the index as without. Which queries use them: [SQL](sql.md#indexes).
 - **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
   `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
   new SQL text each time.
@@ -62,8 +64,8 @@ Three tables of 10k rows in `:memory:` (the `#join` benchmarks), on LuaJIT:
 | a correlated scalar subquery or EXISTS per row, through a PRIMARY KEY | 20 ms |
 | `IN (SELECT ...)` (a hash set), `UNION` of two tables | 20 ms |
 
-- A join of tables is a hash join on each `=` between them (an index probe on a UNIQUE
-  or PRIMARY KEY column instead), filtering each table by its own terms first; other
+- A join of tables is a hash join on each `=` between them (an index probe instead when
+  the column leads an index), filtering each table by its own terms first; other
   conditions are checked on each pair.
 - Inner joins are ordered by the tables' numbers of rows when the query runs: the
   smallest first, then each next the smallest that an `=` ties to those joined. A FROM

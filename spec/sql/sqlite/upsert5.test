@@ -47,21 +47,11 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# INDEXED BY: not yet
-skipif flatql
 query rowsort
 SELECT * FROM t1 NOT INDEXED
 ----
 11,33
 
-onlyif flatql
-query rowsort
-SELECT * FROM t1
-----
-11,33
-
-# INDEXED BY: not yet
-skipif flatql
 query rowsort
 SELECT * FROM t1 INDEXED BY t1bb
 ----
@@ -95,8 +85,6 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# INDEXED BY: not yet
-skipif flatql
 query
 SELECT * FROM t1 NOT INDEXED ORDER BY +aa
 ----
@@ -104,16 +92,6 @@ SELECT * FROM t1 NOT INDEXED ORDER BY +aa
 11,44,55
 12,23,34
 
-onlyif flatql
-query
-SELECT * FROM t1 ORDER BY +aa
-----
-10,21,32
-11,44,55
-12,23,34
-
-# INDEXED BY: not yet
-skipif flatql
 query
 SELECT * FROM t1 INDEXED BY t1bb ORDER BY +aa
 ----
@@ -121,8 +99,6 @@ SELECT * FROM t1 INDEXED BY t1bb ORDER BY +aa
 11,44,55
 12,23,34
 
-# INDEXED BY: not yet
-skipif flatql
 query
 SELECT * FROM t1 INDEXED BY t1cc ORDER BY +aa
 ----

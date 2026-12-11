@@ -652,7 +652,10 @@ local function selected(session, s, def, st, schema, param)
   local cx = planner.context(session, scope, param)
   cx.clause = "where"
   local where = s.where and planner.compile(s.where, cx)
-  local only = planner.lookup(s.where, cx, st)
+  local only = planner.lookup(s.where, cx, st, {
+    indexed_by = s.indexed_by and planner.indexed_by(st, s.indexed_by),
+    not_indexed = s.not_indexed,
+  })
   local set
   if only then
     set = {}
@@ -712,6 +715,9 @@ local function picked(session, s, def, st, schema, param)
     alias = s.alias,
     join = s.from and "," or nil,
   }
+  if s.indexed_by then
+    planner.indexed_by(st, s.indexed_by) -- no such index
+  end
   local pos = { kind = "colref", src = #from, cid = n + 1 }
   local cols = { { expr = pos } }
   for i, a in ipairs(s.from and s.set or {}) do

@@ -17,6 +17,7 @@ local realm = require("flatql.realm")
 local sort = require("flatql.sort")
 local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
+local index = require("flatql.index")
 
 local NULL = T.NULL
 local truth, compare = T.truth, T.compare
@@ -850,6 +851,7 @@ local function call(e, cx)
     end
     slots[k] = {
       d = d,
+      ast = e.args[1],
       args = args,
       n = n,
       order = order,
@@ -1773,17 +1775,55 @@ function M.returning(session, cols, def, schema, store, param)
   return { names = names, values = values, per_row = per_row }
 end
 
----How an index can give the rows for a WHERE, instead of a scan (design 14.4): a conjunct
----`column = value` on the only column of a UNIQUE index (the PRIMARY KEY included), with
----the comparison's affinity and collation those of the index, where the value reads no
----column of this query (a constant, a parameter, a column of an outer query). Chosen when
----the statement is planned; the function gives the rows when it runs. nil when none
----applies.
----@return (fun(): table[])?
-function M.lookup_plan(where, cx, store)
-  if not where or not store or #store.idx == 0 then
-    return nil
+-- Access through indexes --------------------------------------------------------------
+
+-- The conjuncts of an expression (its AND's terms).
+local function conjuncts(e, out)
+  out = out or {}
+  if e.kind == "binary" and e.op == "AND" then
+    conjuncts(e.left, out)
+    conjuncts(e.right, out)
+  else
+    out[#out + 1] = e
   end
+  return out
+end
+
+local RANGE_OP = { ["<"] = "lt", ["<="] = "le", [">"] = "gt", [">="] = "ge", ["="] = "eq" }
+local FLIPPED = { lt = "gt", le = "ge", gt = "lt", ge = "le", eq = "eq", is = "is" }
+
+-- An expression without its COLLATE.
+local function bare(e)
+  while e.kind == "collate" do
+    e = e.expr
+  end
+  return e
+end
+
+-- The parsed expression of an index's term n (an expression term), and of its WHERE.
+local function ix_expr(ix, n)
+  ix.asts = ix.asts or {}
+  local a = ix.asts[n]
+  if not a then
+    a = bare(require("flatql.parser").parse("SELECT " .. ix.exprs[n])[1].columns[1].expr)
+    ix.asts[n] = a
+  end
+  return a
+end
+local function ix_where(ix)
+  if not ix.where_terms then
+    local e = require("flatql.parser").parse("SELECT " .. ix.where_sql)[1].columns[1].expr
+    ix.where_terms = conjuncts(e)
+  end
+  return ix.where_terms
+end
+
+-- What a WHERE's conjuncts can ask of an index: { x (the side of this table's row,
+-- compiled), ast, op ("eq", "is", "in", "lt", "le", "gt", "ge"), vals (functions of
+-- nothing: constants, parameters, outer columns), coll, aff }: the comparison's collation
+-- and affinity, as compiled.
+local function index_terms(where, cx)
+  local terms = {}
   local function side(e)
     local saved = cx.used
     cx.used = {}
@@ -1792,51 +1832,380 @@ function M.lookup_plan(where, cx, store)
     cx.used = saved
     return x, free
   end
-  local function try(e)
-    if e.kind == "binary" and e.op == "AND" then
-      return try(e.left) or try(e.right)
-    end
-    if e.kind ~= "binary" or e.op ~= "=" then
-      return nil
-    end
-    local l, lfree = side(e.left)
-    local r, rfree = side(e.right)
-    -- The comparison's collation and affinity, from its sides as written.
+  local function add(x, ast, op, vals, coll, aff)
+    local cname = coll and lower(coll.name) or "binary"
+    terms[#terms + 1] = { x = x, ast = ast, op = op, vals = vals, cname = cname, aff = aff }
+  end
+  local function compared(le, re, op)
+    local l, lfree = side(le)
+    local r, rfree = side(re)
     local coll, aff = collation(l, r), compare_affinity(l.aff, r.aff)
-    if r.cid and not rfree and lfree then
-      l, r, lfree, rfree = r, l, rfree, lfree
+    if lfree and not rfree then
+      l, r, lfree, rfree, le, op = r, l, rfree, lfree, re, FLIPPED[op]
     end
-    if not (l.cid and not lfree and rfree) then
-      return nil
+    if not lfree and rfree then
+      add(l, le, op, { r.f }, coll, aff)
     end
-    local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
-    for _, ix in ipairs(store.idx) do
-      if
-        ix.map
-        and not ix.where
-        and #ix.cols == 1
-        and ix.cols[1] == l.cid
-        and ix.keyfns[1] == keyfn
-      then
-        local rf = r.f
-        return function()
-          local _, v = apply(aff, NULL, rf({}))
-          if v == NULL then
-            return {}
-          end
-          return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
+  end
+  for _, e in ipairs(conjuncts(where)) do
+    local k = e.kind
+    if k == "binary" and RANGE_OP[e.op] then
+      compared(e.left, e.right, RANGE_OP[e.op])
+    elseif k == "is" and (e.negated == true) == (e.distinct_from == true) then
+      compared(e.left, e.right, "is")
+    elseif k == "isnull" and not e.negated then
+      local x, free = side(e.expr)
+      if not free then
+        add(x, e.expr, "is", {
+          function()
+            return NULL
+          end,
+        }, x.coll, nil)
+      end
+    elseif k == "between" and not e.negated then
+      compared(e.expr, e.low, "ge")
+      compared(e.expr, e.high, "le")
+    elseif k == "inlist" and not e.negated and e.list and #e.list > 0 then
+      local x, free = side(e.expr)
+      if not free and not vector_items(e.expr, cx) then
+        local vals, all = {}, true
+        for i, a in ipairs(e.list) do
+          local y, yfree = side(a)
+          all = all and yfree
+          vals[i] = y.f
+        end
+        if all then
+          add(x, e.expr, "in", vals, x.coll, x.aff) -- the left side's (expr.c exprINAffinity)
         end
       end
     end
+  end
+  return terms
+end
+
+-- Whether a term asks of an index's term n: its column or its expression, with its
+-- collation.
+local function fits(t, ix, n)
+  local cid = ix.cols[n]
+  if cid then
+    if t.x.cid ~= cid then
+      return false
+    end
+  elseif not M.same_expr(bare(t.ast), ix_expr(ix, n)) then
+    return false
+  end
+  local names = ix.lcolls
+  if not names then
+    names = {}
+    for k = 1, #ix.cols do
+      names[k] = lower(ix.colls[k] or "binary")
+    end
+    ix.lcolls = names
+  end
+  if not t.cname then -- an ORDER BY term
+    t.cname = t.coll and lower(t.coll.name) or "binary"
+  end
+  return t.cname == names[n]
+end
+
+-- Whether a partial index may serve a WHERE: each of its WHERE's terms is one of the
+-- WHERE's (where.c whereUsablePartialIndex, simplified).
+local function implied(ix, where_terms)
+  if not ix.where_sql then
+    return true
+  end
+  for _, need in ipairs(ix_where(ix)) do
+    local found = false
+    for _, have in ipairs(where_terms) do
+      if M.same_expr(need, have) then
+        found = true
+        break
+      end
+    end
+    if not found then
+      return false
+    end
+  end
+  return true
+end
+
+local EQ_RANK = { eq = 1, is = 2, ["in"] = 3 }
+
+-- How an index can serve terms: { ix, eqs = { term per leading column }, lo, hi (range
+-- terms of the next one), score }, or nil.
+local function fit(ix, terms)
+  local eqs = {}
+  for n = 1, #ix.cols do
+    local found
+    for _, t in ipairs(terms) do
+      local r = EQ_RANK[t.op]
+      if r and fits(t, ix, n) and (not found or r < EQ_RANK[found.op]) then
+        found = t
+      end
+    end
+    if not found then
+      break
+    end
+    eqs[n] = found
+  end
+  local lo, hi
+  if ix.list and #eqs < #ix.cols then
+    local n = #eqs + 1
+    for _, t in ipairs(terms) do
+      if fits(t, ix, n) then
+        if (t.op == "gt" or t.op == "ge") and not lo then
+          lo = t
+        elseif (t.op == "lt" or t.op == "le") and not hi then
+          hi = t
+        end
+      end
+    end
+  end
+  local full = #eqs == #ix.cols
+  if not ix.list and not full then
+    return nil -- a hash finds whole keys only
+  end
+  if #eqs == 0 and not lo and not hi then
     return nil
   end
-  return try(where)
+  return {
+    ix = ix,
+    eqs = eqs,
+    lo = lo,
+    hi = hi,
+    -- A whole key of a UNIQUE index, then more columns equal, then a range.
+    score = (full and ix.map and not ix.where and 1000 or 0) + #eqs * 10 + ((lo or hi) and 1 or 0),
+  }
+end
+
+-- The value a term compares with, now: its affinity applied (NULL: nothing matches, but
+-- for IS).
+local function term_values(t)
+  local out = {}
+  for _, f in ipairs(t.vals) do
+    local _, v = apply(t.aff, NULL, f({}))
+    if v ~= NULL or t.op == "is" then
+      out[#out + 1] = v
+    end
+  end
+  return out
+end
+
+-- The rows a fit gives now: in the table's order, or (ordered: a list index whose
+-- equality terms have one value each) an iterator in the index's order, backward when
+-- asked. nil when the index cannot serve these values (IS NULL on a hash index): scan.
+---@return (table[]|fun(): table?)?
+local function fit_rows(f, st, ordered, backward)
+  local ix = f.ix
+  local eqs = f.eqs
+  if ix.map and #eqs == 1 and #ix.cols == 1 and eqs[1].op == "eq" and #eqs[1].vals == 1 then
+    -- The commonest: a UNIQUE column = a value.
+    local t = eqs[1]
+    local _, v = apply(t.aff, NULL, t.vals[1]({}))
+    if v == NULL then
+      return {}
+    end
+    return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
+  end
+  local keys = { {} }
+  for n, t in ipairs(eqs) do
+    local vs = term_values(t)
+    if #vs == 0 then
+      return {}
+    end
+    local next_keys = {}
+    for _, k in ipairs(keys) do
+      for _, v in ipairs(vs) do
+        local nk = {}
+        for i = 1, n - 1 do
+          nk[i] = k[i]
+        end
+        nk[n] = v
+        next_keys[#next_keys + 1] = nk
+      end
+    end
+    keys = next_keys
+  end
+  local range
+  if f.lo or f.hi then
+    range = {}
+    for _, t in pairs({ lo = f.lo, hi = f.hi }) do
+      local v = term_values(t)[1]
+      if v == nil then
+        return {} -- compared with NULL: never true
+      end
+      if t.op == "gt" or t.op == "ge" then
+        range.lo, range.lo_incl = v, t.op == "ge"
+      else
+        range.hi, range.hi_incl = v, t.op == "le"
+      end
+    end
+  end
+  if not ix.list then
+    if #keys == 1 then -- a key: its rows, in the table's order
+      for _, v in ipairs(keys[1]) do
+        if v == NULL then
+          return nil
+        end
+      end
+      return index.find(st, ix, keys[1])
+    end
+    local out, seen = {}, {}
+    for _, k in ipairs(keys) do
+      for _, v in ipairs(k) do
+        if v == NULL then
+          return nil
+        end
+      end
+      for _, row in ipairs(index.find(st, ix, k)) do
+        if not seen[row] then
+          seen[row] = true
+          out[#out + 1] = row
+        end
+      end
+    end
+    if #keys > 1 then
+      index.table_order(st, out)
+    end
+    return out
+  end
+  if ordered then
+    local list, first, last = index.scan(st, ix, keys[1], range)
+    return index.walk(ix, list, first, last, backward)
+  end
+  local out, seen = {}, {}
+  for _, k in ipairs(keys) do
+    local list, first, last = index.scan(st, ix, k, range)
+    for i = first, last do
+      local row = list[i]
+      if not seen[row] then
+        seen[row] = true
+        out[#out + 1] = row
+      end
+    end
+  end
+  index.table_order(st, out)
+  return out
+end
+---How a statement reads a table's rows (design 14.4): through an index when WHERE's
+---conjuncts compare its leading terms with values that read no column of this query
+---(constants, parameters, an outer query's columns): `=`, `IS`, `IN (...)` on leading
+---terms, then a range (`<`, `<=`, `>`, `>=`, BETWEEN) on the next one of an ordered
+---index, with the comparison's collation the index's. The index fitting the most is
+---chosen: a whole key of a UNIQUE one first, then the most equal terms, then a range;
+---the first such in the table's order of indexes. A partial index serves a WHERE that
+---has each of its WHERE's terms. opts.order: ORDER BY's terms { x, ast, desc, nulls,
+---coll }; when an ordered index gives that order (after its equal terms), its rows come
+---so and `ordered` is true. opts.indexed_by: the only index allowed (INDEXED BY);
+---opts.not_indexed: none. Planned once; the function gives the rows when it runs: a
+---list in the table's order, or (ordered) an iterator. nil: a scan.
+---@return (fun(): (table[]|fun(): table?))? get
+---@return boolean? ordered
+function M.access_plan(where, cx, store, opts)
+  opts = opts or {}
+  local forced = opts.indexed_by
+  if opts.not_indexed or not store or #store.idx == 0 then
+    return nil
+  end
+  local wterms = where and conjuncts(where) or {}
+  if forced and not implied(forced, wterms) then
+    E.raise("ERROR", "no query solution") -- where.c: a partial index the WHERE may miss
+  end
+  local terms = where and index_terms(where, cx) or {}
+  local best
+  for _, ix in ipairs(store.idx) do
+    if (not forced or ix == forced) and implied(ix, wterms) then
+      local f = fit(ix, terms)
+      if f and (not best or f.score > best.score) then
+        best = f
+      end
+    end
+  end
+  local order, by, backward = opts.order, nil, false
+  if order and #order > 0 then
+    local function order_fit(ix, k)
+      if not ix.list or #order ~= #ix.cols - k then
+        return nil
+      end
+      local dir
+      for i, o in ipairs(order) do
+        local n = k + i
+        if not fits(o, ix, n) then
+          return nil
+        end
+        local same = (o.desc == true) == (ix.desc[n] == true)
+        if dir == nil then
+          dir = same
+        elseif dir ~= same then
+          return nil
+        end
+        if o.nulls and (o.nulls == "first") == (o.desc == true) then
+          return nil -- NULLs not where the index has them
+        end
+      end
+      return dir and "forward" or "backward"
+    end
+    if best then
+      local single = true
+      for _, t in ipairs(best.eqs) do
+        single = single and not (t.op == "in" and #t.vals > 1)
+      end
+      local d = single and order_fit(best.ix, #best.eqs)
+      if d then
+        by, backward = best, d == "backward"
+      end
+    else
+      for _, ix in ipairs(store.idx) do
+        if (not forced or ix == forced) and implied(ix, wterms) then
+          local d = order_fit(ix, 0)
+          if d then
+            by, backward = { ix = ix, eqs = {} }, d == "backward"
+            break
+          end
+        end
+      end
+    end
+  end
+  if by then
+    return function()
+      -- An ordered fit: never nil (a hash index gives no order).
+      return fit_rows(by, store, true, backward) --[[@as fun(): table?]]
+    end,
+      true
+  elseif opts.only_order then
+    return nil
+  elseif best then
+    return function()
+      return fit_rows(best, store) or store.rows --[[@as table[] ]]
+    end,
+      false
+  end
+  return nil
+end
+
+---The index INDEXED BY names, of a table's store (build.c sqlite3IndexedByLookup).
+---@return table
+function M.indexed_by(store, name)
+  for _, ix in ipairs(store and store.idx or {}) do
+    if lower(ix.name) == lower(name) then
+      return ix
+    end
+  end
+  ---@diagnostic disable-next-line: missing-return (E.raise does not return)
+  E.raise("ERROR", "no such index: %s", name)
+end
+
+---How an index can give the rows for a WHERE (access_plan without an order): a function
+---giving them in the table's order, or nil.
+---@return (fun(): table[])?
+function M.lookup_plan(where, cx, store, opts)
+  return (M.access_plan(where, cx, store, opts))
 end
 
 ---The rows an index gives for a WHERE now (lookup_plan), or nil.
 ---@return table[]? rows
-function M.lookup(where, cx, store)
-  local get = M.lookup_plan(where, cx, store)
+function M.lookup(where, cx, store, opts)
+  local get = M.lookup_plan(where, cx, store, opts)
   return get and get()
 end
 
@@ -2180,6 +2549,8 @@ local function select_core(session, s, param, outer, whole)
       target = f.given ~= nil,
       using = f.using,
       on = f.on,
+      indexed_by = f.indexed_by and M.indexed_by(store, f.indexed_by),
+      not_indexed = f.not_indexed,
     }
     ncols = ncols + #def.columns
   end
@@ -2318,7 +2689,7 @@ local function select_core(session, s, param, outer, whole)
   local having = s.having and compile(s.having, cx)
 
   -- ORDER BY: result column numbers, aliases (first), expressions.
-  local terms, keys = {}, {}
+  local terms, keys, order_by = {}, {}, {}
   cx.clause = "order"
   for i, o in ipairs(whole and s.order_by or {}) do
     local e = o.expr
@@ -2342,6 +2713,7 @@ local function select_core(session, s, param, outer, whole)
     elseif base.kind == "column" and not base.table and aliases[lower(base.name)] then
       t.col = aliases[lower(base.name)].index
     end
+    local by -- what an index giving this order must have
     if t.col then
       local x = cols[t.col].x
       local coll = x.coll
@@ -2349,16 +2721,64 @@ local function select_core(session, s, param, outer, whole)
         coll = rlm:collation(e.collation)
       end
       t.cmp = cmpfn(coll)
+      by = { x = x, ast = cols[t.col].ast, coll = coll }
     else
       local x = compile(e, cx)
       t.cmp, t.x = cmpfn(x.coll), x
+      by = { x = x, ast = e, coll = x.coll }
     end
+    by.desc, by.nulls = t.desc, o.nulls
     terms[i] = t
     keys[i] = t
+    order_by[i] = by
   end
 
   local limits = limits_of(s, M.context(session, nil, param), whole)
-  local lookup = scope and not joined and #subs == 0 and M.lookup_plan(s.where, cx, scope.store)
+  local lookup, by_index, minmax
+  if scope and not joined and #subs == 0 then
+    local sortable = not is_agg and #W.fns == 0 and not s.distinct
+    lookup, by_index = M.access_plan(s.where, cx, scope.store, {
+      order = sortable and order_by or nil,
+      indexed_by = scope.indexed_by,
+      not_indexed = scope.not_indexed,
+    })
+    if by_index then
+      terms = {} -- the rows come in the order asked
+    end
+    -- min(x) or max(x) the only aggregate, without GROUP BY: the first row WHERE keeps in
+    -- an index's order of x (NULLs skipped) is the row it chooses, as a scan's (rows of
+    -- one key in the table's order) (select.c minMaxQuery).
+    local slot = cx.agg and #cx.agg.slots == 1 and cx.agg.slots[1]
+    if
+      is_agg
+      and not s.group_by
+      and slot
+      and slot.d.trusted
+      and (slot.d.name == "min" or slot.d.name == "max")
+      and slot.n == 1
+      and not slot.filter
+      and not slot.order
+    then
+      local arg = slot.args[1]
+      local first = M.access_plan(s.where, cx, scope.store, {
+        order = { { x = arg, ast = slot.ast, coll = arg.coll, desc = slot.d.name == "max" } },
+        indexed_by = scope.indexed_by,
+        not_indexed = scope.not_indexed,
+        only_order = true,
+      })
+      if first then
+        local af = arg.f
+        minmax = function()
+          for row in first() do
+            if (not where or truth(where.f(row))) and af(row) ~= NULL then
+              return { row }
+            end
+          end
+          return nil
+        end
+      end
+    end
+  end
 
   local ncol = #cols
   local fs = {}
@@ -2411,7 +2831,7 @@ local function select_core(session, s, param, outer, whole)
     elseif joined then
       return joined()
     end
-    return lookup and lookup() or scope.store.rows
+    return minmax and minmax() or lookup and lookup() or scope.store.rows
   end
 
   -- max: the rows the caller needs at most (EXISTS and a scalar subquery need one).
@@ -2441,6 +2861,15 @@ local function select_core(session, s, param, outer, whole)
       local stop = (#terms == 0 and not s.distinct and lim) and (lim + offset) or nil
       if streamed then
         for row in streamed() do
+          if not where or truth(where.f(row)) then
+            put(out, row)
+            if stop and #out >= stop then
+              break
+            end
+          end
+        end
+      elseif type(rows) == "function" then -- an index's order
+        for row in rows do
           if not where or truth(where.f(row)) then
             put(out, row)
             if stop and #out >= stop then
@@ -2489,7 +2918,9 @@ local function select_core(session, s, param, outer, whole)
         list[#list + 1] = g
         return g
       end
-      for _, row in ipairs(rows) do
+      for _, row in
+        ipairs(rows --[[@as table[] ]])
+      do -- not an index's order: a list
         if not where or truth(where.f(row)) then
           local gkey, gvals = "", nil
           if groups then

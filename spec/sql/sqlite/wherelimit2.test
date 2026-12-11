@@ -306,7 +306,8 @@ SELECT a FROM x1
 statement ok
 ROLLBACK
 
-# INDEXED BY: not yet
+# LIMIT without ORDER BY: SQLite takes the index's order, flatql the table's (an index
+# never changes a result)
 skipif flatql
 statement ok
 DELETE FROM x1 INDEXED BY x1bc WHERE b=3 LIMIT 1
@@ -325,7 +326,8 @@ SELECT a FROM x1
 4
 6
 
-# INDEXED BY: not yet
+# LIMIT without ORDER BY: SQLite takes the index's order, flatql the table's (an index
+# never changes a result)
 skipif flatql
 statement ok
 UPDATE x1 INDEXED BY x1bc SET d=5 WHERE b=2 LIMIT 1

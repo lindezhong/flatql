@@ -45,7 +45,8 @@ unless the [Status](#status) table says so.
 | UPDATE ... FROM, UPDATE / DELETE ... ORDER BY / LIMIT | P3a | done |
 | Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 tagged | P3a | done |
 | `CREATE INDEX` (`index.lua`: ordered and hash, UNIQUE, partial, on expressions), `DROP INDEX`, `REINDEX` | P3b | done |
-| Queries through indexes, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| Queries through indexes: `=`, `IN`, `IS`, ranges, ORDER BY, min / max, joins, `INDEXED BY` | P3b | done |
+| ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -180,8 +181,8 @@ open(path, opts)
   ▼ parser      AST: recursive descent over parse.y's grammar, Pratt for expressions with
   │             parse.y's precedence
   ▼ planner     resolve names (resolve.c: temp first, aliases, DQS, TRUE / FALSE), compile
-  │             expressions into closures with their affinity and collation; a UNIQUE
-  │             column = constant → the hash index, otherwise a full scan; joins
+  │             expressions into closures with their affinity and collation; WHERE's
+  │             terms on an index's → its rows, otherwise a full scan; joins
   │             (join.lua) one table at a time, hashed on `=` between the sides
   ▼ executor    scan · filter · group (hash by types.tuple_key) · having · windows
   │             (window.lua) · project · distinct · sort (stable, sort.lua) ·
@@ -240,7 +241,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   resolve as `lookupName` (USING columns once; RIGHT / FULL JOIN take the right one /
   `coalesce()`). WHERE and ON are split at AND and each term compiled with the set of
   tables it reads, then placed: `=` between the tables so far and the next is a hash key
-  (or a probe of the next table's UNIQUE index), a term of one table filters its rows
+  (or a probe of an index the next table's column leads), a term of one table filters its rows
   first, the rest is checked on each pair in a scratch row. An inner join's ON is WHERE
   unless a RIGHT or FULL JOIN is in the FROM, and no WHERE term moves before a RIGHT or
   FULL JOIN (it would change which rows have no match). A step's hash of a table with no
@@ -370,6 +371,19 @@ binary search, many by one merge (an UPDATE of every row would otherwise move th
 once per row). An expression term or a partial index's WHERE is compiled over the row
 (`planner.index_expr`, with SQLite's prohibitions); a row the WHERE is false of is in
 none of the index's structures.
+
+A query's access path is chosen when it is planned (`planner.access_plan`): WHERE's
+AND-terms comparing a column or an expression with a value free of the query's tables
+(`index_terms`) are matched to each index's terms, with its collation, a partial index
+only when WHERE has each of its own WHERE's terms (`implied`; where.c
+whereUsablePartialIndex, simplified); the best fit (`fit`: a whole key of a UNIQUE index,
+then the most equal terms, then a range) gives, when the query runs, its rows put back in
+the table's order (`index.table_order`, by their numbers). When ORDER BY is the index's
+remaining terms in its direction or the reverse, it gives instead an iterator in the
+index's order (`index.scan` binary-searches the bounds; `index.walk` goes backward a key
+at a time, so ties stay in the table's order), the sort is dropped and LIMIT stops the
+loop; min() / max() take the first row WHERE keeps from the right end. SQLite's cost
+model is not copied: no statistics, the rule is the fit's rank.
 
 ## Values
 

@@ -136,4 +136,109 @@ describe("index", function()
     check(db)
     db:close()
   end)
+
+  it("never changes a query's result, its order included", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[
+      CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b TEXT, c);
+      CREATE INDEX ta ON t (a);
+      CREATE INDEX tab ON t (a, b DESC);
+      CREATE INDEX tbn ON t (b COLLATE NOCASE);
+      CREATE INDEX tc ON t USING hash (c);
+      CREATE INDEX tca ON t (c DESC, a);
+      CREATE INDEX tp ON t (b) WHERE a > 3;
+      CREATE INDEX te ON t (a + 1);
+    ]]))
+    local seed = 11
+    local function rand(n)
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed % n
+    end
+    local words = { "'a'", "'A'", "'b'", "'B'", "'c'", "NULL", "1", "2.5" }
+    local function value()
+      local r = rand(4)
+      if r == 0 then
+        return words[rand(#words) + 1]
+      end
+      return tostring(rand(8))
+    end
+    local rows = {}
+    for k = 1, 300 do
+      rows[k] = ("(%s, %s, %s)"):format(
+        rand(6) == 0 and "NULL" or tostring(rand(8)),
+        words[rand(#words) + 1],
+        value()
+      )
+    end
+    assert(db:exec("INSERT INTO t (a, b, c) VALUES " .. table.concat(rows, ", ")))
+    local columns = { "a", "b", "c", "a + 1", "b COLLATE NOCASE" }
+    local function term()
+      local col = columns[rand(#columns) + 1]
+      local r = rand(9)
+      if r == 0 then
+        return col .. " IS NULL"
+      elseif r == 1 then
+        return ("%s IN (%s, %s)"):format(col, value(), value())
+      elseif r == 2 then
+        return ("%s BETWEEN %s AND %s"):format(col, value(), value())
+      elseif r == 3 then
+        return ("%s IS %s"):format(col, value())
+      elseif r == 4 then
+        return ("%s %s %s"):format(value(), ({ "<", ">=", "=" })[rand(3) + 1], col)
+      end
+      return ("%s %s %s"):format(col, ({ "=", "<", "<=", ">", ">=", "=" })[rand(6) + 1], value())
+    end
+    local function query()
+      local where = {}
+      for k = 1, rand(3) do
+        where[k] = term()
+      end
+      local r = rand(5)
+      local what = "id, a, b, c"
+      if r == 0 then
+        what = ({ "min", "max" })[rand(2) + 1] .. "(" .. columns[rand(#columns) + 1] .. "), id"
+      end
+      local q = "SELECT " .. what .. " FROM t%s"
+      if #where > 0 then
+        q = q .. " WHERE " .. table.concat(where, " AND ")
+      end
+      if r ~= 0 and rand(2) == 0 then
+        local order = {}
+        for k = 1, 1 + rand(2) do
+          order[k] = columns[rand(#columns) + 1] .. (rand(2) == 0 and " DESC" or "")
+        end
+        q = q .. " ORDER BY " .. table.concat(order, ", ")
+        if rand(2) == 0 then
+          q = q .. " LIMIT " .. rand(10)
+        end
+      end
+      return q
+    end
+    local function rows_of(sql)
+      local lines = {}
+      local ok, err = pcall(function()
+        for r in db:rows(sql) do
+          local vals, text = getmetatable(r).values, {}
+          for k = 1, #getmetatable(r).names do
+            text[k] = vals[k] == T.NULL and "NULL" or T.totext(vals[k])
+          end
+          lines[#lines + 1] = table.concat(text, "|")
+        end
+      end)
+      if not ok then
+        return "error: " .. tostring(err)
+      end
+      return table.concat(lines, "\n")
+    end
+    for _ = 1, 600 do
+      local q = query()
+      local want = rows_of(q:format(" NOT INDEXED"))
+      assert.are.equal(want, rows_of(q:format("")), q)
+      if rand(4) == 0 then
+        assert(db:exec(("DELETE FROM t WHERE id %% 7 = %d"):format(rand(7))))
+        assert(db:exec("INSERT INTO t (a, b, c) VALUES " .. rows[rand(#rows) + 1]))
+      end
+    end
+    db:close()
+  end)
 end)

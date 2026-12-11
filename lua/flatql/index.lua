@@ -276,6 +276,9 @@ function M.build(realm, def, old, compile)
         kind = kind,
         cols = d.cols,
         desc = d.desc,
+        colls = d.colls,
+        exprs = d.exprs,
+        where_sql = d.where_sql,
         keyfns = keyfns,
         cmps = cmps,
         -- An index with an expression is named (insert.c sqlite3UniqueConstraint).
@@ -470,13 +473,12 @@ end
 ---@param st table
 ---@param only table? { [ix] = true }
 function M.fill(st, only)
+  if only and next(only) == nil and (st.ord or not numbered(st)) then
+    return -- nothing to fill, the numbers as they are
+  end
   if numbered(st) then
-    if not st.ord then
-      renumber(st)
-    else
-      flush(st)
-      renumber(st)
-    end
+    flush(st)
+    renumber(st)
   else
     st.ord, st.ord_last = nil, nil
   end
@@ -595,49 +597,167 @@ function M.find(st, ix, vals)
   return out
 end
 
----The rows of an ordered index whose first values equal vals (none NULL), in the table's
----order.
+---The rows of an ordered index whose first #eq values are eq's (each may be NULL: IS)
+---and, when range is given, whose next value is in it: { lo, lo_incl, hi, hi_incl } (lo
+---or hi nil: no bound; NULL never in a range), as positions first..last of its list
+---(empty when last < first). The list is in the index's order.
 ---@param st table
 ---@param ix table
----@param vals table
----@return table[]
-function M.range_equal(st, ix, vals)
+---@param eq table
+---@param range table?
+---@return table[] list
+---@return integer first
+---@return integer last
+function M.scan(st, ix, eq, range)
   local list = M.sorted(st, ix)
-  local n, cols, cmps = #vals, ix.cols, ix.cmps -- vals: a prefix of the key
-  local function cmp_key(row)
+  local n, cmps, desc = #eq, ix.cmps, ix.desc
+  -- The sign of a row against eq in the list's order.
+  local function prefix(row)
     for i = 1, n do
-      local c = compare(value(ix, i, row), vals[i], cmps[i])
+      local c = compare(value(ix, i, row), eq[i], cmps[i])
       if c ~= 0 then
-        if ix.desc[i] then
-          return -c
-        end
-        return c
+        return desc[i] and -c or c
       end
     end
     return 0
   end
-  local lo, hi = 1, #list + 1
-  while lo < hi do
-    local mid = math.floor((lo + hi) / 2)
-    if cmp_key(list[mid]) < 0 then
-      lo = mid + 1
-    else
-      hi = mid
+  local before, after
+  if range then
+    local k = n + 1
+    local cmp, lo, hi = cmps[k], range.lo, range.hi
+    local function below(v) -- under the range in value order (NULL is)
+      if v == NULL then
+        return true
+      end
+      if lo == nil then
+        return false
+      end
+      local c = compare(v, lo, cmp)
+      return c < 0 or (c == 0 and not range.lo_incl)
+    end
+    local function above(v)
+      if hi == nil or v == NULL then
+        return false
+      end
+      local c = compare(v, hi, cmp)
+      return c > 0 or (c == 0 and not range.hi_incl)
+    end
+    local d = desc[k]
+    before = function(row)
+      local p = prefix(row)
+      if p ~= 0 then
+        return p < 0
+      end
+      local v = value(ix, k, row)
+      if d then
+        return above(v)
+      end
+      return below(v)
+    end
+    after = function(row)
+      local p = prefix(row)
+      if p ~= 0 then
+        return p > 0
+      end
+      local v = value(ix, k, row)
+      if d then
+        return below(v)
+      end
+      return above(v)
+    end
+  else
+    before = function(row)
+      return prefix(row) < 0
+    end
+    after = function(row)
+      return prefix(row) > 0
     end
   end
-  local out = {}
-  local i = lo
-  while list[i] and cmp_key(list[i]) == 0 do
-    out[#out + 1] = list[i]
+  local function search(pred) -- the first place whose row is not pred (pred holds first)
+    local lo, hi = 1, #list + 1
+    while lo < hi do
+      local mid = math.floor((lo + hi) / 2)
+      if pred(list[mid]) then
+        lo = mid + 1
+      else
+        hi = mid
+      end
+    end
+    return lo
+  end
+  local first = search(before)
+  local last = search(function(row)
+    return not after(row)
+  end) - 1
+  return list, first, last
+end
+
+---Rows in the table's order (sorted in place by their numbers, made when the store has
+---none yet: a lookup through a map of several keys).
+---@param st table
+---@param rows table[]
+function M.table_order(st, rows)
+  if #rows < 2 then
+    return rows
+  end
+  if not st.ord then
+    renumber(st)
+  end
+  for _, row in ipairs(rows) do
+    number(st, row)
+  end
+  local ord = st.ord
+  table.sort(rows, function(a, b)
+    return ord[a] < ord[b]
+  end)
+  return rows
+end
+
+---An iterator over list[first..last] in the index's order, or backward: then rows of
+---one key still in the table's order (as a stable sort gives them).
+---@param ix table
+---@param list table[]
+---@param first integer
+---@param last integer
+---@param backward boolean?
+---@return fun(): table?
+function M.walk(ix, list, first, last, backward)
+  if not backward then
+    local i = first - 1
+    return function()
+      i = i + 1
+      if i <= last then
+        return list[i]
+      end
+      return nil
+    end
+  end
+  local n, cmps = #ix.cols, ix.cmps
+  local function same(a, b)
+    for k = 1, n do
+      if compare(value(ix, k, a), value(ix, k, b), cmps[k]) ~= 0 then
+        return false
+      end
+    end
+    return true
+  end
+  local hi = last -- the group ending at hi is next, from its start
+  local i, stop = 0, -1
+  return function()
+    if i > stop then
+      if hi < first then
+        return nil
+      end
+      local lo = hi
+      while lo > first and same(list[lo - 1], list[hi]) do
+        lo = lo - 1
+      end
+      i, stop, hi = lo, hi, lo - 1
+    end
+    local row = list[i]
     i = i + 1
+    return row
   end
-  if n < #cols and #out > 1 then
-    local ord = st.ord
-    table.sort(out, function(a, b)
-      return ord[a] < ord[b]
-    end)
-  end
-  return out
 end
 
 return M

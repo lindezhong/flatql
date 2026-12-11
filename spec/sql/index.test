@@ -258,3 +258,277 @@ ROLLBACK
 
 statement ok
 CREATE INDEX tr ON t (a)
+
+# Queries through indexes: the same rows, in the same order, as a scan's.
+statement ok
+CREATE TABLE q (id INTEGER PRIMARY KEY, a INTEGER, b TEXT, c)
+
+statement ok
+INSERT INTO q VALUES (1, 3, 'x', 1), (2, NULL, 'y', 2), (3, 2, 'X', 3), (4, 2, 'q', NULL),
+  (5, NULL, 'z', 5), (6, 1, 'Y', 6), (7, 2, 'x', 7)
+
+statement ok
+CREATE INDEX qa ON q (a)
+
+statement ok
+CREATE INDEX qab ON q (a, b DESC)
+
+statement ok
+CREATE INDEX qb ON q (b COLLATE NOCASE)
+
+onlyif flatql
+statement ok
+CREATE INDEX qc ON q USING hash (c)
+
+# USING hash: flatql's (PostgreSQL's syntax)
+skipif flatql
+statement ok
+CREATE INDEX qc ON q (c)
+
+statement ok
+CREATE INDEX qp ON q (b) WHERE a > 1
+
+statement ok
+CREATE INDEX qe ON q (a * 10)
+
+query rowsort
+SELECT id FROM q WHERE a = 2
+----
+3
+4
+7
+
+query rowsort
+SELECT id FROM q WHERE a IN (2, 1, 2)
+----
+3
+4
+6
+7
+
+query rowsort
+SELECT id FROM q WHERE a IS NULL
+----
+2
+5
+
+query rowsort
+SELECT id FROM q WHERE a > 1 AND a <= 3
+----
+1
+3
+4
+7
+
+query rowsort
+SELECT id FROM q WHERE a BETWEEN 2 AND 9
+----
+1
+3
+4
+7
+
+query rowsort
+SELECT id FROM q WHERE a = 2 AND b < 'x'
+----
+3
+4
+
+query rowsort
+SELECT id FROM q WHERE b = 'x' COLLATE NOCASE
+----
+1
+3
+7
+
+query rowsort
+SELECT id FROM q WHERE c = 3
+----
+3
+
+query rowsort
+SELECT id FROM q WHERE b = 'x' AND a > 1
+----
+1
+7
+
+query rowsort
+SELECT id FROM q WHERE a * 10 = 20
+----
+3
+4
+7
+
+query rowsort
+SELECT id FROM q WHERE a = '2'
+----
+3
+4
+7
+
+query
+SELECT id, a FROM q ORDER BY a
+----
+2,NULL
+5,NULL
+6,1
+3,2
+4,2
+7,2
+1,3
+
+# Rows of one key in the table's order, as without an index (SQLite, walking it
+# backward, reverses them)
+skipif flatql
+query
+SELECT id, a FROM q ORDER BY a DESC
+----
+1,3
+7,2
+4,2
+3,2
+6,1
+5,NULL
+2,NULL
+
+onlyif flatql
+query
+SELECT id, a FROM q ORDER BY a DESC
+----
+1,3
+3,2
+4,2
+7,2
+6,1
+2,NULL
+5,NULL
+
+# Rows of one key in the table's order, as without an index (SQLite, walking it
+# backward, reverses them)
+skipif flatql
+query
+SELECT id, a FROM q ORDER BY a DESC LIMIT 3
+----
+1,3
+7,2
+4,2
+
+onlyif flatql
+query
+SELECT id, a FROM q ORDER BY a DESC LIMIT 3
+----
+1,3
+3,2
+4,2
+
+query
+SELECT id, a FROM q ORDER BY a NULLS LAST
+----
+6,1
+3,2
+4,2
+7,2
+1,3
+2,NULL
+5,NULL
+
+query
+SELECT id, b FROM q WHERE a = 2 ORDER BY b DESC
+----
+7,'x'
+4,'q'
+3,'X'
+
+query
+SELECT id, b FROM q ORDER BY b COLLATE NOCASE, id
+----
+4,'q'
+1,'x'
+3,'X'
+7,'x'
+2,'y'
+6,'Y'
+5,'z'
+
+query
+SELECT id, b FROM q ORDER BY b COLLATE NOCASE
+----
+4,'q'
+1,'x'
+3,'X'
+7,'x'
+2,'y'
+6,'Y'
+5,'z'
+
+query
+SELECT min(a), max(a) FROM q
+----
+1,3
+
+query
+SELECT max(a), id FROM q
+----
+3,1
+
+query
+SELECT min(a), id FROM q WHERE id > 3
+----
+1,6
+
+query
+SELECT max(b COLLATE NOCASE), id FROM q
+----
+'z',5
+
+query
+SELECT min(a) FROM q WHERE a IS NULL
+----
+NULL
+
+# INDEXED BY and NOT INDEXED (build.c sqlite3IndexedByLookup, where.c).
+query rowsort
+SELECT id FROM q INDEXED BY qa WHERE a = 2
+----
+3
+4
+7
+
+query rowsort
+SELECT id FROM q NOT INDEXED WHERE a = 2
+----
+3
+4
+7
+
+statement error
+SELECT id FROM q INDEXED BY nosuch
+----
+no such index: nosuch
+
+statement error
+SELECT id FROM q INDEXED BY qp WHERE b = 'x'
+----
+no query solution
+
+query rowsort
+SELECT id FROM q INDEXED BY qp WHERE b = 'x' AND a > 1
+----
+1
+7
+
+statement ok
+UPDATE q INDEXED BY qa SET c = 0 WHERE a = 1
+
+statement error
+DELETE FROM q INDEXED BY nosuch WHERE a = 1
+----
+no such index: nosuch
+
+query rowsort
+SELECT q.id, r.id FROM q JOIN q AS r ON r.a = q.a WHERE q.id < 4
+----
+1,1
+3,3
+3,4
+3,7

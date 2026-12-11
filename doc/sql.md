@@ -177,6 +177,34 @@ same order with it as without (rows of one key in the table's order).
 - A table only inferred from its file (not declared) cannot be indexed: `CREATE TABLE`
   over the file declares it first.
 
+A query reads a table through an index, instead of all its rows, when its `WHERE` (each
+term of an `AND`) compares the index's terms with values that read no column of the query
+(constants, parameters, an outer query's columns), with the index's collation:
+
+- `=`, `IS`, `IS NULL` and `IN (...)` on its first terms, then `<`, `<=`, `>`, `>=` or
+  `BETWEEN` on the next one (an ordered index; a hash index needs all its terms equal);
+  an expression term is matched by the same expression (`WHERE lower(name) = 'ann'`).
+- A partial index serves a `WHERE` that has each term of its own `WHERE`.
+- Of the indexes that fit, the one with a whole key of a `UNIQUE` index, else the most
+  equal terms, else a range; the first created among equals. The rest of `WHERE` is
+  checked on the rows it gives.
+- `ORDER BY` the terms of an ordered index (after those `WHERE` fixes with `=`), with its
+  collation and its directions (or all of them reversed), and `NULLS` where the index has
+  them, reads the rows in its order: no sort, and a `LIMIT` stops early. Only a query of
+  one table, without aggregates, window functions or `DISTINCT`.
+- `min(x)` or `max(x)`, a query's only aggregate without `GROUP BY`, reads the first row
+  `WHERE` keeps from the end of an ordered index on `x`.
+- A join probes an index on the column of an `=` instead of hashing the table.
+- `FROM t INDEXED BY i` reads `t` through `i` only, when it fits (`no such index: i`;
+  `no query solution` for a partial index the `WHERE` does not imply); `FROM t NOT
+  INDEXED` reads every row. Also after `UPDATE t` and `DELETE FROM t`.
+
+An index never changes a result, rows of one key coming in the table's order: so a query
+without `ORDER BY` gives its rows in the table's order where SQLite gives the index's, and
+`ORDER BY` a `DESC` keeps ties in the table's order where SQLite, walking the index
+backward, reverses them. A `LIMIT` without `ORDER BY` on `UPDATE` / `DELETE` takes the
+first rows in the table's order.
+
 ### Subqueries
 
 ```sql
@@ -471,7 +499,7 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `INDEXED BY`,
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys,
 `WITHIN GROUP`, `SET (a, b) = (...)`, `ON CONFLICT` on a column's or table's constraint (a
 table `CHECK`'s is accepted and does nothing, as in SQLite), `ALTER TABLE` and bitwise
 operators are recognized and refused with `UNSUPPORTED`, the message naming the phase

@@ -18,6 +18,7 @@
 local M = {}
 
 local E = require("flatql.error")
+local index = require("flatql.index")
 local T = require("flatql.types")
 local planner = require("flatql.planner")
 local lower = require("flatql.catalog").lower
@@ -156,9 +157,10 @@ function M.prepare(scopes)
 end
 
 -- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
--- (planner.lookup's rule).
-local function index_rows(store, terms)
-  if #store.idx == 0 then
+-- (planner.lookup's rule; none NOT INDEXED, only that one INDEXED BY).
+local function index_rows(sc, terms)
+  local store = sc.store
+  if #store.idx == 0 or sc.not_indexed then
     return nil
   end
   for _, t in ipairs(terms) do
@@ -174,6 +176,7 @@ local function index_rows(store, terms)
           if
             ix.map
             and not ix.where
+            and (not sc.indexed_by or ix == sc.indexed_by)
             and #ix.cols == 1
             and ix.cols[1] == l.cid
             and ix.keyfns[1] == keyfn
@@ -426,7 +429,7 @@ function M.plan(cx, where, using)
     -- The rows of table j that its own terms (those of step p) allow.
     local function table_rows(p, j)
       local st, store = steps[p], scopes[j].store
-      local rows = index_rows(store, st.pre) or store.rows
+      local rows = index_rows(scopes[j], st.pre) or store.rows
       if #st.pre == 0 then
         return rows
       end
@@ -441,7 +444,7 @@ function M.plan(cx, where, using)
 
     -- A UNIQUE index that gives the matches of the single key, when there is one.
     local function key_index(st, sc)
-      if sc.right or #st.keys ~= 1 or #st.pre > 0 then
+      if sc.right or sc.not_indexed or #st.keys ~= 1 or #st.pre > 0 then
         return nil
       end
       local k = st.keys[1]
@@ -449,18 +452,24 @@ function M.plan(cx, where, using)
       if not rx then
         return nil
       end
+      -- A UNIQUE index on the column alone first, then any whose first term it is (a hash
+      -- one: alone).
+      local found
       for _, ix in ipairs(sc.store.idx) do
         if
-          ix.map
-          and not ix.where
-          and #ix.cols == 1
+          not ix.where
+          and (not sc.indexed_by or ix == sc.indexed_by)
           and ix.cols[1] == rx.cid
           and (ix.keyfns[1] or false) == k.keyfn
+          and (#ix.cols == 1 or ix.list)
         then
-          return ix
+          if ix.map and #ix.cols == 1 then
+            return ix
+          end
+          found = found or ix
         end
       end
-      return nil
+      return found
     end
 
     return function()
@@ -584,9 +593,31 @@ function M.plan(cx, where, using)
           end
           if ix then
             local v = (apply(keys[1].aff, keys[1].l(l), NULL))
-            local r = v ~= NULL and ix.map[T.tuple_key({ v }, 1, ix.keyfns)] or nil
-            if r and try(r) then
-              found = true
+            if v == NULL then
+              found = false -- nothing equals NULL
+            elseif ix.map and #ix.cols == 1 then
+              local r = ix.map[T.tuple_key({ v }, 1, ix.keyfns)]
+              if r and try(r) then
+                found = true
+              end
+            elseif ix.buckets then
+              for _, r in ipairs(index.find(sc.store, ix, { v })) do
+                found = try(r) or found
+              end
+            else
+              -- An ordered index's rows of one first value: in the table's order when
+              -- it is alone, else by the next terms: put in the table's order.
+              local list, lo, hi = index.scan(sc.store, ix, { v })
+              local rs = {}
+              for i = lo, hi do
+                rs[#rs + 1] = list[i]
+              end
+              if #ix.cols > 1 then
+                index.table_order(sc.store, rs)
+              end
+              for _, r in ipairs(rs) do
+                found = try(r) or found
+              end
             end
           else
             local cands

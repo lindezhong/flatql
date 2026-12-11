@@ -31,15 +31,11 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# INDEXED BY: not yet
-skipif flatql
 query rowsort
 SELECT x,y FROM t1 INDEXED BY t1xy
 ----
 'alpha','gamma'
 
-# INDEXED BY: not yet
-skipif flatql
 query rowsort
 SELECT x,y,z FROM t1 NOT INDEXED
 ----
@@ -79,14 +75,14 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# INDEXED BY: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 query rowsort
 SELECT x,y FROM t1 INDEXED BY t1xy
 ----
 'alpha','gamma'
 
-# INDEXED BY: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 query rowsort
 SELECT x,y,z FROM t1 NOT INDEXED

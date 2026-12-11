@@ -218,6 +218,18 @@ function M.parse(sql, file)
     return t.value, t.quoted, t
   end
 
+  -- INDEXED BY name | NOT INDEXED after a table (parse.y indexed_opt), into t.
+  local function indexed(t)
+    if accept_kw("INDEXED") then
+      expect_kw("BY")
+      t.indexed_by = name()
+    elseif is_kw("NOT") and is_kw("INDEXED", 1) then
+      expect_kw("NOT")
+      expect_kw("INDEXED")
+      t.not_indexed = true
+    end
+  end
+
   -- [schema.]name
   local function qualified()
     local a = name(true)
@@ -737,10 +749,8 @@ function M.parse(sql, file)
       elseif is_name(0, true) and not JOIN_KW[peek().value] then
         alias = name(true)
       end
-      if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
-        later(peek(), "INDEXED BY", 3)
-      end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
+      indexed(item)
       local t = peek()
       if accept_kw("ON") then
         item.on = parse_expr()
@@ -1115,9 +1125,7 @@ function M.parse(sql, file)
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
-    if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
-      later(peek(), "INDEXED BY", 3)
-    end
+    indexed(s)
     expect_kw("SET")
     s.set = set_list()
     if accept_kw("FROM") then
@@ -1141,9 +1149,7 @@ function M.parse(sql, file)
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
-    if is_kw("INDEXED") or (is_kw("NOT") and is_kw("INDEXED", 1)) then
-      later(peek(), "INDEXED BY", 3)
-    end
+    indexed(s)
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
