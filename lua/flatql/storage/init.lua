@@ -671,7 +671,6 @@ function M.altered(store, def, map, value, op, file)
   end
   new.def, new.idx, new.ord, new.ord_last, new.check_order_of = def, {}, nil, nil, nil
   new.maxid, new.keep = nil, nil
-  new.altered = op ~= nil or nil -- its document changed: written whatever the rows
   if file then
     new.file, new.new, new.source = file, true, nil
   end
@@ -711,6 +710,7 @@ function M.altered(store, def, map, value, op, file)
       op.literal = literal(new, value)
     end
     local ok, err = pcall(fmt.alter, doc, op)
+    new.altered = ok and err ~= false or nil -- written at the commit whatever the rows
     if not ok then
       if E.is(err) then
         error(err, 0)

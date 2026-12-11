@@ -221,7 +221,7 @@ exactly; flatql then edits it:
 | `prepare_append(doc)` | what the file needs before a record is appended (a separator, a line ending) |
 | `new_field(doc, rec, key, text, kind, data)` | a value for a key a record lacks: the parts to insert and the field |
 | `new_document(columns, ctx)` | an empty document, for `CREATE TABLE ... USING` |
-| `alter(doc, op)` | optional, for `ALTER TABLE`: `op` is `{ op = "rename", old, new }`; change every record's key (codec/cst.lua's `rename_key` does most of it) |
+| `alter(doc, op)` | optional, for `ALTER TABLE`: `op` is `{ op = "rename", old, new }`, `{ op = "drop", name }` or `{ op = "add", name, literal }` (the `DEFAULT`'s); change every record (codec/cst.lua's `rename_key` and `drop_key` do most of it); return `false` when the text stays as it is |
 
 `nonfinite = "literal"` gets NaN and infinities as `nonfinite` (`"nan"`, `"inf"`,
 `"-inf"`), `"text"` writes them as text; without it they cannot be written. `nested =

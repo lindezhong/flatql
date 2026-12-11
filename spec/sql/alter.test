@@ -227,3 +227,161 @@ statement error
 SELECT * FROM u2
 ----
 no such table: u2
+
+# ADD COLUMN: at the end; the rows have its DEFAULT.
+statement ok
+CREATE TABLE f (a)
+
+statement ok
+ALTER TABLE f ADD COLUMN b NOT NULL
+
+statement ok
+ALTER TABLE f ADD c DEFAULT (random())
+
+statement ok
+INSERT INTO f (a, b) VALUES (1, 2)
+
+statement error
+ALTER TABLE f ADD COLUMN d NOT NULL
+----
+Cannot add a NOT NULL column with default value NULL
+
+statement error
+ALTER TABLE f ADD COLUMN d NOT NULL DEFAULT NULL
+----
+Cannot add a NOT NULL column with default value NULL
+
+statement error
+ALTER TABLE f ADD COLUMN d DEFAULT (1 + 2)
+----
+Cannot add a column with non-constant default
+
+statement error
+ALTER TABLE f ADD COLUMN d DEFAULT CURRENT_TIME
+----
+Cannot add a column with non-constant default
+
+statement error
+ALTER TABLE f ADD COLUMN d DEFAULT 5 CHECK (d > 7)
+----
+CHECK constraint failed
+
+statement error
+ALTER TABLE f ADD COLUMN d PRIMARY KEY
+----
+Cannot add a PRIMARY KEY column
+
+statement error
+ALTER TABLE f ADD COLUMN d UNIQUE
+----
+Cannot add a UNIQUE column
+
+statement error
+ALTER TABLE f ADD COLUMN A
+----
+duplicate column name: A
+
+statement error
+ALTER TABLE f ADD COLUMN d COLLATE nosuch
+----
+no such collation sequence: nosuch
+
+statement error
+ALTER TABLE v ADD COLUMN d
+----
+Cannot add a column to a view
+
+statement ok
+ALTER TABLE f ADD COLUMN d NOT NULL DEFAULT -3 CHECK (d < 0)
+
+statement ok
+ALTER TABLE f ADD COLUMN e TEXT DEFAULT 'x' COLLATE NOCASE
+
+query
+SELECT a, b, d, e, e = 'X' FROM f
+----
+1,2,-3,'x',1
+
+statement error
+INSERT INTO f (a, b, d) VALUES (2, 2, 1)
+----
+CHECK constraint failed: d < 0
+
+# DROP COLUMN: its own CHECKs go with it.
+statement ok
+CREATE TABLE g (id PRIMARY KEY, u UNIQUE, c, x, w CHECK (w > 0), CHECK (c > 0))
+
+statement ok
+CREATE INDEX gi ON g (x)
+
+statement ok
+INSERT INTO g VALUES (1, 2, 3, 4, 5)
+
+statement error
+ALTER TABLE g DROP COLUMN id
+----
+cannot drop PRIMARY KEY column: "id"
+
+statement error
+ALTER TABLE g DROP COLUMN u
+----
+cannot drop UNIQUE column: "u"
+
+statement error
+ALTER TABLE g DROP COLUMN x
+----
+error in index gi after drop column: no such column: x
+
+statement error
+ALTER TABLE g DROP COLUMN zz
+----
+no such column: "zz"
+
+statement error
+ALTER TABLE g DROP COLUMN c
+----
+error in table g after drop column: no such column: c
+
+statement ok
+ALTER TABLE g DROP COLUMN w
+
+query
+SELECT * FROM g
+----
+1,2,3,4
+
+statement ok
+INSERT INTO g VALUES (2, 3, 4, 5)
+
+statement ok
+CREATE VIEW gv AS SELECT x FROM g
+
+statement ok
+DROP INDEX gi
+
+statement error
+ALTER TABLE g DROP x
+----
+error in view gv after drop column: no such column: x
+
+statement ok
+CREATE TABLE one (a)
+
+statement error
+ALTER TABLE one DROP COLUMN a
+----
+cannot drop column "a": no other columns exist
+
+statement error
+ALTER TABLE v DROP COLUMN a
+----
+cannot drop column from view "v"
+
+onlyif flatql
+query
+SELECT name, cid FROM flatql.columns WHERE tbl_name = 'g' ORDER BY cid
+----
+'id',0
+'u',1
+'c',2
+'x',3

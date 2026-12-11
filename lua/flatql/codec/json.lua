@@ -555,8 +555,11 @@ end
 
 ---ALTER TABLE's change to the keys of every record: op { op = "rename", old, new }, {
 ---op = "drop", name } or { op = "add", name } (nothing: a missing key reads as the
----column's DEFAULT).
+---column's DEFAULT). Returns false when the text does not change.
 function M.alter(doc, op)
+  if op.op == "add" then
+    return false
+  end
   if op.op == "rename" then
     cst.rename_key(doc, op.old, op.new, function(_, name)
       return M.quote(name)

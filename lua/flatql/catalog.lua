@@ -65,6 +65,7 @@ M.SYSTEM = {
     { "name", "TEXT" }, -- CONSTRAINT name, NULL without one
     { "type", "TEXT" }, -- c (CHECK)
     { "sql", "TEXT" }, -- the expression's text
+    { "cid", "INTEGER" }, -- the column a column's CHECK is written on, NULL for a table's
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -335,7 +336,13 @@ function Catalog:add_table(schema, s, format)
     index("u", u.columns, u.conflict)
   end
   for _, c in ipairs(s.checks or {}) do
-    r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql }
+    local owner = NULL ---@type any
+    for i, col in ipairs(s.columns) do
+      if col == c.column then
+        owner = i - 1
+      end
+    end
+    r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql, owner }
   end
   return undo
 end
@@ -477,6 +484,19 @@ function Catalog:update(fn)
         list[i] = r
       end
     end
+  end
+  return undo
+end
+
+---Add rows to the tables' system tables (ALTER TABLE): { { table name, row }... };
+---returns the undo.
+---@param rows table[]
+---@return fun() undo
+function Catalog:insert_rows(rows)
+  local undo = self:snapshot()
+  for _, x in ipairs(rows) do
+    local list = self.rows[x[1]]
+    list[#list + 1] = x[2]
   end
   return undo
 end
@@ -755,7 +775,11 @@ function Catalog:def(schema, name)
   local checks = {}
   for _, row in ipairs(self.rows.constraints) do
     if matches(row, schema, lname) and row[4] == "c" then
-      checks[#checks + 1] = { name = row[3] ~= NULL and row[3] or nil, sql = tostring(row[5]) }
+      checks[#checks + 1] = {
+        name = row[3] ~= NULL and row[3] or nil,
+        sql = tostring(row[5]),
+        cid = type(row[6]) == "number" and row[6] + 1 or nil, -- a column's (1-based)
+      }
     end
   end
   local columns, pk = {}, {}
@@ -965,16 +989,26 @@ function M.create_sql(def)
     if c.collation then
       t[#t + 1] = "COLLATE " .. c.collation
     end
+    for _, ck in ipairs(def.checks or {}) do
+      if ck.cid == cid then
+        t[#t + 1] = (ck.name and ("CONSTRAINT " .. quote_name(ck.name) .. " ") or "")
+          .. "CHECK ("
+          .. ck.sql
+          .. ")"
+      end
+    end
     parts[#parts + 1] = table.concat(t, " ")
   end
   for _, t in ipairs(tables) do
     parts[#parts + 1] = t
   end
   for _, c in ipairs(def.checks or {}) do
-    parts[#parts + 1] = (c.name and ("CONSTRAINT " .. quote_name(c.name) .. " ") or "")
-      .. "CHECK ("
-      .. c.sql
-      .. ")"
+    if not c.cid then -- a column's is on its column
+      parts[#parts + 1] = (c.name and ("CONSTRAINT " .. quote_name(c.name) .. " ") or "")
+        .. "CHECK ("
+        .. c.sql
+        .. ")"
+    end
   end
   local temp = def.schema == "temp"
   local sql = ("CREATE %sTABLE %s%s (%s)"):format(

@@ -380,9 +380,189 @@ local function rename_column(session, s)
   return 0
 end
 
+-- A DEFAULT ALTER TABLE can give the rows a table has (alter.c sqlite3AlterFinishAddColumn
+-- takes what sqlite3ValueFromExpr can read): a literal, signed or in parentheses, TRUE,
+-- FALSE.
+local CURRENT = { current_time = true, current_date = true, current_timestamp = true }
+local function plain_default(e)
+  if e.kind == "literal" then
+    return not (e.bare and CURRENT[lower(tostring(e.value))])
+  elseif e.kind == "unary" and (e.op == "-" or e.op == "+") then
+    return e.expr.kind == "literal"
+  elseif e.kind == "column" and not e.table and not e.quoted then
+    local l = lower(e.name)
+    return l == "true" or l == "false"
+  end
+  return false
+end
+
+-- ADD [COLUMN] (alter.c sqlite3AlterFinishAddColumn): at the end of the table; the rows
+-- have its DEFAULT, written to a CSV file's lines, implied in JSON and YAML (a missing key
+-- reads as it).
+local function add_column(session, s)
+  local dbs = session.dbs
+  local schema, def, st, d, sc = target(session, s)
+  local c = s.def
+  if def.by_name[lower(c.name)] then
+    E.raise("ERROR", "duplicate column name: %s", c.name)
+  elseif s.primary_key then
+    E.raise("ERROR", "Cannot add a PRIMARY KEY column")
+  elseif #s.unique > 0 then
+    E.raise("ERROR", "Cannot add a UNIQUE column")
+  end
+  if c.collate then
+    session.realm:collation(c.collate)
+  end
+  if c.default then
+    local cx = planner.context(session, nil, null_param)
+    cx.default_of = c.name
+    planner.compile(c.default, cx) -- constant, as CREATE TABLE's
+  end
+  local rows = st and st.rows or {}
+  if #rows > 0 then
+    local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
+    if c.notnull and null_default then
+      E.raise("ERROR", "Cannot add a NOT NULL column with default value NULL")
+    elseif c.default and not plain_default(c.default) then
+      E.raise("ERROR", "Cannot add a column with non-constant default")
+    end
+  end
+  local cid = #def.columns
+  local add = {
+    {
+      "columns",
+      {
+        sc,
+        def.name,
+        cid,
+        c.name,
+        c.type or NULL,
+        c.notnull,
+        c.default_sql or NULL,
+        0,
+        c.collate or NULL,
+        false,
+        c.notnull_conflict or NULL,
+      },
+    },
+  }
+  for _, k in ipairs(s.checks) do
+    add[#add + 1] = { "constraints", { sc, def.name, k.name or NULL, "c", k.sql, cid } }
+  end
+  session.journal:push(d.catalog:insert_rows(add))
+  local ndef = assert(d.catalog:def(sc, def.name))
+  if #s.checks > 0 then
+    planner.checks(session, ndef, s.checks) -- names the table's columns only
+  end
+  if st then
+    local value = planner.default_value(session, ndef, cid + 1)
+    local map = identity(def)
+    map[cid + 1] = false
+    local nst = storage.altered(st, ndef, map, value, { op = "add", name = c.name })
+    -- The rows as they are must pass its CHECKs (no name in the message, as SQLite's).
+    local checks = planner.checks(session, ndef)
+    if checks then
+      for _, row in ipairs(nst.rows) do
+        if checks(row, true) then
+          E.raise("CONSTRAINT", "CHECK constraint failed")
+        end
+      end
+    end
+    session.journal:push(dbs:replace_store(schema, def.name, nst))
+  end
+  return 0
+end
+
+-- DROP [COLUMN] (alter.c sqlite3AlterDropColumn): not a PRIMARY KEY's, a UNIQUE's or the
+-- last; its own CHECKs go with it; anything else that names it fails the statement.
+local function drop_column(session, s)
+  local dbs = session.dbs
+  local schema, def, st, d, sc = target(session, s)
+  local cid = def.by_name[lower(s.column)]
+  if not cid then
+    E.raise("ERROR", 'no such column: "%s"', s.column)
+  end
+  local col = def.columns[cid]
+  if col.pk > 0 then
+    E.raise("ERROR", 'cannot drop PRIMARY KEY column: "%s"', col.name)
+  end
+  for _, ix in ipairs(def.indexes) do
+    if ix.origin == "u" and #ix.cols == 1 and ix.cols[1] == cid then
+      E.raise("ERROR", 'cannot drop UNIQUE column: "%s"', col.name)
+    end
+  end
+  if #def.columns == 1 then
+    E.raise("ERROR", 'cannot drop column "%s": no other columns exist', col.name)
+  end
+  -- What names it by number: an index's term, a table UNIQUE of several columns.
+  for _, ix in ipairs(def.indexes) do
+    for _, k in ipairs(ix.cols) do
+      if k == cid then
+        E.raise(
+          "ERROR",
+          "error in %s %s after drop column: no such column: %s",
+          ix.origin == "c" and "index" or "table",
+          ix.origin == "c" and ix.name or def.name,
+          col.name
+        )
+      end
+    end
+  end
+  for _, x in ipairs(texts_of(session, d, sc, def.name)) do
+    local ok, err = pcall(plan_text, session, x, def)
+    if not ok then
+      E.raise("ERROR", "error in %s %s: %s", WHAT[x.kind], x.name, message(err))
+    end
+  end
+  local lt, c0 = lower(def.name), cid - 1
+  local function mine(row)
+    return row[1] == sc and lower(row[2]) == lt
+  end
+  session.journal:push(d.catalog:remove_rows(function(t, row)
+    if not mine(row) then
+      return true
+    elseif t == "columns" then
+      return row[3] ~= c0
+    elseif t == "constraints" then
+      return row[6] ~= c0
+    end
+    return true
+  end))
+  session.journal:push(d.catalog:update(function(t, row)
+    if not mine(row) then
+      return nil
+    end
+    local at = (t == "columns" and 3)
+      or ((t == "index_columns") and 5)
+      or (t == "constraints" and 6)
+    if at and type(row[at]) == "number" and row[at] > c0 then
+      local r = copy(row)
+      r[at] = row[at] - 1
+      return r
+    end
+  end))
+  local ndef = assert(d.catalog:def(sc, def.name))
+  check_texts(session, d, sc, ndef, "drop column")
+  if st then
+    local map = {}
+    for k = 1, #def.columns do
+      if k ~= cid then
+        map[#map + 1] = k
+      end
+    end
+    local op = { op = "drop", name = col.name }
+    session.journal:push(
+      dbs:replace_store(schema, def.name, storage.altered(st, ndef, map, nil, op))
+    )
+  end
+  return 0
+end
+
 local ACTIONS = {
   rename_table = rename_table,
   rename_column = rename_column,
+  add_column = add_column,
+  drop_column = drop_column,
 }
 
 ---Run an ALTER TABLE statement; returns its changes (0).

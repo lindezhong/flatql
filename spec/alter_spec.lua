@@ -135,6 +135,61 @@ for _, backend in ipairs(backends) do
       end
     )
 
+    it("drops a column's field from every record, separators as they were", function()
+      write(
+        p("j.json"),
+        '[\n  {"id": 1, "a": "x", "b": 2},\n  {"id": 2,\n   "b": 3, "a": "y",},\n  {"a": "z"}\n]\n'
+      )
+      write(p("c.csv"), 'id,a,b\r\n1,x,2\r\n2,"y,1",3\r\n')
+      write(
+        p("y.yaml"),
+        "- id: 1   # first\n  a: x\n  b: 2\n- {id: 2, a: y, b: 3}\n- a: z\n-\n  a: v\n  b: 9\n"
+      )
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE j (id INTEGER, a TEXT, b INTEGER)"))
+      assert(db:exec("CREATE TABLE c (id INTEGER, a TEXT, b INTEGER) USING csv"))
+      assert(db:exec("CREATE TABLE y (id INTEGER, a TEXT, b INTEGER) USING yaml"))
+      assert(db:exec("ALTER TABLE j DROP COLUMN a; ALTER TABLE c DROP a; ALTER TABLE y DROP a"))
+      assert.are.equal(
+        '[\n  {"id": 1, "b": 2},\n  {"id": 2,\n   "b": 3,},\n  {}\n]\n',
+        read(p("j.json"))
+      )
+      assert.are.equal("id,b\r\n1,2\r\n2,3\r\n", read(p("c.csv")))
+      assert.are.equal(
+        "- id: 1   # first\n  b: 2\n- {id: 2, b: 3}\n- {}\n-\n  b: 9\n",
+        read(p("y.yaml"))
+      )
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same({ "1|2", "2|3", "NULL|NULL" }, all(other, "SELECT * FROM j"))
+      assert.are.same({ "1|2", "2|3", "NULL|NULL", "NULL|9" }, all(other, "SELECT * FROM y"))
+      -- A record left with no key takes new ones as any.
+      assert(other:exec("UPDATE y SET b = 1 WHERE b IS NULL"))
+      assert.are.equal(
+        "- id: 1   # first\n  b: 2\n- {id: 2, b: 3}\n- {b: 1}\n-\n  b: 9\n",
+        read(p("y.yaml"))
+      )
+    end)
+
+    it("adds a column: a CSV line gets its DEFAULT, JSON and YAML stay as they are", function()
+      write(p("j.json"), '[\n  {"id": 1}\n]\n')
+      write(p("c.csv"), "id\r\n1\r\n2\r\n")
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE j (id INTEGER); CREATE TABLE c (id INTEGER) USING csv"))
+      assert(db:exec("ALTER TABLE j ADD COLUMN n INTEGER DEFAULT 7"))
+      assert(db:exec("ALTER TABLE c ADD COLUMN \"n m\" TEXT DEFAULT 'q,r'"))
+      assert(db:exec("ALTER TABLE c ADD COLUMN z"))
+      assert.are.equal('[\n  {"id": 1}\n]\n', read(p("j.json")))
+      assert.are.equal('id,n m,z\r\n1,"q,r",\r\n2,"q,r",\r\n', read(p("c.csv")))
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same({ "1|7" }, all(other, "SELECT * FROM j"))
+      assert.are.same({ "1|q,r|NULL", "2|q,r|NULL" }, all(other, "SELECT * FROM c"))
+      -- Undone with the transaction, the rows written meanwhile too.
+      assert(db:exec("BEGIN; INSERT INTO c (id) VALUES (3); ALTER TABLE c DROP COLUMN z"))
+      assert(db:exec("ROLLBACK"))
+      assert.are.equal('id,n m,z\r\n1,"q,r",\r\n2,"q,r",\r\n', read(p("c.csv")))
+      assert.are.same({ "1|q,r|NULL", "2|q,r|NULL" }, all(db, "SELECT * FROM c"))
+    end)
+
     it("gives a table without a file none when it is renamed", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE TABLE e (a); ALTER TABLE e RENAME TO f"))

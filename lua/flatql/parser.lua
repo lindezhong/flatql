@@ -1321,6 +1321,7 @@ function M.parse(sql, file)
         c.collate = name(true)
       elseif is_kw("CHECK") then
         check_constraint(s, ccname)
+        s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
       elseif is_kw("REFERENCES") then
         later(t, "foreign keys", 3)
       elseif is_kw("GENERATED") or is_kw("AS") then

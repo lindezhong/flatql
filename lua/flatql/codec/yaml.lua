@@ -1163,6 +1163,9 @@ end
 ---first key goes: the next key moves up to its "- " line; an item left with no key is
 ---{}.
 function M.alter(doc, op)
+  if op.op == "add" then
+    return false -- a missing key reads as the column's DEFAULT
+  end
   if op.op == "rename" then
     cst.rename_key(doc, op.old, op.new, function(rec, name)
       if rec.flow and name:find("[,%[%]{}]") then

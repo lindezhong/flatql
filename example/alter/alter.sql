@@ -35,3 +35,29 @@ CREATE VIEW per_who AS SELECT who, n FROM (SELECT who, count(*) AS n FROM sales 
 
 ALTER TABLE sales RENAME COLUMN who TO customer;
 -- error: error in view per_who after rename: no such column: who
+
+-- A new column: the rows have its DEFAULT (a JSON file is left as it is: a missing key
+-- reads as the DEFAULT; a CSV file's lines get the field).
+ALTER TABLE sales ADD COLUMN status TEXT NOT NULL DEFAULT 'open';
+
+SELECT id, total, status FROM sales;
+-- id | total | status
+-- 1  | 120   | open
+-- 2  | 40    | open
+-- 3  | 300   | open
+
+-- A column goes from every record; one a view or an index names cannot.
+ALTER TABLE sales DROP COLUMN who;
+-- error: error in view per_who after drop column: no such column: who
+
+DROP VIEW per_who;
+
+DROP INDEX orders_who;
+
+ALTER TABLE sales DROP COLUMN who;
+
+SELECT * FROM sales;
+-- id | total | status
+-- 1  | 120   | open
+-- 2  | 40    | open
+-- 3  | 300   | open

@@ -503,6 +503,11 @@ function M.validate(self)
     elseif row[5] == NULL or not pcall(parser.parse, "SELECT " .. tostring(row[5])) then
       fail("constraints", row, "the CHECK %s of %s does not parse", tostring(row[5]), row[2])
     end
+    local t = tables[row[1] .. "\0" .. lower(row[2])]
+    local cid = row[6]
+    if cid ~= nil and cid ~= NULL and (type(cid) ~= "number" or cid < 0 or cid >= #t.cids) then
+      fail("constraints", row, "the CHECK %s has no column %s of its table", row[5], tostring(cid))
+    end
   end
 end
 

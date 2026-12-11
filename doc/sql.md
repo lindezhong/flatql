@@ -27,6 +27,8 @@ REINDEX [[db.]name]
 
 ALTER TABLE [db.]table RENAME TO name
 ALTER TABLE [db.]table RENAME [COLUMN] column TO name
+ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
+ALTER TABLE [db.]table DROP [COLUMN] column
 
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   VALUES (...), (...) | SELECT ... | DEFAULT VALUES
@@ -218,6 +220,8 @@ first rows in the table's order.
 ```sql
 ALTER TABLE orders RENAME COLUMN amount TO total;
 ALTER TABLE orders RENAME TO sales;
+ALTER TABLE sales ADD COLUMN status TEXT NOT NULL DEFAULT 'open';
+ALTER TABLE sales DROP COLUMN note;
 ```
 
 `ALTER TABLE` changes a declared table, its data file and the SQL that names it in one
@@ -234,6 +238,18 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   table (`FROM t`, `t.a`, `t.*`, `x IN t`, not an alias) it is rewritten. The name may not
   be another table's, view's or index's, nor a file's of the database (`there is already
   another table or index with this name: x`), nor start with `sqlite_`.
+- `ADD [COLUMN]`: a column at the end, with a column's constraints but `PRIMARY KEY` and
+  `UNIQUE` (`Cannot add a UNIQUE column`). Existing rows take its `DEFAULT`: a CSV file's
+  lines get a field, a JSON or YAML file is left as it is (a missing key reads as the
+  `DEFAULT`). On a table with rows the `DEFAULT` must be a value (a literal, signed or in
+  parentheses: `Cannot add a column with non-constant default`), not `NULL` with `NOT
+  NULL` (`Cannot add a NOT NULL column with default value NULL`), and pass its `CHECK`s
+  (`CHECK constraint failed`).
+- `DROP [COLUMN]`: every record loses its field (a CSV file its header's name and each
+  line's field), and the column its own `CHECK`s. Not a `PRIMARY KEY`'s or a single-column
+  `UNIQUE`'s column (`cannot drop UNIQUE column: "u"`), nor the last one; a column an
+  index, a table constraint, a `CHECK` or a view names fails (`error in index i after drop
+  column: no such column: x`).
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
   such column: x`), as does one the change would break (`error in view v after rename:
   ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.
@@ -241,8 +257,8 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   file cannot be altered; nor can the one table of a [database of one
   file](databases.md#one-file) be renamed.
 - A format of an extension takes part through its `alter` hook
-  ([Extensions](extensions.md#file-formats)); without one, renaming a column of its
-  table fails with `UNSUPPORTED`.
+  ([Extensions](extensions.md#file-formats)); without one, renaming, adding or dropping a
+  column of its table fails with `UNSUPPORTED`.
 
 ### Subqueries
 
@@ -548,6 +564,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 ## Not yet
 
 Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `WITHIN GROUP`, `SET (a, b) =
-(...)`, `ALTER TABLE`'s `ADD` / `DROP COLUMN` and constraint forms and bitwise operators
+(...)`, `ALTER TABLE`'s constraint forms (`ADD CHECK`, `SET NOT NULL`...) and bitwise operators
 are recognized and refused with `UNSUPPORTED`, the message naming the phase that brings
 them.

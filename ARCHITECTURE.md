@@ -48,6 +48,7 @@ unless the [Status](#status) table says so.
 | Queries through indexes: `=`, `IN`, `IS`, ranges, ORDER BY, min / max, joins, `INDEXED BY` | P3b | done |
 | `ON CONFLICT` on `PRIMARY KEY`, `UNIQUE`, `NOT NULL` constraints | P3b | done |
 | `ALTER TABLE ... RENAME TO`, `RENAME COLUMN` (`alter.lua`: views, CHECKs, index expressions rewritten; the data file's keys and name) | P3b | done |
+| `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` (a CSV line's field, a record's key) | P3b | done |
 | ALTER TABLE's other forms, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
@@ -400,9 +401,11 @@ column), and of that text's own tree, are replaced from the end, quoted when the
 Then every text is planned again, a failure failing the statement. The data moves by
 `storage.altered`: a new store over a copy of the document, edited by the format's
 `alter` hook (a key renamed in every record, a CSV header written again), the rows
-remapped to it, so changes not yet written go out at the commit as any; the old store is
-the undo. `RENAME TO` puts the new store under the new name (`Dbs:rename_store`): its
-file is written at the new path and the old one removed in the same commit.
+remapped to it (`ADD COLUMN`'s rows take its DEFAULT, `DROP COLUMN`'s lose a column and
+the columns after it renumber in the catalog), so changes not yet written go out at the
+commit as any; the old store is the undo. `RENAME TO` puts the new store under the new
+name (`Dbs:rename_store`): its file is written at the new path and the old one removed in
+the same commit.
 
 ## Values
 
