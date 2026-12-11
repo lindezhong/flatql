@@ -12,13 +12,9 @@ statement ok
 WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<1000)
   INSERT INTO t1 SELECT n, n FROM c
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1a ON t1(a)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1b ON t1(b)
 

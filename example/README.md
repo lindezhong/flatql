@@ -33,7 +33,7 @@ with the phase that brings it.
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
 | [functions](functions/) | the built-in functions and aggregates | 1 |
-| [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list` | 1 |
+| [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX` | 1, 3b |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |

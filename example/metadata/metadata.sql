@@ -33,6 +33,24 @@ SELECT index_name, seqno, name, coll FROM flatql.index_columns WHERE tbl_name = 
 -- flatql_autoindex_tasks_2 | 0     | owner | NOCASE
 -- flatql_autoindex_tasks_2 | 1     | title | BINARY
 
+-- CREATE INDEX adds rows of its own (origin c): an ordered index by default, here on an
+-- expression, and a partial one.
+
+CREATE INDEX tasks_title ON tasks (lower(title));
+CREATE INDEX tasks_open ON tasks USING hash (owner) WHERE NOT done;
+
+SELECT name, "unique", origin, type, where_sql FROM flatql.indexes
+WHERE tbl_name = 'tasks' AND origin = 'c';
+-- name        | unique | origin | type    | where_sql
+-- tasks_title | false  | c      | ordered | NULL
+-- tasks_open  | false  | c      | hash    | NOT done
+
+SELECT index_name, cid, name, expr FROM flatql.index_columns
+WHERE tbl_name = 'tasks' AND index_name LIKE 'tasks_%';
+-- index_name  | cid | name  | expr
+-- tasks_title | -2  | NULL  | lower(title)
+-- tasks_open  | 2   | owner | NULL
+
 -- table_list is computed: every table, declared or inferred.
 
 SELECT schema, name, type, ncol, format, type_source FROM flatql.table_list

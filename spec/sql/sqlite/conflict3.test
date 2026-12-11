@@ -873,8 +873,6 @@ CREATE TABLE t1(a, b)
 statement ok
 CREATE TABLE log(x)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 

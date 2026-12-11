@@ -20,6 +20,7 @@ local M = {}
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local index = require("flatql.index")
 local commit = require("flatql.commit")
 local meta = require("flatql.meta")
 local storage = require("flatql.storage")
@@ -45,22 +46,6 @@ end
 M.join = join
 
 -- The hash indexes of a definition (design 14.4).
-local function indexes(realm, def)
-  local idx = {}
-  for i, ix in ipairs(def.indexes) do
-    local keyfns, labels = {}, {}
-    for n, cid in ipairs(ix.cols) do
-      local coll = ix.colls[n]
-      if coll and lower(coll) ~= "binary" then
-        keyfns[n] = realm:collation(coll).key
-      end
-      labels[n] = def.name .. "." .. def.columns[cid].name
-    end
-    idx[i] = { cols = ix.cols, keyfns = keyfns, map = {}, label = table.concat(labels, ", ") }
-  end
-  return idx
-end
-
 local function base(self)
   return setmetatable({
     realm = self.realm,
@@ -390,6 +375,60 @@ function M.validate(self)
       end
     end
   end
+  local index_names = {}
+  for _, row in ipairs(r.indexes) do
+    local name = row[4]
+    if type(name) ~= "string" then
+      fail("indexes", row, "an index needs its name")
+    end
+    local key = row[1] .. "\0" .. lower(name)
+    if index_names[key] then
+      fail("indexes", row, "index %s is recorded twice", name)
+    elseif row[6] ~= "pk" and row[6] ~= "u" and row[6] ~= "c" then
+      fail("indexes", row, "the origin of index %s is pk, u or c, not %s", name, tostring(row[6]))
+    elseif row[9] ~= NULL and not pcall(parser.parse, "SELECT " .. tostring(row[9])) then
+      fail("indexes", row, "the WHERE %s of index %s does not parse", tostring(row[9]), name)
+    elseif row[8] ~= NULL and row[8] ~= "hash" and row[8] ~= "ordered" then
+      fail(
+        "indexes",
+        row,
+        "the type of index %s is hash or ordered, not %s",
+        name,
+        tostring(row[8])
+      )
+    end
+    index_names[key] = { table = lower(row[2]), columns = 0 }
+  end
+  for _, row in ipairs(r.index_columns) do
+    local ix = type(row[3]) == "string" and index_names[row[1] .. "\0" .. lower(row[3])]
+    local t = tables[row[1] .. "\0" .. lower(row[2])]
+    if not ix or not t or ix.table ~= lower(row[2]) then
+      fail(
+        "index_columns",
+        row,
+        "a column of an index indexes.json does not record: %s",
+        tostring(row[3])
+      )
+    elseif row[9] ~= NULL then
+      if not pcall(parser.parse, "SELECT " .. tostring(row[9])) then
+        fail("index_columns", row, "the expression %s does not parse", tostring(row[9]))
+      end
+    elseif type(row[5]) ~= "number" or row[5] < 0 or row[5] >= #t.cids then
+      fail("index_columns", row, "index %s has no column %s of its table", row[3], tostring(row[5]))
+    end
+    ---@cast ix -false
+    ix.columns = ix.columns + 1
+  end
+  for key, ix in pairs(index_names) do
+    if ix.columns == 0 then
+      E.raise_at(
+        "CORRUPT",
+        { file = self.sys.index_columns.file },
+        "index %s has no columns in index_columns.json",
+        (key:gsub("^.-%z", ""))
+      )
+    end
+  end
   for _, row in ipairs(r.settings) do
     local check = catalog.SETTINGS[row[1]]
     if not check then
@@ -691,8 +730,19 @@ end
 -- CORRUPT.
 local function with_indexes(self, st, def)
   st.def = def
-  st.idx = indexes(self.realm, def)
-  local ok, err = pcall(M.reindex, st)
+  local realm = self.realm
+  local idx, reused = index.build(realm, def, st.idx, function(text, what)
+    return require("flatql.planner").index_expr({ realm = realm }, def, text, what).f
+  end)
+  st.idx = idx
+  local made = {}
+  for _, ix in ipairs(idx) do
+    if not reused[ix] then
+      made[ix] = true
+    end
+  end
+  st.check_order_of = nil
+  local ok, err = pcall(index.fill, st, made)
   if not ok then
     local msg = E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err)
     E.raise_at("CORRUPT", { file = st.file }, "%s", msg)
@@ -1670,57 +1720,11 @@ function Dbs:invalidate()
   self.stale = false
 end
 
--- Indexes ----------------------------------------------------------------------------
+-- Indexes (index.lua) ----------------------------------------------------------------
 
----The key of a row in an index, nil when a key column is NULL (NULLs are distinct in a
----UNIQUE index, nullinunique.html).
-function M.key(ix, row)
-  local vals = {}
-  for n, cid in ipairs(ix.cols) do
-    local v = row[cid]
-    if v == NULL then
-      return nil
-    end
-    vals[n] = v
-  end
-  return T.tuple_key(vals, #ix.cols, ix.keyfns)
-end
-
----Check that a row fits every index of a store (raises CONSTRAINT), then add it.
-function M.add_keys(st, row)
-  local keys = {}
-  for i, ix in ipairs(st.idx) do
-    local k = M.key(ix, row)
-    if k ~= nil and ix.map[k] ~= nil then
-      E.raise("CONSTRAINT", "UNIQUE constraint failed: %s", ix.label)
-    end
-    keys[i] = k
-  end
-  for i, ix in ipairs(st.idx) do
-    if keys[i] ~= nil then
-      ix.map[keys[i]] = row
-    end
-  end
-end
-
----Remove a row from every index of a store.
-function M.remove_keys(st, row)
-  for _, ix in ipairs(st.idx) do
-    local k = M.key(ix, row)
-    if k ~= nil and ix.map[k] == row then
-      ix.map[k] = nil
-    end
-  end
-end
-
----Rebuild the indexes of a store from its rows.
-function M.reindex(st)
-  for _, ix in ipairs(st.idx) do
-    ix.map = {}
-  end
-  for _, row in ipairs(st.rows) do
-    M.add_keys(st, row)
-  end
-end
+M.key = index.key
+M.add_keys = index.add
+M.remove_keys = index.remove
+M.reindex = index.reindex
 
 return M

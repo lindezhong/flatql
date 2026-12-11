@@ -76,8 +76,6 @@ reset
 statement ok
 CREATE TABLE t1(x TEXT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(x COLLATE nocase)
 

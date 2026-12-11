@@ -140,17 +140,9 @@ SELECT *, '|' FROM t1
 31,'b-value',4.75,'|'
 4,5,99,'|'
 
-# CREATE INDEX: not yet; a UNIQUE column instead of the index below
-skipif flatql
 statement ok
 CREATE TABLE t4(a INT, b INT DEFAULT 1234, c INT DEFAULT -16)
 
-onlyif flatql
-statement ok
-CREATE TABLE t4(a INT UNIQUE, b INT DEFAULT 1234, c INT DEFAULT -16)
-
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t4a ON t4(a)
 

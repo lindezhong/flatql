@@ -18,8 +18,6 @@ CREATE TABLE t1(
 statement ok
 INSERT INTO t1 VALUES('alpha','beta',1)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1xy ON t1(x,y)
 
@@ -64,7 +62,7 @@ skipif flatql
 statement ok
 INSERT INTO t1 VALUES('alpha','beta',1)
 
-# CREATE INDEX: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1xy ON t1(x,y)

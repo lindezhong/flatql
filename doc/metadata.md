@@ -15,18 +15,19 @@ See [example/metadata](../example/metadata/metadata.sql).
 
 ## Stored: `.flatql/`
 
-`CREATE TABLE` and `CREATE VIEW` record a table or view as rows of system tables,
-which are JSON files in a hidden directory: `mydb/.flatql/` for a directory (one for its
-subdirectories too, the `schema` column telling them apart), `.notes.csv.flatql/` beside a
-single file (or the `meta` option's directory), in memory for `:memory:`. `DROP TABLE`
-and `DROP VIEW` remove the rows. They change in the same commit as the data files.
+`CREATE TABLE`, `CREATE VIEW` and `CREATE INDEX` record a table, view or index as rows of
+system tables, which are JSON files in a hidden directory: `mydb/.flatql/` for a directory
+(one for its subdirectories too, the `schema` column telling them apart),
+`.notes.csv.flatql/` beside a single file (or the `meta` option's directory), in memory
+for `:memory:`. `DROP TABLE`, `DROP VIEW` and `DROP INDEX` remove the rows. They change in
+the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
 |---|---|---|
 | `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table` or `view`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`) |
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement` |
-| `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE), `partial`, `type` (`hash`) |
-| `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid`, `name`, `desc`, `coll` |
+| `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, or `ordered`), `where_sql` (a partial index's WHERE) |
+| `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
@@ -72,8 +73,8 @@ opened alone.
 The files are written as any table is: the rows that changed, the rest of the file (your
 comments included) as it was. You may edit them by hand: flatql checks them when it opens
 the database, and an error (`CORRUPT`) names the file and line of anything wrong, e.g. a
-row of `columns.json` for a table `tables.json` does not record, or a view or CHECK whose
-text does not parse.
+row of `columns.json` for a table `tables.json` does not record, an index without
+columns, or a view, CHECK or index expression whose text does not parse.
 
 SQL reads the system tables but does not write them (`DELETE FROM flatql.tables` fails);
 DDL and hand edits change them. Writing them with SQL comes in phase 3.

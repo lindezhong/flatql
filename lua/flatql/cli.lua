@@ -292,6 +292,9 @@ function DOT.schema(S, args)
       local def = u.catalog:def(inner, name)
       if def then
         write(S, catalog.create_sql(def), ";\n")
+        for _, sql in ipairs(catalog.index_sqls(def)) do
+          write(S, sql, ";\n")
+        end
       else
         local _, d, st = db.dbs:find(schema, name)
         local copy = declaration(d, schema, nil, st.fmt and st.fmt.name)
@@ -556,6 +559,14 @@ local function save_table(target, def, st)
     cols[i] = c.name
   end
   insert_all(target, nil, def.name, cols, st.rows)
+  local copy = {}
+  for k, v in pairs(def) do
+    copy[k] = v
+  end
+  copy.schema = "main"
+  for _, sql in ipairs(catalog.index_sqls(copy)) do
+    assert(target:exec(sql))
+  end
 end
 
 function DOT.save(S, args)

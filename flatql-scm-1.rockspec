@@ -136,6 +136,7 @@ build = {
     ["flatql.functions.unlikely"] = "lua/flatql/functions/unlikely.lua",
     ["flatql.functions.upper"] = "lua/flatql/functions/upper.lua",
     ["flatql.functions.zeroblob"] = "lua/flatql/functions/zeroblob.lua",
+    ["flatql.index"] = "lua/flatql/index.lua",
     ["flatql.join"] = "lua/flatql/join.lua",
     ["flatql.json"] = "lua/flatql/json.lua",
     ["flatql.jsonvalue"] = "lua/flatql/jsonvalue.lua",

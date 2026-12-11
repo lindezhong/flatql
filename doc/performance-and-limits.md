@@ -39,6 +39,11 @@ takes about twice as long:
 - **A commit to several databases** (`ATTACH`) costs each database's commit plus a
   super-journal: an UPDATE of one row in each of two 1k-row json tables commits in 7 to
   10 ms.
+- **Indexes** are made when a table is first read (an ordered index sorts its rows: about
+  as long as an `ORDER BY` of them) and kept in memory, a few dozen bytes a row each;
+  every write updates them. Queries look rows up through a `PRIMARY KEY` or `UNIQUE`
+  column compared with `=`; `CREATE INDEX`'s indexes are kept but not yet used to find
+  rows.
 - **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
   `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
   new SQL text each time.
@@ -122,7 +127,7 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 | memory | the tables a handle has used, about 3 to 7 times their files' size (read only; more once written to); LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
-| SQL | no `CREATE INDEX` nor `ALTER TABLE` yet ([SQL](sql.md#not-yet)) |
+| SQL | no `ALTER TABLE` yet ([SQL](sql.md#not-yet)) |
 | attached databases | 10 per handle |
 
 ## Checked against SQLite

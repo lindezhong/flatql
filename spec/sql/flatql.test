@@ -261,8 +261,8 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'extension_status','virtual',6
 'extension_update_paths','virtual',5
 'extensions','table',2
-'index_columns','table',8
-'indexes','table',8
+'index_columns','table',9
+'indexes','table',9
 'settings','table',2
 'table_list','virtual',8
 'tables','table',6

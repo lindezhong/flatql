@@ -8,13 +8,9 @@
 statement ok
 CREATE TABLE link(aa INT, bb INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX link_f ON link(aa,bb)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX link_t ON link(bb,aa)
 

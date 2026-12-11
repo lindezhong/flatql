@@ -710,29 +710,21 @@ SELECT emp, region, (
 statement ok
 CREATE TABLE t6(a, b, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement error
 CREATE INDEX t6i ON t6(a) WHERE sum(b) OVER ();
 ----
 misuse of window function sum()
 
-# CREATE INDEX: not yet
-skipif flatql
 statement error
 CREATE INDEX t6i ON t6(a) WHERE lead(b) OVER ();
 ----
 misuse of window function lead()
 
-# CREATE INDEX: not yet
-skipif flatql
 statement error
 CREATE INDEX t6i ON t6(sum(b) OVER ());
 ----
 misuse of window function sum()
 
-# CREATE INDEX: not yet
-skipif flatql
 statement error
 CREATE INDEX t6i ON t6(lead(b) OVER ());
 ----
@@ -1262,8 +1254,6 @@ reset
 statement ok
 CREATE TABLE t5(a, b, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t5ab ON t5(a, b)
 
@@ -2021,8 +2011,6 @@ reset
 statement ok
 CREATE TABLE t1 (a)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 
@@ -2683,8 +2671,6 @@ reset
 statement ok
 CREATE TABLE t1(a,b)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1ba ON t1(b,a)
 
@@ -2850,8 +2836,6 @@ CREATE TABLE t1 (a INT, b INT)
 statement ok
 CREATE TABLE t2 (c INT, d INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX idx ON t1(abs(a))
 
@@ -2896,8 +2880,6 @@ DROP TABLE t1
 statement ok
 CREATE TABLE t1(a INT, b INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1x ON t1(a+b)
 
@@ -2917,8 +2899,6 @@ CREATE TABLE t1(a INT, b INT)
 statement ok
 INSERT INTO t1(a,b) VALUES (111,222),(111,223),(118,229)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1a ON t1(a)
 
@@ -2976,8 +2956,6 @@ reset
 statement ok
 CREATE TABLE t1(x INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1x ON t1(likely(x))
 

@@ -5,17 +5,9 @@
 # it says why.
 # Not imported: TCL commands (breakpoint 1, sqlite3 1, sqlite3_db_config 1); 15 statements whose outcome depended on them.
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT, c DEFAULT 0)
 
-onlyif flatql
-statement ok
-CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT, c DEFAULT 0, UNIQUE(b))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1x1 ON t1(b)
 
@@ -75,23 +67,15 @@ DROP TABLE t1
 statement ok
 CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c DEFAULT 0)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1x1 ON t1(a+b)
 
-# the unique index on t1 above (CREATE INDEX: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(7,8) ON CONFLICT(a+b) DO NOTHING
 
-# the unique index on t1 above (CREATE INDEX: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(8,7),(9,6) ON CONFLICT(a+b) DO NOTHING
 
-# the unique index on t1 above (CREATE INDEX: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(a,b) VALUES(8,7),(9,6) ON CONFLICT(a) DO NOTHING;
 ----
@@ -100,16 +84,12 @@ UNIQUE constraint failed: index 't1x1'
 statement ok
 DELETE FROM t1
 
-# DROP INDEX: not yet
-skipif flatql
 statement ok
 DROP INDEX t1x1
 
 statement ok
 DELETE FROM t1
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1x1 ON t1(b) WHERE b>10
 
@@ -119,14 +99,10 @@ DELETE FROM t1
 statement ok
 DELETE FROM t1
 
-# the unique index on t1 above (CREATE INDEX: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(1,2),(3,2),(4,20),(5,20)
        ON CONFLICT(b) WHERE b>10 DO NOTHING
 
-# the unique index on t1 above (CREATE INDEX: not yet)
-skipif flatql
 query
 SELECT *, 'x' FROM t1 ORDER BY b, a
 ----
@@ -222,22 +198,12 @@ skipif flatql
 statement ok
 DROP TABLE t1
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c INT, d INT, e INT)
 
-onlyif flatql
-statement ok
-CREATE TABLE t1(a INTEGER PRIMARY KEY, b INT, c INT, d INT, e INT, UNIQUE(b), UNIQUE(e))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1b ON t1(b)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1e ON t1(e)
 
@@ -286,27 +252,15 @@ SELECT * FROM t1
 statement ok
 DROP TABLE t1
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t1(a INT, b INT, c INT, d INT, e INT)
 
-onlyif flatql
-statement ok
-CREATE TABLE t1(a INT, b INT, c INT, d INT, e INT, UNIQUE(a), UNIQUE(b), UNIQUE(e))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1a ON t1(a)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1b ON t1(b)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1e ON t1(e)
 
@@ -360,17 +314,17 @@ skipif flatql
 statement ok
 CREATE TABLE t1(a INT PRIMARY KEY, b INT, c INT, d INT, e INT) WITHOUT ROWID
 
-# CREATE INDEX: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1a ON t1(a)
 
-# CREATE INDEX: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1b ON t1(b)
 
-# CREATE INDEX: not yet
+# the table t1 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1e ON t1(e)
@@ -445,8 +399,6 @@ DROP TABLE IF EXISTS t0
 statement ok
 CREATE TABLE t0(c0 REAL UNIQUE, c1)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX test800i0 ON t0(0 || c1)
 
@@ -516,8 +468,6 @@ reset
 statement ok
 CREATE TABLE t1(a INT, b INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1x ON t1(b+3)
 

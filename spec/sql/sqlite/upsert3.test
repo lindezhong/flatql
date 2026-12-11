@@ -5,17 +5,9 @@
 # it says why.
 # Not imported: TCL commands (none); 0 statements whose outcome depended on them.
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t1(k int, v text)
 
-onlyif flatql
-statement ok
-CREATE TABLE t1(k int, v text, UNIQUE(k, v))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX x1 ON t1(k, v)
 
@@ -49,17 +41,9 @@ SELECT * FROM t1
 ----
 0,'abcdefghij'
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE excluded(a INT, b INT, c INT DEFAULT 0)
 
-onlyif flatql
-statement ok
-CREATE TABLE excluded(a INT, b INT, c INT DEFAULT 0, UNIQUE(a, b))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX excludedab ON excluded(a,b)
 

@@ -42,17 +42,19 @@ M.SYSTEM = {
     { "unique", "BOOLEAN" },
     { "origin", "TEXT" }, -- pk, u (UNIQUE), c (CREATE INDEX, phase 3)
     { "partial", "BOOLEAN" },
-    { "type", "TEXT" }, -- the index type: hash
+    { "type", "TEXT" }, -- the index type: hash (PRIMARY KEY, UNIQUE), ordered or hash
+    { "where_sql", "TEXT" }, -- a partial index's WHERE
   },
   index_columns = {
     { "schema", "TEXT" },
     { "tbl_name", "TEXT" },
     { "index_name", "TEXT" },
     { "seqno", "INTEGER" },
-    { "cid", "INTEGER" },
-    { "name", "TEXT" },
+    { "cid", "INTEGER" }, -- -2 for an expression (PRAGMA index_xinfo)
+    { "name", "TEXT" }, -- NULL for an expression
     { "desc", "BOOLEAN" },
     { "coll", "TEXT" },
+    { "expr", "TEXT" }, -- an expression's text
   },
   -- PostgreSQL's pg_constraint: CHECK constraints (type 'c'), in their declaration's order.
   constraints = {
@@ -173,6 +175,10 @@ function M.new(rows)
   return self
 end
 
+local function matches(row, schema, lname)
+  return row[1] == schema and lower(row[2]) == lname
+end
+
 local function refill(list, from)
   for i = #list, 1, -1 do
     list[i] = nil
@@ -279,12 +285,12 @@ function Catalog:add_table(schema, s, format)
   local function index(origin, cols)
     seq = seq + 1
     local iname = ("flatql_autoindex_%s_%d"):format(name, seq)
-    r.indexes[#r.indexes + 1] = { schema, name, seq - 1, iname, true, origin, false, "hash" }
+    r.indexes[#r.indexes + 1] = { schema, name, seq - 1, iname, true, origin, false, "hash", NULL }
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
       local coll = k.collate or s.columns[cid + 1].collate or "BINARY"
       r.index_columns[#r.index_columns + 1] =
-        { schema, name, iname, n - 1, cid, s.columns[cid + 1].name, k.desc == true, coll }
+        { schema, name, iname, n - 1, cid, s.columns[cid + 1].name, k.desc == true, coll, NULL }
     end
   end
   if s.primary_key then
@@ -295,6 +301,68 @@ function Catalog:add_table(schema, s, format)
   end
   for _, c in ipairs(s.checks or {}) do
     r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql }
+  end
+  return undo
+end
+
+---The index of that name in a schema, or nil: { table = its table's name, name, origin }.
+---@param schema string
+---@param name string
+---@return table?
+function Catalog:find_index(schema, name)
+  local lname = lower(name)
+  for _, row in ipairs(self.rows.indexes) do
+    if row[1] == schema and type(row[4]) == "string" and lower(row[4]) == lname then
+      return { table = row[2], name = row[4], origin = row[6] }
+    end
+  end
+  return nil
+end
+
+---Record an index CREATE INDEX made on a table: its terms { cid (0-based; -2 for an
+---expression), name, desc, coll, expr }, unique, type (ordered or hash), a partial
+---index's WHERE; returns the undo.
+---@param schema string
+---@param tbl string the table's name as recorded
+---@param name string
+---@param unique boolean
+---@param kind string
+---@param terms table[]
+---@return fun() undo
+function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql)
+  local undo = self:snapshot()
+  local r = self.rows
+  local seq, ltbl = 0, lower(tbl)
+  for _, row in ipairs(r.indexes) do
+    if matches(row, schema, ltbl) and type(row[3]) == "number" and row[3] >= seq then
+      seq = row[3] + 1
+    end
+  end
+  r.indexes[#r.indexes + 1] =
+    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL }
+  for n, t in ipairs(terms) do
+    r.index_columns[#r.index_columns + 1] =
+      { schema, tbl, name, n - 1, t.cid, t.name or NULL, t.desc == true, t.coll, t.expr or NULL }
+  end
+  return undo
+end
+
+---Forget an index (DROP INDEX); returns the undo.
+---@param schema string
+---@param name string
+---@return fun() undo
+function Catalog:remove_index(schema, name)
+  local undo = self:snapshot()
+  local lname = lower(name)
+  for _, t in ipairs({ { "indexes", 4 }, { "index_columns", 3 } }) do
+    local kept = {}
+    for _, row in ipairs(self.rows[t[1]]) do
+      local v = row[t[2]]
+      if not (row[1] == schema and type(v) == "string" and lower(v) == lname) then
+        kept[#kept + 1] = row
+      end
+    end
+    refill(self.rows[t[1]], kept)
   end
   return undo
 end
@@ -357,10 +425,6 @@ end
 ---Whether a system table row is written to .flatql/ (temp's are the session's only).
 function M.persisted(row)
   return row[1] ~= "temp"
-end
-
-local function matches(row, schema, lname)
-  return row[1] == schema and lower(row[2]) == lname
 end
 
 ---Remove a table's rows; returns the undo.
@@ -645,14 +709,27 @@ function Catalog:def(schema, name)
   local indexes = {}
   for _, row in ipairs(self.rows.indexes) do
     if matches(row, schema, lname) then
-      indexes[#indexes + 1] = { name = row[4], origin = row[6], cols = {}, colls = {}, desc = {} }
+      indexes[#indexes + 1] = {
+        name = row[4],
+        origin = row[6],
+        unique = row[5] == true,
+        type = row[8] ~= NULL and lower(tostring(row[8])) or "hash",
+        where_sql = row[9] ~= NULL and tostring(row[9]) or nil,
+        cols = {},
+        colls = {},
+        desc = {},
+        exprs = {},
+      }
     end
   end
   for _, ix in ipairs(indexes) do
     for _, row in ipairs(self.rows.index_columns) do
       if matches(row, schema, lname) and row[3] == ix.name then
         local n = row[4] + 1
-        ix.cols[n], ix.desc[n], ix.colls[n] = row[5] + 1, row[7], row[8]
+        ix.cols[n], ix.desc[n], ix.colls[n] = row[5] + 1, row[7] == true, row[8]
+        if row[9] ~= NULL then
+          ix.cols[n], ix.exprs[n] = false, tostring(row[9]) -- an expression
+        end
       end
     end
   end
@@ -707,6 +784,56 @@ local function quote_text(s)
   return "'" .. tostring(s):gsub("'", "''") .. "'"
 end
 
+-- An index's columns as written: name [COLLATE c] [DESC], ... (COLLATE when not the
+-- column's).
+local function key_terms(def, ix)
+  local cols = {}
+  for n, cid in ipairs(ix.cols) do
+    local t
+    if not cid then
+      t = ix.exprs[n] -- with its COLLATE, as written
+    else
+      local col = def.columns[cid]
+      t = quote_name(col.name)
+      if ix.colls[n] and lower(ix.colls[n]) ~= lower(col.collation or "binary") then
+        t = t .. " COLLATE " .. ix.colls[n]
+      end
+    end
+    if ix.desc[n] then
+      t = t .. " DESC"
+    end
+    cols[n] = t
+  end
+  return table.concat(cols, ", ")
+end
+
+---The CREATE INDEX statements of a table's indexes that CREATE INDEX made, in the order
+---they were made.
+---@param def table a definition from Catalog:def
+---@return string[]
+function M.index_sqls(def)
+  local out = {}
+  for _, ix in ipairs(def.indexes or {}) do
+    if ix.origin == "c" then
+      local schema = def.schema
+          and def.schema ~= "main"
+          and def.schema ~= "temp"
+          and (quote_name(def.schema) .. ".")
+        or ""
+      out[#out + 1] = ("CREATE %sINDEX %s%s ON %s%s (%s)%s"):format(
+        ix.unique and "UNIQUE " or "",
+        schema,
+        quote_name(ix.name),
+        quote_name(def.name),
+        ix.type == "hash" and " USING hash" or "",
+        key_terms(def, ix),
+        ix.where_sql and (" WHERE " .. ix.where_sql) or ""
+      )
+    end
+  end
+  return out
+end
+
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.
 ---@param def table a definition from Catalog:def
@@ -728,23 +855,12 @@ function M.create_sql(def)
     local c = one and def.columns[ix.cols[1]]
     local coll = one and ix.colls[1]
     local same_coll = c and lower(coll or "binary") == lower(c.collation or "binary")
-    if one and same_coll and not inline[ix.cols[1]] then
+    -- CREATE INDEX's indexes are statements of their own (index_sqls).
+    if ix.origin ~= "c" and one and same_coll and not inline[ix.cols[1]] then
       inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1] }
-    else
-      local cols = {}
-      for n, cid in ipairs(ix.cols) do
-        local col = def.columns[cid]
-        local t = quote_name(col.name)
-        if ix.colls[n] and lower(ix.colls[n]) ~= lower(col.collation or "binary") then
-          t = t .. " COLLATE " .. ix.colls[n]
-        end
-        if ix.desc[n] then
-          t = t .. " DESC"
-        end
-        cols[n] = t
-      end
+    elseif ix.origin ~= "c" then
       tables[#tables + 1] = (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE (")
-        .. table.concat(cols, ", ")
+        .. key_terms(def, ix)
         .. ")"
     end
   end

@@ -8,8 +8,6 @@
 statement ok
 CREATE TABLE w1(a INT PRIMARY KEY, x, y)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX w1expr ON w1(('x' || x))
 

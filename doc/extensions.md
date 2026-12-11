@@ -161,6 +161,12 @@ return {
 statement when the argument is a constant (a compiled pattern): SQLite's
 `sqlite3_set_auxdata`.
 
+A function that is deterministic except when it reads the clock (`date('now')`) is
+`deterministic = false, clock = true`, and calls `ctx.not_pure()` before reading it: that
+fails the statement where the result must not change (a CHECK constraint, an index), as
+SQLite's `sqlite3NotPureFunc`. An index's expression may use it; a function neither
+deterministic nor `clock` (`random()`) is refused there.
+
 ### Aggregates
 
 `init(ctx)` gives the first state, `step(ctx, state, ...)` the next one for each row,

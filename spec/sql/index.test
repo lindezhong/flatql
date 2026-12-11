@@ -1,0 +1,260 @@
+# CREATE INDEX, DROP INDEX, REINDEX (more in sqlite/index*.test).
+
+statement ok
+CREATE TABLE t (a INTEGER, b TEXT, c)
+
+statement ok
+INSERT INTO t VALUES (3, 'x', 1), (1, 'y', 2), (2, 'x', 3), (1, 'Y', 4)
+
+statement ok
+CREATE INDEX ta ON t (a)
+
+statement ok
+CREATE INDEX IF NOT EXISTS ta ON t (b)
+
+statement ok
+CREATE INDEX tbc ON t (b COLLATE NOCASE, c DESC)
+
+# A string as a column's name (build.c sqlite3StringToId); a column without its table.
+statement ok
+CREATE INDEX tq ON t ('c', a)
+
+statement error
+CREATE INDEX tq2 ON t (t.a)
+----
+the "." operator prohibited in index expressions
+
+# The indexes and their columns, as recorded.
+onlyif flatql
+query
+SELECT name, "unique", origin, type FROM flatql.indexes WHERE tbl_name = 't' ORDER BY seq
+----
+'ta',false,'c','ordered'
+'tbc',false,'c','ordered'
+'tq',false,'c','ordered'
+
+onlyif flatql
+query
+SELECT index_name, seqno, name, "desc", coll FROM flatql.index_columns WHERE tbl_name = 't'
+----
+'ta',0,'a',false,'BINARY'
+'tbc',0,'b',false,'NOCASE'
+'tbc',1,'c',true,'BINARY'
+'tq',0,'c',false,'BINARY'
+'tq',1,'a',false,'BINARY'
+
+# Writes keep them: the results are the table's.
+statement ok
+INSERT INTO t VALUES (5, 'x', 5)
+
+statement ok
+UPDATE t SET a = a + 10 WHERE b = 'x'
+
+statement ok
+DELETE FROM t WHERE a = 1
+
+query
+SELECT * FROM t
+----
+13,'x',1
+12,'x',3
+15,'x',5
+
+# UNIQUE: built over the rows there, then checked by every write.
+statement error
+CREATE UNIQUE INDEX tb ON t (b)
+----
+UNIQUE constraint failed: t.b
+
+statement ok
+CREATE UNIQUE INDEX tac ON t (a, c)
+
+statement error
+INSERT INTO t VALUES (13, 'z', 1)
+----
+UNIQUE constraint failed: t.a, t.c
+
+# NULLs are distinct.
+statement ok
+INSERT INTO t VALUES (NULL, 'n', 1), (NULL, 'n', 1)
+
+statement ok
+INSERT OR REPLACE INTO t VALUES (12, 'r', 3)
+
+query
+SELECT * FROM t
+----
+13,'x',1
+15,'x',5
+NULL,'n',1
+NULL,'n',1
+12,'r',3
+
+# An UPSERT may name it.
+statement ok
+INSERT INTO t VALUES (15, 'u', 5) ON CONFLICT (a, c) DO UPDATE SET b = 'upserted'
+
+query
+SELECT b FROM t WHERE a = 15
+----
+'upserted'
+
+# A non-UNIQUE index is no upsert's target.
+statement error
+INSERT INTO t VALUES (15, 'u', 5) ON CONFLICT (a) DO NOTHING
+----
+ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
+
+# Names: one namespace with the tables and views of the database.
+statement error
+CREATE INDEX ta ON t (c)
+----
+index ta already exists
+
+statement error
+CREATE INDEX t ON t (c)
+----
+there is already a table named t
+
+statement error
+CREATE TABLE ta (x)
+----
+there is already an index named ta
+
+statement error
+CREATE VIEW ta AS SELECT 1
+----
+there is already an index named ta
+
+statement error
+CREATE INDEX sqlite_x ON t (c)
+----
+object name reserved for internal use: sqlite_x
+
+# What may not be indexed.
+statement ok
+CREATE VIEW v AS SELECT a FROM t
+
+statement error
+CREATE INDEX vi ON v (a)
+----
+views may not be indexed
+
+statement error
+CREATE INDEX ti ON nosuch (a)
+----
+no such table: main.nosuch
+
+statement error
+CREATE INDEX ti ON t (nosuch)
+----
+no such column: nosuch
+
+statement error
+CREATE INDEX ti ON t (a COLLATE nosuch)
+----
+no such collation sequence: nosuch
+
+statement error
+CREATE INDEX ti ON t (a NULLS FIRST)
+----
+unsupported use of NULLS FIRST
+
+statement error
+CREATE TEMP INDEX ti ON t (a)
+----
+near "INDEX": syntax error
+
+onlyif flatql
+statement error
+CREATE INDEX flatql.ti ON tables (name)
+----
+table tables may not be indexed
+
+# DROP INDEX
+statement ok
+DROP INDEX ta
+
+statement error
+DROP INDEX ta
+----
+no such index: ta
+
+statement ok
+DROP INDEX IF EXISTS ta
+
+statement error
+DROP INDEX main.ta
+----
+no such index: main.ta
+
+statement ok
+CREATE TABLE ta (x)
+
+statement ok
+CREATE TABLE k (id INTEGER PRIMARY KEY, u UNIQUE)
+
+onlyif flatql
+statement error
+DROP INDEX flatql_autoindex_k_2
+----
+index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped
+
+# DROP TABLE drops its indexes.
+statement ok
+DROP TABLE t
+
+statement ok
+CREATE TABLE t (a)
+
+statement ok
+CREATE INDEX tbc ON t (a)
+
+# REINDEX: a collation, a table or an index.
+statement ok
+REINDEX
+
+statement ok
+REINDEX nocase
+
+statement ok
+REINDEX t
+
+statement ok
+REINDEX main.tbc
+
+statement error
+REINDEX nosuch
+----
+unable to identify the object to be reindexed
+
+# USING: ordered (the default) or hash (equality only).
+onlyif flatql
+statement ok
+CREATE INDEX th ON t USING hash (a)
+
+onlyif flatql
+statement error
+CREATE INDEX tx ON t USING gist (a)
+----
+unknown index type gist (hash, ordered)
+
+onlyif flatql
+query
+SELECT name, type FROM flatql.indexes WHERE tbl_name = 't' ORDER BY seq
+----
+'tbc','ordered'
+'th','hash'
+
+# In a transaction: ROLLBACK forgets it.
+statement ok
+BEGIN
+
+statement ok
+CREATE INDEX tr ON t (a)
+
+statement ok
+ROLLBACK
+
+statement ok
+CREATE INDEX tr ON t (a)

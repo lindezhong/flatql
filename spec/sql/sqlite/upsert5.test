@@ -11,12 +11,12 @@ skipif flatql
 statement ok
 CREATE TABLE t2(a, b, c REAL, d, e, PRIMARY KEY(a,b)) WITHOUT ROWID
 
-# CREATE INDEX: not yet
+# the table t2 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement ok
 CREATE UNIQUE INDEX t2c ON t2(c)
 
-# the unique index on t2 above (CREATE INDEX: not yet)
+# the table t2 above (WITHOUT ROWID: not yet)
 skipif flatql
 statement error
 INSERT INTO t2(a,b,c,e,d) VALUES(1,2,3,4,5)
@@ -26,20 +26,12 @@ INSERT INTO t2(a,b,c,e,d) VALUES(1,2,3,4,5)
 no such table: nosuchtable
 
 reset
-# CREATE INDEX: not yet; the index below as a constraint instead
-skipif flatql
 statement ok
 CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT)
-
-onlyif flatql
-statement ok
-CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, UNIQUE(bb))
 
 statement ok
 INSERT INTO t1 VALUES(11,22)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1bb ON t1(bb)
 
@@ -78,25 +70,15 @@ SELECT * FROM t1 INDEXED BY t1bb
 statement ok
 DROP TABLE t1
 
-# CREATE INDEX: not yet; the indexes below as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, cc INT)
-
-onlyif flatql
-statement ok
-CREATE TABLE t1(aa INTEGER PRIMARY KEY, bb INT, cc INT, UNIQUE(bb), UNIQUE(cc))
 
 statement ok
 INSERT INTO t1 VALUES(10,21,32),(11,22,33),(12,23,34)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1bb ON t1(bb)
 
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1cc ON t1(cc)
 

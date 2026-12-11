@@ -1,7 +1,7 @@
 -- The executor (ARCHITECTURE.md#a-statement): runs one parsed statement on a session's
 -- databases. SELECT runs the planner's plan; INSERT, UPDATE and DELETE change a table's
 -- rows and indexes, checking its declared types (STRICT), NOT NULL, CHECK, PRIMARY KEY and
--- UNIQUE; CREATE and DROP TABLE and VIEW change the catalog. Every change pushes its undo
+-- UNIQUE; CREATE and DROP TABLE, VIEW and INDEX change the catalog. Every change pushes its undo
 -- on the session's journal, so a statement that fails leaves nothing behind (txn.lua).
 local M = {}
 
@@ -10,6 +10,7 @@ local T = require("flatql.types")
 local planner = require("flatql.planner")
 local databases = require("flatql.databases")
 local storage = require("flatql.storage")
+local index = require("flatql.index")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -157,12 +158,19 @@ local function check_order(def, st, targets)
     add(st.idx[1])
   end
   for k = #st.idx, 1, -1 do
-    add(st.idx[k])
+    if st.idx[k].map then -- a UNIQUE one
+      add(st.idx[k])
+    end
   end
   if not targets then
     st.check_order, st.check_order_of = order, st.idx -- kept while the indexes are
   end
   return order
+end
+
+-- An expression's text parsed (an index's, as recorded).
+local function parse_expr(text)
+  return require("flatql.parser").parse("SELECT " .. text)[1].columns[1].expr
 end
 
 -- What a statement writes with: its table, its conflict algorithm (alg: "abort", "fail",
@@ -297,6 +305,10 @@ local function add_row(w, row, at, was)
     st.rows[pos] = row
     set_pos(w, row, pos)
   end
+  if st.ord then
+    index.placed(st, row, pos)
+    index.add_unmapped(st, row)
+  end
   session.dbs:touch(st)
   local cid = def.rowid
   if cid then
@@ -322,6 +334,7 @@ local function update_row(w, old, new, alg)
   end
   local st, session = w.st, w.session
   databases.remove_keys(st, old)
+  index.carry(st, old, new)
   local ok, err = pcall(databases.add_keys, st, new)
   if not ok then
     databases.add_keys(st, old)
@@ -443,19 +456,36 @@ local function plan_upsert(session, s, def, schema, st, param)
           e, coll = e.expr, e.collation
         end
         local x = planner.compile(e, tcx)
-        terms[i] = { cid = x.column and x.cid or nil, coll = coll and coll:lower() }
+        terms[i] = { cid = x.column and x.cid or nil, coll = coll and coll:lower(), expr = e }
       end
       if c.target_where then
-        planner.compile(c.target_where, tcx) -- for its errors: flatql has no partial index
+        planner.compile(c.target_where, tcx) -- for its errors
       end
+      -- The first UNIQUE index whose terms are the target's in any order, and whose WHERE
+      -- (a partial index's) is the target's (upsert.c sqlite3UpsertAnalyzeTarget).
       local found
       for i, dix in ipairs(def.indexes) do
-        if #dix.cols == #terms then
+        local fits = dix.unique ~= false and #dix.cols == #terms
+        if fits and dix.where_sql then
+          fits = c.target_where ~= nil
+            and planner.same_expr(c.target_where, parse_expr(dix.where_sql))
+        end
+        if fits then
           local all = true
           for m, cid in ipairs(dix.cols) do
+            local want = not cid and parse_expr(dix.exprs[m]) or nil
+            if want and want.kind == "collate" then
+              want = want.expr
+            end
             local hit = false
             for _, t in ipairs(terms) do
-              if t.cid == cid and (not t.coll or t.coll == (dix.colls[m] or "binary"):lower()) then
+              local same
+              if cid then
+                same = t.cid == cid
+              else
+                same = planner.same_expr(t.expr, want)
+              end
+              if same and (not t.coll or t.coll == (dix.colls[m] or "binary"):lower()) then
                 hit = true
                 break
               end
@@ -867,6 +897,7 @@ local function run_delete(session, s, param)
 end
 
 local create_schema
+local run_create_index, run_drop_index, run_reindex
 
 local function run_create_table(session, s)
   local dbs = session.dbs
@@ -882,6 +913,9 @@ local function run_create_table(session, s)
       return 0
     end
     E.raise("ERROR", "%s %s already exists", old.view and "view" or "table", s.name)
+  end
+  if d.catalog:find_index(sc, s.name) then
+    E.raise("ERROR", "there is already an index named %s", s.name)
   end
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
@@ -1029,6 +1063,9 @@ local function run_create_view(session, s)
     local old = d.catalog:def(sc, s.name)
     E.raise("ERROR", "%s %s already exists", old and old.view and "view" or "table", s.name)
   end
+  if d.catalog:find_index(sc, s.name) then
+    E.raise("ERROR", "there is already an index named %s", s.name)
+  end
   if schema ~= "temp" then
     check_view_tables(session, s.select, schema, s.name, {})
   end
@@ -1091,6 +1128,181 @@ local function run_drop_table(session, s)
     undo_rows()
   end)
   return 0
+end
+
+-- Indexes -------------------------------------------------------------------------------
+
+local INDEX_TYPES = { ordered = true, hash = true }
+
+-- Names SQLite keeps for itself (build.c sqlite3CheckObjectName), and the names of the
+-- indexes flatql makes for PRIMARY KEY and UNIQUE.
+local function reserved_name(name)
+  local l = name:lower()
+  return l:sub(1, 7) == "sqlite_" or l:sub(1, 17) == "flatql_autoindex_"
+end
+
+-- CREATE INDEX (build.c sqlite3CreateIndex): on a declared table of the index's database
+-- (the table's, unqualified); built over the table's rows at once, so a UNIQUE one fails
+-- on a duplicate key there.
+function run_create_index(session, s)
+  local dbs = session.dbs
+  local ok, schema, def, st = pcall(dbs.find, dbs, s.schema, s.table)
+  if not ok then
+    if E.is(schema) and not dbs:exists(s.schema or dbs.current, s.table) then
+      -- Named with its database, as SQLite does (build.c sqlite3FixSrcList).
+      E.raise("ERROR", "no such table: %s.%s", s.schema or dbs.current, s.table)
+    end
+    error(schema, 0)
+  end
+  if schema == "flatql" then
+    E.raise("ERROR", "table %s may not be indexed", def.name)
+  elseif def.view then
+    E.raise("ERROR", "views may not be indexed")
+  end
+  local d, sc = dbs:unit_of(schema)
+  if reserved_name(s.name) then
+    E.raise("ERROR", "object name reserved for internal use: %s", s.name)
+  end
+  if d.catalog:def(sc, s.name) or dbs:exists(schema, s.name) then
+    E.raise("ERROR", "there is already a table named %s", s.name)
+  end
+  if d.catalog:find_index(sc, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    E.raise("ERROR", "index %s already exists", s.name)
+  end
+  if dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  if not d.catalog:def(sc, def.name) then
+    E.raise(
+      "ERROR",
+      "table %s is not declared: CREATE TABLE adopts its file, then it may be indexed",
+      def.name
+    )
+  end
+  local kind = (s.using or "ordered"):lower()
+  if not INDEX_TYPES[kind] then
+    E.raise("ERROR", "unknown index type %s (hash, ordered)", s.using)
+  end
+  if s.where then
+    planner.index_expr(session, def, s.where, "where") -- for its errors
+  end
+  local terms = {}
+  for n, t in ipairs(s.terms) do
+    local e = t.expr
+    if e.kind == "column" and not e.table then
+      local cid = def.by_name[e.name:lower()]
+      if not cid then
+        E.raise("ERROR", "no such column: %s", e.name)
+      end
+      local col = def.columns[cid]
+      local coll = t.collate or col.collation or "BINARY"
+      session.realm:collation(coll) -- no such collation sequence
+      terms[n] = { cid = cid - 1, name = col.name, desc = t.desc == true, coll = coll }
+    else
+      planner.index_expr(session, def, e, "expr") -- for its errors
+      local coll = t.collate or "BINARY"
+      session.realm:collation(coll)
+      -- Its text with its COLLATE, as written (index_xinfo: cid -2, no name).
+      terms[n] = { cid = -2, desc = t.desc == true, coll = coll, expr = t.sql }
+    end
+  end
+  -- Built first: a UNIQUE index fails here on the rows as they are; the store then keeps
+  -- it (its definition the same, index.build reuses it).
+  local probe = {
+    name = def.name,
+    columns = def.columns,
+    indexes = {
+      {
+        name = s.name,
+        origin = "c",
+        unique = s.unique == true,
+        type = kind,
+        where_sql = s.where_sql,
+        cols = {},
+        colls = {},
+        desc = {},
+        exprs = {},
+      },
+    },
+  }
+  for n, t in ipairs(terms) do
+    local pix = probe.indexes[1]
+    pix.cols[n], pix.colls[n], pix.desc[n] = t.cid >= 0 and t.cid + 1, t.coll, t.desc
+    pix.exprs[n] = t.expr
+  end
+  local built = index.build(session.realm, probe, nil, function(text, what)
+    return planner.index_expr(session, def, text, what).f
+  end)[1]
+  local saved = st.idx
+  local all = {}
+  for i, ix in ipairs(saved) do
+    all[i] = ix
+  end
+  all[#all + 1] = built
+  st.idx = all
+  local fine, err = pcall(index.fill, st, { [built] = true })
+  if not fine then
+    st.idx = saved
+    index.fill(st, {}) -- the rows' numbers as they were
+    error(err, 0)
+  end
+  session.journal:push(
+    d.catalog:add_index(sc, def.name, s.name, s.unique == true, kind, terms, s.where_sql)
+  )
+  dbs:find(schema, def.name) -- the store takes the new definition
+  return 0
+end
+
+-- The databases DROP INDEX and REINDEX look in, unqualified: temp, then the current one.
+local function index_schemas(session, schema)
+  if schema then
+    return { session.dbs:need_database(schema) }
+  end
+  return { "temp", session.dbs.current }
+end
+
+function run_drop_index(session, s)
+  local dbs = session.dbs
+  for _, schema in ipairs(index_schemas(session, s.schema)) do
+    local d, sc = dbs:unit_of(schema)
+    local found = d.catalog and d.catalog:find_index(sc, s.name)
+    if found then
+      if found.origin ~= "c" then
+        E.raise("ERROR", "index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped")
+      elseif dbs:readonly_schema(schema) then
+        E.raise("READONLY", "attempt to write a readonly database")
+      end
+      session.journal:push(d.catalog:remove_index(sc, found.name))
+      return 0
+    end
+  end
+  if s.if_exists then
+    return 0
+  end
+  E.raise("ERROR", "no such index: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
+end
+
+-- REINDEX [[db.]name] (build.c sqlite3Reindex): a collation, a table or an index. flatql's
+-- indexes are made from the rows whenever a table is read, so there is nothing to rebuild:
+-- the name is checked.
+function run_reindex(session, s)
+  if not s.name then
+    return 0
+  end
+  local dbs = session.dbs
+  if not s.schema and pcall(session.realm.collation, session.realm, s.name) then
+    return 0
+  end
+  for _, schema in ipairs(index_schemas(session, s.schema)) do
+    local d, sc = dbs:unit_of(schema)
+    if dbs:exists(schema, s.name) or (d.catalog and d.catalog:find_index(sc, s.name)) then
+      return 0
+    end
+  end
+  E.raise("ERROR", "unable to identify the object to be reindexed")
 end
 
 -- Databases (design 7.4) ----------------------------------------------------------------
@@ -1380,6 +1592,8 @@ local WRITES = {
   drop_table = true,
   create_view = true,
   drop_view = true,
+  create_index = true,
+  drop_index = true,
   create_database = true,
   drop_database = true,
   create_extension = true,
@@ -1466,6 +1680,12 @@ function M.run(session, s, param, cache)
       return { changes = run_create_view(session, s) }
     elseif k == "drop_view" then
       return { changes = run_drop_view(session, s) }
+    elseif k == "create_index" then
+      return { changes = run_create_index(session, s) }
+    elseif k == "drop_index" then
+      return { changes = run_drop_index(session, s) }
+    elseif k == "reindex" then
+      return { changes = run_reindex(session, s) }
     elseif k == "pragma" then
       return run_pragma(session, s)
     elseif k == "use" then

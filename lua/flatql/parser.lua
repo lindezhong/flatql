@@ -118,7 +118,6 @@ end
 local LATER_STATEMENTS = {
   ALTER = { "ALTER TABLE", 3 },
   VACUUM = { "VACUUM", 3 },
-  REINDEX = { "REINDEX", 3 },
   ANALYZE = { "ANALYZE", 3 },
   EXPLAIN = { "EXPLAIN", 3 },
 }
@@ -1404,8 +1403,60 @@ function M.parse(sql, file)
     local t = peek()
     if is_kw("VIRTUAL") then
       later(t, "virtual tables", 3)
-    elseif is_kw("INDEX") or is_kw("UNIQUE") then
-      later(t, "CREATE INDEX", 3)
+    elseif (is_kw("INDEX") or is_kw("UNIQUE")) and not temp then
+      -- CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING type]
+      -- (term [COLLATE c] [ASC|DESC], ...) [WHERE expr]  (parse.y; USING is PostgreSQL's)
+      local s = { kind = "create_index", unique = accept_kw("UNIQUE") }
+      expect_kw("INDEX")
+      if accept_kw("IF") then
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        s.if_not_exists = true
+      end
+      s.schema, s.name = qualified()
+      expect_kw("ON")
+      s.table = (name(true))
+      if accept_kw("USING") then
+        s.using = (name(true))
+      end
+      expect_op("(")
+      s.terms = {}
+      repeat
+        local from = peek()
+        local e = parse_expr()
+        local term = { sql = sql:sub(from.pos, toks[i - 1].stop) }
+        if e.kind == "collate" then
+          term.collate = e.collation
+          e = e.expr
+        end
+        if e.kind == "literal" and type(e.value) == "string" then
+          e = { kind = "column", name = e.value } -- build.c sqlite3StringToId
+        end
+        term.expr = e
+        if accept_kw("ASC") then
+          term.desc = false
+        elseif accept_kw("DESC") then
+          term.desc = true
+        end
+        if is_kw("NULLS") then
+          local w = peek(1)
+          fail_at(
+            peek(),
+            "ERROR",
+            "unsupported use of NULLS %s",
+            w.type == "keyword" and w.value or "FIRST"
+          )
+        end
+        s.terms[#s.terms + 1] = term
+      until not accept_op(",")
+      expect_op(")")
+      if accept_kw("WHERE") then
+        local from = peek()
+        s.where = parse_expr()
+        s.where_sql = sql:sub(from.pos, toks[i - 1].stop)
+      end
+      s.line, s.col = start.line, start.col
+      return s
     elseif accept_kw("VIEW") then
       local s = { kind = "create_view", temp = temp }
       if accept_kw("IF") then
@@ -1497,8 +1548,14 @@ function M.parse(sql, file)
       return s
     end
     local t = peek()
-    if is_kw("INDEX") then
-      later(t, "DROP INDEX", 3)
+    if accept_kw("INDEX") then
+      local s = { kind = "drop_index" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.schema, s.name = qualified()
+      return s
     elseif is_kw("TRIGGER") then
       later(t, "triggers", 3)
     elseif is_kw("DATABASE") then
@@ -1771,6 +1828,15 @@ function M.parse(sql, file)
           return s
         end
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
+      elseif kw == "REINDEX" then
+        -- REINDEX [[db.]name] (parse.y): a collation, a table or an index.
+        i = i + 1
+        local s = { kind = "reindex" }
+        local u = peek()
+        if u.type == "id" or u.type == "keyword" and not FROM_FOLLOW[u.value] then
+          s.schema, s.name = qualified()
+        end
+        return s
       elseif LATER_STATEMENTS[kw] then
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       end
@@ -2193,6 +2259,29 @@ function M.dump(s)
       s.columns and (" (" .. table.concat(s.columns, ", ") .. ")") or "",
       M.dump_inline(s.select)
     )
+  elseif k == "create_index" then
+    lines[1] = ("(create-index%s%s %s on %s%s"):format(
+      s.unique and " unique" or "",
+      s.if_not_exists and " if-not-exists" or "",
+      q(s.schema, s.name),
+      s.table,
+      s.using and (" using " .. s.using) or ""
+    )
+    for _, t in ipairs(s.terms) do
+      add(
+        "(term %s%s%s)",
+        dump_expr(t.expr),
+        t.collate and (" collate " .. t.collate) or "",
+        t.desc and " desc" or ""
+      )
+    end
+    if s.where then
+      add("(where %s)", dump_expr(s.where))
+    end
+  elseif k == "drop_index" then
+    lines[1] = "(drop-index" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
+  elseif k == "reindex" then
+    lines[1] = "(reindex" .. (s.name and (" " .. q(s.schema, s.name)) or "")
   elseif k == "drop_view" then
     lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "use" then

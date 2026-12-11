@@ -19,6 +19,11 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
 DROP VIEW [IF EXISTS] [db.]name
 
+CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
+  (column | expr [COLLATE name] [ASC|DESC], ...) [WHERE expr]
+DROP INDEX [IF EXISTS] [db.]name
+REINDEX [[db.]name]
+
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   VALUES (...), (...) | SELECT ... | DEFAULT VALUES
   [ON CONFLICT [(columns) [WHERE ...]] DO NOTHING | DO UPDATE SET column = expr, ... [WHERE ...]]...
@@ -140,6 +145,37 @@ parameters, aggregates or the current time (`date('now')`: `non-deterministic us
 date() in a CHECK constraint`; `CURRENT_DATE` is allowed, as in SQLite). `CREATE TABLE`
 over an existing file checks its rows too. CHECKs are rows of
 [`flatql.constraints`](metadata.md).
+
+### Indexes
+
+`CREATE INDEX` makes an index of a table, kept in memory: like `PRIMARY KEY`'s and
+`UNIQUE`'s, it is built from the rows when the table is first read and kept up to date by
+every write; only its definition is stored, as rows of [`flatql.indexes` and
+`flatql.index_columns`](metadata.md). An index never changes a result: rows come in the
+same order with it as without (rows of one key in the table's order).
+
+- A term is a column or an expression of the row (`lower(name)`, `price * qty`), with an
+  optional `COLLATE` (else the column's, `BINARY` for an expression) and `ASC` or `DESC`.
+  An expression may not hold a subquery, a parameter, an aggregate, a window function,
+  a function whose result changes (`random()`, `CURRENT_DATE`; `date('now')` fails when
+  it is run) or a column named with its table (`t.a`), as in SQLite.
+- `WHERE expr` makes a partial index: it holds the rows the expression is true of.
+- `UNIQUE`: no two rows of the index have the same key (`NULL`s are distinct). Made over a
+  table that has such rows, it fails with `UNIQUE constraint failed: t.a`; then every
+  write checks it, with the statement's conflict algorithm, and an `ON CONFLICT` target
+  may name it (with the same `WHERE` for a partial index, the same expressions for an
+  expression index). With an expression, the message names the index (`UNIQUE constraint
+  failed: index 'i'`).
+- `USING` (PostgreSQL's word) gives its type: `ordered` (the default) keeps the rows by
+  their key, for equality, ranges and order; `hash` finds the rows of a key, for equality
+  only.
+- An index has a name of its own in its database: no table, view or other index may
+  have it (`there is already a table named t`). Names starting with `sqlite_` are
+  refused, as in SQLite. `DROP INDEX` drops one `CREATE INDEX` made (not a constraint's);
+  `DROP TABLE` drops a table's. `REINDEX` checks that its name is a collation, a table
+  or an index, and does nothing else: indexes are made from the rows anyway.
+- A table only inferred from its file (not declared) cannot be indexed: `CREATE TABLE`
+  over the file declares it first.
 
 ### Subqueries
 
@@ -290,9 +326,9 @@ INSERT INTO counts (word, n) VALUES ('flat', 1)
   declared first (a `PRIMARY KEY` declared after a `UNIQUE` is checked after it,
   where SQLite checks it first). A row `REPLACE` puts in takes the place of the row
   whose `INTEGER PRIMARY KEY` it has, in the table and in its file.
-- `ON CONFLICT (columns)` names a `PRIMARY KEY` or `UNIQUE` constraint (its columns in
-  any order; a `COLLATE` must be the constraint's); its `WHERE` is checked and ignored,
-  as flatql has no partial indexes. A conflict with that constraint does nothing, or
+- `ON CONFLICT (columns)` names a `PRIMARY KEY` or `UNIQUE` constraint, or a `UNIQUE`
+  index (its terms in any order; a `COLLATE` must be the index's); its `WHERE` must be a
+  partial index's to name it. A conflict with that constraint does nothing, or
   updates the row in the way: in `DO UPDATE`, a column's name is the row in the way (by
   the table's alias when it has one), `excluded.column` the row proposed. A row
   `DO UPDATE ... WHERE` leaves is neither inserted nor updated. Several clauses are
@@ -435,7 +471,7 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `CREATE INDEX`, `INDEXED BY`,
+Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `INDEXED BY`,
 `WITHIN GROUP`, `SET (a, b) = (...)`, `ON CONFLICT` on a column's or table's constraint (a
 table `CHECK`'s is accepted and does nothing, as in SQLite), `ALTER TABLE` and bitwise
 operators are recognized and refused with `UNSUPPORTED`, the message naming the phase

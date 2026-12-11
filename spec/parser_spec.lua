@@ -229,7 +229,6 @@ describe("parser", function()
         "SELECT percentile(a, 50) WITHIN GROUP (ORDER BY a)",
         "WITHIN GROUP is not supported yet (phase 3)",
       },
-      { "CREATE INDEX i ON t (a)", "CREATE INDEX is not supported yet (phase 3)" },
       { "DELETE FROM t INDEXED BY i LIMIT 1", "INDEXED BY is not supported yet (phase 3)" },
       { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
       {

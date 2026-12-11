@@ -334,8 +334,6 @@ reset
 statement ok
 CREATE TABLE t1(a, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 
@@ -425,8 +423,6 @@ reset
 statement ok
 CREATE TABLE t1(a, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 
@@ -461,8 +457,6 @@ reset
 statement ok
 CREATE TABLE t1(a, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 
@@ -575,8 +569,6 @@ INSERT INTO t1 VALUES('dd', 979)
 statement ok
 COMMIT
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a COLLATE nocase)
 

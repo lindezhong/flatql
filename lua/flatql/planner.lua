@@ -801,6 +801,7 @@ local function call(e, cx)
         "ERROR",
         (
           cx.check
+          or cx.index_in
           or cx.clause == "returning"
           or cx.clause == "set"
           or (cx.clause == "where" and not cx.agg_select)
@@ -871,6 +872,10 @@ local function call(e, cx)
   elseif e.order_by then
     E.raise("ERROR", "ORDER BY may not be used with non-aggregate %s()", e.name)
   end
+  if cx.index_in and not d.deterministic and not d.clock then
+    -- resolve.c:1245: random(), CURRENT_TIME... (date('now') fails when run: not_pure).
+    E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
+  end
   local args, fs, allconst = {}, {}, true
   -- The first argument with a collation (a column has BINARY at least; expr.c:5846).
   local coll, found = nil, false
@@ -900,10 +905,11 @@ local function call(e, cx)
     end
     return build(buf[i])
   end
-  if cx.check then
+  if cx.check or cx.index_in then
     -- sqlite3NotPureFunc: the current time where a result must not change.
+    local where = cx.check and "a CHECK constraint" or "an index"
     ctx.not_pure = function()
-      E.raise("ERROR", "non-deterministic use of %s() in a CHECK constraint", lower(e.name))
+      E.raise("ERROR", "non-deterministic use of %s() in %s", lower(e.name), where)
     end
   end
   local x = {
@@ -1558,19 +1564,45 @@ function M.default_value(session, def, cid)
   return col.default_x.f({})
 end
 
--- What a CHECK constraint may not hold (resolve.c NC_IsCheck): subqueries, parameters.
-local function check_allowed(node)
+-- What a CHECK constraint, an index's expression or its WHERE may not hold (resolve.c
+-- notValidImpl): subqueries, parameters; an index's expression, a column's table.
+local function check_allowed(node, where)
+  where = where or "CHECK constraints"
   local k = node.kind
   if k == "subquery" or k == "exists" or (k == "inlist" and (node.select or node.table)) then
-    E.raise("ERROR", "subqueries prohibited in CHECK constraints")
+    E.raise("ERROR", "subqueries prohibited in %s", where)
   elseif k == "param" then
-    E.raise("ERROR", "parameters prohibited in CHECK constraints")
+    E.raise("ERROR", "parameters prohibited in %s", where)
+  elseif k == "column" and node.table and where == "index expressions" then
+    E.raise("ERROR", 'the "." operator prohibited in index expressions')
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      check_allowed(v)
+      check_allowed(v, where)
     end
   end
+end
+
+---An index's expression or WHERE (text, or parsed) compiled over a row of its table
+---(build.c sqlite3CreateIndex, resolve.c NC_IdxExpr / NC_PartIdx): what = "expr" or
+---"where". Raises what SQLite does of a subquery, a parameter, a non-deterministic
+---function, an aggregate or a window function there.
+---@param session table { realm }
+---@param def table
+---@param e table|string
+---@param what "expr"|"where"
+---@return table compiled { f, coll, ... }
+function M.index_expr(session, def, e, what)
+  if type(e) == "string" then
+    e = require("flatql.parser").parse("SELECT " .. e)[1].columns[1].expr
+  end
+  local where = what == "expr" and "index expressions" or "partial index WHERE clauses"
+  check_allowed(e, where)
+  local cx = M.context(session, { def = def, schema = def.schema }, function()
+    return NULL
+  end)
+  cx.index_in = where
+  return compile(e, cx)
 end
 
 ---A table's CHECK constraints, compiled once per definition: a function raising
@@ -1615,6 +1647,49 @@ function M.checks(session, def, checks)
     def.check_fn = fn
   end
   return fn or nil
+end
+
+-- What the parser records of where a node was written, not what it is.
+local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true, sql = true }
+
+---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
+---as an UPSERT's target is matched with an index's expression or WHERE): names without
+---regard to case, a column whatever table it is named with.
+---@param a any
+---@param b any
+---@return boolean
+function M.same_expr(a, b)
+  if a == b then
+    return true
+  end
+  if type(a) ~= "table" or type(b) ~= "table" then
+    return false
+  end
+  local ma, mb = getmetatable(a), getmetatable(b)
+  if ma or mb then -- values: a REAL, a blob
+    return ma == mb and T.key(a) == T.key(b)
+  end
+  if a.kind == "column" and b.kind == "column" then
+    return lower(a.name) == lower(b.name)
+  end
+  for k, v in pairs(a) do
+    if not PLACE[k] then
+      local w = b[k]
+      if k == "name" or k == "collation" then
+        if type(v) ~= "string" or type(w) ~= "string" or lower(v) ~= lower(w) then
+          return false
+        end
+      elseif not M.same_expr(v, w) then
+        return false
+      end
+    end
+  end
+  for k in pairs(b) do
+    if not PLACE[k] and a[k] == nil then
+      return false
+    end
+  end
+  return true
 end
 
 ---The value of a constant expression (LIMIT, OFFSET, VALUES, DEFAULT).
@@ -1736,7 +1811,13 @@ function M.lookup_plan(where, cx, store)
     end
     local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
     for _, ix in ipairs(store.idx) do
-      if #ix.cols == 1 and ix.cols[1] == l.cid and ix.keyfns[1] == keyfn then
+      if
+        ix.map
+        and not ix.where
+        and #ix.cols == 1
+        and ix.cols[1] == l.cid
+        and ix.keyfns[1] == keyfn
+      then
         local rf = r.f
         return function()
           local _, v = apply(aff, NULL, rf({}))

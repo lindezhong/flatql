@@ -8,8 +8,6 @@
 statement ok
 CREATE TABLE t1(a)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(a)
 

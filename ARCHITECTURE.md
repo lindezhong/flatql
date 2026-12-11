@@ -44,7 +44,8 @@ unless the [Status](#status) table says so.
 | UPSERT and conflict resolution (`INSERT OR`, `REPLACE INTO`, `UPDATE OR`) | P3a | done |
 | UPDATE ... FROM, UPDATE / DELETE ... ORDER BY / LIMIT | P3a | done |
 | Benchmarks of windows, recursive CTEs, UPSERT, RETURNING; 0.3.0 tagged | P3a | done |
-| `CREATE INDEX`, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| `CREATE INDEX` (`index.lua`: ordered and hash, UNIQUE, partial, on expressions), `DROP INDEX`, `REINDEX` | P3b | done |
+| Queries through indexes, ALTER TABLE, SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -353,6 +354,22 @@ DDL), so DDL and the hand-edited `.flatql/*.json` of milestone 6 meet in one for
 PRIMARY KEY or UNIQUE constraint is an index row (`origin` `pk` / `u`, type `hash`) and a
 Lua table from the key of its columns to the row; NULLs are not indexed, so they never
 clash.
+
+An index of `CREATE INDEX` (`origin` `c`) lives in `index.lua`, one object per row of
+`flatql.indexes`, in `st.idx` in `def.indexes`'s order, made by `databases.lua` when a
+store gets its definition (`with_indexes`; one whose definition did not change is kept,
+contents and all). A UNIQUE one has the map the constraints have (`admit` checks it, the
+newest first); an `ordered` one a list of the rows sorted by key and then by their place
+in the table; a `hash` one buckets of rows by key. The place is a number per row
+(`st.ord`, weak keys): appended rows number on, a row put between two (REPLACE's) takes
+a number between theirs, an UPDATE's new row the old one's (`index.placed`,
+`index.carry`), all renumbered when there is no room. So rows of one key come in the
+table's order, whether a query finds them through an index or not. A list is sorted
+lazily: writes record rows added and removed, and the next read applies them, a few by
+binary search, many by one merge (an UPDATE of every row would otherwise move the list
+once per row). An expression term or a partial index's WHERE is compiled over the row
+(`planner.index_expr`, with SQLite's prohibitions); a row the WHERE is false of is in
+none of the index's structures.
 
 ## Values
 
@@ -906,6 +923,7 @@ lua/flatql/
   cli.lua             the command line (P1); complete.lua (sqlite3_complete)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   window.lua          window functions: partitions, peers, frames (P3a)
+  index.lua           a table's indexes in memory: maps, ordered lists, buckets (P3b)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)

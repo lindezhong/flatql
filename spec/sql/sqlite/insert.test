@@ -88,8 +88,6 @@ DROP TABLE IF EXISTS t13
 statement ok
 CREATE TABLE t13(a INTEGER PRIMARY KEY,b UNIQUE)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t13x1 ON t13(-b=b)
 
@@ -129,8 +127,6 @@ DROP TABLE IF EXISTS t2
 statement ok
 CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX i1 ON t1(b)
 
@@ -163,17 +159,9 @@ skipif flatql
 statement ok
 PRAGMA recursive_triggers = true
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t0(c0,c1)
 
-onlyif flatql
-statement ok
-CREATE TABLE t0(c0,c1, UNIQUE(c0))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX i0 ON t0(c0)
 
@@ -202,8 +190,6 @@ SELECT * FROM t0
 ----
 123,1
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t1b ON t1(b)
 
@@ -265,17 +251,9 @@ PRAGMA temp.recursive_triggers = true
 statement ok
 DROP TABLE IF EXISTS t0
 
-# CREATE INDEX: not yet; its UNIQUE indexes as constraints instead
-skipif flatql
 statement ok
 CREATE TABLE t0(aa, bb)
 
-onlyif flatql
-statement ok
-CREATE TABLE t0(aa, bb, UNIQUE(bb))
-
-# CREATE INDEX: not yet (in the table above)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t0bb ON t0(bb)
 
@@ -319,8 +297,6 @@ REPLACE INTO t1(rowid,a,b,c) VALUES(200,1,2,3);
 ----
 UNIQUE constraint failed: t1.c
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t2b ON t2(b)
 
@@ -390,13 +366,9 @@ SELECT x FROM fire ORDER BY x
 statement ok
 CREATE TABLE t3(a INTEGER PRIMARY KEY, b INT, c INT, d INT)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t3bpi ON t3(b) WHERE c<=d
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t3d ON t3(d)
 

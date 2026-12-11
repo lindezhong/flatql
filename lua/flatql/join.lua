@@ -171,7 +171,13 @@ local function index_rows(store, terms)
         local coll = collation(l, r)
         local keyfn = coll and lower(coll.name) ~= "binary" and coll.key or nil
         for _, ix in ipairs(store.idx) do
-          if #ix.cols == 1 and ix.cols[1] == l.cid and ix.keyfns[1] == keyfn then
+          if
+            ix.map
+            and not ix.where
+            and #ix.cols == 1
+            and ix.cols[1] == l.cid
+            and ix.keyfns[1] == keyfn
+          then
             local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
             if v == NULL then
               return {}
@@ -444,7 +450,13 @@ function M.plan(cx, where, using)
         return nil
       end
       for _, ix in ipairs(sc.store.idx) do
-        if #ix.cols == 1 and ix.cols[1] == rx.cid and (ix.keyfns[1] or false) == k.keyfn then
+        if
+          ix.map
+          and not ix.where
+          and #ix.cols == 1
+          and ix.cols[1] == rx.cid
+          and (ix.keyfns[1] or false) == k.keyfn
+        then
           return ix
         end
       end

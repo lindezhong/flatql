@@ -47,13 +47,9 @@ CREATE TEMP TABLE x(
 statement ok
 CREATE TABLE t9(a, b, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t9a ON t9(a)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t9b ON t9(b) WHERE c=0
 
@@ -69,13 +65,9 @@ INSERT INTO t9 VALUES(3, 3, 3)
 statement ok
 CREATE TABLE t10(a, b, c)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t10a ON t10(a)
 
-# CREATE INDEX: not yet
-skipif flatql
 statement ok
 CREATE INDEX t10b ON t10(b) WHERE c=0
 
