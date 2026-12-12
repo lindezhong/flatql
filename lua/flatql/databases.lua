@@ -307,10 +307,16 @@ end
 
 ---Check hand-edited metadata (design 7.5): every column, index, index column and
 ---constraint belongs to a recorded table, column numbers run 0, 1, 2..., DEFAULTs, CHECKs
----and views parse. Raises CORRUPT at the file and line.
-function M.validate(self)
+---and views parse. Raises CORRUPT at the file and line; with sql (a write to the system
+---tables, syswrite.lua), ERROR naming the system table.
+---@param sql boolean?
+function M.validate(self, sql)
   local parser = require("flatql.parser")
   local function fail(t, row, fmt, ...)
+    if sql then
+      local msg = fmt:format(...):gsub("(%a+)%.json", "flatql.%1")
+      E.raise("ERROR", "flatql.%s: %s", t, msg)
+    end
     local st = self.sys[t]
     local rec = st and st.recof[row]
     local line, col
@@ -333,7 +339,11 @@ function M.validate(self)
     elseif row[3] ~= "table" then
       fail("tables", row, "the type of %s is %s: table or view", row[2], tostring(row[3]))
     end
-    tables[row[1] .. "\0" .. lower(row[2])] = { cids = {}, view = row[3] == "view" }
+    local key = row[1] .. "\0" .. lower(row[2])
+    if tables[key] then
+      fail("tables", row, "%s.%s is recorded twice", row[1], row[2])
+    end
+    tables[key] = { cids = {}, names = {}, view = row[3] == "view" }
   end
   for _, row in ipairs(r.columns) do
     local t = nil ---@type table?
@@ -346,6 +356,7 @@ function M.validate(self)
       fail("columns", row, "a column needs its cid (a number) and name")
     else
       t.cids[#t.cids + 1] = row[3]
+      t.names[row[3]] = row[4]
     end
     if row[7] ~= NULL and not pcall(parser.parse, "SELECT " .. tostring(row[7])) then
       fail(
@@ -364,13 +375,14 @@ function M.validate(self)
     table.sort(t.cids)
     for i, cid in ipairs(t.cids) do
       if cid ~= i - 1 then
-        E.raise_at(
-          "CORRUPT",
-          { file = self.sys.columns.file },
-          "the columns of %s are numbered %s: cid must run 0, 1, 2...",
+        local msg = ("the columns of %s are numbered %s: cid must run 0, 1, 2..."):format(
           (key:gsub("%z", ".")),
           table.concat(t.cids, ", ")
         )
+        if sql then
+          E.raise("ERROR", "flatql.columns: %s", msg)
+        end
+        E.raise_at("CORRUPT", { file = self.sys.columns.file }, "%s", msg)
       end
     end
   end
@@ -415,6 +427,8 @@ function M.validate(self)
       fail("indexes", row, "the on_conflict of index %s is one of %s", name, ALGORITHMS)
     elseif row[10] ~= nil and row[10] ~= NULL and row[6] == "c" then
       fail("indexes", row, "index %s has an on_conflict: CREATE INDEX takes none", name)
+    elseif (row[7] == true) ~= (row[9] ~= NULL) then
+      fail("indexes", row, "index %s is partial when it has a where_sql, and only then", name)
     end
     index_names[key] = { table = lower(row[2]), columns = 0 }
   end
@@ -434,18 +448,31 @@ function M.validate(self)
       end
     elseif type(row[5]) ~= "number" or row[5] < 0 or row[5] >= #t.cids then
       fail("index_columns", row, "index %s has no column %s of its table", row[3], tostring(row[5]))
+    elseif type(row[6]) ~= "string" or lower(row[6]) ~= lower(tostring(t.names[row[5]])) then
+      fail(
+        "index_columns",
+        row,
+        "the name of column %d of index %s is %s, its column's: not %s",
+        row[5],
+        row[3],
+        tostring(t.names[row[5]]),
+        tostring(row[6])
+      )
     end
     ---@cast ix -false
     ix.columns = ix.columns + 1
   end
   for key, ix in pairs(index_names) do
     if ix.columns == 0 then
-      E.raise_at(
-        "CORRUPT",
-        { file = self.sys.index_columns.file },
-        "index %s has no columns in index_columns.json",
-        (key:gsub("^.-%z", ""))
-      )
+      local msg = ("index %s has no columns in index_columns.json"):format((key:gsub("^.-%z", "")))
+      if sql then
+        E.raise(
+          "ERROR",
+          "flatql.index_columns: %s",
+          (msg:gsub("index_columns%.json", "flatql.index_columns"))
+        )
+      end
+      E.raise_at("CORRUPT", { file = self.sys.index_columns.file }, "%s", msg)
     end
   end
   for _, row in ipairs(r.settings) do
@@ -934,9 +961,17 @@ function Dbs:replace_store(sc, name, st)
   st.owner = self
   self.stores[key] = st
   self.gen = (self.gen or 0) + 1
+  -- The new store carries the old one's changes: only it is written.
+  local was_dirty = old and self.dirty[old]
+  if old then
+    self.dirty[old] = nil
+  end
   self:touch(st)
   return function()
     self.dirty[st] = nil
+    if old then
+      self.dirty[old] = was_dirty
+    end
     self.stores[key] = old
     self.gen = (self.gen or 0) + 1
   end
@@ -1041,6 +1076,11 @@ function Dbs:find(schema, name)
       end
       local def = catalog.system_def(name)
       if def then
+        -- A write to it runs on a copy of its rows (syswrite.lua).
+        local scratch = self.scratch and self.scratch[def.name]
+        if scratch then
+          return sc, def, scratch
+        end
         return sc, def, { def = def, rows = self.catalog.rows[def.name], idx = {}, readonly = true }
       end
     else

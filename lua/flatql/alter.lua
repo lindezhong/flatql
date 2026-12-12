@@ -137,7 +137,7 @@ end
 local WHAT = { view = "view", check = "table", where = "index", expr = "index" }
 
 -- Plan every text again, after the change: the first that fails fails the statement.
-local function check_texts(session, d, sc, def, after)
+function M.check_texts(session, d, sc, def, after)
   for _, x in ipairs(texts_of(session, d, sc, def.name)) do
     local ok, err = pcall(plan_text, session, x, def)
     if not ok then
@@ -331,7 +331,7 @@ local function rename_table(session, s)
     end
     session.journal:push(dbs:rename_store(schema, old, new, nst))
   end
-  check_texts(session, d, sc, ndef, "rename")
+  M.check_texts(session, d, sc, ndef, "rename")
   return 0
 end
 
@@ -376,7 +376,7 @@ local function rename_column(session, s)
       dbs:replace_store(schema, def.name, storage.altered(st, ndef, identity(ndef), nil, op))
     )
   end
-  check_texts(session, d, sc, ndef, "rename")
+  M.check_texts(session, d, sc, ndef, "rename")
   return 0
 end
 
@@ -553,7 +553,7 @@ local function drop_column(session, s)
     end
   end))
   local ndef = assert(d.catalog:def(sc, def.name))
-  check_texts(session, d, sc, ndef, "drop column")
+  M.check_texts(session, d, sc, ndef, "drop column")
   if st then
     local map = {}
     for k = 1, #def.columns do

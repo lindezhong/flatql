@@ -937,7 +937,7 @@ local function run_delete(session, s, param)
 end
 
 local create_schema
-local run_create_index, run_drop_index, run_reindex
+local run_create_index, run_drop_index, run_reindex, system_target
 
 local function run_create_table(session, s)
   local dbs = session.dbs
@@ -1643,6 +1643,32 @@ local WRITES = {
   restore_backup = true,
 }
 
+-- What a write to a system table does as DDL (syswrite.lua).
+local SYS_EXEC = {
+  create_view = run_create_view,
+  drop_view = run_drop_view,
+  drop_table = run_drop_table,
+  drop_index = run_drop_index,
+  store_value = store_value,
+  check_row = check_row,
+}
+
+-- The system table an INSERT, UPDATE or DELETE writes (flatql.columns...), or nil.
+function system_target(session, s)
+  local dbs = session.dbs
+  if not (s.schema and s.schema:lower() == "flatql") and dbs.current ~= "flatql" then
+    return nil -- every other statement: the check costs nothing
+  end
+  local ok, schema, def = pcall(dbs.find, dbs, s.schema, s.table)
+  if ok and schema == "flatql" and def.system then
+    local t = def.name
+    if require("flatql.syswrite").WRITABLE[t] then
+      return t
+    end
+  end
+  return nil
+end
+
 -- Where a statement's error happened, when the error does not say.
 local function located(res, s)
   if E.is(res) and not res.line then
@@ -1708,11 +1734,18 @@ function M.run(session, s, param, cache)
       return { names = plan.names, rows = plan.run() }
     elseif k == "insert" or k == "update" or k == "delete" then
       local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
-      if s.ctes then
-        -- Its WITH clause: for its SELECT and subqueries (never its target table).
-        return planner.with_ctes(session, s.ctes, nil, fn, session, s, param)
+      local function go()
+        if s.ctes then
+          -- Its WITH clause: for its SELECT and subqueries (never its target table).
+          return planner.with_ctes(session, s.ctes, nil, fn, session, s, param)
+        end
+        return fn(session, s, param)
       end
-      return fn(session, s, param)
+      local sys = system_target(session, s)
+      if sys then
+        return require("flatql.syswrite").run(session, s, sys, go, SYS_EXEC)
+      end
+      return go()
     elseif k == "create_table" then
       return { changes = run_create_table(session, s) }
     elseif k == "drop_table" then

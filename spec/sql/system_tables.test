@@ -1,0 +1,634 @@
+# Writes to the system tables (design 7.5): a change does what the DDL with its effect does.
+onlyif flatql
+statement ok
+CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b INT CHECK (b > 0))
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, 'x', 5), (2, 'y', 7)
+
+onlyif flatql
+statement ok
+CREATE VIEW v AS SELECT a, b FROM t WHERE b > 0
+
+onlyif flatql
+statement ok
+CREATE INDEX tb ON t (b)
+
+# tables: name is RENAME TO (views follow); a view's sql is a new definition.
+onlyif flatql
+statement ok
+UPDATE flatql.tables SET name = 't2' WHERE name = 't'
+
+onlyif flatql
+query
+SELECT * FROM v
+----
+'x',5
+'y',7
+
+onlyif flatql
+query
+SELECT name, tbl_name FROM flatql.indexes ORDER BY name
+----
+'flatql_autoindex_t2_1','t2'
+'tb','t2'
+
+onlyif flatql
+query
+SELECT sql FROM flatql.tables WHERE name = 'v'
+----
+'CREATE VIEW v AS SELECT a, b FROM t2 WHERE b > 0'
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET schema = 'temp' WHERE name = 't2'
+----
+flatql.tables: the schema of t2 cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET type = 'view' WHERE name = 't2'
+----
+flatql.tables: the type of t2 cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET format = 'csv' WHERE name = 't2'
+----
+flatql.tables: the format and format_options of table t2 cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET sql = 'x' WHERE name = 't2'
+----
+flatql.tables: table t2 has no sql: its CREATE TABLE is made from its rows
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET name = 'v' WHERE name = 't2'
+----
+there is already another table or index with this name: v
+
+onlyif flatql
+statement error
+INSERT INTO flatql.tables (schema, name, type) VALUES ('main', 'n', 'table')
+----
+flatql.tables: use CREATE TABLE to create table n
+
+onlyif flatql
+statement error
+INSERT INTO flatql.tables (schema, name, type) VALUES ('nosuch', 'n', 'view')
+----
+unknown database nosuch
+
+onlyif flatql
+statement error
+INSERT INTO flatql.tables (schema, name, type, sql) VALUES ('main', 'w', 'view', 'SELECT 1')
+----
+flatql.tables: the sql of view w is not CREATE VIEW ... AS SELECT ...
+
+# A view's name is its row's, whatever its sql says.
+onlyif flatql
+statement ok
+INSERT INTO flatql.tables (schema, name, type, sql) VALUES ('main', 'w', 'view', 'CREATE VIEW other AS SELECT 1 AS one')
+
+onlyif flatql
+query
+SELECT * FROM w
+----
+1
+
+onlyif flatql
+statement ok
+UPDATE flatql.tables SET name = 'w2', sql = 'CREATE VIEW w AS SELECT 2 AS two' WHERE name = 'w'
+
+onlyif flatql
+query
+SELECT two FROM w2
+----
+2
+
+# A view's tables are looked up when it is used, as CREATE VIEW's.
+onlyif flatql
+statement ok
+UPDATE flatql.tables SET sql = 'CREATE VIEW w2 AS SELECT * FROM nosuch' WHERE name = 'w2'
+
+onlyif flatql
+statement error
+SELECT * FROM w2
+----
+no such table: main.nosuch
+
+onlyif flatql
+statement error
+UPDATE flatql.tables SET format = 'csv' WHERE name = 'w2'
+----
+flatql.tables: view w2 has no format nor format_options
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.tables WHERE name = 'w2'
+
+onlyif flatql
+statement error
+SELECT * FROM w2
+----
+no such table: w2
+
+# columns: name is RENAME COLUMN; type, notnull, dflt_value, collation are made to the rows.
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET name = 'bb' WHERE tbl_name = 't2' AND name = 'b'
+
+onlyif flatql
+query
+SELECT sql FROM flatql.constraints WHERE tbl_name = 't2'
+----
+'bb > 0'
+
+onlyif flatql
+query
+SELECT index_name, name FROM flatql.index_columns WHERE index_name = 'tb'
+----
+'tb','bb'
+
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET type = 'TEXT' WHERE tbl_name = 't2' AND name = 'bb'
+
+onlyif flatql
+query
+SELECT bb, typeof(bb) FROM t2 ORDER BY id
+----
+'5','text'
+'7','text'
+
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET type = 'INTEGER' WHERE tbl_name = 't2' AND name = 'bb'
+
+onlyif flatql
+query
+SELECT bb, typeof(bb) FROM t2 ORDER BY id
+----
+5,'integer'
+7,'integer'
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET type = 'INTEGER' WHERE tbl_name = 't2' AND name = 'a'
+----
+cannot store TEXT value in INTEGER column t2.a
+
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (3, NULL, 1)
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET "notnull" = true WHERE tbl_name = 't2' AND name = 'a'
+----
+NOT NULL constraint failed: t2.a
+
+onlyif flatql
+statement ok
+UPDATE t2 SET a = 'z' WHERE a IS NULL
+
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET "notnull" = true, notnull_conflict = 'ignore' WHERE tbl_name = 't2' AND name = 'a'
+
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (4, NULL, 1)
+
+onlyif flatql
+query
+SELECT count(*) FROM t2
+----
+3
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET notnull_conflict = 'never' WHERE tbl_name = 't2' AND name = 'a'
+----
+flatql.columns: the notnull_conflict of column a is one of NULL, rollback, abort, fail, ignore or replace
+
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET dflt_value = '''none''', "notnull" = false, notnull_conflict = NULL WHERE tbl_name = 't2' AND name = 'a'
+
+onlyif flatql
+statement ok
+INSERT INTO t2 (id, bb) VALUES (4, 2)
+
+onlyif flatql
+query
+SELECT a FROM t2 WHERE id = 4
+----
+'none'
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET dflt_value = 'id + 1' WHERE tbl_name = 't2' AND name = 'a'
+----
+default value of column [a] is not constant
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET dflt_value = '(' WHERE tbl_name = 't2' AND name = 'a'
+----
+flatql.columns: the default value ( of column a does not parse
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET collation = 'nosuch' WHERE tbl_name = 't2' AND name = 'a'
+----
+no such collation sequence: nosuch
+
+onlyif flatql
+statement ok
+UPDATE flatql.columns SET collation = 'NOCASE' WHERE tbl_name = 't2' AND name = 'a'
+
+onlyif flatql
+query
+SELECT count(*) FROM t2 WHERE a = 'X'
+----
+1
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET cid = 9 WHERE tbl_name = 't2' AND name = 'a'
+----
+flatql.columns: the schema, tbl_name and cid of column a cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET pk = 1 WHERE tbl_name = 't2' AND name = 'a'
+----
+flatql.columns: the primary key of t2 cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET "autoincrement" = true WHERE tbl_name = 't2' AND name = 'id'
+----
+flatql.columns: the autoincrement of t2 cannot be changed
+
+# A column's row inserted is ADD COLUMN; deleted, DROP COLUMN.
+onlyif flatql
+statement ok
+INSERT INTO flatql.columns (schema, tbl_name, name, type, dflt_value) VALUES ('main', 't2', 'c', 'REAL', '1.5')
+
+onlyif flatql
+query
+SELECT id, c FROM t2 ORDER BY id
+----
+1,1.5
+2,1.5
+3,1.5
+4,1.5
+
+onlyif flatql
+statement error
+INSERT INTO flatql.columns (schema, tbl_name, cid, name) VALUES ('main', 't2', 0, 'd')
+----
+flatql.columns: column d comes after the others: its cid is 4 (or NULL)
+
+onlyif flatql
+statement error
+INSERT INTO flatql.columns (schema, tbl_name, name, pk) VALUES ('main', 't2', 'd', 1)
+----
+Cannot add a PRIMARY KEY column
+
+onlyif flatql
+statement error
+INSERT INTO flatql.columns (schema, tbl_name, name, "notnull") VALUES ('main', 't2', 'd', true)
+----
+Cannot add a NOT NULL column with default value NULL
+
+onlyif flatql
+statement error
+INSERT INTO flatql.columns (schema, tbl_name, name) VALUES ('main', 'v', 'd')
+----
+Cannot add a column to a view
+
+onlyif flatql
+statement error
+INSERT INTO flatql.columns (schema, tbl_name, name) VALUES ('main', 'nosuch', 'd')
+----
+no such table: main.nosuch
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.columns WHERE tbl_name = 't2' AND name = 'c'
+
+onlyif flatql
+query
+SELECT * FROM t2 WHERE id = 1
+----
+1,'x',5
+
+onlyif flatql
+statement error
+DELETE FROM flatql.columns WHERE tbl_name = 't2' AND name = 'id'
+----
+cannot drop PRIMARY KEY column: "id"
+
+onlyif flatql
+statement error
+DELETE FROM flatql.columns WHERE tbl_name = 't2' AND name = 'bb'
+----
+error in index tb after drop column: no such column: bb
+
+# indexes: a CREATE INDEX's name, unique, type and where_sql; DELETE is DROP INDEX.
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (5, 'q', 1)
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET "unique" = true WHERE name = 'tb'
+----
+UNIQUE constraint failed: t2.bb
+
+onlyif flatql
+statement ok
+UPDATE flatql.indexes SET name = 'tb2', type = 'hash', where_sql = 'bb > 1' WHERE name = 'tb'
+
+onlyif flatql
+query
+SELECT name, "unique", partial, type, where_sql FROM flatql.indexes WHERE origin = 'c'
+----
+'tb2',false,true,'hash','bb > 1'
+
+onlyif flatql
+query
+SELECT index_name FROM flatql.index_columns WHERE tbl_name = 't2' ORDER BY 1
+----
+'flatql_autoindex_t2_1'
+'tb2'
+
+onlyif flatql
+statement ok
+UPDATE flatql.indexes SET "unique" = true WHERE name = 'tb2'
+
+onlyif flatql
+statement error
+INSERT INTO t2 VALUES (8, 'q', 7)
+----
+UNIQUE constraint failed: t2.bb
+
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (6, 'q', 1)
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET name = 't2' WHERE name = 'tb2'
+----
+there is already a table named t2
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET name = 'sqlite_x' WHERE name = 'tb2'
+----
+object name reserved for internal use: sqlite_x
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET type = 'btree' WHERE name = 'tb2'
+----
+flatql.indexes: the type of index tb2 is hash or ordered, not btree
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET partial = false WHERE name = 'tb2'
+----
+flatql.indexes: index tb2 is partial when it has a where_sql, and only then
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET where_sql = 'nosuch > 1' WHERE name = 'tb2'
+----
+error in index tb2 after the change: no such column: nosuch
+
+onlyif flatql
+statement error
+UPDATE flatql.indexes SET "unique" = false WHERE origin = 'pk'
+----
+flatql.indexes: index flatql_autoindex_t2_1 is a PRIMARY KEY's or UNIQUE's: only its on_conflict can be changed
+
+onlyif flatql
+statement ok
+UPDATE flatql.indexes SET on_conflict = 'ignore' WHERE origin = 'pk'
+
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (1, 'dup', 9)
+
+onlyif flatql
+query
+SELECT a FROM t2 WHERE id = 1
+----
+'x'
+
+onlyif flatql
+statement error
+INSERT INTO flatql.indexes (schema, tbl_name, name) VALUES ('main', 't2', 'n')
+----
+flatql.indexes: use CREATE INDEX to create index n
+
+onlyif flatql
+statement error
+DELETE FROM flatql.indexes WHERE origin = 'pk'
+----
+index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped
+
+# index_columns: a CREATE INDEX's terms.
+onlyif flatql
+statement ok
+UPDATE flatql.index_columns SET cid = 1, "desc" = true WHERE index_name = 'tb2'
+
+onlyif flatql
+query
+SELECT cid, name, "desc" FROM flatql.index_columns WHERE index_name = 'tb2'
+----
+1,'a',true
+
+onlyif flatql
+statement error
+UPDATE flatql.index_columns SET name = 'id' WHERE index_name = 'tb2'
+----
+flatql.index_columns: the name of column 1 of index tb2 is a, its column's: not id
+
+onlyif flatql
+statement error
+UPDATE flatql.index_columns SET seqno = 1 WHERE index_name = 'tb2'
+----
+flatql.index_columns: the schema, tbl_name, index_name and seqno of a column of index tb2 cannot be changed
+
+onlyif flatql
+statement error
+UPDATE flatql.index_columns SET "desc" = true WHERE index_name = 'flatql_autoindex_t2_1'
+----
+flatql.index_columns: index flatql_autoindex_t2_1 is a PRIMARY KEY's or UNIQUE's: its columns cannot be changed
+
+onlyif flatql
+statement error
+DELETE FROM flatql.index_columns WHERE index_name = 'tb2'
+----
+flatql.index_columns: the columns of index tb2 are made by CREATE INDEX: drop it and create it again
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.indexes WHERE name = 'tb2'
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.index_columns WHERE index_name = 'tb2'
+----
+0
+
+# constraints: a row inserted is ADD CHECK; changed, the rows must pass it.
+onlyif flatql
+statement error
+INSERT INTO flatql.constraints VALUES ('main', 't2', 'small', 'c', 'bb < 5', NULL)
+----
+CHECK constraint failed: small
+
+onlyif flatql
+statement ok
+INSERT INTO flatql.constraints VALUES ('main', 't2', 'small', 'c', 'bb < 100', NULL)
+
+onlyif flatql
+statement error
+INSERT INTO flatql.constraints VALUES ('main', 't2', 'SMALL', 'c', 'bb < 99', NULL)
+----
+constraint SMALL already exists
+
+onlyif flatql
+statement error
+INSERT INTO t2 VALUES (7, 'r', 100)
+----
+CHECK constraint failed: small
+
+onlyif flatql
+statement error
+UPDATE flatql.constraints SET sql = 'nosuch' WHERE name = 'small'
+----
+no such column: nosuch
+
+onlyif flatql
+statement error
+UPDATE flatql.constraints SET sql = 'bb < 6' WHERE name = 'small'
+----
+CHECK constraint failed: small
+
+onlyif flatql
+statement error
+UPDATE flatql.constraints SET type = 'u' WHERE name = 'small'
+----
+flatql.constraints: the type of a constraint is c (CHECK), not u
+
+onlyif flatql
+statement error
+UPDATE flatql.constraints SET cid = 7 WHERE name = 'small'
+----
+flatql.constraints: the CHECK bb < 100 has no column 7 of its table
+
+onlyif flatql
+statement error
+INSERT INTO flatql.constraints VALUES ('main', 'v', NULL, 'c', '1', NULL)
+----
+cannot edit constraints of view "v"
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.constraints WHERE name = 'small'
+
+onlyif flatql
+statement ok
+INSERT INTO t2 VALUES (7, 'r', 100)
+
+# RETURNING gives the system table's rows; a statement undone leaves nothing of itself.
+onlyif flatql
+query
+UPDATE flatql.columns SET type = 'NUMERIC' WHERE tbl_name = 't2' AND name = 'bb' RETURNING name, type
+----
+'bb','NUMERIC'
+
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+UPDATE flatql.tables SET name = 't3' WHERE name = 't2'
+
+onlyif flatql
+statement ok
+INSERT INTO flatql.columns (schema, tbl_name, name, dflt_value) VALUES ('main', 't3', 'c', '0')
+
+onlyif flatql
+query
+SELECT * FROM t3 WHERE id = 7
+----
+7,'r',100,0
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+query
+SELECT * FROM t2 WHERE id = 7
+----
+7,'r',100
+
+onlyif flatql
+query
+SELECT * FROM v ORDER BY 1
+----
+'none',2
+'q',1
+'q',1
+'r',100
+'x',5
+'y',7
+'z',1
+
+# tables: a table's row deleted is DROP TABLE; the other system tables and computed ones are read-only.
+onlyif flatql
+statement ok
+DELETE FROM flatql.tables WHERE name = 't2'
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.columns
+----
+0
+
+onlyif flatql
+statement error
+SELECT * FROM v
+----
+no such table: main.t2
+
+onlyif flatql
+statement error
+DELETE FROM flatql.settings
+----
+table flatql.settings may not be modified
+
+onlyif flatql
+statement error
+INSERT INTO flatql.databases VALUES ('x', 'create')
+----
+table flatql.databases may not be modified
+
+onlyif flatql
+statement error
+DELETE FROM flatql.table_list
+----
+table flatql.table_list may not be modified

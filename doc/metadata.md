@@ -77,8 +77,45 @@ row of `columns.json` for a table `tables.json` does not record, an index withou
 columns, a view, CHECK or index expression whose text does not parse, or an `on_conflict`
 that is not an algorithm (`rollback`, `abort`, `fail`, `ignore`, `replace`).
 
-SQL reads the system tables but does not write them (`DELETE FROM flatql.tables` fails);
-DDL and hand edits change them. Writing them with SQL comes in phase 3.
+### Writing them with SQL
+
+`INSERT`, `UPDATE` and `DELETE` write `tables`, `columns`, `indexes`, `index_columns` and
+`constraints` (the others have their statements: `CREATE DATABASE`, `CREATE EXTENSION`,
+`PRAGMA`...). A change does what the DDL with that effect does, in the statement's
+transaction, data files included:
+
+| Change | Is |
+|---|---|
+| `tables`: `name` of a table | `ALTER TABLE ... RENAME TO` (views follow, the file is renamed) |
+| `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (the name is the row's, whatever its `sql` says) |
+| `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
+| `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |
+| `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE |
+| `indexes`: a `CREATE INDEX`'s `name`, `unique`, `type`, `where_sql` (`partial` follows) | the index made again; UNIQUE checked on the rows |
+| `indexes`: a PRIMARY KEY's or UNIQUE's `on_conflict` | `ON CONFLICT` changed |
+| `indexes`: a row deleted | `DROP INDEX` |
+| `index_columns`: a `CREATE INDEX`'s `cid` (`name` follows), `desc`, `coll`, `expr` | the index made again |
+| `constraints`: a row inserted, deleted, changed | `ADD CHECK` (the rows must pass), `DROP CONSTRAINT` |
+
+```sql
+UPDATE flatql.columns SET type = 'INTEGER' WHERE tbl_name = 'notes' AND name = 'votes';
+-- every value of votes converted, "12" to 12: one that cannot be fails the statement
+```
+
+The errors are the DDL's (`UNIQUE constraint failed: t.a`, `cannot drop PRIMARY KEY
+column: "id"`...), or name the system table: `flatql.columns: the primary key of t
+cannot be changed`. Refused:
+
+- creating a table or an index by inserting its rows (they are in several system tables,
+  which one statement cannot write together): `CREATE TABLE` and `CREATE INDEX` do it;
+- what no DDL changes: a table's `schema`, `type`, `format` and `format_options`, a
+  column's `cid`, `pk` and `autoincrement`, an index's `seq` and `origin`, the columns of
+  a PRIMARY KEY's or UNIQUE's index;
+- a row of an attached database: its own `flatql` database records it, which SQL cannot
+  reach;
+- anything on a read-only handle.
+
+After the statement the rows are checked as hand edits are when the database opens.
 
 A table with no rows in `tables` is not an error: its file is read and its columns'
 types are inferred ([Schema and types](schema-and-types.md)). `CREATE TABLE` over such a

@@ -50,7 +50,8 @@ unless the [Status](#status) table says so.
 | `ALTER TABLE ... RENAME TO`, `RENAME COLUMN` (`alter.lua`: views, CHECKs, index expressions rewritten; the data file's keys and name) | P3b | done |
 | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` (a CSV line's field, a record's key) | P3b | done |
 | `ALTER TABLE ... ADD CHECK`, `DROP CONSTRAINT`, `ALTER COLUMN ... SET / DROP NOT NULL`; SQLite's `alter*.test` imported | P3b | done |
-| SQL writes to the system tables, VACUUM; 0.4.0 | P3b | planned |
+| SQL writes to the system tables (`syswrite.lua`: each change done as its DDL) | P3b | done |
+| VACUUM; 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -682,7 +683,17 @@ kept; a view's is, in `tables.sql`, as SQLite keeps it). The computed
 tables (`meta.lua`: `database_list`, `table_list`) have fixed definitions and rows made
 by `meta.rows` each time `databases:find` resolves them; `table_list` finds every table,
 the inferred ones by loading their stores. Both kinds are read-only stores to the
-executor in phase 1.
+executor, but for an INSERT, UPDATE or DELETE on `tables`, `columns`, `indexes`,
+`index_columns` or `constraints` (`syswrite.lua`): the statement runs on a copy of the
+table's rows (`dbs.scratch`, which `databases:find` gives in their place), and what it
+changed is done as the DDL with that effect does it. A name changed, a row inserted or
+deleted becomes `alter.lua`'s RENAME / ADD COLUMN / DROP COLUMN or the executor's
+CREATE VIEW / DROP TABLE / DROP INDEX; what no DDL changes (a column's type, DEFAULT, NOT
+NULL, collation; an index's or a CHECK's definition) replaces the rows, then the table's
+data is converted under the new definition into a new store (types without loss, NOT
+NULL, CHECK, the indexes filled: UNIQUE). Renames go first, so the store the second pass
+converts is the renamed one. Last, `databases.validate` checks the rows as it checks
+hand edits on open, with SQL's errors (`flatql.columns: ...`) in place of `CORRUPT`.
 
 ## CLI
 
@@ -962,6 +973,7 @@ lua/flatql/
   window.lua          window functions: partitions, peers, frames (P3a)
   index.lua           a table's indexes in memory: maps, ordered lists, buckets (P3b)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
+  syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)

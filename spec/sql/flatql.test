@@ -79,9 +79,9 @@ SELECT i.name, i.origin, i.type FROM flatql.indexes AS i
 
 onlyif flatql
 statement error
-DELETE FROM flatql.columns
+DELETE FROM flatql.settings
 ----
-table flatql.columns may not be modified
+table flatql.settings may not be modified
 
 onlyif flatql
 statement error

@@ -59,7 +59,24 @@ WHERE schema <> 'flatql';
 -- main   | people | table | 2    | csv    | inferred
 -- main   | tasks  | table | 4    | yaml   | declared
 
--- The system tables are read-only to SQL in phase 1 (DDL and hand edits change them).
+-- SQL writes the system tables (but settings, databases, extensions and backups, which
+-- have their statements): a change does what the DDL with that effect does. A column
+-- renamed is ALTER TABLE ... RENAME COLUMN; its type changed, the rows are converted.
 
-DELETE FROM flatql.tables;
--- error: table flatql.tables may not be modified
+INSERT INTO tasks (title, owner) VALUES ('write', 'ann'), ('read', 'bob');
+
+UPDATE flatql.columns SET name = 'who', collation = NULL
+WHERE tbl_name = 'tasks' AND name = 'owner';
+
+SELECT title, who FROM tasks ORDER BY id;
+-- title | who
+-- write | ann
+-- read  | bob
+
+UPDATE flatql.columns SET type = 'INTEGER' WHERE tbl_name = 'tasks' AND name = 'title';
+-- error: cannot store TEXT value in INTEGER column tasks.title
+
+-- The computed tables stay read-only.
+
+DELETE FROM flatql.table_list;
+-- error: table flatql.table_list may not be modified
