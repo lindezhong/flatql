@@ -83,6 +83,32 @@ for _, backend in ipairs(backends) do
       assert.are.same({ "10|integer", "20|integer" }, all(other, "SELECT n, typeof(n) FROM t"))
     end)
 
+    it("writes the columns of 0.4.0 only when they are not NULL", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE t (a NOT NULL, b UNIQUE, CHECK (a > 0))"))
+      assert(db:exec("CREATE INDEX ta ON t (a)"))
+      local function keys()
+        local text = ""
+        for _, t in ipairs({ "columns", "indexes", "index_columns", "constraints" }) do
+          text = text .. assert(read(p(".flatql/" .. t .. ".json")))
+        end
+        return text
+      end
+      for _, k in ipairs({ "notnull_conflict", "where_sql", "on_conflict", "expr", '"cid": null' }) do
+        assert.is_nil(keys():find(k, 1, true))
+      end
+      -- Set, the key is written; NULL again, the row (written anew) has it no more.
+      assert(db:exec("UPDATE flatql.columns SET notnull_conflict = 'ignore' WHERE name = 'a'"))
+      assert.matches('"notnull_conflict": "ignore"', keys(), 1, true)
+      assert(db:exec("UPDATE flatql.columns SET notnull_conflict = NULL WHERE name = 'a'"))
+      assert.is_nil(keys():find("notnull_conflict", 1, true))
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same(
+        { "a|NULL" },
+        all(other, "SELECT name, notnull_conflict FROM flatql.columns WHERE name = 'a'")
+      )
+    end)
+
     it("renames the data file with the table's row, and drops it with the row", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE TABLE t (a, b); INSERT INTO t VALUES (1, 2)"))

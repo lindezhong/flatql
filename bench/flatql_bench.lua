@@ -33,6 +33,15 @@
 --                      transaction (rolled back), half new keys and half updates
 --   update 10k / with RETURNING   one UPDATE of 10k rows (rolled back), and the same
 --                      returning two columns of each
+--   index 10k / 100k: = / range / ORDER BY LIMIT, scan or index   a query on a plain
+--                      column of 10k rows in :memory: (100k: #large) with NOT INDEXED and
+--                      through an ordered index: = (10 rows), a range (1% of the rows),
+--                      the 10 smallest
+--   index 10k: create ordered / hash   CREATE INDEX on 10k rows (dropped again)
+--   index 10k: insert 1k, 0 / 3 indexes; update 10k, indexed column   the writes kept in
+--                      the indexes (rolled back)
+--   json 10k: rename column / vacuum, yaml 10k: vacuum   ALTER TABLE RENAME COLUMN and
+--                      VACUUM of a file of 10k rows and their commit (every line written)
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -371,6 +380,107 @@ describe("windows, recursive CTEs, UPSERT, RETURNING #sql3", function()
       assert(db:exec("UPDATE w SET v = v + 1 RETURNING id, v"))
       assert(db:exec("ROLLBACK"))
     end, opts)
+  end)
+end)
+
+for _, size in ipairs({ { 10000, "10k", "" }, { 100000, "100k", " #large" } }) do
+  local n, label, tag = size[1], size[2], size[3]
+  describe("indexes " .. label .. " #index" .. tag, function()
+    it("queries with an index and without", function()
+      local db = assert(flatql.open(":memory:"))
+      assert(db:exec("CREATE TABLE x (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER)"))
+      db:transaction(function()
+        local ins = assert(db:prepare("INSERT INTO x VALUES (?, ?, ?)"))
+        for i = 1, n do
+          assert(ins:exec({ i, i % (n / 10), (i * 7919) % n }))
+        end
+      end)
+      assert(db:exec("CREATE INDEX xg ON x (g); CREATE INDEX xv ON x (v)"))
+      local opts = n >= 100000 and { samples = 3, warmup = 1 } or { samples = 5 }
+      local cases = {
+        { "=", "SELECT count(*) FROM x %s WHERE g = 7" },
+        { "range", "SELECT count(*) FROM x %s WHERE v BETWEEN 100 AND " .. (100 + n / 100 - 1) },
+        { "ORDER BY LIMIT", "SELECT sum(v) FROM (SELECT v FROM x %s ORDER BY v LIMIT 10)" },
+      }
+      for _, c in ipairs(cases) do
+        local scan, through = c[2]:format("NOT INDEXED"), c[2]:format("")
+        assert(first(db, scan) == first(db, through))
+        measure(("index %s: %s, scan"):format(label, c[1]), function()
+          first(db, scan)
+        end, opts)
+        measure(("index %s: %s, index"):format(label, c[1]), function()
+          first(db, through)
+        end, opts)
+      end
+    end)
+  end)
+end
+
+describe("indexes, ALTER TABLE, VACUUM #sql3b", function()
+  it("builds and keeps indexes", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TABLE x (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER, s TEXT)"))
+    assert(db:exec("CREATE TABLE y (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER, s TEXT)"))
+    db:transaction(function()
+      for i = 1, 10000 do
+        assert(
+          db:exec(
+            "INSERT INTO x VALUES (?, ?, ?, ?)",
+            { i, i % 1000, (i * 7919) % 10000, "s" .. i }
+          )
+        )
+        assert(
+          db:exec(
+            "INSERT INTO y VALUES (?, ?, ?, ?)",
+            { i, i % 1000, (i * 7919) % 10000, "s" .. i }
+          )
+        )
+      end
+    end)
+    local opts = { samples = 5 }
+    measure("index 10k: create ordered", function()
+      assert(db:exec("CREATE INDEX t1 ON x (v, g)"))
+      assert(db:exec("DROP INDEX t1"))
+    end, opts)
+    measure("index 10k: create hash", function()
+      assert(db:exec("CREATE INDEX t1 ON x USING hash (v, g)"))
+      assert(db:exec("DROP INDEX t1"))
+    end, opts)
+    assert(
+      db:exec("CREATE INDEX yg ON y (g); CREATE UNIQUE INDEX yv ON y (v); CREATE INDEX ys ON y (s)")
+    )
+    for _, t in ipairs({ { "x", "0" }, { "y", "3" } }) do
+      local ins = assert(db:prepare("INSERT INTO " .. t[1] .. " VALUES (?, ?, ?, ?)"))
+      measure(("index 10k: insert 1k, %s indexes"):format(t[2]), function()
+        assert(db:exec("BEGIN"))
+        for i = 10001, 11000 do
+          assert(ins:exec({ i, i % 1000, i, "s" .. i }))
+        end
+        assert(db:exec("ROLLBACK"))
+      end, opts)
+    end
+    measure("index 10k: update 10k, indexed column", function()
+      assert(db:exec("BEGIN"))
+      assert(db:exec("UPDATE y SET g = g + 1"))
+      assert(db:exec("ROLLBACK"))
+    end, opts)
+  end)
+
+  it("rewrites files", function()
+    local opts = { samples = 3, warmup = 1 }
+    local jdb = assert(flatql.open(work("json", 10000)))
+    local k = 0
+    measure("json 10k: rename column", function()
+      k = k + 1
+      local from, to = k % 2 == 1 and "qty" or "q2", k % 2 == 1 and "q2" or "qty"
+      assert(jdb:exec(("ALTER TABLE items RENAME COLUMN %s TO %s"):format(from, to)))
+    end, opts)
+    for _, fmt in ipairs({ "json", "yaml" }) do
+      local db = assert(flatql.open(work(fmt, 10000)))
+      measure(fmt .. " 10k: vacuum", function()
+        assert(db:exec("VACUUM"))
+      end, opts)
+    end
   end)
 end)
 

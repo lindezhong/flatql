@@ -22,6 +22,7 @@ local function lower(s)
 end
 
 local NULL = T.NULL
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local MAXINT = T.MAXINT
 
 -- Formats are found by extension in the realm (realm:format). A format descriptor
@@ -606,10 +607,11 @@ function M.sync(store, keep)
         local v = row[cid]
         if not same(orig[cid], v) then
           local f = rec.by_name[col.name]
-          local lit = literal(store, v, f and f.value)
           if f then
+            local lit = literal(store, v, f.value)
             cst.set_value(f, lit.text, lit.kind, lit.data, lit.extra)
-          else
+          elseif not (col.omit_null and v == NULL) then
+            local lit = literal(store, v)
             cst.add_field(store.fmt, doc, rec, col.name, lit.text, lit.kind, lit.data, lit.extra)
           end
           orig[cid] = v
@@ -617,11 +619,18 @@ function M.sync(store, keep)
         end
       end
     else
-      local lits = {}
-      for cid = 1, #def.columns do
-        lits[cid] = literal(store, row[cid])
+      local lits, keys = {}, names
+      for cid, col in ipairs(def.columns) do
+        if col.omit_null and row[cid] == NULL then
+          keys = keys == names and { unpack(names, 1, cid - 1) } or keys
+        else
+          lits[#lits + 1] = literal(store, row[cid])
+          if keys ~= names then
+            keys[#keys + 1] = names[cid]
+          end
+        end
       end
-      local new = cst.append(store.fmt, doc, names, lits)
+      local new = cst.append(store.fmt, doc, keys, lits)
       store.recof[row] = new
       local copy = {}
       for cid = 1, #def.columns do

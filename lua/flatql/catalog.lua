@@ -33,7 +33,7 @@ M.SYSTEM = {
     { "pk", "INTEGER" }, -- position in the primary key, 0 if not in it
     { "collation", "TEXT" },
     { "autoincrement", "BOOLEAN" },
-    { "notnull_conflict", "TEXT" }, -- NOT NULL ON CONFLICT's algorithm, NULL without one
+    { "notnull_conflict", "TEXT", omit = true }, -- NOT NULL ON CONFLICT (NULL: none)
   },
   indexes = {
     { "schema", "TEXT" },
@@ -44,8 +44,8 @@ M.SYSTEM = {
     { "origin", "TEXT" }, -- pk, u (UNIQUE), c (CREATE INDEX, phase 3)
     { "partial", "BOOLEAN" },
     { "type", "TEXT" }, -- the index type: hash (PRIMARY KEY, UNIQUE), ordered or hash
-    { "where_sql", "TEXT" }, -- a partial index's WHERE
-    { "on_conflict", "TEXT" }, -- a constraint's ON CONFLICT algorithm, NULL without one
+    { "where_sql", "TEXT", omit = true }, -- a partial index's WHERE
+    { "on_conflict", "TEXT", omit = true }, -- the constraint's ON CONFLICT (NULL: none)
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -56,7 +56,7 @@ M.SYSTEM = {
     { "name", "TEXT" }, -- NULL for an expression
     { "desc", "BOOLEAN" },
     { "coll", "TEXT" },
-    { "expr", "TEXT" }, -- an expression's text
+    { "expr", "TEXT", omit = true }, -- an expression's text
   },
   -- PostgreSQL's pg_constraint: CHECK constraints (type 'c'), in their declaration's order.
   constraints = {
@@ -65,7 +65,7 @@ M.SYSTEM = {
     { "name", "TEXT" }, -- CONSTRAINT name, NULL without one
     { "type", "TEXT" }, -- c (CHECK)
     { "sql", "TEXT" }, -- the expression's text
-    { "cid", "INTEGER" }, -- the column a column's CHECK is written on, NULL for a table's
+    { "cid", "INTEGER", omit = true }, -- a column CHECK's column (NULL: a table's)
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -139,12 +139,15 @@ local function by_name(columns)
   return map
 end
 
--- The definition of a system table: its columns, no constraints, read-only.
+-- The definition of a system table: its columns, no constraints, read-only. A column
+-- marked omit (added in 0.4.0) is not written while it is NULL (storage.sync), so that
+-- 0.3.0, which refuses a key it does not know, opens a database that does not use it.
 local system_defs = {}
 for name, cols in pairs(M.SYSTEM) do
   local columns = {}
   for i, c in ipairs(cols) do
     columns[i] = { name = c[1], type = c[2], affinity = T.affinity(c[2]), notnull = false, pk = 0 }
+    columns[i].omit_null = c.omit
   end
   system_defs[name] = {
     schema = "flatql",

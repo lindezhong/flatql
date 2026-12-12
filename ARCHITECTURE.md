@@ -52,7 +52,7 @@ unless the [Status](#status) table says so.
 | `ALTER TABLE ... ADD CHECK`, `DROP CONSTRAINT`, `ALTER COLUMN ... SET / DROP NOT NULL`; SQLite's `alter*.test` imported | P3b | done |
 | SQL writes to the system tables (`syswrite.lua`: each change done as its DDL) | P3b | done |
 | `VACUUM [db | table] [INTO path]` (`vacuum.lua`: files rewritten canonically, comments kept; a format's `vacuum` hook) | P3b | done |
-| 0.4.0 | P3b | planned |
+| Benchmarks of indexes, ALTER TABLE, VACUUM; 0.4.0 tagged | P3b | done |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -947,7 +947,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   tainted (the new ones query views, which come with N5), in about 9 minutes; with views
   and CHECK (N5), and still at 0.1.0 and 0.2.0: 5,919,293 passed, 0 failed, 20,578
   skipped, 8 tainted; at 0.3.0 (REPLACE INTO and INSERT OR run): 5,919,301 passed, 0
-  failed, 20,574 skipped, 4 tainted.
+  failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
+  3,257 skipped, 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

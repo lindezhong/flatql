@@ -34,6 +34,13 @@ the same commit as the data files.
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
 | `backups` | flatql's | `id`, `extname`, `from_version`, `to_version`, `created` (UTC), `files` (JSON: `[{"file", "bytes"}]`), `restored`: the backups of extensions' upgrades ([Extensions](extensions.md#backups)) |
 
+The columns `notnull_conflict`, `where_sql`, `on_conflict`, `expr` and `constraints.cid`
+came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 refuses a
+key it does not know (`the data has a column "where_sql" the table indexes does not
+declare`), so it opens a database that 0.4.0 wrote unless that uses a constraint's `ON
+CONFLICT`, a partial or expression index, or a CHECK written on a column. Earlier
+versions' databases open in 0.4.0 as they are.
+
 ### `flatql.settings`
 
 Two settings: `isolation_level`, the database's default isolation level

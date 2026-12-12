@@ -102,6 +102,30 @@ The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
   `SELECT` again (its joins hashed once, above).
 - `RETURNING` costs about the values it returns: the rows are built anyway.
 
+### Indexes, ALTER TABLE, VACUUM
+
+The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on LuaJIT (Lua
+5.4); a query on a plain integer column through an ordered index, and with `NOT INDEXED`:
+
+| | 10k rows | 100k rows |
+|---|---|---|
+| `WHERE g = 7` (10 rows): index / scan | 0.008 / 0.05 ms (0.03 / 4.2 ms) | 0.012 / 1.0 ms (0.04 / 51 ms) |
+| `WHERE v BETWEEN` 1% of the rows: index / scan | 0.03 / 0.07 ms (0.2 / 10 ms) | 0.7 / 1.6 ms (2.3 / 114 ms) |
+| `ORDER BY v LIMIT 10`: index / scan (a sort) | 0.012 / 15 ms (0.023 / 48 ms) | 0.014 / 590 ms (0.029 / 990 ms) |
+
+| 10k rows | |
+|---|---|
+| `CREATE INDEX` on two integer columns: ordered / hash | 10 / 16 ms (38 / 22 ms) |
+| 1000 INSERTs in a transaction: no index / three (one UNIQUE) | 10.5 / 12.7 ms (18 / 19 ms) |
+| `UPDATE` of an indexed column of every row | 100 ms (200 ms) |
+| `ALTER TABLE RENAME COLUMN` of a json file, and its commit | 190 ms (480 ms) |
+| `VACUUM` of a json / yaml file, and its commit | 160 / 340 ms (560 / 850 ms) |
+
+- An index costs little to keep: a few percent on INSERT, about twice the time of an
+  `UPDATE` of the column it is on (the row moves in the ordered list).
+- `ALTER TABLE` and `VACUUM` write every line of the file: the cost of a file's first
+  write (its concrete syntax tree), the lines edited or made anew, and the commit.
+
 ### Extensions
 
 The `#ext` benchmarks, on LuaJIT (Lua 5.4):
@@ -134,8 +158,10 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 ## Checked against SQLite
 
 `make slt` runs SQLite's sqllogictest suite (622 files) on flatql, comparing with the
-results SQLite gives; a record flatql cannot run (an index, a trigger, a window function)
+results SQLite gives; a record flatql cannot run (a trigger, say)
 is skipped, and a record that fails after a skipped statement of its file (its tables are
 then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted; in 0.3.0 5,919,301
-pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run).
+pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
+in 0.4.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of `index/`
+now run).
