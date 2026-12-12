@@ -385,7 +385,11 @@ WINDOW w AS (ORDER BY start);
   row, its peers, or its peers but itself. Offsets are constants: non-negative integers
   (`ROWS`, `GROUPS`), non-negative numbers (`RANGE`).
 - Every aggregate, built in or from an extension, may be a window function. The others
-  are in [Functions](functions.md#window-functions).
+  are in [Functions](functions.md#window-functions). Over a frame that slides (`ROWS
+  BETWEEN 5 PRECEDING AND CURRENT ROW`, a `RANGE` or `GROUPS` offset), an aggregate with
+  an `inverse` (all built-in ones but `min` and `max`) adds the rows entering the frame
+  and takes out those leaving it; the others are computed again over each frame. The
+  result is the same either way.
 - `WINDOW` names windows; `OVER name` uses one as it is, `OVER (name ...)` adds an `ORDER
   BY` (when it has none) and a frame (when it has none) to it.
 - Without `ORDER BY`, rows come in the order of the first window (its partitions and

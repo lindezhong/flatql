@@ -18,7 +18,8 @@ ORDER BY region, n;
 -- south  | 2026-03-05 | 70     | 4    | 3     | 4
 -- south  | 2026-03-03 | 60     | 5    | 4     | 5
 
--- A running total and a three-day moving average per region.
+-- A running total and a three-day moving average per region (its frame slides: each row
+-- adds a day and takes out the one three days before).
 SELECT region, day, amount,
        sum(amount) OVER (PARTITION BY region ORDER BY day) AS total,
        round(avg(amount) OVER (PARTITION BY region ORDER BY day

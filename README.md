@@ -39,7 +39,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | `ATTACH`, `CREATE DATABASE`, atomic transactions across databases | 2 |
 | Extensions: functions, aggregates, collations, file formats (`CREATE TABLE ... USING txt`), CLI modes; versions and automatic upgrades with backups | 2b |
 | Common table expressions (`WITH`, `WITH RECURSIVE`) | 3a |
-| Window functions (`OVER`, `WINDOW`, `ROWS` / `RANGE` / `GROUPS` frames), aggregate `FILTER` | 3a |
+| Window functions (`OVER`, `WINDOW`, `ROWS` / `RANGE` / `GROUPS` frames), aggregate `FILTER`; sliding frames by an aggregate's `inverse` (3c) | 3a |
 | `RETURNING`, `UPSERT` (`ON CONFLICT`), `INSERT OR ...`, `REPLACE INTO`, `UPDATE OR ...`; a constraint's own `ON CONFLICT` (3b) | 3a |
 | `UPDATE ... FROM`, `UPDATE` / `DELETE ... ORDER BY / LIMIT` | 3a |
 | `CREATE INDEX` (ordered or hash, UNIQUE, partial, on expressions) used by `WHERE`, `ORDER BY`, `min` / `max` and joins; `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3b |

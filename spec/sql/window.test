@@ -327,6 +327,75 @@ select row_number() filter (where pay > 1) over () from s
 ----
 FILTER clause may only be used with aggregate window functions
 
+# Frames that slide: a row entering is stepped, a row leaving taken out (the aggregates'
+# inverse), NULLs and FILTER included; the results are each frame's.
+statement ok
+create table v(id integer primary key, k text, x)
+
+statement ok
+insert into v values (1, 'a', 1), (2, NULL, 2), (3, 'c', NULL), (4, 'd', 4), (5, 'e', 5), (6, NULL, NULL), (7, 'g', 7)
+
+query
+select id, count(x) over w, count(*) over w, sum(x) over w, total(x) over w, avg(x) over w from v window w as (order by id rows between 2 preceding and current row) order by id
+----
+1,1,1,1,1.0,1.0
+2,2,2,3,3.0,1.5
+3,2,3,3,3.0,1.5
+4,2,3,6,6.0,3.0
+5,2,3,9,9.0,4.5
+6,2,3,9,9.0,4.5
+7,2,3,12,12.0,6.0
+
+query
+select id, group_concat(k) over w, group_concat(k, id) over w, string_agg(k, ';') over w, json_group_array(k) over w, json_group_object(k, x) over w from v window w as (order by id rows between 1 preceding and 1 following) order by id
+----
+1,'a','a','a','["a",null]','{"a":1}'
+2,'a,c','a3c','a;c','["a",null,"c"]','{"a":1,"c":null}'
+3,'c,d','c4d','c;d','[null,"c","d"]','{"c":null,"d":4}'
+4,'c,d,e','c4d5e','c;d;e','["c","d","e"]','{"c":null,"d":4,"e":5}'
+5,'d,e','d5e','d;e','["d","e",null]','{"d":4,"e":5}'
+6,'e,g','e7g','e;g','["e",null,"g"]','{"e":5,"g":7}'
+7,'g','g','g','[null,"g"]','{"g":7}'
+
+query
+select id, sum(x) filter (where id % 2 = 1) over w, count(k) filter (where x > 1) over w from v window w as (order by id range between 1 preceding and 2 following) order by id
+----
+1,1,0
+2,1,1
+3,5,2
+4,5,2
+5,12,3
+6,12,2
+7,7,1
+
+query
+select id, sum(x) over (order by id groups between 2 following and 3 following), total(x) over (order by id rows between 3 preceding and 2 preceding) from v order by id
+----
+1,4,0.0
+2,9,0.0
+3,5,1.0
+4,7,3.0
+5,7,2.0
+6,NULL,4.0
+7,NULL,9.0
+
+# A sum of integers is exact whatever the order of its rows: within the range, an integer;
+# beyond it a REAL in flatql (design 13.2), SQLite's INTEGER going to 2^63.
+onlyif flatql
+query
+select sum(x) over (order by id rows between 1 preceding and current row) from (select 1 id, 9007199254740991 x union all select 2, 9007199254740991 union all select 3, -9007199254740991 union all select 4, 5) order by id
+----
+9007199254740991
+18014398509481982.0
+0
+-9007199254740986
+
+# Plain sum() too: the sum passing the range on the way does not make it a REAL.
+query
+select sum(x) from (select 9007199254740991 x union all select 9007199254740991 union all select -9007199254740991)
+----
+9007199254740991
+
 statement error
 select abs(pay) filter (where 1) from s
 ----

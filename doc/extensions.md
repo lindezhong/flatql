@@ -174,6 +174,25 @@ deterministic nor `clock` (`random()`) is refused there.
 over a function of it when both take the count of arguments given (`max(x)` and
 `max(x, y)`), as in SQLite.
 
+For a window whose frame slides, an aggregate may also give `inverse(ctx, state, ...)`,
+the state without a row that leaves the frame (called with the arguments that row was
+stepped with), and `value(ctx, state)`, the current result, the state kept for more rows
+(SQLite's xInverse and xValue); both or neither. `inverse` may return nil when it cannot
+take the row out exactly: the frame is then computed again from its rows. Without them
+each frame is computed from its rows.
+
+```lua
+-- lua/flatql/aggregates/lensum.lua: the total length of the strings
+return {
+  nargs = 1,
+  init = function() return 0 end,
+  step = function(_, n, s) return n + (type(s) == "string" and #s or 0) end,
+  inverse = function(_, n, s) return n - (type(s) == "string" and #s or 0) end,
+  value = function(_, n) return n end,
+  final = function(_, n) return n end,
+}
+```
+
 ### Collations
 
 `compare(a, b)` returns a negative number, 0 or a positive number for two texts; `key(s)`

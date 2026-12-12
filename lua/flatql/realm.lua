@@ -583,6 +583,33 @@ function M.step(d, ctx, state, args, n)
   return s, false
 end
 
+---A row leaving a window's frame (window.c xInverse): the state without it, or nil when the
+---aggregate cannot take it out exactly (the frame is then computed anew).
+function M.inverse(d, ctx, state, args, n)
+  if d.trusted then
+    return d.inverse(ctx, state, unpack(args, 1, n))
+  end
+  local ok, s = pcall(d.inverse, ctx, state, unpack(args, 1, n))
+  if not ok then
+    rethrow(d, s)
+  end
+  return s
+end
+
+---The aggregate's current value, its state kept for more rows (window.c xValue); a built-in
+---aggregate's final leaves its state as it was.
+function M.value(d, ctx, state)
+  local f = d.value or d.final
+  if d.trusted then
+    return result(d, f(ctx, state))
+  end
+  local ok, v = pcall(f, ctx, state)
+  if not ok then
+    rethrow(d, v)
+  end
+  return result(d, v)
+end
+
 ---The result of an aggregate.
 function M.final(d, ctx, state)
   if d.trusted then

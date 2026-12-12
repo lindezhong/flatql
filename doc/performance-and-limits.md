@@ -88,16 +88,18 @@ The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
 |---|---|
 | `row_number() OVER (ORDER BY v)` | 34 ms (85 ms) |
 | a running sum, `PARTITION BY g ORDER BY id` (100 partitions) | 37 ms (100 ms) |
-| an 11-row sliding `avg()` (`ROWS BETWEEN 5 PRECEDING AND 5 FOLLOWING`) | 49 ms (130 ms) |
-| `sum()` over `RANGE BETWEEN 10 PRECEDING AND CURRENT ROW` on a value | 210 ms (470 ms) |
+| an 11-row sliding `avg()` (`ROWS BETWEEN 5 PRECEDING AND 5 FOLLOWING`) | 37 ms (92 ms) |
+| `sum()` over `RANGE BETWEEN 10 PRECEDING AND CURRENT ROW` on a value | 86 ms (210 ms) |
 | `WITH RECURSIVE` counting to 10k / walking a 10k-row tree (a join per level) | 6.5 ms / 53 ms (27 ms / 140 ms) |
 | 1000 `INSERT ... ON CONFLICT DO UPDATE`, prepared, half of them updates | 30 ms (81 ms) |
 | `UPDATE` of every row / the same with `RETURNING` two columns | 55 ms / 50 ms (105 ms / 110 ms) |
 
-- Each distinct window sorts the rows once, by its PARTITION BY and ORDER BY. An aggregate
-  over a frame whose start moves (a sliding `ROWS` or a `RANGE` offset) is computed again
-  for each row from its frame: the cost grows with the frame's width (an aggregate's
-  `inverse`, to slide it, comes in phase 3c).
+- Each distinct window sorts the rows once, by its PARTITION BY and ORDER BY. Over a
+  frame whose start moves (a sliding `ROWS` or a `RANGE` offset), an aggregate with an
+  `inverse` steps each row in and out once; `min`, `max` and an extension's aggregate
+  without one are computed again for each row from its frame, a cost that grows with the
+  frame's width. So does a `sum` or `avg` once a REAL is among the frame's values (its
+  rounding would depend on the rows that left: the frame is summed again).
 - A recursive CTE reads its queue one row at a time; each step runs the recursive
   `SELECT` again (its joins hashed once, above).
 - `RETURNING` costs about the values it returns: the rows are built anyway.

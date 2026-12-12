@@ -9,6 +9,9 @@ return {
   step = function(_, st, x)
     return acc.step(st, x)
   end,
+  inverse = function(_, st, x)
+    return acc.inverse(st, x)
+  end,
   final = function(_, st)
     if st.cnt == 0 then
       return T.NULL

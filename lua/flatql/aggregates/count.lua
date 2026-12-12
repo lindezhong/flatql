@@ -13,6 +13,12 @@ return {
     end
     return n
   end,
+  inverse = function(_, n, ...) -- func.c countInverse
+    if select("#", ...) == 0 or ... ~= NULL then
+      return n - 1
+    end
+    return n
+  end,
   final = function(_, n)
     return n
   end,

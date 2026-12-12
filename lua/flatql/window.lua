@@ -340,7 +340,64 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
       return (realm.step(d, ctx, st, buf, n))
     end
     local growing = w.frame.start.kind == "unbounded" and not ex and d.trusted
-    if growing then
+    if not growing and d.inverse and not ex then
+      -- A frame that slides (window.c windowCodeOp): the rows entering it are stepped,
+      -- those leaving it taken out by inverse, with the arguments they were stepped with;
+      -- the frame is computed anew when the aggregate cannot take a row out exactly
+      -- (inverse gives nil) or the frame moves back.
+      local st, cs, ce -- the state, of positions cs..ce (nil: none yet)
+      local stepped = {} -- position -> its arguments, false when FILTER left it out
+      local function enter(p)
+        local row = rows[p]
+        if filter and not truth(filter(row)) then
+          stepped[p] = false
+          return
+        end
+        local a = {}
+        for i = 1, n do
+          a[i] = args[i](row)
+        end
+        stepped[p] = a
+        st = realm.step(d, ctx, st, a, n)
+      end
+      local function anew(s, e)
+        st, stepped = realm.init(d, ctx), {}
+        for p = s, e do
+          enter(p)
+        end
+        cs, ce = s, e
+      end
+      for j = 1, m do
+        local s, e = frame_of(w, j, m, peer, gs, ge, ngroups, ov, cmp1, off)
+        if e < s then
+          s, e = s, s - 1 -- empty
+        end
+        if not cs or s < cs or e < ce or s > ce + 1 then
+          anew(s, e)
+        else
+          for p = ce + 1, e do
+            enter(p)
+          end
+          ce = e
+          local p = cs
+          while p < s do
+            local a = stepped[p]
+            stepped[p] = nil
+            if a then
+              local nst = realm.inverse(d, ctx, st, a, n)
+              if nst == nil then
+                anew(s, e)
+                break
+              end
+              st = nst
+            end
+            p = p + 1
+            cs = p
+          end
+        end
+        out[rows[j]][k] = realm.value(d, ctx, st)
+      end
+    elseif growing then
       local st, last = realm.init(d, ctx), 0
       for j = 1, m do
         local _, e = frame_of(w, j, m, peer, gs, ge, ngroups, ov, cmp1, off)

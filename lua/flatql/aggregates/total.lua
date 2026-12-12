@@ -8,6 +8,9 @@ return {
   step = function(_, st, x)
     return acc.step(st, x)
   end,
+  inverse = function(_, st, x)
+    return acc.inverse(st, x)
+  end,
   final = function(_, st)
     return T.real(acc.value(st))
   end,

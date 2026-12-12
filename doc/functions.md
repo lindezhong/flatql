@@ -156,7 +156,7 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 | Aggregate | Result |
 |---|---|
 | `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
-| `sum(X)` | the sum; INTEGER while the values are and the sum fits, else REAL; NULL with no values |
+| `sum(X)` | the sum; INTEGER when the values are and the sum fits, else REAL; NULL with no values |
 | `total(X)` | the sum as a REAL; `0.0` with no values |
 | `avg(X)` | the average, a REAL; NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
@@ -168,9 +168,10 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
 order, as in SQLite 3.44 and later; without it they come in the order of the rows.
 NULLs are skipped by every aggregate but `count(*)` and `json_group_array`. `sum` adds
-integers exactly and goes on as a REAL past ±(2⁵³−1), where SQLite raises `integer
-overflow`. `FILTER (WHERE expr)` feeds an aggregate only the rows where expr is true; every
-aggregate is also a window function ([SQL](sql.md#window-functions)).
+integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
+the nearest REAL, where SQLite raises `integer overflow` past 2⁶³. `FILTER (WHERE expr)`
+feeds an aggregate only the rows where expr is true; every aggregate is also a window
+function ([SQL](sql.md#window-functions)).
 
 ## Window functions
 

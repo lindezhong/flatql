@@ -7,7 +7,7 @@ return {
   affinity = "json",
   nargs = 2,
   init = function()
-    return { n = 0 }
+    return { n = 0, lo = 1 }
   end,
   step = function(_, st, label, value)
     if label ~= T.NULL then
@@ -16,7 +16,16 @@ return {
     end
     return st
   end,
+  -- The first pair leaving a window's frame (json.c jsonGroupInverse); a row with a NULL
+  -- label, never stepped, takes nothing out.
+  inverse = function(_, st, label)
+    if label ~= T.NULL then
+      st[st.lo] = nil
+      st.lo = st.lo + 1
+    end
+    return st
+  end,
   final = function(_, st)
-    return T.json("{" .. table.concat(st, ",", 1, st.n) .. "}")
+    return T.json("{" .. table.concat(st, ",", st.lo, st.n) .. "}")
   end,
 }

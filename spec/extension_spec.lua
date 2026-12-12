@@ -87,6 +87,37 @@ describe("LOAD", function()
     )
   end)
 
+  it("slides a window's frame with an aggregate's inverse and value", function()
+    local db = open()
+    assert(db:exec("LOAD strkit; CREATE TABLE w (id INTEGER PRIMARY KEY, s TEXT)"))
+    local words = { "ab", "c", "toolong", "de", "f", "ghi", "" }
+    for i, w in ipairs(words) do
+      assert(db:exec("INSERT INTO w VALUES (?, ?)", { i, i == 4 and flatql.NULL or w }))
+    end
+    local got =
+      all(db, "SELECT lensum(s) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM w")
+    -- Each frame's lengths summed directly.
+    local want = {}
+    for i = 1, #words do
+      local n = 0
+      for p = math.max(1, i - 1), math.min(#words, i + 1) do
+        n = n + (p == 4 and 0 or #words[p])
+      end
+      want[i] = tostring(n)
+    end
+    assert.are.same(want, got)
+    assert.is_true(db.realm.aggregates.lensum.inverses > 0) -- the module, loaded for the query
+  end)
+
+  it("refuses an aggregate with inverse but no value", function()
+    local pkg = { name = "x" }
+    local d = { nargs = 1, step = function() end, final = function() end }
+    d.inverse = function() end
+    local ok, err = pcall(extension.check_object, pkg, "aggregates", "a", d)
+    assert.is_false(ok)
+    assert.matches("inverse and value are functions, both or neither", tostring(err), 1, true)
+  end)
+
   it("prefixes an extension function's errors with its name", function()
     local db = open()
     assert(db:exec("LOAD strkit"))

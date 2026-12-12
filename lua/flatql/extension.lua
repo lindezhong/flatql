@@ -382,6 +382,16 @@ function M.check_object(pkg, kind, name, d)
       E.raise("ERROR", "extension %s: %s %s has no nargs", pkg.name, kind, name)
     end
   end
+  if kind == "aggregates" and d.inverse ~= nil then
+    if type(d.inverse) ~= "function" or type(d.value) ~= "function" then
+      E.raise(
+        "ERROR",
+        "extension %s: aggregates %s: inverse and value are functions, both or neither",
+        pkg.name,
+        name
+      )
+    end
+  end
   if kind == "aggregates" and d.init == nil then
     d.init = function()
       return nil

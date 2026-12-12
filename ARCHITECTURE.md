@@ -53,7 +53,8 @@ unless the [Status](#status) table says so.
 | SQL writes to the system tables (`syswrite.lua`: each change done as its DDL) | P3b | done |
 | `VACUUM [db | table] [INTO path]` (`vacuum.lua`: files rewritten canonically, comments kept; a format's `vacuum` hook) | P3b | done |
 | Benchmarks of indexes, ALTER TABLE, VACUUM; 0.4.0 tagged | P3b | done |
-| Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
+| A window aggregate's `inverse` / `value`: frames that slide (`window.lua`, the built-in aggregates) | P3c | done |
+| Index types and data types from extensions, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
 
@@ -290,7 +291,10 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   rows are emitted in that order and DISTINCT, ORDER BY and LIMIT follow. An aggregate
   steps once through a frame that starts at the partition's first row and excludes
   nothing (taking `final` at each row: the built-ins' `final` leaves the state as it
-  was), else runs anew over each frame (O(rows × frame) until 3c's `inverse`).
+  was); over a frame that slides it steps the rows entering and calls `inverse` on those
+  leaving, with the arguments they were stepped with, taking `value` at each row
+  (window.c xInverse / xValue); else, or when `inverse` gives nil (it cannot take a row
+  out exactly: a `sum` with a REAL), it runs anew over the frame.
 - A view is a FROM subquery made from its recorded text (`planner.view_query`, parsed once
   per definition and database name, its unqualified tables, but for its CTEs, put in the
   view's database as SQLite's `sqlite3FixSelect`; an attached database's view reads that
@@ -474,9 +478,9 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   `updateAccumulator`: a bare column is of the group's first row unless a `min` / `max`
   chose another). `FILTER` is applied by the planner before `step`.
   `DISTINCT` arguments are removed by the executor, not by the aggregate.
-- `sum` adds integers exactly while within ±(2⁵³−1) and goes on as a REAL past it (SQLite
-  raises `integer overflow` at 2⁶³); `round` rounds the exact binary value, halfway away
-  from zero, as SQLite 3.54 does.
+- `sum` adds integers exactly in any order (big × 2⁵³ + a remainder), an INTEGER within
+  ±(2⁵³−1) and the nearest REAL past it (SQLite raises `integer overflow` at 2⁶³);
+  `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
   GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM.
 - `pattern.lua` is SQLite's `patternCompare` for LIKE (ASCII case folding, `ESCAPE`) and
