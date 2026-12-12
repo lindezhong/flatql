@@ -13,6 +13,7 @@ local M = {}
 local E = require("flatql.error")
 local T = require("flatql.types")
 local extension = require("flatql.extension")
+local xtype = require("flatql.xtype")
 
 local NULL = T.NULL
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
@@ -101,6 +102,7 @@ M.BUILTIN = {
   collations = { "binary", "nocase", "rtrim" },
   ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
   formats = { "csv", "json", "jsonc", "yaml", "yml" },
+  types = {},
 }
 
 -- The formats by extension: each canonical descriptor named (d.name: its directory), an
@@ -146,6 +148,7 @@ local TABLE = {
   collations = "collations",
   ["cli/modes"] = "modes",
   formats = "formats",
+  types = "types",
 }
 
 ---A realm with the built-in functions, aggregates, collations, modes and formats.
@@ -159,6 +162,7 @@ function M.new(opts)
     collations = load("collations"),
     modes = load("cli.modes"),
     formats = formats(load("formats")),
+    types = {},
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
     unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
@@ -252,6 +256,13 @@ end
 ---@return table?
 function Realm:format(ext)
   return get(self, "formats", ext:lower())
+end
+
+---An extension's data type by name (case-insensitive), or nil (design 16.10).
+---@param name string
+---@return table?
+function Realm:type(name)
+  return get(self, "types", name:lower())
 end
 
 ---The extensions of the files that are tables, sorted.
@@ -395,12 +406,12 @@ function Realm:enable(name, scope, seen)
     ids[p.id] = true
     local t = TABLE[p.kind]
     pkg.kinds[t] = p.kind
-    if scope == "session" and t == "formats" then
+    if scope == "session" and (t == "formats" or t == "types") then
       E.raise(
         "ERROR",
-        "extension %s provides the file format %s, which changes what data means: "
-          .. "CREATE EXTENSION %s",
+        "extension %s provides the %s %s, which changes what data means: " .. "CREATE EXTENSION %s",
         name,
+        t == "formats" and "file format" or "data type",
         p.name,
         name
       )
@@ -485,6 +496,13 @@ end
 ---@param name string
 ---@return table
 function Realm:collation(name)
+  local tname = xtype.collation_type(name)
+  if tname then
+    local d = self:type(tname)
+    if d and d.compare then
+      return xtype.collation(d, tname) -- a data type's ordering (design 16.10)
+    end
+  end
   local c = get(self, "collations", name:lower())
   if not c then
     E.raise("ERROR", "no such collation sequence: %s%s", name, self:unavailable_hint())

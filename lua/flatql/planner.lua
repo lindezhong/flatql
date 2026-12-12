@@ -18,6 +18,7 @@ local sort = require("flatql.sort")
 local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
 local index = require("flatql.index")
+local xtype = require("flatql.xtype")
 
 local NULL = T.NULL
 local truth, compare = T.truth, T.compare
@@ -181,10 +182,13 @@ local function colref(scope, cid, cx, env)
       return row[at]
     end
   end
+  local xt = col.xtype and not col.xtype.missing and col.xtype or nil
   return {
     f = f,
     aff = AFFINITY[col.affinity],
-    coll = col.collation and scope.realm:collation(col.collation) or nil,
+    -- A data type that orders its values does so over the column's collation (16.10).
+    coll = xt and xt.coll or (col.collation and scope.realm:collation(col.collation)) or nil,
+    xtype = xt,
     cid = cid,
     src = scope.index,
     name = col.name,
@@ -350,7 +354,44 @@ local function fold(x, f)
   return x
 end
 
+-- A constant or parameter compared with an expression of a data type: its value as the
+-- type holds it (design 16.10: '1.2.0' = v for a semver v), through the type's input.
+---@param x table
+---@param other table
+---@return table
+local function typed_const(x, other)
+  local xt = other.xtype
+  if not (xt and xt.input and (x.const or x.param) and not x.xtype) then
+    return x
+  end
+  local input, storage = xt.input, xt.affinity
+  if x.param then
+    local f = x.f
+    return {
+      f = function(row)
+        local v = f(row)
+        if v == NULL then
+          return NULL
+        end
+        return input(T.coerce(v, storage) or v)
+      end,
+      param = true,
+      aff = other.aff,
+      xtype = xt,
+    }
+  end
+  local v = x.f(nil)
+  if v == NULL then
+    return x
+  end
+  local c = const(input(T.coerce(v, storage) or v))
+  c.aff, c.coll, c.explicit, c.xtype = other.aff, x.coll, x.explicit, xt
+  return c
+end
+M.typed_const = typed_const
+
 local function comparison(op, l, r)
+  l, r = typed_const(l, r), typed_const(r, l)
   local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
   local lf, rf = l.f, r.f
   local test
@@ -868,12 +909,21 @@ local function call(e, cx)
       buf = {},
     }
     local at = cx.agg.base + k
-    return explicit_coll({
+    local x = explicit_coll({
       f = function(row)
         return row[at]
       end,
       aff = d.affinity,
     }, args)
+    local xt = n == 1 and args[1].xtype
+    if xt and (lower(e.name) == "min" or lower(e.name) == "max") then
+      -- One of its argument's values: of its data type (design 16.10).
+      x.xtype, x.aff = xt, args[1].aff
+      if not x.explicit then
+        x.coll = xt.coll
+      end
+    end
+    return x
   end
   if e.filter then
     E.raise("ERROR", "FILTER may not be used with non-aggregate %s()", e.name)
@@ -931,6 +981,19 @@ local function call(e, cx)
     aff = d.affinity, -- "json" for a function that returns JSON (design 13.11)
   }
   explicit_coll(x, args)
+  local rt = d.returns and xtype.resolve(cx.realm, d.returns)
+  if rt then
+    -- A function that returns a data type's values (design 16.12 returns): of the type,
+    -- each value through its input.
+    local fn, input = x.f, rt.input
+    x.f = function(row)
+      return input(fn(row))
+    end
+    x.aff, x.xtype = AFFINITY[rt.affinity], rt
+    if not x.explicit then
+      x.coll = rt.coll or x.coll
+    end
+  end
   if e.defer and args[1] then
     -- A coalesce() made for a FULL JOIN's USING column: its first column's affinity and
     -- collation (expr.c SQLITE_AFF_DEFER).
@@ -1064,7 +1127,7 @@ local function inlist(e, cx)
   local list = {}
   local allconst = x.const
   for i, a in ipairs(e.list) do
-    local y = compile(a, cx)
+    local y = typed_const(compile(a, cx), x)
     list[i] = y.f
     allconst = allconst and y.const
   end
@@ -1266,6 +1329,40 @@ function compile(e, cx)
   elseif k == "cast" then
     local x = compile(e.expr, cx)
     local f, name = x.f, e.type
+    local xt = xtype.resolve(cx.realm, name)
+    if xt then
+      -- CAST(x AS semver): to its storage type, then the type's input (design 16.10).
+      local input, storage = xt.input, xt.affinity
+      local r = {
+        f = function(row)
+          local v = f(row)
+          if v == NULL then
+            return NULL
+          end
+          return input(T.cast(v, storage))
+        end,
+        aff = AFFINITY[storage],
+        coll = xt.coll or x.coll,
+        xtype = xt,
+        const = x.const,
+      }
+      return fold(r, r.f)
+    end
+    local of = x.xtype --[[@as table?]]
+    if of and of.to_text and T.affinity(name) == "TEXT" then
+      -- CAST(v AS TEXT) of a data type's value: its text (to_text).
+      local to_text = of.to_text
+      local r = {
+        f = function(row)
+          return to_text(f(row))
+        end,
+        aff = AFFINITY.TEXT,
+        coll = x.explicit and x.coll or nil, -- the text, not the type's values: not its order
+        explicit = x.explicit,
+        const = x.const,
+      }
+      return fold(r, r.f)
+    end
     local decl = T.affinity(name)
     local r = {
       f = function(row)
@@ -1288,6 +1385,7 @@ function compile(e, cx)
       f = function()
         return param(e)
       end,
+      param = true,
     }
   elseif k == "column" then
     return resolve_column(e, cx)
@@ -1384,6 +1482,7 @@ function compile(e, cx)
       return vector_compare(want and "is" or "is not", ls, rs)
     end
     local l, r = compile(e.left, cx), compile(e.right, cx)
+    l, r = typed_const(l, r), typed_const(r, l)
     local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
     local lf, rf = l.f, r.f
     local want = not e.negated
@@ -1432,7 +1531,14 @@ function compile(e, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
-    local v = { f = nil, aff = x.aff, coll = x.coll, explicit = x.explicit, column = x.column }
+    local v = {
+      f = nil,
+      aff = x.aff,
+      coll = x.coll,
+      explicit = x.explicit,
+      column = x.column,
+      xtype = x.xtype,
+    }
     local cur
     v.f = function()
       return cur
@@ -1846,6 +1952,7 @@ local function index_terms(where, cx)
   local function compared(le, re, op)
     local l, lfree = side(le)
     local r, rfree = side(re)
+    l, r = typed_const(l, r), typed_const(r, l)
     local coll, aff = collation(l, r), compare_affinity(l.aff, r.aff)
     if lfree and not rfree then
       l, r, lfree, rfree, le, op = r, l, rfree, lfree, re, FLIPPED[op]
@@ -1879,7 +1986,7 @@ local function index_terms(where, cx)
         for i, a in ipairs(e.list) do
           local y, yfree = side(a)
           all = all and yfree
-          vals[i] = y.f
+          vals[i] = typed_const(y, x).f
         end
         if all then
           add(x, e.expr, "in", vals, x.coll, x.aff) -- the left side's (expr.c exprINAffinity)

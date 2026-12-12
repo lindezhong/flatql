@@ -1,12 +1,13 @@
 # Extensions
 
-An extension adds functions, aggregates, collations, command-line output modes and file
-formats to flatql. It is a directory of Lua files; flatql runs it only when it is in the
-search path you give, never from a data directory. [example/extensions/](../example/extensions/)
-has one, `textkit`, and a topic that uses it.
+An extension adds functions, aggregates, collations, command-line output modes, file
+formats and data types to flatql. It is a directory of Lua files; flatql runs it only
+when it is in the search path you give, never from a data directory.
+[example/extensions/](../example/extensions/) has one, `textkit`, and a topic that uses it.
 
 - [Using extensions](#using-extensions): the search path, `LOAD`, `CREATE EXTENSION`
-- [Writing an extension](#writing-an-extension): the package, each kind of object
+- [Writing an extension](#writing-an-extension): the package, each kind of object, data
+  types
 - [File formats](#file-formats): the format interface (flatql_api 1)
 - [Versions and upgrades](#versions-and-upgrades): `upgrade/`, `ALTER EXTENSION UPDATE`
 - [Backups](#backups): what an upgrade rewrote, `.restore`
@@ -41,8 +42,9 @@ SELECT slugify(title) FROM notes;
 
 `LOAD` (the command line's `.load`) enables an extension for the handle that ran it:
 another handle, another program, the same database opened again later do not see it.
-`ROLLBACK` does not undo it. An extension that provides a file format cannot be loaded
-this way (its files would be tables for some readers and not others): declare it.
+`ROLLBACK` does not undo it. An extension that provides a file format or a data type
+cannot be loaded this way (its files would be tables, its values checked, for some readers
+and not others): declare it.
 
 ### `CREATE EXTENSION`: for the database
 
@@ -90,8 +92,11 @@ SELECT * FROM todo;
 -- (none given))
 ```
 
-`flatql.extension_status` shows it as `unavailable`. A table in its format fails the
-same way while the extension waits for an upgrade ([below](#versions-and-upgrades)):
+`flatql.extension_status` shows it as `unavailable`. A table with a column of its [data
+type](#data-types) fails too (`column r.v is of the type semver, which extension typekit
+provides: it is not enabled (unavailable: ...)`): its values are not read as another
+type. A table in its format fails the same way while the extension waits for an upgrade
+([below](#versions-and-upgrades)):
 
 ```
 SELECT * FROM todo;
@@ -109,6 +114,7 @@ textkit/
 ├── lua/flatql/collations/natural.lua
 ├── lua/flatql/cli/modes/markdown.lua
 ├── lua/flatql/formats/txt/init.lua    a format: a directory named after its file extension
+├── lua/flatql/types/semver/init.lua   a data type: a directory named after it
 ├── lua/textkit/text.lua               its own modules: require("textkit.text")
 └── samples/todo.txt                   files of its formats, for -check-ext
 ```
@@ -129,7 +135,7 @@ provides = 'formats/txt, functions/slugify, aggregates/median, collations/natura
 
 `provides` lists every object, `kind/name`; where directories can be listed, the files
 must match it exactly. A name flatql has (`upper`, `nocase`, `json`) or that another
-enabled extension provides is refused. `types/...` and `index_types/...` come in phase 3.
+enabled extension provides is refused. `index_types/...` come in phase 3c.
 
 ### How its code runs
 
@@ -167,6 +173,9 @@ fails the statement where the result must not change (a CHECK constraint, an ind
 SQLite's `sqlite3NotPureFunc`. An index's expression may use it; a function neither
 deterministic nor `clock` (`random()`) is refused there.
 
+`returns = "semver"` makes what it returns values of a [data type](#data-types): each
+one goes through the type's `input`, and compares as the type's values do.
+
 ### Aggregates
 
 `init(ctx)` gives the first state, `step(ctx, state, ...)` the next one for each row,
@@ -198,6 +207,50 @@ return {
 `compare(a, b)` returns a negative number, 0 or a positive number for two texts; `key(s)`
 is a string equal for two texts exactly when `compare` gives 0 (GROUP BY, DISTINCT and
 UNIQUE hash it). `-check-ext` tests that the two agree.
+
+### Data types
+
+A data type (`types/semver/init.lua`) is a name columns are declared with, `v semver` or
+`price decimal(10, 2)`: its values are stored as one of flatql's types and checked, made
+canonical and compared by the extension.
+
+```lua
+return {
+  storage = "TEXT",              -- INTEGER, REAL, NUMERIC, TEXT, BOOLEAN, JSON or BLOB
+  params = function(args)        -- optional: decimal(10, 2) gives { 10, 2 }
+    return { p = args[1], s = args[2] or 0 }  -- (an error refuses the declaration)
+  end,
+  input = function(v, params, ctx)  -- required: the canonical value, or an error
+    return canonical(v)
+  end,
+  compare = function(a, b) ... end, -- optional, TEXT storage only: as a collation's
+  key = function(s) ... end,        -- with compare: equal for equal values
+  to_text = function(v, params) ... end,  -- optional: CAST(v AS TEXT)
+}
+```
+
+- **Values.** Every value written (INSERT, UPDATE, a DEFAULT, a column changed to the
+  type) and every value read from a file goes through `input` after it is converted to
+  `storage`; an error fails the statement (`cannot store nope in semver column r.v:
+  semver: not a version: nope`) or the read (at its record). In a query the values are
+  the storage type's: `typeof(v)` is `text`, and the file holds what `input` returned.
+- **Comparisons.** `compare` and `key` order and group the type's values as a collation
+  does, over the column's own collation (an explicit `COLLATE` still wins): `=`, `<`,
+  `BETWEEN`, `IN`, ORDER BY, GROUP BY, DISTINCT, `min` / `max`, joins and indexes. An
+  index on the column records the collation `type:semver`. A constant or a parameter
+  compared with the type's values goes through `input` first: `v = 'v1.2.0'` finds
+  `1.2.0`.
+- **CAST.** `CAST(x AS semver)` is `CAST(x AS TEXT)` (its storage) then `input`;
+  `CAST(v AS TEXT)` of the type's values is `to_text` when it has one.
+- **Declared only.** A data type changes what data means, so its extension is enabled by
+  `CREATE EXTENSION`, never `LOAD`. A table with a column of the type depends on it
+  (`DROP EXTENSION` is refused); `flatql.columns.type_extension` names it. When the
+  extension cannot be enabled, the table fails when used, as one in a missing format
+  does. `CREATE EXTENSION` is refused while a column is already declared with one of
+  its type names (its values were read as another type until then).
+
+The command line shows the storage values; `to_text` is for `CAST`. Without `params`, a
+type given arguments (`semver(1)`) is refused.
 
 ### Output modes
 
@@ -329,11 +382,12 @@ upgrade them again by itself (the same step made the data you undid): run
 
 ```
 $ flatql -check-ext example/extensions/textkit
-textkit 1.0 (flatql_api 1): 5 objects, 3 samples, 0 problems
+textkit 1.0 (flatql_api 1): 6 objects, 3 samples, 0 problems
 ```
 
 `-check-ext DIR` (`require("flatql.extension").check(dir)` from Lua) reads the control
 file, matches `provides` with the files, loads every object and checks it has what its
 kind needs; a format reads each of `samples/*.<ext>` and writes it back (`cst`: the same
 bytes; `rewrite`: the same rows); a collation's `key` is compared with its `compare` on
-generated strings. Each problem is a line; the exit status is 1 when there is one.
+generated strings (a data type's are not: strings it accepts cannot be generated). Each
+problem is a line; the exit status is 1 when there is one.

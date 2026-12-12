@@ -295,6 +295,15 @@ local function convert(columns, raws, fmt, opts, where)
         else
           c = T.coerce(v, aff)
         end
+        local xt = col.xtype
+        if c ~= nil and xt and xt.input then
+          -- A data type's value checked and made canonical (design 16.10).
+          local ok, x = pcall(xt.input, c)
+          if not ok then
+            where(r)("column %s: %s", col.name, type(x) == "table" and x.message or tostring(x))
+          end
+          c = x
+        end
         if c == nil then
           where(r)(
             "column %s: %s value %s does not fit its type %s",

@@ -8,6 +8,7 @@ local M = {}
 local E = require("flatql.error")
 local parser = require("flatql.parser")
 local extension = require("flatql.extension")
+local xtype = require("flatql.xtype")
 
 ---Tell the handle's user something (a notice): opts.on_event, else db:events().
 ---@param session table
@@ -46,6 +47,11 @@ local function refs(node, out, seen)
     out.functions[node.name:lower()] = true
   elseif node.kind == "collate" and type(node.collation) == "string" then
     out.collations[node.collation:lower()] = true
+  elseif node.kind == "cast" and type(node.type) == "string" then
+    local t = xtype.parse(node.type)
+    if t then
+      out.types[t] = true
+    end
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
@@ -56,7 +62,7 @@ local function refs(node, out, seen)
 end
 
 local function new_refs()
-  return { functions = {}, collations = {}, formats = {} }
+  return { functions = {}, collations = {}, formats = {}, types = {} }
 end
 
 -- What a CREATE TABLE names: its format, collations, and the functions of its DEFAULTs and
@@ -69,6 +75,10 @@ local function table_refs(s, format)
   for _, c in ipairs(s.columns) do
     if c.collate then
       out.collations[c.collate:lower()] = true
+    end
+    local t = c.type and xtype.parse(c.type)
+    if t then
+      out.types[t] = true
     end
   end
   for _, u in ipairs(s.primary_key and { s.primary_key } or {}) do
@@ -114,6 +124,9 @@ local function owners(realm, r)
   for n in pairs(r.formats) do
     add(realm:owner("formats", n))
   end
+  for n in pairs(r.types) do
+    add(realm:owner("types", n))
+  end
   table.sort(out)
   return out
 end
@@ -137,6 +150,26 @@ local function declare(session, d, name, opts)
     realm:enable(name, "declared") -- raises: not in the search path
   end
   ---@cast pkg -nil
+  if not d.catalog:extension(name) then
+    -- A data type for a column declared before it: its values were read as another type.
+    for _, p in ipairs(pkg.provides) do
+      if p.kind == "types" then
+        for _, row in ipairs(d.catalog.rows.columns) do
+          if type(row[5]) == "string" and xtype.parse(row[5]) == p.name then
+            E.raise(
+              "ERROR",
+              "cannot create extension %s: column %s.%s is of the type %s, declared before "
+                .. "it (drop or change the column first)",
+              name,
+              row[2],
+              row[4],
+              row[5]
+            )
+          end
+        end
+      end
+    end
+  end
   for _, req in ipairs(pkg.requires) do
     req = req:lower()
     if not d.catalog:extension(req) then
@@ -228,6 +261,10 @@ local function def_refs(def, ext)
   for _, c in ipairs(def.columns) do
     if c.collation then
       r.collations[c.collation:lower()] = true
+    end
+    local t = c.type and xtype.parse(c.type)
+    if t then
+      r.types[t] = true
     end
     if c.default_sql then
       local ok, st = pcall(parser.parse, "SELECT " .. c.default_sql)

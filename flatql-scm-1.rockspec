@@ -159,6 +159,7 @@ build = {
     ["flatql.vacuum"] = "lua/flatql/vacuum.lua",
     ["flatql.versions"] = "lua/flatql/versions.lua",
     ["flatql.window"] = "lua/flatql/window.lua",
+    ["flatql.xtype"] = "lua/flatql/xtype.lua",
   },
   install = {
     bin = { "bin/flatql" },

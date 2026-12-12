@@ -25,6 +25,7 @@ local commit = require("flatql.commit")
 local meta = require("flatql.meta")
 local storage = require("flatql.storage")
 local txt = require("flatql.codec.text")
+local xtype = require("flatql.xtype")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -65,12 +66,30 @@ local function base(self)
 end
 
 ---The databases of a new :memory: session. opts: what ATTACH opens other units with ({
+-- The unit's catalog sees the data types of the realm's extensions (design 16.10).
+local function with_types(self)
+  local realm = self.realm
+  self.catalog:set_types({
+    resolve = function(typename)
+      return xtype.resolve(realm, typename)
+    end,
+    owner = function(typename)
+      local name = xtype.parse(typename)
+      return name and realm:type(name) and realm:owner("types", name) or nil
+    end,
+    generation = function()
+      return realm.generation
+    end,
+  })
+end
+
 ---fs = a function giving the fs backend, format, busy_timeout, three_phase }).
 ---@param realm table for collations
 ---@param opts table?
 function M.new(realm, opts)
   local self = base({ realm = realm })
   self.catalog = catalog.new()
+  with_types(self)
   self.unit = { kind = "memory" }
   self.attach_opts = opts or {}
   self.busy_timeout = tonumber(self.attach_opts.busy_timeout) or 0
@@ -261,6 +280,7 @@ local function load_catalog(self)
     rows[t] = st.rows
   end
   self.catalog = catalog.new(rows)
+  with_types(self)
   M.validate(self)
   -- The extensions it declares, before its files are scanned: their formats make tables.
   local declared = self.catalog:extensions()
@@ -802,6 +822,19 @@ local function with_indexes(self, st, def)
 end
 
 local function load(self, sc, name, def)
+  for _, col in ipairs(def and def.columns or {}) do
+    if col.xtype and col.xtype.missing then
+      E.raise(
+        "ERROR",
+        "column %s.%s is of the type %s, which extension %s provides: it is not enabled%s",
+        def.name,
+        col.name,
+        tostring(col.type),
+        col.xtype.missing,
+        self.realm:unavailable_hint()
+      )
+    end
+  end
   if self.unit.kind == "memory" or sc == "temp" then
     if not def then
       return nil

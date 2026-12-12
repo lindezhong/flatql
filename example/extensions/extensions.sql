@@ -1,6 +1,6 @@
 -- An extension (textkit/, in the search path the examples are run with:
 -- extension_path = { "example/extensions" }) adds a file format, a function, an
--- aggregate and a collation. doc/extensions.md tells how to write one.
+-- aggregate, a collation and a data type. doc/extensions.md tells how to write one.
 
 -- Which extensions the search path has, and which are enabled: none yet.
 SELECT name, default_version, comment FROM flatql.available_extensions;
@@ -65,6 +65,25 @@ FROM hours ORDER BY who, hours;
 -- ben | 1.5   | 1.5
 -- ben | 2.0   | 1.75
 
+-- A data type: a semver column holds versions, TEXT in the file, compared by their
+-- numbers. Values are checked and made canonical (the v and leading zeros dropped).
+CREATE TABLE releases (name TEXT, version semver);
+INSERT INTO releases VALUES ('first', 'v0.9.0'), ('fix', '0.10.1'), ('big', '0.010.0');
+
+SELECT name, version FROM releases ORDER BY version;
+-- name  | version
+-- first | 0.9.0
+-- big   | 0.10.0
+-- fix   | 0.10.1
+
+SELECT name FROM releases WHERE version > 'v0.9.0' ORDER BY name;
+-- name
+-- big
+-- fix
+
+INSERT INTO releases VALUES ('next', 'soon');
+-- error: cannot store soon in semver column releases.version: semver: not a version: soon
+
 -- Writes go back line by line: the comments and the blank line stay where they are.
 UPDATE todo SET line = 'buy oat milk' WHERE line = 'buy milk';
 DELETE FROM todo WHERE line LIKE 'item 1:%';
@@ -81,4 +100,4 @@ INSERT INTO todo VALUES ('# not a task');
 -- A table that uses an extension keeps it from being dropped.
 CREATE TABLE tags (name TEXT COLLATE natural);
 DROP EXTENSION textkit;
--- error: cannot drop extension textkit because table tags depends on it
+-- error: cannot drop extension textkit because table releases, table tags depend on it

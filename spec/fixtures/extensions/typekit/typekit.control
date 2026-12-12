@@ -1,0 +1,5 @@
+# Test extension: data types (design 16.10).
+comment = 'data types for the specs'
+version = '1.0'
+flatql_api = 1
+provides = 'types/semver, types/decimal, functions/next_major'

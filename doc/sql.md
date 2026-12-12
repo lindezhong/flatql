@@ -169,7 +169,8 @@ every write; only its definition is stored, as rows of [`flatql.indexes` and
 same order with it as without (rows of one key in the table's order).
 
 - A term is a column or an expression of the row (`lower(name)`, `price * qty`), with an
-  optional `COLLATE` (else the column's, `BINARY` for an expression) and `ASC` or `DESC`.
+  optional `COLLATE` (else its data type's, `type:semver`, or the column's; `BINARY` for an
+  expression) and `ASC` or `DESC`.
   An expression may not hold a subquery, a parameter, an aggregate, a window function,
   a function whose result changes (`random()`, `CURRENT_DATE`; `date('now')` fails when
   it is run) or a column named with its table (`t.a`), as in SQLite.
@@ -523,7 +524,12 @@ accepted and changes nothing).
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs |
 | `ANY` or none | anything, as it is | — | — |
+| a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
 | any other name (`NUMERIC`, `DECIMAL(10,2)`, `DATE`) | INTEGER or REAL | numeric text | other text |
+
+A [data type from an extension](extensions.md#data-types) also orders and groups its
+values (as a collation does) and makes constants compared with them its values; a name
+it does not provide is an ordinary type name.
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with

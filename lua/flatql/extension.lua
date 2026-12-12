@@ -26,8 +26,9 @@ M.KINDS = {
   collations = "lua/flatql/collations/%s.lua",
   ["cli/modes"] = "lua/flatql/cli/modes/%s.lua",
   formats = "lua/flatql/formats/%s/init.lua",
+  types = "lua/flatql/types/%s/init.lua",
 }
-local LATER = { types = true, index_types = true } -- phase 3
+local LATER = { index_types = true } -- phase 3c
 
 local function join(a, b)
   if a:sub(-1) == "/" or a:sub(-1) == "\\" then
@@ -124,7 +125,7 @@ function M.parse_control(text, file)
   for _, p in ipairs(list(kv.provides)) do
     local kind, name = p:match("^(.+)/([^/]+)$")
     if kind and LATER[kind] then
-      E.raise("UNSUPPORTED", "%s: %s is not supported yet (phase 3)", file, p)
+      E.raise("UNSUPPORTED", "%s: %s is not supported yet (phase 3c)", file, p)
     elseif not (kind and M.KINDS[kind]) or name:find("[^%w_]") then
       E.raise("ERROR", "%s: provides %s: not kind/name (functions, aggregates, ...)", file, p)
     end
@@ -337,6 +338,18 @@ local REQUIRED = {
   aggregates = { "step", "final" },
   collations = { "compare", "key" },
   ["cli/modes"] = { "row" },
+  types = { "input" },
+}
+
+-- The storage types a data type may be built on (design 16.10).
+local STORAGE = {
+  INTEGER = true,
+  REAL = true,
+  NUMERIC = true,
+  TEXT = true,
+  BOOLEAN = true,
+  JSON = true,
+  BLOB = true,
 }
 local FORMAT_LEVEL = {
   cst = {
@@ -382,6 +395,28 @@ function M.check_object(pkg, kind, name, d)
       E.raise("ERROR", "extension %s: %s %s has no nargs", pkg.name, kind, name)
     end
   end
+  if kind == "functions" and d.returns ~= nil and type(d.returns) ~= "string" then
+    E.raise("ERROR", "extension %s: function %s: returns is a type's name", pkg.name, name)
+  end
+  if kind == "types" then
+    local function bad(fmt, ...)
+      E.raise("ERROR", "extension %s: type %s: " .. fmt, pkg.name, name, ...)
+    end
+    if type(d.storage) ~= "string" or not STORAGE[d.storage:upper()] then
+      bad("storage must be INTEGER, REAL, NUMERIC, TEXT, BOOLEAN, JSON or BLOB")
+    end
+    d.storage = d.storage:upper()
+    for _, f in ipairs({ "params", "compare", "key", "to_text" }) do
+      if d[f] ~= nil and type(d[f]) ~= "function" then
+        bad("%s is a function", f)
+      end
+    end
+    if (d.compare == nil) ~= (d.key == nil) then
+      bad("compare and key are functions, both or neither")
+    elseif d.compare and d.storage ~= "TEXT" then
+      bad("compare and key order and group TEXT values: its storage must be TEXT")
+    end
+  end
   if kind == "aggregates" and d.inverse ~= nil then
     if type(d.inverse) ~= "function" or type(d.value) ~= "function" then
       E.raise(
@@ -412,7 +447,7 @@ function M.scan(fs, pkg)
   for kind, pattern in pairs(M.KINDS) do
     local dir = join(pkg.dir, pattern:match("^(.*)/[^/]*%%s"))
     for _, n in ipairs(fs.listdir(dir) or {}) do
-      if kind == "formats" then
+      if pattern:find("/init%.lua$") then
         if fs.exists(join(join(dir, n), "init.lua")) == "file" then
           out[kind .. "/" .. n:lower()] = true
         end

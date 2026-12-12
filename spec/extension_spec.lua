@@ -54,8 +54,8 @@ describe("the .control file", function()
     )
     assert.are.equal("x.control:1: expected key = 'value'", err("what\n"))
     assert.are.equal(
-      "x.control: types/money is not supported yet (phase 3)",
-      err("version = '1'\nflatql_api = 1\nprovides = 'types/money'\n")
+      "x.control: index_types/trigram is not supported yet (phase 3c)",
+      err("version = '1'\nflatql_api = 1\nprovides = 'index_types/trigram'\n")
     )
     assert.are.equal(
       "x.control: provides tables/t: not kind/name (functions, aggregates, ...)",
@@ -177,6 +177,7 @@ describe("LOAD", function()
       "clash|1|NULL|1",
       "liar|1|NULL|1",
       "strkit|1.0|base|1",
+      "typekit|1.0|NULL|1",
       "withfmt|1|NULL|1",
     }, rows)
   end)
@@ -206,7 +207,7 @@ describe("extension.check", function()
   it("passes the example package", function()
     local ok, report = extension.check("example/extensions/textkit")
     assert(ok, table.concat(report, "\n"))
-    assert.are.same({ "textkit 1.0 (flatql_api 1): 5 objects, 3 samples, 0 problems" }, report)
+    assert.are.same({ "textkit 1.0 (flatql_api 1): 6 objects, 3 samples, 0 problems" }, report)
   end)
 
   it("reports provides that do not match the files, and objects that do not load", function()
@@ -306,5 +307,162 @@ describe("an extension's format", function()
       assert(flatql.open(dir .. "/todo.txt", { extension_path = { "example/extensions" } }))
     assert.are.same({ "one", "two" }, all(one, "SELECT line FROM todo"))
     helpers.rmdir(dir)
+  end)
+end)
+
+describe("a data type from an extension (design 16.10)", function()
+  local helpers = require("spec.helpers")
+
+  local function read(path)
+    local f = assert(io.open(path, "rb"))
+    local s = f:read("*a")
+    f:close()
+    return s
+  end
+
+  local function typed()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir, { extension_path = { EXT } }))
+    assert(db:exec("CREATE EXTENSION typekit"))
+    assert(db:exec("CREATE TABLE r (id INTEGER PRIMARY KEY, v semver, price decimal(5, 2))"))
+    assert(db:exec("INSERT INTO r (v, price) VALUES ('v1.2.10', 3), ('1.2.9', '12.5')"))
+    assert(db:exec("INSERT INTO r (v, price) VALUES ('01.10.0', '-0.0')"))
+    return db, dir
+  end
+
+  it("is enabled by CREATE EXTENSION only: it changes what data means", function()
+    local db = open()
+    assert.matches("provides the data type semver", fails(db, "LOAD typekit").message)
+  end)
+
+  it("stores its input's canonical values and orders them by its compare", function()
+    local db, dir = typed()
+    assert.are.same(
+      { "1.2.9|12.50|text", "1.2.10|3.00|text", "1.10.0|0.00|text" },
+      all(db, "SELECT v, price, typeof(v) FROM r ORDER BY v")
+    )
+    assert.matches('"v": "1.2.10", "price": "3.00"', read(dir .. "/r.json"), 1, true)
+    assert.are.same({ "1.10.0|1.2.9" }, all(db, "SELECT max(v), min(v) FROM r"))
+    assert.are.same({ "0.00|12.50" }, all(db, "SELECT min(price), max(price) FROM r"))
+    assert.are.same({ "1.2.10", "1.10.0" }, all(db, "SELECT v FROM r WHERE v > '1.2.9' ORDER BY v"))
+    -- Constants and parameters compared with it are its values: through its input.
+    assert.are.same({ "1" }, all(db, "SELECT id FROM r WHERE v = 'v1.2.10'"))
+    assert.are.same(
+      { "1.2.9", "1.10.0" },
+      all(db, "SELECT v FROM r WHERE v IN ('v1.2.9', '1.10.0') ORDER BY v")
+    )
+    assert.are.same(
+      { "1.2.9", "1.2.10" },
+      all(db, "SELECT v FROM r WHERE v BETWEEN 'v1.2.0' AND '1.2.10' ORDER BY v")
+    )
+    local st = assert(db:prepare("SELECT id FROM r WHERE v = ?"))
+    local got = {}
+    for row in st:rows({ "v1.2.9" }) do
+      got[#got + 1] = row[1]
+    end
+    assert.are.same({ 2 }, got)
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("refuses what its input refuses, on writes and on reads", function()
+    local db, dir = typed()
+    local e = fails(db, "INSERT INTO r (v) VALUES ('nope')")
+    assert.are.equal("MISMATCH", e.code)
+    assert.are.equal(
+      "cannot store nope in semver column r.v: semver: not a version: nope",
+      e.message
+    )
+    assert.matches("more than 2 decimals", fails(db, "UPDATE r SET price = '1.234'").message)
+    assert.are.equal(
+      "decimal: decimal(p, s) needs 0 <= s <= p, 1 <= p",
+      fails(db, "CREATE TABLE bad (d decimal(1, 3))").message
+    )
+    assert.are.equal(
+      "type semver takes no parameters: semver(1)",
+      fails(db, "CREATE TABLE bad (v semver(1))").message
+    )
+    db:close()
+    -- A file's value is read through input: canonical, or an error at its record.
+    local f = assert(io.open(dir .. "/r.json", "wb"))
+    f:write('[{"id": 1, "v": "v2.0.0", "price": 1}, {"id": 2, "v": "x", "price": 1}]')
+    f:close()
+    db = assert(flatql.open(dir, { extension_path = { EXT } }))
+    assert.matches("column v: semver: not a version: x", fails(db, "SELECT * FROM r").message)
+    f = assert(io.open(dir .. "/r.json", "wb"))
+    f:write('[{"id": 1, "v": "v2.0.0", "price": 1}]')
+    f:close()
+    assert.are.same({ "2.0.0|1.00" }, all(db, "SELECT v, price FROM r"))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("groups, joins and indexes by its order, CAST makes its values", function()
+    local db, dir = typed()
+    assert(db:exec("CREATE TABLE s (w semver); INSERT INTO s VALUES ('v1.2.9'), ('1.2.9')"))
+    assert.are.same({ "1.2.9|2" }, all(db, "SELECT w, count(*) FROM s GROUP BY w"))
+    assert.are.same({ "2" }, all(db, "SELECT count(*) FROM r JOIN s ON r.v = s.w"))
+    assert(db:exec("CREATE INDEX rv ON r (v)"))
+    assert.are.same(
+      { "type:semver" },
+      all(db, "SELECT coll FROM flatql.index_columns WHERE index_name = 'rv'")
+    )
+    assert.are.same(
+      { "1.2.10", "1.10.0" },
+      all(db, "SELECT v FROM r WHERE v >= '1.2.10' ORDER BY v")
+    )
+    assert.are.same(
+      { "2.0.0|text" },
+      all(db, "SELECT CAST('v2.0.0' AS semver), typeof(CAST('2.0.0' AS semver))")
+    )
+    assert.are.same({ "v1.10.0" }, all(db, "SELECT CAST(max(v) AS TEXT) FROM r"))
+    assert.are.same({ "v1.2.9" }, all(db, "SELECT CAST(v AS TEXT) FROM r WHERE id = 2"))
+    -- A function that returns the type's values: through its input, ordered by it.
+    assert.are.same(
+      { "1.10.0|2.0.0", "1.2.10|2.0.0" },
+      all(
+        db,
+        "SELECT v, next_major(v) FROM r WHERE next_major(v) > '1.9.9' ORDER BY v DESC LIMIT 2"
+      )
+    )
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("ties the table to its extension: DROP EXTENSION, a missing one, a late one", function()
+    local db, dir = typed()
+    assert.are.same(
+      { "v|semver|typekit", "price|decimal(5,2)|typekit" },
+      all(
+        db,
+        "SELECT name, type, type_extension FROM flatql.columns WHERE tbl_name = 'r' AND cid > 0"
+      )
+    )
+    assert.matches(
+      "the type_extension of column v follows its type",
+      fails(db, "UPDATE flatql.columns SET type_extension = NULL WHERE name = 'v'").message
+    )
+    assert.are.equal(
+      "cannot drop extension typekit because table r depends on it",
+      fails(db, "DROP EXTENSION typekit").message
+    )
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.matches(
+      "^column r.v is of the type semver, which extension typekit provides: it is not enabled",
+      fails(db, "SELECT * FROM r").message
+    )
+    db:close()
+    local other = helpers.tmpdir()
+    db = assert(flatql.open(other, { extension_path = { EXT } }))
+    assert(db:exec("CREATE TABLE a (v semver)"))
+    assert.are.equal(
+      "cannot create extension typekit: column a.v is of the type semver, declared before it "
+        .. "(drop or change the column first)",
+      fails(db, "CREATE EXTENSION typekit").message
+    )
+    db:close()
+    helpers.rmdir(dir)
+    helpers.rmdir(other)
   end)
 end)

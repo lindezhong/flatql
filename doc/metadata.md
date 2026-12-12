@@ -25,7 +25,7 @@ the same commit as the data files.
 | Table | Like SQLite's | Columns |
 |---|---|---|
 | `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table` or `view`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`) |
-| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one) |
+| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, or `ordered`), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), `cid` (the column a column's CHECK is written on, NULL for a table's: `DROP COLUMN` drops it), in the order declared |
@@ -39,7 +39,9 @@ came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 re
 key it does not know (`the data has a column "where_sql" the table indexes does not
 declare`), so it opens a database that 0.4.0 wrote unless that uses a constraint's `ON
 CONFLICT`, a partial or expression index, or a CHECK written on a column. Earlier
-versions' databases open in 0.4.0 as they are.
+versions' databases open in 0.4.0 as they are. `columns.type_extension` came in 0.5.0 the
+same way: 0.4.0 opens a database that 0.5.0 wrote unless a column has a data type from an
+extension.
 
 ### `flatql.settings`
 

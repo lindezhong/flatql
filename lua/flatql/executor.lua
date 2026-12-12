@@ -56,6 +56,21 @@ local function store_value(def, cid, v, session)
     end
     c = T.coerce(v, wide)
   end
+  if c ~= nil and col.xtype and col.xtype.input then
+    local ok, x = pcall(col.xtype.input, c) -- the type's canonical value (design 16.10)
+    if not ok then
+      E.raise(
+        "MISMATCH",
+        "cannot store %s in %s column %s.%s: %s",
+        tostring(T.totext(v)),
+        col.type,
+        def.name,
+        col.name,
+        type(x) == "table" and x.message or tostring(x)
+      )
+    end
+    c = x
+  end
   if c == nil then
     E.raise(
       "MISMATCH",
@@ -1238,7 +1253,8 @@ function run_create_index(session, s)
         E.raise("ERROR", "no such column: %s", e.name)
       end
       local col = def.columns[cid]
-      local coll = t.collate or col.collation or "BINARY"
+      local typed = col.xtype and col.xtype.coll and col.xtype.coll.name -- design 16.10
+      local coll = t.collate or typed or col.collation or "BINARY"
       session.realm:collation(coll) -- no such collation sequence
       terms[n] = { cid = cid - 1, name = col.name, desc = t.desc == true, coll = coll }
     else

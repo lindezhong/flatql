@@ -54,7 +54,8 @@ unless the [Status](#status) table says so.
 | `VACUUM [db | table] [INTO path]` (`vacuum.lua`: files rewritten canonically, comments kept; a format's `vacuum` hook) | P3b | done |
 | Benchmarks of indexes, ALTER TABLE, VACUUM; 0.4.0 tagged | P3b | done |
 | A window aggregate's `inverse` / `value`: frames that slide (`window.lua`, the built-in aggregates) | P3c | done |
-| Index types and data types from extensions, LRU; 0.5.0 | P3c | planned |
+| Data types from extensions: `input` on writes and reads, `compare` / `key` as a collation, `CAST`, `returns` (`xtype.lua`) | P3c | done |
+| Index types from extensions, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
 
@@ -227,6 +228,9 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   numeric type against text that is a number compares numbers, a TEXT column against a
   number compares text; the collation is the explicit `COLLATE`, else the left column's
   (BINARY when it declares none), else the right one's (`sqlite3BinaryCompareCollSeq`).
+  A column of an extension's data type (`xtype.lua`) brings the type's ordering as its
+  collation (`type:semver`, over the column's own; an explicit `COLLATE` still wins), and
+  a constant or parameter compared with it goes through the type's `input` first.
 - A row is an array by column number, the tables of FROM side by side (each scope has an
   offset; one table's rows are its store's arrays as they are); in an aggregate query an
   expression sees the
@@ -816,6 +820,13 @@ datefns/
   is found through the declarations of its sidecar or its directory's `.flatql/`.
 - `DROP EXTENSION` is RESTRICT only: the unit's tables and views are walked for what they
   name, and another declared extension's `requires` counts.
+- A data type (`types/<name>/init.lua`) is resolved when the catalog builds a table's
+  definition (`Catalog:set_types`, given by `databases.lua`; the defs are rebuilt when the
+  realm's generation changes): the column gets `xtype` (`{ name, params, affinity, coll,
+  input, to_text }`) and its storage as affinity. `flatql.columns.type_extension` records
+  the owning extension, so a column whose extension is missing refuses its table (rather
+  than reading its values as another type). `input` runs in `executor.store_value` and in
+  the storage's per-column conversion on load.
 - Notices (`on_event`, else `db:events()`; the CLI prints them to stderr) are how
   flatql says it changed something the statement did not name.
 - Each unit records a data version; the search path has one code version. On open
@@ -988,6 +999,7 @@ lua/flatql/
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   realm.lua           functions, aggregates, collations by name (P1)
+  xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)

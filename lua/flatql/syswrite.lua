@@ -281,6 +281,8 @@ function COLUMNS.update(cx, old, new, diff)
     refuse("columns", "the primary key of %s cannot be changed", old[2])
   elseif diff[10] then
     refuse("columns", "the autoincrement of %s cannot be changed", old[2])
+  elseif diff[12] then
+    refuse("columns", "the type_extension of column %s follows its type", old[4])
   end
   if diff[4] then
     if type(new[4]) ~= "string" then
@@ -316,6 +318,7 @@ function COLUMNS.attributes(cx, old, new, diff)
     for c in pairs(ATTRIBUTES) do
       r[c] = new[c]
     end
+    r[12] = cx.session.dbs.catalog:type_owner(text(r[5])) or NULL -- of its new type
     if r[6] == NULL then
       r[6] = false
     end

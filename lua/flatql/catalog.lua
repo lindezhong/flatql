@@ -34,6 +34,7 @@ M.SYSTEM = {
     { "collation", "TEXT" },
     { "autoincrement", "BOOLEAN" },
     { "notnull_conflict", "TEXT", omit = true }, -- NOT NULL ON CONFLICT (NULL: none)
+    { "type_extension", "TEXT", omit = true }, -- the extension of its data type (16.10)
   },
   indexes = {
     { "schema", "TEXT" },
@@ -181,6 +182,33 @@ function M.new(rows)
   return self
 end
 
+---The data types of extensions (design 16.10), as the unit's realm has them: types =
+---{ resolve(typename) -> xtype?, owner(typename) -> extension?, generation() }; set by
+---databases.lua (a catalog without them has none).
+---@param types table
+function Catalog:set_types(types)
+  self.types = types
+  self.defs = {}
+end
+
+---The extension whose data type a declared type is, or nil.
+---@param typename string?
+---@return string?
+function Catalog:type_owner(typename)
+  local t = self.types
+  return t and typename and t.owner(typename) or nil
+end
+
+---The collation an index takes on a column of a data type that orders its values
+---("type:semver"), or nil.
+---@param typename string?
+---@return string?
+function Catalog:type_collation(typename)
+  local t = self.types
+  local xt = t and typename and t.resolve(typename)
+  return xt and xt.coll and xt.coll.name or nil
+end
+
 local function matches(row, schema, lname)
   return row[1] == schema and lower(row[2]) == lname
 end
@@ -286,6 +314,7 @@ function Catalog:add_table(schema, s, format)
       c.collate or NULL,
       c.autoincrement,
       c.notnull_conflict or NULL,
+      self:type_owner(c.type) or NULL,
     }
   end
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
@@ -299,7 +328,8 @@ function Catalog:add_table(schema, s, format)
     local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
-      local coll = k.collate or s.columns[cid + 1].collate or "BINARY"
+      local col = s.columns[cid + 1]
+      local coll = k.collate or self:type_collation(col.type) or col.collate or "BINARY"
       terms[n] = { cid = cid, coll = coll, desc = k.desc == true }
       parts[n] = cid .. " " .. lower(coll)
     end
@@ -745,6 +775,10 @@ end
 ---@param name string
 ---@return table?
 function Catalog:def(schema, name)
+  local types = self.types
+  if types and self.types_generation ~= types.generation() then
+    self.defs, self.types_generation = {}, types.generation() -- an extension came or went
+  end
   local lname = lower(name)
   local key = schema .. "\0" .. lname
   local d = self.defs[key]
@@ -800,7 +834,15 @@ function Catalog:def(schema, name)
         collation = row[9] ~= NULL and row[9] or nil,
         autoincrement = row[10] == true,
         notnull_conflict = row[11] ~= nil and row[11] ~= NULL and lower(tostring(row[11])) or nil,
+        type_extension = row[12] ~= nil and row[12] ~= NULL and tostring(row[12]) or nil,
       }
+      local col = columns[cid]
+      local xt = types and types.resolve(col.type)
+      if xt then
+        col.xtype, col.affinity = xt, xt.affinity
+      elseif col.type_extension then
+        col.xtype = { missing = col.type_extension } -- its extension is not enabled
+      end
       if (tonumber(row[8]) or 0) > 0 then
         pk[row[8]] = cid
       end

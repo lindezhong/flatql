@@ -443,6 +443,7 @@ local function add_column(session, s)
         c.collate or NULL,
         false,
         c.notnull_conflict or NULL,
+        d.catalog:type_owner(c.type) or NULL,
       },
     },
   }
@@ -462,9 +463,12 @@ local function add_column(session, s)
     local value = planner.default_value(session, ndef, cid + 1)
     if value ~= NULL and #rows > 0 then
       -- The rows' value must fit the column's type (types are enforced: SQLite's STRICT).
-      value = T.coerce(value, ndef.columns[cid + 1].affinity)
+      local col = ndef.columns[cid + 1]
+      value = T.coerce(value, col.affinity)
       if value == nil then
         E.raise("ERROR", "type mismatch on DEFAULT")
+      elseif col.xtype and col.xtype.input then
+        value = col.xtype.input(value) -- a data type's canonical value (design 16.10)
       end
     end
     local map = identity(def)
