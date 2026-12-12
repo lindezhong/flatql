@@ -1707,6 +1707,9 @@ function M.run(session, s, param, cache)
   local journal = session.journal
   local dbs = session.dbs
   local autocommit = journal.depth == 0
+  if k == "vacuum" and not autocommit then
+    error(located(E.new("ERROR", "cannot VACUUM from within a transaction"), s), 0)
+  end
   if autocommit then
     -- An upgrade holds EXCLUSIVE (design 16.7 step 2).
     local mode = k == "alter_extension" and "exclusive" or nil
@@ -1720,7 +1723,8 @@ function M.run(session, s, param, cache)
   end
   local mark = journal:mark()
   local ok, res = pcall(function()
-    dbs:access(WRITES[k] or (k == "pragma" and s.value ~= nil) or false)
+    local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
+    dbs:access(write or false)
     if k == "select" then
       local plan
       if cache and cache.plan and cache.gen == dbs:generation() then
@@ -1762,6 +1766,8 @@ function M.run(session, s, param, cache)
       return { changes = run_reindex(session, s) }
     elseif k == "alter_table" then
       return { changes = require("flatql.alter").run(session, s) }
+    elseif k == "vacuum" then
+      return { changes = require("flatql.vacuum").run(session, s, param) }
     elseif k == "pragma" then
       return run_pragma(session, s)
     elseif k == "use" then

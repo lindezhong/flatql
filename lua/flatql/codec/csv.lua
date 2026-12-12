@@ -255,6 +255,21 @@ function M.new_document(columns, d)
   }
 end
 
+---VACUUM (design 8.8): a new, empty document, its header written anew (names quoted only
+---when they must be) in the old one's byte order mark, line ending and delimiter.
+---@param old table
+---@param columns string[]
+---@param d string? the delimiter
+---@return table doc
+function M.vacuum(old, columns, d)
+  local doc = M.new_document(columns, old.delimiter or d)
+  local eol = old.eol or doc.eol
+  local bom = old.header and old.header.bom or ""
+  doc.head = bom .. doc.head:gsub("\r\n$", "") .. eol
+  doc.eol = eol
+  return doc
+end
+
 ---ALTER TABLE's change to the columns (as JSON's alter; "add" with op.literal, the
 ---DEFAULT's): the header line written again, its other names as they were; each line
 ---loses or gains its field.

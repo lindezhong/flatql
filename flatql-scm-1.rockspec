@@ -156,6 +156,7 @@ build = {
     ["flatql.types"] = "lua/flatql/types.lua",
     ["flatql.upgrade"] = "lua/flatql/upgrade.lua",
     ["flatql.utf8util"] = "lua/flatql/utf8util.lua",
+    ["flatql.vacuum"] = "lua/flatql/vacuum.lua",
     ["flatql.versions"] = "lua/flatql/versions.lua",
     ["flatql.window"] = "lua/flatql/window.lua",
   },

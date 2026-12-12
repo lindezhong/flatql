@@ -736,6 +736,49 @@ function M.altered(store, def, map, value, op, file)
   return new
 end
 
+---VACUUM (design 8.8): the store with its document written anew in the format's canonical
+---layout (its rows appended to an empty document as an INSERT appends them), the format's
+---vacuum hook keeping the comments; written at the commit. nil when there is nothing to
+---do: a format without the hook (its comments would be lost) or that only reads. keep:
+---as sync's.
+---@param store table
+---@param keep (fun(row: table): boolean)?
+---@return table?
+function M.vacuumed(store, keep)
+  local fmt = store.fmt
+  if not fmt or fmt.level == "readonly" then
+    return nil
+  end
+  local new = {}
+  for k, v in pairs(store) do
+    new[k] = v
+  end
+  new.altered = true
+  if fmt.level ~= "cst" then
+    return new -- written whole from the rows at every commit: canonical already
+  end
+  if not fmt.vacuum or not (store.doc and store.doc.records) then
+    return nil
+  end
+  local ctx = { file = store.file, options = M.options(fmt, store.def.format_options, true) }
+  local doc, finish = fmt.vacuum(store.doc, M.column_names(store.def), ctx)
+  new.doc, new.recof, new.orig = doc, {}, {}
+  M.sync(new, keep)
+  if finish then
+    local row_of = {}
+    for row, rec in pairs(new.recof) do
+      row_of[rec] = row
+    end
+    local olds = {}
+    for i, rec in ipairs(doc.records) do
+      local row = row_of[rec]
+      olds[i] = row and store.recof[row] or false
+    end
+    finish(olds)
+  end
+  return new
+end
+
 ---The text of a store's document; a rewrite format's: its rows encoded.
 function M.text(store)
   local fmt = store.fmt

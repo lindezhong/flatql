@@ -27,6 +27,7 @@ return {
   new_record = json.new_record,
   new_field = json.new_field,
   alter = json.alter,
+  vacuum = json.vacuum,
   prepare_append = json.prepare_append,
   new_document = function()
     return json.new_document()

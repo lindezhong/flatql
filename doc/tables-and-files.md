@@ -105,5 +105,39 @@ shows which. Without the extension the file is not a table: `no such table: note
 | DELETE | the row goes, with the comments right above it and its comment on the same line; a comment set apart by a blank line stays |
 | INSERT | rows are added at the end, one per line (YAML: a field per line), indented as the row before |
 
+### VACUUM
+
+`VACUUM` writes a file anew in the canonical form, as if every row had been inserted into
+an empty file: JSON a record per line with the keys in the columns' order, YAML block
+style, CSV quoted only where it must be; numbers and strings spelled as flatql spells
+them (`1.50` becomes `1.5`, `"x\u0041"` becomes `"xA"`, a REAL column's `2` becomes
+`2.0`); every column written, a missing key as its value (`null`, or the DEFAULT). The
+file's line ending and byte order mark stay. Comments stay too: those before
+and after the records where they were, and a record's own (above it, after a value, on
+its line) on lines just above the record:
+
+```jsonc
+[
+  // first
+  {"a": 1.50,   // after a
+   "b": "x"}
+]
+```
+
+becomes
+
+```jsonc
+[
+  // first
+  // after a
+  {"a": 1.5, "b": "x"}
+]
+```
+
+A comment inside a nested value (an object in a field) goes with the value's old text.
+An extension's format is written anew if it is `rewrite` (it is, at every commit), or if
+it is `cst` and gives a `vacuum` hook ([Extensions](extensions.md#file-formats));
+without one its files are left as they are, so that no comment is lost.
+
 All files must be UTF-8; a file in another encoding (say GBK from Excel) or UTF-16 is
 refused with the line and column, rather than read as garbage and written back.

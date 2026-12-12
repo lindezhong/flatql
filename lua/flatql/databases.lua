@@ -955,6 +955,11 @@ end
 ---@param st table
 ---@return fun() undo
 function Dbs:replace_store(sc, name, st)
+  local d, inner = self:unit_of(sc)
+  if d ~= self then
+    d.touched = true
+    return d:replace_store(inner, name, st) -- an attached database's: its unit's store
+  end
   local key = sc .. "\0" .. lower(name)
   local old = self.stores[key]
   with_indexes(self, st, st.def)

@@ -51,7 +51,8 @@ unless the [Status](#status) table says so.
 | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` (a CSV line's field, a record's key) | P3b | done |
 | `ALTER TABLE ... ADD CHECK`, `DROP CONSTRAINT`, `ALTER COLUMN ... SET / DROP NOT NULL`; SQLite's `alter*.test` imported | P3b | done |
 | SQL writes to the system tables (`syswrite.lua`: each change done as its DDL) | P3b | done |
-| VACUUM; 0.4.0 | P3b | planned |
+| `VACUUM [db | table] [INTO path]` (`vacuum.lua`: files rewritten canonically, comments kept; a format's `vacuum` hook) | P3b | done |
+| 0.4.0 | P3b | planned |
 | Index types and data types from extensions, a window aggregate's `inverse`, LRU; 0.5.0 | P3c | planned |
 
 ## Overview
@@ -523,7 +524,10 @@ found again by `storage.load`, which says where.
   transaction writes, and kept after the commit.
 - A format is `cst` (as above), `rewrite` (re-encoded whole on every commit) or
   `readonly`; json, csv and yaml are `cst` and are written as formats like any other.
-- `VACUUM` (P3) rewrites a file in the canonical form, keeping its comments.
+- `VACUUM` (`vacuum.lua`, `storage.vacuumed`) rewrites a file in the canonical form: the rows
+  appended to an empty document as INSERT appends them; the format's optional `vacuum` hook
+  gives that document the old one's line ending, BOM and comments (a record's on lines
+  above it). `VACUUM INTO` writes such a copy of a database, metadata included.
 
 The generic CST (`codec/cst.lua`) and its edits:
 
@@ -974,6 +978,7 @@ lua/flatql/
   index.lua           a table's indexes in memory: maps, ordered lists, buckets (P3b)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
+  vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)

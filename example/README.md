@@ -30,7 +30,7 @@ with the phase that brings it.
 |---|---|---|
 | [basics](basics/) | creating a table, inserting, querying, updating, deleting, `RETURNING`, UPSERT, a constraint's `ON CONFLICT` | 1, 3a, 3b |
 | [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
-| [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout | 1 |
+| [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout; `VACUUM` | 1, 3b |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
 | [functions](functions/) | the built-in functions and aggregates | 1 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX` | 1, 3b |

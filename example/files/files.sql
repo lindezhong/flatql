@@ -52,3 +52,17 @@ SELECT item, stock FROM prices WHERE stock IS NOT NULL;
 SELECT count(*) FROM team;
 -- count(*)
 -- 3
+
+-- VACUUM writes each file anew in the canonical layout (JSON a record per line, YAML block
+-- style, CSV quoted only where needed), as if every row had been inserted into an empty
+-- file; comments stay, "// finished" moving to a line above its record. The rows are the
+-- same. VACUUM INTO 'path' would write such a copy elsewhere.
+
+VACUUM;
+
+SELECT id, title, done FROM notes;
+-- id | title            | done
+-- 1  | buy milk         | true
+-- 2  | write the docs   | true
+-- 3  | call Ana         | false
+-- 4  | water the plants | false

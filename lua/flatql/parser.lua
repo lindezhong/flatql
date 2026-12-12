@@ -116,7 +116,6 @@ end
 
 -- What a later phase brings, by the keyword that starts it.
 local LATER_STATEMENTS = {
-  VACUUM = { "VACUUM", 3 },
   ANALYZE = { "ANALYZE", 3 },
   EXPLAIN = { "EXPLAIN", 3 },
 }
@@ -1935,6 +1934,24 @@ function M.parse(sql, file)
           s.schema, s.name = qualified()
         end
         return s
+      elseif kw == "VACUUM" then
+        -- VACUUM [name] [INTO expr] (parse.y cmd ::= VACUUM vinto | VACUUM nm vinto): name a
+        -- database, or (flatql's) a table, [db.]table.
+        i = i + 1
+        local s = { kind = "vacuum" }
+        local u = peek()
+        if (u.type == "id" or u.type == "string" or u.type == "keyword") and not is_kw("INTO") then
+          if u.type == "string" then
+            i = i + 1
+            s.name, s.ntok = u.value, u
+          else
+            s.schema, s.name = qualified()
+          end
+        end
+        if accept_kw("INTO") then
+          s.into = parse_expr()
+        end
+        return s
       elseif LATER_STATEMENTS[kw] then
         later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
       end
@@ -2388,6 +2405,11 @@ function M.dump(s)
     lines[1] = "(drop-index" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "reindex" then
     lines[1] = "(reindex" .. (s.name and (" " .. q(s.schema, s.name)) or "")
+  elseif k == "vacuum" then
+    lines[1] = "(vacuum" .. (s.name and (" " .. q(s.schema, s.name)) or "")
+    if s.into then
+      add("(into %s)", dump_expr(s.into))
+    end
   elseif k == "drop_view" then
     lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "use" then

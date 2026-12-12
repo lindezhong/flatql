@@ -24,6 +24,7 @@ CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
   (column | expr [COLLATE name] [ASC|DESC], ...) [WHERE expr]
 DROP INDEX [IF EXISTS] [db.]name
 REINDEX [[db.]name]
+VACUUM [db | [db.]table] [INTO 'path']
 
 ALTER TABLE [db.]table RENAME TO name
 ALTER TABLE [db.]table RENAME [COLUMN] column TO name
@@ -270,6 +271,23 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
 - A format of an extension takes part through its `alter` hook
   ([Extensions](extensions.md#file-formats)); without one, renaming, adding or dropping a
   column of its table fails with `UNSUPPORTED`.
+
+### VACUUM
+
+```
+VACUUM [db | [db.]table] [INTO 'path']
+```
+
+`VACUUM` writes the files of a database (`main` when none is named; `flatql` for the
+system tables' files) or, flatql's addition, of one table anew in their canonical form,
+comments kept ([Tables and files](tables-and-files.md#vacuum)); the commit writes them
+as any change. A name that is a database is the database. `VACUUM INTO 'path'` writes a
+copy of a database (its tables' files and its rows of the metadata, as the copy's
+`main`; not its subdirectory databases) to a new directory, or to a new file with its
+metadata in `.<file>.flatql/` beside it for a database of one file; `:memory:`'s is a
+directory. The path is the process's, as SQLite's; one that is there fails (`output
+file already exists`). `VACUUM INTO` works on a read-only handle; `VACUUM` does not. As
+in SQLite, neither runs in a transaction (`cannot VACUUM from within a transaction`).
 
 ### Subqueries
 

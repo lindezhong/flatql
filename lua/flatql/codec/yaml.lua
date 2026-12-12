@@ -1159,6 +1159,73 @@ function M.new_document()
   return { head = "", records = {}, tail = "", eol = "\n" }
 end
 
+-- The comments in a text of a document's layout (not a key's or a value's): each "#..."
+-- that starts a line or follows spaces, without its line ending.
+local function layout_comments(s, out)
+  for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+    local c = line:match("^[ \t]*(#.-)%s*$")
+    if c then
+      out[#out + 1] = c
+    end
+  end
+  return out
+end
+
+-- A record's comments: in the strings of its layout, wherever in it (its values aside; a
+-- key never reads as a comment: plain, it cannot start with #, quoted, it starts with
+-- its quote).
+local function record_comments(rec)
+  local out = {}
+  layout_comments(rec.lead, out)
+  local function walk(parts)
+    for _, p in ipairs(parts) do
+      if type(p) == "string" then
+        layout_comments(p, out)
+      elseif p.parts then
+        walk(p.parts)
+      end
+    end
+  end
+  walk(rec.parts)
+  layout_comments(rec.sep or "", out)
+  layout_comments(rec.trail or "", out)
+  return out
+end
+
+local function comment_lines(list, indent, eol)
+  local out = {}
+  for k, c in ipairs(list) do
+    out[k] = indent .. c .. eol
+  end
+  return table.concat(out)
+end
+
+---VACUUM (design 8.8): a new, empty document in the canonical layout, with the old one's
+---line ending and the comments before and after its records; and the function that gives
+---each new record (appended since, from the same row) its old one's comments, on lines
+---before it.
+---@param old table
+---@return table doc, fun(olds: table[])
+function M.vacuum(old)
+  local eol = old.eol or "\n"
+  local doc = {
+    head = comment_lines(layout_comments(old.head or "", {}), "", eol),
+    records = {},
+    tail = comment_lines(layout_comments(old.tail or "", {}), "", eol),
+    eol = eol,
+  }
+  return doc,
+    function(olds)
+      for i, rec in ipairs(doc.records) do
+        local o = olds[i]
+        local cs = o and record_comments(o) or {}
+        if #cs > 0 then
+          rec.lead = comment_lines(cs, rec.lead, eol) .. rec.lead
+        end
+      end
+    end
+end
+
 ---ALTER TABLE's change to the keys of every record (as JSON's alter). A block item whose
 ---first key goes: the next key moves up to its "- " line; an item left with no key is
 ---{}.

@@ -1,0 +1,95 @@
+# VACUUM (more on disk in spec/vacuum_spec.lua): a database's files written anew in
+# their canonical layout; in :memory: there is nothing to write.
+statement ok
+CREATE TABLE t (a, b)
+
+statement ok
+INSERT INTO t VALUES (1, 'x')
+
+statement ok
+VACUUM
+
+statement ok
+VACUUM main
+
+statement ok
+VACUUM temp
+
+statement error
+VACUUM nosuch
+----
+unknown database nosuch
+
+# A table (flatql's): [db.]table.
+onlyif flatql
+statement ok
+VACUUM t
+
+onlyif flatql
+statement ok
+VACUUM main.t
+
+onlyif flatql
+statement error
+VACUUM main.nosuch
+----
+no such table: main.nosuch
+
+onlyif flatql
+statement ok
+VACUUM flatql
+
+onlyif flatql
+statement ok
+VACUUM flatql.columns
+
+onlyif flatql
+statement error
+VACUUM flatql.table_list
+----
+table flatql.table_list is computed: it has no file
+
+statement ok
+BEGIN
+
+statement error
+VACUUM
+----
+cannot VACUUM from within a transaction
+
+statement error
+VACUUM INTO 'x'
+----
+cannot VACUUM from within a transaction
+
+statement ok
+ROLLBACK
+
+statement error
+VACUUM INTO 123
+----
+non-text filename
+
+# flatql's message for a path that is there: SQLite cannot open a directory.
+onlyif flatql
+statement error
+VACUUM INTO '.'
+----
+output file already exists
+
+onlyif flatql
+statement error
+VACUUM main.t INTO 'x'
+----
+VACUUM INTO copies a database: main.t is a table
+
+onlyif flatql
+statement error
+VACUUM temp INTO 'x'
+----
+VACUUM INTO copies a database of files: not temp
+
+query
+SELECT * FROM t
+----
+1,'x'

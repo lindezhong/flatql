@@ -553,6 +553,131 @@ function M.new_document()
   return { head = "[", records = {}, tail = "\n]\n", eol = "\n", trailing_comma = false }
 end
 
+-- The comments of a JSONC text, in order: { text, at } (strings skipped; a // comment
+-- without its line ending or trailing spaces).
+local function comments_of(s)
+  local out, i, n = {}, 1, #s
+  while i <= n do
+    local c, d = byte(s, i), byte(s, i + 1)
+    if c == 34 then -- a string: to its closing quote
+      i = i + 1
+      while i <= n do
+        local e = byte(s, i)
+        if e == 92 then
+          i = i + 2
+        else
+          i = i + 1
+          if e == 34 then
+            break
+          end
+        end
+      end
+    elseif c == 47 and d == 47 then
+      local e = find(s, "\n", i, true) or n + 1
+      out[#out + 1] = { text = (sub(s, i, e - 1):gsub("%s+$", "")), at = i, stop = e - 1 }
+      i = e
+    elseif c == 47 and d == 42 then
+      local e = find(s, "*/", i + 2, true)
+      e = e and e + 1 or n
+      out[#out + 1] = { text = sub(s, i, e), at = i, stop = e }
+      i = e + 1
+    else
+      i = i + 1
+    end
+  end
+  return out
+end
+
+-- A record's comments: in the strings of its layout (a value's stay in its text).
+local function record_comments(rec)
+  local out = {}
+  local function add(text)
+    for _, c in ipairs(comments_of(text)) do
+      out[#out + 1] = c
+    end
+  end
+  local function walk(parts)
+    for _, p in ipairs(parts) do
+      if type(p) == "string" then
+        add(p)
+      elseif p.parts then
+        walk(p.parts)
+      end
+    end
+  end
+  add(rec.lead)
+  walk(rec.parts)
+  add(rec.sep or "")
+  add(rec.trail or "")
+  return out
+end
+
+-- Comments, a line each, indented.
+local function comment_lines(list, indent, eol)
+  local out = {}
+  for k, c in ipairs(list) do
+    out[k] = indent .. c.text .. eol
+  end
+  return table.concat(out)
+end
+
+---VACUUM (design 8.8): a new, empty document in the canonical layout, with the old one's
+---line ending, byte order mark and the comments before its [ and around its ]; and the
+---function that gives each new record (appended since, from the same row) the comments of
+---its old one, wherever they were in it, on lines before it.
+---@param old table
+---@return table doc, fun(olds: table[])
+function M.vacuum(old)
+  local eol = old.eol or "\n"
+  local head, tail = old.head or "", old.tail or ""
+  local bom = sub(head, 1, 3) == "\239\187\191" and "\239\187\191" or ""
+  -- The ] of the tail: the first outside its comments.
+  local tc = comments_of(tail)
+  local close
+  local at = 1
+  while true do
+    local k = find(tail, "]", at, true)
+    if not k then
+      break
+    end
+    local inside = false
+    for _, c in ipairs(tc) do
+      inside = inside or (k >= c.at and k <= c.stop)
+    end
+    if not inside then
+      close = k
+      break
+    end
+    at = k + 1
+  end
+  local before, after = {}, {}
+  for _, c in ipairs(tc) do
+    if close and c.at > close then
+      after[#after + 1] = c
+    else
+      before[#before + 1] = c
+    end
+  end
+  local doc = {
+    head = bom .. comment_lines(comments_of(head), "", eol) .. "[",
+    records = {},
+    tail = eol .. comment_lines(before, "  ", eol) .. "]" .. eol .. comment_lines(after, "", eol),
+    eol = eol,
+    trailing_comma = false,
+  }
+  return doc,
+    function(olds)
+      for i, rec in ipairs(doc.records) do
+        local o = olds[i]
+        local cs = o and record_comments(o) or {}
+        if #cs > 0 then
+          local indent = rec.lead:match("[ \t]*$")
+          rec.lead = eol .. comment_lines(cs, indent, eol) .. indent
+        end
+      end
+    end
+end
+
 ---ALTER TABLE's change to the keys of every record: op { op = "rename", old, new }, {
 ---op = "drop", name } or { op = "add", name } (nothing: a missing key reads as the
 ---column's DEFAULT). Returns false when the text does not change.
