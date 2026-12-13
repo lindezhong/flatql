@@ -183,7 +183,8 @@ same order with it as without (rows of one key in the table's order).
   failed: index 'i'`).
 - `USING` (PostgreSQL's word) gives its type: `ordered` (the default) keeps the rows by
   their key, for equality, ranges and order; `hash` finds the rows of a key, for equality
-  only.
+  only; or [an extension's](extensions.md#index-types) (`USING trigram`, for `LIKE
+  '%abc%'`), enabled with `CREATE EXTENSION`.
 - An index has a name of its own in its database: no table, view or other index may
   have it (`there is already a table named t`). Names starting with `sqlite_` are
   refused, as in SQLite. `DROP INDEX` drops one `CREATE INDEX` made (not a constraint's);
@@ -199,6 +200,9 @@ term of an `AND`) compares the index's terms with values that read no column of 
 - `=`, `IS`, `IS NULL` and `IN (...)` on its first terms, then `<`, `<=`, `>`, `>=` or
   `BETWEEN` on the next one (an ordered index; a hash index needs all its terms equal);
   an expression term is matched by the same expression (`WHERE lower(name) = 'ann'`).
+- An index of one term whose type serves an operator (`LIKE`, `GLOB`, a function `f(x,
+  value)`) is used for `x LIKE value` and the others (without `ESCAPE`), when nothing
+  fits better and its type's `cost` does not say a scan is as cheap.
 - A partial index serves a `WHERE` that has each term of its own `WHERE`.
 - Of the indexes that fit, the one with a whole key of a `UNIQUE` index, else the most
   equal terms, else a range; the first created among equals. The rest of `WHERE` is

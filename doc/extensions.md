@@ -1,13 +1,13 @@
 # Extensions
 
 An extension adds functions, aggregates, collations, command-line output modes, file
-formats and data types to flatql. It is a directory of Lua files; flatql runs it only
+formats, data types and index types to flatql. It is a directory of Lua files; flatql runs it only
 when it is in the search path you give, never from a data directory.
 [example/extensions/](../example/extensions/) has one, `textkit`, and a topic that uses it.
 
 - [Using extensions](#using-extensions): the search path, `LOAD`, `CREATE EXTENSION`
 - [Writing an extension](#writing-an-extension): the package, each kind of object, data
-  types
+  types, index types
 - [File formats](#file-formats): the format interface (flatql_api 1)
 - [Versions and upgrades](#versions-and-upgrades): `upgrade/`, `ALTER EXTENSION UPDATE`
 - [Backups](#backups): what an upgrade rewrote, `.restore`
@@ -42,9 +42,9 @@ SELECT slugify(title) FROM notes;
 
 `LOAD` (the command line's `.load`) enables an extension for the handle that ran it:
 another handle, another program, the same database opened again later do not see it.
-`ROLLBACK` does not undo it. An extension that provides a file format or a data type
-cannot be loaded this way (its files would be tables, its values checked, for some readers
-and not others): declare it.
+`ROLLBACK` does not undo it. An extension that provides a file format, a data type or an
+index type cannot be loaded this way (its files would be tables, its values checked, its
+indexes kept, for some readers and not others): declare it.
 
 ### `CREATE EXTENSION`: for the database
 
@@ -115,6 +115,7 @@ textkit/
 ├── lua/flatql/cli/modes/markdown.lua
 ├── lua/flatql/formats/txt/init.lua    a format: a directory named after its file extension
 ├── lua/flatql/types/semver/init.lua   a data type: a directory named after it
+├── lua/flatql/index_types/trigram/    an index type: the same
 ├── lua/textkit/text.lua               its own modules: require("textkit.text")
 └── samples/todo.txt                   files of its formats, for -check-ext
 ```
@@ -135,7 +136,7 @@ provides = 'formats/txt, functions/slugify, aggregates/median, collations/natura
 
 `provides` lists every object, `kind/name`; where directories can be listed, the files
 must match it exactly. A name flatql has (`upper`, `nocase`, `json`) or that another
-enabled extension provides is refused. `index_types/...` come in phase 3c.
+enabled extension provides is refused.
 
 ### How its code runs
 
@@ -251,6 +252,45 @@ return {
 
 The command line shows the storage values; `to_text` is for `CAST`. Without `params`, a
 type given arguments (`semver(1)`) is refused.
+
+### Index types
+
+An index type (`index_types/trigram/init.lua`) is what `CREATE INDEX ... USING trigram`
+keeps: flatql's own `ordered` and `hash` are index types too
+(`lua/flatql/index_types/`), with the same interface. The index lives in memory, made
+from the rows when the table is first read and kept by every write, as flatql's are.
+
+```lua
+return {
+  unique = false,                 -- may it be UNIQUE (the core checks the constraint)
+  ordered = false,                -- ranges and ORDER BY: then scan is needed
+  lossy = true,                   -- lookup gives candidates (the WHERE checks them anyway)
+  operators = { "LIKE" },         -- "=", "<"..., "LIKE", "GLOB", a function's name
+  build = function(ctx, rows) return idx end,  -- the index's rows, in the table's order
+  insert = function(ctx, idx, row) end,
+  delete = function(ctx, idx, row) end,
+  lookup = function(ctx, idx, op, value) return rows end,  -- any order
+  cost = function(ctx, idx, op, value, nrows) return rows end,  -- optional
+  -- ordered only: scan(ctx, idx, eq, range) -> list, first, last; flush(ctx, idx)
+}
+```
+
+- **The core keeps the key.** A row's key is its terms' values (columns or expressions);
+  a partial index's `WHERE` decides which rows `build` / `insert` / `delete` see. `ctx`
+  gives `ctx.value(row, n)` (term `n`), `ctx.compare(a, b, n)` (two values by term `n`'s
+  collation), `ctx.key(row)` and `ctx.key_of(values)` (a string equal for equal keys, nil
+  with a NULL), `ctx.less()` (a comparator of rows in the key's order, ties in the
+  table's), `ctx.place(row)` (a number growing with the row's place in the table),
+  `ctx.desc`, `ctx.nterms`, `ctx.unique` and `ctx.map` (a UNIQUE index's key -> row).
+- **Lookups.** `op` is `=` with the key's values (none NULL), or one of `operators` with
+  the value the `WHERE` compares with: `title LIKE '%flat%'` is `lookup(ctx, idx, "LIKE",
+  "%flat%")`, `f(x, v)` is `lookup(ctx, idx, "F", v)` for an index on `x`. The rows it
+  gives are put in the table's order and checked against the whole `WHERE`, so a lossy
+  type may give more. `cost` returning at least `nrows` makes the query scan instead.
+- **Declared only.** Like a data type, it is enabled with `CREATE EXTENSION`; a table with
+  an index of the type keeps it from being dropped, and when it cannot be enabled the
+  table fails when used (`index nt is of the type trigram, which no enabled extension
+  provides`). `UNIQUE` needs `unique = true`.
 
 ### Output modes
 
@@ -382,12 +422,13 @@ upgrade them again by itself (the same step made the data you undid): run
 
 ```
 $ flatql -check-ext example/extensions/textkit
-textkit 1.0 (flatql_api 1): 6 objects, 3 samples, 0 problems
+textkit 1.0 (flatql_api 1): 7 objects, 3 samples, 0 problems
 ```
 
 `-check-ext DIR` (`require("flatql.extension").check(dir)` from Lua) reads the control
 file, matches `provides` with the files, loads every object and checks it has what its
 kind needs; a format reads each of `samples/*.<ext>` and writes it back (`cst`: the same
 bytes; `rewrite`: the same rows); a collation's `key` is compared with its `compare` on
-generated strings (a data type's are not: strings it accepts cannot be generated). Each
+generated strings (a data type's and an index type's are not checked beyond what they
+must have). Each
 problem is a line; the exit status is 1 when there is one.

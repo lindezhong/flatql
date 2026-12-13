@@ -237,7 +237,7 @@ onlyif flatql
 statement error
 CREATE INDEX tx ON t USING gist (a)
 ----
-unknown index type gist (hash, ordered)
+unknown index type gist (hash, ordered, or an enabled extension's)
 
 onlyif flatql
 query

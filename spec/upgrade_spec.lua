@@ -314,6 +314,7 @@ describe("an upgrade", function()
       "lua/flatql/collations/natural.lua",
       "lua/flatql/cli/modes/markdown.lua",
       "lua/flatql/types/semver/init.lua",
+      "lua/flatql/index_types/trigram/init.lua",
     }) do
       helpers.mkdir((ext .. "/textkit/" .. f):match("^(.*)/[^/]+$"))
       write(ext .. "/textkit/" .. f, assert(read(src .. "/" .. f)))

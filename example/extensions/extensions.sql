@@ -1,6 +1,6 @@
 -- An extension (textkit/, in the search path the examples are run with:
 -- extension_path = { "example/extensions" }) adds a file format, a function, an
--- aggregate, a collation and a data type. doc/extensions.md tells how to write one.
+-- aggregate, a collation, a data type and an index type. doc/extensions.md tells how to write one.
 
 -- Which extensions the search path has, and which are enabled: none yet.
 SELECT name, default_version, comment FROM flatql.available_extensions;
@@ -84,6 +84,16 @@ SELECT name FROM releases WHERE version > 'v0.9.0' ORDER BY name;
 INSERT INTO releases VALUES ('next', 'soon');
 -- error: cannot store soon in semver column releases.version: semver: not a version: soon
 
+-- An index type: USING trigram keeps each line's three-letter pieces, so LIKE '%...%'
+-- reads only the lines that have them (and checks those against the LIKE). A table is
+-- indexed once declared: CREATE TABLE adopts todo.txt as it is.
+CREATE TABLE todo (line TEXT) USING txt;
+CREATE INDEX todo_words ON todo USING trigram (line);
+
+SELECT line FROM todo WHERE line LIKE '%the trip%';
+-- line
+-- call Ana about the trip
+
 -- Writes go back line by line: the comments and the blank line stay where they are.
 UPDATE todo SET line = 'buy oat milk' WHERE line = 'buy milk';
 DELETE FROM todo WHERE line LIKE 'item 1:%';
@@ -100,4 +110,4 @@ INSERT INTO todo VALUES ('# not a task');
 -- A table that uses an extension keeps it from being dropped.
 CREATE TABLE tags (name TEXT COLLATE natural);
 DROP EXTENSION textkit;
--- error: cannot drop extension textkit because table releases, table tags depend on it
+-- error: cannot drop extension textkit because table releases, table todo, table tags depend on it

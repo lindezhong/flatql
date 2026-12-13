@@ -399,7 +399,7 @@ onlyif flatql
 statement error
 UPDATE flatql.indexes SET type = 'btree' WHERE name = 'tb2'
 ----
-flatql.indexes: the type of index tb2 is hash or ordered, not btree
+index tb2 is of the type btree, which no enabled extension provides
 
 onlyif flatql
 statement error

@@ -27,8 +27,8 @@ M.KINDS = {
   ["cli/modes"] = "lua/flatql/cli/modes/%s.lua",
   formats = "lua/flatql/formats/%s/init.lua",
   types = "lua/flatql/types/%s/init.lua",
+  index_types = "lua/flatql/index_types/%s/init.lua",
 }
-local LATER = { index_types = true } -- phase 3c
 
 local function join(a, b)
   if a:sub(-1) == "/" or a:sub(-1) == "\\" then
@@ -124,9 +124,7 @@ function M.parse_control(text, file)
   local provides = {}
   for _, p in ipairs(list(kv.provides)) do
     local kind, name = p:match("^(.+)/([^/]+)$")
-    if kind and LATER[kind] then
-      E.raise("UNSUPPORTED", "%s: %s is not supported yet (phase 3c)", file, p)
-    elseif not (kind and M.KINDS[kind]) or name:find("[^%w_]") then
+    if not (kind and M.KINDS[kind]) or name:find("[^%w_]") then
       E.raise("ERROR", "%s: provides %s: not kind/name (functions, aggregates, ...)", file, p)
     end
     provides[#provides + 1] = { kind = kind, name = name:lower(), id = kind .. "/" .. name:lower() }
@@ -339,6 +337,7 @@ local REQUIRED = {
   collations = { "compare", "key" },
   ["cli/modes"] = { "row" },
   types = { "input" },
+  index_types = { "build", "insert", "delete", "lookup" },
 }
 
 -- The storage types a data type may be built on (design 16.10).
@@ -397,6 +396,27 @@ function M.check_object(pkg, kind, name, d)
   end
   if kind == "functions" and d.returns ~= nil and type(d.returns) ~= "string" then
     E.raise("ERROR", "extension %s: function %s: returns is a type's name", pkg.name, name)
+  end
+  if kind == "index_types" then
+    local function bad(fmt, ...)
+      E.raise("ERROR", "extension %s: index type %s: " .. fmt, pkg.name, name, ...)
+    end
+    if type(d.operators) ~= "table" or #d.operators == 0 then
+      bad("operators lists what it serves: =, <, LIKE, a function's name...")
+    end
+    for _, op in ipairs(d.operators) do
+      if type(op) ~= "string" then
+        bad("operators are strings")
+      end
+    end
+    if d.ordered and type(d.scan) ~= "function" then
+      bad("an ordered one has scan")
+    end
+    for _, f in ipairs({ "scan", "flush", "cost" }) do
+      if d[f] ~= nil and type(d[f]) ~= "function" then
+        bad("%s is a function", f)
+      end
+    end
   end
   if kind == "types" then
     local function bad(fmt, ...)

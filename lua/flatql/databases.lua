@@ -435,11 +435,11 @@ function M.validate(self, sql)
       fail("indexes", row, "the origin of index %s is pk, u or c, not %s", name, tostring(row[6]))
     elseif row[9] ~= NULL and not pcall(parser.parse, "SELECT " .. tostring(row[9])) then
       fail("indexes", row, "the WHERE %s of index %s does not parse", tostring(row[9]), name)
-    elseif row[8] ~= NULL and row[8] ~= "hash" and row[8] ~= "ordered" then
+    elseif row[8] ~= NULL and not tostring(row[8]):match("^[%a_][%w_]*$") then
       fail(
         "indexes",
         row,
-        "the type of index %s is hash or ordered, not %s",
+        "the type of index %s is a name (hash, ordered, an extension's), not %s",
         name,
         tostring(row[8])
       )

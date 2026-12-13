@@ -1,0 +1,5 @@
+# Test extension: an index type (design 16.13).
+comment = 'trigram index for LIKE'
+version = '1.0'
+flatql_api = 1
+provides = 'index_types/trigram'

@@ -55,7 +55,8 @@ unless the [Status](#status) table says so.
 | Benchmarks of indexes, ALTER TABLE, VACUUM; 0.4.0 tagged | P3b | done |
 | A window aggregate's `inverse` / `value`: frames that slide (`window.lua`, the built-in aggregates) | P3c | done |
 | Data types from extensions: `input` on writes and reads, `compare` / `key` as a collation, `CAST`, `returns` (`xtype.lua`) | P3c | done |
-| Index types from extensions, LRU; 0.5.0 | P3c | planned |
+| Index types: the interface (`index_types/`), built-in ordered and hash through it, extensions' (`USING trigram`, operators such as LIKE, lossy, cost) | P3c | done |
+| `cache_size` and LRU; 0.5.0 | P3c | planned |
 
 ## Overview
 
@@ -376,9 +377,16 @@ clash.
 An index of `CREATE INDEX` (`origin` `c`) lives in `index.lua`, one object per row of
 `flatql.indexes`, in `st.idx` in `def.indexes`'s order, made by `databases.lua` when a
 store gets its definition (`with_indexes`; one whose definition did not change is kept,
-contents and all). A UNIQUE one has the map the constraints have (`admit` checks it, the
-newest first); an `ordered` one a list of the rows sorted by key and then by their place
-in the table; a `hash` one buckets of rows by key. The place is a number per row
+contents and all). `index.lua` is the core every index shares: the key of a row, the
+partial index's WHERE, the rows' places and the UNIQUE constraint's map (`admit` checks
+it, the newest first). The structure is the index type's (`index_types/<name>/init.lua`,
+design 16.13), reached only through its callbacks (`build`, `insert`, `delete`, `lookup`;
+an ordered one's `scan` and `flush`) with a `ctx` per index (`value`, `compare`, `key`,
+`key_of`, `less`, `place`): the built-in `ordered` keeps a list of the rows sorted by key
+and then by their place in the table, `hash` buckets of rows by key (a UNIQUE one only
+the core's map), and an extension's (`trigram`) whatever it likes, its callbacks guarded
+by the realm as a format's hooks are. The planner and joins ask the index's capabilities
+(`ix.ordered`, `ix.eq`, the type's `operators`), never its structure. The place is a number per row
 (`st.ord`, weak keys): appended rows number on, a row put between two (REPLACE's) takes
 a number between theirs, an UPDATE's new row the old one's (`index.placed`,
 `index.carry`), all renumbered when there is no room. So rows of one key come in the
@@ -399,8 +407,10 @@ the table's order (`index.table_order`, by their numbers). When ORDER BY is the 
 remaining terms in its direction or the reverse, it gives instead an iterator in the
 index's order (`index.scan` binary-searches the bounds; `index.walk` goes backward a key
 at a time, so ties stay in the table's order), the sort is dropped and LIMIT stops the
-loop; min() / max() take the first row WHERE keeps from the right end. SQLite's cost
-model is not copied: no statistics, the rule is the fit's rank.
+loop; min() / max() take the first row WHERE keeps from the right end. A one-term index
+whose type serves an operator (`x LIKE v`, `GLOB`, `f(x, v)`) fits last, unless its
+`cost` says a scan is as cheap; its rows are candidates the whole WHERE checks. SQLite's
+cost model is not copied: no statistics, the rule is the fit's rank.
 
 `ALTER TABLE` (`alter.lua`) changes the catalog's rows, the SQL texts that name the table
 and the store in one statement, each with its undo in the journal. A rename edits text as
@@ -991,7 +1001,8 @@ lua/flatql/
   cli.lua             the command line (P1); complete.lua (sqlite3_complete)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   window.lua          window functions: partitions, peers, frames (P3a)
-  index.lua           a table's indexes in memory: maps, ordered lists, buckets (P3b)
+  index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
+  index_types/        ordered/, hash/: the built-in index types (P3c)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)

@@ -610,6 +610,7 @@ describe("extensions #ext", function()
       "lua/flatql/collations/natural.lua",
       "lua/flatql/cli/modes/markdown.lua",
       "lua/flatql/types/semver/init.lua",
+      "lua/flatql/index_types/trigram/init.lua",
     }) do
       local h = assert(io.open(src .. f, "rb"))
       files[f] = h:read("*a")

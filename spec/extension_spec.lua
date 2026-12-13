@@ -54,10 +54,6 @@ describe("the .control file", function()
     )
     assert.are.equal("x.control:1: expected key = 'value'", err("what\n"))
     assert.are.equal(
-      "x.control: index_types/trigram is not supported yet (phase 3c)",
-      err("version = '1'\nflatql_api = 1\nprovides = 'index_types/trigram'\n")
-    )
-    assert.are.equal(
       "x.control: provides tables/t: not kind/name (functions, aggregates, ...)",
       err("version = '1'\nflatql_api = 1\nprovides = 'tables/t'\n")
     )
@@ -177,6 +173,7 @@ describe("LOAD", function()
       "clash|1|NULL|1",
       "liar|1|NULL|1",
       "strkit|1.0|base|1",
+      "trigram|1.0|NULL|1",
       "typekit|1.0|NULL|1",
       "withfmt|1|NULL|1",
     }, rows)
@@ -207,7 +204,7 @@ describe("extension.check", function()
   it("passes the example package", function()
     local ok, report = extension.check("example/extensions/textkit")
     assert(ok, table.concat(report, "\n"))
-    assert.are.same({ "textkit 1.0 (flatql_api 1): 6 objects, 3 samples, 0 problems" }, report)
+    assert.are.same({ "textkit 1.0 (flatql_api 1): 7 objects, 3 samples, 0 problems" }, report)
   end)
 
   it("reports provides that do not match the files, and objects that do not load", function()
@@ -464,5 +461,67 @@ describe("a data type from an extension (design 16.10)", function()
     db:close()
     helpers.rmdir(dir)
     helpers.rmdir(other)
+  end)
+end)
+
+describe("an index type from an extension (design 16.13)", function()
+  local helpers = require("spec.helpers")
+
+  it("serves LIKE through its lookup, the core checking its candidates", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir, { extension_path = { EXT } }))
+    assert.matches("provides the index type trigram", fails(db, "LOAD trigram").message)
+    assert(db:exec("CREATE TABLE n (id INTEGER PRIMARY KEY, title TEXT)"))
+    assert(db:exec("INSERT INTO n (title) VALUES ('Flat files'), ('SQL on JSON'), ('flatql')"))
+    assert(db:exec("INSERT INTO n (title) VALUES ('a tale'), (NULL), ('plain')"))
+    assert.matches(
+      "unknown index type trigram",
+      fails(db, "CREATE INDEX nt ON n USING trigram (title)").message
+    )
+    assert(db:exec("CREATE EXTENSION trigram"))
+    assert.are.equal(
+      "index type trigram cannot be UNIQUE",
+      fails(db, "CREATE UNIQUE INDEX nt ON n USING trigram (title)").message
+    )
+    assert(db:exec("CREATE INDEX nt ON n USING trigram (title)"))
+    local t = db.realm.index_types.trigram
+    local function both(where)
+      local through = all(db, "SELECT id FROM n WHERE " .. where)
+      local scan = all(db, "SELECT id FROM n NOT INDEXED WHERE " .. where)
+      assert.are.same(scan, through)
+      return through
+    end
+    local before = t.lookups
+    -- 'fla' and 'lat' are in "Flat files" and "flatql": the LIKE keeps both (ASCII
+    -- folded); "plain" has 'la' only.
+    assert.are.same({ "1", "3" }, both("title LIKE '%flat%'"))
+    assert.are.same({ "3" }, both("title LIKE '%atq%'"))
+    assert.are.same({}, both("title LIKE '%zzz%'"))
+    assert.are.same({ "1", "3", "4" }, both("title LIKE '%tale%' OR title LIKE 'Flat%'"))
+    assert.are.equal(before + 3, t.lookups) -- the OR is not an index's term
+    assert.are.same({ "1", "3", "6" }, both("title LIKE '%la%'")) -- cost: a scan
+    assert.are.equal(before + 3, t.lookups)
+    -- Writes keep it.
+    assert(db:exec("UPDATE n SET title = 'flat out' WHERE id = 6"))
+    assert(db:exec("DELETE FROM n WHERE id = 1"))
+    assert.are.same({ "3", "6" }, both("title LIKE '%flat%'"))
+    assert.are.same({ "trigram" }, all(db, "SELECT type FROM flatql.indexes WHERE name = 'nt'"))
+    local def = db.dbs.catalog:def("main", "n")
+    assert.are.same(
+      { "CREATE INDEX nt ON n USING trigram (title)" },
+      require("flatql.catalog").index_sqls(def)
+    )
+    assert.are.equal(
+      "cannot drop extension trigram because table n depends on it",
+      fails(db, "DROP EXTENSION trigram").message
+    )
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.matches(
+      "^index nt is of the type trigram, which no enabled extension provides",
+      fails(db, "SELECT * FROM n").message
+    )
+    db:close()
+    helpers.rmdir(dir)
   end)
 end)

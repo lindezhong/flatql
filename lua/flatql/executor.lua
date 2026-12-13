@@ -1187,8 +1187,6 @@ end
 
 -- Indexes -------------------------------------------------------------------------------
 
-local INDEX_TYPES = { ordered = true, hash = true }
-
 -- Names SQLite keeps for itself (build.c sqlite3CheckObjectName), and the names of the
 -- indexes flatql makes for PRIMARY KEY and UNIQUE.
 local function reserved_name(name)
@@ -1238,8 +1236,16 @@ function run_create_index(session, s)
     )
   end
   local kind = (s.using or "ordered"):lower()
-  if not INDEX_TYPES[kind] then
-    E.raise("ERROR", "unknown index type %s (hash, ordered)", s.using)
+  local itype = session.realm:index_type(kind)
+  if not itype then
+    E.raise(
+      "ERROR",
+      "unknown index type %s (hash, ordered, or an enabled extension's)%s",
+      s.using,
+      session.realm:unavailable_hint()
+    )
+  elseif s.unique and not itype.unique then
+    E.raise("ERROR", "index type %s cannot be UNIQUE", kind)
   end
   if s.where then
     planner.index_expr(session, def, s.where, "where") -- for its errors

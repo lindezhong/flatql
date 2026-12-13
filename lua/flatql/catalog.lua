@@ -938,7 +938,9 @@ local function key_terms(def, ix)
     else
       local col = def.columns[cid]
       t = quote_name(col.name)
-      if ix.colls[n] and lower(ix.colls[n]) ~= lower(col.collation or "binary") then
+      local coll = ix.colls[n]
+      -- A data type's own ordering (type:semver) is the column's: not written.
+      if coll and lower(coll) ~= lower(col.collation or "binary") and not coll:find(":") then
         t = t .. " COLLATE " .. ix.colls[n]
       end
     end
@@ -968,7 +970,7 @@ function M.index_sqls(def)
         schema,
         quote_name(ix.name),
         quote_name(def.name),
-        ix.type == "hash" and " USING hash" or "",
+        ix.type ~= "ordered" and (" USING " .. ix.type) or "",
         key_terms(def, ix),
         ix.where_sql and (" WHERE " .. ix.where_sql) or ""
       )

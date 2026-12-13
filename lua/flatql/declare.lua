@@ -62,7 +62,7 @@ local function refs(node, out, seen)
 end
 
 local function new_refs()
-  return { functions = {}, collations = {}, formats = {}, types = {} }
+  return { functions = {}, collations = {}, formats = {}, types = {}, index_types = {} }
 end
 
 -- What a CREATE TABLE names: its format, collations, and the functions of its DEFAULTs and
@@ -126,6 +126,9 @@ local function owners(realm, r)
   end
   for n in pairs(r.types) do
     add(realm:owner("types", n))
+  end
+  for n in pairs(r.index_types) do
+    add(realm:owner("index_types", n))
   end
   table.sort(out)
   return out
@@ -275,9 +278,12 @@ local function def_refs(def, ext)
   end
   for _, ix in ipairs(def.indexes or {}) do
     for _, coll in pairs(ix.colls) do
-      if type(coll) == "string" then
+      if type(coll) == "string" and not coll:find(":") then -- type:semver: the column's type
         r.collations[coll:lower()] = true
       end
+    end
+    if ix.type then
+      r.index_types[ix.type:lower()] = true
     end
   end
   for _, c in ipairs(def.checks or {}) do

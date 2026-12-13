@@ -46,6 +46,8 @@ takes about twice as long:
   a `BETWEEN` of 100 rows 0.1 ms (1.2 ms), `ORDER BY a LIMIT 10` 0.015 ms (440 ms: a
   sort of every row), `min(a)` 0.03 ms (6 ms); an `UPDATE` of every row takes about
   twice as long with the index as without. Which queries use them: [SQL](sql.md#indexes).
+  An extension's [index type](extensions.md#index-types) costs what its callbacks do,
+  each call guarded by a `pcall`.
 - **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
   `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
   new SQL text each time.

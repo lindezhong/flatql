@@ -1979,6 +1979,20 @@ local function index_terms(where, cx)
     elseif k == "between" and not e.negated then
       compared(e.expr, e.low, "ge")
       compared(e.expr, e.high, "le")
+    elseif k == "like" and not e.negated and not e.escape then
+      -- x LIKE / GLOB a value: for an index type with the operator (design 16.13).
+      local x, free = side(e.expr)
+      local p, pfree = side(e.pattern)
+      if not free and pfree then
+        add(x, e.expr, e.op:upper(), { p.f }, nil, nil)
+      end
+    elseif k == "call" and e.args and #e.args == 2 and not e.star and not e.filter then
+      -- f(x, a value): for an index type whose operators name f.
+      local x, free = side(e.args[1])
+      local v, vfree = side(e.args[2])
+      if not free and vfree then
+        add(x, e.args[1], e.name:upper(), { v.f }, nil, nil)
+      end
     elseif k == "inlist" and not e.negated and e.list and #e.list > 0 then
       local x, free = side(e.expr)
       if not free and not vector_items(e.expr, cx) then
@@ -2044,12 +2058,25 @@ local function implied(ix, where_terms)
 end
 
 local EQ_RANK = { eq = 1, is = 2, ["in"] = 3 }
+local COMPARING =
+  { eq = true, is = true, ["in"] = true, lt = true, le = true, gt = true, ge = true }
+
+-- Whether a term's side is an index's only term (its collation not asked: an operator of
+-- the index's type).
+local function same_target(t, ix)
+  local cid = ix.cols[1]
+  if cid then
+    return t.x.cid == cid
+  end
+  return M.same_expr(bare(t.ast), ix_expr(ix, 1))
+end
 
 -- How an index can serve terms: { ix, eqs = { term per leading column }, lo, hi (range
--- terms of the next one), score }, or nil.
+-- terms of the next one), score }, or { ix, op = a term of an operator of its type,
+-- score }, or nil.
 local function fit(ix, terms)
   local eqs = {}
-  for n = 1, #ix.cols do
+  for n = 1, ix.eq and #ix.cols or 0 do
     local found
     for _, t in ipairs(terms) do
       local r = EQ_RANK[t.op]
@@ -2063,7 +2090,7 @@ local function fit(ix, terms)
     eqs[n] = found
   end
   local lo, hi
-  if ix.list and #eqs < #ix.cols then
+  if ix.ordered and #eqs < #ix.cols then
     local n = #eqs + 1
     for _, t in ipairs(terms) do
       if fits(t, ix, n) then
@@ -2076,11 +2103,19 @@ local function fit(ix, terms)
     end
   end
   local full = #eqs == #ix.cols
-  if not ix.list and not full then
-    return nil -- a hash finds whole keys only
-  end
   if #eqs == 0 and not lo and not hi then
+    if #ix.cols == 1 then
+      local ops = index.operators(ix.type)
+      for _, t in ipairs(terms) do
+        if not COMPARING[t.op] and ops[t.op] and same_target(t, ix) then
+          return { ix = ix, op = t, eqs = {}, score = 5 }
+        end
+      end
+    end
     return nil
+  end
+  if not ix.ordered and not full then
+    return nil -- a hash finds whole keys only
   end
   return {
     ix = ix,
@@ -2112,6 +2147,20 @@ end
 local function fit_rows(f, st, ordered, backward)
   local ix = f.ix
   local eqs = f.eqs
+  if f.op then
+    -- An operator of the index's type: its rows, candidates when it is lossy (the WHERE
+    -- is asked of each still).
+    local v = f.op.vals[1]({})
+    if v == NULL then
+      return {}
+    end
+    local cost = ix.type.cost
+    ix.ctx.st = st
+    if cost and cost(ix.ctx, ix.data, f.op.op, v, #st.rows) >= #st.rows then
+      return nil
+    end
+    return index.lookup(st, ix, f.op.op, v)
+  end
   if ix.map and #eqs == 1 and #ix.cols == 1 and eqs[1].op == "eq" and #eqs[1].vals == 1 then
     -- The commonest: a UNIQUE column = a value.
     local t = eqs[1]
@@ -2155,7 +2204,7 @@ local function fit_rows(f, st, ordered, backward)
       end
     end
   end
-  if not ix.list then
+  if not ix.ordered then
     if #keys == 1 then -- a key: its rows, in the table's order
       for _, v in ipairs(keys[1]) do
         if v == NULL then
@@ -2238,7 +2287,7 @@ function M.access_plan(where, cx, store, opts)
   local order, by, backward = opts.order, nil, false
   if order and #order > 0 then
     local function order_fit(ix, k)
-      if not ix.list or #order ~= #ix.cols - k then
+      if not ix.ordered or #order ~= #ix.cols - k then
         return nil
       end
       local dir
@@ -2259,7 +2308,9 @@ function M.access_plan(where, cx, store, opts)
       end
       return dir and "forward" or "backward"
     end
-    if best then
+    if best and best.op then
+      by = nil -- an operator's rows come in the table's order
+    elseif best then
       local single = true
       for _, t in ipairs(best.eqs) do
         single = single and not (t.op == "in" and #t.vals > 1)

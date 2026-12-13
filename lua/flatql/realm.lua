@@ -103,6 +103,7 @@ M.BUILTIN = {
   ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
   formats = { "csv", "json", "jsonc", "yaml", "yml" },
   types = {},
+  index_types = { "hash", "ordered" },
 }
 
 -- The formats by extension: each canonical descriptor named (d.name: its directory), an
@@ -149,6 +150,7 @@ local TABLE = {
   ["cli/modes"] = "modes",
   formats = "formats",
   types = "types",
+  index_types = "index_types",
 }
 
 ---A realm with the built-in functions, aggregates, collations, modes and formats.
@@ -163,6 +165,7 @@ function M.new(opts)
     modes = load("cli.modes"),
     formats = formats(load("formats")),
     types = {},
+    index_types = load("index_types"),
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
     unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
@@ -207,6 +210,29 @@ local function guard_format(d, name)
   end
 end
 
+-- An extension's index type with its callbacks guarded: "index type trigram: message".
+local function guard_index_type(d, name)
+  local function pack(...)
+    return { n = select("#", ...), ... }
+  end
+  for k, f in pairs(d) do
+    if type(f) == "function" then
+      d[k] = function(...)
+        local r = pack(pcall(f, ...))
+        if not r[1] then
+          local err = r[2]
+          if type(err) == "table" then
+            error(err, 0)
+          end
+          local msg = tostring(err):gsub("^[^:\n]*:%d+: ", "")
+          E.raise("ERROR", "index type %s: %s", name, msg)
+        end
+        return unpack(r, 2, r.n)
+      end
+    end
+  end
+end
+
 -- The object of a kind by name: built in, loaded, or provided by an enabled package and
 -- loaded now.
 local function get(self, t, name)
@@ -234,6 +260,9 @@ local function get(self, t, name)
     end
   else
     d.name = name
+    if t == "index_types" then
+      guard_index_type(d, name)
+    end
   end
   d.trusted, d.extension = false, pkg.name
   self[t][name] = d
@@ -256,6 +285,14 @@ end
 ---@return table?
 function Realm:format(ext)
   return get(self, "formats", ext:lower())
+end
+
+---An index type by name (case-insensitive): ordered, hash, or an enabled extension's; nil
+---when none (design 16.13).
+---@param name string
+---@return table?
+function Realm:index_type(name)
+  return get(self, "index_types", name:lower())
 end
 
 ---An extension's data type by name (case-insensitive), or nil (design 16.10).
@@ -406,12 +443,12 @@ function Realm:enable(name, scope, seen)
     ids[p.id] = true
     local t = TABLE[p.kind]
     pkg.kinds[t] = p.kind
-    if scope == "session" and (t == "formats" or t == "types") then
+    if scope == "session" and (t == "formats" or t == "types" or t == "index_types") then
       E.raise(
         "ERROR",
         "extension %s provides the %s %s, which changes what data means: " .. "CREATE EXTENSION %s",
         name,
-        t == "formats" and "file format" or "data type",
+        t == "formats" and "file format" or t == "types" and "data type" or "index type",
         p.name,
         name
       )

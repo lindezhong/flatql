@@ -175,6 +175,7 @@ local function index_rows(sc, terms)
         for _, ix in ipairs(store.idx) do
           if
             ix.map
+            and ix.eq
             and not ix.where
             and (not sc.indexed_by or ix == sc.indexed_by)
             and #ix.cols == 1
@@ -461,7 +462,8 @@ function M.plan(cx, where, using)
           and (not sc.indexed_by or ix == sc.indexed_by)
           and ix.cols[1] == rx.cid
           and (ix.keyfns[1] or false) == k.keyfn
-          and (#ix.cols == 1 or ix.list)
+          and ix.eq
+          and (#ix.cols == 1 or ix.ordered)
         then
           if ix.map and #ix.cols == 1 then
             return ix
@@ -600,7 +602,7 @@ function M.plan(cx, where, using)
               if r and try(r) then
                 found = true
               end
-            elseif ix.buckets then
+            elseif not ix.ordered then
               for _, r in ipairs(index.find(sc.store, ix, { v })) do
                 found = try(r) or found
               end
