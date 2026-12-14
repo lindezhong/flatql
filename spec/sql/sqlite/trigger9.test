@@ -1,0 +1,320 @@
+# Imported once from SQLite 3.54.1, test/trigger9.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 6, proc 1).
+
+# PRAGMA page_size: not supported
+skipif flatql
+statement ok
+PRAGMA page_size = 1024
+
+statement ok
+CREATE TABLE t1(x, y, z)
+
+statement error
+INSERT INTO t1 VALUES('1', randstr(10000,10000), '2')
+----
+no such function: randstr
+
+statement error
+INSERT INTO t1 VALUES('2', randstr(10000,10000), '4')
+----
+no such function: randstr
+
+statement error
+INSERT INTO t1 VALUES('3', randstr(10000,10000), '6')
+----
+no such function: randstr
+
+statement ok
+CREATE TABLE t2(x)
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE DELETE ON t1 BEGIN
+        INSERT INTO t2 VALUES(old.rowid);
+      END
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE DELETE ON t1 BEGIN
+        INSERT INTO t2 VALUES(old.x);
+      END
+
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE DELETE ON t1 WHEN old.x='1' BEGIN
+        INSERT INTO t2 VALUES(old.rowid);
+      END
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE UPDATE ON t1 BEGIN
+        INSERT INTO t2 VALUES(old.rowid);
+      END
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+UPDATE t1 SET y = ''
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE UPDATE ON t1 BEGIN
+        INSERT INTO t2 VALUES(old.x);
+      END
+
+statement ok
+UPDATE t1 SET y = ''
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER trig1 BEFORE UPDATE ON t1 WHEN old.x>='2' BEGIN
+        INSERT INTO t2 VALUES(old.x);
+      END
+
+statement ok
+UPDATE t1 SET y = ''
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+ROLLBACK
+
+statement ok
+CREATE TABLE t3(a, b)
+
+statement ok
+INSERT INTO t3 VALUES(1, 'one')
+
+statement ok
+INSERT INTO t3 VALUES(2, 'two')
+
+statement ok
+INSERT INTO t3 VALUES(3, 'three')
+
+statement ok
+BEGIN
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM t3
+
+statement ok
+CREATE TRIGGER trig1 INSTEAD OF UPDATE ON v1 BEGIN
+        INSERT INTO t2 VALUES(old.a);
+      END
+
+statement ok
+UPDATE v1 SET b = 'hello'
+
+query rowsort
+SELECT * FROM t2
+----
+1
+2
+3
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+CREATE VIEW v1 AS SELECT a, b AS c FROM t3 WHERE c > 'one'
+
+statement ok
+CREATE TRIGGER trig1 INSTEAD OF UPDATE ON v1 BEGIN
+        INSERT INTO t2 VALUES(old.a);
+      END
+
+statement ok
+UPDATE v1 SET c = 'hello'
+
+query rowsort
+SELECT * FROM t2
+----
+2
+3
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t3 VALUES(3, 'three')
+
+statement ok
+INSERT INTO t3 VALUES(3, 'four')
+
+statement ok
+CREATE VIEW v1 AS SELECT DISTINCT a, b FROM t3
+
+statement ok
+CREATE TRIGGER trig1 INSTEAD OF UPDATE ON v1 BEGIN
+        INSERT INTO t2 VALUES(old.a);
+      END
+
+statement ok
+UPDATE v1 SET b = 'hello'
+
+query rowsort
+SELECT * FROM t2
+----
+1
+2
+3
+3
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t3 VALUES(1, 'uno')
+
+statement ok
+CREATE VIEW v1 AS SELECT a, b FROM t3 EXCEPT SELECT 1, 'one'
+
+statement ok
+CREATE TRIGGER trig1 INSTEAD OF UPDATE ON v1 BEGIN
+          INSERT INTO t2 VALUES(old.a);
+        END
+
+statement ok
+UPDATE v1 SET b = 'hello'
+
+query rowsort
+SELECT * FROM t2
+----
+1
+2
+3
+
+statement ok
+ROLLBACK
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t3 VALUES(1, 'zero')
+
+statement ok
+CREATE VIEW v1 AS 
+          SELECT sum(a) AS a, max(b) AS b FROM t3 GROUP BY t3.a HAVING b>'two'
+
+statement ok
+CREATE TRIGGER trig1 INSTEAD OF UPDATE ON v1 BEGIN
+          INSERT INTO t2 VALUES(old.a);
+        END
+
+statement ok
+UPDATE v1 SET b = 'hello'
+
+query rowsort
+SELECT * FROM t2
+----
+2
+
+statement ok
+ROLLBACK
+
+reset
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+CREATE TABLE log(x)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+statement ok
+INSERT INTO t1 VALUES(3, 4)
+
+statement ok
+CREATE VIEW v1 AS SELECT a, b FROM t1
+
+statement ok
+CREATE TRIGGER tr1 INSTEAD OF DELETE ON v1 BEGIN
+    INSERT INTO log VALUES('delete');
+  END
+
+statement ok
+CREATE TRIGGER tr2 INSTEAD OF UPDATE ON v1 BEGIN
+    INSERT INTO log VALUES('update');
+  END
+
+statement ok
+CREATE TRIGGER tr3 INSTEAD OF INSERT ON v1 BEGIN
+    INSERT INTO log VALUES('insert');
+  END

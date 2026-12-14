@@ -68,16 +68,8 @@ INSERT INTO t2 VALUES(4, 5, 6)
 statement ok
 INSERT INTO t2 VALUES(7, 8, 9)
 
-# SET (columns) = (values): not yet
-skipif flatql
 statement ok
 UPDATE t2 SET (b, c) = (SELECT b, c FROM chng WHERE a=t2.a)
-  WHERE a IN (SELECT a FROM chng)
-
-# the same, a column at a time
-onlyif flatql
-statement ok
-UPDATE t2 SET b = (SELECT b FROM chng WHERE a=t2.a), c = (SELECT c FROM chng WHERE a=t2.a)
   WHERE a IN (SELECT a FROM chng)
 
 query
@@ -191,16 +183,8 @@ INSERT INTO t2 VALUES(4, 5, 6)
 statement ok
 INSERT INTO t2 VALUES(7, 8, 9)
 
-# SET (columns) = (values): not yet
-skipif flatql
 statement ok
 UPDATE t2 SET (b, c) = (SELECT b, c FROM chng WHERE a=t2.a)
-  WHERE a IN (SELECT a FROM chng)
-
-# the same, a column at a time
-onlyif flatql
-statement ok
-UPDATE t2 SET b = (SELECT b FROM chng WHERE a=t2.a), c = (SELECT c FROM chng WHERE a=t2.a)
   WHERE a IN (SELECT a FROM chng)
 
 query
@@ -371,15 +355,8 @@ CREATE TABLE t3(b,c)
 statement ok
 INSERT INTO t3(b,c) VALUES(1,2)
 
-# SET (columns) = (values): not yet
-skipif flatql
 statement ok
 UPDATE t3 SET (c,b) = (SELECT 3,4) FROM t1, t2
-
-# the same, a column at a time
-onlyif flatql
-statement ok
-UPDATE t3 SET c = 3, b = 4 FROM t1, t2
 
 query rowsort
 SELECT * FROM t3

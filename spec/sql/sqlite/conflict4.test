@@ -138,8 +138,6 @@ PRAGMA integrity_check
 statement ok
 DROP TABLE t1
 
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA recursive_triggers=ON
 
@@ -150,28 +148,20 @@ CREATE TABLE t2(
   c INT UNIQUE          ON CONFLICT ABORT
 )
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t_ad AFTER DELETE ON t2 BEGIN
   INSERT INTO t2 VALUES(99,30,999);
 END
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 statement ok
 INSERT INTO t2 VALUES(1,10,100),(2,20,200)
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t2 ORDER BY a
 ----
 1,10,100
 2,20,200
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 statement error
 INSERT INTO t2 VALUES(4,40,400),(1,30,300),(5,50,500)
     ON CONFLICT(c) DO NOTHING;
@@ -185,8 +175,6 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t2 ORDER BY a
 ----
@@ -194,8 +182,6 @@ SELECT * FROM t2 ORDER BY a
 2,20,200
 
 reset
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA recursive_triggers = ON
 
@@ -208,15 +194,11 @@ CREATE TABLE t1(
 statement ok
 INSERT INTO t1 VALUES(100, 'abcde')
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER DELETE ON t1 BEGIN
   INSERT INTO t1 VALUES(200, 'HELLO');
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 INSERT INTO t1 VALUES(100, 'HELLO');
 ----
@@ -229,8 +211,6 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t1 ORDER BY +a
 ----

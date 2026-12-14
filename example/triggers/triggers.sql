@@ -67,3 +67,21 @@ DROP TABLE accounts;
 SELECT count(*) FROM flatql.tables WHERE type = 'trigger';
 -- count(*)
 -- 0
+
+-- A view is written through its INSTEAD OF triggers: here a price in dollars over cents.
+CREATE TABLE items (id INTEGER PRIMARY KEY, cents INTEGER);
+
+INSERT INTO items VALUES (1, 250);
+
+CREATE VIEW priced AS SELECT id, cents / 100.0 AS price FROM items;
+
+CREATE TRIGGER priced_update INSTEAD OF UPDATE OF price ON priced
+BEGIN
+  UPDATE items SET cents = round(new.price * 100) WHERE id = old.id;
+END;
+
+UPDATE priced SET price = 3.99 WHERE id = 1;
+
+SELECT id, cents FROM items;
+-- id | cents
+-- 1  | 399

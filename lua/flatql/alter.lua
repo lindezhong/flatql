@@ -57,30 +57,18 @@ end
 -- (the session's name of its database, nil for TEMP).
 local function texts_of(session, d, sc, tname)
   local out = {}
-  local function triggers(cat, want)
-    for _, row in ipairs(cat.rows.tables) do
-      if row[3] == "trigger" and want[row[1]] then
-        out[#out + 1] = {
-          kind = "trigger",
-          name = row[2],
-          schema = row[1],
-          db = row[1] ~= "temp" and db_name(session, d, row[1]) or nil,
-          t = "tables",
-          row = row,
-          col = 6,
-          text = tostring(row[6]),
-        }
-      end
-    end
-  end
   local lt = lower(tname)
-  local function views(cat, want)
+  -- Views and triggers in the order they were made, the database's then temp's (SQLite
+  -- rewrites sqlite_schema's rows in rowid order, then sqlite_temp_schema's: alter.c).
+  local function objects(cat, schema)
     for _, row in ipairs(cat.rows.tables) do
-      if row[3] == "view" and want[row[1]] then
+      local ty = row[3]
+      if row[1] == schema and (ty == "view" or ty == "trigger") then
         out[#out + 1] = {
-          kind = "view",
+          kind = ty,
           name = row[2],
           schema = row[1],
+          db = ty == "trigger" and schema ~= "temp" and db_name(session, d, schema) or nil,
           t = "tables",
           row = row,
           col = 6,
@@ -89,14 +77,9 @@ local function texts_of(session, d, sc, tname)
       end
     end
   end
-  if d == session.dbs then
-    views(d.catalog, { [sc] = true, temp = true })
-    triggers(d.catalog, { [sc] = true, temp = true })
-  else
-    views(d.catalog, { [sc] = true })
-    views(session.dbs.catalog, { temp = true })
-    triggers(d.catalog, { [sc] = true })
-    triggers(session.dbs.catalog, { temp = true })
+  objects(d.catalog, sc)
+  if sc ~= "temp" then
+    objects(session.dbs.catalog, "temp")
   end
   local function mine(row)
     return row[1] == sc and lower(row[2]) == lt
@@ -157,7 +140,10 @@ local function plan_step(session, st)
     planner.select(session, st, null_param)
     return
   end
-  local _, tdef = session.dbs:find(st.schema, st.table)
+  local tschema, tdef = session.dbs:find(st.schema, st.table)
+  if tdef.view then
+    tdef = planner.view_def(session, tschema, tdef) -- an INSTEAD OF trigger's target
+  end
   local rn = session.renaming
   local function names(list, toks)
     for k, n in ipairs(list) do
@@ -193,8 +179,35 @@ local function plan_step(session, st)
         end
       end
     end
+    -- An upsert's target, SET and WHERE, as the executor plans them (plan_upsert): the
+    -- target's terms are the table's, the rest sees excluded too.
+    local scope = { def = tdef, schema = tschema, alias = st.alias }
     for _, c in ipairs(st.upsert or {}) do
+      local tcx = planner.context(session, scope, null_param)
+      for _, t in ipairs(c.target or {}) do
+        planner.compile(t.expr, tcx)
+      end
+      if c.target_where then
+        planner.compile(c.target_where, tcx)
+      end
       set_names(c.set)
+      local cx = planner.context(session, scope, null_param)
+      cx.scopes[2] = {
+        def = tdef,
+        schema = tschema,
+        alias = "excluded",
+        realm = session.realm,
+        index = 2,
+        offset = #tdef.columns,
+        qualified_only = true,
+      }
+      cx.clause = "set"
+      for _, a in ipairs(c.set or {}) do
+        planner.compile(a.expr, cx)
+      end
+      if c.where then
+        planner.compile(c.where, cx)
+      end
     end
     return
   end
@@ -230,19 +243,30 @@ local function plan_trigger(session, x, s)
       planner.fix_schema(s.when, x.db)
     end
   end
-  local _, tdef = session.dbs:find(x.db or s.table_schema, s.table)
+  local tschema, tdef = session.dbs:find(x.db or s.table_schema, s.table)
   local rn = session.renaming
+  local cdef = tdef.view and planner.view_def(session, tschema, tdef) or tdef -- NEW's
   if rn then
     rn.table({ ntok = s.ttok }, nil, tdef)
     for k, c in ipairs(s.columns or {}) do
-      local cid = tdef.by_name[lower(c)]
+      local cid = cdef.by_name[lower(c)]
       if cid then
-        rn.column({ tok = s.column_toks[k] }, { def = tdef, trigger = true }, cid)
+        rn.column({ tok = s.column_toks[k] }, { def = cdef, trigger = true }, cid)
       end
     end
   end
-  local saved = session.trigger
-  session.trigger = { def = tdef, has_new = s.event ~= "delete", has_old = s.event ~= "insert" }
+  M.check_trigger(session, cdef, s)
+end
+
+---Plan a trigger's WHEN and statements as they would run on a table (def; a view's, its
+---query's), for their errors (and ALTER TABLE's renaming hooks): s { event, when, body }.
+---@param session table
+---@param def table
+---@param s table
+function M.check_trigger(session, def, s)
+  local saved, ctes = session.trigger, session.ctes
+  session.trigger = { def = def, has_new = s.event ~= "delete", has_old = s.event ~= "insert" }
+  session.ctes = nil -- the statement's WITH is not the trigger's
   local ok, err = pcall(function()
     if s.when then
       planner.compile(s.when, planner.context(session, nil, null_param))
@@ -251,7 +275,7 @@ local function plan_trigger(session, x, s)
       plan_step(session, st)
     end
   end)
-  session.trigger = saved
+  session.trigger, session.ctes = saved, ctes
   if not ok then
     error(err, 0)
   end
@@ -648,11 +672,15 @@ local function add_column(session, s)
         fill(row)
       end
     end
-    -- The rows as they are must pass its CHECKs (no name in the message, as SQLite's).
+    -- The rows as they are must pass its CHECKs, and a generated column's NOT NULL, row by
+    -- row (no name in the message, as SQLite's pragma_quick_check test, alter.c:531).
     local checks = planner.checks(session, ndef)
-    if checks then
+    local notnull = gen and c.notnull
+    if checks or notnull then
       for _, row in ipairs(nst.rows) do
-        if checks(row, true) then
+        if notnull and row[cid + 1] == NULL then
+          E.raise("CONSTRAINT", "NOT NULL constraint failed")
+        elseif checks and checks(row, true) then
           E.raise("CONSTRAINT", "CHECK constraint failed")
         end
       end

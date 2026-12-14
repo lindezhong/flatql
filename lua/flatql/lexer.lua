@@ -296,6 +296,11 @@ function M.tokenize(sql, file)
       stop, is_op = i + 1, true
     elseif OPS1[c] then
       stop, is_op = i, true
+    elseif c == "#" and find(sql, "^%d", i + 1) then
+      -- #N: a variable of SQLite's nested parses (tokenize.c CC_VARNUM), refused by the
+      -- parser elsewhere.
+      local e = select(2, find(sql, "^%d+", i + 1))
+      fail(start, 'near "%s": syntax error', sub(sql, i, e))
     else
       fail(start, "unrecognized token: %s", c)
     end

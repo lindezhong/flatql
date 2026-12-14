@@ -460,8 +460,6 @@ INSERT INTO t4 VALUES(5, 'a')
 statement ok
 CREATE TABLE t5(x, y, m)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t4i AFTER INSERT ON t4 BEGIN
   DELETE FROM t5;
@@ -494,8 +492,6 @@ SELECT x, y, max(y) OVER xyz FROM t4
 5,'a','l'
 6,'m','m'
 
-# the trigger above
-skipif flatql
 query
 SELECT * FROM t5 ORDER BY 1
 ----
@@ -546,8 +542,6 @@ DROP TABLE IF EXISTS t2
 statement ok
 CREATE TABLE t2(x,y)
 
-# triggers: not supported
-skipif flatql
 statement error
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t2(x,y)
@@ -557,8 +551,6 @@ END;
 ----
 trigger cannot use variables
 
-# triggers: not supported
-skipif flatql
 statement error
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t1(a,b)
@@ -570,8 +562,6 @@ END;
 ----
 trigger cannot use variables
 
-# triggers: not supported
-skipif flatql
 statement error
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t1(a,b)
@@ -1570,13 +1560,9 @@ frame ending offset must be a non-negative integer
 statement ok
 CREATE VIEW a AS SELECT NULL INTERSECT SELECT NULL ORDER BY s() OVER R
 
-# CREATE TABLE ... AS SELECT: not supported
-skipif flatql
 statement ok
 CREATE TABLE a0 AS SELECT 0
 
-# the table a0 above (CREATE TABLE ... AS SELECT)
-skipif flatql
 statement error
 ALTER TABLE a0 RENAME TO S;
 ----
@@ -1779,8 +1765,6 @@ SELECT min(c) OVER (
 574
 929
 
-# bitwise operators: not supported
-skipif flatql
 query rowsort
 SELECT min(c) OVER (
   ORDER BY a RANGE BETWEEN 5.2 PRECEDING AND 0.1 PRECEDING
@@ -1791,8 +1775,6 @@ SELECT min(c) OVER (
 0
 0
 
-# bitwise operators: not supported
-skipif flatql
 query rowsort
 SELECT
   min(c) OVER win3 << first_value(c) OVER win3,
@@ -2757,8 +2739,6 @@ INSERT INTO t1(a) VALUES(1),(2),(4)
 statement ok
 CREATE VIEW t2(b,c) AS SELECT * FROM t1 JOIN t1 A ORDER BY sum(0) OVER(PARTITION BY 0)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER x1 INSTEAD OF UPDATE ON t2 BEGIN SELECT true; END
 
@@ -2775,8 +2755,6 @@ SELECT * FROM t2
 4,2
 4,4
 
-# the INSTEAD OF trigger above
-skipif flatql
 query rowsort
 UPDATE t2 SET c=99 WHERE b=4 RETURNING *
 ----
@@ -2797,8 +2775,6 @@ SELECT *, nth_value(15,2) OVER() FROM t2, t1 WHERE b=4
 4,4,2,15
 4,4,4,15
 
-# UPDATE ... FROM: not yet
-skipif flatql
 query rowsort
 UPDATE t2 SET c=nth_value(15,2) OVER() FROM (SELECT * FROM t1) WHERE b=4 RETURNING *
 ----
@@ -2812,8 +2788,6 @@ UPDATE t2 SET c=nth_value(15,2) OVER() FROM (SELECT * FROM t1) WHERE b=4 RETURNI
 4,15
 4,15
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER x1
 
@@ -2822,8 +2796,6 @@ UPDATE t2 SET c=99 WHERE b=4 RETURNING *;
 ----
 cannot modify t2 because it is a view
 
-# UPDATE ... FROM: not yet
-skipif flatql
 statement error
 UPDATE t2 SET c=nth_value(15,2) OVER() FROM (SELECT * FROM t1) WHERE b=4 RETURNING *;
 ----
@@ -2962,8 +2934,6 @@ CREATE INDEX t1x ON t1(likely(x))
 statement ok
 INSERT INTO t1 VALUES(1),(2),(4),(8)
 
-# bitwise operators: not supported
-skipif flatql
 query rowsort
 SELECT max(~likely(x)) FILTER (WHERE true) FROM t1 INDEXED BY t1x GROUP BY x
 ----

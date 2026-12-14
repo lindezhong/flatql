@@ -5,21 +5,15 @@
 # it says why.
 # Not imported: TCL commands (db 1, do_test 50, integrity_check 7, sqlite3 1); 3 statements whose outcome depended on them.
 
-# CREATE TABLE ... AS SELECT: not yet
-skipif flatql
 statement ok
 CREATE TABLE t11a AS SELECT '123456789' AS x
 
 statement ok
 CREATE TABLE t11b (a INTEGER PRIMARY KEY, b, c)
 
-# the table t11a above (CREATE TABLE ... AS SELECT: not yet)
-skipif flatql
 statement ok
 INSERT INTO t11b SELECT x, x, x FROM t11a
 
-# the table t11a above (CREATE TABLE ... AS SELECT: not yet)
-skipif flatql
 query rowsort
 SELECT quote(a), quote(b), quote(c) FROM t11b
 ----
@@ -154,8 +148,6 @@ SELECT a, length(b) FROM t1
 ----
 4,33000
 
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA recursive_triggers = true
 
@@ -168,23 +160,17 @@ CREATE UNIQUE INDEX i0 ON t0(c0)
 statement ok
 INSERT INTO t0(c0,c1) VALUES(123,1)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr0 AFTER DELETE ON t0
 BEGIN
   INSERT INTO t0 VALUES(123,2);
 END
 
-# the trigger on t0 above (triggers: not supported)
-skipif flatql
 statement error
 REPLACE INTO t0(c0,c1) VALUES(123,3);
 ----
 UNIQUE constraint failed: t0.c0
 
-# the trigger on t0 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t0
 ----
@@ -196,15 +182,11 @@ CREATE INDEX t1b ON t1(b)
 statement ok
 INSERT INTO t1 VALUES(1, 'one')
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr3 AFTER DELETE ON t1 BEGIN
   INSERT INTO t1 VALUES(1, 'three');
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 REPLACE INTO t1 VALUES(1, 'two');
 ----
@@ -223,7 +205,7 @@ skipif flatql
 statement ok
 CREATE TABLE c1(c, d REFERENCES p1(b) ON DELETE CASCADE)
 
-# triggers: not supported
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement ok
 CREATE TRIGGER tr6 AFTER DELETE ON c1 BEGIN
@@ -233,7 +215,7 @@ END
 statement ok
 INSERT INTO p1 VALUES(1, 1)
 
-# the trigger on c1 above (triggers: not supported)
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement ok
 INSERT INTO c1 VALUES(2, 1)
@@ -243,8 +225,6 @@ statement error
 ----
 near "2": syntax error
 
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA temp.recursive_triggers = true
 
@@ -257,8 +237,6 @@ CREATE TABLE t0(aa, bb)
 statement ok
 CREATE UNIQUE INDEX t0bb ON t0(bb)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER "r17.1" BEFORE DELETE ON t0
   BEGIN INSERT INTO t0(aa,bb) VALUES(99,1);
@@ -267,7 +245,7 @@ END
 statement ok
 INSERT INTO t0(aa,bb) VALUES(10,20)
 
-# the trigger on t0 above (triggers: not supported)
+# rowid: flatql's tables have none (SQLite's new row's rowid is taken by the trigger's row)
 skipif flatql
 statement error
 REPLACE INTO t0(aa,bb) VALUES(30,20);
@@ -283,8 +261,6 @@ CREATE TABLE t1(a, b UNIQUE, c UNIQUE)
 statement ok
 INSERT INTO t1(a,b,c) VALUES(1,1,1),(2,2,2),(3,3,3),(4,4,4)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER "r17.3" AFTER DELETE ON t1 WHEN OLD.c<>3 BEGIN
   INSERT INTO t1(rowid,a,b,c) VALUES(100,100,100,3);
@@ -306,8 +282,6 @@ INSERT INTO t2(a,b) VALUES(1,1),(2,2),(3,3),(4,4)
 statement ok
 CREATE TABLE fire(x)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t2r1 AFTER DELETE ON t2 BEGIN
   INSERT INTO fire VALUES(old.a);
@@ -316,7 +290,7 @@ END
 statement ok
 UPDATE OR REPLACE t2 SET a=4, b=3 WHERE a=1
 
-# the trigger on t2 above (triggers: not supported)
+# the rows of t2 above have randomblob() values: no two runs agree
 skipif flatql
 query
 SELECT *, 'x' FROM t2 ORDER BY a
@@ -328,8 +302,6 @@ SELECT *, 'x' FROM t2 ORDER BY a
 4,3,'x'
 4,4,'x'
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query
 SELECT x FROM fire ORDER BY x
 ----
@@ -347,8 +319,6 @@ INSERT INTO t2(a,b) VALUES(1,1),(2,2),(3,3),(4,4)
 statement ok
 UPDATE OR REPLACE t2 SET a=1, b=3 WHERE a=1
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query
 SELECT *, 'x' FROM t2 ORDER BY a
 ----
@@ -356,8 +326,6 @@ SELECT *, 'x' FROM t2 ORDER BY a
 2,2,'x'
 4,4,'x'
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query
 SELECT x FROM fire ORDER BY x
 ----
@@ -375,8 +343,6 @@ CREATE UNIQUE INDEX t3d ON t3(d)
 statement ok
 INSERT INTO t3(a,b,c,d) VALUES(1,1,1,1),(2,1,3,2),(3,4,5,6)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t3r1 AFTER DELETE ON t3 BEGIN
   SELECT 'hi';
@@ -385,8 +351,6 @@ END
 statement ok
 REPLACE INTO t3(a,b,c,d) VALUES(4,4,8,9)
 
-# the trigger on t3 above (triggers: not supported)
-skipif flatql
 query
 SELECT *, 'x' FROM t3 ORDER BY a
 ----
@@ -397,8 +361,6 @@ SELECT *, 'x' FROM t3 ORDER BY a
 statement ok
 REPLACE INTO t3(a,b,c,d) VALUES(5,1,11,2)
 
-# the trigger on t3 above (triggers: not supported)
-skipif flatql
 query
 SELECT *, 'x' FROM t3 ORDER BY a
 ----
@@ -412,27 +374,19 @@ DELETE FROM t3
 statement ok
 INSERT INTO t3(a,b,c,d) VALUES(1,1,1,1),(2,1,3,2),(3,4,5,6)
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER t3r1
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t3r1 AFTER DELETE ON t3 BEGIN
   INSERT INTO t3(b,c,d) VALUES(old.b,old.c,old.d);
 END
 
-# the trigger on t3 above (triggers: not supported)
-skipif flatql
 statement error
 REPLACE INTO t3(a,b,c,d) VALUES(4,4,8,9);
 ----
 UNIQUE constraint failed: t3.b
 
-# the trigger on t3 above (triggers: not supported)
-skipif flatql
 statement error
 REPLACE INTO t3(a,b,c,d) VALUES(5,1,11,2);
 ----

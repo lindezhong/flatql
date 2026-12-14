@@ -482,8 +482,6 @@ INSERT INTO t1 VALUES
 statement ok
 CREATE TABLE t2(x INT UNIQUE, y TEXT)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 BEFORE UPDATE ON t2 BEGIN
   SELECT raise(ABORT,'Incorrect old.y value passed to trigger!')

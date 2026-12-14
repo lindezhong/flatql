@@ -1632,7 +1632,9 @@ function M.parse(sql, file)
       s.if_not_exists = true
     end
     local from = peek()
-    s.schema, s.name = qualified()
+    local ntok
+    s.schema, s.name, ntok = qualified()
+    s.name_text = sql:sub(ntok.pos, ntok.stop) -- as written (trigger.c's %T)
     local rest = peek() -- what follows the name
     if accept_kw("BEFORE") then
       s.timing = "before"

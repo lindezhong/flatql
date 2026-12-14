@@ -107,31 +107,21 @@ SELECT * FROM t1 INDEXED BY t1cc ORDER BY +aa
 12,23,34
 
 reset
-# generated columns: not supported
-skipif flatql
 statement ok
 CREATE TABLE t2(a, b GENERATED ALWAYS AS (a+1) VIRTUAL, c REAL, d UNIQUE)
 
-# the table t2 above (generated columns: not supported)
-skipif flatql
 statement ok
 INSERT INTO t2(a, c, d) VALUES(555, 555, 555)
 
-# the table t2 above (generated columns: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
 555,556,555.0,555
 
-# the table t2 above (generated columns: not supported)
-skipif flatql
 statement ok
 INSERT INTO t2(c, d) VALUES(22, 555)
   ON CONFLICT(d) DO UPDATE SET a = excluded.c
 
-# the table t2 above (generated columns: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----

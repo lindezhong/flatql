@@ -150,8 +150,6 @@ ROLLBACK
 statement ok
 CREATE TABLE t2(x)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t2 BEGIN
   UPDATE t1 SET b=c1.b, c=c2.c
@@ -173,8 +171,6 @@ SELECT * FROM t1 ORDER BY a
 statement ok
 INSERT INTO t2(x) VALUES(1)
 
-# the trigger on t2 above updates t1 (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t1 ORDER BY a
 ----
@@ -206,21 +202,15 @@ CREATE TABLE t1(a INT,b TEXT,c TEXT,d REAL) STRICT
 statement ok
 INSERT INTO t1 VALUES(1,'xyz','def',4.5)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t1tr BEFORE UPDATE ON t1 BEGIN
   INSERT INTO t1(a,b) VALUES(1000,'uvw');
   UPDATE t1 SET b=NULL FROM (SELECT CAST(a AS varchar) FROM t1 ORDER BY b) NATURAL LEFT FULL JOIN t1 AS text;
 END
 
-# bitwise operators: not yet
-skipif flatql
 statement ok
 UPDATE t1 SET b=b|100
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t1 ORDER BY a
 ----
@@ -246,19 +236,9 @@ CREATE TABLE dual(dummy TEXT)
 statement ok
 INSERT INTO dual(dummy) VALUES('X')
 
-# SET (columns) = (values): not yet
-skipif flatql
 statement ok
 UPDATE t1
   SET (abc, def)=(SELECT  x, 123)
-  FROM dual LEFT JOIN (SELECT 789 AS 'x' FROM dual) AS d2
-  LIMIT 2
-
-# the same, a column at a time
-onlyif flatql
-statement ok
-UPDATE t1
-  SET abc = (SELECT x), def = 123
   FROM dual LEFT JOIN (SELECT 789 AS 'x' FROM dual) AS d2
   LIMIT 2
 

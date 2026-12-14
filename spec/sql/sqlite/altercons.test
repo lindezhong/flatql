@@ -119,30 +119,20 @@ ALTER TABLE abc ADD CHECK (z>=0);
 no such column: z
 
 reset
-# generated columns: not supported
-skipif flatql
 statement ok
 CREATE TABLE x1(a, b AS (a+1))
 
-# the table x1 above (generated columns: not supported)
-skipif flatql
 statement ok
 INSERT INTO x1 VALUES(1), (2), (3), (NULL)
 
-# the table x1 above (generated columns: not supported)
-skipif flatql
 statement error
 ALTER TABLE x1 ALTER b SET NOT NULL;
 ----
 constraint failed
 
-# the table x1 above (generated columns: not supported)
-skipif flatql
 statement ok
 DELETE FROM x1 WHERE b IS NULL
 
-# the table x1 above (generated columns: not supported)
-skipif flatql
 query rowsort
 SELECT b FROM x1
 ----
@@ -409,18 +399,10 @@ ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( sqlite_drop_column(22,'CREATE TABLE a(b,
 ----
 no such function: sqlite_drop_column
 
-# #2 is a token of SQLite's (a register, for its own use); flatql has no such token
-skipif flatql
 statement error
 ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( x>#2 );
 ----
 near "#2": syntax error
-
-onlyif flatql
-statement error
-ALTER TABLE t1 ADD CONSTRAINT c1 CHECK( x>#2 );
-----
-unrecognized token: #
 
 reset
 statement ok
@@ -569,21 +551,21 @@ BEGIN
 statement ok
 INSERT INTO t2 VALUES(6)
 
-# RAISE (triggers): not yet
+# RAISE() in a CHECK: flatql refuses it outside a trigger (SQLite runs it on the rows)
 skipif flatql
 statement error
 ALTER TABLE t2 ADD CHECK(RAISE(ROLLBACK, 'x'));
 ----
 x
 
-# the ALTER TABLE above (RAISE (triggers): not yet), which ends the transaction
+# the ALTER TABLE above (RAISE in a CHECK), whose ROLLBACK ends SQLite's transaction
 skipif flatql
 statement error
 COMMIT;
 ----
 cannot commit - no transaction is active
 
-# the ALTER TABLE above (RAISE (triggers): not yet), which ends the transaction
+# the ALTER TABLE above (RAISE in a CHECK), whose ROLLBACK ends SQLite's transaction
 skipif flatql
 query rowsort
 SELECT a FROM t2

@@ -1,0 +1,34 @@
+# Imported once from SQLite 3.54.1, test/trigger5.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (integrity_check 1).
+
+statement ok
+CREATE TABLE Item(
+       a integer PRIMARY KEY NOT NULL ,
+       b double NULL ,
+       c int NOT NULL DEFAULT 0
+    )
+
+statement ok
+CREATE TABLE Undo(UndoAction TEXT)
+
+statement ok
+INSERT INTO Item VALUES (1,38205.60865,340)
+
+statement ok
+CREATE TRIGGER trigItem_UNDO_AD AFTER DELETE ON Item FOR EACH ROW
+    BEGIN
+      INSERT INTO Undo SELECT 'INSERT INTO Item (a,b,c) VALUES ('
+       || coalesce(old.a,'NULL') || ',' || quote(old.b) || ',' || old.c || ');';
+    END
+
+statement ok
+DELETE FROM Item WHERE a = 1
+
+query rowsort
+SELECT * FROM Undo
+----
+'INSERT INTO Item (a,b,c) VALUES (1,38205.60865,340);'

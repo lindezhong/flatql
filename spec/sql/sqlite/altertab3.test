@@ -8,8 +8,6 @@
 statement ok
 CREATE TABLE t1(a, b)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   SELECT sum(b) OVER w FROM t1 WINDOW w AS (ORDER BY a);
@@ -35,8 +33,6 @@ CREATE TABLE t1(a,b,c)
 statement ok
 CREATE TABLE t2(a,b,c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
   SELECT a,b, a name FROM t1
@@ -79,8 +75,6 @@ CREATE TABLE t1(a, b)
 statement ok
 CREATE TABLE t3(e, f)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t2 VALUES(new.a, new.b);
@@ -89,8 +83,6 @@ END
 statement ok
 BEGIN
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t3 RENAME TO t4;
 ----
@@ -99,7 +91,7 @@ error in trigger tr1: no such table: main.t2
 statement ok
 COMMIT
 
-# the trigger on t1 above (triggers: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT type, name, tbl_name, sql
@@ -110,8 +102,6 @@ FROM sqlite_master WHERE type='table' AND name!='t1'
 statement ok
 BEGIN
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t3 RENAME e TO eee;
 ----
@@ -120,7 +110,7 @@ error in trigger tr1: no such table: main.t2
 statement ok
 COMMIT
 
-# the trigger on t1 above (triggers: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT type, name, tbl_name, sql
@@ -157,14 +147,14 @@ reset
 statement ok
 CREATE TABLE t1(a,b,c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 BEGIN
   SELECT a, rank() OVER w1 FROM t1
   WINDOW w1 AS (PARTITION BY b, percent_rank() OVER w1);
 END
 
+# a trigger that does not plan (misuse of window function percent_rank()) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 
@@ -176,12 +166,10 @@ SELECT sql FROM sqlite_master
 'CREATE TABLE "t1x"(a,b,c)'
 unistr('CREATE TRIGGER AFTER INSERT ON "t1x" BEGIN\u000a  SELECT a, rank() OVER w1 FROM "t1x"\u000a  WINDOW w1 AS (PARTITION BY b, percent_rank() OVER w1);\u000aEND')
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER after
 
-# triggers: not supported
+# the table t1x above (the ALTER TABLE before it fails in flatql)
 skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1x BEGIN
@@ -189,7 +177,7 @@ CREATE TRIGGER AFTER INSERT ON t1x BEGIN
   WINDOW w1 AS (PARTITION BY b, percent_rank() OVER w1 ORDER BY d);
 END
 
-# the trigger on t1 above (triggers: not supported)
+# the table t1x above (the ALTER TABLE before it fails in flatql)
 skipif flatql
 statement error
 ALTER TABLE t1x RENAME TO t1;
@@ -235,13 +223,13 @@ reset
 statement ok
 CREATE TABLE t1(a,b,c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
   SELECT true WHERE (SELECT a, b FROM (t1)) IN ();
 END
 
+# a trigger that does not plan (sub-select returns 2 columns - expected 1) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 
@@ -274,35 +262,29 @@ CREATE TABLE t1(
     ff DEFAULT('hiccup'),Wg NOD NULL DEFAULT(false)
 )
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER b AFTER INSERT ON t1 WHEN new.a BEGIN
   SELECT a, sum() w3 FROM t1
   WINDOW b AS (ORDER BY NOT EXISTS(SELECT 1 FROM abc));
 END
 
-# the trigger on t1 above (triggers: not supported)
+# flatql reports sum()'s arguments first (SQLite: the missing table abc)
 skipif flatql
 statement error
 ALTER TABLE t1 RENAME TO t1x;
 ----
 error in trigger b: no such table: main.abc
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER b
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER b AFTER INSERT ON t1 WHEN new.a BEGIN
   SELECT a, sum() w3 FROM t1
   WINDOW b AS (ORDER BY NOT EXISTS(SELECT 1 FROM t1));
 END
 
-# the trigger on t1 above (triggers: not supported)
+# a trigger that does not plan (wrong number of arguments to function sum()) fails flatql's ALTER TABLE, not SQLite's
 skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
@@ -319,8 +301,6 @@ statement ok
 CREATE TABLE t1(a,b,c,d,e,f,g,h,j,jj,Zjj,k,aQ,bb,cc,dd,ee DEFAULT 3.14,
 ff DEFAULT('hiccup'),gg NOD NULL DEFAULT(false))
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
 SELECT b () OVER , dense_rank() OVER d, d () OVER w1
@@ -354,6 +334,8 @@ ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 ;
 END
 
+# a trigger that does not plan (no such window: w1) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 
@@ -361,13 +343,13 @@ reset
 statement ok
 CREATE TABLE t1(a)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 INSERT ON t1 BEGIN
   SELECT a(*) OVER (ORDER BY (SELECT 1)) FROM t1;
 END
 
+# a trigger that does not plan (no such function: a) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 
@@ -378,14 +360,12 @@ CREATE TABLE t1(a)
 statement ok
 CREATE TABLE t2(b)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 BEGIN
   SELECT sum() FILTER (WHERE (SELECT sum() FILTER (WHERE 0)) AND a);
 END
 
-# the trigger on t1 above (triggers: not supported)
+# flatql reports sum()'s arguments first (SQLite: the unknown column a)
 skipif flatql
 statement error
 ALTER TABLE t1 RENAME TO t1x;
@@ -396,8 +376,6 @@ reset
 statement ok
 CREATE TABLE t1(x)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 BEGIN
   SELECT (WITH t2 AS (WITH t3 AS (SELECT true)
@@ -413,16 +391,18 @@ reset
 statement ok
 CREATE TABLE t1(a,b,c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
   SELECT a () FILTER (WHERE a>0) FROM t1;
 END
 
+# a trigger that does not plan (no such function: a) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME TO t1x
 
+# the table t1x above (the ALTER TABLE before it fails in flatql)
+skipif flatql
 statement ok
 ALTER TABLE t1x RENAME a TO aaa
 
@@ -437,8 +417,6 @@ reset
 statement ok
 CREATE TABLE t1(a,b)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   SELECT a, b FROM t1
@@ -451,8 +429,6 @@ CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   ;
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 SELECT a, b FROM t1
 INTERSECT
@@ -465,8 +441,6 @@ ORDER BY b IN (
 ----
 1st ORDER BY term does not match any column in the result set
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t1 RENAME TO t1x;
 ----
@@ -543,15 +517,11 @@ reset
 statement ok
 CREATE TABLE t1(x)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   UPDATE t1 SET (c,d)=((SELECT 1 FROM t1 JOIN t2 ON b=x),1);
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t1 RENAME TO t1x;
 ----
@@ -583,8 +553,6 @@ CREATE TABLE v0 (v1)
 statement ok
 CREATE TABLE v2 (v3 INTEGER UNIQUE ON CONFLICT ABORT)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER x AFTER INSERT ON v2 WHEN (
     ( SELECT v1 AS PROMO_REVENUE FROM v2 JOIN v0 USING ( VALUE ) ) AND 0 )
@@ -592,20 +560,14 @@ BEGIN
   DELETE FROM v2;
 END
 
-# the trigger on v2 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE v0 RENAME TO x;
 ----
 error in trigger x: cannot join using column VALUE - column not present in both tables
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER x
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER x AFTER INSERT ON v2 WHEN (
   0 AND (SELECT rowid FROM v0)
@@ -613,7 +575,7 @@ CREATE TRIGGER x AFTER INSERT ON v2 WHEN (
   DELETE FROM v2;
 END
 
-# v0 renamed above: SQLite refused it for the trigger x (triggers: not supported)
+# rowid: flatql's tables have none (the trigger x above reads it)
 skipif flatql
 statement ok
 ALTER TABLE v0 RENAME TO xyz
@@ -632,8 +594,6 @@ CREATE TABLE t1(a, b, c)
 statement ok
 CREATE TABLE t2(a, b, c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER ttt AFTER INSERT ON t1 BEGIN
   UPDATE t1 SET a=t2.a FROM t2 WHERE t1.a=t2.a;
@@ -649,15 +609,11 @@ CREATE TABLE t3(y)
 statement ok
 CREATE TABLE t4(z)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 INSERT ON t3 BEGIN
   UPDATE t3 SET y=z FROM (SELECT z FROM t4);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr2 INSERT ON t3 BEGIN
   UPDATE t3 SET y=abc FROM (SELECT x AS abc FROM t1);
@@ -680,32 +636,28 @@ reset
 statement ok
 CREATE TABLE t1(xx)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER xx INSERT ON t1 BEGIN
    UPDATE t1 SET xx=xx FROM(SELECT xx);
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t1 RENAME TO t2;
 ----
 error in trigger xx: no such column: xx
 
 reset
-# generated columns: not supported
+# the generated column b reads itself in x IN (), which SQLite drops unplanned
 skipif flatql
 statement ok
 CREATE TABLE t1(a, b AS ((WITH w1 (xyz) AS  ( SELECT t1.b FROM t1 )  SELECT 123) IN ()), c)
 
-# the table t1 above (generated columns: not supported)
+# the table t1 above (the generated column b reads itself)
 skipif flatql
 statement ok
 ALTER TABLE t1 DROP COLUMN c
 
-# the table t1 above (generated columns: not supported)
+# sqlite_schema: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_schema WHERE name = 't1'
@@ -716,8 +668,6 @@ reset
 statement ok
 CREATE TABLE t1(a,b,c,d)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t1 BEGIN
   UPDATE t1 SET (c,d)=(a,b);
@@ -737,8 +687,6 @@ reset
 statement ok
 CREATE TABLE t1(x, y)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER Trigger1 DELETE ON t1
 BEGIN
@@ -751,8 +699,6 @@ ALTER TABLE t1 RENAME x TO z
 statement ok
 ALTER TABLE t1 RENAME TO t2
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr2 AFTER DELETE ON t2 BEGIN
   SELECT z, y FROM (
@@ -925,7 +871,7 @@ CREATE TABLE t1(c INTEGER PRIMARY KEY, d, CHECK(rowid>0))
 statement ok
 CREATE VIEW v1 AS SELECT rowid, oid, c FROM t1
 
-# triggers: not supported
+# the table t1 above (rowid: flatql's tables have none)
 skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
@@ -933,7 +879,7 @@ CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   UPDATE t1 SET d=rowid WHERE _rowid_=new.c;
 END
 
-# the trigger on t1 above (triggers: not supported)
+# the table t1 above (rowid: flatql's tables have none)
 skipif flatql
 statement ok
 ALTER TABLE t1 RENAME COLUMN c TO z
@@ -947,12 +893,12 @@ SELECT sql FROM sqlite_schema
 'CREATE VIEW v1 AS SELECT z, z, z FROM t1'
 unistr('CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN\u000a  SELECT new.z, new.z;\u000a  UPDATE t1 SET d=z WHERE z=new.z;\u000aEND')
 
-# the trigger on t1 above (triggers: not supported)
+# the table t1 above (rowid: flatql's tables have none)
 skipif flatql
 statement ok
 INSERT INTO t1(z) VALUES(5)
 
-# the trigger on t1 above (triggers: not supported)
+# the table t1 above (rowid: flatql's tables have none)
 skipif flatql
 query rowsort
 SELECT * FROM t1
@@ -1044,8 +990,6 @@ CREATE TABLE log(y)
 statement ok
 INSERT INTO t1 VALUES(5)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON t2 BEGIN
   INSERT INTO log SELECT new.x WHERE new.x IN t1;
@@ -1061,8 +1005,6 @@ unistr('CREATE TRIGGER tr AFTER INSERT ON t2 BEGIN\u000a  INSERT INTO log SELECT
 statement ok
 INSERT INTO t2 VALUES(4), (5)
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----

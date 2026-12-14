@@ -41,8 +41,6 @@ CREATE VIEW v2 AS WITH v(m,n) AS (SELECT 5,?2) SELECT * FROM t1, v
 ----
 parameters are not allowed in views
 
-# triggers: not supported
-skipif flatql
 statement error
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
    WITH v(m,n) AS (SELECT x,y FROM aux.t2) SELECT * FROM t1, v;
@@ -50,8 +48,6 @@ END
 ----
 trigger r1 cannot reference objects in database aux
 
-# triggers: not supported
-skipif flatql
 statement error
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
    WITH v(m,n) AS (SELECT 5,?2) SELECT * FROM t1, v;

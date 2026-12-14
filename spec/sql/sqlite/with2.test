@@ -32,23 +32,11 @@ SELECT a FROM i WHERE a NOT IN x1
 8
 9
 
-# CREATE TABLE ... AS SELECT: not supported
-skipif flatql
 statement ok
 CREATE TABLE t3 AS SELECT 3 AS x
 
-onlyif flatql
-statement ok
-CREATE TABLE t3(x); INSERT INTO t3 VALUES (3)
-
-# CREATE TABLE ... AS SELECT: not supported
-skipif flatql
 statement ok
 CREATE TABLE t4 AS SELECT 4 AS x
-
-onlyif flatql
-statement ok
-CREATE TABLE t4(x); INSERT INTO t4 VALUES (4)
 
 query rowsort
 WITH x1 AS (SELECT * FROM t3),

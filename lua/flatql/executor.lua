@@ -35,6 +35,8 @@ local function writable(session, schema, def, store)
   session.dbs:materialize(store)
 end
 
+local instead_of -- INSERT, UPDATE, DELETE of a view (below)
+
 local function default_of(session, def, cid)
   return planner.default_value(session, def, cid)
 end
@@ -198,23 +200,6 @@ local function check_order(def, st, targets, defer)
   return order
 end
 
--- Whether a constraint of a table may say FAIL: then each row of a statement naming no
--- algorithm is undone alone when it fails.
-local function may_fail(def)
-  local v = def.may_fail
-  if v == nil then
-    v = false
-    for _, c in ipairs(def.columns) do
-      v = v or c.notnull_conflict == "fail"
-    end
-    for _, ix in ipairs(def.indexes or {}) do
-      v = v or ix.on_conflict == "fail"
-    end
-    def.may_fail = v
-  end
-  return v
-end
-
 -- An expression's text parsed (an index's, as recorded).
 local function parse_expr(text)
   return require("flatql.parser").parse("SELECT " .. text)[1].columns[1].expr
@@ -239,7 +224,6 @@ local function writer(session, def, st, alg, upsert)
   -- alg: the statement's (OR alg, REPLACE INTO), nil when it names none: then each
   -- constraint's own ON CONFLICT, else ABORT.
   w.session, w.def, w.st, w.alg = session, def, st, alg
-  w.fail = alg == "fail" or (alg == nil and may_fail(def))
   local defer = alg == nil and def.rowid and st.idx[1].on_conflict == "replace" and #st.idx > 1
   if upsert or defer or st.check_order_of ~= st.idx then
     w.order = check_order(def, st, upsert and upsert.targets, defer)
@@ -251,6 +235,7 @@ local function writer(session, def, st, alg, upsert)
   -- The triggers that fire (trigger.select's lists): before and after the statement's
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
+  w.refired, w.updating = nil, nil
   return w
 end
 
@@ -261,8 +246,30 @@ local function fire(w, list, new, old, unset)
 end
 
 -- A row in the way of REPLACE deleted: out of its store and its indexes. Its position.
-local function remove_row(w, row)
+-- While an UPDATE's REPLACE deletes a row with triggers for a UNIQUE index (not for the
+-- INTEGER PRIMARY KEY), the table is locked to the triggers (insert.c:2680:
+-- OP_CursorLock; SQLITE_CONSTRAINT_PINNED, "constraint failed"): a statement of theirs
+-- that writes it fails. Unlocked when the statement fails (M.run).
+local function pinned(w)
+  local p = w.st.pinned
+  if p and p ~= w then
+    E.raise("CONSTRAINT", "constraint failed")
+  end
+end
+
+local function remove_row(w, row, ipk)
   local st, session = w.st, w.session
+  pinned(w)
+  local fires = w.rdb or w.rda
+  local lock = fires and w.updating and not ipk
+  if fires then
+    w.refired = true -- the row's constraints are checked again (below, recheck)
+    if lock then
+      st.pinned = w -- insert.c:2680, OP_CursorLock
+      session.pinned = session.pinned or {}
+      session.pinned[st] = true
+    end
+  end
   if w.rdb then
     fire(w, w.rdb, nil, row) -- REPLACE's delete fires them with recursive_triggers (insert.c)
   end
@@ -285,6 +292,10 @@ local function remove_row(w, row)
   end)
   if w.rda then
     fire(w, w.rda, nil, row)
+  end
+  if lock then
+    st.pinned = nil
+    session.pinned[st] = nil
   end
   return pos
 end
@@ -333,7 +344,7 @@ local function admit(w, row, old, alg, upsert)
       elseif a == "ignore" then
         return "ignore"
       elseif a == "replace" then
-        local pos = remove_row(w, other)
+        local pos = remove_row(w, other, ix == w.rowid_ix)
         if ix == w.rowid_ix then
           at, was = pos, other
         elseif at and pos < at then
@@ -367,6 +378,7 @@ end
 -- replaced was (at).
 local function add_row(w, row, at, was)
   local st, session, def = w.st, w.session, w.def
+  pinned(w)
   local saved_max, saved_seq = st.maxid, st.seq
   local keys = w.keys
   for n, ix in ipairs(w.order) do
@@ -407,10 +419,34 @@ local function add_row(w, row, at, was)
 end
 
 -- A row changed in place to new, if admitted (alg). Whether it was.
+-- After REPLACE's deletes fired triggers, which may have written the table: the UNIQUE
+-- constraints once more, a conflict now an ABORT (insert.c:2760). An UPDATE's row that a
+-- trigger deleted is left (update.c:1069, OP_NotExists: only the INTEGER PRIMARY KEY's
+-- REPLACE gets here, pinned), one a trigger updated is written as it is now. The row's
+-- now (nil: gone) and admit's position and row with its INTEGER PRIMARY KEY.
+local function recheck(w, row, old)
+  w.refired = nil
+  if old then
+    old = trigger.current(w.session, old)
+    if not old then
+      return nil
+    end
+  end
+  local _, a, b = admit(w, row, old, "abort")
+  return old, a, b
+end
+
 local function update_row(w, old, new, alg)
   if admit(w, new, old, alg) == "ignore" then
     return false
   end
+  if w.refired then
+    old = recheck(w, new, old)
+    if not old then
+      return false
+    end
+  end
+  pinned(w)
   local st, session = w.st, w.session
   databases.remove_keys(st, old)
   index.carry(st, old, new)
@@ -442,26 +478,14 @@ local function update_row(w, old, new, alg)
 end
 
 -- Each row of a statement written by fn(w, item), which counts the rows it changes in
--- w.n; under FAIL a row that fails leaves nothing of itself (its earlier rows stay). fn is
--- a function of the module, not a closure per statement, so that LuaJIT's traces of the
--- loop hold from one statement to the next.
+-- w.n. A row is written by steps each whole (admit first, REPLACE's deletes last), so a
+-- FAIL keeps what the statement did before it, its row's triggers' too (M.run; insert.c
+-- OE_Fail). fn is a function of the module, not a closure per statement, so that LuaJIT's
+-- traces of the loop hold from one statement to the next.
 local function each_row(w, items, fn, ret, out)
   w.n, w.ret, w.out = 0, ret, out
-  if not w.fail then
-    for _, item in ipairs(items) do
-      fn(w, item)
-    end
-    return w.n
-  end
-  local journal = w.session.journal
   for _, item in ipairs(items) do
-    local mark = journal:mark()
-    local ok, err = pcall(fn, w, item)
-    if not ok then
-      journal:rollback(mark)
-      error(err, 0)
-    end
-    journal:release(mark)
+    fn(w, item)
   end
   return w.n
 end
@@ -697,6 +721,10 @@ local function insert_values(w, vals)
     end
   end
   local r, a, b = admit(w, row, nil, w.alg, w.upsert)
+  if r == "ok" and w.refired then
+    local _
+    _, a, b = recheck(w, row, nil)
+  end
   local done ---@type table?
   if r == "ok" then
     add_row(w, row, a, b)
@@ -716,15 +744,166 @@ local function insert_values(w, vals)
   end
 end
 
+-- The rows of an INSERT: its VALUES or its SELECT, each as many values as targets (n
+-- columns when it names none).
+local function insert_sources(session, s, param, name, ntargets, ncols)
+  local function count_error(got)
+    if s.columns then
+      E.raise("ERROR", "%d values for %d columns", got, ntargets)
+    end
+    E.raise("ERROR", "table %s has %d columns but %d values were supplied", name, ncols, got)
+  end
+  if s.default_values then
+    return { {} }
+  elseif s.rows then
+    local cx = planner.context(session, nil, param)
+    local sources = {}
+    for r, exprs in ipairs(s.rows) do
+      if #exprs ~= ntargets then
+        count_error(#exprs)
+      end
+      local vals = {}
+      for i, e in ipairs(exprs) do
+        vals[i] = planner.value(e, cx)
+      end
+      sources[r] = vals
+    end
+    return sources
+  end
+  local plan = planner.select(session, s.select, param)
+  if #plan.names ~= ntargets then
+    count_error(#plan.names)
+  end
+  return plan.run()
+end
+
+-- An INSERT, UPDATE or DELETE of a view: its INSTEAD OF triggers fire for each row (an
+-- INSERT's rows; the rows of the view an UPDATE or a DELETE picks, with UPDATE's new
+-- values), NEW and OLD rows of the view's query (trigger.c, insert.c / update.c /
+-- delete.c with a view). Without one that fires: "cannot modify v because it is a view".
+-- Its changes are 0, as SQLite's; RETURNING gives NEW (OLD for DELETE).
+function instead_of(session, s, param, schema, vdef)
+  local k = s.kind
+  if k == "insert" and s.upsert then
+    E.raise("ERROR", "cannot UPSERT a view") -- upsert.c
+  end
+  local trigs = trigger.of(session, schema, vdef)
+  local cdef = planner.view_def(session, schema, vdef)
+  local n = #cdef.columns
+  local cids = {}
+  for _, a in ipairs(k == "update" and s.set or {}) do
+    cids[#cids + 1] = cdef.by_name[a.column:lower()]
+  end
+  local list = select(3, trigger.select(session, trigs, k, cdef, k == "update" and cids or nil))
+  if not list then
+    E.raise("ERROR", "cannot modify %s because it is a view", vdef.name)
+  end
+  for i, a in ipairs(k == "update" and s.set or {}) do
+    if not cdef.by_name[a.column:lower()] then
+      E.raise("ERROR", "no such column: %s", a.column)
+    end
+    cids[i] = cdef.by_name[a.column:lower()]
+  end
+  local ret, out
+  if s.returning then
+    local st = { def = cdef, rows = {}, idx = {} }
+    ret, out = planner.returning(session, s.returning, cdef, schema, st, param), {}
+  end
+  local function fired(new, old)
+    if not trigger.fire(session, list, new, old, s.alg) and ret then
+      out[#out + 1] = ret.values(new or old)
+    end
+  end
+  if k == "insert" then
+    local targets = {}
+    if s.default_values then
+      targets = {} -- every column NULL (a view has no defaults)
+    elseif s.columns then
+      for i, name in ipairs(s.columns) do
+        local cid = cdef.by_name[name:lower()]
+        if not cid then
+          E.raise("ERROR", "table %s has no column named %s", vdef.name, name)
+        end
+        targets[i] = cid
+      end
+    else
+      for i = 1, n do
+        targets[i] = i
+      end
+    end
+    for _, vals in ipairs(insert_sources(session, s, param, vdef.name, #targets, n)) do
+      local new = {}
+      for i = 1, n do
+        new[i] = NULL
+      end
+      for i, cid in ipairs(targets) do
+        new[cid] = vals[i]
+      end
+      fired(new, nil)
+    end
+    return result(0, ret, out)
+  end
+  -- UPDATE, DELETE: SELECT the view's columns, then the SET values, FROM [from...,] view
+  -- WHERE ... [ORDER BY ... LIMIT ...].
+  if s.order_by and not s.limit then
+    E.raise("ERROR", "ORDER BY without LIMIT on %s", k:upper())
+  end
+  local from = {}
+  for i, f in ipairs(s.from or {}) do
+    from[i] = f
+  end
+  from[#from + 1] = {
+    name = s.table,
+    schema = schema,
+    alias = s.alias,
+    join = s.from and "," or nil,
+  }
+  local cols = {}
+  for i = 1, n do
+    cols[i] = { expr = { kind = "colref", src = #from, cid = i } }
+  end
+  for i, a in ipairs(k == "update" and s.set or {}) do
+    cols[n + i] = { expr = a.expr }
+  end
+  local q = {
+    kind = "select",
+    columns = cols,
+    from = from,
+    where = s.where,
+    order_by = s.order_by,
+    limit = s.limit,
+    offset = s.offset,
+  }
+  for _, r in ipairs(planner.select(session, q, param).run()) do
+    local old = {}
+    for i = 1, n do
+      old[i] = r[i]
+    end
+    if k == "update" then
+      local new = {}
+      for i = 1, n do
+        new[i] = old[i]
+      end
+      for i, cid in ipairs(cids) do
+        new[cid] = r[n + i]
+      end
+      fired(new, old)
+    else
+      fired(nil, old)
+    end
+  end
+  return result(0, ret, out)
+end
+
 -- The UPDATE triggers of an upsert's DO UPDATE (upsert.c: it is an UPDATE of the row).
-local function upsert_triggers(trigs, def, clause)
+local function upsert_triggers(session, trigs, def, clause)
   if clause.sets then
     local cids = {}
     for i, a in ipairs(clause.sets) do
       cids[i] = a.cid
     end
     clause.set_cids = cids
-    clause.ub, clause.ua = trigger.select(trigs, "update", def, cids)
+    clause.ub, clause.ua = trigger.select(session, trigs, "update", def, cids)
   end
 end
 
@@ -732,12 +911,15 @@ end
 -- (insert.c:2229).
 local function replace_triggers(session, w, trigs, def)
   if session.recursive_triggers then
-    w.rdb, w.rda = trigger.select(trigs, "delete", def)
+    w.rdb, w.rda = trigger.select(session, trigs, "delete", def)
   end
 end
 
 local function run_insert(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
+  if def.view then
+    return instead_of(session, s, param, schema, def)
+  end
   writable(session, schema, def, st)
   local ncols = #def.columns
   local targets = {}
@@ -759,48 +941,10 @@ local function run_insert(session, s, param)
     end
     ncols = #targets
   end
-  local sources
   if s.default_values then
-    sources = { {} }
     targets = {}
-  elseif s.rows then
-    local cx = planner.context(session, nil, param)
-    sources = {}
-    for r, exprs in ipairs(s.rows) do
-      if #exprs ~= #targets then
-        if s.columns then
-          E.raise("ERROR", "%d values for %d columns", #exprs, #targets)
-        end
-        E.raise(
-          "ERROR",
-          "table %s has %d columns but %d values were supplied",
-          def.name,
-          ncols,
-          #exprs
-        )
-      end
-      local vals = {}
-      for i, e in ipairs(exprs) do
-        vals[i] = planner.value(e, cx)
-      end
-      sources[r] = vals
-    end
-  else
-    local plan = planner.select(session, s.select, param)
-    if #plan.names ~= #targets then
-      if s.columns then
-        E.raise("ERROR", "%d values for %d columns", #plan.names, #targets)
-      end
-      E.raise(
-        "ERROR",
-        "table %s has %d columns but %d values were supplied",
-        def.name,
-        ncols,
-        #plan.names
-      )
-    end
-    sources = plan.run()
   end
+  local sources = insert_sources(session, s, param, def.name, #targets, ncols)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
@@ -808,12 +952,12 @@ local function run_insert(session, s, param)
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local trigs = trigger.of(session, schema, def)
   if trigs then
-    w.tb, w.ta = trigger.select(trigs, "insert", def)
+    w.tb, w.ta = trigger.select(session, trigs, "insert", def)
     for _, clause in pairs(up and up.by_index or {}) do
-      upsert_triggers(trigs, def, clause)
+      upsert_triggers(session, trigs, def, clause)
     end
     if up and up.any then
-      upsert_triggers(trigs, def, up.any)
+      upsert_triggers(session, trigs, def, up.any)
     end
     replace_triggers(session, w, trigs, def)
   end
@@ -997,6 +1141,9 @@ end
 
 local function run_update(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
+  if def.view then
+    return instead_of(session, s, param, schema, def)
+  end
   writable(session, schema, def, st)
   local sets = {}
   for i, a in ipairs(s.set) do
@@ -1032,7 +1179,7 @@ local function run_update(session, s, param)
   end
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
-  w.sets, w.vals = sets, vals
+  w.sets, w.vals, w.updating = sets, vals, true
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local trigs = trigger.of(session, schema, def)
   w.moving = trigs ~= nil
@@ -1042,7 +1189,7 @@ local function run_update(session, s, param)
       cids[i] = a.cid
     end
     w.set_cids = cids
-    w.tb, w.ta = trigger.select(trigs, "update", def, cids)
+    w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
     replace_triggers(session, w, trigs, def)
   end
   return result(each_row(w, olds, update_values, ret, out), ret, out)
@@ -1081,6 +1228,7 @@ local function delete_rows(session, def, st, removed, before, after, ret, out)
     end
     if pos then
       ---@cast cur table
+      pinned(w)
       hint = pos
       table.remove(rows, pos)
       databases.remove_keys(st, cur)
@@ -1107,6 +1255,9 @@ end
 
 local function run_delete(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
+  if def.view then
+    return instead_of(session, s, param, schema, def)
+  end
   writable(session, schema, def, st)
   local match
   if s.limit or s.order_by then
@@ -1129,13 +1280,16 @@ local function run_delete(session, s, param)
       kept[#kept + 1] = row
     end
   end
+  local trigs = trigger.of(session, schema, def)
+  local before, after = trigger.select(session, trigs, "delete", def)
   if #removed == 0 then
     return result(0, ret, out)
   end
-  local trigs = trigger.of(session, schema, def)
-  local before, after = trigger.select(trigs, "delete", def)
   if before or after then
     return delete_rows(session, def, st, removed, before, after, ret, out)
+  end
+  if st.pinned then
+    E.raise("CONSTRAINT", "constraint failed") -- pinned(): a DELETE without triggers
   end
   if session.trig_depth then
     for _, row in ipairs(removed) do
@@ -1428,6 +1582,7 @@ local function run_drop_view(session, s)
       if dbs:readonly_schema(schema) then
         E.raise("READONLY", "attempt to write a readonly database")
       end
+      drop_triggers_of(session, schema, def)
       session.journal:push(d.catalog:remove_table(sc, def.name))
       return 0
     end
@@ -1491,6 +1646,16 @@ local function run_create_trigger(session, s)
   if schema ~= "temp" and s.table_schema and dbs:database(s.table_schema) ~= schema then
     E.raise("ERROR", "trigger %s cannot reference objects in database %s", s.name, s.table_schema)
   end
+  if schema ~= "temp" then
+    -- Its statements' tables too (attach.c sqlite3FixTriggerStep: FROM, subqueries).
+    local seen = {}
+    for _, node in ipairs(s.body) do
+      check_view_tables(session, node, schema, s.name, seen, "trigger")
+    end
+    if s.when then
+      check_view_tables(session, s.when, schema, s.name, seen, "trigger")
+    end
+  end
   local where = schema -- a TEMP trigger's table is found as a statement finds it
   if schema == "temp" then
     where = s.table_schema
@@ -1502,8 +1667,6 @@ local function run_create_trigger(session, s)
     E.raise("ERROR", "cannot create %s trigger on view: %s", s.timing:upper(), def.name)
   elseif not def.view and s.timing == "instead" then
     E.raise("ERROR", "cannot create INSTEAD OF trigger on table: %s", def.name)
-  elseif s.timing == "instead" then
-    E.raise("UNSUPPORTED", "INSTEAD OF triggers is not supported")
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
@@ -1512,7 +1675,7 @@ local function run_create_trigger(session, s)
     if s.if_not_exists then
       return 0
     end
-    E.raise("ERROR", "trigger %s already exists", s.name)
+    E.raise("ERROR", "trigger %s already exists", s.name_text or s.name)
   end
   if schema ~= "temp" then
     for _, st in ipairs(s.body) do
@@ -2165,6 +2328,12 @@ function M.run(session, s, param, cache)
   session.now = nil -- a statement's own time (date.lua)
   if session.trig_depth or session.moved then
     trigger.reset(session) -- what a statement that failed in a trigger left
+  end
+  if session.pinned then
+    for st in pairs(session.pinned) do
+      st.pinned = nil -- a statement failed in the triggers of a REPLACE (pinned)
+    end
+    session.pinned = nil
   end
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
   local runs = session.runs -- a number, unless a statement failed in a run of its own

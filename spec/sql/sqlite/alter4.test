@@ -72,8 +72,6 @@ CREATE TABLE inv(sku TEXT PRIMARY KEY, qty INTEGER)
 statement ok
 CREATE TABLE incoming(sku TEXT, qty INTEGER)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER add_stock AFTER INSERT ON incoming BEGIN
   INSERT INTO inv(sku, qty) VALUES (new.sku, new.qty)
@@ -89,8 +87,6 @@ BEGIN
 statement ok
 INSERT INTO incoming VALUES ('A', 5)
 
-# the trigger on incoming above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT sku, qty FROM inv
 ----
@@ -114,7 +110,7 @@ SELECT sql GLOB '*SET qty=qty+excluded.qty WHERE*'
 statement ok
 INSERT INTO incoming VALUES ('A', 5), ('B', -3)
 
-# the trigger on incoming above (triggers: not supported)
+# SQLite rewrites the trigger's excluded.qty as "stock".qty on RENAME TO; flatql keeps excluded.qty
 skipif flatql
 query rowsort
 SELECT sku, qty FROM stock

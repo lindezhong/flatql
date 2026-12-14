@@ -1,0 +1,56 @@
+# Imported once from SQLite 3.54.1, test/trigger6.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 1).
+
+statement error
+SELECT * FROM log
+----
+no such table: log
+
+statement error
+DELETE FROM t1
+----
+no such table: t1
+
+statement error
+DELETE FROM log
+----
+no such table: log
+
+statement error
+INSERT INTO t1 VALUES(2,counter(2,3)+4)
+----
+no such table: t1
+
+statement error
+SELECT * FROM t1
+----
+no such table: t1
+
+statement error
+SELECT * FROM log
+----
+no such table: log
+
+statement error
+DELETE FROM log
+----
+no such table: log
+
+statement error
+UPDATE t1 SET y=counter(5)
+----
+no such table: t1
+
+statement error
+SELECT * FROM t1
+----
+no such table: t1
+
+statement error
+SELECT * FROM log
+----
+no such table: log

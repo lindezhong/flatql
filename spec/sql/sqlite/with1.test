@@ -880,8 +880,6 @@ SELECT 1 FROM xyz
 ----
 1
 
-# bitwise operators: not supported
-skipif flatql
 query rowsort
 WITH c(i)AS(VALUES(9)UNION SELECT~i FROM c)SELECT max(5)>i fROM c
 ----
@@ -1054,8 +1052,6 @@ CREATE TABLE map(k, v)
 statement ok
 INSERT INTO map VALUES(1, 'main1'), (2, 'main2')
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   INSERT INTO log
@@ -1072,8 +1068,6 @@ INSERT INTO t1 VALUES(1)
 statement ok
 INSERT INTO t1 VALUES(2)
 
-# the trigger above
-skipif flatql
 query
 SELECT k, cte_map, main_map, '|' FROM log ORDER BY k
 ----

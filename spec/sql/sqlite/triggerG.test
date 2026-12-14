@@ -1,0 +1,133 @@
+# Imported once from SQLite 3.54.1, test/triggerG.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Every statement imported.
+
+statement ok
+PRAGMA recursive_triggers = 1
+
+statement ok
+CREATE TABLE t1(a)
+
+statement ok
+CREATE INDEX i1 ON t1(a)
+
+statement ok
+INSERT INTO t1(a) VALUES(0),(2),(3),(8),(9)
+
+statement ok
+CREATE TABLE t2(b)
+
+statement ok
+CREATE TABLE t3(c)
+
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t3 BEGIN
+    INSERT INTO t3 SELECT new.c+1 WHERE new.c<5;
+    INSERT INTO t2 SELECT new.c*100+a FROM t1 WHERE a IN (1, 2, 3, 4);
+  END
+
+statement ok
+INSERT INTO t3 VALUES(2)
+
+query
+SELECT c FROM t3 ORDER BY c
+----
+2
+3
+4
+5
+
+query
+SELECT b FROM t2 ORDER BY b
+----
+202
+203
+302
+303
+402
+403
+502
+503
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1(a) VALUES(0),(2),(3),(8),(9)
+
+statement ok
+DELETE FROM t2
+
+statement ok
+DELETE FROM t3
+
+statement ok
+DROP TRIGGER tr
+
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t3 BEGIN
+    INSERT INTO t3 SELECT new.c+1 WHERE new.c<5;
+    INSERT INTO t2 SELECT new.c*10000+xx.a*100+yy.a
+                     FROM t1 AS xx, t1 AS yy
+                    WHERE xx.a IN (1,2,3,4)
+                      AND yy.a IN (2,3,4,5);
+  END
+
+statement ok
+INSERT INTO t3 VALUES(2)
+
+query
+SELECT b FROM t2 ORDER BY b
+----
+20202
+20203
+20302
+20303
+30202
+30203
+30302
+30303
+40202
+40203
+40302
+40303
+50202
+50203
+50302
+50303
+
+statement ok
+CREATE TABLE t4(x)
+
+# a hex literal too big: flatql's parser refuses it (SQLite: when the trigger is planned)
+skipif flatql
+statement ok
+CREATE TRIGGER tr4 AFTER INSERT ON t4 BEGIN
+    SELECT 0x2147483648e0e0099 AS y WHERE y;
+  END
+
+# the trigger above (a hex literal too big)
+skipif flatql
+statement error
+INSERT INTO t4 VALUES(1)
+----
+hex literal too big: 0x2147483648e0e0099
+
+statement ok
+CREATE VIEW v0(a) AS SELECT 1234
+
+statement ok
+CREATE TRIGGER t0001 INSTEAD OF DELETE ON v0 BEGIN
+    SELECT old.a;
+  END
+
+query rowsort
+SELECT a FROM v0
+----
+1234
+
+statement ok
+DELETE FROM v0

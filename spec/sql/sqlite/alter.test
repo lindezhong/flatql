@@ -58,16 +58,12 @@ CREATE TABLE t1(a,b,c)
 statement ok
 CREATE TABLE log(a INTEGER PRIMARY KEY,b,c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   INSERT INTO logx(a,b,c) VALUES(new.a,new.b,new.c)
   ON CONFLICT(a) DO UPDATE SET c=excluded.c, b=new.b;
 END
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE log RENAME COLUMN a TO x;
 ----
@@ -80,8 +76,6 @@ CREATE TABLE t1(x)
 statement ok
 CREATE TABLE t2(c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t2 BEGIN
   UPDATE t2 SET (c)=(
@@ -92,7 +86,7 @@ END
 statement ok
 ALTER TABLE t2 RENAME TO t3
 
-# the trigger on t2 above (triggers: not supported)
+# sqlite_schema: flatql has none
 skipif flatql
 query rowsort
 SELECT name FROM sqlite_schema WHERE sql LIKE '%t2%'
@@ -136,13 +130,13 @@ CREATE TABLE t1(a,b,c,d)
 statement ok
 CREATE TABLE t2(a,b,c,d,x)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t2 BEGIN
   SELECT unknown_function(a ORDER BY (SELECT group_concat(DISTINCT a ORDER BY a) FROM t1)) FROM t1;
 END
 
+# a trigger that does not plan (no such function: unknown_function) fails flatql's ALTER TABLE, not SQLite's
+skipif flatql
 statement ok
 ALTER TABLE t2 RENAME TO e
 
@@ -155,18 +149,18 @@ SELECT name, type FROM sqlite_schema ORDER BY name
 'r1','trigger'
 't1','table'
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER r1
 
-# triggers: not supported
+# the table e above (the ALTER TABLE before it fails in flatql)
 skipif flatql
 statement ok
 CREATE TRIGGER r2 AFTER INSERT ON e BEGIN
   SELECT unknown_function(a ORDER BY (SELECT group_concat(a ORDER BY a) FROM (SELECT b FROM t1))) FROM t1;
 END
 
+# the table e above (the ALTER TABLE before it fails in flatql)
+skipif flatql
 statement ok
 ALTER TABLE e RENAME TO t99
 

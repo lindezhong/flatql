@@ -1,0 +1,975 @@
+# Imported once from SQLite 3.54.1, test/trigger1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 2, do_test 7, integrity_check 2, set 2, sqlite3 2, sqlite3_limit 1, verify_ex_errcode 1).
+
+statement error
+CREATE TRIGGER trig UPDATE ON no_such_table BEGIN
+       SELECT * from sqlite_master;
+     END
+----
+no such table: main.no_such_table
+
+statement error
+CREATE TEMP TRIGGER trig UPDATE ON no_such_table BEGIN
+         SELECT * from sqlite_master;
+       END
+----
+no such table: no_such_table
+
+statement ok
+CREATE TABLE t1(a)
+
+statement error
+CREATE TRIGGER trig UPDATE ON t1 FOR EACH STATEMENT BEGIN
+        SELECT * FROM sqlite_master;
+     END
+----
+near "STATEMENT": syntax error
+
+statement ok
+CREATE TRIGGER tr1 INSERT ON t1 BEGIN
+          INSERT INTO t1 values(1);
+         END
+
+statement ok
+CREATE TRIGGER IF NOT EXISTS tr1 DELETE ON t1 BEGIN
+            SELECT * FROM sqlite_master;
+         END
+
+statement error
+CREATE TRIGGER tr1 DELETE ON t1 BEGIN
+            SELECT * FROM sqlite_master;
+         END
+----
+trigger tr1 already exists
+
+statement error
+CREATE TRIGGER "tr1" DELETE ON t1 BEGIN
+            SELECT * FROM sqlite_master;
+         END
+----
+trigger "tr1" already exists
+
+statement error
+CREATE TRIGGER [tr1] DELETE ON t1 BEGIN
+            SELECT * FROM sqlite_master;
+         END
+----
+trigger [tr1] already exists
+
+statement ok
+BEGIN
+
+statement ok
+CREATE TRIGGER tr2 INSERT ON t1 BEGIN
+            SELECT * from sqlite_master; END
+
+statement ok
+ROLLBACK
+
+statement ok
+CREATE TRIGGER tr2 INSERT ON t1 BEGIN
+            SELECT * from sqlite_master; END
+
+statement ok
+DROP TRIGGER IF EXISTS tr1
+
+statement ok
+CREATE TRIGGER tr1 DELETE ON t1 BEGIN
+            SELECT * FROM sqlite_master;
+        END
+
+statement ok
+BEGIN
+
+statement ok
+DROP TRIGGER tr2
+
+statement ok
+ROLLBACK
+
+statement ok
+DROP TRIGGER tr2
+
+statement ok
+DROP TRIGGER IF EXISTS biggles
+
+statement error
+DROP TRIGGER biggles
+----
+no such trigger: biggles
+
+statement ok
+DROP TABLE t1
+
+statement error
+DROP TRIGGER tr1
+----
+no such trigger: tr1
+
+statement ok
+CREATE TEMP TABLE temp_table(a)
+
+statement ok
+CREATE TRIGGER temp_trig UPDATE ON temp_table BEGIN
+              SELECT * from sqlite_master;
+          END
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT count(*) FROM sqlite_master WHERE name = 'temp_trig'
+----
+0
+
+# sqlite_master: flatql has none
+skipif flatql
+statement error
+CREATE TRIGGER tr1 AFTER UPDATE ON sqlite_master BEGIN
+       SELECT * FROM sqlite_master;
+    END
+----
+cannot create trigger on system table
+
+statement ok
+create table t1(a,b)
+
+statement ok
+insert into t1 values(1,'a')
+
+statement ok
+insert into t1 values(2,'b')
+
+statement ok
+insert into t1 values(3,'c')
+
+statement ok
+insert into t1 values(4,'d')
+
+statement ok
+create trigger r1 after delete on t1 for each row begin
+      delete from t1 WHERE a=old.a+2;
+    end
+
+statement ok
+delete from t1 where a=1 OR a=3
+
+query rowsort
+select * from t1
+----
+2,'b'
+4,'d'
+
+statement ok
+drop table t1
+
+statement ok
+create table t1(a,b)
+
+statement ok
+insert into t1 values(1,'a')
+
+statement ok
+insert into t1 values(2,'b')
+
+statement ok
+insert into t1 values(3,'c')
+
+statement ok
+insert into t1 values(4,'d')
+
+statement ok
+create trigger r1 after update on t1 for each row begin
+      delete from t1 WHERE a=old.a+2;
+    end
+
+statement ok
+update t1 set b='x-' || b where a=1 OR a=3
+
+query rowsort
+select * from t1
+----
+1,'x-a'
+2,'b'
+4,'d'
+
+statement ok
+drop table t1
+
+statement ok
+create table t1(a,b)
+
+statement error
+create trigger t1t instead of update on t1 for each row begin
+      delete from t1 WHERE a=old.a+2;
+    end
+----
+cannot create INSTEAD OF trigger on table: t1
+
+statement ok
+create view v1 as select * from t1
+
+statement error
+create trigger v1t before update on v1 for each row begin
+      delete from t1 WHERE a=old.a+2;
+    end
+----
+cannot create BEFORE trigger on view: v1
+
+statement ok
+drop view v1
+
+statement ok
+create view v1 as select * from t1
+
+statement error
+create trigger v1t AFTER update on v1 for each row begin
+      delete from t1 WHERE a=old.a+2;
+    end
+----
+cannot create AFTER trigger on view: v1
+
+statement error
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+      SELECT * FROM;  -- Syntax error
+    END
+----
+near ";": syntax error
+
+statement error
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+      SELECT * FROM t1;
+      SELECT * FROM;  -- Syntax error
+    END
+----
+near ";": syntax error
+
+statement ok
+CREATE TEMP TABLE t2(x,y)
+
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+        INSERT INTO t2 VALUES(NEW.a,NEW.b);
+      END
+
+statement error
+INSERT INTO t1 VALUES(1,2)
+----
+no such table: main.t2
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement error
+INSERT INTO t1 VALUES(1,2)
+----
+no such table: main.t2
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement error
+CREATE TEMP TABLE t2(x,y)
+----
+table t2 already exists
+
+statement error
+INSERT INTO t1 VALUES(1,2)
+----
+no such table: main.t2
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+DROP TRIGGER r1
+
+statement ok
+CREATE TEMP TRIGGER r1 AFTER INSERT ON t1 BEGIN
+        INSERT INTO t2 VALUES(NEW.a,NEW.b), (NEW.b*100, NEW.a*100);
+      END
+
+statement ok
+INSERT INTO t1 VALUES(1,2)
+
+query rowsort
+SELECT * FROM t2
+----
+1,2
+200,100
+
+statement ok
+DROP TRIGGER r1
+
+statement ok
+DELETE FROM t1
+
+statement ok
+DELETE FROM t2
+
+statement ok
+CREATE TEMP TRIGGER r1 AFTER INSERT ON t1 BEGIN
+        INSERT INTO t2 VALUES(NEW.a,NEW.b);
+      END
+
+statement ok
+INSERT INTO t1 VALUES(1,2)
+
+query rowsort
+SELECT * FROM t2
+----
+1,2
+
+statement ok
+DROP TABLE t2
+
+statement ok
+CREATE TABLE t2(x,y)
+
+query rowsort
+SELECT * FROM t2
+----
+
+statement ok
+INSERT INTO t1 VALUES(3,4)
+
+query rowsort
+SELECT * FROM t1 UNION ALL SELECT * FROM t2
+----
+1,2
+3,4
+3,4
+
+statement error
+CREATE TEMP TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+        INSERT INTO t2 VALUES(NEW.a,NEW.b);
+      END
+----
+trigger r1 already exists
+
+statement ok
+INSERT INTO t1 VALUES(7,8)
+
+query rowsort
+SELECT * FROM t2
+----
+3,4
+7,8
+
+statement ok
+DROP TABLE t1
+
+query rowsort
+SELECT * FROM t2
+----
+3,4
+7,8
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT type, name FROM sqlite_master
+----
+'table','t2'
+'view','v1'
+
+statement ok
+CREATE TRIGGER t2 BEFORE DELETE ON t2 BEGIN
+      SELECT RAISE(ABORT,'deletes are not permitted');
+    END
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT type, name FROM sqlite_master
+----
+'table','t2'
+'trigger','t2'
+'view','v1'
+
+statement error
+DELETE FROM t2
+----
+deletes are not permitted
+
+query rowsort
+SELECT * FROM t2
+----
+3,4
+7,8
+
+statement ok
+DROP TRIGGER t2
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT type, name FROM sqlite_master
+----
+'table','t2'
+'view','v1'
+
+query rowsort
+SELECT * FROM t2
+----
+3,4
+7,8
+
+statement ok
+CREATE TRIGGER 'trigger' AFTER INSERT ON t2 BEGIN SELECT 1; END
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+'trigger'
+
+statement ok
+DROP TRIGGER 'trigger'
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+
+statement ok
+CREATE TRIGGER "trigger" AFTER INSERT ON t2 BEGIN SELECT 1; END
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+'trigger'
+
+statement ok
+DROP TRIGGER "trigger"
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+
+statement ok
+CREATE TRIGGER [trigger] AFTER INSERT ON t2 BEGIN SELECT 1; END
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+'trigger'
+
+statement ok
+DROP TRIGGER [trigger]
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT name FROM sqlite_master WHERE type='trigger'
+----
+
+statement ok
+CREATE TABLE t3(a,b)
+
+statement ok
+CREATE TABLE t4(x UNIQUE, b)
+
+statement ok
+CREATE TRIGGER r34 AFTER INSERT ON t3 BEGIN
+          REPLACE INTO t4 VALUES(new.a,new.b);
+        END
+
+statement ok
+INSERT INTO t3 VALUES(1,2)
+
+query rowsort
+SELECT * FROM t3 UNION ALL SELECT 99, 99 UNION ALL SELECT * FROM t4
+----
+1,2
+1,2
+99,99
+
+statement ok
+INSERT INTO t3 VALUES(1,3)
+
+query rowsort
+SELECT * FROM t3 UNION ALL SELECT 99, 99 UNION ALL SELECT * FROM t4
+----
+1,2
+1,3
+1,3
+99,99
+
+statement ok
+DROP TABLE t3
+
+statement ok
+DROP TABLE t4
+
+statement ok
+CREATE TABLE main.t4(a, b, c)
+
+statement ok
+CREATE TABLE temp.t4(a, b, c)
+
+statement error
+CREATE TABLE aux.t4(a, b, c)
+----
+unknown database aux
+
+statement ok
+CREATE TABLE insert_log(db, a, b, c)
+
+statement ok
+CREATE TEMP TRIGGER trig1 AFTER INSERT ON main.t4 BEGIN 
+        INSERT INTO insert_log VALUES('main', new.a, new.b, new.c);
+      END
+
+statement ok
+CREATE TEMP TRIGGER trig2 AFTER INSERT ON temp.t4 BEGIN 
+        INSERT INTO insert_log VALUES('temp', new.a, new.b, new.c);
+      END
+
+statement error
+CREATE TEMP TRIGGER trig3 AFTER INSERT ON aux.t4 BEGIN 
+        INSERT INTO insert_log VALUES('aux', new.a, new.b, new.c);
+      END
+----
+no such table: aux.t4
+
+statement ok
+INSERT INTO main.t4 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO temp.t4 VALUES(4, 5, 6)
+
+statement error
+INSERT INTO aux.t4  VALUES(7, 8, 9)
+----
+no such table: aux.t4
+
+query rowsort
+SELECT * FROM insert_log
+----
+'main',1,2,3
+'temp',4,5,6
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO main.t4 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO temp.t4 VALUES(4, 5, 6)
+
+statement error
+INSERT INTO aux.t4  VALUES(7, 8, 9)
+----
+no such table: aux.t4
+
+statement ok
+ROLLBACK
+
+query rowsort
+SELECT * FROM insert_log
+----
+'main',1,2,3
+'temp',4,5,6
+
+statement ok
+DELETE FROM insert_log
+
+statement ok
+INSERT INTO main.t4 VALUES(11, 12, 13)
+
+statement ok
+INSERT INTO temp.t4 VALUES(14, 15, 16)
+
+statement error
+INSERT INTO aux.t4  VALUES(17, 18, 19)
+----
+no such table: aux.t4
+
+query rowsort
+SELECT * FROM insert_log
+----
+'main',11,12,13
+'temp',14,15,16
+
+statement ok
+DROP TABLE insert_log
+
+statement error
+CREATE TABLE aux.insert_log(db, d, e, f)
+----
+unknown database aux
+
+statement error
+INSERT INTO main.t4 VALUES(21, 22, 23)
+----
+no such table: insert_log
+
+statement error
+INSERT INTO temp.t4 VALUES(24, 25, 26)
+----
+no such table: insert_log
+
+statement error
+INSERT INTO aux.t4  VALUES(27, 28, 29)
+----
+no such table: aux.t4
+
+statement error
+SELECT * FROM insert_log
+----
+no such table: insert_log
+
+statement error
+SELECT raise(abort,'message')
+----
+RAISE() may only be used within a trigger-program
+
+statement ok
+CREATE TABLE tA(a INTEGER PRIMARY KEY, b, c)
+
+statement ok
+CREATE TRIGGER tA_trigger BEFORE UPDATE ON "tA" BEGIN SELECT 1; END
+
+statement ok
+INSERT INTO tA VALUES(1, 2, 3)
+
+# a TEXT value for an INTEGER PRIMARY KEY: flatql names the column (SQLite: datatype mismatch)
+skipif flatql
+statement error
+UPDATE tA SET a = 'abc'
+----
+datatype mismatch
+
+# a TEXT value for an INTEGER PRIMARY KEY: flatql names the column (SQLite: datatype mismatch)
+skipif flatql
+statement error
+INSERT INTO tA VALUES('abc', 2, 3)
+----
+datatype mismatch
+
+statement ok
+CREATE TABLE t16(a,b,c)
+
+statement ok
+CREATE INDEX t16a ON t16(a)
+
+statement ok
+CREATE INDEX t16b ON t16(b)
+
+statement error
+CREATE TRIGGER main.t16err1 AFTER INSERT ON tA BEGIN
+      INSERT INTO main.t16 VALUES(1,2,3);
+    END
+----
+qualified table names are not allowed on INSERT, UPDATE, and DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err2 AFTER INSERT ON tA BEGIN
+      UPDATE main.t16 SET rowid=rowid+1;
+    END
+----
+qualified table names are not allowed on INSERT, UPDATE, and DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err3 AFTER INSERT ON tA BEGIN
+      DELETE FROM main.t16;
+    END
+----
+qualified table names are not allowed on INSERT, UPDATE, and DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err4 AFTER INSERT ON tA BEGIN
+      UPDATE t16 NOT INDEXED SET rowid=rowid+1;
+    END
+----
+the NOT INDEXED clause is not allowed on UPDATE or DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err5 AFTER INSERT ON tA BEGIN
+      UPDATE t16 INDEXED BY t16a SET rowid=rowid+1 WHERE a=1;
+    END
+----
+the INDEXED BY clause is not allowed on UPDATE or DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err6 AFTER INSERT ON tA BEGIN
+      DELETE FROM t16 NOT INDEXED WHERE a=123;
+    END
+----
+the NOT INDEXED clause is not allowed on UPDATE or DELETE statements within triggers
+
+statement error
+CREATE TRIGGER main.t16err7 AFTER INSERT ON tA BEGIN
+      DELETE FROM t16 INDEXED BY t16a WHERE a=123;
+    END
+----
+the INDEXED BY clause is not allowed on UPDATE or DELETE statements within triggers
+
+statement ok
+CREATE TABLE t17a(ii INT)
+
+statement ok
+CREATE TABLE t17b(tt TEXT PRIMARY KEY, ss)
+
+statement ok
+CREATE TRIGGER t17a_ai AFTER INSERT ON t17a BEGIN
+    INSERT INTO t17b(tt) VALUES(new.ii);
+  END
+
+statement ok
+CREATE TRIGGER t17b_ai AFTER INSERT ON t17b BEGIN
+    UPDATE t17b SET ss = 4;
+  END
+
+statement ok
+INSERT INTO t17a(ii) VALUES('1')
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+statement ok
+CREATE TABLE t18(a PRIMARY KEY,b,c)
+
+statement ok
+INSERT INTO t18(a,b,c) VALUES(1,2,3)
+
+statement ok
+CREATE TRIGGER t18r1 BEFORE UPDATE ON t18 BEGIN
+    UPDATE t18 SET b=1000 WHERE a=old.a;
+  END
+
+statement ok
+UPDATE t18 SET c=b WHERE a=1
+
+query rowsort
+SELECT * FROM t18
+----
+1,1000,2
+
+statement ok
+DELETE FROM t18
+
+statement ok
+INSERT INTO t18(a,b,c) VALUES(1,2,3)
+
+statement ok
+UPDATE t18 SET c=b, b=b+1 WHERE a=1
+
+query rowsort
+SELECT * FROM t18
+----
+1,3,2
+
+# WITHOUT ROWID: not yet
+skipif flatql
+statement ok
+CREATE TABLE t19(a INT PRIMARY KEY, b, c)WITHOUT ROWID
+
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE t19(a INT PRIMARY KEY, b, c)
+
+statement ok
+INSERT INTO t19(a,b,c) VALUES(1,2,3)
+
+statement ok
+CREATE TRIGGER t19r3 BEFORE UPDATE ON t19 BEGIN SELECT new.b; END
+
+statement ok
+UPDATE t19 SET c=b WHERE a=1
+
+query rowsort
+SELECT * FROM t19
+----
+1,2,2
+
+statement ok
+DELETE FROM t19
+
+statement ok
+INSERT INTO t19(a,b,c) VALUES(1,2,3)
+
+statement ok
+UPDATE t19 SET c=CASE WHEN b=2 THEN b ELSE b+99 END WHERE a=1
+
+query rowsort
+SELECT * FROM t19
+----
+1,2,2
+
+statement ok
+CREATE TABLE t20_1(x)
+
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE aux.t20_2(y)
+
+statement ok
+CREATE TABLE aux.t20_3(z)
+
+# t20_2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+CREATE TEMP TRIGGER r20_3 AFTER INSERT ON t20_2 BEGIN UPDATE t20_3 SET z=z+1; END
+
+statement ok
+DETACH aux
+
+# the trigger r20_3 above (t20_2 is aux's)
+skipif flatql
+statement ok
+DROP TRIGGER r20_3
+
+statement ok
+PRAGMA recursive_triggers = true
+
+statement ok
+CREATE TABLE t0(a, b, c UNIQUE)
+
+statement ok
+CREATE UNIQUE INDEX i0 ON t0(b) WHERE a
+
+statement ok
+CREATE TRIGGER tr0 AFTER DELETE ON t0 BEGIN
+    DELETE FROM t0;
+  END
+
+statement ok
+INSERT INTO t0(a,b,c) VALUES(0,0,9),(1,1,1)
+
+statement ok
+REPLACE INTO t0(a,b,c) VALUES(2,0,9)
+
+query rowsort
+SELECT * FROM t0
+----
+2,0,9
+
+reset
+statement ok
+CREATE TABLE t1(
+    a INTEGER PRIMARY KEY,
+    b DOUBLE
+  )
+
+statement ok
+CREATE TRIGGER x AFTER UPDATE ON t1 BEGIN
+   SELECT sum(b)OVER(ORDER BY (SELECT b FROM t1 AS x 
+                               WHERE b IN (t1.a,127,t1.b)
+                               GROUP BY b))
+     FROM t1
+     GROUP BY a;
+  END
+
+statement ok
+CREATE TEMP TRIGGER x BEFORE INSERT ON t1 BEGIN
+    UPDATE t1
+       SET b=randomblob(10)
+     WHERE b >= 'E'
+       AND a < (SELECT a FROM t1 WHERE a<22 GROUP BY b);
+  END
+
+# 'Y' in a REAL column: flatql's typed columns refuse it
+skipif flatql
+statement ok
+INSERT INTO t1(b) VALUES('Y'),('X'),('Z')
+
+# the INSERT above ('Y' in a REAL column)
+skipif flatql
+query rowsort
+SELECT a, CASE WHEN typeof(b)='text' THEN quote(b) ELSE '<blob>' END, '|' FROM t1
+----
+1,'<blob>','|'
+2,'''X''','|'
+3,'''Z''','|'
+
+reset
+statement ok
+CREATE TABLE t1(a INT)
+
+statement error
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+    INSERT INTO t1 SELECT e_master LIMIT 1,#1;
+  END
+----
+near "#1": syntax error
+
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+    SELECT raise(abort,format('attempt to insert %d where is not a power of 2',new.a))
+     WHERE (new.a & (new.a-1))!=0;
+  END
+
+statement ok
+INSERT INTO t1 VALUES(0),(1),(2),(4),(8),(65536)
+
+statement error
+INSERT INTO t1 VALUES(9876)
+----
+attempt to insert 9876 where is not a power of 2
+
+reset
+statement ok
+CREATE TABLE t1(x)
+
+statement ok
+CREATE TABLE t2(y)
+
+statement ok
+CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
+    SELECT * FROM t2;
+    SELECT * FROM t2;
+    SELECT * FROM t2;
+  END
+
+statement ok
+CREATE TRIGGER r2 AFTER UPDATE ON t1 BEGIN
+    SELECT * FROM t2;
+    SELECT * FROM t2;
+    SELECT * FROM t2;
+    SELECT * FROM t2;
+  END
+
+reset
+statement ok
+PRAGMA recursive_triggers=ON
+
+statement ok
+CREATE TABLE t(a INTEGER PRIMARY KEY ON CONFLICT REPLACE, b INT UNIQUE)
+
+statement ok
+INSERT INTO t VALUES(3,3),(4,4)
+
+statement ok
+CREATE TRIGGER tr AFTER DELETE ON t
+    BEGIN
+      INSERT INTO t VALUES(9,9);
+    END
+
+statement error
+UPDATE t SET a=a+1, b=9 WHERE a=3
+----
+UNIQUE constraint failed: t.b

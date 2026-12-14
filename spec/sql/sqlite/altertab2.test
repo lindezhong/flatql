@@ -76,8 +76,6 @@ reset
 statement ok
 CREATE TABLE t1(a,b,c,d,e,f)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t1 WHEN new.a NOT NULL BEGIN
   UPDATE t1 SET (c,d)=(a,b);
@@ -116,8 +114,6 @@ unistr('CREATE TRIGGER r1 AFTER INSERT ON "t1x" WHEN new.aaa NOT NULL BEGIN\u000
 statement ok
 CREATE TABLE t2(a)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r2 AFTER INSERT ON t2 WHEN new.a NOT NULL BEGIN
   SELECT a, sum(a) OVER w1 FROM t2
@@ -160,14 +156,14 @@ INSERT INTO t2x VALUES(1)
 statement ok
 CREATE TABLE t3(a,b,c,d)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r3 AFTER INSERT ON t3 WHEN new.a NOT NULL BEGIN
   SELECT a,b,c FROM t3 EXCEPT SELECT a,b,c FROM t3 ORDER BY a;
   SELECT rowid, * FROM t3;
 END
 
+# rowid: flatql's tables have none (the trigger r3 above reads it)
+skipif flatql
 statement ok
 ALTER TABLE t3 RENAME TO t3x
 
@@ -178,6 +174,8 @@ SELECT sql FROM sqlite_master WHERE name = 'r3'
 ----
 unistr('CREATE TRIGGER r3 AFTER INSERT ON "t3x" WHEN new.a NOT NULL BEGIN\u000a  SELECT a,b,c FROM "t3x" EXCEPT SELECT a,b,c FROM "t3x" ORDER BY a;\u000a  SELECT rowid, * FROM "t3x";\u000aEND')
 
+# the table t3x above (the ALTER TABLE before it fails in flatql)
+skipif flatql
 statement ok
 ALTER TABLE t3x RENAME a TO abcd
 
@@ -204,8 +202,6 @@ SELECT a,b,c FROM t1 UNION SELECT d,e,f FROM t1 ORDER BY b,c
 1,2,3
 4,5,6
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t2
@@ -215,8 +211,6 @@ END
 statement ok
 INSERT INTO t1 VALUES(2,3,4,5,6,7)
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
@@ -258,8 +252,6 @@ CREATE TABLE t3(d, e, f)
 statement ok
 CREATE VIEW v1 AS SELECT * FROM t1
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON t3 BEGIN
   UPDATE t2 SET a = new.d;
@@ -269,8 +261,6 @@ END
 statement ok
 INSERT INTO t3 VALUES(1, 2, 3)
 
-# the trigger on t3 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t1 RENAME a TO aaa;
 ----
@@ -309,7 +299,7 @@ CREATE TABLE t1(a,b,c,d)
 statement ok
 CREATE TABLE t2(a,b,c,d,x)
 
-# triggers: not supported
+# VALUES rows of different lengths: flatql's parser refuses them (SQLite: when the trigger is planned)
 skipif flatql
 statement ok
 CREATE TRIGGER AFTER INSERT ON t2 BEGIN
@@ -320,7 +310,7 @@ CREATE TRIGGER AFTER INSERT ON t2 BEGIN
   FROM t1;
 END
 
-# the trigger on t2 above (triggers: not supported)
+# the trigger above (VALUES rows of different lengths)
 skipif flatql
 statement error
 ALTER TABLE t2 RENAME TO newname;

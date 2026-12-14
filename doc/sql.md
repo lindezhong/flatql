@@ -155,7 +155,8 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
 - A view is its query, run where the view is named as a subquery in `FROM` would be; its
   columns are the query's (or the names given), with their affinity and collation. It is
   recorded in [`flatql.tables`](metadata.md) (`type` `view`, `sql` its `CREATE VIEW`),
-  has no file, and cannot be written (`cannot modify v because it is a view`).
+  has no file, and is written only through its `INSTEAD OF` triggers
+  ([Triggers](#triggers); without one, `cannot modify v because it is a view`).
 - Its tables are looked up when a statement reads it, not when it is created (as in
   SQLite): a view of a table dropped since fails then (`no such table: main.t`), and one
   that reads itself is `circularly defined`. The query may not have parameters.
@@ -479,7 +480,8 @@ INSERT INTO counts (word, n) VALUES ('flat', 1)
 ```
 
 - A row that breaks a constraint is resolved by the statement's algorithm, as in SQLite:
-  `ABORT` (the default) undoes the statement; `FAIL` stops it, keeping its earlier rows;
+  `ABORT` (the default) undoes the statement; `FAIL` stops it, keeping what it did
+  before (its earlier rows, and what its triggers did for the failing one);
   `IGNORE` leaves the row out (or, in an `UPDATE`, unchanged) and goes on; `REPLACE`
   deletes the rows in the way of a `UNIQUE` or `PRIMARY KEY` and puts a `NOT NULL`
   column's `DEFAULT` for a `NULL` (without one, and for `CHECK`, it is `ABORT`);
@@ -533,7 +535,8 @@ END;
   before them, no `DEFAULT VALUES`, `RETURNING`, `INDEXED BY`, `ORDER BY` or `LIMIT`, and
   no parameters. A trigger reads and writes the tables of its own database (`trigger t
   cannot reference objects in database aux`); a `TEMP` one any database's. Its names are
-  checked when a statement fires it, as SQLite's (`no such column: old.a`).
+  checked when a statement that may fire it runs, before it writes a row, as SQLite's
+  (`no such column: old.a`).
 - `RAISE(IGNORE)` leaves the row: the statement that fired the trigger goes on with the
   next one, keeping what the trigger did before. `RAISE(ABORT, message)`, `RAISE(FAIL,
   message)` and `RAISE(ROLLBACK, message)` fail with the message as a constraint does
@@ -546,7 +549,10 @@ END;
   deleted again.
 - A statement's `OR` algorithm (`INSERT OR REPLACE`) is its triggers' statements' too.
   An upsert's `DO UPDATE` fires `UPDATE` triggers. The rows `REPLACE` deletes fire
-  `DELETE` triggers only with `PRAGMA recursive_triggers = on`.
+  `DELETE` triggers only with `PRAGMA recursive_triggers = on`; the row is then checked
+  again against every `UNIQUE` (a conflict now is `ABORT`'s), and while an `UPDATE`'s
+  `REPLACE` of a `UNIQUE` (not the `INTEGER PRIMARY KEY`) runs them, a statement of
+  theirs that writes the table fails (`constraint failed`), as in SQLite.
 - A trigger does not fire within itself unless `PRAGMA recursive_triggers = on` (for the
   session, off at first, as in SQLite); triggers nest up to 1000 deep (`triggers nested
   too deep`).
@@ -554,7 +560,20 @@ END;
   that name the table or the column, and `DROP COLUMN` of a column a trigger names fails
   (`error in trigger t after drop column: no such column: new.b`). A trigger is a row of
   [`flatql.tables`](metadata.md) of type `trigger`; its name is not a table's.
-- `INSTEAD OF` triggers (on views) are not yet supported.
+- A view is written through its `INSTEAD OF INSERT`, `UPDATE [OF columns]` or `DELETE`
+  triggers: they fire for each row the statement would write (an `INSERT`'s rows, the
+  view's rows an `UPDATE` or `DELETE` picks), `NEW` and `OLD` rows of the view's columns,
+  and the statement itself writes nothing (its changes are 0, as SQLite's; `RETURNING`
+  gives `NEW`, `OLD` for a `DELETE`). A view takes no `BEFORE` or `AFTER` trigger, a
+  table no `INSTEAD OF` one, and an upsert of a view fails (`cannot UPSERT a view`).
+
+```sql
+CREATE VIEW priced AS SELECT id, cents / 100.0 AS price FROM items;
+CREATE TRIGGER priced_update INSTEAD OF UPDATE OF price ON priced
+BEGIN
+  UPDATE items SET cents = round(new.price * 100) WHERE id = old.id;
+END;
+```
 
 ## Expressions
 
@@ -699,6 +718,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-`INSTEAD OF` triggers, foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT
-ROWID`, virtual tables, `ANALYZE` and `EXPLAIN` are recognized and refused with
-`UNSUPPORTED` (`foreign keys is not supported`).
+Foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual tables,
+`ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`foreign keys is
+not supported`).

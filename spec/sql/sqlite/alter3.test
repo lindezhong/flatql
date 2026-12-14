@@ -22,22 +22,16 @@ ALTER TABLE t1 ADD COLUMN c CHECK(a!=3);
 ----
 CHECK constraint failed
 
-# generated columns: not supported
-skipif flatql
 statement error
 ALTER TABLE t1 ADD COLUMN d AS (b+1) NOT NULL;
 ----
 NOT NULL constraint failed
 
-# generated columns: not supported
-skipif flatql
 statement error
 ALTER TABLE t1 ADD COLUMN d AS (b+1) NOT NULL CHECK(a!=1);
 ----
 CHECK constraint failed
 
-# generated columns: not supported
-skipif flatql
 statement error
 ALTER TABLE t1 ADD COLUMN d AS (b+1) NOT NULL CHECK(a!=3);
 ----
@@ -60,28 +54,24 @@ skipif flatql
 statement ok
 INSERT INTO t2 VALUES(1, 2), ('null!',NULL), (3,4)
 
-# generated columns: not supported
-skipif flatql
 statement error
 ALTER TABLE t0 ADD COLUMN xtra1 AS (n+1) NOT NULL CHECK(m!=1);
 ----
 CHECK constraint failed
 
-# generated columns: not supported
-skipif flatql
 statement error
 ALTER TABLE t0 ADD COLUMN xtra1 AS (n+1) NOT NULL CHECK(m!=3);
 ----
 NOT NULL constraint failed
 
-# generated columns: not supported
+# t2 is aux1's: flatql looks for an unqualified name in temp and main only
 skipif flatql
 statement error
 ALTER TABLE t2 ADD COLUMN xtra1 AS (y+1) NOT NULL CHECK(x!=1);
 ----
 CHECK constraint failed
 
-# generated columns: not supported
+# t2 is aux1's: flatql looks for an unqualified name in temp and main only
 skipif flatql
 statement error
 ALTER TABLE t2 ADD COLUMN xtra1 AS (y+1) NOT NULL CHECK(x!=3);

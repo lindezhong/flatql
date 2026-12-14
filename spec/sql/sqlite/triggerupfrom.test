@@ -1,0 +1,251 @@
+# Imported once from SQLite 3.54.1, test/triggerupfrom.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, forcedelete 2, sqlite3 1).
+
+statement ok
+CREATE TABLE map(k, v)
+
+statement ok
+INSERT INTO map VALUES(1, 'one'), (2, 'two'), (3, 'three'), (4, 'four')
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c)
+
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t1 BEGIN
+    UPDATE t1 SET c = v FROM map WHERE k=new.a AND a=new.a;
+  END
+
+statement ok
+INSERT INTO t1(a) VALUES(1)
+
+query rowsort
+SELECT a, c FROM t1 ORDER BY a
+----
+1,'one'
+
+statement ok
+INSERT INTO t1(a) VALUES(2), (3), (4), (5)
+
+query
+SELECT a, c FROM t1 ORDER BY a
+----
+1,'one'
+2,'two'
+3,'three'
+4,'four'
+5,NULL
+
+# ATTACH of a file (test.db2): flatql's databases are directories
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# the same database in memory
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE aux.t3(x, y)
+
+statement ok
+INSERT INTO aux.t3 VALUES('x', 'y')
+
+statement error
+CREATE TRIGGER tr2 AFTER INSERT ON t1 BEGIN
+    UPDATE t1 SET b = y FROM aux.t3 WHERE k=new.a;
+  END
+----
+trigger tr2 cannot reference objects in database aux
+
+statement ok
+CREATE TEMP TRIGGER tr2 AFTER INSERT ON t1 BEGIN
+    UPDATE t1 SET b = y FROM aux.t3 WHERE a=new.a;
+  END
+
+statement ok
+INSERT INTO t1(a) VALUES(10), (20)
+
+query rowsort
+SELECT * FROM t1
+----
+1,NULL,'one'
+10,'y',NULL
+2,NULL,'two'
+20,'y',NULL
+3,NULL,'three'
+4,NULL,'four'
+5,NULL,NULL
+
+statement ok
+CREATE TABLE link(f, t)
+
+statement ok
+INSERT INTO link VALUES(5, 2), (20, 10), (2, 1)
+
+statement ok
+CREATE TRIGGER tr3 BEFORE DELETE ON t1 BEGIN
+    UPDATE t1 SET b=coalesce(old.b,old.c) FROM main.link WHERE a=t AND old.a=f;
+  END
+
+statement ok
+DELETE FROM t1 WHERE a=2
+
+query rowsort
+SELECT * FROM t1
+----
+1,'two','one'
+10,'y',NULL
+20,'y',NULL
+3,NULL,'three'
+4,NULL,'four'
+5,NULL,NULL
+
+# ATTACH of a file (test.db): flatql's databases are directories
+skipif flatql
+statement ok
+ATTACH 'test.db' AS yyy
+
+# the same database in memory
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS yyy
+
+query rowsort
+SELECT * FROM t1
+----
+1,'two','one'
+10,'y',NULL
+20,'y',NULL
+3,NULL,'three'
+4,NULL,'four'
+5,NULL,NULL
+
+reset
+statement ok
+CREATE TABLE mmm(x, y)
+
+statement ok
+INSERT INTO mmm VALUES(1, 'one')
+
+statement ok
+INSERT INTO mmm VALUES(2, 'two')
+
+statement ok
+INSERT INTO mmm VALUES(3, 'three')
+
+# ATTACH of a file (test.db2): flatql's databases are directories
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# the same database in memory
+onlyif flatql
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE aux.t1(a, b)
+
+statement ok
+CREATE TABLE aux.mmm(x, y)
+
+statement ok
+INSERT INTO aux.mmm VALUES(1, 'ONE')
+
+statement ok
+INSERT INTO aux.mmm VALUES(2, 'TWO')
+
+statement ok
+INSERT INTO aux.mmm VALUES(3, 'THREE')
+
+statement ok
+CREATE TRIGGER aux.ttt AFTER INSERT ON t1 BEGIN
+    UPDATE t1 SET b=y FROM mmm WHERE x=new.a AND a=new.a;
+  END
+
+# t1 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+INSERT INTO t1(a) VALUES (2)
+
+# t1 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+2,'TWO'
+
+reset
+statement ok
+CREATE TABLE t1(k, a, b)
+
+statement ok
+INSERT INTO t1 VALUES('a', 1, 'one')
+
+statement ok
+INSERT INTO t1 VALUES('b', 2, 'two')
+
+statement ok
+INSERT INTO t1 VALUES('c', 3, 'three')
+
+statement ok
+INSERT INTO t1 VALUES('d', 4, 'four')
+
+statement ok
+CREATE TABLE log(x)
+
+statement ok
+CREATE VIEW v1 AS SELECT k, a, b AS __hidden__b FROM t1
+
+statement ok
+CREATE TRIGGER tr1 INSTEAD OF UPDATE ON v1 BEGIN
+    INSERT INTO log VALUES(
+      '('||old.a||','||old.__hidden__b||')->('||new.a||','||new.__hidden__b||')'
+    );
+  END
+
+query rowsort
+SELECT * FROM v1
+----
+'a',1,'one'
+'b',2,'two'
+'c',3,'three'
+'d',4,'four'
+
+statement ok
+UPDATE v1 SET a='xyz' WHERE k IN ('a', 'c')
+
+query rowsort
+SELECT * FROM log
+----
+'(1,one)->(xyz,one)'
+'(3,three)->(xyz,three)'
+
+statement ok
+DELETE FROM log
+
+statement ok
+CREATE TABLE map(k, v)
+
+statement ok
+INSERT INTO map VALUES('b', 'twelve')
+
+statement ok
+INSERT INTO map VALUES('d', 'fourteen')
+
+statement ok
+UPDATE v1 SET a=map.v FROM map WHERE v1.k=map.k
+
+query rowsort
+SELECT * FROM log
+----
+'(2,two)->(twelve,two)'
+'(4,four)->(fourteen,four)'
+
+statement ok
+DELETE FROM log

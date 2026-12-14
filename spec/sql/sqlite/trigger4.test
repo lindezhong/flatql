@@ -1,0 +1,167 @@
+# Imported once from SQLite 3.54.1, test/trigger4.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 1, do_test 5, forcedelete 1, integrity_check 1).
+
+statement ok
+create table test1(id integer primary key,a)
+
+statement ok
+create table test2(id integer,b)
+
+statement ok
+create view test as
+      select test1.id as id,a as a,b as b
+      from test1 join test2 on test2.id =  test1.id
+
+statement ok
+create trigger I_test instead of insert on test
+      begin
+        insert into test1 (id,a) values (NEW.id,NEW.a);
+        insert into test2 (id,b) values (NEW.id,NEW.b);
+      end
+
+statement ok
+insert into test values(1,2,3)
+
+query rowsort
+select * from test1
+----
+1,2
+
+query rowsort
+select * from test2
+----
+1,3
+
+query rowsort
+select * from test2
+----
+1,3
+
+statement ok
+create trigger U_test instead of update on test
+      begin
+        update test1 set a=NEW.a where id=NEW.id;
+        update test2 set b=NEW.b where id=NEW.id;
+      end
+
+statement ok
+update test set a=22 where id=1
+
+query rowsort
+select * from test1
+----
+1,22
+
+query rowsort
+select * from test2
+----
+1,3
+
+query rowsort
+select * from test2
+----
+1,3
+
+statement ok
+drop table test2
+
+statement error
+insert into test values(7,8,9)
+----
+no such table: main.test2
+
+statement error
+update test set a=222 where id=1
+----
+no such table: main.test2
+
+query rowsort
+select * from test1
+----
+1,22
+
+statement ok
+create table test2(id,b)
+
+statement ok
+insert into test values(7,8,9)
+
+query rowsort
+select * from test1
+----
+1,22
+7,8
+
+query rowsort
+select * from test2
+----
+7,9
+
+statement error
+select a, b from vw where a<103 or a>226 order by a
+----
+no such table: vw
+
+statement error
+delete from vw where a>101 and a<2000
+----
+no such table: vw
+
+statement error
+select * from vw
+----
+no such table: vw
+
+statement error
+insert into vw values(102,1002)
+----
+no such table: vw
+
+statement error
+insert into vw select a+2, b+2 from vw
+----
+no such table: vw
+
+statement error
+insert into vw select a+4, b+4 from vw
+----
+no such table: vw
+
+statement error
+insert into vw select a+8, b+8 from vw
+----
+no such table: vw
+
+statement error
+insert into vw select a+16, b+16 from vw
+----
+no such table: vw
+
+statement error
+insert into vw select a+32, b+32 from vw
+----
+no such table: vw
+
+statement error
+insert into vw select a+64, b+64 from vw
+----
+no such table: vw
+
+statement error
+select count(*) from vw
+----
+no such table: vw
+
+statement error
+update vw set b=b+1000 where a>101 and a<2000
+----
+no such table: vw
+
+statement error
+select a, b from vw where a<=102 or a>=227 order by a
+----
+no such table: vw

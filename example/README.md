@@ -42,5 +42,5 @@ with the phase that brings it.
 | [joins](joins/) | joins across JSON, CSV and YAML tables (`INNER`, `LEFT`, `FULL`, `USING`, `NATURAL`), subqueries, `UNION`, `VALUES`, views, `CHECK`, `UPDATE ... FROM`, `DELETE ... LIMIT` | 2, 3a |
 | [extensions](extensions/) | `CREATE EXTENSION`, a file format, a function, an aggregate, a collation, a data type and an index type from an extension (`textkit/`, a package to copy) | 2b, 3c |
 | [cte](cte/) | `WITH` and `WITH RECURSIVE`: a hierarchy, a path up it, a graph with cycles, a series of dates | 3a |
-| [triggers](triggers/) | `CREATE TRIGGER`: a history kept by an `AFTER UPDATE`, a rule enforced with `RAISE`, rows left by `RAISE(IGNORE)` | 0.6.0 |
+| [triggers](triggers/) | `CREATE TRIGGER`: a history kept by an `AFTER UPDATE`, a rule enforced with `RAISE`, rows left by `RAISE(IGNORE)`, a view written through `INSTEAD OF` | 0.6.0 |
 | [window](window/) | window functions: rankings, a running total, a moving average, `lag`, a share of a partition, `RANGE` by value; `FILTER` | 3a |

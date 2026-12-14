@@ -33,8 +33,6 @@ statement ok
 CREATE VIEW tv(r,a) AS
    SELECT rowid, a FROM t2 UNION ALL SELECT rowid, a FROM t1
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tv_del INSTEAD OF DELETE ON tv
 BEGIN

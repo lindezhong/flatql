@@ -61,7 +61,7 @@ unless the [Status](#status) table says so.
 | Joins in parentheses (`FROM (a JOIN b)`, SQLite's SF_NestedFrom), bitwise operators (`types.bitwise`, 64-bit, exact halves); `UNSUPPORTED` without phases | 0.5.1 | done |
 | Generated columns (VIRTUAL out of the file, STORED computed again on reading), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 | done |
 | Triggers (BEFORE / AFTER, `UPDATE OF`, `WHEN`, `RAISE`, `recursive_triggers`; `trigger.lua`) | 0.6.0 | done |
-| `INSTEAD OF` triggers on views | 0.6.0 | planned |
+| `INSTEAD OF` triggers on views (`executor.instead_of`); SQLite's trigger*.test imported | 0.6.0 | done |
 | Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default) | 0.6.0 | planned |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 | planned |
 
@@ -333,6 +333,10 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `Dbs:generation` stays; none costs one lookup) and puts the lists that fire on its
   writer (`w.tb`, `w.ta`; `w.rdb`, `w.rda` for REPLACE's deletes): BEFORE before
   `admit`, AFTER after the write, a DELETE with triggers row by row (`delete_rows`).
+  `trigger.select` plans the ones it picks once per program (`alter.check_trigger`), so
+  their errors come before any row is written, as SQLite compiles them with the
+  statement. A write to a view runs its INSTEAD OF triggers per row
+  (`executor.instead_of`: an INSERT's rows, or a SELECT of the view for UPDATE / DELETE).
   Firing sets `session.trigger` (the planner resolves `NEW.x` / `OLD.x` to
   `session.trig_frame`'s row) and a fresh `session.runs`, then runs each statement
   through the executor's own functions (`trigger.exec`), its statements' tables fixed to
@@ -362,9 +366,13 @@ ON CONFLICT (`notnull_conflict` of `flatql.columns`, `on_conflict` of `flatql.in
 else ABORT. REPLACE deletes the rows in the
 way (each an undo of its own); an upsert's clause for the index turns a conflict into
 DO NOTHING or an update of the row in the way, compiled over that row and `excluded.` side
-by side (a second scope only a qualified name reaches). FAIL leaves the rows before the
-failing one (a mark per row; `executor.run` then keeps the statement), ROLLBACK ends the
-transaction.
+by side (a second scope only a qualified name reaches). A row is written in steps each
+whole (admit, then the write; REPLACE's deletes last of its checks), so FAIL keeps what
+the statement did before the failure, its triggers' changes too (`executor.run` keeps the
+statement on an error whose `resolve` is `fail`); ROLLBACK ends the transaction. When
+REPLACE's deletes fired triggers, `recheck` admits the row once more under ABORT
+(insert.c:2760), and an UPDATE's REPLACE for a UNIQUE index pins the store
+(`st.pinned`): a trigger's write to it fails (SQLite's OP_CursorLock).
 
 UPDATE ... FROM and an UPDATE's or DELETE's ORDER BY / LIMIT are SQLite's rewrite
 (update.c updateFromSelect, delete.c sqlite3LimitWhere): `executor.picked` plans a SELECT

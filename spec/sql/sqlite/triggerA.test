@@ -1,0 +1,231 @@
+# Imported once from SQLite 3.54.1, test/triggerA.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (copy_file 1, db 1, do_malloc_test 1, do_test 1, forcedelete 2, sqlite3 1).
+
+statement ok
+CREATE VIEW v1 AS SELECT y, x FROM t1
+
+statement error
+SELECT * FROM v1 ORDER BY 1
+----
+no such table: main.t1
+
+statement ok
+CREATE VIEW v2 AS SELECT x, y FROM t1 WHERE y GLOB '*e*'
+
+statement error
+SELECT * FROM v2 ORDER BY 1
+----
+no such table: main.t1
+
+statement ok
+CREATE VIEW v3 AS
+       SELECT CAST(x AS TEXT) AS c1 FROM t1 UNION SELECT y FROM t1
+
+statement error
+SELECT * FROM v3 ORDER BY c1
+----
+no such table: main.t1
+
+statement ok
+CREATE VIEW v4 AS
+        SELECT CAST(x AS TEXT) AS c1 FROM t1
+        UNION SELECT y FROM t1 WHERE x BETWEEN 3 and 5
+
+statement error
+SELECT * FROM v4 ORDER BY 1
+----
+no such table: main.t1
+
+statement ok
+CREATE VIEW v5 AS SELECT x, b FROM t1, t2 WHERE y=c
+
+statement error
+SELECT * FROM v5 ORDER BY x DESC
+----
+no such table: main.t1
+
+statement ok
+CREATE TABLE result2(a,b)
+
+statement ok
+CREATE TRIGGER r1d INSTEAD OF DELETE ON v1 BEGIN
+       INSERT INTO result2(a,b) VALUES(old.y, old.x);
+     END
+
+statement error
+DELETE FROM v1 WHERE x=5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result2
+----
+
+statement ok
+CREATE TABLE result4(a,b,c,d)
+
+statement ok
+CREATE TRIGGER r1u INSTEAD OF UPDATE ON v1 BEGIN
+       INSERT INTO result4(a,b,c,d) VALUES(old.y, old.x, new.y, new.x);
+     END
+
+statement error
+UPDATE v1 SET y=y||'-extra' WHERE x BETWEEN 3 AND 5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result4 ORDER BY a
+----
+
+statement ok
+DELETE FROM result2
+
+statement ok
+CREATE TRIGGER r2d INSTEAD OF DELETE ON v2 BEGIN
+       INSERT INTO result2(a,b) VALUES(old.y, old.x);
+     END
+
+statement error
+DELETE FROM v2 WHERE x=5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result2
+----
+
+statement ok
+DELETE FROM result4
+
+statement ok
+CREATE TRIGGER r2u INSTEAD OF UPDATE ON v2 BEGIN
+       INSERT INTO result4(a,b,c,d) VALUES(old.y, old.x, new.y, new.x);
+     END
+
+statement error
+UPDATE v2 SET y=y||'-extra' WHERE x BETWEEN 3 AND 5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result4 ORDER BY a
+----
+
+statement ok
+CREATE TABLE result1(a)
+
+statement ok
+CREATE TRIGGER r3d INSTEAD OF DELETE ON v3 BEGIN
+       INSERT INTO result1(a) VALUES(old.c1);
+     END
+
+statement error
+DELETE FROM v3 WHERE c1 BETWEEN '8' AND 'eight'
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result1 ORDER BY a
+----
+
+statement ok
+DELETE FROM result2
+
+statement ok
+CREATE TRIGGER r3u INSTEAD OF UPDATE ON v3 BEGIN
+       INSERT INTO result2(a,b) VALUES(old.c1, new.c1);
+     END
+
+statement error
+UPDATE v3 SET c1 = c1 || '-extra' WHERE c1 BETWEEN '8' and 'eight'
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result2 ORDER BY a
+----
+
+statement ok
+DELETE FROM result1
+
+statement ok
+CREATE TRIGGER r4d INSTEAD OF DELETE ON v4 BEGIN
+       INSERT INTO result1(a) VALUES(old.c1);
+     END
+
+statement error
+DELETE FROM v4 WHERE c1 BETWEEN '8' AND 'eight'
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result1 ORDER BY a
+----
+
+statement ok
+DELETE FROM result2
+
+statement ok
+CREATE TRIGGER r4u INSTEAD OF UPDATE ON v4 BEGIN
+       INSERT INTO result2(a,b) VALUES(old.c1, new.c1);
+     END
+
+statement error
+UPDATE v4 SET c1 = c1 || '-extra' WHERE c1 BETWEEN '8' and 'eight'
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result2 ORDER BY a
+----
+
+statement ok
+DELETE FROM result2
+
+statement ok
+CREATE TRIGGER r5d INSTEAD OF DELETE ON v5 BEGIN
+       INSERT INTO result2(a,b) VALUES(old.x, old.b);
+     END
+
+statement error
+DELETE FROM v5 WHERE x=5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result2
+----
+
+statement ok
+DELETE FROM result4
+
+statement ok
+CREATE TRIGGER r5u INSTEAD OF UPDATE ON v5 BEGIN
+       INSERT INTO result4(a,b,c,d) VALUES(old.x, old.b, new.x, new.b);
+     END
+
+statement error
+UPDATE v5 SET b = b+9900000 WHERE x BETWEEN 3 AND 5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result4 ORDER BY a
+----
+
+statement ok
+DELETE FROM result4
+
+statement error
+UPDATE v5 SET b = main.v5.b+9900000 WHERE main.v5.x BETWEEN 3 AND 5
+----
+no such table: main.t1
+
+query rowsort
+SELECT * FROM result4 ORDER BY a
+----

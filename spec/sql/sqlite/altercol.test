@@ -25,8 +25,6 @@ SELECT sql FROM sqlite_master WHERE name='t3'
 statement ok
 CREATE TABLE t4(x, y, z)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER ttt AFTER INSERT ON t4 WHEN new.y<0 BEGIN
   SELECT x, y, z FROM t4;
@@ -41,15 +39,13 @@ INSERT INTO t4 VALUES(3, 2, 1)
 statement ok
 ALTER TABLE t4 RENAME y TO abc
 
-# the trigger on t4 above (triggers: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_master WHERE name='t4'
 ----
 'CREATE TABLE t4(x, abc, z)'
 
-# the trigger on t4 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t4
 ----
@@ -174,8 +170,6 @@ INSERT INTO c VALUES(0)
 statement ok
 CREATE TABLE t6("col a", "col b", "col c")
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER zzz AFTER UPDATE OF "col a", "col c" ON t6 BEGIN
   UPDATE c SET x=x+1;
@@ -187,8 +181,6 @@ INSERT INTO t6 VALUES(0, 0, 0)
 statement ok
 UPDATE t6 SET "col c" = 1
 
-# the trigger on t6 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM c
 ----
@@ -200,8 +192,6 @@ ALTER TABLE t6 RENAME "col c" TO "col 3"
 statement ok
 UPDATE t6 SET "col 3" = 0
 
-# the trigger on t6 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM c
 ----
@@ -434,22 +424,16 @@ reset
 statement ok
 CREATE TABLE x1(i INTEGER, t TEXT UNIQUE)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON x1 BEGIN
   SELECT * FROM nosuchtable;
 END
 
-# the trigger on x1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE x1 RENAME COLUMN t TO ttt;
 ----
 error in trigger tr1: no such table: main.nosuchtable
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER tr1
 
@@ -573,8 +557,6 @@ SELECT * FROM v4
 statement ok
 CREATE UNIQUE INDEX t2d ON t2(d)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   INSERT INTO t2 VALUES(new.a, new.b, new.c)
@@ -584,8 +566,6 @@ END
 statement ok
 INSERT INTO t1 VALUES(4, 8, 456)
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
@@ -597,8 +577,6 @@ ALTER TABLE t2 RENAME COLUMN f TO "big f"
 statement ok
 INSERT INTO t1 VALUES(4, 0, 20456)
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
@@ -610,8 +588,6 @@ ALTER TABLE t1 RENAME COLUMN c TO "big c"
 statement ok
 INSERT INTO t1 VALUES(4, 0, 0)
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
@@ -642,15 +618,11 @@ SELECT * FROM v5
 statement ok
 CREATE TABLE u7(x, y, z)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER u7t AFTER INSERT ON u7 BEGIN
   INSERT INTO u8 VALUES(new.x, new.y, new.z);
 END
 
-# the trigger on u7 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE u7 RENAME x TO xxx;
 ----
@@ -659,15 +631,11 @@ error in trigger u7t: no such table: main.u8
 statement ok
 CREATE TEMP TABLE uu7(x, y, z)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER uu7t AFTER INSERT ON uu7 BEGIN
   INSERT INTO u8 VALUES(new.x, new.y, new.z);
 END
 
-# the trigger on uu7 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE uu7 RENAME x TO xxx;
 ----
@@ -687,23 +655,25 @@ CREATE TABLE aux.log(v)
 statement ok
 CREATE TABLE t1(a)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER tr1 AFTER INSERT ON t1 BEGIN
   INSERT INTO log VALUES(new.a);
 END
 
+# the table aux.log above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
 statement ok
 INSERT INTO t1 VALUES(111)
 
-# the trigger on t1 above (triggers: not supported)
+# the table aux.log above (ATTACH of a file (test.db2): the import has none)
 skipif flatql
 query rowsort
 SELECT v FROM log
 ----
 111
 
+# the table aux.log above (ATTACH of a file (test.db2): the import has none)
+skipif flatql
 statement ok
 ALTER TABLE t1 RENAME a TO b
 
@@ -768,8 +738,6 @@ reset
 statement ok
 CREATE TABLE t1(a, b, c NOT NULL)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON t1 WHEN new.c IS NOT NULL BEGIN
   SELECT c NOT NULL FROM t1;
@@ -789,8 +757,6 @@ reset
 statement ok
 CREATE TABLE t1(a, b)
 
-# generated columns: not supported
-skipif flatql
 statement ok
 CREATE TABLE t2(c, othername, extra AS (c + 1))
 
@@ -914,8 +880,6 @@ ROLLBACK
 statement ok
 DROP VIEW t2
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r3 AFTER INSERT ON t1 BEGIN
   INSERT INTO t3(x,y) VALUES(new.a, new.b);
@@ -930,8 +894,6 @@ skipif flatql
 statement ok
 INSERT INTO schema_copy(name,sql) SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 statement error
 ALTER TABLE t1 RENAME COLUMN e TO eeee;
 ----
@@ -1024,8 +986,6 @@ reset
 statement ok
 CREATE TABLE t(a UNIQUE, b UNIQUE, c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER UPDATE ON t BEGIN
   INSERT INTO t VALUES(1,2,3)
@@ -1046,8 +1006,6 @@ unistr('CREATE TRIGGER tr AFTER UPDATE ON t BEGIN\u000a  INSERT INTO t VALUES(1,
 statement ok
 INSERT INTO t VALUES(5,6,7)
 
-# the trigger on t above (triggers: not supported)
-skipif flatql
 query
 SELECT * FROM t ORDER BY a
 ----
@@ -1063,8 +1021,6 @@ CREATE TABLE log(x, y, z)
 statement ok
 INSERT INTO t1 VALUES(1, 10, 100, 0)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER INSERT ON log BEGIN
   INSERT INTO t1 VALUES(new.x, new.y, new.z, 1)
@@ -1108,8 +1064,6 @@ CREATE TABLE t2(v)
 statement ok
 INSERT INTO t2 VALUES(42)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 AFTER UPDATE ON t1 BEGIN
   INSERT INTO t1 VALUES(1,2,3)
@@ -1130,8 +1084,6 @@ unistr('CREATE TRIGGER tr1 AFTER UPDATE ON t1 BEGIN\u000a  INSERT INTO t1 VALUES
 statement ok
 INSERT INTO t1 VALUES(0,2,0)
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

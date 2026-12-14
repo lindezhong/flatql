@@ -1,0 +1,98 @@
+# Imported once from SQLite 3.54.1, test/triggerE.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 2, do_test 1, foreach 1, set 1, sqlite3 1, sqlite3_config_lookaside 1, sqlite3_db_config 1, sqlite3_initialize 1, sqlite3_shutdown 1).
+
+statement ok
+CREATE TABLE t1(a, b)
+
+statement ok
+CREATE TABLE t2(c, d)
+
+statement ok
+CREATE TABLE t3(e, f)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema = 1
+
+# sqlite_master: flatql has none
+skipif flatql
+statement error
+INSERT INTO sqlite_master VALUES('trigger', 'tr1', 't1', 0,
+    'CREATE TRIGGER tr1 AFTER INSERT ON t1 BEGIN 
+        INSERT INTO t2 VALUES(?1, ?2); 
+     END'
+  )
+----
+table sqlite_master may not be modified
+
+# sqlite_master: flatql has none
+skipif flatql
+statement error
+INSERT INTO sqlite_master VALUES('trigger', 'tr2', 't3', 0,
+    'CREATE TRIGGER tr2 AFTER INSERT ON t3 WHEN ?1 IS NULL BEGIN
+        UPDATE t2 SET c=d WHERE c IS ?2;
+     END'
+  )
+----
+table sqlite_master may not be modified
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+query rowsort
+SELECT * FROM t2
+----
+
+query rowsort
+SELECT * FROM t1
+----
+1,2
+
+statement ok
+DELETE FROM t2
+
+statement ok
+INSERT INTO t2 VALUES('x', 'y')
+
+statement ok
+INSERT INTO t2 VALUES(NULL, 'z')
+
+statement ok
+INSERT INTO t3 VALUES(1, 2)
+
+query rowsort
+SELECT * FROM t3
+----
+1,2
+
+query rowsort
+SELECT * FROM t2
+----
+'x','y'
+NULL,'z'
+
+reset
+statement ok
+CREATE TABLE t1(a)
+
+# virtual tables: not supported (flatql: virtual tables is not supported)
+skipif flatql
+statement error
+CREATE VIRTUAL TABLE rr USING rtree(id, a, b)
+----
+no such module: rtree
+
+statement ok
+CREATE TRIGGER r1 AFTER DELETE ON t1 BEGIN
+      SELECT a FROM t1 NATURAL LEFT JOIN rr;
+    END
+
+statement error
+DELETE FROM t1
+----
+no such table: main.rr

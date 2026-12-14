@@ -149,8 +149,6 @@ CREATE UNIQUE INDEX t4a ON t4(a)
 statement ok
 INSERT INTO t4(a,b,c) VALUES(1,2,3)
 
-# upsert: not yet
-skipif flatql
 query rowsort
 INSERT INTO t4(a,b,c) VALUES(1,22,33)
 ON CONFLICT(a) DO UPDATE SET b=44
@@ -171,8 +169,6 @@ DELETE FROM t4
 statement ok
 INSERT INTO t4 VALUES(1,2,3),(4,5,6),(7,8,9)
 
-# upsert: not yet
-skipif flatql
 query rowsort
 INSERT INTO t4(a,b,c) VALUES(2,3,4),(4,5,6),(5,6,7)
 ON CONFLICT(a) DO UPDATE SET b=100
@@ -186,51 +182,35 @@ reset
 statement ok
 CREATE TABLE t1(xyz)
 
-# generated columns: not supported
-skipif flatql
 statement ok
 CREATE TABLE t2(a as (1+1), b)
 
-# the table above (generated columns)
-skipif flatql
 query rowsort
 UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
 ----
 
-# the table above (generated columns)
-skipif flatql
 statement ok
 INSERT INTO t2(b) VALUES('abc')
 
-# the table above (generated columns)
-skipif flatql
 query rowsort
 UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
 ----
 NULL
 
-# the table above (generated columns)
-skipif flatql
 statement ok
 INSERT INTO t2(b) VALUES('abc')
 
 statement ok
 INSERT INTO t1(xyz) VALUES(1)
 
-# the table above (generated columns)
-skipif flatql
 query rowsort
 UPDATE t2 SET b='123' WHERE b='abc' RETURNING b
 ----
 '123'
 
-# the table above (generated columns)
-skipif flatql
 statement ok
 INSERT INTO t2(b) VALUES('abc')
 
-# the table above (generated columns)
-skipif flatql
 query rowsort
 UPDATE t2 SET b='123' WHERE b='abc' RETURNING (SELECT b FROM t1)
 ----
@@ -249,15 +229,11 @@ INSERT INTO t1 VALUES(1),(2),(4),(9)
 statement ok
 INSERT INTO t2 VALUES(3,7), (4,25), (5,99)
 
-# UPDATE ... FROM: not yet
-skipif flatql
 statement error
 UPDATE t1 SET id=id+y FROM t2 WHERE t1.id=t2.x RETURNING t2.*;
 ----
 RETURNING may not use "TABLE.*" wildcards
 
-# UPDATE ... FROM: not yet
-skipif flatql
 query rowsort
 UPDATE t1 SET id=id+y FROM t2 WHERE t1.id=t2.x RETURNING *, '|'
 ----
@@ -291,8 +267,6 @@ UPDATE t1 SET b=b+1 RETURNING another.b;
 ----
 no such column: another.b
 
-# UPDATE ... FROM: not yet
-skipif flatql
 statement error
 UPDATE t1 SET b=b+y FROM t2 WHERE t2.x=t1.a RETURNING t2.x;
 ----
@@ -352,15 +326,11 @@ INSERT INTO t1_a VALUES('x', 'y')
 statement ok
 CREATE TABLE log(op, r, a, b)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 INSTEAD OF INSERT ON t1 BEGIN
   INSERT INTO log VALUES('insert', new.rowid, new.a, new.b);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr2 INSTEAD OF UPDATE ON t1 BEGIN
   INSERT INTO log VALUES('update', new.rowid, new.a, new.b);
@@ -379,43 +349,31 @@ CREATE TEMP TABLE t3(e,f)
 statement ok
 CREATE TEMP TABLE log(op,x,y)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t1r1 AFTER INSERT ON t1 BEGIN
    INSERT INTO log(op,x,y) VALUES('I1',new.a,new.b);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t1r2 BEFORE DELETE ON t1 BEGIN
    INSERT INTO log(op,x,y) VALUES('D1',old.a,old.b);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t2r3 AFTER UPDATE ON t1 BEGIN
    INSERT INTO log(op,x,y) VALUES('U1',new.a,new.b);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t2r1 BEFORE INSERT ON t2 BEGIN
    INSERT INTO log(op,x,y) VALUES('I2',new.c,new.d);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t3r1 AFTER DELETE ON t3 BEGIN
    INSERT INTO log(op,x,y) VALUES('D3',old.e,old.f);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TEMP TRIGGER t3r2 BEFORE UPDATE ON t3 BEGIN
    INSERT INTO log(op,x,y) VALUES('U3',new.e,new.f);
@@ -438,8 +396,6 @@ DELETE FROM t1 WHERE a<>'xray' RETURNING a, b, '@'
 'happy','glad','@'
 1,9,'@'
 
-# the trigger above
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -457,8 +413,6 @@ INSERT INTO t2 VALUES('bravo','charlie') RETURNING d, c, 'z'
 ----
 'charlie','bravo','z'
 
-# the trigger above
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -488,8 +442,6 @@ DELETE FROM t3 WHERE f>100 RETURNING 'D', e, f
 'D',2,102
 'D',3,103
 
-# the trigger above
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -507,8 +459,6 @@ reset
 statement ok
 CREATE TEMP TABLE t1(a,b)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN SELECT 1; END
 
@@ -516,8 +466,6 @@ query rowsort
 DELETE FROM t1 RETURNING *
 ----
 
-# triggers: not supported
-skipif flatql
 statement ok
 DROP TRIGGER r1
 
@@ -595,13 +543,9 @@ CREATE TABLE v0(c1 INT)
 statement ok
 CREATE VIEW view_2(c1) AS SELECT CASE WHEN c1 COLLATE TRUE THEN TRUE ELSE TRUE END FROM v0
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER x1 INSTEAD OF INSERT ON view_2 BEGIN SELECT true; END
 
-# the INSTEAD OF trigger above
-skipif flatql
 statement error
 INSERT INTO view_2 DEFAULT VALUES RETURNING *;
 ----
@@ -613,8 +557,6 @@ DROP TABLE IF EXISTS t1
 statement ok
 CREATE TABLE t1(a)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER UPDATE ON t1 BEGIN VALUES(0); END
 
@@ -709,16 +651,12 @@ INSERT INTO sqlite_temp_schema DEFAULT VALUES
 table sqlite_temp_master may not be modified
 
 reset
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA recursive_triggers = 1
 
 statement ok
 CREATE TABLE t1(x, y)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER t1insert AFTER INSERT ON t1 WHEN new.x<5 BEGIN
   INSERT INTO t1 VALUES(new.x+1, new.y);
@@ -729,8 +667,6 @@ INSERT INTO t1 VALUES(1, 'one') RETURNING *
 ----
 1,'one'
 
-# the trigger above
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

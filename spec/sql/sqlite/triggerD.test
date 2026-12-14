@@ -1,0 +1,212 @@
+# Imported once from SQLite 3.54.1, test/triggerD.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db2 1, do_test 2).
+
+statement ok
+CREATE TABLE t1(rowid, oid, _rowid_, x)
+
+statement ok
+CREATE TABLE log(a,b,c,d,e)
+
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+      INSERT INTO log VALUES('r1', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t1 BEGIN
+      INSERT INTO log VALUES('r2', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r3 BEFORE UPDATE ON t1 BEGIN
+      INSERT INTO log VALUES('r3.old', old.rowid, old.oid, old._rowid_, old.x);
+      INSERT INTO log VALUES('r3.new', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r4 AFTER UPDATE ON t1 BEGIN
+      INSERT INTO log VALUES('r4.old', old.rowid, old.oid, old._rowid_, old.x);
+      INSERT INTO log VALUES('r4.new', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r5 BEFORE DELETE ON t1 BEGIN
+      INSERT INTO log VALUES('r5', old.rowid, old.oid, old._rowid_, old.x);
+    END
+
+statement ok
+CREATE TRIGGER r6 AFTER DELETE ON t1 BEGIN
+      INSERT INTO log VALUES('r6', old.rowid, old.oid, old._rowid_, old.x);
+    END
+
+statement ok
+INSERT INTO t1 VALUES(100,200,300,400)
+
+query rowsort
+SELECT * FROM log
+----
+'r1',100,200,300,400
+'r2',100,200,300,400
+
+statement ok
+DELETE FROM log
+
+statement ok
+UPDATE t1 SET rowid=rowid+1
+
+query rowsort
+SELECT * FROM log
+----
+'r3.new',101,200,300,400
+'r3.old',100,200,300,400
+'r4.new',101,200,300,400
+'r4.old',100,200,300,400
+
+statement ok
+DELETE FROM log
+
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM log
+----
+'r5',101,200,300,400
+'r6',101,200,300,400
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(w,x,y,z)
+
+statement ok
+CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN
+      INSERT INTO log VALUES('r1', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r2 AFTER INSERT ON t1 BEGIN
+      INSERT INTO log VALUES('r2', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r3 BEFORE UPDATE ON t1 BEGIN
+      INSERT INTO log VALUES('r3.old', old.rowid, old.oid, old._rowid_, old.x);
+      INSERT INTO log VALUES('r3.new', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r4 AFTER UPDATE ON t1 BEGIN
+      INSERT INTO log VALUES('r4.old', old.rowid, old.oid, old._rowid_, old.x);
+      INSERT INTO log VALUES('r4.new', new.rowid, new.oid, new._rowid_, new.x);
+    END
+
+statement ok
+CREATE TRIGGER r5 BEFORE DELETE ON t1 BEGIN
+      INSERT INTO log VALUES('r5', old.rowid, old.oid, old._rowid_, old.x);
+    END
+
+statement ok
+CREATE TRIGGER r6 AFTER DELETE ON t1 BEGIN
+      INSERT INTO log VALUES('r6', old.rowid, old.oid, old._rowid_, old.x);
+    END
+
+statement ok
+DELETE FROM log
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+INSERT INTO t1 VALUES(100,200,300,400)
+
+# the statements above (rowid: flatql's tables have none)
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'r1',-1,-1,-1,200
+'r2',1,1,1,200
+
+statement ok
+DELETE FROM log
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+UPDATE t1 SET x=x+1
+
+# the statements above (rowid: flatql's tables have none)
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'r3.new',1,1,1,201
+'r3.old',1,1,1,200
+'r4.new',1,1,1,201
+'r4.old',1,1,1,200
+
+statement ok
+DELETE FROM log
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+DELETE FROM t1
+
+# the statements above (rowid: flatql's tables have none)
+skipif flatql
+query rowsort
+SELECT * FROM log
+----
+'r5',1,1,1,201
+'r6',1,1,1,201
+
+statement ok
+CREATE TABLE t300(x)
+
+statement ok
+CREATE TEMP TABLE t300(x)
+
+statement ok
+CREATE TABLE t301(y)
+
+statement ok
+CREATE TRIGGER main.r300 AFTER INSERT ON t300 BEGIN
+      INSERT INTO t301 VALUES(10000 + new.x);
+    END
+
+statement ok
+INSERT INTO main.t300 VALUES(3)
+
+statement ok
+INSERT INTO temp.t300 VALUES(4)
+
+query rowsort
+SELECT * FROM t301
+----
+10003
+
+statement ok
+DELETE FROM t301
+
+statement ok
+CREATE TRIGGER temp.r301 AFTER INSERT ON t300 BEGIN
+      INSERT INTO t301 VALUES(20000 + new.x);
+    END
+
+statement ok
+INSERT INTO main.t300 VALUES(3)
+
+statement ok
+INSERT INTO temp.t300 VALUES(4)
+
+query rowsort
+SELECT * FROM t301
+----
+10003
+20004

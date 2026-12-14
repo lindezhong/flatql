@@ -157,33 +157,33 @@ ALTER TABLE c1 DROP COLUMN x;
 ----
 error in view v1 after drop column: no such column: x
 
-# triggers: not supported
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
   INSERT INTO p1 VALUES(new.y, new.xyz);
 END
 
-# the trigger on c1 above (triggers: not supported)
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN y;
 ----
 error in trigger tr: no such column: new.xyz
 
-# triggers: not supported
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement ok
 DROP TRIGGER tr
 
-# triggers: not supported
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
   INSERT INTO p1 VALUES(new.y, new.z);
 END
 
-# the trigger on c1 above (triggers: not supported)
+# the table c1 above (foreign keys: not supported)
 skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN y;
@@ -295,8 +295,6 @@ CREATE TABLE t2(a INTEGER PRIMARY KEY, b, c)
 statement ok
 CREATE TABLE log(a, c)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r1 AFTER UPDATE ON t2 BEGIN
   INSERT INTO log SELECT "a", "c" FROM "t2" WHERE "a" = new."a";
@@ -313,8 +311,6 @@ SELECT * FROM v1
 statement ok
 UPDATE t2 SET b = 'z'
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -326,8 +322,6 @@ CREATE TABLE t3(a INTEGER PRIMARY KEY, b, c)
 statement ok
 CREATE VIEW v3 AS SELECT a, "nosuch" AS s FROM t3
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER r3 AFTER UPDATE ON t3 BEGIN
   INSERT INTO log VALUES(new.a, "lit");

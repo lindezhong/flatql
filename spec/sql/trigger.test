@@ -483,3 +483,191 @@ trigger atr3 cannot reference objects in database aux
 
 statement ok
 detach aux
+
+reset
+statement ok
+create table base(id integer primary key, a, b)
+
+statement ok
+create table vlog(x)
+
+statement ok
+insert into base values (1, 10, 'x'), (2, 20, 'y'), (3, 30, 'z')
+
+statement ok
+create view vb as select id, a * 2 as a2, b from base
+
+statement error
+insert into vb values (9, 9, 9)
+----
+cannot modify vb because it is a view
+
+statement error
+update vb set nosuch = 1
+----
+cannot modify vb because it is a view
+
+statement ok
+create trigger vbi instead of insert on vb begin
+  insert into base values (new.id, new.a2 / 2, new.b);
+  insert into vlog values ('ins ' || new.id || ' ' || coalesce(new.a2, 'null'));
+end
+
+statement ok
+insert into vb values (4, 80, 'w')
+
+statement ok
+insert into vb(id, b) values (5, 'v')
+
+statement ok
+insert into vb default values
+
+statement ok
+insert into vb select id + 10, a2, b from vb where id < 3
+
+statement error
+insert into vb values (7, 7, 7) on conflict do nothing
+----
+cannot UPSERT a view
+
+statement error
+create trigger vbb before insert on vb begin select 1; end
+----
+cannot create BEFORE trigger on view: vb
+
+statement ok
+create trigger vbu instead of update of b on vb begin
+  update base set b = new.b where id = old.id;
+  insert into vlog values ('upd ' || old.id || ' ' || old.b || '>' || new.b || ' ' || new.a2);
+end
+
+statement ok
+update vb set b = upper(b) where a2 > 30 and id < 10
+
+statement error
+update vb set a2 = 0
+----
+cannot modify vb because it is a view
+
+statement ok
+create trigger vbd instead of delete on vb when old.id <> 2 begin
+  delete from base where id = old.id;
+  insert into vlog values ('del ' || old.id);
+end
+
+statement ok
+delete from vb where id < 4
+
+query rowsort
+select * from base
+----
+11,10,'x'
+12,20,'y'
+2,20,'Y'
+4,40,'W'
+5,NULL,'v'
+6,NULL,NULL
+
+query rowsort
+select * from vlog
+----
+'del 1'
+'del 3'
+'ins 11 20'
+'ins 12 40'
+'ins 4 80'
+'ins 5 null'
+'upd 2 y>Y 40'
+'upd 3 z>Z 60'
+'upd 4 w>W 80'
+NULL
+
+query rowsort
+insert into vb values (60, 6, 6) returning *
+----
+60,6,6
+
+query rowsort
+update vb set b = 'r' where id = 60 returning id, b
+----
+60,'r'
+
+statement ok
+create table t5(a integer primary key, b unique)
+
+statement ok
+create trigger t5d after delete on t5 begin delete from t5; end
+
+statement ok
+insert into t5 values (1, 'x'), (2, 'y')
+
+statement ok
+update or replace t5 set b = 'x' where a = 2
+
+statement ok
+delete from t5
+
+statement ok
+insert into t5 values (1, 'x'), (2, 'y')
+
+statement ok
+pragma recursive_triggers = 1
+
+statement error
+update or replace t5 set b = 'x' where a = 2
+----
+constraint failed
+
+query rowsort
+select * from t5
+----
+1,'x'
+2,'y'
+
+statement ok
+create table f1(a unique on conflict fail, b unique)
+
+statement ok
+insert into f1 values (1, 1)
+
+statement error
+insert into f1 values (2, 2), (3, 1)
+----
+UNIQUE constraint failed: f1.b
+
+query rowsort
+select * from f1
+----
+1,1
+
+statement ok
+create table f2(a primary key, b, c)
+
+statement ok
+create trigger f2a after insert on f2 begin insert or ignore into f2 values (new.a, 0, 0); end
+
+statement error
+insert or fail into f2 values (2, 2, 3)
+----
+UNIQUE constraint failed: f2.a
+
+query rowsort
+select * from f2
+----
+2,2,3
+
+statement ok
+create trigger f2bad after update on f2 begin select nosuch.x; end
+
+statement error
+update f2 set b = 1 where 0
+----
+no such column: nosuch.x
+
+statement ok
+create trigger f2badd after delete on f2 begin select nosuch.y; end
+
+statement error
+delete from f2 where 0 and 1
+----
+no such column: nosuch.y

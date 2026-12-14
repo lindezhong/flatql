@@ -111,6 +111,10 @@ local function collect(session, schema, def)
   local dbs = session.dbs
   local lname = lower(def.name)
   local out = {}
+  local tdef = def
+  if def.view then
+    tdef = planner.view_def(session, schema, def) -- NEW and OLD are rows of its query
+  end
   local function scan(cat, sc, db, check)
     local rows = cat.rows.tables
     for k = #rows, 1, -1 do
@@ -118,7 +122,7 @@ local function collect(session, schema, def)
       if row[1] == sc and row[3] == "trigger" then
         local s = parse(row)
         if check(s) then
-          out[#out + 1] = program(row, def, db)
+          out[#out + 1] = program(row, tdef, db)
         end
       end
     end
@@ -163,18 +167,34 @@ function M.of(session, schema, def)
   return list or nil
 end
 
----The triggers of a table for an event, split by timing: before, after (each nil when
----none). For UPDATE, cids: the columns the statement sets (UPDATE OF fires for those).
+-- A trigger that fires planned once while its program is (M.of's cache: the catalog's
+-- generation), before the statement writes a row: SQLite compiles the programs with the
+-- statement, so their errors come first (no such column: new.x).
+local function checked(session, tr)
+  if not tr.checked then
+    require("flatql.alter").check_trigger(session, tr.def, {
+      event = tr.event,
+      when = tr.when and copy(tr.when),
+      body = copy(tr.body),
+    })
+    tr.checked = true
+  end
+end
+
+---The triggers of a table for an event, split by timing: before, after, instead (a view's;
+---each nil when none). For UPDATE, cids: the columns the statement sets (UPDATE OF fires
+---for those).
+---@param session table
 ---@param list table[]? M.of's
 ---@param event string
 ---@param def table
 ---@param cids integer[]?
----@return table[]?, table[]?
-function M.select(list, event, def, cids)
+---@return table[]?, table[]?, table[]?
+function M.select(session, list, event, def, cids)
   if not list then
-    return nil, nil
+    return nil, nil, nil
   end
-  local before, after
+  local before, after, instead
   for _, tr in ipairs(list) do
     local fires = tr.event == event
     if fires and tr.columns and cids then
@@ -192,9 +212,17 @@ function M.select(list, event, def, cids)
     elseif fires and tr.timing == "after" then
       after = after or {}
       after[#after + 1] = tr
+    elseif fires then
+      instead = instead or {}
+      instead[#instead + 1] = tr
     end
   end
-  return before, after
+  for _, l in ipairs({ before or false, after or false, instead or false }) do
+    for _, tr in ipairs(l or {}) do
+      checked(session, tr)
+    end
+  end
+  return before, after, instead
 end
 
 -- The statements of a program under the firing statement's conflict algorithm, which

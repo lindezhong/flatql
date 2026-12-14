@@ -1,0 +1,65 @@
+# Imported once from SQLite 3.54.1, test/trigger7.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 7).
+
+statement ok
+CREATE TABLE t1(x, y)
+
+statement error
+CREATE TEMP TRIGGER main.r1 AFTER INSERT ON t1 BEGIN
+      SELECT 'no nothing';
+    END
+----
+temporary trigger may not have qualified name
+
+statement error
+CREATE TRIGGER not_a_db.r1 AFTER INSERT ON t1 BEGIN
+      SELECT 'no nothing';
+    END
+----
+unknown database not_a_db
+
+statement ok
+CREATE TABLE t2(x,y,z)
+
+statement ok
+CREATE TRIGGER t2r1 AFTER INSERT ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r2 BEFORE INSERT ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r3 AFTER UPDATE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r4 BEFORE UPDATE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r5 AFTER DELETE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r6 BEFORE DELETE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r7 AFTER INSERT ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r8 BEFORE INSERT ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r9 AFTER UPDATE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r10 BEFORE UPDATE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r11 AFTER DELETE ON t2 BEGIN SELECT 1; END
+
+statement ok
+CREATE TRIGGER t2r12 BEFORE DELETE ON t2 BEGIN SELECT 1; END
+
+statement ok
+DROP TRIGGER t2r6

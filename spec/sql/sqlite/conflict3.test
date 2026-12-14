@@ -656,16 +656,12 @@ SELECT * FROM t2
 112,'112'
 
 reset
-# PRAGMA recursive_triggers: not supported
-skipif flatql
 statement ok
 PRAGMA recursive_triggers = true
 
 statement ok
 CREATE TABLE t0 (c0 UNIQUE, c1 UNIQUE)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr0 AFTER DELETE ON t0 BEGIN
   DELETE FROM t0;
@@ -677,15 +673,11 @@ INSERT INTO t0 VALUES(1, NULL)
 statement ok
 INSERT INTO t0 VALUES(0, NULL)
 
-# the trigger on t0 above (triggers: not supported)
-skipif flatql
 statement error
 UPDATE OR REPLACE t0 SET c1 = 1;
 ----
 constraint failed
 
-# the trigger on t0 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t0
 ----
@@ -697,32 +689,27 @@ skipif flatql
 statement ok
 CREATE TABLE t2 (a PRIMARY KEY, b UNIQUE, c UNIQUE) WITHOUT ROWID
 
-# triggers: not supported
-skipif flatql
+# the same table with a rowid
+onlyif flatql
+statement ok
+CREATE TABLE t2 (a PRIMARY KEY, b UNIQUE, c UNIQUE)
+
 statement ok
 CREATE TRIGGER tr3 AFTER DELETE ON t2 BEGIN
   DELETE FROM t2;
 END
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 statement ok
 INSERT INTO t2 VALUES(1, 1, 1)
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 statement ok
 INSERT INTO t2 VALUES(2, 2, 2)
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 statement error
 UPDATE OR REPLACE t2 SET c = 0;
 ----
 constraint failed
 
-# the trigger on t2 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t2
 ----
@@ -741,15 +728,11 @@ CREATE INDEX i1 ON t1(a)
 statement ok
 INSERT INTO t1 VALUES(1, 2)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tb BEFORE UPDATE ON t1 BEGIN
   DELETE FROM t1;
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER ta AFTER UPDATE ON t1 BEGIN
   INSERT INTO log VALUES('fired!');
@@ -758,8 +741,6 @@ END
 statement ok
 UPDATE t1 SET b=3
 
-# the trigger on t1 above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

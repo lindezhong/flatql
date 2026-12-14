@@ -32,27 +32,19 @@ CREATE VIEW v1 AS SELECT a,b FROM t1
 statement ok
 CREATE TABLE log(op, a)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER v1del INSTEAD OF DELETE ON v1 BEGIN
   INSERT INTO log VALUES('delete', old.a);
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER v1upd INSTEAD OF UPDATE ON v1 BEGIN
   INSERT INTO log VALUES('update', old.a);
 END
 
-# the trigger on v1 above (triggers: not supported)
-skipif flatql
 statement ok
 DELETE FROM v1 ORDER BY a LIMIT 3
 
-# the trigger on v1 above writes log (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -63,13 +55,9 @@ SELECT * FROM log
 statement ok
 DELETE FROM log
 
-# the trigger on v1 above (triggers: not supported)
-skipif flatql
 statement ok
 DELETE FROM v1 ORDER BY b LIMIT 3
 
-# the trigger on v1 above writes log (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -80,13 +68,9 @@ SELECT * FROM log
 statement ok
 DELETE FROM log
 
-# the trigger on v1 above (triggers: not supported)
-skipif flatql
 statement ok
 UPDATE v1 SET b = 555 ORDER BY a LIMIT 3
 
-# the trigger on v1 above writes log (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -97,13 +81,9 @@ SELECT * FROM log
 statement ok
 DELETE FROM log
 
-# the trigger on v1 above (triggers: not supported)
-skipif flatql
 statement ok
 UPDATE v1 SET b = 555 ORDER BY b LIMIT 3
 
-# the trigger on v1 above writes log (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM log
 ----
@@ -426,15 +406,11 @@ ROLLBACK
 statement ok
 CREATE VIEW "v w" AS SELECT * FROM "x y"
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr1 INSTEAD OF DELETE ON "v w" BEGIN
   SELECT log(old."a b", old."c d");
 END
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER tr2 INSTEAD OF UPDATE ON "v w" BEGIN
   SELECT log(new."a b", new."c d");

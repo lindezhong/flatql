@@ -23,8 +23,6 @@ CREATE TABLE v(x INTEGER)
 statement ok
 CREATE TABLE hist(x INTEGER PRIMARY KEY, cnt INTEGER)
 
-# triggers: not supported
-skipif flatql
 statement ok
 CREATE TRIGGER vt AFTER INSERT ON v BEGIN
   INSERT INTO hist VALUES(new.x, 1) ON CONFLICT(x) DO
@@ -34,8 +32,6 @@ END
 statement ok
 INSERT INTO v VALUES(1), (4), (1), (5), (5), (8), (9), (1)
 
-# the trigger above (triggers: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM hist
 ----
