@@ -25,7 +25,7 @@ the same commit as the data files.
 | Table | Like SQLite's | Columns |
 |---|---|---|
 | `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table` or `view`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`) |
-| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`) |
+| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), `cid` (the column a column's CHECK is written on, NULL for a table's: `DROP COLUMN` drops it), in the order declared |
@@ -42,7 +42,9 @@ CONFLICT`, a partial or expression index, or a CHECK written on a column. Earlie
 versions' databases open in 0.4.0 as they are. `columns.type_extension` came in 0.5.0 the
 same way: 0.4.0 opens a database that 0.5.0 wrote unless a column has a data type from an
 extension or an index is of an extension's index type (`the type of index at is hash or
-ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is.
+ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is. `columns.generated`
+and `generated_kind` came in 0.6.0 the same way: 0.5.1 refuses a database with a
+generated column.
 
 ### `flatql.settings`
 
@@ -194,4 +196,5 @@ and the path from it to the code's version.
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
 are `PRAGMA table_list` and `PRAGMA database_list` (`PRAGMA main.table_list`: one
 database's). `PRAGMA table_info(t)` gives SQLite's columns (`cid`, `name`, `type`,
-`notnull`, `dflt_value`, `pk`) for a table or a view.
+`notnull`, `dflt_value`, `pk`) for a table or a view; `PRAGMA table_xinfo(t)` also
+`hidden` and the generated columns.

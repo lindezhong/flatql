@@ -391,6 +391,14 @@ function M.validate(self, sql)
     if not conflict_ok(row[11]) then
       fail("columns", row, "the notnull_conflict of column %s is one of %s", row[4], ALGORITHMS)
     end
+    local gen = row[13] ~= nil and row[13] ~= NULL
+    if gen and not pcall(parser.parse, "SELECT " .. tostring(row[13])) then
+      fail("columns", row, "the generated column %s's expression does not parse", row[4])
+    elseif gen and row[14] ~= "virtual" and row[14] ~= "stored" then
+      fail("columns", row, "the generated_kind of column %s is virtual or stored", row[4])
+    elseif not gen and row[14] ~= nil and row[14] ~= NULL then
+      fail("columns", row, "column %s has a generated_kind without generated", row[4])
+    end
   end
   for key, t in pairs(tables) do
     table.sort(t.cids)
@@ -863,6 +871,14 @@ local function load(self, sc, name, def)
       def = def,
       options = options,
       default = default,
+      fill = function(d, rows) -- generated columns (storage's fill)
+        local gen = planner.generated({ realm = self.realm }, d)
+        if gen then
+          for _, row in ipairs(rows) do
+            gen(row)
+          end
+        end
+      end,
     }
     -- Values only, until a write needs the CST (Dbs:materialize).
     local st = storage.load_fast(text, assert(self.realm:format(f.ext)), load_opts)

@@ -59,6 +59,10 @@ unless the [Status](#status) table says so.
 | `cache_size` and LRU: estimated weights, the CST then the rows let go (`databases.lua`) | P3c | done |
 | Benchmarks of data types, index types and the cache; 0.5.0 tagged | P3c | done |
 | Joins in parentheses (`FROM (a JOIN b)`, SQLite's SF_NestedFrom), bitwise operators (`types.bitwise`, 64-bit, exact halves); `UNSUPPORTED` without phases | 0.5.1 | done |
+| Generated columns (VIRTUAL out of the file, STORED computed again on reading), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 | done |
+| Triggers (BEFORE / AFTER / INSTEAD OF, `RAISE`) | 0.6.0 | planned |
+| Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default) | 0.6.0 | planned |
+| Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 | planned |
 
 ## Overview
 
@@ -315,6 +319,17 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
 - CHECK constraints are compiled once per definition (`planner.checks`, a function of the
   new row) and run after NOT NULL, before the UNIQUE keys; `date('now')` and the like
   raise there through the function context's `not_pure` (`sqlite3NotPureFunc`).
+- Generated columns (`columns.generated`, `generated_kind`) are compiled once per
+  definition too (`planner.generated`: in their dependencies' order, a loop an error) and
+  computed into the row after its values are stored, before `admit`; the row holds them
+  like any column, so queries, indexes and CHECKs need nothing else. Storage leaves a
+  VIRTUAL one out of the file (`column_names`, `sync`, `text`) and calls the load
+  options' `fill` after reading (after a CST store's `orig` copies, so a STORED value
+  edited by hand differs from `orig` and is written back at the next sync). ALTER's
+  checks of texts (`texts_of`) include their expressions.
+- `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and
+  types (`executor.as_select`), then inserts its rows; `SET (a, b) = (SELECT ...)` is a
+  `select_column` per column sharing one subquery, run once per row.
 
 DML changes the tables in memory and pushes an undo for each change on the session's
 journal (`txn.lua`): a failed statement undoes back to where it began, a failed

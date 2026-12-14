@@ -240,6 +240,15 @@ local function check_columns(columns, def, file)
         )
       end
       local col = def.columns[def.by_name[lower(key)]]
+      if col.virtual then
+        E.raise_at(
+          "CORRUPT",
+          { file = file },
+          "the data has a column %q, which is a VIRTUAL generated column of %s",
+          key,
+          def.name
+        )
+      end
       if col.name ~= key then
         E.raise_at(
           "CORRUPT",
@@ -286,6 +295,9 @@ local function convert(columns, raws, fmt, opts, where)
       local v = raw[col.name]
       if v == nil then
         v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
+      elseif col.generated then
+        -- STORED: what the file has, computed again by opts.fill (the expression wins).
+        v = v ~= NULL and T.coerce(v, col.affinity) or NULL
       elseif v ~= NULL then
         local aff = col.affinity
         local c
@@ -322,6 +334,14 @@ local function convert(columns, raws, fmt, opts, where)
   return def, rows
 end
 
+-- A declared table's generated columns computed in its rows (opts.fill: the planner's,
+-- given by databases), after the values read from the file were kept.
+local function fill(opts, def, rows)
+  if opts.fill and def and def.has_generated then
+    opts.fill(def, rows)
+  end
+end
+
 -- A table of a format without a CST (rewrite, readonly): its values, by decode. An error
 -- names the file (decode does not say where).
 local function load_values(text, fmt, opts)
@@ -352,6 +372,7 @@ local function load_values(text, fmt, opts)
       E.raise_at("CORRUPT", { file = file }, f, ...)
     end
   end)
+  fill(opts, def, rows)
   return { def = def, rows = rows, fmt = fmt, file = file }
 end
 
@@ -403,6 +424,7 @@ function M.load(text, fmt, opts)
     end
     store.orig[rec] = copy
   end
+  fill(opts, def, rows)
   return store
 end
 
@@ -439,6 +461,7 @@ function M.load_fast(text, fmt, opts)
     local def, rows = convert(t.columns, t.rows, fmt, opts, function()
       return fail
     end)
+    fill(opts, def, rows)
     return {
       def = def,
       rows = rows,
@@ -495,12 +518,33 @@ function M.empty(fmt, def, opts)
   }
 end
 
+---The columns a table's file has: every column but a VIRTUAL generated one.
 function M.column_names(def)
   local names = {}
-  for i, c in ipairs(def.columns) do
-    names[i] = c.name
+  for _, c in ipairs(def.columns) do
+    if not c.virtual then
+      names[#names + 1] = c.name
+    end
   end
   return names
+end
+
+-- A table's rows as its file has them (no VIRTUAL generated column).
+local function file_rows(def, rows)
+  if not def.has_virtual then
+    return rows
+  end
+  local out = {}
+  for i, row in ipairs(rows) do
+    local r = {}
+    for cid, c in ipairs(def.columns) do
+      if not c.virtual then
+        r[#r + 1] = row[cid]
+      end
+    end
+    out[i] = r
+  end
+  return out
 end
 
 ---A row of a store was replaced by another (an UPDATE): the new one stands for its record.
@@ -607,14 +651,17 @@ function M.sync(store, keep)
       changed = true
     end
   end
-  local names = M.column_names(def)
+  local names = {}
+  for cid, col in ipairs(def.columns) do
+    names[cid] = col.name
+  end
   for _, row in ipairs(rows) do
     local rec = store.recof[row]
     if rec then
       local orig = store.orig[rec]
       for cid, col in ipairs(def.columns) do
         local v = row[cid]
-        if not same(orig[cid], v) then
+        if not col.virtual and not same(orig[cid], v) then
           local f = rec.by_name[col.name]
           if f then
             local lit = literal(store, v, f.value)
@@ -630,7 +677,7 @@ function M.sync(store, keep)
     else
       local lits, keys = {}, names
       for cid, col in ipairs(def.columns) do
-        if col.omit_null and row[cid] == NULL then
+        if col.virtual or (col.omit_null and row[cid] == NULL) then
           keys = keys == names and { unpack(names, 1, cid - 1) } or keys
         else
           lits[#lits + 1] = literal(store, row[cid])
@@ -813,7 +860,7 @@ function M.text(store)
     end
     return fmt.encode(
       M.column_names(store.def),
-      rows,
+      file_rows(store.def, rows),
       { file = store.file, options = M.options(fmt, store.def.format_options, true) }
     )
   end

@@ -13,6 +13,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
   | CHECK (expr)
 ) [STRICT] [USING format] [WITH (option = value, ...)]
+CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
 
 DROP TABLE [IF EXISTS] [db.]name
 
@@ -49,7 +50,8 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 [WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
-  SET column = expr, ... [FROM tables] [WHERE ...] [RETURNING columns]
+  SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ...
+  [FROM tables] [WHERE ...] [RETURNING columns]
   [ORDER BY ...] [LIMIT n [OFFSET m]]
 
 [WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
@@ -93,8 +95,9 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT]`, `NOT NULL
 [ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg]`, `CHECK (expr)`, `DEFAULT value |
-(expr)`, `COLLATE name`, each after an optional `CONSTRAINT name`; `alg` is `ROLLBACK`,
-`ABORT`, `FAIL`, `IGNORE` or `REPLACE` ([Conflicts](#conflicts-and-upsert)).
+(expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED]` ([generated
+columns](#generated-columns)), each after an optional `CONSTRAINT name`; `alg` is
+`ROLLBACK`, `ABORT`, `FAIL`, `IGNORE` or `REPLACE` ([Conflicts](#conflicts-and-upsert)).
 Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
 one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
 `conflicting ON CONFLICT clauses specified`).
@@ -154,6 +157,36 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
 - Unqualified names in a view are tables of the view's own database, whatever `USE` made
   current; a view may not name tables of another one (`view v cannot reference objects
   in database sales`) unless it is `TEMP`, or the `flatql` database.
+
+### Generated columns
+
+A column `AS (expr)` holds what the expression gives for its row, computed when the row
+is written; `INSERT` and `UPDATE` cannot set it (`cannot UPDATE generated column "b"`), an
+`INSERT` without a column list gives values to the other columns only. As in SQLite, it
+may use the row's columns (and other generated columns, without a loop), not
+subqueries, parameters or non-deterministic functions; it cannot be in the `PRIMARY
+KEY` nor have a `DEFAULT`, and a table needs one column that is not generated. Queries,
+indexes and `CHECK`s use it as any column.
+
+```sql
+CREATE TABLE items (price REAL, qty INTEGER,
+  total REAL AS (price * qty) STORED,   -- in the file, for other programs to read
+  label AS (qty || ' x ' || price));    -- VIRTUAL: not in the file
+```
+
+- `VIRTUAL` (the default) is not in the file: it is computed when the table is read. A
+  file that has a key of that name is `CORRUPT`.
+- `STORED` is in the file, but read it is computed again: the expression wins over a
+  value edited by hand, which the table's next commit writes back.
+- `ALTER TABLE ADD COLUMN` adds a `STORED` one to an empty table only (`cannot add a
+  STORED column`), as SQLite; `DROP COLUMN` of a column one uses fails, `RENAME COLUMN`
+  rewrites its expression. `PRAGMA table_xinfo` shows them (`hidden` 2 for `VIRTUAL`, 3
+  for `STORED`); `PRAGMA table_info` does not.
+
+`CREATE TABLE t AS SELECT ...` makes a table of the query's columns and rows. A column
+is named as the query names it (a repeated name gets `:1`, `:2`, as in SQLite) and has
+the declared type of the column it comes from, else its expression's affinity's
+(`NUMERIC`, `TEXT`, `JSON`; none for others), with no constraint.
 
 ### CHECK constraints
 
@@ -597,13 +630,16 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
-  `sqlite_schema`. `PRAGMA` has `table_info`, `table_list` and `database_list` (giving
-  flatql's own columns: [Metadata](metadata.md)), `busy_timeout`, `cache_size` (KiB,
+  `sqlite_schema`. `PRAGMA` has `table_info`, `table_xinfo`, `table_list` and
+  `database_list` (the last two giving flatql's own columns: [Metadata](metadata.md)),
+  `busy_timeout`, `cache_size` (KiB,
   [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys` (always
   0), `isolation_level` ([Transactions and
   concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
   ([Extensions](extensions.md#backups)); any other `PRAGMA`
   fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
+- **A STORED generated column** read from a file is computed again, the expression
+  winning over the file's value (SQLite trusts what its file has).
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
 - **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
@@ -614,7 +650,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Triggers, foreign keys, `WITHIN GROUP`, `SET (a, b) = (...)`, table-valued functions,
-generated columns, `WITHOUT ROWID`, `CREATE TABLE ... AS SELECT`, virtual tables,
-`ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`triggers is not
-supported`).
+Triggers, foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual
+tables, `ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`triggers
+is not supported`).

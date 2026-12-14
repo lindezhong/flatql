@@ -256,6 +256,7 @@ function COLUMNS.insert(cx, row)
       default_sql = dflt,
       collate = text(row[9]),
       notnull_conflict = text(row[11]) and lower(text(row[11])),
+      generated = text(row[13]) and { sql = text(row[13]), stored = row[14] == "stored" },
     },
     primary_key = (tonumber(row[8]) or 0) > 0,
     unique = {},
@@ -283,6 +284,8 @@ function COLUMNS.update(cx, old, new, diff)
     refuse("columns", "the autoincrement of %s cannot be changed", old[2])
   elseif diff[12] then
     refuse("columns", "the type_extension of column %s follows its type", old[4])
+  elseif diff[13] or diff[14] then
+    refuse("columns", "the generated expression of column %s cannot be changed", old[4])
   end
   if diff[4] then
     if type(new[4]) ~= "string" then

@@ -995,7 +995,7 @@ local function call(e, cx)
   end
   if cx.check or cx.index_in then
     -- sqlite3NotPureFunc: the current time where a result must not change.
-    local where = cx.check and "a CHECK constraint" or "an index"
+    local where = cx.check and "a CHECK constraint" or cx.gen_where or "an index"
     ctx.not_pure = function()
       E.raise("ERROR", "non-deterministic use of %s() in %s", lower(e.name), where)
     end
@@ -1250,6 +1250,42 @@ function subquery(e, cx)
   }
 end
 
+-- Column index of a subquery assigned to several columns (SET (a, b) = (SELECT ...),
+-- TK_SELECT_COLUMN, expr.c:5935): the subquery's first row, NULLs without one, computed
+-- once per row however many columns read it.
+local function select_column(e, cx)
+  cx.row_subqueries = cx.row_subqueries or {}
+  local sq = cx.row_subqueries[e.sub]
+  if not sq then
+    local plan = M.select(cx.session, e.sub.select, cx.param, cx)
+    if #plan.names ~= e.size then
+      E.raise("ERROR", "%d columns assigned %d values", e.size, #plan.names)
+    end
+    local get = for_row(cx, rows_of(cx, plan, 1))
+    local session = cx.session
+    local last, at, values
+    sq = {
+      plan = plan,
+      get = function(row)
+        if row ~= last or row == nil or at ~= session.runs then
+          last, at = row, session.runs
+          values = get(row)[1] or false
+        end
+        return values
+      end,
+    }
+    cx.row_subqueries[e.sub] = sq
+  end
+  local get, k = sq.get, e.index
+  return {
+    f = function(row)
+      local r = get(row)
+      return r and r[k] or NULL
+    end,
+    aff = sq.plan.last[k].aff,
+  }
+end
+
 -- EXISTS (SELECT ...): 1 when it has a row, else 0.
 function exists(e, cx)
   local plan = M.select(cx.session, e.select, cx.param, cx)
@@ -1423,6 +1459,8 @@ function compile(e, cx)
     return colref(e.scope or cx.scopes[e.src or 1], e.cid, cx, e.env)
   elseif k == "subquery" then
     return subquery(e, cx)
+  elseif k == "select_column" then
+    return select_column(e, cx)
   elseif k == "exists" then
     return exists(e, cx)
   elseif k == "unary" then
@@ -1739,24 +1777,132 @@ end
 
 ---An index's expression or WHERE (text, or parsed) compiled over a row of its table
 ---(build.c sqlite3CreateIndex, resolve.c NC_IdxExpr / NC_PartIdx): what = "expr" or
----"where". Raises what SQLite does of a subquery, a parameter, a non-deterministic
----function, an aggregate or a window function there.
+---"where"; or a generated column's ("generated", NC_GenCol). Raises what SQLite does of
+---a subquery, a parameter, a non-deterministic function, an aggregate or a window
+---function there.
 ---@param session table { realm }
 ---@param def table
 ---@param e table|string
----@param what "expr"|"where"
+---@param what "expr"|"where"|"generated"
 ---@return table compiled { f, coll, ... }
 function M.index_expr(session, def, e, what)
   if type(e) == "string" then
     e = require("flatql.parser").parse("SELECT " .. e)[1].columns[1].expr
   end
-  local where = what == "expr" and "index expressions" or "partial index WHERE clauses"
+  local where = what == "expr" and "index expressions"
+    or what == "generated" and "generated columns"
+    or "partial index WHERE clauses"
   check_allowed(e, where)
   local cx = M.context(session, { def = def, schema = def.schema }, function()
     return NULL
   end)
   cx.index_in = where
+  cx.gen_where = what == "generated" and "a generated column" or nil
   return compile(e, cx)
+end
+
+-- The columns a parsed expression names (unqualified or of any table: an expression of a
+-- table's own row).
+local function names_in(e, out)
+  if type(e) ~= "table" then
+    return out
+  end
+  if e.kind == "column" then
+    out[lower(e.name)] = true
+  end
+  for _, v in pairs(e) do
+    if type(v) == "table" and getmetatable(v) == nil then
+      names_in(v, out)
+    end
+  end
+  return out
+end
+
+---A table's generated columns, compiled once per definition: a function computing them in
+---a row in place, each after the generated columns it reads (insert.c
+---sqlite3ComputeGeneratedColumns), its value stored as its column's type; nil without
+---any. Raises on a loop (`generated column loop on "c"`) or an expression a generated
+---column may not hold (resolve.c NC_GenCol: subqueries, parameters, non-deterministic
+---functions).
+---@param session table { realm }
+---@param def table
+---@return (fun(row: table))?
+function M.generated(session, def)
+  if def.gen_fn ~= nil then
+    return def.gen_fn or nil
+  end
+  local parser = require("flatql.parser")
+  local exprs, order, state = {}, {}, {}
+  for cid, col in ipairs(def.columns) do
+    if col.generated then
+      exprs[cid] = parser.parse("SELECT " .. col.generated.sql)[1].columns[1].expr
+    end
+  end
+  local function visit(cid)
+    if state[cid] == "done" then
+      return
+    end
+    state[cid] = "busy"
+    for name in pairs(names_in(exprs[cid], {})) do
+      local other = def.by_name[name]
+      if other and state[other] == "busy" then
+        -- The column reading one being computed (expr.c:4857)
+        E.raise("ERROR", 'generated column loop on "%s"', def.columns[cid].name)
+      elseif other and exprs[other] then
+        visit(other)
+      end
+    end
+    state[cid] = "done"
+    order[#order + 1] = cid
+  end
+  for cid = 1, #def.columns do
+    if exprs[cid] then
+      visit(cid)
+    end
+  end
+  local fns = {}
+  for k, cid in ipairs(order) do
+    check_allowed(exprs[cid], "generated columns")
+    local cx = M.context(session, { def = def, schema = def.schema }, function()
+      return NULL
+    end)
+    cx.index_in, cx.gen_where = "generated columns", "a generated column"
+    fns[k] = compile(exprs[cid], cx).f
+  end
+  local fn = false ---@type (fun(row: table))|false
+  if #order > 0 then
+    local n = #order
+    -- A value as its column stores it (executor's store_value: STRICT, a data type's
+    -- input), else MISMATCH.
+    local function stored(cid, v)
+      local col = def.columns[cid]
+      local c = T.coerce(v, col.affinity)
+      local xt = col.xtype
+      if c ~= nil and xt and xt.input then
+        local ok, x = pcall(xt.input, c)
+        c = ok and x or nil
+      end
+      if c == nil then
+        E.raise(
+          "MISMATCH",
+          "cannot store %s value in %s column %s.%s",
+          T.typeof(v):upper(),
+          col.type or col.affinity,
+          def.name,
+          col.name
+        )
+      end
+      return c
+    end
+    fn = function(row)
+      for k = 1, n do
+        local cid = order[k]
+        row[cid] = stored(cid, fns[k](row))
+      end
+    end
+  end
+  def.gen_fn = fn
+  return fn or nil
 end
 
 ---A table's CHECK constraints, compiled once per definition: a function raising

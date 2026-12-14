@@ -1,0 +1,204 @@
+# Generated columns (build.c sqlite3AddGenerated, insert.c sqlite3ComputeGeneratedColumns),
+# CREATE TABLE ... AS SELECT and UPDATE ... SET (a, b) = (...).
+
+statement ok
+create table t(a integer, b integer as (a * 2) stored, c generated always as (a + 1) virtual unique, d as (c * 10))
+
+statement ok
+insert into t(a) values (1), (5)
+
+query rowsort
+select * from t
+----
+1,2,2,20
+5,10,6,60
+
+statement ok
+insert into t values (7)
+
+statement error
+insert into t(b) values (1)
+----
+cannot INSERT into generated column "b"
+
+statement error
+update t set b = 1
+----
+cannot UPDATE generated column "b"
+
+statement ok
+update t set a = a + 100 where a = 1
+
+query rowsort
+select * from t
+----
+101,202,102,1020
+5,10,6,60
+7,14,8,80
+
+query
+select a from t where c = 6
+----
+5
+
+statement error
+insert into t(a) values (5)
+----
+UNIQUE constraint failed: t.c
+
+statement ok
+insert into t(a) values (101) on conflict(c) do update set a = excluded.a + 1000
+
+query rowsort
+select * from t
+----
+1101,2202,1102,11020
+5,10,6,60
+7,14,8,80
+
+query
+pragma table_xinfo(t)
+----
+0,'a','INTEGER',0,NULL,0,0
+1,'b','INTEGER',0,NULL,0,3
+2,'c','',0,NULL,0,2
+3,'d','',0,NULL,0,2
+
+statement error
+create table x(a, b as (b2), b2 as (b))
+----
+generated column loop on "b2"
+
+statement error
+create table x(a, b as (random()))
+----
+non-deterministic functions prohibited in generated columns
+
+statement error
+create table x(a, b as ((select 1)))
+----
+subqueries prohibited in generated columns
+
+statement error
+create table x(a, b as (a) default 3)
+----
+cannot use DEFAULT on a generated column
+
+statement error
+create table x(a, b as (a), primary key (b))
+----
+generated columns cannot be part of the PRIMARY KEY
+
+statement error
+create table x(b as (1))
+----
+must have at least one non-generated column
+
+statement ok
+create table v(a text, n integer as (length(a)))
+
+statement ok
+insert into v(a) values ('abc'), (NULL)
+
+query rowsort
+select * from v
+----
+'abc',3
+NULL,NULL
+
+statement ok
+alter table v add column m as (n * 2)
+
+query rowsort
+select * from v
+----
+'abc',3,6
+NULL,NULL,NULL
+
+statement error
+alter table v add column s as (n) stored
+----
+cannot add a STORED column
+
+statement error
+alter table v drop column a
+----
+error in table v after drop column: must have at least one non-generated column
+
+statement ok
+alter table v rename column a to z
+
+query rowsort
+select z, n, m from v
+----
+'abc',3,6
+NULL,NULL,NULL
+
+# CREATE TABLE ... AS SELECT
+statement ok
+create table s as select a, c, a * 2, 'x' as k from t
+
+query rowsort
+select * from s
+----
+1101,1102,2202,'x'
+5,6,10,'x'
+7,8,14,'x'
+
+statement ok
+create table s2 as select 1 as n union all select 2
+
+query
+select n from s2 order by n
+----
+1
+2
+
+statement error
+create table s as select 1
+----
+table s already exists
+
+statement ok
+create table if not exists s as select 1
+
+# UPDATE ... SET (a, b) = (...)
+statement ok
+create table p(a, b, c)
+
+statement ok
+insert into p values (1, 2, 3), (4, 5, 6)
+
+statement ok
+update p set (b, c) = (c, b) where a = 1
+
+query rowsort
+select * from p
+----
+1,3,2
+4,5,6
+
+statement ok
+create table q(x, y)
+
+statement ok
+insert into q values (1, 'one'), (4, 'four')
+
+statement ok
+update p set (b, c) = (select y, x * 10 from q where q.x = p.a)
+
+query rowsort
+select * from p
+----
+1,'one',10
+4,'four',40
+
+statement error
+update p set (a, b) = (1, 2, 3)
+----
+2 columns assigned 3 values
+
+statement error
+update p set (a, b) = (select 1)
+----
+2 columns assigned 1 values

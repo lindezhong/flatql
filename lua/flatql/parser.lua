@@ -25,9 +25,10 @@
 --     returning: result columns as a SELECT's; from, order_by, limit, offset: as a
 --     SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
---     unique, checks, using?, with }
+--     unique, checks, using?, with, as_select? (CREATE TABLE ... AS SELECT: no columns) }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
---                 default_sql?, collate? };  pk: { order = "ASC"|"DESC"|nil }
+--                 default_sql?, collate?, generated? { expr, sql, stored } };
+--                 pk: { order = "ASC"|"DESC"|nil }
 --       primary_key / unique[i]: { columns = { { name, desc, collate } } }
 --       checks[i]: { expr, sql (its text), name? } (column and table CHECKs in order)
 --   { kind = "drop_table", schema?, name, if_exists }
@@ -1043,16 +1044,36 @@ function M.parse(sql, file)
     syntax(t)
   end
 
-  -- SET column = expr, ... (UPDATE and an upsert's DO UPDATE).
+  -- SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ... (UPDATE and an
+  -- upsert's DO UPDATE).
   local function set_list()
     local set = {}
     repeat
-      if is_op("(") then
-        unsupported(peek(), "SET (columns) = (values)")
+      if accept_op("(") then
+        -- (a, b) = (x, y) | (SELECT ...): a column each (expr.c:2235
+        -- sqlite3ExprListAppendVector); a subquery's size is checked when planned.
+        local columns = {}
+        repeat
+          columns[#columns + 1] = name(true)
+        until not accept_op(",")
+        expect_op(")")
+        expect_op("=")
+        local t = peek()
+        local e = parse_expr()
+        local n = e.kind == "vector" and #e.list or 1
+        if e.kind ~= "subquery" and n ~= #columns then
+          fail_at(t, "ERROR", "%d columns assigned %d values", #columns, n)
+        end
+        for k, column in ipairs(columns) do
+          local x = e.kind == "vector" and e.list[k]
+            or { kind = "select_column", sub = e, index = k, size = #columns }
+          set[#set + 1] = { column = column, expr = x }
+        end
+      else
+        local column = name(true)
+        expect_op("=")
+        set[#set + 1] = { column = column, expr = parse_expr() }
       end
-      local column = name(true)
-      expect_op("=")
-      set[#set + 1] = { column = column, expr = parse_expr() }
     until not accept_op(",")
     return set
   end
@@ -1296,6 +1317,8 @@ function M.parse(sql, file)
         expect_kw("KEY")
         if c.pk or s.primary_key then
           fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
+        elseif c.generated then
+          fail_at(t, "ERROR", "generated columns cannot be part of the PRIMARY KEY")
         end
         c.pk = {}
         if accept_kw("ASC") then
@@ -1315,6 +1338,9 @@ function M.parse(sql, file)
         c.unique = true
         s.unique[#s.unique + 1] = { columns = { { name = c.name } }, conflict = conflict_clause() }
       elseif accept_kw("DEFAULT") then
+        if c.generated then
+          fail_at(t, "ERROR", "cannot use DEFAULT on a generated column")
+        end
         local from = peek()
         if accept_op("(") then
           c.default = parse_expr()
@@ -1347,7 +1373,32 @@ function M.parse(sql, file)
       elseif is_kw("REFERENCES") then
         unsupported(t, "foreign keys")
       elseif is_kw("GENERATED") or is_kw("AS") then
-        unsupported(t, "generated columns")
+        -- [GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED] (parse.y generated, build.c:2075
+        -- sqlite3AddGenerated)
+        if accept_kw("GENERATED") then
+          expect_kw("ALWAYS")
+        end
+        expect_kw("AS")
+        if c.default then
+          fail_at(t, "ERROR", "cannot use DEFAULT on a generated column")
+        elseif c.generated then
+          fail_at(t, "ERROR", 'error in generated column "%s"', c.name)
+        end
+        expect_op("(")
+        local from = peek()
+        local e = parse_expr()
+        local text = sql:sub(from.pos, toks[i - 1].stop)
+        expect_op(")")
+        local stored = false
+        if is_name() and peek().value:upper() == "STORED" then
+          i, stored = i + 1, true
+        elseif is_name() and peek().value:upper() == "VIRTUAL" then
+          i = i + 1
+        end
+        c.generated = { expr = e, sql = text, stored = stored }
+        if c.pk then
+          fail_at(t, "ERROR", "generated columns cannot be part of the PRIMARY KEY")
+        end
       else
         break
       end
@@ -1421,6 +1472,7 @@ function M.parse(sql, file)
     return s
   end
 
+  local table_options
   local function parse_create_table(start, temp)
     local s = {
       kind = "create_table",
@@ -1436,8 +1488,14 @@ function M.parse(sql, file)
       s.if_not_exists = true
     end
     s.schema, s.name = qualified()
-    if is_kw("AS") then
-      unsupported(peek(), "CREATE TABLE ... AS SELECT")
+    if not is_op("(") then
+      -- CREATE TABLE t [USING fmt [WITH (...)]] AS SELECT ... (parse.y create_table_args;
+      -- USING and WITH are flatql's, as after a column list)
+      table_options(s)
+      expect_kw("AS")
+      s.as_select = parse_select()
+      s.line, s.col = start.line, start.col
+      return s
     end
     expect_op("(")
     local in_tcons = false
@@ -1474,7 +1532,13 @@ function M.parse(sql, file)
       end
     until not accept_op(",")
     expect_op(")")
-    -- Table options: SQLite's (STRICT, WITHOUT ROWID) and flatql's (USING, WITH).
+    table_options(s)
+    s.line, s.col = start.line, start.col
+    return s
+  end
+
+  -- Table options: SQLite's (STRICT, WITHOUT ROWID) and flatql's (USING, WITH).
+  function table_options(s)
     while true do
       if accept_kw("USING") then
         s.using = name(true)
@@ -1505,8 +1569,6 @@ function M.parse(sql, file)
       end
       accept_op(",")
     end
-    s.line, s.col = start.line, start.col
-    return s
   end
 
   local function parse_create()

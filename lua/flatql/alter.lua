@@ -68,6 +68,12 @@ local function texts_of(session, d, sc, tname)
   local function mine(row)
     return row[1] == sc and lower(row[2]) == lt
   end
+  for _, row in ipairs(d.catalog.rows.columns) do
+    if mine(row) and row[13] ~= nil and row[13] ~= NULL then
+      out[#out + 1] =
+        { kind = "generated", name = tname, t = "columns", row = row, col = 13, text = row[13] }
+    end
+  end
   for _, row in ipairs(d.catalog.rows.constraints) do
     if mine(row) and row[4] == "c" then
       out[#out + 1] =
@@ -124,8 +130,10 @@ local function plan_tree(session, x, def, tree, names)
     end
   elseif x.kind == "check" then
     planner.checks(session, def, { { expr = tree, sql = x.text } })
+  elseif x.kind == "generated" then
+    planner.index_expr(session, def, tree, "generated")
   else
-    planner.index_expr(session, def, tree, x.kind)
+    planner.index_expr(session, def, tree, x.kind --[[@as "expr"|"where"]])
   end
 end
 
@@ -134,7 +142,8 @@ local function plan_text(session, x, def)
   plan_tree(session, x, def, tree, names)
 end
 
-local WHAT = { view = "view", check = "table", where = "index", expr = "index" }
+local WHAT =
+  { view = "view", check = "table", where = "index", expr = "index", generated = "table" }
 
 -- Plan every text again, after the change: the first that fails fails the statement.
 function M.check_texts(session, d, sc, def, after)
@@ -419,7 +428,11 @@ local function add_column(session, s)
     planner.compile(c.default, cx) -- constant, as CREATE TABLE's
   end
   local rows = st and st.rows or {}
-  if #rows > 0 then
+  local gen = c.generated
+  if gen and gen.stored and #rows > 0 then
+    E.raise("ERROR", "cannot add a STORED column") -- alter.c:470
+  end
+  if #rows > 0 and not gen then
     local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
     if c.notnull and null_default then
       E.raise("ERROR", "Cannot add a NOT NULL column with default value NULL")
@@ -444,6 +457,8 @@ local function add_column(session, s)
         false,
         c.notnull_conflict or NULL,
         d.catalog:type_owner(c.type) or NULL,
+        gen and gen.sql or NULL,
+        gen and (gen.stored and "stored" or "virtual") or NULL,
       },
     },
   }
@@ -452,6 +467,7 @@ local function add_column(session, s)
   end
   session.journal:push(d.catalog:insert_rows(add))
   local ndef = assert(d.catalog:def(sc, def.name))
+  local fill = gen and planner.generated(session, ndef)
   if #s.checks > 0 then
     -- Names the table's columns only (SQLite tests the table's schema after the change).
     local ok, err = pcall(planner.checks, session, ndef, s.checks)
@@ -473,7 +489,15 @@ local function add_column(session, s)
     end
     local map = identity(def)
     map[cid + 1] = false
-    local nst = storage.altered(st, ndef, map, value, { op = "add", name = c.name })
+    -- A VIRTUAL generated column is not in the file: its values are computed (a STORED
+    -- one is added to an empty table only).
+    local op = not (gen and not gen.stored) and { op = "add", name = c.name } or nil
+    local nst = storage.altered(st, ndef, map, value, op)
+    if fill then
+      for _, row in ipairs(nst.rows) do
+        fill(row)
+      end
+    end
     -- The rows as they are must pass its CHECKs (no name in the message, as SQLite's).
     local checks = planner.checks(session, ndef)
     if checks then
@@ -557,6 +581,17 @@ local function drop_column(session, s)
     end
   end))
   local ndef = assert(d.catalog:def(sc, def.name))
+  local plain = false
+  for _, c in ipairs(ndef.columns) do
+    plain = plain or not c.generated
+  end
+  if not plain then -- build.c:2911
+    E.raise(
+      "ERROR",
+      "error in table %s after drop column: must have at least one non-generated column",
+      def.name
+    )
+  end
   M.check_texts(session, d, sc, ndef, "drop column")
   if st then
     local map = {}

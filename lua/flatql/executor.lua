@@ -490,6 +490,8 @@ local function plan_upsert(session, s, def, schema, st, param)
         local cid = def.by_name[a.column:lower()]
         if not cid then
           E.raise("ERROR", "no such column: %s", a.column)
+        elseif def.columns[cid].generated then
+          E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
         clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
       end
@@ -588,6 +590,9 @@ local function do_update(w, clause, old, row)
   for _, a in ipairs(clause.sets) do
     new[a.cid] = store_value(def, a.cid, new[a.cid], session)
   end
+  if w.gen then
+    w.gen(new)
+  end
   update_row(w, old, new, "abort")
   return new
 end
@@ -610,6 +615,10 @@ local function insert_values(w, vals)
   end
   for i = 1, ncols do
     row[i] = store_value(def, i, row[i], session)
+  end
+  local gen = w.gen
+  if gen then
+    gen(row)
   end
   local r, a, b = admit(w, row, nil, w.alg, w.upsert)
   local done ---@type table?
@@ -638,13 +647,18 @@ local function run_insert(session, s, param)
       local cid = def.by_name[name:lower()]
       if not cid then
         E.raise("ERROR", "table %s has no column named %s", def.name, name)
+      elseif def.columns[cid].generated then
+        E.raise("ERROR", 'cannot INSERT into generated column "%s"', def.columns[cid].name)
       end
       targets[i] = cid
     end
   else
     for i = 1, ncols do
-      targets[i] = i
+      if not def.columns[i].generated then -- insert.c:1110: the others take the values
+        targets[#targets + 1] = i
+      end
     end
+    ncols = #targets
   end
   local sources
   if s.default_values then
@@ -692,6 +706,7 @@ local function run_insert(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
   w.targets = targets
+  w.gen = def.has_generated and planner.generated(session, def) or nil
   return result(each_row(w, sources, insert_values, ret, out), ret, out)
 end
 
@@ -840,6 +855,9 @@ local function update_values(w, old)
   for _, a in ipairs(sets) do
     new[a.cid] = store_value(def, a.cid, new[a.cid], session)
   end
+  if w.gen then
+    w.gen(new)
+  end
   if update_row(w, old, new, w.alg) then
     changed(w, new)
   end
@@ -853,6 +871,8 @@ local function run_update(session, s, param)
     local cid = def.by_name[a.column:lower()]
     if not cid then
       E.raise("ERROR", "no such column: %s", a.column)
+    elseif def.columns[cid].generated then
+      E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
     end
     sets[i] = { cid = cid }
   end
@@ -881,6 +901,7 @@ local function run_update(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals = sets, vals
+  w.gen = def.has_generated and planner.generated(session, def) or nil
   return result(each_row(w, olds, update_values, ret, out), ret, out)
 end
 
@@ -954,7 +975,37 @@ end
 local create_schema
 local run_create_index, run_drop_index, run_reindex, system_target
 
-local function run_create_table(session, s)
+-- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
+-- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
+-- type of the column it is (flatql's declared types) or its affinity's; and its rows.
+local AS_TYPE = { numeric = "NUMERIC", text = "TEXT", json = "JSON" }
+local function as_select(session, s, param)
+  local plan = planner.select(session, s.as_select, param)
+  local core = s.as_select.compound == nil and s.as_select.columns or {}
+  local seen = {}
+  local copy = {} -- the statement is cached: its columns are this run's
+  for k, v in pairs(s) do
+    copy[k] = v
+  end
+  s = copy
+  s.columns = {}
+  for i, name in ipairs(plan.names) do
+    local nm, cnt = name, 0
+    while seen[nm:lower()] do
+      cnt = cnt + 1
+      nm = name .. ":" .. cnt
+    end
+    seen[nm:lower()] = true
+    local m, e = plan.cols[i], core[i] and core[i].expr
+    local ty = m.type and T.affinity(m.type)
+      or (e and e.kind == "cast" and T.affinity(e.type))
+      or AS_TYPE[m.aff]
+    s.columns[i] = { name = nm, type = ty ~= "ANY" and ty or nil, notnull = false }
+  end
+  return s, plan.run()
+end
+
+local function run_create_table(session, s, param)
   local dbs = session.dbs
   local schema = create_schema(session, s, "table")
   local d, sc = dbs:unit_of(schema) -- an attached database is its unit's main
@@ -972,11 +1023,17 @@ local function run_create_table(session, s)
   if d.catalog:find_index(sc, s.name) then
     E.raise("ERROR", "there is already an index named %s", s.name)
   end
+  local rows
+  if s.as_select then
+    s, rows = as_select(session, s, param)
+  end
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
   local file = dbs:data_file(schema, s.name)
   local format
-  if file then
+  if file and rows then
+    E.raise("ERROR", "the file %s already exists", file.file)
+  elseif file then
     if s.using and s.using:lower() ~= file.ext then
       E.raise("ERROR", "the file %s is %s, not %s", file.file, file.ext, s.using)
     end
@@ -1032,8 +1089,13 @@ local function run_create_table(session, s)
     end
   end
   session.journal:push(d.catalog:add_table(sc, s, format))
-  -- CHECKs name the table's columns, hold no subquery or parameter.
-  planner.checks(session, assert(d.catalog:def(sc, s.name)), s.checks)
+  -- CHECKs name the table's columns, hold no subquery or parameter; so do generated
+  -- columns, without a loop.
+  local ndef = assert(d.catalog:def(sc, s.name))
+  planner.checks(session, ndef, s.checks)
+  if ndef.has_generated then
+    planner.generated(session, ndef)
+  end
   require("flatql.declare").table_created(session, d, sc, s, format)
   if file then
     -- Read the adopted file under its new declaration now: data that does not fit fails
@@ -1047,6 +1109,16 @@ local function run_create_table(session, s)
         checks(row)
       end
     end
+  end
+  if rows and #rows > 0 then
+    local _, def, st = dbs:find(schema, s.name)
+    writable(session, schema, def, st)
+    local w = writer(session, def, st, nil)
+    w.targets = {}
+    for i = 1, #def.columns do
+      w.targets[i] = i
+    end
+    each_row(w, rows, insert_values)
   end
   return 0
 end
@@ -1610,9 +1682,13 @@ local function run_pragma(session, s)
       E.raise("UNSUPPORTED", "foreign keys is not supported")
     end
     return { changes = 0 }
-  elseif name == "table_info" then
+  elseif name == "table_info" or name == "table_xinfo" then
+    -- pragma.c:1222: table_xinfo has the hidden columns too (generated: 2 VIRTUAL, 3
+    -- STORED), table_info does not, numbering the others without them.
+    local xinfo = name == "table_xinfo"
     local rows = {}
-    local names = { "cid", "name", "type", "notnull", "dflt_value", "pk" }
+    local names =
+      { "cid", "name", "type", "notnull", "dflt_value", "pk", xinfo and "hidden" or nil }
     if s.value == nil then
       return { names = names, rows = rows }
     end
@@ -1626,19 +1702,26 @@ local function run_pragma(session, s)
     if def.view then
       def = planner.view_def(session, schema, def) -- pragma.c:1231
     end
+    local hidden = 0
     for cid, c in ipairs(def.columns) do
       local ty = c.type or ""
       if STD_TYPES[ty:upper()] then
         ty = ty:upper() -- a standard type's name, as SQLite keeps it (build.c:1629)
       end
-      rows[cid] = {
-        cid - 1,
-        c.name,
-        ty,
-        c.declared_notnull and 1 or 0,
-        c.default_sql or NULL,
-        c.pk or 0,
-      }
+      local h = c.generated and (c.generated.stored and 3 or 2) or 0
+      if xinfo or h == 0 then
+        rows[#rows + 1] = {
+          cid - 1 - (xinfo and 0 or hidden),
+          c.name,
+          ty,
+          c.declared_notnull and 1 or 0,
+          c.default_sql or NULL,
+          c.pk or 0,
+          xinfo and h or nil,
+        }
+      else
+        hidden = hidden + 1
+      end
     end
     return { names = names, rows = rows }
   elseif name == "table_list" or name == "database_list" then
@@ -1782,7 +1865,7 @@ function M.run(session, s, param, cache)
       end
       return go()
     elseif k == "create_table" then
-      return { changes = run_create_table(session, s) }
+      return { changes = run_create_table(session, s, param) }
     elseif k == "drop_table" then
       return { changes = run_drop_table(session, s) }
     elseif k == "create_view" then

@@ -35,6 +35,8 @@ M.SYSTEM = {
     { "autoincrement", "BOOLEAN" },
     { "notnull_conflict", "TEXT", omit = true }, -- NOT NULL ON CONFLICT (NULL: none)
     { "type_extension", "TEXT", omit = true }, -- the extension of its data type (16.10)
+    { "generated", "TEXT", omit = true }, -- a generated column's expression (AS (...))
+    { "generated_kind", "TEXT", omit = true }, -- virtual or stored
   },
   indexes = {
     { "schema", "TEXT" },
@@ -286,7 +288,17 @@ function Catalog:add_table(schema, s, format)
   if s.primary_key then
     for n, k in ipairs(s.primary_key.columns) do
       pk[cid_of(k.name)] = n
+      if s.columns[cid_of(k.name) + 1].generated then
+        E.raise("ERROR", "generated columns cannot be part of the PRIMARY KEY")
+      end
     end
+  end
+  local plain = false
+  for _, c in ipairs(s.columns) do
+    plain = plain or not c.generated
+  end
+  if not plain then
+    E.raise("ERROR", "must have at least one non-generated column") -- build.c:2911
   end
   for _, c in ipairs(s.columns) do
     if c.autoincrement then
@@ -315,6 +327,8 @@ function Catalog:add_table(schema, s, format)
       c.autoincrement,
       c.notnull_conflict or NULL,
       self:type_owner(c.type) or NULL,
+      c.generated and c.generated.sql or NULL,
+      c.generated and (c.generated.stored and "stored" or "virtual") or NULL,
     }
   end
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
@@ -836,6 +850,11 @@ function Catalog:def(schema, name)
         notnull_conflict = row[11] ~= nil and row[11] ~= NULL and lower(tostring(row[11])) or nil,
         type_extension = row[12] ~= nil and row[12] ~= NULL and tostring(row[12]) or nil,
       }
+      if row[13] ~= nil and row[13] ~= NULL then
+        local stored = row[14] == "stored"
+        columns[cid].generated = { sql = tostring(row[13]), stored = stored }
+        columns[cid].virtual = not stored or nil -- not in the file (storage)
+      end
       local col = columns[cid]
       local xt = types and types.resolve(col.type)
       if xt then
@@ -895,6 +914,12 @@ function Catalog:def(schema, name)
     indexes = indexes,
     checks = checks,
   }
+  for _, c in ipairs(columns) do
+    if c.generated then
+      d.has_generated = true
+      d.has_virtual = d.has_virtual or c.virtual
+    end
+  end
   -- INTEGER PRIMARY KEY (exactly that type, ascending): NULL takes the next integer, as
   -- SQLite's rowid alias.
   if #pk == 1 then
@@ -1035,6 +1060,9 @@ function M.create_sql(def)
     end
     if c.collation then
       t[#t + 1] = "COLLATE " .. c.collation
+    end
+    if c.generated then
+      t[#t + 1] = "AS (" .. c.generated.sql .. ")" .. (c.generated.stored and " STORED" or "")
     end
     for _, ck in ipairs(def.checks or {}) do
       if ck.cid == cid then
