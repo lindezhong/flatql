@@ -140,10 +140,16 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 | textkit's `txt` (a `cst` format), 1k lines: open and count / UPDATE one line and commit | 1.5 ms / 1.4 ms (2.3 ms / 3.3 ms) |
 | the same, 10k lines | 9.7 ms / 8.9 ms (18 ms / 30 ms) |
 | opening a 10k-line `txt` table with a newer textkit: the upgrade of every line, its backup, the commit | 65 ms (110 ms) |
+| `ORDER BY` of 10k values: textkit's `semver` (its `compare`) / `TEXT` | 88 ms / 38 ms (154 ms / 79 ms) |
+| `WHERE v = 'v3.4.5'` over 10k `semver` values (each compared by the type) | 5.6 ms (11 ms) |
+| `LIKE '%item 4242 %'` over 10k lines: textkit's `trigram` index / `NOT INDEXED` | 0.03 ms / 2.8 ms (0.02 ms / 55 ms) |
 
 - A call into an extension goes through `pcall` and converts its result
   ([Extensions](extensions.md#how-its-code-runs)): about 0.1 µs more per call than a
   built-in on LuaJIT, a few percent of a query's time.
+- A data type's `compare` is a Lua call per comparison: a sort of its values takes about
+  twice a sort of text. An index type's lookup costs what it does, plus putting its rows
+  in the table's order.
 - An upgrade costs about a write of every row of the tables it rewrites: each row
   through the steps' hooks, checked, the file edited, plus the backup files in the same
   commit.
@@ -169,8 +175,8 @@ attached one) has its own.
   `:memory:`'s tables, or the metadata. So a transaction that reads more than the cache
   holds keeps it all until it ends; the cache is brought back under its size then.
 - **What it costs**: a table read again costs its open (above). Ten 1k-row json tables
-  counted in turn take 0.5 ms with every table held and 80 ms with a `cache_size` of three
-  of them (`make bench TAGS=cache`, LuaJIT).
+  counted in turn take 2 ms with every table held and 95 ms with a `cache_size` of three
+  of them (`make bench TAGS=cache`; Lua 5.4: 3 ms and 150 ms).
 
 ## Limits
 
@@ -191,5 +197,5 @@ is skipped, and a record that fails after a skipped statement of its file (its t
 then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted; in 0.3.0 5,919,301
 pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
-in 0.4.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of `index/`
-now run).
+in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of
+`index/` now run).

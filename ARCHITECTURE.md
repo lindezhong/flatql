@@ -57,7 +57,7 @@ unless the [Status](#status) table says so.
 | Data types from extensions: `input` on writes and reads, `compare` / `key` as a collation, `CAST`, `returns` (`xtype.lua`) | P3c | done |
 | Index types: the interface (`index_types/`), built-in ordered and hash through it, extensions' (`USING trigram`, operators such as LIKE, lossy, cost) | P3c | done |
 | `cache_size` and LRU: estimated weights, the CST then the rows let go (`databases.lua`) | P3c | done |
-| 0.5.0 | P3c | planned |
+| Benchmarks of data types, index types and the cache; 0.5.0 tagged | P3c | done |
 
 ## Overview
 

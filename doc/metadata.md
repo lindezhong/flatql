@@ -41,7 +41,8 @@ declare`), so it opens a database that 0.4.0 wrote unless that uses a constraint
 CONFLICT`, a partial or expression index, or a CHECK written on a column. Earlier
 versions' databases open in 0.4.0 as they are. `columns.type_extension` came in 0.5.0 the
 same way: 0.4.0 opens a database that 0.5.0 wrote unless a column has a data type from an
-extension.
+extension or an index is of an extension's index type (`the type of index at is hash or
+ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is.
 
 ### `flatql.settings`
 

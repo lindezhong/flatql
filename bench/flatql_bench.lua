@@ -42,6 +42,11 @@
 --                      the indexes (rolled back)
 --   json 10k: rename column / vacuum, yaml 10k: vacuum   ALTER TABLE RENAME COLUMN and
 --                      VACUUM of a file of 10k rows and their commit (every line written)
+--   semver 10k: ORDER BY, = / text 10k: ORDER BY   10k versions in :memory: in a column
+--                      of textkit's semver type (its compare, its input on the constant)
+--                      and the same in a TEXT column
+--   trigram 10k: LIKE, scan / index   LIKE '%...%' on 10k lines in :memory:, NOT INDEXED
+--                      and through textkit's trigram index type (an extension's lookup)
 --   cache 10 x 1k: no limit / cache_size   a count of each of 10 JSON tables of 1k rows in
 --                      turn, every table held, or with a cache_size of three tables (each
 --                      read again from its file)
@@ -629,6 +634,39 @@ describe("extensions #ext", function()
       end, { samples = 5 })
     end)
   end
+
+  it("orders a data type's values and finds through an index type", function()
+    local db = assert(flatql.open(":memory:", { extension_path = { "example/extensions" } }))
+    assert(db:exec("CREATE EXTENSION textkit"))
+    assert(db:exec("CREATE TABLE s (v semver); CREATE TABLE t (v TEXT, line TEXT)"))
+    db:transaction(function()
+      for i = 1, 10000 do
+        local v = ("%d.%d.%d"):format(i % 7, i % 13, i % 101)
+        local line = ("line %d about item %d and %s"):format(i, i * 7919 % 10000, v)
+        assert(db:exec("INSERT INTO s VALUES (?)", { v }))
+        assert(db:exec("INSERT INTO t VALUES (?, ?)", { v, line }))
+      end
+    end)
+    local opts = { samples = 5 }
+    measure("semver 10k: ORDER BY", function()
+      first(db, "SELECT v FROM (SELECT v FROM s ORDER BY v DESC) LIMIT 1")
+    end, opts)
+    measure("semver 10k: =", function()
+      first(db, "SELECT count(*) FROM s WHERE v = 'v3.4.5'")
+    end, opts)
+    measure("text 10k: ORDER BY", function()
+      first(db, "SELECT v FROM (SELECT v FROM t ORDER BY v DESC) LIMIT 1")
+    end, opts)
+    assert(db:exec("CREATE INDEX tl ON t USING trigram (line)"))
+    local q = "SELECT count(*) FROM t %s WHERE line LIKE '%%item 4242 %%'"
+    assert(first(db, q:format("NOT INDEXED")) == first(db, q:format("")))
+    measure("trigram 10k: LIKE, scan", function()
+      first(db, q:format("NOT INDEXED"))
+    end, opts)
+    measure("trigram 10k: LIKE, index", function()
+      first(db, q:format(""))
+    end, opts)
+  end)
 
   it("upgrades a table of 10k rows", function()
     -- textkit 1.1: its files, and a step that changes every line.
