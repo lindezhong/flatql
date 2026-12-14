@@ -58,6 +58,7 @@ unless the [Status](#status) table says so.
 | Index types: the interface (`index_types/`), built-in ordered and hash through it, extensions' (`USING trigram`, operators such as LIKE, lossy, cost) | P3c | done |
 | `cache_size` and LRU: estimated weights, the CST then the rows let go (`databases.lua`) | P3c | done |
 | Benchmarks of data types, index types and the cache; 0.5.0 tagged | P3c | done |
+| Joins in parentheses (`FROM (a JOIN b)`, SQLite's SF_NestedFrom), bitwise operators (`types.bitwise`, 64-bit, exact halves); `UNSUPPORTED` without phases | 0.5.1 | done |
 
 ## Overview
 
@@ -219,9 +220,13 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax of later phases (parenthesized joins, bitwise operators, `WITHIN GROUP`, ...)
-  is recognized and refused as `UNSUPPORTED` naming the phase; errors carry the line and
-  column.
+- Syntax flatql does not have (triggers, foreign keys, `WITHIN GROUP`, ...) is
+  recognized and refused as `UNSUPPORTED`; errors carry the line and column.
+- Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
+  no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
+  them marked `nested`, whose columns keep their tables' names (`quals`, SQLite's
+  SF_NestedFrom): `lookup_name` finds `b.x` there, and every column of a name counts, so
+  a name of two of its tables is ambiguous.
 - `WINDOW`, `OVER` and `FILTER` are keywords only where SQLite's tokenizer takes them as
   such (`analyzeWindowKeyword` and the others: `OVER` after `)` before `(` or a name),
   else names, so `SELECT over FROM t AS window` works as in SQLite.
@@ -985,7 +990,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   and CHECK (N5), and still at 0.1.0 and 0.2.0: 5,919,293 passed, 0 failed, 20,578
   skipped, 8 tainted; at 0.3.0 (REPLACE INTO and INSERT OR run): 5,919,301 passed, 0
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
-  3,257 skipped, 4 tainted.
+  3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
+  5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

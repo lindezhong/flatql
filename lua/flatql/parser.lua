@@ -1,7 +1,7 @@
 -- The parser (ARCHITECTURE.md#a-statement): SQL text to a list of statement ASTs. The
 -- grammar is SQLite's (src/parse.y), hand-written as recursive descent with a Pratt parser
 -- for expressions (parse.y's precedence). What flatql does not support yet is recognized
--- and refused with UNSUPPORTED, naming the phase that brings it.
+-- and refused with UNSUPPORTED.
 --
 -- Statements (every one has .sql, its text, and .pos / .line):
 --   { kind = "select", distinct, columns | values, from, where, group_by, having,
@@ -114,11 +114,8 @@ do
   FROM_FOLLOW[kw] = true
 end
 
--- What a later phase brings, by the keyword that starts it.
-local LATER_STATEMENTS = {
-  ANALYZE = { "ANALYZE", 3 },
-  EXPLAIN = { "EXPLAIN", 3 },
-}
+-- Statements recognized and refused, by the keyword that starts them.
+local UNSUPPORTED_STATEMENTS = { ANALYZE = "ANALYZE", EXPLAIN = "EXPLAIN" }
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
@@ -150,8 +147,8 @@ function M.parse(sql, file)
     fail_at(t, "SYNTAX", near(t))
   end
 
-  local function later(t, what, phase)
-    fail_at(t, "UNSUPPORTED", "%s is not supported yet (phase %s)", what, tostring(phase))
+  local function unsupported(t, what)
+    fail_at(t, "UNSUPPORTED", "%s is not supported", what)
   end
 
   local function is_kw(word, k)
@@ -404,7 +401,7 @@ function M.parse(sql, file)
     end
     expect_op(")")
     if is_kw("WITHIN") then
-      later(peek(), "WITHIN GROUP", 3)
+      unsupported(peek(), "WITHIN GROUP")
     end
     if accept_kw("FILTER") then
       expect_op("(")
@@ -469,7 +466,8 @@ function M.parse(sql, file)
         i = i + 1
         return { kind = "unary", op = t.value, expr = parse_expr(PREC.UNARY) }
       elseif t.value == "~" then
-        later(t, "bitwise operators", 3)
+        i = i + 1
+        return { kind = "unary", op = "~", expr = parse_expr(PREC.UNARY) }
       end
       syntax(t)
     elseif t.type == "keyword" then
@@ -514,7 +512,7 @@ function M.parse(sql, file)
         expect_op(")")
         return { kind = "exists", select = sub, line = t.line, col = t.col }
       elseif kw == "RAISE" then
-        later(t, "RAISE (triggers)", 3)
+        unsupported(t, "RAISE (triggers)")
       elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
         -- A call without arguments (parse.y TK_CTIME_KW), and so its column name is the
         -- keyword as written.
@@ -558,7 +556,7 @@ function M.parse(sql, file)
     if not is_op("(") then
       local schema, tname, ntok, stok = qualified()
       if is_op("(") then
-        later(peek(), "table-valued functions", 3)
+        unsupported(peek(), "table-valued functions")
       end
       return {
         kind = "inlist",
@@ -596,7 +594,8 @@ function M.parse(sql, file)
         if PREC.BIT < min then
           break
         end
-        later(t, "bitwise operators", 3)
+        i = i + 1
+        left = { kind = "binary", op = v, left = left, right = parse_expr(PREC.BIT + 1) }
       elseif t.type == "keyword" then
         local kw = v
         if kw == "OR" or kw == "AND" then
@@ -741,17 +740,18 @@ function M.parse(sql, file)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
-      local schema, tname, sub, ntok, stok
+      local schema, tname, sub, ntok, stok, inner
       if accept_op("(") then
-        if not (is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH")) then
-          later(peek(), "parenthesized joins", 3)
+        if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
+          sub = parse_select()
+        else
+          inner = from_list() -- (seltablist), parse.y:777
         end
-        sub = parse_select()
         expect_op(")")
       else
         schema, tname, ntok, stok = qualified()
         if is_op("(") then
-          later(peek(), "table-valued functions", 3)
+          unsupported(peek(), "table-valued functions")
         end
       end
       local alias
@@ -762,6 +762,23 @@ function M.parse(sql, file)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok = ntok, stok
+      if inner and #inner == 1 then
+        -- One term in parentheses is that term (parse.y:780), with the alias given here.
+        item = inner[1]
+        item.join, item.natural = join, nil
+        item.alias = alias or item.alias
+      elseif inner then
+        -- Joins in parentheses: the first term of FROM without an alias or a constraint is
+        -- those terms (parse.y:778); else a subquery SELECT * of them whose columns keep
+        -- their tables' names (SF_NestedFrom).
+        item.select = {
+          kind = "select",
+          distinct = false,
+          columns = { { star = true } },
+          from = inner,
+          nested = true,
+        }
+      end
       indexed(item)
       local t = peek()
       if accept_kw("ON") then
@@ -795,7 +812,13 @@ function M.parse(sql, file)
           fail_at(jt, "ERROR", "a NATURAL join may not have an ON or USING clause")
         end
       end
-      list[#list + 1] = item
+      if inner and #inner > 1 and #list == 0 and not (alias or item.on or item.using) then
+        for _, it in ipairs(inner) do
+          list[#list + 1] = it
+        end
+      else
+        list[#list + 1] = item
+      end
       -- joinop: , | JOIN | JOIN_KW JOIN | JOIN_KW nm JOIN | JOIN_KW nm nm JOIN
       jt = peek()
       if accept_op(",") then
@@ -1025,7 +1048,7 @@ function M.parse(sql, file)
     local set = {}
     repeat
       if is_op("(") then
-        later(peek(), "SET (columns) = (values)", 3)
+        unsupported(peek(), "SET (columns) = (values)")
       end
       local column = name(true)
       expect_op("=")
@@ -1222,7 +1245,7 @@ function M.parse(sql, file)
       cols[#cols + 1] = c
     until not accept_op(",")
     if is_kw("AUTOINCREMENT") then
-      later(peek(), "AUTOINCREMENT in a table constraint", 3)
+      unsupported(peek(), "AUTOINCREMENT in a table constraint")
     end
     expect_op(")")
     return cols
@@ -1322,9 +1345,9 @@ function M.parse(sql, file)
         check_constraint(s, ccname)
         s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
       elseif is_kw("REFERENCES") then
-        later(t, "foreign keys", 3)
+        unsupported(t, "foreign keys")
       elseif is_kw("GENERATED") or is_kw("AS") then
-        later(t, "generated columns", 3)
+        unsupported(t, "generated columns")
       else
         break
       end
@@ -1414,7 +1437,7 @@ function M.parse(sql, file)
     end
     s.schema, s.name = qualified()
     if is_kw("AS") then
-      later(peek(), "CREATE TABLE ... AS SELECT", 3)
+      unsupported(peek(), "CREATE TABLE ... AS SELECT")
     end
     expect_op("(")
     local in_tcons = false
@@ -1442,7 +1465,7 @@ function M.parse(sql, file)
           -- that fails is resolved by the statement's algorithm).
           conflict_clause()
         else
-          later(t, "foreign keys", 3)
+          unsupported(t, "foreign keys")
         end
       elseif in_tcons then
         syntax()
@@ -1474,7 +1497,7 @@ function M.parse(sql, file)
         until not accept_op(",")
         expect_op(")")
       elseif is_kw("WITHOUT") then
-        later(peek(), "WITHOUT ROWID", 3)
+        unsupported(peek(), "WITHOUT ROWID")
       elseif is_name() and peek().value:upper() == "STRICT" then
         i = i + 1 -- declared tables are always strict in flatql
       else
@@ -1495,7 +1518,7 @@ function M.parse(sql, file)
     end
     local t = peek()
     if is_kw("VIRTUAL") then
-      later(t, "virtual tables", 3)
+      unsupported(t, "virtual tables")
     elseif (is_kw("INDEX") or is_kw("UNIQUE")) and not temp then
       -- CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING type]
       -- (term [COLLATE c] [ASC|DESC], ...) [WHERE expr]  (parse.y; USING is PostgreSQL's)
@@ -1576,7 +1599,7 @@ function M.parse(sql, file)
       s.line, s.col = start.line, start.col
       return s
     elseif is_kw("TRIGGER") then
-      later(t, "triggers", 3)
+      unsupported(t, "triggers")
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "create_database" }
@@ -1650,7 +1673,7 @@ function M.parse(sql, file)
       s.schema, s.name = qualified()
       return s
     elseif is_kw("TRIGGER") then
-      later(t, "triggers", 3)
+      unsupported(t, "triggers")
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "drop_database" }
@@ -1952,8 +1975,8 @@ function M.parse(sql, file)
           s.into = parse_expr()
         end
         return s
-      elseif LATER_STATEMENTS[kw] then
-        later(t, LATER_STATEMENTS[kw][1], LATER_STATEMENTS[kw][2])
+      elseif UNSUPPORTED_STATEMENTS[kw] then
+        unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
       i = i + 1

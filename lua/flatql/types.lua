@@ -528,6 +528,163 @@ function M.arith(op, left, right)
   return r == 0 and 0 or r
 end
 
+-- Bitwise operators ------------------------------------------------------------------
+
+-- 64-bit integers as two halves, hi (signed, -2^31 .. 2^31-1) and lo (0 .. 2^32-1): the
+-- value is hi * 2^32 + lo, exact in doubles on every Lua.
+local TWO32 = 2 ^ 32
+local INT64_LIMIT = 9223372036854774784 -- sqlite3RealToI64's bound (vdbemem.c:909)
+
+local function split(x)
+  local hi = floor(x / TWO32)
+  return hi, x - hi * TWO32
+end
+
+-- The 64-bit integer SQLite's bitwise operators take of a value (sqlite3VdbeIntValue,
+-- vdbemem.c:644): an INTEGER as it is, a REAL truncated and saturated, text and blobs by
+-- their integer prefix (sqlite3Atoi64, saturated), a boolean 1 or 0.
+local function int64(v)
+  local t = type(v)
+  if t == "number" then
+    return split(v)
+  elseif t == "boolean" then
+    return 0, v and 1 or 0
+  elseif getmetatable(v) == REAL_MT then
+    local x = v.n
+    if x ~= x then
+      return 0, 0
+    elseif x >= INT64_LIMIT then
+      return TWO32 / 2 - 1, TWO32 - 1
+    elseif x <= -INT64_LIMIT then
+      return -TWO32 / 2, 0
+    end
+    return split(x >= 0 and floor(x) or ceil(x))
+  end
+  local s = t == "string" and v or v.s
+  local i = find(s, NONSPACE) or (#s + 1)
+  local neg = byte(s, i) == 45
+  if neg or byte(s, i) == 43 then
+    i = i + 1
+  end
+  -- The magnitude, digit by digit in the two halves, saturated past 2^63.
+  local hi, lo = 0, 0
+  for d in (s:match("^%d*", i)):gmatch("%d") do
+    lo = lo * 10 + tonumber(d)
+    local carry = floor(lo / TWO32)
+    hi, lo = hi * 10 + carry, lo - carry * TWO32
+    if hi >= TWO32 / 2 then
+      return neg and -TWO32 / 2 or TWO32 / 2 - 1, neg and 0 or TWO32 - 1
+    end
+  end
+  if neg and (hi ~= 0 or lo ~= 0) then -- two's complement of the magnitude
+    hi, lo = -hi - 1, TWO32 - lo
+    if lo == TWO32 then
+      hi, lo = hi + 1, 0
+    end
+  end
+  return hi, lo
+end
+
+-- A 64-bit integer as a value: an INTEGER within +-MAXINT, else the REAL nearest (design
+-- 13.2: SQLite gives the integer).
+local function from64(hi, lo)
+  local x = hi * TWO32 + lo
+  if x > MAXINT or x < -MAXINT then
+    return M.real(x)
+  end
+  return x + 0
+end
+
+-- a op b on 32-bit unsigned words, op "&" or "|", four bits at a time by a table.
+local NIBBLE = { ["&"] = {}, ["|"] = {} }
+for x = 0, 15 do
+  for y = 0, 15 do
+    local both, either, bit = 0, 0, 1
+    for k = 0, 3 do
+      local bx, by = floor(x / 2 ^ k) % 2, floor(y / 2 ^ k) % 2
+      both = both + ((bx == 1 and by == 1) and bit or 0)
+      either = either + ((bx == 1 or by == 1) and bit or 0)
+      bit = bit * 2
+    end
+    NIBBLE["&"][x * 16 + y] = both
+    NIBBLE["|"][x * 16 + y] = either
+  end
+end
+
+local function word(op, a, b)
+  local tbl, r, scale = NIBBLE[op], 0, 1
+  for _ = 1, 8 do
+    local x, y = a % 16, b % 16
+    r = r + tbl[x * 16 + y] * scale
+    a, b, scale = (a - x) / 16, (b - y) / 16, scale * 16
+  end
+  return r
+end
+
+---left op right for op in & | << >>, as SQLite's OP_BitAnd ... OP_ShiftRight
+---(vdbe.c:2104) on 64-bit integers: NULL with a NULL operand; a shift by a negative
+---amount shifts the other way, by 64 or more gives 0 (-1 for >> of a negative value).
+---@param op "&"|"|"|"<<"|">>"
+---@param left flatql.Value
+---@param right flatql.Value
+---@return flatql.Value
+function M.bitwise(op, left, right)
+  if left == NULL or right == NULL then
+    return NULL
+  end
+  local ah, al = int64(left)
+  if op == "&" or op == "|" then
+    local bh, bl = int64(right)
+    local h = word(op, ah % TWO32, bh % TWO32)
+    if h >= TWO32 / 2 then
+      h = h - TWO32
+    end
+    return from64(h, word(op, al, bl))
+  end
+  local nh, nl = int64(right)
+  local n = nh * TWO32 + nl -- exact enough: only its sign and whether it is under 64
+  if n == 0 then
+    return from64(ah, al)
+  elseif n < 0 then
+    op = op == "<<" and ">>" or "<<"
+    n = n > -64 and -n or 64
+  end
+  if n >= 64 then
+    return (op == "<<" or ah >= 0) and 0 or -1
+  end
+  -- Each step exact in doubles: every product has at most 32 significant bits.
+  if op == ">>" then -- arithmetic: floor(x / 2^n)
+    if n >= 32 then
+      return floor(ah / 2 ^ (n - 32)) + 0
+    end
+    local p = 2 ^ n
+    return from64(floor(ah / p), floor(al / p) + (ah % p) * 2 ^ (32 - n))
+  end
+  -- x * 2^n modulo 2^64, as signed.
+  local hi, lo
+  if n >= 32 then
+    hi, lo = (al * 2 ^ (n - 32)) % TWO32, 0
+  else
+    local p = 2 ^ n
+    local shifted = al * p
+    lo = shifted % TWO32
+    hi = ((ah % TWO32) * p % TWO32 + floor(shifted / TWO32)) % TWO32
+  end
+  if hi >= TWO32 / 2 then
+    hi = hi - TWO32
+  end
+  return from64(hi, lo)
+end
+
+---~v (OP_BitNot, vdbe.c:2757): -v - 1 of its 64-bit integer; NULL for NULL.
+function M.bitnot(v)
+  if v == NULL then
+    return NULL
+  end
+  local h, l = int64(v)
+  return from64(-h - 1, TWO32 - 1 - l)
+end
+
 ---Unary minus: 0 - v, as SQLite codes it (expr.c, TK_UMINUS).
 function M.negate(v)
   return M.arith("-", 0, v)

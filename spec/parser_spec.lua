@@ -220,16 +220,13 @@ describe("parser", function()
     )
   end)
 
-  it("refuses what later phases bring, naming the phase", function()
+  it("refuses what it does not support", function()
     local cases = {
-      { "SELECT * FROM (a JOIN b)", "parenthesized joins is not supported yet (phase 3)" },
-      { "SELECT a & b", "bitwise operators is not supported yet (phase 3)" },
-      { "SELECT ~a", "bitwise operators is not supported yet (phase 3)" },
       {
         "SELECT percentile(a, 50) WITHIN GROUP (ORDER BY a)",
-        "WITHIN GROUP is not supported yet (phase 3)",
+        "WITHIN GROUP is not supported",
       },
-      { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported yet (phase 3)" },
+      { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

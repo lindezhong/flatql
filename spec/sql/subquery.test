@@ -349,4 +349,4 @@ onlyif flatql
 statement error
 select (select count(a.x) from b) from a
 ----
-an aggregate of an outer query's columns is not supported yet (phase 3)
+an aggregate of an outer query's columns is not supported

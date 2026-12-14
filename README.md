@@ -9,15 +9,15 @@ without losing their layout or comments, so a database stays readable, hand-edit
 friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
-> **Status: 0.5.0** (phase 3c). SQL runs on directories, single files and `:memory:`,
-> with joins, subqueries, views, common table expressions (recursive too), window
-> functions, `RETURNING`, `UPSERT` and SQLite's conflict resolution, indexes, `ALTER
-> TABLE`, `VACUUM`, explicit transactions, isolation levels, several databases and a
-> bounded cache (`cache_size`), from Lua and from the command line; SQLite's
-> sqllogictest suite and the imported tests of SQLite's own pass wherever flatql has the
-> feature. Extensions add functions, aggregates, collations, output modes, file formats,
+> **Status: 0.5.1** (phase 3c). SQL runs on directories, single files and `:memory:`,
+> with joins (in parentheses too), subqueries, views, common table expressions (recursive
+> too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict resolution,
+> indexes, `ALTER TABLE`, `VACUUM`, explicit transactions, isolation levels, several
+> databases and a bounded cache (`cache_size`), from Lua and from the command line;
+> SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
+> has the feature. Extensions add functions, aggregates, collations, output modes, file formats,
 > data types and index types, with versions, upgrades and backups
-> ([doc/extensions.md](doc/extensions.md)). 0.5.0 is tagged (`v0.5.0`, `rockspecs/`) but
+> ([doc/extensions.md](doc/extensions.md)). 0.5.1 is tagged (`v0.5.1`, `rockspecs/`) but
 > not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
@@ -34,7 +34,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Atomic, journaled commits; optimistic concurrency between processes (REPEATABLE READ by default); read-only handles | 1 |
 | Metadata kept in the database itself: a hidden `.flatql/` directory of JSON tables (`flatql.tables`, `flatql.columns`, ...), queryable, hand-editable, with SQLite's column names | 1 |
 | A command line with dot commands and output modes | 1 |
-| Joins (inner, outer, `NATURAL`, `USING`), subqueries, `CASE`, `CAST`, row values, `UNION` / `INTERSECT` / `EXCEPT`, views, `CHECK` | 2 |
+| Joins (inner, outer, `NATURAL`, `USING`; in parentheses, 0.5.1), subqueries, `CASE`, `CAST`, row values, `UNION` / `INTERSECT` / `EXCEPT`, views, `CHECK`; bitwise operators (0.5.1) | 2 |
 | JSON operators (`->`, `->>`) and functions, date and time functions | 2 |
 | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, prepared statements; SQL isolation levels, `SERIALIZABLE` with file locks; `PRAGMA` | 2 |
 | `ATTACH`, `CREATE DATABASE`, atomic transactions across databases | 2 |

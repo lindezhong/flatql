@@ -1607,7 +1607,7 @@ local function run_pragma(session, s)
     if s.value == nil then
       return { names = { "foreign_keys" }, rows = { { 0 } } }
     elseif on(s.value) then
-      E.raise("UNSUPPORTED", "foreign keys is not supported yet (phase 3)")
+      E.raise("UNSUPPORTED", "foreign keys is not supported")
     end
     return { changes = 0 }
   elseif name == "table_info" then

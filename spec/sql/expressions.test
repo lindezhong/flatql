@@ -77,3 +77,16 @@ query
 SELECT abs(-2), length('héllo'), substr('hello', 2, 3), typeof(1.0), 1
 ----
 2,5,'ell','real',1
+
+# Bitwise operators (vdbe.c:2104): their precedence among the others; values are checked
+# against SQLite in spec/golden/sqlite/bitwise.tsv.
+query
+select 1 << 2 + 1, 6 & 3 | 8, 1 + 2 & 3, ~1 + 1, 5 | 2 = 7, -8 >> 1, ~NULL, NULL & 1
+----
+8,10,3,-1,1,-4,NULL,NULL
+
+query
+select x, x & 6, x | 8, x << 2, ~x from (select 5 as x union all select -3) order by x
+----
+-3,4,-3,-12,2
+5,4,13,20,-6

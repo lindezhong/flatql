@@ -671,7 +671,7 @@ function M.run(session, s)
   local fn = ACTIONS[s.action]
   if not fn then
     local what = s.action:upper():gsub("_", " ")
-    E.raise("UNSUPPORTED", "ALTER TABLE ... %s is not supported yet (phase 3)", what)
+    E.raise("UNSUPPORTED", "ALTER TABLE ... %s is not supported", what)
   end
   return fn(session, s)
 end

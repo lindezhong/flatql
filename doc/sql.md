@@ -79,6 +79,7 @@ PRAGMA [db.]name [= value | (value)]
 
 tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
+         | (tables) [[AS] alias]
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 cte:     name [(columns)] AS [[NOT] MATERIALIZED] (SELECT ...)
 call:    f(args) [FILTER (WHERE expr)] [OVER (window) | OVER name]
@@ -119,6 +120,11 @@ side; `,`, `CROSS JOIN` and `JOIN` (`INNER`) are the same. `USING (x)` joins on 
 `x` and `NATURAL` on every column the two sides share; `*` then shows `x` once, and a
 plain `x` is the left table's (the right one's for `RIGHT JOIN`, `coalesce()` of both
 for `FULL JOIN`). A name in two tables must be qualified (`ambiguous column name`).
+
+Joins in parentheses are SQLite's: first in FROM, without an alias, `ON` or `USING`, they
+are the same joins without the parentheses; elsewhere they are one table, joined as a
+whole, whose columns are still named by their tables (`FROM a LEFT JOIN (b JOIN c ON
+b.id = c.id) ON a.id = b.id WHERE c.x > 1`), or by its alias.
 
 Tables are joined one at a time. With only inner joins, the first is the table with the
 fewest rows, and the next the smallest that an `=` ties to the tables joined so far (so
@@ -473,10 +479,10 @@ INSERT INTO counts (word, n) VALUES ('flat', 1)
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
-`+ - * / %`, `||`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`, `IS [NOT] NULL`,
-`ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list | SELECT ... | table)`,
-`[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ...
-[ESCAPE c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
+`+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
+`IS [NOT] NULL`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list |
+SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE
+c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), and calls of the
 [functions](functions.md). Precedence is SQLite's.
@@ -573,7 +579,8 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   Comparisons and `LIKE` still give 1 / 0, as in SQLite.
 - **Integers** go up to ±(2⁵³−1); a result beyond is a REAL (SQLite: up to 2⁶³ − 1,
   then REAL, or an error for `sum()`). Operations are exact: `1e300 % 7` takes the exact
-  integer value of `1e300`.
+  integer value of `1e300`. The bitwise operators work on 64-bit integers as SQLite's
+  do (`-1 & 255` is 255, `1 << 63` wraps), and give the REAL nearest a result beyond.
 - **REAL to text** uses SQLite's format (up to 17 significant digits, the fewest that
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.
@@ -607,6 +614,7 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Parenthesized joins (`FROM (a JOIN b)`), foreign keys, `WITHIN GROUP`, `SET (a, b) =
-(...)` and bitwise operators are recognized and refused with `UNSUPPORTED`, the message
-naming the phase that brings them.
+Triggers, foreign keys, `WITHIN GROUP`, `SET (a, b) = (...)`, table-valued functions,
+generated columns, `WITHOUT ROWID`, `CREATE TABLE ... AS SELECT`, virtual tables,
+`ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`triggers is not
+supported`).

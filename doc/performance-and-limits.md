@@ -198,4 +198,7 @@ then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 5,919,293 records pass, 0 fail, 20,578 are skipped and 8 tainted; in 0.3.0 5,919,301
 pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
 in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of
-`index/` now run).
+`index/` now run); in 0.5.1 5,939,850 pass, 0 fail, 25 are skipped and 4 tainted (joins in
+parentheses and bitwise operators run). The skipped records are 23 triggers and two
+`INSERT`s of `1 << 63`, beyond flatql's integers (its file then tests `sum()` overflowing
+at 2⁶³), counted as skipped on purpose (`scripts/slt.lua`).

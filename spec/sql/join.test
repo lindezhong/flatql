@@ -657,3 +657,97 @@ query
 select p.name from p where 'ANN' = p.name
 ----
 'Ann'
+
+# Joins in parentheses (parse.y:777): first in FROM without an alias, the joins as they
+# are; else a subquery whose columns keep their tables' names (SF_NestedFrom).
+reset
+
+statement ok
+create table a(x, y)
+
+statement ok
+create table b(x, z)
+
+statement ok
+insert into a values (1, 2), (3, 4)
+
+statement ok
+insert into b values (1, 9), (5, 6)
+
+query rowsort
+select * from (a join b on a.x = b.x)
+----
+1,2,1,9
+
+query rowsort
+select a.y, b.z from (a cross join b) where a.x = 3
+----
+4,6
+4,9
+
+query rowsort
+select * from (a) as q
+----
+1,2
+3,4
+
+query rowsort
+select q.y from (a) as q where q.x = 3
+----
+4
+
+query rowsort
+select * from b, (a join b as c on a.x = c.x)
+----
+1,9,1,2,1,9
+5,6,1,2,1,9
+
+query rowsort
+select b.z, a.y, c.z from b, (a join b as c on a.x = c.x)
+----
+6,2,9
+9,2,9
+
+query rowsort
+select n.y, n.z from b, (a join b as c on a.x = c.x) as n
+----
+2,9
+2,9
+
+query rowsort
+select a.* from b, (a join b as c on a.x = c.x)
+----
+1,2
+1,2
+
+query rowsort
+select * from b left join (a join b as c on a.x = c.x) on b.x = a.x
+----
+1,9,1,2,1,9
+5,6,NULL,NULL,NULL,NULL
+
+statement error
+select x from b, (a join b as c on a.x = c.x)
+----
+ambiguous column name: x
+
+query rowsort
+select * from b join (a join b as c using (x)) using (x)
+----
+1,9,2,9
+
+query rowsort
+select * from ((a join b on a.x = b.x))
+----
+1,2,1,9
+
+query rowsort
+select d.y, c.z from b, ((a join b as c on a.x = c.x) join a as d on d.x = c.x)
+----
+2,9
+2,9
+
+query rowsort
+select count(*) from (a as p cross join a as q) where p.x < q.x
+----
+1

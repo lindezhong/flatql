@@ -105,6 +105,32 @@ local function arith()
   write("arith.tsv", "left\top\tright\ttypeof\tresult", rows)
 end
 
+-- The bitwise operators (and ~, its op column "~" with an empty left) over the operands
+-- and a few more: negative values in two's complement, shifts past 63 and negative ones.
+local function bitwise()
+  local values = { "-2", "-256", "64", "-64", "63", "'-5'", "x'3132'", "'99999999999999999999'" }
+  for _, a in ipairs(OPERANDS) do
+    values[#values + 1] = a
+  end
+  local stmts, rows = {}, {}
+  for _, a in ipairs(values) do
+    stmts[#stmts + 1] = ("SELECT typeof(~%s), ~%s"):format(a, a)
+    rows[#rows + 1] = { "", "~", a }
+    for _, op in ipairs({ "&", "|", "<<", ">>" }) do
+      for _, b in ipairs(values) do
+        local e = ("(%s %s %s)"):format(a, op, b)
+        stmts[#stmts + 1] = ("SELECT typeof(%s), %s"):format(e, e)
+        rows[#rows + 1] = { a, op, b }
+      end
+    end
+  end
+  for i, line in ipairs(sqlite(stmts)) do
+    local t, v = line:match("^(%a+)\t(.*)$")
+    rows[i][4], rows[i][5] = t, v
+  end
+  write("bitwise.tsv", "left\top\tright\ttypeof\tresult", rows)
+end
+
 local function compare()
   local stmts, rows = {}, {}
   local values = {
@@ -603,6 +629,7 @@ if not f then
 end
 f:close()
 arith()
+bitwise()
 compare()
 numeric()
 format_real()

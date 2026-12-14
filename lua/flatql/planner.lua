@@ -140,6 +140,40 @@ local function scope_matches(scope, schema, tname)
 end
 M.scope_matches = scope_matches
 
+-- Whether a qualifier names the table a column of joins in parentheses came from (its
+-- alias, else its name: select.c's ENAME_TAB names of an SF_NestedFrom subquery).
+local function qual_matches(col, schema, tname)
+  local q = col.qual
+  return q ~= nil
+    and lower(q.table) == lower(tname)
+    and (not schema or (q.schema ~= nil and lower(schema) == q.schema))
+end
+
+-- The columns of a scope a name (and its qualifier) may be: one at most, but every
+-- column of that name in joins in parentheses without an alias (resolve.c lookupName
+-- counts each, so a name of two of their tables is ambiguous).
+local function name_matches(sc, e, lname)
+  local def = sc.def
+  if not def.nested then
+    if not e.table or scope_matches(sc, e.schema, e.table) then
+      local cid = def.by_name[lname]
+      return cid and { cid } or nil
+    end
+    return nil
+  end
+  local whole = e.table and sc.alias and scope_matches(sc, e.schema, e.table)
+  local found
+  for cid, col in ipairs(def.columns) do
+    if
+      lower(col.name) == lname and (not e.table or whole or qual_matches(col, e.schema, e.table))
+    then
+      found = found or {}
+      found[#found + 1] = cid
+    end
+  end
+  return found
+end
+
 local function qualified(e)
   local parts = {}
   for _, p in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -212,9 +246,8 @@ local function lookup_name(e, cx, env)
     -- tables a subquery).
     local visible = (not sc.qualified_only or (e.table and cnt == 0))
       and not (sc.target and cx.in_on)
-    if visible and (not e.table or scope_matches(sc, e.schema, e.table)) then
-      local cid = sc.def.by_name[lname]
-      if cid then
+    for _, cid in ipairs(visible and name_matches(sc, e, lname) or {}) do
+      do
         local skip = false
         if cnt > 0 then
           if not (sc.using_set and sc.using_set[lname]) then
@@ -871,10 +904,7 @@ local function call(e, cx)
     cx.in_agg = false
     if cx.agg_outer and not cx.agg_inner then
       -- SQLite makes it an aggregate of the outer query (resolve.c NC_MinMaxAgg, pNC->nRef).
-      E.raise(
-        "UNSUPPORTED",
-        "an aggregate of an outer query's columns is not supported yet (phase 3)"
-      )
+      E.raise("UNSUPPORTED", "an aggregate of an outer query's columns is not supported")
     end
     local slots = cx.agg.slots
     local k = #slots + 1
@@ -1400,14 +1430,15 @@ function compile(e, cx)
     local f = x.f
     if e.op == "+" then
       return x
-    elseif e.op == "-" then
+    elseif e.op == "-" or e.op == "~" then
+      local g = e.op == "-" and T.negate or T.bitnot
       return fold({
         f = function(row)
-          return T.negate(f(row))
+          return g(f(row))
         end,
         const = x.const,
       }, function()
-        return T.negate(f())
+        return g(f())
       end)
     end
     local r = {
@@ -1456,6 +1487,15 @@ function compile(e, cx)
         end,
         const = l.const and r.const,
         aff = not sql and "json" or nil,
+      }
+      return fold(x, x.f)
+    elseif op == "&" or op == "|" or op == "<<" or op == ">>" then
+      local lf, rf, bitwise = l.f, r.f, T.bitwise
+      local x = {
+        f = function(row)
+          return bitwise(op, lf(row), rf(row))
+        end,
+        const = l.const and r.const,
       }
       return fold(x, x.f)
     elseif op == "+" or op == "-" or op == "*" or op == "/" or op == "%" then
@@ -2440,7 +2480,9 @@ end
 -- seen before made unique with ":N"; each column's affinity (none when its expression
 -- has none) and collation.
 local AFF_NAME = { numeric = "NUMERIC", text = "TEXT", json = "JSON", blob = "BLOB" }
-local function subquery_def(plan, alias, k, names)
+-- quals: the tables of the columns of joins in parentheses (their select's quals), whose
+-- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.
+local function subquery_def(plan, alias, k, names, quals)
   local columns, by_name = {}, {}
   for i, name in ipairs(plan.names) do
     local nm = names and names[i] or name
@@ -2449,7 +2491,7 @@ local function subquery_def(plan, alias, k, names)
       nm = "column" .. i
     end
     local cnt = 0
-    while by_name[lower(nm)] do
+    while by_name[lower(nm)] and not quals do
       cnt = cnt + 1
       nm = (nm:gsub(":%d+$", "")) .. ":" .. cnt
     end
@@ -2459,10 +2501,12 @@ local function subquery_def(plan, alias, k, names)
       type = m.type,
       affinity = AFF_NAME[m.aff],
       collation = m.coll and m.coll.name or nil,
+      qual = quals and quals[i] or nil, -- false: a USING column of them, no table
     }
-    by_name[lower(nm)] = i
+    by_name[lower(nm)] = by_name[lower(nm)] or i
   end
-  return { name = alias or ("(subquery-%d)"):format(k), columns = columns, by_name = by_name }
+  local name = alias or ("(subquery-%d)"):format(k)
+  return { name = name, columns = columns, by_name = by_name, nested = quals ~= nil or nil }
 end
 
 -- What a plan tells of its columns: affinity, collation and whether it is a column (whose
@@ -2663,7 +2707,7 @@ local function select_core(session, s, param, outer, whole)
       -- A subquery in FROM: its rows when the statement runs (it sees the queries outside
       -- this one, not this one's tables).
       local plan = M.select(session, f.select, param, outer)
-      def = subquery_def(plan, f.alias, k)
+      def = subquery_def(plan, f.alias, k, nil, f.select.quals)
       store = { idx = {}, rows = {} }
       subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
       if plan.correlated then
@@ -2736,7 +2780,16 @@ local function select_core(session, s, param, outer, whole)
       end
       local seen = false
       for k, sc in ipairs(scopes) do
-        if not c.table or scope_matches(sc, nil, c.table) then
+        local only -- t.* of a table in parentheses: its columns of them
+        if c.table and sc.def.nested and not (sc.alias and scope_matches(sc, nil, c.table)) then
+          for cid, col in ipairs(sc.def.columns) do
+            if qual_matches(col, nil, c.table) then
+              only = only or {}
+              only[cid] = true
+            end
+          end
+        end
+        if only or not c.table or scope_matches(sc, nil, c.table) then
           seen = true
           if c.table and session.renaming then
             session.renaming.star(c, sc)
@@ -2752,18 +2805,26 @@ local function select_core(session, s, param, outer, whole)
           for cid, col in ipairs(sc.def.columns) do
             local lname = lower(col.name)
             local ast
-            if not joins then
+            local qual = col.qual -- of joins in parentheses in parentheses
+            if not qual and s.nested then
+              qual = { schema = sc.schema, table = sc.alias or sc.def.name }
+            end
+            if only and not only[cid] then
+              ast = nil
+            elseif not joins then
               ast = { kind = "colref", cid = cid }
             elseif not c.table and k > 1 and sc.using_set and sc.using_set[lname] then
               ast = nil -- the right table's USING column: once, from the left
             elseif not c.table and right_after and later_using[lname] then
               ast = { kind = "column", name = col.name }
+            elseif sc.def.nested then
+              ast = { kind = "colref", src = k, cid = cid } -- its names may repeat
             else
               local visible = sc.alias or sc.def.name
               ast = { kind = "column", schema = sc.schema, table = visible, name = col.name }
             end
             if ast then
-              cols[#cols + 1] = { ast = ast, name = col.name }
+              cols[#cols + 1] = { ast = ast, name = col.name, qual = qual }
             end
           end
         end
@@ -2773,6 +2834,13 @@ local function select_core(session, s, param, outer, whole)
       end
     else
       cols[#cols + 1] = { ast = c.expr, alias = c.alias, text = c.text }
+    end
+  end
+  if s.nested then
+    -- Joins in parentheses: their columns' tables (subquery_def).
+    s.quals = {}
+    for i, c in ipairs(cols) do
+      s.quals[i] = c.qual or false
     end
   end
   local aliases = {}

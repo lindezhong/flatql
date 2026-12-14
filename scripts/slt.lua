@@ -16,6 +16,15 @@ local executor = require("flatql.executor")
 local ROOT = "deps/slt/test"
 local MAX_REPORTED = 3 -- failures written per file
 
+-- Statements where flatql differs from SQLite on purpose, counted as skipped (so the
+-- records after them in their file are tainted, not failed): file:line, and why.
+local DELIBERATE = {
+  -- 1<<63 is beyond flatql's integers (+-(2^53-1), doc/sql.md): a REAL, which a column
+  -- declared INTEGER refuses (MISMATCH); the file then tests sum()'s overflow at 2^63.
+  ["evidence/slt_lang_aggfunc.test:470"] = true,
+  ["evidence/slt_lang_aggfunc.test:473"] = true,
+}
+
 local targets = {}
 for i = 1, #arg do
   if arg[i] ~= "" then
@@ -152,9 +161,10 @@ for _, path in ipairs(files) do
       elseif head == "statement" then
         local ok, res = run_sql(db, text)
         local want_ok = line:match("^statement ok") ~= nil
+        local deliberate = DELIBERATE[rel .. ":" .. start]
         if ok == want_ok then
           count("pass")
-        elseif not ok and E.is(res, "UNSUPPORTED") then
+        elseif not ok and (E.is(res, "UNSUPPORTED") or deliberate) then
           count("skip")
           skipped_statement = skipped_statement or want_ok
         else

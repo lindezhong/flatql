@@ -128,6 +128,20 @@ describe("types against SQLite", function()
     assert(skipped < 250, "too many results beyond 2^53: " .. skipped)
   end)
 
+  it("bitwise operators (bitwise.tsv)", function()
+    run("bitwise.tsv", function(r)
+      local b = literal(r[3])
+      local v = r[2] == "~" and T.bitnot(b) or T.bitwise(r[2], literal(r[1]), b)
+      local n = r[4] == "integer" and assert(tonumber(r[5] .. "e0")) -- a double on 5.4 too
+      if n and math.abs(n) > T.MAXINT then
+        -- Beyond +-(2^53-1): the REAL nearest (design 13.2).
+        local ok = T.is_real(v) and v.n == n
+        return ok and "" or ("%s, SQLite %s"):format(T.totext(v), r[5])
+      end
+      return check(v, r[4], r[5])
+    end)
+  end)
+
   it("comparison (compare.tsv)", function()
     run("compare.tsv", function(r)
       local a, b = literal(r[1]), literal(r[3])
