@@ -148,13 +148,37 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
   through the steps' hooks, checked, the file edited, plus the backup files in the same
   commit.
 
+## Memory and `cache_size`
+
+A handle keeps each table it used: by default all of them, for as long as it is open.
+`cache_size` bounds that, in KiB (`flatql.open(path, { cache_size = 65536 })`, or `PRAGMA
+[db.]cache_size = 65536` for the session; a negative number is taken as its absolute
+value, as SQLite's KiB form, and 0 is no limit). Each database directory (`main`, each
+attached one) has its own.
+
+- **What a table weighs** is estimated from its file, not measured (`collectgarbage` is
+  never called): the text, plus the values at a multiple of it, plus the concrete syntax
+  tree once a write made it. The multiples, measured on 10k-row files (the largest of Lua
+  5.1, 5.4 and LuaJIT): json 5 and 55, csv 12 and 135, yaml 20 and 75; another format 12
+  and 100. `db:cache_stats()` gives the estimate (`bytes`), the tables held and how
+  many were let go.
+- **What goes** when the estimate is over: the least recently used tables first lose
+  their syntax tree (parsed again from the text at their next write), then their rows
+  (read again from the file at their next use). Never a table the open transaction read
+  or wrote (its snapshot, its changes), a new table not written yet, `temp` or
+  `:memory:`'s tables, or the metadata. So a transaction that reads more than the cache
+  holds keeps it all until it ends; the cache is brought back under its size then.
+- **What it costs**: a table read again costs its open (above). Ten 1k-row json tables
+  counted in turn take 0.5 ms with every table held and 80 ms with a `cache_size` of three
+  of them (`make bench TAGS=cache`, LuaJIT).
+
 ## Limits
 
 | | |
 |---|---|
 | integers | exact up to ±(2⁵³−1) on every Lua (Lua 5.1 and LuaJIT have only doubles); arithmetic beyond gives REAL, and such literals in files are errors |
 | text | UTF-8; convert other encodings (GBK, Latin-1) first |
-| memory | the tables a handle has used, about 3 to 7 times their files' size (read only; more once written to); LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
+| memory | the tables a handle has used, about 4 to 20 times their files' size read only (yaml on LuaJIT the most), 40 to 130 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
 | attached databases | 10 per handle |

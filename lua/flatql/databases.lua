@@ -93,6 +93,7 @@ function M.new(realm, opts)
   self.unit = { kind = "memory" }
   self.attach_opts = opts or {}
   self.busy_timeout = tonumber(self.attach_opts.busy_timeout) or 0
+  self:set_cache_size(self.attach_opts.cache_size or 0)
   return self
 end
 
@@ -586,12 +587,13 @@ end
 ---@param path string
 ---@param opts { fs: table, readonly: boolean?, format: string?, meta: string?,
 ---  busy_timeout: number?, isolation_level: string?, three_phase: boolean?,
----  extension_upgrade: string? }
+---  extension_upgrade: string?, cache_size: number? }
 function M.open(realm, path, opts)
   local fs = opts.fs
   local self = base({ realm = realm })
   self.fs, self.readonly = fs, opts.readonly == true
   self.busy_timeout = tonumber(opts.busy_timeout) or 0
+  self:set_cache_size(opts.cache_size or 0)
   self.three_phase = opts.three_phase == true
   self.extension_upgrade = opts.extension_upgrade -- "manual": no automatic upgrade
   -- The open option's level, over the unit's (.flatql/settings.json; Dbs:default_isolation).
@@ -911,6 +913,122 @@ local function needs(self, def, st)
   end
 end
 
+-- The cache (design 14.6) ----------------------------------------------------------------
+--
+-- What a store holds, estimated from its file's bytes: the text itself, the values (rows),
+-- and, once a write needed it, the CST. The multipliers are measured (doc/performance-and-
+-- limits.md: 10k-row files, the largest of Lua 5.1, 5.4 and LuaJIT, rounded up); a format
+-- not listed takes the default.
+local VALUES = { json = 5, jsonc = 5, csv = 12, yaml = 20, yml = 20 }
+local CST = { json = 55, jsonc = 55, csv = 135, yaml = 75, yml = 75 }
+local VALUES_DEFAULT, CST_DEFAULT = 12, 100
+M.CACHE_MULTIPLIERS = { values = VALUES, cst = CST }
+
+-- A store's estimated bytes.
+local function cache_bytes(st)
+  local n = st.source and #st.source or 0
+  if n == 0 then
+    return 0
+  end
+  local fmt = st.fmt and st.fmt.name or st.ext or ""
+  local m = 1 + (VALUES[fmt] or VALUES_DEFAULT)
+  if st.doc and not st.lazy then
+    m = m + (CST[fmt] or CST_DEFAULT)
+  end
+  return n * m
+end
+M.cache_bytes = cache_bytes
+
+---Set the unit's cache size (design 14.6): KiB, a negative number its absolute value (as
+---SQLite's), 0 no limit. Raises on what is not a number.
+---@param kib any
+function Dbs:set_cache_size(kib)
+  local n = tonumber(kib)
+  if not n or n ~= n or n == math.huge or n == -math.huge then
+    E.raise("ERROR", "cache_size takes a number of KiB (0: no limit)")
+  end
+  ---@cast n number
+  n = math.floor(math.abs(n))
+  self.cache_kib = n
+  self.cache_limit = n > 0 and n * 1024 or nil
+  self.cache_tick = self.cache_tick or 0
+end
+
+-- Whether the cache may let a store go: read from a file, not written and not read by this
+-- transaction (its snapshot), not a new or altered one.
+local function evictable(self, st)
+  return st.file ~= nil
+    and st.source ~= nil
+    and not st.new
+    and not st.altered
+    and not self.dirty[st]
+    and not self.reads[st]
+end
+
+---Keep the unit's tables within its cache size: the least recently used first lose their
+---CST (made again from the text at their next write), then their rows (read again from
+---the file when next used). What this transaction read or wrote stays.
+function Dbs:shrink()
+  local limit = self.cache_limit
+  if not limit then
+    return
+  end
+  local total, cands = 0, {}
+  for key, st in pairs(self.stores) do
+    total = total + cache_bytes(st)
+    if evictable(self, st) then
+      cands[#cands + 1] = { key = key, st = st }
+    end
+  end
+  if total <= limit then
+    return
+  end
+  table.sort(cands, function(a, b)
+    return (a.st.used or 0) < (b.st.used or 0)
+  end)
+  for _, c in ipairs(cands) do
+    if total <= limit then
+      return
+    end
+    local st = c.st
+    if st.doc and not st.lazy and st.load_opts and st.fmt and st.fmt.level == "cst" then
+      local before = cache_bytes(st)
+      st.doc, st.recof, st.orig, st.lazy = nil, nil, nil, true -- Dbs:materialize makes it again
+      self.gen = (self.gen or 0) + 1
+      self.evicted_cst = (self.evicted_cst or 0) + 1
+      total = total - (before - cache_bytes(st))
+    end
+  end
+  for _, c in ipairs(cands) do
+    if total <= limit then
+      return
+    end
+    if self.stores[c.key] == c.st then
+      self.stores[c.key] = nil
+      self.gen = (self.gen or 0) + 1
+      self.evicted = (self.evicted or 0) + 1
+      total = total - cache_bytes(c.st)
+    end
+  end
+end
+
+---The unit's cache: { kib (its size, 0: none), bytes (estimated, of the tables held),
+---tables, evicted, evicted_cst }.
+---@return table
+function Dbs:cache_stats()
+  local bytes, n = 0, 0
+  for _, st in pairs(self.stores) do
+    bytes, n = bytes + cache_bytes(st), n + 1
+  end
+  return {
+    kib = self.cache_kib or 0,
+    bytes = bytes,
+    tables = n,
+    evicted = self.evicted or 0,
+    evicted_cst = self.evicted_cst or 0,
+  }
+end
+
 -- A table of one of this unit's databases: its definition and store (none for a view),
 -- and whether there is one.
 local function lookup(self, sc, name)
@@ -939,9 +1057,15 @@ local function lookup(self, sc, name)
     end
     st = load(self, sc, name, def)
     self.stores[key] = st
+    if st and self.cache_limit then
+      self.reads[st] = st.file and true or nil -- not the one to let go
+      self:shrink()
+    end
   end
   if st then
     needs(self, st.def, st)
+    local tick = (self.cache_tick or 0) + 1
+    self.cache_tick, st.used = tick, tick
     if st.file then
       self.reads[st] = true
     end
@@ -1176,6 +1300,9 @@ function Dbs:drop_store(schema, name)
   local st = self.stores[key]
   local info = self.dirs[schema]
   local f = info and info.files[lower(name)]
+  if not f and not (st and st.file) then
+    f = file_of(self, schema, name) -- its store let go by the cache (or never read)
+  end
   local path = (st and st.file and not st.new and st.file) or (f and f.path)
   self.stores[key] = nil
   self.gen = (self.gen or 0) + 1
@@ -1471,6 +1598,7 @@ function Dbs:attach(path, name)
       format = o.format,
       busy_timeout = self.busy_timeout,
       three_phase = o.three_phase,
+      cache_size = self.cache_kib,
     })
     if not ok then
       if E.is(res) and res.code == "CANTOPEN" then
@@ -1664,6 +1792,10 @@ function Dbs:finish()
   if self.held then
     self.held = nil
     self.fs.unlock(commit.paths(self.unit).lock)
+  end
+  if self.cache_limit then
+    self.reads = {} -- no snapshot to keep now
+    self:shrink()
   end
 end
 

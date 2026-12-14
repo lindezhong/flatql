@@ -114,7 +114,8 @@ end
 ---flatql.Error.
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
----  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade }
+---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,
+---  cache_size }
 ---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
@@ -140,6 +141,7 @@ function M.open(path, opts)
         format = opts.format,
         busy_timeout = opts.busy_timeout,
         three_phase = opts.three_phase,
+        cache_size = opts.cache_size,
       })
     end
     if type(path) ~= "string" or path == "" then
@@ -154,6 +156,7 @@ function M.open(path, opts)
       isolation_level = opts.isolation_level,
       three_phase = opts.three_phase,
       extension_upgrade = opts.extension_upgrade,
+      cache_size = opts.cache_size,
     })
   end)
   if not ok then
@@ -187,6 +190,18 @@ end
 ---The fs backend a handle uses ("ffi", "lfs" or "stdlib"; nil for :memory:).
 function DB:fs_backend()
   return self.dbs.fs and self.dbs.fs.name or nil
+end
+
+---The cache of a database's directory (main's, or schema's): { kib (cache_size, 0: no
+---limit), bytes (the estimate of the tables held), tables, evicted (tables let go),
+---evicted_cst (syntax trees let go) }. Raises on an unknown schema.
+---@param schema string?
+---@return table
+function DB:cache_stats(schema)
+  check_open(self)
+  local dbs = self.dbs
+  local d = dbs:unit_of(schema and dbs:need_database(schema) or "main")
+  return d:cache_stats()
 end
 
 -- The value of a parameter, from box.params by name (without its :, @ or $) or by

@@ -17,6 +17,7 @@ directory made at the first write.
 | `format` | the format of new tables without `USING`: `"json"` (the default), `"csv"`, `"yaml"`, ... |
 | `meta` | one file's metadata directory (default `.<file>.flatql/` beside it) |
 | `busy_timeout` | milliseconds to wait for another process's commit before `BUSY` (default 0) |
+| `cache_size` | KiB of tables to keep in memory, estimated (0, the default: no limit; [Performance](performance-and-limits.md#memory-and-cache_size)); also `PRAGMA cache_size` |
 | `isolation_level` | `"read_committed"`, `"repeatable_read"` or `"serializable"`, over the database's own default (`repeatable_read` unless `.flatql/settings.json` says otherwise; see [Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)) |
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
@@ -26,8 +27,10 @@ directory made at the first write.
 | `extension_upgrade` | `"manual"`: do not upgrade a declared extension's data when its code is newer; wait for `ALTER EXTENSION ... UPDATE` ([Versions and upgrades](extensions.md#versions-and-upgrades)) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |
 
-`db:fs_backend()` says which backend a handle uses. `db:events()` returns the notices
-since its last call (when `on_event` was not given).
+`db:fs_backend()` says which backend a handle uses. `db:cache_stats([schema])` says what
+its [cache](performance-and-limits.md#memory-and-cache_size) holds: `{ kib, bytes, tables,
+evicted, evicted_cst }`. `db:events()` returns the notices since its last call (when
+`on_event` was not given).
 
 `db:close()` closes the handle, rolling back a transaction still open (`BEGIN` without
 `COMMIT`); any later call fails with `MISUSE`.

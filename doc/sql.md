@@ -591,7 +591,8 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema`. `PRAGMA` has `table_info`, `table_list` and `database_list` (giving
-  flatql's own columns: [Metadata](metadata.md)), `busy_timeout`, `foreign_keys` (always
+  flatql's own columns: [Metadata](metadata.md)), `busy_timeout`, `cache_size` (KiB,
+  [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys` (always
   0), `isolation_level` ([Transactions and
   concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
   ([Extensions](extensions.md#backups)); any other `PRAGMA`

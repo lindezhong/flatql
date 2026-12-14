@@ -1581,6 +1581,15 @@ local function run_pragma(session, s)
     end
     session.journal:push(d.catalog:set_setting("backup_keep", n))
     return { changes = 0 }
+  elseif name == "cache_size" then
+    -- KiB of tables kept in memory (design 14.6): the schema's unit's (main's), for this
+    -- session; 0: no limit.
+    local d = dbs:unit_of(s.schema and dbs:need_database(s.schema) or "main")
+    if s.value ~= nil then
+      d:set_cache_size(s.value)
+      d:shrink()
+    end
+    return { names = { "cache_size" }, rows = { { d.cache_kib or 0 } } }
   elseif name == "busy_timeout" then
     if s.value ~= nil then
       local n = tonumber(s.value)

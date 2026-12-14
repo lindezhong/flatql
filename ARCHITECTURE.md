@@ -56,7 +56,8 @@ unless the [Status](#status) table says so.
 | A window aggregate's `inverse` / `value`: frames that slide (`window.lua`, the built-in aggregates) | P3c | done |
 | Data types from extensions: `input` on writes and reads, `compare` / `key` as a collation, `CAST`, `returns` (`xtype.lua`) | P3c | done |
 | Index types: the interface (`index_types/`), built-in ordered and hash through it, extensions' (`USING trigram`, operators such as LIKE, lossy, cost) | P3c | done |
-| `cache_size` and LRU; 0.5.0 | P3c | planned |
+| `cache_size` and LRU: estimated weights, the CST then the rows let go (`databases.lua`) | P3c | done |
+| 0.5.0 | P3c | planned |
 
 ## Overview
 
@@ -532,6 +533,17 @@ store `lazy`. The executor's first write to it (`writable`) calls `databases:mat
 the source text, kept with the store, is parsed again with its CST, the rows replaced by
 the CST's (equal values) and the indexes rebuilt. An error found by the fast path is
 found again by `storage.load`, which says where.
+
+`cache_size` (design 14.6; an open option, `PRAGMA [db.]cache_size`, KiB, per unit) bounds
+the stores a unit keeps. A store's weight is estimated, never measured: its source's
+bytes times a per-format multiple for the values, another for the CST
+(`databases.CACHE_MULTIPLIERS`, measured once on 10k-row files). Each lookup stamps the
+store with a tick; `Dbs:shrink` runs after a store is loaded, at a transaction's end and
+on the PRAGMA, and while the estimate is over, takes the least recently used stores that
+are evictable (from a file, not dirty, not new or altered, not in `reads`: what the
+transaction read stays, so a REPEATABLE READ snapshot never changes): first their CST
+goes (`doc`, `recof`, `orig` dropped, the store `lazy` again, so `materialize` parses the
+source at the next write), then the stores themselves (read again at the next lookup).
 
 - `serialize(parse(text)) == text` for every valid input: what SQL did not change keeps
   its bytes (layout, comments, key order, number spelling, quoting, BOM, line endings).

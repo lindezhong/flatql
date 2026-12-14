@@ -44,7 +44,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | `RETURNING`, `UPSERT` (`ON CONFLICT`), `INSERT OR ...`, `REPLACE INTO`, `UPDATE OR ...`; a constraint's own `ON CONFLICT` (3b) | 3a |
 | `UPDATE ... FROM`, `UPDATE` / `DELETE ... ORDER BY / LIMIT` | 3a |
 | `CREATE INDEX` (ordered or hash, UNIQUE, partial, on expressions) used by `WHERE`, `ORDER BY`, `min` / `max` and joins; `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3b |
-| `cache_size` | 3c |
+| `cache_size`: a bound on the memory tables take, the least recently used let go | 3c |
 
 ## Requirements
 

@@ -42,6 +42,9 @@
 --                      the indexes (rolled back)
 --   json 10k: rename column / vacuum, yaml 10k: vacuum   ALTER TABLE RENAME COLUMN and
 --                      VACUUM of a file of 10k rows and their commit (every line written)
+--   cache 10 x 1k: no limit / cache_size   a count of each of 10 JSON tables of 1k rows in
+--                      turn, every table held, or with a cache_size of three tables (each
+--                      read again from its file)
 local flatql = require("flatql")
 local measure = require("bench.helpers").measure
 local report = require("bench.report")
@@ -518,6 +521,35 @@ for _, fmt in ipairs({ "json", "csv", "yaml" }) do
     end)
   end)
 end
+
+describe("the cache #cache", function()
+  it("reads 10 tables in turn, held or not", function()
+    local dir = "deps/bench/data/cache-10x1k"
+    if not exists(dir .. "/t10.json") then
+      assert(sh("rm -rf '" .. dir .. "' && mkdir -p '" .. dir .. "'"))
+      for t = 1, 10 do
+        write(("%s/t%d.json"):format(dir, t), GEN.json(1000))
+      end
+    end
+    local size = 0
+    for t = 1, 10 do
+      local f = assert(io.open(("%s/t%d.json"):format(dir, t), "rb"))
+      size = size + #f:read("*a")
+      f:close()
+    end
+    -- Three tables' estimated bytes (databases.lua: the text, 5 times it for the values).
+    local kib = math.floor(size / 10 * 6 * 3 / 1024)
+    for _, c in ipairs({ { "no limit", 0 }, { "cache_size", kib } }) do
+      local db = assert(flatql.open(dir, { cache_size = c[2] }))
+      measure("cache 10 x 1k: " .. c[1], function()
+        for t = 1, 10 do
+          first(db, "SELECT count(*) FROM t" .. t)
+        end
+      end, { samples = 5 })
+      db:close()
+    end
+  end)
+end)
 
 -- Extensions (2b): what calling into one costs, a format of one, an upgrade.
 local EXT = "deps/bench/ext"
