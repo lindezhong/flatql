@@ -24,7 +24,7 @@ the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
 |---|---|---|
-| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table` or `view`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`) |
+| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`, `view` or `trigger`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`, a trigger's `CREATE TRIGGER name ... END`) |
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
@@ -44,7 +44,8 @@ same way: 0.4.0 opens a database that 0.5.0 wrote unless a column has a data typ
 extension or an index is of an extension's index type (`the type of index at is hash or
 ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is. `columns.generated`
 and `generated_kind` came in 0.6.0 the same way: 0.5.1 refuses a database with a
-generated column.
+generated column. A trigger is a row of `tables` of type `trigger` (0.6.0): 0.5.1 refuses a
+database that has one (`the type of tr is trigger: table or view`).
 
 ### `flatql.settings`
 
@@ -100,6 +101,7 @@ transaction, data files included:
 |---|---|
 | `tables`: `name` of a table | `ALTER TABLE ... RENAME TO` (views follow, the file is renamed) |
 | `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (the name is the row's, whatever its `sql` says) |
+| `tables`: a trigger's row inserted, deleted, its `name` or `sql` changed | `CREATE TRIGGER`, `DROP TRIGGER` (the name is the row's) |
 | `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
 | `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |
 | `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE |

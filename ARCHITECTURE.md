@@ -60,7 +60,8 @@ unless the [Status](#status) table says so.
 | Benchmarks of data types, index types and the cache; 0.5.0 tagged | P3c | done |
 | Joins in parentheses (`FROM (a JOIN b)`, SQLite's SF_NestedFrom), bitwise operators (`types.bitwise`, 64-bit, exact halves); `UNSUPPORTED` without phases | 0.5.1 | done |
 | Generated columns (VIRTUAL out of the file, STORED computed again on reading), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 | done |
-| Triggers (BEFORE / AFTER / INSTEAD OF, `RAISE`) | 0.6.0 | planned |
+| Triggers (BEFORE / AFTER, `UPDATE OF`, `WHEN`, `RAISE`, `recursive_triggers`; `trigger.lua`) | 0.6.0 | done |
+| `INSTEAD OF` triggers on views | 0.6.0 | planned |
 | Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default) | 0.6.0 | planned |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 | planned |
 
@@ -224,7 +225,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax flatql does not have (triggers, foreign keys, `WITHIN GROUP`, ...) is
+- Syntax flatql does not have (foreign keys, `WITHIN GROUP`, ...) is
   recognized and refused as `UNSUPPORTED`; errors carry the line and column.
 - Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
   no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
@@ -327,6 +328,23 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   options' `fill` after reading (after a CST store's `orig` copies, so a STORED value
   edited by hand differs from `orig` and is written back at the next sync). ALTER's
   checks of texts (`texts_of`) include their expressions.
+- Triggers (`trigger.lua`) are rows of `flatql.tables` (type `trigger`, the text kept).
+  A statement looks up its table's (`trigger.of`, cached per definition while
+  `Dbs:generation` stays; none costs one lookup) and puts the lists that fire on its
+  writer (`w.tb`, `w.ta`; `w.rdb`, `w.rda` for REPLACE's deletes): BEFORE before
+  `admit`, AFTER after the write, a DELETE with triggers row by row (`delete_rows`).
+  Firing sets `session.trigger` (the planner resolves `NEW.x` / `OLD.x` to
+  `session.trig_frame`'s row) and a fresh `session.runs`, then runs each statement
+  through the executor's own functions (`trigger.exec`), its statements' tables fixed to
+  the trigger's database (`planner.fix_schema`). A trigger's statement writes with a
+  writer of its own (the store's stays the outer statement's); `pos_of` heals a position
+  map a trigger made stale, and `session.moved` follows a row a trigger replaced or
+  deleted, so the outer statement updates the row as it is now or skips it.
+  `RAISE(IGNORE)` is an error (`trigger.IGNORE`) caught where the trigger fired (under
+  `pcall` only for a trigger that has one). Every 64 levels the next one runs in a
+  coroutine (a new Lua stack: LuaJIT's holds some 700), so 1000 levels nest on every
+  interpreter. ALTER TABLE plans triggers as they would fire (`alter.plan_trigger`) to
+  rename in them and to check them after a change.
 - `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and
   types (`executor.as_select`), then inserts its rows; `SET (a, b) = (SELECT ...)` is a
   `select_column` per column sharing one subquery, run once per row.
@@ -1007,7 +1025,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted.
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; with triggers (0.6.0):
+  5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

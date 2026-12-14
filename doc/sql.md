@@ -21,6 +21,11 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
 DROP VIEW [IF EXISTS] [db.]name
 
+CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER]
+  INSERT | DELETE | UPDATE [OF columns] ON table [FOR EACH ROW] [WHEN expr]
+  BEGIN statement; ... END
+DROP TRIGGER [IF EXISTS] [db.]name
+
 CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
   (column | expr [COLLATE name] [ASC|DESC], ...) [WHERE expr]
 DROP INDEX [IF EXISTS] [db.]name
@@ -508,6 +513,49 @@ INSERT INTO counts (word, n) VALUES ('flat', 1)
 - Errors as SQLite's: `ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE
   constraint` (`2nd ON CONFLICT ...` when there are several).
 
+### Triggers
+
+A trigger runs its statements for each row an `INSERT`, `UPDATE` or `DELETE` of its
+table writes: `BEFORE` the write or `AFTER` it, when its `WHEN` holds. `NEW.column` is
+the row written (`INSERT`, `UPDATE`), `OLD.column` the row as it was (`UPDATE`,
+`DELETE`). `UPDATE OF a, b` fires only for an `UPDATE` that sets `a` or `b`.
+
+```sql
+CREATE TRIGGER keep_history AFTER UPDATE OF balance ON accounts
+WHEN new.balance <> old.balance
+BEGIN
+  INSERT INTO history VALUES (new.id, new.balance - old.balance);
+END;
+```
+
+- Its statements are `SELECT` (its rows are not kept), `INSERT`, `UPDATE` and `DELETE`,
+  as SQLite allows them there: their table is named without a database, with no `WITH`
+  before them, no `DEFAULT VALUES`, `RETURNING`, `INDEXED BY`, `ORDER BY` or `LIMIT`, and
+  no parameters. A trigger reads and writes the tables of its own database (`trigger t
+  cannot reference objects in database aux`); a `TEMP` one any database's. Its names are
+  checked when a statement fires it, as SQLite's (`no such column: old.a`).
+- `RAISE(IGNORE)` leaves the row: the statement that fired the trigger goes on with the
+  next one, keeping what the trigger did before. `RAISE(ABORT, message)`, `RAISE(FAIL,
+  message)` and `RAISE(ROLLBACK, message)` fail with the message as a constraint does
+  under that algorithm ([Conflicts](#conflicts-and-upsert)). `RAISE` elsewhere is an
+  error.
+- Triggers of a table fire in the order SQLite's do: `TEMP` ones first, then the latest
+  made first. A `BEFORE INSERT` sees `NEW` of an `INTEGER PRIMARY KEY` not given as -1; a
+  `BEFORE UPDATE` that changes its row has the statement's update keep its changes to
+  the columns the statement does not set; a row a trigger deleted is not updated or
+  deleted again.
+- A statement's `OR` algorithm (`INSERT OR REPLACE`) is its triggers' statements' too.
+  An upsert's `DO UPDATE` fires `UPDATE` triggers. The rows `REPLACE` deletes fire
+  `DELETE` triggers only with `PRAGMA recursive_triggers = on`.
+- A trigger does not fire within itself unless `PRAGMA recursive_triggers = on` (for the
+  session, off at first, as in SQLite); triggers nest up to 1000 deep (`triggers nested
+  too deep`).
+- `DROP TABLE` drops a table's triggers; `ALTER TABLE ... RENAME` rewrites the triggers
+  that name the table or the column, and `DROP COLUMN` of a column a trigger names fails
+  (`error in trigger t after drop column: no such column: new.b`). A trigger is a row of
+  [`flatql.tables`](metadata.md) of type `trigger`; its name is not a table's.
+- `INSTEAD OF` triggers (on views) are not yet supported.
+
 ## Expressions
 
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
@@ -517,8 +565,9 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE
 c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
-[dates and times](functions.md#dates-and-times)), and calls of the
-[functions](functions.md). Precedence is SQLite's.
+[dates and times](functions.md#dates-and-times)), calls of the
+[functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
+([Triggers](#triggers)). Precedence is SQLite's.
 
 ```sql
 CASE x WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'many' END  -- x = 1, then x = 2
@@ -632,7 +681,7 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema`. `PRAGMA` has `table_info`, `table_xinfo`, `table_list` and
   `database_list` (the last two giving flatql's own columns: [Metadata](metadata.md)),
-  `busy_timeout`, `cache_size` (KiB,
+  `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
   [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys` (always
   0), `isolation_level` ([Transactions and
   concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
@@ -650,6 +699,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Triggers, foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual
-tables, `ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`triggers
-is not supported`).
+`INSTEAD OF` triggers, foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT
+ROWID`, virtual tables, `ANALYZE` and `EXPLAIN` are recognized and refused with
+`UNSUPPORTED` (`foreign keys is not supported`).

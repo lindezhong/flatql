@@ -347,7 +347,7 @@ function M.validate(self, sql)
     E.raise_at("CORRUPT", { file = st and st.file, line = line, col = col }, fmt, ...)
   end
   local r = self.catalog.rows
-  local tables = {}
+  local tables, triggers, trigger_names = {}, {}, {}
   for _, row in ipairs(r.tables) do
     if type(row[1]) ~= "string" or type(row[2]) ~= "string" then
       fail("tables", row, "a table needs its schema and name")
@@ -357,14 +357,27 @@ function M.validate(self, sql)
       if not ok or #s ~= 1 or s[1].kind ~= "create_view" then
         fail("tables", row, "the view %s is not CREATE VIEW ... AS SELECT ...", row[2])
       end
+    elseif row[3] == "trigger" then
+      local ok, s = pcall(parser.parse, tostring(row[6]))
+      if not ok or #s ~= 1 or s[1].kind ~= "create_trigger" then
+        fail("tables", row, "the trigger %s is not CREATE TRIGGER ... END", row[2])
+      end
+      triggers[#triggers + 1] = { row = row, table = s[1].table }
     elseif row[3] ~= "table" then
-      fail("tables", row, "the type of %s is %s: table or view", row[2], tostring(row[3]))
+      fail("tables", row, "the type of %s is %s: table, view or trigger", row[2], tostring(row[3]))
     end
     local key = row[1] .. "\0" .. lower(row[2])
-    if tables[key] then
+    local seen = row[3] == "trigger" and trigger_names or tables -- names of their own
+    if seen[key] then
       fail("tables", row, "%s.%s is recorded twice", row[1], row[2])
     end
-    tables[key] = { cids = {}, names = {}, view = row[3] == "view" }
+    seen[key] = row[3] == "trigger" or { cids = {}, names = {}, view = row[3] == "view" }
+  end
+  for _, tr in ipairs(triggers) do
+    local t = tables[tr.row[1] .. "\0" .. lower(tr.table)]
+    if not t then
+      fail("tables", tr.row, "the trigger %s is on %s, which is not recorded", tr.row[2], tr.table)
+    end
   end
   for _, row in ipairs(r.columns) do
     local t = nil ---@type table?

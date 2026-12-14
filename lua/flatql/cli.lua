@@ -295,12 +295,19 @@ function DOT.schema(S, args)
         for _, sql in ipairs(catalog.index_sqls(def)) do
           write(S, sql, ";\n")
         end
+        for _, sql in ipairs(u.catalog:trigger_sqls(inner, name, schema)) do
+          write(S, sql, ";\n")
+        end
       else
         local _, d, st = db.dbs:find(schema, name)
         local copy = declaration(d, schema, nil, st.fmt and st.fmt.name)
         write(S, "-- inferred from ", file_name(st.file), "\n", catalog.create_sql(copy), ";\n")
       end
     end
+  end
+  -- TEMP triggers on the tables of other databases.
+  for _, sql in ipairs(db.dbs.catalog:trigger_sqls("temp", nil, "temp", args[1])) do
+    write(S, sql, ";\n")
   end
 end
 

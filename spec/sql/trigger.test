@@ -1,0 +1,485 @@
+# Triggers (trigger.c): BEFORE and AFTER, INSERT / UPDATE [OF] / DELETE, WHEN, NEW and OLD,
+# RAISE, recursion, the firing statement's conflict algorithm, DROP and ALTER TABLE.
+
+statement ok
+create table t(id integer primary key, a, b)
+
+statement ok
+create table log(x)
+
+statement ok
+create trigger t1 before insert on t begin insert into log values ('t1 ' || new.id || ' ' || new.a); end
+
+statement ok
+create trigger t2 before insert on t begin insert into log values ('t2 ' || new.id); end
+
+statement ok
+create trigger t3 after insert on t for each row begin insert into log values ('t3 ' || new.id || ' ' || (select count(*) from t)); end
+
+statement ok
+insert into t(a) values (1), (2)
+
+query
+select x from log
+----
+'t2 -1'
+'t1 -1 1'
+'t3 1 1'
+'t2 -1'
+'t1 -1 2'
+'t3 2 2'
+
+statement error
+create trigger t1 after delete on t begin select 1; end
+----
+trigger t1 already exists
+
+statement ok
+create trigger if not exists t1 after delete on t begin select 1; end
+
+statement ok
+drop trigger t1
+
+statement ok
+drop trigger t2
+
+statement ok
+drop trigger t3
+
+statement error
+drop trigger t3
+----
+no such trigger: t3
+
+statement ok
+drop trigger if exists t3
+
+statement ok
+create trigger bad before insert on t begin select old.a; end
+
+statement error
+insert into t(a) values (3)
+----
+no such column: old.a
+
+statement ok
+drop trigger bad
+
+# UPDATE OF and WHEN
+statement ok
+create trigger u1 after update of b on t when new.b > 5 begin insert into log values ('u1 ' || old.b || '>' || new.b); end
+
+statement ok
+delete from log
+
+statement ok
+update t set a = 10
+
+statement ok
+update t set b = 3
+
+statement ok
+update t set b = 7, a = 1 where id = 1
+
+query
+select x from log
+----
+'u1 3>7'
+
+statement ok
+drop trigger u1
+
+# A BEFORE UPDATE that changes the row: the columns not set are read again
+statement ok
+create trigger tb before update on t begin update t set b = 'x' where id = new.id; end
+
+statement ok
+update t set a = 5 where id = 1
+
+query
+select * from t
+----
+1,5,'x'
+2,10,3
+
+statement ok
+drop trigger tb
+
+# A BEFORE DELETE that deletes another row, and RAISE(IGNORE)
+statement ok
+insert into t(a, b) values (3, 3), (4, 4)
+
+statement ok
+create trigger d1 before delete on t when old.id = 1 begin delete from t where id = 3; end
+
+statement ok
+create trigger d2 before delete on t when old.id = 2 begin select raise(ignore); end
+
+statement ok
+delete from t
+
+query
+select * from t
+----
+2,10,3
+
+statement ok
+drop trigger d1
+
+statement ok
+drop trigger d2
+
+statement ok
+create trigger d3 before delete on t begin select raise(abort, 'no deleting ' || old.id); end
+
+statement error
+delete from t
+----
+no deleting 2
+
+statement ok
+drop trigger d3
+
+# RAISE(FAIL) keeps the statement's earlier rows
+statement ok
+create trigger f1 before insert on t when new.a = 'stop' begin select raise(fail, 'stopped'); end
+
+statement error
+insert into t(a) values ('one'), ('stop'), ('three')
+----
+stopped
+
+query
+select a from t order by id
+----
+10
+'one'
+
+statement ok
+drop trigger f1
+
+statement error
+select raise(abort, 'x')
+----
+RAISE() may only be used within a trigger-program
+
+statement error
+create trigger q after insert on t begin insert into main.log values (1); end
+----
+qualified table names are not allowed on INSERT, UPDATE, and DELETE statements within triggers
+
+statement error
+create trigger q after insert on t begin insert into log default values; end
+----
+near "default": syntax error
+
+statement error
+create trigger q after insert on t begin insert into log values (1) returning *; end
+----
+cannot use RETURNING in a trigger
+
+statement error
+create trigger q after insert on t begin update log indexed by xx set x = 1; end
+----
+the INDEXED BY clause is not allowed on UPDATE or DELETE statements within triggers
+
+statement error
+create trigger q after insert on t begin select ?; end
+----
+trigger cannot use variables
+
+statement error
+create trigger q insert on t begin ; end
+----
+near ";": syntax error
+
+statement ok
+create view v as select * from t
+
+statement error
+create trigger tv before insert on v begin select 1; end
+----
+cannot create BEFORE trigger on view: v
+
+statement error
+create trigger ti instead of insert on t begin select 1; end
+----
+cannot create INSTEAD OF trigger on table: t
+
+# Recursion: off, then on, then too deep
+statement ok
+create table r(x)
+
+statement ok
+create trigger rec after insert on r when new.x < 5 begin insert into r values (new.x + 1); end
+
+statement ok
+insert into r values (1)
+
+query
+select x from r order by x
+----
+1
+2
+
+statement ok
+pragma recursive_triggers = 1
+
+statement ok
+delete from r
+
+statement ok
+insert into r values (1)
+
+query
+select x from r order by x
+----
+1
+2
+3
+4
+5
+
+statement ok
+drop trigger rec
+
+statement ok
+create trigger inf after insert on r begin insert into r values (new.x + 1); end
+
+statement error
+insert into r values (1)
+----
+triggers nested too deep
+
+query
+select count(*) from r
+----
+5
+
+statement ok
+drop trigger inf
+
+statement ok
+pragma recursive_triggers = 0
+
+# The firing statement's OR algorithm replaces its statements'
+statement ok
+create table u(k integer primary key, v unique)
+
+statement ok
+insert into u values (1, 5)
+
+statement ok
+create trigger ins after insert on log begin insert into u values (99, 5); end
+
+statement error
+insert into log values ('a')
+----
+UNIQUE constraint failed: u.v
+
+statement ok
+insert or replace into log values ('b')
+
+query
+select * from u
+----
+99,5
+
+statement ok
+drop trigger ins
+
+# An upsert's DO UPDATE fires UPDATE triggers
+statement ok
+create trigger uu after update on u begin insert into log values ('uu ' || old.v || '>' || new.v); end
+
+statement ok
+delete from log
+
+statement ok
+insert into u values (100, 5) on conflict(v) do update set v = excluded.v + 1
+
+query
+select * from u
+----
+99,6
+
+query
+select x from log
+----
+'uu 5>6'
+
+statement ok
+drop trigger uu
+
+# REPLACE fires DELETE triggers with recursive_triggers
+statement ok
+create trigger del after delete on u begin insert into log values ('del ' || old.k); end
+
+statement ok
+delete from log
+
+statement ok
+insert or replace into u values (7, 6)
+
+statement ok
+pragma recursive_triggers = 1
+
+statement ok
+insert or replace into u values (8, 6)
+
+statement ok
+pragma recursive_triggers = 0
+
+query
+select x from log
+----
+'del 7'
+
+query
+select * from u order by k
+----
+8,6
+
+# DROP TABLE drops its triggers; a trigger's name is not a table's
+statement ok
+create trigger u after insert on u begin select 1; end
+
+statement ok
+drop table u
+
+statement ok
+create table u(z)
+
+statement ok
+create trigger u after insert on u begin insert into log values ('new u'); end
+
+statement ok
+insert into u values (1)
+
+query
+select count(*) from log where x = 'new u'
+----
+1
+
+# A TEMP trigger on a table of main
+statement ok
+create temp trigger tmp after insert on main.r begin insert into log values ('tmp ' || new.x); end
+
+statement ok
+insert into r values (42)
+
+query
+select x from log where x like 'tmp%'
+----
+'tmp 42'
+
+statement ok
+drop trigger tmp
+
+# ALTER TABLE: RENAME rewrites them, DROP COLUMN of a column one names fails
+statement ok
+create table at(a, b)
+
+statement ok
+create table al(x, y)
+
+statement ok
+create trigger atr after update of b on at when new.b > 0 begin insert into al(x, y) values (new.b, old.a); update al set y = new.a where x = old.b; end
+
+statement ok
+alter table at rename column b to c
+
+statement ok
+alter table al rename column x to z
+
+statement ok
+alter table al rename to al2
+
+statement ok
+alter table at rename to at2
+
+statement error
+alter table at2 drop column c
+----
+error in trigger atr after drop column: no such column: new.c
+
+statement ok
+insert into at2 values (1, 0)
+
+statement ok
+update at2 set c = 2
+
+query
+select * from al2
+----
+2,1
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'atr'
+----
+'CREATE TRIGGER atr after update of c on at2 when new.c > 0 begin insert into al2(z, y) values (new.c, old.a); update al2 set y = new.a where z = old.c; end'
+
+# RAISE(ROLLBACK) ends the transaction
+statement ok
+begin
+
+statement ok
+insert into log values ('in txn')
+
+statement ok
+create trigger rb before insert on r begin select raise(rollback, 'rolled back'); end
+
+statement error
+insert into r values (0)
+----
+rolled back
+
+statement error
+commit
+----
+cannot commit - no transaction is active
+
+query
+select count(*) from log where x = 'in txn'
+----
+0
+
+statement error
+drop trigger rb
+----
+no such trigger: rb
+
+# A trigger of an attached database writes its own database's tables
+statement ok
+attach ':memory:' as aux
+
+statement ok
+create table aux.at(a)
+
+statement ok
+create table aux.log(y)
+
+statement ok
+create trigger aux.atr after insert on at begin insert into log values (new.a * 10); end
+
+statement ok
+insert into aux.at values (5)
+
+query
+select * from aux.log
+----
+50
+
+statement error
+create trigger aux.atr2 after insert on at begin insert into log select x from main.log; end
+----
+trigger atr2 cannot reference objects in database main
+
+statement error
+create trigger atr3 after insert on aux.at begin select 1; end
+----
+trigger atr3 cannot reference objects in database aux
+
+statement ok
+detach aux

@@ -313,7 +313,7 @@ local function dependents(d, name)
   local realm, out = d.realm, {}
   for _, row in ipairs(d.catalog.rows.tables) do
     local schema, tname = row[1], row[2]
-    if schema ~= "temp" and type(tname) == "string" then
+    if schema ~= "temp" and type(tname) == "string" and row[3] ~= "trigger" then
       local def = d.catalog:def(schema, tname)
       local r = def and def_refs(def) or new_refs()
       for _, o in ipairs(owners(realm, r)) do

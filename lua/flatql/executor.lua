@@ -1,8 +1,9 @@
 -- The executor (ARCHITECTURE.md#a-statement): runs one parsed statement on a session's
 -- databases. SELECT runs the planner's plan; INSERT, UPDATE and DELETE change a table's
 -- rows and indexes, checking its declared types (STRICT), NOT NULL, CHECK, PRIMARY KEY and
--- UNIQUE; CREATE and DROP TABLE, VIEW and INDEX change the catalog. Every change pushes its undo
--- on the session's journal, so a statement that fails leaves nothing behind (txn.lua).
+-- UNIQUE, and fire triggers (trigger.lua); CREATE and DROP TABLE, VIEW, TRIGGER and INDEX
+-- change the catalog. Every change pushes its undo on the session's journal, so a
+-- statement that fails leaves nothing behind (txn.lua).
 local M = {}
 
 local E = require("flatql.error")
@@ -11,6 +12,7 @@ local planner = require("flatql.planner")
 local databases = require("flatql.databases")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
+local trigger = require("flatql.trigger")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -133,13 +135,17 @@ end
 -- rows change in place or are appended (set_pos); a delete forgets them (w.posof = nil).
 local function pos_of(w, row)
   local map = w.posof
-  if not map then
-    map = {}
-    for i, r in ipairs(w.st.rows) do
-      map[r] = i
-    end
-    w.posof = map
+  local rows = w.st.rows
+  local p = map and map[row]
+  if p and rows[p] == row then
+    return p
   end
+  -- None yet, or one a trigger's statement made stale (it moved rows, or replaced one).
+  map = {}
+  for i, r in ipairs(rows) do
+    map[r] = i
+  end
+  w.posof = map
   return map[row]
 end
 
@@ -220,9 +226,15 @@ end
 -- writing): a new table per statement costs a single-row INSERT about a tenth.
 local function writer(session, def, st, alg, upsert)
   local w = st.writer
-  if not w then
-    w = { keys = {} } -- keys: the key in each index (w.order's) of the row admit checked
-    st.writer = w
+  local nested = session.trig_depth and session.trig_depth > 0
+  if nested or not w then
+    -- keys: the key in each index (w.order's) of the row admit checked. A trigger's
+    -- statement writes with one of its own: the statement firing it may be writing the
+    -- same table with the store's.
+    w = { keys = {} }
+    if not nested then
+      st.writer = w
+    end
   end
   -- alg: the statement's (OR alg, REPLACE INTO), nil when it names none: then each
   -- constraint's own ON CONFLICT, else ABORT.
@@ -236,18 +248,33 @@ local function writer(session, def, st, alg, upsert)
   end
   w.rowid_ix = def.rowid and st.idx[1] or nil
   w.gone, w.posof, w.upsert, w.vals = nil, nil, upsert, nil -- gone: rows REPLACE deleted
+  -- The triggers that fire (trigger.select's lists): before and after the statement's
+  -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
+  w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   return w
+end
+
+-- Fire a list of triggers for a row of a statement writing w (trigger.fire). Whether one
+-- raised IGNORE.
+local function fire(w, list, new, old, unset)
+  return trigger.fire(w.session, list, new, old, w.alg, unset)
 end
 
 -- A row in the way of REPLACE deleted: out of its store and its indexes. Its position.
 local function remove_row(w, row)
   local st, session = w.st, w.session
+  if w.rdb then
+    fire(w, w.rdb, nil, row) -- REPLACE's delete fires them with recursive_triggers (insert.c)
+  end
   local pos = pos_of(w, row)
   table.remove(st.rows, pos)
   databases.remove_keys(st, row)
   w.posof = nil
   w.gone = w.gone or {}
   w.gone[row] = true
+  if session.trig_depth then
+    trigger.moved(session, row, nil)
+  end
   local saved_max = st.maxid
   st.maxid = nil
   session.dbs:touch(st)
@@ -256,6 +283,9 @@ local function remove_row(w, row)
     databases.add_keys(st, row)
     st.maxid = saved_max
   end)
+  if w.rda then
+    fire(w, w.rda, nil, row)
+  end
   return pos
 end
 
@@ -394,6 +424,9 @@ local function update_row(w, old, new, alg)
   rows[pos] = new
   set_pos(w, new, pos)
   storage.replaced(st, old, new)
+  if session.trig_depth then
+    trigger.moved(session, old, new)
+  end
   session.dbs:touch(st)
   local saved_max = st.maxid
   if w.def.rowid then
@@ -568,6 +601,23 @@ local function plan_upsert(session, s, def, schema, st, param)
   return up
 end
 
+-- A row an UPDATE changes, as a BEFORE trigger left the table (update.c: the columns the
+-- statement does not set read again): new's values of the columns set (cids), cur's of
+-- the others.
+local function reloaded(w, cur, new, cids)
+  local r = {}
+  for i = 1, #cur do
+    r[i] = cur[i]
+  end
+  for _, cid in ipairs(cids) do
+    r[cid] = new[cid]
+  end
+  if w.gen then
+    w.gen(r)
+  end
+  return r
+end
+
 -- DO UPDATE on the row in the way (old) of a proposed row: the row it became, or nil when
 -- its WHERE leaves it. Its constraints are ABORT's (upsert.c sqlite3UpsertDoUpdate).
 local function do_update(w, clause, old, row)
@@ -593,7 +643,22 @@ local function do_update(w, clause, old, row)
   if w.gen then
     w.gen(new)
   end
-  update_row(w, old, new, "abort")
+  local row_now = old
+  if clause.ub then
+    if fire(w, clause.ub, new, old) then
+      return nil
+    end
+    row_now = trigger.current(session, old)
+    if not row_now then
+      return nil -- a trigger deleted it
+    elseif row_now ~= old then
+      new = reloaded(w, row_now, new, clause.set_cids)
+    end
+  end
+  update_row(w, row_now, new, "abort")
+  if clause.ua then
+    fire(w, clause.ua, new, old)
+  end
   return new
 end
 
@@ -610,7 +675,8 @@ local function insert_values(w, vals)
       row[cid] = default_of(session, def, cid)
     end
   end
-  if def.rowid and row[def.rowid] == NULL then
+  local tb = w.tb
+  if def.rowid and row[def.rowid] == NULL and not tb then
     assign_id(def, st, row)
   end
   for i = 1, ncols do
@@ -619,6 +685,16 @@ local function insert_values(w, vals)
   local gen = w.gen
   if gen then
     gen(row)
+  end
+  if tb then
+    -- BEFORE INSERT sees the row before its INTEGER PRIMARY KEY is given (NEW.id -1).
+    local unset = def.rowid and row[def.rowid] == NULL
+    if fire(w, tb, row, nil, unset) then
+      return
+    end
+    if unset then
+      assign_id(def, st, row)
+    end
   end
   local r, a, b = admit(w, row, nil, w.alg, w.upsert)
   local done ---@type table?
@@ -634,6 +710,29 @@ local function insert_values(w, vals)
     if w.ret then
       w.out[#w.out + 1] = w.ret.values(done)
     end
+    if r == "ok" and w.ta then
+      fire(w, w.ta, row, nil)
+    end
+  end
+end
+
+-- The UPDATE triggers of an upsert's DO UPDATE (upsert.c: it is an UPDATE of the row).
+local function upsert_triggers(trigs, def, clause)
+  if clause.sets then
+    local cids = {}
+    for i, a in ipairs(clause.sets) do
+      cids[i] = a.cid
+    end
+    clause.set_cids = cids
+    clause.ub, clause.ua = trigger.select(trigs, "update", def, cids)
+  end
+end
+
+-- The DELETE triggers of the rows a REPLACE deletes: they fire with recursive_triggers
+-- (insert.c:2229).
+local function replace_triggers(session, w, trigs, def)
+  if session.recursive_triggers then
+    w.rdb, w.rda = trigger.select(trigs, "delete", def)
   end
 end
 
@@ -707,6 +806,17 @@ local function run_insert(session, s, param)
   local w = writer(session, def, st, s.alg, up)
   w.targets = targets
   w.gen = def.has_generated and planner.generated(session, def) or nil
+  local trigs = trigger.of(session, schema, def)
+  if trigs then
+    w.tb, w.ta = trigger.select(trigs, "insert", def)
+    for _, clause in pairs(up and up.by_index or {}) do
+      upsert_triggers(trigs, def, clause)
+    end
+    if up and up.any then
+      upsert_triggers(trigs, def, up.any)
+    end
+    replace_triggers(session, w, trigs, def)
+  end
   return result(each_row(w, sources, insert_values, ret, out), ret, out)
 end
 
@@ -840,11 +950,18 @@ local function update_values(w, old)
     return
   end
   local def, session, sets = w.def, w.session, w.sets
+  local first = old -- the row as the statement picked it
+  if w.moving then
+    old = trigger.current(session, old) -- as a trigger of an earlier row left it
+    if not old then
+      return
+    end
+  end
   local new = {}
   for i = 1, #old do
     new[i] = old[i]
   end
-  local v = w.vals and w.vals[old]
+  local v = w.vals and w.vals[first]
   for i, a in ipairs(sets) do
     if v then
       new[a.cid] = v[i + 1]
@@ -858,8 +975,23 @@ local function update_values(w, old)
   if w.gen then
     w.gen(new)
   end
-  if update_row(w, old, new, w.alg) then
+  local row_now = old
+  if w.tb then
+    if fire(w, w.tb, new, old) then
+      return
+    end
+    row_now = trigger.current(session, old)
+    if not row_now then
+      return -- a trigger deleted it (update.c: OP_NotExists)
+    elseif row_now ~= old then
+      new = reloaded(w, row_now, new, w.set_cids)
+    end
+  end
+  if update_row(w, row_now, new, w.alg) then
     changed(w, new)
+    if w.ta then
+      fire(w, w.ta, new, old)
+    end
   end
 end
 
@@ -902,7 +1034,75 @@ local function run_update(session, s, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals = sets, vals
   w.gen = def.has_generated and planner.generated(session, def) or nil
+  local trigs = trigger.of(session, schema, def)
+  w.moving = trigs ~= nil
+  if trigs then
+    local cids = {}
+    for i, a in ipairs(sets) do
+      cids[i] = a.cid
+    end
+    w.set_cids = cids
+    w.tb, w.ta = trigger.select(trigs, "update", def, cids)
+    replace_triggers(session, w, trigs, def)
+  end
   return result(each_row(w, olds, update_values, ret, out), ret, out)
+end
+
+-- A DELETE's rows deleted one at a time, firing its triggers (delete.c
+-- sqlite3GenerateRowDelete): BEFORE, the row out (unless a trigger deleted it), AFTER.
+local function delete_rows(session, def, st, removed, before, after, ret, out)
+  local w = writer(session, def, st, nil)
+  local n, hint = 0, 1
+  for _, row in ipairs(removed) do
+    local cur = trigger.current(session, row)
+    if cur and before then
+      if fire(w, before, nil, cur) then
+        cur = nil
+      else
+        cur = trigger.current(session, cur)
+      end
+    end
+    local rows = st.rows
+    local pos
+    if cur then
+      -- Where it is: after the row deleted before it, unless a trigger moved the rows.
+      for i = hint, #rows do
+        if rows[i] == cur then
+          pos = i
+          break
+        end
+      end
+      for i = 1, pos and 0 or #rows do
+        if rows[i] == cur then
+          pos = i
+          break
+        end
+      end
+    end
+    if pos then
+      ---@cast cur table
+      hint = pos
+      table.remove(rows, pos)
+      databases.remove_keys(st, cur)
+      local saved_max = st.maxid
+      st.maxid = nil
+      session.dbs:touch(st)
+      trigger.moved(session, cur, nil)
+      session.journal:push(function()
+        table.insert(st.rows, pos, cur)
+        databases.add_keys(st, cur)
+        st.maxid = saved_max
+      end)
+      n = n + 1
+      if ret then
+        out[#out + 1] = ret.values(cur)
+      end
+      if after then
+        fire(w, after, nil, cur)
+      end
+    end
+  end
+  return result(n, ret, out)
 end
 
 local function run_delete(session, s, param)
@@ -931,6 +1131,16 @@ local function run_delete(session, s, param)
   end
   if #removed == 0 then
     return result(0, ret, out)
+  end
+  local trigs = trigger.of(session, schema, def)
+  local before, after = trigger.select(trigs, "delete", def)
+  if before or after then
+    return delete_rows(session, def, st, removed, before, after, ret, out)
+  end
+  if session.trig_depth then
+    for _, row in ipairs(removed) do
+      trigger.moved(session, row, nil)
+    end
   end
   local saved_max, done = st.maxid, 0
   session.dbs:touch(st)
@@ -972,7 +1182,7 @@ local function run_delete(session, s, param)
   return result(#removed, ret, out)
 end
 
-local create_schema
+local create_schema, drop_triggers_of
 local run_create_index, run_drop_index, run_reindex, system_target
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
@@ -1147,7 +1357,7 @@ end
 
 -- The databases a query names (FROM, subqueries, IN table): a view not TEMP may read only
 -- its own (attach.c sqlite3FixSrcList), and the flatql database.
-local function check_view_tables(session, node, schema, name, seen)
+local function check_view_tables(session, node, schema, name, seen, what)
   if seen[node] then
     return
   end
@@ -1155,7 +1365,7 @@ local function check_view_tables(session, node, schema, name, seen)
   local function check(db)
     local d = db and session.dbs:database(db)
     if d and d ~= schema and d ~= "flatql" then
-      E.raise("ERROR", "view %s cannot reference objects in database %s", name, db)
+      E.raise("ERROR", "%s %s cannot reference objects in database %s", what, name, db)
     end
   end
   for _, f in ipairs(node.from or {}) do
@@ -1168,7 +1378,7 @@ local function check_view_tables(session, node, schema, name, seen)
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      check_view_tables(session, v, schema, name, seen)
+      check_view_tables(session, v, schema, name, seen, what)
     end
   end
 end
@@ -1194,7 +1404,7 @@ local function run_create_view(session, s)
     E.raise("ERROR", "there is already an index named %s", s.name)
   end
   if schema ~= "temp" then
-    check_view_tables(session, s.select, schema, s.name, {})
+    check_view_tables(session, s.select, schema, s.name, {}, "view")
   end
   session.journal:push(d.catalog:add_view(sc, s))
   require("flatql.declare").view_created(session, d, sc, s)
@@ -1228,6 +1438,122 @@ local function run_drop_view(session, s)
   E.raise("ERROR", "no such view: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
 end
 
+-- The triggers of a table, dropped with it (build.c sqlite3DropTable: its own database's,
+-- and TEMP ones on it).
+function drop_triggers_of(session, schema, def)
+  local dbs = session.dbs
+  local d, sc = dbs:unit_of(schema)
+  local lname = def.name:lower()
+  local function on_it(row)
+    return row[3] == "trigger" and trigger.parse(row).table:lower() == lname
+  end
+  -- TEMP ones on it (a TEMP table's, or another database's), found as they name it.
+  local undo = dbs.catalog:remove_triggers(function(row)
+    if row[1] ~= "temp" or not on_it(row) then
+      return true
+    end
+    local ok, found = pcall(dbs.find, dbs, trigger.parse(row).table_schema, def.name)
+    return not (ok and found == schema)
+  end)
+  if undo then
+    session.journal:push(undo)
+  end
+  if schema ~= "temp" then
+    undo = d.catalog:remove_triggers(function(row)
+      return not (row[1] == sc and on_it(row))
+    end)
+    if undo then
+      session.journal:push(undo)
+    end
+  end
+end
+
+-- CREATE TRIGGER (trigger.c sqlite3BeginTrigger, sqlite3FinishTrigger): in the database its
+-- name says (TEMP; else the current one, or temp when the table is a TEMP one), on a table
+-- of that database (a TEMP trigger's anywhere); recorded with its text. Its statements are
+-- planned when it fires (as SQLite, which checks their names when a statement fires it).
+local function run_create_trigger(session, s)
+  local dbs = session.dbs
+  local schema
+  if s.temp then
+    if s.schema then
+      E.raise("ERROR", "temporary trigger may not have qualified name")
+    end
+    schema = "temp"
+  elseif s.schema then
+    schema = dbs:need_database(s.schema)
+  else
+    schema = dbs.current
+    if not s.table_schema and dbs:exists("temp", s.table) then
+      schema = "temp"
+    end
+  end
+  if schema ~= "temp" and s.table_schema and dbs:database(s.table_schema) ~= schema then
+    E.raise("ERROR", "trigger %s cannot reference objects in database %s", s.name, s.table_schema)
+  end
+  local where = schema -- a TEMP trigger's table is found as a statement finds it
+  if schema == "temp" then
+    where = s.table_schema
+  end
+  local tschema, def = dbs:find(where, s.table)
+  if tschema == "flatql" or schema == "flatql" then
+    E.raise("ERROR", "cannot create trigger on system table")
+  elseif def.view and s.timing ~= "instead" then
+    E.raise("ERROR", "cannot create %s trigger on view: %s", s.timing:upper(), def.name)
+  elseif not def.view and s.timing == "instead" then
+    E.raise("ERROR", "cannot create INSTEAD OF trigger on table: %s", def.name)
+  elseif s.timing == "instead" then
+    E.raise("UNSUPPORTED", "INSTEAD OF triggers is not supported")
+  elseif dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  local d, sc = dbs:unit_of(schema)
+  if d.catalog:find_trigger(sc, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    E.raise("ERROR", "trigger %s already exists", s.name)
+  end
+  if schema ~= "temp" then
+    for _, st in ipairs(s.body) do
+      if st.kind ~= "select" and st.schema then
+        E.raise(
+          "ERROR",
+          "qualified table names are not allowed on INSERT, UPDATE, and DELETE statements "
+            .. "within triggers"
+        )
+      end
+    end
+    check_view_tables(session, s, schema, s.name, {}, "trigger")
+  end
+  session.journal:push(d.catalog:add_trigger(sc, s))
+  return 0
+end
+
+-- DROP TRIGGER: the TEMP one of that name, else the current database's (or the named
+-- database's).
+local function run_drop_trigger(session, s)
+  local dbs = session.dbs
+  local schemas = s.schema and { dbs:need_database(s.schema) } or { "temp", dbs.current }
+  for _, schema in ipairs(schemas) do
+    local d, sc = dbs:unit_of(schema)
+    local row = d.catalog:find_trigger(sc, s.name)
+    if row then
+      if dbs:readonly_schema(schema) then
+        E.raise("READONLY", "attempt to write a readonly database")
+      end
+      session.journal:push(assert(d.catalog:remove_triggers(function(r)
+        return r ~= row
+      end)))
+      return 0
+    end
+  end
+  if s.if_exists then
+    return 0
+  end
+  E.raise("ERROR", "no such trigger: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
+end
+
 local function run_drop_table(session, s)
   local dbs = session.dbs
   local ok, schema, def = pcall(dbs.find, dbs, s.schema, s.name)
@@ -1248,6 +1574,7 @@ local function run_drop_table(session, s)
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
+  drop_triggers_of(session, schema, def) -- while TEMP ones still find it
   local undo_rows = dbs:drop_store(schema, def.name)
   local undo_catalog = d.catalog:remove_table(sc, def.name)
   session.journal:push(function()
@@ -1675,6 +2002,14 @@ local function run_pragma(session, s)
       end
     end
     return { names = { "timeout" }, rows = { { dbs.busy_timeout or 0 } } }
+  elseif name == "recursive_triggers" then
+    -- Whether a trigger fires again within itself (and on REPLACE's deletes): for this
+    -- session, off at first, as SQLite's.
+    if s.value ~= nil then
+      session.recursive_triggers = on(s.value) or nil
+      return { changes = 0 }
+    end
+    return { names = { "recursive_triggers" }, rows = { { session.recursive_triggers and 1 or 0 } } }
   elseif name == "foreign_keys" then
     if s.value == nil then
       return { names = { "foreign_keys" }, rows = { { 0 } } }
@@ -1746,6 +2081,8 @@ local WRITES = {
   drop_table = true,
   create_view = true,
   drop_view = true,
+  create_trigger = true,
+  drop_trigger = true,
   create_index = true,
   drop_index = true,
   alter_table = true,
@@ -1761,6 +2098,8 @@ local WRITES = {
 local SYS_EXEC = {
   create_view = run_create_view,
   drop_view = run_drop_view,
+  create_trigger = run_create_trigger,
+  drop_trigger = run_drop_trigger,
   drop_table = run_drop_table,
   drop_index = run_drop_index,
   store_value = store_value,
@@ -1791,6 +2130,23 @@ local function located(res, s)
   return res
 end
 
+-- A statement of a trigger's program (trigger.fire): its result is not kept.
+local function no_param()
+  return NULL
+end
+trigger.exec = function(session, st)
+  local k = st.kind
+  if k == "select" then
+    planner.select(session, st, no_param).run()
+  elseif k == "insert" then
+    run_insert(session, st, no_param)
+  elseif k == "update" then
+    run_update(session, st, no_param)
+  else
+    run_delete(session, st, no_param)
+  end
+end
+
 ---Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
 ---{...}, rows = { {values}... } }; any other statement { changes = n }, an INSERT, UPDATE
 ---or DELETE with RETURNING both (its rows given once every change is done). A failure undoes
@@ -1807,8 +2163,12 @@ end
 function M.run(session, s, param, cache)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
+  if session.trig_depth or session.moved then
+    trigger.reset(session) -- what a statement that failed in a trigger left
+  end
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
-  session.runs = (session.runs or 0) + 1
+  local runs = session.runs -- a number, unless a statement failed in a run of its own
+  session.runs = (type(runs) == "number" and runs or 0) + 1
   local k = s.kind
   local control = CONTROL[k]
   if control then
@@ -1872,6 +2232,10 @@ function M.run(session, s, param, cache)
       return { changes = run_create_view(session, s) }
     elseif k == "drop_view" then
       return { changes = run_drop_view(session, s) }
+    elseif k == "create_trigger" then
+      return { changes = run_create_trigger(session, s) }
+    elseif k == "drop_trigger" then
+      return { changes = run_drop_trigger(session, s) }
     elseif k == "create_index" then
       return { changes = run_create_index(session, s) }
     elseif k == "drop_index" then

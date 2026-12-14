@@ -32,10 +32,13 @@ function M.statements(lines)
     if line:match("^%s*$") or line:match("^%s*%-%-") then
       i = i + 1
     else
+      -- To a line ending with ";" where the statement is complete (CREATE TRIGGER's ends
+      -- with END;), as the command line reads it.
       local first, sql = i, {}
+      local complete = require("flatql.complete").complete
       while i <= #lines do
         sql[#sql + 1] = lines[i]
-        if lines[i]:match(";%s*$") then
+        if lines[i]:match(";%s*$") and complete(table.concat(sql, "\n")) then
           break
         end
         i = i + 1

@@ -158,8 +158,26 @@ end
 
 local function no_format(row)
   if row[4] ~= NULL or row[5] ~= NULL then
-    refuse("tables", "view %s has no format nor format_options", row[2])
+    refuse("tables", "%s %s has no format nor format_options", row[3], row[2])
   end
+end
+
+-- A trigger's row as its CREATE TRIGGER statement, of the row's schema and name.
+local function trigger_statement(cx, row)
+  local ok, list = pcall(parser.parse, tostring(row[6]))
+  if not ok or #list ~= 1 or list[1].kind ~= "create_trigger" then
+    refuse("tables", "the sql of trigger %s is not CREATE TRIGGER ... END", row[2])
+  end
+  local s = list[1]
+  local parsed = { schema = s.schema, name = s.name }
+  local schema = names(cx, "tables", row, "name")
+  s.temp, s.if_not_exists = schema == "temp" or nil, nil
+  s.schema = schema ~= "temp" and schema or nil
+  s.name = row[2] -- the row's, whatever its sql says
+  if parsed.schema or parsed.name ~= row[2] then
+    s.trigger_sql = "CREATE TRIGGER " .. catalog.quote_name(row[2]) .. " " .. s.trigger_rest
+  end
+  return s
 end
 
 local TABLES = {}
@@ -169,10 +187,13 @@ function TABLES.insert(cx, row)
   if row[3] == "view" then
     no_format(row)
     cx.exec.create_view(cx.session, view_statement(cx, row))
+  elseif row[3] == "trigger" then
+    no_format(row)
+    cx.exec.create_trigger(cx.session, trigger_statement(cx, row))
   elseif row[3] == "table" then
     refuse("tables", "use CREATE TABLE to create table %s", row[2])
   else
-    refuse("tables", "the type of %s is %s: table or view", row[2], tostring(row[3]))
+    refuse("tables", "the type of %s is %s: table, view or trigger", row[2], tostring(row[3]))
   end
 end
 
@@ -180,6 +201,8 @@ function TABLES.delete(cx, row)
   local s = { schema = row[1], name = row[2] }
   if row[3] == "view" then
     cx.exec.drop_view(cx.session, s)
+  elseif row[3] == "trigger" then
+    cx.exec.drop_trigger(cx.session, s)
   else
     cx.exec.drop_table(cx.session, s)
   end
@@ -200,6 +223,14 @@ function TABLES.update(cx, old, new, diff)
       local s = view_statement(cx, new)
       cx.exec.drop_view(cx.session, { schema = old[1], name = old[2] })
       cx.exec.create_view(cx.session, s)
+    end
+    return
+  elseif old[3] == "trigger" then
+    no_format(new)
+    if diff[2] or diff[6] then
+      local s = trigger_statement(cx, new)
+      cx.exec.drop_trigger(cx.session, { schema = old[1], name = old[2] })
+      cx.exec.create_trigger(cx.session, s)
     end
     return
   end

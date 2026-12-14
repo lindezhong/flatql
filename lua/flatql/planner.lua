@@ -310,6 +310,46 @@ local function window_alias(e, aliases)
   end
 end
 
+-- NEW.x and OLD.x in a trigger (resolve.c lookupName, pParse->pTriggerTab): the row the
+-- trigger fires for, session.trig_frame's, read when evaluated. NEW in an INSERT or UPDATE
+-- trigger, OLD in an UPDATE or DELETE one; a BEFORE INSERT's NEW of an INTEGER PRIMARY KEY
+-- not given yet is -1, as SQLite's rowid there.
+local function trigger_column(e, tg, cx)
+  local which = lower(e.table)
+  if not ((which == "new" and tg.has_new) or (which == "old" and tg.has_old)) then
+    return nil
+  end
+  local def = tg.def
+  local cid = def.by_name[lower(e.name)]
+  if not cid then
+    return nil
+  end
+  local session = cx.session
+  local rn = session.renaming
+  if rn then
+    rn.column(e, { def = def, trigger = true }, cid)
+  end
+  local col = def.columns[cid]
+  local rowid = def.rowid == cid and which == "new"
+  local xt = col.xtype and not col.xtype.missing and col.xtype or nil
+  return {
+    f = function()
+      local fr = session.trig_frame
+      local v = fr[which][cid]
+      if rowid and v == NULL and fr.unset then
+        return -1
+      end
+      return v
+    end,
+    aff = AFFINITY[col.affinity],
+    coll = xt and xt.coll or (col.collation and cx.realm:collation(col.collation)) or nil,
+    xtype = xt,
+    name = col.name,
+    type = col.type,
+    param = true, -- one value for the statement, as a parameter's
+  }
+end
+
 local function resolve_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
@@ -354,6 +394,13 @@ local function resolve_column(e, cx)
     window_alias(e, level.aliases)
     level = level.outer
   end
+  local tg = e.table and not e.schema and cx.session and cx.session.trigger
+  if tg then
+    local x = trigger_column(e, tg, cx)
+    if x then
+      return x
+    end
+  end
   if not e.table then
     -- A double-quoted name that is no column is a string (DQS, SQLite's default).
     if e.quoted == '"' then
@@ -376,6 +423,36 @@ local function resolve_column(e, cx)
 end
 
 -- Expressions ------------------------------------------------------------------------
+
+-- RAISE(IGNORE | ROLLBACK | ABORT | FAIL, message) (expr.c:6201): only in a trigger. IGNORE
+-- raises trigger.IGNORE, which the statement firing the trigger catches; the others fail
+-- as a constraint does under that algorithm, with the message.
+-- What RAISE does when evaluated.
+---@return flatql.Value
+local function raised(action, v)
+  if action == "ignore" then
+    error(require("flatql.trigger").IGNORE, 0)
+  end
+  local msg = v ~= NULL and T.totext(v) or ""
+  local err = E.new("CONSTRAINT", type(msg) == "string" and msg or "")
+  if action ~= "abort" then
+    err.resolve = action -- M.run reads it, as a constraint's (executor violated)
+  end
+  error(err, 0)
+end
+
+local function raise(e, cx)
+  if not (cx.session and cx.session.trigger) then
+    E.raise("ERROR", "RAISE() may only be used within a trigger-program")
+  end
+  local action = e.action
+  local msg = e.message and compile(e.message, cx)
+  return {
+    f = function(row)
+      return raised(action, msg and msg.f(row) or NULL)
+    end,
+  }
+end
 
 local function fold(x, f)
   -- An expression of constants is computed once (keeping its affinity and collation).
@@ -1463,6 +1540,8 @@ function compile(e, cx)
     return select_column(e, cx)
   elseif k == "exists" then
     return exists(e, cx)
+  elseif k == "raise" then
+    return raise(e, cx)
   elseif k == "unary" then
     local x = compile(e.expr, cx)
     local f = x.f
@@ -2673,6 +2752,9 @@ end
 -- reads its own database's tables), but for the names of the CTEs in force there (ctes,
 -- lower-cased). Walks the whole tree: FROM, subqueries, IN table, WITH.
 local function fix_schema(node, db, seen, ctes)
+  if node.kind == "insert" or node.kind == "update" or node.kind == "delete" then
+    node.schema = node.schema or db -- a trigger's statement's table
+  end
   seen = seen or {}
   if seen[node] then
     return
@@ -2708,6 +2790,8 @@ local function fix_schema(node, db, seen, ctes)
   end
 end
 
+M.fix_schema = fix_schema
+
 ---A view's query (its select and column names), parsed once per definition and database
 ---name; a view not TEMP reads the tables of its database (schema: the name it is found
 ---by, an attached database's, where its definition says main).
@@ -2736,10 +2820,11 @@ local function view_plan(session, schema, def, param)
   end
   local sel, names = M.view_query(def, schema)
   busy[key] = true
-  local ctes = session.ctes
-  session.ctes = nil -- a view does not see the WITH clauses around the query reading it
+  local ctes, trigger = session.ctes, session.trigger
+  -- A view does not see the WITH clauses around the query reading it, nor a trigger's NEW.
+  session.ctes, session.trigger = nil, nil
   local ok, plan = pcall(M.select, session, sel, param, nil)
-  session.ctes = ctes
+  session.ctes, session.trigger = ctes, trigger
   busy[key] = nil
   if not ok then
     error(plan, 0)

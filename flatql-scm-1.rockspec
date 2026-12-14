@@ -154,6 +154,7 @@ build = {
     ["flatql.storage"] = "lua/flatql/storage/init.lua",
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",
     ["flatql.syswrite"] = "lua/flatql/syswrite.lua",
+    ["flatql.trigger"] = "lua/flatql/trigger.lua",
     ["flatql.txn"] = "lua/flatql/txn.lua",
     ["flatql.types"] = "lua/flatql/types.lua",
     ["flatql.upgrade"] = "lua/flatql/upgrade.lua",

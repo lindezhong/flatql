@@ -46,7 +46,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | `CREATE INDEX` (ordered or hash, UNIQUE, partial, on expressions) used by `WHERE`, `ORDER BY`, `min` / `max` and joins; `ALTER TABLE` (and writing the system tables with SQL), `VACUUM` | 3b |
 | `cache_size`: a bound on the memory tables take, the least recently used let go | 3c |
 | Generated columns (`AS (expr) [STORED]`), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 |
-| Triggers, foreign keys, table-valued functions (`json_each`, `generate_series`) | 0.6.0 (planned) |
+| Triggers (`BEFORE` / `AFTER`, `WHEN`, `RAISE`) | 0.6.0 |
+| `INSTEAD OF` triggers, foreign keys, table-valued functions (`json_each`, `generate_series`) | 0.6.0 (planned) |
 
 ## Requirements
 

@@ -215,6 +215,12 @@ local function matches(row, schema, lname)
   return row[1] == schema and lower(row[2]) == lname
 end
 
+-- A row of flatql.tables of a table or a view (a trigger's name is of another namespace,
+-- as SQLite's trigHash).
+local function matches_table(row, schema, lname)
+  return row[1] == schema and row[3] ~= "trigger" and lower(row[2]) == lname
+end
+
 local function refill(list, from)
   for i = #list, 1, -1 do
     list[i] = nil
@@ -477,6 +483,89 @@ function Catalog:add_view(schema, s)
   return undo
 end
 
+---Record a trigger from its CREATE TRIGGER statement (its text as SQLite keeps it); returns
+---the undo.
+---@param schema string
+---@param s table the create_trigger statement
+---@return fun() undo
+function Catalog:add_trigger(schema, s)
+  local undo = self:snapshot()
+  local r = self.rows
+  r.tables[#r.tables + 1] = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql }
+  return undo
+end
+
+---A trigger's row of a schema, or nil.
+---@param schema string
+---@param name string
+---@return table?
+function Catalog:find_trigger(schema, name)
+  local lname = lower(name)
+  for _, row in ipairs(self.rows.tables) do
+    if row[1] == schema and row[3] == "trigger" and lower(row[2]) == lname then
+      return row
+    end
+  end
+  return nil
+end
+
+---Remove the triggers keep(row) is false of; returns the undo, or nil when there were none.
+---@param keep fun(row: table): boolean
+---@return (fun())?
+function Catalog:remove_triggers(keep)
+  local any = false
+  for _, row in ipairs(self.rows.tables) do
+    any = any or (row[3] == "trigger" and not keep(row))
+  end
+  if not any then
+    return nil
+  end
+  local undo = self:snapshot()
+  local kept = {}
+  for _, row in ipairs(self.rows.tables) do
+    if row[3] ~= "trigger" or keep(row) then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.tables, kept)
+  return undo
+end
+
+---The CREATE TRIGGER statements of a table's triggers (of schema, here inner), in the order
+---they were made, as .schema writes them: TEMP's as CREATE TEMP TRIGGER, an attached
+---database's with its name (shown). With name nil: the TEMP triggers on tables of other
+---databases (a table of that name not TEMP), those whose table is like pattern.
+---@param inner string
+---@param name string?
+---@param shown string
+---@param pattern string?
+---@return string[]
+function Catalog:trigger_sqls(inner, name, shown, pattern)
+  local out = {}
+  for _, row in ipairs(self.rows.tables) do
+    if row[1] == inner and row[3] == "trigger" then
+      local s = require("flatql.parser").parse(tostring(row[6]))[1]
+      local fits
+      if name then
+        fits = lower(s.table) == lower(name)
+      else
+        local like = require("flatql.pattern").like
+        fits = not self:def("temp", s.table) and (not pattern or like(pattern, s.table))
+      end
+      if fits then
+        local sql = tostring(row[6])
+        if shown == "temp" then
+          sql = sql:gsub("^CREATE TRIGGER ", "CREATE TEMP TRIGGER ")
+        elseif shown ~= "main" then
+          sql = sql:gsub("^CREATE TRIGGER ", "CREATE TRIGGER " .. M.quote_name(shown) .. ".")
+        end
+        out[#out + 1] = sql
+      end
+    end
+  end
+  return out
+end
+
 ---A setting's value (flatql.settings), or nil.
 ---@param name string
 ---@return string?
@@ -575,8 +664,9 @@ function Catalog:remove_table(schema, name)
   local lname = lower(name)
   for _, t in ipairs(TABLE_ROWS) do
     local kept = {}
+    local m = t == "tables" and matches_table or matches
     for _, row in ipairs(self.rows[t]) do
-      if not matches(row, schema, lname) then
+      if not m(row, schema, lname) then
         kept[#kept + 1] = row
       end
     end
@@ -772,7 +862,7 @@ end
 function Catalog:tables(schema)
   local out = {}
   for _, row in ipairs(self.rows.tables) do
-    if row[1] == schema then
+    if row[1] == schema and row[3] ~= "trigger" then
       out[#out + 1] = row[2]
     end
   end
@@ -801,7 +891,7 @@ function Catalog:def(schema, name)
   end
   local trow
   for _, row in ipairs(self.rows.tables) do
-    if matches(row, schema, lname) then
+    if matches_table(row, schema, lname) then
       trow = row
       break
     end

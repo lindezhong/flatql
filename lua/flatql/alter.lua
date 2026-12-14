@@ -38,11 +38,41 @@ local function copy(row)
   return r
 end
 
--- The SQL texts a change to a table may break, or rename in: the views of its database and
--- temp's, its CHECKs, the expressions and WHEREs of its indexes. Each { kind, name, schema,
--- t (system table), row, col, text }.
+-- The name the session knows a unit's database by (an attached one's).
+local function db_name(session, d, sc)
+  if d == session.dbs then
+    return sc
+  end
+  for _, a in ipairs(session.dbs:attachments()) do
+    if a.dbs == d then
+      return a.name
+    end
+  end
+  return sc
+end
+
+-- The SQL texts a change to a table may break, or rename in: the views and triggers of its
+-- database and temp's, its CHECKs and generated columns, the expressions and WHEREs of its
+-- indexes. Each { kind, name, schema, t (system table), row, col, text }; a trigger's db
+-- (the session's name of its database, nil for TEMP).
 local function texts_of(session, d, sc, tname)
   local out = {}
+  local function triggers(cat, want)
+    for _, row in ipairs(cat.rows.tables) do
+      if row[3] == "trigger" and want[row[1]] then
+        out[#out + 1] = {
+          kind = "trigger",
+          name = row[2],
+          schema = row[1],
+          db = row[1] ~= "temp" and db_name(session, d, row[1]) or nil,
+          t = "tables",
+          row = row,
+          col = 6,
+          text = tostring(row[6]),
+        }
+      end
+    end
+  end
   local lt = lower(tname)
   local function views(cat, want)
     for _, row in ipairs(cat.rows.tables) do
@@ -61,9 +91,12 @@ local function texts_of(session, d, sc, tname)
   end
   if d == session.dbs then
     views(d.catalog, { [sc] = true, temp = true })
+    triggers(d.catalog, { [sc] = true, temp = true })
   else
     views(d.catalog, { [sc] = true })
     views(session.dbs.catalog, { temp = true })
+    triggers(d.catalog, { [sc] = true })
+    triggers(session.dbs.catalog, { temp = true })
   end
   local function mine(row)
     return row[1] == sc and lower(row[2]) == lt
@@ -108,16 +141,127 @@ end
 
 -- A text's tree, where its tokens are in the text (an offset) and a view's column names.
 local function parse_text(x)
-  if x.kind == "view" then
+  if x.kind == "trigger" then
+    return parser.parse(x.text)[1], 0
+  elseif x.kind == "view" then
     local sel, names = planner.view_query({ sql = x.text }, x.schema)
     return sel, 0, names
   end
   return parser.parse("SELECT " .. x.text)[1].columns[1].expr, #"SELECT "
 end
 
+-- A trigger's statement planned as it would run (an UPDATE's or a DELETE's expressions as
+-- a SELECT over its table and FROM), noting its table's and columns' names (renaming).
+local function plan_step(session, st)
+  if st.kind == "select" then
+    planner.select(session, st, null_param)
+    return
+  end
+  local _, tdef = session.dbs:find(st.schema, st.table)
+  local rn = session.renaming
+  local function names(list, toks)
+    for k, n in ipairs(list) do
+      local cid = tdef.by_name[lower(n)]
+      if not cid then
+        E.raise("ERROR", "table %s has no column named %s", tdef.name, n)
+      end
+      if rn and toks[k] then
+        rn.column({ tok = toks[k] }, { def = tdef }, cid)
+      end
+    end
+  end
+  local function set_names(set)
+    local list, toks = {}, {}
+    for k, a in ipairs(set or {}) do
+      list[k], toks[k] = a.column, a.tok
+    end
+    names(list, toks)
+  end
+  local target = { name = st.table, schema = st.schema, alias = st.alias, ntok = st.ttok }
+  if st.kind == "insert" then
+    if rn then
+      rn.table(target, nil, tdef)
+    end
+    names(st.columns or {}, st.column_toks or {})
+    if st.select then
+      planner.select(session, st.select, null_param)
+    else
+      local cx = planner.context(session, nil, null_param)
+      for _, row in ipairs(st.rows or {}) do
+        for _, e in ipairs(row) do
+          planner.compile(e, cx)
+        end
+      end
+    end
+    for _, c in ipairs(st.upsert or {}) do
+      set_names(c.set)
+    end
+    return
+  end
+  local cols = {}
+  for i, a in ipairs(st.set or {}) do
+    cols[i] = { expr = a.expr }
+  end
+  if not cols[1] then
+    cols[1] = { expr = { kind = "literal", value = 1 } }
+  end
+  local from = {}
+  for i, f in ipairs(st.from or {}) do
+    from[i] = f
+  end
+  target.join = st.from and "," or nil
+  from[#from + 1] = target
+  planner.select(
+    session,
+    { kind = "select", columns = cols, from = from, where = st.where },
+    null_param
+  )
+  set_names(st.set)
+end
+
+-- A trigger planned as it would fire (trigger.lua): its table, UPDATE OF's columns, WHEN
+-- and statements, NEW and OLD its table's rows.
+local function plan_trigger(session, x, s)
+  if x.db then
+    for _, st in ipairs(s.body) do
+      planner.fix_schema(st, x.db)
+    end
+    if s.when then
+      planner.fix_schema(s.when, x.db)
+    end
+  end
+  local _, tdef = session.dbs:find(x.db or s.table_schema, s.table)
+  local rn = session.renaming
+  if rn then
+    rn.table({ ntok = s.ttok }, nil, tdef)
+    for k, c in ipairs(s.columns or {}) do
+      local cid = tdef.by_name[lower(c)]
+      if cid then
+        rn.column({ tok = s.column_toks[k] }, { def = tdef, trigger = true }, cid)
+      end
+    end
+  end
+  local saved = session.trigger
+  session.trigger = { def = tdef, has_new = s.event ~= "delete", has_old = s.event ~= "insert" }
+  local ok, err = pcall(function()
+    if s.when then
+      planner.compile(s.when, planner.context(session, nil, null_param))
+    end
+    for _, st in ipairs(s.body) do
+      plan_step(session, st)
+    end
+  end)
+  session.trigger = saved
+  if not ok then
+    error(err, 0)
+  end
+end
+
 -- Plan a text's tree as a statement would use it, over def (the table's definition now).
 local function plan_tree(session, x, def, tree, names)
-  if x.kind == "view" then
+  if x.kind == "trigger" then
+    plan_trigger(session, x, tree)
+  elseif x.kind == "view" then
     local ctes, busy = session.ctes, session.views_busy
     session.ctes, session.views_busy = nil, { [x.schema .. "\0" .. lower(x.name)] = true }
     local ok, plan = pcall(planner.select, session, tree, null_param, nil)
@@ -142,8 +286,14 @@ local function plan_text(session, x, def)
   plan_tree(session, x, def, tree, names)
 end
 
-local WHAT =
-  { view = "view", check = "table", where = "index", expr = "index", generated = "table" }
+local WHAT = {
+  view = "view",
+  check = "table",
+  where = "index",
+  expr = "index",
+  generated = "table",
+  trigger = "trigger",
+}
 
 -- Plan every text again, after the change: the first that fails fails the statement.
 function M.check_texts(session, d, sc, def, after)
@@ -306,7 +456,7 @@ local function rename_table(session, s)
       return tdef == def and f.ntok or nil
     end,
     column = function(e, scope)
-      return scope.def == def and not scope.alias and e.ttok or nil
+      return scope.def == def and not scope.alias and not scope.trigger and e.ttok or nil
     end,
     star = function(c, scope)
       return scope.def == def and not scope.alias and c.ttok or nil

@@ -127,6 +127,7 @@ function M.parse(sql, file)
   local toks = lexer.tokenize(sql, file)
   local i = 1
   local nvar, varnames = 0, {}
+  local in_trigger = false -- parsing a trigger's body (parse.y trigger_cmd)
 
   local function peek(k)
     return toks[i + (k or 0)]
@@ -512,8 +513,24 @@ function M.parse(sql, file)
         local sub = parse_select()
         expect_op(")")
         return { kind = "exists", select = sub, line = t.line, col = t.col }
-      elseif kw == "RAISE" then
-        unsupported(t, "RAISE (triggers)")
+      elseif kw == "RAISE" and is_op("(", 1) then
+        -- RAISE(IGNORE) | RAISE(ROLLBACK | ABORT | FAIL, message) (parse.y)
+        i = i + 2
+        local e = { kind = "raise", line = t.line, col = t.col }
+        if accept_kw("IGNORE") then
+          e.action = "ignore"
+        else
+          local a = peek()
+          if accept_kw("ROLLBACK") or accept_kw("ABORT") or accept_kw("FAIL") then
+            e.action = a.value:lower()
+          else
+            syntax(a)
+          end
+          expect_op(",")
+          e.message = parse_expr()
+        end
+        expect_op(")")
+        return e
       elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
         -- A call without arguments (parse.y TK_CTIME_KW), and so its column name is the
         -- keyword as written.
@@ -1052,9 +1069,11 @@ function M.parse(sql, file)
       if accept_op("(") then
         -- (a, b) = (x, y) | (SELECT ...): a column each (expr.c:2235
         -- sqlite3ExprListAppendVector); a subquery's size is checked when planned.
-        local columns = {}
+        local columns, ctoks = {}, {}
         repeat
-          columns[#columns + 1] = name(true)
+          local n, _, tok = name(true)
+          local k = #columns + 1
+          columns[k], ctoks[k] = n, tok
         until not accept_op(",")
         expect_op(")")
         expect_op("=")
@@ -1067,12 +1086,12 @@ function M.parse(sql, file)
         for k, column in ipairs(columns) do
           local x = e.kind == "vector" and e.list[k]
             or { kind = "select_column", sub = e, index = k, size = #columns }
-          set[#set + 1] = { column = column, expr = x }
+          set[#set + 1] = { column = column, expr = x, tok = ctoks[k] }
         end
       else
-        local column = name(true)
+        local column, _, tok = name(true)
         expect_op("=")
-        set[#set + 1] = { column = column, expr = parse_expr() }
+        set[#set + 1] = { column = column, expr = parse_expr(), tok = tok }
       end
     until not accept_op(",")
     return set
@@ -1111,6 +1130,32 @@ function M.parse(sql, file)
     return list
   end
 
+  -- RETURNING columns, which a trigger's statement may not have (build.c:1537).
+  local function returning_clause(s)
+    local t = peek()
+    if accept_kw("RETURNING") then
+      if in_trigger then
+        fail_at(t, "ERROR", "cannot use RETURNING in a trigger")
+      end
+      s.returning = result_columns()
+    end
+  end
+
+  -- INDEXED BY / NOT INDEXED, which an UPDATE or a DELETE of a trigger may not have
+  -- (parse.y tridxby).
+  local function trigger_indexed(s)
+    local t = peek()
+    indexed(s)
+    if in_trigger and (s.indexed_by or s.not_indexed) then
+      fail_at(
+        t,
+        "ERROR",
+        "the %s clause is not allowed on UPDATE or DELETE statements within triggers",
+        s.indexed_by and "INDEXED BY" or "NOT INDEXED"
+      )
+    end
+  end
+
   local function parse_insert(replace)
     local s
     if replace then
@@ -1124,18 +1169,20 @@ function M.parse(sql, file)
       end
     end
     expect_kw("INTO")
-    s.schema, s.table = qualified()
+    s.schema, s.table, s.ttok, s.stok = qualified()
     if accept_kw("AS") then
       s.alias = name(true)
     end
     if accept_op("(") then
-      s.columns = {}
+      s.columns, s.column_toks = {}, {}
       repeat
-        s.columns[#s.columns + 1] = (name(true))
+        local n, _, tok = name(true)
+        local k = #s.columns + 1
+        s.columns[k], s.column_toks[k] = n, tok
       until not accept_op(",")
       expect_op(")")
     end
-    local default_values = accept_kw("DEFAULT")
+    local default_values = not in_trigger and accept_kw("DEFAULT") -- parse.y trigger_cmd
     if default_values then
       expect_kw("VALUES")
       s.default_values = true
@@ -1167,21 +1214,20 @@ function M.parse(sql, file)
     if is_kw("ON") and not default_values then -- parse.y: no upsert after DEFAULT VALUES
       s.upsert = upsert_clauses()
     end
-    if accept_kw("RETURNING") then
-      s.returning = result_columns()
-    end
+    returning_clause(s)
     return s
   end
 
   local function parse_update()
     expect_kw("UPDATE")
     local alg = accept_kw("OR") and conflict_algorithm() or nil
-    local schema, tname = qualified()
+    local schema, tname, ttok, stok = qualified()
     local s = { kind = "update", schema = schema, table = tname, alg = alg }
+    s.ttok, s.stok = ttok, stok
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
-    indexed(s)
+    trigger_indexed(s)
     expect_kw("SET")
     s.set = set_list()
     if accept_kw("FROM") then
@@ -1190,29 +1236,30 @@ function M.parse(sql, file)
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
-    if accept_kw("RETURNING") then
-      s.returning = result_columns()
+    returning_clause(s)
+    if not in_trigger then
+      order_limit(s)
     end
-    order_limit(s)
     return s
   end
 
   local function parse_delete()
     expect_kw("DELETE")
     expect_kw("FROM")
-    local schema, tname = qualified()
+    local schema, tname, ttok, stok = qualified()
     local s = { kind = "delete", schema = schema, table = tname }
+    s.ttok, s.stok = ttok, stok
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
       s.alias = name(true)
     end
-    indexed(s)
+    trigger_indexed(s)
     if accept_kw("WHERE") then
       s.where = parse_expr()
     end
-    if accept_kw("RETURNING") then
-      s.returning = result_columns()
+    returning_clause(s)
+    if not in_trigger then
+      order_limit(s)
     end
-    order_limit(s)
     return s
   end
 
@@ -1571,6 +1618,94 @@ function M.parse(sql, file)
     end
   end
 
+  -- CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER | INSTEAD OF]
+  -- DELETE | INSERT | UPDATE [OF columns] ON table [FOR EACH ROW] [WHEN expr] BEGIN
+  -- statement; ... END (parse.y trigger_decl, trigger_cmd_list). s.trigger_sql is the
+  -- text kept, "CREATE TRIGGER " and what follows TRIGGER [IF NOT EXISTS], as SQLite keeps
+  -- it (trigger.c sqlite3FinishTrigger). Its statements are SELECT, INSERT, UPDATE and DELETE
+  -- (without WITH, DEFAULT VALUES, RETURNING, INDEXED BY, ORDER BY or LIMIT).
+  local function parse_create_trigger(start, temp)
+    local s = { kind = "create_trigger", temp = temp }
+    if accept_kw("IF") then
+      expect_kw("NOT")
+      expect_kw("EXISTS")
+      s.if_not_exists = true
+    end
+    local from = peek()
+    s.schema, s.name = qualified()
+    local rest = peek() -- what follows the name
+    if accept_kw("BEFORE") then
+      s.timing = "before"
+    elseif accept_kw("AFTER") then
+      s.timing = "after"
+    elseif accept_kw("INSTEAD") then
+      expect_kw("OF")
+      s.timing = "instead"
+    else
+      s.timing = "before" -- parse.y trigger_time: BEFORE when none is said
+    end
+    if accept_kw("DELETE") then
+      s.event = "delete"
+    elseif accept_kw("INSERT") then
+      s.event = "insert"
+    elseif accept_kw("UPDATE") then
+      s.event = "update"
+      if accept_kw("OF") then
+        s.columns, s.column_toks = {}, {}
+        repeat
+          local n, _, tok = name(true)
+          s.columns[#s.columns + 1] = n
+          s.column_toks[#s.column_toks + 1] = tok
+        until not accept_op(",")
+      end
+    else
+      syntax()
+    end
+    expect_kw("ON")
+    s.table_schema, s.table, s.ttok, s.tstok = qualified()
+    if accept_kw("FOR") then
+      expect_kw("EACH")
+      expect_kw("ROW")
+    end
+    if accept_kw("WHEN") then
+      s.when = parse_expr()
+    end
+    expect_kw("BEGIN")
+    local nv = nvar
+    in_trigger = true
+    s.body = {}
+    repeat
+      local u = peek()
+      local st
+      if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
+        st = parse_select()
+      elseif is_kw("INSERT") then
+        st = parse_insert()
+      elseif is_kw("REPLACE") then
+        st = parse_insert(true)
+      elseif is_kw("UPDATE") then
+        st = parse_update()
+      elseif is_kw("DELETE") then
+        st = parse_delete()
+      else
+        syntax(u)
+      end
+      st.line, st.col = u.line, u.col
+      s.body[#s.body + 1] = st
+      expect_op(";")
+    until is_kw("END")
+    in_trigger = false
+    local stop = peek()
+    i = i + 1
+    if nvar > nv then
+      fail_at(start, "ERROR", "trigger cannot use variables") -- attach.c:487
+    end
+    s.trigger_sql = "CREATE TRIGGER " .. sql:sub(from.pos, stop.stop)
+    s.trigger_rest = sql:sub(rest.pos, stop.stop)
+    s.line, s.col = start.line, start.col
+    return s
+  end
+
   local function parse_create()
     local start = peek()
     expect_kw("CREATE")
@@ -1660,8 +1795,8 @@ function M.parse(sql, file)
       end
       s.line, s.col = start.line, start.col
       return s
-    elseif is_kw("TRIGGER") then
-      unsupported(t, "triggers")
+    elseif accept_kw("TRIGGER") then
+      return parse_create_trigger(start, temp)
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "create_database" }
@@ -1734,8 +1869,14 @@ function M.parse(sql, file)
       end
       s.schema, s.name = qualified()
       return s
-    elseif is_kw("TRIGGER") then
-      unsupported(t, "triggers")
+    elseif accept_kw("TRIGGER") then
+      local s = { kind = "drop_trigger" }
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        s.if_exists = true
+      end
+      s.schema, s.name = qualified()
+      return s
     elseif is_kw("DATABASE") then
       i = i + 1
       local s = { kind = "drop_database" }
