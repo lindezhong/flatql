@@ -1,6 +1,6 @@
 -- Generated columns in files: a VIRTUAL one is not in the file, a STORED one is, computed
 -- again when read (the expression wins over what the file has, written back with the
--- table's next commit).
+-- table's next commit). CREATE TABLE ... AS SELECT in files: its declaration and rows kept.
 local flatql = require("flatql")
 local helpers = require("spec.helpers")
 
@@ -98,4 +98,30 @@ describe("generated columns in files", function()
     db:close()
     helpers.rmdir(dir)
   end)
+end)
+
+describe("CREATE TABLE ... AS SELECT in files", function()
+  for _, fmt in ipairs({ "json", "csv", "yaml" }) do
+    it("keeps the " .. fmt .. " table it makes, declared, after the handle is closed", function()
+      local dir = helpers.tmpdir()
+      local db = assert(flatql.open(dir, { format = fmt }))
+      assert(
+        db:exec(
+          "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b')"
+        )
+      )
+      assert(db:exec("CREATE TABLE u AS SELECT id, v, id * 2 AS w FROM t"))
+      assert(db:exec("CREATE TABLE e AS SELECT * FROM t WHERE 0"))
+      db:close()
+      db = assert(flatql.open(dir))
+      assert.are.equal("1,a,2|2,b,4", all(db, "SELECT * FROM u ORDER BY id"))
+      assert.are.equal(
+        "id,INTEGER|v,TEXT|w,NULL",
+        all(db, "SELECT name, type FROM flatql.columns WHERE tbl_name = 'u' ORDER BY cid")
+      )
+      assert.are.equal("0", all(db, "SELECT count(*) FROM e"))
+      db:close()
+      helpers.rmdir(dir)
+    end)
+  end
 end)

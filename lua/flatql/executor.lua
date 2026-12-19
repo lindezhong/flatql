@@ -1432,7 +1432,8 @@ local function as_select(session, s, param)
     local ty = m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or AS_TYPE[m.aff]
-    s.columns[i] = { name = nm, type = ty ~= "ANY" and ty or nil, notnull = false }
+    s.columns[i] =
+      { name = nm, type = ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
   end
   return s, plan.run()
 end
