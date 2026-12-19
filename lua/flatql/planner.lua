@@ -1381,6 +1381,68 @@ function exists(e, cx)
   }
 end
 
+-- x op ANY | SOME | ALL (SELECT ...) (SQL-92 8.8; PostgreSQL nodeSubplan.c ExecScanSubPlan):
+-- ANY is 1 when a row's comparison is true, else NULL when one is NULL, else 0; ALL is 0
+-- when one is false, else NULL when one is NULL, else 1; without rows, ANY is 0 and ALL 1.
+-- = ANY is IN and <> ALL is NOT IN (in_select, its hash set). Each comparison is the
+-- operator's with x (a row value too) and the row's columns, their affinities and
+-- collations.
+local function quantified(e, cx)
+  if e.op == "=" and not e.all or e.op == "!=" and e.all then
+    return in_select({ expr = e.left, select = e.select, negated = e.all }, cx)
+  end
+  local plan = M.select(cx.session, e.select, cx.param, cx)
+  local lhs = vector_items(e.left, cx) or { compile(e.left, cx) }
+  local n = #lhs
+  if #plan.names ~= n then
+    E.raise("ERROR", "sub-select returns %d columns - expected %d", #plan.names, n)
+  end
+  local cur = {}
+  local rhs = {}
+  for i = 1, n do
+    local m, j = plan.last[i], i
+    rhs[i] = {
+      f = function()
+        return cur[j]
+      end,
+      aff = m.aff,
+      coll = m.coll,
+      column = m.column,
+      explicit = m.explicit,
+    }
+  end
+  local x
+  if e.left.kind == "vector" then
+    x = vector_compare(e.op, lhs, rhs)
+  else
+    x = comparison(e.op, lhs[1], rhs[1])
+  end
+  local test = x.f --[[@as fun(row: table): any]]
+  local get = for_row(cx, rows_of(cx, plan))
+  local all = e.all
+  local hit, miss = all and 0 or 1, all and 1 or 0
+  return {
+    f = function(row)
+      local null = false
+      for _, r in ipairs(get(row)) do
+        for i = 1, n do
+          cur[i] = r[i]
+        end
+        local v = test(row)
+        if v == NULL then
+          null = true
+        elseif (v == 1) ~= all then
+          return hit
+        end
+      end
+      if null then
+        return NULL
+      end
+      return miss
+    end,
+  }
+end
+
 -- x IN (SELECT ...) and x IN table (expr.c sqlite3ExprCodeIN): 1 when a row equals x, else
 -- NULL when x is NULL or a row compared NULL, else 0; 0 without rows. Each column compares
 -- with the affinity of x and the column (exprINAffinity) and their collation; a single
@@ -1547,6 +1609,8 @@ function compile(e, cx)
     return select_column(e, cx)
   elseif k == "exists" then
     return exists(e, cx)
+  elseif k == "quantified" then
+    return quantified(e, cx)
   elseif k == "raise" then
     return raise(e, cx)
   elseif k == "unary" then
@@ -1847,7 +1911,12 @@ end
 local function check_allowed(node, where)
   where = where or "CHECK constraints"
   local k = node.kind
-  if k == "subquery" or k == "exists" or (k == "inlist" and (node.select or node.table)) then
+  if
+    k == "subquery"
+    or k == "exists"
+    or k == "quantified"
+    or (k == "inlist" and (node.select or node.table))
+  then
     E.raise("ERROR", "subqueries prohibited in %s", where)
   elseif k == "param" then
     E.raise("ERROR", "parameters prohibited in %s", where)

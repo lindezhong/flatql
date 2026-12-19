@@ -58,6 +58,7 @@
 --   call { name, args, distinct, star }
 --   subquery { select }   exists { select }   inlist { expr, list | select | table,
 --                                                     negated }
+--   quantified { op, all, left, select }  (x op ANY | SOME | ALL (select))
 local M = {}
 
 local E = require("flatql.error")
@@ -638,7 +639,30 @@ function M.parse(sql, file)
           break
         end
         i = i + 1
-        left = { kind = "binary", op = op, left = left, right = parse_expr(p + 1) }
+        local q = peek()
+        if
+          (p == PREC.EQ or p == PREC.CMP)
+          and (is_kw("ALL") or is_word("ANY") or is_word("SOME"))
+          and is_op("(", 1)
+          and (is_kw("SELECT", 2) or is_kw("VALUES", 2) or is_kw("WITH", 2))
+        then
+          -- x op ANY | SOME | ALL (subquery) (SQL-92 quantified comparison; PostgreSQL
+          -- gram.y sub_type).
+          i = i + 2
+          local sub = parse_select()
+          expect_op(")")
+          left = {
+            kind = "quantified",
+            op = op,
+            all = q.value:upper() == "ALL",
+            left = left,
+            select = sub,
+            line = q.line,
+            col = q.col,
+          }
+        else
+          left = { kind = "binary", op = op, left = left, right = parse_expr(p + 1) }
+        end
       elseif t.type == "op" and BITWISE[v] then
         if PREC.BIT < min then
           break
@@ -2558,6 +2582,13 @@ function dump_expr(e)
     return M.dump_inline(e.select)
   elseif k == "exists" then
     return "(exists " .. M.dump_inline(e.select) .. ")"
+  elseif k == "quantified" then
+    return ("(%s %s %s %s)"):format(
+      e.op,
+      e.all and "all" or "any",
+      dump_expr(e.left),
+      M.dump_inline(e.select)
+    )
   elseif k == "like" then
     return ("(%s%s %s %s%s)"):format(
       e.negated and "not-" or "",

@@ -47,6 +47,7 @@ describe("parser", function()
         "SELECT group_concat(a, ',' ORDER BY b DESC, c), count(DISTINCT a ORDER BY a)",
         "SELECT CURRENT_DATE, current_time, CURRENT_TIMESTAMP",
         "SELECT a -> '$.x', a ->> 'y' || 'z', a -> 'b' ->> 0, a || b -> c",
+        "SELECT a = ANY (SELECT b FROM t), a <> ALL (VALUES (1)), (a, b) >= SOME (SELECT 1, 2) AND c",
       })
     )
   end)

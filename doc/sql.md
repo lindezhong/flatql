@@ -443,6 +443,8 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   `EXISTS` is 1 when there is a row. `x IN (SELECT ...)` is 1 when a row equals `x`,
   `NULL` when none does but one compared `NULL` (or `x` is `NULL`), else 0; it compares
   as `x = y` (affinity, then `x`'s collation, else the subquery column's).
+- `x > ALL (SELECT ...)`, `x = ANY (SELECT ...)`: the standard's quantified comparisons,
+  [ANY, SOME and ALL](#any-some-and-all).
 - A subquery in `FROM` is a table: its columns are the result names (`:1`, `:2`
   appended to a name seen before), with the affinity of their expression (a column's,
   a `CAST`'s; none for others) and collation.
@@ -807,6 +809,25 @@ SELECT r.runner, b.best FROM runs AS r
 - A table so named is read as `(SELECT * FROM table) AS alias (names)`, its `INDEXED BY`
   inside; `ALTER TABLE ... RENAME COLUMN` still renames a column that the list leaves its
   name.
+
+### ANY, SOME and ALL
+
+```sql
+SELECT name FROM items WHERE price > ALL (SELECT price FROM items WHERE kind = 'tool');
+SELECT name FROM items WHERE price <= ANY (SELECT budget FROM orders);
+```
+
+- `x op ANY (SELECT ...)` (`SOME` is the same) compares `x` with each row of the subquery
+  by `op` (`=`, `<>`, `<`, `<=`, `>`, `>=`): true when one comparison is, else `NULL`
+  when one is `NULL`, else false. `x op ALL (SELECT ...)`: false when one comparison is
+  false, else `NULL` when one is `NULL`, else true. Without rows, `ANY` is false and
+  `ALL` true. `x` may be a row value with as many columns as the subquery.
+- Each comparison is `x op column` as written out: the affinities and collations of
+  [Expressions](#expressions). `= ANY` is `IN` and `<> ALL` is `NOT IN`, and use their
+  indexes.
+- The subquery may be correlated, and `VALUES` or a `WITH` query. A list, `x = ANY (1,
+  2)`, is not the standard's (PostgreSQL takes an array there): it is a call of a
+  function `any`. `ANY` and `SOME` stay names elsewhere.
 
 ## Where flatql differs from SQLite
 

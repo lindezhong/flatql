@@ -118,3 +118,8 @@
   (column (|| (->> (col a) 'y') 'z'))
   (column (->> (-> (col a) 'b') 0))
   (column (-> (|| (col a) (col b)) (col c))))
+-- SELECT a = ANY (SELECT b FROM t), a <> ALL (VALUES (1)), (a, b) >= SOME (SELECT 1, 2) AND c
+(select
+  (column (= any (col a) (select (column (col b)) (from t))))
+  (column (!= all (col a) (select (values 1))))
+  (column (AND (>= any (row (col a) (col b)) (select (column 1) (column 2))) (col c))))

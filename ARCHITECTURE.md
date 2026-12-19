@@ -69,6 +69,7 @@ unless the [Status](#status) table says so.
 | textkit's trigram index: its smallest set first, the same time in every process; 0.6.2 tagged | 0.6.2 | done |
 | The standard's `OFFSET m ROWS` / `FETCH FIRST n ROWS ONLY \| WITH TIES` (the parser's `order_limit`; ties kept by `run`'s slice) | 0.7.0 | done |
 | `AS alias (columns)` in FROM (`subquery_def`'s names; a table read as `SELECT *` of it, `renamed` for table-valued functions) | 0.7.0 | done |
+| `x op ANY \| SOME \| ALL (SELECT ...)` (`quantified`: `= ANY` / `<> ALL` as `in_select`) | 0.7.0 | done |
 
 ## Overview
 
@@ -285,7 +286,8 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   the plan, and marks the queries in between correlated. A plan that is not correlated
   runs once per statement (`session.runs`, as `OP_Once`); an index lookup is chosen when
   the plan is made and its value (a constant, a parameter, an outer column) computed
-  each run. `IN (SELECT ...)` of one column is a hash set; a FROM subquery is a scope
+  each run. `IN (SELECT ...)` of one column is a hash set (so are `= ANY` and `<> ALL`; other
+  quantified comparisons test each row, `quantified`); a FROM subquery is a scope
   whose store's rows are the plan's, filled when the query runs. `AS alias (columns)`
   names a subquery's, a view's or a CTE's columns through `subquery_def`, copies a
   table-valued function's definition (`renamed`), and reads a table as `(SELECT * FROM

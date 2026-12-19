@@ -45,5 +45,5 @@ with the phase that brings it.
 | [triggers](triggers/) | `CREATE TRIGGER`: a history kept by an `AFTER UPDATE`, a rule enforced with `RAISE`, rows left by `RAISE(IGNORE)`, a view written through `INSTEAD OF` | 0.6.0 |
 | [foreign-keys](foreign-keys/) | `REFERENCES`: a key refused, `ON DELETE CASCADE` / `SET NULL`, `ON UPDATE CASCADE`, a deferred key checked at `COMMIT`, `PRAGMA foreign_key_list` / `foreign_key_check` | 0.6.0 |
 | [table-functions](table-functions/) | `json_each` over a JSON column, tags counted, `json_tree` with paths, `generate_series` for dates, a series ended by `WHERE` | 0.6.0 |
-| [standard](standard/) | the standard's syntax SQLite lacks: `OFFSET` / `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)` | 0.7.0 |
+| [standard](standard/) | the standard's syntax SQLite lacks: `OFFSET` / `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `ANY` / `ALL` | 0.7.0 |
 | [window](window/) | window functions: rankings, a running total, a moving average, `lag`, a share of a partition, `RANGE` by value; `FILTER` | 3a |
