@@ -72,6 +72,7 @@ unless the [Status](#status) table says so.
 | `x op ANY \| SOME \| ALL (SELECT ...)` (`quantified`: `= ANY` / `<> ALL` as `in_select`) | 0.7.0 | done |
 | `INTERSECT ALL` / `EXCEPT ALL` (`compound`'s `combine`: the right side's keys counted) | 0.7.0 | done |
 | `GROUP BY GROUPING SETS / ROLLUP / CUBE / ()`, `grouping()` (the parser's `group_by`: `grouping_sets`; the aggregation run once per set, `grouping_ref`) | 0.7.0 | done |
+| `spec/sql/standard.test` (cases from PostgreSQL's regression tests), `example/standard/`; make slt as 0.6.2; 0.7.0 tagged | 0.7.0 | done |
 
 ## Overview
 
@@ -1099,7 +1100,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0, 0.6.1 and 0.6.2
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.7.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that

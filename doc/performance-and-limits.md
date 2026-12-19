@@ -229,7 +229,7 @@ then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
 in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of
 `index/` now run); in 0.5.1 5,939,850 pass, 0 fail, 25 are skipped and 4 tainted (joins in
-parentheses and bitwise operators run); in 0.6.0 to 0.6.2 5,939,873 pass, 0 fail, 2 are skipped
+parentheses and bitwise operators run); in 0.6.0 to 0.7.0 5,939,873 pass, 0 fail, 2 are skipped
 and 4 tainted (triggers run). The skipped records are two `INSERT`s of `1 << 63`, beyond
 flatql's integers (its file then tests `sum()` overflowing at 2⁶³), counted as skipped on
 purpose (`scripts/slt.lua`).
