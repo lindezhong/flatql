@@ -144,6 +144,35 @@ the key is that column), with the comparison's affinity and collation. Other con
 are checked on each pair of rows; a condition on one table alone filters its rows before
 the join.
 
+### Table-valued functions
+
+A function in FROM gives rows: `json_each(json [, path])` a row for each element of a
+JSON array or object, `json_tree(json [, path])` for the value and every element within
+it, depth first ([JSON](functions.md#json)), `generate_series(start [, stop [, step]])`
+the integers from `start` to `stop` (default 4294967295) by `step` (default 1, negative to
+count down). Extensions add their own ([Extensions](extensions.md#table-valued-functions)).
+
+```sql
+SELECT n.id, tag.value FROM notes n, json_each(n.tags) tag WHERE tag.value LIKE 'w%';
+SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
+```
+
+- `json_each` and `json_tree` have the columns `key` (an object's key, an array's index),
+  `value`, `type`, `atom` (a value that is not an array or object), `id` (the element's
+  place, as SQLite's JSONB numbers it), `parent` (its container's `id`, in `json_tree`),
+  `fullkey` (its path) and `path` (its container's); `generate_series` has `value`.
+- The arguments are columns of the function, hidden from `*` and `NATURAL`: `json` and
+  `root`, `start`, `stop` and `step`. `FROM generate_series WHERE start = 1 AND stop =
+  10` is `FROM generate_series(1, 10)`, as in SQLite; `start IN (1, 7)` calls it for
+  each; a NULL argument gives no rows.
+- An argument may read the tables before it in FROM (and after it, when the joins are
+  inner): the function's rows are made again for each of their rows (`table-function
+  argument references tables to its right` where an outer join forbids it). A
+  comparison of `generate_series`'s `value` with a number in WHERE narrows the integers
+  it makes: `FROM generate_series(1) WHERE value < 10` ends.
+- `x IN f(args)` is `x IN (SELECT * FROM f(args))`. A function's name is not a table's
+  (`'t' is not a function`); a table of that name is found first.
+
 ### Views
 
 ```sql
@@ -767,6 +796,11 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 - **Foreign keys** are checked unless the session, the open option or the database's
   setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
   foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.
+- **Table-valued functions** have no `rowid`; `json_each` and `json_tree` read no JSONB
+  blob, and give `true` and `false` as booleans. `json_tree`'s root row's `path` is its
+  container's (SQLite 3.54.1 gives `$` unless the root is its container's first
+  element). A comparison of `generate_series`'s `value` with text bounds nothing (as
+  later SQLite; 3.54.1 reads the text as a number).
 - **A STORED generated column** read from a file is computed again, the expression
   winning over the file's value (SQLite trusts what its file has).
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
@@ -779,6 +813,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-`WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual tables, `ANALYZE` and
-`EXPLAIN` are recognized and refused with `UNSUPPORTED` (`table-valued functions is not
+`WITHIN GROUP`, `WITHOUT ROWID`, virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and
+`EXPLAIN` are recognized and refused with `UNSUPPORTED` (`virtual tables is not
 supported`).

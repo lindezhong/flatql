@@ -1,8 +1,8 @@
 -- The checks of ARCHITECTURE.md#conventions that a linter does not make, on the library's
 -- source (lua/flatql/): Lua 5.1 syntax only, no vim, no external programs, ffi only in the
 -- FFI fs backends, a header comment and `return M` at the end (`return { ... }` for a
--- descriptor: functions/, aggregates/, collations/, formats/, cli/modes/). The source is tokenized
--- first so that strings and comments never count.
+-- descriptor: functions/, aggregates/, collations/, formats/, cli/modes/, table_functions/).
+-- The source is tokenized first so that strings and comments never count.
 local M = {}
 
 ---The code of a chunk with its strings and comments blanked out (same length and lines, so
@@ -143,6 +143,7 @@ function M.check(path, src)
     or path:match("/collations/[%w_]+%.lua$")
     or path:match("/formats/[%w_]+/init%.lua$")
     or path:match("/cli/modes/[%w_]+%.lua$")
+    or path:match("/table_functions/[%w_]+%.lua$")
   then
     -- A descriptor (design 16.12, 16.13): `return { ... }`, or another one required.
     local tbl = (last:match("^}%s*$") and code:find("\nreturn%s+{")) or last:match("^return%s+{")

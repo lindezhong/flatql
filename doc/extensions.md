@@ -1,13 +1,14 @@
 # Extensions
 
-An extension adds functions, aggregates, collations, command-line output modes, file
-formats, data types and index types to flatql. It is a directory of Lua files; flatql runs it only
-when it is in the search path you give, never from a data directory.
+An extension adds functions, aggregates, table-valued functions, collations, command-line
+output modes, file formats, data types and index types to flatql. It is a directory of Lua
+files; flatql runs it only when it is in the search path you give, never from a data
+directory.
 [example/extensions/](../example/extensions/) has one, `textkit`, and a topic that uses it.
 
 - [Using extensions](#using-extensions): the search path, `LOAD`, `CREATE EXTENSION`
 - [Writing an extension](#writing-an-extension): the package, each kind of object, data
-  types, index types
+  types, index types, table-valued functions
 - [File formats](#file-formats): the format interface (flatql_api 1)
 - [Versions and upgrades](#versions-and-upgrades): `upgrade/`, `ALTER EXTENSION UPDATE`
 - [Backups](#backups): what an upgrade rewrote, `.restore`
@@ -116,6 +117,7 @@ textkit/
 ├── lua/flatql/formats/txt/init.lua    a format: a directory named after its file extension
 ├── lua/flatql/types/semver/init.lua   a data type: a directory named after it
 ├── lua/flatql/index_types/trigram/    an index type: the same
+├── lua/flatql/table_functions/words.lua  a table-valued function
 ├── lua/textkit/text.lua               its own modules: require("textkit.text")
 └── samples/todo.txt                   files of its formats, for -check-ext
 ```
@@ -291,6 +293,32 @@ return {
   an index of the type keeps it from being dropped, and when it cannot be enabled the
   table fails when used (`index nt is of the type trigram, which no enabled extension
   provides`). `UNIQUE` needs `unique = true`.
+
+### Table-valued functions
+
+```lua
+-- SELECT word FROM words('call the plumber') WHERE pos > 1
+return {
+  columns = { "word", "pos" },   -- its columns
+  params = { "text" },           -- its arguments, hidden columns: words(x), words WHERE text = x
+  rows = function(ctx, args)
+    local out = {}
+    for w in ctx.types.totext(args[1]):gmatch("%w+") do
+      out[#out + 1] = { w, #out + 1 }
+    end
+    return out                   -- a list of rows, or an iterator giving them
+  end,
+}
+```
+
+`args[i]` is the i-th parameter's value, `nil` when it is not given (an argument NULL is
+`ctx.types.NULL`). A row lists its columns' values, Lua values read as a function's
+result is; a parameter's column it leaves out is its argument. `check(ctx, given)`, when
+there is one, runs when the statement is planned, `given[i]` true for each parameter
+given: it raises to refuse a call (`first argument missing`). `ctx.constraints` lists
+WHERE's comparisons of its columns with a value (`{ column, op, value }`, `op` one of `=`,
+`<`, `<=`, `>`, `>=`), to make fewer rows with: WHERE still checks every row. Its rows are
+made again for each row of the tables its arguments read.
 
 ### Output modes
 

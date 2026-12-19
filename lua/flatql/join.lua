@@ -88,7 +88,8 @@ local function using_terms(scopes, j, has_right)
     names = {}
     for _, col in ipairs(sc.def.columns) do
       for k = 1, j - 1 do
-        if scopes[k].def.by_name[lower(col.name)] then
+        local cid = not col.hidden and scopes[k].def.by_name[lower(col.name)]
+        if cid and not scopes[k].def.columns[cid].hidden then
           names[#names + 1] = col.name
           break
         end
@@ -224,17 +225,74 @@ local function join_order(scopes, terms, outer)
     order[t] = t
   end
   if outer then
+    -- FROM's order, a table-valued function moved after the tables to its right it
+    -- reads: not past a RIGHT or FULL JOIN, nor a LEFT JOIN's table (select.c
+    -- selectCheckOnClausesExpr).
+    local has_right, moved = false, false
+    for t = 2, n do
+      has_right = has_right or scopes[t].right
+    end
+    for t = 1, n do
+      for k in pairs(scopes[t].lateral and scopes[t].lateral.deps or {}) do
+        if k > t then
+          if has_right or scopes[k].left then
+            E.raise("ERROR", "table-function argument references tables to its right")
+          end
+          moved = true
+        end
+      end
+    end
+    if not moved then
+      return order
+    end
+    order = {}
+    local done, waiting = {}, {}
+    local function ready(t)
+      for k in pairs(scopes[t].lateral and scopes[t].lateral.deps or {}) do
+        if not done[k] then
+          return false
+        end
+      end
+      return true
+    end
+    for t = 1, n do
+      waiting[#waiting + 1] = t
+      local again = true
+      while again do
+        again = false
+        for i, w in ipairs(waiting) do
+          if ready(w) then
+            order[#order + 1] = w
+            done[w] = true
+            table.remove(waiting, i)
+            again = true
+            break
+          end
+        end
+      end
+    end
     return order
   end
   local size = {}
   for t = 1, n do
     size[t] = #scopes[t].store.rows
   end
+  local joined = {}
+  -- A table-valued function reading other tables comes after them (its rows are made for
+  -- each of their rows).
+  local function ready(t)
+    for k in pairs(scopes[t].lateral and scopes[t].lateral.deps or {}) do
+      if not joined[k] then
+        return false
+      end
+    end
+    return true
+  end
   -- The smallest of rest (FROM's order between equals) that ok allows: its index.
   local function smallest(rest, ok)
     local pick
     for i, t in ipairs(rest) do
-      if (not ok or ok(t)) and (not pick or size[t] < size[rest[pick]]) then
+      if ready(t) and (not ok or ok(t)) and (not pick or size[t] < size[rest[pick]]) then
         pick = i
       end
     end
@@ -246,7 +304,7 @@ local function join_order(scopes, terms, outer)
   end
   local first = table.remove(rest, smallest(rest))
   order[1] = first
-  local joined = { [first] = true }
+  joined[first] = true
   local function tied(t)
     for _, term in ipairs(terms) do
       local lu, ru = term.lu, term.ru
@@ -355,10 +413,10 @@ function M.plan(cx, where, using)
     for _, t in ipairs(terms) do
       local m = last(t.used)
       if t.on then
-        if m > t.on then
+        if m > pos[t.on] then
           E.raise("ERROR", "ON clause references tables to its right")
         end
-        local st = steps[t.on].match
+        local st = steps[pos[t.on]].match
         st[#st + 1] = t
       else
         local p = m > 0 and m or 1
@@ -381,7 +439,10 @@ function M.plan(cx, where, using)
       local sc = scopes[j]
       st.keys, st.pre, st.rest = {}, {}, {}
       local prefilter = p == 1 or not sc.right
-      for _, t in ipairs(st.match) do
+      for _, t in ipairs(sc.lateral and st.match or {}) do
+        st.rest[#st.rest + 1] = t.x.f -- its rows differ for each row: checked joined
+      end
+      for _, t in ipairs(not sc.lateral and st.match or {}) do
         local e = t.e
         local placed = false
         if p > 1 and t.lx then
@@ -519,9 +580,12 @@ function M.plan(cx, where, using)
           return T.tuple_key(kbuf, nkeys, keyfns)
         end
 
-        local ix = key_index(st, sc)
+        local lateral = sc.lateral
+        local ix = not lateral and key_index(st, sc)
         local rrows, buckets
-        if not ix then
+        if lateral then
+          rrows = {}
+        elseif not ix then
           rrows = table_rows(p, j)
           -- The hash of the table's rows, kept while the statement runs and nothing writes
           -- the table, when it depends on nothing else (no filter of its own, each key a
@@ -562,9 +626,9 @@ function M.plan(cx, where, using)
             end
           end
         end
-        local matched = sc.right and {} or nil
+        local matched = sc.right and not lateral and {} or nil
         local all = {}
-        if not ix and not buckets then
+        if not ix and not buckets and not lateral then
           for ri = 1, #rrows do
             all[ri] = ri
           end
@@ -593,7 +657,11 @@ function M.plan(cx, where, using)
           for i = 1, width do
             scratch[i] = l[i]
           end
-          if ix then
+          if lateral then
+            for _, r in ipairs(lateral.rows(scratch)) do
+              found = try(r) or found
+            end
+          elseif ix then
             local v = (apply(keys[1].aff, keys[1].l(l), NULL))
             if v == NULL then
               found = false -- nothing equals NULL

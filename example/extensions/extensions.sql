@@ -1,6 +1,7 @@
 -- An extension (textkit/, in the search path the examples are run with:
 -- extension_path = { "example/extensions" }) adds a file format, a function, an
--- aggregate, a collation, a data type and an index type. doc/extensions.md tells how to write one.
+-- aggregate, a table-valued function, a collation, a data type and an index type.
+-- doc/extensions.md tells how to write one.
 
 -- Which extensions the search path has, and which are enabled: none yet.
 SELECT name, default_version, comment FROM flatql.available_extensions;
@@ -50,6 +51,15 @@ SELECT line FROM todo WHERE line LIKE 'item%' ORDER BY line;
 SELECT slugify(line) AS slug FROM todo WHERE line LIKE 'call%';
 -- slug
 -- call-ana-about-the-trip
+
+-- A table-valued function: a row for each word of a line; the words of more than one.
+SELECT w.word, count(*) AS n FROM todo t, words(t.line) w
+GROUP BY w.word HAVING n > 1 ORDER BY w.word;
+-- word | n
+-- 0    | 2
+-- 2    | 2
+-- item | 3
+-- the  | 3
 
 SELECT who, median(hours) AS median, sum(hours) AS total FROM hours GROUP BY who;
 -- who | median | total

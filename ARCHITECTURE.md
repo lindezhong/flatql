@@ -63,7 +63,7 @@ unless the [Status](#status) table says so.
 | Triggers (BEFORE / AFTER, `UPDATE OF`, `WHEN`, `RAISE`, `recursive_triggers`; `trigger.lua`) | 0.6.0 | done |
 | `INSTEAD OF` triggers on views (`executor.instead_of`); SQLite's trigger*.test imported | 0.6.0 | done |
 | Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default; `fkey.lua`); SQLite's fkey*.test imported | 0.6.0 | done |
-| Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 | planned |
+| Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions' `table_functions/`; `planner.table_functions`, lateral joins in `join.lua`); SQLite's tabfunc01, json107, json108 imported | 0.6.0 | done |
 
 ## Overview
 
@@ -225,7 +225,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax flatql does not have (`WITHIN GROUP`, table-valued functions, ...) is
+- Syntax flatql does not have (`WITHIN GROUP`, virtual tables, ...) is
   recognized and refused as `UNSUPPORTED`; errors carry the line and column.
 - Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
   no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
@@ -366,6 +366,20 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   (the executor's `delete_rows` and `update_values`, a level deeper by `trigger.nest`,
   so triggers and further keys follow); RESTRICT fails at once. `DROP TABLE` of a parent
   runs `delete_rows` over its rows first.
+- A table-valued function in FROM (`f(args)`, or a name no table has) is a scope whose
+  def lists its columns, then its parameters as hidden columns (left out of `*` and
+  NATURAL). `planner.table_functions` gives each its arguments: those written, then
+  WHERE's `hidden = expr` terms, taken out of WHERE (whereexpr.c
+  sqlite3WhereTabFuncArgs; `hidden IN (...)` calls it for each value), compiled over the
+  FROM's row with `cx.used` noting the tables they read, and WHERE's comparisons of its
+  columns as `ctx.constraints` (generate_series narrows by them). One that reads no table
+  of the FROM is a subquery-like source filled when the query runs (a stream, so a
+  LIMIT stops `generate_series(1)`); one that reads some is `sc.lateral`: `join.lua`
+  joins it after them (`join_order` waits for them; in an outer join's FROM order it is
+  moved after them unless a RIGHT JOIN or their LEFT JOIN forbids it) and makes its rows
+  for each joined row, every condition checked on the joined row. `json.each` walks the
+  tree as json.c's cursor walks JSONB, the `id` of an element its JSONB offset computed
+  from the payloads the tree keeps (`layout`).
 - `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and
   types (`executor.as_select`), then inserts its rows; `SET (a, b) = (SELECT ...)` is a
   `select_column` per column sharing one subquery, run once per row.
@@ -955,6 +969,7 @@ no path                                           → its tables unavailable
 | the generic CST (document, record, field, token, trivia) | `codec/cst.lua` | every `cst` format's `parse` |
 | a function (nargs, deterministic, returns_null_on_null, returns, fn) | `realm.lua` | `functions/<name>.lua` |
 | an aggregate (init, step, final; inverse, value) | `realm.lua` | `aggregates/<name>.lua` |
+| a table-valued function (columns, params, rows; check) | `realm.lua` | `table_functions/<name>.lua`: generate_series, json_each, json_tree, extensions' |
 | a collation (compare, key) | `realm.lua` | `collations/<name>.lua` |
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
@@ -1096,7 +1111,8 @@ lua/flatql/
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)
-  formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/
+  formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
+  table_functions/
              built-in objects, found as extensions' are           (P1+)
 bin/flatql            the command (#!/usr/bin/env luajit)
 doc/                  the user guide: README.md (the chapters) and one file per chapter

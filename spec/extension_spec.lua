@@ -204,7 +204,7 @@ describe("extension.check", function()
   it("passes the example package", function()
     local ok, report = extension.check("example/extensions/textkit")
     assert(ok, table.concat(report, "\n"))
-    assert.are.same({ "textkit 1.0 (flatql_api 1): 7 objects, 3 samples, 0 problems" }, report)
+    assert.are.same({ "textkit 1.0 (flatql_api 1): 8 objects, 3 samples, 0 problems" }, report)
   end)
 
   it("reports provides that do not match the files, and objects that do not load", function()
@@ -521,6 +521,86 @@ describe("an index type from an extension (design 16.13)", function()
       "^index nt is of the type trigram, which no enabled extension provides",
       fails(db, "SELECT * FROM n").message
     )
+    db:close()
+    helpers.rmdir(dir)
+  end)
+end)
+
+describe("an extension's table-valued function", function()
+  local helpers = require("spec.helpers")
+
+  -- A package providing table_functions/<name> with the given source; a handle with it.
+  local function with(name, src)
+    local dir = helpers.tmpdir()
+    local pkg = dir .. "/tf"
+    helpers.mkdir(pkg .. "/lua/flatql/table_functions")
+    local function put(path, text)
+      local f = assert(io.open(path, "wb"))
+      f:write(text)
+      f:close()
+    end
+    put(
+      pkg .. "/tf.control",
+      "version = '1'\nflatql_api = 1\nprovides = 'table_functions/" .. name .. "'\n"
+    )
+    put(pkg .. "/lua/flatql/table_functions/" .. name .. ".lua", src)
+    local db = assert(flatql.open(":memory:", { extension_path = { dir } }))
+    assert(db:exec("CREATE EXTENSION tf"))
+    return db, dir
+  end
+
+  it("gives Lua values as SQL values, its hidden columns its arguments", function()
+    local db, dir = with(
+      "pairs_of",
+      [[
+return {
+  columns = { "k", "v" },
+  params = { "n" },
+  rows = function(ctx, args)
+    local n, i = ctx.types.intvalue(args[1]), 0
+    return function()
+      i = i + 1
+      if i <= n then
+        return { "k" .. i, i % 2 == 0 }
+      end
+    end
+  end,
+}
+]]
+    )
+    assert.are.same(
+      { "k1|false|3", "k2|true|3", "k3|false|3" },
+      all(db, "SELECT k, v, n FROM pairs_of(3)")
+    )
+    assert.are.same({ "k1|1" }, all(db, "SELECT k, value FROM pairs_of(1), generate_series(1, 1)"))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("names itself in its errors", function()
+    local db, dir = with(
+      "broken",
+      [[
+return {
+  columns = { "x" },
+  rows = function()
+    error("no rows today")
+  end,
+}
+]]
+    )
+    local err = fails(db, "SELECT * FROM broken()")
+    assert.are.equal("broken: no rows today", err.message)
+    err = fails(db, "SELECT * FROM broken(1)")
+    assert.are.equal("too many arguments on broken() - max 0", err.message)
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("must list its columns", function()
+    local db, dir = with("nocols", "return { rows = function() return {} end }\n")
+    local err = fails(db, "SELECT * FROM nocols()")
+    assert.are.equal("extension tf: table function nocols: columns lists names", err.message)
     db:close()
     helpers.rmdir(dir)
   end)

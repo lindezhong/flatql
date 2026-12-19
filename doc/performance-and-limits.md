@@ -133,6 +133,10 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
   child row written. A parent row deleted, or its key changed, reads its child rows
   through an index whose first columns are the key's, else every row of the child table:
   index the key of a large child table. A table no key names pays nothing.
+- A table-valued function whose arguments read another table is called once for each of
+  that table's rows, and its rows are joined without a hash. `generate_series` without a
+  stop counts to 4294967295 unless a LIMIT, or a comparison of `value` with a number in
+  `WHERE`, ends it.
 
 ### Extensions
 

@@ -2923,6 +2923,283 @@ local function cte_plan(session, c, param)
   return c.plan
 end
 
+-- A FROM item's table-valued function (its descriptor), or nil: one with
+-- arguments, which may not name a table, a view or a CTE ("'t' is not a function"), or a
+-- name of one that names no table (FROM generate_series WHERE start = 1, its arguments
+-- from WHERE, as SQLite's eponymous virtual tables).
+local function table_function(session, f)
+  local d = session.realm:table_function(f.name)
+  if not d and not f.args then
+    return nil -- a table's name (the common case: nothing more to look up)
+  end
+  local cte = not f.schema and session.ctes and find_cte(session, f.name)
+  if f.args then
+    local ok = cte or pcall(session.dbs.find, session.dbs, f.schema, f.name)
+    if ok then
+      E.raise("ERROR", "'%s' is not a function", f.name)
+    elseif not d then
+      if f.schema then
+        E.raise("ERROR", "no such table: %s.%s", f.schema, f.name)
+      end
+      E.raise("ERROR", "no such table: %s", f.name)
+    end
+    return d
+  end
+  if d and not cte and not session.dbs:exists(f.schema or session.dbs.current, f.name) then
+    local ok = pcall(session.dbs.find, session.dbs, f.schema, f.name)
+    if not ok then
+      return d
+    end
+  end
+  return nil
+end
+
+-- A table-valued function's def: its columns, then its parameters as hidden columns.
+local function tvf_def(d, f)
+  local columns, by_name = {}, {}
+  for i, n in ipairs(d.columns) do
+    columns[i] = { name = n }
+  end
+  for _, n in ipairs(d.params) do
+    columns[#columns + 1] = { name = n, hidden = true }
+  end
+  for i, c in ipairs(columns) do
+    by_name[lower(c.name)] = by_name[lower(c.name)] or i
+  end
+  return { name = f.name, columns = columns, by_name = by_name, tvf = d }
+end
+
+-- The ANDed terms of an expression.
+local function and_terms(e, out)
+  if e.kind == "binary" and e.op == "AND" then
+    and_terms(e.left, out)
+    and_terms(e.right, out)
+  else
+    out[#out + 1] = e
+  end
+  return out
+end
+
+local FLIP = { ["="] = "=", ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<=" }
+
+-- The table-valued functions of a SELECT's FROM: their arguments (as written, then
+-- `hidden = expr` terms of WHERE, which WHERE no longer checks: whereexpr.c
+-- sqlite3WhereTabFuncArgs, the virtual table's omit), compiled over the FROM's row; WHERE's
+-- comparisons of their columns, given to them to narrow what they make. A function whose
+-- arguments read no table of the FROM gives its rows when the query runs (subs); one that
+-- reads some is joined after them, its rows made for each row of theirs (sc.lateral,
+-- join.lua). Returns WHERE without the terms taken.
+local function table_functions(cx, subs, where)
+  local scopes = cx.scopes
+  local outer_join = false
+  for _, sc in ipairs(scopes) do
+    outer_join = outer_join or sc.left or sc.right
+  end
+  local terms = where and and_terms(where, {}) or {}
+  -- x BETWEEN a AND b as x >= a AND x <= b, to narrow by (whereexpr.c exprAnalyze)
+  local extra = {}
+  for _, t in ipairs(terms) do
+    if t.kind == "between" and not t.negated then
+      extra[#extra + 1] =
+        { kind = "binary", op = ">=", left = t.expr, right = t.low, virtual = true }
+      extra[#extra + 1] =
+        { kind = "binary", op = "<=", left = t.expr, right = t.high, virtual = true }
+    end
+  end
+  local taken = {}
+  for k, sc in ipairs(scopes) do
+    local d = sc.def.tvf
+    if d then
+      local f, np, nc = sc.from, #d.params, #d.columns
+      local exprs = {}
+      local fargs = f.args or {}
+      if #fargs > np then
+        E.raise("ERROR", "too many arguments on %s() - max %d", f.name, np)
+      end
+      for i, a in ipairs(fargs) do
+        exprs[i] = a
+      end
+      -- A column of this table, by an expression: its index, or nil.
+      local function own(e)
+        if e.kind ~= "column" or e.schema then
+          return nil
+        end
+        local cid = sc.def.by_name[lower(e.name)]
+        if not cid then
+          return nil
+        elseif e.table then
+          return scope_matches(sc, nil, e.table) and cid or nil
+        end
+        for m, other in ipairs(scopes) do
+          if m ~= k and other.def.by_name[lower(e.name)] then
+            return nil
+          end
+        end
+        return cid
+      end
+      local narrow = {}
+      if not (sc.left or sc.right or outer_join) then
+        local all = {}
+        for _, t in ipairs(terms) do
+          all[#all + 1] = t
+        end
+        for _, t in ipairs(extra) do
+          all[#all + 1] = t
+        end
+        for ti, t in ipairs(all) do
+          local hid = t.kind == "inlist" and t.list and not t.negated and own(t.expr)
+          if hid and hid > nc and not exprs[hid - nc] then
+            -- hidden IN (a, b): the function called for each value (where.c's IN loop)
+            local ok = true
+            for _, e in ipairs(t.list) do
+              local saved = cx.used
+              cx.used = {}
+              ok = pcall(compile, e, cx) and not cx.used[k] and ok
+              cx.used = saved
+            end
+            if ok then
+              exprs[hid - nc] = { list = t.list }
+              taken[ti] = true
+            end
+          end
+          if t.kind == "binary" and FLIP[t.op] and not taken[ti] then
+            local cid, other, op = own(t.left), t.right, t.op
+            if not cid then
+              cid, other, op = own(t.right), t.left, FLIP[t.op]
+            end
+            if cid then
+              local saved = cx.used
+              cx.used = {}
+              local ok, x = pcall(compile, other, cx)
+              local used = cx.used
+              cx.used = saved
+              if ok and not used[k] then
+                if cid > nc and op == "=" and not exprs[cid - nc] and not t.virtual then
+                  exprs[cid - nc] = other
+                  taken[ti] = true
+                elseif cid <= nc then
+                  narrow[#narrow + 1] = { column = d.columns[cid], op = op, x = x, used = used }
+                end
+              end
+            end
+          end
+        end
+      end
+      local fs, given, deps = {}, {}, {}
+      for i = 1, np do
+        if exprs[i] then
+          local list = exprs[i].list or { exprs[i] }
+          local saved = cx.used
+          cx.used = {}
+          local fl = {}
+          for j, e in ipairs(list) do
+            fl[j] = compile(e, cx).f
+          end
+          local used = cx.used
+          cx.used = saved
+          if not used[k] then -- an argument reading its own table is unusable
+            for m in pairs(used) do
+              deps[m] = true
+            end
+            fs[i], given[i] = fl, true
+          end
+        end
+      end
+      for _, c in ipairs(narrow) do
+        for m in pairs(c.used) do
+          deps[m] = true
+        end
+      end
+      deps[k] = nil
+      realm.table_check(d, { types = T, name = d.name }, given)
+      -- Its rows for a row of the FROM (the values its arguments read).
+      -- Its rows for a row of the FROM (the values its arguments read): a call for each
+      -- combination of the values of its IN arguments.
+      local function produce(row)
+        local cons = {}
+        for i, c in ipairs(narrow) do
+          cons[i] = { column = c.column, op = c.op, value = c.x.f(row) }
+        end
+        local calls = { {} }
+        for i = 1, np do
+          if fs[i] then
+            local vals = {}
+            for j, fn in ipairs(fs[i]) do
+              vals[j] = fn(row)
+            end
+            local more = {}
+            for _, a in ipairs(calls) do
+              for _, v in ipairs(vals) do
+                local b = {}
+                for x = 1, i - 1 do
+                  b[x] = a[x]
+                end
+                b[i] = v
+                more[#more + 1] = b
+              end
+            end
+            calls = more
+          end
+        end
+        local c, it, args = 0, nil, nil
+        return function()
+          while true do
+            local r = it and it()
+            if r and args then
+              for i = 1, np do
+                if r[nc + i] == nil then
+                  r[nc + i] = args[i] == nil and NULL or args[i]
+                end
+              end
+              return r
+            end
+            c = c + 1
+            args = calls[c]
+            if not args then
+              return nil
+            end
+            local ctx = { types = T, name = d.name, constraints = cons }
+            it = realm.table_rows(d, ctx, args)
+          end
+        end
+      end
+      local function all(row)
+        local out = {}
+        for r in produce(row) do
+          out[#out + 1] = r
+        end
+        return out
+      end
+      if next(deps) then
+        sc.lateral = { deps = deps, rows = all }
+      else
+        local none = {}
+        subs[#subs + 1] = {
+          store = sc.store,
+          get = function()
+            return all(none)
+          end,
+          plan = {
+            stream = function()
+              return produce(none)
+            end,
+          },
+        }
+      end
+    end
+  end
+  if not next(taken) then
+    return where
+  end
+  local kept
+  for ti, t in ipairs(terms) do
+    if not taken[ti] then
+      kept = kept and { kind = "binary", op = "AND", left = kept, right = t } or t
+    end
+  end
+  return kept
+end
+
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of).
 local function select_core(session, s, param, outer, whole)
@@ -2948,6 +3225,8 @@ local function select_core(session, s, param, outer, whole)
       -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
       -- executor's SELECT, update.c updateFromSelect): never a CTE.
       schema, def, store = f.given.schema, f.given.def, f.given.store
+    elseif f.args or table_function(session, f) then
+      def, store = tvf_def(table_function(session, f), f), { idx = {}, rows = {} }
     else
       local cte = not f.schema and session.ctes and find_cte(session, f.name)
       if cte and cte.rec_term == s then
@@ -3001,6 +3280,13 @@ local function select_core(session, s, param, outer, whole)
   local scope = scopes[1]
   local joins = #scopes > 1 and require("flatql.join")
   local using = joins and joins.prepare(scopes)
+  local swhere = s.where
+  for _, sc in ipairs(scopes) do
+    if sc.def.tvf then
+      swhere = table_functions(cx, subs, s.where)
+      break
+    end
+  end
 
   -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
@@ -3040,7 +3326,7 @@ local function select_core(session, s, param, outer, whole)
             if not qual and s.nested then
               qual = { schema = sc.schema, table = sc.alias or sc.def.name }
             end
-            if only and not only[cid] then
+            if (only and not only[cid]) or col.hidden then
               ast = nil
             elseif not joins then
               ast = { kind = "colref", cid = cid }
@@ -3120,9 +3406,9 @@ local function select_core(session, s, param, outer, whole)
   cx.clause = "where"
   local where, joined
   if joins then
-    joined = joins.plan(cx, s.where, using --[[@as table[][] ]])
+    joined = joins.plan(cx, swhere, using --[[@as table[][] ]])
   else
-    where = s.where and compile(s.where, cx)
+    where = swhere and compile(swhere, cx)
   end
   if is_agg then
     cx.agg = { slots = {}, base = ncols }
@@ -3208,7 +3494,7 @@ local function select_core(session, s, param, outer, whole)
   local lookup, by_index, minmax
   if scope and not joined and #subs == 0 then
     local sortable = not is_agg and #W.fns == 0 and not s.distinct
-    lookup, by_index = M.access_plan(s.where, cx, scope.store, {
+    lookup, by_index = M.access_plan(swhere, cx, scope.store, {
       order = sortable and order_by or nil,
       indexed_by = scope.indexed_by,
       not_indexed = scope.not_indexed,
@@ -3231,7 +3517,7 @@ local function select_core(session, s, param, outer, whole)
       and not slot.order
     then
       local arg = slot.args[1]
-      local first = M.access_plan(s.where, cx, scope.store, {
+      local first = M.access_plan(swhere, cx, scope.store, {
         order = { { x = arg, ast = slot.ast, coll = arg.coll, desc = slot.d.name == "max" } },
         indexed_by = scope.indexed_by,
         not_indexed = scope.not_indexed,

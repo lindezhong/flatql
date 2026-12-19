@@ -1,0 +1,116 @@
+# Imported once from SQLite 3.54.1, test/json108.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (load_static_extension 1).
+
+statement ok
+CREATE TEMP TABLE t1(j0,j5)
+
+statement error
+WITH RECURSIVE c(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM c WHERE n<9)
+  INSERT INTO t1 SELECT random_json(n), random_json5(n) FROM c
+----
+no such function: random_json
+
+query rowsort
+SELECT count(*) FROM t1 WHERE json(j0)==json(json_pretty(j0,NULL))
+----
+0
+
+query rowsort
+SELECT count(*) FROM t1 WHERE json(j0)==json(json_pretty(j0,NULL))
+----
+0
+
+query rowsort
+SELECT count(*) FROM t1 WHERE json(j0)==json(json_pretty(j0,''))
+----
+0
+
+query rowsort
+SELECT count(*) FROM t1 WHERE json(j0)==json(json_pretty(j0,char(9)))
+----
+0
+
+query rowsort
+SELECT count(*) FROM t1 WHERE json(j0)==json(json_pretty(j0,'/*hello*/'))
+----
+0
+
+statement ok
+CREATE TABLE obj(x)
+
+statement ok
+INSERT INTO obj VALUES('{name:"value"}')
+
+statement ok
+CREATE TABLE one(y)
+
+statement ok
+INSERT INTO one VALUES(1)
+
+statement ok
+CREATE TABLE zero(z)
+
+query rowsort
+SELECT key, value FROM json_tree(obj.x) JOIN obj
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+statement error
+SELECT key, value FROM json_tree(obj.x) LEFT JOIN obj
+----
+table-function argument references tables to its right
+
+statement error
+SELECT key, value FROM json_tree(obj.x) LEFT JOIN obj WHERE obj.x!=''
+----
+table-function argument references tables to its right
+
+statement error
+SELECT key, value FROM json_tree(obj.x), one LEFT JOIN obj WHERE obj.x!=''
+----
+table-function argument references tables to its right
+
+query rowsort
+SELECT key, value FROM json_tree(obj.x), obj LEFT JOIN one
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+query rowsort
+SELECT key, value FROM obj, json_tree(obj.x) LEFT JOIN one
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+query rowsort
+SELECT key, value FROM one LEFT JOIN json_tree(obj.x), obj
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+query rowsort
+SELECT key, value FROM one LEFT JOIN obj, json_tree(obj.x)
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+query rowsort
+SELECT key, value FROM zero LEFT JOIN obj, json_tree(obj.x)
+----
+
+query rowsort
+SELECT key, value FROM obj LEFT JOIN json_tree(obj.x)
+----
+'name','value'
+NULL,'{"name":"value"}'
+
+query rowsort
+SELECT key, value FROM obj LEFT JOIN zero, json_tree(obj.x)
+----
+'name','value'
+NULL,'{"name":"value"}'

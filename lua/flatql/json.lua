@@ -1594,4 +1594,175 @@ function M.at(root, path, at)
   return node
 end
 
+-- json_each and json_tree (json.c jsonEachFilter, jsonEachNext, jsonEachColumn) ---------
+
+-- A node's JSONB size: its header (1, 2, 3 or 5 bytes as its payload needs,
+-- jsonBlobAppendNode; a container's header is shrunk to fit at its end,
+-- jsonBlobChangePayloadSize) and its payload (a scalar's text as kept, a container's
+-- elements). size[node], and for each element its offset, its label and its index
+-- (info[node] = { off, label?, idx? }), the label's offset too.
+local function layout(root)
+  local size, info = {}, {}
+  local function measure(node)
+    local p = 0
+    if node.t == ARRAY or node.t == OBJECT then
+      for k = 1, node.n do
+        p = p + measure(node[k])
+      end
+    else
+      p = node.s and #node.s or 0
+    end
+    local h = p <= 11 and 1 or p <= 0xff and 2 or p <= 0xffff and 3 or 5
+    size[node] = h + p
+    return h + p
+  end
+  local function place(node, off)
+    info[node] = info[node] or {}
+    info[node].off = off
+    if node.t == ARRAY or node.t == OBJECT then
+      local p = 0
+      for k = 1, node.n do
+        p = p + size[node[k]]
+      end
+      local at = off + (p <= 11 and 1 or p <= 0xff and 2 or p <= 0xffff and 3 or 5)
+      for k = 1, node.n do
+        local c = node[k]
+        info[c] = { off = at }
+        if node.t == OBJECT and k % 2 == 0 then
+          info[c].label = node[k - 1]
+        elseif node.t == ARRAY then
+          info[c].idx = k - 1
+        end
+        place(c, at)
+        at = at + size[c]
+      end
+    end
+  end
+  measure(root)
+  place(root, 0)
+  return info
+end
+
+-- The name of an element in a path (jsonAppendPathName): [k], .label, or ."label" when
+-- the label is not a letter and letters or digits.
+local function path_name(label, k)
+  if not label then
+    return "[" .. k .. "]"
+  end
+  local z = label.s or ""
+  if z ~= "" and find(z, "^%a%w*$") then
+    return "." .. z
+  end
+  local out, i, n = { '."' }, 1, #z
+  while i <= n do
+    local c = sub(z, i, i)
+    if c == "\\" and label.t ~= TEXTRAW and i < n then
+      out[#out + 1] = c
+      i = i + 1
+      c = sub(z, i, i)
+    elseif c == '"' or c == "\\" then
+      out[#out + 1] = "\\"
+    end
+    out[#out + 1] = c
+    i = i + 1
+  end
+  out[#out + 1] = '"'
+  return concat(out)
+end
+
+---The rows of json_each (recursive: json_tree) of v below root (a path, "$" when nil):
+---key, value, type, atom, id, parent, fullkey, path, json, root. None when v or root is
+---NULL or the path finds nothing; "malformed JSON" and "bad JSON path" as SQLite's.
+---@param v flatql.Value
+---@param root flatql.Value?
+---@param recursive boolean
+---@return table[]
+function M.each(v, root, recursive)
+  local rows = {}
+  if v == T.NULL or root == T.NULL then
+    return rows
+  end
+  local tree = M.arg(v) --[[@as table]]
+  local jtext = T.is_json(v) and v.s or T.totext(v)
+  local info = layout(tree)
+  local base = root == nil and "$" or T.totext(root --[[@as flatql.Value]]) --[[@as string]]
+  local node, via = tree, nil ---@type table, table? via: the found element's info
+  if byte(base, 1) ~= 36 then
+    M.path_error(base)
+  elseif #base > 1 then
+    local found, kind = M.lookup(tree, base, 2)
+    if not found then
+      if kind == NOTFOUND then
+        return rows
+      end
+      M.path_error(base)
+      return rows
+    end
+    node, via = found, info[found]
+  end
+  ---@param key flatql.Value
+  ---@param val table
+  local function row(key, val, id, parent, fullkey, path)
+    local container = val.t == ARRAY or val.t == OBJECT
+    rows[#rows + 1] = {
+      key,
+      M.sql(val),
+      TYPE_NAME[val.t],
+      container and T.NULL or M.sql(val),
+      id,
+      parent,
+      fullkey,
+      path,
+      jtext,
+      base,
+    }
+  end
+  -- The children of container (whose row's id is head, full key fullkey) and, recursive,
+  -- theirs.
+  local function children(container, head, fullkey)
+    local obj = container.t == OBJECT
+    local k, step = 1, obj and 2 or 1
+    while k <= container.n do
+      local val = container[k + step - 1]
+      local label = obj and container[k] or nil
+      local id = info[label or val].off
+      local key = label and M.sql(label) or (k - 1)
+      local name = fullkey .. path_name(label, k - 1)
+      row(key, val, id, recursive and head or T.NULL, name, fullkey)
+      if recursive and (val.t == ARRAY or val.t == OBJECT) then
+        children(val, id, name)
+      end
+      k = k + step
+    end
+  end
+  local id = (via and via.label) and info[via.label].off or info[node].off
+  if recursive then
+    -- The root's row (rowid 0): its key as the path found it, its path the longest prefix
+    -- of root that finds an element (jsonEachPathLength).
+    local key = T.NULL ---@type flatql.Value
+    if via and via.label then
+      key = M.sql(via.label)
+    elseif via and via.idx then
+      key = via.idx
+    end
+    local n = #base
+    while n > 1 do
+      n = n - 1
+      local c = byte(base, n + 1)
+      if (c == 91 or c == 46) and M.lookup(tree, sub(base, 1, n), 2) then
+        break
+      end
+    end
+    row(key, node, id, T.NULL, base, sub(base, 1, n))
+    if node.t == ARRAY or node.t == OBJECT then
+      children(node, id, base)
+    end
+  elseif node.t == ARRAY or node.t == OBJECT then
+    children(node, nil, base)
+  else
+    row(T.NULL, node, id, T.NULL, base, base)
+  end
+  return rows
+end
+
 return M

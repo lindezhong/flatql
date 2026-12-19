@@ -40,8 +40,9 @@ with the phase that brings it.
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |
 | [joins](joins/) | joins across JSON, CSV and YAML tables (`INNER`, `LEFT`, `FULL`, `USING`, `NATURAL`), subqueries, `UNION`, `VALUES`, views, `CHECK`, `UPDATE ... FROM`, `DELETE ... LIMIT` | 2, 3a |
-| [extensions](extensions/) | `CREATE EXTENSION`, a file format, a function, an aggregate, a collation, a data type and an index type from an extension (`textkit/`, a package to copy) | 2b, 3c |
+| [extensions](extensions/) | `CREATE EXTENSION`, a file format, a function, an aggregate, a table-valued function, a collation, a data type and an index type from an extension (`textkit/`, a package to copy) | 2b, 3c, 0.6.0 |
 | [cte](cte/) | `WITH` and `WITH RECURSIVE`: a hierarchy, a path up it, a graph with cycles, a series of dates | 3a |
 | [triggers](triggers/) | `CREATE TRIGGER`: a history kept by an `AFTER UPDATE`, a rule enforced with `RAISE`, rows left by `RAISE(IGNORE)`, a view written through `INSTEAD OF` | 0.6.0 |
 | [foreign-keys](foreign-keys/) | `REFERENCES`: a key refused, `ON DELETE CASCADE` / `SET NULL`, `ON UPDATE CASCADE`, a deferred key checked at `COMMIT`, `PRAGMA foreign_key_list` / `foreign_key_check` | 0.6.0 |
+| [table-functions](table-functions/) | `json_each` over a JSON column, tags counted, `json_tree` with paths, `generate_series` for dates, a series ended by `WHERE` | 0.6.0 |
 | [window](window/) | window functions: rankings, a running total, a moving average, `lag`, a share of a partition, `RANGE` by value; `FILTER` | 3a |

@@ -2,6 +2,7 @@
 -- collations by name, the command line's output modes and the file formats by extension.
 -- Each one is a descriptor table in its own file (design 16.12, 16.13):
 -- functions/<name>.lua, aggregates/<name>.lua, collations/<name>.lua, cli/modes/<name>.lua,
+-- table_functions/<name>.lua,
 -- formats/<ext>/init.lua, named by the file. A format's file may be an alias,
 -- { alias = "yaml" }: another extension of that format (16.9).
 --
@@ -104,6 +105,7 @@ M.BUILTIN = {
   formats = { "csv", "json", "jsonc", "yaml", "yml" },
   types = {},
   index_types = { "hash", "ordered" },
+  table_functions = { "generate_series", "json_each", "json_tree" },
 }
 
 -- The formats by extension: each canonical descriptor named (d.name: its directory), an
@@ -151,6 +153,7 @@ local TABLE = {
   formats = "formats",
   types = "types",
   index_types = "index_types",
+  table_functions = "table_functions",
 }
 
 ---A realm with the built-in functions, aggregates, collations, modes and formats.
@@ -166,6 +169,7 @@ function M.new(opts)
     formats = formats(load("formats")),
     types = {},
     index_types = load("index_types"),
+    table_functions = load("table_functions"),
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
     unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
@@ -529,6 +533,13 @@ function Realm:has_function(name)
   return get(self, "aggregates", key) ~= nil or get(self, "functions", key) ~= nil
 end
 
+---A table-valued function by name (case-insensitive), or nil.
+---@param name string
+---@return table?
+function Realm:table_function(name)
+  return get(self, "table_functions", name:lower())
+end
+
 ---A collation by name (case-insensitive).
 ---@param name string
 ---@return table
@@ -611,6 +622,68 @@ function M.call(d, ctx, args, n)
     rethrow(d, v)
   end
   return result(d, v)
+end
+
+---The rows of a table-valued function: a list or an iterator of rows, each a list of its
+---columns' values then (optionally) its parameters'. args[i] is the i-th parameter's
+---value, nil when it is not given. An extension's values are Lua values, read as bound
+---parameters are.
+---@param d table the descriptor
+---@param ctx table { types, name, constraints }
+---@param args table
+---@return fun(): table?
+function M.table_rows(d, ctx, args)
+  local ok, r = pcall(d.rows, ctx, args)
+  if not ok then
+    rethrow(d, r)
+  end
+  local list, k = nil, 0
+  if type(r) == "table" then
+    list = r
+  elseif type(r) ~= "function" then
+    E.raise("ERROR", "%s: rows returns a list or an iterator of rows", d.name)
+  end
+  return function()
+    local row
+    if list then
+      k = k + 1
+      row = list[k]
+    elseif d.trusted then
+      row = r()
+    else
+      local good, x = pcall(r)
+      if not good then
+        rethrow(d, x)
+      end
+      row = x
+    end
+    if row ~= nil and not d.trusted then
+      if type(row) ~= "table" then
+        E.raise("ERROR", "%s: a row is a list of values", d.name)
+      end
+      local out, nc = {}, #d.columns
+      for i = 1, nc + #d.params do
+        local v = row[i]
+        if v ~= nil then
+          out[i] = T.fromlua(v)
+        elseif i <= nc then
+          out[i] = NULL -- a parameter's column left out is its argument (the caller's)
+        end
+      end
+      row = out
+    end
+    return row
+  end
+end
+
+---Check the parameters a call of a table-valued function gives (given[i]: the i-th is).
+function M.table_check(d, ctx, given)
+  if d.check then
+    local ok, err = pcall(d.check, ctx, given)
+    if not ok then
+      rethrow(d, err)
+    end
+  end
 end
 
 ---Start an aggregate: its first state.

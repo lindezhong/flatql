@@ -573,8 +573,14 @@ function M.parse(sql, file)
   local function in_list(left, negated)
     if not is_op("(") then
       local schema, tname, ntok, stok = qualified()
-      if is_op("(") then
-        unsupported(peek(), "table-valued functions")
+      if accept_op("(") then
+        -- x IN f(args): x IN (SELECT * FROM f(args)) (parse.y, sqlite3SrcListFuncArgs)
+        local args = is_op(")") and {} or expr_list(")")
+        expect_op(")")
+        local item = { schema = schema, name = tname, ntok = ntok, stok = stok, args = args }
+        local sub = { kind = "select", distinct = false, columns = { { star = true } } }
+        sub.from = { item }
+        return { kind = "inlist", expr = left, select = sub, negated = negated }
       end
       return {
         kind = "inlist",
@@ -758,7 +764,7 @@ function M.parse(sql, file)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
-      local schema, tname, sub, ntok, stok, inner
+      local schema, tname, sub, ntok, stok, inner, args
       if accept_op("(") then
         if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
           sub = parse_select()
@@ -768,8 +774,10 @@ function M.parse(sql, file)
         expect_op(")")
       else
         schema, tname, ntok, stok = qualified()
-        if is_op("(") then
-          unsupported(peek(), "table-valued functions")
+        if accept_op("(") then
+          -- A table-valued function (parse.y seltablist's nm dbnm LP exprlist RP).
+          args = is_op(")") and {} or expr_list(")")
+          expect_op(")")
         end
       end
       local alias
@@ -779,7 +787,7 @@ function M.parse(sql, file)
         alias = name(true)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
-      item.ntok, item.stok = ntok, stok
+      item.ntok, item.stok, item.args = ntok, stok, args
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]

@@ -149,7 +149,11 @@ values go in as JSON, so a value of a JSON column does too. The differences:
   blobs, and `json_array(x'00')` gives `[null]` where flatql raises `JSON cannot hold
   BLOB values`); `json_valid(X, 4)` and `(X, 8)` are 0.
 - 3.55 behavior where 3.54 differs: `json_array_insert`; keys `true`, `null`, `NaN` in
-  JSON5; `json_error_position` after a complete value.
+  JSON5; `json_error_position` after a complete value; `json_tree`'s `path` of its root
+  row, its container's path.
+
+`json_each(X [, P])` and `json_tree(X [, P])`, in FROM, give the elements of X (below P)
+as rows: [Table-valued functions](sql.md#table-valued-functions).
 
 ## Aggregates
 

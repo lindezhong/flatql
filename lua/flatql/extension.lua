@@ -28,6 +28,7 @@ M.KINDS = {
   formats = "lua/flatql/formats/%s/init.lua",
   types = "lua/flatql/types/%s/init.lua",
   index_types = "lua/flatql/index_types/%s/init.lua",
+  table_functions = "lua/flatql/table_functions/%s.lua",
 }
 
 local function join(a, b)
@@ -338,6 +339,7 @@ local REQUIRED = {
   ["cli/modes"] = { "row" },
   types = { "input" },
   index_types = { "build", "insert", "delete", "lookup" },
+  table_functions = { "rows" },
 }
 
 -- The storage types a data type may be built on (design 16.10).
@@ -416,6 +418,28 @@ function M.check_object(pkg, kind, name, d)
       if d[f] ~= nil and type(d[f]) ~= "function" then
         bad("%s is a function", f)
       end
+    end
+  end
+  if kind == "table_functions" then
+    local function names(f)
+      local l = d[f]
+      if f == "params" and l == nil then
+        d.params = {}
+        return
+      end
+      if type(l) ~= "table" or (f == "columns" and #l == 0) then
+        E.raise("ERROR", "extension %s: table function %s: %s lists names", pkg.name, name, f)
+      end
+      for _, n in ipairs(l) do
+        if type(n) ~= "string" then
+          E.raise("ERROR", "extension %s: table function %s: %s are names", pkg.name, name, f)
+        end
+      end
+    end
+    names("columns")
+    names("params")
+    if d.check ~= nil and type(d.check) ~= "function" then
+      E.raise("ERROR", "extension %s: table function %s: check is a function", pkg.name, name)
     end
   end
   if kind == "types" then

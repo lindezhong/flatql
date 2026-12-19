@@ -15,8 +15,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 > indexes, `ALTER TABLE`, `VACUUM`, explicit transactions, isolation levels, several
 > databases and a bounded cache (`cache_size`), from Lua and from the command line;
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
-> has the feature. Extensions add functions, aggregates, collations, output modes, file formats,
-> data types and index types, with versions, upgrades and backups
+> has the feature. Extensions add functions, aggregates, table-valued functions, collations,
+> output modes, file formats, data types and index types, with versions, upgrades and backups
 > ([doc/extensions.md](doc/extensions.md)). 0.5.1 is tagged (`v0.5.1`, `rockspecs/`) but
 > not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
@@ -48,7 +48,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Generated columns (`AS (expr) [STORED]`), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 |
 | Triggers (`BEFORE` / `AFTER`, `INSTEAD OF` on views, `WHEN`, `RAISE`) | 0.6.0 |
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
-| Table-valued functions (`json_each`, `generate_series`) | 0.6.0 (planned) |
+| Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |
 
 ## Requirements
 

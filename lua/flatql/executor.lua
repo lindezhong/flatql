@@ -1082,8 +1082,10 @@ local function picked(session, s, def, st, schema, param)
   for _, f in ipairs(s.from or {}) do
     if
       not f.select
+      and not f.args
       and (f.alias or ""):lower() == (s.alias or ""):lower()
       and not (not f.schema and planner.find_cte(session, f.name))
+      and session.dbs:exists(f.schema or session.dbs.current, f.name)
       and select(2, session.dbs:find(f.schema, f.name)) == def
     then
       E.raise("ERROR", "target object/alias may not appear in FROM clause: %s", s.alias or def.name)
