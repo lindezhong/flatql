@@ -102,6 +102,8 @@ describe("parser", function()
         "SELECT * FROM (SELECT 1, 2) AS s (a, b), t AS x (c) JOIN json_each(?) j (k, v) ON 1",
         "SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2",
         "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3",
+        "SELECT a, b, grouping(a, b) FROM t GROUP BY ROLLUP (a, (b, c)), CUBE (d), GROUPING SETS (a, (), (b), ROLLUP (e))",
+        "SELECT 1 FROM t GROUP BY DISTINCT (), GROUPING SETS (a, a); SELECT 1 FROM t GROUP BY rollup, cube",
         "SELECT a FROM t INTERSECT ALL SELECT b FROM u EXCEPT ALL VALUES (1) UNION DISTINCT SELECT 2 EXCEPT DISTINCT SELECT 3",
         "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 3 ROWS ONLY",
         "SELECT a FROM t ORDER BY a FETCH FIRST ROW WITH TIES OFFSET 1 ROW",
@@ -167,6 +169,10 @@ describe("parser", function()
       err("SELECT 1 LIMIT 1 EXCEPT SELECT 2")
     )
     assert.are.equal('SYNTAX 1:12 near "ORDER": syntax error', err("VALUES (2) ORDER BY 1"))
+    assert.are.equal(
+      "ERROR 1:26 too many grouping sets present (maximum 4096)",
+      err("SELECT 1 FROM t GROUP BY CUBE (a, b, c, d, e, f, g, h, i, j, k, l, m)")
+    )
     assert.are.equal(
       "ERROR 1:17 WITH TIES cannot be specified without ORDER BY clause",
       err("SELECT a FROM t FETCH FIRST 2 ROWS WITH TIES")

@@ -194,7 +194,73 @@ local function ordinal(n)
 end
 M.ordinal = ordinal
 
-local compile, subquery, exists, in_select
+local compile, subquery, exists, in_select, lookup_name, grouping_term, grouping_ref
+local grouping_call
+
+-- Grouping sets ------------------------------------------------------------------------
+
+-- The GROUP BY term an expression is (its number), or nil: the same text (dump_expr), or
+-- the same column of the same table (PostgreSQL's equal() after resolution). Literals and
+-- parameters are no term.
+function grouping_term(e, cx)
+  local gs = cx.gsets
+  local k = e.kind
+  if k == "literal" or k == "param" or k == "compiled" or not gs then
+    return nil
+  end
+  if cx.session and cx.session.renaming then
+    -- ALTER TABLE ... RENAME notes the names an expression reads as it compiles: so it
+    -- compiles, as it would without grouping sets.
+    local noting = gs.noting
+    gs.noting = true
+    local ok, err = pcall(compile, e, cx)
+    gs.noting = noting
+    if not ok then
+      error(err, 0)
+    end
+  end
+  local dump = require("flatql.parser").dump_expr
+  local ok, mine = pcall(dump, e)
+  for i, ast in ipairs(gs.asts) do
+    local ok2, t2 = pcall(dump, ast)
+    if ok and ok2 and mine == t2 then
+      return i
+    end
+  end
+  if k == "column" then
+    local x = lookup_name(e, cx)
+    if x and x.cid then
+      for i, gx in ipairs(gs.xs) do
+        if gx.cid == x.cid and gx.src == x.src and not gx.outer then
+          return i
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- A GROUP BY term's value in a row of grouping sets: the group's, NULL when the row's set
+-- does not have the term (PostgreSQL nodeAgg.c prepare_projection_slot).
+function grouping_ref(gs, gi)
+  local gx = gs.xs[gi]
+  return {
+    f = function(row)
+      local g = row.gs
+      if g then
+        return g[gi]
+      end
+      return NULL
+    end,
+    aff = gx.aff,
+    coll = gx.coll,
+    xtype = gx.xtype,
+    name = gx.name,
+    type = gx.type,
+    column = gx.column,
+    explicit = gx.explicit,
+  }
+end
 
 -- A column of a table of FROM: its value at the table's offset in the row (the tables'
 -- columns side by side, design 14.5). cx.used, when there is one, collects the tables an
@@ -235,7 +301,7 @@ end
 -- resolve.c lookupName over the tables of FROM: a name in two tables is ambiguous, unless
 -- the second joins it by USING (or NATURAL): then an INNER or LEFT JOIN takes the left
 -- table's column, a RIGHT JOIN the right one's, a FULL JOIN coalesce() of both.
-local function lookup_name(e, cx, env)
+function lookup_name(e, cx, env)
   local lname = lower(e.name)
   local cnt, fj = 0, nil
   local msc, mcid ---@type table, integer
@@ -386,7 +452,26 @@ local function resolve_column(e, cx)
   local level = cx.outer
   while level do
     level.env = level.env or {}
-    local x = lookup_name(e, level, level.env)
+    local x
+    local lgs = level.gsets
+    local gi = lgs
+      and lgs.on
+      and lgs.active
+      and not lgs.noting
+      and not level.in_agg
+      and grouping_term(e, level)
+    if gi then
+      -- A GROUP BY term of an outer query with grouping sets: its value there, NULL when
+      -- the outer row's set does not have it.
+      local env, ref = level.env, grouping_ref(lgs, gi)
+      local f = ref.f
+      ref.f = function()
+        return f(env.row)
+      end
+      ref.outer, x = true, ref
+    else
+      x = lookup_name(e, level, level.env)
+    end
     if x then
       if cx.in_agg then
         cx.agg_outer = true
@@ -927,6 +1012,52 @@ local function window_call(e, cx, lname, n)
   }, xs)
 end
 
+-- grouping(e1, ..., en) in a query with GROUP BY (PostgreSQL's GROUPING, parse_agg.c
+-- transformGroupingFunc, nodeAgg.c): a bit for each argument, the last the lowest, 1 when
+-- the row's grouping set does not have that term; 0 without grouping sets. Each argument
+-- is a GROUP BY term.
+function grouping_call(e, cx)
+  local CLAUSE = { where = "WHERE", group = "GROUP BY", on = "JOIN conditions" }
+  if not cx.gsets.on or cx.in_agg then
+    E.raise(
+      "ERROR",
+      cx.in_agg and "aggregate function calls cannot contain grouping operations"
+        or "grouping operations are not allowed in %s",
+      CLAUSE[cx.clause] or cx.clause
+    )
+  end
+  if e.distinct or e.filter or e.order_by or e.over then
+    E.raise("ERROR", "misuse of grouping()")
+  end
+  local n = #e.args
+  if n == 0 or n > 31 then
+    E.raise("ERROR", "GROUPING must have fewer than 32 arguments")
+  end
+  local terms = {}
+  for i, a in ipairs(e.args) do
+    terms[i] = grouping_term(a, cx)
+    if not terms[i] then
+      E.raise(
+        "ERROR",
+        "arguments to GROUPING must be grouping expressions of the associated query level"
+      )
+    end
+  end
+  return {
+    f = function(row)
+      local member = row.gin
+      if not member then
+        return 0
+      end
+      local v = 0
+      for i = 1, n do
+        v = v * 2 + (member[terms[i]] and 0 or 1)
+      end
+      return v
+    end,
+  }
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
@@ -951,6 +1082,9 @@ local function call(e, cx)
       node["else"] = e.args[n]
     end
     return compile(node, cx)
+  end
+  if lname == "grouping" and cx.gsets and not e.star then
+    return grouping_call(e, cx)
   end
   local kind, d = cx.realm:find_function(e.name, n)
   if e.star and lower(e.name) ~= "count" then
@@ -1532,6 +1666,13 @@ end
 
 function compile(e, cx)
   local k = e.kind
+  local gs = cx.gsets
+  if gs and gs.on and gs.active and not gs.noting and not cx.in_agg then
+    local gi = grouping_term(e, cx)
+    if gi then
+      return grouping_ref(gs, gi)
+    end
+  end
   if k == "compiled" then
     return e.x
   elseif k == "vector" then
@@ -3567,6 +3708,10 @@ local function select_core(session, s, param, outer, whole)
     is_agg = is_agg or agg ~= nil
   end
 
+  -- GROUP BY's terms, for grouping() and, with grouping sets, the terms' values
+  -- (grouping_ref); filled below.
+  cx.gsets = s.group_by and { active = s.grouping_sets ~= nil, asts = {}, xs = {}, col_term = {} }
+    or nil
   cx.clause = "where"
   local where, joined
   if joins then
@@ -3584,7 +3729,7 @@ local function select_core(session, s, param, outer, whole)
     cx.clause = "group"
     groups = {}
     for i, g in ipairs(s.group_by) do
-      local ast = g
+      local ast, col = g, nil
       if g.kind == "literal" and type(g.value) == "number" then
         if g.value < 1 or g.value > #cols then
           E.raise(
@@ -3595,15 +3740,42 @@ local function select_core(session, s, param, outer, whole)
           )
         end
         ast = cols[g.value].ast
+        col = g.value
+      elseif
+        g.kind == "column"
+        and not g.table
+        and aliases[lower(g.name)]
+        and not lookup_name(g, cx)
+      then
+        -- A result column's alias: its expression.
+        ast, col = aliases[lower(g.name)].ast, aliases[lower(g.name)].index
       end
       groups[i] = compile(ast, cx)
+      local gs = cx.gsets
+      gs.asts[i], gs.xs[i] = ast, groups[i]
+      if col and not gs.col_term[col] then
+        -- The result column it names is that term's value, even where another term has
+        -- the same expression (PostgreSQL's sortgroupref).
+        gs.col_term[col] = i
+      end
     end
   end
 
+  -- The result, HAVING and ORDER BY see a grouping set's values (grouping_ref); compiled
+  -- now, unlike a join's ON or WHERE (join.lua plans them when the query runs).
+  local gsets = cx.gsets
+  if gsets then
+    gsets.on = true
+  end
   cx.clause = "result"
   local names = {}
   for i, c in ipairs(cols) do
-    c.x = compile(c.ast, cx)
+    local gs = cx.gsets
+    if gs and gs.active and gs.col_term[i] then
+      c.x = grouping_ref(gs, gs.col_term[i])
+    else
+      c.x = compile(c.ast, cx)
+    end
     names[i] = c.alias or c.name or (c.ast.kind == "column" and c.x.name) or c.text
   end
   cx.clause = "having"
@@ -3654,6 +3826,9 @@ local function select_core(session, s, param, outer, whole)
     order_by[i] = by
   end
 
+  if gsets then
+    gsets.on = false
+  end
   local limits = limits_of(s, M.context(session, nil, param), whole)
   local ties = whole and s.with_ties or false
   local lookup, by_index, minmax
@@ -3832,97 +4007,131 @@ local function select_core(session, s, param, outer, whole)
       for i, g in ipairs(groups or {}) do
         gkeyfns[i] = g.coll and g.coll.key or false
       end
-      local by, list = {}, {}
-      local function new_group(gvals, row)
-        local g = { vals = gvals, states = {}, seen = {}, pending = {}, rep = row }
-        for k, slot in ipairs(slots) do
-          g.states[k] = realm.init(slot.d, slot.ctx)
-        end
-        list[#list + 1] = g
-        return g
+      local gterms = {}
+      for i, g in ipairs(groups or {}) do
+        gterms[i] = { cmp = cmpfn(g.coll), nulls_first = true }
       end
-      for _, row in
-        ipairs(rows --[[@as table[] ]])
-      do -- not an index's order: a list
-        if not where or truth(where.f(row)) then
-          local gkey, gvals = "", nil
-          if groups then
-            gvals = {}
-            for i, g in ipairs(groups) do
-              gvals[i] = g.f(row)
-            end
-            gkey = T.tuple_key(gvals, #groups, gkeyfns)
-          end
-          local g = by[gkey]
-          local acc = 1
-          if not g then
-            g = new_group(gvals, row)
-            by[gkey] = g
-            acc = 0
-          end
-          local hit = acc_hit and acc or nil
+      local gcmp = order_compare(gterms)
+      -- With grouping sets (PostgreSQL nodeAgg.c), the rows are grouped once for each set,
+      -- the groups of a set after those of the set before; each group knows its set's terms
+      -- (member), for the GROUP BY terms' values and grouping().
+      local all = {}
+      for _, set in ipairs(s.grouping_sets or { false }) do
+        local by, list = {}, {}
+        local function new_group(gvals, row)
+          local g = { vals = gvals, states = {}, seen = {}, pending = {}, rep = row }
           for k, slot in ipairs(slots) do
-            local buf = slot.buf
-            for i = 1, slot.n do
-              buf[i] = slot.args[i].f(row)
-            end
-            local skip, filter = false, slot.filter
-            if filter then
-              if has_acc and slot.minmax then
-                hit = acc
+            g.states[k] = realm.init(slot.d, slot.ctx)
+          end
+          list[#list + 1] = g
+          return g
+        end
+        for _, row in
+          ipairs(rows --[[@as table[] ]])
+        do -- not an index's order: a list
+          if not where or truth(where.f(row)) then
+            local gkey, gvals = "", nil
+            if set then
+              -- A grouping set: its terms' values, NULL for the others.
+              gvals = {}
+              for i = 1, #groups do
+                gvals[i] = NULL
               end
-              skip = not truth(filter.f(row))
+              for _, gi in ipairs(set) do
+                gvals[gi] = groups[gi].f(row)
+              end
+              gkey = T.tuple_key(gvals, #groups, gkeyfns)
+            elseif groups then
+              gvals = {}
+              for i, g in ipairs(groups) do
+                gvals[i] = g.f(row)
+              end
+              gkey = T.tuple_key(gvals, #groups, gkeyfns)
             end
-            if not skip and slot.distinct then
-              local seen = g.seen[k] or {}
-              g.seen[k] = seen
-              local dk = T.tuple_key(buf, 1, slot.keyfns)
-              skip = seen[dk] ~= nil
-              seen[dk] = true
+            local g = by[gkey]
+            local acc = 1
+            if not g then
+              g = new_group(gvals, row)
+              by[gkey] = g
+              acc = 0
             end
-            if not skip and slot.order then
-              local args, okeys = {}, {}
+            local hit = acc_hit and acc or nil
+            for k, slot in ipairs(slots) do
+              local buf = slot.buf
               for i = 1, slot.n do
-                args[i] = buf[i]
+                buf[i] = slot.args[i].f(row)
               end
-              for i, o in ipairs(slot.order) do
-                okeys[i] = o.x.f(row)
+              local skip, filter = false, slot.filter
+              if filter then
+                if has_acc and slot.minmax then
+                  hit = acc
+                end
+                skip = not truth(filter.f(row))
               end
-              local pending = g.pending[k] or {}
-              g.pending[k] = pending
-              pending[#pending + 1] = { args = args, keys = okeys }
-            elseif not skip then
-              local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
-              g.states[k] = st
-              if any_minmax and slot.minmax then
-                hit = chosen and 0 or 1
+              if not skip and slot.distinct then
+                local seen = g.seen[k] or {}
+                g.seen[k] = seen
+                local dk = T.tuple_key(buf, 1, slot.keyfns)
+                skip = seen[dk] ~= nil
+                seen[dk] = true
+              end
+              if not skip and slot.order then
+                local args, okeys = {}, {}
+                for i = 1, slot.n do
+                  args[i] = buf[i]
+                end
+                for i, o in ipairs(slot.order) do
+                  okeys[i] = o.x.f(row)
+                end
+                local pending = g.pending[k] or {}
+                g.pending[k] = pending
+                pending[#pending + 1] = { args = args, keys = okeys }
+              elseif not skip then
+                local st, chosen = realm.step(slot.d, slot.ctx, g.states[k], buf, slot.n)
+                g.states[k] = st
+                if any_minmax and slot.minmax then
+                  hit = chosen and 0 or 1
+                end
               end
             end
+            if hit == nil or hit == 0 then
+              g.rep = row
+            end
           end
-          if hit == nil or hit == 0 then
-            g.rep = row
+        end
+        if (not groups or set and #set == 0) and #list == 0 then
+          local nulls = {}
+          for i = 1, ncols do
+            nulls[i] = NULL
+          end
+          local gvals
+          if set then
+            gvals = {}
+            for i = 1, #groups do
+              gvals[i] = NULL
+            end
+          end
+          new_group(gvals, nulls)
+        end
+        if groups then
+          sort.sort(list, function(a, b)
+            return gcmp(a.vals, b.vals)
+          end)
+        end
+        local member
+        if set then
+          member = {}
+          for _, gi in ipairs(set) do
+            member[gi] = true
           end
         end
-      end
-      if not groups and #list == 0 then
-        local nulls = {}
-        for i = 1, ncols do
-          nulls[i] = NULL
+        for _, g in ipairs(list) do
+          g.member = member
+          all[#all + 1] = g
         end
-        new_group(nil, nulls)
       end
-      if groups then
-        local gterms = {}
-        for i, g in ipairs(groups) do
-          gterms[i] = { cmp = cmpfn(g.coll), nulls_first = true }
-        end
-        local cmp = order_compare(gterms)
-        sort.sort(list, function(a, b)
-          return cmp(a.vals, b.vals)
-        end)
-      end
-      for _, g in ipairs(list) do
-        local env = {}
+      for _, g in ipairs(all) do
+        local env = { gs = g.member and g.vals, gin = g.member }
         for i = 1, ncols do
           env[i] = g.rep[i]
         end

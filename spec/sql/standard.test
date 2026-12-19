@@ -428,3 +428,351 @@ statement error
 select 1 order by 1 except all select 2
 ----
 ORDER BY clause should come after EXCEPT not before
+
+# GROUP BY GROUPING SETS, ROLLUP, CUBE, () and grouping() (groupingsets.sql; PostgreSQL
+# sorts NULLs last, so its ORDER BY clauses get NULLS LAST / FIRST here).
+
+onlyif flatql
+statement ok
+create view gstest1(a, b, v) as values (1, 1, 10), (1, 1, 11), (1, 2, 12), (1, 2, 13), (1, 3, 14), (2, 3, 15), (3, 3, 16), (3, 4, 17), (4, 1, 18), (4, 1, 19)
+
+onlyif flatql
+statement ok
+create table gstest2(a integer, b integer, c integer)
+
+onlyif flatql
+statement ok
+insert into gstest2 values (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 2), (1, 2, 2), (2, 2, 2)
+
+onlyif flatql
+statement ok
+create table gstest_empty(a integer, b integer, v integer)
+
+onlyif flatql
+query
+select a, b, grouping(a, b), sum(v), count(*), max(v) from gstest1 group by rollup (a, b) order by a nulls last, b nulls last
+----
+1,1,0,21,2,11
+1,2,0,25,2,13
+1,3,0,14,1,14
+1,NULL,1,60,5,14
+2,3,0,15,1,15
+2,NULL,1,15,1,15
+3,3,0,16,1,16
+3,4,0,17,1,17
+3,NULL,1,33,2,17
+4,1,0,37,2,19
+4,NULL,1,37,2,19
+NULL,NULL,3,145,10,19
+
+onlyif flatql
+query
+select a, b, grouping(a, b), sum(v), count(*), max(v) from gstest1 group by rollup (a, b) order by b desc nulls first, a nulls last
+----
+1,NULL,1,60,5,14
+2,NULL,1,15,1,15
+3,NULL,1,33,2,17
+4,NULL,1,37,2,19
+NULL,NULL,3,145,10,19
+3,4,0,17,1,17
+1,3,0,14,1,14
+2,3,0,15,1,15
+3,3,0,16,1,16
+1,2,0,25,2,13
+1,1,0,21,2,11
+4,1,0,37,2,19
+
+onlyif flatql
+query
+select a, b, grouping(a, b), sum(v) from gstest1 group by rollup (a, b) order by coalesce(a, 0) + coalesce(b, 0), a nulls last, b nulls last
+----
+NULL,NULL,3,145
+1,NULL,1,60
+1,1,0,21
+2,NULL,1,15
+1,2,0,25
+3,NULL,1,33
+1,3,0,14
+4,NULL,1,37
+2,3,0,15
+4,1,0,37
+3,3,0,16
+3,4,0,17
+
+onlyif flatql
+query
+select grouping(a), a, group_concat(b, ',') from (values (1, 1), (1, 4), (1, 5), (3, 1), (3, 2)) v(a, b) group by rollup (a) order by a nulls last
+----
+0,1,'1,4,5'
+0,3,'1,2'
+1,NULL,'1,4,5,1,2'
+
+onlyif flatql
+query
+select a, b, sum(c), sum(sum(c)) over (order by a nulls last, b nulls last) as rsum from gstest2 group by rollup (a, b) order by rsum, a, b
+----
+1,1,8,8
+1,2,2,10
+1,NULL,10,20
+2,2,2,22
+2,NULL,2,24
+NULL,NULL,12,36
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets((), grouping sets((), grouping sets(()))) order by 1 desc
+----
+12
+12
+12
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets((), grouping sets((), grouping sets(((a, b))))) order by 1 desc
+----
+12
+12
+8
+2
+2
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets(grouping sets(rollup(c), grouping sets(cube(c)))) order by 1 desc
+----
+12
+12
+6
+6
+6
+6
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets(a, grouping sets(a, cube(b))) order by 1 desc
+----
+12
+10
+10
+8
+4
+2
+2
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets(grouping sets((a, (b)))) order by 1 desc
+----
+8
+2
+2
+
+onlyif flatql
+query
+select sum(c) from gstest2 group by grouping sets(grouping sets(a, grouping sets(a, grouping sets(a), ((a)), a, grouping sets(a), (a)), a)) order by 1 desc
+----
+10
+10
+10
+10
+10
+10
+10
+10
+2
+2
+2
+2
+2
+2
+2
+2
+
+onlyif flatql
+query
+select a, b, sum(v), count(*) from gstest_empty group by grouping sets ((a, b), a)
+----
+
+onlyif flatql
+query
+select a, b, sum(v), count(*) from gstest_empty group by grouping sets ((a, b), (), (), ())
+----
+NULL,NULL,NULL,0
+NULL,NULL,NULL,0
+NULL,NULL,NULL,0
+
+onlyif flatql
+query
+select t1.a, t2.b, grouping(t1.a, t2.b), sum(t1.v), max(t2.a) from gstest1 t1 join gstest2 t2 on t1.a = t2.a group by grouping sets ((t1.a, t2.b), ()) order by 1 nulls last, 2 nulls last
+----
+1,1,0,420,1
+1,2,0,60,1
+2,2,0,15,2
+NULL,NULL,3,495,2
+
+onlyif flatql
+query
+select a, b, grouping(a, b), sum(t1.v), max(t2.c) from gstest1 t1 join gstest2 t2 using (a, b) group by grouping sets ((a, b), ()) order by 1 nulls last, 2 nulls last
+----
+1,1,0,147,2
+1,2,0,25,2
+NULL,NULL,3,172,2
+
+onlyif flatql
+query
+select a, b, grouping(a, b), sum(t1.v), max(t2.c) from gstest1 t1 full join gstest2 t2 using (a, b) group by grouping sets ((a, b), ()) order by 1 nulls last, 2 nulls last
+----
+1,1,0,147,2
+1,2,0,25,2
+1,3,0,14,NULL
+2,2,0,NULL,2
+2,3,0,15,NULL
+3,3,0,16,NULL
+3,4,0,17,NULL
+4,1,0,37,NULL
+NULL,NULL,3,271,2
+
+onlyif flatql
+query
+select (select a), (select b) from gstest1 t1 full join gstest2 t2 using (a, b) group by grouping sets ((a, b), ()) order by 1 nulls last, 2 nulls last
+----
+1,1
+1,2
+1,3
+2,2
+2,3
+3,3
+3,4
+4,1
+NULL,NULL
+
+onlyif flatql
+query
+select value as alias1, value as alias2 from generate_series(1, 3) group by alias1, rollup(alias2)
+----
+1,1
+2,2
+3,3
+1,NULL
+2,NULL
+3,NULL
+
+onlyif flatql
+query
+select a, b, count(*) from gstest2 group by cube (a, b) order by grouping(a), grouping(b), a, b
+----
+1,1,7
+1,2,1
+2,2,1
+1,NULL,8
+2,NULL,1
+NULL,1,7
+NULL,2,2
+NULL,NULL,9
+
+onlyif flatql
+query
+select a, b, count(*) from gstest2 group by a, rollup (b) order by 1, 2 nulls last
+----
+1,1,7
+1,2,1
+1,NULL,8
+2,2,1
+2,NULL,1
+
+onlyif flatql
+query
+select a, count(*) from gstest2 group by grouping sets (a, a)
+----
+1,8
+2,1
+1,8
+2,1
+
+onlyif flatql
+query
+select a, count(*) from gstest2 group by distinct grouping sets (a, a, ())
+----
+1,8
+2,1
+NULL,9
+
+onlyif flatql
+query
+select a + 1, count(*) from gstest2 group by rollup (a + 1) having grouping(a + 1) = 1 or count(*) > 1
+----
+2,8
+NULL,9
+
+onlyif flatql
+query
+select x, count(*) from (select a as x from gstest2) group by rollup (x) order by x is null, x
+----
+1,8
+2,1
+NULL,9
+
+onlyif flatql
+query
+select count(*) from gstest2 group by ()
+----
+9
+
+onlyif flatql
+query
+select count(*), grouping(a) from gstest2 group by a
+----
+8,0
+1,0
+
+onlyif flatql
+query
+select rollup, cube from (select 1 as rollup, 2 as cube) group by rollup, cube
+----
+1,2
+
+onlyif flatql
+statement error
+select a, grouping(b) from gstest2 group by rollup (a)
+----
+arguments to GROUPING must be grouping expressions of the associated query level
+
+onlyif flatql
+statement error
+select a from gstest2 where grouping(a) = 0 group by rollup (a)
+----
+grouping operations are not allowed in WHERE
+
+onlyif flatql
+statement error
+select sum(grouping(a)) from gstest2 group by rollup (a)
+----
+aggregate function calls cannot contain grouping operations
+
+onlyif flatql
+statement error
+select count(*) from gstest2 group by cube (a, a, a, a, a, a, a, a, a, a, a, a, a)
+----
+too many grouping sets present (maximum 4096)
+
+onlyif flatql
+statement ok
+create view gv as select a, sum(c), grouping(a), (select gstest2.a) from gstest2 group by rollup (a) having a is null or gstest2.a > 0
+
+onlyif flatql
+statement ok
+alter table gstest2 rename column a to x
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'gv'
+----
+'CREATE VIEW gv AS select x, sum(c), grouping(x), (select gstest2.x) from gstest2 group by rollup (x) having x is null or gstest2.x > 0'
+
+onlyif flatql
+query
+select * from gv
+----
+1,10,0,1
+2,2,0,2
+NULL,12,1,NULL

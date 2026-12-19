@@ -199,6 +199,24 @@
   (union (select (column (col b)) (from u)))
   (order-by 1 desc)
   (limit 3))
+-- SELECT a, b, grouping(a, b) FROM t GROUP BY ROLLUP (a, (b, c)), CUBE (d), GROUPING SETS (a, (), (b), ROLLUP (e))
+(select
+  (column (col a))
+  (column (col b))
+  (column (grouping (col a) (col b)))
+  (from t)
+  (group-by (col a) (col b) (col c) (col d) (col e))
+  (grouping-sets (1 2 3 4) (1 2 3 4) (1 2 3 4) (1 2 3 4 5) (1 2 3 4) (1 2 3) (1 2 3) (1 2 3) (1 2 3 5) (1 2 3) (1 4) (1 4) (1 4 2) (1 4 5) (1 4) (1) (1) (1 2) (1 5) (1) (4 1) (4) (4 2) (4 5) (4) (1) () (2) (5) ()))
+-- SELECT 1 FROM t GROUP BY DISTINCT (), GROUPING SETS (a, a); SELECT 1 FROM t GROUP BY rollup, cube
+(select
+  (column 1)
+  (from t)
+  (group-by (col a))
+  (grouping-sets (1)))
+(select
+  (column 1)
+  (from t)
+  (group-by (col rollup) (col cube)))
 -- SELECT a FROM t INTERSECT ALL SELECT b FROM u EXCEPT ALL VALUES (1) UNION DISTINCT SELECT 2 EXCEPT DISTINCT SELECT 3
 (select
   (column (col a))

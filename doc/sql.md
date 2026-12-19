@@ -48,7 +48,7 @@ ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DR
 [WITH ...] REPLACE INTO ...   -- INSERT OR REPLACE INTO ...
 
 [WITH [RECURSIVE] cte, ...]
-SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
+SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY [DISTINCT] group, ... [HAVING ...]]
   [WINDOW name AS (window), ...]
   [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ...]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
@@ -91,6 +91,8 @@ table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS]
          | (tables) [[AS] alias] | f(args) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
+group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
+unit:    expr | (expr, ...) | ()
 cte:     name [(columns)] AS [[NOT] MATERIALIZED] (SELECT ...)
 call:    f(args) [FILTER (WHERE expr)] [OVER (window) | OVER name]
 window:  [name] [PARTITION BY expr, ...] [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...]
@@ -846,6 +848,39 @@ SELECT item FROM ordered EXCEPT ALL SELECT item FROM shipped;     -- still to sh
   as theirs do; of equal rows, the left side's first ones are kept.
 - `UNION DISTINCT`, `INTERSECT DISTINCT` and `EXCEPT DISTINCT` are `UNION`, `INTERSECT`
   and `EXCEPT`.
+
+### Grouping sets
+
+```sql
+SELECT region, product, sum(amount) FROM sales GROUP BY ROLLUP (region, product);
+SELECT region, product, sum(amount), grouping(region, product) FROM sales
+  GROUP BY CUBE (region, product) ORDER BY grouping(region, product), region, product;
+SELECT region, product, sum(amount) FROM sales
+  GROUP BY GROUPING SETS ((region, product), (region), ());
+```
+
+- `GROUP BY GROUPING SETS (s1, s2, ...)` groups the rows once by each set of terms and
+  gives the groups of each set in turn: in a row of a set, the `GROUP BY` terms the set
+  does not have are `NULL`, and [`grouping()`](functions.md#aggregates) says which.
+  `()` is the set of no terms: one group of all the rows, a row even without rows.
+- `ROLLUP (a, b, c)` is `GROUPING SETS ((a, b, c), (a, b), (a), ())`; `CUBE (a, b)` is
+  `GROUPING SETS ((a, b), (a), (b), ())`, every subset. In them, `(a, b)` is one unit.
+  `GROUPING SETS` may hold `ROLLUP`, `CUBE` and `GROUPING SETS` again, their sets one
+  after the other.
+- Several items multiply: `GROUP BY a, ROLLUP (b, c)` is `GROUPING SETS ((a, b, c), (a,
+  b), (a))`. A set seen twice gives its groups twice, unless `GROUP BY DISTINCT`. At most
+  4096 sets (`too many grouping sets present (maximum 4096)`), as PostgreSQL.
+- In the result, `HAVING` and `ORDER BY`, an expression that is a `GROUP BY` term (the
+  same text, or the same column: `a` and `t.a`) is the group's value, `NULL` in a set
+  without it, and so is such a column read by a subquery there; inside an aggregate's
+  arguments it is each row's. A result column that a term names by its number or alias
+  is that term's value. Other columns outside aggregates come from a row of the group, as
+  in a plain `GROUP BY` (PostgreSQL refuses them).
+- Without `ORDER BY`, the sets come in order and each set's groups sorted, as a plain
+  `GROUP BY` gives them. Windows, `DISTINCT`, `ORDER BY` and `LIMIT` apply to all the
+  rows.
+- `ROLLUP`, `CUBE`, `GROUPING` and `SETS` are not keywords: they stay names elsewhere
+  (`GROUP BY rollup` is a column).
 
 ## Where flatql differs from SQLite
 

@@ -71,6 +71,7 @@ unless the [Status](#status) table says so.
 | `AS alias (columns)` in FROM (`subquery_def`'s names; a table read as `SELECT *` of it, `renamed` for table-valued functions) | 0.7.0 | done |
 | `x op ANY \| SOME \| ALL (SELECT ...)` (`quantified`: `= ANY` / `<> ALL` as `in_select`) | 0.7.0 | done |
 | `INTERSECT ALL` / `EXCEPT ALL` (`compound`'s `combine`: the right side's keys counted) | 0.7.0 | done |
+| `GROUP BY GROUPING SETS / ROLLUP / CUBE / ()`, `grouping()` (the parser's `group_by`: `grouping_sets`; the aggregation run once per set, `grouping_ref`) | 0.7.0 | done |
 
 ## Overview
 
@@ -254,7 +255,11 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   offset; one table's rows are its store's arrays as they are); in an aggregate query an
   expression sees the
   group's row (its last row, or the row `min()` / `max()` chose when it is the only
-  aggregate, as `select.c`) followed by the aggregates' results.
+  aggregate, as `select.c`) followed by the aggregates' results. With grouping sets the
+  rows are grouped once per set; the group's row also has `gs` (the GROUP BY terms'
+  values, NULL outside its set) and `gin` (its set), and in the result, HAVING and ORDER
+  BY an expression equal to a term compiles to its value (`grouping_term`,
+  `grouping_ref`; PostgreSQL's rule, which SQLite's bare columns cannot give).
 - Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
   sorts, groups or removes rows. The standard's `OFFSET` / `FETCH FIRST` are the same
   limit and offset; `WITH TIES` keeps the sort (no index order) and extends the slice

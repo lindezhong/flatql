@@ -4,8 +4,9 @@
 -- and refused with UNSUPPORTED.
 --
 -- Statements (every one has .sql, its text, and .pos / .line):
---   { kind = "select", distinct, columns | values, from, where, group_by, having,
---     compound, order_by, limit, offset }
+--   { kind = "select", distinct, columns | values, from, where, group_by, grouping_sets?,
+--     having, compound, order_by, limit, offset, with_ties? }
+--       grouping_sets: { { term numbers of group_by }, ... } (GROUPING SETS, ROLLUP, CUBE)
 --       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
 --       values: { { exprs }, ... } (VALUES in place of SELECT columns FROM ...)
 --       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? } or
@@ -266,7 +267,7 @@ function M.parse(sql, file)
     return nil, a, ta, nil
   end
 
-  local parse_expr, parse_select, type_name, order_terms
+  local parse_expr, parse_select, type_name, order_terms, group_by
 
   local function literal_number(t)
     local text = t.value
@@ -1058,6 +1059,182 @@ function M.parse(sql, file)
     s.ties_tok = nil
   end
 
+  -- GROUP BY [ALL | DISTINCT] element, ... into s.group_by, and s.grouping_sets when an
+  -- element is the standard's (PostgreSQL gram.y group_by_list, parse_agg.c
+  -- expand_grouping_sets): an expression; () (no term); ROLLUP (units), each unit an
+  -- expression or (expressions), giving its prefixes, the longest first; CUBE (units),
+  -- its subsets (GROUPING SETS ((a, b), (a), (b), ())); GROUPING SETS (elements), their
+  -- sets one after the other. Elements side by side multiply: every combination of their
+  -- sets. s.group_by is then the distinct terms (by their text), s.grouping_sets each
+  -- set's term numbers, a set's repeated terms once; DISTINCT drops a set seen before.
+  local MAX_SETS = 4096 -- PostgreSQL parse_agg.c
+  -- A unit of ROLLUP, CUBE or GROUPING SETS: () none, (a, b) those terms (a row value's),
+  -- else one expression.
+  local function grouping_unit()
+    if is_op("(") and is_op(")", 1) then
+      i = i + 2
+      return {}
+    end
+    local e = parse_expr()
+    if e.kind == "vector" then
+      return e.list
+    end
+    return { e }
+  end
+  local function units_list()
+    expect_op("(")
+    local units = {}
+    repeat
+      units[#units + 1] = grouping_unit()
+    until not accept_op(",")
+    expect_op(")")
+    return units
+  end
+  local function grouping_word()
+    return is_word("ROLLUP") and is_op("(", 1)
+      or is_word("CUBE") and is_op("(", 1)
+      or is_word("GROUPING") and is_word("SETS", 1) and is_op("(", 2)
+  end
+  -- An element's sets, each a list of expressions, and whether it is the standard's.
+  local function grouping_element()
+    local t = peek()
+    if is_op("(") and is_op(")", 1) then
+      i = i + 2
+      return { {} }, true
+    elseif not grouping_word() then
+      return { { parse_expr() } }, false
+    elseif is_word("ROLLUP") then
+      i = i + 1
+      local units = units_list()
+      local sets = {}
+      for n = #units, 0, -1 do
+        local set = {}
+        for k = 1, n do
+          for _, e in ipairs(units[k]) do
+            set[#set + 1] = e
+          end
+        end
+        sets[#sets + 1] = set
+      end
+      return sets, true
+    elseif is_word("CUBE") then
+      i = i + 1
+      local units = units_list()
+      if 2 ^ #units > MAX_SETS then
+        fail_at(t, "ERROR", "too many grouping sets present (maximum %d)", MAX_SETS)
+      end
+      -- Every subset, as binary numbers from all down to none, the first unit the
+      -- highest bit: CUBE (a, b) is (a, b), (a), (b), ().
+      local sets = {}
+      for mask = 2 ^ #units - 1, 0, -1 do
+        local set, m, bits = {}, mask, {}
+        for k = #units, 1, -1 do
+          bits[k] = m % 2 == 1
+          m = math.floor(m / 2)
+        end
+        for k = 1, #units do
+          if bits[k] then
+            for _, e in ipairs(units[k]) do
+              set[#set + 1] = e
+            end
+          end
+        end
+        sets[#sets + 1] = set
+      end
+      return sets, true
+    end
+    i = i + 3 -- GROUPING SETS (
+    local sets = {}
+    repeat
+      local u = peek()
+      local sub
+      if grouping_word() then
+        sub = grouping_element()
+      else
+        sub = { grouping_unit() }
+      end
+      for _, set in ipairs(sub) do
+        sets[#sets + 1] = set
+      end
+      if #sets > MAX_SETS then
+        fail_at(u, "ERROR", "too many grouping sets present (maximum %d)", MAX_SETS)
+      end
+    until not accept_op(",")
+    expect_op(")")
+    return sets, true
+  end
+
+  function group_by(s)
+    local t = peek()
+    local distinct = false
+    if accept_kw("DISTINCT") then
+      distinct = true
+    else
+      accept_kw("ALL")
+    end
+    local product, standard = { {} }, false
+    repeat
+      local sets, std = grouping_element()
+      standard = standard or std
+      local next_product = {}
+      for _, a in ipairs(product) do
+        for _, b in ipairs(sets) do
+          local set = {}
+          for _, e in ipairs(a) do
+            set[#set + 1] = e
+          end
+          for _, e in ipairs(b) do
+            set[#set + 1] = e
+          end
+          next_product[#next_product + 1] = set
+        end
+      end
+      product = next_product
+      if #product > MAX_SETS then
+        fail_at(t, "ERROR", "too many grouping sets present (maximum %d)", MAX_SETS)
+      end
+    until not accept_op(",")
+    s.group_by = {}
+    if not standard then
+      s.group_by = product[1]
+      return
+    end
+    -- The distinct terms, by their text (dump_expr), numbered.
+    local index, n = {}, 0
+    local function term(e)
+      local ok, key = pcall(M.dump_expr, e)
+      key = ok and key or e
+      if not index[key] then
+        n = n + 1
+        index[key] = n
+        s.group_by[n] = e
+      end
+      return index[key]
+    end
+    s.grouping_sets = {}
+    local seen = {}
+    for _, set in ipairs(product) do
+      local nums, has = {}, {}
+      for _, e in ipairs(set) do
+        local k = term(e)
+        if not has[k] then
+          has[k] = true
+          nums[#nums + 1] = k
+        end
+      end
+      local sorted = {}
+      for k, v in ipairs(nums) do
+        sorted[k] = v
+      end
+      table.sort(sorted)
+      local key = table.concat(sorted, ",")
+      if not (distinct and seen[key]) then
+        seen[key] = true
+        s.grouping_sets[#s.grouping_sets + 1] = nums
+      end
+    end
+  end
+
   -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
   local function select_core()
     local start = peek()
@@ -1091,10 +1268,7 @@ function M.parse(sql, file)
     end
     if accept_kw("GROUP") then
       expect_kw("BY")
-      s.group_by = {}
-      repeat
-        s.group_by[#s.group_by + 1] = parse_expr()
-      until not accept_op(",")
+      group_by(s)
       if accept_kw("HAVING") then
         s.having = parse_expr()
       end
@@ -2733,6 +2907,13 @@ function M.dump(s)
     end
     if s.group_by then
       add("(group-by %s)", dump_list(s.group_by))
+    end
+    if s.grouping_sets then
+      local sets = {}
+      for n, set in ipairs(s.grouping_sets) do
+        sets[n] = "(" .. table.concat(set, " ") .. ")"
+      end
+      add("(grouping-sets %s)", table.concat(sets, " "))
     end
     if s.having then
       add("(having %s)", dump_expr(s.having))

@@ -177,6 +177,13 @@ the nearest REAL, where SQLite raises `integer overflow` past 2⁶³. `FILTER (W
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).
 
+`grouping(X, ...)`, in a query with `GROUP BY`, tells which of its arguments, each a
+`GROUP BY` term, a row of [grouping sets](sql.md#grouping-sets) does not group by: a bit
+for each, the last argument the lowest, 1 when the row's set leaves that term out (its
+value `NULL`). `grouping(a, b)` is 0 for a row grouped by both, 1 by `a` only, 3 by none.
+Without grouping sets it is 0. It is PostgreSQL's `GROUPING`, in the result, `HAVING` and
+`ORDER BY` only.
+
 ## Window functions
 
 These take `OVER` and nothing else; a row's partition is its rows in the window's order.
