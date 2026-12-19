@@ -172,7 +172,7 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
 | opening a 10k-line `txt` table with a newer textkit: the upgrade of every line, its backup, the commit | 65 ms (110 ms) |
 | `ORDER BY` of 10k values: textkit's `semver` (its `compare`) / `TEXT` | 88 ms / 38 ms (154 ms / 79 ms) |
 | `WHERE v = 'v3.4.5'` over 10k `semver` values (each compared by the type) | 5.6 ms (11 ms) |
-| `LIKE '%item 4242 %'` over 10k lines: textkit's `trigram` index / `NOT INDEXED` | 0.03 ms / 2.8 ms (0.02 ms / 55 ms) |
+| `LIKE '%item 4242 %'` over 10k lines: textkit's `trigram` index / `NOT INDEXED` | 0.012 ms / 2 ms (0.03 ms / 54 ms) |
 
 - A call into an extension goes through `pcall` and converts its result
   ([Extensions](extensions.md#how-its-code-runs)): about 0.1 µs more per call than a

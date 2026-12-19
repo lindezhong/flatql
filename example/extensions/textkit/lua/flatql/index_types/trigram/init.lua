@@ -33,12 +33,15 @@ local function add(ctx, idx, row)
       set = {}
       idx.by[g] = set
     end
-    set[row] = true
+    if not set[row] then
+      set[row] = true
+      idx.n[g] = (idx.n[g] or 0) + 1
+    end
   end
 end
 
 function M.build(ctx, rows)
-  local idx = { by = {}, all = {} }
+  local idx = { by = {}, n = {}, all = {} } -- n: each piece's number of rows
   for _, row in ipairs(rows) do
     idx.all[row] = true
     add(ctx, idx, row)
@@ -57,8 +60,9 @@ function M.delete(ctx, idx, row)
   if s then
     for g in pairs(grams(s, {})) do
       local set = idx.by[g]
-      if set then
+      if set and set[row] then
         set[row] = nil
+        idx.n[g] = idx.n[g] - 1
       end
     end
   end
@@ -73,26 +77,44 @@ local function pattern_grams(p)
   return out
 end
 
+-- The rows in every set of the pattern's pieces: the smallest set first, then kept to
+-- those of the next smallest (a piece every row has costs nothing then; in pairs()'s
+-- order, which changes from one process to the next, it could cost a pass of every row).
 function M.lookup(_, idx, op, pattern)
   assert(op == "LIKE")
-  local best
+  local sets = {}
   for g in pairs(pattern_grams(tostring(pattern))) do
-    local set = idx.by[g] or {}
-    if not best then
-      best = set
-    else
-      local both = {}
-      for row in pairs(best) do
-        if set[row] then
-          both[row] = true
-        end
-      end
-      best = both
+    local set = idx.by[g]
+    if not set or idx.n[g] == 0 then
+      return {} -- a piece no row has
     end
+    sets[#sets + 1] = { set = set, n = idx.n[g] }
   end
+  if #sets == 0 then
+    local out = {}
+    for row in pairs(idx.all) do
+      out[#out + 1] = row
+    end
+    return out
+  end
+  table.sort(sets, function(a, b)
+    return a.n < b.n
+  end)
   local out = {}
-  for row in pairs(best or idx.all) do
+  for row in pairs(sets[1].set) do
     out[#out + 1] = row
+  end
+  for i = 2, #sets do
+    if #out == 0 then
+      break
+    end
+    local set, kept = sets[i].set, {}
+    for _, row in ipairs(out) do
+      if set[row] then
+        kept[#kept + 1] = row
+      end
+    end
+    out = kept
   end
   return out
 end
