@@ -50,7 +50,7 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | Triggers (`BEFORE` / `AFTER`, `INSTEAD OF` on views, `WHEN`, `RAISE`) | 0.6.0 |
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |
-| The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)` | 0.7.0 |
+| The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL` | 0.7.0 |
 
 ## Requirements
 

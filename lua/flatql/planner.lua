@@ -4353,6 +4353,25 @@ local function compound(session, s, param, outer, rec)
               end
             end
           end
+        elseif op == "intersect all" or op == "except all" then
+          -- Of m equal rows on the left and n on the right, INTERSECT ALL keeps min(m, n)
+          -- and EXCEPT ALL max(m - n, 0), the left side's first (PostgreSQL nodeSetOp.c).
+          local count = {}
+          for _, r in ipairs(rows) do
+            local kk = key(r)
+            count[kk] = (count[kk] or 0) + 1
+          end
+          local intersect = op == "intersect all"
+          for _, r in ipairs(acc) do
+            local kk = key(r)
+            local c = count[kk] or 0
+            if c > 0 then
+              count[kk] = c - 1
+            end
+            if (c > 0) == intersect then
+              out[#out + 1] = r
+            end
+          end
         else
           local right = {}
           for _, r in ipairs(rows) do

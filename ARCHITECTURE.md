@@ -70,6 +70,7 @@ unless the [Status](#status) table says so.
 | The standard's `OFFSET m ROWS` / `FETCH FIRST n ROWS ONLY \| WITH TIES` (the parser's `order_limit`; ties kept by `run`'s slice) | 0.7.0 | done |
 | `AS alias (columns)` in FROM (`subquery_def`'s names; a table read as `SELECT *` of it, `renamed` for table-valued functions) | 0.7.0 | done |
 | `x op ANY \| SOME \| ALL (SELECT ...)` (`quantified`: `= ANY` / `<> ALL` as `in_select`) | 0.7.0 | done |
+| `INTERSECT ALL` / `EXCEPT ALL` (`compound`'s `combine`: the right side's keys counted) | 0.7.0 | done |
 
 ## Overview
 
@@ -292,8 +293,9 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   names a subquery's, a view's or a CTE's columns through `subquery_def`, copies a
   table-valued function's definition (`renamed`), and reads a table as `(SELECT * FROM
   t)`, its scope's `base` the table's for ALTER TABLE ... RENAME COLUMN.
-- Compound queries combine the plans of their SELECTs (`compound`): UNION / INTERSECT /
-  EXCEPT by `tuple_key` with the first SELECT's collations, the result sorted as
+- Compound queries combine the plans of their SELECTs (`compound`), left to right: UNION /
+  INTERSECT / EXCEPT by `tuple_key` with the first SELECT's collations (INTERSECT ALL and
+  EXCEPT ALL counting the right side's keys), the result sorted as
   SQLite's temporary index gives it; ORDER BY resolves to result columns as
   `resolveCompoundOrderBy`.
 - CTEs: a WITH clause is pushed on `session.ctes` while the query it belongs to is

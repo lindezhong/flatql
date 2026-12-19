@@ -12,8 +12,9 @@
 --         { select, alias? }, the second on with join = ","|"inner"|"cross"|"left"|
 --         "right"|"full", natural, on = expr?, using = { names }?; columns = { names }?
 --         (AS alias (columns))
---       compound: { { op = "union"|"union all"|"intersect"|"except", select }, ... }, the
---         selects after the first (without ORDER BY / LIMIT, which apply to the whole)
+--       compound: { { op = "union"|"union all"|"intersect"|"intersect all"|"except"|
+--         "except all", select }, ... }, the selects after the first (without ORDER BY /
+--         LIMIT, which apply to the whole)
 --       order_by: { { expr, desc, nulls } }
 --   { kind = "insert", alg?, schema?, table, alias?, columns?,
 --     rows? | select? | default_values, upsert?, returning? }
@@ -1163,12 +1164,16 @@ function M.parse(sql, file)
     s.ctes = with
     while true do
       local op
-      if accept_kw("UNION") then
-        op = accept_kw("ALL") and "union all" or "union"
-      elseif accept_kw("INTERSECT") then
-        op = "intersect"
-      elseif accept_kw("EXCEPT") then
-        op = "except"
+      -- [ALL | DISTINCT] after each: INTERSECT ALL and EXCEPT ALL are the standard's
+      -- (PostgreSQL gram.y set_quantifier); DISTINCT is the operator alone.
+      local t = peek()
+      if accept_kw("UNION") or accept_kw("INTERSECT") or accept_kw("EXCEPT") then
+        op = t.value:lower()
+        if accept_kw("ALL") then
+          op = op .. " all"
+        else
+          accept_kw("DISTINCT")
+        end
       else
         break
       end

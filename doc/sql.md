@@ -50,7 +50,7 @@ ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DR
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
   [WINDOW name AS (window), ...]
-  [UNION [ALL] | INTERSECT | EXCEPT  SELECT ... | VALUES ...]...
+  [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ...]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
   -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n] ROW|ROWS ONLY|WITH TIES], either order
 
@@ -464,6 +464,10 @@ the whole; `ORDER BY` names a result column by number, alias or expression. Of e
 rows with different values (`1` and `1.0`; `'A'` and `'a'` under `NOCASE`), each side
 keeps its first, and `UNION` the right side's, as SQLite does.
 
+The operators apply left to right, as in SQLite: `a UNION b INTERSECT c` is `(a UNION b)
+INTERSECT c`, where the standard (and PostgreSQL) binds `INTERSECT` first. `INTERSECT
+ALL` and `EXCEPT ALL` are the standard's ([below](#intersect-all-and-except-all)).
+
 ### Common table expressions
 
 ```sql
@@ -828,6 +832,20 @@ SELECT name FROM items WHERE price <= ANY (SELECT budget FROM orders);
 - The subquery may be correlated, and `VALUES` or a `WITH` query. A list, `x = ANY (1,
   2)`, is not the standard's (PostgreSQL takes an array there): it is a call of a
   function `any`. `ANY` and `SOME` stay names elsewhere.
+
+### INTERSECT ALL and EXCEPT ALL
+
+```sql
+SELECT item FROM ordered INTERSECT ALL SELECT item FROM shipped;  -- shipped, counted
+SELECT item FROM ordered EXCEPT ALL SELECT item FROM shipped;     -- still to ship
+```
+
+- Of a row that the left side has m times and the right side n times, `INTERSECT ALL`
+  keeps min(m, n) copies and `EXCEPT ALL` max(m − n, 0), as PostgreSQL. Rows are equal
+  as for `INTERSECT` (`NULL` equal to `NULL`, each column's collation), and come sorted
+  as theirs do; of equal rows, the left side's first ones are kept.
+- `UNION DISTINCT`, `INTERSECT DISTINCT` and `EXCEPT DISTINCT` are `UNION`, `INTERSECT`
+  and `EXCEPT`.
 
 ## Where flatql differs from SQLite
 

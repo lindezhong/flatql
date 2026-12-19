@@ -199,6 +199,14 @@
   (union (select (column (col b)) (from u)))
   (order-by 1 desc)
   (limit 3))
+-- SELECT a FROM t INTERSECT ALL SELECT b FROM u EXCEPT ALL VALUES (1) UNION DISTINCT SELECT 2 EXCEPT DISTINCT SELECT 3
+(select
+  (column (col a))
+  (from t)
+  (intersect-all (select (column (col b)) (from u)))
+  (except-all (select (values 1)))
+  (union (select (column 2)))
+  (except (select (column 3))))
 -- SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 3 ROWS ONLY
 (select
   (column (col a))
