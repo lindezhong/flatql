@@ -68,6 +68,7 @@ unless the [Status](#status) table says so.
 | A DELETE with foreign keys out of the lists in one pass (`databases.mark_dead`), an ordered index's removed rows kept until many (CASCADE: k + n, not k × n); 0.6.1 tagged | 0.6.1 | done |
 | textkit's trigram index: its smallest set first, the same time in every process; 0.6.2 tagged | 0.6.2 | done |
 | The standard's `OFFSET m ROWS` / `FETCH FIRST n ROWS ONLY \| WITH TIES` (the parser's `order_limit`; ties kept by `run`'s slice) | 0.7.0 | done |
+| `AS alias (columns)` in FROM (`subquery_def`'s names; a table read as `SELECT *` of it, `renamed` for table-valued functions) | 0.7.0 | done |
 
 ## Overview
 
@@ -285,7 +286,10 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   runs once per statement (`session.runs`, as `OP_Once`); an index lookup is chosen when
   the plan is made and its value (a constant, a parameter, an outer column) computed
   each run. `IN (SELECT ...)` of one column is a hash set; a FROM subquery is a scope
-  whose store's rows are the plan's, filled when the query runs.
+  whose store's rows are the plan's, filled when the query runs. `AS alias (columns)`
+  names a subquery's, a view's or a CTE's columns through `subquery_def`, copies a
+  table-valued function's definition (`renamed`), and reads a table as `(SELECT * FROM
+  t)`, its scope's `base` the table's for ALTER TABLE ... RENAME COLUMN.
 - Compound queries combine the plans of their SELECTs (`compound`): UNION / INTERSECT /
   EXCEPT by `tuple_key` with the first SELECT's collations, the result sorted as
   SQLite's temporary index gives it; ORDER BY resolves to result columns as

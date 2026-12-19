@@ -149,3 +149,105 @@ statement error
 with recursive c(x) as (select 1 union all select x + 1 from c order by 1 fetch first 3 rows with ties) select * from c
 ----
 FETCH ... WITH TIES in a recursive query is not supported
+
+# FROM term AS alias (columns): the term's columns renamed (PostgreSQL's alias_clause;
+# fewer names than columns leave the rest, more are an error: parse_relation.c).
+
+onlyif flatql
+query
+select * from (select 1, 2) as s(p, q)
+----
+1,2
+
+onlyif flatql
+query
+select p, q from (values (1, 2), (3, 4)) as s(p, q) where q > 2
+----
+3,4
+
+onlyif flatql
+query
+select x.c, x.b from t as x(c) where c = 2 order by b
+----
+2,'b'
+2,'c'
+2,'d'
+
+onlyif flatql
+query
+select c from t as x(c) indexed by ta where c = 3
+----
+3
+
+onlyif flatql
+statement ok
+create view tv as select a, b from t where a > 3
+
+onlyif flatql
+query
+select m, n from tv as w(m, n)
+----
+4,'f'
+
+onlyif flatql
+query
+with c(u, w) as (select 1, 2) select * from c as d(k)
+----
+1,2
+
+onlyif flatql
+query
+select value, k from json_each('[5,6]') as j(value, k)
+----
+0,5
+1,6
+
+onlyif flatql
+query
+select * from (select 1 as a, 2 as b) as l(x) join (select 1 as a) as r(x) using (x)
+----
+1,2
+
+onlyif flatql
+query
+with recursive r(n) as (select 1 union all select m + 1 from r as rr(m) where m < 3) select * from r
+----
+1
+2
+3
+
+onlyif flatql
+statement error
+select z.p from (select 1 as p) as z(q)
+----
+no such column: z.p
+
+onlyif flatql
+statement error
+select * from (select 1) as s(a, b)
+----
+table "s" has 1 columns available but 2 columns specified
+
+onlyif flatql
+statement error
+select * from t as x(a, b, c)
+----
+table "x" has 2 columns available but 3 columns specified
+
+onlyif flatql
+statement ok
+create view tv2 as select c, b from t as x(c) where b = 'f'
+
+onlyif flatql
+statement ok
+alter table t rename column b to bb
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'tv2'
+----
+'CREATE VIEW tv2 AS select c, bb from t as x(c) where bb = ''f'''
+
+onlyif flatql
+statement ok
+alter table t rename column bb to b

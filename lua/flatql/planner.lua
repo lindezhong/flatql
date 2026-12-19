@@ -270,7 +270,14 @@ local function lookup_name(e, cx, env)
   end
   local rn = cnt > 0 and cx.session and cx.session.renaming
   if rn then -- ALTER TABLE ... RENAME notes the names it renames (rename.lua)
-    rn.column(e, msc, mcid)
+    local base = msc.base
+    if base and mcid > #msc.from.columns then
+      -- A column of a table with AS alias (columns) that the list leaves its name: the
+      -- table's own.
+      rn.column(e, base, mcid)
+    else
+      rn.column(e, msc, mcid)
+    end
   end
   if cnt == 1 then
     return colref(msc, mcid, cx, env)
@@ -2734,6 +2741,60 @@ local function subquery_def(plan, alias, k, names, quals)
   return { name = name, columns = columns, by_name = by_name, nested = quals ~= nil or nil }
 end
 
+-- AS alias (names) of a FROM term with n columns: the names, checked (PostgreSQL
+-- parse_relation.c buildRelationAliases: fewer names than columns leave the rest as they
+-- are).
+local function column_list(names, n, alias)
+  if names and #names > n then
+    E.raise(
+      "ERROR",
+      'table "%s" has %d columns available but %d columns specified',
+      alias,
+      n,
+      #names
+    )
+  end
+  return names
+end
+
+-- names (AS alias (names)) over base (a CTE's or a view's own names, or nil): the first
+-- given, the rest as they were.
+local function over(names, base)
+  if not names then
+    return base
+  end
+  local out = {}
+  for i, n in ipairs(base or {}) do
+    out[i] = n
+  end
+  for i, n in ipairs(names) do
+    out[i] = n
+  end
+  return out
+end
+
+-- A table definition with its first columns renamed (AS alias (names)): a copy, the
+-- definition itself unchanged.
+local function renamed(def, names, alias)
+  column_list(names, #def.columns, alias)
+  local columns, by_name = {}, {}
+  for i, c in ipairs(def.columns) do
+    local nc = {}
+    for k, v in pairs(c) do
+      nc[k] = v
+    end
+    nc.name = names[i] or c.name
+    columns[i] = nc
+    by_name[lower(nc.name)] = by_name[lower(nc.name)] or i
+  end
+  local copy = {}
+  for k, v in pairs(def) do
+    copy[k] = v
+  end
+  copy.columns, copy.by_name = columns, by_name
+  return copy
+end
+
 -- What a plan tells of its columns: affinity, collation and whether it is a column (whose
 -- collation is BINARY at least), for comparisons with it (IN, FROM subqueries).
 local function column_meta(x)
@@ -3211,32 +3272,44 @@ local function select_core(session, s, param, outer, whole)
   local subs = {}
   for k, f in ipairs(s.from or {}) do
     local schema, def, store
-    if f.select then
+    local wrapped -- a table with AS alias (columns), read as (SELECT * FROM table)
+    local function subquery_term(sel)
       -- A subquery in FROM: its rows when the statement runs (it sees the queries outside
       -- this one, not this one's tables).
-      local plan = M.select(session, f.select, param, outer)
-      def = subquery_def(plan, f.alias, k, nil, f.select.quals)
+      local plan = M.select(session, sel, param, outer)
+      local names = column_list(f.columns, #plan.names, f.alias)
+      def = subquery_def(plan, f.alias, k, names, sel.quals)
       store = { idx = {}, rows = {} }
       subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
       if plan.correlated then
         cx.correlated = true
       end
+    end
+    if f.select then
+      subquery_term(f.select)
     elseif f.given then
       -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
       -- executor's SELECT, update.c updateFromSelect): never a CTE.
       schema, def, store = f.given.schema, f.given.def, f.given.store
     elseif f.args or table_function(session, f) then
       def, store = tvf_def(table_function(session, f), f), { idx = {}, rows = {} }
+      if f.columns then
+        def = renamed(def, f.columns, f.alias)
+      end
     else
       local cte = not f.schema and session.ctes and find_cte(session, f.name)
       if cte and cte.rec_term == s then
         -- The recursive table of a recursive SELECT: the row it runs for.
         local rd = cte.rec_def
         def = { name = f.alias or rd.name, columns = rd.columns, by_name = rd.by_name }
+        if f.columns then
+          def = renamed(def, f.columns, f.alias)
+        end
         store = cte.rec_store
       elseif cte then
         local plan = cte_plan(session, cte, param)
-        def = subquery_def(plan, f.alias or cte.name, k, cte.ast.columns)
+        local names = over(column_list(f.columns, #plan.names, f.alias), cte.ast.columns)
+        def = subquery_def(plan, f.alias or cte.name, k, names)
         store = { idx = {}, rows = {} }
         cte.get = cte.get or rows_of(cx, plan)
         subs[#subs + 1] = { store = store, get = cte.get, plan = plan }
@@ -3251,9 +3324,30 @@ local function select_core(session, s, param, outer, whole)
         if def.view then
           -- Its query, as a subquery (it sees no query around it).
           local plan, names = view_plan(session, schema, def, param)
+          names = over(column_list(f.columns, #plan.names, f.alias), names)
           def = subquery_def(plan, f.alias or def.name, k, names)
           store = { idx = {}, rows = {} }
           subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
+        elseif f.columns then
+          -- A table with AS alias (columns): (SELECT * FROM table) AS alias (columns), its
+          -- INDEXED BY inside.
+          wrapped = { def = def, schema = schema, alias = f.alias, index = k }
+          schema = nil
+          subquery_term({
+            kind = "select",
+            distinct = false,
+            columns = { { star = true } },
+            from = {
+              {
+                schema = f.schema,
+                name = f.name,
+                ntok = f.ntok,
+                stok = f.stok,
+                indexed_by = f.indexed_by,
+                not_indexed = f.not_indexed,
+              },
+            },
+          })
         end
       end
     end
@@ -3271,8 +3365,9 @@ local function select_core(session, s, param, outer, whole)
       target = f.given ~= nil,
       using = f.using,
       on = f.on,
-      indexed_by = f.indexed_by and M.indexed_by(store, f.indexed_by),
-      not_indexed = f.not_indexed,
+      indexed_by = not wrapped and f.indexed_by and M.indexed_by(store, f.indexed_by) or nil,
+      not_indexed = not wrapped and f.not_indexed or nil,
+      base = wrapped, -- a table with AS alias (columns): its own scope, for RENAME
       from = f,
     }
     ncols = ncols + #def.columns

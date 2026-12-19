@@ -98,6 +98,7 @@ describe("parser", function()
         "SELECT (SELECT max(x) FROM u WHERE u.k = t.k), EXISTS (SELECT 1), NOT EXISTS (SELECT 2)",
         "SELECT * FROM t WHERE a IN (SELECT b FROM u) AND (a, b) NOT IN v AND c IN main.w",
         "SELECT * FROM (SELECT 1 AS a) AS s, (VALUES (1, 2), (3, 4)) v",
+        "SELECT * FROM (SELECT 1, 2) AS s (a, b), t AS x (c) JOIN json_each(?) j (k, v) ON 1",
         "SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2",
         "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3",
         "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 3 ROWS ONLY",

@@ -179,6 +179,12 @@
   (*)
   (from (select (column 1 as a)) as s)
   (join comma (select (values 1 2) (values 3 4)) as v))
+-- SELECT * FROM (SELECT 1, 2) AS s (a, b), t AS x (c) JOIN json_each(?) j (k, v) ON 1
+(select
+  (*)
+  (from (select (column 1) (column 2)) as s (columns a b))
+  (join comma t as x (columns c))
+  (join inner json_each as j (columns k v) (on 1)))
 -- SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2
 (select
   (column (col a))

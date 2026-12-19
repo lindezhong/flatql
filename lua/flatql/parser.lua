@@ -10,7 +10,8 @@
 --       values: { { exprs }, ... } (VALUES in place of SELECT columns FROM ...)
 --       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? } or
 --         { select, alias? }, the second on with join = ","|"inner"|"cross"|"left"|
---         "right"|"full", natural, on = expr?, using = { names }?
+--         "right"|"full", natural, on = expr?, using = { names }?; columns = { names }?
+--         (AS alias (columns))
 --       compound: { { op = "union"|"union all"|"intersect"|"except", select }, ... }, the
 --         selects after the first (without ORDER BY / LIMIT, which apply to the whole)
 --       order_by: { { expr, desc, nulls } }
@@ -825,13 +826,24 @@ function M.parse(sql, file)
       elseif is_name(0, true) and not JOIN_KW[peek().value] and not limit_word() then
         alias = name(true)
       end
+      local columns
+      if alias and accept_op("(") then
+        -- AS alias (columns): the term's columns renamed (SQL-92 derived column list;
+        -- PostgreSQL gram.y alias_clause).
+        columns = {}
+        repeat
+          columns[#columns + 1] = (name(true))
+        until not accept_op(",")
+        expect_op(")")
+      end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
-      item.ntok, item.stok, item.args = ntok, stok, args
+      item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]
         item.join, item.natural = join, nil
         item.alias = alias or item.alias
+        item.columns = columns or item.columns
       elseif inner then
         -- Joins in parentheses: the first term of FROM without an alias or a constraint is
         -- those terms (parse.y:778); else a subquery SELECT * of them whose columns keep
@@ -2612,6 +2624,9 @@ local function dump_from(s, add)
     parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
     if f.alias then
       parts[#parts + 1] = "as " .. f.alias
+    end
+    if f.columns then
+      parts[#parts + 1] = "(columns " .. table.concat(f.columns, " ") .. ")"
     end
     if f.on then
       parts[#parts + 1] = "(on " .. dump_expr(f.on) .. ")"

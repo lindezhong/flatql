@@ -88,7 +88,8 @@ PRAGMA [db.]name [= value | (value)]
 
 tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
-         | (tables) [[AS] alias]
+         | (tables) [[AS] alias] | f(args) [[AS] alias]
+         -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 cte:     name [(columns)] AS [[NOT] MATERIALIZED] (SELECT ...)
 call:    f(args) [FILTER (WHERE expr)] [OVER (window) | OVER name]
@@ -788,6 +789,24 @@ SELECT * FROM log ORDER BY at LIMIT ALL OFFSET 100;
 - `FROM t OFFSET 5` reads `OFFSET` as the clause, not as an alias of `t`, when an
   expression follows it; so does `FETCH` before `FIRST` or `NEXT`. SQLite fails on both
   (a name after an alias), so nothing it runs changes.
+
+### Column names in FROM
+
+```sql
+SELECT n, sq FROM (VALUES (1, 1), (2, 4), (3, 9)) AS squares (n, sq);
+SELECT k, v FROM json_each('{"a": 1}') AS j (k, v);
+SELECT r.runner, b.best FROM runs AS r
+  JOIN (SELECT course, min(seconds) FROM runs GROUP BY course) AS b (course, best) USING (course);
+```
+
+- `AS alias (names)` after a table, a view, a CTE, a subquery, `VALUES`, a table-valued
+  function or joins in parentheses renames its columns, in order: the query sees them by
+  those names only. Fewer names than columns leave the rest as they were; more fail
+  (`table "s" has 1 columns available but 2 columns specified`), as in PostgreSQL. The
+  alias is required (`AS` is not).
+- A table so named is read as `(SELECT * FROM table) AS alias (names)`, its `INDEXED BY`
+  inside; `ALTER TABLE ... RENAME COLUMN` still renames a column that the list leaves its
+  name.
 
 ## Where flatql differs from SQLite
 
