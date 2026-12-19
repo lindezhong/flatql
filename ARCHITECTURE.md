@@ -67,6 +67,7 @@ unless the [Status](#status) table says so.
 | Benchmarks of triggers, foreign keys, generated columns and table-valued functions; checked against 0.5.1's data; 0.6.0 tagged | 0.6.0 | done |
 | A DELETE with foreign keys out of the lists in one pass (`databases.mark_dead`), an ordered index's removed rows kept until many (CASCADE: k + n, not k × n); 0.6.1 tagged | 0.6.1 | done |
 | textkit's trigram index: its smallest set first, the same time in every process; 0.6.2 tagged | 0.6.2 | done |
+| The standard's `OFFSET m ROWS` / `FETCH FIRST n ROWS ONLY \| WITH TIES` (the parser's `order_limit`; ties kept by `run`'s slice) | 0.7.0 | done |
 
 ## Overview
 
@@ -252,7 +253,9 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   group's row (its last row, or the row `min()` / `max()` chose when it is the only
   aggregate, as `select.c`) followed by the aggregates' results.
 - Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
-  sorts, groups or removes rows.
+  sorts, groups or removes rows. The standard's `OFFSET` / `FETCH FIRST` are the same
+  limit and offset; `WITH TIES` keeps the sort (no index order) and extends the slice
+  while the next row's ORDER BY keys equal the last's (PostgreSQL nodeLimit.c).
 - Row values (`(a, b) < (1, 2)`) exist only inside comparisons, `IN` and `BETWEEN`, which
   compile them element by element (`codeVectorCompare`); `CASE x WHEN y` compiles each
   WHEN as the comparison `x = y`. An aggregate with `ORDER BY` in its arguments keeps each
@@ -1015,7 +1018,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - Errors a caller sees are `flatql.Error` values with a `code` (`BUSY`,
   `BUSY_SNAPSHOT`, `READONLY`, `READONLY_RECOVERY`, ...) and, for data, the file and line.
 - SQL behaviour follows SQLite's source (`../sqlite`), cited as `file.c:line` where a rule
-  is ported; extension packaging follows PostgreSQL's (`commands/extension.c`).
+  is ported; the standard's syntax SQLite lacks (`doc/sql.md#the-standards-syntax`)
+  follows PostgreSQL's (`gram.y`, the executor, `src/test/regress/`), and so does
+  extension packaging (`commands/extension.c`).
 - Documentation changes with the code, in the same commit: a feature brings its chapter
   of the user guide (`doc/<chapter>.md`, linked from `doc/README.md`), its runnable
   examples (`example/<topic>/*.sql`, linked from `example/README.md`, run and checked by

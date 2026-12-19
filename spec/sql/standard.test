@@ -1,0 +1,151 @@
+# The standard's syntax that SQLite lacks (PostgreSQL's semantics, cited from its source and
+# its regression tests, src/test/regress/): written by hand, so every record is flatql's.
+
+# OFFSET n ROWS and FETCH FIRST | NEXT [n] ROW | ROWS ONLY | WITH TIES (limit.sql).
+
+onlyif flatql
+statement ok
+create table t(a, b)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'a'), (2, 'b'), (2, 'c'), (2, 'd'), (3, 'e'), (4, 'f')
+
+onlyif flatql
+query
+select b from t order by b offset 4 rows
+----
+'e'
+'f'
+
+onlyif flatql
+query
+select b from t order by b fetch first 2 rows only
+----
+'a'
+'b'
+
+onlyif flatql
+query
+select b from t order by b fetch next row only
+----
+'a'
+
+onlyif flatql
+query
+select b from t order by b offset 1 row fetch next 2 rows only
+----
+'b'
+'c'
+
+onlyif flatql
+query
+select b from t order by b fetch first 2 rows only offset 3
+----
+'d'
+'e'
+
+onlyif flatql
+query
+select b from t order by b limit all offset 5
+----
+'f'
+
+onlyif flatql
+query
+select b from t order by b offset 4 limit 1
+----
+'e'
+
+onlyif flatql
+query
+select b from t order by a fetch first 2 rows with ties
+----
+'a'
+'b'
+'c'
+'d'
+
+onlyif flatql
+query
+select b from t order by a fetch first rows with ties
+----
+'a'
+
+onlyif flatql
+query
+select b from t order by a offset 2 fetch first 1 row with ties
+----
+'c'
+'d'
+
+onlyif flatql
+query
+select b from t order by a desc fetch first 1 row with ties
+----
+'f'
+
+onlyif flatql
+query
+select a from t union all select 2 order by 1 fetch first 2 rows with ties
+----
+1
+2
+2
+2
+2
+
+onlyif flatql
+statement ok
+create index ta on t(a)
+
+onlyif flatql
+query
+select b from t order by a fetch first 2 rows with ties
+----
+'a'
+'b'
+'c'
+'d'
+
+onlyif flatql
+query
+select count(*) from (select b from t order by a fetch first 3 rows with ties)
+----
+4
+
+onlyif flatql
+query
+select (select b from t order by a desc fetch first 1 row only)
+----
+'f'
+
+onlyif flatql
+query
+select offset from (select 1 as offset) offset
+----
+1
+
+onlyif flatql
+statement error
+select b from t fetch first 2 rows with ties
+----
+WITH TIES cannot be specified without ORDER BY clause
+
+onlyif flatql
+statement error
+select b from t limit 1 fetch first 1 row only
+----
+near "fetch": syntax error
+
+onlyif flatql
+statement error
+select b from t order by a fetch first 'x' rows only
+----
+datatype mismatch
+
+onlyif flatql
+statement error
+with recursive c(x) as (select 1 union all select x + 1 from c order by 1 fetch first 3 rows with ties) select * from c
+----
+FETCH ... WITH TIES in a recursive query is not supported

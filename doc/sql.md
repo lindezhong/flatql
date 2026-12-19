@@ -2,8 +2,9 @@
 
 flatql speaks SQLite's dialect: the grammar is SQLite's (`parse.y`), names, types,
 comparisons, `NULL` and errors behave as SQLite's do, and the test suite compares flatql
-with SQLite statement by statement. This chapter lists what is supported and where flatql
-differs on purpose.
+with SQLite statement by statement. It also takes some of the SQL standard's syntax that
+SQLite lacks, with PostgreSQL's meaning ([The standard's syntax](#the-standards-syntax)).
+This chapter lists what is supported and where flatql differs on purpose.
 
 ## Statements
 
@@ -51,6 +52,7 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY ... [HAVING ...]]
   [WINDOW name AS (window), ...]
   [UNION [ALL] | INTERSECT | EXCEPT  SELECT ... | VALUES ...]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
+  -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n] ROW|ROWS ONLY|WITH TIES], either order
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
@@ -757,6 +759,35 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   the table without one).
 - Errors as SQLite's: `ORDER BY without LIMIT on DELETE`, `datatype mismatch` for a
   `LIMIT` that is not an integer, `misuse of aggregate: count()` in `ORDER BY`.
+
+## The standard's syntax
+
+SQLite refuses the statements below; flatql runs them as PostgreSQL does (its `gram.y`, its
+executor and its regression tests are the reference). Everything else in them (names,
+types, comparisons, collations) behaves as in the rest of flatql.
+
+### OFFSET and FETCH FIRST
+
+```sql
+SELECT title FROM posts ORDER BY at DESC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY;
+SELECT name, score FROM runs ORDER BY score DESC FETCH FIRST 3 ROWS WITH TIES;
+SELECT * FROM log ORDER BY at LIMIT ALL OFFSET 100;
+```
+
+- A `SELECT` ends with SQLite's `LIMIT n [OFFSET m | , m]`, or with the standard's
+  `OFFSET m [ROW | ROWS]` and `FETCH FIRST | NEXT [n] ROW | ROWS ONLY | WITH TIES`, each
+  optional and in either order. `LIMIT n` may stand for the `FETCH` clause, and
+  `LIMIT ALL` is no limit, as in PostgreSQL. `FIRST` and `NEXT`, `ROW` and `ROWS` are
+  the same; `FETCH`'s count left out is 1. A count behaves as `LIMIT`'s: an integer, a
+  negative limit is none and a negative offset 0 (PostgreSQL refuses negative counts), a
+  value that is not an integer is `datatype mismatch`.
+- `WITH TIES` also gives the rows after the last that are equal to it in every `ORDER BY`
+  term; it needs an `ORDER BY` (`WITH TIES cannot be specified without ORDER BY
+  clause`), and is refused in a recursive CTE's query with `UNSUPPORTED`.
+- `UPDATE` and `DELETE` keep SQLite's `LIMIT` only.
+- `FROM t OFFSET 5` reads `OFFSET` as the clause, not as an alias of `t`, when an
+  expression follows it; so does `FETCH` before `FIRST` or `NEXT`. SQLite fails on both
+  (a name after an alias), so nothing it runs changes.
 
 ## Where flatql differs from SQLite
 

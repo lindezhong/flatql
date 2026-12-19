@@ -3491,9 +3491,11 @@ local function select_core(session, s, param, outer, whole)
   end
 
   local limits = limits_of(s, M.context(session, nil, param), whole)
+  local ties = whole and s.with_ties or false
   local lookup, by_index, minmax
   if scope and not joined and #subs == 0 then
-    local sortable = not is_agg and #W.fns == 0 and not s.distinct
+    -- WITH TIES compares the rows after the last with it: it keeps its sort keys.
+    local sortable = not is_agg and #W.fns == 0 and not s.distinct and not ties
     lookup, by_index = M.access_plan(swhere, cx, scope.store, {
       order = sortable and order_by or nil,
       indexed_by = scope.indexed_by,
@@ -3804,6 +3806,14 @@ local function select_core(session, s, param, outer, whole)
     end
     local result = {}
     local last = lim and (offset + lim) or #out
+    if ties and lim == limit and last >= offset + 1 and last < #out then
+      -- FETCH ... WITH TIES: the rows equal to the last in ORDER BY's terms too
+      -- (PostgreSQL nodeLimit.c LIMIT_WINDOWEND_TIES).
+      local cmp = order_compare(keys)
+      while last < #out and cmp(out[last].keys, out[last + 1].keys) == 0 do
+        last = last + 1
+      end
+    end
     for i = offset + 1, last < #out and last or #out do
       result[#result + 1] = out[i].vals
     end
@@ -4201,6 +4211,9 @@ local function compound(session, s, param, outer, rec)
   end
 
   if first_rec then
+    if s.with_ties then
+      E.raise("UNSUPPORTED", "FETCH ... WITH TIES in a recursive query is not supported")
+    end
     local store, union = rec.rec_store, ops[#cores] == "union"
     local function less(a, b)
       local c = by_terms(a.k, b.k)
@@ -4363,6 +4376,19 @@ local function compound(session, s, param, outer, rec)
     end
     local result = {}
     local last = lim and (offset + lim) or #acc
+    if s.with_ties and lim == limit and last >= offset + 1 and last < #acc then
+      -- FETCH ... WITH TIES (as select_core's run).
+      local function k(r)
+        local kv = {}
+        for t, term in ipairs(terms) do
+          kv[t] = r[term.col]
+        end
+        return kv
+      end
+      while last < #acc and by_terms(k(acc[last]), k(acc[last + 1])) == 0 do
+        last = last + 1
+      end
+    end
     for i = offset + 1, last < #acc and last or #acc do
       result[#result + 1] = acc[i]
     end

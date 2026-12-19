@@ -100,6 +100,9 @@ describe("parser", function()
         "SELECT * FROM (SELECT 1 AS a) AS s, (VALUES (1, 2), (3, 4)) v",
         "SELECT a FROM t UNION ALL SELECT b FROM u INTERSECT VALUES (1) EXCEPT SELECT 2",
         "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 DESC LIMIT 3",
+        "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 3 ROWS ONLY",
+        "SELECT a FROM t ORDER BY a FETCH FIRST ROW WITH TIES OFFSET 1 ROW",
+        "SELECT a FROM t offset LIMIT ALL OFFSET 1; SELECT 1 offset; SELECT 1 OFFSET 2",
         "VALUES (1, 'a'), (2, 'b')",
         "CREATE TABLE t (a INT CONSTRAINT pos CHECK (a > 0) CHECK ( a < 10 ), b, CHECK (a < b))",
         "CREATE TEMP VIEW IF NOT EXISTS v (x, y) AS SELECT a, b FROM t UNION SELECT 1, 2",
@@ -161,6 +164,18 @@ describe("parser", function()
       err("SELECT 1 LIMIT 1 EXCEPT SELECT 2")
     )
     assert.are.equal('SYNTAX 1:12 near "ORDER": syntax error', err("VALUES (2) ORDER BY 1"))
+    assert.are.equal(
+      "ERROR 1:17 WITH TIES cannot be specified without ORDER BY clause",
+      err("SELECT a FROM t FETCH FIRST 2 ROWS WITH TIES")
+    )
+    assert.are.equal(
+      'SYNTAX 1:25 near "FETCH": syntax error',
+      err("SELECT a FROM t LIMIT 1 FETCH FIRST 1 ROW ONLY")
+    )
+    assert.are.equal(
+      'SYNTAX 1:43 near "ROW": syntax error',
+      err("DELETE FROM t ORDER BY a LIMIT 1 OFFSET 1 ROW")
+    )
     assert.are.equal(
       "ERROR 1:1 parameters are not allowed in views",
       err("CREATE VIEW v AS SELECT ?")

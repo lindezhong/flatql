@@ -191,6 +191,30 @@ function M.parse(sql, file)
     end
   end
 
+  -- A word: an unquoted identifier or a keyword, upper-cased; where the grammar has words
+  -- that are not SQLite's keywords (ISOLATION LEVEL, FETCH NEXT ... ONLY, ...).
+  local function is_word(w, k)
+    local t = peek(k)
+    return ((t.type == "id" and not t.quoted) or t.type == "keyword") and t.value:upper() == w
+  end
+
+  local function word()
+    local t = peek()
+    if (t.type == "id" and not t.quoted) or t.type == "keyword" then
+      i = i + 1
+      return t.value:upper()
+    end
+    syntax(t)
+  end
+
+  local function accept_word(w)
+    if is_word(w) then
+      i = i + 1
+      return true
+    end
+    return false
+  end
+
   -- A name: an identifier, a %fallback keyword, a JOIN_KW (parse.y: nm ::= idj | STRING),
   -- and a string where `strings` allows it.
   local function is_name(k, strings)
@@ -758,6 +782,21 @@ function M.parse(sql, file)
     return kind, bits.natural or false
   end
 
+  -- Whether the name at the cursor starts a SELECT's OFFSET or FETCH clause rather than
+  -- being an alias without AS: OFFSET before what can start an expression, FETCH before
+  -- FIRST or NEXT. SQLite reads neither as an alias it could use (what follows would be a
+  -- syntax error), so no statement it runs changes.
+  local function limit_word()
+    local t, nx = peek(), peek(1)
+    if t.type == "keyword" and t.value == "OFFSET" then
+      if nx.type == "op" then
+        return nx.value == "(" or nx.value == "-" or nx.value == "+" or nx.value == "~"
+      end
+      return nx.type ~= "eof" and nx.type ~= "keyword" or nx.value == "NULL"
+    end
+    return is_word("FETCH") and (is_kw("FIRST", 1) or is_word("NEXT", 1))
+  end
+
   -- FROM's list of tables (parse.y seltablist): table [AS alias], then joinop table
   -- [AS alias] [ON expr | USING (names)] ...
   local function from_list()
@@ -783,7 +822,7 @@ function M.parse(sql, file)
       local alias
       if accept_kw("AS") then
         alias = name(true)
-      elseif is_name(0, true) and not JOIN_KW[peek().value] then
+      elseif is_name(0, true) and not JOIN_KW[peek().value] and not limit_word() then
         alias = name(true)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
@@ -892,7 +931,7 @@ function M.parse(sql, file)
         local alias
         if accept_kw("AS") then
           alias = name(true)
-        elseif is_name(0, true) and not is_kw("FROM") then
+        elseif is_name(0, true) and not is_kw("FROM") and not limit_word() then
           alias = name(true)
         end
         cols[#cols + 1] = { expr = e, alias = alias, text = text }
@@ -901,23 +940,85 @@ function M.parse(sql, file)
     return cols
   end
 
+  -- ROW | ROWS, the standard's noise words after OFFSET's and FETCH's counts.
+  local function row_or_rows()
+    return accept_kw("ROW") or accept_kw("ROWS")
+  end
+
+  -- FETCH FIRST | NEXT [n] ROW | ROWS ONLY | WITH TIES (SQL:2008; PostgreSQL gram.y
+  -- limit_clause): the count (1 when left out) and whether ties come too.
+  local function fetch_clause()
+    i = i + 1 -- FETCH
+    if not (accept_kw("FIRST") or accept_word("NEXT")) then
+      syntax(peek())
+    end
+    local n
+    if row_or_rows() then
+      n = { kind = "literal", value = 1 }
+    else
+      n = parse_expr()
+      if not row_or_rows() then
+        syntax(peek())
+      end
+    end
+    if accept_word("ONLY") then
+      return n, false
+    end
+    expect_kw("WITH")
+    expect_kw("TIES")
+    return n, true
+  end
+
   -- [ORDER BY terms] [LIMIT n [OFFSET m | , m]] (parse.y orderby_opt limit_opt): of a
-  -- SELECT, and of an UPDATE or DELETE (SQLITE_ENABLE_UPDATE_DELETE_LIMIT).
-  local function order_limit(s)
+  -- SELECT, and of an UPDATE or DELETE (SQLITE_ENABLE_UPDATE_DELETE_LIMIT). A SELECT (select
+  -- true) also takes the standard's forms, as PostgreSQL's gram.y select_limit: a LIMIT n
+  -- or a FETCH clause and an OFFSET m [ROW | ROWS], in either order; LIMIT ALL is no limit.
+  local function order_limit(s, select)
     if accept_kw("ORDER") then
       expect_kw("BY")
       s.order_by = order_terms()
     end
-    if accept_kw("LIMIT") then
-      local a = parse_expr()
-      if accept_kw("OFFSET") then
-        s.limit, s.offset = a, parse_expr()
-      elseif accept_op(",") then
-        s.offset, s.limit = a, parse_expr() -- LIMIT x, y is LIMIT y OFFSET x
+    if not select then
+      if accept_kw("LIMIT") then
+        local a = parse_expr()
+        if accept_kw("OFFSET") then
+          s.limit, s.offset = a, parse_expr()
+        elseif accept_op(",") then
+          s.offset, s.limit = a, parse_expr() -- LIMIT x, y is LIMIT y OFFSET x
+        else
+          s.limit = a
+        end
+      end
+      return
+    end
+    local counted, offset = false, false
+    while true do
+      local t = peek()
+      if not counted and accept_kw("LIMIT") then
+        counted = true
+        if not accept_kw("ALL") then
+          s.limit = parse_expr()
+        end
+        if not offset and accept_op(",") then
+          s.offset, s.limit, offset = s.limit, parse_expr(), true
+        end
+      elseif not counted and is_word("FETCH") and (is_kw("FIRST", 1) or is_word("NEXT", 1)) then
+        counted = true
+        s.limit, s.with_ties = fetch_clause()
+        s.ties_tok = s.with_ties and t or nil
+      elseif not offset and accept_kw("OFFSET") then
+        offset = true
+        s.offset = parse_expr()
+        row_or_rows()
       else
-        s.limit = a
+        break
       end
     end
+    if s.with_ties and not s.order_by then
+      -- PostgreSQL analyze.c transformLimitClause
+      fail_at(s.ties_tok, "ERROR", "WITH TIES cannot be specified without ORDER BY clause")
+    end
+    s.ties_tok = nil
   end
 
   -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
@@ -1044,7 +1145,7 @@ function M.parse(sql, file)
     if last.values then
       return s
     end
-    order_limit(s)
+    order_limit(s, true)
     local t = peek()
     if is_kw("UNION") or is_kw("INTERSECT") or is_kw("EXCEPT") then
       local op = t.value .. (t.value == "UNION" and is_kw("ALL", 1) and " ALL" or "")
@@ -2050,24 +2151,6 @@ function M.parse(sql, file)
   end
 
   -- A word that is a name or a keyword, upper-cased (ISOLATION, LEVEL, READ, ...).
-  local function word()
-    local t = peek()
-    if (t.type == "id" and not t.quoted) or t.type == "keyword" then
-      i = i + 1
-      return t.value:upper()
-    end
-    syntax(t)
-  end
-
-  local function accept_word(w)
-    local t = peek()
-    if ((t.type == "id" and not t.quoted) or t.type == "keyword") and t.value:upper() == w then
-      i = i + 1
-      return true
-    end
-    return false
-  end
-
   -- ISOLATION LEVEL {READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE}
   -- (SQL-92), as flatql names the levels.
   local function isolation_level()
@@ -2555,6 +2638,9 @@ local function dump_order_limit(s, add)
   end
   if s.offset then
     add("(offset %s)", dump_expr(s.offset))
+  end
+  if s.with_ties then
+    add("(with-ties)")
   end
 end
 
