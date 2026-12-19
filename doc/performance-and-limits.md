@@ -138,7 +138,7 @@ The `#sql6` benchmarks, in `:memory:`, on LuaJIT (Lua 5.4):
 |---|---|
 | 1000 one-row INSERTs, prepared, in a transaction: a plain table / with an AFTER INSERT trigger writing a row | 7.2 / 19 ms (16 / 34 ms) |
 | the same into a child table (its parent of 10k rows): foreign keys checked / off | 11 / 7.8 ms (23 / 17 ms) |
-| `DELETE` of 1000 parents of 10k, each with a child deleted by `ON DELETE CASCADE` | 47 ms (670 ms) |
+| `DELETE` of 1000 parents of 10k, each with a child deleted by `ON DELETE CASCADE` | 15 ms (56 ms) |
 | `sum()` of a generated column over 10k rows: VIRTUAL / STORED | 1.7 / 1.7 ms (4.5 / 4.6 ms) |
 | `json_each` over 1000 JSON arrays of 10 (a lateral join) / `generate_series(1, 100000)` | 12 / 11 ms (39 / 61 ms) |
 
@@ -149,10 +149,10 @@ The `#sql6` benchmarks, in `:memory:`, on LuaJIT (Lua 5.4):
   or its key changed, reads its child rows through an index whose first columns are the
   key's, else every row of the child table: index the key of a large child table. A table
   no key names pays nothing.
-- A `DELETE` from a table with a `DELETE` trigger or a foreign key (as child or parent)
-  deletes its rows one at a time, each moving the rows after it: k rows of a table of n
-  cost about k × n (the 670 ms above on Lua 5.4; a `DELETE` of the same rows without them
-  takes 10 ms). `PRAGMA foreign_keys = off` for a large purge you know is consistent.
+- A `DELETE` from a table with a foreign key (as child or parent) deletes its rows one at
+  a time, each row's actions run before the next, but takes them out of the table in one
+  pass at its end; with a `DELETE` trigger on the table each row leaves at once, moving
+  the rows after it: k rows of a table of n then cost about k × n.
 - A VIRTUAL column is computed when read, a STORED one when written (and when its file
   is read); in memory they cost the same to read.
 - A table-valued function whose arguments read another table is called once for each of

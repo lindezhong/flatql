@@ -273,9 +273,13 @@ return {
   delete = function(ctx, idx, row) end,
   lookup = function(ctx, idx, op, value) return rows end,  -- any order
   cost = function(ctx, idx, op, value, nrows) return rows end,  -- optional
-  -- ordered only: scan(ctx, idx, eq, range) -> list, first, last; flush(ctx, idx)
+  -- ordered only: scan(ctx, idx, eq, range) -> list, first, last; flush(ctx, idx, all)
 }
 ```
+
+`flush(ctx, idx, all)` applies the writes an ordered type deferred: with `all` true every
+one (before the core numbers the rows again: `ctx.place` of a removed row is then no
+longer its place); else as much as its next `scan` needs.
 
 - **The core keeps the key.** A row's key is its terms' values (columns or expressions);
   a partial index's `WHERE` decides which rows `build` / `insert` / `delete` see. `ctx`

@@ -1219,12 +1219,47 @@ end
 
 -- A DELETE's rows deleted one at a time, firing its triggers (delete.c
 -- sqlite3GenerateRowDelete): BEFORE, the row out (unless a trigger deleted it), AFTER.
-local function delete_rows(session, def, st, removed, before, after, ret, out, fk)
+-- The rows of a DELETE that fires triggers or has foreign keys, one at a time (delete.c).
+-- Without triggers on the table or RETURNING's subqueries (lazy: nothing reads the table
+-- between two rows but the foreign keys' actions, which fkey.children and the settling
+-- points of databases.mark_dead see to), a row leaves st.rows when the statement ends;
+-- else at once, where the table's triggers may find it gone or moved.
+local function delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
   local w = writer(session, def, st, nil)
   w.fk = fk
   local n, hint = 0, 1
+  local pending = session.pending
+  if not lazy then
+    databases.settle_all(session, pending)
+  end
   for _, row in ipairs(removed) do
     local cur = trigger.current(session, row)
+    if lazy and cur == row and not (st.dead and st.dead[row]) then
+      pinned(w)
+      if fk then
+        fkey.removing(fk, row)
+      end
+      databases.remove_keys(st, row)
+      databases.mark_dead(pending, st, row)
+      local saved_max = st.maxid
+      st.maxid = nil
+      session.dbs:touch(st)
+      trigger.moved(session, row, nil)
+      session.journal:push(function()
+        databases.add_keys(st, row)
+        st.maxid = saved_max
+      end)
+      n = n + 1
+      if ret then
+        out[#out + 1] = ret.values(row)
+      end
+      if fk then
+        fkey.actions(fk, row, nil)
+      end
+      cur = nil -- done: not found again below
+    elseif cur and st.dead then
+      databases.settle(session, st) -- a row an action changed: found by its place
+    end
     if cur and before then
       if fire(w, before, nil, cur) then
         cur = nil
@@ -1282,6 +1317,24 @@ local function delete_rows(session, def, st, removed, before, after, ret, out, f
   return result(n, ret, out)
 end
 
+local function delete_rows(session, def, st, removed, before, after, ret, out, fk)
+  local lazy = not before and not after and not (ret and ret.per_row)
+  if not lazy or session.pending then
+    return delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
+  end
+  -- The first such DELETE of the statement: the one whose end settles them all.
+  local pending = {}
+  session.pending = pending
+  local ok, a, b = pcall(delete_loop, session, def, st, removed, before, after, ret, out, fk, true)
+  session.pending = nil
+  if not ok then
+    databases.forget_dead(pending)
+    error(a, 0)
+  end
+  databases.settle_all(session, pending)
+  return a, b
+end
+
 -- A foreign key's action on its child rows (fkey.actions): deleted (vals nil), or their
 -- key's columns set to vals (fkey.DEFAULT: the column's DEFAULT), written as a DELETE or
 -- an UPDATE OR ABORT of the child table writes them, its triggers firing.
@@ -1295,6 +1348,7 @@ fkey.apply = function(session, l, rows, vals)
     delete_rows(session, def, st, rows, before, after, nil, nil, fk)
     return
   end
+  databases.settle_all(session, session.pending) -- the UPDATE finds rows by their place
   local w = writer(session, def, st, "abort")
   local sets, cids, v = {}, {}, { false } ---@type table, integer[], any[]
   for j, cid in ipairs(l.ccids) do

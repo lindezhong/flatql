@@ -13,6 +13,7 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local databases = require("flatql.databases")
 local planner = require("flatql.planner")
 
 local lower = string.lower
@@ -311,6 +312,13 @@ function M.fire(session, list, new, old, alg, unset)
     active = {}
     session.trig_active = active
   end
+  -- A program sees every row deleted so far gone (databases.mark_dead); its own DELETEs
+  -- settle when each of its statements ends.
+  local pending = session.pending
+  if pending then
+    databases.settle_all(session, pending)
+    session.pending = nil
+  end
   for _, tr in ipairs(list) do
     local key = tr.key
     if not (active[key] and not session.recursive_triggers) then
@@ -334,6 +342,7 @@ function M.fire(session, list, new, old, alg, unset)
       session.trigger, session.trig_frame, session.runs, session.ctes = trigger, frame, runs, ctes
       session.trig_depth = depth
       if not ok then
+        session.pending = pending
         if err == M.IGNORE then
           return true
         end
@@ -341,6 +350,7 @@ function M.fire(session, list, new, old, alg, unset)
       end
     end
   end
+  session.pending = pending
   return false
 end
 

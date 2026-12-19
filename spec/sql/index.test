@@ -532,3 +532,57 @@ SELECT q.id, r.id FROM q JOIN q AS r ON r.a = q.a WHERE q.id < 4
 3,3
 3,4
 3,7
+
+# Rows deleted one at a time while the index is read between them (a trigger reads it
+# after each): what it gives leaves them out, in order, through =, a range and ORDER BY.
+reset
+statement ok
+create table t(a integer primary key, b integer)
+
+statement ok
+create index tb on t(b)
+
+statement ok
+create table log(a integer, eq integer, rng integer, firsts text)
+
+statement ok
+insert into t select value, value % 17 from generate_series(1, 300)
+
+statement ok
+create trigger t_gone after delete on t begin insert into log select old.a, (select count(*) from t where b = old.b), (select count(*) from t where b between 3 and 9), (select group_concat(a) from (select a from t where b >= 0 order by b, a limit 4)); end
+
+statement ok
+begin
+
+statement ok
+delete from t where a % 5 = 1 and a < 120
+
+query
+select a, eq, rng, firsts from log where a in (1, 36, 116)
+----
+1,17,126,'17,34,51,68'
+36,17,123,'17,34,51,68'
+116,15,116,'17,34,68,85'
+
+query
+select count(*), sum(a) from t where b = 4
+----
+16,2546
+
+query
+select group_concat(a) from (select a from t indexed by tb where b < 2 order by b desc, a)
+----
+'18,35,52,69,103,120,137,154,171,188,205,222,239,256,273,290,17,34,68,85,102,119,136,153,170,187,204,221,238,255,272,289'
+
+statement ok
+rollback
+
+query
+select count(*), sum(a) from t where b = 4
+----
+18,2673
+
+query
+select count(*) from log
+----
+0

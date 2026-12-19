@@ -338,8 +338,9 @@ local function children(l, prow, skip)
     end
     cand = index.find(l.cst, cix, vals)
   end
+  local dead = l.cst.dead -- rows of a DELETE still in the list (databases.mark_dead)
   for _, r in ipairs(cand) do
-    if r ~= skip and parent_probe(l, r) == k then
+    if r ~= skip and not (dead and dead[r]) and parent_probe(l, r) == k then
       out[#out + 1] = r
     end
   end

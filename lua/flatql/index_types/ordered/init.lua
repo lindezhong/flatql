@@ -4,7 +4,9 @@
 --
 -- The list is kept sorted lazily: a write records the row added or removed, and the next
 -- read applies them, a few one by one (binary search), many by a merge (each row of a
--- statement updating many rows would otherwise move the whole list).
+-- statement updating many rows would otherwise move the whole list). A row removed stays
+-- in the list until removals are an eighth of it, a read leaving it out of what it gives:
+-- rows deleted one at a time between reads (a foreign key's CASCADE) cost no move each.
 local M = {
   unique = true,
   ordered = true,
@@ -60,10 +62,12 @@ function M.delete(_, s, row)
   end
 end
 
--- Apply the writes recorded (before the core numbers the rows again, and before a read).
-function M.flush(ctx, s)
+-- Apply the writes recorded: all of them before the core numbers the rows again (all
+-- true: a removed row then has no number to be ordered by), the additions and many
+-- removals before a read.
+function M.flush(ctx, s, all)
   local nadds, ndels = s.nadds, s.ndels
-  if nadds == 0 and ndels == 0 then
+  if nadds == 0 and (ndels == 0 or (not all and ndels * 8 <= #s.list)) then
     return
   end
   local adds, dels = s.adds or {}, s.dels or {}
@@ -191,6 +195,23 @@ function M.scan(ctx, s, eq, range)
   local last = search(function(row)
     return not after(row)
   end) - 1
+  local dels = s.dels
+  if s.ndels > 0 and dels then
+    -- Rows removed still in the list: the range without them.
+    for i = first, last do
+      if dels[list[i]] then
+        local out, m = {}, 0
+        for j = first, last do
+          local r = list[j]
+          if not dels[r] then
+            m = m + 1
+            out[m] = r
+          end
+        end
+        return out, 1, m
+      end
+    end
+  end
   return list, first, last
 end
 

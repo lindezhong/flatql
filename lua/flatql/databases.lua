@@ -2115,4 +2115,81 @@ M.add_keys = index.add
 M.remove_keys = index.remove
 M.reindex = index.reindex
 
+-- Rows deleted, not yet out of the list ---------------------------------------------------
+
+-- A DELETE that its foreign keys' actions make go one row at a time takes each row out of
+-- the indexes at once but out of st.rows later, all in one pass (table.remove would move
+-- every row after it, for each row: k rows of n cost k * n). Until then the row is in
+-- st.dead, and the store in session.pending (the statement's: executor.delete_rows). What
+-- could read a store's rows first settles it (a trigger firing, an UPDATE of an action):
+-- fkey.children skips the dead rows.
+
+---Mark a row of a store deleted (its keys already gone); the store waits in pending.
+---@param pending table
+---@param st table
+---@param row table
+function M.mark_dead(pending, st, row)
+  local dead = st.dead
+  if not dead then
+    dead = {}
+    st.dead = dead
+    pending[st] = true
+  end
+  dead[row] = true
+end
+
+---Take a store's dead rows out of its list, in place (the list is the same table: a
+---statement that holds it sees it as table.remove would leave it), the journal putting
+---them back.
+---@param session table
+---@param st table
+function M.settle(session, st)
+  local dead = st.dead
+  if not dead then
+    return
+  end
+  st.dead = nil
+  local rows = st.rows
+  local n, old, j = #rows, {}, 0
+  for i = 1, n do
+    local r = rows[i]
+    old[i] = r
+    if not dead[r] then
+      j = j + 1
+      rows[j] = r
+    end
+  end
+  for i = n, j + 1, -1 do
+    rows[i] = nil
+  end
+  session.journal:push(function()
+    for i = 1, n do
+      rows[i] = old[i]
+    end
+  end)
+end
+
+---Settle every store of a statement's pending.
+---@param session table
+---@param pending table?
+function M.settle_all(session, pending)
+  if not pending then
+    return
+  end
+  for st in pairs(pending) do
+    M.settle(session, st)
+    pending[st] = nil
+  end
+end
+
+---Forget a failed statement's dead rows: they are still in the lists (the journal puts
+---their keys back).
+---@param pending table
+function M.forget_dead(pending)
+  for st in pairs(pending) do
+    st.dead = nil
+    pending[st] = nil
+  end
+end
+
 return M

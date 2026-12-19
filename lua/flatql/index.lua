@@ -507,7 +507,7 @@ function flush(st)
     if f and ix.data ~= nil then
       local ctx = ix.ctx
       ctx.st = st
-      f(ctx, ix.data)
+      f(ctx, ix.data, true)
     end
   end
 end

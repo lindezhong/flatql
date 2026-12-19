@@ -367,6 +367,16 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   (the executor's `delete_rows` and `update_values`, a level deeper by `trigger.nest`,
   so triggers and further keys follow); RESTRICT fails at once. `DROP TABLE` of a parent
   runs `delete_rows` over its rows first.
+- `delete_rows` goes one row at a time, but a row of a table without triggers (and
+  without RETURNING's subqueries) leaves only the indexes at once: it waits in `st.dead`
+  (`databases.mark_dead`), its store in the statement's `session.pending`, and the first
+  such DELETE of the statement takes them all out of their lists in one pass when it
+  ends (`databases.settle`, in place, journaled), the cascades of its actions included.
+  Whatever could read a table before then settles first: `trigger.fire` (each program
+  runs with a `session.pending` of its own), the UPDATE of a SET NULL or SET DEFAULT
+  (`fkey.apply`); `fkey.children` skips the dead rows; a failed statement forgets them
+  (`databases.forget_dead`: the rows never left, the journal puts their keys back).
+  So k rows of n cost k + n moves, not k × n.
 - A table-valued function in FROM (`f(args)`, or a name no table has) is a scope whose
   def lists its columns, then its parameters as hidden columns (left out of `*` and
   NATURAL). `planner.table_functions` gives each its arguments: those written, then
@@ -472,9 +482,12 @@ a number between theirs, an UPDATE's new row the old one's (`index.placed`,
 table's order, whether a query finds them through an index or not. A list is sorted
 lazily: writes record rows added and removed, and the next read applies them, a few by
 binary search, many by one merge (an UPDATE of every row would otherwise move the list
-once per row). An expression term or a partial index's WHERE is compiled over the row
-(`planner.index_expr`, with SQLite's prohibitions); a row the WHERE is false of is in
-none of the index's structures.
+once per row). A removed row stays in the list until removals are an eighth of it,
+`scan` giving its range without them, so deletes and reads in turn (a CASCADE's) move
+nothing each; before the rows are numbered again every write is applied (`flush(st)`:
+a removed row has no number to be ordered by). An expression term or a partial index's
+WHERE is compiled over the row (`planner.index_expr`, with SQLite's prohibitions); a row
+the WHERE is false of is in none of the index's structures.
 
 A query's access path is chosen when it is planned (`planner.access_plan`): WHERE's
 AND-terms comparing a column or an expression with a value free of the query's tables
