@@ -9,15 +9,16 @@ without losing their layout or comments, so a database stays readable, hand-edit
 friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor flatdb (a
 key-value store): it speaks SQL (SQLite's dialect) over text files.
 
-> **Status: 0.5.1** (phase 3c). SQL runs on directories, single files and `:memory:`,
-> with joins (in parentheses too), subqueries, views, common table expressions (recursive
-> too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict resolution,
+> **Status: 0.6.0**. SQL runs on directories, single files and `:memory:`, with joins (in
+> parentheses too), subqueries, views, common table expressions (recursive too), window
+> functions, `RETURNING`, `UPSERT` and SQLite's conflict resolution, triggers, foreign
+> keys, generated columns, table-valued functions (`json_each`, `generate_series`),
 > indexes, `ALTER TABLE`, `VACUUM`, explicit transactions, isolation levels, several
 > databases and a bounded cache (`cache_size`), from Lua and from the command line;
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
 > has the feature. Extensions add functions, aggregates, table-valued functions, collations,
 > output modes, file formats, data types and index types, with versions, upgrades and backups
-> ([doc/extensions.md](doc/extensions.md)). 0.5.1 is tagged (`v0.5.1`, `rockspecs/`) but
+> ([doc/extensions.md](doc/extensions.md)). 0.6.0 is tagged (`v0.6.0`, `rockspecs/`) but
 > not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL

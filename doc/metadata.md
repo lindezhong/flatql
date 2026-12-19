@@ -48,7 +48,8 @@ generated column. A trigger is a row of `tables` of type `trigger` (0.6.0): 0.5.
 database that has one (`the type of tr is trigger: table or view`). A foreign key's columns
 of `constraints` came in 0.6.0 too: 0.5.1 refuses a database with one (`the data has a
 column "columns" the table constraints does not declare`), and the `foreign_keys` setting
-(`unknown setting foreign_keys`).
+(`unknown setting foreign_keys`); dropped again, they no longer keep 0.5.1 out. A database
+of 0.5.1 opens in 0.6.0 as it is.
 
 ### `flatql.settings`
 

@@ -129,10 +129,32 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
   `UPDATE` of the column it is on (the row moves in the ordered list).
 - `ALTER TABLE` and `VACUUM` write every line of the file: the cost of a file's first
   write (its concrete syntax tree), the lines edited or made anew, and the commit.
+
+### Triggers, foreign keys, generated columns, table-valued functions
+
+The `#sql6` benchmarks, in `:memory:`, on LuaJIT (Lua 5.4):
+
+| | |
+|---|---|
+| 1000 one-row INSERTs, prepared, in a transaction: a plain table / with an AFTER INSERT trigger writing a row | 7.2 / 19 ms (16 / 34 ms) |
+| the same into a child table (its parent of 10k rows): foreign keys checked / off | 11 / 7.8 ms (23 / 17 ms) |
+| `DELETE` of 1000 parents of 10k, each with a child deleted by `ON DELETE CASCADE` | 47 ms (670 ms) |
+| `sum()` of a generated column over 10k rows: VIRTUAL / STORED | 1.7 / 1.7 ms (4.5 / 4.6 ms) |
+| `json_each` over 1000 JSON arrays of 10 (a lateral join) / `generate_series(1, 100000)` | 12 / 11 ms (39 / 61 ms) |
+
+- A trigger runs its statements as the statement firing it would: an `INSERT` in it costs
+  about what one prepared `INSERT` does, for each row.
 - A [foreign key](sql.md#foreign-keys) costs a lookup in the parent's index for each
-  child row written. A parent row deleted, or its key changed, reads its child rows
-  through an index whose first columns are the key's, else every row of the child table:
-  index the key of a large child table. A table no key names pays nothing.
+  child row written (a few microseconds on a one-row statement). A parent row deleted,
+  or its key changed, reads its child rows through an index whose first columns are the
+  key's, else every row of the child table: index the key of a large child table. A table
+  no key names pays nothing.
+- A `DELETE` from a table with a `DELETE` trigger or a foreign key (as child or parent)
+  deletes its rows one at a time, each moving the rows after it: k rows of a table of n
+  cost about k × n (the 670 ms above on Lua 5.4; a `DELETE` of the same rows without them
+  takes 10 ms). `PRAGMA foreign_keys = off` for a large purge you know is consistent.
+- A VIRTUAL column is computed when read, a STORED one when written (and when its file
+  is read); in memory they cost the same to read.
 - A table-valued function whose arguments read another table is called once for each of
   that table's rows, and its rows are joined without a hash. `generate_series` without a
   stop counts to 4294967295 unless a LIMIT, or a comparison of `value` with a number in
@@ -207,7 +229,7 @@ then not SQLite's) is tainted, not failed. In 0.1.0 and 0.2.0:
 pass, 0 fail, 20,574 are skipped and 4 tainted (`REPLACE INTO` and `INSERT OR` now run);
 in 0.4.0 and 0.5.0 5,936,618 pass, 0 fail, 3,257 are skipped and 4 tainted (the files of
 `index/` now run); in 0.5.1 5,939,850 pass, 0 fail, 25 are skipped and 4 tainted (joins in
-parentheses and bitwise operators run); with triggers (0.6.0) 5,939,873 pass, 0 fail, 2
-are skipped and 4 tainted. The skipped records are two `INSERT`s of `1 << 63`, beyond
+parentheses and bitwise operators run); in 0.6.0 5,939,873 pass, 0 fail, 2 are skipped
+and 4 tainted (triggers run). The skipped records are two `INSERT`s of `1 << 63`, beyond
 flatql's integers (its file then tests `sum()` overflowing at 2⁶³), counted as skipped on
 purpose (`scripts/slt.lua`).

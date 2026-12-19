@@ -64,6 +64,7 @@ unless the [Status](#status) table says so.
 | `INSTEAD OF` triggers on views (`executor.instead_of`); SQLite's trigger*.test imported | 0.6.0 | done |
 | Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default; `fkey.lua`); SQLite's fkey*.test imported | 0.6.0 | done |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions' `table_functions/`; `planner.table_functions`, lateral joins in `join.lua`); SQLite's tabfunc01, json107, json108 imported | 0.6.0 | done |
+| Benchmarks of triggers, foreign keys, generated columns and table-valued functions; checked against 0.5.1's data; 0.6.0 tagged | 0.6.0 | done |
 
 ## Overview
 
@@ -1065,7 +1066,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; with triggers (0.6.0):
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 (triggers run):
   5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that

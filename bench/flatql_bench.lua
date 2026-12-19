@@ -33,6 +33,14 @@
 --                      transaction (rolled back), half new keys and half updates
 --   update 10k / with RETURNING   one UPDATE of 10k rows (rolled back), and the same
 --                      returning two columns of each
+--   insert 1k: plain / trigger / foreign key / keys off   1000 INSERTs through db:prepare in
+--                      one transaction (rolled back) in :memory:: into a plain table, one
+--                      with an AFTER INSERT trigger writing a log row, a child table whose
+--                      key finds its parent among 10k, the same with PRAGMA foreign_keys off
+--   delete 1k parents, CASCADE   1000 parents of 10k, each with a child deleted with it
+--   generated 10k: VIRTUAL / STORED   sum() of a column computed from two others, 10k rows
+--   json_each 1k x 10 / generate_series 100k   a row per element of 1k JSON arrays of 10;
+--                      counting to 100k
 --   index 10k / 100k: = / range / ORDER BY LIMIT, scan or index   a query on a plain
 --                      column of 10k rows in :memory: (100k: #large) with NOT INDEXED and
 --                      through an ordered index: = (10 rows), a range (1% of the rows),
@@ -387,6 +395,81 @@ describe("windows, recursive CTEs, UPSERT, RETURNING #sql3", function()
       assert(db:exec("BEGIN"))
       assert(db:exec("UPDATE w SET v = v + 1 RETURNING id, v"))
       assert(db:exec("ROLLBACK"))
+    end, opts)
+  end)
+end)
+
+describe("triggers, foreign keys, generated columns, table functions #sql6", function()
+  it("runs the writes and queries of 0.6.0", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[
+      CREATE TABLE plain (id INTEGER PRIMARY KEY, v INTEGER);
+      CREATE TABLE trig (id INTEGER PRIMARY KEY, v INTEGER);
+      CREATE TABLE log (id INTEGER PRIMARY KEY, tid INTEGER, at INTEGER);
+      CREATE TRIGGER trig_log AFTER INSERT ON trig BEGIN
+        INSERT INTO log (tid, at) VALUES (NEW.id, NEW.v);
+      END;
+      CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE c (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p ON DELETE CASCADE);
+      CREATE INDEX cpid ON c (pid);
+      CREATE TABLE gv (a INTEGER, b INTEGER, s INTEGER AS (a * 3 + b));
+      CREATE TABLE gs (a INTEGER, b INTEGER, s INTEGER AS (a * 3 + b) STORED);
+      CREATE TABLE docs (id INTEGER PRIMARY KEY, arr JSON)]]))
+    db:transaction(function()
+      local ip = assert(db:prepare("INSERT INTO p VALUES (?, ?)"))
+      local ic = assert(db:prepare("INSERT INTO c (pid) VALUES (?)"))
+      local iv = assert(db:prepare("INSERT INTO gv (a, b) VALUES (?, ?)"))
+      local is = assert(db:prepare("INSERT INTO gs (a, b) VALUES (?, ?)"))
+      for i = 1, 10000 do
+        assert(ip:exec({ i, "p" .. i }))
+        assert(ic:exec({ i }))
+        assert(iv:exec({ i, i % 7 }))
+        assert(is:exec({ i, i % 7 }))
+      end
+      local id = assert(db:prepare("INSERT INTO docs VALUES (?, ?)"))
+      for i = 1, 1000 do
+        assert(id:exec({ i, ("[%d,1,2,3,4,5,6,7,8,9]"):format(i) }))
+      end
+    end)
+    local opts = { samples = 3 }
+    local function inserts(label, sql, pragma)
+      local ins = assert(db:prepare(sql))
+      measure("insert 1k: " .. label, function()
+        if pragma then
+          assert(db:exec("PRAGMA foreign_keys = off"))
+        end
+        assert(db:exec("BEGIN"))
+        for i = 1, 1000 do
+          assert(ins:exec({ (i * 7) % 10000 + 1 }))
+        end
+        assert(db:exec("ROLLBACK"))
+        if pragma then
+          assert(db:exec("PRAGMA foreign_keys = on"))
+        end
+      end, opts)
+    end
+    inserts("plain", "INSERT INTO plain (v) VALUES (?)")
+    inserts("trigger", "INSERT INTO trig (v) VALUES (?)")
+    inserts("foreign key", "INSERT INTO c (pid) VALUES (?)")
+    inserts("keys off", "INSERT INTO c (pid) VALUES (?)", true)
+    measure("delete 1k parents, CASCADE", function()
+      assert(db:exec("BEGIN"))
+      assert(db:exec("DELETE FROM p WHERE id <= 1000"))
+      assert(db:exec("ROLLBACK"))
+    end, opts)
+    assert(first(db, "SELECT sum(s) FROM gv") == first(db, "SELECT sum(s) FROM gs"))
+    measure("generated 10k: VIRTUAL", function()
+      first(db, "SELECT sum(s) FROM gv")
+    end, opts)
+    measure("generated 10k: STORED", function()
+      first(db, "SELECT sum(s) FROM gs")
+    end, opts)
+    assert(first(db, "SELECT count(*) FROM docs, json_each(docs.arr)") == 10000)
+    measure("json_each 1k x 10", function()
+      first(db, "SELECT count(*) FROM docs, json_each(docs.arr)")
+    end, opts)
+    measure("generate_series 100k", function()
+      first(db, "SELECT count(*) FROM generate_series(1, 100000)")
     end, opts)
   end)
 end)
