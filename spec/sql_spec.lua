@@ -75,11 +75,14 @@ describe("SQL", function()
       local records = sqltest.parse(f:read("*a"))
       f:close()
       -- A fixed clock: 'now' is 2023-11-14 22:13:20.123 (UTC) in onlyif flatql records.
+      -- SQLite's tests run as SQLite does: foreign keys unchecked until PRAGMA foreign_keys.
+      local imported = path:match("^spec/sql/sqlite/") ~= nil
       local function fresh()
         return assert(flatql.open(":memory:", {
           clock = function()
             return 1700000000123
           end,
+          foreign_keys = not imported,
         }))
       end
       local db = fresh()

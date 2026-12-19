@@ -62,7 +62,7 @@ unless the [Status](#status) table says so.
 | Generated columns (VIRTUAL out of the file, STORED computed again on reading), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 | done |
 | Triggers (BEFORE / AFTER, `UPDATE OF`, `WHEN`, `RAISE`, `recursive_triggers`; `trigger.lua`) | 0.6.0 | done |
 | `INSTEAD OF` triggers on views (`executor.instead_of`); SQLite's trigger*.test imported | 0.6.0 | done |
-| Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default) | 0.6.0 | planned |
+| Foreign keys (actions, deferred, `PRAGMA foreign_keys` on by default; `fkey.lua`); SQLite's fkey*.test imported | 0.6.0 | done |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 | planned |
 
 ## Overview
@@ -225,7 +225,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax flatql does not have (foreign keys, `WITHIN GROUP`, ...) is
+- Syntax flatql does not have (`WITHIN GROUP`, table-valued functions, ...) is
   recognized and refused as `UNSUPPORTED`; errors carry the line and column.
 - Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
   no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
@@ -349,6 +349,23 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   coroutine (a new Lua stack: LuaJIT's holds some 700), so 1000 levels nest on every
   interpreter. ALTER TABLE plans triggers as they would fire (`alter.plan_trigger`) to
   rename in them and to check them after a change.
+- Foreign keys (`fkey.lua`, fkey.c) are rows of `flatql.constraints` (type `f`), on the
+  child's definition as `def.fkeys`. `fkey.plan` gives a statement the links it owes,
+  resolved once per definition while `Dbs:generation` stays (the parent's unique index,
+  `foreign key mismatch` kept for the statements that need the link) and bound to the
+  statement's stores; a table no key names costs one lookup. The writer's `w.fk` is
+  called where a row goes and comes (`remove_row`, `update_row`, `add_row`,
+  `delete_rows`): violations are counted, not raised, as SQLite's (`fkey.removing`
+  before the row leaves, `fkey.added` after it is in; a parent row's children by a child
+  index whose first columns are the key's, else by a scan), an immediate key's in
+  `session.fk_stmt`, which `executor.run` checks when the statement ends (what FAIL keeps
+  too), a deferred one's in `session.fk_deferred`, journaled, checked at COMMIT. A
+  key's value is compared as the parent's column stores it (`T.coerce` to its affinity,
+  then the parent index's key). The actions (`fkey.actions`, after the write, before
+  AFTER triggers) delete or update the very rows the count saw, through `fkey.apply`
+  (the executor's `delete_rows` and `update_values`, a level deeper by `trigger.nest`,
+  so triggers and further keys follow); RESTRICT fails at once. `DROP TABLE` of a parent
+  runs `delete_rows` over its rows first.
 - `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and
   types (`executor.as_select`), then inserts its rows; `SET (a, b) = (SELECT ...)` is a
   `select_column` per column sharing one subquery, run once per row.
@@ -1065,6 +1082,8 @@ lua/flatql/
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)
   index_types/        ordered/, hash/: the built-in index types (P3c)
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
+  trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
+  fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

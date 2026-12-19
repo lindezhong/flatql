@@ -13,6 +13,7 @@ local databases = require("flatql.databases")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
+local fkey = require("flatql.fkey")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -235,7 +236,7 @@ local function writer(session, def, st, alg, upsert)
   -- The triggers that fire (trigger.select's lists): before and after the statement's
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
-  w.refired, w.updating = nil, nil
+  w.refired, w.updating, w.fk = nil, nil, nil
   return w
 end
 
@@ -273,6 +274,10 @@ local function remove_row(w, row, ipk)
   if w.rdb then
     fire(w, w.rdb, nil, row) -- REPLACE's delete fires them with recursive_triggers (insert.c)
   end
+  local fk = w.fk
+  if fk then
+    fkey.removing(fk, row)
+  end
   local pos = pos_of(w, row)
   table.remove(st.rows, pos)
   databases.remove_keys(st, row)
@@ -290,6 +295,9 @@ local function remove_row(w, row, ipk)
     databases.add_keys(st, row)
     st.maxid = saved_max
   end)
+  if fk then
+    fkey.actions(fk, row, nil)
+  end
   if w.rda then
     fire(w, w.rda, nil, row)
   end
@@ -416,6 +424,9 @@ local function add_row(w, row, at, was)
     databases.remove_keys(st, row)
     st.maxid, st.seq = saved_max, saved_seq
   end)
+  if w.fk then
+    fkey.added(w.fk, row)
+  end
 end
 
 -- A row changed in place to new, if admitted (alg). Whether it was.
@@ -447,7 +458,10 @@ local function update_row(w, old, new, alg)
     end
   end
   pinned(w)
-  local st, session = w.st, w.session
+  local st, session, fk = w.st, w.session, w.fk
+  if fk then
+    fkey.removing(fk, old, new)
+  end
   databases.remove_keys(st, old)
   index.carry(st, old, new)
   local ok, err = pcall(databases.add_keys, st, new)
@@ -474,6 +488,10 @@ local function update_row(w, old, new, alg)
     rows[pos] = old
     st.maxid = saved_max
   end)
+  if fk then
+    fkey.added(fk, new, old)
+    fkey.actions(fk, old, new)
+  end
   return true
 end
 
@@ -949,6 +967,7 @@ local function run_insert(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
   w.targets = targets
+  w.fk = fkey.plan(session, schema, def, "insert")
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local trigs = trigger.of(session, schema, def)
   if trigs then
@@ -1181,13 +1200,14 @@ local function run_update(session, s, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
   w.gen = def.has_generated and planner.generated(session, def) or nil
+  local cids = {}
+  for i, a in ipairs(sets) do
+    cids[i] = a.cid
+  end
+  w.fk = fkey.plan(session, schema, def, "update", cids)
   local trigs = trigger.of(session, schema, def)
-  w.moving = trigs ~= nil
+  w.moving = trigs ~= nil or fkey.acts(w.fk)
   if trigs then
-    local cids = {}
-    for i, a in ipairs(sets) do
-      cids[i] = a.cid
-    end
     w.set_cids = cids
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
     replace_triggers(session, w, trigs, def)
@@ -1197,8 +1217,9 @@ end
 
 -- A DELETE's rows deleted one at a time, firing its triggers (delete.c
 -- sqlite3GenerateRowDelete): BEFORE, the row out (unless a trigger deleted it), AFTER.
-local function delete_rows(session, def, st, removed, before, after, ret, out)
+local function delete_rows(session, def, st, removed, before, after, ret, out, fk)
   local w = writer(session, def, st, nil)
+  w.fk = fk
   local n, hint = 0, 1
   for _, row in ipairs(removed) do
     local cur = trigger.current(session, row)
@@ -1229,6 +1250,9 @@ local function delete_rows(session, def, st, removed, before, after, ret, out)
     if pos then
       ---@cast cur table
       pinned(w)
+      if fk then
+        fkey.removing(fk, cur)
+      end
       hint = pos
       table.remove(rows, pos)
       databases.remove_keys(st, cur)
@@ -1245,12 +1269,53 @@ local function delete_rows(session, def, st, removed, before, after, ret, out)
       if ret then
         out[#out + 1] = ret.values(cur)
       end
+      if fk then
+        fkey.actions(fk, cur, nil)
+      end
       if after then
         fire(w, after, nil, cur)
       end
     end
   end
   return result(n, ret, out)
+end
+
+-- A foreign key's action on its child rows (fkey.actions): deleted (vals nil), or their
+-- key's columns set to vals (fkey.DEFAULT: the column's DEFAULT), written as a DELETE or
+-- an UPDATE OR ABORT of the child table writes them, its triggers firing.
+fkey.apply = function(session, l, rows, vals)
+  local schema, def = l.schema, l.cdef
+  local _, _, st = session.dbs:find(schema, def.name)
+  local trigs = trigger.of(session, schema, def)
+  if not vals then
+    local before, after = trigger.select(session, trigs, "delete", def)
+    local fk = fkey.plan(session, schema, def, "delete")
+    delete_rows(session, def, st, rows, before, after, nil, nil, fk)
+    return
+  end
+  local w = writer(session, def, st, "abort")
+  local sets, cids, v = {}, {}, { false } ---@type table, integer[], any[]
+  for j, cid in ipairs(l.ccids) do
+    sets[j], cids[j] = { cid = cid }, cid
+    local x = vals[j]
+    if x == fkey.DEFAULT then
+      x = default_of(session, def, cid)
+    end
+    v[j + 1] = x
+  end
+  local per = {}
+  for _, r in ipairs(rows) do
+    per[r] = v
+  end
+  w.sets, w.vals, w.updating, w.moving = sets, per, true, true
+  w.gen = def.has_generated and planner.generated(session, def) or nil
+  w.fk = fkey.plan(session, schema, def, "update", cids)
+  if trigs then
+    w.set_cids = cids
+    w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
+    replace_triggers(session, w, trigs, def)
+  end
+  each_row(w, rows, update_values, nil, nil)
 end
 
 local function run_delete(session, s, param)
@@ -1285,8 +1350,9 @@ local function run_delete(session, s, param)
   if #removed == 0 then
     return result(0, ret, out)
   end
-  if before or after then
-    return delete_rows(session, def, st, removed, before, after, ret, out)
+  local fk = fkey.plan(session, schema, def, "delete")
+  if before or after or fk then
+    return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   if st.pinned then
     E.raise("CONSTRAINT", "constraint failed") -- pinned(): a DELETE without triggers
@@ -1737,6 +1803,17 @@ local function run_drop_table(session, s)
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
+  -- A parent table's rows deleted first, its keys' actions run (fkey.c sqlite3FkDropTable;
+  -- not its triggers): the statement fails if that leaves children without one.
+  local fk = fkey.plan(session, schema, def, "delete", nil, true)
+  if fk and (fk.parent[1] or (session.fk_deferred or 0) > 0) then
+    local _, _, st = dbs:find(schema, def.name)
+    local rows = {}
+    for i, r in ipairs(st.rows) do
+      rows[i] = r
+    end
+    delete_rows(session, def, st, rows, nil, nil, nil, nil, fk)
+  end
   drop_triggers_of(session, schema, def) -- while TEMP ones still find it
   local undo_rows = dbs:drop_store(schema, def.name)
   local undo_catalog = d.catalog:remove_table(sc, def.name)
@@ -2002,6 +2079,10 @@ end
 -- The transaction ends: committed (on a failure everything is undone and the error
 -- raised: the transaction is over either way) or rolled back.
 local function finish(session, keep)
+  if keep then
+    fkey.check(session, false, true) -- the transaction stays open (vdbe.c sqlite3VdbeHalt)
+  end
+  session.fk_deferred, session.defer_fks = nil, nil
   local tx = session.tx
   local journal = session.journal
   session.tx, session.savepoints = nil, {}
@@ -2078,6 +2159,9 @@ function CONTROL.release(session, s)
   local i = savepoint(session, s.name)
   local sps = session.savepoints
   local starts = sps[i].starts
+  if starts then
+    fkey.check(session, false, true) -- before it ends, as COMMIT's
+  end
   for k = #sps, i, -1 do
     sps[k] = nil
   end
@@ -2174,12 +2258,39 @@ local function run_pragma(session, s)
     end
     return { names = { "recursive_triggers" }, rows = { { session.recursive_triggers and 1 or 0 } } }
   elseif name == "foreign_keys" then
+    -- For this session (pragma.c PragTyp_FLAG): a no-op within a transaction, as SQLite's.
     if s.value == nil then
-      return { names = { "foreign_keys" }, rows = { { 0 } } }
-    elseif on(s.value) then
-      E.raise("UNSUPPORTED", "foreign keys is not supported")
+      return { names = { "foreign_keys" }, rows = { { fkey.enabled(session) and 1 or 0 } } }
+    elseif session.journal.depth == 0 then
+      session.foreign_keys = on(s.value)
     end
     return { changes = 0 }
+  elseif name == "defer_foreign_keys" then
+    -- Every key deferred until the transaction ends (pragma.c, SQLITE_DeferFKs).
+    if s.value == nil then
+      return { names = { "defer_foreign_keys" }, rows = { { session.defer_fks and 1 or 0 } } }
+    end
+    session.defer_fks = on(s.value) or nil
+    return { changes = 0 }
+  elseif name == "foreign_key_list" then
+    if s.value == nil then
+      return fkey.list({})
+    end
+    local ok, _, def = pcall(dbs.find, dbs, s.schema, tostring(s.value))
+    if not ok then
+      if E.is(_) and not E.is(_, "ERROR") then
+        error(_, 0)
+      end
+      return fkey.list({})
+    end
+    return fkey.list(def)
+  elseif name == "foreign_key_check" then
+    local schema = s.schema and dbs:need_database(s.schema) or nil
+    if s.value ~= nil then
+      local sc, def = dbs:find(schema, tostring(s.value))
+      return fkey.check_rows(session, sc, { def })
+    end
+    return fkey.check_rows(session, schema or dbs.current, nil)
   elseif name == "table_info" or name == "table_xinfo" then
     -- pragma.c:1222: table_xinfo has the hidden columns too (generated: 2 VIRTUAL, 3
     -- STORED), table_info does not, numbering the others without them.
@@ -2365,6 +2476,7 @@ function M.run(session, s, param, cache)
     dbs:statement()
   end
   local mark = journal:mark()
+  session.fk_stmt = nil
   local ok, res = pcall(function()
     local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
     dbs:access(write or false)
@@ -2444,6 +2556,16 @@ function M.run(session, s, param, cache)
     end
     error("unknown statement " .. tostring(k))
   end)
+  if ok or (E.is(res) and res.resolve == "fail") then
+    -- Violations of immediate foreign keys left by the statement (vdbe.c OP_FkCheck),
+    -- what FAIL keeps too (vdbeaux.c sqlite3VdbeHalt); outside a transaction, of deferred
+    -- ones too.
+    local fok, ferr = pcall(fkey.check, session, true, autocommit)
+    if not fok then
+      ok, res = false, ferr --[[@as table]]
+    end
+  end
+  session.fk_stmt = nil
   -- A constraint failing under FAIL keeps the statement's earlier rows (insert.c OE_Fail).
   local keep = ok or (E.is(res) and res.resolve == "fail")
   if keep and autocommit then
@@ -2467,6 +2589,10 @@ function M.run(session, s, param, cache)
   end
   if autocommit then
     dbs:finish()
+    session.fk_deferred = nil
+    if k ~= "pragma" then
+      session.defer_fks = nil -- until a transaction ends (vdbeaux.c sqlite3VdbeHalt)
+    end
   end
   journal:release(mark)
   if not ok then
@@ -2481,7 +2607,11 @@ end
 ---Commit what the transaction changed (db:transaction's end); on a failure undo back to
 ---mark and read the files again.
 function M.commit(session, mark)
-  local ok, err = pcall(session.dbs.commit, session.dbs)
+  local ok, err = pcall(fkey.check, session, false, true)
+  session.fk_deferred, session.defer_fks = nil, nil
+  if ok then
+    ok, err = pcall(session.dbs.commit, session.dbs)
+  end
   if not ok then
     session.journal:rollback(mark)
     pcall(session.dbs.invalidate, session.dbs)

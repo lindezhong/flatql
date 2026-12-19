@@ -493,17 +493,17 @@ SELECT count(*) FROM flatql.index_columns WHERE index_name = 'tb2'
 # constraints: a row inserted is ADD CHECK; changed, the rows must pass it.
 onlyif flatql
 statement error
-INSERT INTO flatql.constraints VALUES ('main', 't2', 'small', 'c', 'bb < 5', NULL)
+INSERT INTO flatql.constraints (schema, tbl_name, name, type, sql, cid) VALUES ('main', 't2', 'small', 'c', 'bb < 5', NULL)
 ----
 CHECK constraint failed: small
 
 onlyif flatql
 statement ok
-INSERT INTO flatql.constraints VALUES ('main', 't2', 'small', 'c', 'bb < 100', NULL)
+INSERT INTO flatql.constraints (schema, tbl_name, name, type, sql, cid) VALUES ('main', 't2', 'small', 'c', 'bb < 100', NULL)
 
 onlyif flatql
 statement error
-INSERT INTO flatql.constraints VALUES ('main', 't2', 'SMALL', 'c', 'bb < 99', NULL)
+INSERT INTO flatql.constraints (schema, tbl_name, name, type, sql, cid) VALUES ('main', 't2', 'SMALL', 'c', 'bb < 99', NULL)
 ----
 constraint SMALL already exists
 
@@ -529,7 +529,7 @@ onlyif flatql
 statement error
 UPDATE flatql.constraints SET type = 'u' WHERE name = 'small'
 ----
-flatql.constraints: the type of a constraint is c (CHECK), not u
+flatql.constraints: the type of a constraint is c (CHECK) or f (FOREIGN KEY), not u
 
 onlyif flatql
 statement error
@@ -539,7 +539,7 @@ flatql.constraints: the CHECK bb < 100 has no column 7 of its table
 
 onlyif flatql
 statement error
-INSERT INTO flatql.constraints VALUES ('main', 'v', NULL, 'c', '1', NULL)
+INSERT INTO flatql.constraints (schema, tbl_name, name, type, sql, cid) VALUES ('main', 'v', NULL, 'c', '1', NULL)
 ----
 cannot edit constraints of view "v"
 

@@ -47,7 +47,8 @@ key-value store): it speaks SQL (SQLite's dialect) over text files.
 | `cache_size`: a bound on the memory tables take, the least recently used let go | 3c |
 | Generated columns (`AS (expr) [STORED]`), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 |
 | Triggers (`BEFORE` / `AFTER`, `INSTEAD OF` on views, `WHEN`, `RAISE`) | 0.6.0 |
-| Foreign keys, table-valued functions (`json_each`, `generate_series`) | 0.6.0 (planned) |
+| Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
+| Table-valued functions (`json_each`, `generate_series`) | 0.6.0 (planned) |
 
 ## Requirements
 

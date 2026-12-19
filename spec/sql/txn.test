@@ -370,10 +370,18 @@ pragma busy_timeout
 ----
 50
 
+# flatql checks foreign keys unless told not to; SQLite does not.
+skipif flatql
 query
 pragma foreign_keys
 ----
 0
+
+onlyif flatql
+query
+pragma foreign_keys
+----
+1
 
 statement ok
 pragma foreign_keys = off
@@ -385,12 +393,6 @@ query
 pragma isolation_level
 ----
 'repeatable_read'
-
-onlyif flatql
-statement error
-pragma foreign_keys = on
-----
-foreign keys is not supported
 
 onlyif flatql
 statement error

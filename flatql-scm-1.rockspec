@@ -61,6 +61,7 @@ build = {
     ["flatql.error"] = "lua/flatql/error.lua",
     ["flatql.extension"] = "lua/flatql/extension.lua",
     ["flatql.executor"] = "lua/flatql/executor.lua",
+    ["flatql.fkey"] = "lua/flatql/fkey.lua",
     ["flatql.formats.csv"] = "lua/flatql/formats/csv/init.lua",
     ["flatql.formats.json"] = "lua/flatql/formats/json/init.lua",
     ["flatql.formats.jsonc"] = "lua/flatql/formats/jsonc/init.lua",

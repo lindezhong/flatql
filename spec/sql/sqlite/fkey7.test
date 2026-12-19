@@ -1,0 +1,101 @@
+# Imported once from SQLite 3.54.1, test/fkey7.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 2, do_tblsread_test 4, do_test 1, proc 2).
+
+statement ok
+PRAGMA foreign_keys = 1
+
+statement ok
+CREATE TABLE s1(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE par(a, b REFERENCES s1, c UNIQUE, PRIMARY KEY(a))
+
+statement ok
+CREATE TABLE c1(a, b REFERENCES par)
+
+statement ok
+CREATE TABLE c2(a, b REFERENCES par)
+
+statement ok
+CREATE TABLE c3(a, b REFERENCES par(c))
+
+statement ok
+CREATE TABLE pX(x PRIMARY KEY)
+
+statement ok
+CREATE TABLE cX(a INTEGER PRIMARY KEY, b REFERENCES pX)
+
+statement error
+INSERT INTO cX VALUES(11, zeroblob(40))
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE p4 (id INTEGER NOT NULL PRIMARY KEY)
+
+statement ok
+INSERT INTO p4 VALUES(1), (2), (3)
+
+statement ok
+CREATE TABLE c4(x INTEGER REFERENCES p4(id) DEFERRABLE INITIALLY DEFERRED)
+
+statement ok
+CREATE INDEX c4_x ON c4(x)
+
+statement ok
+INSERT INTO c4 VALUES(1), (2), (3)
+
+# ANALYZE: not supported
+skipif flatql
+statement ok
+ANALYZE
+
+statement ok
+INSERT INTO p4(id) VALUES(4)
+
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE parent(
+    p PRIMARY KEY
+  )
+
+statement ok
+CREATE TABLE child(
+    c UNIQUE REFERENCES parent(p)
+  )
+
+statement error
+INSERT OR FAIL INTO child VALUES(123), (123)
+----
+FOREIGN KEY constraint failed
+
+query rowsort
+SELECT * FROM child
+----
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+statement ok
+INSERT INTO parent VALUES(123)
+
+statement error
+INSERT OR FAIL INTO child VALUES(123), (123)
+----
+UNIQUE constraint failed: child.c
+
+query rowsort
+SELECT * FROM child
+----
+123
+
+query rowsort
+PRAGMA foreign_key_check
+----

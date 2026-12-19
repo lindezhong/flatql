@@ -115,11 +115,19 @@ end
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
 ---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,
----  cache_size }
+---  cache_size, foreign_keys }
 ---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
   opts = opts or {}
+  local fks = nil ---@type boolean?
+  if opts.foreign_keys ~= nil then
+    local f = require("flatql.fkey").flag(opts.foreign_keys)
+    if not f then
+      return nil, E.new("MISUSE", "foreign_keys takes a boolean")
+    end
+    fks = f == "1"
+  end
   -- The file system backend, opened when first needed (by a :memory: handle: when it
   -- attaches a database or loads an extension).
   local the_fs
@@ -171,6 +179,7 @@ function M.open(path, opts)
     clock = opts.clock,
     closed = false,
     on_event = opts.on_event, -- notices (design 16.4): opts.on_event, else db:events()
+    foreign_keys = fks, -- the session's, over the database's setting (fkey.enabled)
     events_queue = {},
   }, DB)
   upgrade_declared(db)

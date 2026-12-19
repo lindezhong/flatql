@@ -19,6 +19,7 @@ directory made at the first write.
 | `busy_timeout` | milliseconds to wait for another process's commit before `BUSY` (default 0) |
 | `cache_size` | KiB of tables to keep in memory, estimated (0, the default: no limit; [Performance](performance-and-limits.md#memory-and-cache_size)); also `PRAGMA cache_size` |
 | `isolation_level` | `"read_committed"`, `"repeatable_read"` or `"serializable"`, over the database's own default (`repeatable_read` unless `.flatql/settings.json` says otherwise; see [Transactions and concurrency](transactions-and-concurrency.md#choosing-the-level)) |
+| `foreign_keys` | `false`: do not check [foreign keys](sql.md#foreign-keys), `true`: check them, over the database's setting (on unless `.flatql/settings.json` says `foreign_keys` off); also `PRAGMA foreign_keys` |
 | `fs` | force a file system backend: `"ffi"`, `"lfs"` or `"stdlib"` (for tests); or an fs table as `require("flatql.fs").open()` returns, to wrap one |
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
@@ -136,8 +137,11 @@ results returned; when it raises, every change it made is undone and the error r
 again. A transaction inside another, or inside SQL's `BEGIN`, is a savepoint: undoing it
 keeps the outer one's changes; `COMMIT` and `ROLLBACK` in `fn` fail. `opts.retry` runs
 `fn` again when it fails with `BUSY_SNAPSHOT` (another process changed a file it read), at
-most that many times. Its changes reach the files when the outermost transaction returns
-([Transactions and concurrency](transactions-and-concurrency.md)).
+most that many times. The outermost one fails, undone, while a deferred foreign key has
+child rows without a parent ([Transactions and
+concurrency](transactions-and-concurrency.md#deferred-foreign-keys)). Its changes reach
+the files when the outermost transaction returns ([Transactions and
+concurrency](transactions-and-concurrency.md)).
 
 ## Databases
 

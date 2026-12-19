@@ -1,0 +1,344 @@
+# Imported once from SQLite 3.54.1, test/fkey1.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (database_may_be_corrupt 1, do_test 2, proc 1).
+
+statement ok
+CREATE TABLE t1(
+      a INTEGER PRIMARY KEY,
+      b INTEGER
+           REFERENCES t1 ON DELETE CASCADE
+           REFERENCES t2,
+      c TEXT,
+      FOREIGN KEY (b,c) REFERENCES t2(x,y) ON UPDATE CASCADE
+    )
+
+statement ok
+CREATE TABLE t2(
+      x INTEGER PRIMARY KEY,
+      y TEXT
+    )
+
+statement ok
+CREATE TABLE t3(
+      a INTEGER REFERENCES t2,
+      b INTEGER REFERENCES t1,
+      FOREIGN KEY (a,b) REFERENCES t2(x,y)
+    )
+
+statement ok
+CREATE TABLE t4(a integer primary key)
+
+statement ok
+CREATE TABLE t5(x references t4)
+
+statement ok
+CREATE TABLE t6(x references t4)
+
+statement ok
+CREATE TABLE t7(x references t4)
+
+statement ok
+CREATE TABLE t8(x references t4)
+
+statement ok
+CREATE TABLE t9(x references t4)
+
+statement ok
+CREATE TABLE t10(x references t4)
+
+statement ok
+DROP TABLE t7
+
+statement ok
+DROP TABLE t9
+
+statement ok
+DROP TABLE t5
+
+statement ok
+DROP TABLE t8
+
+statement ok
+DROP TABLE t6
+
+statement ok
+DROP TABLE t10
+
+statement ok
+CREATE TABLE t5(a PRIMARY KEY, b, c)
+
+statement ok
+CREATE TABLE t6(
+      d REFERENCES t5,
+      e REFERENCES t5(c)
+    )
+
+query rowsort
+PRAGMA foreign_key_list(t6)
+----
+0,0,'t5','e','c','NO ACTION','NO ACTION','NONE'
+1,0,'t5','d',NULL,'NO ACTION','NO ACTION','NONE'
+
+statement ok
+CREATE TABLE t7(d, e, f,
+      FOREIGN KEY (d, e) REFERENCES t5(a, b)
+    )
+
+query rowsort
+PRAGMA foreign_key_list(t7)
+----
+0,0,'t5','d','a','NO ACTION','NO ACTION','NONE'
+0,1,'t5','e','b','NO ACTION','NO ACTION','NONE'
+
+statement ok
+CREATE TABLE t8(d, e, f,
+      FOREIGN KEY (d, e) REFERENCES t5 ON DELETE CASCADE ON UPDATE SET NULL
+    )
+
+query rowsort
+PRAGMA foreign_key_list(t8)
+----
+0,0,'t5','d',NULL,'SET NULL','CASCADE','NONE'
+0,1,'t5','e',NULL,'SET NULL','CASCADE','NONE'
+
+statement ok
+CREATE TABLE t9(d, e, f,
+      FOREIGN KEY (d, e) REFERENCES t5 ON DELETE CASCADE ON UPDATE SET DEFAULT
+    )
+
+query rowsort
+PRAGMA foreign_key_list(t9)
+----
+0,0,'t5','d',NULL,'SET DEFAULT','CASCADE','NONE'
+0,1,'t5','e',NULL,'SET DEFAULT','CASCADE','NONE'
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE "xx1"("xx2" TEXT PRIMARY KEY, "xx3" TEXT)
+
+statement ok
+INSERT INTO "xx1"("xx2","xx3") VALUES('abc','def')
+
+statement ok
+CREATE TABLE "xx4"("xx5" TEXT REFERENCES "xx1" ON DELETE CASCADE)
+
+statement ok
+INSERT INTO "xx4"("xx5") VALUES('abc')
+
+statement ok
+INSERT INTO "xx1"("xx2","xx3") VALUES('uvw','xyz')
+
+query rowsort
+SELECT 1, "xx5" FROM "xx4"
+----
+1,'abc'
+
+statement ok
+DELETE FROM "xx1"
+
+query rowsort
+SELECT 2, "xx5" FROM "xx4"
+----
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE """1"("""2" TEXT PRIMARY KEY, """3" TEXT)
+
+statement ok
+INSERT INTO """1"("""2","""3") VALUES('abc','def')
+
+statement ok
+CREATE TABLE """4"("""5" TEXT REFERENCES """1" ON DELETE CASCADE)
+
+statement ok
+INSERT INTO """4"("""5") VALUES('abc')
+
+statement ok
+INSERT INTO """1"("""2","""3") VALUES('uvw','xyz')
+
+query rowsort
+SELECT 1, """5" FROM """4"
+----
+1,'abc'
+
+statement ok
+DELETE FROM """1"
+
+query rowsort
+SELECT 2, """5" FROM """4"
+----
+
+query rowsort
+PRAGMA table_info="""1"
+----
+0,'"2','TEXT',0,NULL,1
+1,'"3','TEXT',0,NULL,0
+
+statement ok
+CREATE TABLE t11(
+    x INTEGER PRIMARY KEY, 
+    parent REFERENCES t11 ON DELETE CASCADE
+  )
+
+statement ok
+INSERT INTO t11 VALUES (1, NULL), (2, 1), (3, 2)
+
+statement error
+INSERT OR REPLACE INTO t11 VALUES (2, 3)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE Foo (
+    Id INTEGER PRIMARY KEY, 
+    ParentId INTEGER REFERENCES Foo(Id) ON DELETE CASCADE, C1
+  )
+
+statement ok
+INSERT OR REPLACE INTO Foo(Id, ParentId, C1) VALUES (1, null, 'A')
+
+statement ok
+INSERT OR REPLACE INTO Foo(Id, ParentId, C1) VALUES (2, 1, 'A-2-1')
+
+statement ok
+INSERT OR REPLACE INTO Foo(Id, ParentId, C1) VALUES (3, 2, 'A-3-2')
+
+statement ok
+INSERT OR REPLACE INTO Foo(Id, ParentId, C1) VALUES (4, 3, 'A-4-3')
+
+statement error
+INSERT OR REPLACE INTO Foo(Id, ParentId, C1) VALUES (2, 3, 'A-2-3')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE p1(x, y)
+
+statement ok
+CREATE UNIQUE INDEX p1x ON p1(x) WHERE y<2
+
+statement ok
+INSERT INTO p1 VALUES(1, 1)
+
+statement ok
+CREATE TABLE c1(a REFERENCES p1(x))
+
+statement error
+INSERT INTO c1 VALUES(1)
+----
+foreign key mismatch - "c1" referencing "p1"
+
+statement ok
+CREATE UNIQUE INDEX p1x2 ON p1(x)
+
+statement ok
+INSERT INTO c1 VALUES(1)
+
+reset
+statement ok
+PRAGMA foreign_keys=OFF
+
+statement ok
+CREATE TABLE t1(a,b,c,FOREIGN KEY(a,a,a,a,a,a,a,a,a,a,a,a,a,a) REFERENCES t0)
+
+statement ok
+INSERT INTO t1 VALUES(1,2,3)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'t1',1,'t0',0
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE t1(a,b,c AS(1),d, FOREIGN KEY(c,d,b,a,b,d,b,c) REFERENCES t0)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+reset
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+statement ok
+PRAGMA foreign_keys = ON
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement error
+CREATE TABLE sqlite_stat1 (tbl INTEGER PRIMARY KEY DESC, idx UNIQUE DEFAULT NULL) WITHOUT ROWID
+----
+object name reserved for internal use: sqlite_stat1
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=OFF
+
+statement ok
+CREATE TABLE sqlsim4(stat PRIMARY KEY)
+
+statement ok
+CREATE TABLE t1(sqlsim7 REFERENCES sqlite_stat1 ON DELETE CASCADE)
+
+statement ok
+DROP table "sqlsim4"
+
+reset
+statement ok
+CREATE TABLE t1(a REFERENCES sqlite_stat1 ON DELETE CASCADE)
+
+statement ok
+CREATE TABLE t2(a TEXT PRIMARY KEY)
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=ON
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement error
+CREATE TABLE sqlite_stat1(tbl INTEGER PRIMARY KEY DESC, idx UNIQUE DEFAULT NULL) WITHOUT ROWID
+----
+object name reserved for internal use: sqlite_stat1
+
+# sqlite_master: flatql has none
+skipif flatql
+statement error
+UPDATE sqlite_schema SET name='sqlite_autoindex_sqlite_stat1_1' WHERE name='sqlite_autoindex_sqlite_stat1_2'
+----
+table sqlite_master may not be modified
+
+# PRAGMA writable_schema: not supported
+skipif flatql
+statement ok
+PRAGMA writable_schema=RESET
+
+statement ok
+REINDEX
+
+reset
+statement ok
+PRAGMA foreign_keys = ON
+
+statement ok
+CREATE TABLE """1"("""2", """3" PRIMARY KEY)
+
+statement ok
+CREATE TABLE """4"("""5" REFERENCES """1" ON DELETE RESTRICT)
+
+statement ok
+DELETE FROM """1"

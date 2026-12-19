@@ -28,7 +28,7 @@ the same commit as the data files.
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
-| `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK), `sql` (the expression's text), `cid` (the column a column's CHECK is written on, NULL for a table's: `DROP COLUMN` drops it), in the order declared |
+| `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK, `f`: [foreign key](sql.md#foreign-keys)), `sql` (a CHECK's expression's text), `cid` (the column a column's CHECK or `REFERENCES` is written on, NULL for a table's: `DROP COLUMN` drops it); a foreign key's `columns` (a JSON array of the table's column names), `ref_table` (the parent, of the same database), `ref_columns` (its columns, a JSON array; NULL: its PRIMARY KEY), `on_delete` and `on_update` (`set null`, `set default`, `cascade`, `restrict`; NULL: no action), `deferred` (`DEFERRABLE INITIALLY DEFERRED`); in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
@@ -45,16 +45,21 @@ extension or an index is of an extension's index type (`the type of index at is 
 ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is. `columns.generated`
 and `generated_kind` came in 0.6.0 the same way: 0.5.1 refuses a database with a
 generated column. A trigger is a row of `tables` of type `trigger` (0.6.0): 0.5.1 refuses a
-database that has one (`the type of tr is trigger: table or view`).
+database that has one (`the type of tr is trigger: table or view`). A foreign key's columns
+of `constraints` came in 0.6.0 too: 0.5.1 refuses a database with one (`the data has a
+column "columns" the table constraints does not declare`), and the `foreign_keys` setting
+(`unknown setting foreign_keys`).
 
 ### `flatql.settings`
 
-Two settings: `isolation_level`, the database's default isolation level
+Three settings: `isolation_level`, the database's default isolation level
 (`read_committed`, `repeatable_read` or `serializable`; see [Transactions and
-concurrency](transactions-and-concurrency.md#choosing-the-level)), and `backup_keep`, how
+concurrency](transactions-and-concurrency.md#choosing-the-level)), `backup_keep`, how
 many backups of upgrades to keep per extension (default 3; 0: none; see
-[Extensions](extensions.md#backups)). `PRAGMA isolation_level = serializable` writes one,
-or edit `.flatql/settings.json`:
+[Extensions](extensions.md#backups)), and `foreign_keys`, whether a session that opens it
+checks [foreign keys](sql.md#foreign-keys) unless it says (`on`, the default, or `off`;
+the main database's counts). `PRAGMA isolation_level = serializable` writes one, or edit
+`.flatql/settings.json`:
 
 ```json
 [
@@ -109,7 +114,7 @@ transaction, data files included:
 | `indexes`: a PRIMARY KEY's or UNIQUE's `on_conflict` | `ON CONFLICT` changed |
 | `indexes`: a row deleted | `DROP INDEX` |
 | `index_columns`: a `CREATE INDEX`'s `cid` (`name` follows), `desc`, `coll`, `expr` | the index made again |
-| `constraints`: a row inserted, deleted, changed | `ADD CHECK` (the rows must pass), `DROP CONSTRAINT` |
+| `constraints`: a row inserted, deleted, changed | `ADD CHECK` (the rows must pass), `DROP CONSTRAINT`; a foreign key's row is taken as written (`PRAGMA foreign_key_check` finds the rows it leaves without a parent) |
 
 ```sql
 UPDATE flatql.columns SET type = 'INTEGER' WHERE tbl_name = 'notes' AND name = 'votes';

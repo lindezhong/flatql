@@ -38,6 +38,24 @@ on. `db:close()` rolls back a transaction still open.
 writes; under the other levels they change nothing. `BEGIN ISOLATION LEVEL ...` sets the
 transaction's isolation level.
 
+### Deferred foreign keys
+
+A [foreign key](sql.md#foreign-keys) declared `DEFERRABLE INITIALLY DEFERRED` (or every
+one, after `PRAGMA defer_foreign_keys = on`, until the transaction ends) is checked when
+the transaction commits, not when a statement ends: the transaction may write a child row
+before its parent. While a child row has no parent, `COMMIT` (and the `RELEASE` that would
+commit) fails with `FOREIGN KEY constraint failed` and the transaction stays open, to be
+mended or rolled back, as in SQLite; `db:transaction(fn)` fails and undoes `fn`'s changes.
+`ROLLBACK TO` forgets the violations made after its savepoint. Outside a transaction a
+statement is checked when it ends.
+
+```sql
+BEGIN;
+INSERT INTO order_lines VALUES (1, 'pen');  -- its order comes next
+INSERT INTO orders VALUES (1, 'ana');
+COMMIT;
+```
+
 ### Savepoints
 
 `SAVEPOINT name` marks a point in a transaction, `ROLLBACK TO name` undoes what was done

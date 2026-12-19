@@ -1,0 +1,360 @@
+# Imported once from SQLite 3.54.1, test/fkey6.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 7, if 1).
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE t1(x INTEGER PRIMARY KEY)
+
+statement ok
+CREATE TABLE t2(y INTEGER PRIMARY KEY,
+          z INTEGER REFERENCES t1(x) DEFERRABLE INITIALLY DEFERRED)
+
+statement ok
+CREATE INDEX t2z ON t2(z)
+
+statement ok
+CREATE TABLE t3(u INTEGER PRIMARY KEY, v INTEGER REFERENCES t1(x))
+
+statement ok
+CREATE INDEX t3v ON t3(v)
+
+statement ok
+INSERT INTO t1 VALUES(1),(2),(3),(4),(5)
+
+statement ok
+INSERT INTO t2 VALUES(1,1),(2,2)
+
+statement ok
+INSERT INTO t3 VALUES(3,3),(4,4)
+
+statement error
+DELETE FROM t1 WHERE x=2
+----
+FOREIGN KEY constraint failed
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM t1 WHERE x=1
+
+statement ok
+ROLLBACK
+
+statement ok
+PRAGMA defer_foreign_keys=ON
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM t1 WHERE x=3
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+1
+
+statement ok
+ROLLBACK
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys=ON
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+1
+
+statement ok
+COMMIT
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+BEGIN
+
+statement error
+DELETE FROM t1 WHERE x=3
+----
+FOREIGN KEY constraint failed
+
+statement ok
+ROLLBACK
+
+statement error
+COMMIT
+----
+cannot commit - no transaction is active
+
+statement ok
+CREATE TABLE p1(a PRIMARY KEY)
+
+statement ok
+INSERT INTO p1 VALUES('one'), ('two')
+
+statement ok
+CREATE TABLE c1(x REFERENCES p1)
+
+statement ok
+INSERT INTO c1 VALUES('two'), ('one')
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+DELETE FROM p1
+
+statement ok
+ROLLBACK
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+DROP TABLE p1
+
+# PRAGMA vdbe_trace: not supported
+skipif flatql
+statement ok
+PRAGMA vdbe_trace = 0
+
+statement ok
+ROLLBACK
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+DELETE FROM p1
+
+statement ok
+DROP TABLE c1
+
+statement ok
+COMMIT
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+DROP TABLE p1
+
+statement ok
+CREATE TABLE p1(a PRIMARY KEY)
+
+statement ok
+INSERT INTO p1 VALUES('one'), ('two')
+
+statement ok
+CREATE TABLE c1(x REFERENCES p1)
+
+statement ok
+INSERT INTO c1 VALUES('two'), ('one')
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+INSERT INTO c1 VALUES('three')
+
+statement ok
+DROP TABLE c1
+
+statement ok
+COMMIT
+
+query rowsort
+PRAGMA defer_foreign_keys
+----
+0
+
+statement ok
+CREATE TABLE p2(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE c2(x, y REFERENCES p2 ON DELETE RESTRICT ON UPDATE RESTRICT)
+
+statement ok
+INSERT INTO p2 VALUES(1, 'one')
+
+statement ok
+INSERT INTO p2 VALUES(2, 'two')
+
+statement ok
+INSERT INTO c2 VALUES('i', 1)
+
+statement ok
+BEGIN
+
+statement error
+UPDATE p2 SET a=a-1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+COMMIT
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+UPDATE p2 SET a=a-1
+
+statement ok
+COMMIT
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+UPDATE p2 SET a=a-1
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+ROLLBACK
+
+statement ok
+CREATE TRIGGER p2t AFTER DELETE ON p2 BEGIN
+    INSERT INTO p2 VALUES(old.a, 'deleted!');
+  END
+
+statement ok
+BEGIN
+
+statement error
+DELETE FROM p2 WHERE a=1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+COMMIT
+
+statement ok
+BEGIN
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+DELETE FROM p2 WHERE a=1
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM p2
+----
+0,'one'
+1,'deleted!'
+
+reset
+statement ok
+CREATE TABLE p1(a INTEGER PRIMARY KEY, b UNIQUE)
+
+statement ok
+CREATE TABLE c1(x REFERENCES p1(b))
+
+statement ok
+INSERT INTO p1 VALUES(1, 'one'), (2, 'two'), (3, 'three')
+
+statement ok
+INSERT INTO c1 VALUES('two')
+
+statement ok
+PRAGMA foreign_keys = 1
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM p1 WHERE a=2
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = 1
+
+statement ok
+CREATE TABLE p1(a INTEGER PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE c1(x REFERENCES p1 DEFERRABLE INITIALLY DEFERRED)
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO c1 VALUES(123)
+
+statement ok
+PRAGMA defer_foreign_keys = 1
+
+statement ok
+INSERT INTO p1 VALUES(123, 'one two three')
+
+statement ok
+COMMIT

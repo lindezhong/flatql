@@ -1,0 +1,239 @@
+# Imported once from SQLite 3.54.1, test/fkey3.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (none).
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE t1(x INTEGER PRIMARY KEY)
+
+statement ok
+INSERT INTO t1 VALUES(100)
+
+statement ok
+INSERT INTO t1 VALUES(101)
+
+statement ok
+CREATE TABLE t2(y INTEGER REFERENCES t1 (x))
+
+statement ok
+INSERT INTO t2 VALUES(100)
+
+statement ok
+INSERT INTO t2 VALUES(101)
+
+query rowsort
+SELECT 1, x FROM t1
+----
+1,100
+1,101
+
+query rowsort
+SELECT 2, y FROM t2
+----
+2,100
+2,101
+
+statement error
+DELETE FROM t1 WHERE x=100
+----
+FOREIGN KEY constraint failed
+
+statement error
+DROP TABLE t1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DROP TABLE t2
+
+statement ok
+DROP TABLE t1
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE t1(x INTEGER PRIMARY KEY)
+
+statement ok
+INSERT INTO t1 VALUES(100)
+
+statement ok
+INSERT INTO t1 VALUES(101)
+
+statement ok
+CREATE TABLE t2(y INTEGER PRIMARY KEY REFERENCES t1 (x) ON UPDATE SET NULL)
+
+statement ok
+INSERT INTO t2 VALUES(100)
+
+statement ok
+INSERT INTO t2 VALUES(101)
+
+query rowsort
+SELECT 1, x FROM t1
+----
+1,100
+1,101
+
+query rowsort
+SELECT 2, y FROM t2
+----
+2,100
+2,101
+
+statement ok
+CREATE TABLE t3(a, b, c, d, 
+    UNIQUE(a, b),
+    FOREIGN KEY(c, d) REFERENCES t3(a, b)
+  )
+
+statement ok
+INSERT INTO t3 VALUES(1, 2, 1, 2)
+
+statement error
+INSERT INTO t3 VALUES(NULL, 2, 5, 2)
+----
+FOREIGN KEY constraint failed
+
+statement error
+INSERT INTO t3 VALUES(NULL, 3, 5, 2)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE t4(a UNIQUE, b REFERENCES t4(a))
+
+statement error
+INSERT INTO t4 VALUES(NULL, 1)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE t5(a INTEGER PRIMARY KEY, b REFERENCES t5(a))
+
+statement ok
+INSERT INTO t5 VALUES(NULL, 1)
+
+statement error
+INSERT INTO t5 VALUES(NULL, 3)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE t6(a INTEGER PRIMARY KEY, b, c, d,
+    FOREIGN KEY(c, d) REFERENCES t6(a, b)
+  )
+
+statement ok
+CREATE UNIQUE INDEX t6i ON t6(b, a)
+
+statement ok
+INSERT INTO t6 VALUES(NULL, 'a', 1, 'a')
+
+statement ok
+INSERT INTO t6 VALUES(2, 'a', 2, 'a')
+
+statement ok
+INSERT INTO t6 VALUES(NULL, 'a', 1, 'a')
+
+statement ok
+INSERT INTO t6 VALUES(5, 'a', 2, 'a')
+
+statement error
+INSERT INTO t6 VALUES(NULL, 'a', 65, 'a')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t6 VALUES(100, 'one', 100, 'one')
+
+statement ok
+DELETE FROM t6 WHERE a = 100
+
+statement ok
+INSERT INTO t6 VALUES(100, 'one', 100, 'one')
+
+statement ok
+UPDATE t6 SET c = 1, d = 'a' WHERE a = 100
+
+statement ok
+DELETE FROM t6 WHERE a = 100
+
+statement ok
+CREATE TABLE t7(a, b, c, d INTEGER PRIMARY KEY,
+    FOREIGN KEY(c, d) REFERENCES t7(a, b)
+  )
+
+statement ok
+CREATE UNIQUE INDEX t7i ON t7(a, b)
+
+statement ok
+INSERT INTO t7 VALUES('x', 1, 'x', NULL)
+
+statement ok
+INSERT INTO t7 VALUES('x', 2, 'x', 2)
+
+statement error
+INSERT INTO t7 VALUES('x', 450, 'x', NULL)
+----
+FOREIGN KEY constraint failed
+
+statement error
+INSERT INTO t7 VALUES('x', 450, 'x', 451)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE t8(a, b, c, d, e, FOREIGN KEY(c, d) REFERENCES t8(a, b))
+
+statement ok
+CREATE UNIQUE INDEX t8i1 ON t8(a, b)
+
+statement ok
+CREATE UNIQUE INDEX t8i2 ON t8(c)
+
+statement ok
+INSERT INTO t8 VALUES(1, 1, 1, 1, 1)
+
+statement error
+UPDATE t8 SET d = 2
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE t8 SET d = 1
+
+statement ok
+UPDATE t8 SET e = 2
+
+statement ok
+CREATE TABLE TestTable (
+    id INTEGER PRIMARY KEY,
+    name text,
+    source_id integer not null,
+    parent_id integer,
+    foreign key(source_id, parent_id) references TestTable(source_id, id)
+  )
+
+statement ok
+CREATE UNIQUE INDEX testindex on TestTable(source_id, id)
+
+statement ok
+PRAGMA foreign_keys=1
+
+statement ok
+INSERT INTO TestTable VALUES (1, 'parent', 1, null)
+
+statement ok
+INSERT INTO TestTable VALUES (2, 'child', 1, 1)
+
+statement error
+UPDATE TestTable SET parent_id=1000 where id=2
+----
+FOREIGN KEY constraint failed

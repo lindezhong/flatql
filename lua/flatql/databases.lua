@@ -520,7 +520,12 @@ function M.validate(self, sql)
   for _, row in ipairs(r.settings) do
     local check = catalog.SETTINGS[row[1]]
     if not check then
-      fail("settings", row, "unknown setting %s (isolation_level, backup_keep)", tostring(row[1]))
+      fail(
+        "settings",
+        row,
+        "unknown setting %s (isolation_level, backup_keep, foreign_keys)",
+        tostring(row[1])
+      )
     elseif not check(row[2]) then
       fail("settings", row, "%s cannot be %s", row[1], tostring(row[2]))
     end
@@ -566,16 +571,61 @@ function M.validate(self, sql)
     end
     ids[id] = true
   end
+  local ACTIONS = { ["set null"] = true, ["set default"] = true, cascade = true, restrict = true }
   for _, row in ipairs(r.constraints) do
-    if row[4] ~= "c" then
-      fail("constraints", row, "the type of a constraint is c (CHECK), not %s", tostring(row[4]))
+    if row[4] == "f" then
+      local t = tables[row[1] .. "\0" .. lower(row[2])]
+      local cols = catalog.names_of(row[7])
+      local have = {}
+      for _, n in pairs(t.names) do
+        have[lower(n)] = true
+      end
+      for _, n in ipairs(cols or {}) do
+        if not have[lower(n)] then
+          fail("constraints", row, "the FOREIGN KEY of %s names no column %s of it", row[2], n)
+        end
+      end
+      local refs = row[9]
+      local ref_cols = refs ~= nil and refs ~= NULL and catalog.names_of(refs)
+      if not cols then
+        fail("constraints", row, "the columns of a FOREIGN KEY of %s are no JSON list", row[2])
+      elseif type(row[8]) ~= "string" then
+        fail("constraints", row, "a FOREIGN KEY of %s needs its ref_table", row[2])
+      elseif refs ~= nil and refs ~= NULL and (not ref_cols or #ref_cols ~= #cols) then
+        fail("constraints", row, "the ref_columns of a FOREIGN KEY of %s do not fit", row[2])
+      end
+      for k = 10, 11 do
+        local v = row[k]
+        if v ~= nil and v ~= NULL and not ACTIONS[v] then
+          fail("constraints", row, "%s is no FOREIGN KEY action", tostring(v))
+        end
+      end
+      if row[12] ~= nil and row[12] ~= NULL and type(row[12]) ~= "boolean" then
+        fail("constraints", row, "deferred of a FOREIGN KEY of %s is no boolean", row[2])
+      end
+    elseif row[4] ~= "c" then
+      fail(
+        "constraints",
+        row,
+        "the type of a constraint is c (CHECK) or f (FOREIGN KEY), not %s",
+        tostring(row[4])
+      )
     elseif row[5] == NULL or not pcall(parser.parse, "SELECT " .. tostring(row[5])) then
       fail("constraints", row, "the CHECK %s of %s does not parse", tostring(row[5]), row[2])
     end
     local t = tables[row[1] .. "\0" .. lower(row[2])]
     local cid = row[6]
     if cid ~= nil and cid ~= NULL and (type(cid) ~= "number" or cid < 0 or cid >= #t.cids) then
-      fail("constraints", row, "the CHECK %s has no column %s of its table", row[5], tostring(cid))
+      if row[4] == "c" then
+        fail(
+          "constraints",
+          row,
+          "the CHECK %s has no column %s of its table",
+          row[5],
+          tostring(cid)
+        )
+      end
+      fail("constraints", row, "a FOREIGN KEY of %s has no column %s", row[2], tostring(cid))
     end
   end
 end

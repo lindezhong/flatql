@@ -106,27 +106,19 @@ reset
 statement ok
 CREATE TABLE p1(a PRIMARY KEY, b UNIQUE)
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE c1(x, y, z REFERENCES p1(c))
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE c2(x, y, z, w REFERENCES p1(b))
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 ALTER TABLE c1 DROP COLUMN z
 
-# the table c2 above (foreign keys: not supported)
-skipif flatql
 statement ok
 ALTER TABLE c2 DROP COLUMN z
 
-# the table c1 above (foreign keys: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_schema WHERE name IN ('c1', 'c2')
@@ -137,8 +129,6 @@ SELECT sql FROM sqlite_schema WHERE name IN ('c1', 'c2')
 statement ok
 CREATE VIEW v1 AS SELECT d, e FROM p1
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN x;
 ----
@@ -150,41 +140,29 @@ DROP VIEW v1
 statement ok
 CREATE VIEW v1 AS SELECT x, y FROM c1
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN x;
 ----
 error in view v1 after drop column: no such column: x
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
   INSERT INTO p1 VALUES(new.y, new.xyz);
 END
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN y;
 ----
 error in trigger tr: no such column: new.xyz
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 DROP TRIGGER tr
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 CREATE TRIGGER tr AFTER INSERT ON c1 BEGIN
   INSERT INTO p1 VALUES(new.y, new.z);
 END
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement error
 ALTER TABLE c1 DROP COLUMN y;
 ----

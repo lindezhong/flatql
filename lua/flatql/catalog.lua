@@ -61,14 +61,21 @@ M.SYSTEM = {
     { "coll", "TEXT" },
     { "expr", "TEXT", omit = true }, -- an expression's text
   },
-  -- PostgreSQL's pg_constraint: CHECK constraints (type 'c'), in their declaration's order.
+  -- PostgreSQL's pg_constraint: CHECK constraints (type 'c') and FOREIGN KEYs (type 'f'),
+  -- in their declaration's order.
   constraints = {
     { "schema", "TEXT" },
     { "tbl_name", "TEXT" },
     { "name", "TEXT" }, -- CONSTRAINT name, NULL without one
-    { "type", "TEXT" }, -- c (CHECK)
-    { "sql", "TEXT" }, -- the expression's text
-    { "cid", "INTEGER", omit = true }, -- a column CHECK's column (NULL: a table's)
+    { "type", "TEXT" }, -- c (CHECK), f (FOREIGN KEY)
+    { "sql", "TEXT" }, -- a CHECK's expression's text (NULL for a FOREIGN KEY)
+    { "cid", "INTEGER", omit = true }, -- a column constraint's column (NULL: a table's)
+    { "columns", "TEXT", omit = true }, -- a FOREIGN KEY's columns: a JSON array of names
+    { "ref_table", "TEXT", omit = true }, -- the parent table (of the same database)
+    { "ref_columns", "TEXT", omit = true }, -- its columns (JSON array); NULL: its PRIMARY KEY
+    { "on_delete", "TEXT", omit = true }, -- set null, set default, cascade, restrict
+    { "on_update", "TEXT", omit = true }, -- NULL for either: no action
+    { "deferred", "BOOLEAN", omit = true }, -- DEFERRABLE INITIALLY DEFERRED
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -126,6 +133,11 @@ M.SETTINGS = {
       return tostring(math.floor(n))
     end
     return nil
+  end,
+  -- Whether a session checks foreign keys unless it says (PRAGMA foreign_keys, the open
+  -- option): "1" (the default) or "0".
+  foreign_keys = function(v)
+    return require("flatql.fkey").flag(v)
   end,
 }
 
@@ -250,6 +262,66 @@ function Catalog:snapshot()
     self.defs = {}
     self.gen = self.gen + 1
   end
+end
+
+-- A list of names as a JSON array, and back (nil when the text is not one).
+local function json_names(list)
+  local out = {}
+  for i, n in ipairs(list) do
+    out[i] = require("flatql.jsonvalue").quote(n)
+  end
+  return "[" .. table.concat(out, ", ") .. "]"
+end
+M.json_names = json_names
+
+function M.names_of(text)
+  local tree = type(text) == "string" and require("flatql.jsonvalue").parse(text)
+  if not tree or tree.t ~= "a" or tree.n == 0 then
+    return nil
+  end
+  local out = {}
+  for k = 1, tree.n do
+    if tree[k].t ~= "s" then
+      return nil
+    end
+    out[k] = tree[k].v
+  end
+  return out
+end
+
+---The flatql.constraints row of a CHECK; cid: a column's CHECK's column (0-based).
+---@param schema string
+---@param tname string
+---@param name string?
+---@param sql string
+---@param cid integer?
+---@return table
+function M.check_row(schema, tname, name, sql, cid)
+  return { schema, tname, name or NULL, "c", sql, cid or NULL, NULL, NULL, NULL, NULL, NULL, NULL }
+end
+
+---The flatql.constraints row of a FOREIGN KEY (the parser's: name, columns, table,
+---ref_columns, on_delete, on_update, deferred); cid: a column's REFERENCES's column.
+---@param schema string
+---@param tname string
+---@param fk table
+---@param cid integer? 0-based
+---@return table
+function M.fkey_row(schema, tname, fk, cid)
+  return {
+    schema,
+    tname,
+    fk.name or NULL,
+    "f",
+    NULL,
+    cid or NULL,
+    json_names(fk.columns),
+    fk.table,
+    fk.ref_columns and json_names(fk.ref_columns) or NULL,
+    fk.on_delete or NULL,
+    fk.on_update or NULL,
+    fk.deferred and true or NULL,
+  }
 end
 
 local function json_object(pairs_)
@@ -395,7 +467,11 @@ function Catalog:add_table(schema, s, format)
         owner = i - 1
       end
     end
-    r.constraints[#r.constraints + 1] = { schema, name, c.name or NULL, "c", c.sql, owner }
+    r.constraints[#r.constraints + 1] = M.check_row(schema, name, c.name, c.sql, owner)
+  end
+  for _, fk in ipairs(s.foreign_keys or {}) do
+    local cid = fk.column and cid_of(fk.columns[1]) or nil
+    r.constraints[#r.constraints + 1] = M.fkey_row(schema, name, fk, cid)
   end
   return undo
 end
@@ -913,7 +989,7 @@ function Catalog:def(schema, name)
     self.defs[key] = d
     return d
   end
-  local checks = {}
+  local checks, fks = {}, {}
   for _, row in ipairs(self.rows.constraints) do
     if matches(row, schema, lname) and row[4] == "c" then
       checks[#checks + 1] = {
@@ -921,6 +997,8 @@ function Catalog:def(schema, name)
         sql = tostring(row[5]),
         cid = type(row[6]) == "number" and row[6] + 1 or nil, -- a column's (1-based)
       }
+    elseif matches(row, schema, lname) and row[4] == "f" then
+      fks[#fks + 1] = M.fkey_of(row)
     end
   end
   local columns, pk = {}, {}
@@ -1003,6 +1081,7 @@ function Catalog:def(schema, name)
     pk = #pk > 0 and pk or nil,
     indexes = indexes,
     checks = checks,
+    fkeys = fks[1] and fks or nil,
   }
   for _, c in ipairs(columns) do
     if c.generated then
@@ -1094,6 +1173,49 @@ function M.index_sqls(def)
   return out
 end
 
+---A FOREIGN KEY of a constraints row: { name, names (its columns'), table, ref_columns
+---(names, nil: the parent's PRIMARY KEY), on_delete, on_update, deferred, row }.
+---@param row table
+---@return table
+function M.fkey_of(row)
+  local function text(v)
+    return v ~= nil and v ~= NULL and tostring(v) or nil
+  end
+  return {
+    name = text(row[3]),
+    cid = type(row[6]) == "number" and row[6] + 1 or nil, -- a column's (1-based)
+    names = M.names_of(row[7]) or {},
+    table = text(row[8]) or "",
+    ref_columns = M.names_of(row[9]),
+    on_delete = text(row[10]),
+    on_update = text(row[11]),
+    deferred = row[12] == true,
+    row = row,
+  }
+end
+
+-- A FOREIGN KEY's clause, from REFERENCES on (its CREATE TABLE text).
+local function fkey_sql(fk)
+  local t = { "REFERENCES " .. quote_name(fk.table) }
+  if fk.ref_columns then
+    local q = {}
+    for i, n in ipairs(fk.ref_columns) do
+      q[i] = quote_name(n)
+    end
+    t[1] = t[1] .. " (" .. table.concat(q, ", ") .. ")"
+  end
+  if fk.on_delete then
+    t[#t + 1] = "ON DELETE " .. fk.on_delete:upper()
+  end
+  if fk.on_update then
+    t[#t + 1] = "ON UPDATE " .. fk.on_update:upper()
+  end
+  if fk.deferred then
+    t[#t + 1] = "DEFERRABLE INITIALLY DEFERRED"
+  end
+  return table.concat(t, " ")
+end
+
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.
 ---@param def table a definition from Catalog:def
@@ -1162,6 +1284,12 @@ function M.create_sql(def)
           .. ")"
       end
     end
+    for _, fk in ipairs(def.fkeys or {}) do
+      if fk.cid == cid then
+        t[#t + 1] = (fk.name and ("CONSTRAINT " .. quote_name(fk.name) .. " ") or "")
+          .. fkey_sql(fk)
+      end
+    end
     parts[#parts + 1] = table.concat(t, " ")
   end
   for _, t in ipairs(tables) do
@@ -1173,6 +1301,19 @@ function M.create_sql(def)
         .. "CHECK ("
         .. c.sql
         .. ")"
+    end
+  end
+  for _, fk in ipairs(def.fkeys or {}) do
+    if not fk.cid then -- a column's is on its column
+      local q = {}
+      for i, n in ipairs(fk.names) do
+        q[i] = quote_name(n)
+      end
+      parts[#parts + 1] = (fk.name and ("CONSTRAINT " .. quote_name(fk.name) .. " ") or "")
+        .. "FOREIGN KEY ("
+        .. table.concat(q, ", ")
+        .. ") "
+        .. fkey_sql(fk)
     end
   end
   local temp = def.schema == "temp"

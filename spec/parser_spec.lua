@@ -226,7 +226,6 @@ describe("parser", function()
         "SELECT percentile(a, 50) WITHIN GROUP (ORDER BY a)",
         "WITHIN GROUP is not supported",
       },
-      { "CREATE TABLE t (a REFERENCES u)", "foreign keys is not supported" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

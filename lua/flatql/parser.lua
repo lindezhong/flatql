@@ -1341,6 +1341,101 @@ function M.parse(sql, file)
     s.checks[#s.checks + 1] = { expr = e, sql = text, name = cname }
   end
 
+  -- REFERENCES t [(columns)] [ON DELETE | UPDATE action | MATCH name]... of the child
+  -- columns cols (names) into s.foreign_keys (parse.y refargs; build.c
+  -- sqlite3CreateForeignKey). An action is "set null", "set default", "cascade",
+  -- "restrict" or "no action" (nil when none is said: NO ACTION); MATCH is ignored, as
+  -- SQLite's. column: a column's constraint (one parent column at most).
+  local function references(s, cols, cname, column)
+    local t = peek()
+    expect_kw("REFERENCES")
+    local fk = { name = cname, columns = cols, column = column, line = t.line, col = t.col }
+    fk.table = name(true)
+    if accept_op("(") then
+      fk.ref_columns = {}
+      repeat
+        fk.ref_columns[#fk.ref_columns + 1] = name(true)
+      until not accept_op(",")
+      expect_op(")")
+    end
+    if fk.ref_columns and column and #fk.ref_columns ~= 1 then
+      fail_at(
+        t,
+        "ERROR",
+        "foreign key on %s should reference only one column of table %s",
+        cols[1],
+        fk.table
+      )
+    elseif fk.ref_columns and #fk.ref_columns ~= #cols then
+      fail_at(
+        t,
+        "ERROR",
+        "number of columns in foreign key does not match the number of columns in the "
+          .. "referenced table"
+      )
+    end
+    while true do
+      if accept_kw("ON") then
+        local which
+        if accept_kw("DELETE") then
+          which = "on_delete"
+        elseif accept_kw("UPDATE") then
+          which = "on_update"
+        else
+          syntax()
+        end
+        local action
+        if accept_kw("SET") then
+          if accept_kw("NULL") then
+            action = "set null"
+          else
+            expect_kw("DEFAULT")
+            action = "set default"
+          end
+        elseif accept_kw("CASCADE") then
+          action = "cascade"
+        elseif accept_kw("RESTRICT") then
+          action = "restrict"
+        else
+          expect_kw("NO")
+          expect_kw("ACTION")
+          action = "no action"
+        end
+        fk[which] = action ~= "no action" and action or nil
+      elseif accept_kw("MATCH") then
+        name(true)
+      else
+        break
+      end
+    end
+    s.foreign_keys = s.foreign_keys or {}
+    s.foreign_keys[#s.foreign_keys + 1] = fk
+    return fk
+  end
+
+  -- [NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE] (parse.y defer_subclause): whether
+  -- a foreign key is deferred; nil when none follows.
+  local function defer_clause()
+    if is_kw("NOT") and is_kw("DEFERRABLE", 1) then
+      i = i + 2
+      if accept_kw("INITIALLY") then
+        if not accept_kw("DEFERRED") then
+          expect_kw("IMMEDIATE")
+        end
+      end
+      return false
+    elseif accept_kw("DEFERRABLE") then
+      if accept_kw("INITIALLY") then
+        if accept_kw("DEFERRED") then
+          return true
+        end
+        expect_kw("IMMEDIATE")
+      end
+      return false
+    end
+    return nil
+  end
+
   -- A column definition (parse.y columnname carglist) into s: its constraints go to
   -- s.primary_key, s.unique and s.checks as a table's would.
   local function column_def(s)
@@ -1418,7 +1513,14 @@ function M.parse(sql, file)
         check_constraint(s, ccname)
         s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
       elseif is_kw("REFERENCES") then
-        unsupported(t, "foreign keys")
+        references(s, { c.name }, ccname, true)
+      elseif is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1)) then
+        -- the table's latest foreign key's (build.c sqlite3DeferForeignKey)
+        local d = defer_clause()
+        local fks = s.foreign_keys
+        if fks and fks[#fks] then
+          fks[#fks].deferred = d
+        end
       elseif is_kw("GENERATED") or is_kw("AS") then
         -- [GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED] (parse.y generated, build.c:2075
         -- sqlite3AddGenerated)
@@ -1489,6 +1591,7 @@ function M.parse(sql, file)
         local c = column_def(tmp)
         s.action, s.def = "add_column", c
         s.primary_key, s.unique, s.checks = tmp.primary_key, tmp.unique, tmp.checks
+        s.foreign_keys = tmp.foreign_keys
       end
     elseif accept_kw("DROP") then
       if accept_kw("CONSTRAINT") then
@@ -1570,14 +1673,40 @@ function M.parse(sql, file)
           -- that fails is resolved by the statement's algorithm).
           conflict_clause()
         else
-          unsupported(t, "foreign keys")
+          expect_kw("FOREIGN")
+          expect_kw("KEY")
+          expect_op("(")
+          local cols = {}
+          repeat
+            local n = name(true)
+            local found = false
+            for _, c in ipairs(s.columns) do
+              found = found or c.name:lower() == n:lower()
+            end
+            if not found then
+              fail_at(t, "ERROR", 'unknown column "%s" in foreign key definition', n)
+            end
+            cols[#cols + 1] = n
+          until not accept_op(",")
+          expect_op(")")
+          local fk = references(s, cols, cname, false)
+          fk.deferred = defer_clause()
         end
       elseif in_tcons then
         syntax()
       else
         column_def(s)
       end
-    until not accept_op(",")
+      -- table constraints need no comma between them (parse.y tconscomma)
+      local next_tcons = in_tcons
+        and (
+          is_kw("CONSTRAINT")
+          or is_kw("PRIMARY")
+          or is_kw("UNIQUE")
+          or is_kw("CHECK")
+          or is_kw("FOREIGN")
+        )
+    until not (accept_op(",") or next_tcons)
     expect_op(")")
     table_options(s)
     s.line, s.col = start.line, start.col

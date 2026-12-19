@@ -87,13 +87,9 @@ SELECT sql FROM sqlite_schema
 'CREATE TABLE abc(a, b COLLATE nocase CHECK (a!=b), c DEFAULT ''abc'')'
 
 reset
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE abc(a, b, c, CONSTRAINT one CHECK (a>b) FOREIGN KEY(a) REFERENCES abc)
 
-# the table abc above (foreign keys: not supported)
-skipif flatql
 statement ok
 ALTER TABLE abc DROP CONSTRAINT one
 
@@ -105,8 +101,6 @@ SELECT sql FROM sqlite_schema
 'CREATE TABLE abc(a, b, c, FOREIGN KEY(a) REFERENCES abc)'
 
 reset
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE abc(a, b, c, CONSTRAINT one FOREIGN KEY(a) REFERENCES abc)
 

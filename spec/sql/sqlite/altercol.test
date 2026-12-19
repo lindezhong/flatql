@@ -5,17 +5,13 @@
 # it says why.
 # Not imported: TCL commands (db 3, db2 1, do_execsql_test 2, forcedelete 1, foreach 5, proc 2, register_echo_module 1, sqlite3 3, sqlite3_db_config 3, sqlite3_test_control 2); 23 statements whose outcome depended on them.
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE t3(a, b, c, d, e, f, g, h, i, j, k, l, m, FOREIGN KEY (b, c, d, e, f, g, h, i, j, k, l, m) REFERENCES t4)
 
-# the table t3 above (foreign keys: not supported)
-skipif flatql
 statement ok
 ALTER TABLE t3 RENAME b TO biglongname
 
-# the table t3 above (foreign keys: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_master WHERE name='t3'
@@ -61,16 +57,12 @@ SELECT sql FROM sqlite_master WHERE type='trigger'
 ----
 unistr('CREATE TRIGGER ttt AFTER INSERT ON t4 WHEN new.abc<0 BEGIN\u000a  SELECT x, abc, z FROM t4;\u000a  DELETE FROM t4 WHERE abc=32;\u000a  UPDATE t4 SET x=abc+1, abc=0 WHERE abc=32;\u000a  INSERT INTO t4(x, abc, z) SELECT 4, 5, 6 WHERE 0;\u000aEND')
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE c1(a, b, FOREIGN KEY (a, b) REFERENCES p1(c, d))
 
 statement ok
 CREATE TABLE p1(c, d, PRIMARY KEY(c, d))
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 PRAGMA foreign_keys = 1
 
@@ -83,7 +75,7 @@ INSERT INTO p1 VALUES(3, 4)
 statement ok
 ALTER TABLE p1 RENAME d TO "silly name"
 
-# the table c1 above (foreign keys: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_master WHERE name IN ('c1', 'p1')
@@ -91,20 +83,16 @@ SELECT sql FROM sqlite_master WHERE name IN ('c1', 'p1')
 'CREATE TABLE c1(a, b, FOREIGN KEY (a, b) REFERENCES p1(c, "silly name"))'
 'CREATE TABLE p1(c, "silly name", PRIMARY KEY(c, "silly name"))'
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 INSERT INTO c1 VALUES(1, 2)
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE c2(a, b, FOREIGN KEY (a, b) REFERENCES p1)
 
 statement ok
 ALTER TABLE p1 RENAME "silly name" TO reasonable
 
-# the table c1 above (foreign keys: not supported)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_master WHERE name IN ('c1', 'c2', 'p1')
@@ -970,13 +958,9 @@ CREATE TABLE t2(a, b, c)
 statement ok
 INSERT INTO t2 VALUES(1, 1, 1)
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 PRAGMA foreign_keys = 1
 
-# foreign keys: not supported
-skipif flatql
 statement error
 ALTER TABLE t2 ADD COLUMN d REFERENCES t1 DEFAULT 123;
 ----

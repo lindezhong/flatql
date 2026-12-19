@@ -252,8 +252,6 @@ skipif flatql
 statement ok
 ATTACH 'test.db2' AS aux
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 PRAGMA foreign_keys = on
 

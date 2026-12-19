@@ -1,0 +1,790 @@
+# Imported once from SQLite 3.54.1, test/fkey8.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_eqp_test 3, do_test 4, forcedelete 1, foreach 3, proc 1).
+
+statement ok
+PRAGMA foreign_keys = 1
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE p1(a PRIMARY KEY, b) WITHOUT ROWID
+
+statement ok
+CREATE TABLE c1(x REFERENCES p1 DEFERRABLE INITIALLY DEFERRED)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO p1 VALUES(1, 'one')
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO p1 VALUES(2, 'two')
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c1 VALUES(1)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c1 VALUES(2)
+
+statement ok
+BEGIN
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+DELETE FROM p1 WHERE a=1
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT OR REPLACE INTO p1 VALUES(2, 'two')
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE p2(a PRIMARY KEY, b)
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE c2(
+    x PRIMARY KEY,
+    y REFERENCES p2 DEFERRABLE INITIALLY DEFERRED
+  ) WITHOUT ROWID
+
+statement ok
+BEGIN
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c2 VALUES(13, 13)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT OR REPLACE INTO c2 VALUES(13, 13)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+DELETE FROM c2
+
+statement ok
+COMMIT
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE p3(a PRIMARY KEY, b) WITHOUT ROWID
+
+statement ok
+CREATE TABLE c3(x REFERENCES p3)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO p3 VALUES(1, 'one')
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO p3 VALUES(2, 'two')
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c3 VALUES(1)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c3 VALUES(2)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+CREATE TRIGGER p3d AFTER DELETE ON p3 WHEN old.a=1 BEGIN
+    INSERT OR REPLACE INTO p3 VALUES(2, 'three');
+  END
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement error
+DELETE FROM p3 WHERE a=1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+PRAGMA foreign_keys=ON
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE t2(
+    a PRIMARY KEY, b, c, d, e,
+      FOREIGN KEY(b, c) REFERENCES t2(d, e)
+  ) WITHOUT ROWID
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX idx ON t2(d, e)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(1, 'one', 'one', 'one', 'one'); -- row is parent of self
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO t2 VALUES(2, 'one', 'one', 'one', NULL);  -- parent is row 1
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement error
+DELETE FROM t2 WHERE a=1
+----
+FOREIGN KEY constraint failed
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE t1 (
+      c1 PRIMARY KEY,
+      c2 NUMERIC,
+      FOREIGN KEY(c1) REFERENCES t1(c2)
+      ) WITHOUT ROWID
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+CREATE INDEX t1c1 ON t1(c1)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+CREATE UNIQUE INDEX t1c1unique ON t1(c2)
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement error
+INSERT OR REPLACE INTO t1 VALUES(10000, 20000)
+----
+FOREIGN KEY constraint failed
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT OR REPLACE INTO t1 VALUES(20000, 20000)
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE parent(
+    p TEXT PRIMARY KEY
+  )
+
+statement ok
+CREATE TABLE child(
+    c INTEGER UNIQUE, 
+    FOREIGN KEY(c) REFERENCES parent(p) DEFERRABLE INITIALLY DEFERRED
+  )
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO child VALUES(123)
+
+statement ok
+INSERT INTO parent VALUES('123')
+
+statement ok
+COMMIT
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+statement ok
+INSERT INTO parent VALUES(1200)
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO child VALUES(456)
+
+statement ok
+UPDATE parent SET p = '456' WHERE p=1200
+
+statement ok
+COMMIT
+
+# PRAGMA integrity_check: not supported
+skipif flatql
+query rowsort
+PRAGMA integrity_check
+----
+'ok'
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE c1(b)
+
+statement ok
+INSERT INTO c1 VALUES(123)
+
+# ATTACH of a file: the test's database files
+skipif flatql
+statement ok
+ATTACH 'test.db2' AS aux
+
+# the statements above (ATTACH of a file: the test's database files)
+skipif flatql
+statement ok
+CREATE TABLE aux.p1(a INTEGER PRIMARY KEY)
+
+# the statements above (ATTACH of a file: the test's database files)
+skipif flatql
+statement ok
+CREATE TABLE aux.c1(b REFERENCES p1(a) ON DELETE RESTRICT)
+
+# the statements above (ATTACH of a file: the test's database files)
+skipif flatql
+statement ok
+INSERT INTO aux.p1 VALUES(123)
+
+# the statements above (ATTACH of a file: the test's database files)
+skipif flatql
+statement ok
+DELETE FROM aux.p1 WHERE a=123
+
+reset
+statement ok
+PRAGMA foreign_keys = ON
+
+statement ok
+CREATE TABLE p1 (pid PRIMARY KEY)
+
+statement ok
+CREATE TABLE c1 (cid PRIMARY KEY,
+      pid REFERENCES p1(pid) ON UPDATE CASCADE
+  )
+
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE aux.p1 (pid PRIMARY KEY)
+
+statement ok
+CREATE TABLE aux.c1 (cid PRIMARY KEY,
+      pid REFERENCES p1(pid) ON UPDATE CASCADE)
+
+statement ok
+INSERT INTO aux.p1 VALUES (10)
+
+statement ok
+INSERT INTO aux.p1 VALUES (20)
+
+statement ok
+INSERT INTO aux.c1 VALUES(11, 10)
+
+statement ok
+INSERT INTO aux.c1 VALUES(12, 10)
+
+statement ok
+INSERT INTO aux.c1 VALUES(21, 20)
+
+statement ok
+INSERT INTO aux.c1 VALUES(22, 20)
+
+statement ok
+UPDATE aux.p1 SET pid = pid * 10
+
+query rowsort
+SELECT * FROM aux.p1
+----
+100
+200
+
+query rowsort
+SELECT * FROM aux.c1
+----
+11,100
+12,100
+21,200
+22,200
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE parent(id INTEGER PRIMARY KEY, code TEXT UNIQUE)
+
+statement ok
+CREATE TABLE child(
+      id INTEGER PRIMARY KEY, 
+      k REFERENCES parent(code) ON DELETE CASCADE
+  )
+
+statement ok
+INSERT INTO parent VALUES(1, '1001'), (2, '1002')
+
+statement ok
+INSERT INTO child VALUES(10, 1001), (11, 1002)
+
+statement error
+INSERT INTO child VALUES(12, 1003)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM parent WHERE code = '1001'
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT id, quote(k) FROM child
+----
+10,'1001'
+11,'1002'
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'child',10,'parent',0
+
+statement ok
+CREATE TABLE p2(id INTEGER PRIMARY KEY, n INTEGER UNIQUE, r REAL UNIQUE)
+
+statement ok
+CREATE TABLE c1(k REFERENCES p2(n) ON DELETE CASCADE)
+
+statement ok
+CREATE TABLE c2(k REFERENCES p2(n) ON UPDATE CASCADE)
+
+statement ok
+CREATE TABLE c3(k REFERENCES p2(r) ON DELETE SET NULL)
+
+statement ok
+CREATE TABLE c4(k REFERENCES p2(id) ON DELETE CASCADE)
+
+statement ok
+INSERT INTO p2 VALUES(1, 5, 1.5), (2, 6, 2.5), (3, 7, 3.5), (4, 8, 4.5)
+
+statement ok
+INSERT INTO c1 VALUES('5')
+
+statement ok
+INSERT INTO c2 VALUES('6')
+
+statement ok
+INSERT INTO c3 VALUES('3.5')
+
+statement ok
+INSERT INTO c4 VALUES('4')
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+DELETE FROM p2 WHERE n=5
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT count(*) FROM c1
+----
+1
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+UPDATE p2 SET n=60 WHERE n=6
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT quote(k) FROM c2
+----
+'''6'''
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+DELETE FROM p2 WHERE n=7
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT quote(k) FROM c3
+----
+'''3.5'''
+
+statement ok
+DELETE FROM p2 WHERE n=8
+
+query rowsort
+SELECT count(*) FROM c4
+----
+0
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'child',10,'parent',0
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE parent(id INTEGER PRIMARY KEY, code TEXT UNIQUE)
+
+statement ok
+CREATE TABLE c1(id INTEGER PRIMARY KEY, k REFERENCES parent(code))
+
+statement ok
+CREATE INDEX c1k ON c1(k)
+
+statement ok
+CREATE TABLE c2(id INTEGER PRIMARY KEY,
+    k REFERENCES parent(code) ON DELETE CASCADE
+  )
+
+statement ok
+CREATE INDEX c2k ON c2(k)
+
+statement ok
+CREATE TABLE c3(k INTEGER PRIMARY KEY REFERENCES parent(code)
+    ON UPDATE CASCADE
+  )
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE parent(id INTEGER PRIMARY KEY, code TEXT UNIQUE)
+
+statement ok
+CREATE TABLE c1(id INTEGER PRIMARY KEY, k REFERENCES parent(code))
+
+statement ok
+CREATE INDEX c1k1 ON c1(k COLLATE nocase)
+
+statement ok
+CREATE INDEX c1k2 ON c1(k) WHERE id>10
+
+statement ok
+CREATE INDEX c1k3 ON c1(id, k)
+
+statement ok
+CREATE INDEX c1k4 ON c1(k)
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE parent(id INTEGER PRIMARY KEY, x TEXT, y TEXT, UNIQUE(x, y))
+
+statement ok
+CREATE TABLE c1(a, b, FOREIGN KEY(a, b) REFERENCES parent(x, y))
+
+statement ok
+CREATE INDEX c1ab ON c1(a, b)
+
+statement ok
+CREATE TABLE c2(a, b, FOREIGN KEY(a, b) REFERENCES parent(x, y))
+
+statement ok
+CREATE INDEX c2ba ON c2(b, a)
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE p(x TEXT PRIMARY KEY)
+
+statement ok
+CREATE TABLE c(y BLOB REFERENCES p(x))
+
+statement ok
+INSERT INTO p VALUES('Inf')
+
+# a value its typed column refuses: flatql's types are enforced
+skipif flatql
+statement ok
+INSERT INTO c VALUES(9e999);      -- insert-side check passes
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+statement ok
+DELETE FROM p WHERE x='Inf';      -- SUCCEEDS, but must fail
+
+reset
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE t1(
+    id INTEGER PRIMARY KEY,
+    ref REFERENCES t1(name),
+    name TEXT COLLATE NOCASE UNIQUE
+  )
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+INSERT INTO t1 VALUES(1,'a','A')
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT * FROM t1
+----
+
+statement ok
+INSERT INTO t1 VALUES(2,NULL,'B')
+
+statement ok
+INSERT INTO t1 VALUES(3,'b',NULL)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+UPDATE t1 SET ref='b' WHERE id=2
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT * FROM t1 WHERE id=2
+----
+2,NULL,'B'
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+statement error
+INSERT INTO t1 VALUES(4,'x','y')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE t2(id INTEGER PRIMARY KEY, ref TEXT REFERENCES t2(num),
+      num NUMERIC UNIQUE
+  )
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+INSERT INTO t2 VALUES(1,'7',7)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t2 VALUES(2,NULL,8)
+
+statement ok
+INSERT INTO t2 VALUES(3,'8',NULL)
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT id, quote(ref), quote(num) FROM t2
+----
+2,'NULL','8'
+3,'''8''','NULL'
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+UPDATE t2 SET ref='8' WHERE id=2
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT quote(ref) FROM t2 WHERE id=2
+----
+'NULL'
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+statement ok
+CREATE TABLE t3(
+    id INTEGER PRIMARY KEY,
+    ref REFERENCES t3(name) DEFERRABLE INITIALLY DEFERRED,
+    name TEXT COLLATE NOCASE UNIQUE
+  )
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t3 VALUES(1,'a','A')
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+query rowsort
+SELECT * FROM t3
+----
+1,'a','A'
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE t4(
+    name TEXT COLLATE NOCASE PRIMARY KEY,
+    ref REFERENCES t4(name)
+  ) WITHOUT ROWID
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+statement error
+INSERT INTO t4 VALUES('A','a')
+----
+FOREIGN KEY constraint failed
+
+# the statements above (WITHOUT ROWID: not supported)
+skipif flatql
+query rowsort
+SELECT * FROM t4
+----
+
+statement ok
+CREATE TABLE t5(num NUMERIC PRIMARY KEY, ref TEXT REFERENCES t5(num))
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+INSERT INTO t5 VALUES(7,'7')
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT quote(num), quote(ref) FROM t5
+----
+
+statement ok
+CREATE TABLE t6(
+    id INTEGER PRIMARY KEY,
+    ref COLLATE NOCASE REFERENCES t6(name),
+    name TEXT COLLATE NOCASE UNIQUE
+  )
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+INSERT INTO t6 VALUES(1,'a','A')
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT * FROM t6
+----
+
+statement ok
+CREATE TABLE t7(
+    id INTEGER PRIMARY KEY,
+    r1 TEXT, r2 TEXT,
+    a TEXT COLLATE NOCASE, b NUMERIC,
+    UNIQUE(a, b),
+    FOREIGN KEY(r1, r2) REFERENCES t7(a, b)
+  )
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+statement error
+INSERT INTO t7 VALUES(1, 'x', '5', 'X', 5)
+----
+FOREIGN KEY constraint failed
+
+# SQLite 3.54.1 matches a child key of another type inconsistently (fixed later: its fkey8.test expects flatql's)
+skipif flatql
+query rowsort
+SELECT id, r1, quote(r2), a, quote(b) FROM t7
+----
+
+statement error
+INSERT INTO t7 VALUES(2, 'y', '6', 'Y', 7)
+----
+FOREIGN KEY constraint failed

@@ -478,8 +478,6 @@ SELECT * FROM t1
 5,30
 
 reset
-# foreign keys: not supported
-skipif flatql
 query rowsort
 PRAGMA foreign_keys(1)
 ----
@@ -487,13 +485,9 @@ PRAGMA foreign_keys(1)
 statement ok
 CREATE TABLE Parent(id INTEGER PRIMARY KEY)
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE Child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES Parent(id))
 
-# foreign keys: not supported
-skipif flatql
 statement error
 INSERT INTO child(parent_id) VALUES(123) RETURNING id;
 ----

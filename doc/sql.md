@@ -11,7 +11,7 @@ differs on purpose.
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...], ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
-  | CHECK (expr)
+  | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [USING format] [WITH (option = value, ...)]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
 
@@ -205,6 +205,60 @@ date() in a CHECK constraint`; `CURRENT_DATE` is allowed, as in SQLite). `CREATE
 over an existing file checks its rows too. CHECKs are rows of
 [`flatql.constraints`](metadata.md).
 
+### Foreign keys
+
+A column's `REFERENCES parent [(column)]`, or the table's `FOREIGN KEY (columns)
+REFERENCES parent [(columns)]`, says that a row's key (its values of those columns) is a
+row's of the parent table of the same database. The parent's columns are its `PRIMARY
+KEY` when not named; they must be its `PRIMARY KEY` or a `UNIQUE` (of the columns'
+collations, without `WHERE`), else a statement that writes either table fails with
+`foreign key mismatch - "child" referencing "parent"`. A key with a `NULL` is not
+checked. flatql checks foreign keys unless told not to, where SQLite needs `PRAGMA
+foreign_keys = on` first (below).
+
+```sql
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER REFERENCES customers ON DELETE CASCADE
+);
+```
+
+- A statement fails with `FOREIGN KEY constraint failed` when, at its end, a child row
+  has no parent row: it may pass through such rows on its way (a table referencing
+  itself, written in any order). `DEFERRABLE INITIALLY DEFERRED` puts the check off to
+  `COMMIT`, which fails (the transaction staying open) while there are any;
+  `ROLLBACK TO` forgets the ones after its savepoint. Outside a transaction a
+  statement is one, checked at its end.
+- `ON DELETE` and `ON UPDATE` (of the parent key) say what becomes of the child rows:
+  `NO ACTION` (the default: the check above), `RESTRICT` (fails at once, even deferred),
+  `CASCADE` (deleted, or given the new key), `SET NULL`, `SET DEFAULT` (the column's
+  `DEFAULT`, whose parent row must exist). The child rows are written as an `UPDATE` or
+  `DELETE` of their table would write them, its triggers firing and its own foreign
+  keys' actions after, down to 1000 levels; an action fires within itself whatever
+  `PRAGMA recursive_triggers` says, as in SQLite. A child key of another type than the
+  parent's is taken as the parent's column would store it, by the actions as by the
+  check (SQLite 3.54.1's actions miss some such rows; later SQLite does as flatql).
+- `REPLACE` deleting a parent row deletes it as `DELETE` would. `DROP TABLE` of a parent
+  deletes its rows first (its triggers not firing): the actions run, and the statement
+  fails if child rows are left without a parent. `ALTER TABLE ... RENAME` (the table, a
+  column) rewrites the foreign keys that name it; `DROP COLUMN` drops a column's
+  `REFERENCES` with it and fails for a column of a table's `FOREIGN KEY`; `ADD COLUMN ...
+  REFERENCES` takes no default but `NULL` on a table with rows; `DROP CONSTRAINT name`
+  drops a named one.
+- `MATCH` is read and ignored; `NOT DEFERRABLE` and `INITIALLY IMMEDIATE` are the default.
+- Checking them is the session's choice: `PRAGMA foreign_keys = off` (not within a
+  transaction, where it does nothing, as in SQLite), the open option `foreign_keys`
+  ([Lua API](lua-api.md)), else the database's setting ([Metadata](metadata.md)), else on.
+  `PRAGMA defer_foreign_keys = on` defers every key until the transaction ends.
+  `PRAGMA foreign_key_check [(table)]` lists the rows without a parent (table, the
+  `INTEGER PRIMARY KEY` or else the row's place in its table, parent, the key's number),
+  for files edited by hand or rows written with the checks off; `PRAGMA
+  foreign_key_list(table)` lists a table's keys, the latest first.
+- The child rows of a parent row are found by an index whose first columns are the
+  key's (of the same types and collations), else by reading the child table: index the
+  key of a large child table, as SQLite advises. Foreign keys are rows of
+  [`flatql.constraints`](metadata.md) of type `f`.
+
 ### Indexes
 
 `CREATE INDEX` makes an index of a table, kept in memory: like `PRIMARY KEY`'s and
@@ -300,15 +354,18 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   NULL` (`Cannot add a NOT NULL column with default value NULL`), and pass its `CHECK`s
   (`CHECK constraint failed`).
 - `DROP [COLUMN]`: every record loses its field (a CSV file its header's name and each
-  line's field), and the column its own `CHECK`s. Not a `PRIMARY KEY`'s or a single-column
-  `UNIQUE`'s column (`cannot drop UNIQUE column: "u"`), nor the last one; a column an
-  index, a table constraint, a `CHECK` or a view names fails (`error in index i after drop
-  column: no such column: x`).
+  line's field), and the column its own `CHECK`s and `REFERENCES`. Not a `PRIMARY KEY`'s
+  or a single-column `UNIQUE`'s column (`cannot drop UNIQUE column: "u"`), nor the last
+  one; a column an index, a table constraint, a `CHECK` or a view names fails (`error in
+  index i after drop column: no such column: x`).
 - `ADD [CONSTRAINT name] CHECK (expr)`: a table `CHECK` the rows must pass (`constraint
-  failed`); its name may not be another `CHECK`'s (`constraint c already exists`).
-  `DROP CONSTRAINT name` drops the first `CHECK` of that name. flatql records the names
-  of `CHECK`s only: a named `NOT NULL`, `UNIQUE` or `DEFAULT` is `no such constraint`
-  (SQLite drops the first two's name or refuses, `constraint may not be dropped`).
+  failed`); its name may not be another `CHECK`'s or foreign key's (`constraint c already
+  exists`).
+  `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
+  foreign key while deferred violations are counted: `cannot drop foreign key fk: deferred
+  foreign key violations are pending`). flatql records the names of `CHECK`s and foreign
+  keys only: a named `NOT NULL`, `UNIQUE` or `DEFAULT` is `no such constraint` (SQLite
+  drops the first two's name or refuses, `constraint may not be dropped`).
 - `ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg]`: the rows may have no `NULL` there
   (`constraint failed`); `DROP NOT NULL` drops it (a `PRIMARY KEY`'s column stays NOT
   NULL).
@@ -701,11 +758,15 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
   `sqlite_schema`. `PRAGMA` has `table_info`, `table_xinfo`, `table_list` and
   `database_list` (the last two giving flatql's own columns: [Metadata](metadata.md)),
   `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
-  [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys` (always
-  0), `isolation_level` ([Transactions and
+  [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys`,
+  `defer_foreign_keys`, `foreign_key_list`, `foreign_key_check`
+  ([Foreign keys](#foreign-keys)), `isolation_level` ([Transactions and
   concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
   ([Extensions](extensions.md#backups)); any other `PRAGMA`
   fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
+- **Foreign keys** are checked unless the session, the open option or the database's
+  setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
+  foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.
 - **A STORED generated column** read from a file is computed again, the expression
   winning over the file's value (SQLite trusts what its file has).
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
@@ -718,6 +779,6 @@ UPDATE queue SET taken = TRUE WHERE NOT taken ORDER BY id LIMIT 1 RETURNING id;
 
 ## Not yet
 
-Foreign keys, `WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual tables,
-`ANALYZE` and `EXPLAIN` are recognized and refused with `UNSUPPORTED` (`foreign keys is
-not supported`).
+`WITHIN GROUP`, table-valued functions, `WITHOUT ROWID`, virtual tables, `ANALYZE` and
+`EXPLAIN` are recognized and refused with `UNSUPPORTED` (`table-valued functions is not
+supported`).

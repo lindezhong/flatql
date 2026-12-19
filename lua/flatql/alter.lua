@@ -495,16 +495,27 @@ local function rename_table(session, s)
     return v
   end
   update_catalog(session, d, changes, function(t, row)
+    local r
     if row[1] == sc and lower(row[2]) == lold then
-      local r = copy(row)
+      r = copy(row)
       r[2] = new
       if t == "indexes" then
         r[4] = autoname(r[4])
       elseif t == "index_columns" then
         r[3] = autoname(r[3])
       end
-      return r
     end
+    -- The foreign keys naming it as their parent (alter.c renameTableFunc).
+    if
+      t == "constraints"
+      and row[1] == sc
+      and row[4] == "f"
+      and lower(tostring(row[8])) == lold
+    then
+      r = r or copy(row)
+      r[8] = new
+    end
+    return r
   end)
   local ndef = assert(d.catalog:def(sc, new))
   if st then
@@ -538,7 +549,30 @@ local function rename_column(session, s)
     end,
   })
   local lt = lower(def.name)
+  local lold = lower(oldname)
+  -- A foreign key's list of names with the column's renamed, or nil when it has none.
+  local function renamed_names(text)
+    local names = catalog.names_of(text)
+    local hit = false
+    for i, n in ipairs(names or {}) do
+      if lower(n) == lold then
+        names[i], hit = new, true
+      end
+    end
+    return hit and catalog.json_names(names) or nil
+  end
   update_catalog(session, d, changes, function(t, row)
+    if t == "constraints" and row[1] == sc and row[4] == "f" then
+      -- Its columns (the table's own key), its parent's (alter.c renameColumnFunc).
+      local r
+      local cols = lower(row[2]) == lt and renamed_names(row[7])
+      local refs = lower(tostring(row[8])) == lt and renamed_names(row[9])
+      if cols or refs then
+        r = copy(row)
+        r[7], r[9] = cols or row[7], refs or row[9]
+      end
+      return r
+    end
     if row[1] ~= sc or lower(row[2]) ~= lt then
       return nil
     end
@@ -637,7 +671,14 @@ local function add_column(session, s)
     },
   }
   for _, k in ipairs(s.checks) do
-    add[#add + 1] = { "constraints", { sc, def.name, k.name or NULL, "c", k.sql, cid } }
+    add[#add + 1] = { "constraints", catalog.check_row(sc, def.name, k.name, k.sql, cid) }
+  end
+  for _, fk in ipairs(s.foreign_keys or {}) do
+    local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
+    if #rows > 0 and not null_default and require("flatql.fkey").enabled(session) then
+      E.raise("ERROR", "Cannot add a REFERENCES column with non-NULL default value") -- alter.c:461
+    end
+    add[#add + 1] = { "constraints", catalog.fkey_row(sc, def.name, fk, cid) }
   end
   session.journal:push(d.catalog:insert_rows(add))
   local ndef = assert(d.catalog:def(sc, def.name))
@@ -731,6 +772,19 @@ local function drop_column(session, s)
       E.raise("ERROR", "error in %s %s: %s", WHAT[x.kind], x.name, message(err))
     end
   end
+  -- A table's FOREIGN KEY naming it (a column's REFERENCES goes with its column).
+  for _, fk in ipairs(def.fkeys or {}) do
+    for _, n in ipairs(fk.cid and {} or fk.names) do
+      if lower(n) == lower(col.name) then
+        E.raise(
+          "ERROR",
+          'error in table %s after drop column: unknown column "%s" in foreign key definition',
+          def.name,
+          n
+        )
+      end
+    end
+  end
   local lt, c0 = lower(def.name), cid - 1
   local function mine(row)
     return row[1] == sc and lower(row[2]) == lt
@@ -792,9 +846,11 @@ local function add_check(session, s)
   local _, def, st, d, sc = target(session, s)
   local k = s.check
   if k.name then
-    for _, c in ipairs(def.checks) do
-      if c.name and lower(c.name) == lower(k.name) then
-        E.raise("ERROR", "constraint %s already exists", k.name)
+    for _, list in ipairs({ def.checks, def.fkeys or {} }) do
+      for _, c in ipairs(list) do
+        if c.name and lower(c.name) == lower(k.name) then
+          E.raise("ERROR", "constraint %s already exists", k.name)
+        end
       end
     end
   end
@@ -807,7 +863,7 @@ local function add_check(session, s)
     end
   end
   session.journal:push(
-    d.catalog:insert_rows({ { "constraints", { sc, def.name, k.name or NULL, "c", k.sql, NULL } } })
+    d.catalog:insert_rows({ { "constraints", catalog.check_row(sc, def.name, k.name, k.sql) } })
   )
   return 0
 end
@@ -817,6 +873,15 @@ end
 local function drop_constraint(session, s)
   local _, def, _, d, sc = target(session, s)
   local lt, ln = lower(def.name), lower(s.name)
+  for _, fk in ipairs(def.fkeys or {}) do
+    if fk.name and lower(fk.name) == ln and (session.fk_deferred or 0) > 0 then
+      E.raise(
+        "ERROR",
+        "cannot drop foreign key %s: deferred foreign key violations are pending",
+        s.name
+      )
+    end
+  end
   local done = false
   session.journal:push(d.catalog:remove_rows(function(t, row)
     if

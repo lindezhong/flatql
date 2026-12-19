@@ -192,21 +192,15 @@ REPLACE INTO t1 VALUES(1, 'two');
 ----
 UNIQUE constraint failed: t1.a
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 PRAGMA foreign_keys = 1
 
 statement ok
 CREATE TABLE p1(a, b UNIQUE)
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE c1(c, d REFERENCES p1(b) ON DELETE CASCADE)
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 CREATE TRIGGER tr6 AFTER DELETE ON c1 BEGIN
   INSERT INTO p1 VALUES(4, 1);
@@ -215,8 +209,6 @@ END
 statement ok
 INSERT INTO p1 VALUES(1, 1)
 
-# the table c1 above (foreign keys: not supported)
-skipif flatql
 statement ok
 INSERT INTO c1 VALUES(2, 1)
 

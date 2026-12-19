@@ -1,0 +1,2262 @@
+# Imported once from SQLite 3.54.1, test/fkey2.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (db 2, do_test 57, foreach 9, proc 6, register_echo_module 1, rename 1, set 7, sqlite3_test_control 6, unset 1, verify_ex_errcode 7).
+# drop_all_tables is a reset, then PRAGMA foreign_keys as it was.
+
+statement ok
+PRAGMA foreign_keys = on
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes = 0
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes = 0
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE i(i INTEGER PRIMARY KEY)
+
+statement ok
+CREATE TABLE j(j REFERENCES i)
+
+statement ok
+INSERT INTO i VALUES(35)
+
+statement ok
+INSERT INTO j VALUES('35.0')
+
+query rowsort
+SELECT j, typeof(j) FROM j
+----
+'35.0','text'
+
+statement error
+DELETE FROM i
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE i(i INT UNIQUE)
+
+statement ok
+CREATE TABLE j(j REFERENCES i(i))
+
+statement ok
+INSERT INTO i VALUES('35.0')
+
+statement ok
+INSERT INTO j VALUES('35.0')
+
+query rowsort
+SELECT j, typeof(j) FROM j
+----
+'35.0','text'
+
+query rowsort
+SELECT i, typeof(i) FROM i
+----
+35,'integer'
+
+statement error
+DELETE FROM i
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE i(i TEXT COLLATE nocase PRIMARY KEY)
+
+statement ok
+CREATE TABLE j(j TEXT COLLATE binary REFERENCES i(i))
+
+statement ok
+INSERT INTO i VALUES('SQLite')
+
+statement ok
+INSERT INTO j VALUES('sqlite')
+
+statement error
+DELETE FROM i
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE i(i TEXT PRIMARY KEY);        -- Colseq is "BINARY"
+
+statement ok
+CREATE TABLE j(j TEXT COLLATE nocase REFERENCES i(i))
+
+statement ok
+INSERT INTO i VALUES('SQLite')
+
+statement error
+INSERT INTO j VALUES('sqlite')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO i VALUES('sqlite')
+
+statement ok
+INSERT INTO j VALUES('sqlite')
+
+statement ok
+DELETE FROM i WHERE i = 'SQLite'
+
+statement error
+DELETE FROM i WHERE i = 'sqlite'
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE node(
+    nodeid PRIMARY KEY,
+    parent REFERENCES node DEFERRABLE INITIALLY DEFERRED
+  );
+  CREATE TABLE leaf(
+    cellid PRIMARY KEY,
+    parent REFERENCES node DEFERRABLE INITIALLY DEFERRED
+  );
+
+statement error
+INSERT INTO node VALUES(1, 0)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO node VALUES(1, 0)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE node SET parent = NULL
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM node
+----
+1,NULL
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO leaf VALUES('a', 2)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(2, 0)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE node SET parent = 1 WHERE nodeid = 2
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM node
+----
+1,NULL
+2,1
+
+query rowsort
+SELECT * FROM leaf
+----
+'a',2
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM node WHERE nodeid = 2
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(2, NULL)
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM node
+----
+1,NULL
+2,NULL
+
+query rowsort
+SELECT * FROM leaf
+----
+'a',2
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO leaf VALUES('b', 1)
+
+statement ok
+SAVEPOINT save
+
+statement ok
+DELETE FROM node WHERE nodeid = 1
+
+statement ok
+ROLLBACK TO save
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM node
+----
+1,NULL
+2,NULL
+
+query rowsort
+SELECT * FROM leaf
+----
+'a',2
+'b',1
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO leaf VALUES('c', 1)
+
+statement ok
+SAVEPOINT save
+
+statement ok
+DELETE FROM node WHERE nodeid = 1
+
+statement ok
+RELEASE save
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM leaf WHERE cellid = 'b'
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM leaf WHERE cellid = 'c'
+
+statement ok
+COMMIT
+
+query rowsort
+SELECT * FROM node
+----
+2,NULL
+
+query rowsort
+SELECT * FROM leaf
+----
+'a',2
+
+statement ok
+SAVEPOINT outer
+
+statement ok
+INSERT INTO leaf VALUES('d', 3)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement error
+RELEASE outer
+----
+FOREIGN KEY constraint failed
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO leaf VALUES('e', 3)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(3, 2)
+
+statement ok
+RELEASE outer
+
+statement ok
+SAVEPOINT outer
+
+statement ok
+DELETE FROM node WHERE nodeid=3
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(3, 2)
+
+statement ok
+ROLLBACK TO outer
+
+statement ok
+RELEASE outer
+
+statement ok
+SAVEPOINT outer
+
+statement ok
+INSERT INTO leaf VALUES('f', 4)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+SAVEPOINT inner
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO leaf VALUES('g', 4)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement error
+RELEASE outer
+----
+FOREIGN KEY constraint failed
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+ROLLBACK TO inner
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(4, NULL)
+
+statement ok
+RELEASE outer
+
+query rowsort
+SELECT * FROM node
+----
+2,NULL
+3,2
+4,NULL
+
+query rowsort
+SELECT * FROM leaf
+----
+'a',2
+'d',3
+'e',3
+'f',4
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM leaf
+
+statement ok
+DELETE FROM node
+
+statement ok
+INSERT INTO leaf VALUES('a', 1)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO leaf VALUES('b', 2)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO leaf VALUES('c', 1)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement error
+INSERT INTO node SELECT parent, 3 FROM leaf
+----
+UNIQUE constraint failed: node.nodeid
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(1, NULL)
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node VALUES(2, NULL)
+
+statement ok
+COMMIT
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM node
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO node(nodeid) SELECT DISTINCT parent FROM leaf
+
+statement ok
+COMMIT
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE ab(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE cd(
+      c PRIMARY KEY REFERENCES ab ON UPDATE CASCADE ON DELETE CASCADE, 
+      d
+    )
+
+statement ok
+CREATE TABLE ef(
+      e REFERENCES cd ON UPDATE CASCADE, 
+      f, CHECK (e!=5)
+    )
+
+statement ok
+INSERT INTO ab VALUES(1, 'b')
+
+statement ok
+INSERT INTO cd VALUES(1, 'd')
+
+statement ok
+INSERT INTO ef VALUES(1, 'e')
+
+statement error
+UPDATE ab SET a = 5
+----
+CHECK constraint failed: e!=5
+
+query rowsort
+SELECT * FROM ab
+----
+1,'b'
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(
+      node PRIMARY KEY, 
+      parent REFERENCES t1 ON DELETE CASCADE
+    )
+
+statement ok
+CREATE TABLE t2(node PRIMARY KEY, parent)
+
+statement ok
+CREATE TRIGGER t2t AFTER DELETE ON t2 BEGIN
+      DELETE FROM t2 WHERE parent = old.node;
+    END
+
+statement ok
+INSERT INTO t1 VALUES(1, NULL)
+
+statement ok
+INSERT INTO t1 VALUES(2, 1)
+
+statement ok
+INSERT INTO t1 VALUES(3, 1)
+
+statement ok
+INSERT INTO t1 VALUES(4, 2)
+
+statement ok
+INSERT INTO t1 VALUES(5, 2)
+
+statement ok
+INSERT INTO t1 VALUES(6, 3)
+
+statement ok
+INSERT INTO t1 VALUES(7, 3)
+
+statement ok
+INSERT INTO t2 SELECT * FROM t1
+
+statement ok
+PRAGMA recursive_triggers = off
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM t1 WHERE node = 1
+
+query rowsort
+SELECT node FROM t1
+----
+
+statement ok
+DELETE FROM t2 WHERE node = 1
+
+query rowsort
+SELECT node FROM t2
+----
+4
+5
+6
+7
+
+statement ok
+ROLLBACK
+
+statement ok
+PRAGMA recursive_triggers = on
+
+statement ok
+BEGIN
+
+statement ok
+DELETE FROM t1 WHERE node = 1
+
+query rowsort
+SELECT node FROM t1
+----
+
+statement ok
+DELETE FROM t2 WHERE node = 1
+
+query rowsort
+SELECT node FROM t2
+----
+
+statement ok
+ROLLBACK
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE t2(a PRIMARY KEY, b REFERENCES t1(a))
+
+statement ok
+INSERT INTO t1 VALUES('hello', 'world')
+
+statement ok
+INSERT INTO t2 VALUES('key', 'hello')
+
+statement ok
+PRAGMA foreign_keys = on
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a REFERENCES t2(c), b)
+
+statement ok
+CREATE TABLE t2(c UNIQUE, b)
+
+statement ok
+INSERT INTO t2 VALUES(1, 2)
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+statement ok
+VACUUM
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE t2(c INTEGER PRIMARY KEY REFERENCES t1, b)
+
+statement error
+INSERT INTO t2 VALUES(1, 'A')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t1 VALUES(1, 2)
+
+statement ok
+INSERT INTO t1 VALUES(2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(1, 'A')
+
+statement ok
+UPDATE t2 SET c = 2
+
+statement error
+UPDATE t2 SET c = 3
+----
+FOREIGN KEY constraint failed
+
+statement error
+DELETE FROM t1 WHERE a = 2
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM t1 WHERE a = 1
+
+statement error
+UPDATE t1 SET a = 3
+----
+FOREIGN KEY constraint failed
+
+# rowid: flatql's tables have none
+skipif flatql
+statement error
+UPDATE t2 SET rowid = 3
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+PRAGMA foreign_keys = 0
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = 1
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+BEGIN
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+PRAGMA foreign_keys = 0
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+COMMIT
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+PRAGMA foreign_keys = 0
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+BEGIN
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = 1
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+COMMIT
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = 1
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+PRAGMA foreign_keys = off
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = on
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+PRAGMA foreign_keys = no
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = yes
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+statement ok
+PRAGMA foreign_keys = false
+
+query rowsort
+PRAGMA foreign_keys
+----
+0
+
+statement ok
+PRAGMA foreign_keys = true
+
+query rowsort
+PRAGMA foreign_keys
+----
+1
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE t2(
+      c INTEGER PRIMARY KEY,
+      d INTEGER DEFAULT 1 REFERENCES t1 ON DELETE SET DEFAULT
+    )
+
+statement ok
+DELETE FROM t1
+
+statement ok
+INSERT INTO t1 VALUES(1, 'one')
+
+statement ok
+INSERT INTO t1 VALUES(2, 'two')
+
+statement ok
+INSERT INTO t2 VALUES(1, 2)
+
+query rowsort
+SELECT * FROM t2
+----
+1,2
+
+statement ok
+DELETE FROM t1 WHERE a = 2
+
+query rowsort
+SELECT * FROM t2
+----
+1,1
+
+statement ok
+INSERT INTO t1 VALUES(2, 'two')
+
+statement ok
+UPDATE t2 SET d = 2
+
+statement ok
+DELETE FROM t1 WHERE a = 1
+
+query rowsort
+SELECT * FROM t2
+----
+1,2
+
+query rowsort
+SELECT * FROM t1
+----
+2,'two'
+
+statement error
+DELETE FROM t1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE pp(a, b, c, PRIMARY KEY(b, c))
+
+statement ok
+CREATE TABLE cc(d DEFAULT 3, e DEFAULT 1, f DEFAULT 2,
+        FOREIGN KEY(f, d) REFERENCES pp 
+        ON UPDATE SET DEFAULT 
+        ON DELETE SET NULL
+    )
+
+statement ok
+INSERT INTO pp VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO pp VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO pp VALUES(7, 8, 9)
+
+statement ok
+INSERT INTO cc VALUES(6, 'A', 5)
+
+statement ok
+INSERT INTO cc VALUES(6, 'B', 5)
+
+statement ok
+INSERT INTO cc VALUES(9, 'A', 8)
+
+statement ok
+INSERT INTO cc VALUES(9, 'B', 8)
+
+statement ok
+UPDATE pp SET b = 1 WHERE a = 7
+
+query rowsort
+SELECT * FROM cc
+----
+3,'A',2
+3,'B',2
+6,'A',5
+6,'B',5
+
+statement ok
+DELETE FROM pp WHERE a = 4
+
+query rowsort
+SELECT * FROM cc
+----
+3,'A',2
+3,'B',2
+NULL,'A',NULL
+NULL,'B',NULL
+
+statement ok
+CREATE TABLE t3(x PRIMARY KEY REFERENCES t3 ON DELETE SET NULL)
+
+statement ok
+INSERT INTO t3(x) VALUES(12345)
+
+statement ok
+DROP TABLE t3
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, rowid, _rowid_, oid)
+
+statement ok
+CREATE TABLE t2(c, d, FOREIGN KEY(c) REFERENCES t1(a) ON UPDATE CASCADE)
+
+statement ok
+INSERT INTO t1 VALUES(10, 100, 'abc', 'def', 'ghi')
+
+statement ok
+INSERT INTO t2 VALUES(10, 100)
+
+statement ok
+UPDATE t1 SET a = 15
+
+query rowsort
+SELECT * FROM t2
+----
+15,100
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE t1(a, b PRIMARY KEY)
+
+statement ok
+CREATE TABLE t2(
+      x REFERENCES t1 ON UPDATE RESTRICT DEFERRABLE INITIALLY DEFERRED 
+    )
+
+statement ok
+INSERT INTO t1 VALUES(1, 'one')
+
+statement ok
+INSERT INTO t1 VALUES(2, 'two')
+
+statement ok
+INSERT INTO t1 VALUES(3, 'three')
+
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO t2 VALUES('two')
+
+statement ok
+UPDATE t1 SET b = 'four' WHERE b = 'one'
+
+statement error
+UPDATE t1 SET b = 'five' WHERE b = 'two'
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM t1 WHERE b = 'two'
+
+statement error
+COMMIT
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t1 VALUES(2, 'two')
+
+statement ok
+COMMIT
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE t1(x COLLATE NOCASE PRIMARY KEY)
+
+statement ok
+CREATE TRIGGER tt1 AFTER DELETE ON t1 
+      WHEN EXISTS ( SELECT 1 FROM t2 WHERE old.x = y )
+    BEGIN
+      INSERT INTO t1 VALUES(old.x);
+    END
+
+statement ok
+CREATE TABLE t2(y REFERENCES t1)
+
+statement ok
+INSERT INTO t1 VALUES('A')
+
+statement ok
+INSERT INTO t1 VALUES('B')
+
+statement ok
+INSERT INTO t2 VALUES('a')
+
+statement ok
+INSERT INTO t2 VALUES('b')
+
+query rowsort
+SELECT * FROM t1
+----
+'A'
+'B'
+
+query rowsort
+SELECT * FROM t2
+----
+'a'
+'b'
+
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t1
+----
+'A'
+'B'
+
+query rowsort
+SELECT * FROM t2
+----
+'a'
+'b'
+
+statement ok
+DROP TABLE t2
+
+statement ok
+CREATE TABLE t2(y REFERENCES t1 ON DELETE RESTRICT)
+
+statement ok
+INSERT INTO t2 VALUES('a')
+
+statement ok
+INSERT INTO t2 VALUES('b')
+
+statement error
+DELETE FROM t1
+----
+FOREIGN KEY constraint failed
+
+query rowsort
+SELECT * FROM t1
+----
+'A'
+'B'
+
+query rowsort
+SELECT * FROM t2
+----
+'a'
+'b'
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE up(
+      c00, c01, c02, c03, c04, c05, c06, c07, c08, c09,
+      c10, c11, c12, c13, c14, c15, c16, c17, c18, c19,
+      c20, c21, c22, c23, c24, c25, c26, c27, c28, c29,
+      c30, c31, c32, c33, c34, c35, c36, c37, c38, c39,
+      PRIMARY KEY(c34, c35)
+    )
+
+statement ok
+CREATE TABLE down(
+      c00, c01, c02, c03, c04, c05, c06, c07, c08, c09,
+      c10, c11, c12, c13, c14, c15, c16, c17, c18, c19,
+      c20, c21, c22, c23, c24, c25, c26, c27, c28, c29,
+      c30, c31, c32, c33, c34, c35, c36, c37, c38, c39,
+      FOREIGN KEY(c39, c38) REFERENCES up ON UPDATE CASCADE
+    )
+
+statement ok
+INSERT INTO up(c34, c35) VALUES('yes', 'no')
+
+statement ok
+INSERT INTO down(c39, c38) VALUES('yes', 'no')
+
+statement ok
+UPDATE up SET c34 = 'possibly'
+
+query rowsort
+SELECT c38, c39 FROM down
+----
+'no','possibly'
+
+statement ok
+DELETE FROM down
+
+statement error
+INSERT INTO down(c39, c38) VALUES('yes', 'no')
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO up(c34, c35) VALUES('yes', 'no')
+
+statement ok
+INSERT INTO down(c39, c38) VALUES('yes', 'no')
+
+statement error
+DELETE FROM up WHERE c34 = 'yes'
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM up WHERE c34 = 'possibly'
+
+query rowsort
+SELECT c34, c35 FROM up
+----
+'yes','no'
+
+query rowsort
+SELECT c39, c38 FROM down
+----
+'yes','no'
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE pp(a UNIQUE, b, c, PRIMARY KEY(b, c))
+
+statement ok
+CREATE TABLE cc(d, e, f UNIQUE, FOREIGN KEY(d, e) REFERENCES pp)
+
+statement ok
+INSERT INTO pp VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO cc VALUES(2, 3, 1)
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+REPLACE INTO pp(rowid, a, b, c) VALUES(1, 2, 2, 3)
+
+# rowid: flatql's tables have none
+skipif flatql
+query rowsort
+SELECT rowid, * FROM pp
+----
+1,2,2,3
+
+query rowsort
+SELECT * FROM cc
+----
+2,3,1
+
+# rowid: flatql's tables have none
+skipif flatql
+statement ok
+REPLACE INTO pp(rowid, a, b, c) VALUES(2, 2, 2, 3)
+
+# rowid: flatql's tables have none
+skipif flatql
+query rowsort
+SELECT rowid, * FROM pp
+----
+2,2,2,3
+
+query rowsort
+SELECT * FROM cc
+----
+2,3,1
+
+reset
+statement ok
+PRAGMA foreign_keys = true
+
+statement ok
+CREATE TABLE t1(a PRIMARY KEY)
+
+statement ok
+CREATE TABLE t2(a, b)
+
+statement ok
+INSERT INTO t2 VALUES(1,2)
+
+statement ok
+ALTER TABLE t2 ADD COLUMN c REFERENCES t1
+
+statement ok
+ALTER TABLE t2 ADD COLUMN d DEFAULT NULL REFERENCES t1
+
+statement ok
+ALTER TABLE t2 ADD COLUMN e REFERENCES t1 DEFAULT NULL
+
+statement error
+ALTER TABLE t2 ADD COLUMN f REFERENCES t1 DEFAULT 'text'
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement error
+ALTER TABLE t2 ADD COLUMN g DEFAULT 'CURRENTTIME' REFERENCES t1
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement ok
+PRAGMA foreign_keys = off
+
+statement ok
+ALTER TABLE t2 ADD COLUMN h DEFAULT 'text' REFERENCES t1
+
+statement ok
+PRAGMA foreign_keys = on
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE name='t2'
+----
+'CREATE TABLE t2(a, b, c REFERENCES t1, d DEFAULT NULL REFERENCES t1, e REFERENCES t1 DEFAULT NULL, h DEFAULT ''text'' REFERENCES t1)'
+
+statement ok
+ALTER TABLE t1 RENAME TO t4
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM sqlite_master WHERE type = 'table'
+----
+'CREATE TABLE "t4"(a PRIMARY KEY)'
+'CREATE TABLE t2(a, b, c REFERENCES "t4", d DEFAULT NULL REFERENCES "t4", e REFERENCES "t4" DEFAULT NULL, h DEFAULT ''text'' REFERENCES "t4")'
+
+statement error
+INSERT INTO t3 VALUES(1, 2, 3)
+----
+no such table: t3
+
+statement error
+INSERT INTO t4 VALUES(1, NULL)
+----
+table t4 has 1 columns but 2 values were supplied
+
+statement error
+UPDATE t4 SET b = 5
+----
+no such column: b
+
+statement error
+UPDATE t4 SET b = 1
+----
+no such column: b
+
+statement error
+INSERT INTO t3 VALUES(1, NULL, 1)
+----
+no such table: t3
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TEMP TABLE t1(a PRIMARY KEY)
+
+statement ok
+CREATE TEMP TABLE t2(a, b)
+
+statement ok
+INSERT INTO temp.t2 VALUES(1,2)
+
+statement ok
+ALTER TABLE t2 ADD COLUMN c REFERENCES t1
+
+statement ok
+ALTER TABLE t2 ADD COLUMN d DEFAULT NULL REFERENCES t1
+
+statement ok
+ALTER TABLE t2 ADD COLUMN e REFERENCES t1 DEFAULT NULL
+
+statement error
+ALTER TABLE t2 ADD COLUMN f REFERENCES t1 DEFAULT 'text'
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement error
+ALTER TABLE t2 ADD COLUMN g DEFAULT 'CURRENTTIME' REFERENCES t1
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement ok
+PRAGMA foreign_keys = off
+
+statement ok
+ALTER TABLE t2 ADD COLUMN h DEFAULT 'text' REFERENCES t1
+
+statement ok
+PRAGMA foreign_keys = on
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM temp.sqlite_master WHERE name='t2'
+----
+'CREATE TABLE t2(a, b, c REFERENCES t1, d DEFAULT NULL REFERENCES t1, e REFERENCES t1 DEFAULT NULL, h DEFAULT ''text'' REFERENCES t1)'
+
+statement ok
+ALTER TABLE t1 RENAME TO t4
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM temp.sqlite_master WHERE type = 'table'
+----
+'CREATE TABLE "t4"(a PRIMARY KEY)'
+'CREATE TABLE t2(a, b, c REFERENCES "t4", d DEFAULT NULL REFERENCES "t4", e REFERENCES "t4" DEFAULT NULL, h DEFAULT ''text'' REFERENCES "t4")'
+
+statement error
+INSERT INTO t3 VALUES(1, 2, 3)
+----
+no such table: t3
+
+statement error
+INSERT INTO t4 VALUES(1, NULL)
+----
+table t4 has 1 columns but 2 values were supplied
+
+statement error
+UPDATE t4 SET b = 5
+----
+no such column: b
+
+statement error
+UPDATE t4 SET b = 1
+----
+no such column: b
+
+statement error
+INSERT INTO t3 VALUES(1, NULL, 1)
+----
+no such table: t3
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+ATTACH ':memory:' AS aux
+
+statement ok
+CREATE TABLE aux.t1(a PRIMARY KEY)
+
+statement ok
+CREATE TABLE aux.t2(a, b)
+
+statement ok
+INSERT INTO aux.t2(a,b) VALUES(1,2)
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+ALTER TABLE t2 ADD COLUMN c REFERENCES t1
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+ALTER TABLE t2 ADD COLUMN d DEFAULT NULL REFERENCES t1
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+ALTER TABLE t2 ADD COLUMN e REFERENCES t1 DEFAULT NULL
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement error
+ALTER TABLE t2 ADD COLUMN f REFERENCES t1 DEFAULT 'text'
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement error
+ALTER TABLE t2 ADD COLUMN g DEFAULT 'CURRENTTIME' REFERENCES t1
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement ok
+PRAGMA foreign_keys = off
+
+# t2 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+ALTER TABLE t2 ADD COLUMN h DEFAULT 'text' REFERENCES t1
+
+statement ok
+PRAGMA foreign_keys = on
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_master WHERE name='t2'
+----
+'CREATE TABLE t2(a, b, c REFERENCES t1, d DEFAULT NULL REFERENCES t1, e REFERENCES t1 DEFAULT NULL, h DEFAULT ''text'' REFERENCES t1)'
+
+# t1 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement ok
+ALTER TABLE t1 RENAME TO t4
+
+# sqlite_master: flatql has none
+skipif flatql
+query rowsort
+SELECT sql FROM aux.sqlite_master WHERE type = 'table'
+----
+'CREATE TABLE "t4"(a PRIMARY KEY)'
+'CREATE TABLE t2(a, b, c REFERENCES "t4", d DEFAULT NULL REFERENCES "t4", e REFERENCES "t4" DEFAULT NULL, h DEFAULT ''text'' REFERENCES "t4")'
+
+statement error
+INSERT INTO t3 VALUES(1, 2, 3)
+----
+no such table: t3
+
+# t4 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement error
+INSERT INTO t4 VALUES(1, NULL)
+----
+table t4 has 1 columns but 2 values were supplied
+
+# t4 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement error
+UPDATE t4 SET b = 5
+----
+no such column: b
+
+# t4 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+statement error
+UPDATE t4 SET b = 1
+----
+no such column: b
+
+statement error
+INSERT INTO t3 VALUES(1, NULL, 1)
+----
+no such table: t3
+
+statement ok
+CREATE TABLE t1(a PRIMARY KEY, b)
+
+statement ok
+INSERT INTO t1 VALUES('a', 1)
+
+statement ok
+CREATE TABLE t2(x REFERENCES t1)
+
+statement ok
+INSERT INTO t2 VALUES('a')
+
+statement error
+DROP TABLE t1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DELETE FROM t2
+
+statement ok
+DROP TABLE t1
+
+statement error
+INSERT INTO t2 VALUES('x')
+----
+no such table: main.t1
+
+statement ok
+CREATE TABLE t1(x PRIMARY KEY)
+
+statement ok
+INSERT INTO t1 VALUES('x')
+
+statement ok
+INSERT INTO t2 VALUES('x')
+
+statement error
+DROP TABLE t1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+DROP TABLE t2
+
+statement ok
+DROP TABLE t1
+
+statement ok
+CREATE TABLE pp(x, y, PRIMARY KEY(x, y))
+
+statement ok
+CREATE TABLE cc(a, b, FOREIGN KEY(a, b) REFERENCES pp(x, z))
+
+statement error
+INSERT INTO cc VALUES(1, 2)
+----
+foreign key mismatch - "cc" referencing "pp"
+
+statement ok
+DROP TABLE cc
+
+statement ok
+CREATE TABLE cc(a, b, 
+      FOREIGN KEY(a, b) REFERENCES pp DEFERRABLE INITIALLY DEFERRED
+    )
+
+statement ok
+INSERT INTO pp VALUES('a', 'b')
+
+statement ok
+INSERT INTO cc VALUES('a', 'b')
+
+statement ok
+BEGIN
+
+statement ok
+DROP TABLE pp
+
+statement ok
+CREATE TABLE pp(a, b, c, PRIMARY KEY(b, c))
+
+statement ok
+INSERT INTO pp VALUES(1, 'a', 'b')
+
+statement ok
+COMMIT
+
+statement ok
+BEGIN
+
+statement ok
+DROP TABLE cc
+
+statement ok
+DROP TABLE pp
+
+statement ok
+COMMIT
+
+statement ok
+CREATE TABLE b1(a, b)
+
+statement ok
+CREATE TABLE b2(a, b REFERENCES b1)
+
+statement ok
+DROP TABLE b1
+
+statement ok
+CREATE TABLE b3(a, b REFERENCES b2 DEFERRABLE INITIALLY DEFERRED)
+
+statement ok
+DROP TABLE b2
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(x REFERENCES v)
+
+statement ok
+CREATE VIEW v AS SELECT * FROM t1
+
+statement ok
+DROP VIEW v
+
+# virtual tables: not supported
+skipif flatql
+statement error
+CREATE VIRTUAL TABLE v USING echo(t1)
+----
+no such module: echo
+
+statement error
+DROP TABLE v
+----
+no such table: v
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE pp(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE cc(x, y REFERENCES pp DEFERRABLE INITIALLY DEFERRED)
+
+statement ok
+INSERT INTO pp VALUES(1, 'one')
+
+statement ok
+INSERT INTO pp VALUES(2, 'two')
+
+statement ok
+INSERT INTO cc VALUES('neung', 1)
+
+statement ok
+INSERT INTO cc VALUES('song', 2)
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes = 1
+
+statement ok
+CREATE TABLE one(a, b, c, UNIQUE(b, c))
+
+statement ok
+CREATE TABLE two(d, e, f, FOREIGN KEY(e, f) REFERENCES one(b, c))
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO one VALUES(1, 2, 3)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO one VALUES(1, 2, 3)
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO one VALUES(2, 3, 4)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO one VALUES(2, 3, 4)
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO one VALUES(3, 4, 5)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO one VALUES(3, 4, 5)
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO two VALUES(1, 2, 3)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO two VALUES(1, 2, 3)
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO two VALUES(2, 3, 4)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO two VALUES(2, 3, 4)
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO two VALUES(3, 4, 5)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO two VALUES(3, 4, 5)
+
+statement ok
+BEGIN
+
+# PRAGMA count_changes (not supported) makes an INSERT give its count: flatql runs it below
+skipif flatql
+query rowsort
+INSERT INTO one VALUES(0, 0, 0)
+----
+1
+
+onlyif flatql
+statement ok
+INSERT INTO one VALUES(0, 0, 0)
+
+statement error
+UPDATE two SET e=e+1, f=f+1
+----
+FOREIGN KEY constraint failed
+
+query rowsort
+SELECT * FROM one
+----
+0,0,0
+1,2,3
+2,3,4
+3,4,5
+
+query rowsort
+SELECT * FROM two
+----
+1,2,3
+2,3,4
+3,4,5
+
+statement ok
+CREATE TABLE three(
+      g, h, i, 
+      FOREIGN KEY(h, i) REFERENCES one(b, c) DEFERRABLE INITIALLY DEFERRED
+    )
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE high("a'b!" PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE low(
+      c, 
+      "d&6" REFERENCES high ON UPDATE CASCADE ON DELETE CASCADE
+    )
+
+statement ok
+UPDATE high SET "a'b!" = 'c'
+
+# two statements in one record: the runner gives one's rows
+skipif flatql
+query rowsort
+SELECT * FROM high ; SELECT * FROM low
+----
+
+statement ok
+DELETE FROM high
+
+# two statements in one record: the runner gives one's rows
+skipif flatql
+query rowsort
+SELECT * FROM high ; SELECT * FROM low
+----
+
+# PRAGMA count_changes: not supported
+skipif flatql
+statement ok
+PRAGMA count_changes = 0
+
+statement ok
+CREATE TABLE long(a, b PRIMARY KEY, c)
+
+statement ok
+CREATE TABLE short(d, e, f REFERENCES long)
+
+statement ok
+CREATE TABLE mid(g, h, i REFERENCES long DEFERRABLE INITIALLY DEFERRED)
+
+statement error
+SELECT * FROM cross
+----
+no such table: cross
+
+statement error
+INSERT INTO short VALUES(1, 3, 2)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO short VALUES(1, 3, NULL)
+
+query rowsort
+SELECT * FROM short
+----
+1,3,NULL
+
+statement error
+UPDATE short SET f = 2 WHERE f IS NULL
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE main(id INTEGER PRIMARY KEY)
+
+statement ok
+CREATE TABLE sub(id INT REFERENCES main(id))
+
+statement ok
+INSERT INTO main VALUES(1)
+
+statement ok
+INSERT INTO main VALUES(2)
+
+statement ok
+INSERT INTO sub VALUES(2)
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE pp(a PRIMARY KEY, b)
+
+statement ok
+CREATE TABLE cc(c PRIMARY KEY, d REFERENCES pp)
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c, UNIQUE(b, c))
+
+statement ok
+CREATE TABLE t2(e REFERENCES t1, f)
+
+statement ok
+CREATE TABLE t3(g, h, i, FOREIGN KEY (h, i) REFERENCES t1(b, c))
+
+statement error
+INSERT INTO t2 VALUES(1, 2)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t2 VALUES(1, 2)
+
+statement ok
+INSERT INTO t2 VALUES(NULL, 3)
+
+statement error
+UPDATE t2 SET e = 5 WHERE e IS NULL
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE t2 SET e = 1 WHERE e IS NULL
+
+statement ok
+UPDATE t2 SET e = NULL WHERE f = 3
+
+statement error
+UPDATE t1 SET a = 10
+----
+FOREIGN KEY constraint failed
+
+# NULL for an INTEGER PRIMARY KEY: flatql's NOT NULL (SQLite: datatype mismatch)
+skipif flatql
+statement error
+UPDATE t1 SET a = NULL
+----
+datatype mismatch
+
+statement error
+DELETE FROM t1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE t2 SET e = NULL
+
+statement ok
+UPDATE t1 SET a = 10
+
+statement ok
+DELETE FROM t1
+
+statement ok
+DELETE FROM t2
+
+statement ok
+INSERT INTO t3 VALUES(1, NULL, NULL)
+
+statement ok
+INSERT INTO t3 VALUES(1, 2, NULL)
+
+statement ok
+INSERT INTO t3 VALUES(1, NULL, 3)
+
+statement error
+INSERT INTO t3 VALUES(3, 1, 4)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+INSERT INTO t1 VALUES(1, 1, 4)
+
+statement ok
+INSERT INTO t3 VALUES(3, 1, 4)
+
+statement error
+DELETE FROM t1
+----
+FOREIGN KEY constraint failed
+
+statement error
+UPDATE t1 SET b = 10
+----
+FOREIGN KEY constraint failed
+
+statement ok
+UPDATE t1 SET a = 10
+
+statement error
+UPDATE t3 SET h = 'hello' WHERE i = 3
+----
+FOREIGN KEY constraint failed
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c, UNIQUE(b, c))
+
+statement ok
+CREATE TABLE t2(e REFERENCES t1 ON UPDATE CASCADE ON DELETE CASCADE, f)
+
+statement ok
+CREATE TABLE t3(g, h, i, 
+        FOREIGN KEY (h, i) 
+        REFERENCES t1(b, c) ON UPDATE CASCADE ON DELETE CASCADE
+    )
+
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t1 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(1, 'one')
+
+statement ok
+INSERT INTO t2 VALUES(4, 'four')
+
+statement ok
+UPDATE t1 SET a = 2 WHERE a = 1
+
+query rowsort
+SELECT * FROM t2
+----
+2,'one'
+4,'four'
+
+statement ok
+DELETE FROM t1 WHERE a = 4
+
+query rowsort
+SELECT * FROM t2
+----
+2,'one'
+
+statement ok
+INSERT INTO t3 VALUES('hello', 2, 3)
+
+statement ok
+UPDATE t1 SET c = 2
+
+query rowsort
+SELECT * FROM t3
+----
+'hello',2,2
+
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t3
+----
+
+reset
+statement ok
+PRAGMA foreign_keys = on
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c, UNIQUE(c, b))
+
+statement ok
+CREATE TABLE t2(e REFERENCES t1 ON UPDATE SET NULL ON DELETE SET NULL, f)
+
+statement ok
+CREATE TABLE t3(g, h, i, 
+        FOREIGN KEY (h, i) 
+        REFERENCES t1(b, c) ON UPDATE SET NULL ON DELETE SET NULL
+    )
+
+statement ok
+INSERT INTO t1 VALUES(1, 2, 3)
+
+statement ok
+INSERT INTO t1 VALUES(4, 5, 6)
+
+statement ok
+INSERT INTO t2 VALUES(1, 'one')
+
+statement ok
+INSERT INTO t2 VALUES(4, 'four')
+
+statement ok
+UPDATE t1 SET a = 2 WHERE a = 1
+
+query rowsort
+SELECT * FROM t2
+----
+4,'four'
+NULL,'one'
+
+statement ok
+DELETE FROM t1 WHERE a = 4
+
+query rowsort
+SELECT * FROM t2
+----
+NULL,'four'
+NULL,'one'
+
+statement ok
+INSERT INTO t3 VALUES('hello', 2, 3)
+
+statement ok
+UPDATE t1 SET c = 2
+
+query rowsort
+SELECT * FROM t3
+----
+'hello',NULL,NULL
+
+statement ok
+UPDATE t3 SET h = 2, i = 2
+
+statement ok
+DELETE FROM t1
+
+query rowsort
+SELECT * FROM t3
+----
+'hello',NULL,NULL
+
+statement ok
+PRAGMA foreign_keys=ON
+
+statement ok
+CREATE TABLE tdd08(a INTEGER PRIMARY KEY, b)
+
+statement ok
+CREATE UNIQUE INDEX idd08 ON tdd08(a,b)
+
+statement ok
+INSERT INTO tdd08 VALUES(200,300)
+
+statement ok
+CREATE TABLE tdd08_b(w,x,y, FOREIGN KEY(x,y) REFERENCES tdd08(a,b))
+
+statement ok
+INSERT INTO tdd08_b VALUES(100,200,300)
+
+statement error
+DELETE FROM tdd08
+----
+FOREIGN KEY constraint failed
+
+query rowsort
+SELECT * FROM tdd08
+----
+200,300
+
+statement error
+INSERT INTO tdd08_b VALUES(400,500,300)
+----
+FOREIGN KEY constraint failed
+
+statement error
+UPDATE tdd08_b SET x=x+1
+----
+FOREIGN KEY constraint failed
+
+statement error
+UPDATE tdd08 SET a=a+1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE tce71(a INTEGER PRIMARY KEY, b)
+
+statement ok
+CREATE UNIQUE INDEX ice71 ON tce71(a,b)
+
+statement ok
+INSERT INTO tce71 VALUES(100,200)
+
+statement ok
+CREATE TABLE tce72(w, x, y, FOREIGN KEY(x,y) REFERENCES tce71(a,b))
+
+statement ok
+INSERT INTO tce72 VALUES(300,100,200)
+
+statement ok
+UPDATE tce71 set b = 200 where a = 100
+
+query rowsort
+SELECT * FROM tce71, tce72
+----
+100,200,300,100,200
+
+statement error
+UPDATE tce71 set b = 201 where a = 100
+----
+FOREIGN KEY constraint failed
+
+statement error
+UPDATE tce71 set a = 101 where a = 100
+----
+FOREIGN KEY constraint failed
+
+statement ok
+CREATE TABLE tce73(a INTEGER PRIMARY KEY, b, UNIQUE(a,b))
+
+statement ok
+INSERT INTO tce73 VALUES(100,200)
+
+statement ok
+CREATE TABLE tce74(w, x, y, FOREIGN KEY(x,y) REFERENCES tce73(a,b))
+
+statement ok
+INSERT INTO tce74 VALUES(300,100,200)
+
+statement ok
+UPDATE tce73 set b = 200 where a = 100
+
+query rowsort
+SELECT * FROM tce73, tce74
+----
+100,200,300,100,200
+
+statement error
+UPDATE tce73 set b = 201 where a = 100
+----
+FOREIGN KEY constraint failed
+
+statement error
+UPDATE tce73 set a = 101 where a = 100
+----
+FOREIGN KEY constraint failed

@@ -1,0 +1,693 @@
+# Imported once from SQLite 3.54.1, test/fkey5.test (public domain: the authors
+# disclaim copyright), by a converter not kept in the repository: each SQL statement of its
+# do_execsql_test / do_catchsql_test / execsql is a record, its results SQLite's (make
+# golden). A record after `skipif flatql` is one flatql does not run; the comment before
+# it says why.
+# Not imported: TCL commands (do_test 1).
+
+statement ok
+CREATE TABLE p1(a INTEGER PRIMARY KEY); INSERT INTO p1 VALUES(88),(89)
+
+statement ok
+CREATE TABLE p2(a INT PRIMARY KEY); INSERT INTO p2 VALUES(77),(78)
+
+statement ok
+CREATE TABLE p3(a TEXT PRIMARY KEY)
+
+statement ok
+INSERT INTO p3 VALUES(66),(67),('alpha'),('BRAVO')
+
+statement ok
+CREATE TABLE p4(a TEXT PRIMARY KEY COLLATE nocase)
+
+statement ok
+INSERT INTO p4 VALUES('alpha'),('BRAVO'),('55'),('Delta'),('ECHO')
+
+statement ok
+CREATE TABLE p5(a INTEGER PRIMARY KEY, b, c, UNIQUE(b,c))
+
+statement ok
+INSERT INTO p5 VALUES(1,'Alpha','abc'),(2,'beta','def')
+
+statement ok
+CREATE TABLE p6(a INTEGER PRIMARY KEY, b TEXT COLLATE nocase,
+                    c TEXT COLLATE rtrim, UNIQUE(b,c))
+
+statement ok
+INSERT INTO p6 VALUES(1,'Alpha','abc '),(2,'bETA','def    ')
+
+statement ok
+CREATE TABLE c1(x INTEGER PRIMARY KEY references p1)
+
+statement ok
+CREATE TABLE c2(x INTEGER PRIMARY KEY references p2)
+
+statement ok
+CREATE TABLE c3(x INTEGER PRIMARY KEY references p3)
+
+statement ok
+CREATE TABLE c4(x INTEGER PRIMARY KEY references p4)
+
+statement ok
+CREATE TABLE c5(x INT references p1)
+
+statement ok
+CREATE TABLE c6(x INT references p2)
+
+statement ok
+CREATE TABLE c7(x INT references p3)
+
+statement ok
+CREATE TABLE c8(x INT references p4)
+
+statement ok
+CREATE TABLE c9(x TEXT UNIQUE references p1)
+
+statement ok
+CREATE TABLE c10(x TEXT UNIQUE references p2)
+
+statement ok
+CREATE TABLE c11(x TEXT UNIQUE references p3)
+
+statement ok
+CREATE TABLE c12(x TEXT UNIQUE references p4)
+
+statement ok
+CREATE TABLE c13(x TEXT COLLATE nocase references p3)
+
+statement ok
+CREATE TABLE c14(x TEXT COLLATE nocase references p4)
+
+statement ok
+CREATE TABLE c15(x, y, FOREIGN KEY(x,y) REFERENCES p5(b,c))
+
+statement ok
+CREATE TABLE c16(x, y, FOREIGN KEY(x,y) REFERENCES p5(c,b))
+
+statement ok
+CREATE TABLE c17(x, y, FOREIGN KEY(x,y) REFERENCES p6(b,c))
+
+statement ok
+CREATE TABLE c18(x, y, FOREIGN KEY(x,y) REFERENCES p6(c,b))
+
+statement ok
+CREATE TABLE c19(x TEXT COLLATE nocase, y TEXT COLLATE rtrim,
+                     FOREIGN KEY(x,y) REFERENCES p5(b,c))
+
+statement ok
+CREATE TABLE c20(x TEXT COLLATE nocase, y TEXT COLLATE rtrim,
+                     FOREIGN KEY(x,y) REFERENCES p5(c,b))
+
+statement ok
+CREATE TABLE c21(x TEXT COLLATE nocase, y TEXT COLLATE rtrim,
+                     FOREIGN KEY(x,y) REFERENCES p6(b,c))
+
+statement ok
+CREATE TABLE c22(x TEXT COLLATE nocase, y TEXT COLLATE rtrim,
+                     FOREIGN KEY(x,y) REFERENCES p6(c,b))
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+statement ok
+INSERT INTO c1 VALUES(90),(87),(88)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c1',87,'p1',0
+'c1',90,'p1',0
+
+query rowsort
+PRAGMA main.foreign_key_check
+----
+'c1',87,'p1',0
+'c1',90,'p1',0
+
+query rowsort
+PRAGMA temp.foreign_key_check
+----
+
+query rowsort
+PRAGMA foreign_key_check(c1)
+----
+'c1',87,'p1',0
+'c1',90,'p1',0
+
+query rowsort
+PRAGMA foreign_key_check(c2)
+----
+
+query rowsort
+PRAGMA main.foreign_key_check(c2)
+----
+
+statement error
+PRAGMA temp.foreign_key_check(c2)
+----
+no such table: temp.c2
+
+statement ok
+INSERT INTO c5 SELECT x FROM c1
+
+statement ok
+DELETE FROM c1
+
+# rowid: flatql's rows keep their table's order (c1 is in the order inserted, not by its INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c5',1,'p1',0
+'c5',3,'p1',0
+
+# rowid: flatql's rows keep their table's order (c1 is in the order inserted, not by its INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c5)
+----
+'c5',1,'p1',0
+'c5',3,'p1',0
+
+query rowsort
+PRAGMA foreign_key_check(c1)
+----
+
+query rowsort
+PRAGMA foreign_key_list(c5)
+----
+0,0,'p1','x',NULL,'NO ACTION','NO ACTION','NONE'
+
+statement ok
+INSERT INTO c9 SELECT x FROM c5
+
+statement ok
+DELETE FROM c5
+
+# rowid: flatql's rows keep their table's order (c1 is in the order inserted, not by its INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c9',1,'p1',0
+'c9',3,'p1',0
+
+# rowid: flatql's rows keep their table's order (c1 is in the order inserted, not by its INTEGER PRIMARY KEY)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c9)
+----
+'c9',1,'p1',0
+'c9',3,'p1',0
+
+query rowsort
+PRAGMA foreign_key_check(c5)
+----
+
+statement ok
+DELETE FROM c9
+
+statement ok
+INSERT INTO c2 VALUES(79),(77),(76)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c2',76,'p2',0
+'c2',79,'p2',0
+
+query rowsort
+PRAGMA foreign_key_check(c2)
+----
+'c2',76,'p2',0
+'c2',79,'p2',0
+
+statement ok
+INSERT INTO c6 SELECT x FROM c2
+
+statement ok
+DELETE FROM c2
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c6',1,'p2',0
+'c6',3,'p2',0
+
+query rowsort
+PRAGMA foreign_key_check(c6)
+----
+'c6',1,'p2',0
+'c6',3,'p2',0
+
+statement ok
+INSERT INTO c10 SELECT x FROM c6
+
+statement ok
+DELETE FROM c6
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c10',1,'p2',0
+'c10',3,'p2',0
+
+query rowsort
+PRAGMA foreign_key_check(c10)
+----
+'c10',1,'p2',0
+'c10',3,'p2',0
+
+statement ok
+DELETE FROM c10
+
+statement ok
+INSERT INTO c3 VALUES(68),(67),(65)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c3',65,'p3',0
+'c3',68,'p3',0
+
+query rowsort
+PRAGMA foreign_key_check(c3)
+----
+'c3',65,'p3',0
+'c3',68,'p3',0
+
+statement ok
+INSERT INTO c7 SELECT x FROM c3
+
+# a value its typed column refuses: flatql's types are enforced
+skipif flatql
+statement ok
+INSERT INTO c7 VALUES('Alpha'),('alpha'),('foxtrot')
+
+statement ok
+DELETE FROM c3
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c7',1,'p3',0
+'c7',3,'p3',0
+'c7',4,'p3',0
+'c7',6,'p3',0
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c7)
+----
+'c7',1,'p3',0
+'c7',3,'p3',0
+'c7',4,'p3',0
+'c7',6,'p3',0
+
+statement ok
+INSERT INTO c11 SELECT x FROM c7
+
+statement ok
+DELETE FROM c7
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c11',1,'p3',0
+'c11',3,'p3',0
+'c11',4,'p3',0
+'c11',6,'p3',0
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c11)
+----
+'c11',1,'p3',0
+'c11',3,'p3',0
+'c11',4,'p3',0
+'c11',6,'p3',0
+
+statement ok
+DELETE FROM c11
+
+statement ok
+INSERT INTO c4 VALUES(54),(55),(56)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+'c4',54,'p4',0
+'c4',56,'p4',0
+
+query rowsort
+PRAGMA foreign_key_check(c4)
+----
+'c4',54,'p4',0
+'c4',56,'p4',0
+
+statement ok
+INSERT INTO c8 SELECT x FROM c4
+
+# a value its typed column refuses: flatql's types are enforced
+skipif flatql
+statement ok
+INSERT INTO c8 VALUES('Alpha'),('ALPHA'),('foxtrot')
+
+statement ok
+DELETE FROM c4
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c8',1,'p4',0
+'c8',3,'p4',0
+'c8',6,'p4',0
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c8)
+----
+'c8',1,'p4',0
+'c8',3,'p4',0
+'c8',6,'p4',0
+
+statement ok
+INSERT INTO c12 SELECT x FROM c8
+
+statement ok
+DELETE FROM c8
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c12',1,'p4',0
+'c12',3,'p4',0
+'c12',6,'p4',0
+
+# the statements above (a value its typed column refuses: flatql's types are enforced)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check(c12)
+----
+'c12',1,'p4',0
+'c12',3,'p4',0
+'c12',6,'p4',0
+
+query rowsort
+PRAGMA foreign_key_check(c14)
+----
+
+query rowsort
+PRAGMA foreign_key_check(c13)
+----
+
+statement ok
+DELETE FROM c13
+
+statement ok
+DELETE FROM c14
+
+statement ok
+INSERT INTO c19 VALUES('alpha','abc')
+
+query rowsort
+PRAGMA foreign_key_check(c19)
+----
+'c19',1,'p5',0
+
+statement ok
+DELETE FROM c19
+
+statement ok
+INSERT INTO c19 VALUES('Alpha','abc')
+
+query rowsort
+PRAGMA foreign_key_check(c19)
+----
+
+statement ok
+INSERT INTO c20 VALUES('Alpha','abc')
+
+query rowsort
+PRAGMA foreign_key_check(c20)
+----
+'c20',1,'p5',0
+
+statement ok
+DELETE FROM c20
+
+statement ok
+INSERT INTO c20 VALUES('abc','Alpha')
+
+query rowsort
+PRAGMA foreign_key_check(c20)
+----
+
+statement ok
+INSERT INTO c21 VALUES('alpha','abc    ')
+
+query rowsort
+PRAGMA foreign_key_check(c21)
+----
+
+statement ok
+DELETE FROM c21
+
+statement ok
+INSERT INTO c19 VALUES('Alpha','abc')
+
+query rowsort
+PRAGMA foreign_key_check(c21)
+----
+
+statement ok
+INSERT INTO c22 VALUES('Alpha','abc')
+
+query rowsort
+PRAGMA foreign_key_check(c22)
+----
+'c22',1,'p6',0
+
+statement ok
+DELETE FROM c22
+
+statement ok
+INSERT INTO c22 VALUES('abc  ','ALPHA')
+
+query rowsort
+PRAGMA foreign_key_check(c22)
+----
+
+statement ok
+CREATE TABLE k1(x REFERENCES s1)
+
+query rowsort
+PRAGMA foreign_key_check(k1)
+----
+
+statement ok
+INSERT INTO k1 VALUES(NULL)
+
+query rowsort
+PRAGMA foreign_key_check(k1)
+----
+
+statement ok
+INSERT INTO k1 VALUES(1)
+
+query rowsort
+PRAGMA foreign_key_check(k1)
+----
+'k1',2,'s1',0
+
+statement ok
+CREATE TABLE k2(x, y, FOREIGN KEY(x, y) REFERENCES s1(a, b))
+
+query rowsort
+PRAGMA foreign_key_check(k2)
+----
+
+statement ok
+INSERT INTO k2 VALUES(NULL, 'five')
+
+query rowsort
+PRAGMA foreign_key_check(k2)
+----
+
+statement ok
+INSERT INTO k2 VALUES('one', NULL)
+
+query rowsort
+PRAGMA foreign_key_check(k2)
+----
+
+statement ok
+INSERT INTO k2 VALUES('six', 'seven')
+
+query rowsort
+PRAGMA foreign_key_check(k2)
+----
+'k2',3,'s1',0
+
+reset
+statement ok
+CREATE TABLE p30 (id INTEGER PRIMARY KEY)
+
+# WITHOUT ROWID: not supported
+skipif flatql
+statement ok
+CREATE TABLE IF NOT EXISTS c30 (
+      line INTEGER, 
+      master REFERENCES p30(id), 
+      PRIMARY KEY(master)
+  ) WITHOUT ROWID
+
+statement ok
+INSERT INTO p30 (id) VALUES (1)
+
+# the table c30 above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c30 (master, line)  VALUES (1, 999)
+
+query rowsort
+PRAGMA foreign_key_check
+----
+
+# the table c30 above (WITHOUT ROWID: not supported)
+skipif flatql
+statement ok
+INSERT INTO c30 VALUES(45, 45)
+
+# the table c30 above (WITHOUT ROWID: not supported)
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check
+----
+'c30',NULL,'p30',0
+
+reset
+statement ok
+CREATE TABLE tt(y)
+
+statement ok
+CREATE TABLE c11(x REFERENCES tt(y))
+
+statement error
+PRAGMA foreign_key_check
+----
+foreign key mismatch - "c11" referencing "tt"
+
+reset
+statement ok
+ATTACH ':memory:' as aux
+
+statement ok
+CREATE TABLE aux.t1(a INTEGER PRIMARY KEY, b TEXT REFERENCES t2)
+
+statement ok
+CREATE TABLE main.t2(x TEXT PRIMARY KEY, y INT)
+
+statement ok
+INSERT INTO main.t2 VALUES('abc',11),('def',22),('xyz',99)
+
+statement ok
+INSERT INTO aux.t1 VALUES(5,'abc'),(7,'xyz'),(9,'oops')
+
+# t1 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check=t1
+----
+'t1',5,'t2',0
+'t1',7,'t2',0
+'t1',9,'t2',0
+
+statement ok
+CREATE TABLE aux.t2(x TEXT PRIMARY KEY, y INT)
+
+statement ok
+INSERT INTO aux.t2 VALUES('abc',11),('def',22),('xyz',99)
+
+# t1 is aux's: flatql looks for an unqualified name in temp and main only
+skipif flatql
+query rowsort
+PRAGMA foreign_key_check=t1
+----
+'t1',9,'t2',0
+
+# table-valued functions: not supported
+skipif flatql
+query rowsort
+SELECT *, 'x' FROM pragma_foreign_key_check('t1')
+----
+'t1',9,'t2',0,'x'
+
+# table-valued functions: not supported
+skipif flatql
+statement error
+SELECT *, 'x' FROM pragma_foreign_key_check('t1','main')
+----
+no such table: main.t1
+
+# table-valued functions: not supported
+skipif flatql
+query rowsort
+SELECT *, 'x' FROM pragma_foreign_key_check('t1','aux')
+----
+'t1',9,'t2',0,'x'
+
+reset
+statement ok
+PRAGMA foreign_keys=OFF
+
+statement ok
+CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT REFERENCES t2)
+
+statement ok
+CREATE TABLE t2(x TEXT PRIMARY KEY, y INT)
+
+statement ok
+CREATE TABLE t3(w TEXT, z INT REFERENCES t1)
+
+statement ok
+INSERT INTO t2 VALUES('abc',11),('def',22),('xyz',99)
+
+statement ok
+INSERT INTO t1 VALUES(5,'abc'),(7,'xyz'),(9,'oops')
+
+statement ok
+INSERT INTO t3 VALUES(11,7),(22,19)
+
+# table-valued functions: not supported
+skipif flatql
+query
+SELECT x.*, '|'
+      FROM sqlite_schema, pragma_foreign_key_check(name) AS x
+      WHERE type='table'
+      ORDER BY x."table"
+----
+'t1',9,'t2',0,'|'
+'t3',2,'t1',0,'|'
+
+# table-valued functions: not supported
+skipif flatql
+query
+SELECT *, '|'
+      FROM pragma_foreign_key_check AS x
+      ORDER BY x."table"
+----
+'t1',9,'t2',0,'|'
+'t3',2,'t1',0,'|'

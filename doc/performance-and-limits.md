@@ -129,6 +129,10 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
   `UPDATE` of the column it is on (the row moves in the ordered list).
 - `ALTER TABLE` and `VACUUM` write every line of the file: the cost of a file's first
   write (its concrete syntax tree), the lines edited or made anew, and the commit.
+- A [foreign key](sql.md#foreign-keys) costs a lookup in the parent's index for each
+  child row written. A parent row deleted, or its key changed, reads its child rows
+  through an index whose first columns are the key's, else every row of the child table:
+  index the key of a large child table. A table no key names pays nothing.
 
 ### Extensions
 

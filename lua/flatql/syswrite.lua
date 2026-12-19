@@ -504,9 +504,11 @@ function CONSTRAINTS.insert(cx, row)
   end
   local name = text(row[3])
   if name then
-    for _, c in ipairs(def.checks or {}) do
-      if c.name and lower(c.name) == lower(name) then
-        E.raise("ERROR", "constraint %s already exists", name)
+    for _, list in ipairs({ def.checks or {}, def.fkeys or {} }) do
+      for _, c in ipairs(list) do
+        if c.name and lower(c.name) == lower(name) then
+          E.raise("ERROR", "constraint %s already exists", name)
+        end
       end
     end
   end

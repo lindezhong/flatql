@@ -1,0 +1,663 @@
+# Foreign keys (fkey.c): REFERENCES and FOREIGN KEY, the parent key, ON DELETE / ON UPDATE
+# actions, deferred keys, PRAGMA foreign_keys / defer_foreign_keys / foreign_key_list /
+# foreign_key_check, DROP and ALTER TABLE. flatql checks them unless told not to; SQLite
+# only after PRAGMA foreign_keys = on, which the records below say for both.
+
+onlyif flatql
+query
+pragma foreign_keys
+----
+1
+
+onlyif flatql
+statement ok
+create table p0(id integer primary key)
+
+onlyif flatql
+statement error
+create table c0(x references p0); insert into c0 values (1)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+pragma foreign_keys = off
+
+onlyif flatql
+statement ok
+insert into c0 values (1)
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+'c0',1,'p0',0
+
+reset
+statement ok
+pragma foreign_keys = on
+
+query
+pragma foreign_keys
+----
+1
+
+statement ok
+create table p(id integer primary key, code text unique, note)
+
+statement ok
+create table c(id integer primary key, pid integer references p, pcode text references p(code))
+
+statement ok
+insert into p values (1, 'a', 'one'), (2, 'b', 'two')
+
+statement ok
+insert into c values (10, 1, 'a'), (11, 2, null), (12, null, null)
+
+statement error
+insert into c values (13, 3, null)
+----
+FOREIGN KEY constraint failed
+
+statement error
+insert into c values (13, 1, 'z')
+----
+FOREIGN KEY constraint failed
+
+statement error
+update c set pid = 9 where id = 10
+----
+FOREIGN KEY constraint failed
+
+statement ok
+update c set pid = 2 where id = 10
+
+statement error
+delete from p where id = 2
+----
+FOREIGN KEY constraint failed
+
+statement error
+update p set code = 'aa' where id = 1
+----
+FOREIGN KEY constraint failed
+
+statement ok
+update p set note = 'uno' where id = 1
+
+statement ok
+update p set code = 'a' where id = 1
+
+query
+select * from c order by id
+----
+10,2,'a'
+11,2,NULL
+12,NULL,NULL
+
+# A multi-row statement may pass through violations it mends before it ends.
+statement ok
+create table tree(id integer primary key, parent references tree)
+
+statement ok
+insert into tree values (2, 1), (1, null)
+
+statement ok
+insert into tree values (3, 3)
+
+statement error
+update tree set id = 4 where id = 3
+----
+FOREIGN KEY constraint failed
+
+statement ok
+update tree set id = 4, parent = 4 where id = 3
+
+query
+select * from tree order by id
+----
+1,NULL
+2,1
+4,4
+
+# The parent key must be a PRIMARY KEY or UNIQUE of the parent's.
+statement ok
+create table nk(a, b)
+
+statement ok
+create table cnk(x references nk(a))
+
+statement error
+insert into cnk values (1)
+----
+foreign key mismatch - "cnk" referencing "nk"
+
+statement ok
+create table cnone(x references nosuch)
+
+statement error
+insert into cnone values (null)
+----
+no such table: main.nosuch
+
+statement error
+create table bad(x references p(id, code))
+----
+foreign key on x should reference only one column of table p
+
+statement error
+create table bad(x, y, foreign key (x, y) references p(id))
+----
+number of columns in foreign key does not match the number of columns in the referenced table
+
+statement error
+create table bad(x, foreign key (y) references p)
+----
+unknown column "y" in foreign key definition
+
+# Composite keys; a key with a NULL is not checked.
+statement ok
+create table p2(a, b, primary key (a, b))
+
+statement ok
+create table c2(x, y, foreign key (x, y) references p2 on delete cascade on update cascade)
+
+statement ok
+insert into p2 values (1, 1), (1, 2)
+
+statement ok
+insert into c2 values (1, 1), (1, 2), (1, null), (null, 7)
+
+statement error
+insert into c2 values (2, 1)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+update p2 set b = 3 where b = 2
+
+query
+select * from c2 order by x, y
+----
+NULL,7
+1,NULL
+1,1
+1,3
+
+statement ok
+delete from p2 where b = 1
+
+query
+select * from c2 order by x, y
+----
+NULL,7
+1,NULL
+1,3
+
+# Actions: CASCADE, SET NULL, SET DEFAULT, RESTRICT, NO ACTION.
+statement ok
+create table pa(id integer primary key)
+
+statement ok
+create table ca(k integer default 0 references pa on delete set default on update set null)
+
+statement ok
+create table cb(k integer references pa on delete set null on update restrict)
+
+statement ok
+create table cc(k integer references pa on delete restrict)
+
+statement ok
+insert into pa values (0), (1), (2), (3)
+
+statement ok
+insert into ca values (1), (2)
+
+statement ok
+insert into cb values (2)
+
+statement ok
+insert into cc values (3)
+
+statement ok
+delete from pa where id = 1
+
+query
+select k from ca order by k
+----
+0
+2
+
+statement error
+update pa set id = 20 where id = 2
+----
+FOREIGN KEY constraint failed
+
+statement ok
+delete from pa where id = 2
+
+query
+select (select group_concat(k) from ca), (select quote(k) from cb)
+----
+'0,0','NULL'
+
+statement error
+delete from pa where id = 3
+----
+FOREIGN KEY constraint failed
+
+statement error
+delete from pa where id = 0
+----
+FOREIGN KEY constraint failed
+
+# SET DEFAULT whose default has no parent row.
+statement ok
+delete from ca
+
+statement ok
+insert into ca values (0)
+
+statement ok
+insert into pa values (5)
+
+statement ok
+delete from cc
+
+statement error
+delete from pa where id = 0
+----
+FOREIGN KEY constraint failed
+
+# CASCADE down a tree of a table referencing itself, its triggers firing.
+statement ok
+create table node(id integer primary key, up references node on delete cascade)
+
+statement ok
+create table gone(id)
+
+statement ok
+create trigger node_gone after delete on node begin insert into gone values (old.id); end
+
+statement ok
+insert into node values (1, null), (2, 1), (3, 2), (4, 2), (5, 1), (6, null)
+
+statement ok
+delete from node where id = 1
+
+query
+select id from node
+----
+6
+
+query
+select id from gone order by id
+----
+1
+2
+3
+4
+5
+
+# ON UPDATE CASCADE carries the new key to the children, and on down.
+statement ok
+create table g1(k text primary key)
+
+statement ok
+create table g2(k text primary key references g1 on update cascade)
+
+statement ok
+create table g3(k text references g2 on update cascade)
+
+statement ok
+insert into g1 values ('a')
+
+statement ok
+insert into g2 values ('a')
+
+statement ok
+insert into g3 values ('a'), ('a')
+
+statement ok
+update g1 set k = 'b'
+
+query
+select (select k from g2), (select group_concat(k) from g3)
+----
+'b','b,b'
+
+# Deferred keys: counted until COMMIT, which fails while there are any.
+statement ok
+create table dp(id integer primary key)
+
+statement ok
+create table dc(x references dp deferrable initially deferred)
+
+statement error
+insert into dc values (1)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+begin
+
+statement ok
+insert into dc values (1)
+
+statement ok
+savepoint s
+
+statement ok
+insert into dc values (2)
+
+statement ok
+rollback to s
+
+statement error
+commit
+----
+FOREIGN KEY constraint failed
+
+statement ok
+insert into dp values (1)
+
+statement ok
+commit
+
+query
+select x from dc
+----
+1
+
+# PRAGMA defer_foreign_keys: every key deferred until the transaction ends.
+statement ok
+pragma defer_foreign_keys = on
+
+statement ok
+begin
+
+statement ok
+delete from p where id = 2
+
+query
+pragma defer_foreign_keys
+----
+1
+
+statement error
+commit
+----
+FOREIGN KEY constraint failed
+
+statement ok
+rollback
+
+query
+pragma defer_foreign_keys
+----
+0
+
+query
+select count(*) from p
+----
+2
+
+# PRAGMA foreign_keys does nothing within a transaction.
+statement ok
+begin
+
+statement ok
+pragma foreign_keys = off
+
+query
+pragma foreign_keys
+----
+1
+
+statement ok
+commit
+
+# INSERT OR FAIL keeps no row when a key fails (vdbeaux.c sqlite3VdbeHalt).
+statement ok
+create table fp(id primary key)
+
+statement ok
+create table fc(c unique references fp)
+
+statement error
+insert or fail into fc values (7), (7)
+----
+FOREIGN KEY constraint failed
+
+query
+select count(*) from fc
+----
+0
+
+# REPLACE deletes a parent row in its way: its actions and checks apply.
+statement ok
+create table rp(id integer primary key, v)
+
+statement ok
+create table rc(x references rp on delete cascade)
+
+statement ok
+create table rd(x references rp)
+
+statement ok
+insert into rp values (1, 'a'), (2, 'b')
+
+statement ok
+insert into rc values (1)
+
+statement ok
+insert into rd values (2)
+
+statement ok
+replace into rp values (1, 'aa')
+
+query
+select count(*) from rc
+----
+0
+
+# Deleted and put back with the same key: no violation left.
+statement ok
+replace into rp values (2, 'bb')
+
+statement error
+insert into rp values (2, 'bb') on conflict (id) do update set id = 3
+----
+FOREIGN KEY constraint failed
+
+# DROP TABLE of a parent deletes its rows first: the actions run, checks apply.
+statement ok
+create table xp(id integer primary key)
+
+statement ok
+create table xc(x references xp on delete cascade)
+
+statement ok
+create table xd(x references xp)
+
+statement ok
+insert into xp values (1), (2)
+
+statement ok
+insert into xc values (1)
+
+statement ok
+insert into xd values (2)
+
+statement error
+drop table xp
+----
+FOREIGN KEY constraint failed
+
+statement ok
+delete from xd
+
+statement ok
+drop table xp
+
+query
+select count(*) from xc
+----
+0
+
+statement error
+insert into xc values (1)
+----
+no such table: main.xp
+
+# ALTER TABLE: RENAME follows the parent, ADD COLUMN may not give a default.
+statement ok
+create table ap(id integer primary key, k unique)
+
+statement ok
+create table ac(x references ap(k))
+
+statement ok
+insert into ap values (1, 'k')
+
+statement ok
+insert into ac values ('k')
+
+statement ok
+alter table ap rename to ap2
+
+statement ok
+alter table ap2 rename column k to kk
+
+query
+pragma foreign_key_list(ac)
+----
+0,0,'ap2','x','kk','NO ACTION','NO ACTION','NONE'
+
+statement error
+insert into ac values ('z')
+----
+FOREIGN KEY constraint failed
+
+statement error
+alter table ac add column y references ap2 default 1
+----
+Cannot add a REFERENCES column with non-NULL default value
+
+statement ok
+alter table ac add column y references ap2
+
+statement ok
+create table ad(a, b, foreign key (b) references ap2)
+
+statement error
+alter table ad drop column b
+----
+error in table ad after drop column: unknown column "b" in foreign key definition
+
+statement ok
+alter table ac drop column y
+
+query
+pragma foreign_key_list(ac)
+----
+0,0,'ap2','x','kk','NO ACTION','NO ACTION','NONE'
+
+statement ok
+create table named(a, constraint fk foreign key (a) references p)
+
+statement error
+alter table named add constraint fk check (a > 0)
+----
+constraint fk already exists
+
+statement ok
+alter table named drop constraint fk
+
+query
+pragma foreign_key_list(named)
+----
+
+# PRAGMA foreign_key_list: the latest key first.
+statement ok
+create table fl(a, b, c references p on update cascade, constraint two foreign key (a, b) references p2 on delete set null deferrable initially deferred)
+
+query
+pragma foreign_key_list(fl)
+----
+0,0,'p2','a',NULL,'NO ACTION','SET NULL','NONE'
+0,1,'p2','b',NULL,'NO ACTION','SET NULL','NONE'
+1,0,'p','c',NULL,'CASCADE','NO ACTION','NONE'
+
+# PRAGMA foreign_key_check after the keys went unchecked (a key without a parent key fails
+# it: foreign key mismatch).
+statement error
+pragma foreign_key_check
+----
+foreign key mismatch - "cnk" referencing "nk"
+
+statement ok
+drop table cnk
+
+statement ok
+pragma foreign_keys = off
+
+statement ok
+insert into c values (20, 7, 'q')
+
+statement ok
+insert into fl values (1, 9, 1)
+
+statement ok
+pragma foreign_keys = on
+
+query rowsort
+pragma foreign_key_check
+----
+'c',20,'p',0
+'c',20,'p',1
+'fl',1,'p2',0
+
+query
+pragma foreign_key_check(fl)
+----
+'fl',1,'p2',0
+
+# A child key of another type than the parent's: as the parent column would store it,
+# for the check and the actions alike (SQLite 3.54.1's actions miss it; later SQLite's
+# do as flatql: its fkey8.test).
+onlyif flatql
+statement ok
+create table tp(code text primary key)
+
+onlyif flatql
+statement ok
+create table tc(k integer references tp on delete cascade)
+
+onlyif flatql
+statement ok
+insert into tp values ('01'), ('1')
+
+onlyif flatql
+statement ok
+insert into tc values (1)
+
+onlyif flatql
+statement ok
+delete from tp where code = '01'
+
+onlyif flatql
+query
+select count(*) from tc
+----
+1
+
+onlyif flatql
+statement ok
+delete from tp where code = '1'
+
+onlyif flatql
+query
+select count(*) from tc
+----
+0

@@ -344,6 +344,23 @@ function M.fire(session, list, new, old, alg, unset)
   return false
 end
 
+---Run f(...) a level deeper, as a trigger's program runs (a foreign key's action: fkey.lua;
+---it fires within itself whatever recursive_triggers says, fkey.c).
+---@param session table
+---@param f function
+function M.nest(session, f, ...)
+  local depth = session.trig_depth or 0
+  if depth >= M.MAX_DEPTH then
+    E.raise("ERROR", "triggers nested too deep") -- vdbe.c:7831
+  end
+  local trigger, frame, ctes = session.trigger, session.trig_frame, session.ctes
+  session.trigger, session.trig_frame, session.ctes = nil, nil, nil
+  session.trig_depth = depth + 1
+  at_depth(depth, f, ...)
+  session.trigger, session.trig_frame, session.ctes = trigger, frame, ctes
+  session.trig_depth = depth
+end
+
 ---Forget what a failed statement left of the firing state (M.run, before a statement).
 ---@param session table
 function M.reset(session)

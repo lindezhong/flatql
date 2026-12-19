@@ -1,0 +1,571 @@
+-- Foreign keys (fkey.c): what a write of a table owes the FOREIGN KEYs it is the child or
+-- the parent of. A foreign key is a row of flatql.constraints (type 'f'); its parent is a
+-- table of the same database whose PRIMARY KEY or a UNIQUE index (no WHERE, no
+-- expression, the columns' own collations) is the parent key, else "foreign key mismatch".
+--
+-- As SQLite's, a violation is counted, not raised: a child row whose key has no parent row
+-- (no NULL in it) is one, and every write adds or takes away the ones it makes or mends.
+-- An immediate key's count is the statement's (session.fk_stmt: M.run fails the statement
+-- when it ends above 0), a deferred key's (DEFERRABLE INITIALLY DEFERRED, or every key
+-- under PRAGMA defer_foreign_keys) the transaction's (session.fk_deferred, journaled: a
+-- ROLLBACK [TO] restores it; COMMIT fails while it is above 0). Counting skips what
+-- cannot change a count of 0 (fkey.c OP_FkIfZero): a child row going, or a parent row
+-- coming, mends violations only when some are counted.
+--
+-- The actions of a parent row deleted or its key changed: CASCADE, SET NULL and SET DEFAULT
+-- delete or update its child rows a level deeper, as AFTER triggers would (fkey.c
+-- fkActionTrigger), firing again within themselves whatever recursive_triggers says;
+-- RESTRICT fails at once when the row has children.
+local M = {}
+
+local E = require("flatql.error")
+local T = require("flatql.types")
+local index = require("flatql.index")
+
+local NULL = T.NULL
+local lower = string.lower
+
+---Whether the session checks foreign keys: PRAGMA foreign_keys's, else the open option's,
+---else the main database's setting (flatql.settings foreign_keys), else on.
+---@param session table
+---@return boolean
+function M.enabled(session)
+  local v = session.foreign_keys
+  if v == nil then
+    local s = session.dbs.catalog:setting("foreign_keys")
+    return s == nil or M.flag(s) ~= "0"
+  end
+  return v
+end
+
+---The value a setting or an option of foreign_keys is ("1" or "0"), nil when it is none.
+---@param v any
+---@return string?
+function M.flag(v)
+  local w = lower(tostring(v))
+  if w == "1" or w == "on" or w == "yes" or w == "true" then
+    return "1"
+  elseif w == "0" or w == "off" or w == "no" or w == "false" then
+    return "0"
+  end
+  return nil
+end
+
+-- The catalog holding a database's rows, and the schema its rows name.
+local function catalog_of(dbs, schema)
+  if schema == "temp" then
+    return dbs.catalog, "temp"
+  end
+  local unit, sc = dbs:unit_of(schema)
+  return unit.catalog, sc
+end
+
+-- A foreign key's parent key: the cids of the parent's columns (in the key's order) and
+-- the position of its index in the parent's indexes. Raises "foreign key mismatch" (fkey.c
+-- sqlite3FkLocateIndex) when there is none.
+local function parent_key(cdef, pdef, fk)
+  local function mismatch()
+    E.raise("ERROR", 'foreign key mismatch - "%s" referencing "%s"', cdef.name, pdef.name)
+  end
+  if pdef.view then
+    mismatch()
+  end
+  local n = #fk.names
+  local pcids = {}
+  if fk.ref_columns then
+    for j, name in ipairs(fk.ref_columns) do
+      pcids[j] = pdef.by_name[lower(name)] or mismatch()
+    end
+  end
+  for i, dix in ipairs(pdef.indexes or {}) do
+    local fits = dix.unique ~= false
+      and #dix.cols == n
+      and not dix.where_sql
+      and (fk.ref_columns or dix.origin == "pk")
+    for m = 1, fits and n or 0 do
+      local cid = dix.cols[m]
+      local coll = lower(dix.colls[m] or "binary")
+      fits = fits and cid and coll == lower(pdef.columns[cid].collation or "binary")
+    end
+    if fits and fk.ref_columns then
+      -- the index's columns are the key's, in any order
+      local seen = {}
+      for _, cid in ipairs(pcids) do
+        seen[cid] = true
+      end
+      for m = 1, n do
+        fits = fits and seen[dix.cols[m]]
+      end
+    elseif fits then
+      for m = 1, n do
+        pcids[m] = dix.cols[m]
+      end
+    end
+    if fits then
+      return pcids, i
+    end
+  end
+  mismatch()
+end
+
+-- A link: one foreign key of a child table to its parent, resolved: { fk, cschema, cdef,
+-- ccids, pdef, pcids, ixn (the parent index's position), cixn (an index of the child's
+-- that finds its rows of a key, or nil), err (the error resolving it raised: raised when a
+-- statement needs it) }.
+local function link_of(session, schema, cdef, fk)
+  local l = { fk = fk, schema = schema, cdef = cdef, ccids = {} }
+  for j, name in ipairs(fk.names) do
+    l.ccids[j] = cdef.by_name[lower(name)]
+  end
+  local ok, err = pcall(function()
+    local ok2, _, pdef = pcall(session.dbs.find, session.dbs, schema, fk.table)
+    if not ok2 or not pdef or pdef.schema == "flatql" then
+      l.missing = true
+      E.raise("ERROR", "no such table: %s.%s", schema, fk.table)
+    end
+    l.pdef = pdef
+    l.pcids, l.ixn = parent_key(cdef, pdef, fk)
+  end)
+  if not ok then
+    l.err = err
+    return l
+  end
+  -- A child index whose first columns are the key's, of the parent's affinities and
+  -- collations: it finds the children of a parent row (else they are scanned).
+  local n = #l.ccids
+  for i, dix in ipairs(cdef.indexes or {}) do
+    local fits = #dix.cols >= n and not dix.where_sql
+    for m = 1, fits and n or 0 do
+      local cid, pcid = dix.cols[m], l.pcids[m]
+      fits = fits
+        and cid == l.ccids[m]
+        and cdef.columns[cid].affinity == l.pdef.columns[pcid].affinity
+        and lower(dix.colls[m] or "binary") == lower(l.pdef.columns[pcid].collation or "binary")
+    end
+    if fits then
+      l.cixn = i
+      break
+    end
+  end
+  return l
+end
+
+-- The links of a table, cached for the session while no definition changes: as a child
+-- (its own foreign keys) and as a parent (the foreign keys of its database's tables that
+-- name it), each false when none.
+local function links(session, schema, def)
+  local gen = session.dbs:generation()
+  local cache = session.fkey_cache
+  if not cache or cache.gen ~= gen then
+    cache = { gen = gen, by = {} }
+    session.fkey_cache = cache
+  end
+  local c = cache.by[def]
+  if c then
+    return c.child, c.parent
+  end
+  local child, parent = {}, {}
+  for _, fk in ipairs(def.fkeys or {}) do
+    child[#child + 1] = link_of(session, schema, def, fk)
+  end
+  if not def.view and def.schema ~= "flatql" then
+    local cat, sc = catalog_of(session.dbs, schema)
+    local lname = lower(def.name)
+    for _, row in ipairs(cat.rows.constraints) do
+      if row[1] == sc and row[4] == "f" and lower(tostring(row[8])) == lname then
+        local ok, _, cdef = pcall(session.dbs.find, session.dbs, schema, row[2])
+        if ok and cdef and cdef.fkeys then
+          for _, fk in ipairs(cdef.fkeys) do
+            if fk.row == row then
+              local l
+              if cdef == def then
+                for _, own in ipairs(child) do
+                  l = own.fk == fk and own or l
+                end
+              end
+              parent[#parent + 1] = l or link_of(session, schema, cdef, fk)
+            end
+          end
+        end
+      end
+    end
+  end
+  c = { child = child[1] and child or false, parent = parent[1] and parent or false }
+  cache.by[def] = c
+  return c.child, c.parent
+end
+
+-- Whether a list of cids names one of cids.
+local function touches(list, cids)
+  for _, a in ipairs(list) do
+    for _, b in ipairs(cids) do
+      if a == b then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- A link bound to the stores of a statement: its parent's and child's (the stores are
+-- found again for each statement: a store let go and read again is a new one).
+local function bind(session, l)
+  local _, _, pst = session.dbs:find(l.schema, l.pdef.name)
+  local _, _, cst = session.dbs:find(l.schema, l.cdef.name)
+  return setmetatable({
+    base = l,
+    pst = pst,
+    cst = cst,
+    ix = pst.idx[l.ixn],
+    cix = l.cixn and cst.idx[l.cixn] or nil,
+  }, { __index = l })
+end
+
+---What a statement writing a table (def, found by schema) owes its foreign keys, or nil
+---when nothing (foreign keys off, or none on it): { child = links, parent = links }. For
+---"update", cids: the columns it sets (fkey.c fkChildIsModified, fkParentIsModified).
+---ignore: errors resolving a key are not raised (DROP TABLE's delete, a parent's INSERT).
+---@param session table
+---@param schema string
+---@param def table
+---@param event string "insert", "update" or "delete"
+---@param cids integer[]?
+---@param ignore boolean?
+---@return table?
+function M.plan(session, schema, def, event, cids, ignore)
+  if def.view or not M.enabled(session) then
+    return nil
+  end
+  local child, parent = links(session, schema, def)
+  if not child and not parent then
+    return nil
+  end
+  local fp = { session = session, child = {}, parent = {} }
+  for _, l in ipairs(child or {}) do
+    local needed = event ~= "update"
+      or touches(l.ccids, cids or {})
+      or (l.pdef and l.pdef == l.cdef)
+    if needed and l.err and not ignore then
+      error(l.err, 0)
+    elseif needed and not l.err then
+      fp.child[#fp.child + 1] = bind(session, l)
+    end
+  end
+  for _, l in ipairs(parent or {}) do
+    local needed = event ~= "update" or touches(l.pcids, cids or {})
+    if needed and l.err and not ignore and event ~= "insert" then
+      error(l.err, 0)
+    elseif needed and not l.err then
+      fp.parent[#fp.parent + 1] = bind(session, l)
+    end
+  end
+  if not fp.child[1] and not fp.parent[1] then
+    return nil
+  end
+  return fp
+end
+
+-- Counting -------------------------------------------------------------------------------
+
+local function deferred(session, l)
+  return l.fk.deferred or session.defer_fks
+end
+
+local function count(session, l)
+  if deferred(session, l) then
+    return session.fk_deferred or 0
+  end
+  return session.fk_stmt or 0
+end
+
+local function bump(session, l, n)
+  if n == 0 then
+    return
+  end
+  if deferred(session, l) then
+    local old = session.fk_deferred or 0
+    session.fk_deferred = old + n
+    session.journal:push(function()
+      session.fk_deferred = old
+    end)
+  else
+    session.fk_stmt = (session.fk_stmt or 0) + n
+  end
+end
+
+-- The parent index's key of a child row's key (each value as the parent column stores
+-- it), "null" when a value is NULL (not checked), nil when a value cannot be the parent's.
+local function parent_probe(l, row)
+  local probe = {}
+  local pcols = l.pdef.columns
+  for j, ccid in ipairs(l.ccids) do
+    local v = row[ccid]
+    if v == NULL then
+      return "null"
+    end
+    local pcid = l.pcids[j]
+    local c = T.coerce(v, pcols[pcid].affinity)
+    if c == nil then
+      return nil
+    end
+    probe[pcid] = c
+  end
+  return index.key(l.ix, probe) or "null"
+end
+
+-- Whether a child row's key is a violation: not NULL, and no parent row has it.
+local function orphan(l, row)
+  local k = parent_probe(l, row)
+  if k == "null" then
+    return false
+  end
+  return k == nil or l.ix.map[k] == nil
+end
+
+-- The child rows of a parent row (but skip), in the table's order.
+local function children(l, prow, skip)
+  local k = index.key(l.ix, prow)
+  local out = {}
+  if not k then
+    return out
+  end
+  local cand = l.cst.rows
+  local cix = l.cix
+  if cix and (cix.ordered or #cix.cols == #l.ccids) then
+    local vals = {}
+    for j, pcid in ipairs(l.pcids) do
+      vals[j] = prow[pcid]
+    end
+    cand = index.find(l.cst, cix, vals)
+  end
+  for _, r in ipairs(cand) do
+    if r ~= skip and parent_probe(l, r) == k then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+M.children = children
+
+-- Whether a row's key in a link's parent index is that of another.
+local function same_key(l, a, b)
+  return index.key(l.ix, a) == index.key(l.ix, b)
+end
+
+local function same_child_key(l, a, b)
+  for _, cid in ipairs(l.ccids) do
+    if T.compare(a[cid], b[cid]) ~= 0 or (a[cid] == NULL) ~= (b[cid] == NULL) then
+      return false
+    end
+  end
+  return true
+end
+
+---A row going (deleted, or the old row of an UPDATE: new), while it is still in the table.
+---@param fp table M.plan's
+---@param row table
+---@param new table? an UPDATE's new row
+function M.removing(fp, row, new)
+  local session = fp.session
+  for _, l in ipairs(fp.child) do
+    local moved = new and l.pdef ~= l.cdef and same_child_key(l, row, new)
+    if not moved and count(session, l) > 0 and orphan(l, row) then
+      bump(session, l, -1)
+    end
+  end
+  for _, l in ipairs(fp.parent) do
+    if not (new and same_key(l, row, new)) then
+      bump(session, l, #children(l, row, row))
+    end
+  end
+end
+
+---A row come (inserted, or the new row of an UPDATE: old), in the table now.
+---@param fp table M.plan's
+---@param row table
+---@param old table? an UPDATE's old row
+function M.added(fp, row, old)
+  local session = fp.session
+  for _, l in ipairs(fp.child) do
+    local moved = old and l.pdef ~= l.cdef and same_child_key(l, old, row)
+    if not moved and orphan(l, row) then
+      bump(session, l, 1)
+    end
+  end
+  for _, l in ipairs(fp.parent) do
+    if not (old and same_key(l, row, old)) and count(session, l) > 0 then
+      bump(session, l, -#children(l, row, row))
+    end
+  end
+end
+
+-- Actions --------------------------------------------------------------------------------
+
+-- SET DEFAULT's value of a child column: its DEFAULT (M.apply's).
+M.DEFAULT = setmetatable({}, {
+  __tostring = function()
+    return "DEFAULT"
+  end,
+})
+
+---The actions of a parent row deleted (new nil) or updated, once it is written (fkey.c
+---sqlite3FkActions: before the statement's AFTER triggers): on the child rows children()
+---finds, the very rows the counting sees (fkActionTrigger's programs compare parent and
+---child keys with SQL's =, which SQLite 3.54.1 makes miss a child key of another type:
+---fkey8.test's later cases). M.apply (the executor's) writes them as a DELETE or an UPDATE
+---(ABORT) of the child table would, its triggers and foreign keys too.
+---@param fp table M.plan's
+---@param old table
+---@param new table?
+function M.actions(fp, old, new)
+  local session = fp.session
+  for _, l in ipairs(fp.parent) do
+    local action = new and l.fk.on_update or l.fk.on_delete
+    if action and not (new and same_key(l, old, new)) then
+      if action == "restrict" then
+        if not session.defer_fks and children(l, old, nil)[1] then
+          E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+        end
+      else
+        local kids = children(l, old, nil)
+        if kids[1] then
+          local vals
+          if action ~= "cascade" or new then
+            vals = {}
+            for j, ccid in ipairs(l.ccids) do
+              if action == "cascade" then
+                vals[j] = new and new[l.pcids[j]]
+              elseif action == "set default" and not l.cdef.columns[ccid].generated then
+                vals[j] = M.DEFAULT
+              else
+                vals[j] = NULL
+              end
+            end
+          end
+          require("flatql.trigger").nest(session, M.apply, session, l, kids, vals)
+        end
+      end
+    end
+  end
+end
+
+---Whether a plan has actions (its writes then go one row at a time).
+---@param fp table?
+---@return boolean
+function M.acts(fp)
+  return fp ~= nil and fp.parent[1] ~= nil
+end
+
+---Raise when violations are counted: the statement's (vdbe.c OP_FkCheck), the
+---transaction's (sqlite3VdbeCheckFk at COMMIT).
+---@param session table
+---@param stmt boolean
+---@param txn boolean
+function M.check(session, stmt, txn)
+  if (stmt and (session.fk_stmt or 0) > 0) or (txn and (session.fk_deferred or 0) > 0) then
+    E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+  end
+end
+
+-- PRAGMA foreign_key_list and foreign_key_check -------------------------------------------
+
+local ACTION_NAMES = {
+  ["set null"] = "SET NULL",
+  ["set default"] = "SET DEFAULT",
+  cascade = "CASCADE",
+  restrict = "RESTRICT",
+}
+
+---PRAGMA foreign_key_list(t) (pragma.c): id, seq, table, from, to, on_update, on_delete,
+---match; the latest key first (id 0), as SQLite lists them.
+---@param def table
+---@return table
+function M.list(def)
+  local rows = {}
+  local fks = def.fkeys or {}
+  for id = 0, #fks - 1 do
+    local fk = fks[#fks - id]
+    for seq, name in ipairs(fk.names) do
+      rows[#rows + 1] = {
+        id,
+        seq - 1,
+        fk.table,
+        name,
+        fk.ref_columns and fk.ref_columns[seq] or NULL,
+        ACTION_NAMES[fk.on_update or ""] or "NO ACTION",
+        ACTION_NAMES[fk.on_delete or ""] or "NO ACTION",
+        "NONE",
+      }
+    end
+  end
+  return {
+    names = { "id", "seq", "table", "from", "to", "on_update", "on_delete", "match" },
+    rows = rows,
+  }
+end
+
+---PRAGMA foreign_key_check [(t)] (pragma.c): the child rows with no parent (table, rowid:
+---the INTEGER PRIMARY KEY's value, else the row's position, parent, fkid). Raises when a
+---key's parent is missing or has no parent key, as SQLite's.
+---@param session table
+---@param schema string
+---@param defs table[]? the tables to check (nil: the database's with foreign keys)
+---@return table
+function M.check_rows(session, schema, defs)
+  if not defs then
+    defs = {}
+    local cat, sc = catalog_of(session.dbs, schema)
+    local has = {}
+    for _, row in ipairs(cat.rows.constraints) do
+      if row[1] == sc and row[4] == "f" then
+        has[lower(row[2])] = true
+      end
+    end
+    for _, row in ipairs(cat.rows.tables) do
+      if row[1] == sc and row[3] == "table" and has[lower(row[2])] then
+        defs[#defs + 1] = select(2, session.dbs:find(schema, row[2]))
+      end
+    end
+  end
+  local rows = {}
+  for _, def in ipairs(defs) do
+    local fks = def.fkeys or {}
+    local ls = {}
+    local child = links(session, schema, def) or {}
+    for i, fk in ipairs(fks) do
+      for _, l in ipairs(child) do
+        if l.fk == fk then
+          if l.err and not l.missing then
+            error(l.err, 0)
+          end
+          -- no parent table: each key without NULL is a violation (pragma.c)
+          ls[i] = l.missing and l or bind(session, l)
+        end
+      end
+    end
+    if ls[1] then
+      local _, _, st = session.dbs:find(schema, def.name)
+      for pos, row in ipairs(st.rows) do
+        for i = #fks, 1, -1 do
+          local l = ls[i]
+          local bad
+          if l.missing then
+            bad = true
+            for _, cid in ipairs(l.ccids) do
+              bad = bad and row[cid] ~= NULL
+            end
+          else
+            bad = orphan(l, row)
+          end
+          if bad then
+            local id = def.rowid and row[def.rowid] or pos
+            rows[#rows + 1] = { def.name, id, l.fk.table, #fks - i }
+          end
+        end
+      end
+    end
+  end
+  return { names = { "table", "rowid", "parent", "fkid" }, rows = rows }
+end
+
+return M

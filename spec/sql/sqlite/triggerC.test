@@ -752,8 +752,6 @@ reset
 statement ok
 PRAGMA recursive_triggers = 1
 
-# foreign keys: not supported
-skipif flatql
 statement ok
 CREATE TABLE node(
       id int not null primary key, 
@@ -763,36 +761,24 @@ CREATE TABLE node(
       unique(pid, key)
       )
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 statement ok
 CREATE TRIGGER node_delete_referencing AFTER DELETE ON "node"
     BEGIN
     DELETE FROM "node" WHERE pid = old."id";
   END
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 statement ok
 INSERT INTO node(id, pid, key) VALUES(9, 0, 'test')
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 statement ok
 INSERT INTO node(id, pid, key) VALUES(90, 9, 'test1')
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 statement ok
 INSERT INTO node(id, pid, key) VALUES(900, 90, 'test2')
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 statement ok
 DELETE FROM node WHERE id=9
 
-# the statements above (foreign keys: not supported)
-skipif flatql
 query rowsort
 SELECT * FROM node
 ----
