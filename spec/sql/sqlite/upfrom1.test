@@ -8,15 +8,8 @@
 statement ok
 DROP TABLE IF EXISTS t2
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(a INTEGER PRIMARY KEY, b INTEGER, c INTEGER) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2(a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)
 
 statement ok
 INSERT INTO t2 VALUES(1, 2, 3)
@@ -82,15 +75,8 @@ SELECT * FROM t2 ORDER BY a
 statement ok
 DROP TABLE IF EXISTS t3
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t3(a INTEGER PRIMARY KEY, b INTEGER, c TEXT) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t3(a INTEGER PRIMARY KEY, b INTEGER, c TEXT)
 
 statement ok
 INSERT INTO t3 VALUES(1, 1, 'one')

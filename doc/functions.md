@@ -125,7 +125,7 @@ what they were when it ends. A statement that fails keeps the rowid of a row it 
 before failing (SQLite does the same), and `OR FAIL` counts the rows it kept; a
 `ROLLBACK` takes nothing back from the counts. In a table without an `INTEGER PRIMARY KEY`
 `last_insert_rowid()` is the row's place in the table, where SQLite gives its hidden rowid:
-the same until rows are deleted.
+the same until rows are deleted. A table `WITHOUT ROWID` leaves it as it was, as in SQLite.
 
 ```sql
 CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);

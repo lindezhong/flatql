@@ -761,8 +761,11 @@ local function insert_values(w, vals)
   if r == "ok" then
     local pos = add_row(w, row, a, b)
     -- last_insert_rowid() (OP_Insert's OPFLAG_LASTROWID): set even when the statement
-    -- fails later; a table without an INTEGER PRIMARY KEY gives the row's place.
-    session.last_rowid = def.rowid and row[def.rowid] or pos
+    -- fails later; a table without an INTEGER PRIMARY KEY gives the row's place, one
+    -- WITHOUT ROWID none (it keeps the last).
+    if not def.without_rowid then
+      session.last_rowid = def.rowid and row[def.rowid] or pos
+    end
     done = row
   elseif r == "upsert" then
     ---@cast b table

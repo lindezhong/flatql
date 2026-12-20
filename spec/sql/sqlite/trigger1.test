@@ -780,15 +780,8 @@ SELECT * FROM t18
 ----
 1,3,2
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t19(a INT PRIMARY KEY, b, c)WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t19(a INT PRIMARY KEY, b, c)
 
 statement ok
 INSERT INTO t19(a,b,c) VALUES(1,2,3)

@@ -203,23 +203,15 @@ statement ok
 PRAGMA writable_schema=OFF
 
 reset
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(a, b, c, PRIMARY KEY(a COLLATE nocase, a)) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES(1, 2, 3)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES(4, 5, 6)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 ALTER TABLE t1 DROP COLUMN c
 
@@ -230,8 +222,6 @@ SELECT sql FROM sqlite_schema
 ----
 'CREATE TABLE t1(a, b, PRIMARY KEY(a COLLATE nocase, a)) WITHOUT ROWID'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

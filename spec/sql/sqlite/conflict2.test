@@ -44,8 +44,6 @@ SELECT x,y,z FROM t1 NOT INDEXED
 statement ok
 DROP TABLE IF EXISTS t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   x TEXT PRIMARY KEY NOT NULL,
@@ -53,18 +51,12 @@ CREATE TABLE t1(
   z INTEGER
 ) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES('alpha','beta',1)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t1xy ON t1(x,y)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 REPLACE INTO t1(x,y,z) VALUES('alpha','gamma',1)
 
@@ -75,15 +67,11 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query rowsort
 SELECT x,y FROM t1 INDEXED BY t1xy
 ----
 'alpha','gamma'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query rowsort
 SELECT x,y,z FROM t1 NOT INDEXED
 ----

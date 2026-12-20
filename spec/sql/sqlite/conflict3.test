@@ -162,8 +162,6 @@ PRAGMA integrity_check
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   a INT PRIMARY KEY ON CONFLICT REPLACE,
@@ -171,41 +169,29 @@ CREATE TABLE t1(
   c UNIQUE ON CONFLICT FAIL
 ) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(3,2,5)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
 ----
 UNIQUE constraint failed: t1.c
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
@@ -216,8 +202,6 @@ SELECT a,b,c FROM t1 ORDER BY a
 statement ok
 DROP TABLE t2
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(
   a INT PRIMARY KEY ON CONFLICT REPLACE,
@@ -225,27 +209,19 @@ CREATE TABLE t2(
   c UNIQUE ON CONFLICT ABORT
 ) WITHOUT ROWID
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t2(a,b,c) VALUES(1,2,3), (2,3,4)
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t2 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t2(a,b,c) VALUES(4,5,6), (5,6,4)
     ON CONFLICT(c) DO NOTHING
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t2 ORDER BY a
 ----
@@ -260,13 +236,9 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   b UNIQUE ON CONFLICT IGNORE,
@@ -274,41 +246,29 @@ CREATE TABLE t1(
   a INT PRIMARY KEY ON CONFLICT REPLACE
 ) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(3,2,5)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
 ----
 UNIQUE constraint failed: t1.c
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
@@ -323,8 +283,6 @@ PRAGMA integrity_check
 ----
 'ok'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
@@ -488,8 +446,6 @@ SELECT a,b,c FROM t1 ORDER BY a
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   a UNIQUE ON CONFLICT REPLACE,
@@ -497,41 +453,29 @@ CREATE TABLE t1(
   c UNIQUE ON CONFLICT FAIL
 ) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(3,2,5)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
 ----
 UNIQUE constraint failed: t1.c
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
@@ -539,8 +483,6 @@ SELECT a,b,c FROM t1 ORDER BY a
 2,3,4
 4,5,6
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
@@ -584,8 +526,6 @@ SELECT a,b,c FROM t1 ORDER BY a
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(
   a UNIQUE ON CONFLICT REPLACE,
@@ -593,41 +533,29 @@ CREATE TABLE t1(
   c PRIMARY KEY ON CONFLICT FAIL
 ) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(1,2,3), (2,3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b,c) VALUES(3,2,5)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
 1,2,3
 2,3,4
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement error
 INSERT INTO t1(a,b,c) VALUES(4,5,6), (5,6,4);
 ----
 UNIQUE constraint failed: t1.c
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT a,b,c FROM t1 ORDER BY a
 ----
@@ -635,8 +563,6 @@ SELECT a,b,c FROM t1 ORDER BY a
 2,3,4
 4,5,6
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t2
 
@@ -684,15 +610,8 @@ SELECT * FROM t0
 0,NULL
 1,NULL
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2 (a PRIMARY KEY, b UNIQUE, c UNIQUE) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2 (a PRIMARY KEY, b UNIQUE, c UNIQUE)
 
 statement ok
 CREATE TRIGGER tr3 AFTER DELETE ON t2 BEGIN

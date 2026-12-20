@@ -80,6 +80,7 @@ unless the [Status](#status) table says so.
 | make slt as 0.7.0; the example extension's `median` (now flatql's own) renamed `geomean`; 0.8.0 tagged | 0.8.0 | done |
 | A subquery of several columns as a row value (`is_row`, `subquery_items`); a row value in a join's or an indexed table's WHERE | 0.9.0 | done |
 | An aggregate of an outer query's columns, that query's (`agg_home`, `outer_aggregate`; `select_core` plans again) | 0.9.0 | done |
+| `WITHOUT ROWID` (`flatql.tables`' `without_rowid`; no rowid alias, the key NOT NULL as declared); SQLite's table options separated by commas, `unknown table option` | 0.9.0 | done |
 
 ## Overview
 
@@ -241,8 +242,8 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax flatql does not have (`WITHOUT ROWID`, virtual tables, ...) is
-  recognized and refused as `UNSUPPORTED`; errors carry the line and column.
+- Syntax flatql does not have (virtual tables, ...) is recognized and refused as
+  `UNSUPPORTED`; errors carry the line and column.
 - Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
   no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
   them marked `nested`, whose columns keep their tables' names (`quals`, SQLite's
@@ -1113,7 +1114,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   converted once into this format from the SQL of their `do_execsql_test` /
   `do_catchsql_test` (the TCL around them left out); a record flatql does not run is
   marked `skipif flatql` after a comment saying why, with an `onlyif flatql` record
-  instead where a statement only needed another spelling (no `WITHOUT ROWID`, no rowid).
+  instead where a statement only needed another spelling (no rowid).
   `reset` starts a new database, as their `reset_db`.
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks

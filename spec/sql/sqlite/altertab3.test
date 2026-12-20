@@ -815,36 +815,26 @@ CREATE TABLE t2(a TEXT, oid INTEGER)
 statement ok
 CREATE TABLE t3(a TEXT, b INTEGER)
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t4(a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t5(a INTEGER PRIMARY KEY, rowid INTEGER) WITHOUT ROWID
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t6(a INTEGER PRIMARY KEY, oid INTEGER) WITHOUT ROWID
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t7(a INTEGER PRIMARY KEY, oid INTEGER) WITHOUT ROWID
 
 reset
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(c INTEGER PRIMARY KEY, UNIQUE(c)) WITHOUT ROWID
 
 statement ok
 CREATE TABLE t2(c INTEGER, UNIQUE(c), PRIMARY KEY(c))
 
-# the table t1 above (WITHOUT ROWID: not yet)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_schema WHERE name='t1'

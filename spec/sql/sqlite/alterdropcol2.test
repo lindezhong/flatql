@@ -5,23 +5,15 @@
 # it says why.
 # Not imported: TCL commands (do_atdc_error_test 14, proc 1); 0 statements whose outcome depended on them.
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(c, b, a, PRIMARY KEY(b, a)) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1 VALUES(1, 2, 3), (4, 5, 6)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 ALTER TABLE t1 DROP c
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query rowsort
 SELECT * FROM t1
 ----

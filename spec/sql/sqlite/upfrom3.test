@@ -5,15 +5,8 @@
 # it says why.
 # Not imported: TCL commands (foreach 3); 0 statements whose outcome depended on them.
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE u1(a, b, c, PRIMARY KEY(b, c)) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE u1(a, b, c, PRIMARY KEY(b, c))
 
 statement ok
 INSERT INTO u1 VALUES(0, 0, 0)

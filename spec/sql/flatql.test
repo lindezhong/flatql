@@ -265,7 +265,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'indexes','table',10
 'settings','table',2
 'table_list','virtual',8
-'tables','table',6
+'tables','table',7
 
 onlyif flatql
 statement error

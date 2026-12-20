@@ -28,7 +28,8 @@
 --     returning: result columns as a SELECT's; from, order_by, limit, offset: as a
 --     SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
---     unique, checks, using?, with, as_select? (CREATE TABLE ... AS SELECT: no columns) }
+--     unique, checks, using?, with, without_rowid?, as_select? (CREATE TABLE ... AS SELECT:
+--     no columns) }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
 --                 default_sql?, collate?, generated? { expr, sql, stored } };
 --                 pk: { order = "ASC"|"DESC"|nil }
@@ -2057,9 +2058,28 @@ function M.parse(sql, file)
     return s
   end
 
+  -- A name as written: in its quotes when quoted.
+  local function option_text(t)
+    if t.quoted then
+      local q = t.quoted
+      local close = q == "[" and "]" or q
+      return q .. t.value:gsub(close, close .. close) .. close
+    end
+    return t.value
+  end
+
   -- Table options: SQLite's (STRICT, WITHOUT ROWID) and flatql's (USING, WITH).
   function table_options(s)
+    -- SQLite's options are separated by commas (parse.y table_option_set); flatql's need
+    -- none. A comma is followed by an option.
+    local first, comma = true, false
     while true do
+      local sqlite_option = is_kw("WITHOUT")
+        or is_name() and not is_kw("USING") and not is_kw("WITH")
+      if sqlite_option and not (first or comma) then
+        syntax(peek())
+      end
+      first = false
       if accept_kw("USING") then
         s.using = name(true)
       elseif accept_kw("WITH") then
@@ -2081,13 +2101,26 @@ function M.parse(sql, file)
         until not accept_op(",")
         expect_op(")")
       elseif is_kw("WITHOUT") then
-        unsupported(peek(), "WITHOUT ROWID")
-      elseif is_name() and peek().value:upper() == "STRICT" then
+        -- WITHOUT ROWID (parse.y table_option: WITHOUT nm, compared as written).
+        local t = peek(1)
+        if not is_name(1) then
+          syntax(t)
+        elseif t.quoted or t.value:upper() ~= "ROWID" then
+          fail_at(t, "ERROR", "unknown table option: %s", option_text(t))
+        end
+        i = i + 2
+        s.without_rowid = true
+      elseif is_name() and not peek().quoted and peek().value:upper() == "STRICT" then
         i = i + 1 -- declared tables are always strict in flatql
+      elseif is_name() then
+        fail_at(peek(), "ERROR", "unknown table option: %s", option_text(peek()))
       else
+        if comma then
+          syntax(peek())
+        end
         break
       end
-      accept_op(",")
+      comma = accept_op(",")
     end
   end
 
@@ -3013,10 +3046,11 @@ function M.dump(s)
     dump_returning(s, add)
     dump_order_limit(s, add)
   elseif k == "create_table" then
-    lines[1] = ("(create-table%s%s %s"):format(
+    lines[1] = ("(create-table%s%s %s%s"):format(
       s.temp and " temp" or "",
       s.if_not_exists and " if-not-exists" or "",
-      q(s.schema, s.name)
+      q(s.schema, s.name),
+      s.without_rowid and " without-rowid" or ""
     )
     for _, c in ipairs(s.columns) do
       local f = { c.name }

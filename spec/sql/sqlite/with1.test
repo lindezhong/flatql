@@ -197,14 +197,8 @@ SELECT x FROM i LIMIT 10
 8
 9
 
-# WITHOUT ROWID: not supported
-skipif flatql
 statement ok
 CREATE TABLE edge(xfrom, xto, seq, PRIMARY KEY(xfrom, xto)) WITHOUT ROWID
-
-onlyif flatql
-statement ok
-CREATE TABLE edge(xfrom, xto, seq, PRIMARY KEY(xfrom, xto))
 
 statement ok
 INSERT INTO edge VALUES(0, 1, 10)
@@ -564,20 +558,11 @@ SELECT a||'' FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
 'c'
 'C'
 
-# foreign keys and WITHOUT ROWID: not supported
-skipif flatql
 statement ok
 CREATE TABLE org(
   name TEXT PRIMARY KEY,
   boss TEXT REFERENCES org
 ) WITHOUT ROWID
-
-onlyif flatql
-statement ok
-CREATE TABLE org(
-  name TEXT PRIMARY KEY,
-  boss TEXT
-)
 
 statement ok
 INSERT INTO org VALUES('Alice',NULL)

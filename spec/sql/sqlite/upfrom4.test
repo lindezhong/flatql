@@ -183,15 +183,8 @@ statement ok
 ROLLBACK
 
 reset
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(x,y,z PRIMARY KEY) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2(x,y,z PRIMARY KEY)
 
 statement ok
 INSERT INTO t2 VALUES(89,-89,6)

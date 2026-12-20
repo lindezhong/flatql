@@ -10,41 +10,27 @@ SELECT sqlite_rename_table(0,0,0,0,0,0,0);
 ----
 no such function: sqlite_rename_table
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t16a(a TEXT, b REAL, c INT, PRIMARY KEY(a,b)) WITHOUT rowid
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t16a VALUES('abc',1.25,99)
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 ALTER TABLE t16a ADD COLUMN d TEXT DEFAULT 'xyzzy'
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t16a VALUES('cba',5.5,98,'fizzle')
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT * FROM t16a ORDER BY a
 ----
 'abc',1.25,99,'xyzzy'
 'cba',5.5,98,'fizzle'
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 ALTER TABLE t16a RENAME TO t16a_rn
 
-# the table t16a above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT * FROM t16a_rn ORDER BY a
 ----

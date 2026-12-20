@@ -574,13 +574,9 @@ SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL
 'User','CREATE TABLE "User" (id integer)'
 
 reset
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t0 (c0 INTEGER, PRIMARY KEY(c0)) WITHOUT ROWID
 
-# the table t0 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 ALTER TABLE t0 RENAME COLUMN c0 TO c1
 

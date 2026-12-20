@@ -695,20 +695,16 @@ SELECT sql FROM sqlite_master WHERE name='t1'
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(aaa,b,c,UNIQUE(aaA),PRIMARY KEY(aAa),UNIQUE(aAA))WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
+# sqlite_master: flatql has none
 skipif flatql
 query rowsort
 SELECT sql FROM sqlite_master WHERE name='t1'
 ----
 'CREATE TABLE t1(aaa,b,c,UNIQUE(aaA),PRIMARY KEY(aAa),UNIQUE(aAA))WITHOUT ROWID'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 

@@ -84,3 +84,16 @@ SELECT name, note_id FROM tags ORDER BY name;
 -- name | note_id
 -- home | 1
 -- work | 2
+
+-- WITHOUT ROWID: the primary key is the only key, and its columns are NOT NULL: every
+-- row names its own (even an INTEGER PRIMARY KEY takes no number by itself).
+CREATE TABLE note_links (note_id INTEGER, url TEXT, PRIMARY KEY (note_id, url)) WITHOUT ROWID;
+
+INSERT INTO note_links VALUES (1, 'https://example.com/parser');
+
+INSERT INTO note_links (url) VALUES ('https://example.com/orphan');
+-- error: NOT NULL constraint failed: note_links.note_id
+
+SELECT * FROM note_links;
+-- note_id | url
+-- 1       | https://example.com/parser

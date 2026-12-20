@@ -87,6 +87,7 @@ describe("parser", function()
           ) USING csv WITH (delimiter = ';', header = 1)]],
         "CREATE TEMP TABLE t (a, b DOUBLE PRECISION, PRIMARY KEY (a, b))",
         "CREATE TABLE s.t (x) STRICT",
+        "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",
         "USE sales",
@@ -260,8 +261,8 @@ describe("parser", function()
   it("refuses what it does not support", function()
     local cases = {
       {
-        "CREATE TABLE t (a) WITHOUT ROWID",
-        "WITHOUT ROWID is not supported",
+        "CREATE VIRTUAL TABLE t USING fts5 (a)",
+        "virtual tables is not supported",
       },
     }
     for _, c in ipairs(cases) do

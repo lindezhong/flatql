@@ -25,24 +25,16 @@ SELECT *, 'x' FROM t1 ORDER BY a
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(1,2),(3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(1,8),(2,11),(3,1)
   ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT *, 'x' FROM t1 ORDER BY a
 ----
@@ -50,8 +42,6 @@ SELECT *, 'x' FROM t1 ORDER BY a
 2,11,0,'x'
 3,4,0,'x'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
@@ -101,25 +91,17 @@ no such column: t1.c
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 INSERT INTO t1(a,b) VALUES(1,2),(3,4)
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 WITH nx(a,b) AS (VALUES(1,8),(2,11),(3,1),(2,15),(1,4),(1,99))
 INSERT INTO t1(a,b) SELECT a, b FROM nx WHERE true
   ON CONFLICT(a) DO UPDATE SET b=excluded.b, c=c+1 WHERE t1.b<excluded.b
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 query
 SELECT *, 'x' FROM t1 ORDER BY a
 ----
@@ -127,8 +109,6 @@ SELECT *, 'x' FROM t1 ORDER BY a
 2,15,1,'x'
 3,4,0,'x'
 
-# the table t1 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 DROP TABLE t1
 
@@ -212,15 +192,8 @@ SELECT * FROM t1
 statement ok
 DROP TABLE t1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t1(a INT PRIMARY KEY, b int, c DEFAULT 0)
 
 statement ok
 CREATE TRIGGER r1 BEFORE INSERT ON t1 BEGIN

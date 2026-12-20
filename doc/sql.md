@@ -13,7 +13,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...], ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
   | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
-) [STRICT] [USING format] [WITH (option = value, ...)]
+) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
 
 DROP TABLE [IF EXISTS] [db.]name
@@ -285,7 +285,8 @@ CREATE TABLE orders (
   ([Lua API](lua-api.md)), else the database's setting ([Metadata](metadata.md)), else on.
   `PRAGMA defer_foreign_keys = on` defers every key until the transaction ends.
   `PRAGMA foreign_key_check [(table)]` lists the rows without a parent (table, the
-  `INTEGER PRIMARY KEY` or else the row's place in its table, parent, the key's number),
+  `INTEGER PRIMARY KEY` or else the row's place in its table, `NULL` for a table
+  `WITHOUT ROWID`, parent, the key's number),
   for files edited by hand or rows written with the checks off; `PRAGMA
   foreign_key_list(table)` lists a table's keys, the latest first.
 - The child rows of a parent row are found by an index whose first columns are the
@@ -756,6 +757,21 @@ it does not provide is an ordinary type name.
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
 `AUTOINCREMENT`, never a value used before).
 
+`WITHOUT ROWID` (SQLite's options separated by commas: `STRICT, WITHOUT ROWID`) makes a
+table as SQLite does:
+
+- It must have a `PRIMARY KEY` (`PRIMARY KEY missing on table t`), and `AUTOINCREMENT`
+  is refused.
+- An `INTEGER PRIMARY KEY` is a key like any other: `NULL` is refused, no number is
+  taken.
+- Its rows change no `last_insert_rowid()`, and `PRAGMA foreign_key_check` gives no
+  `rowid` (`NULL`).
+- `PRAGMA table_info` shows its key's columns `NOT NULL`.
+- `flatql.tables` records it (`without_rowid`), and the CREATE TABLE text has it.
+
+Its rows stay in the order of their file, where SQLite keeps them in the key's order: a
+query without `ORDER BY` gives them in file order.
+
 ### UPDATE ... FROM, ORDER BY and LIMIT
 
 ```sql
@@ -953,7 +969,7 @@ SELECT region, product, sum(amount) FROM sales
 
 ## Not yet
 
-`WITHOUT ROWID`, virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and `EXPLAIN` are
-recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
+Virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and `EXPLAIN` are recognized and
+refused with `UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
 GROUP` is taken by the [percentile aggregates](functions.md#aggregates) only, as in
 SQLite (`sum() is not an ordered-set aggregate`).

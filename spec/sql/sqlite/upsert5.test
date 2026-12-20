@@ -6,18 +6,12 @@
 # Not imported: TCL commands (foreach 2); 0 statements whose outcome depended on them.
 
 reset
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(a, b, c REAL, d, e, PRIMARY KEY(a,b)) WITHOUT ROWID
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement ok
 CREATE UNIQUE INDEX t2c ON t2(c)
 
-# the table t2 above (WITHOUT ROWID: not yet)
-skipif flatql
 statement error
 INSERT INTO t2(a,b,c,e,d) VALUES(1,2,3,4,5)
     ON CONFLICT(c) DO UPDATE SET b=''

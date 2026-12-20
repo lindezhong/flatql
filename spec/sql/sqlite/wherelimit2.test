@@ -94,15 +94,8 @@ SELECT * FROM log
 statement ok
 DELETE FROM log
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(a, b, c, PRIMARY KEY(a, b)) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2(a, b, c, PRIMARY KEY(a, b))
 
 statement ok
 INSERT INTO t2 VALUES(1, 1, 'h')
@@ -171,15 +164,8 @@ ROLLBACK
 statement ok
 DROP TABLE t2
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(a INTEGER PRIMARY KEY, b, c) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2(a INTEGER PRIMARY KEY, b, c)
 
 statement ok
 INSERT INTO t2 VALUES(1, 1, 'h')
@@ -326,15 +312,8 @@ SELECT a, d FROM x1
 4,3
 6,1
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE "x y"("a b" PRIMARY KEY, "c d") WITHOUT ROWID
-
-# the same table with a rowid: its rows in "a b" order as the WITHOUT ROWID one's
-onlyif flatql
-statement ok
-CREATE TABLE "x y"("a b" PRIMARY KEY, "c d")
 
 statement ok
 CREATE INDEX xycd ON "x y"("c d")

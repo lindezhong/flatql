@@ -600,15 +600,8 @@ reset
 statement ok
 CREATE TABLE t1(a INT PRIMARY KEY, b, c REAL, d, e)
 
-# WITHOUT ROWID: not yet
-skipif flatql
 statement ok
 CREATE TABLE t2(a INT, b, c REAL, d, e, PRIMARY KEY(a,b)) WITHOUT ROWID
-
-# the same table with a rowid
-onlyif flatql
-statement ok
-CREATE TABLE t2(a INT, b, c REAL, d, e, PRIMARY KEY(a,b))
 
 statement ok
 CREATE UNIQUE INDEX t2c ON t2(c)

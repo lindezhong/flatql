@@ -275,7 +275,7 @@ PRAGMA writable_schema=ON
 statement ok
 PRAGMA foreign_keys = ON
 
-# WITHOUT ROWID: not supported
+# sqlite_ names: not reserved in flatql
 skipif flatql
 statement error
 CREATE TABLE sqlite_stat1 (tbl INTEGER PRIMARY KEY DESC, idx UNIQUE DEFAULT NULL) WITHOUT ROWID
@@ -308,7 +308,7 @@ skipif flatql
 statement ok
 PRAGMA writable_schema=ON
 
-# WITHOUT ROWID: not supported
+# sqlite_ names: not reserved in flatql
 skipif flatql
 statement error
 CREATE TABLE sqlite_stat1(tbl INTEGER PRIMARY KEY DESC, idx UNIQUE DEFAULT NULL) WITHOUT ROWID

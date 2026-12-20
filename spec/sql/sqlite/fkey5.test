@@ -545,8 +545,6 @@ reset
 statement ok
 CREATE TABLE p30 (id INTEGER PRIMARY KEY)
 
-# WITHOUT ROWID: not supported
-skipif flatql
 statement ok
 CREATE TABLE IF NOT EXISTS c30 (
       line INTEGER, 
@@ -557,8 +555,6 @@ CREATE TABLE IF NOT EXISTS c30 (
 statement ok
 INSERT INTO p30 (id) VALUES (1)
 
-# the table c30 above (WITHOUT ROWID: not supported)
-skipif flatql
 statement ok
 INSERT INTO c30 (master, line)  VALUES (1, 999)
 
@@ -566,13 +562,9 @@ query rowsort
 PRAGMA foreign_key_check
 ----
 
-# the table c30 above (WITHOUT ROWID: not supported)
-skipif flatql
 statement ok
 INSERT INTO c30 VALUES(45, 45)
 
-# the table c30 above (WITHOUT ROWID: not supported)
-skipif flatql
 query rowsort
 PRAGMA foreign_key_check
 ----

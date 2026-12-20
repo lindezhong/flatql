@@ -559,7 +559,7 @@ function M.check_rows(session, schema, defs)
             bad = orphan(l, row)
           end
           if bad then
-            local id = def.rowid and row[def.rowid] or pos
+            local id = def.without_rowid and NULL or def.rowid and row[def.rowid] or pos
             rows[#rows + 1] = { def.name, id, l.fk.table, #fks - i }
           end
         end

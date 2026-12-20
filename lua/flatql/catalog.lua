@@ -21,6 +21,7 @@ M.SYSTEM = {
     { "format", "TEXT" }, -- USING
     { "format_options", "TEXT" }, -- WITH (...), as a JSON object
     { "sql", "TEXT" }, -- a view's CREATE VIEW statement
+    { "without_rowid", "BOOLEAN", omit = true }, -- WITHOUT ROWID (NULL: not)
   },
   columns = {
     { "schema", "TEXT" },
@@ -383,14 +384,27 @@ function Catalog:add_table(schema, s, format)
       local ty = (c.type or ""):upper()
       if ty ~= "INTEGER" or #s.primary_key.columns ~= 1 then
         E.raise("ERROR", "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY")
+      elseif s.without_rowid then
+        E.raise("ERROR", "AUTOINCREMENT not allowed on WITHOUT ROWID tables") -- build.c:2884
       end
     end
+  end
+  if s.without_rowid and not s.primary_key then
+    E.raise("ERROR", "PRIMARY KEY missing on table %s", s.name)
   end
   local undo = self:snapshot()
   local name = s.name
   local opts = #s.with > 0 and json_object(s.with) or NULL
   local r = self.rows
-  r.tables[#r.tables + 1] = { schema, name, "table", format or s.using or NULL, opts, NULL }
+  r.tables[#r.tables + 1] = {
+    schema,
+    name,
+    "table",
+    format or s.using or NULL,
+    opts,
+    NULL,
+    s.without_rowid or NULL,
+  }
   for i, c in ipairs(s.columns) do
     r.columns[#r.columns + 1] = {
       schema,
@@ -410,7 +424,8 @@ function Catalog:add_table(schema, s, format)
     }
   end
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
-  local ipk = s.primary_key
+  local ipk = not s.without_rowid
+    and s.primary_key
     and #s.primary_key.columns == 1
     and not s.primary_key.columns[1].desc
     and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
@@ -555,7 +570,7 @@ function Catalog:add_view(schema, s)
     #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
     s.select_sql
   )
-  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql }
+  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL }
   return undo
 end
 
@@ -567,7 +582,7 @@ end
 function Catalog:add_trigger(schema, s)
   local undo = self:snapshot()
   local r = self.rows
-  r.tables[#r.tables + 1] = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql }
+  r.tables[#r.tables + 1] = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL }
   return undo
 end
 
@@ -1082,6 +1097,7 @@ function Catalog:def(schema, name)
     indexes = indexes,
     checks = checks,
     fkeys = fks[1] and fks or nil,
+    without_rowid = trow[7] == true or nil,
   }
   for _, c in ipairs(columns) do
     if c.generated then
@@ -1090,8 +1106,13 @@ function Catalog:def(schema, name)
     end
   end
   -- INTEGER PRIMARY KEY (exactly that type, ascending): NULL takes the next integer, as
-  -- SQLite's rowid alias.
-  if #pk == 1 then
+  -- SQLite's rowid alias. WITHOUT ROWID: no rowid, the key's columns NOT NULL as declared
+  -- (build.c convertToWithoutRowidTable).
+  if d.without_rowid then
+    for _, cid in ipairs(pk) do
+      columns[cid].declared_notnull = true
+    end
+  elseif #pk == 1 then
     local c = columns[pk[1]]
     local pkix = indexes[1]
     if (c.type or ""):upper() == "INTEGER" and not (pkix and pkix.desc[1]) then
@@ -1323,6 +1344,9 @@ function M.create_sql(def)
     quote_name(def.name),
     table.concat(parts, ", ")
   )
+  if def.without_rowid then
+    sql = sql .. " WITHOUT ROWID"
+  end
   if def.format then
     sql = sql .. " USING " .. def.format
   end
