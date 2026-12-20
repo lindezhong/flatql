@@ -1,0 +1,226 @@
+# changes(), total_changes(), last_insert_rowid() (func.c, sqlite3_changes64 ...): after
+# INSERT, UPDATE, DELETE, a failure, REPLACE, UPSERT, triggers and foreign key actions;
+# SQLite's results.
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+0,0,0
+
+statement ok
+CREATE TABLE t(id INTEGER PRIMARY KEY, v UNIQUE)
+
+statement ok
+CREATE TABLE log(id INTEGER PRIMARY KEY, msg)
+
+statement ok
+INSERT INTO t(v) VALUES (1), (2), (3)
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+3,3,3
+
+# DDL and SELECT leave them
+statement ok
+CREATE TABLE other(a)
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+3,3,3
+
+# a failed INSERT: changes() 0, its row's rowid kept, nothing added to the total
+statement error
+INSERT INTO t(v) VALUES (4), (2)
+----
+UNIQUE constraint failed: t.v
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+0,3,4
+
+statement ok
+INSERT OR IGNORE INTO t(v) VALUES (5), (2)
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+1,4,4
+
+# REPLACE's deletes are not counted
+statement ok
+INSERT OR REPLACE INTO t(id, v) VALUES (10, 1)
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+1,5,10
+
+statement ok
+UPDATE t SET v = v + 100 WHERE id > 2
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+3,8,10
+
+statement ok
+UPDATE t SET v = 0 WHERE 0
+
+query
+SELECT changes(), total_changes()
+----
+0,8
+
+# OR FAIL keeps, and counts, the rows before the failure
+statement error
+UPDATE OR FAIL t SET v = 200 WHERE id >= 3
+----
+UNIQUE constraint failed: t.v
+
+query
+SELECT changes(), total_changes(), (SELECT count(*) FROM t WHERE v = 200)
+----
+1,9,1
+
+statement ok
+DELETE FROM t WHERE v = 200
+
+statement ok
+INSERT INTO t(v) SELECT 50 UNION ALL SELECT 51
+
+query
+SELECT changes(), last_insert_rowid()
+----
+2,12
+
+statement ok
+INSERT INTO t(v) VALUES (60) ON CONFLICT(v) DO UPDATE SET v = 61
+
+statement ok
+INSERT INTO t(v) VALUES (60) ON CONFLICT(v) DO UPDATE SET v = 61
+
+query
+SELECT changes(), last_insert_rowid(), (SELECT v FROM t WHERE id = last_insert_rowid())
+----
+1,13,61
+
+# a trigger's statements count in the total, and in changes() within it; its INSERTs'
+# rowids are its own until it ends
+statement ok
+CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+  INSERT INTO log(msg) VALUES ('x'), ('y');
+  INSERT INTO log(msg) VALUES ('in: ' || changes() || ',' || last_insert_rowid() || ',' || total_changes());
+  UPDATE log SET msg = msg WHERE id < 0;
+  INSERT INTO log(msg) VALUES ('after update: ' || changes());
+END
+
+statement ok
+INSERT INTO t(v) VALUES (70), (71)
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+2,24,15
+
+query
+SELECT id, msg FROM log ORDER BY id
+----
+1,'x'
+2,'y'
+3,'in: 2,2,16'
+4,'after update: 0'
+5,'x'
+6,'y'
+7,'in: 2,6,20'
+8,'after update: 0'
+
+statement ok
+CREATE TRIGGER tr2 AFTER DELETE ON t BEGIN
+  INSERT INTO log(msg) VALUES ('deleted: ' || changes() || ',' || last_insert_rowid());
+END
+
+statement ok
+DELETE FROM t WHERE v >= 70
+
+query
+SELECT changes(), total_changes(), last_insert_rowid()
+----
+4,32,15
+
+query
+SELECT msg FROM log WHERE msg LIKE 'deleted%' ORDER BY id
+----
+'deleted: 2,15'
+'deleted: 2,15'
+'deleted: 2,15'
+'deleted: 2,15'
+
+# RETURNING sees the new rowid, and changes() of the statement before
+query
+INSERT INTO t(v) VALUES (80) RETURNING changes(), last_insert_rowid() = id
+----
+4,1
+
+# a foreign key's actions count in the total only
+statement ok
+PRAGMA foreign_keys = ON
+
+statement ok
+CREATE TABLE p(id INTEGER PRIMARY KEY)
+
+statement ok
+CREATE TABLE c(pid REFERENCES p ON DELETE CASCADE ON UPDATE SET NULL)
+
+statement ok
+INSERT INTO p VALUES (1), (2)
+
+statement ok
+INSERT INTO c VALUES (1), (1), (2)
+
+query
+SELECT changes(), total_changes()
+----
+3,42
+
+statement ok
+DELETE FROM p WHERE id = 1
+
+query
+SELECT changes(), total_changes(), (SELECT count(*) FROM c)
+----
+1,45,1
+
+statement ok
+UPDATE p SET id = 3
+
+query
+SELECT changes(), total_changes(), (SELECT count(*) FROM c WHERE pid IS NULL)
+----
+1,47,1
+
+# a rolled back transaction takes nothing back
+statement ok
+BEGIN
+
+statement ok
+INSERT INTO p VALUES (9)
+
+statement ok
+ROLLBACK
+
+query
+SELECT changes(), last_insert_rowid()
+----
+1,9
+
+# a table without an INTEGER PRIMARY KEY: the row's place (SQLite's rowid)
+statement ok
+INSERT INTO other VALUES ('a'), ('b')
+
+query
+SELECT changes(), last_insert_rowid()
+----
+2,2

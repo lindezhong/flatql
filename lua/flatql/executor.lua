@@ -427,6 +427,7 @@ local function add_row(w, row, at, was)
   if w.fk then
     fkey.added(w.fk, row)
   end
+  return pos
 end
 
 -- A row changed in place to new, if admitted (alg). Whether it was.
@@ -502,6 +503,10 @@ end
 -- traces of the loop hold from one statement to the next.
 local function each_row(w, items, fn, ret, out)
   w.n, w.ret, w.out = 0, ret, out
+  local session = w.session
+  if not session.trig_depth then
+    session.top_writer = w -- the statement's own rows, for a FAIL's changes() (M.run)
+  end
   for _, item in ipairs(items) do
     fn(w, item)
   end
@@ -524,6 +529,15 @@ local function returning(session, s, def, schema, st, param)
     return nil, nil
   end
   return planner.returning(session, s.returning, def, schema, st, param), {}
+end
+
+-- changes() / total_changes() (vdbeaux.c sqlite3VdbeSetChanges, from sqlite3VdbeHalt and
+-- OP_ResetCount): an INSERT, UPDATE or DELETE's rows once it ends, a trigger's statement or
+-- a foreign key's action too, added to the total at once (a later failure takes nothing
+-- away). A trigger's firing keeps the counts it found (trigger.lua, VdbeFrame nDbChange).
+local function counted(session, n)
+  session.n_changes = n
+  session.n_total = (session.n_total or 0) + n
 end
 
 -- A statement's result: its changes, and with RETURNING its rows.
@@ -745,7 +759,10 @@ local function insert_values(w, vals)
   end
   local done ---@type table?
   if r == "ok" then
-    add_row(w, row, a, b)
+    local pos = add_row(w, row, a, b)
+    -- last_insert_rowid() (OP_Insert's OPFLAG_LASTROWID): set even when the statement
+    -- fails later; a table without an INTEGER PRIMARY KEY gives the row's place.
+    session.last_rowid = def.rowid and row[def.rowid] or pos
     done = row
   elseif r == "upsert" then
     ---@cast b table
@@ -1345,7 +1362,7 @@ fkey.apply = function(session, l, rows, vals)
   if not vals then
     local before, after = trigger.select(session, trigs, "delete", def)
     local fk = fkey.plan(session, schema, def, "delete")
-    delete_rows(session, def, st, rows, before, after, nil, nil, fk)
+    counted(session, delete_rows(session, def, st, rows, before, after, nil, nil, fk).changes)
     return
   end
   databases.settle_all(session, session.pending) -- the UPDATE finds rows by their place
@@ -1371,7 +1388,7 @@ fkey.apply = function(session, l, rows, vals)
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
     replace_triggers(session, w, trigs, def)
   end
-  each_row(w, rows, update_values, nil, nil)
+  counted(session, each_row(w, rows, update_values, nil, nil))
 end
 
 local function run_delete(session, s, param)
@@ -2404,6 +2421,9 @@ local function run_pragma(session, s)
   E.raise("UNSUPPORTED", "PRAGMA %s is not supported", s.name)
 end
 
+-- The statements changes() counts.
+local WRITES_ROWS = { insert = true, update = true, delete = true }
+
 local WRITES = {
   insert = true,
   update = true,
@@ -2470,11 +2490,11 @@ trigger.exec = function(session, st)
   if k == "select" then
     planner.select(session, st, no_param).run()
   elseif k == "insert" then
-    run_insert(session, st, no_param)
+    counted(session, run_insert(session, st, no_param).changes)
   elseif k == "update" then
-    run_update(session, st, no_param)
+    counted(session, run_update(session, st, no_param).changes)
   else
-    run_delete(session, st, no_param)
+    counted(session, run_delete(session, st, no_param).changes)
   end
 end
 
@@ -2534,6 +2554,7 @@ function M.run(session, s, param, cache)
   end
   local mark = journal:mark()
   session.fk_stmt = nil
+  session.top_writer = nil
   local ok, res = pcall(function()
     local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
     dbs:access(write or false)
@@ -2635,6 +2656,17 @@ function M.run(session, s, param, cache)
       error(cerr, 0)
     end
   end
+  if WRITES_ROWS[k] then
+    if ok then
+      counted(session, res.changes)
+    elseif keep then
+      local w = session.top_writer -- FAIL: the rows before the failure
+      counted(session, w and w.n or 0)
+    else
+      session.n_changes = 0 -- sqlite3VdbeHalt: a statement undone changed nothing
+    end
+  end
+  session.top_writer = nil
   if not keep then
     journal:rollback(mark)
     if autocommit then

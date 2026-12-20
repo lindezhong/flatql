@@ -108,6 +108,31 @@ from SQLite's in the last digit or two. `log(B, X)` takes a base between 0 and 1
 after 3.54.1. flatql has no negative zero, so `ceil(-0.5)` is `0.0` everywhere (SQLite
 shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 
+## Connection functions
+
+| Function | Result |
+|---|---|
+| `changes()` | the rows the last `INSERT`, `UPDATE` or `DELETE` that ended changed: not those its triggers, its foreign keys' actions or `REPLACE`'s deletes changed; 0 after one that failed |
+| `total_changes()` | the rows every `INSERT`, `UPDATE` and `DELETE` changed since the handle opened, triggers' statements and foreign keys' actions included |
+| `last_insert_rowid()` | the `INTEGER PRIMARY KEY` of the last row an `INSERT` added (0 before any) |
+
+They are the handle's, as SQLite's are the connection's; the Lua API has them as
+`db:changes()`, `db:total_changes()` and `db:last_insert_rowid()` ([Lua API](lua-api.md)).
+Other statements (`SELECT`, `CREATE TABLE`, ...) leave them as they are. In a trigger,
+`changes()` and `last_insert_rowid()` see the trigger's own statements, and go back to
+what they were when it ends. A statement that fails keeps the rowid of a row it added
+before failing (SQLite does the same), and `OR FAIL` counts the rows it kept; a
+`ROLLBACK` takes nothing back from the counts. In a table without an `INTEGER PRIMARY KEY`
+`last_insert_rowid()` is the row's place in the table, where SQLite gives its hidden rowid:
+the same until rows are deleted.
+
+```sql
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
+INSERT INTO notes (title) VALUES ('a'), ('b');
+SELECT changes(), total_changes(), last_insert_rowid();
+-- 2 | 2 | 2
+```
+
 ## Dates and times
 
 SQLite's date and time functions, ported from its `date.c` (3.55). A time value is text

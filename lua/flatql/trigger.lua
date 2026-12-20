@@ -328,6 +328,9 @@ function M.fire(session, list, new, old, alg, unset)
       end
       local trigger, frame, runs, ctes =
         session.trigger, session.trig_frame, session.runs, session.ctes
+      -- changes() and last_insert_rowid() as the firing found them, once it ends (vdbe.c
+      -- OP_Program, sqlite3VdbeFrameRestore).
+      local nch, last = session.n_changes, session.last_rowid
       session.trigger, session.trig_frame = tr, { new = new, old = old, unset = unset }
       session.ctes, session.trig_depth = nil, depth + 1
       active[key] = (active[key] or 0) + 1
@@ -341,6 +344,7 @@ function M.fire(session, list, new, old, alg, unset)
       active[key] = n > 0 and n or nil
       session.trigger, session.trig_frame, session.runs, session.ctes = trigger, frame, runs, ctes
       session.trig_depth = depth
+      session.n_changes, session.last_rowid = nch, last
       if not ok then
         session.pending = pending
         if err == M.IGNORE then
@@ -364,11 +368,13 @@ function M.nest(session, f, ...)
     E.raise("ERROR", "triggers nested too deep") -- vdbe.c:7831
   end
   local trigger, frame, ctes = session.trigger, session.trig_frame, session.ctes
+  local nch, last = session.n_changes, session.last_rowid -- as M.fire keeps them
   session.trigger, session.trig_frame, session.ctes = nil, nil, nil
   session.trig_depth = depth + 1
   at_depth(depth, f, ...)
   session.trigger, session.trig_frame, session.ctes = trigger, frame, ctes
   session.trig_depth = depth
+  session.n_changes, session.last_rowid = nch, last
 end
 
 ---Forget what a failed statement left of the firing state (M.run, before a statement).

@@ -209,6 +209,29 @@ describe("the Lua API", function()
     require("spec.helpers").rmdir(dir)
   end)
 
+  it("counts changes and gives the last rowid, as changes() and last_insert_rowid()", function()
+    assert.are.same({ 0, 0, 0 }, { db:changes(), db:total_changes(), db:last_insert_rowid() })
+    assert(db:exec("INSERT INTO t (name) VALUES ('a'), ('b'), ('c')"))
+    assert.are.same({ 3, 3, 3 }, { db:changes(), db:total_changes(), db:last_insert_rowid() })
+    local stmt = assert(db:prepare("UPDATE t SET x = ? WHERE id > 1"))
+    stmt:rows({ 1 })()
+    assert.are.same({ 2, 5, 3 }, { db:changes(), db:total_changes(), db:last_insert_rowid() })
+    stmt:close()
+    assert(db:exec("SELECT * FROM t"))
+    assert.are.equal(2, db:changes())
+    assert.is_nil((db:exec("INSERT INTO t (id) VALUES (1)")))
+    assert.are.same({ 0, 5, 3 }, { db:changes(), db:total_changes(), db:last_insert_rowid() })
+    assert.are.same({ 0, 5, 3 }, {
+      all(db, "SELECT changes(), total_changes(), last_insert_rowid()")[1][1],
+      all(db, "SELECT total_changes()")[1][1],
+      all(db, "SELECT last_insert_rowid()")[1][1],
+    })
+    db:close()
+    assert.has_error(function()
+      db:changes()
+    end)
+  end)
+
   it("switches the current database", function()
     assert.are.equal("main", db:current())
     assert.is_true(db:use("temp"))

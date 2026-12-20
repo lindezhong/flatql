@@ -74,6 +74,7 @@ unless the [Status](#status) table says so.
 | `GROUP BY GROUPING SETS / ROLLUP / CUBE / ()`, `grouping()` (the parser's `group_by`: `grouping_sets`; the aggregation run once per set, `grouping_ref`) | 0.7.0 | done |
 | `spec/sql/standard.test` (cases from PostgreSQL's regression tests), `example/standard/`; make slt as 0.6.2; 0.7.0 tagged | 0.7.0 | done |
 | SQLite's math functions (`mathfn.lua`; the golden SQLite built with them and the percentile ones), `spec/sql/math.test` | 0.8.0 | done |
+| `changes()`, `total_changes()`, `last_insert_rowid()` and `db:changes()` ... (the session's counts; `spec/sql/changes.test`) | 0.8.0 | done |
 
 ## Overview
 
@@ -625,6 +626,12 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   function where Lua has one; `acosh`, `asinh`, `atanh` (and `sinh`, `cosh`, `tanh` on a
   Lua 5.3 / 5.4 without `LUA_COMPAT_MATHLIB`) computed, within a few ulps. `log(B, X)`
   follows SQLite trunk (3cf93639e3: a base between 0 and 1).
+- `changes()`, `total_changes()`, `last_insert_rowid()` read the session's `n_changes`,
+  `n_total`, `last_rowid` (`ctx.connection`, given to a descriptor with `connection`;
+  `db:changes()` ...). `executor.lua`'s `counted` sets them when an `INSERT`, `UPDATE` or
+  `DELETE` ends (`M.run`, a trigger's statement, a foreign key's action: sqlite3VdbeHalt,
+  OP_ResetCount); `insert_values` sets `last_rowid`; `trigger.fire` and `trigger.nest` put
+  `n_changes` and `last_rowid` back when a firing ends (VdbeFrame).
 - `iif` / `if` are not functions: the planner compiles them as `CASE`, so only the chosen
   branch is computed (SQLite's `INLINEFUNC_iif`).
 - `spec/golden/sqlite/{functions,aggregates,pattern}.tsv` hold SQLite's results for each

@@ -1,0 +1,30 @@
+-- changes(), total_changes() and last_insert_rowid(): what the last statements changed.
+
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, done BOOLEAN DEFAULT false);
+CREATE TABLE history (id INTEGER PRIMARY KEY, note INTEGER, what TEXT);
+CREATE TRIGGER noted AFTER INSERT ON notes BEGIN
+  INSERT INTO history (note, what) VALUES (new.id, 'added');
+END;
+
+INSERT INTO notes (title) VALUES ('buy milk'), ('call home'), ('write report');
+
+-- 3 notes; the trigger's 3 history rows count in total_changes() only; the last note's id.
+SELECT changes(), total_changes(), last_insert_rowid();
+-- changes() | total_changes() | last_insert_rowid()
+-- 3         | 6               | 3
+
+-- The new note's row, by its id.
+INSERT INTO notes (title) VALUES ('water plants');
+SELECT * FROM notes WHERE id = last_insert_rowid();
+-- id | title        | done
+-- 4  | water plants | false
+
+UPDATE notes SET done = true WHERE id <= 2;
+SELECT changes();
+-- changes()
+-- 2
+
+DELETE FROM notes WHERE done;
+SELECT changes(), total_changes();
+-- changes() | total_changes()
+-- 2         | 12

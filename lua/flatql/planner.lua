@@ -790,6 +790,22 @@ local function now(session)
   end
 end
 
+-- changes(), total_changes(), last_insert_rowid(): the session's counts (executor.lua
+-- counted, insert_values), for a function whose descriptor asks (connection).
+local function connection(session)
+  return {
+    changes = function()
+      return session.n_changes or 0
+    end,
+    total_changes = function()
+      return session.n_total or 0
+    end,
+    last_insert_rowid = function()
+      return session.last_rowid or 0
+    end,
+  }
+end
+
 -- A call's result keeps the collation of its first argument with COLLATE in it
 -- (sqlite3ExprCollSeq: EP_Collate, which goes up the tree).
 local function explicit_coll(x, args)
@@ -1195,6 +1211,9 @@ local function call(e, cx)
   end
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
+  if d.connection and cx.session then
+    ctx.connection = connection(cx.session)
+  end
   -- sqlite3_get_auxdata / set_auxdata: what a function builds from an argument that is the
   -- same on every call of this statement (a pattern compiled once), kept here.
   local aux = {}

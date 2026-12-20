@@ -52,6 +52,9 @@ end
 ---@field dbs table
 ---@field journal table
 ---@field closed boolean
+---@field n_changes integer changes() (executor.lua counted)
+---@field n_total integer total_changes()
+---@field last_rowid integer last_insert_rowid()
 local DB = {}
 DB.__index = DB
 
@@ -181,6 +184,9 @@ function M.open(path, opts)
     on_event = opts.on_event, -- notices (design 16.4): opts.on_event, else db:events()
     foreign_keys = fks, -- the session's, over the database's setting (fkey.enabled)
     events_queue = {},
+    n_changes = 0, -- changes(), total_changes(), last_insert_rowid() (executor counted)
+    n_total = 0,
+    last_rowid = 0,
   }, DB)
   upgrade_declared(db)
   require("flatql.declare").flush(db)
@@ -194,6 +200,30 @@ function DB:events()
   local q = self.events_queue
   self.events_queue = {}
   return q
+end
+
+---The rows the last INSERT, UPDATE or DELETE that ended changed (SQL changes(), SQLite's
+---sqlite3_changes64).
+---@return integer
+function DB:changes()
+  check_open(self)
+  return self.n_changes or 0
+end
+
+---The rows every INSERT, UPDATE and DELETE changed since the handle opened, triggers' and
+---foreign keys' actions included (SQL total_changes()).
+---@return integer
+function DB:total_changes()
+  check_open(self)
+  return self.n_total or 0
+end
+
+---The INTEGER PRIMARY KEY of the last row an INSERT added, or its place in a table without
+---one; 0 before any (SQL last_insert_rowid()).
+---@return integer
+function DB:last_insert_rowid()
+  check_open(self)
+  return self.last_rowid or 0
 end
 
 ---The fs backend a handle uses ("ffi", "lfs" or "stdlib"; nil for :memory:).
