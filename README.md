@@ -10,18 +10,19 @@ friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor fl
 key-value store): it speaks SQL (SQLite's dialect, and some of the standard's syntax that
 SQLite lacks) over text files.
 
-> **Status: 0.8.0**. SQL runs on directories, single files and `:memory:`, with joins (in
-> parentheses too), subqueries, views, common table expressions (recursive too), window
-> functions, `RETURNING`, `UPSERT` and SQLite's conflict resolution, triggers, foreign
-> keys, generated columns, table-valued functions (`json_each`, `generate_series`), the
-> standard's `FETCH FIRST`, `ANY` / `ALL`, `INTERSECT ALL` and grouping sets, SQLite's
-> math functions, `median` and percentiles, indexes, `ALTER TABLE`, `VACUUM`, explicit
+> **Status: 0.9.0**. SQL runs on directories, single files and `:memory:`, with joins (in
+> parentheses too), subqueries (row values too), views, common table expressions
+> (recursive too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict
+> resolution, triggers, foreign keys, generated columns, table-valued functions
+> (`json_each`, `generate_series`), the standard's `FETCH FIRST`, `ANY` / `ALL`,
+> `INTERSECT ALL` and grouping sets, SQLite's math functions, `median` and percentiles,
+> indexes, `WITHOUT ROWID`, `EXPLAIN QUERY PLAN`, `ALTER TABLE`, `VACUUM`, explicit
 > transactions, isolation levels, several databases and a bounded cache (`cache_size`),
 > from Lua and from the command line;
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
 > has the feature. Extensions add functions, aggregates, table-valued functions, collations,
 > output modes, file formats, data types and index types, with versions, upgrades and backups
-> ([doc/extensions.md](doc/extensions.md)). 0.8.0 is tagged (`v0.8.0`, `rockspecs/`) but
+> ([doc/extensions.md](doc/extensions.md)). 0.9.0 is tagged (`v0.9.0`, `rockspecs/`) but
 > not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL

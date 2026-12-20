@@ -83,7 +83,8 @@ unless the [Status](#status) table says so.
 | Of indexes that fit alike, the one with the fewest rows for the run's values (`fit_count`, the index types' `count`); `ANALYZE`, `PRAGMA optimize` check their name | 0.9.0 | done |
 | `WITHOUT ROWID` (`flatql.tables`' `without_rowid`; no rowid alias, the key NOT NULL as declared); SQLite's table options separated by commas, `unknown table option` | 0.9.0 | done |
 | `EXPLAIN QUERY PLAN` (`eqp.lua`: lines noted while planning, the statement not run; `join.plan`'s `describe`); the CLI's tree and `.eqp` | 0.9.0 | done |
-| `jsonb_*` (copies of the `json_*` descriptors), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
+| `jsonb_*` (the `json_*` descriptors required), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
+| make slt as 0.8.0; 0.9.0 tagged | 0.9.0 | done |
 
 ## Overview
 
@@ -1150,7 +1151,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.8.0
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.9.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that

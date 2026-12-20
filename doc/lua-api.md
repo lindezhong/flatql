@@ -191,7 +191,7 @@ text, `file`, `line` and `col`; `tostring(err)` gives all of it.
 | `ERROR` | a statement cannot run: no such table, column or function, ... |
 | `CONSTRAINT` | a NOT NULL, PRIMARY KEY, UNIQUE or CHECK constraint failed |
 | `MISMATCH` | a value does not fit its column's type; a non-integer `LIMIT` |
-| `UNSUPPORTED` | valid SQL that a later phase of flatql brings |
+| `UNSUPPORTED` | valid SQL that flatql does not run (a virtual table, plain `EXPLAIN`, an unknown `PRAGMA`) |
 | `MISUSE` | the API used wrongly: a closed handle or statement, a bad parameter |
 | `RANGE` | a number out of flatql's range (an integer parameter beyond 2⁵³−1) |
 | `CANTOPEN` | `flatql.open` was given a path it cannot open |

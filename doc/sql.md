@@ -1027,6 +1027,6 @@ SELECT region, product, sum(amount) FROM sales
 
 Virtual tables (`CREATE VIRTUAL TABLE`) and `EXPLAIN` without `QUERY PLAN` (SQLite's
 program: flatql has none) are recognized and refused with `UNSUPPORTED` (`virtual tables
-is not supported`). `WITHIN
-GROUP` is taken by the [percentile aggregates](functions.md#aggregates) only, as in
-SQLite (`sum() is not an ordered-set aggregate`).
+is not supported`). `WITHIN GROUP` is taken by the [percentile
+aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
+aggregate`).
