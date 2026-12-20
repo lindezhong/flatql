@@ -530,6 +530,10 @@ local function prepare(fs, unit, p, plan, opts, made, super)
   local caps = fs.capabilities()
   local written = {}
   for _, w in ipairs(plan.writes) do
+    if w.merge then
+      -- Its text made from the file's now, under the lock: no other commit is between.
+      w.text = w.merge(fs.exists(w.path) == "file" and fs.read(w.path) or false)
+    end
     written[w.path] = true
   end
   local removes = {}
@@ -767,6 +771,7 @@ end
 
 ---Commit a plan to a unit:
 ---  writes   { { path, text } }: files to write (created or replaced)
+---           or { path, merge }: merge(text on disk or false) -> text, under the lock
 ---  removes  { path }: files to remove
 ---  expect   { [path] = text | false }: what must still be on disk (false: no file),
 ---           checked after the journal is written (BUSY_SNAPSHOT otherwise)

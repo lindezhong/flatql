@@ -213,11 +213,25 @@ local function parse_expr(text)
   return require("flatql.parser").parse("SELECT " .. text)[1].columns[1].expr
 end
 
+-- An AUTOINCREMENT table's largest id ever used (st.seq), before a statement writes it:
+-- at least its largest id now, and the one its database's values file records
+-- (sequence.lua). Once a store: a store read again (its file changed) folds again.
+local function fold_seq(st)
+  if not st.folded then
+    st.folded = true
+    local mark = st.owner and st.key and st.owner:autoinc_mark(st.key) or 0
+    st.seq, st.seq_disk = math.max(st.seq or 0, maxid(st), mark), mark
+  end
+end
+
 -- What a statement writes with: its table, its conflict algorithm (alg: "abort", "fail",
 -- "ignore", "replace" or "rollback"), the order of the UNIQUE checks. One per store, made
 -- again for each statement (a statement writes one table, and none runs inside another's
 -- writing): a new table per statement costs a single-row INSERT about a tenth.
 local function writer(session, def, st, alg, upsert)
+  if def.autoincrement then
+    fold_seq(st)
+  end
   local w = st.writer
   local nested = session.trig_depth and session.trig_depth > 0
   if nested or not w then
@@ -1309,6 +1323,9 @@ end
 -- points of databases.mark_dead see to), a row leaves st.rows when the statement ends;
 -- else at once, where the table's triggers may find it gone or moved.
 local function delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
+  if def.autoincrement then
+    fold_seq(st) -- before its largest id may go
+  end
   local w = writer(session, def, st, nil)
   w.fk = fk
   local n, hint = 0, 1
@@ -1565,6 +1582,9 @@ local function delete_statement(session, s, param)
   else
     match = select(2, selected(session, s, def, st, schema, param))
   end
+  if def.autoincrement then
+    fold_seq(st) -- before its largest id may go
+  end
   local ret, out = returning(session, s, def, schema, st, param)
   local old, kept = st.rows, nil
   local function partition()
@@ -1749,7 +1769,12 @@ local function truncate_statement(session, s)
     end
     local old, saved_max, saved_seq = st.rows, st.maxid, st.seq
     if x.def.autoincrement then
+      fold_seq(st)
       st.seq = not s.restart and math.max(st.seq or 0, maxid(st)) or nil
+      if s.restart then
+        session.journal:push(dbs:autoinc_reset(x.schema, x.def.name))
+        st.seq_disk = nil -- the file's goes at the commit (ROLLBACK: written again)
+      end
     end
     dbs:touch(st)
     for _, row in ipairs(old) do

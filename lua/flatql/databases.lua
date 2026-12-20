@@ -1237,6 +1237,7 @@ local function lookup(self, sc, name)
     end
   end
   if st then
+    st.key = key -- its key, which a commit records its AUTOINCREMENT id under
     needs(self, st.def, st)
     local tick = (self.cache_tick or 0) + 1
     self.cache_tick, st.used = tick, tick
@@ -1294,7 +1295,7 @@ function Dbs:replace_store(sc, name, st)
   local key = sc .. "\0" .. lower(name)
   local old = self.stores[key]
   with_indexes(self, st, st.def)
-  st.owner = self
+  st.owner, st.key = self, key
   self.stores[key] = st
   self.gen = (self.gen or 0) + 1
   -- The new store carries the old one's changes: only it is written.
@@ -1364,13 +1365,17 @@ function Dbs:rename_store(schema, old, new, st)
     self.pending.removes[opath] = ost.source or false
   end
   with_indexes(self, st, st.def)
-  st.owner = self
+  st.owner, st.key = self, nkey
   self.stores[nkey] = st
   self.gen = (self.gen or 0) + 1
   if opath or was_dirty then -- (a table with no file yet gets one when it is written)
     self:touch(st)
   end
+  local unop = st.def.autoincrement and self:autoinc_op({ "rename", okey, nkey })
   return function()
+    if unop then
+      unop()
+    end
     self.dirty[st] = nil
     self.stores[nkey] = nil
     self.stores[okey] = ost
@@ -1478,6 +1483,8 @@ function Dbs:drop_store(schema, name)
     f = file_of(self, schema, name) -- its store let go by the cache (or never read)
   end
   local path = (st and st.file and not st.new and st.file) or (f and f.path)
+  local def = st and st.def or self.catalog:def(schema, name)
+  local unop = def and def.autoincrement and self:autoinc_op({ "remove", key })
   self.stores[key] = nil
   self.gen = (self.gen or 0) + 1
   if f then
@@ -1492,6 +1499,9 @@ function Dbs:drop_store(schema, name)
     self.pending.removes[path] = text
   end
   return function()
+    if unop then
+      unop()
+    end
     self.stores[key] = st
     self.gen = (self.gen or 0) + 1
     if f then
@@ -1501,6 +1511,44 @@ function Dbs:drop_store(schema, name)
       self.pending.removes[path] = nil
     end
   end
+end
+
+---An op on the AUTOINCREMENT entries for the commit ({ "remove", key } | { "rename",
+---key, new }: sequence.autoinc_merge); returns its undo.
+---@param op table
+---@return fun() undo
+function Dbs:autoinc_op(op)
+  self.autoinc_ops = self.autoinc_ops or {}
+  local ops = self.autoinc_ops
+  ops[#ops + 1] = op
+  return function()
+    for k = #ops, 1, -1 do
+      if ops[k] == op then
+        table.remove(ops, k)
+        break
+      end
+    end
+  end
+end
+
+---TRUNCATE ... RESTART IDENTITY: the table's largest id forgotten at the commit; returns
+---the undo.
+function Dbs:autoinc_reset(schema, name)
+  local d, sc = self:unit_of(schema)
+  return d:autoinc_op({ "remove", sc .. "\0" .. lower(name) })
+end
+
+---The largest id the values file records for a store of this unit (0: none, in memory).
+---@param key string
+---@return integer
+function Dbs:autoinc_mark(key)
+  if self.unit.kind == "memory" or key:match("^temp%z") then
+    return 0
+  end
+  local seq = require("flatql.sequence")
+  local path = seq.values_path(self)
+  local text = self.fs.exists(path) == "file" and self.fs.read(path) or false
+  return seq.autoinc_mark(text, path, key)
 end
 
 ---Forget a foreign table's store (DROP FOREIGN TABLE: it has no file); returns the undo.
@@ -2069,12 +2117,34 @@ local function plan_of(self)
   self.reads = {}
   local pending = self.pending
   self.pending = { removes = {}, mkdirs = {}, rmdirs = {}, files = {} }
+  local ops = self.autoinc_ops
+  self.autoinc_ops = nil
   if self.unit.kind == "memory" or self.readonly then
     -- Nothing to write: memory, or temp (all a read-only handle can change).
     self.dirty, self.catalog.changed = {}, false
     return nil
   end
   local writes, expect = {}, {}
+  -- AUTOINCREMENT's largest ids, in the values file (sequence.autoinc_merge).
+  -- st.seq_disk: the largest the file has (fold_seq, committed), not written again.
+  local marks, raised = {}, {}
+  for st in pairs(self.dirty) do
+    local v = st.seq
+    if
+      st.def.autoincrement
+      and v
+      and v > (st.seq_disk or 0)
+      and st.key
+      and self.stores[st.key] == st
+    then
+      marks[st.key], raised[st] = v, v
+    end
+  end
+  if next(marks) or (ops and #ops > 0) then
+    local seq = require("flatql.sequence")
+    local path = seq.values_path(self)
+    writes[#writes + 1] = { path = path, merge = seq.autoinc_merge(path, ops or {}, marks) }
+  end
   if self.catalog.changed then
     for _, t in ipairs(catalog.SYSTEM_NAMES) do
       local st = self.sys[t]
@@ -2118,7 +2188,9 @@ local function plan_of(self)
     return nil
   end
   for _, w in ipairs(writes) do
-    w.text = w.text or storage.text(w.st)
+    if w.st then
+      w.text = w.text or storage.text(w.st)
+    end
     if w.st and expect[w.path] == nil then -- a dropped table's file a new one replaces: as dropped
       expect[w.path] = w.st.source or false
     end
@@ -2150,11 +2222,21 @@ local function plan_of(self)
       end
     end
   end
-  return { writes = writes, removes = removes, expect = expect, mkdirs = mkdirs, rmdirs = rmdirs }
+  return {
+    writes = writes,
+    removes = removes,
+    expect = expect,
+    mkdirs = mkdirs,
+    rmdirs = rmdirs,
+    raised = raised,
+  }
 end
 
 -- After the commit: the stores now stand for their files, CSTs and all (design 14.3).
 local function committed(self, plan)
+  for st, v in pairs(plan.raised or {}) do
+    st.seq_disk = v
+  end
   for _, w in ipairs(plan.writes) do
     if w.st then
       w.st.new, w.st.altered, w.st.source = nil, nil, w.text

@@ -882,7 +882,11 @@ it does not provide is an ordinary type name.
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
-`AUTOINCREMENT`, never a value used before).
+`AUTOINCREMENT`, never a value used before). As SQLite's `sqlite_sequence`, the largest id
+an `AUTOINCREMENT` table ever had is kept, in `.flatql/sequence_values.json`
+([Metadata](metadata.md#stored-flatql)), written by the commit: a rolled back `INSERT`'s
+id is taken again, a deleted row's is not, after the database is opened again too. An id
+written into the file by hand counts once a statement writes the table.
 
 `WITHOUT ROWID` (SQLite's options separated by commas: `STRICT, WITHOUT ROWID`) makes a
 table as SQLite does:

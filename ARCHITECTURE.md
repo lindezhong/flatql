@@ -99,6 +99,7 @@ unless the [Status](#status) table says so.
 | `ALTER COLUMN SET / DROP DEFAULT` (missing JSON / YAML keys written first: `storage.write_missing`) and `TYPE ... USING` (`alter.set_type`: refused by views, triggers' `UPDATE OF` / `WHEN`, generated columns; the rows converted by `syswrite.rebuild`, as a write to `flatql.columns.type` is) | 0.12.0 | done |
 | `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
 | Sequences (`sequence.lua`, PostgreSQL's sequence.c): definitions in `flatql.sequences`, in the transaction; values in `.flatql/sequence_values.json`, each change a one-file `commit.commit` that keeps the transaction's lock (`fs.downgrade`); `ALTER SEQUENCE` options a new entry (`seqvalue`), as PostgreSQL's new relfilenode; `flatql.sequence_list` | 0.12.0 | done |
+| AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 
 ## Overview
 
@@ -1040,7 +1041,12 @@ A sequence's value (`sequence.lua`) is the one write outside the transaction's j
 between: read again, done again), then `downgrade` the lock to the level the transaction
 held (`opts.held`) instead of unlocking. The definitions stay in the transaction; a
 definition's `seqvalue` names its entry, and an `ALTER` with options gives it a new one,
-so that `ROLLBACK` goes back to the old entry.
+so that `ROLLBACK` goes back to the old entry. AUTOINCREMENT's largest ids are entries of
+the file too, but the transaction's: `plan_of` adds a write whose `merge` makes its text
+under the commit's lock from the file's then (`sequence.autoinc_merge`: the ops of
+`drop_store`, `rename_store`, `RESTART IDENTITY`, then each id at least the store's
+`st.seq`); `fold_seq` takes the file's and the table's largest into `st.seq` before a
+statement writes the table.
 
 ## Extensions
 

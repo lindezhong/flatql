@@ -243,6 +243,87 @@ local function encode(list, map)
 end
 
 M.encode = encode
+M.decode = decode
+
+-- AUTOINCREMENT ---------------------------------------------------------------------------
+
+-- An AUTOINCREMENT table's largest id ever used (SQLite's sqlite_sequence) is an entry of
+-- sequence_values.json too, "autoincrement <db>.<table>", its last_value the id. Unlike a
+-- sequence's it is the transaction's: the commit writes it (databases.lua plan_of), its
+-- text made under the commit's lock from the file's then (commit.lua merge), so a
+-- sequence's commit between is kept. It only grows, but for the ops of the transaction:
+-- DROP TABLE, TRUNCATE ... RESTART IDENTITY (remove), RENAME (rename).
+
+---The entry's name of a store's key ("db\0table").
+---@param key string
+---@return string
+function M.autoinc_entry(key)
+  local sc, name = key:match("^(.-)%z(.*)$")
+  return "autoincrement " .. sc .. "." .. name
+end
+
+---The largest id a values file records for a table (0: none).
+---@param text string|false
+---@param path string
+---@param key string
+---@return integer
+function M.autoinc_mark(text, path, key)
+  local _, map = decode(text or nil, path)
+  local v = map[M.autoinc_entry(key)]
+  return v and v.last or 0
+end
+
+---A commit's merge of the AUTOINCREMENT entries into the values file's text: the ops in
+---order ({ "remove", key } | { "rename", key, new }), then each key's id at least marks'.
+---@param path string
+---@param ops table[]
+---@param marks table<string, integer>
+---@return fun(text: string|false): string
+function M.autoinc_merge(path, ops, marks)
+  return function(text)
+    local list, map = decode(text or nil, path)
+    local function drop(id)
+      if map[id] then
+        map[id] = nil
+        for k, x in ipairs(list) do
+          if x == id then
+            table.remove(list, k)
+            break
+          end
+        end
+      end
+    end
+    for _, op in ipairs(ops) do
+      local id = M.autoinc_entry(op[2])
+      if op[1] == "remove" then
+        drop(id)
+      else
+        local v = map[id]
+        drop(id)
+        local nid = M.autoinc_entry(op[3])
+        drop(nid)
+        if v then
+          list[#list + 1], map[nid] = nid, v
+        end
+      end
+    end
+    local keys = {}
+    for key in pairs(marks) do
+      keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+      local id = M.autoinc_entry(key)
+      local v = map[id]
+      if not v then
+        list[#list + 1], map[id] = id, { last = marks[key], called = true }
+      elseif v.last < marks[key] then
+        v.last = marks[key]
+      end
+    end
+    return encode(list, map)
+  end
+end
 
 -- A sequence's value { last, called } now (nil: never changed: its start, not called).
 local function current(seq)

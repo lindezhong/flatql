@@ -106,6 +106,71 @@ for _, backend in ipairs(backends) do
       assert.are.equal(11, one(db, "SELECT nextval('s')"))
       assert.are.equal(11, one(db, "SELECT last_value FROM flatql.sequence_list"))
     end)
+
+    -- AUTOINCREMENT's largest id ever used (SQLite's sqlite_sequence) is in the values
+    -- file too, written by the transaction's commit.
+    local function ids(db)
+      return one(db, "SELECT group_concat(id) FROM (SELECT id FROM t ORDER BY id)")
+    end
+
+    it("keeps AUTOINCREMENT's largest id when the database is opened again", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, v)"))
+      assert(db:exec("INSERT INTO t (v) VALUES ('a'), ('b'), ('c'); DELETE FROM t WHERE id = 3"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("INSERT INTO t (v) VALUES ('d')"))
+      assert.are.equal("1,2,4", ids(db))
+      -- A rolled back INSERT takes its id back, as SQLite's sqlite_sequence is rolled back.
+      assert(db:exec("BEGIN; INSERT INTO t (v) VALUES ('x'); ROLLBACK"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("DELETE FROM t WHERE id = 4; INSERT INTO t (v) VALUES ('e')"))
+      assert.are.equal("1,2,5", ids(db))
+      -- Renamed with its table; RESTART IDENTITY and DROP TABLE take it away.
+      assert(db:exec("ALTER TABLE t RENAME TO u; ALTER TABLE u RENAME TO t"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("DELETE FROM t WHERE id = 5; INSERT INTO t (v) VALUES ('f')"))
+      assert.are.equal("1,2,6", ids(db))
+      assert(db:exec("TRUNCATE t RESTART IDENTITY"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("INSERT INTO t (v) VALUES ('g')"))
+      assert.are.equal("1", ids(db))
+      assert(db:exec("DROP TABLE t"))
+      assert.are.equal("[]\n", read(dir .. "/.flatql/sequence_values.json"))
+    end)
+
+    it("folds a table's largest id in before a DELETE takes it (a file of before 0.12)", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, v)"))
+      assert(db:exec("INSERT INTO t (v) VALUES ('a'), ('b'), ('c')"))
+      db:close()
+      assert(os.remove(dir .. "/.flatql/sequence_values.json"))
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("DELETE FROM t WHERE id = 3"))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      assert(db:exec("INSERT INTO t (v) VALUES ('d')"))
+      assert.are.equal("1,2,4", ids(db))
+    end)
+
+    it("keeps a sequence's value another handle committed during a transaction", function()
+      local a = assert(flatql.open(dir, opts))
+      assert(a:exec("CREATE SEQUENCE s; CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT)"))
+      assert(a:exec("BEGIN; INSERT INTO t DEFAULT VALUES"))
+      local b = assert(flatql.open(dir, opts))
+      assert.are.equal(1, one(b, "SELECT nextval('s')"))
+      assert(a:exec("COMMIT")) -- its merge reads the file under the lock: 1 stays
+      assert.are.equal(2, one(b, "SELECT nextval('s')"))
+      local text = assert(read(dir .. "/.flatql/sequence_values.json"))
+      assert.matches('"autoincrement main.t", "last_value": 1', text, 1, true)
+      -- An UPDATE that raises no id leaves the file as it is.
+      b:close()
+      assert(a:exec("UPDATE t SET id = id"))
+      assert.are.equal(text, read(dir .. "/.flatql/sequence_values.json"))
+    end)
   end)
 end
 

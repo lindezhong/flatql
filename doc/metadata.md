@@ -46,6 +46,15 @@ SEQUENCE` commit on their own ([Transactions](transactions-and-concurrency.md#se
 A definition without an entry has not given a value yet; an entry no definition names
 (its sequence dropped, its `ALTER SEQUENCE` rolled back) stays, and changes nothing.
 
+The file also has the largest id each `AUTOINCREMENT` table ever had (SQLite's
+`sqlite_sequence`): the entry `"autoincrement db.table"`, its `last_value` the id. Unlike a
+sequence's, it is the transaction's, written by its commit with the tables' files (made
+from the file's text under the commit's lock, so a sequence's value committed meanwhile
+stays). It goes with its table: renamed by `RENAME TO`, removed by `DROP TABLE` and
+`TRUNCATE ... RESTART IDENTITY`. Before 0.12.0 the largest id was kept in memory only; a
+database of then gets the entry at its first write to the table, from the largest id
+there.
+
 The columns `notnull_conflict`, `where_sql`, `on_conflict`, `expr` and `constraints.cid`
 came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 refuses a
 key it does not know (`the data has a column "where_sql" the table indexes does not
