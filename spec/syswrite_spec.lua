@@ -83,6 +83,16 @@ for _, backend in ipairs(backends) do
       assert.are.same({ "10|integer", "20|integer" }, all(other, "SELECT n, typeof(n) FROM t"))
     end)
 
+    it("writes a key records lack before a column's DEFAULT changes", function()
+      write(p("t.json"), '[\n  {"id": 1},\n  {"id": 2, "s": "x"}\n]\n')
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT DEFAULT 'old')"))
+      assert(db:exec("UPDATE flatql.columns SET dflt_value = '''new''' WHERE name = 's'"))
+      assert.are.equal('[\n  {"id": 1, "s": "old"},\n  {"id": 2, "s": "x"}\n]\n', read(p("t.json")))
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM t"))
+    end)
+
     it("writes the columns of 0.4.0 only when they are not NULL", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE TABLE t (a NOT NULL, b UNIQUE, CHECK (a > 0))"))

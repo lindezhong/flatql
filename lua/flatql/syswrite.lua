@@ -362,6 +362,12 @@ function COLUMNS.attributes(cx, old, new, diff)
     parse_default(text(new[7]), new[4])
   end
   mark(cx, old[1], old[2])
+  if diff[7] then
+    -- A record without the key read it as the old DEFAULT (design 7.6): written with it.
+    local m = cx.marked[old[1] .. "\0" .. lower(old[2])]
+    m.missing = m.missing or {}
+    m.missing[#m.missing + 1] = old[3] + 1
+  end
   local lt = lower(old[2])
   replace(cx, "columns", function(row)
     return row[1] == old[1] and lower(row[2]) == lt and row[3] == old[3]
@@ -616,7 +622,7 @@ local function recheck(cx, m)
   end
   local st = d.stores[sc .. "\0" .. lower(def.name)]
   if st then
-    session.journal:push(dbs:replace_store(m.schema, def.name, converted(cx, def, st)))
+    session.journal:push(dbs:replace_store(m.schema, def.name, converted(cx, def, st, m.missing)))
   end
   -- Then the views over it, and its CHECKs and indexes as a rename checks them.
   require("flatql.alter").check_texts(session, d, sc, def, "the change")
@@ -624,13 +630,16 @@ end
 
 -- A table's rows under its new definition: converted to its types without loss, passing
 -- its NOT NULLs and CHECKs, and its indexes (a UNIQUE one fails on two rows of one key).
-function converted(cx, def, st)
+function converted(cx, def, st, missing)
   local session = cx.session
   local map = {}
   for cid = 1, #def.columns do
     map[cid] = cid
   end
   local nst = storage.altered(st, def, map, nil, nil)
+  for _, cid in ipairs(missing or {}) do
+    storage.write_missing(nst, cid)
+  end
   if cx.fill then
     cx.fill(nst) -- ALTER COLUMN ... TYPE's USING values
   end

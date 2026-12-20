@@ -148,7 +148,7 @@ transaction, data files included:
 | `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
 | `tables`: a foreign table's row deleted | `DROP FOREIGN TABLE`; its `server` and `ftoptions`, its columns' `fdw_options` are `ALTER FOREIGN TABLE`'s to change, and `CREATE FOREIGN TABLE`'s to add |
 | `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |
-| `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE |
+| `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE; a JSON or YAML record without the key of a column whose `dflt_value` changes gets it, with the value it read as |
 | `indexes`: a `CREATE INDEX`'s `name`, `unique`, `type`, `where_sql` (`partial` follows) | the index made again; UNIQUE checked on the rows |
 | `indexes`: a PRIMARY KEY's or UNIQUE's `on_conflict` | `ON CONFLICT` changed |
 | `indexes`: a row deleted | `DROP INDEX` |
