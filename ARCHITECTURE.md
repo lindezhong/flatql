@@ -92,8 +92,9 @@ unless the [Status](#status) table says so.
 | make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
 | SQLite's remaining PRAGMAs (`index_list`, `index_info` / `xinfo`, `integrity_check` / `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`; `user_version` / `application_id` as settings) and `pragma_<name>()` table-valued functions (executor.lua's `PRAGMAS`, `pragma_function`); two table functions joined on their columns | 0.11.0 | done |
 | `LATERAL (subquery)` (planned with the query as its outer one; `sc.lateral` as a table-valued function's) and `WITH ORDINALITY` (the column after the function's, no narrowing) | 0.11.0 | done |
-| `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
 | The standard's string forms (parser `std_call`: TRIM, POSITION and OVERLAY as calls; SUBSTRING FROM / FOR as `stdfunctions.lua`'s PostgreSQL meaning) and `SIMILAR TO` (`pattern.similar`: a Thompson NFA over code points) | 0.11.0 | done |
+| `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
+| make slt as 0.10.0; 0.11.0 tagged | 0.11.0 | done |
 
 ## Overview
 
@@ -1232,7 +1233,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.10.0
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.11.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
