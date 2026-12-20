@@ -426,9 +426,6 @@ end
 local function resolve_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
-    if cx.in_agg then
-      cx.agg_inner = true
-    end
     return found
   end
   if not e.table then
@@ -473,9 +470,6 @@ local function resolve_column(e, cx)
       x = lookup_name(e, level, level.env)
     end
     if x then
-      if cx.in_agg then
-        cx.agg_outer = true
-      end
       local c = cx
       while c ~= level do
         c.correlated = true
@@ -1159,6 +1153,108 @@ function grouping_call(e, cx)
   }
 end
 
+-- The column names an aggregate's arguments, FILTER and ORDER BY read (not those of a
+-- subquery in them).
+local function arg_columns(node, out, seen)
+  if type(node) ~= "table" or seen[node] then
+    return out
+  end
+  seen[node] = true
+  local k = node.kind
+  if k == "column" or k == "colref" then
+    out[#out + 1] = node
+    return out
+  elseif k == "subquery" or k == "exists" then
+    return out
+  end
+  for key, v in pairs(node) do
+    if key ~= "select" and type(v) == "table" then
+      arg_columns(v, out, seen)
+    end
+  end
+  return out
+end
+
+-- The query an aggregate belongs to when it is not this one (resolve.c: the innermost
+-- query whose tables its arguments read, sqlite3ReferencesSrcList): an outer query's, when
+-- every column it reads is of queries outside this one. nil: this query's (it reads one of
+-- its columns, or none). A RETURNING around it is no query: the aggregate stays here.
+local function agg_home(e, cx)
+  if not cx.outer then
+    return nil
+  end
+  local seen, cols = {}, {}
+  arg_columns(e.args, cols, seen)
+  arg_columns(e.filter, cols, seen)
+  arg_columns(e.order_by, cols, seen)
+  local home, depth
+  for _, c in ipairs(cols) do
+    if c.kind ~= "column" then
+      return nil
+    end
+    local ok, own = pcall(lookup_name, c, cx)
+    if not ok or own or not c.table and cx.aliases and cx.aliases[lower(c.name)] then
+      return nil
+    end
+    local level, d, found = cx.outer, 1, nil
+    while level and not found do
+      level.env = level.env or {}
+      local ok2, x = pcall(lookup_name, c, level, level.env)
+      if ok2 and x then
+        found = level
+      else
+        level, d = level.outer, d + 1
+      end
+    end
+    if not found then
+      return nil -- NEW.x, a string, no column: an error, if one, comes in this query
+    end
+    if not depth or d < depth then
+      home, depth = found, d
+    end
+  end
+  if home and home.clause == "returning" then
+    return nil
+  end
+  return home
+end
+
+-- An aggregate of an outer query's columns (resolve.c, pExpr->op2): computed there, the
+-- subquery reading its value for the outer row. The outer query is planned again when it
+-- first meets the aggregate (select_core, signalled by { outer_agg, level }): it is then an
+-- aggregate query, the aggregate one of its own. Misused in that query's WHERE, ON and
+-- another aggregate's arguments; in this query's WHERE unless this is an aggregate query.
+local function outer_aggregate(e, cx, home)
+  if (cx.clause == "where" or cx.in_on) and not cx.agg_select then
+    E.raise("ERROR", "misuse of aggregate function %s()", e.name)
+  end
+  if not home.outer_aggs or home.clause == "where" or home.in_on or home.in_agg then
+    E.raise("ERROR", "misuse of aggregate: %s()", e.name)
+  elseif home.clause == "group" then
+    E.raise("ERROR", "aggregate functions are not allowed in the GROUP BY clause")
+  end
+  local x = home.outer_aggs[e]
+  if not x then
+    error({ outer_agg = e, level = home }, 0)
+  end
+  local c = cx
+  while c ~= home do
+    c.correlated = true
+    c = c.outer
+  end
+  local env, xf = home.env, x.f
+  return {
+    f = function()
+      return xf(env.row)
+    end,
+    aff = x.aff,
+    coll = x.coll,
+    explicit = x.explicit,
+    xtype = x.xtype,
+    outer = true,
+  }
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
@@ -1191,7 +1287,10 @@ local function call(e, cx)
   if e.star and lower(e.name) ~= "count" then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
   end
-  if kind == "aggregate" then
+  local home = kind == "aggregate" and not cx.in_agg and agg_home(e, cx)
+  if home then
+    return outer_aggregate(e, cx, home)
+  elseif kind == "aggregate" then
     if cx.in_agg then
       E.raise("ERROR", "misuse of aggregate function %s()", e.name)
     elseif cx.clause == "group" then
@@ -1214,17 +1313,13 @@ local function call(e, cx)
     if e.distinct and n ~= 1 then
       E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
     end
-    cx.in_agg, cx.agg_inner, cx.agg_outer = true, false, false
+    cx.in_agg = true
     local args = {}
     for i = 1, n do
       args[i] = compile(e.args[i], cx)
     end
     local filter = e.filter and compile(e.filter, cx)
     cx.in_agg = false
-    if cx.agg_outer and not cx.agg_inner then
-      -- SQLite makes it an aggregate of the outer query (resolve.c NC_MinMaxAgg, pNC->nRef).
-      E.raise("UNSUPPORTED", "an aggregate of an outer query's columns is not supported")
-    end
     local slots = cx.agg.slots
     local k = #slots + 1
     local coll = args[1] and args[1].coll
@@ -2047,8 +2142,9 @@ M.compile = compile
 ---An aggregate call in an expression (outside nested aggregates' arguments), or nil.
 ---@param e table
 ---@param rlm table the realm
+---@param cx table? the query's context: an aggregate of an outer query's is not its
 ---@return table?
-local function has_agg(e, rlm)
+local function has_agg(e, rlm, cx)
   if type(e) ~= "table" then
     return nil
   end
@@ -2057,12 +2153,12 @@ local function has_agg(e, rlm)
     if e.over then
       -- A window function is not an aggregate; its arguments and window may have some.
       local w = e.over
-      local found = has_agg(e.filter, rlm)
+      local found = has_agg(e.filter, rlm, cx)
       for _, p in ipairs(w.partition or {}) do
-        found = found or has_agg(p, rlm)
+        found = found or has_agg(p, rlm, cx)
       end
       for _, o in ipairs(w.order_by or {}) do
-        found = found or has_agg(o.expr, rlm)
+        found = found or has_agg(o.expr, rlm, cx)
       end
       if found then
         return found
@@ -2070,7 +2166,10 @@ local function has_agg(e, rlm)
     else
       local ok, kind = pcall(rlm.find_function, rlm, e.name, n)
       if ok and kind == "aggregate" then
-        return e
+        if not (cx and agg_home(e, cx)) then
+          return e
+        end
+        return nil
       end
     end
   end
@@ -2085,21 +2184,21 @@ local function has_agg(e, rlm)
     "base",
     "else",
   }) do
-    local found = e[key] and has_agg(e[key], rlm)
+    local found = e[key] and has_agg(e[key], rlm, cx)
     if found then
       return found
     end
   end
   for _, key in ipairs({ "args", "list" }) do
     for _, a in ipairs(e[key] or {}) do
-      local found = has_agg(a, rlm)
+      local found = has_agg(a, rlm, cx)
       if found then
         return found
       end
     end
   end
   for _, w in ipairs(e.whens or {}) do
-    local found = has_agg(w.when, rlm) or has_agg(w["then"], rlm)
+    local found = has_agg(w.when, rlm, cx) or has_agg(w["then"], rlm, cx)
     if found then
       return found
     end
@@ -3574,11 +3673,14 @@ local function table_functions(cx, subs, where)
 end
 
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
--- belong to the compound it is part of).
-local function select_core(session, s, param, outer, whole)
+-- belong to the compound it is part of). oaggs: the aggregates of subqueries that are this
+-- query's (outer_aggregate), { list = { node... } }; at.cx is set to its context.
+local function select_once(session, s, param, outer, whole, oaggs, at)
   local rlm = session.realm
   local cx = M.context(session, nil, param)
   cx.outer = outer
+  cx.outer_aggs = {} -- node -> its value here: a query that can have a subquery's aggregate
+  at.cx = cx
   local scopes = cx.scopes
   local ncols = 0
   local subs = {}
@@ -3786,10 +3888,10 @@ local function select_core(session, s, param, outer, whole)
   end
   cx.win = W
 
-  local is_agg = s.group_by ~= nil
+  local is_agg = s.group_by ~= nil or oaggs ~= nil
   local windowed = false
   for _, c in ipairs(cols) do
-    is_agg = is_agg or has_agg(c.ast, rlm) ~= nil
+    is_agg = is_agg or has_agg(c.ast, rlm, cx) ~= nil
     windowed = windowed or has_window(c.ast)
   end
   -- An aggregate query by its GROUP BY or result columns: an aggregate in its WHERE is
@@ -3802,7 +3904,7 @@ local function select_core(session, s, param, outer, whole)
     windowed = windowed or has_window(o.expr)
   end
   for _, o in ipairs(s.order_by or {}) do
-    local agg = has_agg(o.expr, rlm)
+    local agg = has_agg(o.expr, rlm, cx)
     if agg and windowed and not is_agg then
       -- window.c disallowAggregatesInOrderByCb
       E.raise("ERROR", "misuse of aggregate: %s()", agg.name)
@@ -3823,6 +3925,13 @@ local function select_core(session, s, param, outer, whole)
   end
   if is_agg then
     cx.agg = { slots = {}, base = ncols }
+  end
+  if oaggs then
+    -- The subqueries' aggregates that are this query's: its first slots.
+    cx.clause = "result"
+    for _, node in ipairs(oaggs.list) do
+      cx.outer_aggs[node] = compile(node, cx)
+    end
   end
 
   -- GROUP BY: expressions, result column numbers, aliases.
@@ -4350,6 +4459,29 @@ local function select_core(session, s, param, outer, whole)
     agg = is_agg,
     win = nwin > 0,
   }
+end
+
+-- One SELECT, planned again for each aggregate of a subquery's that turns out to be its
+-- own (outer_aggregate's signal names the query by its context).
+local function select_core(session, s, param, outer, whole)
+  local oaggs, at = nil, {}
+  while true do
+    local ok, plan = pcall(select_once, session, s, param, outer, whole, oaggs, at)
+    if ok then
+      return plan
+    end
+    local sig = plan
+    if type(sig) ~= "table" or not sig.outer_agg or sig.level ~= at.cx then
+      error(plan, 0)
+    end
+    oaggs = oaggs or { list = {} }
+    for _, node in ipairs(oaggs.list) do
+      if node == sig.outer_agg then
+        error(plan, 0) -- planned again, still not found: never so
+      end
+    end
+    oaggs.list[#oaggs.list + 1] = sig.outer_agg
+  end
 end
 
 -- VALUES (...), (...): columns column1, column2, ... (as SQLite names them).

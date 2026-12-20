@@ -511,10 +511,178 @@ select 1 between (select 1, 2) and 3
 ----
 row value misused
 
-# An aggregate of only an outer query's columns belongs to the outer query in SQLite;
-# flatql refuses it until phase 3.
-onlyif flatql
-statement error
-select (select count(a.x) from b) from a
+# An aggregate of only an outer query's columns belongs to the innermost outer query whose
+# columns it reads (resolve.c): that query becomes an aggregate query.
+statement ok
+create table oa (x int, g int)
+
+statement ok
+insert into oa values (1, 1), (2, 1), (3, 2)
+
+statement ok
+create table ob (y int)
+
+statement ok
+insert into ob values (10), (20)
+
+query
+select (select count(oa.x) from ob) from oa
 ----
-an aggregate of an outer query's columns is not supported
+3
+
+query
+select g, (select sum(oa.x) + count(*) from ob) from oa group by g order by g
+----
+1,5
+2,5
+
+query
+select (select max(oa.x) + ob.y from ob order by ob.y limit 1) from oa
+----
+13
+
+query
+select (select count(*) from ob where ob.y > sum(oa.x)) from oa
+----
+2
+
+query
+select g from oa group by g having (select sum(oa.x) from ob) > 2 order by g
+----
+1
+2
+
+query
+select g from oa group by g order by (select sum(oa.x) * g from ob) desc
+----
+2
+1
+
+# Two levels up; in a subquery in FROM; without FROM; in the subquery's GROUP BY and
+# HAVING.
+query
+select (select (select sum(oa.x) from ob o2) from ob o1 limit 1) from oa
+----
+6
+
+query
+select (select y from (select sum(oa.x) as s, y from ob) limit 1) from oa
+----
+10
+
+query
+select (select sum(oa.x)), (select sum(x)) from oa
+----
+6,6
+
+query
+select (select y from ob group by sum(oa.x) limit 1), (select y from ob group by y having sum(oa.x) > 0 limit 1) from oa
+----
+10,10
+
+query
+select (select count(*) from ob where sum(oa.x) > 5 group by y), (select count(*) from ob group by y having sum(oa.x) > 5) from oa
+----
+1,1
+
+# With the query's own aggregates and bare columns (min and max choose the row).
+query
+select (select sum(oa.x) from ob) + sum(x), count(*) from oa
+----
+12,3
+
+query
+select (select count(oa.x) from ob), (select max(oa.g) from ob) from oa
+----
+3,2
+
+query
+select x, (select max(oa.x)) from oa group by x order by x
+----
+1,1
+2,2
+3,3
+
+query
+select o1.x, (select count(*) from oa o2 where o2.x < (select max(o1.x) from ob)) from oa o1
+----
+3,2
+
+query
+select (select sum(oa.x) from ob) from oa, ob
+----
+12
+
+# Columns of the subquery too: its own aggregate; a window function stays there.
+query
+select (select sum(oa.x + ob.y) from ob) from oa order by 1
+----
+32
+34
+36
+
+query
+select (select sum(oa.x) over () from ob limit 1) from oa order by 1
+----
+2
+4
+6
+
+query
+select (select count(oa.x) filter (where oa.x > 1) from ob), (select group_concat(oa.x, '-') from ob), (select count(distinct oa.g) from ob) from oa
+----
+2,'1-2-3',2
+
+statement ok
+insert into oa select (select sum(oa.x) from ob), 9 from oa
+
+query
+select * from oa order by x
+----
+1,1
+2,1
+3,2
+6,9
+
+query
+update oa set g = 0 returning (select sum(oa.x) from ob)
+----
+2
+4
+6
+12
+
+statement error
+select x from oa where (select sum(oa.x) from ob) > 2
+----
+misuse of aggregate: sum()
+
+statement error
+select * from oa join ob on (select sum(oa.x) from ob) > 0
+----
+misuse of aggregate: sum()
+
+statement error
+select (select sum(oa.x) from ob) from oa group by (select sum(oa.x) from ob)
+----
+aggregate functions are not allowed in the GROUP BY clause
+
+statement error
+select sum((select sum(oa.x) from ob)) from oa
+----
+misuse of aggregate: sum()
+
+statement error
+select (select 1 from ob where sum(oa.x) > 0 limit 1) from oa
+----
+misuse of aggregate function sum()
+
+statement error
+update oa set g = (select sum(oa.x) from ob)
+----
+misuse of aggregate: sum()
+
+statement error
+delete from oa where x = (select sum(oa.x) from ob)
+----
+misuse of aggregate: sum()

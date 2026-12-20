@@ -78,6 +78,8 @@ unless the [Status](#status) table says so.
 | `sqlite_version()`: flatql's version (`version.lua`, which `_VERSION` reads) | 0.8.0 | done |
 | `median`, `percentile`, `percentile_cont`, `percentile_disc` (`aggregates/percentile.lua`'s `acc`, an `inverse` for frames), `f(P) WITHIN GROUP (ORDER BY y)` as `f(y, P)` (the parser's `call`); `spec/sql/percentile.test` | 0.8.0 | done |
 | make slt as 0.7.0; the example extension's `median` (now flatql's own) renamed `geomean`; 0.8.0 tagged | 0.8.0 | done |
+| A subquery of several columns as a row value (`is_row`, `subquery_items`); a row value in a join's or an indexed table's WHERE | 0.9.0 | done |
+| An aggregate of an outer query's columns, that query's (`agg_home`, `outer_aggregate`; `select_core` plans again) | 0.9.0 | done |
 
 ## Overview
 
@@ -266,6 +268,13 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   values, NULL outside its set) and `gin` (its set), and in the result, HAVING and ORDER
   BY an expression equal to a term compiles to its value (`grouping_term`,
   `grouping_ref`; PostgreSQL's rule, which SQLite's bare columns cannot give).
+- An aggregate that reads only an outer query's columns is that query's (`agg_home`: the
+  innermost whose columns it reads, as resolve.c's `sqlite3ReferencesSrcList`). The
+  subquery, compiled while that query plans, signals it (`outer_aggregate` raises
+  `{ outer_agg, level }`); that query's `select_core` catches the signal and plans again,
+  now an aggregate query with the aggregate in its first slots (`cx.outer_aggs`). The
+  subquery then reads the slot from the outer row (`env.row`), as it reads an outer
+  column. `has_agg` leaves such an aggregate out of the subquery's own.
 - Results are materialized (an array of rows); `LIMIT` stops the scan early when nothing
   sorts, groups or removes rows. The standard's `OFFSET` / `FETCH FIRST` are the same
   limit and offset; `WITH TIES` keeps the sort (no index order) and extends the slice

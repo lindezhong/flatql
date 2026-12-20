@@ -27,6 +27,12 @@ ORDER BY c.name;
 -- Ada   | cake    | 1
 -- Grace | tea     | 5
 
+-- An aggregate of only the outer query's columns is the outer query's: count(c.id)
+-- counts the customers, and the outer query gives one row.
+SELECT (SELECT count(c.id) FROM products) AS customers FROM customers c;
+-- customers
+-- 3
+
 -- A subquery in FROM is a table.
 SELECT s.product, s.items, s.items * p.price AS total
 FROM (SELECT product, sum(qty) AS items FROM orders GROUP BY product) AS s

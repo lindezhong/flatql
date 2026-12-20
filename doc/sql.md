@@ -457,8 +457,16 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   `CASE` and `IN (SELECT ...)`. It is computed once for each row it is compared in. In
   any other place it is SQLite's error, `sub-select returns 2 columns - expected 1`, or
   `row value misused`.
-- Not yet: an aggregate of only an outer query's columns (`(SELECT count(t.x) FROM u)`,
-  which SQLite counts in the outer query) is refused with `UNSUPPORTED`.
+- An aggregate that reads only an outer query's columns is that query's, as in SQLite:
+  `SELECT (SELECT count(t.x) FROM u) FROM t` counts the rows of `t`, and `t`'s query is
+  then an aggregate query (one row without `GROUP BY`). Of several outer queries it is
+  the innermost whose columns it reads; one that reads a column of the subquery too, or
+  no column, stays in the subquery. A window function always stays.
+  - It is misused (SQLite's errors) in the outer query's `WHERE`, `ON`, `GROUP BY` and
+    another aggregate's arguments, and in an `UPDATE`'s or `DELETE`'s subquery.
+  - It is misused in the subquery's own `WHERE` unless the subquery is an aggregate
+    query too.
+  - In `RETURNING` it stays in the subquery.
 
 ### Compound queries
 
