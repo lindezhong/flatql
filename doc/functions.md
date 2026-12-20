@@ -115,8 +115,8 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 
 | Function | Result |
 |---|---|
-| `changes()` | the rows the last `INSERT`, `UPDATE` or `DELETE` that ended changed: not those its triggers, its foreign keys' actions or `REPLACE`'s deletes changed; 0 after one that failed |
-| `total_changes()` | the rows every `INSERT`, `UPDATE` and `DELETE` changed since the handle opened, triggers' statements and foreign keys' actions included |
+| `changes()` | the rows the last `INSERT`, `UPDATE`, `DELETE` or `MERGE` that ended changed: not those its triggers, its foreign keys' actions or `REPLACE`'s deletes changed; 0 after one that failed |
+| `total_changes()` | the rows every `INSERT`, `UPDATE`, `DELETE` and `MERGE` changed since the handle opened, triggers' statements and foreign keys' actions included |
 | `last_insert_rowid()` | the `INTEGER PRIMARY KEY` of the last row an `INSERT` added (0 before any) |
 | `sqlite_version()` | flatql's version (`flatql._VERSION`, such as `'0.10.0'`), not SQLite's |
 | `sqlite_source_id()` | `'flatql '` and its version, where SQLite gives its check-in |

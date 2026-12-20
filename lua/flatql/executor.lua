@@ -39,6 +39,7 @@ local function writable(session, schema, def, store)
 end
 
 local instead_of -- INSERT, UPDATE, DELETE of a view (below)
+local merge_statement -- MERGE (below)
 
 local function default_of(session, def, cid)
   return planner.default_value(session, def, cid)
@@ -1509,6 +1510,8 @@ local function run_explain(session, s, param)
       end
     elseif k == "update" or k == "delete" then
       explain_write(session, st, param)
+    elseif k == "merge" then
+      merge_statement(session, st, param, true)
     end
   end
   local q = eqp.new()
@@ -1678,6 +1681,281 @@ local run_update = writing(update_statement)
 local run_delete = writing(delete_statement)
 
 local run_create_index, run_drop_index, run_reindex, system_target
+
+-- MERGE (PostgreSQL's, 20devel: parse_merge.c transformMergeStmt, nodeModifyTable.c
+-- ExecMerge). Its source's rows are read first, then joined with the target's rows as they
+-- were: the places of a target row and a source row in each pair (an inner join; LEFT with
+-- NOT MATCHED BY SOURCE clauses, RIGHT with NOT MATCHED ones, FULL with both). A pair's
+-- first WHEN clause of its kind whose condition holds acts, through INSERT's, UPDATE's and
+-- DELETE's own paths (constraints, triggers, foreign keys, RETURNING); its conditions and
+-- values read the pair as joined. explain: planned only (EXPLAIN QUERY PLAN).
+
+function merge_statement(session, s, param, explain)
+  local schema, def, st = session.dbs:find(s.schema, s.table)
+  if def.view or def.foreign or system_target(session, s) then
+    E.raise("ERROR", 'cannot execute MERGE on relation "%s"', def.name)
+  end
+  local terminal, has = {}, {}
+  for _, c in ipairs(s.clauses) do
+    if terminal[c.match] then
+      E.raise("ERROR", "unreachable WHEN clause specified after unconditional WHEN clause")
+    elseif not c.cond then
+      terminal[c.match] = true
+    end
+    has[c.match] = true
+  end
+  if not explain then
+    writable(session, schema, def, st)
+  end
+  -- The source: SELECT * of it, read before anything is written.
+  local src = s.source
+  local item = {
+    schema = src.schema,
+    name = src.name,
+    select = src.select,
+    args = src.args,
+    alias = src.alias,
+    columns = src.columns,
+    ntok = src.ntok,
+    stok = src.stok,
+  }
+  local sq = { kind = "select", columns = { { star = true } }, from = { item } }
+  local splan = planner.select(session, sq, param)
+  local salias = src.alias or src.name
+  local tname = s.alias or def.name
+  if salias and salias:lower() == tname:lower() then
+    E.raise("ERROR", 'name "%s" specified more than once', tname)
+  end
+  local sdef = planner.subquery_def(splan, salias, 1)
+  local srows = explain and {} or splan.run()
+  -- The pairs: each side's rows with their place, a last column without a name.
+  local n, ns = #def.columns, #sdef.columns
+  local function placed(d, rows, m)
+    local cols = {}
+    for i, c in ipairs(d.columns) do
+      cols[i] = c
+    end
+    cols[m + 1] = { name = "" }
+    local out = {}
+    for i, r in ipairs(rows) do
+      local c = {}
+      for k = 1, m do
+        c[k] = r[k]
+      end
+      c[m + 1] = i
+      out[i] = c
+    end
+    return setmetatable({ columns = cols }, { __index = d }), out
+  end
+  local trs = {}
+  for i, r in ipairs(st.rows) do
+    trs[i] = r
+  end
+  local tdef, trows = placed(def, trs, n)
+  local sdef2, srows2 = placed(sdef, srows, ns)
+  local jq = {
+    kind = "select",
+    columns = {
+      { expr = { kind = "colref", src = 1, cid = n + 1 } },
+      { expr = { kind = "colref", src = 2, cid = ns + 1 } },
+    },
+    from = {
+      {
+        given = { def = tdef, store = { idx = {}, rows = trows }, schema = schema, joined = true },
+        name = def.name,
+        alias = s.alias,
+      },
+      {
+        given = { def = sdef2, store = { idx = {}, rows = srows2 }, joined = true },
+        name = sdef.name,
+        alias = salias,
+        join = has.source and (has.target and "full" or "left")
+          or has.target and "right"
+          or "inner",
+        on = s.on,
+      },
+    },
+  }
+  local jplan = planner.select(session, jq, param)
+  -- The clauses, compiled over a pair's row: the target's columns, then the source's.
+  local cx =
+    planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+  local tscope = cx.scopes[1]
+  local sscope = {
+    def = sdef,
+    alias = salias,
+    store = { idx = {}, rows = srows },
+    realm = session.realm,
+    index = 2,
+    offset = n,
+  }
+  cx.scopes[2] = sscope
+  local trigs = trigger.of(session, schema, def)
+  local clauses = {}
+  for k, c in ipairs(s.clauses) do
+    tscope.hidden, sscope.hidden = c.match == "target", c.match == "source"
+    local cl = { match = c.match, action = c.action }
+    cx.clause = "where"
+    cl.cond = c.cond and planner.compile(c.cond, cx)
+    cx.clause = "set"
+    if c.action == "update" then
+      local sets, cids = {}, {}
+      for i, a in ipairs(c.set) do
+        local cid = def.by_name[a.column:lower()]
+        if not cid then
+          E.raise("ERROR", "no such column: %s", a.column)
+        elseif def.columns[cid].generated then
+          E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
+        end
+        sets[i], cids[i] = { cid = cid, x = planner.compile(a.expr, cx) }, cid
+      end
+      cl.sets, cl.cids = sets, cids
+      cl.fk = fkey.plan(session, schema, def, "update", cids)
+      cl.moving = trigs ~= nil or fkey.acts(cl.fk)
+      if trigs then
+        cl.tb, cl.ta = trigger.select(session, trigs, "update", def, cids)
+      end
+    elseif c.action == "insert" then
+      local targets = {}
+      if c.columns then
+        for i, name in ipairs(c.columns) do
+          local cid = def.by_name[name:lower()]
+          if not cid then
+            E.raise("ERROR", "table %s has no column named %s", def.name, name)
+          elseif def.columns[cid].generated then
+            E.raise("ERROR", 'cannot INSERT into generated column "%s"', def.columns[cid].name)
+          end
+          targets[i] = cid
+        end
+      elseif not c.default_values then
+        for i = 1, n do
+          if not def.columns[i].generated then
+            targets[#targets + 1] = i
+          end
+        end
+      end
+      local vals = {}
+      if not c.default_values then
+        if #c.values ~= #targets then
+          if c.columns then
+            E.raise("ERROR", "%d values for %d columns", #c.values, #targets)
+          end
+          E.raise(
+            "ERROR",
+            "table %s has %d columns but %d values were supplied",
+            def.name,
+            #targets,
+            #c.values
+          )
+        end
+        for i, e in ipairs(c.values) do
+          vals[i] = planner.compile(e, cx)
+        end
+      end
+      cl.targets, cl.vals = targets, vals
+      cl.fk = fkey.plan(session, schema, def, "insert")
+      if trigs then
+        cl.tb, cl.ta = trigger.select(session, trigs, "insert", def)
+      end
+    elseif c.action == "delete" then
+      cl.fk = fkey.plan(session, schema, def, "delete")
+      if trigs then
+        cl.tb, cl.ta = trigger.select(session, trigs, "delete", def)
+      end
+    end
+    clauses[k] = cl
+  end
+  tscope.hidden, sscope.hidden = nil, nil
+  -- RETURNING: the row written (deleted) and the pair's source row, merge_action().
+  local state = { action = NULL }
+  local ret, out, both
+  if s.returning then
+    cx.merge_state = state
+    local r = planner.returning_in(cx, s.returning)
+    out = {}
+    ret = {
+      names = r.names,
+      per_row = r.per_row,
+      values = function(row)
+        for i = 1, n do
+          both[i] = row[i]
+        end
+        return r.values(both)
+      end,
+    }
+  end
+  if explain then
+    return result(0, nil, nil)
+  end
+  local w = writer(session, def, st, nil)
+  w.ret, w.out, w.n = ret, out, 0
+  if not session.trig_depth then
+    session.top_writer = w -- the rows written before a FAIL (M.run)
+  end
+  local gen = def.has_generated and planner.generated(session, def) or nil
+  local touched = {}
+  local ACTION = { insert = "INSERT", update = "UPDATE", delete = "DELETE" }
+  for _, p in ipairs(jplan.run()) do
+    local trow = p[1] ~= NULL and trs[p[1]] or nil
+    local srow = p[2] ~= NULL and srows[p[2]] or nil
+    local kind = (trow and srow) and "matched" or trow and "source" or "target"
+    both = {}
+    for i = 1, n do
+      both[i] = trow and trow[i] or NULL
+    end
+    for j = 1, ns do
+      both[n + j] = srow and srow[j] or NULL
+    end
+    local row = both
+    local cl
+    for _, c in ipairs(clauses) do
+      if c.match == kind and (not c.cond or truth(c.cond.f(row)) == true) then
+        cl = c
+        break
+      end
+    end
+    local a = cl and cl.action
+    if a == "update" or a == "delete" then
+      ---@cast trow table
+      if touched[trow] then
+        E.raise("ERROR", "MERGE command cannot affect row a second time")
+      end
+      touched[trow] = true
+    end
+    local cur = trow and trigger.current(session, trow)
+    if a and a ~= "nothing" and (cur or a == "insert") then
+      state.action = ACTION[a]
+      -- The writer as the action's statement would set it.
+      w.tb, w.ta, w.fk, w.gen = cl.tb, cl.ta, cl.fk, gen
+      w.sets, w.vals, w.updating, w.moving, w.set_cids = nil, nil, nil, nil, nil
+      w.rdb, w.rda = nil, nil
+      if trigs and a ~= "delete" then
+        replace_triggers(session, w, trigs, def)
+      end
+      if a == "insert" then
+        local vals = {}
+        for i, x in ipairs(cl.vals) do
+          vals[i] = x.f(row)
+        end
+        w.targets = cl.targets
+        insert_values(w, vals)
+      elseif a == "update" then
+        local v = { false }
+        for i, x in ipairs(cl.sets) do
+          v[i + 1] = x.x.f(row)
+        end
+        w.sets, w.vals, w.updating = cl.sets, { [cur] = v }, true
+        w.moving, w.set_cids = cl.moving, cl.cids
+        update_values(w, cur)
+      else
+        local d = delete_loop(session, def, st, { cur }, cl.tb, cl.ta, ret, out, cl.fk, false)
+        w.ret, w.out = ret, out
+        w.n = w.n + d.changes
+      end
+    end
+  end
+  return result(w.n, ret, out)
+end
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
 -- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
@@ -3090,10 +3368,11 @@ function M.pragma_function(fname)
 end
 
 -- The statements changes() counts.
-local WRITES_ROWS = { insert = true, update = true, delete = true }
+local WRITES_ROWS = { insert = true, update = true, delete = true, merge = true }
 
 local WRITES = {
   insert = true,
+  merge = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3271,6 +3550,11 @@ function M.run(session, s, param, cache)
         end
       end
       return { names = plan.names, rows = plan.run() }
+    elseif k == "merge" then
+      if s.ctes then
+        return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)
+      end
+      return merge_statement(session, s, param)
     elseif k == "insert" or k == "update" or k == "delete" then
       local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
       local function go()

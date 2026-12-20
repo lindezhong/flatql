@@ -92,6 +92,7 @@ unless the [Status](#status) table says so.
 | make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
 | SQLite's remaining PRAGMAs (`index_list`, `index_info` / `xinfo`, `integrity_check` / `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`; `user_version` / `application_id` as settings) and `pragma_<name>()` table-valued functions (executor.lua's `PRAGMAS`, `pragma_function`); two table functions joined on their columns | 0.11.0 | done |
 | `LATERAL (subquery)` (planned with the query as its outer one; `sc.lateral` as a table-valued function's) and `WITH ORDINALITY` (the column after the function's, no narrowing) | 0.11.0 | done |
+| `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
 | The standard's string forms (parser `std_call`: TRIM, POSITION and OVERLAY as calls; SUBSTRING FROM / FOR as `stdfunctions.lua`'s PostgreSQL meaning) and `SIMILAR TO` (`pattern.similar`: a Thompson NFA over code points) | 0.11.0 | done |
 
 ## Overview
@@ -491,6 +492,18 @@ values, over FROM's tables and the target (a FROM item `given` its def and rows,
 rowid a column no name reaches; joined after FROM's tables, which its ON clauses do not
 see), with GROUP BY rowid when there is a LIMIT. The rows it gives are then changed as
 any UPDATE's or DELETE's.
+
+MERGE (`executor.merge_statement`, PostgreSQL's ExecMerge) reads its source first (`SELECT
+*` of it, its columns `planner.subquery_def`'s), then plans a SELECT of the places of the
+pairs: the target's rows and the source's, each `given` with its place in a column no name
+reaches (`given.joined`: both seen by ON), joined INNER, LEFT, RIGHT or FULL by the
+clauses' kinds. Its WHEN clauses are compiled over a pair's row (the target's columns,
+then the source's: a second scope at an offset, as an upsert's `excluded`), the table a
+clause may not read a `hidden` scope (`lookup_name`). Each pair's act goes through
+`insert_values`, `update_values` (its values computed first, as `w.vals`) or `delete_loop`
+with the writer set as that statement would set it; a target row acted on twice is an
+error. `RETURNING` is `planner.returning_in` over both scopes, and `merge_action()` reads
+the act from `cx.merge_state`.
 
 A `RETURNING` clause is compiled against the target table (`planner.returning`) and
 evaluated on each row as it is stored (DELETE: as it was); the statement returns `{

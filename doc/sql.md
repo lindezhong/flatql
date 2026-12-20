@@ -66,6 +66,14 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 [WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
   [ORDER BY ...] [LIMIT n [OFFSET m]]
 
+[WITH ...] MERGE INTO [db.]table [[AS] alias] USING table | f(args) | (SELECT ...)
+  [[AS] alias [(columns)]] ON expr
+  WHEN MATCHED [AND expr] THEN UPDATE SET ... | DELETE | DO NOTHING
+  WHEN NOT MATCHED BY SOURCE [AND expr] THEN UPDATE SET ... | DELETE | DO NOTHING
+  WHEN NOT MATCHED [BY TARGET] [AND expr] THEN
+    INSERT [(columns)] VALUES (...) | DEFAULT VALUES | DO NOTHING
+  ... [RETURNING columns]
+
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
@@ -429,8 +437,9 @@ QUERY PLAN
 
 Joined tables are listed in the order they are read, the one of fewer rows first (counted
 now). An `UPDATE` or `DELETE` gives how it finds its rows (as `SELECT` would), then its
-subqueries; an `INSERT ... SELECT` its `SELECT`'s; an `INSERT ... VALUES` and the other
-statements give no rows. Nothing is run: no trigger fires, no row changes, no file is
+subqueries; an `INSERT ... SELECT` its `SELECT`'s; a `MERGE` its source's, then the join
+of target and source ([MERGE](#merge)); an `INSERT ... VALUES` and the other statements
+give no rows. Nothing is run: no trigger fires, no row changes, no file is
 written; the errors are planning's (`no such table: t`).
 
 Where flatql plans as SQLite does, `detail` is SQLite's text. Where it does not, it says
@@ -1057,6 +1066,46 @@ SELECT region, product, sum(amount) FROM sales
   rows.
 - `ROLLUP`, `CUBE`, `GROUPING` and `SETS` are not keywords: they stay names elsewhere
   (`GROUP BY rollup` is a column).
+
+### MERGE
+
+```sql
+MERGE INTO stock s USING delivery d ON s.item = d.item
+WHEN MATCHED AND s.qty + d.qty = 0 THEN DELETE
+WHEN MATCHED THEN UPDATE SET qty = s.qty + d.qty
+WHEN NOT MATCHED THEN INSERT VALUES (d.item, d.qty)
+WHEN NOT MATCHED BY SOURCE AND s.qty = 0 THEN DELETE
+RETURNING merge_action(), s.*, d.qty;
+```
+
+PostgreSQL's (20devel's `NOT MATCHED BY SOURCE` and `RETURNING` included):
+
+- The source (a table, a table-valued function, a subquery, a CTE) is read first, then
+  joined with the target's rows by `ON`. A target row no source row matches is a `NOT
+  MATCHED BY SOURCE` pair (only when the statement has such clauses), a source row no
+  target row matches a `NOT MATCHED [BY TARGET]` one.
+- Each pair takes the first `WHEN` clause of its kind whose `AND` condition holds, and
+  none when none does. Its conditions and values read the pair as the join found it: the
+  table as it was, not as earlier pairs left it. Rows inserted are not matched again.
+- A target row matched by two source rows may be acted on once: a second `UPDATE` or
+  `DELETE` of it is `MERGE command cannot affect row a second time` (`DO NOTHING` is no
+  act).
+- A clause sees both tables, but `NOT MATCHED [BY TARGET]` only the source and `NOT
+  MATCHED BY SOURCE` only the target: a column of the other is `invalid reference to
+  FROM-clause entry for table "t"`, and a name both have is the visible one's.
+- Each act is an `INSERT`, `UPDATE` or `DELETE` of its row: constraints (each one's `ON
+  CONFLICT`), defaults, generated columns, foreign keys and their actions, and the row
+  triggers of that statement. A failure undoes the whole statement. `changes()` is the
+  rows inserted, updated and deleted.
+- `RETURNING` gives a row for each act: the target's columns as written (deleted), then
+  the source's (NULL for `NOT MATCHED BY SOURCE`); `*` both tables', `t.*` one's;
+  `merge_action()` is `'INSERT'`, `'UPDATE'` or `'DELETE'`, and elsewhere an error.
+- Errors as PostgreSQL's: a clause after one of its kind without a condition
+  (`unreachable WHEN clause specified after unconditional WHEN clause`), both tables of
+  one name (`name "t" specified more than once`), `WITH RECURSIVE`, a view, a foreign or
+  a system table as the target (`cannot execute MERGE on relation "v"`).
+- Not taken: `OVERRIDING`, `DEFAULT` in `VALUES`, `ONLY`, `RETURNING old.*` / `new.*`
+  (PostgreSQL 18), an updatable view as the target.
 
 ### Foreign data (SQL/MED)
 

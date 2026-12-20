@@ -45,8 +45,8 @@ before it stay done. `assert(db:exec(...))` turns the error into a Lua error.
 
 `db:rows(sql, params)` runs one statement (more is `MISUSE`) and returns an iterator over
 its rows; it raises its errors. A statement that returns no rows (an `INSERT`) gives an
-empty iteration; an `INSERT`, `UPDATE` or `DELETE` with `RETURNING` gives its rows, as do
-`stmt:rows` and the command line (`exec` runs it and drops them).
+empty iteration; an `INSERT`, `UPDATE`, `DELETE` or `MERGE` with `RETURNING` gives its
+rows, as do `stmt:rows` and the command line (`exec` runs it and drops them).
 
 ```lua
 for row in db:rows("SELECT id, title AS t FROM notes WHERE id > ?", { 1 }) do
@@ -58,8 +58,8 @@ A row is a table with each value under its column's name and its number. The nam
 `AS` alias, else the column's name, else the expression as written (`count(*)`); when two
 columns have the same name, the name gives the first and the number gives each.
 
-`db:changes()` is the number of rows the last `INSERT`, `UPDATE` or `DELETE` that ended
-changed (0 after one that failed), `db:total_changes()` the rows all of them changed since
+`db:changes()` is the number of rows the last `INSERT`, `UPDATE`, `DELETE` or `MERGE` that
+ended changed (0 after one that failed), `db:total_changes()` the rows all of them changed since
 the handle opened (triggers' and foreign keys' actions included), and
 `db:last_insert_rowid()` the `INTEGER PRIMARY KEY` of the last row an `INSERT` added: the
 SQL functions `changes()`, `total_changes()` and `last_insert_rowid()`

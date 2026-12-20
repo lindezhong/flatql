@@ -104,6 +104,28 @@
   (offset 1))
 -- DELETE FROM t
 (delete t)
+-- MERGE INTO main.t AS x USING s ON x.id = s.id WHEN MATCHED AND s.n > 0 THEN UPDATE SET n = s.n, (a, b) = (1, 2) WHEN MATCHED THEN DELETE WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED BY TARGET THEN INSERT (id, n) VALUES (s.id, s.n) WHEN NOT MATCHED THEN INSERT DEFAULT VALUES RETURNING merge_action(), x.*
+(merge main.t as x
+  (using s)
+  (on (= (col x.id) (col s.id)))
+  (when matched (and (> (col s.n) 0)) (update (set n (col s.n)) (set a 1) (set b 2)))
+  (when matched (delete))
+  (when not-matched-by-source (do-nothing))
+  (when not-matched (insert (columns id n) (values (col s.id) (col s.n))))
+  (when not-matched (insert default-values))
+  (returning (merge_action))
+  (returning (* x)))
+-- WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)
+(merge t
+  (with
+    (c (select (column 1 as k))))
+  (using (select (column (col k)) (from c)) as v (columns id))
+  (on (= (col t.id) (col v.id)))
+  (when matched (do-nothing)))
+(merge t as g
+  (using generate_series (args 1 2))
+  (on (col true))
+  (when not-matched (insert (values (col value)))))
 -- CREATE TABLE IF NOT EXISTS notes (             id INTEGER PRIMARY KEY AUTOINCREMENT,             title TEXT NOT NULL,             done BOOLEAN DEFAULT false,             score REAL DEFAULT -1.5,             price DECIMAL(10, 2) DEFAULT (0 + 1),             tag VARCHAR(20) COLLATE nocase UNIQUE,             CONSTRAINT k UNIQUE (title, tag DESC)           ) USING csv WITH (delimiter = ';', header = 1)
 (create-table if-not-exists notes
   (column id type=INTEGER pk autoincrement)

@@ -1,0 +1,432 @@
+# MERGE (SQL:2003; PostgreSQL's semantics, 20devel: parse_merge.c, nodeModifyTable.c
+# ExecMerge, and its regression test src/test/regress/sql/merge.sql, whose tables these
+# are): written by hand, so every record is flatql's.
+
+onlyif flatql
+statement ok
+create table target(tid integer, balance integer)
+
+onlyif flatql
+statement ok
+create table source(sid integer, delta integer)
+
+onlyif flatql
+statement ok
+insert into target values (1, 10), (2, 20), (3, 30)
+
+# Zero rows in the source change nothing.
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when matched then update set balance = 0
+
+onlyif flatql
+query
+select changes()
+----
+0
+
+onlyif flatql
+statement ok
+insert into source values (4, 40)
+
+# A source row matched by none: NOT MATCHED ... DO NOTHING, or INSERT (DEFAULT VALUES).
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when not matched then do nothing
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when not matched then insert default values
+
+onlyif flatql
+query
+select * from target order by tid
+----
+NULL,NULL
+1,10
+2,20
+3,30
+
+onlyif flatql
+statement ok
+rollback
+
+# NOT MATCHED BY SOURCE and BY TARGET: the target's rows no source row matches, the
+# source's rows no target row matches (merge.sql "DELETE/INSERT not matched by
+# source/target"); RETURNING with merge_action(), the source's columns NULL where none.
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+query rowsort
+merge into target t using source as s on t.tid = s.sid when not matched by source then delete when not matched by target then insert values (s.sid, s.delta) returning merge_action(), t.*, s.*
+----
+'DELETE',1,10,NULL,NULL
+'DELETE',2,20,NULL,NULL
+'DELETE',3,30,NULL,NULL
+'INSERT',4,40,4,40
+
+onlyif flatql
+query
+select * from target order by tid
+----
+4,40
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+delete from source
+
+onlyif flatql
+statement ok
+insert into source values (2, 5), (3, 20), (4, 40)
+
+# The equivalent of an UPDATE join, then of a DELETE join; changes() their rows.
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when matched then update set balance = balance + delta
+
+onlyif flatql
+query
+select changes()
+----
+2
+
+onlyif flatql
+query
+select * from target order by tid
+----
+1,10
+2,25
+3,50
+
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when matched and t.balance > 40 then delete
+
+onlyif flatql
+query
+select * from target order by tid
+----
+1,10
+2,25
+
+onlyif flatql
+statement ok
+rollback
+
+# The first clause whose condition holds acts; a pair none fits is left (merge.sql
+# "multiple actions").
+onlyif flatql
+query rowsort
+merge into target t using source as s on t.tid = s.sid when matched and s.delta > 10 then delete when matched then update set balance = t.balance + s.delta when not matched and s.sid = 5 then insert values (5, 0) when not matched by source and t.tid > 5 then delete returning merge_action(), t.tid, t.balance
+----
+'DELETE',3,30
+'UPDATE',2,25
+
+onlyif flatql
+query
+select * from target order by tid
+----
+1,10
+2,25
+
+# A target row matched by two source rows is acted on once, else an error; DO NOTHING is
+# no act (ExecMergeMatched: TM_SelfModified).
+onlyif flatql
+statement ok
+insert into source values (2, 1)
+
+onlyif flatql
+statement error
+merge into target t using source as s on t.tid = s.sid when matched then update set balance = 0
+----
+MERGE command cannot affect row a second time
+
+onlyif flatql
+statement error
+merge into target t using source as s on t.tid = s.sid when matched and s.delta = 5 then delete when matched then delete
+----
+MERGE command cannot affect row a second time
+
+onlyif flatql
+statement ok
+merge into target t using source as s on t.tid = s.sid when matched then do nothing
+
+# Each act sees the target as the join found it: the second source row's condition reads
+# the balance before the first one's change.
+onlyif flatql
+query rowsort
+merge into target t using source as s on t.tid = s.sid when matched and s.delta = 5 then update set balance = t.balance * 2 when matched and t.balance = 25 then do nothing returning merge_action(), t.balance
+----
+'UPDATE',50
+
+onlyif flatql
+statement ok
+delete from source where delta = 1
+
+# The clauses' tables: NOT MATCHED [BY TARGET] reads the source only, NOT MATCHED BY
+# SOURCE the target only; a name of both is the visible one's.
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched then insert values (t.tid, s.delta)
+----
+invalid reference to FROM-clause entry for table "t"
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched by source then update set balance = s.delta
+----
+invalid reference to FROM-clause entry for table "s"
+
+onlyif flatql
+statement ok
+create table s2(tid integer, balance integer)
+
+onlyif flatql
+statement ok
+insert into s2 values (9, 90)
+
+onlyif flatql
+query
+merge into target t using s2 on t.tid = s2.tid when not matched then insert values (tid, balance) when not matched by source and tid = 1 then update set balance = balance + 1 returning *
+----
+1,11,NULL,NULL
+9,90,9,90
+
+onlyif flatql
+statement error
+merge into target t using s2 on t.tid = s2.tid when matched then update set balance = balance
+----
+ambiguous column name: balance
+
+# merge_action() only there; in a subquery of RETURNING too (merge.sql merge_actions).
+onlyif flatql
+statement error
+select merge_action()
+----
+MERGE_ACTION() can only be used in the RETURNING list of a MERGE command
+
+onlyif flatql
+query
+merge into target t using (values (9)) as v(k) on t.tid = v.k when matched then delete returning (select lower(merge_action())), v.k
+----
+'delete',9
+
+# Sources: a subquery, a CTE, a table-valued function, VALUES; WITH before MERGE.
+onlyif flatql
+query rowsort
+with c(k, d) as (values (1, 100), (7, 70)) merge into target t using c on t.tid = c.k when matched then update set balance = c.d when not matched then insert values (c.k, c.d) returning merge_action(), t.*
+----
+'INSERT',7,70
+'UPDATE',1,100
+
+onlyif flatql
+query rowsort
+merge into target as t using generate_series(1, 3) as g on t.tid = g.value when matched then update set balance = -g.value returning t.tid, t.balance
+----
+1,-1
+2,-2
+
+onlyif flatql
+query
+merge into target t using (select sid + 5 as k from source where sid = 2) as x on t.tid = x.k when matched then delete returning merge_action(), x.k
+----
+'DELETE',7
+
+# Errors (merge.sql "Errors").
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when matched then insert default values
+----
+near "insert": syntax error
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched by source then insert default values
+----
+near "insert": syntax error
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched then update set balance = 0
+----
+near "update": syntax error
+
+onlyif flatql
+statement error
+merge into target using target on true when matched then delete
+----
+name "target" specified more than once
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when matched then delete when matched and s.delta > 0 then delete
+----
+unreachable WHEN clause specified after unconditional WHEN clause
+
+onlyif flatql
+statement error
+with recursive c(k) as (values (1)) merge into target using c on true when matched then delete
+----
+WITH RECURSIVE is not supported for MERGE statement
+
+onlyif flatql
+statement error
+merge into target t using (select * from source where t.tid > sid) s on t.tid = s.sid when not matched then insert default values
+----
+no such column: t.tid
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched then insert values (s.sid)
+----
+table target has 2 columns but 1 values were supplied
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when not matched then insert (tid) values (s.sid, 1)
+----
+2 values for 1 columns
+
+onlyif flatql
+statement error
+merge into target t using source s on t.tid = s.sid when matched then update set nope = 1
+----
+no such column: nope
+
+onlyif flatql
+statement ok
+create view tv as select * from target
+
+onlyif flatql
+statement error
+merge into tv using source s on tv.tid = s.sid when matched then delete
+----
+cannot execute MERGE on relation "tv"
+
+onlyif flatql
+statement error
+merge into flatql.tables using source s on true when matched then delete
+----
+cannot execute MERGE on relation "tables"
+
+# Constraints, triggers and foreign keys as INSERT, UPDATE and DELETE have them; a
+# failure undoes the statement.
+onlyif flatql
+statement ok
+create table acct(id integer primary key, owner text unique, bal integer check (bal >= 0))
+
+onlyif flatql
+statement ok
+insert into acct values (1, 'ann', 10), (2, 'bob', 20)
+
+onlyif flatql
+statement ok
+create table log(m text)
+
+onlyif flatql
+statement ok
+create trigger au after update on acct begin insert into log values ('u ' || old.bal || '>' || new.bal); end
+
+onlyif flatql
+statement ok
+create trigger bi before insert on acct begin insert into log values ('i ' || new.owner); end
+
+onlyif flatql
+statement ok
+create trigger ad after delete on acct begin insert into log values ('d ' || old.owner); end
+
+onlyif flatql
+statement ok
+merge into acct a using (values (1, 5), (2, -20), (3, 30)) as v(id, amt) on a.id = v.id when matched and a.bal + v.amt = 0 then delete when matched then update set bal = a.bal + v.amt when not matched then insert values (v.id, 'cy', v.amt)
+
+onlyif flatql
+query
+select * from acct order by id
+----
+1,'ann',15
+3,'cy',30
+
+onlyif flatql
+query rowsort
+select * from log
+----
+'d bob'
+'i cy'
+'u 10>15'
+
+onlyif flatql
+statement error
+merge into acct a using (values (1, -100)) as v(id, amt) on a.id = v.id when matched then update set bal = a.bal + v.amt
+----
+CHECK constraint failed: bal >= 0
+
+onlyif flatql
+statement error
+merge into acct a using (values (9, 'ann')) as v(id, o) on a.id = v.id when not matched then insert values (v.id, v.o, 0)
+----
+UNIQUE constraint failed: acct.owner
+
+onlyif flatql
+query
+select count(*) from log
+----
+3
+
+onlyif flatql
+statement ok
+create table parent(id integer primary key)
+
+onlyif flatql
+statement ok
+create table child(pid integer references parent(id) on delete cascade)
+
+onlyif flatql
+statement ok
+insert into parent values (1), (2)
+
+onlyif flatql
+statement ok
+insert into child values (1), (2), (2)
+
+onlyif flatql
+statement ok
+pragma foreign_keys = 1
+
+onlyif flatql
+statement ok
+merge into parent p using (values (2)) as v(k) on p.id = v.k when matched then delete
+
+onlyif flatql
+query
+select * from child
+----
+1
+
+onlyif flatql
+statement error
+merge into child c using (values (9)) as v(k) on false when not matched then insert values (v.k)
+----
+FOREIGN KEY constraint failed
+
+# EXPLAIN QUERY PLAN: the source's scan, then the join.
+onlyif flatql
+query
+explain query plan merge into target t using source s on t.tid = s.sid when matched then delete
+----
+1,0,0,'SCAN s'
+2,0,0,'SCAN s'
+3,0,0,'SEARCH t USING AUTOMATIC INDEX (tid=?)'

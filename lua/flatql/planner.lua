@@ -313,6 +313,15 @@ function lookup_name(e, cx, env)
     -- tables a subquery).
     local visible = (not sc.qualified_only or (e.table and cnt == 0))
       and not (sc.target and cx.in_on)
+    if sc.hidden then
+      -- A MERGE's table a WHEN clause may not read: the target in NOT MATCHED [BY
+      -- TARGET], the source in NOT MATCHED BY SOURCE (parse_merge.c
+      -- setNamespaceForMergeWhen; parse_relation.c errorMissingRTE).
+      if e.table and scope_matches(sc, e.schema, e.table) then
+        E.raise("ERROR", 'invalid reference to FROM-clause entry for table "%s"', e.table)
+      end
+      visible = false
+    end
     for _, cid in ipairs(visible and name_matches(sc, e, lname) or {}) do
       do
         local skip = false
@@ -1303,6 +1312,25 @@ local function call(e, cx)
   end
   if lname == "grouping" and cx.gsets and not e.star then
     return grouping_call(e, cx)
+  end
+  if lname == "merge_action" and n == 0 and not e.star then
+    -- MERGE ... RETURNING merge_action(): 'INSERT', 'UPDATE' or 'DELETE', the action of
+    -- the row (executor.lua merge's cx.merge_state; parse_func.c ParseFuncOrColumn).
+    local c, state = cx, nil ---@type table?, { action: string }?
+    while c and not state do
+      state, c = c.merge_state, c.outer
+    end
+    if not state then
+      E.raise("ERROR", "MERGE_ACTION() can only be used in the RETURNING list of a MERGE command")
+    end
+    ---@cast state { action: string }
+    local st = state
+    return {
+      f = function()
+        return st.action
+      end,
+      aff = "text",
+    }
   end
   local kind, d
   if e.std then
@@ -2578,15 +2606,34 @@ end
 ---@return flatql.Returning
 function M.returning(session, cols, def, schema, store, param)
   local cx = M.context(session, { def = def, schema = schema, store = store }, param)
+  return M.returning_in(cx, cols)
+end
+
+---RETURNING's columns compiled in a context whose scopes are a statement's tables (a
+---MERGE's target and source): * their columns, in order; table.* one's, for a MERGE.
+---@param cx table
+---@param cols table[]
+---@return flatql.Returning
+function M.returning_in(cx, cols)
+  local session = cx.session
   cx.clause = "returning"
   local names, fs, per_row = {}, {}, false
   for _, c in ipairs(cols) do
-    if c.star and c.table then
+    if c.star and c.table and not cx.merge_state then
       E.raise("ERROR", 'RETURNING may not use "TABLE.*" wildcards')
     elseif c.star then
-      for cid, col in ipairs(def.columns) do
-        local x = compile({ kind = "colref", cid = cid }, cx)
-        names[#names + 1], fs[#fs + 1] = col.name, x.f
+      local any = false
+      for k, sc in ipairs(cx.scopes) do
+        if not c.table or scope_matches(sc, nil, c.table) then
+          any = true
+          for cid, col in ipairs(sc.def.columns) do
+            local x = compile({ kind = "colref", src = k, cid = cid }, cx)
+            names[#names + 1], fs[#fs + 1] = col.name, x.f
+          end
+        end
+      end
+      if not any then
+        E.raise("ERROR", "no such table: %s", c.table)
       end
     else
       local x = compile(c.expr, cx)
@@ -3325,6 +3372,8 @@ local function subquery_def(plan, alias, k, names, quals)
   local name = alias or ("(subquery-%d)"):format(k)
   return { name = name, columns = columns, by_name = by_name, nested = quals ~= nil or nil }
 end
+
+M.subquery_def = subquery_def
 
 -- AS alias (names) of a FROM term with n columns: the names, checked (PostgreSQL
 -- parse_relation.c buildRelationAliases: fewer names than columns leave the rest as they
@@ -4139,7 +4188,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       left = f.join == "left" or f.join == "full",
       right = f.join == "right" or f.join == "full",
       natural = f.natural,
-      target = f.given ~= nil,
+      target = f.given ~= nil and not f.given.joined, -- a MERGE's are both read by ON
       using = f.using,
       on = f.on,
       indexed_by = not wrapped and f.indexed_by and M.indexed_by(store, f.indexed_by) or nil,

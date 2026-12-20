@@ -1777,6 +1777,107 @@ function M.parse(sql, file)
     return s
   end
 
+  -- MERGE INTO t [[AS] a] USING source [[AS] s [(columns)]] ON cond WHEN ... [RETURNING
+  -- ...] (PostgreSQL gram.y MergeStmt, 20devel): the source a table, a table-valued
+  -- function or a subquery; each WHEN clause MATCHED, NOT MATCHED BY SOURCE or NOT
+  -- MATCHED [BY TARGET], [AND cond], and its action. Its inner functions are made at a
+  -- parse's first MERGE only.
+  local function parse_merge()
+    local function action(match)
+      local t = peek()
+      if accept_kw("DO") then
+        if not accept_kw("NOTHING") then
+          syntax()
+        end
+        return { action = "nothing" }
+      elseif match ~= "target" and accept_kw("UPDATE") then
+        expect_kw("SET")
+        return { action = "update", set = set_list() }
+      elseif match ~= "target" and accept_kw("DELETE") then
+        return { action = "delete" }
+      elseif match == "target" and accept_kw("INSERT") then
+        local c = { action = "insert" }
+        if accept_op("(") then
+          c.columns = {}
+          repeat
+            c.columns[#c.columns + 1] = (name(true))
+          until not accept_op(",")
+          expect_op(")")
+        end
+        if accept_kw("DEFAULT") then
+          expect_kw("VALUES")
+          c.default_values = true
+        else
+          expect_kw("VALUES")
+          expect_op("(")
+          c.values = expr_list(")")
+          expect_op(")")
+        end
+        return c
+      end
+      syntax(t)
+    end
+    i = i + 1 -- MERGE
+    expect_kw("INTO")
+    local s = { kind = "merge" }
+    s.schema, s.table, s.ttok, s.stok = qualified()
+    if accept_kw("AS") or (is_name(0, true) and not is_kw("USING")) then
+      s.alias = name(true)
+    end
+    expect_kw("USING")
+    local src = {}
+    if accept_op("(") then
+      src.select = parse_select()
+      expect_op(")")
+    else
+      src.schema, src.name, src.ntok, src.stok = qualified()
+      if accept_op("(") then
+        src.args = is_op(")") and {} or expr_list(")")
+        expect_op(")")
+      end
+    end
+    if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then
+      src.alias = name(true)
+      if accept_op("(") then
+        src.columns = {}
+        repeat
+          src.columns[#src.columns + 1] = (name(true))
+        until not accept_op(",")
+        expect_op(")")
+      end
+    end
+    s.source = src
+    expect_kw("ON")
+    s.on = parse_expr()
+    s.clauses = {}
+    repeat
+      expect_kw("WHEN")
+      local match = "matched"
+      if accept_kw("NOT") then
+        if not accept_word("MATCHED") then
+          syntax()
+        end
+        match = "target"
+        if accept_kw("BY") then
+          if accept_word("SOURCE") then
+            match = "source"
+          elseif not accept_word("TARGET") then
+            syntax()
+          end
+        end
+      elseif not accept_word("MATCHED") then
+        syntax()
+      end
+      local cond = accept_kw("AND") and parse_expr() or nil
+      expect_kw("THEN")
+      local c = action(match)
+      c.match, c.cond = match, cond
+      s.clauses[#s.clauses + 1] = c
+    until not is_kw("WHEN")
+    returning_clause(s)
+    return s
+  end
+
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
   function type_name(foreign)
@@ -3076,6 +3177,11 @@ function M.parse(sql, file)
           s = parse_delete()
         elseif is_kw("REPLACE") then
           s = parse_insert(true)
+        elseif is_word("MERGE") and is_kw("INTO", 1) then
+          if with.recursive then
+            fail_at(u, "SYNTAX", "WITH RECURSIVE is not supported for MERGE statement")
+          end
+          s = parse_merge()
         else
           syntax(u)
         end
@@ -3202,6 +3308,8 @@ function M.parse(sql, file)
       elseif UNSUPPORTED_STATEMENTS[kw] then
         unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
+    elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
+      return parse_merge()
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
       i = i + 1
       return { kind = "use", name = (name(true)) }
@@ -3716,6 +3824,43 @@ function M.dump(s)
     end
     dump_returning(s, add)
     dump_order_limit(s, add)
+  elseif k == "merge" then
+    lines[1] = "(merge " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
+    local src = s.source
+    local using = { "(using" }
+    using[#using + 1] = src.select and M.dump_inline(src.select)
+      or (q(src.schema, src.name) .. (src.args and (" (args " .. dump_list(src.args) .. ")") or ""))
+    if src.alias then
+      using[#using + 1] = "as " .. src.alias
+    end
+    if src.columns then
+      using[#using + 1] = "(columns " .. table.concat(src.columns, " ") .. ")"
+    end
+    add("%s)", table.concat(using, " "))
+    add("(on %s)", dump_expr(s.on))
+    local MATCH = { matched = "matched", source = "not-matched-by-source", target = "not-matched" }
+    for _, c in ipairs(s.clauses) do
+      local parts = { "(when " .. MATCH[c.match] }
+      if c.cond then
+        parts[#parts + 1] = "(and " .. dump_expr(c.cond) .. ")"
+      end
+      if c.action == "update" then
+        local sets = {}
+        for n, a in ipairs(c.set) do
+          sets[n] = ("(set %s %s)"):format(a.column, dump_expr(a.expr))
+        end
+        parts[#parts + 1] = "(update " .. table.concat(sets, " ") .. ")"
+      elseif c.action == "insert" then
+        parts[#parts + 1] = "(insert"
+          .. (c.columns and (" (columns " .. table.concat(c.columns, " ") .. ")") or "")
+          .. (c.default_values and " default-values" or (" (values " .. dump_list(c.values) .. ")"))
+          .. ")"
+      else
+        parts[#parts + 1] = "(" .. (c.action == "nothing" and "do-nothing" or c.action) .. ")"
+      end
+      add("%s)", table.concat(parts, " "))
+    end
+    dump_returning(s, add)
   elseif k == "delete" then
     lines[1] = "(delete " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
     if s.where then
