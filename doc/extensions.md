@@ -268,7 +268,7 @@ return {
   unique = false,                 -- may it be UNIQUE (the core checks the constraint)
   ordered = false,                -- ranges and ORDER BY: then scan is needed
   lossy = true,                   -- lookup gives candidates (the WHERE checks them anyway)
-  operators = { "LIKE" },         -- "=", "<"..., "LIKE", "GLOB", a function's name
+  operators = { "LIKE" },         -- "=", "<"..., "LIKE", "GLOB", "SIMILAR", a function's name
   build = function(ctx, rows) return idx end,  -- the index's rows, in the table's order
   insert = function(ctx, idx, row) end,
   delete = function(ctx, idx, row) end,

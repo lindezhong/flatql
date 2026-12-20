@@ -48,6 +48,9 @@ describe("parser", function()
         "SELECT CURRENT_DATE, current_time, CURRENT_TIMESTAMP",
         "SELECT a -> '$.x', a ->> 'y' || 'z', a -> 'b' ->> 0, a || b -> c",
         "SELECT a = ANY (SELECT b FROM t), a <> ALL (VALUES (1)), (a, b) >= SOME (SELECT 1, 2) AND c",
+        "SELECT substring(s FROM 2 FOR 3), substring(s FOR 2), substring(s, 2), position(a || 'x' IN b), overlay(s PLACING 'x' FROM 2 FOR 1)",
+        "SELECT trim(LEADING 'x' FROM s), trim(FROM s), trim(BOTH s), trim(TRAILING s, 'y'), trim(leading), trim(s)",
+        "SELECT a SIMILAR TO 'x%' AND b, a NOT SIMILAR TO b ESCAPE '#', similar = 1",
       })
     )
   end)
@@ -167,6 +170,12 @@ describe("parser", function()
     assert.are.equal(2, s[1].nparams)
     assert.are.equal("delete from t where x = ?3", s[2].sql)
     assert.are.equal(3, s[2].nparams)
+    -- A first argument read again as an ordinary call's (substring, trim, position, overlay
+    -- try the standard's forms first) keeps its parameters' numbers.
+    local q = P.parse("select substring(?, 2), trim(:a, ?), ?, :a")[1]
+    assert.are.equal(4, q.nparams)
+    assert.are.same({ 1, 3 }, { q.columns[1].expr.args[1].index, q.columns[2].expr.args[2].index })
+    assert.are.equal(2, q.columns[4].expr.index)
   end)
 
   it("says where the syntax is wrong", function()

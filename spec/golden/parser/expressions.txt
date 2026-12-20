@@ -123,3 +123,23 @@
   (column (= any (col a) (select (column (col b)) (from t))))
   (column (!= all (col a) (select (values 1))))
   (column (AND (>= any (row (col a) (col b)) (select (column 1) (column 2))) (col c))))
+-- SELECT substring(s FROM 2 FOR 3), substring(s FOR 2), substring(s, 2), position(a || 'x' IN b), overlay(s PLACING 'x' FROM 2 FOR 1)
+(select
+  (column (substring-std (col s) 2 3))
+  (column (substring-std (col s) 1 2))
+  (column (substring (col s) 2))
+  (column (instr (col b) (|| (col a) 'x')))
+  (column (overlay (col s) 'x' 2 1)))
+-- SELECT trim(LEADING 'x' FROM s), trim(FROM s), trim(BOTH s), trim(TRAILING s, 'y'), trim(leading), trim(s)
+(select
+  (column (ltrim (col s) 'x'))
+  (column (trim (col s)))
+  (column (trim (col s)))
+  (column (rtrim (col s) 'y'))
+  (column (trim (col leading)))
+  (column (trim (col s))))
+-- SELECT a SIMILAR TO 'x%' AND b, a NOT SIMILAR TO b ESCAPE '#', similar = 1
+(select
+  (column (AND (similar (col a) 'x%') (col b)))
+  (column (not-similar (col a) (col b) escape '#'))
+  (column (= (col similar) 1)))

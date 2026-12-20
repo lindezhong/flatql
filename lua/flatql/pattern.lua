@@ -176,4 +176,509 @@ function M.glob(pattern, s)
   return compare(pattern, 1, s, 1, GLOB, 91) == MATCH -- [
 end
 
+-- SIMILAR TO (PostgreSQL's: regexp.c similar_escape_internal turns the pattern into an
+-- ARE, which its regex engine runs): compiled here to a Thompson NFA over code points and
+-- run without backtracking, so a pattern's time is linear in the text. % is any text, _
+-- any character, | * + ? {m,n} ( ) [...] as in a regular expression, . ^ $ themselves; an
+-- escaped character is itself, or the ARE's class escapes \d \s \w (and \D \S \W) and
+-- control escapes. The whole text must match. Character classes are ASCII.
+
+local function re_error(msg)
+  require("flatql.error").raise("ERROR", "invalid regular expression: %s", msg)
+end
+
+local function is_digit(c)
+  return c >= 48 and c <= 57
+end
+local function is_upper(c)
+  return c >= 65 and c <= 90
+end
+local function is_lower(c)
+  return c >= 97 and c <= 122
+end
+local function is_alpha(c)
+  return is_upper(c) or is_lower(c)
+end
+local function is_space(c)
+  return c == 32 or (c >= 9 and c <= 13)
+end
+
+-- [:name:] (regc_locale.c's classes, for ASCII).
+local CLASSES = {
+  alpha = is_alpha,
+  digit = is_digit,
+  alnum = function(c)
+    return is_alpha(c) or is_digit(c)
+  end,
+  upper = is_upper,
+  lower = is_lower,
+  space = is_space,
+  blank = function(c)
+    return c == 32 or c == 9
+  end,
+  punct = function(c)
+    return (c >= 33 and c <= 47)
+      or (c >= 58 and c <= 64)
+      or (c >= 91 and c <= 96)
+      or (c >= 123 and c <= 126)
+  end,
+  xdigit = function(c)
+    return is_digit(c) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+  end,
+  cntrl = function(c)
+    return c < 32 or c == 127
+  end,
+  print = function(c)
+    return c >= 32 and c ~= 127
+  end,
+  graph = function(c)
+    return c > 32 and c ~= 127
+  end,
+  word = function(c)
+    return is_alpha(c) or is_digit(c) or c == 95
+  end,
+}
+
+-- The ARE's escapes (regc_lex.c lexescape): a class, or a character.
+local ESC_CLASS = {
+  [100] = { CLASSES.digit, false }, -- \d
+  [68] = { CLASSES.digit, true }, -- \D
+  [115] = { is_space, false }, -- \s
+  [83] = { is_space, true }, -- \S
+  [119] = { CLASSES.word, false }, -- \w
+  [87] = { CLASSES.word, true }, -- \W
+}
+local ESC_CHAR =
+  { [97] = 7, [98] = 8, [101] = 27, [102] = 12, [110] = 10, [114] = 13, [116] = 9, [118] = 11 }
+
+local function codepoints(s)
+  local out, i, n = {}, 1, #s
+  while i <= n do
+    local c
+    c, i = U8.read(s, i)
+    out[#out + 1] = c
+  end
+  return out
+end
+
+-- The pattern's tree: { "seq", ... }, { "alt", ... }, { "rep", node, min, max (nil: no
+-- limit) }, { "char", c }, { "test", f } (a class), { "any" }.
+local function parse_similar(cps, esc)
+  local pos, n = 1, #cps
+  local quotes = 0
+  local alt
+  local function escaped_atom(c)
+    local cl = ESC_CLASS[c]
+    if cl then
+      local f, neg = cl[1], cl[2]
+      return {
+        "test",
+        neg and function(x)
+          return not f(x)
+        end or f,
+      }
+    elseif ESC_CHAR[c] then
+      return { "char", ESC_CHAR[c] }
+    elseif is_alpha(c) or is_digit(c) then
+      re_error("invalid escape \\ sequence")
+    end
+    return { "char", c }
+  end
+  -- [...]: its test.
+  local function bracket()
+    local items, neg = {}, false
+    if cps[pos] == 94 then -- ^
+      neg = true
+      pos = pos + 1
+    end
+    local first = true
+    while true do
+      local c = cps[pos]
+      if c == nil then
+        re_error("brackets [] not balanced")
+      end
+      if c == 93 and not first then -- ]
+        pos = pos + 1
+        break
+      end
+      first = false
+      local lo
+      if c == 91 and (cps[pos + 1] == 58 or cps[pos + 1] == 46 or cps[pos + 1] == 61) then
+        -- [:class:], [.c.], [=c=]
+        local kind = cps[pos + 1]
+        local j = pos + 2
+        local name = {}
+        while cps[j] and not (cps[j] == kind and cps[j + 1] == 93) do
+          name[#name + 1] = U8.encode(cps[j])
+          j = j + 1
+        end
+        if not cps[j] then
+          re_error("brackets [] not balanced")
+        end
+        pos = j + 2
+        local text = table.concat(name)
+        if kind == 58 then
+          local f = CLASSES[text]
+          if not f then
+            re_error("invalid character class")
+          end
+          items[#items + 1] = f
+        else
+          local one = codepoints(text)
+          if #one ~= 1 then
+            re_error("invalid collating element")
+          end
+          lo = one[1]
+        end
+      elseif esc and c == esc and cps[pos + 1] then
+        local e = cps[pos + 1]
+        pos = pos + 2
+        local cl = ESC_CLASS[e]
+        if cl then
+          local f, cneg = cl[1], cl[2]
+          items[#items + 1] = cneg and function(x)
+            return not f(x)
+          end or f
+        else
+          lo = escaped_atom(e)[2]
+        end
+      else
+        lo = c
+        pos = pos + 1
+      end
+      if lo then
+        local hi = lo
+        if cps[pos] == 45 and cps[pos + 1] and cps[pos + 1] ~= 93 then -- a-z
+          hi = cps[pos + 1]
+          pos = pos + 2
+          if hi < lo then
+            re_error("invalid character range")
+          end
+        end
+        local a, b = lo, hi
+        items[#items + 1] = function(x)
+          return x >= a and x <= b
+        end
+      end
+    end
+    return {
+      "test",
+      function(x)
+        for i = 1, #items do
+          if items[i](x) then
+            return not neg
+          end
+        end
+        return neg
+      end,
+    }
+  end
+  local function number()
+    local v = nil
+    while cps[pos] and is_digit(cps[pos]) do
+      v = (v or 0) * 10 + cps[pos] - 48
+      pos = pos + 1
+    end
+    return v
+  end
+  -- A quantifier at pos, or nil: min, max.
+  local function quantifier()
+    local c = cps[pos]
+    if c == 42 then -- *
+      pos = pos + 1
+      return 0, nil
+    elseif c == 43 then -- +
+      pos = pos + 1
+      return 1, nil
+    elseif c == 63 then -- ?
+      pos = pos + 1
+      return 0, 1
+    elseif c == 123 and cps[pos + 1] and is_digit(cps[pos + 1]) then -- {m[,[n]]}
+      pos = pos + 1
+      local m = number()
+      local mx = m
+      if cps[pos] == 44 then
+        pos = pos + 1
+        mx = number()
+      end
+      if cps[pos] ~= 125 then
+        re_error("invalid repetition count(s)")
+      end
+      pos = pos + 1
+      if m > 255 or (mx and (mx > 255 or mx < m)) then
+        re_error("invalid repetition count(s)")
+      end
+      return m, mx
+    end
+    return nil
+  end
+  local function branch(depth)
+    local seq = { "seq" } ---@type any[]
+    while pos <= n do
+      local c = cps[pos]
+      local atom
+      if c == 124 or (c == 41 and depth > 0) then -- | or the group's )
+        break
+      elseif esc and c == esc then
+        local e = cps[pos + 1]
+        pos = pos + 2
+        if e == nil then
+          break -- a last escape: nothing (as PostgreSQL's)
+        elseif e == 34 then -- escape-double-quote: SUBSTRING's separators; a part ends
+          if depth > 0 or quotes >= 2 then
+            if quotes >= 2 then
+              require("flatql.error").raise(
+                "ERROR",
+                "SQL regular expression may not contain more than two escape-double-quote separators"
+              )
+            end
+            re_error("parentheses () not balanced")
+          end
+          quotes = quotes + 1
+          return seq, true
+        end
+        atom = escaped_atom(e)
+      elseif c == 40 then -- (
+        pos = pos + 1
+        atom = alt(depth + 1)
+        if cps[pos] ~= 41 then
+          re_error("parentheses () not balanced")
+        end
+        pos = pos + 1
+      elseif c == 41 then
+        re_error("parentheses () not balanced")
+      elseif c == 91 then -- [
+        pos = pos + 1
+        atom = bracket()
+      elseif c == 37 then -- %
+        pos = pos + 1
+        atom = { "rep", { "any" }, 0, nil }
+      elseif c == 95 then -- _
+        pos = pos + 1
+        atom = { "any" }
+      elseif
+        c == 42
+        or c == 43
+        or c == 63
+        or (c == 123 and cps[pos + 1] and is_digit(cps[pos + 1]))
+      then
+        re_error("quantifier operand invalid")
+      else
+        pos = pos + 1
+        atom = { "char", c }
+      end
+      local m, mx = quantifier()
+      if m then
+        if cps[pos] == 63 then -- a non-greedy ?: the same for a whole match
+          pos = pos + 1
+        end
+        if quantifier() then
+          re_error("quantifier operand invalid")
+        end
+        atom = { "rep", atom, m, mx }
+      end
+      seq[#seq + 1] = atom
+    end
+    return seq, false
+  end
+  function alt(depth)
+    local node = { "alt" } ---@type any[]
+    while true do
+      local seq, ended = branch(depth)
+      node[#node + 1] = seq
+      if ended then
+        return node, true
+      end
+      if cps[pos] == 124 then
+        pos = pos + 1
+      else
+        return node
+      end
+    end
+  end
+  -- Up to three parts (escape-double-quotes between them), each with its own |.
+  local parts = { "seq" } ---@type any[]
+  while true do
+    local node, ended = alt(0)
+    parts[#parts + 1] = node
+    if not ended then
+      break
+    end
+  end
+  if pos <= n then
+    re_error("parentheses () not balanced")
+  end
+  return parts
+end
+
+-- The NFA: states { op, a, b } with op "char" (a: the code point), "test" (a: the test),
+-- "any", "split" (a, b: the next states), "match"; out: the next state.
+local function compile_similar(tree)
+  local states = {}
+  local function new(op, a)
+    local st = { op = op, a = a }
+    states[#states + 1] = st
+    if #states > 100000 then
+      re_error("regular expression is too complex")
+    end
+    return st
+  end
+  -- A fragment: its start, and the holes to point to what follows ({ state, field }).
+  local emit
+  local function patch(holes, st)
+    for _, h in ipairs(holes) do
+      h[1][h[2]] = st
+    end
+  end
+  local function empty()
+    local st = new("split")
+    return st, { { st, "x" } } -- split with x only: an epsilon to what follows
+  end
+  function emit(node)
+    local op = node[1]
+    if op == "char" or op == "test" or op == "any" then
+      local st = new(op, node[2])
+      return st, { { st, "out" } }
+    elseif op == "seq" then
+      if #node == 1 then
+        return empty()
+      end
+      local start, holes = emit(node[2])
+      for i = 3, #node do
+        local s2, h2 = emit(node[i])
+        patch(holes, s2)
+        holes = h2
+      end
+      return start, holes
+    elseif op == "alt" then
+      if #node == 2 then
+        return emit(node[2])
+      end
+      local st = new("split")
+      st.list = {}
+      local holes = {}
+      for i = 2, #node do
+        local s2, h2 = emit(node[i])
+        st.list[#st.list + 1] = s2
+        for _, h in ipairs(h2) do
+          holes[#holes + 1] = h
+        end
+      end
+      return st, holes
+    end
+    -- rep: min copies, then (max - min) optional ones, or a loop.
+    local sub, m, mx = node[2], node[3], node[4]
+    local start, holes
+    local function append(s2, h2)
+      if start then
+        patch(holes, s2)
+      else
+        start = s2
+      end
+      holes = h2
+    end
+    for _ = 1, m do
+      append(emit(sub))
+    end
+    if mx == nil then
+      local loop = new("split")
+      loop.list = {}
+      local s2, h2 = emit(sub)
+      loop.list[1] = s2
+      patch(h2, loop)
+      append(loop, { { loop, "x" } })
+    else
+      local skips = {}
+      for _ = m + 1, mx do
+        local opt = new("split")
+        opt.list = {}
+        local s2, h2 = emit(sub)
+        opt.list[1] = s2
+        append(opt, h2)
+        skips[#skips + 1] = { opt, "x" }
+      end
+      if #skips > 0 then
+        for _, h in ipairs(skips) do
+          holes[#holes + 1] = h
+        end
+      end
+    end
+    if not start then
+      return empty()
+    end
+    return start, holes
+  end
+  local start, holes = emit(tree)
+  local final = new("match")
+  patch(holes, final)
+  return start
+end
+
+-- The states reached from st without reading (splits followed), added to set.
+local function add_state(set, seen, st, gen)
+  if seen[st] == gen then
+    return
+  end
+  seen[st] = gen
+  if st.op == "split" then
+    for _, nx in ipairs(st.list or {}) do
+      add_state(set, seen, nx, gen)
+    end
+    if st.x then
+      add_state(set, seen, st.x, gen)
+    end
+  else
+    set[#set + 1] = st
+  end
+end
+
+local similar_cache, similar_count = {}, 0
+
+---Whether s matches a SIMILAR TO pattern (PostgreSQL's), esc the escape character's code
+---point (default \), false for none.
+---@param pattern string
+---@param s string
+---@param esc integer|false|nil
+---@return boolean
+function M.similar(pattern, s, esc)
+  if esc == nil then
+    esc = 92
+  end
+  local key = pattern .. "\0" .. tostring(esc)
+  local start = similar_cache[key]
+  if not start then
+    start = compile_similar(parse_similar(codepoints(pattern), esc or nil))
+    if similar_count >= 256 then
+      similar_cache, similar_count = {}, 0
+    end
+    similar_cache[key], similar_count = start, similar_count + 1
+  end
+  local seen, gen = {}, 1
+  local cur = {}
+  add_state(cur, seen, start, gen)
+  local i, n = 1, #s
+  while i <= n and #cur > 0 do
+    local c
+    c, i = U8.read(s, i)
+    gen = gen + 1
+    local nxt = {}
+    for _, st in ipairs(cur) do
+      local op = st.op
+      if (op == "any") or (op == "char" and st.a == c) or (op == "test" and st.a(c)) then
+        add_state(nxt, seen, st.out, gen)
+      end
+    end
+    cur = nxt
+  end
+  if i <= n then
+    return false
+  end
+  for _, st in ipairs(cur) do
+    if st.op == "match" then
+      return true
+    end
+  end
+  return false
+end
+
 return M

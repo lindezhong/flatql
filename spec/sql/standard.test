@@ -776,3 +776,139 @@ select * from gv
 1,10,0,1
 2,2,0,2
 NULL,12,1,NULL
+
+# The standard's string forms (strings.sql "T312"...): SUBSTRING FROM / FOR as PostgreSQL's
+# text_substring (substr's negative start counts from the end; this one's does not), TRIM
+# LEADING / TRAILING / BOTH ... FROM, POSITION ... IN, OVERLAY ... PLACING.
+
+onlyif flatql
+query
+select substring('1234567890' from 3), substring('1234567890' from 4 for 3), substring('string' from 2 for 2147483646), substring('string' from -10 for 2147483646)
+----
+'34567890','456','tring','string'
+
+onlyif flatql
+query
+select substring('hello' from -1 for 3), substring('hello' from 0), substring('hello' for 2), substring('hello' for 2 from 3), substring('hello', -1, 3)
+----
+'h','hello','he','ll','o'
+
+onlyif flatql
+query
+select substring(x'0102030405' from 2 for 2) = x'0203', substring(NULL from 1), substring('abc' from NULL)
+----
+1,NULL,NULL
+
+onlyif flatql
+statement error
+select substring('string' from -10 for -2147483646)
+----
+negative substring length not allowed
+
+# Text where the number goes is PostgreSQL's pattern forms.
+onlyif flatql
+statement error
+select substring('abcdefg' from 'c.e')
+----
+SUBSTRING with a pattern is not supported
+
+onlyif flatql
+query
+select trim(both from '  bunch o blanks  '), trim(leading from '  bunch o blanks  '), trim(trailing from '  bunch o blanks  '), trim(both 'x' from 'xxxxxsome Xsxxxxx')
+----
+'bunch o blanks','bunch o blanks  ','  bunch o blanks','some Xs'
+
+onlyif flatql
+query
+select trim('x' from 'xxaxx'), trim(from '  a  '), trim(leading 'xxaxx', 'x'), trim(trailing 'ab' from 'xabba')
+----
+'a','a','axx','x'
+
+# A column named leading is one still.
+onlyif flatql
+statement ok
+create table words(leading text, similar text)
+
+onlyif flatql
+statement ok
+insert into words values (' a ', 'abc')
+
+onlyif flatql
+query
+select '[' || trim(leading) || ']', trim(leading || 'x'), similar similar to 'a%' from words
+----
+'[a]','a x',1
+
+onlyif flatql
+query
+select position('4' in '1234567890'), position('z' in 'abc'), position('' in 'abc'), position(x'5678' in x'1234567890'), position('b' in NULL)
+----
+4,0,1,3,NULL
+
+onlyif flatql
+query
+select overlay('abcdef' placing '45' from 4), overlay('yabadoo' placing 'daba' from 5), overlay('yabadoo' placing 'daba' from 5 for 0), overlay('babosa' placing 'ubb' from 2 for 4)
+----
+'abc45f','yabadaba','yabadabadoo','bubba'
+
+onlyif flatql
+query
+select overlay('abc', 'z', 2), overlay('abc' placing 'z' from 2 for -1), overlay(x'010203' placing x'ff' from 2) = x'01ff03'
+----
+'azc','azabc',1
+
+onlyif flatql
+statement error
+select overlay('abc' placing 'z' from 0)
+----
+negative substring length not allowed
+
+# SIMILAR TO (strings.sql "Check behavior of SIMILAR TO"): the whole text, % _ | * + ? {m,n}
+# ( ) [...] of a regular expression, . ^ $ themselves; ESCAPE '' for none.
+onlyif flatql
+query
+select 'abcdefg' similar to '_bcd%', 'abcdefg' similar to 'bcd%', 'abcdefg' similar to '_bcd#%' escape '#', 'abcd%' similar to '_bcd#%' escape '#'
+----
+1,0,0,1
+
+onlyif flatql
+query
+select 'abcdefg' similar to '_bcd\%', 'abcd\efg' similar to '_bcd\%' escape '', 'abcdefg' similar to '_bcd%' escape NULL
+----
+0,1,NULL
+
+onlyif flatql
+statement error
+select 'abcdefg' similar to '_bcd#%' escape '##'
+----
+invalid escape string
+
+onlyif flatql
+query
+select 'xyz' similar to 'abc|xyz', 'aaa' similar to 'a{2,3}', 'aaaa' similar to 'a{2,3}', 'a.c' similar to 'a.c', 'abc' similar to 'a.c', 'x1' similar to '[[:alpha:]][0-9]', '12' similar to '\d+', 'abc' not similar to '(a|b)+c'
+----
+1,1,0,1,0,1,1,0
+
+onlyif flatql
+query
+select 'ñandú' similar to '_and_', 'a^b$' similar to 'a^b$', ']' similar to '[]a]', 'a' similar to '[^^]'
+----
+1,1,1,1
+
+onlyif flatql
+statement error
+select 'a' similar to '(a'
+----
+invalid regular expression: parentheses () not balanced
+
+onlyif flatql
+statement error
+select 'a' similar to '*a'
+----
+invalid regular expression: quantifier operand invalid
+
+onlyif flatql
+statement error
+select 'a' similar to 'a#"b#"c#"d' escape '#'
+----
+SQL regular expression may not contain more than two escape-double-quote separators

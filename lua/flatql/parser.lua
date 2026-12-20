@@ -429,10 +429,125 @@ function M.parse(sql, file)
     return w
   end
 
+  -- The standard's forms of SUBSTRING, TRIM, POSITION and OVERLAY (PostgreSQL gram.y
+  -- func_expr_common_subexpr), after the "(": a call node, or nil (the cursor where it
+  -- was) for an ordinary call of a function of that name.
+  local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
+  local STD_NAMES = { substring = true, trim = true, position = true, overlay = true }
+  local function std_call(fname, t)
+    local l = fname:lower()
+    if not STD_NAMES[l] or is_op("*") or is_op(")") or is_kw("DISTINCT") or is_kw("ALL") then
+      return nil
+    end
+    -- Where it was, its parameters' numbering too (a ? parsed again must keep its number).
+    local start, nv, names = i, nvar, {}
+    for k, v in pairs(varnames) do
+      names[k] = v
+    end
+    local function done(fn, args, std)
+      expect_op(")")
+      return {
+        kind = "call",
+        name = fn,
+        args = args,
+        distinct = false,
+        star = false,
+        std = std,
+        line = t.line,
+        col = t.col,
+      }
+    end
+    if l == "trim" then
+      -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,
+      -- rtrim or trim of s [, chars]. LEADING ... are words where an expression or FROM
+      -- follows them (a column named leading stays one).
+      local fn
+      local w, nx = peek(), peek(1)
+      if
+        (w.type == "id" and not w.quoted or w.type == "keyword")
+        and TRIM_SPEC[w.value:upper()]
+        and (
+          (nx.type ~= "op" and nx.type ~= "keyword" and nx.type ~= "eof")
+          or (nx.type == "op" and nx.value == "(")
+          or (
+            nx.type == "keyword"
+            and (
+              nx.value == "FROM"
+              or nx.value == "NULL"
+              or nx.value == "CASE"
+              or nx.value == "CAST"
+            )
+          )
+        )
+      then
+        i = i + 1
+        fn = TRIM_SPEC[w.value:upper()]
+      end
+      if accept_kw("FROM") then
+        return done(fn or "trim", expr_list(")"))
+      end
+      local first = parse_expr()
+      if accept_kw("FROM") then
+        local args = expr_list(")")
+        args[#args + 1] = first
+        return done(fn or "trim", args)
+      elseif fn then
+        local args = { first }
+        while accept_op(",") do
+          args[#args + 1] = parse_expr()
+        end
+        return done(fn, args)
+      end
+    elseif l == "position" then
+      -- POSITION(a IN b): instr(b, a); a and b above IN's precedence (gram.y b_expr).
+      local a = parse_expr(PREC.EQ + 1)
+      if accept_kw("IN") then
+        local b = parse_expr(PREC.EQ + 1)
+        return done("instr", { b, a })
+      end
+    elseif l == "overlay" then
+      -- OVERLAY(s PLACING r FROM a [FOR b]): overlay(s, r, a [, b]).
+      local s1 = parse_expr()
+      if accept_word("PLACING") then
+        local r = parse_expr()
+        expect_kw("FROM")
+        local args = { s1, r, parse_expr() }
+        if accept_kw("FOR") then
+          args[4] = parse_expr()
+        end
+        return done("overlay", args)
+      end
+    else
+      -- SUBSTRING(s FROM a [FOR b]), (s FOR b [FROM a]): PostgreSQL's meaning, not
+      -- substr's (stdfunctions.lua).
+      local s1 = parse_expr()
+      if is_word("SIMILAR") then
+        fail_at(peek(), "UNSUPPORTED", "SUBSTRING ... SIMILAR is not supported")
+      end
+      if is_kw("FROM") or is_kw("FOR") then
+        local from, len
+        for _ = 1, 2 do
+          if not from and accept_kw("FROM") then
+            from = parse_expr()
+          elseif not len and accept_kw("FOR") then
+            len = parse_expr()
+          end
+        end
+        return done("substring", { s1, from or { kind = "literal", value = 1 }, len }, "substring")
+      end
+    end
+    i, nvar, varnames = start, nv, names
+    return nil
+  end
+
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
   -- e) and OVER (window) | OVER name.
   local function call(fname, t)
     expect_op("(")
+    local std = std_call(fname, t)
+    if std then
+      return std
+    end
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
     if accept_op("*") then
       node.star = true
@@ -706,6 +821,30 @@ function M.parse(sql, file)
         end
         i = i + 1
         left = { kind = "binary", op = v, left = left, right = parse_expr(PREC.BIT + 1) }
+      elseif
+        (t.type == "id" and not t.quoted and v:upper() == "SIMILAR" and is_kw("TO", 1))
+        or (t.type == "keyword" and v == "NOT" and is_word("SIMILAR", 1) and is_kw("TO", 2))
+      then
+        -- x [NOT] SIMILAR TO pattern [ESCAPE e] (PostgreSQL's: pattern.lua similar), as LIKE
+        -- binds.
+        if PREC.EQ < min then
+          break
+        end
+        local negated = t.type == "keyword"
+        i = i + (negated and 3 or 2)
+        local pattern = parse_expr(PREC.EQ + 1)
+        local escape
+        if accept_kw("ESCAPE") then
+          escape = parse_expr(PREC.ESCAPE)
+        end
+        left = {
+          kind = "like",
+          op = "SIMILAR",
+          expr = left,
+          pattern = pattern,
+          escape = escape,
+          negated = negated,
+        }
       elseif t.type == "keyword" then
         local kw = v
         if kw == "OR" or kw == "AND" then
@@ -3268,7 +3407,7 @@ function dump_expr(e)
       order = order .. " (over " .. dump_window(e.over) .. ")"
     end
     return ("(%s%s%s%s)"):format(
-      e.name,
+      e.std and (e.name .. "-std") or e.name,
       e.distinct and " distinct" or "",
       args ~= "" and (" " .. args) or "",
       order

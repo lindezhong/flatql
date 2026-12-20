@@ -1,4 +1,5 @@
--- LIKE and GLOB against SQLite's results (spec/golden/sqlite/pattern.tsv, make golden).
+-- LIKE and GLOB against SQLite's results (spec/golden/sqlite/pattern.tsv, make golden);
+-- SIMILAR TO's matcher (PostgreSQL's meaning; spec/sql/standard.test has its SQL).
 local pattern = require("flatql.pattern")
 
 local function unquote(s)
@@ -34,5 +35,53 @@ describe("pattern", function()
     end
     assert.is_true(n > 300)
     assert.are.same({}, bad)
+  end)
+
+  it("matches SIMILAR TO patterns", function()
+    local cases = {
+      { 'a|b#"bc#"', "abc", 35, true }, -- the parts' | are their own: (a|b)(bc)
+      { 'a|b#"bc#"', "bbc", 35, true },
+      { "(ab|a)(bc|c)", "abc", nil, true },
+      { "a{0}b", "b", nil, true },
+      { "a{1,}", "", nil, false },
+      { "()*a", "a", nil, true },
+      { "[a-c[:digit:]]+", "a1b2c3", nil, true },
+      { "[^a-c]", "d", nil, true },
+      { "[^a-c]", "b", nil, false },
+      { "\\D\\s\\w", "x 1", nil, true }, -- \D \s \w (the escape \)
+      { "#d", "7", 35, true }, -- any escape character gives the ARE's escapes
+      { "a\\", "a", nil, true }, -- a last escape: nothing
+      { "a{", "a{", nil, true }, -- { not before a digit: itself
+      { "%", "", nil, true },
+      { "", "", nil, true },
+      { "", "a", nil, false },
+    }
+    for _, c in ipairs(cases) do
+      assert.are.equal(c[4], pattern.similar(c[1], c[2], c[3]), c[1] .. " on " .. c[2])
+    end
+  end)
+
+  it("runs SIMILAR TO in time linear in the text (no backtracking)", function()
+    local s = string.rep("a", 2000)
+    local t = os.clock()
+    assert.is_false(pattern.similar("(a*)*(a|aa)*b", s))
+    assert.is_false(pattern.similar("(a|a)*c", s))
+    assert.is_true(pattern.similar("(a{1,10}){1,200}", s))
+    assert.is_true(os.clock() - t < 5)
+  end)
+
+  it("refuses bad SIMILAR TO patterns with PostgreSQL's messages", function()
+    local function err(p, esc)
+      local ok, e = pcall(pattern.similar, p, "x", esc)
+      assert.is_false(ok)
+      return type(e) == "table" and e.message or tostring(e)
+    end
+    assert.are.equal("invalid regular expression: brackets [] not balanced", err("[a"))
+    assert.are.equal("invalid regular expression: invalid repetition count(s)", err("a{3,2}"))
+    assert.are.equal("invalid regular expression: invalid repetition count(s)", err("a{256}"))
+    assert.are.equal("invalid regular expression: invalid escape \\ sequence", err("\\q"))
+    assert.are.equal("invalid regular expression: invalid character class", err("[[:foo:]]"))
+    assert.are.equal("invalid regular expression: invalid character range", err("[z-a]"))
+    assert.are.equal("invalid regular expression: parentheses () not balanced", err("a)"))
   end)
 end)

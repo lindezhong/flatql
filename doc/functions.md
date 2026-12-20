@@ -17,14 +17,15 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 | `glob(P, X)`, `like(P, X [, E])` | `X GLOB P`, `X LIKE P [ESCAPE E]` |
 | `hex(X)` | the bytes of X (a blob, or the text of anything else) in upper-case hex |
 | `iif(C, X [, C2, X2 ...] [, Y])`, `if(...)` | X for the first true C, else Y (NULL without Y); only the chosen argument is computed |
-| `instr(X, Y)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
+| `instr(X, Y)`, `POSITION(Y IN X)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
 | `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a REAL from 0.0 to 1.0) |
 | `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
-| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
+| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)` | the bytes of X's text or blob |
+| `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
 | `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE` |
 | `random()` | a random INTEGER between ±(2⁵³−1) |
 | `randomblob(N)` | N random bytes (at least one) |
@@ -33,6 +34,7 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 | `sign(X)` | -1, 0 or 1 for a number or text that is one; NULL otherwise |
 | `soundex(X)` | X's soundex code, SQLite's: its first ASCII letter, upper case, and three digits (`soundex('Robert')` is `'R163'`); `'?000'` without a letter |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
+| `SUBSTRING(X FROM Y [FOR Z])`, `SUBSTRING(X FOR Z)` | PostgreSQL's: the characters from the Y-th to the (Y+Z−1)-th that exist (a Y below 1 is not counted from the end); a negative Z fails |
 | `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'`, `'boolean'` or `'json'` |
 | `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
 | `unicode(X)` | the code point of X's first character |

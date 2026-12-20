@@ -92,6 +92,7 @@ unless the [Status](#status) table says so.
 | make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
 | SQLite's remaining PRAGMAs (`index_list`, `index_info` / `xinfo`, `integrity_check` / `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`; `user_version` / `application_id` as settings) and `pragma_<name>()` table-valued functions (executor.lua's `PRAGMAS`, `pragma_function`); two table functions joined on their columns | 0.11.0 | done |
 | `LATERAL (subquery)` (planned with the query as its outer one; `sc.lateral` as a table-valued function's) and `WITH ORDINALITY` (the column after the function's, no narrowing) | 0.11.0 | done |
+| The standard's string forms (parser `std_call`: TRIM, POSITION and OVERLAY as calls; SUBSTRING FROM / FOR as `stdfunctions.lua`'s PostgreSQL meaning) and `SIMILAR TO` (`pattern.similar`: a Thompson NFA over code points) | 0.11.0 | done |
 
 ## Overview
 
@@ -661,7 +662,11 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
   GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM.
 - `pattern.lua` is SQLite's `patternCompare` for LIKE (ASCII case folding, `ESCAPE`) and
-  GLOB (`*`, `?`, `[...]`).
+  GLOB (`*`, `?`, `[...]`), and SIMILAR TO's matcher: the pattern parsed as PostgreSQL's
+  `similar_escape` reads it (up to three parts between escape-double-quotes, each its own
+  `|`), compiled to a Thompson NFA (`{m,n}` as copies, at most 255) and run over the
+  text's code points with a set of states, so no pattern backtracks; compiled patterns
+  are kept (256).
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),
@@ -1255,6 +1260,7 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
+  stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0)
   mathfn.lua          what the math functions share (0.8.0)
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)

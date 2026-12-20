@@ -774,7 +774,9 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
 `IS [NOT] NULL`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list |
 SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE
-c]`, `[NOT] GLOB`, `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
+c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ... [ESCAPE c]`
+([below](#string-forms-and-similar-to)), `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row
+values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), calls of the
 [functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
@@ -960,6 +962,35 @@ SELECT place.ordinality, place.value FROM json_each('["cho", "ben"]') WITH ORDIN
   columns to the function to make fewer with ([Table-valued
   functions](#table-valued-functions)).
 - `EXPLAIN QUERY PLAN` shows a lateral subquery as `CORRELATED MATERIALIZE`.
+
+### String forms and SIMILAR TO
+
+```sql
+SELECT substring(code FROM 4 FOR 3), trim(LEADING '0' FROM serial), position('-' IN code),
+  overlay(phone PLACING '****' FROM 5 FOR 4) FROM parts;
+SELECT name FROM parts WHERE code SIMILAR TO '(AB|CD)-[0-9]{3}%';
+```
+
+- `SUBSTRING(s FROM a [FOR b])` (and `(s FOR b)`, `FROM` then 1) is PostgreSQL's: the
+  characters from the a-th that exist up to the (a+b−1)-th, so `FROM -1 FOR 3` is the
+  first character, where `substr(s, -1, 3)` counts from the end; a negative `b` is
+  `negative substring length not allowed`. Text where a number goes is PostgreSQL's
+  regular-expression and `SIMILAR` forms, refused (`UNSUPPORTED`).
+- `TRIM([LEADING | TRAILING | BOTH] [chars] FROM s)` is `ltrim`, `rtrim` or `trim` of `s`
+  and `chars`; `TRIM(LEADING s [, chars])` too. `POSITION(a IN b)` is `instr(b, a)`.
+  `OVERLAY(s PLACING r FROM a [FOR b])` is `overlay(s, r, a [, b])`
+  ([Functions](functions.md#scalar-functions)). `LEADING`, `TRAILING` and `BOTH` are words:
+  a column of that name is one where no expression or `FROM` follows.
+- `x [NOT] SIMILAR TO pattern [ESCAPE c]` matches all of `x` with PostgreSQL's
+  meaning (regexp.c `similar_escape`): `%` any text, `_` any character, `|`, `*`, `+`,
+  `?`, `{m}`, `{m,}`, `{m,n}`, `( )` and `[...]` (ranges, `^`, `[:alpha:]` and the other
+  classes, ASCII) as in a regular expression; `.`, `^` and `$` are themselves. The escape
+  is `\` unless given (`ESCAPE ''`: none); an escaped character is itself, or `\d`,
+  `\s`, `\w` (and `\D`, `\S`, `\W`), `\n`, `\t`... as PostgreSQL's. It is case-sensitive
+  whatever the collation, gives 1 / 0 as `LIKE`, and runs in time linear in the text (a
+  matcher of flatql's own, no backtracking). A bad pattern is PostgreSQL's error
+  (`invalid regular expression: parentheses () not balanced`).
+- `SUBSTRING(s SIMILAR pattern ESCAPE c)` is not supported.
 
 ### ANY, SOME and ALL
 

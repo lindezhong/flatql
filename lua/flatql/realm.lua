@@ -95,6 +95,7 @@ M.BUILTIN = {
     "mod",
     "nullif",
     "octet_length",
+    "overlay",
     "pi",
     "pow",
     "power",

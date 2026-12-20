@@ -1304,7 +1304,12 @@ local function call(e, cx)
   if lname == "grouping" and cx.gsets and not e.star then
     return grouping_call(e, cx)
   end
-  local kind, d = cx.realm:find_function(e.name, n)
+  local kind, d
+  if e.std then
+    kind, d = "scalar", require("flatql.stdfunctions")[e.std] -- SUBSTRING(s FROM a FOR b)
+  else
+    kind, d = cx.realm:find_function(e.name, n)
+  end
   if e.star and lower(e.name) ~= "count" then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
   end
@@ -1482,6 +1487,37 @@ local function like(e, cx)
   local esc = e.escape and compile(e.escape, cx)
   local xf, pf, ef = x.f, p.f, esc and esc.f
   local neg = e.negated
+  if op == "SIMILAR" then
+    -- PostgreSQL's: the escape \ unless given, none when '' (regexp.c similar_escape).
+    local r = {
+      f = function(row)
+        local s, pat = xf(row), pf(row)
+        local c = nil
+        if ef then
+          local ev = ef(row)
+          if ev == NULL then
+            return NULL
+          end
+          local es = text(ev)
+          local n = U8.length(es)
+          if n > 1 then
+            E.raise("ERROR", "invalid escape string")
+          end
+          c = n == 1 and U8.read(es, 1) or false
+        end
+        if s == NULL or pat == NULL then
+          return NULL
+        end
+        local m = pattern.similar(text(pat), text(s), c)
+        if neg then
+          m = not m
+        end
+        return m and 1 or 0
+      end,
+      const = x.const and p.const and (not esc or esc.const),
+    }
+    return fold(r, r.f)
+  end
   local match = op == "GLOB" and function(p_, s_)
     return pattern.glob(p_, s_)
   end or pattern.like
