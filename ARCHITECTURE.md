@@ -80,6 +80,7 @@ unless the [Status](#status) table says so.
 | make slt as 0.7.0; the example extension's `median` (now flatql's own) renamed `geomean`; 0.8.0 tagged | 0.8.0 | done |
 | A subquery of several columns as a row value (`is_row`, `subquery_items`); a row value in a join's or an indexed table's WHERE | 0.9.0 | done |
 | An aggregate of an outer query's columns, that query's (`agg_home`, `outer_aggregate`; `select_core` plans again) | 0.9.0 | done |
+| Of indexes that fit alike, the one with the fewest rows for the run's values (`fit_count`, the index types' `count`); `ANALYZE`, `PRAGMA optimize` check their name | 0.9.0 | done |
 | `WITHOUT ROWID` (`flatql.tables`' `without_rowid`; no rowid alias, the key NOT NULL as declared); SQLite's table options separated by commas, `unknown table option` | 0.9.0 | done |
 
 ## Overview
@@ -538,7 +539,11 @@ at a time, so ties stay in the table's order), the sort is dropped and LIMIT sto
 loop; min() / max() take the first row WHERE keeps from the right end. A one-term index
 whose type serves an operator (`x LIKE v`, `GLOB`, `f(x, v)`) fits last, unless its
 `cost` says a scan is as cheap; its rows are candidates the whole WHERE checks. SQLite's
-cost model is not copied: no statistics, the rule is the fit's rank.
+cost model is not copied: no statistics, the rule is the fit's rank. Fits of the same
+rank are all kept; when the query runs, each counts the rows it would give for that
+run's values (`fit_count`: `index.count`, the type's `count`: a hash bucket's size, an
+ordered list's bounds) and the fewest is read (a tie: the first). `ANALYZE` has nothing
+to gather (`run_analyze` checks its name).
 
 `ALTER TABLE` (`alter.lua`) changes the catalog's rows, the SQL texts that name the table
 and the store in one statement, each with its undo in the journal. A rename edits text as

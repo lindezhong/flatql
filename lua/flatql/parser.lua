@@ -125,7 +125,7 @@ do
 end
 
 -- Statements recognized and refused, by the keyword that starts them.
-local UNSUPPORTED_STATEMENTS = { ANALYZE = "ANALYZE", EXPLAIN = "EXPLAIN" }
+local UNSUPPORTED_STATEMENTS = { EXPLAIN = "EXPLAIN" }
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
@@ -2650,6 +2650,15 @@ function M.parse(sql, file)
           s.schema, s.name = qualified()
         end
         return s
+      elseif kw == "ANALYZE" then
+        -- ANALYZE [[db.]name] (parse.y): a database, a table or an index.
+        i = i + 1
+        local s = { kind = "analyze" }
+        local u = peek()
+        if u.type == "id" or u.type == "keyword" and not FROM_FOLLOW[u.value] then
+          s.schema, s.name = qualified()
+        end
+        return s
       elseif kw == "VACUUM" then
         -- VACUUM [name] [INTO expr] (parse.y cmd ::= VACUUM vinto | VACUUM nm vinto): name a
         -- database, or (flatql's) a table, [db.]table.
@@ -3140,8 +3149,8 @@ function M.dump(s)
     end
   elseif k == "drop_index" then
     lines[1] = "(drop-index" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
-  elseif k == "reindex" then
-    lines[1] = "(reindex" .. (s.name and (" " .. q(s.schema, s.name)) or "")
+  elseif k == "reindex" or k == "analyze" then
+    lines[1] = "(" .. k .. (s.name and (" " .. q(s.schema, s.name)) or "")
   elseif k == "vacuum" then
     lines[1] = "(vacuum" .. (s.name and (" " .. q(s.schema, s.name)) or "")
     if s.into then

@@ -30,6 +30,15 @@ SELECT max(at) FROM events WHERE kind IN ('login', 'logout');
 -- max(at)
 -- 130
 
+-- events_kind_at, events_kind and events_who all fit this WHERE alike (one term equal):
+-- each counts its rows for these values, and the fewest is read (events_who: 1 row, not 3).
+SELECT id FROM events WHERE kind = 'view' AND lower(who) = 'linus';
+-- id
+-- 6
+
+-- ANALYZE has no statistics to gather: the counting above is done when a query runs.
+ANALYZE events;
+
 -- INDEXED BY names the index a query must use; NOT INDEXED reads every row.
 SELECT id FROM events INDEXED BY events_late WHERE at > 120 AND at < 135;
 -- id

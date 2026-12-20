@@ -87,6 +87,8 @@ describe("parser", function()
           ) USING csv WITH (delimiter = ';', header = 1)]],
         "CREATE TEMP TABLE t (a, b DOUBLE PRECISION, PRIMARY KEY (a, b))",
         "CREATE TABLE s.t (x) STRICT",
+        "ANALYZE",
+        "ANALYZE main.t",
         "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",

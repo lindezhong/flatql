@@ -119,6 +119,7 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
 | `WHERE g = 7` (10 rows): index / scan | 0.008 / 0.05 ms (0.03 / 4.2 ms) | 0.012 / 1.0 ms (0.04 / 51 ms) |
 | `WHERE v BETWEEN` 1% of the rows: index / scan | 0.03 / 0.07 ms (0.2 / 10 ms) | 0.7 / 1.6 ms (2.3 / 114 ms) |
 | `ORDER BY v LIMIT 10`: index / scan (a sort) | 0.012 / 15 ms (0.023 / 48 ms) | 0.014 / 590 ms (0.029 / 990 ms) |
+| `WHERE k = 1 AND g = 7`, both indexed (half the rows / 10): index / scan | 0.015 / 0.4 ms (0.06 / 6.9 ms) | 0.016 / 8.5 ms (0.07 / 82 ms) |
 
 | 10k rows | |
 |---|---|
@@ -130,6 +131,10 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
 
 - An index costs little to keep: a few percent on INSERT, about twice the time of an
   `UPDATE` of the column it is on (the row moves in the ordered list).
+- Of two indexes that fit alike, the one with fewer rows for the query's values is read
+  (each counts them, a hash index in one step, an ordered one by a binary search):
+  above, `g`'s 10 rows, not `k`'s half of the table, whichever index was made first.
+  No statistics are kept, so `ANALYZE` has nothing to do.
 - `ALTER TABLE` and `VACUUM` write every line of the file: the cost of a file's first
   write (its concrete syntax tree), the lines edited or made anew, and the commit.
 

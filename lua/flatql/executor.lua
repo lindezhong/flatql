@@ -2083,6 +2083,27 @@ function run_reindex(session, s)
   E.raise("ERROR", "unable to identify the object to be reindexed")
 end
 
+-- ANALYZE [db | [db.]table | [db.]index] (analyze.c sqlite3Analyze). SQLite gathers
+-- statistics for its planner (sqlite_stat1); flatql's planner counts, when a query runs,
+-- the rows each index that fits would give (planner access_plan), so there is nothing to
+-- gather: the name is checked.
+local function run_analyze(session, s)
+  if not s.name then
+    return 0
+  end
+  local dbs = session.dbs
+  if not s.schema and dbs:database(s.name) then
+    return 0
+  end
+  for _, schema in ipairs(index_schemas(session, s.schema)) do
+    local d, sc = dbs:unit_of(schema)
+    if dbs:exists(schema, s.name) or (d.catalog and d.catalog:find_index(sc, s.name)) then
+      return 0
+    end
+  end
+  E.raise("ERROR", "no such table: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
+end
+
 -- Databases (design 7.4) ----------------------------------------------------------------
 
 local function writable_unit(session)
@@ -2277,7 +2298,14 @@ end
 local function run_pragma(session, s)
   local dbs = session.dbs
   local name = s.name:lower()
-  if name == "isolation_level" then
+  if name == "optimize" then
+    -- PRAGMA [db.]optimize [(mask)] (pragma.c): ANALYZE where it would help; nothing to do,
+    -- as ANALYZE (run_analyze).
+    if s.schema then
+      dbs:need_database(s.schema)
+    end
+    return { changes = 0 }
+  elseif name == "isolation_level" then
     if s.value == nil then
       return { names = { "isolation_level" }, rows = { { dbs.isolation } } }
     end
@@ -2604,6 +2632,8 @@ function M.run(session, s, param, cache)
       return { changes = run_drop_index(session, s) }
     elseif k == "reindex" then
       return { changes = run_reindex(session, s) }
+    elseif k == "analyze" then
+      return { changes = run_analyze(session, s) }
     elseif k == "alter_table" then
       return { changes = require("flatql.alter").run(session, s) }
     elseif k == "vacuum" then

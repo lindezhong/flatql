@@ -60,6 +60,16 @@ function M.delete(ctx, buckets, row)
   end
 end
 
+-- How many rows a key has (eq: the key's values, none NULL).
+function M.count(ctx, buckets, eq)
+  local k = ctx.key_of(eq)
+  if not buckets then
+    return ctx.map[k] and 1 or 0
+  end
+  local b = buckets[k]
+  return b and #b or 0
+end
+
 -- op "=": value is the key's values, one per term, none NULL.
 function M.lookup(ctx, buckets, _, vals)
   local k = ctx.key_of(vals)

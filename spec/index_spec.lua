@@ -241,4 +241,56 @@ describe("index", function()
     end
     db:close()
   end)
+
+  it("reads, of indexes that serve a WHERE alike, the one with the fewest rows now", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[
+      CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, c);
+      CREATE INDEX ta ON t (a);
+      CREATE INDEX tb ON t (b);
+      CREATE INDEX tc ON t USING hash (c);
+    ]]))
+    local rows = {}
+    for k = 1, 200 do
+      rows[k] = ("(%d, %d, %d)"):format(k % 2, k, k % 5)
+    end
+    assert(db:exec("INSERT INTO t (a, b, c) VALUES " .. table.concat(rows, ", ")))
+    local used = {}
+    -- The planner calls index.scan and index.find at run time: noted here.
+    local scan, find = index.scan, index.find
+    rawset(index, "scan", function(st, ix, ...)
+      used[#used + 1] = ix.name
+      return scan(st, ix, ...)
+    end)
+    rawset(index, "find", function(st, ix, ...)
+      used[#used + 1] = ix.name
+      return find(st, ix, ...)
+    end)
+    local function via(sql, params)
+      used = {}
+      local out = {}
+      for row in db:rows(sql, params) do
+        out[#out + 1] = row.id
+      end
+      return table.concat(used, ","), table.concat(out, ",")
+    end
+    local ok, err = pcall(function()
+      assert.are.same({ "tb", "77" }, { via("SELECT id FROM t WHERE a = 1 AND b = 77") })
+      assert.are.same({ "tb", "77" }, { via("SELECT id FROM t WHERE b = 77 AND a = 1") })
+      assert.are.same(
+        { "tc", "5,15" },
+        { via("SELECT id FROM t WHERE a = 1 AND c = 0 AND b < 20") }
+      )
+      -- Counted for each run's values: a parameter decides.
+      local sql = "SELECT id FROM t WHERE a = ? AND c = ?"
+      assert.are.same({ "ta", "" }, { via(sql, { 7, 0 }) })
+      assert.are.same({ "tc", "1,11,21" }, { via(sql .. " AND b < 30", { 1, 1 }) })
+      -- A tie: the first index.
+      assert.are.same({ "ta", "" }, { via("SELECT id FROM t WHERE a = 3 AND b = 300") })
+    end)
+    rawset(index, "scan", scan)
+    rawset(index, "find", find)
+    db:close()
+    assert(ok, err)
+  end)
 end)

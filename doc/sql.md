@@ -31,6 +31,8 @@ CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
   (column | expr [COLLATE name] [ASC|DESC], ...) [WHERE expr]
 DROP INDEX [IF EXISTS] [db.]name
 REINDEX [[db.]name]
+ANALYZE [db | [db.]table | [db.]index]
+PRAGMA [db.]optimize
 VACUUM [db | [db.]table] [INTO 'path']
 
 ALTER TABLE [db.]table RENAME TO name
@@ -324,6 +326,10 @@ same order with it as without (rows of one key in the table's order).
   refused, as in SQLite. `DROP INDEX` drops one `CREATE INDEX` made (not a constraint's);
   `DROP TABLE` drops a table's. `REINDEX` checks that its name is a collation, a table
   or an index, and does nothing else: indexes are made from the rows anyway.
+- `ANALYZE` and `PRAGMA optimize` check the name they are given (a database, a table or
+  an index; SQLite's errors) and do nothing else. SQLite gathers statistics with them
+  for its planner (`sqlite_stat1`); flatql's planner counts what it needs when a query
+  runs (below), so nothing is stored and nothing grows stale.
 - A table only inferred from its file (not declared) cannot be indexed: `CREATE TABLE`
   over the file declares it first.
 
@@ -339,8 +345,10 @@ term of an `AND`) compares the index's terms with values that read no column of 
   fits better and its type's `cost` does not say a scan is as cheap.
 - A partial index serves a `WHERE` that has each term of its own `WHERE`.
 - Of the indexes that fit, the one with a whole key of a `UNIQUE` index, else the most
-  equal terms, else a range; the first created among equals. The rest of `WHERE` is
-  checked on the rows it gives.
+  equal terms, else a range. Among equals, each counts the rows it would give for the
+  values of this run (a hash index its key's, an ordered one the bounds of its range),
+  and the fewest is read; the first created on a tie. The rest of `WHERE` is checked on
+  the rows it gives.
 - `ORDER BY` the terms of an ordered index (after those `WHERE` fixes with `=`), with its
   collation and its directions (or all of them reversed), and `NULLS` where the index has
   them, reads the rows in its order: no sort, and a `LIMIT` stops early. Only a query of
@@ -969,7 +977,7 @@ SELECT region, product, sum(amount) FROM sales
 
 ## Not yet
 
-Virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and `EXPLAIN` are recognized and
-refused with `UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
+Virtual tables (`CREATE VIRTUAL TABLE`) and `EXPLAIN` are recognized and refused with
+`UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
 GROUP` is taken by the [percentile aggregates](functions.md#aggregates) only, as in
 SQLite (`sum() is not an ordered-set aggregate`).

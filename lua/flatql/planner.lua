@@ -2823,6 +2823,75 @@ local function term_values(t)
   return out
 end
 
+-- The keys a fit looks up now (each the values of its equal terms, an IN giving several)
+-- and the range of the next column; nil when nothing can match (a value is NULL).
+local function fit_keys(f)
+  local eqs = f.eqs
+  local keys = { {} }
+  for n, t in ipairs(eqs) do
+    local vs = term_values(t)
+    if #vs == 0 then
+      return nil
+    end
+    local next_keys = {}
+    for _, k in ipairs(keys) do
+      for _, v in ipairs(vs) do
+        local nk = {}
+        for i = 1, n - 1 do
+          nk[i] = k[i]
+        end
+        nk[n] = v
+        next_keys[#next_keys + 1] = nk
+      end
+    end
+    keys = next_keys
+  end
+  local range
+  if f.lo or f.hi then
+    range = {}
+    for _, t in pairs({ lo = f.lo, hi = f.hi }) do
+      local v = term_values(t)[1]
+      if v == nil then
+        return nil -- compared with NULL: never true
+      end
+      if t.op == "gt" or t.op == "ge" then
+        range.lo, range.lo_incl = v, t.op == "ge"
+      else
+        range.hi, range.hi_incl = v, t.op == "le"
+      end
+    end
+  end
+  return keys, range
+end
+
+-- How many rows a fit gives now, about (index.count): 0 when nothing can match; nil when
+-- not known (an operator's, a type without count, a key with NULL on a hash index).
+local function fit_count(f, st)
+  if f.op then
+    return nil
+  end
+  local keys, range = fit_keys(f)
+  if not keys then
+    return 0
+  end
+  local ix, n = f.ix, 0
+  for _, k in ipairs(keys) do
+    if not ix.ordered then
+      for _, v in ipairs(k) do
+        if v == NULL then
+          return nil
+        end
+      end
+    end
+    local c = index.count(st, ix, k, range)
+    if not c then
+      return nil
+    end
+    n = n + c
+  end
+  return n
+end
+
 -- The rows a fit gives now: in the table's order, or (ordered: a list index whose
 -- equality terms have one value each) an iterator in the index's order, backward when
 -- asked. nil when the index cannot serve these values (IS NULL on a hash index): scan.
@@ -2853,39 +2922,9 @@ local function fit_rows(f, st, ordered, backward)
     end
     return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
   end
-  local keys = { {} }
-  for n, t in ipairs(eqs) do
-    local vs = term_values(t)
-    if #vs == 0 then
-      return {}
-    end
-    local next_keys = {}
-    for _, k in ipairs(keys) do
-      for _, v in ipairs(vs) do
-        local nk = {}
-        for i = 1, n - 1 do
-          nk[i] = k[i]
-        end
-        nk[n] = v
-        next_keys[#next_keys + 1] = nk
-      end
-    end
-    keys = next_keys
-  end
-  local range
-  if f.lo or f.hi then
-    range = {}
-    for _, t in pairs({ lo = f.lo, hi = f.hi }) do
-      local v = term_values(t)[1]
-      if v == nil then
-        return {} -- compared with NULL: never true
-      end
-      if t.op == "gt" or t.op == "ge" then
-        range.lo, range.lo_incl = v, t.op == "ge"
-      else
-        range.hi, range.hi_incl = v, t.op == "le"
-      end
-    end
+  local keys, range = fit_keys(f)
+  if not keys then
+    return {}
   end
   if not ix.ordered then
     if #keys == 1 then -- a key: its rows, in the table's order
@@ -2958,12 +2997,14 @@ function M.access_plan(where, cx, store, opts)
     E.raise("ERROR", "no query solution") -- where.c: a partial index the WHERE may miss
   end
   local terms = where and index_terms(where, cx) or {}
-  local best
+  local best, tied
   for _, ix in ipairs(store.idx) do
     if (not forced or ix == forced) and implied(ix, wterms) then
       local f = fit(ix, terms)
       if f and (not best or f.score > best.score) then
-        best = f
+        best, tied = f, { f }
+      elseif f and f.score == best.score then
+        tied[#tied + 1] = f
       end
     end
   end
@@ -3022,6 +3063,21 @@ function M.access_plan(where, cx, store, opts)
       true
   elseif opts.only_order then
     return nil
+  elseif best and #tied > 1 then
+    -- Indexes that serve the WHERE alike: the one giving the fewest rows for this run's
+    -- values, counted by each (a tie, or none counted: the first, in the table's order of
+    -- indexes). Their rows are the same, in the table's order: only the time differs.
+    return function()
+      local pick, least = best, nil
+      for _, f in ipairs(tied) do
+        local c = fit_count(f, store)
+        if c and (not least or c < least) then
+          pick, least = f, c
+        end
+      end
+      return fit_rows(pick, store) or store.rows --[[@as table[] ]]
+    end,
+      false
   elseif best then
     return function()
       return fit_rows(best, store) or store.rows --[[@as table[] ]]

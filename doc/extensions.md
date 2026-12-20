@@ -273,6 +273,7 @@ return {
   delete = function(ctx, idx, row) end,
   lookup = function(ctx, idx, op, value) return rows end,  -- any order
   cost = function(ctx, idx, op, value, nrows) return rows end,  -- optional
+  count = function(ctx, idx, eq, range) return n end,  -- optional
   -- ordered only: scan(ctx, idx, eq, range) -> list, first, last; flush(ctx, idx, all)
 }
 ```
@@ -293,6 +294,10 @@ longer its place); else as much as its next `scan` needs.
   "%flat%")`, `f(x, v)` is `lookup(ctx, idx, "F", v)` for an index on `x`. The rows it
   gives are put in the table's order and checked against the whole `WHERE`, so a lossy
   type may give more. `cost` returning at least `nrows` makes the query scan instead.
+- **Counting.** When indexes serve a `WHERE` alike, the planner reads the one giving the
+  fewest rows for the query's values: `count` says about how many `lookup` (`=`, `eq` the
+  key's values) or `scan` (`eq` the first values, `range` the next one's) would give,
+  without making them. A type without `count` loses to one with it.
 - **Declared only.** Like a data type, it is enabled with `CREATE EXTENSION`; a table with
   an index of the type keeps it from being dropped, and when it cannot be enabled the
   table fails when used (`index nt is of the type trigram, which no enabled extension

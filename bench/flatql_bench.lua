@@ -41,10 +41,11 @@
 --   generated 10k: VIRTUAL / STORED   sum() of a column computed from two others, 10k rows
 --   json_each 1k x 10 / generate_series 100k   a row per element of 1k JSON arrays of 10;
 --                      counting to 100k
---   index 10k / 100k: = / range / ORDER BY LIMIT, scan or index   a query on a plain
---                      column of 10k rows in :memory: (100k: #large) with NOT INDEXED and
---                      through an ordered index: = (10 rows), a range (1% of the rows),
---                      the 10 smallest
+--   index 10k / 100k: = / range / ORDER BY LIMIT / two indexes, scan or index   a query
+--                      on a plain column of 10k rows in :memory: (100k: #large) with NOT
+--                      INDEXED and through an ordered index: = (10 rows), a range (1% of
+--                      the rows), the 10 smallest; = on two indexed columns, the first
+--                      index of half the rows, the second of 10 (counted: the second read)
 --   index 10k: create ordered / hash   CREATE INDEX on 10k rows (dropped again)
 --   index 10k: insert 1k, 0 / 3 indexes; update 10k, indexed column   the writes kept in
 --                      the indexes (rolled back)
@@ -479,19 +480,22 @@ for _, size in ipairs({ { 10000, "10k", "" }, { 100000, "100k", " #large" } }) d
   describe("indexes " .. label .. " #index" .. tag, function()
     it("queries with an index and without", function()
       local db = assert(flatql.open(":memory:"))
-      assert(db:exec("CREATE TABLE x (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER)"))
+      assert(db:exec("CREATE TABLE x (id INTEGER PRIMARY KEY, g INTEGER, v INTEGER, k INTEGER)"))
       db:transaction(function()
-        local ins = assert(db:prepare("INSERT INTO x VALUES (?, ?, ?)"))
+        local ins = assert(db:prepare("INSERT INTO x VALUES (?, ?, ?, ?)"))
         for i = 1, n do
-          assert(ins:exec({ i, i % (n / 10), (i * 7919) % n }))
+          assert(ins:exec({ i, i % (n / 10), (i * 7919) % n, i % 2 }))
         end
       end)
-      assert(db:exec("CREATE INDEX xg ON x (g); CREATE INDEX xv ON x (v)"))
+      assert(
+        db:exec("CREATE INDEX xk ON x (k); CREATE INDEX xg ON x (g); CREATE INDEX xv ON x (v)")
+      )
       local opts = n >= 100000 and { samples = 3, warmup = 1 } or { samples = 5 }
       local cases = {
         { "=", "SELECT count(*) FROM x %s WHERE g = 7" },
         { "range", "SELECT count(*) FROM x %s WHERE v BETWEEN 100 AND " .. (100 + n / 100 - 1) },
         { "ORDER BY LIMIT", "SELECT sum(v) FROM (SELECT v FROM x %s ORDER BY v LIMIT 10)" },
+        { "two indexes", "SELECT count(*) FROM x %s WHERE k = 1 AND g = 7" },
       }
       for _, c in ipairs(cases) do
         local scan, through = c[2]:format("NOT INDEXED"), c[2]:format("")

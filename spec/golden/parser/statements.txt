@@ -126,6 +126,10 @@
 -- CREATE TABLE s.t (x) STRICT
 (create-table s.t
   (column x))
+-- ANALYZE
+(analyze)
+-- ANALYZE main.t
+(analyze main.t)
 -- CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID
 (create-table t without-rowid
   (column a type=INTEGER)

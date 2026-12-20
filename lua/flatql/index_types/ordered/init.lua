@@ -109,11 +109,8 @@ function M.flush(ctx, s, all)
   s.list = out
 end
 
----The rows whose first #eq values are eq's (each may be NULL: IS) and, when range is
----given, whose next value is in it: { lo, lo_incl, hi, hi_incl } (lo or hi nil: no bound;
----NULL never in a range), as positions first..last of the list (empty when last <
----first), in the index's order.
-function M.scan(ctx, s, eq, range)
+-- scan's first..last, the rows removed and still in the list among them.
+local function bounds(ctx, s, eq, range)
   M.flush(ctx, s)
   local list = s.list
   local n, desc, value, cmp = #eq, ctx.desc, ctx.value, ctx.compare
@@ -195,6 +192,15 @@ function M.scan(ctx, s, eq, range)
   local last = search(function(row)
     return not after(row)
   end) - 1
+  return list, first, last
+end
+
+---The rows whose first #eq values are eq's (each may be NULL: IS) and, when range is
+---given, whose next value is in it: { lo, lo_incl, hi, hi_incl } (lo or hi nil: no bound;
+---NULL never in a range), as positions first..last of the list (empty when last <
+---first), in the index's order.
+function M.scan(ctx, s, eq, range)
+  local list, first, last = bounds(ctx, s, eq, range)
   local dels = s.dels
   if s.ndels > 0 and dels then
     -- Rows removed still in the list: the range without them.
@@ -213,6 +219,13 @@ function M.scan(ctx, s, eq, range)
     end
   end
   return list, first, last
+end
+
+---How many rows scan gives, about: rows removed and not yet out of the list are counted
+---(the planner compares indexes by it, design 14.4).
+function M.count(ctx, s, eq, range)
+  local _, first, last = bounds(ctx, s, eq, range)
+  return last >= first and last - first + 1 or 0
 end
 
 -- op "=": the rows of a key, or of its first values.

@@ -570,6 +570,23 @@ function M.scan(st, ix, eq, range)
   return ix.type.scan(ctx, ix.data, eq, range)
 end
 
+---How many rows an index's type says scan (or a hash's lookup of a whole key) would
+---give, without making them; nil when the type has no count (an extension's may not).
+---@param st table
+---@param ix table
+---@param eq table
+---@param range table?
+---@return integer?
+function M.count(st, ix, eq, range)
+  local count = ix.type.count
+  if not count then
+    return nil
+  end
+  local ctx = ix.ctx
+  ctx.st = st
+  return count(ctx, ix.data, eq, range)
+end
+
 ---Rows in the table's order (sorted in place by their numbers, made when the store has
 ---none yet: a lookup through a map of several keys).
 ---@param st table
