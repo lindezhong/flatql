@@ -374,7 +374,9 @@ return {
   update = function(ctx, old, values) end, -- optional: old is the row scan gave
   delete = function(ctx, old) end,         -- optional
   begin = function(ctx) end,               -- optional, as the others below
+  updatable = function(ctx) return true end,
   explain = function(ctx) return "Remote: x" end,
+  import = function(ctx, stmt) return { "CREATE FOREIGN TABLE ..." } end,
 }
 ```
 
@@ -411,8 +413,18 @@ return {
   that fails after a write through the wrapper calls `abort` (as an inner
   `db:transaction()` that fails), and the wrapper is used again (`begin`) by the next
   statement.
+- `updatable(ctx)` (postgres_fdw's `IsForeignRelUpdatable`), when there is one, says
+  whether the table is written at all: false makes `INSERT`, `UPDATE` and `DELETE` the
+  errors above, as a missing `insert` does.
 - `explain(ctx)` is the text in parentheses after `SCAN t FOREIGN TABLE` in `EXPLAIN QUERY
   PLAN`.
+- `import(ctx, stmt)` runs [`IMPORT FOREIGN SCHEMA`](sql.md#import-foreign-schema) (PG's
+  `ImportForeignSchema`): `ctx` is the server's (no table), `stmt` is `{ remote_schema,
+  list_type ("limit", "except" or nil), tables (names), options (by name) }`. It returns
+  `CREATE FOREIGN TABLE` statements (a list of texts), each for the statement's server;
+  flatql keeps those `LIMIT TO` and `EXCEPT` select, and creates them in the statement's
+  database. It checks its `options` itself (`invalid option "x"`). Without one, the
+  statement is `foreign-data wrapper "w" does not support IMPORT FOREIGN SCHEMA`.
 - An error a handler raises with `error("...")` is the statement's, named after the
   wrapper (`lines: ...`), as other extension code's.
 

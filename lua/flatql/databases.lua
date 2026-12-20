@@ -253,7 +253,9 @@ end
 
 local function name_attached(self)
   for _, a in ipairs(self.attached) do
-    self.names[#self.names + 1] = a.key
+    if not a.hidden then
+      self.names[#self.names + 1] = a.key
+    end
   end
 end
 
@@ -777,6 +779,11 @@ function Dbs:database(name)
     if n == l then
       return n
     end
+  end
+  -- A server's database (flatql_fdw): named only by its handler, while it runs.
+  local a = self.by_attached[l]
+  if a and a.hidden and (self.internal or 0) > 0 then
+    return l
   end
   if self.unit.kind == "dir" and name:sub(1, 1) ~= "." and not RESERVED[l] then
     local path = join(self.unit.root, name)
@@ -1683,15 +1690,28 @@ end
 
 ---ATTACH path AS name (attach.c): another unit, a directory or a file that exists, or
 ---:memory:; its main becomes the database name until DETACH. Not undone by a rollback
----(as SQLite). The transaction running goes on in it too.
+---(as SQLite). The transaction running goes on in it too. hidden: a foreign server's
+---database (flatql_fdw), named ".fdw:...": not listed, not named by SQL (Dbs:database),
+---never detached; committed with the others all the same.
 ---@param path string
 ---@param name string
-function Dbs:attach(path, name)
+---@param hidden boolean?
+function Dbs:attach(path, name, hidden)
   local key = lower(name)
-  if name:sub(1, 1) == "." or RESERVED[key] or self:database(name) then
+  if hidden then
+    if self.by_attached[key] then
+      return
+    end
+  elseif name:sub(1, 1) == "." or RESERVED[key] or self:database(name) then
     E.raise("ERROR", "database %s is already in use", name)
-  elseif #self.attached >= MAX_ATTACHED then
-    E.raise("ERROR", "too many attached databases - max %d", MAX_ATTACHED)
+  else
+    local n = 0
+    for _, e in ipairs(self.attached) do
+      n = n + (e.hidden and 0 or 1)
+    end
+    if n >= MAX_ATTACHED then
+      E.raise("ERROR", "too many attached databases - max %d", MAX_ATTACHED)
+    end
   end
   local o = self.attach_opts or {}
   local child
@@ -1705,6 +1725,26 @@ function Dbs:attach(path, name)
     local what = fs.exists(path)
     if not what then
       E.raise("CANTOPEN", "unable to open database: %s", path)
+    end
+    -- One database, one unit in a session: two would each commit over the other's files.
+    local function where(dbs)
+      local u = dbs.unit
+      local p = u.kind == "dir" and u.root or u.kind == "file" and u.file or nil
+      return p and (fs.abspath(p) or p):gsub("[/\\]+$", "")
+    end
+    local want = (fs.abspath(path) or path):gsub("[/\\]+$", "")
+    if where(self) == want then
+      E.raise("ERROR", "database %s is already open in this session: it is main", path)
+    end
+    for _, e in ipairs(self.attached) do
+      if where(e.dbs) == want then
+        E.raise(
+          "ERROR",
+          "database %s is already open in this session: %s",
+          path,
+          e.hidden and "a foreign server's (flatql_fdw)" or ("as " .. e.name)
+        )
+      end
     end
     local ok, res = pcall(M.open, self.realm, path, {
       fs = fs,
@@ -1723,10 +1763,12 @@ function Dbs:attach(path, name)
     child = res
   end
   child.attached_as = name
-  local entry = { name = name, key = key, path = path, dbs = child }
+  local entry = { name = name, key = key, path = path, dbs = child, hidden = hidden or nil }
   self.attached[#self.attached + 1] = entry
   self.by_attached[key] = entry
-  self.names[#self.names + 1] = key
+  if not hidden then
+    self.names[#self.names + 1] = key
+  end
   self.gen = (self.gen or 0) + 1
   -- In the transaction running now (the ATTACH statement's own at least).
   child:begin(self.isolation)
@@ -1739,7 +1781,7 @@ end
 function Dbs:detach(name, in_transaction)
   local key = lower(name)
   local a = self.by_attached[key]
-  if not a then
+  if not a or a.hidden then -- a server's (flatql_fdw): no such database
     -- SQLite: main cannot be detached, temp is no attached database. A subdirectory and
     -- flatql cannot be either.
     if key ~= "temp" and self:database(name) then

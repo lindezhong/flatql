@@ -48,6 +48,8 @@
 --   { kind = "create_database", name, if_not_exists }
 --   { kind = "drop_database", name, if_exists }
 --   { kind = "load", name }  (an extension, for this session: design 16.4)
+--   { kind = "import_foreign_schema", remote, list_type? ("limit" | "except"), tables?,
+--     server, into, options? }
 --   { kind = "create_extension", name, if_not_exists, version?, cascade }
 --   { kind = "drop_extension", name, if_exists }
 --   { kind = "alter_extension", schema?, name, version? }  (UPDATE [TO v])
@@ -3027,6 +3029,38 @@ function M.parse(sql, file)
     elseif t.type == "id" and t.value:upper() == "LOAD" and not t.quoted then
       i = i + 1
       return { kind = "load", name = (name(true)) }
+    elseif t.type == "id" and t.value:upper() == "IMPORT" and not t.quoted then
+      -- IMPORT FOREIGN SCHEMA remote [LIMIT TO | EXCEPT (t, ...)] FROM SERVER s INTO local
+      -- [OPTIONS (...)] (gram.y ImportForeignSchemaStmt).
+      i = i + 1
+      expect_kw("FOREIGN")
+      if not accept_word("SCHEMA") then
+        syntax()
+      end
+      local s = { kind = "import_foreign_schema", remote = (name()) }
+      if accept_kw("LIMIT") then
+        expect_kw("TO")
+        s.list_type = "limit"
+      elseif accept_kw("EXCEPT") then
+        s.list_type = "except"
+      end
+      if s.list_type then
+        expect_op("(")
+        s.tables = {}
+        repeat
+          s.tables[#s.tables + 1] = (name())
+        until not accept_op(",")
+        expect_op(")")
+      end
+      expect_kw("FROM")
+      if not accept_word("SERVER") then
+        syntax()
+      end
+      s.server = (name())
+      expect_kw("INTO")
+      s.into = (name())
+      s.options = generic_options()
+      return s
     end
     syntax(t)
   end
@@ -3364,6 +3398,17 @@ local MED_DUMP = {
       .. " "
       .. table.concat(names, " ")
       .. (s.cascade and " cascade" or "")
+  end,
+  import_foreign_schema = function(s)
+    return "(import-foreign-schema "
+      .. s.remote
+      .. (s.list_type and (" (" .. s.list_type .. " " .. table.concat(s.tables, " ") .. ")") or "")
+      .. " (server "
+      .. s.server
+      .. ") (into "
+      .. s.into
+      .. ")"
+      .. med_options(s.options)
   end,
   drop_user_mapping = function(s)
     return med_head("drop-user-mapping", s, "if_exists") .. " " .. s.user .. " " .. s.server

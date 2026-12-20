@@ -137,25 +137,29 @@ local function violated(alg, fmt, ...)
 end
 
 -- The position of a row of the statement's store: found once for every row and kept while
--- rows change in place or are appended (set_pos); a delete forgets them (w.posof = nil).
+-- rows change in place or are appended (set_pos); a delete forgets them (st.posof = nil).
+-- Kept on the store, from one statement to the next (flatql_fdw's, one row each), checked
+-- at each use: a stale position is found again.
+local POSOF = { __mode = "k" }
 local function pos_of(w, row)
-  local map = w.posof
-  local rows = w.st.rows
+  local st = w.st
+  local map = st.posof
+  local rows = st.rows
   local p = map and map[row]
   if p and rows[p] == row then
     return p
   end
   -- None yet, or one a trigger's statement made stale (it moved rows, or replaced one).
-  map = {}
+  map = setmetatable({}, POSOF)
   for i, r in ipairs(rows) do
     map[r] = i
   end
-  w.posof = map
+  st.posof = map
   return map[row]
 end
 
 local function set_pos(w, row, pos)
-  local map = w.posof
+  local map = w.st.posof
   if map then
     map[row] = pos
   end
@@ -234,7 +238,7 @@ local function writer(session, def, st, alg, upsert)
     w.order = st.check_order
   end
   w.rowid_ix = def.rowid and st.idx[1] or nil
-  w.gone, w.posof, w.upsert, w.vals = nil, nil, upsert, nil -- gone: rows REPLACE deleted
+  w.gone, w.upsert, w.vals = nil, upsert, nil -- gone: rows REPLACE deleted
   -- The triggers that fire (trigger.select's lists): before and after the statement's
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
@@ -283,7 +287,7 @@ local function remove_row(w, row, ipk)
   local pos = pos_of(w, row)
   table.remove(st.rows, pos)
   databases.remove_keys(st, row)
-  w.posof = nil
+  st.posof = nil
   w.gone = w.gone or {}
   w.gone[row] = true
   if session.trig_depth then
@@ -409,7 +413,7 @@ local function add_row(w, row, at, was)
   if at then
     table.insert(st.rows, at, row)
     storage.replaced(st, was, row) -- it keeps the replaced row's place in its file
-    w.posof = nil
+    st.posof = nil
   else
     st.rows[pos] = row
     set_pos(w, row, pos)
@@ -436,6 +440,9 @@ local function add_row(w, row, at, was)
   end)
   if w.fk then
     fkey.added(w.fk, row)
+  end
+  if w.capture then
+    w.capture[#w.capture + 1] = row -- the rows a statement of flatql_fdw's wrote
   end
   return pos
 end
@@ -505,6 +512,9 @@ local function update_row(w, old, new, alg)
   if fk then
     fkey.added(fk, new, old)
     fkey.actions(fk, old, new)
+  end
+  if w.capture then
+    w.capture[#w.capture + 1] = new
   end
   return true
 end
@@ -1006,6 +1016,7 @@ local function insert_statement(session, s, param)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
+  w.capture = s.capture
   w.targets = targets
   w.fk = fkey.plan(session, schema, def, "insert")
   w.gen = def.has_generated and planner.generated(session, def) or nil
@@ -1206,6 +1217,20 @@ local function update_values(w, old)
   end
 end
 
+-- The rows a statement of flatql_fdw's handler changes (s.only, rows its scan gave), as they
+-- are now: the row the store has for it since it was read with its CST (storage
+-- materialize), a row a trigger changed since its new one; one it deleted is gone.
+local function only(session, st, rows)
+  local out = {}
+  for _, r in ipairs(rows) do
+    local now = trigger.current(session, st.was and st.was[r] or r)
+    if now then
+      out[#out + 1] = now
+    end
+  end
+  return out
+end
+
 local function update_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
@@ -1239,9 +1264,13 @@ local function update_statement(session, s, param)
   else
     local match
     cx, match = selected(session, s, def, st, schema, param)
-    for _, row in ipairs(st.rows) do
-      if match(row) then
-        olds[#olds + 1] = row
+    if s.only then
+      olds = only(session, st, s.only)
+    else
+      for _, row in ipairs(st.rows) do
+        if match(row) then
+          olds[#olds + 1] = row
+        end
       end
     end
   end
@@ -1254,6 +1283,7 @@ local function update_statement(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
+  w.capture = s.capture
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local cids = {}
   for i, a in ipairs(sets) do
@@ -1509,8 +1539,19 @@ local function delete_statement(session, s, param)
       med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
     end
   end
-  local match
-  if s.limit or s.order_by then
+  local match, removed
+  if s.only then
+    -- flatql_fdw's: the rows themselves, without a pass over the table (one statement a
+    -- row: a pass each would make a DELETE of n rows cost n²).
+    removed = only(session, st, s.only)
+    local set = {}
+    for _, row in ipairs(removed) do
+      set[row] = true
+    end
+    match = function(row)
+      return set[row] == true
+    end
+  elseif s.limit or s.order_by then
     local set = {}
     for _, row in ipairs((picked(session, s, def, st, schema, param))) do
       set[row] = true
@@ -1522,13 +1563,19 @@ local function delete_statement(session, s, param)
     match = select(2, selected(session, s, def, st, schema, param))
   end
   local ret, out = returning(session, s, def, schema, st, param)
-  local old, kept, removed = st.rows, {}, {}
-  for _, row in ipairs(old) do
-    if match(row) then
-      removed[#removed + 1] = row
-    else
-      kept[#kept + 1] = row
+  local old, kept = st.rows, nil
+  local function partition()
+    kept, removed = {}, {}
+    for _, row in ipairs(old) do
+      if match(row) then
+        removed[#removed + 1] = row
+      else
+        kept[#kept + 1] = row
+      end
     end
+  end
+  if not removed then
+    partition()
   end
   local trigs = trigger.of(session, schema, def)
   local before, after = trigger.select(session, trigs, "delete", def)
@@ -1546,6 +1593,33 @@ local function delete_statement(session, s, param)
     for _, row in ipairs(removed) do
       trigger.moved(session, row, nil)
     end
+  end
+  -- flatql_fdw's DELETE of one row: out of the list in place (as delete_rows takes rows
+  -- out: a statement's rows are a list of its own, never the store's).
+  local pos
+  if s.only and #removed == 1 and not ret then
+    for i, r in ipairs(old) do
+      if r == removed[1] then
+        pos = i
+        break
+      end
+    end
+  end
+  if pos then
+    local row, saved = removed[1], st.maxid
+    session.dbs:touch(st)
+    table.remove(old, pos)
+    databases.remove_keys(st, row)
+    st.maxid, st.posof = nil, nil
+    session.journal:push(function()
+      table.insert(st.rows, pos, row)
+      st.maxid = saved
+      databases.add_keys(st, row)
+    end)
+    return result(1, ret, out)
+  end
+  if not kept then
+    partition() -- in the table's order
   end
   local saved_max, done = st.maxid, 0
   session.dbs:touch(st)
@@ -2634,6 +2708,8 @@ local WRITES = {
   create_user_mapping = true,
   alter_user_mapping = true,
   drop_user_mapping = true,
+  drop_foreign_table = true,
+  import_foreign_schema = true,
 }
 
 -- What a write to a system table does as DDL (syswrite.lua).
@@ -2676,6 +2752,29 @@ end
 local function no_param()
   return NULL
 end
+---Run a statement a level deeper, as a trigger's (trigger.nest: changes() and
+---last_insert_rowid() kept): flatql_fdw's handler's statements on its server's database.
+---Returns a SELECT's rows, else the statement's result.
+---@param session table
+---@param st table a parsed statement (with s.only, s.capture: flatql_fdw's)
+---@param param fun(e: table): flatql.Value
+function M.nested(session, st, param)
+  local res
+  trigger.nest(session, function()
+    local k = st.kind
+    if k == "select" then
+      res = planner.select(session, st, param).run()
+    elseif k == "insert" then
+      res = run_insert(session, st, param)
+    elseif k == "update" then
+      res = run_update(session, st, param)
+    else
+      res = run_delete(session, st, param)
+    end
+  end)
+  return res
+end
+
 trigger.exec = function(session, st)
   local k = st.kind
   if k == "select" then
@@ -2898,6 +2997,9 @@ end
 
 -- DROP FOREIGN TABLE drops a table's triggers as DROP TABLE does (med.lua).
 med.drop_triggers = drop_triggers_of
+med.create_table = function(session, s)
+  run_create_table(session, s, no_param)
+end
 
 ---Commit what the transaction changed (db:transaction's end); on a failure undo back to
 ---mark and read the files again.

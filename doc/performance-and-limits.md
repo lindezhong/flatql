@@ -214,6 +214,24 @@ through its wrapper (a subquery that reads it for each row of a query, each time
 - An extension's wrapper costs what its `scan` does, plus converting each value; quals it
   uses can spare it rows.
 
+For [flatql_fdw](sql.md#flatql_fdw), a table of 10k rows of 2 INTEGER columns, through a
+foreign table and directly, on LuaJIT (Lua 5.4):
+
+| | through flatql_fdw | the table |
+|---|---|---|
+| `SELECT count(*)` | 5.5 ms (19 ms) | 0.13 ms (2.5 ms) |
+| `SELECT * ... WHERE id = 5000` (its key) | 7.0 ms (20 ms) | 0.08 ms (0.03 ms) |
+| `UPDATE ... WHERE id = 7`, one row | 12 ms (30 ms) | |
+| `UPDATE` of every row | 870 ms (1.06 s) | 59 ms (70 ms) |
+| `DELETE` of every row | 710 ms (2.0 s) | 6.1 ms (17 ms) |
+
+- A scan copies every remote row, whatever `WHERE` says: the remote table's indexes are
+  not used. A statement that wants a few rows of a large remote table pays for all of
+  them; a query of the remote database itself (`ATTACH` it) uses its indexes.
+- A write is a statement on the remote table for each row written, parsed and planned
+  each time: some 80 µs a row on LuaJIT over the direct one, plus the scan that found
+  the rows.
+
 ## Memory and `cache_size`
 
 A handle keeps each table it used: by default all of them, for as long as it is open.

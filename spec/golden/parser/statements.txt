@@ -166,6 +166,11 @@
 (alter-table t options (options (add x 'y')))
 -- DROP FOREIGN TABLE IF EXISTS t, s.u CASCADE
 (drop-foreign-table if-exists t s.u cascade)
+-- IMPORT FOREIGN SCHEMA main FROM SERVER s INTO local; IMPORT FOREIGN SCHEMA "Remote" LIMIT TO (a, "B") FROM SERVER s INTO main OPTIONS (import_default 'true')
+(import-foreign-schema main (server s) (into local))
+(import-foreign-schema Remote (limit a B) (server s) (into main) (options (import_default 'true')))
+-- IMPORT FOREIGN SCHEMA r EXCEPT (x) FROM SERVER s INTO l
+(import-foreign-schema r (except x) (server s) (into l))
 -- EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1
 (explain-query-plan
   (select

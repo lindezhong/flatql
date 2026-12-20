@@ -220,6 +220,99 @@ describe("SQL/MED", function()
     db:close()
   end)
 
+  it("reaches another database through flatql_fdw, committed with this one", function()
+    local remote = helpers.tmpdir()
+    finally(function()
+      helpers.rmdir(remote)
+    end)
+    do
+      local r = assert(flatql.open(remote))
+      assert(r:exec([[
+        CREATE TABLE stock (sku TEXT PRIMARY KEY, qty INTEGER NOT NULL CHECK (qty >= 0));
+        INSERT INTO stock VALUES ('a', 5), ('b', 0);
+      ]]))
+      r:close()
+    end
+    local db = open()
+    assert(
+      db:exec(
+        "CREATE FOREIGN DATA WRAPPER flatql_fdw HANDLER flatql_fdw_handler"
+          .. " VALIDATOR flatql_fdw_validator;"
+          .. "CREATE SERVER wh FOREIGN DATA WRAPPER flatql_fdw OPTIONS (path '"
+          .. remote
+          .. "');"
+          .. "CREATE FOREIGN TABLE stock (sku TEXT, qty INTEGER) SERVER wh;"
+          .. "CREATE TABLE orders (sku TEXT, n INTEGER);"
+      )
+    )
+    -- One transaction over both: the order and the stock it takes.
+    assert(db:exec([[
+      BEGIN;
+      INSERT INTO orders VALUES ('a', 2);
+      UPDATE stock SET qty = qty - 2 WHERE sku = 'a';
+      COMMIT;
+    ]]))
+    assert.are.same({ "a|3", "b|0" }, all(db, "SELECT * FROM stock ORDER BY sku"))
+    -- The remote CHECK refuses; the order goes with it.
+    assert.are.equal(
+      "CHECK constraint failed: qty >= 0",
+      fails(
+        db,
+        "BEGIN; INSERT INTO orders VALUES ('b', 1); UPDATE stock SET qty = qty - 1 WHERE sku = 'b'"
+      )
+    )
+    assert(db:exec("ROLLBACK"))
+    assert.are.same({ "a|2" }, all(db, "SELECT * FROM orders"))
+    -- Not a database of the session's lists, nor one to attach again.
+    assert.are.same(
+      { "main", "temp", "flatql" },
+      all(db, "SELECT name FROM flatql.database_list ORDER BY seq")
+    )
+    assert.matches(
+      "is already open in this session: a foreign server's",
+      fails(db, "ATTACH '" .. remote .. "' AS r")
+    )
+    db:close()
+    local r = assert(flatql.open(remote))
+    assert.are.same({ "a|3", "b|0" }, all(r, "SELECT * FROM stock ORDER BY sku"))
+    r:close()
+    -- Again, from a handle in memory; and through a database ATTACHed already: that one.
+    local m = assert(flatql.open(":memory:"))
+    assert(
+      m:exec(
+        "CREATE FOREIGN DATA WRAPPER f HANDLER flatql_fdw_handler;"
+          .. "CREATE SERVER wh FOREIGN DATA WRAPPER f OPTIONS (path '"
+          .. remote
+          .. "');"
+          .. "CREATE FOREIGN TABLE stock (sku TEXT, qty INTEGER) SERVER wh;"
+          .. "ATTACH '"
+          .. dir
+          .. "' AS d;"
+          .. "CREATE SERVER here FOREIGN DATA WRAPPER f OPTIONS (path '"
+          .. dir
+          .. "');"
+          .. "CREATE FOREIGN TABLE o (sku TEXT, n INTEGER) SERVER here"
+          .. " OPTIONS (table_name 'orders');"
+      )
+    )
+    assert.are.same({ "3" }, all(m, "SELECT sum(qty) FROM stock"))
+    assert(m:exec("UPDATE o SET n = 7"))
+    assert.are.same({ "a|7" }, all(m, "SELECT * FROM d.orders"))
+    -- A server without a path in an attached database: that database, whose name for
+    -- itself is main.
+    assert(
+      m:exec(
+        "USE d; CREATE FOREIGN DATA WRAPPER f HANDLER flatql_fdw_handler;"
+          .. "CREATE SERVER own FOREIGN DATA WRAPPER f;"
+          .. "CREATE FOREIGN TABLE o2 (sku TEXT, n INTEGER) SERVER own"
+          .. " OPTIONS (table_name 'orders'); USE main"
+      )
+    )
+    assert(m:exec("DELETE FROM d.o2"))
+    assert.are.same({}, all(m, "SELECT * FROM d.orders"))
+    m:close()
+  end)
+
   describe("foreign tables", function()
     local db
     local function log()

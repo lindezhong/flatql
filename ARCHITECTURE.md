@@ -88,7 +88,7 @@ unless the [Status](#status) table says so.
 | SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | SQL/MED | done |
 | Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks; textkit's `lines_fdw` | SQL/MED | done |
 | `file_fdw`: a file in a flatql format read at each scan (`fdw/file_fdw_handler.lua`, storage's `load_fast`), columns by name, read-only | SQL/MED | done |
-| `flatql_fdw` (another flatql database, committed atomically) and `IMPORT FOREIGN SCHEMA` | SQL/MED | not yet |
+| `flatql_fdw` (another flatql database as a hidden attached unit, committed atomically; writes as nested statements on the remote table, `s.only` / `s.capture`) and `IMPORT FOREIGN SCHEMA` (`med.lua`, the handler's `import`) | SQL/MED | done |
 
 ## Overview
 
@@ -918,6 +918,23 @@ it); `CONTROL` calls the savepoint
 hooks, `M.commit` calls `pre_commit` before `dbs.commit` (its failure aborts all) and
 `commit` after. Errors in `commit` and `abort` are warnings.
 
+flatql_fdw (`fdw/flatql_fdw_handler.lua`) has no hooks: its server's database is a unit of
+the session (`Dbs:attach(path, key, true)`: hidden, keyed by the server and its absolute path, in no
+name list, `database_list` or `DETACH`, and named by `Dbs:database` only while
+`dbs.internal` is raised, around the handler's own work), so `commit_all`, the journal and
+savepoints treat it as any attached one. A path that is an open unit's root is that unit
+(`Dbs:attach` refuses a database open already: two units of one directory would commit
+over each other); no path is the server's own database. A scan copies the remote store's
+rows, by the local names, keeping each copy's remote row (a weak table, postgres_fdw's
+ctid); a view or foreign table there is read by a nested SELECT. A write is a statement on
+the remote table run by `executor.nested` (a trigger level deeper, `?` parameters):
+UPDATE and DELETE with `s.only` (the rows to change, mapped through `st.was` when the
+store was read with its CST since, and `trigger.current`; a DELETE of one row takes it out
+in place), INSERT and UPDATE with
+`s.capture` (the rows written, read back). Statement positions (`st.posof`) are kept on
+the store between such statements. `IMPORT FOREIGN SCHEMA` (`med.lua`) runs the texts the
+handler's `import` gives, as `CREATE FOREIGN TABLE`s of the statement's database.
+
 ## CLI
 
 `cli.main(args, env)` (`bin/flatql` calls it with the standard streams; the specs with
@@ -1084,7 +1101,7 @@ no path                                           → its tables unavailable
 | an aggregate (init, step, final; inverse, value) | `realm.lua` | `aggregates/<name>.lua` |
 | a table-valued function (columns, params, rows; check) | `realm.lua` | `table_functions/<name>.lua`: generate_series, json_each, json_tree, extensions' |
 | a collation (compare, key) | `realm.lua` | `collations/<name>.lua` |
-| a foreign-data wrapper's validator (validate) or handler (scan, ...) | `med.lua`, `extension.lua` | `fdw/<name>.lua`: file_fdw_handler, file_fdw_validator, flatql_fdw_validator, extensions' |
+| a foreign-data wrapper's validator (validate) or handler (scan, ...) | `med.lua`, `extension.lua` | `fdw/<name>.lua`: file_fdw_handler, file_fdw_validator, flatql_fdw_handler, flatql_fdw_validator, extensions' |
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |

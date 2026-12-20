@@ -1,0 +1,366 @@
+# flatql_fdw and IMPORT FOREIGN SCHEMA. Every record is flatql's alone.
+
+# flatql_fdw: postgres_fdw without the network, a server another flatql database. Here the
+# server is this database (no path: a loopback, as postgres_fdw's tests use); a server of
+# another directory: spec/med_spec.lua, spec/commit_spec.lua.
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER flatql_fdw HANDLER flatql_fdw_handler VALIDATOR flatql_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE SERVER here FOREIGN DATA WRAPPER flatql_fdw
+
+onlyif flatql
+statement ok
+CREATE TABLE staff (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, salary INTEGER CHECK (salary >= 0), dept TEXT DEFAULT 'ops')
+
+onlyif flatql
+statement ok
+INSERT INTO staff (name, salary) VALUES ('ann', 10), ('bob', 20)
+
+onlyif flatql
+statement ok
+CREATE TABLE audit (what TEXT)
+
+onlyif flatql
+statement ok
+CREATE TRIGGER staff_upd AFTER UPDATE OF salary ON staff BEGIN INSERT INTO audit VALUES (OLD.name || ' ' || OLD.salary || '->' || NEW.salary); END
+
+# Columns by column_name (default their names); generated columns computed here.
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE emp (id INTEGER, who TEXT OPTIONS (column_name 'name'), pay INTEGER OPTIONS (column_name 'salary'), dept TEXT, doubled AS (pay * 2)) SERVER here OPTIONS (table_name 'staff')
+
+onlyif flatql
+query
+SELECT id, who, pay, dept, doubled FROM emp ORDER BY id
+----
+1,'ann',10,'ops',20
+2,'bob',20,'ops',40
+
+# Writes go through the remote table: its triggers, constraints, keys act there.
+onlyif flatql
+statement ok
+UPDATE emp SET pay = pay + 5 WHERE who = 'ann'
+
+onlyif flatql
+query
+SELECT name, salary FROM staff ORDER BY id
+----
+'ann',15
+'bob',20
+
+onlyif flatql
+query
+SELECT what FROM audit
+----
+'ann 10->15'
+
+# The row as stored there: its key from the remote table; its DEFAULT not used (postgres_fdw:
+# a remote default applies only to a column the INSERT leaves out, and this one sends them all).
+onlyif flatql
+query
+INSERT INTO emp (who, pay) VALUES ('cy', 30) RETURNING id, who, dept, doubled
+----
+3,'cy',NULL,60
+
+onlyif flatql
+statement error
+INSERT INTO emp (who, pay) VALUES ('ann', 1)
+----
+UNIQUE constraint failed: staff.name
+
+onlyif flatql
+statement error
+UPDATE emp SET pay = -1 WHERE who = 'bob'
+----
+CHECK constraint failed: salary >= 0
+
+# A statement that fails there is undone everywhere: one transaction, atomic.
+onlyif flatql
+statement error
+UPDATE emp SET pay = pay - 25
+----
+CHECK constraint failed: salary >= 0
+
+onlyif flatql
+query
+SELECT name, salary FROM staff ORDER BY id
+----
+'ann',15
+'bob',20
+'cy',30
+
+onlyif flatql
+statement ok
+DELETE FROM emp WHERE pay > 25
+
+onlyif flatql
+query
+SELECT count(*) FROM staff
+----
+2
+
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+UPDATE emp SET dept = 'r&d'
+
+onlyif flatql
+query
+SELECT DISTINCT dept FROM staff
+----
+'r&d'
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+query
+SELECT DISTINCT dept FROM staff
+----
+'ops'
+
+# updatable (postgres_fdw's): the table's, else the server's.
+# A row deleted there and the delete undone: back in its place, found by its key.
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+DELETE FROM emp WHERE who = 'ann'
+
+onlyif flatql
+query
+SELECT name FROM staff
+----
+'bob'
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+query
+SELECT name FROM staff
+----
+'ann'
+'bob'
+
+onlyif flatql
+query
+SELECT name FROM staff WHERE id = 1
+----
+'ann'
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE staff_ro (id INTEGER, name TEXT) SERVER here OPTIONS (table_name 'staff', updatable 'false')
+
+onlyif flatql
+statement error
+DELETE FROM staff_ro
+----
+cannot delete from foreign table "staff_ro"
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE loop (a) SERVER here
+
+# Errors: the remote table, its columns, a server's database.
+onlyif flatql
+statement error
+SELECT * FROM loop
+----
+foreign table "loop" refers to itself
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE absent (a) SERVER here OPTIONS (table_name 'missing')
+
+onlyif flatql
+statement error
+SELECT * FROM absent
+----
+relation "main.missing" does not exist on foreign server "here"
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE badcol (id INTEGER, zz TEXT) SERVER here OPTIONS (table_name 'staff')
+
+onlyif flatql
+statement error
+SELECT * FROM badcol
+----
+column "zz" of relation "main.staff" does not exist on foreign server "here"
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE elsewhere (a) SERVER here OPTIONS (schema_name 'nowhere', table_name 'staff')
+
+onlyif flatql
+statement error
+SELECT * FROM elsewhere
+----
+schema "nowhere" is not present on foreign server "here"
+
+onlyif flatql
+statement ok
+CREATE VIEW rich AS SELECT name, salary FROM staff WHERE salary > 12
+
+# A view there: read by its query; its rows are no table's, so not updated.
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE rich_f (name TEXT, salary INTEGER) SERVER here OPTIONS (table_name 'rich')
+
+onlyif flatql
+query
+SELECT * FROM rich_f ORDER BY name
+----
+'ann',15
+'bob',20
+
+onlyif flatql
+statement error
+UPDATE rich_f SET salary = 0
+----
+cannot update foreign table "rich_f": main.rich on server "here" is not a table
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM emp
+----
+1,0,0,'SCAN emp FOREIGN TABLE (Remote Table: main.staff)'
+
+# IMPORT FOREIGN SCHEMA (postgresImportForeignSchema): a CREATE FOREIGN TABLE per table and
+# view, with column_name, schema_name and table_name; LIMIT TO and EXCEPT; its options.
+onlyif flatql
+statement ok
+CREATE DATABASE imported
+
+onlyif flatql
+statement ok
+IMPORT FOREIGN SCHEMA main LIMIT TO (staff, rich) FROM SERVER here INTO imported
+
+onlyif flatql
+query
+SELECT name, type, server, ftoptions FROM flatql.tables WHERE schema = 'imported' ORDER BY name
+----
+'rich','foreign','here','{"schema_name": "main", "table_name": "rich"}'
+'staff','foreign','here','{"schema_name": "main", "table_name": "staff"}'
+
+onlyif flatql
+query
+SELECT name, type, "notnull", dflt_value, fdw_options FROM flatql.columns WHERE schema = 'imported' AND tbl_name = 'staff' ORDER BY cid
+----
+'id','INTEGER',false,NULL,'{"column_name": "id"}'
+'name','TEXT',true,NULL,'{"column_name": "name"}'
+'salary','INTEGER',false,NULL,'{"column_name": "salary"}'
+'dept','TEXT',false,NULL,'{"column_name": "dept"}'
+
+onlyif flatql
+query
+SELECT name, salary FROM imported.staff ORDER BY name
+----
+'ann',15
+'bob',20
+
+onlyif flatql
+statement ok
+IMPORT FOREIGN SCHEMA main EXCEPT (staff, rich, emp, staff_ro, loop, absent, badcol, elsewhere, rich_f) FROM SERVER here INTO imported OPTIONS (import_default 'true', import_not_null 'false')
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables WHERE schema = 'imported' ORDER BY name
+----
+'audit'
+'rich'
+'staff'
+
+onlyif flatql
+statement ok
+CREATE DATABASE imported2
+
+onlyif flatql
+statement ok
+IMPORT FOREIGN SCHEMA main LIMIT TO (STAFF) FROM SERVER here INTO imported2 OPTIONS (import_default 'true', import_not_null 'false')
+
+onlyif flatql
+query
+SELECT name, "notnull", dflt_value FROM flatql.columns WHERE schema = 'imported2' ORDER BY cid
+----
+'id',false,NULL
+'name',false,NULL
+'salary',false,NULL
+'dept',false,'''ops'''
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main LIMIT TO (staff) FROM SERVER here INTO imported
+----
+table staff already exists
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main FROM SERVER here INTO nowhere
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA nowhere FROM SERVER here INTO imported
+----
+schema "nowhere" is not present on foreign server "here"
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main FROM SERVER here INTO imported OPTIONS (import_stats 'true')
+----
+invalid option "import_stats"
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main FROM SERVER nosuch INTO imported
+----
+server "nosuch" does not exist
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER nohandler
+
+onlyif flatql
+statement ok
+CREATE SERVER nh FOREIGN DATA WRAPPER nohandler
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main FROM SERVER nh INTO imported
+----
+foreign-data wrapper "nohandler" has no handler
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER files HANDLER file_fdw_handler
+
+onlyif flatql
+statement ok
+CREATE SERVER fs FOREIGN DATA WRAPPER files
+
+onlyif flatql
+statement error
+IMPORT FOREIGN SCHEMA main FROM SERVER fs INTO imported
+----
+foreign-data wrapper "files" does not support IMPORT FOREIGN SCHEMA
+
+# A loopback opens nothing: no database more.
+onlyif flatql
+query
+SELECT count(*) FROM flatql.database_list WHERE name LIKE '.%'
+----
+0

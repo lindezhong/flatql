@@ -854,26 +854,21 @@ local function read_file(d, dir, name)
   return text, path
 end
 
----A foreign table's handler and the context its functions get; raises PG's error when
----its wrapper has none.
+---A server's handler and the context its functions get (a foreign table's adds its own:
+---M.handler); raises PG's error when its wrapper has none.
 ---@param session table
----@param schema string the table's database (as the session names it)
----@param def table
+---@param schema string the database (as the session names it) whose server it is
+---@param server string
 ---@return table handler, table ctx
-function M.handler(session, schema, def)
+function M.server_handler(session, schema, server)
   local d, sc = session.dbs:unit_of(schema)
-  local srv = server_of(d, def.foreign.server)
+  local srv = server_of(d, server)
   local w = wrapper_of(d, srv[2])
   if w[2] == NULL or w[2] == nil then
     E.raise("ERROR", 'foreign-data wrapper "%s" has no handler', w[1])
   end
   local h = fdw_module(d.realm, tostring(w[2]), "handler")
   local um = M.user_mapping(d, srv[1])
-  local columns, names = {}, {}
-  for i, c in ipairs(def.columns) do
-    columns[i] = { name = c.name, type = c.type, options = M.map(c.fdw_options or {}) }
-    names[i] = c.name
-  end
   -- The table's database's directory: a subdirectory database's own, temp's main's (nil in
   -- memory).
   local info = d.dirs and (d.dirs[sc] or (sc == "temp" and d.dirs.main))
@@ -888,16 +883,34 @@ function M.handler(session, schema, def)
     wrapper = w[1],
     server = srv[1],
     schema = schema,
-    table = def.name,
-    columns = columns,
-    names = names,
     options = {
       wrapper = M.map(M.decode(w[4])),
       server = M.map(M.decode(srv[5])),
       user_mapping = um and M.map(M.decode(um[3])) or nil,
-      table = M.map(def.foreign.options),
     },
+    -- For the built-in flatql_fdw only: the session, the unit the server belongs to.
+    _session = session,
+    _unit = d,
   }
+  return h, ctx
+end
+
+---A foreign table's handler and the context its functions get; raises PG's error when
+---its wrapper has none.
+---@param session table
+---@param schema string the table's database (as the session names it)
+---@param def table
+---@return table handler, table ctx
+function M.handler(session, schema, def)
+  local h, ctx = M.server_handler(session, schema, def.foreign.server)
+  local columns, names = {}, {}
+  for i, c in ipairs(def.columns) do
+    columns[i] = { name = c.name, type = c.type, options = M.map(c.fdw_options or {}) }
+    names[i] = c.name
+  end
+  ctx.table, ctx.columns, ctx.names = def.name, columns, names
+  ctx._def = def
+  ctx.options.table = M.map(def.foreign.options)
   return h, ctx
 end
 
@@ -1171,8 +1184,9 @@ end
 ---@param def table
 ---@param op string insert, update or delete
 function M.writable(session, schema, def, op)
-  local h = M.handler(session, schema, def)
-  if type(h[op]) ~= "function" then
+  local h, ctx = M.handler(session, schema, def)
+  -- PostgreSQL's IsForeignRelUpdatable: what the wrapper has, and says (updatable).
+  if type(h[op]) ~= "function" or (h.updatable and not call(h, ctx.wrapper, "updatable", ctx)) then
     E.raise("ERROR", CANNOT[op], def.name)
   end
 end
@@ -1278,7 +1292,66 @@ function M.drop_tables(session, s)
   return 0
 end
 
+-- IMPORT FOREIGN SCHEMA (foreigncmds.c ImportForeignSchema): the wrapper's import gives
+-- CREATE FOREIGN TABLE texts, run here into the local database, the tables LIMIT TO or
+-- EXCEPT leaves out skipped (foreign.c IsImportableForeignTable; flatql's names, case
+-- ignored).
+local function import_schema(session, s)
+  local into = session.dbs:database(s.into)
+  if not into then
+    E.raise("ERROR", 'schema "%s" does not exist', s.into)
+  end
+  local h, ctx = M.server_handler(session, into, s.server)
+  if type(h.import) ~= "function" then
+    E.raise(
+      "ERROR",
+      'foreign-data wrapper "%s" does not support IMPORT FOREIGN SCHEMA',
+      ctx.wrapper
+    )
+  end
+  local wanted
+  if s.list_type then
+    wanted = {}
+    for _, t in ipairs(s.tables) do
+      wanted[lower(t)] = true -- names are flatql's: case ignored
+    end
+  end
+  local cmds = call(h, ctx.wrapper, "import", ctx, {
+    remote_schema = s.remote,
+    options = M.map(apply({}, s.options)),
+    list_type = s.list_type,
+    tables = s.tables,
+  })
+  local parser = require("flatql.parser")
+  for _, cmd in ipairs(cmds or {}) do
+    local ok, list = pcall(parser.parse, cmd)
+    if not ok then
+      rethrow(ctx.wrapper, list)
+    end
+    for _, st in ipairs(list) do
+      if st.kind ~= "create_table" or not st.foreign then
+        E.raise(
+          "ERROR",
+          'foreign-data wrapper "%s" returned incorrect statement type %s',
+          ctx.wrapper,
+          tostring(st.kind)
+        )
+      end
+      local listed = wanted and wanted[lower(st.name)]
+      if
+        not wanted
+        or (s.list_type == "limit" and listed)
+        or (s.list_type == "except" and not listed)
+      then
+        st.schema = into ~= "main" and into or nil
+        M.create_table(session, st)
+      end
+    end
+  end
+end
+
 local RUN = {
+  import_foreign_schema = import_schema,
   create_fdw = create_fdw,
   alter_fdw = alter_fdw,
   drop_fdw = drop_fdw,
@@ -1291,6 +1364,10 @@ local RUN = {
   drop_foreign_table = M.drop_tables,
 }
 M.KINDS = RUN
+
+---Set by the executor: run a parsed CREATE FOREIGN TABLE (IMPORT FOREIGN SCHEMA's).
+---@type fun(session: table, s: table)
+M.create_table = nil
 
 ---Run a statement of SQL/MED's catalog.
 ---@param session table

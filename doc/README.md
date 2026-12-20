@@ -10,7 +10,7 @@ with the phase that brings it (see [ARCHITECTURE.md](../ARCHITECTURE.md#status))
 | [Databases](databases.md) | directories, single files and `:memory:`; databases in subdirectories, `USE`, `temp`; `ATTACH`, `CREATE DATABASE` | 1, 2 |
 | [Tables and files](tables-and-files.md) | JSON (JSONC), CSV and YAML tables; how files are read and written back; `USING` and `WITH` | 1 |
 | [Schema and types](schema-and-types.md) | declared and inferred types, STRICT rules, booleans, numbers; adopting existing files | 1 |
-| [SQL](sql.md) | the statements and expressions supported, `EXPLAIN QUERY PLAN`, SQL/MED's foreign-data wrappers, servers, user mappings, foreign tables and file_fdw, and where flatql differs from SQLite | 1, 2, 3, 0.9.0, SQL/MED |
+| [SQL](sql.md) | the statements and expressions supported, `EXPLAIN QUERY PLAN`, SQL/MED's foreign-data wrappers, servers, user mappings, foreign tables, `IMPORT FOREIGN SCHEMA`, file_fdw and flatql_fdw, and where flatql differs from SQLite | 1, 2, 3, 0.9.0, SQL/MED |
 | [Functions](functions.md) | the built-in scalar, math and aggregate functions | 1, 0.8.0, 0.9.0 |
 | [Transactions and concurrency](transactions-and-concurrency.md) | commits, isolation levels, `busy_timeout`, read-only handles, errors | 1, 2 |
 | [Lua API](lua-api.md) | `flatql.open` and its options, `exec`, `rows`, `transaction`, values, errors | 1 |

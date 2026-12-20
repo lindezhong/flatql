@@ -97,6 +97,18 @@ does not undo an `ATTACH`, a name in use (`main`, `temp`, any database) cannot b
 again, and a handle attaches 10 databases at most. Attached databases are not part of
 the handle's own metadata: `flatql.database_list` shows them with `origin = 'attach'`.
 
+A database ATTACHed cannot be ATTACHed again under another name, nor `main` under any:
+`database path is already open in this session`. Two handles of one database in a
+session would each commit over the other's files.
+
+The standard's way to another database is SQL/MED: a [flatql_fdw](sql.md#flatql_fdw)
+server names it once, in the database's own catalog, and foreign tables map its tables,
+by name, to tables of this one. Choose ATTACH for a database a session uses for a while
+by its own names; flatql_fdw for one this database always reaches, whatever opens it,
+under names of its own (`IMPORT FOREIGN SCHEMA` maps all its tables at once). Either
+commits with the handle's databases atomically; a flatql_fdw server's database is
+opened when a statement first uses it and is in no list of the session's databases.
+
 ## Declared and inferred tables
 
 A table recorded in the metadata (by `CREATE TABLE`) has declared types and constraints:

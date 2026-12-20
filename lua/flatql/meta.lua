@@ -112,7 +112,9 @@ local function databases(dbs)
     out[#out + 1] = n
   end
   for _, a in ipairs(dbs.attached) do
-    out[#out + 1] = a.key
+    if not a.hidden then -- a foreign server's (flatql_fdw) is not listed
+      out[#out + 1] = a.key
+    end
   end
   return out
 end

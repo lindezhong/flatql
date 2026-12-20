@@ -95,6 +95,8 @@ CREATE FOREIGN TABLE [IF NOT EXISTS] [db.]name (
 ALTER FOREIGN TABLE [IF EXISTS] [db.]name OPTIONS (...) | ALTER [COLUMN] c OPTIONS (...)
   | RENAME TO n | RENAME [COLUMN] c TO n | ADD [COLUMN] ... | DROP [COLUMN] c | ...
 DROP FOREIGN TABLE [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+IMPORT FOREIGN SCHEMA remote [LIMIT TO (t, ...) | EXCEPT (t, ...)] FROM SERVER s INTO db
+  [OPTIONS (...)]
 
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]
@@ -993,7 +995,7 @@ says how a user reaches a server. flatql has PostgreSQL's statements and meaning
 (`commands/foreigncmds.c`); SQLite's virtual tables are its own extension, not taken.
 
 ```sql
-CREATE FOREIGN DATA WRAPPER flatql_fdw VALIDATOR flatql_fdw_validator;
+CREATE FOREIGN DATA WRAPPER flatql_fdw HANDLER flatql_fdw_handler VALIDATOR flatql_fdw_validator;
 CREATE SERVER archive FOREIGN DATA WRAPPER flatql_fdw OPTIONS (path '../archive');
 CREATE USER MAPPING FOR PUBLIC SERVER archive;
 ALTER SERVER archive OPTIONS (ADD updatable 'false');
@@ -1002,10 +1004,10 @@ SELECT * FROM flatql.foreign_servers;
 
 - A wrapper names its handler (what reads and writes the source) and its validator (what
   checks options): Lua modules of the kind `fdw`, built in or an
-  [extension's](extensions.md). flatql has `file_fdw_handler` and the validators
-  `file_fdw_validator` and `flatql_fdw_validator` built in; without a validator any
-  option is taken. A name that
-  is no such module is PostgreSQL's `function h() does not exist`.
+  [extension's](extensions.md). flatql has `file_fdw_handler`, `file_fdw_validator`,
+  `flatql_fdw_handler` and `flatql_fdw_validator` built in; without a validator any
+  option is taken. A name that is no such module is PostgreSQL's `function h() does not
+  exist`.
 - `OPTIONS (name 'value', ...)`: values are strings, names identifiers (folded to lower
   case unless quoted), kept in their order. In `ALTER`, each is `ADD` (the default), `SET`
   or `DROP name`: `option "x" provided more than once`, `option "x" not found`. A
@@ -1019,8 +1021,8 @@ SELECT * FROM flatql.foreign_servers;
   | file_fdw | none | `filename`, `format`, the format's own (csv's `delimiter`) | none |
   | flatql_fdw | `path`, `updatable` | `schema_name`, `table_name`, `updatable` | `column_name` |
 
-  User mappings take none with either. [file_fdw](#file_fdw) reads files; flatql_fdw's
-  handler is not done yet.
+  User mappings take none with either. [file_fdw](#file_fdw) reads files,
+  [flatql_fdw](#flatql_fdw) another flatql database.
 - They belong to the database (as extensions do) and are kept in its `.flatql/`
   ([foreign_data_wrappers, foreign_servers, user_mappings](metadata.md)); a transaction
   undoes them. These statements are the only way to write those tables.
@@ -1089,7 +1091,80 @@ INSERT INTO chores (task, minutes) VALUES ('bins', 30) RETURNING *;
   [`table_list`](metadata.md#computed) lists it with type `foreign`; the command line's
   `.schema` prints its `CREATE FOREIGN TABLE`. `EXPLAIN QUERY PLAN` shows `SCAN t FOREIGN
   TABLE`, with what the wrapper says in parentheses.
-- Not taken: `INHERITS`, `LIKE`, `PARTITION OF`, `IMPORT FOREIGN SCHEMA` (not yet).
+- Not taken: `INHERITS`, `LIKE`, `PARTITION OF`.
+
+### IMPORT FOREIGN SCHEMA
+
+`IMPORT FOREIGN SCHEMA remote FROM SERVER s INTO db` asks the server's wrapper for the
+tables of its schema `remote` and creates a foreign table in `db` for each, as PostgreSQL
+does (`foreigncmds.c` `ImportForeignSchema`): the wrapper writes `CREATE FOREIGN TABLE`
+statements, flatql runs them. `LIMIT TO (t, ...)` keeps those tables only, `EXCEPT (t,
+...)` leaves them out; names are compared with case ignored, as flatql's names are
+(PostgreSQL compares them exactly).
+
+```sql
+IMPORT FOREIGN SCHEMA main LIMIT TO (stock, moves) FROM SERVER warehouse INTO main
+  OPTIONS (import_default 'true');
+```
+
+- One already there fails the statement, which creates none (`table stock already
+  exists`). A missing `db` is `schema "x" does not exist`; a wrapper without `import`
+  (file_fdw's) `foreign-data wrapper "w" does not support IMPORT FOREIGN SCHEMA`.
+- `OPTIONS` are the wrapper's: [flatql_fdw](#flatql_fdw)'s are postgres_fdw's.
+
+### flatql_fdw
+
+PostgreSQL's postgres_fdw (`contrib/postgres_fdw`) without the network: a server is
+another flatql database, its tables the foreign tables'. Reads see its rows, writes are
+statements on its tables (their constraints, indexes, triggers and foreign keys act there,
+as a remote PostgreSQL's do), and its database commits with this one, atomically
+(example/foreign/flatql_fdw.sql).
+
+```sql
+CREATE FOREIGN DATA WRAPPER flatql_fdw HANDLER flatql_fdw_handler VALIDATOR flatql_fdw_validator;
+CREATE SERVER warehouse FOREIGN DATA WRAPPER flatql_fdw OPTIONS (path '../warehouse');
+CREATE FOREIGN TABLE stock (sku TEXT, qty INTEGER) SERVER warehouse;
+IMPORT FOREIGN SCHEMA main EXCEPT (stock) FROM SERVER warehouse INTO main;
+```
+
+- The server's `path` is a database: a directory or a file, as `flatql.open` takes;
+  relative to the directory of the server's database (in memory, the working directory).
+  Without one, the server is its own database (postgres_fdw's loopback). It is opened at
+  the first statement that uses it, and stays open with the handle: a database of the
+  session that SQL does not name (not in `database_list`, not to be `DETACH`ed, not to be
+  `ATTACH`ed again: `database ... is already open in this session`). A database the
+  session has open already, `main` or an attached one, is that one: a session opens one
+  database once. A path within one, or holding one, is refused.
+- A foreign table's `schema_name` (default: the name of its own database, as the server
+  names it: `main` for one in `main`, or in an attached database whose server has no
+  path) and `table_name` (default: its name) name the remote table, or view; a
+  column's `column_name` (default: its name) the remote column. A database opened by path
+  has only `main` (`schema "x" is not present on foreign server "s"`); a server without a
+  path has this session's databases. A missing table or column fails the statement that
+  uses it: `relation "main.t" does not exist on foreign server "s"`, `column "c" of
+  relation "main.t" does not exist on foreign server "s"`; a table that is itself is
+  `foreign table "t" refers to itself`.
+- Writes: `INSERT` sends every column but those generated here (postgres_fdw does): a
+  remote `DEFAULT` applies to none, declare it here too. `UPDATE` sets the columns whose
+  values change; `RETURNING` and `AFTER` triggers see the row as stored there, its
+  triggers' changes included. A view, or a foreign table, there is read by a query, and
+  not written: `cannot update foreign table "t": main.v on server "s" is not a table`.
+- `updatable 'false'`, a server's or a table's (the table's wins), makes them read-only
+  (`cannot insert into foreign table "t"`).
+- One transaction: a failure there undoes the statement here, `ROLLBACK` and savepoints
+  undo both, and the commit writes both databases' files under one
+  [super-journal](transactions-and-concurrency.md#several-databases), a crash leaving both or
+  neither.
+- `IMPORT FOREIGN SCHEMA` creates a foreign table for each table and view of the remote
+  schema (and each file of a format there), with `column_name`, `schema_name` and
+  `table_name`, and its columns' types. postgres_fdw's options: `import_collate`
+  (`COLLATE`, default true), `import_default` (`DEFAULT`, default false),
+  `import_generated` (generated columns, default true), `import_not_null` (`NOT NULL`,
+  default true); another is `invalid option "x"`. Keys and `CHECK`s are not imported, as
+  in PostgreSQL.
+- `EXPLAIN QUERY PLAN` shows `SCAN t FOREIGN TABLE (Remote Table: main.t)`. `WHERE` is not
+  sent there: every row of the remote table is read
+  ([costs](performance-and-limits.md#foreign-tables)).
 
 ### file_fdw
 
@@ -1186,8 +1261,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
-recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). Of SQL/MED,
-`IMPORT FOREIGN SCHEMA` and flatql_fdw's handler are not done yet.
+recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
 `WITHIN GROUP` is taken by the [percentile
 aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
 aggregate`).

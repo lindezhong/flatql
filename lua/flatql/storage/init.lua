@@ -487,6 +487,12 @@ function M.materialize(store, text, opts)
   end
   local full = M.load(text, store.fmt, opts)
   local rows = store.rows
+  -- Each old row's new one, for who holds old ones (flatql_fdw's scans: executor only).
+  local was = setmetatable({}, { __mode = "k" })
+  for i, r in ipairs(rows) do
+    was[r] = full.rows[i]
+  end
+  store.was = was
   for i = #rows, 1, -1 do
     rows[i] = nil
   end

@@ -174,7 +174,7 @@ Read-only, made when queried, never stored.
 
 | Column | |
 |---|---|
-| `seq`, `name` | main 0, temp 1, flatql 2, the subdirectories by name, then the attached databases in the order attached |
+| `seq`, `name` | main 0, temp 1, flatql 2, the subdirectories by name, then the attached databases in the order attached (not a [flatql_fdw](sql.md#flatql_fdw) server's: SQL does not name it) |
 | `file` | the absolute path; `''` in memory |
 | `kind` | `dir`, `file`, `memory` or `temp` |
 | `origin` | `main`; `subdir` (a subdirectory), `create` (recorded in `flatql.databases`), `attach` (`ATTACH`); `builtin` |

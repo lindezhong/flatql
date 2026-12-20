@@ -102,10 +102,10 @@ the database is all before the upgrade or all after it, backups included.
 ### Several databases
 
 A transaction may write to `main`, its subdirectories and attached databases (`ATTACH`,
-see [Databases](databases.md#attaching-another-database)). A directory and its
-subdirectories are one unit, with one journal; each attached database is a unit of its
-own. A commit to several units is still all or nothing, as SQLite's with its
-super-journal:
+see [Databases](databases.md#attaching-another-database)), and the databases of
+[flatql_fdw](sql.md#flatql_fdw) servers. A directory and its subdirectories are one unit,
+with one journal; each attached database, and each server's, is a unit of its own. A
+commit to several units is still all or nothing, as SQLite's with its super-journal:
 
 1. each unit does steps 1 and 2, its journal naming the super-journal by its absolute
    path (on Windows, each also moves its files aside);

@@ -334,6 +334,83 @@ for _, backend in ipairs(backends) do
       )
     end
 
+    -- flatql_fdw (SQL/MED): a server's database is one more unit of the commit. Its path is
+    -- in the catalog: the remote directory is the same each run, put back as it was.
+    it("commits a flatql_fdw server's database with the rest, wherever it crashes", function()
+      local a, b = newdir(), newdir()
+      setup(a)
+      write(p(b, "notes.json"), '[\n  {"id": 1, "t": "x"}\n]\n')
+      mkdir(p(b, ".flatql"))
+      do
+        local db = assert(flatql.open(a, { fs = base }))
+        assert(
+          db:exec(
+            "CREATE FOREIGN DATA WRAPPER f HANDLER flatql_fdw_handler;"
+              .. "CREATE SERVER s FOREIGN DATA WRAPPER f OPTIONS (path '"
+              .. b
+              .. "');"
+              .. "CREATE FOREIGN TABLE rnotes (id INTEGER, t TEXT) SERVER s"
+              .. " OPTIONS (table_name 'notes')"
+          )
+        )
+        db:close()
+      end
+      local function reset(dir, snap)
+        restore(dir, snap)
+        for t, text in pairs(snap) do
+          if not text then
+            os.remove(p(dir, t))
+          end
+        end
+      end
+      local function change3(h)
+        h:transaction(function()
+          assert(h:exec("UPDATE notes SET t = 'A' WHERE id = 1"))
+          assert(h:exec("INSERT INTO rnotes VALUES (2, 'y')"))
+          assert(h:exec("UPDATE rnotes SET t = 'X' WHERE id = 1"))
+        end)
+      end
+      local before_a, before_b = snapshot(a), snapshot(b)
+      local counter = crashing(base, math.huge)
+      change3(assert(flatql.open(a, { fs = counter })))
+      local after_a, after_b = snapshot(a), snapshot(b)
+      assert.is_false(same(before_a, after_a))
+      assert.is_false(same(before_b, after_b))
+      assert.are.same({}, leftovers(b))
+      local n = counter.changes()
+      local seen = { before = 0, after = 0 }
+      for k = 1, n do
+        local da = newdir()
+        restore(da, before_a)
+        reset(b, before_b)
+        local h = assert(flatql.open(da, { fs = crashing(base, k) }))
+        local err = fails(function()
+          change3(h)
+        end)
+        assert(err == CRASH or type(err) == "table", tostring(err))
+        local first, second = da, b
+        if k % 2 == 0 then
+          first, second = b, da
+        end
+        local r1, e1 = reopen(first)
+        assert(r1, e1 and e1.message)
+        local r2, e2 = reopen(second)
+        assert(r2, e2 and e2.message)
+        local now_a, now_b = snapshot(da), snapshot(b)
+        if same(now_a, before_a) then
+          assert(same(now_b, before_b), "only one unit committed after change " .. k)
+          seen.before = seen.before + 1
+        else
+          assert.are.same(after_a, now_a, "crash after change " .. k)
+          assert.are.same(after_b, now_b, "crash after change " .. k)
+          seen.after = seen.after + 1
+        end
+        assert.are.same({}, leftovers(da), "crash after change " .. k)
+        assert.are.same({}, leftovers(b), "crash after change " .. k)
+      end
+      assert(seen.before > 0 and seen.after > 0)
+    end)
+
     it("undoes every unit of a commit when one unit's 4a fails", function()
       local a, b = newdir(), newdir()
       setup(a)

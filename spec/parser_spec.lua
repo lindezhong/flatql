@@ -103,6 +103,8 @@ describe("parser", function()
         "ALTER FOREIGN TABLE IF EXISTS t OPTIONS (ADD x 'y', DROP z); ALTER FOREIGN TABLE t ALTER COLUMN a OPTIONS (SET column_name 'b')",
         "ALTER FOREIGN TABLE t ADD COLUMN d TEXT OPTIONS (column_name 'D'); ALTER TABLE t OPTIONS (x 'y')",
         "DROP FOREIGN TABLE IF EXISTS t, s.u CASCADE",
+        'IMPORT FOREIGN SCHEMA main FROM SERVER s INTO local; IMPORT FOREIGN SCHEMA "Remote" LIMIT TO (a, "B") FROM SERVER s INTO main OPTIONS (import_default \'true\')',
+        "IMPORT FOREIGN SCHEMA r EXCEPT (x) FROM SERVER s INTO l",
         "EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1",
         "EXPLAIN QUERY PLAN WITH c AS (SELECT 1) DELETE FROM t WHERE a IN c",
         "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
@@ -201,6 +203,19 @@ describe("parser", function()
       err("SELECT 1 LIMIT 1 EXCEPT SELECT 2")
     )
     assert.are.equal('SYNTAX 1:12 near "ORDER": syntax error', err("VALUES (2) ORDER BY 1"))
+    -- IMPORT FOREIGN SCHEMA: the server and the local schema are required (gram.y).
+    assert.are.equal(
+      'SYNTAX 1:30 near "s": syntax error',
+      err("IMPORT FOREIGN SCHEMA r FROM s INTO l")
+    )
+    assert.are.equal(
+      "SYNTAX 1:43 incomplete input",
+      err("IMPORT FOREIGN SCHEMA r FROM SERVER s INTO")
+    )
+    assert.are.equal(
+      'SYNTAX 1:35 near ")": syntax error',
+      err("IMPORT FOREIGN SCHEMA r LIMIT TO () FROM SERVER s INTO l")
+    )
     assert.are.equal(
       "ERROR 1:26 too many grouping sets present (maximum 4096)",
       err("SELECT 1 FROM t GROUP BY CUBE (a, b, c, d, e, f, g, h, i, j, k, l, m)")
