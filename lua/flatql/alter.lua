@@ -472,6 +472,7 @@ local function rename_table(session, s)
   elseif require("flatql.sequence").exists(session, schema, new) then
     E.raise("ERROR", 'relation "%s" already exists', new) -- a sequence's
   end
+  require("flatql.domain").refuse_name(session, schema, new)
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be renamed")
   end
@@ -641,6 +642,7 @@ local function med_options(d, def, c)
   return med.encode(list)
 end
 
+-- Whether a DEFAULT is written as it is (a value), else in parentheses (domain.lua too).
 local function plain_default(e)
   if e.kind == "literal" then
     return not (e.bare and CURRENT[lower(tostring(e.value))])
@@ -810,6 +812,18 @@ local function add_column(session, s)
       elseif col.xtype and col.xtype.input then
         value = col.xtype.input(value) -- a data type's canonical value (design 16.10)
       end
+    end
+    local dom = ndef.columns[cid + 1].domain
+    if dom and #rows > 0 and not seqrow then
+      -- Of a domain: its DEFAULT the rows take must be constant, and pass its constraints
+      -- (PostgreSQL rewrites the table, checking each row).
+      if not c.default and dom.default then
+        local e = parser.parse("SELECT " .. dom.default)[1].columns[1].expr
+        if not plain_default(e) then -- as a column's own (above)
+          E.raise("ERROR", "Cannot add a column with non-constant default")
+        end
+      end
+      require("flatql.domain").check(session, dom, value)
     end
     local map = identity(def)
     map[cid + 1] = false
@@ -1339,6 +1353,8 @@ local ACTIONS = {
   drop_default = column_default,
   set_type = set_type,
 }
+
+M.plain_default = plain_default
 
 ---Run an ALTER TABLE statement; returns its changes (0).
 ---@param session table

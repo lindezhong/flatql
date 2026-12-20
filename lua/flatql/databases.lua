@@ -627,6 +627,37 @@ function M.validate(self, sql)
     end
     seqids[row[3]], seqids[row[13]] = true, true
   end
+  -- Domains: a name of their database's no other has, a base type; constraints of a
+  -- domain there, a CHECK's text, at most one NOT NULL.
+  local domains = {}
+  for _, row in ipairs(r.domains) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("domains", row, "a domain needs its schema, name and type")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if domains[key] then
+      fail("domains", row, "domain %s is there twice", row[2])
+    end
+    domains[key] = {}
+  end
+  for _, row in ipairs(r.domain_constraints) do
+    local dom = type(row[1]) == "string"
+      and type(row[2]) == "string"
+      and domains[row[1] .. "\0" .. catalog.lower(row[2])]
+    if not dom or type(row[3]) ~= "string" then
+      fail("domain_constraints", row, "a constraint needs its name and a domain of its schema")
+    elseif row[4] == "n" then
+      if dom.n then
+        fail("domain_constraints", row, "domain %s has two NOT NULL constraints", row[2])
+      end
+      dom.n = true
+    elseif row[4] ~= "c" or type(row[5]) ~= "string" then
+      fail("domain_constraints", row, "constraint %s is of type n, or c with its sql", row[3])
+    end
+    if type(row[6]) ~= "boolean" then
+      fail("domain_constraints", row, "the validated of %s is true or false", row[3])
+    end
+  end
   -- Comments: of an object that has a name (a table's own: objname NULL), of a table; a
   -- server's, a wrapper's without schema or table. One of an object there is not is kept
   -- (0.11.0 and earlier drop a table without its comments), and dropped when an object of
@@ -636,6 +667,7 @@ function M.validate(self, sql)
     view = "own",
     ["foreign table"] = "own",
     sequence = "own",
+    domain = "own",
     column = "part",
     index = "part",
     trigger = "part",

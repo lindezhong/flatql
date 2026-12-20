@@ -98,6 +98,13 @@ local function sequence_comment(session, s, text)
   return found.d.catalog:set_comment(found.sc, name, "sequence", nil, text)
 end
 
+-- A domain's (domain.lua): tbl_name its name, as a sequence's.
+local function domain_comment(session, s, text)
+  local found = assert(require("flatql.domain").find(session, s.schema, s.name))
+  writable(session, found.schema)
+  return found.d.catalog:set_comment(found.sc, tostring(found.row[2]), "domain", nil, text)
+end
+
 -- A server's or a wrapper's, in the current database's unit (med.lua's objects).
 local function med_comment(session, s, text)
   local med = require("flatql.med")
@@ -137,6 +144,8 @@ function M.run(session, s)
     undo = med_comment(session, s, text)
   elseif ot == "sequence" then
     undo = sequence_comment(session, s, text)
+  elseif ot == "domain" then
+    undo = domain_comment(session, s, text)
   else
     undo = relation(session, s, text)
   end
@@ -149,6 +158,7 @@ end
 local CATALOGS = {
   pg_class = { "table", "view", "foreign table", "index", "sequence" },
   pg_trigger = { "trigger" },
+  pg_type = { "domain" },
   pg_foreign_server = { "server" },
   pg_foreign_data_wrapper = { "foreign data wrapper" },
 }
@@ -201,6 +211,10 @@ function M.object(session, text, cat)
   if kinds[1] == "server" or kinds[1] == "foreign data wrapper" then
     local d = dbs:unit_of(dbs.current)
     return d.catalog:comment(nil, nil, kinds[1], text)
+  elseif kinds[1] == "domain" then
+    local schema, name = split(session, text)
+    local found = require("flatql.domain").find(session, schema, name, false)
+    return found and found.d.catalog:comment(found.sc, tostring(found.row[2]), "domain") or nil
   end
   if kinds[1] == "table" then
     local found, is = relation_comment(session, text)

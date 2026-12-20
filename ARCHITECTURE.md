@@ -100,6 +100,7 @@ unless the [Status](#status) table says so.
 | `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
 | Sequences (`sequence.lua`, PostgreSQL's sequence.c): definitions in `flatql.sequences`, in the transaction; values in `.flatql/sequence_values.json`, each change a one-file `commit.commit` that keeps the transaction's lock (`fs.downgrade`); `ALTER SEQUENCE` options a new entry (`seqvalue`), as PostgreSQL's new relfilenode; `flatql.sequence_list` | 0.12.0 | done |
 | Identity columns and SERIAL (PostgreSQL's parse_utilcmd.c, rewriteHandler.c, tablecmds.c): `columns.identity`; the column's sequence (`seqidentity`) made by `executor.serial_columns` / `alter.add_column`, its value from `planner.default_value` given the store; `alter.identity_column`; TRUNCATE ... RESTART IDENTITY through `sequence.restart_owned` | 0.12.0 | done |
+| Domains (`domain.lua`, PostgreSQL's typecmds.c, domains.c): `flatql.domains` and `domain_constraints`; `Catalog:domain` resolves a column's declared type (its base type's affinity, collation, DEFAULT); `domain.check` from `executor.store_value` and CAST; RENAME TO edits the texts that name it (a CAST's `tytok`) | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 
 ## Overview
@@ -1291,6 +1292,7 @@ lua/flatql/
   med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (0.10.0)
   comment.lua         COMMENT ON, obj_description, col_description (0.12.0)
   sequence.lua        sequences: their statements, nextval and its value file (0.12.0)
+  domain.lua          domains: their statements and checks (0.12.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

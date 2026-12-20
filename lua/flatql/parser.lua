@@ -71,6 +71,11 @@
 --   { kind = "create_sequence", temp, if_not_exists, schema?, name, options }
 --   { kind = "alter_sequence", if_exists, schema?, name, options?, rename? }
 --   { kind = "drop_sequence", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_domain", schema?, name, type, collate?, default?, default_sql?,
+--     constraints ({ kind = "n" | "c", name?, expr?, sql? }) }
+--   { kind = "alter_domain", schema?, name, action, default?, default_sql?, constraint?,
+--     if_exists?, cascade?, new? }
+--   { kind = "drop_domain", if_exists, names ({ schema?, name }), cascade }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -593,12 +598,15 @@ function M.parse(sql, file)
         i = i + 2
         local e = parse_expr()
         expect_kw("AS")
+        local t0 = peek()
         local ty = type_name()
         if not ty then
           syntax(peek())
         end
+        -- where the type's name is (a domain's renamed: domain.lua)
+        local tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
         expect_op(")")
-        return { kind = "cast", expr = e, type = ty, line = t.line, col = t.col }
+        return { kind = "cast", expr = e, type = ty, tytok = tytok, line = t.line, col = t.col }
       elseif kw == "EXISTS" and is_op("(", 1) then
         i = i + 2
         local sub = parse_select()
@@ -1772,6 +1780,35 @@ function M.parse(sql, file)
 
   -- CHECK (expr): the expression, its text (inside the parentheses, trimmed: the name of
   -- an unnamed constraint, build.c sqlite3AddCheckConstraint) and the constraint's name.
+  -- DEFAULT's value (parse.y ccons ::= DEFAULT ...): (expr), a signed literal, a literal,
+  -- or a name as a string; and its text.
+  local function default_value()
+    local from = peek()
+    local e
+    if accept_op("(") then
+      e = parse_expr()
+      expect_op(")")
+    elseif is_op("-") or is_op("+") then
+      local sign = peek().value
+      i = i + 1
+      local lit = prefix()
+      if lit.kind ~= "literal" then
+        syntax(from)
+      end
+      e = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
+    elseif is_name() and not is_op("(", 1) then
+      -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
+      local v = name()
+      e = { kind = "literal", value = v, bare = true }
+    else
+      e = prefix()
+      if e.kind ~= "literal" then
+        syntax(from)
+      end
+    end
+    return e, sql:sub(from.pos, toks[i - 1].stop)
+  end
+
   local function check_constraint(s, cname)
     expect_kw("CHECK")
     local open = peek()
@@ -1942,30 +1979,7 @@ function M.parse(sql, file)
             s.name
           )
         end
-        local from = peek()
-        if accept_op("(") then
-          c.default = parse_expr()
-          expect_op(")")
-        elseif is_op("-") or is_op("+") then
-          local sign = peek().value
-          i = i + 1
-          local lit = prefix()
-          if lit.kind ~= "literal" then
-            syntax(from)
-          end
-          c.default = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
-        elseif is_name() and not is_op("(", 1) then
-          -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
-          local v = name()
-          c.default = { kind = "literal", value = v, bare = true }
-        else
-          local lit = prefix()
-          if lit.kind ~= "literal" then
-            syntax(from)
-          end
-          c.default = lit
-        end
-        c.default_sql = sql:sub(from.pos, toks[i - 1].stop)
+        c.default, c.default_sql = default_value()
       elseif accept_kw("COLLATE") then
         c.collate = name(true)
       elseif is_kw("CHECK") then
@@ -2982,10 +2996,182 @@ function M.parse(sql, file)
       end
     end
 
+    -- A CHECK of a domain: { kind = "c", name, expr, sql }; NO INHERIT refused
+    -- (typecmds.c DefineDomain), NOT VALID taken when valid is given (ALTER DOMAIN ADD).
+    local function domain_check(cname, at, valid)
+      local tmp = { checks = {} }
+      check_constraint(tmp, cname)
+      local c = { kind = "c", name = cname, expr = tmp.checks[1].expr, sql = tmp.checks[1].sql }
+      if is_kw("NO") and is_word("INHERIT", 1) then
+        fail_at(at, "ERROR", "check constraints for domains cannot be marked NO INHERIT")
+      elseif valid and is_kw("NOT") and is_word("VALID", 1) then
+        i = i + 2
+        c.not_valid = true
+      end
+      return c
+    end
+
+    local function parse_domain(w)
+      -- after CREATE DOMAIN, ALTER DOMAIN or DROP DOMAIN
+      if w == "create" then
+        -- CREATE DOMAIN [db.]d [AS] type [COLLATE c] [DEFAULT e] [[CONSTRAINT n] NOT NULL |
+        -- NULL | CHECK (e)]... (gram.y CreateDomainStmt; typecmds.c DefineDomain's checks,
+        -- at the constraint: CONSTRAINT's place when named)
+        local s = { kind = "create_domain", constraints = {} }
+        s.schema, s.name = qualified()
+        accept_kw("AS")
+        local tt = peek()
+        s.type = type_name()
+        if not s.type then
+          syntax(tt)
+        end
+        local null_defined, notnull
+        while true do
+          local at = peek()
+          local cname
+          if accept_kw("CONSTRAINT") then
+            cname = name(true)
+          end
+          if accept_kw("DEFAULT") then
+            if s.default then
+              fail_at(at, "ERROR", "multiple default expressions")
+            end
+            s.default, s.default_sql = default_value()
+          elseif accept_kw("COLLATE") then
+            if s.collate then
+              fail_at(at, "ERROR", "multiple COLLATE clauses not allowed")
+            end
+            s.collate = name(true)
+          elseif
+            is_kw("DEFERRABLE")
+            or is_kw("INITIALLY")
+            or (is_kw("NOT") and is_kw("DEFERRABLE", 1))
+          then
+            fail_at(at, "ERROR", "specifying constraint deferrability not supported for domains")
+          elseif accept_kw("NOT") then
+            expect_kw("NULL")
+            if null_defined then
+              fail_at(
+                at,
+                "ERROR",
+                notnull and "redundant NOT NULL constraint definition"
+                  or "conflicting NULL/NOT NULL constraints"
+              )
+            elseif is_kw("NO") and is_word("INHERIT", 1) then
+              fail_at(at, "ERROR", "not-null constraints for domains cannot be marked NO INHERIT")
+            end
+            notnull, null_defined = true, true
+            s.constraints[#s.constraints + 1] = { kind = "n", name = cname }
+          elseif accept_kw("NULL") then
+            if null_defined and notnull then
+              fail_at(at, "ERROR", "conflicting NULL/NOT NULL constraints")
+            end
+            notnull, null_defined = false, true
+          elseif is_kw("CHECK") then
+            s.constraints[#s.constraints + 1] = domain_check(cname, at)
+          elseif is_kw("UNIQUE") then
+            fail_at(at, "ERROR", "unique constraints not possible for domains")
+          elseif is_kw("PRIMARY") then
+            fail_at(at, "ERROR", "primary key constraints not possible for domains")
+          elseif is_kw("REFERENCES") then
+            fail_at(at, "ERROR", "foreign key constraints not possible for domains")
+          elseif is_kw("GENERATED") or is_kw("AS") then
+            fail_at(at, "ERROR", "specifying GENERATED not supported for domains")
+          elseif cname then
+            syntax()
+          else
+            break
+          end
+        end
+        return s
+      elseif w == "alter" then
+        -- ALTER DOMAIN [db.]d SET DEFAULT e | DROP DEFAULT | SET NOT NULL | DROP NOT NULL |
+        -- ADD [CONSTRAINT n] NOT NULL | CHECK (e) [NOT VALID] | DROP CONSTRAINT [IF EXISTS]
+        -- n [RESTRICT | CASCADE] | RENAME CONSTRAINT n TO m | VALIDATE CONSTRAINT n |
+        -- RENAME TO m (gram.y AlterDomainStmt, DomainConstraintElem)
+        local s = { kind = "alter_domain" }
+        s.schema, s.name = qualified()
+        if accept_kw("SET") then
+          if accept_kw("DEFAULT") then
+            s.action = "set_default"
+            s.default, s.default_sql = default_value()
+          else
+            expect_kw("NOT")
+            expect_kw("NULL")
+            s.action = "set_not_null"
+          end
+        elseif accept_kw("DROP") then
+          if accept_kw("DEFAULT") then
+            s.action = "drop_default"
+          elseif accept_kw("NOT") then
+            expect_kw("NULL")
+            s.action = "drop_not_null"
+          else
+            expect_kw("CONSTRAINT")
+            s.action = "drop_constraint"
+            s.if_exists = if_exists()
+            s.constraint = (name(true))
+            if accept_kw("CASCADE") then
+              s.cascade = true
+            else
+              accept_kw("RESTRICT")
+            end
+          end
+        elseif accept_kw("ADD") then
+          s.action = "add_constraint"
+          local at = peek()
+          local cname
+          if accept_kw("CONSTRAINT") then
+            cname = name(true)
+          end
+          if is_kw("CHECK") then
+            s.constraint = domain_check(cname, at, true)
+          else
+            expect_kw("NOT")
+            expect_kw("NULL")
+            s.constraint = { kind = "n", name = cname }
+            if is_kw("NOT") and is_word("VALID", 1) then
+              fail_at(peek(), "ERROR", "NOT NULL constraints cannot be marked NOT VALID")
+            end
+          end
+        elseif accept_kw("RENAME") then
+          if accept_kw("CONSTRAINT") then
+            s.action = "rename_constraint"
+            s.constraint = (name(true))
+          else
+            s.action = "rename"
+          end
+          expect_kw("TO")
+          s.new = (name(true))
+        elseif accept_word("VALIDATE") then
+          expect_kw("CONSTRAINT")
+          s.action = "validate_constraint"
+          s.constraint = (name(true))
+        else
+          syntax()
+        end
+        return s
+      end
+      -- DROP DOMAIN [IF EXISTS] [db.]d, ... [CASCADE | RESTRICT]
+      local s = { kind = "drop_domain", if_exists = if_exists(), names = {} }
+      repeat
+        local schema, n = qualified()
+        s.names[#s.names + 1] = { schema = schema, name = n }
+      until not accept_op(",")
+      if accept_kw("CASCADE") then
+        s.cascade = true
+      else
+        accept_kw("RESTRICT")
+      end
+      return s
+    end
+
     local function parse_create_med(start, temp)
       -- after CREATE [TEMP]
       if accept_word("SEQUENCE") then
         return parse_sequence("create", temp)
+      elseif not temp and accept_word("DOMAIN") then
+        return parse_domain("create")
       elseif temp then
         return nil
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
@@ -3044,6 +3230,8 @@ function M.parse(sql, file)
       -- after ALTER
       if accept_word("SEQUENCE") then
         return parse_sequence("alter")
+      elseif accept_word("DOMAIN") then
+        return parse_domain("alter")
       elseif is_kw("FOREIGN") and is_word("DATA", 1) then
         i = i + 2
         if not accept_word("WRAPPER") then
@@ -3108,6 +3296,8 @@ function M.parse(sql, file)
       -- after DROP
       if accept_word("SEQUENCE") then
         return parse_sequence("drop")
+      elseif accept_word("DOMAIN") then
+        return parse_domain("drop")
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
         -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
         i = i + 2
@@ -3695,6 +3885,8 @@ function M.parse(sql, file)
         s.objtype = "server"
       elseif accept_word("SEQUENCE") then
         s.objtype = "sequence"
+      elseif accept_word("DOMAIN") then
+        s.objtype = "domain"
       elseif accept_kw("FOREIGN") then
         if accept_kw("TABLE") then
           s.objtype = "foreign table"
@@ -4185,6 +4377,56 @@ MED_DUMP.drop_sequence = function(s)
     names[n] = q(t.schema, t.name)
   end
   return med_head("drop-sequence", s, "if_exists")
+    .. " "
+    .. table.concat(names, " ")
+    .. (s.cascade and " cascade" or "")
+end
+local function domain_constraint(c)
+  if c.kind == "n" then
+    return " (not-null" .. (c.name and (" " .. c.name) or "") .. ")"
+  end
+  return " (check"
+    .. (c.name and (" " .. c.name) or "")
+    .. (c.not_valid and " not-valid" or "")
+    .. " "
+    .. dump_expr(c.expr)
+    .. " ["
+    .. c.sql
+    .. "])"
+end
+MED_DUMP.create_domain = function(s)
+  local out = { "(create-domain " .. q(s.schema, s.name) .. " type=" .. s.type }
+  if s.collate then
+    out[#out + 1] = " (collate " .. s.collate .. ")"
+  end
+  if s.default then
+    out[#out + 1] = " (default " .. dump_expr(s.default) .. " [" .. s.default_sql .. "])"
+  end
+  for _, c in ipairs(s.constraints) do
+    out[#out + 1] = domain_constraint(c)
+  end
+  return table.concat(out)
+end
+MED_DUMP.alter_domain = function(s)
+  local head = "(alter-domain " .. q(s.schema, s.name) .. " " .. s.action
+  if s.default then
+    head = head .. " " .. dump_expr(s.default) .. " [" .. s.default_sql .. "]"
+  end
+  if s.action == "add_constraint" then
+    return head .. domain_constraint(s.constraint)
+  end
+  return head
+    .. (s.if_exists and " if-exists" or "")
+    .. (s.constraint and (" " .. s.constraint) or "")
+    .. (s.new and (" " .. s.new) or "")
+    .. (s.cascade and " cascade" or "")
+end
+MED_DUMP.drop_domain = function(s)
+  local names = {}
+  for n, t in ipairs(s.names) do
+    names[n] = q(t.schema, t.name)
+  end
+  return med_head("drop-domain", s, "if_exists")
     .. " "
     .. table.concat(names, " ")
     .. (s.cascade and " cascade" or "")

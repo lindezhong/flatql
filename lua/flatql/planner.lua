@@ -1953,6 +1953,26 @@ function compile(e, cx)
   elseif k == "case" then
     return case(e, cx)
   elseif k == "cast" then
+    local dom = cx.session
+      and cx.session.dbs
+      and require("flatql.domain").of_cast(cx.session, e.type)
+    if dom then
+      -- CAST(x AS d): to its base type, then its constraints checked (domains.c domain_in;
+      -- not folded: they may change).
+      local inner = compile({ kind = "cast", expr = e.expr, type = dom.base }, cx)
+      local g, session = inner.f, cx.session
+      local check = require("flatql.domain").check
+      return {
+        f = function(row)
+          local v = g(row)
+          check(session, dom, v)
+          return v
+        end,
+        aff = inner.aff,
+        coll = dom.collation and cx.realm:collation(dom.collation) or inner.coll,
+        xtype = inner.xtype,
+      }
+    end
     local x = compile(e.expr, cx)
     local f, name = x.f, e.type
     local xt = xtype.resolve(cx.realm, name)
@@ -2329,11 +2349,13 @@ function M.default_value(session, def, cid, st)
     end
     return require("flatql.sequence").identity_next(session, st, def, cid)
   end
-  if not col.default_sql then
+  -- Its own, else its domain's (PostgreSQL's build_column_default).
+  local sql = col.default_sql or (col.domain and col.domain.default)
+  if not sql then
     return NULL
   end
   if not col.default_x then
-    local e = require("flatql.parser").parse("SELECT " .. col.default_sql)[1].columns[1].expr
+    local e = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
     local cx = M.context(session, nil, function()
       return NULL
     end)

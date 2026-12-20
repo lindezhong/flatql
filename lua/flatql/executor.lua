@@ -114,6 +114,10 @@ local function store_value(def, cid, v, session)
       col.name
     )
   end
+  if col.domain then
+    -- its domain's NOT NULL and CHECKs (domains.c domain_check), as the value is made one
+    require("flatql.domain").check(session, col.domain, c)
+  end
   return c
 end
 
@@ -2246,6 +2250,7 @@ local function run_create_table(session, s, param)
     end
     E.raise("ERROR", 'relation "%s" already exists', s.name) -- a sequence's
   end
+  require("flatql.domain").refuse_name(session, schema, s.name) -- its row type's (heap.c)
   local rows
   if s.as_select then
     s, rows = as_select(session, s, param)
@@ -2345,9 +2350,21 @@ local function run_create_table(session, s, param)
     session.journal:push(undo)
     local _, adopted, st = dbs:find(schema, s.name)
     local checks = planner.checks(session, adopted)
-    if checks then
+    local domains = {}
+    for cid, col in ipairs(adopted.columns) do
+      if col.domain then
+        domains[#domains + 1] = cid -- its domain's constraints (domain.lua)
+      end
+    end
+    if checks or #domains > 0 then
+      local check = require("flatql.domain").check
       for _, row in ipairs(st.rows) do
-        checks(row)
+        for _, cid in ipairs(domains) do
+          check(session, adopted.columns[cid].domain, row[cid])
+        end
+        if checks then
+          checks(row)
+        end
       end
     end
   end
@@ -2440,6 +2457,7 @@ local function run_create_view(session, s)
     end
     E.raise("ERROR", 'relation "%s" already exists', s.name) -- a sequence's
   end
+  require("flatql.domain").refuse_name(session, schema, s.name)
   if schema ~= "temp" then
     check_view_tables(session, s.select, schema, s.name, {}, "view")
   end
@@ -3643,6 +3661,9 @@ local WRITES = {
   create_sequence = true,
   alter_sequence = true,
   drop_sequence = true,
+  create_domain = true,
+  alter_domain = true,
+  drop_domain = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3824,6 +3845,8 @@ function M.run(session, s, param, cache)
       return truncate_statement(session, s)
     elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
       return result(require("flatql.sequence")[k:match("^(%a+)_")](session, s))
+    elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
+      return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
     elseif k == "comment" then
       return result(require("flatql.comment").run(session, s))
     elseif k == "merge" then

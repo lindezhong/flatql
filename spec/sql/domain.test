@@ -1,0 +1,625 @@
+# Domains (PostgreSQL's CREATE DOMAIN: typecmds.c, domains.c, and its regression test
+# domain.sql): written by hand, so every record is flatql's.
+
+# A column of a domain: its base type's values, its constraints checked on every write.
+onlyif flatql
+statement ok
+create domain posint as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create domain code text collate nocase default 'none' constraint code_nn not null
+
+onlyif flatql
+statement ok
+create table items (id posint primary key, c code, n posint default 1)
+
+onlyif flatql
+statement ok
+insert into items (id) values (1)
+
+onlyif flatql
+statement ok
+insert into items values (2, 'ABC', 3)
+
+onlyif flatql
+query rowsort
+select id, c, n, typeof(id), typeof(c) from items
+----
+1,'none',1,'integer','text'
+2,'ABC',3,'integer','text'
+
+onlyif flatql
+statement error
+insert into items (id) values (0)
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement error
+insert into items values (3, null, 1)
+----
+domain code does not allow null values
+
+onlyif flatql
+statement error
+update items set n = -1
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement error
+insert into items (id) values (1) on conflict (id) do update set n = 0
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement error
+insert into items (id) values ('x')
+----
+cannot store TEXT value in posint column items.id
+
+# Its collation, unless the column has one.
+onlyif flatql
+query
+select id from items where c = 'abc'
+----
+2
+
+# A NULL passes a CHECK, as a CHECK that gives NULL does; NOT NULL is the domain's own.
+onlyif flatql
+statement ok
+insert into items (id, n) values (4, null)
+
+# Its violations are not a conflict: OR IGNORE does not skip them (PostgreSQL's).
+onlyif flatql
+statement error
+insert or ignore into items (id) values (-4)
+----
+value for domain posint violates check constraint "posint_check"
+
+# The column's type is the domain's name.
+onlyif flatql
+query
+select name, type from pragma_table_info('items')
+----
+'id','posint'
+'c','code'
+'n','posint'
+
+onlyif flatql
+query
+select type, collation, dflt_value from flatql.columns where tbl_name = 'items' and name = 'c'
+----
+'code',NULL,NULL
+
+# CAST to a domain checks it too.
+onlyif flatql
+query
+select cast('7' as posint), typeof(cast('7' as posint))
+----
+7,'integer'
+
+onlyif flatql
+statement error
+select cast(-7 as posint)
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement error
+select cast(null as code)
+----
+domain code does not allow null values
+
+onlyif flatql
+query
+select cast(null as posint)
+----
+NULL
+
+# A domain over a domain: the base's constraints first, then its own, each's by name; its
+# DEFAULT and collation taken from the base unless given.
+onlyif flatql
+statement ok
+create domain small as posint check (value < 10) constraint a_first check (value <> 5)
+
+onlyif flatql
+statement ok
+create table s (v small)
+
+onlyif flatql
+statement error
+insert into s values (0)
+----
+value for domain small violates check constraint "posint_check"
+
+onlyif flatql
+statement error
+insert into s values (5)
+----
+value for domain small violates check constraint "a_first"
+
+onlyif flatql
+statement error
+insert into s values (10)
+----
+value for domain small violates check constraint "small_check"
+
+onlyif flatql
+statement ok
+create domain code2 as code
+
+onlyif flatql
+query rowsort
+select * from flatql.domains where name in ('code', 'code2')
+----
+'main','code','text','nocase','''none'''
+'main','code2','code','nocase','''none'''
+
+# The catalog.
+onlyif flatql
+query
+select * from flatql.domain_constraints where domain in ('posint', 'code', 'small')
+----
+'main','posint','posint_check','c','value > 0',true
+'main','code','code_nn','n',NULL,true
+'main','small','small_check','c','value < 10',true
+'main','small','a_first','c','value <> 5',true
+
+# What CREATE DOMAIN refuses.
+onlyif flatql
+statement error
+create domain posint as int
+----
+type "posint" already exists
+
+onlyif flatql
+statement error
+create domain items as int
+----
+type "items" already exists
+
+onlyif flatql
+statement error
+create table posint (a)
+----
+type "posint" already exists
+
+onlyif flatql
+statement error
+create view small as select 1
+----
+type "small" already exists
+
+onlyif flatql
+statement error
+create domain integer as int
+----
+type "integer" already exists
+
+onlyif flatql
+statement error
+create domain sq as serial
+----
+type "serial" does not exist
+
+onlyif flatql
+statement error
+create domain d as int default 1 default 2
+----
+multiple default expressions
+
+onlyif flatql
+statement error
+create domain d as int not null null
+----
+conflicting NULL/NOT NULL constraints
+
+onlyif flatql
+statement error
+create domain d as int not null not null
+----
+redundant NOT NULL constraint definition
+
+onlyif flatql
+statement error
+create domain d as int unique
+----
+unique constraints not possible for domains
+
+onlyif flatql
+statement error
+create domain d as int primary key
+----
+primary key constraints not possible for domains
+
+onlyif flatql
+statement error
+create domain d as int references items
+----
+foreign key constraints not possible for domains
+
+onlyif flatql
+statement error
+create domain d as int check (value > 0) no inherit
+----
+check constraints for domains cannot be marked NO INHERIT
+
+onlyif flatql
+statement error
+create domain d as int check (x > 0)
+----
+no such column: x
+
+onlyif flatql
+statement error
+create domain d as int check (value > (select 1))
+----
+subqueries prohibited in CHECK constraints
+
+onlyif flatql
+statement error
+create domain d as int collate nosuch
+----
+no such collation sequence: nosuch
+
+onlyif flatql
+statement error
+create domain d as int constraint c1 check (value > 0) constraint c1 check (value < 9)
+----
+constraint "c1" for domain "d" already exists
+
+# A type a column already declares would become the domain: refused.
+onlyif flatql
+statement ok
+create table plain (a mytype)
+
+onlyif flatql
+statement error
+create domain mytype as int
+----
+type "mytype" already exists
+
+# ALTER DOMAIN: constraints added check the rows there, unless NOT VALID.
+onlyif flatql
+statement error
+alter domain posint add constraint lt3 check (value < 3)
+----
+column "n" of table "items" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+alter domain posint add constraint lt3 check (value < 3) not valid
+
+onlyif flatql
+statement error
+insert into items (id) values (3)
+----
+value for domain posint violates check constraint "lt3"
+
+onlyif flatql
+statement error
+alter domain posint validate constraint lt3
+----
+column "n" of table "items" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+alter domain posint drop constraint lt3
+
+onlyif flatql
+statement error
+alter domain posint drop constraint lt3
+----
+constraint "lt3" of domain "posint" does not exist
+
+onlyif flatql
+statement ok
+alter domain posint drop constraint if exists lt3
+
+onlyif flatql
+statement error
+alter domain posint validate constraint nosuch
+----
+constraint "nosuch" of domain "posint" does not exist
+
+onlyif flatql
+statement error
+alter domain code validate constraint code_nn
+----
+constraint "code_nn" of domain "code" is not a check constraint
+
+onlyif flatql
+statement error
+alter domain posint set not null
+----
+column "n" of table "items" contains null values
+
+onlyif flatql
+statement ok
+delete from items where n is null
+
+onlyif flatql
+statement ok
+alter domain posint set not null
+
+onlyif flatql
+statement ok
+alter domain posint set not null
+
+onlyif flatql
+statement error
+insert into items (id, n) values (5, null)
+----
+domain posint does not allow null values
+
+onlyif flatql
+statement error
+insert into s values (null)
+----
+domain small does not allow null values
+
+onlyif flatql
+statement ok
+alter domain posint drop not null
+
+onlyif flatql
+statement ok
+alter domain posint rename constraint posint_check to positive
+
+onlyif flatql
+statement error
+alter domain posint rename constraint nosuch to x
+----
+constraint "nosuch" for domain posint does not exist
+
+onlyif flatql
+statement error
+alter domain small rename constraint a_first to small_check
+----
+constraint "small_check" for domain small already exists
+
+onlyif flatql
+statement error
+insert into items (id) values (-1)
+----
+value for domain posint violates check constraint "positive"
+
+onlyif flatql
+statement error
+alter domain integer set not null
+----
+integer is not a domain
+
+onlyif flatql
+statement error
+alter domain nosuch set not null
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+alter domain posint add constraint c not null not valid
+----
+NOT NULL constraints cannot be marked NOT VALID
+
+# SET / DROP DEFAULT: the rows inserted later.
+onlyif flatql
+statement ok
+alter domain code set default 'other'
+
+onlyif flatql
+statement ok
+insert into items (id) values (6)
+
+onlyif flatql
+statement ok
+alter domain code drop default
+
+onlyif flatql
+statement error
+insert into items (id) values (7)
+----
+domain code does not allow null values
+
+onlyif flatql
+query rowsort
+select id, c from items
+----
+1,'none'
+2,'ABC'
+6,'other'
+
+# RENAME TO: the columns, the domains over it and the CASTs that name it follow.
+onlyif flatql
+statement ok
+create view casts as select cast(id as posint) as x from items
+
+onlyif flatql
+statement ok
+alter domain posint rename to pos
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'items' and name = 'id'
+----
+'pos'
+
+onlyif flatql
+query
+select type from flatql.domains where name = 'small'
+----
+'pos'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'casts'
+----
+'CREATE VIEW casts AS select cast(id as pos) as x from items'
+
+onlyif flatql
+statement error
+insert into items (id) values (-1)
+----
+value for domain pos violates check constraint "positive"
+
+# COMMENT ON DOMAIN, dropped with it.
+onlyif flatql
+statement ok
+comment on domain pos is 'a positive integer'
+
+onlyif flatql
+query
+select obj_description('pos', 'pg_type')
+----
+'a positive integer'
+
+# DROP DOMAIN: refused while a column, a domain or a CAST uses it.
+onlyif flatql
+statement error
+drop domain pos
+----
+cannot drop type pos because other objects depend on it
+
+onlyif flatql
+statement error
+drop domain nosuch
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement ok
+drop domain if exists nosuch
+
+onlyif flatql
+statement ok
+drop view casts
+
+onlyif flatql
+statement ok
+drop table s
+
+onlyif flatql
+statement ok
+drop domain small
+
+onlyif flatql
+statement ok
+drop table items
+
+onlyif flatql
+statement ok
+drop domain pos
+
+onlyif flatql
+query
+select count(*) from flatql.comments where objtype = 'domain'
+----
+0
+
+# CASCADE drops the columns, and the domains over it with theirs.
+onlyif flatql
+statement ok
+create domain pct as real check (value between 0 and 100)
+
+onlyif flatql
+statement ok
+create domain half as pct check (value <= 50)
+
+onlyif flatql
+statement ok
+create table marks (id int, p pct, h half)
+
+onlyif flatql
+statement ok
+insert into marks values (1, 70, 20)
+
+onlyif flatql
+statement ok
+drop domain pct cascade
+
+onlyif flatql
+query
+select name from pragma_table_info('marks')
+----
+'id'
+
+onlyif flatql
+query
+select count(*) from flatql.domains where name in ('pct', 'half')
+----
+0
+
+# ALTER COLUMN TYPE and ADD COLUMN check the rows there.
+onlyif flatql
+statement ok
+create domain posint as int check (value > 0)
+
+onlyif flatql
+statement ok
+insert into marks values (0)
+
+onlyif flatql
+statement error
+alter table marks alter column id type posint
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement ok
+update marks set id = 2 where id = 0
+
+onlyif flatql
+statement ok
+alter table marks alter column id type posint
+
+onlyif flatql
+statement error
+alter table marks add column k posint default 0
+----
+value for domain posint violates check constraint "posint_check"
+
+onlyif flatql
+statement ok
+alter table marks add column k posint default 3
+
+onlyif flatql
+query rowsort
+select id, k from marks
+----
+1,3
+2,3
+
+# A TEMP table takes TEMP's domains, then main's.
+onlyif flatql
+statement ok
+create temp table tt (a code)
+
+onlyif flatql
+statement error
+insert into tt values (null)
+----
+domain code does not allow null values
+
+onlyif flatql
+statement error
+create domain temp.code as int
+----
+type "code" already exists
+
+onlyif flatql
+statement ok
+drop table tt
+
+onlyif flatql
+statement ok
+create domain temp.code as int
+
+onlyif flatql
+statement ok
+create temp table tt2 (a code)
+
+onlyif flatql
+statement ok
+insert into tt2 values (null)

@@ -1,0 +1,853 @@
+-- Domains (PostgreSQL's CREATE DOMAIN: typecmds.c, domains.c, typcache.c): a named type
+-- over a base type, with a DEFAULT, a collation and constraints (NOT NULL, CHECKs of
+-- VALUE). A domain is of a database, as its tables are; a column declared with its name
+-- stores the base type's values (catalog.lua Catalog:domain), and every value written to
+-- it, or cast to it, passes its constraints and its base domains' (M.check).
+--
+-- Unlike PostgreSQL, which names a type by its oid, flatql's texts name it: a column's type
+-- in flatql.columns, a domain's base in flatql.domains, a CAST in a view, a trigger, a
+-- CHECK or a DEFAULT. RENAME TO changes them all; DROP is refused while a text CASTs to it.
+local E = require("flatql.error")
+local T = require("flatql.types")
+local catalog = require("flatql.catalog")
+local declare = require("flatql.declare")
+local parser = require("flatql.parser")
+local planner = require("flatql.planner")
+local storage = require("flatql.storage")
+
+local NULL = T.NULL
+local lower = catalog.lower
+
+local M = {}
+
+-- The columns of flatql.domains and flatql.domain_constraints.
+local D = { schema = 1, name = 2, type = 3, collation = 4, default = 5 }
+local K = { schema = 1, domain = 2, name = 3, type = 4, sql = 5, validated = 6 }
+M.D, M.K = D, K
+
+-- Type names flatql gives a meaning of its own (types.lua) or will: a domain may not take
+-- them, since a declared type is not qualified (PostgreSQL finds pg_catalog's first).
+local BUILTIN = {}
+for w in
+  (
+    "int integer smallint bigint int2 int4 int8 tinyint mediumint real float float4 float8 "
+    .. "double numeric decimal text varchar char character clob blob any boolean bool json "
+    .. "jsonb date time timetz timestamp timestamptz interval serial bigserial smallserial "
+    .. "serial2 serial4 serial8"
+  ):gmatch("%S+")
+do
+  BUILTIN[w] = true
+end
+
+-- A domain of a database: TEMP's, then the current database's, without one named.
+local function schemas(session, schema)
+  if schema then
+    return { session.dbs:need_database(schema) }
+  end
+  return { "temp", session.dbs.current }
+end
+
+local function row_in(d, sc, lname)
+  for _, row in ipairs(d.catalog.rows.domains) do
+    if row[D.schema] == sc and lower(tostring(row[D.name])) == lname then
+      return row
+    end
+  end
+  return nil
+end
+
+---A domain named so: { schema (the session's name of its database), d, sc, row }, or nil.
+---@param session table
+---@param schema string?
+---@param name string
+---@return table?
+local function lookup(session, schema, name)
+  local ln = lower(name)
+  for _, sch in ipairs(schemas(session, schema)) do
+    local d, sc = session.dbs:unit_of(sch)
+    local row = d.catalog and row_in(d, sc, ln)
+    if row then
+      return { schema = sch, d = d, sc = sc, row = row }
+    end
+  end
+  return nil
+end
+
+local function need(session, schema, name)
+  local x = lookup(session, schema, name)
+  if not x then
+    if BUILTIN[lower(name)] then
+      E.raise("ERROR", "%s is not a domain", name) -- typecmds.c checkDomainOwner
+    end
+    E.raise("ERROR", 'type "%s" does not exist', name)
+  end
+  return x
+end
+
+local function writable(session, schema)
+  if session.dbs.readonly or session.dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+end
+
+-- The schemas whose objects a domain of sc may be named by: its own, and TEMP's for
+-- main's (Catalog:domain_row).
+local function near(sc, s)
+  return s == sc or (sc == "main" and s == "temp")
+end
+
+-- The rows of flatql.columns declared with the domain's row.
+local function column_users(d, sc, row)
+  local cat, out = d.catalog, {}
+  for _, c in ipairs(cat.rows.columns) do
+    if near(sc, c[1]) and cat:domain_row(c[1], c[5]) == row then
+      out[#out + 1] = c
+    end
+  end
+  return out
+end
+
+-- The domains over the domain's row.
+local function domain_users(d, sc, row)
+  local cat, out = d.catalog, {}
+  for _, r in ipairs(cat.rows.domains) do
+    if r ~= row and near(sc, r[D.schema]) and cat:domain_row(r[D.schema], r[D.type]) == row then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+-- The domain and the domains over it, at any depth (each once).
+local function chain(d, row)
+  local out, seen = { row }, { [row] = true }
+  local k = 1
+  while out[k] do
+    for _, r in ipairs(domain_users(d, out[k][D.schema], out[k])) do
+      if not seen[r] then
+        seen[r], out[#out + 1] = true, r
+      end
+    end
+    k = k + 1
+  end
+  return out
+end
+
+-- The SQL texts of a database (and TEMP's for main's) that may CAST to a type: { t, row,
+-- col, text, full (a whole statement, else an expression), label }.
+local function texts(d, sc)
+  local cat, out = d.catalog, {}
+  local function add(t, row, col, full, label)
+    local v = row[col]
+    if type(v) == "string" and near(sc, row[1]) then
+      out[#out + 1] = { t = t, row = row, col = col, text = v, full = full, label = label }
+    end
+  end
+  for _, r in ipairs(cat.rows.tables) do
+    if r[3] == "view" or r[3] == "trigger" then
+      add("tables", r, 6, true, r[3] .. " " .. r[2])
+    end
+  end
+  for _, r in ipairs(cat.rows.columns) do
+    add("columns", r, 7, false, "default value for column " .. r[4] .. " of table " .. r[2])
+    add("columns", r, 13, false, "column " .. r[4] .. " of table " .. r[2])
+  end
+  for _, r in ipairs(cat.rows.constraints) do
+    if r[4] == "c" then
+      add("constraints", r, 5, false, "constraint on table " .. r[2])
+    end
+  end
+  for _, r in ipairs(cat.rows.indexes) do
+    add("indexes", r, 9, false, "index " .. r[4])
+  end
+  for _, r in ipairs(cat.rows.index_columns) do
+    add("index_columns", r, 9, false, "index " .. r[3])
+  end
+  for _, r in ipairs(cat.rows.domains) do
+    add("domains", r, D.default, false, "type " .. r[2])
+  end
+  for _, r in ipairs(cat.rows.domain_constraints) do
+    add("domain_constraints", r, K.sql, false, "constraint " .. r[3] .. " of type " .. r[2])
+  end
+  return out
+end
+
+-- The places in a text where a CAST names the type (lname): { pos, stop, quoted } in the
+-- text, the last first.
+local function casts_in(x, lname)
+  local ok, tree = pcall(function()
+    if x.full then
+      return parser.parse(x.text)[1]
+    end
+    return parser.parse("SELECT " .. x.text)[1].columns[1].expr
+  end)
+  if not ok then
+    return {}
+  end
+  local offset = x.full and 0 or #"SELECT "
+  local found, seen = {}, {}
+  local function walk(node)
+    seen[node] = true
+    if node.kind == "cast" and node.tytok and lower(node.type) == lname then
+      local tok = node.tytok
+      found[#found + 1] = { pos = tok.pos - offset, stop = tok.stop - offset, quoted = tok.quoted }
+    end
+    for _, v in pairs(node) do
+      if type(v) == "table" and getmetatable(v) == nil and not seen[v] then
+        walk(v)
+      end
+    end
+  end
+  walk(tree)
+  table.sort(found, function(a, b)
+    return a.pos > b.pos
+  end)
+  return found
+end
+
+-- The texts that CAST to any of the domains' rows: { x, toks }.
+local function cast_users(d, sc, rows)
+  local out = {}
+  for _, x in ipairs(texts(d, sc)) do
+    for _, row in ipairs(rows) do
+      local toks = casts_in(x, lower(tostring(row[D.name])))
+      if #toks > 0 then
+        out[#out + 1] = { x = x, toks = toks, row = row }
+      end
+    end
+  end
+  return out
+end
+
+---Refuse a name a table, a view or a domain would take from a domain of its database
+---(PostgreSQL: a table's and a view's row type is a type of their name).
+---@param session table
+---@param schema string
+---@param name string
+function M.refuse_name(session, schema, name)
+  local d, sc = session.dbs:unit_of(schema)
+  if d.catalog and row_in(d, sc, lower(name)) then
+    E.raise("ERROR", 'type "%s" already exists', name)
+  end
+end
+
+-- Whether a name is taken from a new domain (or a renamed one) of a database: flatql's
+-- types, an extension's, a domain's, a table's or a view's (their row types), and a type
+-- a column or a domain of the database already declares (it would become the domain's).
+local function taken(session, schema, d, sc, name)
+  local ln = lower(name)
+  if BUILTIN[ln] or row_in(d, sc, ln) then
+    return true
+  end
+  local types = d.catalog.types
+  if types and types.resolve(name) then
+    return true
+  end
+  if pcall(session.dbs.find, session.dbs, schema, name) then
+    return true
+  end
+  for _, c in ipairs(d.catalog.rows.columns) do
+    if near(sc, c[1]) and type(c[5]) == "string" and lower(c[5]) == ln then
+      return true
+    end
+  end
+  for _, r in ipairs(d.catalog.rows.domains) do
+    if near(sc, r[D.schema]) and lower(tostring(r[D.type])) == ln then
+      return true
+    end
+  end
+  return false
+end
+
+-- The definition VALUE is a column of, in a domain's CHECKs.
+local function value_def(sc, base, collation, types)
+  local col = {
+    name = "VALUE",
+    type = base,
+    affinity = T.affinity(base),
+    collation = collation,
+    notnull = false,
+    pk = 0,
+  }
+  local xt = types and types.resolve(base)
+  if xt then
+    col.xtype, col.affinity = xt, xt.affinity
+  end
+  -- A name no table has: VALUE is not qualified (typecmds.c: no table references).
+  return { schema = sc, name = "\0", columns = { col }, by_name = { value = 1 }, indexes = {} }
+end
+
+-- A CHECK of VALUE compiled: fn(v) gives the constraint's name when it fails.
+local function compile_checks(session, def, list)
+  local fn = planner.checks(session, def, list)
+  if not fn then
+    return function()
+      return nil
+    end
+  end
+  return function(v)
+    return fn({ v }, true)
+  end
+end
+
+---A value made one of a domain (domains.c domain_check): its NOT NULL, then its CHECKs
+---(a base domain's first); a CHECK that gives NULL passes.
+---@param session table
+---@param dom table Catalog:domain's
+---@param v any
+function M.check(session, dom, v)
+  if v == NULL and dom.notnull then
+    E.raise("CONSTRAINT", "domain %s does not allow null values", dom.name)
+  end
+  if dom.checks[1] then
+    local fn = dom.check_fn
+    if not fn then
+      fn = compile_checks(session, value_def(dom.schema, dom.base, dom.collation), dom.checks)
+      dom.check_fn = fn
+    end
+    local bad = fn(v)
+    if bad then
+      E.raise("CONSTRAINT", 'value for domain %s violates check constraint "%s"', dom.name, bad)
+    end
+  end
+end
+
+---The domain CAST(x AS name) converts to, or nil: of the database of a DEFAULT being
+---computed (planner.default_value), else TEMP's, then the current database's.
+---@param session table
+---@param typename any
+---@return table?
+function M.of_cast(session, typename)
+  if type(typename) ~= "string" or typename:find("[%s(]") then
+    return nil
+  end
+  local u = session.default_unit
+  if u and u.d.catalog then
+    local dom = u.d.catalog:domain(u.sc, typename)
+    if dom then
+      return dom
+    end
+  end
+  local dbs = session.dbs
+  for _, sch in ipairs({ "temp", dbs.current }) do
+    local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
+    if ok and d.catalog then
+      local dom = d.catalog:domain(sc, typename)
+      if dom then
+        return dom
+      end
+    end
+  end
+  return nil
+end
+
+-- A DEFAULT's text, as a column's is kept: in parentheses unless a value; nil for NULL
+-- (typecmds.c: a NULL constant is no default). Compiled first: constant, as a column's.
+local function default_text(session, name, e, sql)
+  if e.kind == "literal" and e.value == NULL then
+    return nil
+  end
+  local cx = planner.context(session, nil, function()
+    return NULL
+  end)
+  cx.default_of = name
+  planner.compile(e, cx)
+  return require("flatql.alter").plain_default(e) and sql or ("(" .. sql .. ")")
+end
+
+-- A name for a domain's constraint (pg_constraint.c ChooseConstraintName): d_label, else
+-- with 1, 2... after it, among its database's constraints.
+local function choose_name(d, sc, dname, label)
+  local function used(n)
+    local ln = lower(n)
+    for _, r in ipairs(d.catalog.rows.domain_constraints) do
+      if r[1] == sc and lower(tostring(r[K.name])) == ln then
+        return true
+      end
+    end
+    for _, r in ipairs(d.catalog.rows.constraints) do
+      if r[1] == sc and type(r[3]) == "string" and lower(r[3]) == ln then
+        return true
+      end
+    end
+    return false
+  end
+  local base = dname .. "_" .. label
+  local name, n = base, 0
+  while used(name) do
+    n = n + 1
+    name = base .. n
+  end
+  return name
+end
+
+-- The constraints' rows of a domain.
+local function constraints_of(d, row)
+  local out = {}
+  local ln = lower(tostring(row[D.name]))
+  for _, r in ipairs(d.catalog.rows.domain_constraints) do
+    if r[K.schema] == row[D.schema] and lower(tostring(r[K.domain])) == ln then
+      out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+local function constraint_named(d, row, name)
+  local ln = lower(name)
+  for _, r in ipairs(constraints_of(d, row)) do
+    if lower(tostring(r[K.name])) == ln then
+      return r
+    end
+  end
+  return nil
+end
+
+-- A domain's new constraint's row, its name checked or chosen (typecmds.c
+-- domainAddCheckConstraint, domainAddNotNullConstraint); a CHECK compiled first.
+local function constraint_row(session, d, sc, row, c)
+  local dname = tostring(row[D.name])
+  local name = c.name
+  if name then
+    if constraint_named(d, row, name) then
+      E.raise("ERROR", 'constraint "%s" for domain "%s" already exists', name, dname)
+    end
+  else
+    name = choose_name(d, sc, dname, c.kind == "n" and "not_null" or "check")
+  end
+  if c.kind == "c" then
+    local base = d.catalog:domain(sc, dname)
+    local def = value_def(sc, base and base.base or tostring(row[D.type]), base and base.collation)
+    compile_checks(session, def, { { expr = c.expr, sql = c.sql, name = name } })
+  end
+  return { sc, dname, name, c.kind, c.kind == "c" and c.sql or NULL, not c.not_valid }
+end
+
+---CREATE DOMAIN [db.]d [AS] type [COLLATE c] [DEFAULT e] [constraints] (typecmds.c
+---DefineDomain): over a domain, its DEFAULT and collation unless given.
+---@param session table
+---@param s table
+---@return integer
+function M.create(session, s)
+  local dbs = session.dbs
+  local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  local d, sc = dbs:unit_of(schema)
+  if not d.catalog then
+    E.raise("ERROR", "cannot create a domain in database %s", schema)
+  end
+  writable(session, schema)
+  if taken(session, schema, d, sc, s.name) then
+    E.raise("ERROR", 'type "%s" already exists', s.name)
+  end
+  if require("flatql.sequence").SERIALS[lower(s.type)] then
+    E.raise("ERROR", 'type "%s" does not exist', s.type) -- PostgreSQL's serial is no type
+  end
+  local base = d.catalog:domain(sc, s.type)
+  local coll = s.collate
+  if coll then
+    session.realm:collation(coll) -- no such collation sequence
+  else
+    coll = base and base.collation
+  end
+  local dflt
+  if s.default then
+    dflt = default_text(session, s.name, s.default, s.default_sql)
+  else
+    dflt = base and base.default
+  end
+  local row = { sc, s.name, s.type, coll or NULL, dflt or NULL }
+  session.journal:push(d.catalog:insert_rows({ { "domains", row } }))
+  for _, c in ipairs(s.constraints) do
+    local r = constraint_row(session, d, sc, row, c)
+    session.journal:push(d.catalog:insert_rows({ { "domain_constraints", r } }))
+  end
+  -- A comment a version without domains left (catalog.lua drop_table_comments).
+  local undo = d.catalog:edit({ "comments" }, function(_, r)
+    if r[1] == sc and r[3] == "domain" and lower(tostring(r[2])) == lower(s.name) then
+      return false
+    end
+    return nil
+  end)
+  session.journal:push(undo)
+  return 0
+end
+
+-- The session's name of the database of a column's row (a table's schema for dbs:find).
+local function table_schema(session, x, c)
+  if x.d == session.dbs then
+    return c[1]
+  end
+  return x.schema
+end
+
+-- The tables with a column of the domain or of a domain over it, with their stores:
+-- { schema, def, st, cids }; views and foreign tables have no rows of their own.
+local function stores(session, x, rows)
+  local by, out = {}, {}
+  for _, row in ipairs(rows) do
+    for _, c in ipairs(column_users(x.d, x.sc, row)) do
+      local schema = table_schema(session, x, c)
+      local key = schema .. "\0" .. lower(c[2])
+      local t = by[key]
+      if not t then
+        local ok, sch, def, st = pcall(session.dbs.find, session.dbs, schema, c[2])
+        if ok and def and not def.view and not def.foreign then
+          if st then
+            session.dbs:materialize(st)
+          end
+          t = { schema = sch, def = def, st = st, cids = {}, own = {} }
+          by[key] = t
+          out[#out + 1] = t
+        end
+      end
+      if t then
+        t.cids[#t.cids + 1] = c[3] + 1
+      end
+    end
+  end
+  return out
+end
+
+-- The rows there must pass a new constraint (typecmds.c validateDomainNotNullConstraint,
+-- validateDomainCheckConstraint): those of every column of the domain and of domains over
+-- it.
+local function validate(session, x, c)
+  local test
+  if c.kind == "n" then
+    test = function(v)
+      return v == NULL
+    end
+  else
+    local dom = x.d.catalog:domain(x.sc, tostring(x.row[D.name]))
+    local fn = compile_checks(
+      session,
+      value_def(x.sc, dom.base, dom.collation),
+      { { expr = c.expr, sql = c.sql, name = "c" } }
+    )
+    test = function(v)
+      return fn(v) ~= nil
+    end
+  end
+  for _, t in ipairs(stores(session, x, chain(x.d, x.row))) do
+    for _, row in ipairs(t.st and t.st.rows or {}) do
+      for _, cid in ipairs(t.cids) do
+        if test(row[cid]) then
+          E.raise(
+            "CONSTRAINT",
+            c.kind == "n" and 'column "%s" of table "%s" contains null values'
+              or 'column "%s" of table "%s" contains values that violate the new constraint',
+            t.def.columns[cid].name,
+            t.def.name
+          )
+        end
+      end
+    end
+  end
+end
+
+-- A domain's NOT NULL added (SET NOT NULL, ADD [CONSTRAINT n] NOT NULL): nothing when it
+-- has one (AlterDomainNotNull, AlterDomainAddConstraint).
+local function add_not_null(session, x, name)
+  for _, r in ipairs(constraints_of(x.d, x.row)) do
+    if r[K.type] == "n" then
+      return
+    end
+  end
+  local r = constraint_row(session, x.d, x.sc, x.row, { kind = "n", name = name })
+  validate(session, x, { kind = "n" })
+  session.journal:push(x.d.catalog:insert_rows({ { "domain_constraints", r } }))
+end
+
+local function remove_constraint(session, x, r)
+  session.journal:push(x.d.catalog:edit({ "domain_constraints" }, function(_, row)
+    if row == r then
+      return false
+    end
+    return nil
+  end))
+end
+
+-- SET DEFAULT e | DROP DEFAULT (AlterDomainDefault): the catalog's only. A JSON or YAML
+-- record without the key of a column of the domain read it as the old DEFAULT (design
+-- 7.6): it is written with that value, as ALTER COLUMN ... SET DEFAULT does.
+local function set_default(session, x, s)
+  local text = NULL
+  if s.action == "set_default" then
+    text = default_text(session, tostring(x.row[D.name]), s.default, s.default_sql) or NULL
+  end
+  local tables = stores(session, x, { x.row })
+  local row = x.row
+  session.journal:push(x.d.catalog:edit({ "domains" }, function(_, r)
+    if r == row then
+      local n = { r[1], r[2], r[3], r[4], text }
+      return n
+    end
+    return nil
+  end))
+  for _, t in ipairs(tables) do
+    if t.st then
+      local d, sc = session.dbs:unit_of(t.schema)
+      local ndef = assert(d.catalog:def(sc, t.def.name))
+      local map = {}
+      for cid = 1, #ndef.columns do
+        map[cid] = cid
+      end
+      local nst = storage.altered(t.st, ndef, map, nil, nil)
+      for _, cid in ipairs(t.cids) do
+        if not ndef.columns[cid].default_sql then
+          storage.write_missing(nst, cid)
+        end
+      end
+      session.journal:push(session.dbs:replace_store(t.schema, t.def.name, nst))
+    end
+  end
+end
+
+-- RENAME TO new (typecmds.c RenameType): the texts that name it changed with it.
+local function rename(session, x, new)
+  local d, sc, row = x.d, x.sc, x.row
+  if taken(session, x.schema, d, sc, new) then
+    E.raise("ERROR", 'type "%s" already exists', new)
+  end
+  local old = lower(tostring(row[D.name]))
+  local columns, domains = {}, {}
+  for _, c in ipairs(column_users(d, sc, row)) do
+    columns[c] = true
+  end
+  for _, r in ipairs(domain_users(d, sc, row)) do
+    domains[r] = true
+  end
+  -- The CASTs to it, as { [row] = { [col] = text } }.
+  local edits = {}
+  for _, u in ipairs(cast_users(d, sc, { row })) do
+    local text = u.x.text
+    for _, tok in ipairs(u.toks) do
+      local name = tok.quoted and ('"' .. new:gsub('"', '""') .. '"') or catalog.quote_name(new)
+      text = text:sub(1, tok.pos - 1) .. name .. text:sub(tok.stop + 1)
+    end
+    edits[u.x.row] = edits[u.x.row] or {}
+    edits[u.x.row][u.x.col] = text
+  end
+  local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
+  for _, t in ipairs({ "domains", "domain_constraints", "comments" }) do
+    names[#names + 1] = t
+  end
+  session.journal:push(d.catalog:edit(names, function(t, r)
+    local n
+    local function copy()
+      if not n then
+        n = {}
+        for i = 1, #catalog.SYSTEM[t] do
+          n[i] = r[i]
+        end
+      end
+      return n
+    end
+    for col, text in pairs(edits[r] or {}) do
+      copy()[col] = text
+    end
+    if t == "columns" and columns[r] then
+      copy()[5] = new
+    elseif t == "domains" and r == row then
+      copy()[D.name] = new
+    elseif t == "domains" and domains[r] then
+      copy()[D.type] = new
+    elseif
+      t == "domain_constraints"
+      and r[K.schema] == sc
+      and lower(tostring(r[K.domain])) == old
+    then
+      copy()[K.domain] = new
+    elseif t == "comments" and r[1] == sc and r[3] == "domain" and lower(tostring(r[2])) == old then
+      copy()[2] = new
+    end
+    return n
+  end))
+end
+
+---ALTER DOMAIN [db.]d ... (typecmds.c AlterDomainDefault, AlterDomainNotNull,
+---AlterDomainAddConstraint, AlterDomainDropConstraint, AlterDomainValidateConstraint;
+---RenameType, RenameConstraint).
+---@param session table
+---@param s table
+---@return integer
+function M.alter(session, s)
+  local x = need(session, s.schema, s.name)
+  writable(session, x.schema)
+  local a = s.action
+  local dname = tostring(x.row[D.name])
+  if a == "set_default" or a == "drop_default" then
+    set_default(session, x, s)
+  elseif a == "set_not_null" then
+    add_not_null(session, x, nil)
+  elseif a == "drop_not_null" then
+    for _, r in ipairs(constraints_of(x.d, x.row)) do
+      if r[K.type] == "n" then
+        remove_constraint(session, x, r)
+      end
+    end
+  elseif a == "add_constraint" then
+    local c = s.constraint
+    if c.kind == "n" then
+      add_not_null(session, x, c.name)
+    else
+      local r = constraint_row(session, x.d, x.sc, x.row, c)
+      if not c.not_valid then
+        validate(session, x, c)
+      end
+      session.journal:push(x.d.catalog:insert_rows({ { "domain_constraints", r } }))
+    end
+  elseif a == "drop_constraint" then
+    local r = constraint_named(x.d, x.row, s.constraint)
+    if r then
+      remove_constraint(session, x, r)
+    elseif s.if_exists then
+      declare.notify(
+        session,
+        "notice",
+        'constraint "%s" of domain "%s" does not exist, skipping',
+        s.constraint,
+        dname
+      )
+    else
+      E.raise("ERROR", 'constraint "%s" of domain "%s" does not exist', s.constraint, dname)
+    end
+  elseif a == "rename_constraint" then
+    local r = constraint_named(x.d, x.row, s.constraint)
+    if not r then
+      E.raise("ERROR", 'constraint "%s" for domain %s does not exist', s.constraint, dname)
+    end
+    local other = constraint_named(x.d, x.row, s.new)
+    if other and other ~= r then
+      E.raise("ERROR", 'constraint "%s" for domain %s already exists', s.new, dname)
+    end
+    session.journal:push(x.d.catalog:edit({ "domain_constraints" }, function(_, row)
+      if row == r then
+        return { row[1], row[2], s.new, row[4], row[5], row[6] }
+      end
+      return nil
+    end))
+  elseif a == "validate_constraint" then
+    local found = constraint_named(x.d, x.row, s.constraint)
+    if not found then
+      E.raise("ERROR", 'constraint "%s" of domain "%s" does not exist', s.constraint, dname)
+    end
+    local r = assert(found)
+    if r[K.type] ~= "c" then
+      E.raise(
+        "ERROR",
+        'constraint "%s" of domain "%s" is not a check constraint',
+        s.constraint,
+        dname
+      )
+    end
+    if r[K.validated] ~= true then
+      local e = parser.parse("SELECT " .. tostring(r[K.sql]))[1].columns[1].expr
+      validate(session, x, { kind = "c", expr = e, sql = tostring(r[K.sql]) })
+      session.journal:push(x.d.catalog:edit({ "domain_constraints" }, function(_, row)
+        if row == r then
+          return { row[1], row[2], row[3], row[4], row[5], true }
+        end
+        return nil
+      end))
+    end
+  elseif a == "rename" then
+    rename(session, x, s.new)
+  end
+  return 0
+end
+
+-- DROP of one domain: the columns and the domains that use it, with CASCADE (dependency.c
+-- reportDependentObjects' notices); a text that CASTs to one of them keeps it.
+local function drop_one(session, x, cascade)
+  local d, sc = x.d, x.sc
+  local rows = chain(d, x.row)
+  local deps = {}
+  for _, row in ipairs(rows) do
+    if row ~= x.row then
+      deps[#deps + 1] = { label = "type " .. tostring(row[D.name]) }
+    end
+    for _, c in ipairs(column_users(d, sc, row)) do
+      deps[#deps + 1] = { label = "column " .. c[4] .. " of table " .. c[2], column = c }
+    end
+  end
+  local name = tostring(x.row[D.name])
+  if #deps > 0 and not cascade or #cast_users(d, sc, rows) > 0 then
+    E.raise("ERROR", "cannot drop type %s because other objects depend on it", name)
+  end
+  if #deps == 1 then
+    declare.notify(session, "notice", "drop cascades to %s", deps[1].label)
+  elseif #deps > 1 then
+    declare.notify(session, "notice", "drop cascades to %d other objects", #deps)
+  end
+  local alter = require("flatql.alter")
+  for _, dep in ipairs(deps) do
+    local c = dep.column
+    if c then
+      alter.run(session, {
+        kind = "alter_table",
+        action = "drop_column",
+        schema = table_schema(session, x, c),
+        table = c[2],
+        column = c[4],
+      })
+    end
+  end
+  local gone, names = {}, {}
+  for _, row in ipairs(rows) do
+    gone[row] = true
+    names[row[D.schema] .. "\0" .. lower(tostring(row[D.name]))] = true
+  end
+  session.journal:push(
+    d.catalog:edit({ "domains", "domain_constraints", "comments" }, function(t, r)
+      local drop
+      if t == "domains" then
+        drop = gone[r]
+      elseif t == "domain_constraints" then
+        drop = names[r[K.schema] .. "\0" .. lower(tostring(r[K.domain]))]
+      elseif r[3] == "domain" and type(r[1]) == "string" then
+        drop = names[r[1] .. "\0" .. lower(tostring(r[2]))]
+      end
+      if drop then
+        return false
+      end
+      return nil
+    end)
+  )
+end
+
+---DROP DOMAIN [IF EXISTS] [db.]d, ... [CASCADE | RESTRICT] (typecmds.c, dropcmds.c).
+---@param session table
+---@param s table
+---@return integer
+function M.drop(session, s)
+  for _, n in ipairs(s.names) do
+    local x = lookup(session, n.schema, n.name)
+    if not x then
+      if not s.if_exists then
+        need(session, n.schema, n.name)
+      end
+      declare.notify(session, "notice", 'type "%s" does not exist, skipping', n.name)
+    else
+      writable(session, x.schema)
+      drop_one(session, x, s.cascade)
+    end
+  end
+  return 0
+end
+
+---A domain named so, for COMMENT ON DOMAIN and obj_description: { schema, d, sc, row },
+---raising when there is none (raise false: nil).
+---@param session table
+---@param schema string?
+---@param name string
+---@param raise boolean?
+---@return table?
+function M.find(session, schema, name, raise)
+  if raise == false then
+    return lookup(session, schema, name)
+  end
+  return need(session, schema, name)
+end
+
+return M

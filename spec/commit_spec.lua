@@ -69,6 +69,8 @@ local TABLES = {
   ".flatql/user_mappings.json",
   ".flatql/comments.json",
   ".flatql/sequences.json",
+  ".flatql/domains.json",
+  ".flatql/domain_constraints.json",
 }
 local INTERNAL = { ".flatql-journal", ".flatql-rollback" }
 for _, t in ipairs(TABLES) do

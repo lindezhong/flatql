@@ -650,7 +650,7 @@ function converted(cx, def, st, missing)
   local gen = cx.regenerate and planner.generated(session, def)
   for _, row in ipairs(nst.rows) do
     for cid = 1, #def.columns do
-      row[cid] = cx.exec.store_value(def, cid, row[cid])
+      row[cid] = cx.exec.store_value(def, cid, row[cid], session)
     end
     if gen then
       gen(row) -- a generated column's value computed as its new type has it

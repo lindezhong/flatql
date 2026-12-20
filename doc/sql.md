@@ -83,7 +83,7 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 TRUNCATE [TABLE] [ONLY] [db.]table [*], ... [RESTART IDENTITY | CONTINUE IDENTITY]
   [CASCADE | RESTRICT]
-COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX | SEQUENCE [db.]name IS 'text' | NULL
+COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX | SEQUENCE | DOMAIN [db.]name IS 'text' | NULL
 COMMENT ON COLUMN [db.]table.column IS 'text' | NULL
 COMMENT ON TRIGGER [db.]name ON [db.]table IS 'text' | NULL
 COMMENT ON SERVER | FOREIGN DATA WRAPPER name IS 'text' | NULL
@@ -94,6 +94,15 @@ CREATE [TEMP] SEQUENCE [IF NOT EXISTS] [db.]name [AS smallint | integer | bigint
 ALTER SEQUENCE [IF EXISTS] [db.]name [options as above] [RESTART [[WITH] n]]
 ALTER SEQUENCE [IF EXISTS] [db.]name RENAME TO new
 DROP SEQUENCE [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+
+CREATE DOMAIN [db.]name [AS] type [COLLATE c] [DEFAULT value]
+  [[CONSTRAINT name] NOT NULL | NULL | CHECK (expr)]...
+ALTER DOMAIN [db.]name SET DEFAULT value | DROP DEFAULT | SET NOT NULL | DROP NOT NULL
+ALTER DOMAIN [db.]name ADD [CONSTRAINT name] NOT NULL | CHECK (expr) [NOT VALID]
+ALTER DOMAIN [db.]name DROP CONSTRAINT [IF EXISTS] name [RESTRICT | CASCADE]
+ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
+ALTER DOMAIN [db.]name RENAME TO new
+DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -885,6 +894,7 @@ accepted and changes nothing).
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
+| a [domain](#domains)'s name (`posint`) | its base type's values | as its base type | what its base type or its constraints refuse |
 | any other name (`NUMERIC`, `DECIMAL(10,2)`, `DATE`) | INTEGER or REAL | numeric text | other text |
 
 A [data type from an extension](extensions.md#data-types) also orders and groups its
@@ -1191,8 +1201,8 @@ SELECT obj_description('orders'), col_description('orders', 'total');
 ```
 
 PostgreSQL's (`comment.c`): a comment on a table, a view, a foreign table, a column (of
-any of them), an index, a trigger, a [sequence](#sequences), a server or a foreign-data
-wrapper. They are kept in
+any of them), an index, a trigger, a [sequence](#sequences), a [domain](#domains), a
+server or a foreign-data wrapper. They are kept in
 [`flatql.comments`](metadata.md#stored-flatql), and read there or with `obj_description`
 and `col_description` ([Functions](functions.md#catalog-functions)).
 
@@ -1206,8 +1216,8 @@ and `col_description` ([Functions](functions.md#catalog-functions)).
   not a foreign table`. A trigger is named with its table, as in PostgreSQL: `trigger "tr"
   for table "t" does not exist`. Not found: `no such table: t`, `no such index: i`,
   `column "c" of relation "t" does not exist`, `server "s" does not exist`.
-- Of PostgreSQL's other objects, those flatql has not (a schema, a function, a type, a
-  constraint...) are a syntax error.
+- Of PostgreSQL's other objects, those flatql has not (a schema, a function, a type that
+  is no domain, a constraint...) are a syntax error.
 
 ### Sequences
 
@@ -1295,6 +1305,62 @@ PostgreSQL's (the standard's `GENERATED ... AS IDENTITY`; `SERIAL` is PostgreSQL
   may be dropped (its `DEFAULT` then fails), and the column takes any value.
 - `ADD COLUMN` of either fills the rows there from the sequence, in their order.
 - `TRUNCATE ... RESTART IDENTITY` restarts both kinds.
+
+### Domains
+
+```sql
+CREATE DOMAIN posint AS integer CHECK (VALUE > 0);
+CREATE DOMAIN tag AS text COLLATE nocase DEFAULT 'none' NOT NULL;
+CREATE TABLE stock (item tag, qty posint);
+INSERT INTO stock (qty) VALUES (-1);
+-- value for domain posint violates check constraint "posint_check"
+```
+
+PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
+`DEFAULT`, a collation and constraints.
+
+- A column declared with a domain's name stores its base type's values and takes its
+  collation and its `DEFAULT` unless it has its own. Every value written to it passes the
+  domain's constraints: `NOT NULL` (`domain tag does not allow null values`), then its
+  `CHECK`s of `VALUE`, by name (`value for domain posint violates check constraint
+  "posint_check"`; a `CHECK` that gives NULL passes). `CAST(x AS posint)` checks them too.
+- They are no conflicts: `INSERT OR IGNORE` and `ON CONFLICT` do not skip them (the value
+  fails as it is made one of the domain's, as in PostgreSQL). Rows read from a file are
+  not checked, as a table's `CHECK`s are not; `CREATE TABLE` over an existing file
+  checks them.
+- A domain over a domain has its base's constraints too, checked first, and takes its
+  `DEFAULT` and collation when it gives none.
+- A constraint without a name is `posint_check` (with 1, 2... after it when the name is
+  taken) or `posint_not_null`. `CREATE DOMAIN` refuses what PostgreSQL does, with its
+  messages: `UNIQUE`, `PRIMARY KEY`, `REFERENCES`, `GENERATED`, `DEFERRABLE`, `NO
+  INHERIT`, two `DEFAULT`s, `NOT NULL` with `NULL` (`conflicting NULL/NOT NULL
+  constraints`); a `CHECK` names only `VALUE`, without subqueries.
+- A domain is of a database, as its tables are. Its name is a type's there: not another
+  domain's, a table's or a view's (PostgreSQL gives those a row type of their name), not
+  one of flatql's types (`integer`, `text`, `date`...: a type is not qualified), not a type
+  a column there already declares (the column would become one of the domain):
+  `type "posint" already exists`. A table takes the domains of its database; a TEMP
+  table TEMP's (`CREATE DOMAIN temp.d`), then main's. `CAST` takes TEMP's, then the
+  current database's.
+- `ALTER DOMAIN ... ADD` a constraint checks the rows of every column of the domain and of
+  the domains over it (`column "qty" of table "stock" contains values that violate the
+  new constraint`), unless `NOT VALID`: `VALIDATE CONSTRAINT` checks them later. `SET NOT
+  NULL` checks them too (`... contains null values`). `SET DEFAULT` and `DROP DEFAULT`
+  change the rows inserted later: a JSON or YAML record without the key, which read as the
+  old `DEFAULT`, gets the key with that value.
+- `RENAME TO` renames it where it is named: the columns' types, the domains over it, and a
+  `CAST` to it in a view, a trigger, a `CHECK`, a `DEFAULT` or an index (PostgreSQL names
+  a type by its oid).
+- `DROP DOMAIN` is refused while a column or a domain uses it (`cannot drop type posint
+  because other objects depend on it`); `CASCADE` drops those columns, as `ALTER TABLE ...
+  DROP COLUMN` does (not a table's last), and those domains. A view, a trigger, a
+  `CHECK`, a `DEFAULT` or an index that `CAST`s to it keeps it, `CASCADE` or not.
+- `ALTER COLUMN ... TYPE posint` and `ADD COLUMN ... posint` check the rows there. An
+  identity column cannot be of a domain (`identity column type must be smallint,
+  integer, or bigint`, as in PostgreSQL).
+- Domains are kept in [`flatql.domains` and
+  `flatql.domain_constraints`](metadata.md#stored-flatql); `COMMENT ON DOMAIN`, read with
+  `obj_description('posint', 'pg_type')`.
 
 ### Foreign data (SQL/MED)
 

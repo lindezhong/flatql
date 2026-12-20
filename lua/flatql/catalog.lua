@@ -151,6 +151,27 @@ M.SYSTEM = {
     { "seqvalue", "TEXT" }, -- its entry in sequence_values.json (sequence.lua)
     { "seqidentity", "BOOLEAN" }, -- an identity column's (OWNED BY it): dropped with it only
   },
+  -- PostgreSQL's pg_type of a domain (CREATE DOMAIN): its base type as written (a domain's
+  -- name for a domain over a domain), collation and DEFAULT's text, both taken from its
+  -- base domain when it gave none (typecmds.c DefineDomain).
+  domains = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "type", "TEXT" },
+    { "collation", "TEXT" },
+    { "dflt_value", "TEXT" },
+  },
+  -- PostgreSQL's pg_constraint of domains: NOT NULL (type n, at most one) and CHECK (c,
+  -- its expression's text, VALUE the value), in the order made; validated false: NOT
+  -- VALID (ALTER DOMAIN ... ADD), the rows there not checked.
+  domain_constraints = {
+    { "schema", "TEXT" },
+    { "domain", "TEXT" },
+    { "name", "TEXT" },
+    { "type", "TEXT" },
+    { "sql", "TEXT" },
+    { "validated", "BOOLEAN" },
+  },
   -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
   -- foreign table's: objname NULL; a column's, an index's, a trigger's: its name, tbl_name
   -- its table; a server's, a wrapper's: schema and tbl_name NULL.
@@ -158,7 +179,7 @@ M.SYSTEM = {
     { "schema", "TEXT" },
     { "tbl_name", "TEXT" },
     -- table, view, foreign table, sequence, column, index, trigger, server, foreign data
-    -- wrapper
+    -- wrapper, domain (objname its name, tbl_name NULL)
     { "objtype", "TEXT" },
     { "objname", "TEXT" },
     { "description", "TEXT" },
@@ -179,6 +200,8 @@ M.SYSTEM_NAMES = {
   "user_mappings",
   "comments",
   "sequences",
+  "domains",
+  "domain_constraints",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -306,6 +329,86 @@ end
 
 local function matches(row, schema, lname)
   return row[1] == schema and lower(row[2]) == lname
+end
+
+local function domain_in(self, schema, lname)
+  for _, row in ipairs(self.rows.domains) do
+    if row[1] == schema and lower(tostring(row[2])) == lname then
+      return row
+    end
+  end
+  return nil
+end
+
+---The row of flatql.domains a declared type names for an object of schema (domain.lua):
+---a domain of its database, of TEMP's then main's for TEMP's; nil for another type.
+---@param schema string
+---@param typename any
+---@return table?
+function Catalog:domain_row(schema, typename)
+  if type(typename) ~= "string" or #self.rows.domains == 0 then
+    return nil
+  end
+  local lname = lower(typename)
+  return domain_in(self, schema, lname)
+    or (schema == "temp" and domain_in(self, "main", lname))
+    or nil
+end
+
+---What a domain a declared type names is (domain.lua): { schema, name, base (the type
+---that is no domain), collation?, default? (its DEFAULT's text), notnull (one of its chain
+---is NOT NULL), checks ({ name, sql } of the chain: a base domain's first, each domain's
+---by name: typcache.c load_domaintype_info) }; nil for another type. Kept with the
+---definitions, made again when the catalog changes.
+---@param schema string
+---@param typename any
+---@return table?
+function Catalog:domain(schema, typename)
+  local row = self:domain_row(schema, typename)
+  if not row then
+    return nil
+  end
+  local key = row[1] .. "\1" .. lower(tostring(row[2]))
+  local info = self.defs[key]
+  if info then
+    return info
+  end
+  info = {
+    schema = row[1],
+    name = row[2],
+    collation = row[4] ~= NULL and row[4] or nil,
+    default = row[5] ~= NULL and row[5] or nil,
+    notnull = false,
+    checks = {},
+  }
+  local chain, seen = {}, {}
+  local r = row ---@type table?
+  while r and not seen[r] do
+    seen[r], chain[#chain + 1] = true, r
+    info.base = tostring(r[3])
+    r = self:domain_row(r[1], r[3])
+  end
+  for i = #chain, 1, -1 do
+    local lv, list = chain[i], {}
+    local ln = lower(tostring(chain[i][2]))
+    for _, c in ipairs(self.rows.domain_constraints) do
+      if c[1] == lv[1] and lower(tostring(c[2])) == ln then
+        if c[4] == "n" then
+          info.notnull = true
+        else
+          list[#list + 1] = { name = tostring(c[3]), sql = tostring(c[5]) }
+        end
+      end
+    end
+    table.sort(list, function(a, b)
+      return a.name < b.name
+    end)
+    for _, c in ipairs(list) do
+      info.checks[#info.checks + 1] = c
+    end
+  end
+  self.defs[key] = info
+  return info
 end
 
 -- A row of flatql.tables of a table or a view (a trigger's name is of another namespace,
@@ -925,6 +1028,26 @@ function Catalog:insert_rows(rows)
   return undo
 end
 
+---Change rows of the named system tables: fn(table name, row) returns a new row in its
+---place, false to remove it, or nil to keep it; returns the undo.
+---@param names string[]
+---@param fn fun(t: string, row: table): table|false|nil
+---@return fun() undo
+function Catalog:edit(names, fn)
+  local undo = self:snapshot()
+  for _, t in ipairs(names) do
+    local kept = {}
+    for _, row in ipairs(self.rows[t]) do
+      local r = fn(t, row)
+      if r ~= false then
+        kept[#kept + 1] = r or row
+      end
+    end
+    refill(self.rows[t], kept)
+  end
+  return undo
+end
+
 ---Remove rows of the tables' system tables: those keep(table name, row) is false for;
 ---returns the undo.
 ---@param keep fun(t: string, row: table): boolean
@@ -1009,7 +1132,11 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
+  local names = { "domains", "domain_constraints" }
   for _, t in ipairs(TABLE_ROWS) do
+    names[#names + 1] = t
+  end
+  for _, t in ipairs(names) do
     local kept = {}
     for _, row in ipairs(self.rows[t]) do
       if not (type(row[1]) == "string" and lower(row[1]) == lname) then
@@ -1280,7 +1407,14 @@ function Catalog:def(schema, name)
         columns[cid].identity = row[16]
       end
       local col = columns[cid]
-      local xt = types and types.resolve(col.type)
+      local dom = self:domain(schema, col.type)
+      if dom then
+        -- A domain's column (domain.lua): its base type's values, its collation unless
+        -- the column has one, its DEFAULT unless the column has one (planner.default_value).
+        col.domain, col.affinity = dom, T.affinity(dom.base)
+        col.collation = col.collation or dom.collation
+      end
+      local xt = types and types.resolve(dom and dom.base or col.type)
       if xt then
         col.xtype, col.affinity = xt, xt.affinity
       elseif col.type_extension then

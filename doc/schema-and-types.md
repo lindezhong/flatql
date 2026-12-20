@@ -23,7 +23,8 @@ file is written back unless that record's value changes.
 
 `CHECK` constraints are checked on writes, not on reads: a row of the file that breaks
 one is read (and found by queries); `CREATE TABLE` over an existing file checks every
-row, and an `UPDATE` of a row checks it again.
+row, and an `UPDATE` of a row checks it again. A [domain](sql.md#domains)'s constraints
+are checked the same way; its column holds its base type's values in the file.
 
 ## Inferred types
 

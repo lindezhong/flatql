@@ -37,7 +37,9 @@ the same commit as the data files.
 | `foreign_servers` | PostgreSQL's `pg_foreign_server` | `srvname`, `srvfdw` (its wrapper), `srvtype`, `srvversion`, `srvoptions` |
 | `user_mappings` | PostgreSQL's `pg_user_mapping` | `umuser` (`public` or `current_user`), `srvname`, `umoptions` |
 | `sequences` | PostgreSQL's `pg_sequence` | `schema`, `name`, `seqid` (its identity), `seqtypid` (`smallint`, `integer`, `bigint`), `seqstart`, `seqincrement`, `seqmax`, `seqmin`, `seqcache`, `seqcycle`, `owned_table` and `owned_column` (`OWNED BY`; NULL: none), `seqvalue` (its entry in `sequence_values.json`), `seqidentity` (an identity column's, the one it owns): the definitions of [sequences](sql.md#sequences) |
-| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `sequence`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's or a sequence's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
+| `domains` | PostgreSQL's `pg_type` | `schema`, `name`, `type` (the base type as written, a domain's name for a domain over one), `collation`, `dflt_value` (the DEFAULT's text; a domain over a domain took its base's collation and DEFAULT when it gave none): [domains](sql.md#domains) |
+| `domain_constraints` | PostgreSQL's `pg_constraint` | `schema`, `domain`, `name`, `type` (`n`: NOT NULL, at most one; `c`: CHECK), `sql` (a CHECK's expression's text), `validated` (false: added `NOT VALID`, the rows there not checked): a domain's constraints, in the order made |
+| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
 file of its own, `.flatql/sequence_values.json`, an array of `{"seqid", "last_value",
@@ -85,7 +87,9 @@ same way: 0.11.0 opens such a database without its sequences (a `DEFAULT (nextva
 then fails when used), and a table it drops leaves the sequences it owned.
 `columns.identity` came in 0.12.0 too: 0.11.0 refuses a database with an identity column
 (`the data has a column "identity" the table columns does not declare`); a `SERIAL` one is
-an ordinary column with a `DEFAULT` to it.
+an ordinary column with a `DEFAULT` to it. `domains` and `domain_constraints` came in
+0.12.0 as `comments` did: 0.11.0 opens such a database without its domains, a column of
+one being of a type of that name (its constraints not checked, its `DEFAULT` not taken).
 
 ### `flatql.settings`
 
