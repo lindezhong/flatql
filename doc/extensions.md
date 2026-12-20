@@ -329,7 +329,8 @@ given: it raises to refuse a call (`first argument missing`). `ctx.constraints` 
 WHERE's comparisons of its columns with a value (`{ column, op, value }`, `op` one of `=`,
 `<`, `<=`, `>`, `>=`), to make fewer rows with: WHERE still checks every row. A comparison
 with another table function's column is listed only when that function is earlier in FROM
-and reads no table (two joined on their columns would otherwise wait for each other). Its
+and reads no table, and one with a `LATERAL` subquery's column that reads a table is not
+(two joined on their columns would otherwise wait for each other). Its
 rows are made again for each row of the tables its arguments read.
 
 ### Foreign-data wrappers

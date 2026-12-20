@@ -188,6 +188,18 @@
   (column a type=INTEGER)
   (column b)
   (primary-key a, b))
+-- SELECT * FROM t, LATERAL (SELECT t.a) AS s (x) LEFT JOIN LATERAL json_each(t.b) j ON true
+(select
+  (*)
+  (from t)
+  (join comma lateral (select (column (col t.a))) as s (columns x))
+  (join left lateral json_each as j (on (col true))))
+-- SELECT * FROM generate_series(1, 3) WITH ORDINALITY AS g (v, n), lateral, lateral l
+(select
+  (*)
+  (from generate_series with-ordinality as g (columns v n))
+  (join comma lateral)
+  (join comma lateral as l))
 -- DROP TABLE t
 (drop-table t)
 -- DROP TABLE IF EXISTS sales.t

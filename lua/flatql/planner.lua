@@ -3573,13 +3573,16 @@ local function tvf_def(d, f)
   for i, n in ipairs(d.columns) do
     columns[i] = { name = n }
   end
+  if f.ordinality then
+    columns[#columns + 1] = { name = "ordinality", affinity = "INTEGER", type = "INTEGER" }
+  end
   for _, n in ipairs(d.params) do
     columns[#columns + 1] = { name = n, hidden = true }
   end
   for i, c in ipairs(columns) do
     by_name[lower(c.name)] = by_name[lower(c.name)] or i
   end
-  return { name = f.name, columns = columns, by_name = by_name, tvf = d }
+  return { name = f.name, columns = columns, by_name = by_name, tvf = d, ordinality = f.ordinality }
 end
 
 -- The ANDed terms of an expression.
@@ -3624,6 +3627,9 @@ local function table_functions(cx, subs, where)
     local d = sc.def.tvf
     if d then
       local f, np, nc = sc.from, #d.params, #d.columns
+      -- WITH ORDINALITY: its column after the function's, before the parameters.
+      local ord = sc.def.ordinality
+      local po = ord and nc + 1 or nc
       local exprs = {}
       local fargs = f.args or {}
       if #fargs > np then
@@ -3651,13 +3657,14 @@ local function table_functions(cx, subs, where)
         return cid
       end
       -- A narrowing (a constraint on a column, which WHERE checks anyway) may read only
-      -- what cannot read this table in turn: a table, or an earlier table function that
-      -- reads none. Else two functions joined on their columns (a.value = b.value) would
-      -- each wait for the other's row, and give none.
+      -- what cannot read this table in turn: a table, or an earlier table function or a
+      -- subquery that reads none (a LATERAL one's lateral is set already). Else two
+      -- joined on their columns (a.value = b.value) would each wait for the other's row,
+      -- and give none.
       local function acyclic(used)
         for m in pairs(used) do
           local o = scopes[m]
-          if o.def.tvf and (m > k or o.lateral) then
+          if o.lateral or (o.def.tvf and m > k) then
             return false
           end
         end
@@ -3674,7 +3681,7 @@ local function table_functions(cx, subs, where)
         end
         for ti, t in ipairs(all) do
           local hid = t.kind == "inlist" and t.list and not t.negated and own(t.expr)
-          if hid and hid > nc and not exprs[hid - nc] then
+          if hid and hid > po and not exprs[hid - po] then
             -- hidden IN (a, b): the function called for each value (where.c's IN loop)
             local ok = true
             for _, e in ipairs(t.list) do
@@ -3684,7 +3691,7 @@ local function table_functions(cx, subs, where)
               cx.used = saved
             end
             if ok then
-              exprs[hid - nc] = { list = t.list }
+              exprs[hid - po] = { list = t.list }
               taken[ti] = true
             end
           end
@@ -3700,10 +3707,11 @@ local function table_functions(cx, subs, where)
               local used = cx.used
               cx.used = saved
               if ok and not used[k] then
-                if cid > nc and op == "=" and not exprs[cid - nc] and not t.virtual then
-                  exprs[cid - nc] = other
+                if cid > po and op == "=" and not exprs[cid - po] and not t.virtual then
+                  exprs[cid - po] = other
                   taken[ti] = true
-                elseif cid <= nc and acyclic(used) then
+                elseif cid <= nc and not ord and acyclic(used) then
+                  -- (Not WITH ORDINALITY: its numbers count the rows WHERE does not keep.)
                   narrow[#narrow + 1] = { column = d.columns[cid], op = op, x = x, used = used }
                 end
               end
@@ -3767,7 +3775,7 @@ local function table_functions(cx, subs, where)
             calls = more
           end
         end
-        local c, it, args = 0, nil, nil
+        local c, it, args, n = 0, nil, nil, 0
         return function()
           while true do
             local r = it and it()
@@ -3777,6 +3785,14 @@ local function table_functions(cx, subs, where)
                   r[nc + i] = args[i] == nil and NULL or args[i]
                 end
               end
+              if ord then
+                -- Its number in the call's rows, from 1 (nodeFunctionscan.c ordinal).
+                n = n + 1
+                for i = np, 1, -1 do
+                  r[po + i] = r[nc + i]
+                end
+                r[po] = n
+              end
               return r
             end
             c = c + 1
@@ -3784,6 +3800,7 @@ local function table_functions(cx, subs, where)
             if not args then
               return nil
             end
+            n = 0
             local ctx = { types = T, name = d.name, constraints = cons, _session = cx.session }
             it = realm.table_rows(d, ctx, args)
           end
@@ -3923,8 +3940,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     local schema, def, store
     local wrapped -- a table with AS alias (columns), read as (SELECT * FROM table)
     -- EXPLAIN QUERY PLAN: the query of a FROM term materialized (its rows made first).
+    local mline -- its line (a lateral subquery's is CORRELATED)
     local function materialized(name, fn, ...)
       local line = session.eqp and eqp.add(session, "MATERIALIZE " .. name, f, "materialize")
+      mline = line
       eqp.push(session, line)
       local ok, a, b = pcall(fn, ...)
       eqp.pop(session, line)
@@ -3946,7 +3965,62 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         cx.correlated = true
       end
     end
-    if f.select then
+    -- LATERAL (subquery): planned with this query as the one outside it, so that it reads
+    -- the FROM terms before it (they are the scopes so far); one that reads some is made
+    -- for each of their rows (sc.lateral, as a table-valued function reading them).
+    local lateral
+    local function lateral_term(sel)
+      local name = f.alias or ("(subquery-" .. k .. ")")
+      local saved = cx.used
+      cx.used = {}
+      local ok, plan = pcall(materialized, name, M.select, session, sel, param, cx)
+      local used = cx.used
+      cx.used = saved
+      if not ok then
+        if type(plan) == "table" and plan.outer_agg and plan.level == cx then
+          -- An aggregate of this query's columns: this query is not yet planned past FROM
+          -- (parse_agg.c check_agglevels_and_constraints, EXPR_KIND_FROM_SUBSELECT).
+          E.raise(
+            "ERROR",
+            "aggregate functions are not allowed in FROM clause of their own query level"
+          )
+        end
+        error(plan, 0)
+      end
+      local names = column_list(f.columns, #plan.names, f.alias)
+      def = subquery_def(plan, f.alias, k, names, sel.quals)
+      store = { idx = {}, rows = {} }
+      local first = nil
+      for m in pairs(used) do
+        first = (not first or m < first) and m or first
+      end
+      if first and (f.join == "right" or f.join == "full") then
+        -- The left side of a RIGHT or FULL JOIN is not this term's to read (parse_relation.c
+        -- check_lateral_ref_ok: SQL:2008's rule).
+        local o = scopes[first]
+        E.raise(
+          "ERROR",
+          'invalid reference to FROM-clause entry for table "%s"',
+          o.alias or o.def.name
+        )
+      elseif first then
+        if mline and mline.detail:sub(1, 11) ~= "CORRELATED " then
+          mline.detail = "CORRELATED " .. mline.detail
+        end
+        lateral = {
+          deps = used,
+          rows = for_row(cx, function()
+            return plan.run()
+          end),
+        }
+      else
+        subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
+      end
+      -- (A column of a query outside this one marked this one correlated on the way.)
+    end
+    if f.select and f.lateral then
+      lateral_term(f.select)
+    elseif f.select then
       subquery_term(f.select)
     elseif f.given then
       -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
@@ -4036,6 +4110,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       not_indexed = not wrapped and f.not_indexed or nil,
       base = wrapped, -- a table with AS alias (columns): its own scope, for RENAME
       from = f,
+      lateral = lateral,
     }
     ncols = ncols + #def.columns
   end

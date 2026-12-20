@@ -865,7 +865,17 @@ function M.parse(sql, file)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
-      local schema, tname, sub, ntok, stok, inner, args
+      local schema, tname, sub, ntok, stok, inner, args, ordinality
+      -- LATERAL (subquery) and LATERAL f(args) (PostgreSQL gram.y table_ref; SQL:1999):
+      -- a word, so that a table named lateral stays one.
+      local lateral = is_word("LATERAL")
+        and (
+          (is_op("(", 1) and (is_kw("SELECT", 2) or is_kw("VALUES", 2) or is_kw("WITH", 2)))
+          or (is_name(1) and (is_op("(", 2) or (is_op(".", 2) and is_name(3) and is_op("(", 4))))
+        )
+      if lateral then
+        i = i + 1
+      end
       if accept_op("(") then
         if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
           sub = parse_select()
@@ -879,6 +889,11 @@ function M.parse(sql, file)
           -- A table-valued function (parse.y seltablist's nm dbnm LP exprlist RP).
           args = is_op(")") and {} or expr_list(")")
           expect_op(")")
+          -- WITH ORDINALITY: a last column numbering its rows (gram.y opt_ordinality).
+          if is_kw("WITH") and is_word("ORDINALITY", 1) then
+            i = i + 2
+            ordinality = true
+          end
         end
       end
       local alias
@@ -899,6 +914,7 @@ function M.parse(sql, file)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
+      item.lateral, item.ordinality = lateral or nil, ordinality
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]
@@ -3292,7 +3308,13 @@ local function dump_from(s, add)
     if f.natural then
       parts[#parts + 1] = "natural"
     end
+    if f.lateral then
+      parts[#parts + 1] = "lateral"
+    end
     parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    if f.ordinality then
+      parts[#parts + 1] = "with-ordinality"
+    end
     if f.alias then
       parts[#parts + 1] = "as " .. f.alias
     end

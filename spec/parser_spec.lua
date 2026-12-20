@@ -108,6 +108,8 @@ describe("parser", function()
         "EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1",
         "EXPLAIN QUERY PLAN WITH c AS (SELECT 1) DELETE FROM t WHERE a IN c",
         "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
+        "SELECT * FROM t, LATERAL (SELECT t.a) AS s (x) LEFT JOIN LATERAL json_each(t.b) j ON true",
+        "SELECT * FROM generate_series(1, 3) WITH ORDINALITY AS g (v, n), lateral, lateral l",
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",
         "USE sales",

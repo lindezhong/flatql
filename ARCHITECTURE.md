@@ -91,6 +91,7 @@ unless the [Status](#status) table says so.
 | `flatql_fdw` (another flatql database as a hidden attached unit, committed atomically; writes as nested statements on the remote table, `s.only` / `s.capture`) and `IMPORT FOREIGN SCHEMA` (`med.lua`, the handler's `import`) | 0.10.0 | done |
 | make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
 | SQLite's remaining PRAGMAs (`index_list`, `index_info` / `xinfo`, `integrity_check` / `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`; `user_version` / `application_id` as settings) and `pragma_<name>()` table-valued functions (executor.lua's `PRAGMAS`, `pragma_function`); two table functions joined on their columns | 0.11.0 | done |
+| `LATERAL (subquery)` (planned with the query as its outer one; `sc.lateral` as a table-valued function's) and `WITH ORDINALITY` (the column after the function's, no narrowing) | 0.11.0 | done |
 
 ## Overview
 
@@ -441,8 +442,8 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   sqlite3WhereTabFuncArgs; `hidden IN (...)` calls it for each value), compiled over the
   FROM's row with `cx.used` noting the tables they read, and WHERE's comparisons of its
   columns as `ctx.constraints` (generate_series narrows by them; one reading another
-  table function only when that is earlier and reads no table, so none waits for the
-  other: `acyclic`). One that reads no table
+  table function only when that is earlier and reads no table, and none reading a lateral
+  subquery that reads one, so none waits for the other: `acyclic`). One that reads no table
   of the FROM is a subquery-like source filled when the query runs (a stream, so a
   LIMIT stops `generate_series(1)`); one that reads some is `sc.lateral`: `join.lua`
   joins it after them (`join_order` waits for them; in an outer join's FROM order it is
@@ -450,7 +451,11 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   for each joined row, every condition checked on the joined row. A `pragma_<name>` the
   realm does not have is `executor.pragma_function`'s: the PRAGMA's columns and hidden
   `arg` / `schema` (from the `PRAGMAS` table, as pragma.c's pragmaVtab), its rows
-  `run_pragma`'s, with the session as `ctx._session`. `json.each` walks the
+  `run_pragma`'s, with the session as `ctx._session`. A `LATERAL (subquery)` is planned
+  with this query's context as its outer one, so its names find the FROM terms before it
+  (the scopes so far) by the outer queries' path (`colref` with `env`); the scopes it reads
+  (`cx.used`) are its `sc.lateral.deps`, its rows `plan.run()` for each joined row
+  (`for_row`). One that reads none is a FROM subquery as any. `json.each` walks the
   tree as json.c's cursor walks JSONB, the `id` of an element its JSONB offset computed
   from the payloads the tree keeps (`layout`).
 - `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and

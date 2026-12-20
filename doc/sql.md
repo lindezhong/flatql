@@ -110,8 +110,9 @@ SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL level
 PRAGMA [db.]name [= value | (value)]
 
 tables:  table [join table [ON expr | USING (columns)]]...
-table:   [db.]name [[AS] alias] | (SELECT ...) [[AS] alias] | (VALUES ...) [[AS] alias]
-         | (tables) [[AS] alias] | f(args) [[AS] alias]
+table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
+         | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
+         | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
@@ -925,6 +926,40 @@ SELECT r.runner, b.best FROM runs AS r
 - A table so named is read as `(SELECT * FROM table) AS alias (names)`, its `INDEXED BY`
   inside; `ALTER TABLE ... RENAME COLUMN` still renames a column that the list leaves its
   name.
+
+### LATERAL and WITH ORDINALITY
+
+```sql
+SELECT t.team, f.runner FROM teams AS t,
+  LATERAL (SELECT runner FROM runs WHERE runs.team = t.team ORDER BY seconds LIMIT 2) AS f;
+SELECT t.team, f.runner FROM teams AS t
+  LEFT JOIN LATERAL (SELECT runner FROM runs WHERE runs.team = t.team LIMIT 1) AS f ON true;
+SELECT place.ordinality, place.value FROM json_each('["cho", "ben"]') WITH ORDINALITY AS place;
+```
+
+- `LATERAL (SELECT ...)` (or `(VALUES ...)`) reads the FROM terms before it, as a
+  correlated subquery reads its outer query: its rows are made again for each row of
+  those it reads, and joined with that row. A name is looked for in the subquery, then in
+  those terms, then in the queries outside (PostgreSQL's order). Without `LATERAL`, a
+  subquery in FROM sees only the queries outside (`no such column: t.a`, SQLite's error;
+  PostgreSQL's is `invalid reference to FROM-clause entry`).
+- An aggregate in it of only the query's own columns is refused (`aggregate functions are
+  not allowed in FROM clause of their own query level`, PostgreSQL's); one of an outer
+  query's columns is that query's, as in any subquery.
+- `LEFT JOIN LATERAL ... ON true` keeps the rows it gives none for, with `NULL`s.
+  `RIGHT` and `FULL` joins may not have a lateral term read their left side (`invalid
+  reference to FROM-clause entry for table "t"`, PostgreSQL's).
+- `LATERAL f(args)`: a table-valued function reads the terms before it already, so
+  `LATERAL` changes nothing there.
+- `LATERAL` is a word: a table named `lateral` is still one, unless a subquery or a
+  function's call follows it (`FROM lateral f(a)` is no longer the table `lateral` with
+  the alias `f` naming its column `a`).
+- `f(args) WITH ORDINALITY` adds a last column, `ordinality`, numbering the function's rows
+  from 1 for each call (as PostgreSQL's): `AS alias (names)` can name it with the others.
+  The numbers count every row the function makes, so `WHERE` gives no comparison of its
+  columns to the function to make fewer with ([Table-valued
+  functions](#table-valued-functions)).
+- `EXPLAIN QUERY PLAN` shows a lateral subquery as `CORRELATED MATERIALIZE`.
 
 ### ANY, SOME and ALL
 
