@@ -1063,8 +1063,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   later.
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` (from its canonical source: the amalgamation
-  generated with `--update-limit`, compiled with no other option, so that `UPDATE` /
-  `DELETE ... LIMIT` parse) and writes `spec/golden/sqlite/*.tsv` (arithmetic,
+  generated with `--update-limit`, so that `UPDATE` / `DELETE ... LIMIT` parse, compiled
+  with no other option but the two that only add functions: `SQLITE_ENABLE_MATH_FUNCTIONS`
+  and `SQLITE_ENABLE_PERCENTILE`) and writes `spec/golden/sqlite/*.tsv` (arithmetic,
   comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
   `types` with them, accepting only the differences made on purpose (the 2⁵³ range,
   correctly rounded REAL text, a fix in SQLite trunk after the pinned release), each
