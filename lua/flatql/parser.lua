@@ -1801,7 +1801,14 @@ function M.parse(sql, file)
 
   -- A column definition (parse.y columnname carglist) into s: its constraints go to
   -- s.primary_key, s.unique and s.checks as a table's would.
-  local generic_options -- SQL/MED's OPTIONS (...), below
+  local med_parsers -- SQL/MED's statements' functions (below)
+  -- SQL/MED's OPTIONS (...), or nil.
+  local function generic_options(alter)
+    if not is_word("OPTIONS") then
+      return nil
+    end
+    return med_parsers().generic(alter)
+  end
 
   local function column_def(s)
     local c = { notnull = false, unique = false, autoincrement = false }
@@ -2270,242 +2277,76 @@ function M.parse(sql, file)
   end
 
   -- SQL/MED (gram.y) ----------------------------------------------------------------
+  -- Its functions are made at a parse's first SQL/MED statement, not at every parse: each
+  -- parse makes the closures of M.parse again, and these would cost every statement.
 
-  -- OPTIONS ( name 'value' [, ...] ) (gram.y create_generic_options): a name or keyword
-  -- and a string; in ALTER, each [ADD | SET | DROP] name ['value'] (alter_generic_options).
-  function generic_options(alter)
-    if not accept_word("OPTIONS") then
+  local med_built
+  med_parsers = function()
+    if med_built then
+      return med_built
+    end
+
+    -- OPTIONS ( name 'value' [, ...] ) (gram.y create_generic_options): a name or keyword
+    -- and a string; in ALTER, each [ADD | SET | DROP] name ['value'] (alter_generic_options).
+    local function generic(alter)
+      if not accept_word("OPTIONS") then
+        return nil
+      end
+      expect_op("(")
+      local out = {}
+      repeat
+        local o = {}
+        if alter then
+          if is_word("ADD") or is_word("SET") or is_word("DROP") then
+            -- ADD / SET / DROP as an option's own name: followed by its value.
+            if peek(1).type ~= "string" then
+              o.op = word():lower()
+            end
+          end
+          o.op = o.op or "add"
+        end
+        local t = peek()
+        if not (t.type == "id" or t.type == "keyword") then
+          syntax(t)
+        end
+        i = i + 1
+        o.name = t.quoted and t.value or t.value:lower() -- an identifier, folded as PG's
+        if o.op ~= "drop" then
+          local v = peek()
+          if v.type ~= "string" then
+            syntax(v)
+          end
+          i = i + 1
+          o.value = v.value
+        end
+        out[#out + 1] = o
+      until not accept_op(",")
+      expect_op(")")
+      return out
+    end
+
+    -- IF NOT EXISTS / IF EXISTS
+    local function if_not_exists()
+      if accept_kw("IF") then
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        return true
+      end
       return nil
     end
-    expect_op("(")
-    local out = {}
-    repeat
-      local o = {}
-      if alter then
-        if is_word("ADD") or is_word("SET") or is_word("DROP") then
-          -- ADD / SET / DROP as an option's own name: followed by its value.
-          if peek(1).type ~= "string" then
-            o.op = word():lower()
-          end
-        end
-        o.op = o.op or "add"
+    local function if_exists()
+      if accept_kw("IF") then
+        expect_kw("EXISTS")
+        return true
       end
-      local t = peek()
-      if not (t.type == "id" or t.type == "keyword") then
-        syntax(t)
-      end
-      i = i + 1
-      o.name = t.quoted and t.value or t.value:lower() -- an identifier, folded as PG's
-      if o.op ~= "drop" then
-        local v = peek()
-        if v.type ~= "string" then
-          syntax(v)
-        end
-        i = i + 1
-        o.value = v.value
-      end
-      out[#out + 1] = o
-    until not accept_op(",")
-    expect_op(")")
-    return out
-  end
+      return nil
+    end
 
-  -- IF NOT EXISTS / IF EXISTS
-  local function if_not_exists()
-    if accept_kw("IF") then
-      expect_kw("NOT")
-      expect_kw("EXISTS")
-      return true
-    end
-    return nil
-  end
-  local function if_exists()
-    if accept_kw("IF") then
-      expect_kw("EXISTS")
-      return true
-    end
-    return nil
-  end
-
-  -- name [, ...] [CASCADE | RESTRICT] (DROP ... of SQL/MED's objects)
-  local function drop_names(s)
-    s.names = {}
-    repeat
-      s.names[#s.names + 1] = (name(true))
-    until not accept_op(",")
-    if accept_kw("CASCADE") then
-      s.cascade = true
-    else
-      accept_kw("RESTRICT")
-    end
-    return s
-  end
-
-  -- FOR { user | USER | CURRENT_ROLE | CURRENT_USER | SESSION_USER | PUBLIC } (gram.y
-  -- auth_ident): "public", "current_user", or a role's name.
-  local function mapping_user()
-    if not accept_kw("FOR") then
-      syntax()
-    end
-    local t = peek()
-    if t.type == "id" and not t.quoted or t.type == "keyword" then
-      local w = t.value:upper()
-      if w == "PUBLIC" then
-        i = i + 1
-        return "public"
-      elseif w == "USER" or w == "CURRENT_ROLE" or w == "CURRENT_USER" or w == "SESSION_USER" then
-        i = i + 1
-        return "current_user"
-      end
-    end
-    return (name(true))
-  end
-
-  -- What follows CREATE FOREIGN DATA WRAPPER name / ALTER ...: HANDLER h | NO HANDLER,
-  -- VALIDATOR v | NO VALIDATOR (gram.y fdw_options), into s.
-  local function fdw_options(s)
-    while true do
-      local t = peek()
-      if accept_word("HANDLER") then
-        s.handler = (name(true))
-      elseif accept_word("VALIDATOR") then
-        s.validator = (name(true))
-      elseif is_kw("NO") and (is_word("HANDLER", 1) or is_word("VALIDATOR", 1)) then
-        i = i + 1
-        s[word():lower()] = false
-      elseif is_word("CONNECTION") or is_kw("NO") and is_word("CONNECTION", 1) then
-        unsupported(t, "CONNECTION of a foreign-data wrapper")
-      else
-        break
-      end
-    end
-  end
-
-  local function parse_create_med(start)
-    -- after CREATE
-    if is_kw("FOREIGN") and is_kw("TABLE", 1) then
-      i = i + 2
-      return parse_create_table(start, false, true)
-    elseif is_kw("FOREIGN") and is_word("DATA", 1) then
-      i = i + 2
-      if not accept_word("WRAPPER") then
-        syntax()
-      end
-      local s = { kind = "create_fdw", name = (name(true)) }
-      fdw_options(s)
-      s.options = generic_options()
-      return s
-    elseif accept_word("SERVER") then
-      local s = { kind = "create_server", if_not_exists = if_not_exists() }
-      s.name = (name(true))
-      if accept_word("TYPE") then
-        local v = peek()
-        if v.type ~= "string" then
-          syntax(v)
-        end
-        i = i + 1
-        s.type = v.value
-      end
-      if accept_word("VERSION") then
-        local v = peek()
-        if v.type ~= "string" and not is_kw("NULL") then
-          syntax(v)
-        end
-        i = i + 1
-        s.version = v.type == "string" and v.value or nil
-      end
-      expect_kw("FOREIGN")
-      if not (accept_word("DATA") and accept_word("WRAPPER")) then
-        syntax()
-      end
-      s.fdw = (name(true))
-      s.options = generic_options()
-      return s
-    elseif is_word("USER") and is_word("MAPPING", 1) then
-      i = i + 2
-      local s = { kind = "create_user_mapping", if_not_exists = if_not_exists() }
-      s.user = mapping_user()
-      if not accept_word("SERVER") then
-        syntax()
-      end
-      s.server = (name(true))
-      s.options = generic_options()
-      return s
-    end
-    return nil
-  end
-
-  local function parse_alter_med()
-    -- after ALTER
-    if is_kw("FOREIGN") and is_word("DATA", 1) then
-      i = i + 2
-      if not accept_word("WRAPPER") then
-        syntax()
-      end
-      local s = { kind = "alter_fdw", name = (name(true)) }
-      if is_kw("RENAME") then
-        i = i + 1
-        expect_kw("TO")
-        s.rename = (name(true))
-        return s
-      elseif is_word("OWNER") then
-        unsupported(peek(), "OWNER TO of a foreign-data wrapper")
-      end
-      fdw_options(s)
-      s.options = generic_options(true)
-      if s.handler == nil and s.validator == nil and not s.options then
-        syntax()
-      end
-      return s
-    elseif accept_word("SERVER") then
-      local s = { kind = "alter_server", name = (name(true)) }
-      if is_kw("RENAME") then
-        i = i + 1
-        expect_kw("TO")
-        s.rename = (name(true))
-        return s
-      elseif is_word("OWNER") then
-        unsupported(peek(), "OWNER TO of a server")
-      end
-      if accept_word("VERSION") then
-        local v = peek()
-        if v.type ~= "string" and not is_kw("NULL") then
-          syntax(v)
-        end
-        i = i + 1
-        s.version = v.type == "string" and v.value or false
-      end
-      s.options = generic_options(true)
-      if s.version == nil and not s.options then
-        syntax()
-      end
-      return s
-    elseif is_word("USER") and is_word("MAPPING", 1) then
-      i = i + 2
-      local s = { kind = "alter_user_mapping" }
-      s.user = mapping_user()
-      if not accept_word("SERVER") then
-        syntax()
-      end
-      s.server = (name(true))
-      s.options = generic_options(true)
-      if not s.options then
-        syntax()
-      end
-      return s
-    end
-    return nil
-  end
-
-  local function parse_drop_med()
-    -- after DROP
-    if is_kw("FOREIGN") and is_kw("TABLE", 1) then
-      -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
-      i = i + 2
-      local s = { kind = "drop_foreign_table", if_exists = if_exists(), tables = {} }
+    -- name [, ...] [CASCADE | RESTRICT] (DROP ... of SQL/MED's objects)
+    local function drop_names(s)
+      s.names = {}
       repeat
-        local schema, tname = qualified()
-        s.tables[#s.tables + 1] = { schema = schema, name = tname }
+        s.names[#s.names + 1] = (name(true))
       until not accept_op(",")
       if accept_kw("CASCADE") then
         s.cascade = true
@@ -2513,25 +2354,208 @@ function M.parse(sql, file)
         accept_kw("RESTRICT")
       end
       return s
-    elseif is_kw("FOREIGN") and is_word("DATA", 1) then
-      i = i + 2
-      if not accept_word("WRAPPER") then
-        syntax()
-      end
-      return drop_names({ kind = "drop_fdw", if_exists = if_exists() })
-    elseif accept_word("SERVER") then
-      return drop_names({ kind = "drop_server", if_exists = if_exists() })
-    elseif is_word("USER") and is_word("MAPPING", 1) then
-      i = i + 2
-      local s = { kind = "drop_user_mapping", if_exists = if_exists() }
-      s.user = mapping_user()
-      if not accept_word("SERVER") then
-        syntax()
-      end
-      s.server = (name(true))
-      return s
     end
-    return nil
+
+    -- FOR { user | USER | CURRENT_ROLE | CURRENT_USER | SESSION_USER | PUBLIC } (gram.y
+    -- auth_ident): "public", "current_user", or a role's name.
+    local function mapping_user()
+      if not accept_kw("FOR") then
+        syntax()
+      end
+      local t = peek()
+      if t.type == "id" and not t.quoted or t.type == "keyword" then
+        local w = t.value:upper()
+        if w == "PUBLIC" then
+          i = i + 1
+          return "public"
+        elseif w == "USER" or w == "CURRENT_ROLE" or w == "CURRENT_USER" or w == "SESSION_USER" then
+          i = i + 1
+          return "current_user"
+        end
+      end
+      return (name(true))
+    end
+
+    -- What follows CREATE FOREIGN DATA WRAPPER name / ALTER ...: HANDLER h | NO HANDLER,
+    -- VALIDATOR v | NO VALIDATOR (gram.y fdw_options), into s.
+    local function fdw_options(s)
+      while true do
+        local t = peek()
+        if accept_word("HANDLER") then
+          s.handler = (name(true))
+        elseif accept_word("VALIDATOR") then
+          s.validator = (name(true))
+        elseif is_kw("NO") and (is_word("HANDLER", 1) or is_word("VALIDATOR", 1)) then
+          i = i + 1
+          s[word():lower()] = false
+        elseif is_word("CONNECTION") or is_kw("NO") and is_word("CONNECTION", 1) then
+          unsupported(t, "CONNECTION of a foreign-data wrapper")
+        else
+          break
+        end
+      end
+    end
+
+    local function parse_create_med(start)
+      -- after CREATE
+      if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+        i = i + 2
+        return parse_create_table(start, false, true)
+      elseif is_kw("FOREIGN") and is_word("DATA", 1) then
+        i = i + 2
+        if not accept_word("WRAPPER") then
+          syntax()
+        end
+        local s = { kind = "create_fdw", name = (name(true)) }
+        fdw_options(s)
+        s.options = generic()
+        return s
+      elseif accept_word("SERVER") then
+        local s = { kind = "create_server", if_not_exists = if_not_exists() }
+        s.name = (name(true))
+        if accept_word("TYPE") then
+          local v = peek()
+          if v.type ~= "string" then
+            syntax(v)
+          end
+          i = i + 1
+          s.type = v.value
+        end
+        if accept_word("VERSION") then
+          local v = peek()
+          if v.type ~= "string" and not is_kw("NULL") then
+            syntax(v)
+          end
+          i = i + 1
+          s.version = v.type == "string" and v.value or nil
+        end
+        expect_kw("FOREIGN")
+        if not (accept_word("DATA") and accept_word("WRAPPER")) then
+          syntax()
+        end
+        s.fdw = (name(true))
+        s.options = generic()
+        return s
+      elseif is_word("USER") and is_word("MAPPING", 1) then
+        i = i + 2
+        local s = { kind = "create_user_mapping", if_not_exists = if_not_exists() }
+        s.user = mapping_user()
+        if not accept_word("SERVER") then
+          syntax()
+        end
+        s.server = (name(true))
+        s.options = generic()
+        return s
+      end
+      return nil
+    end
+
+    local function parse_alter_med()
+      -- after ALTER
+      if is_kw("FOREIGN") and is_word("DATA", 1) then
+        i = i + 2
+        if not accept_word("WRAPPER") then
+          syntax()
+        end
+        local s = { kind = "alter_fdw", name = (name(true)) }
+        if is_kw("RENAME") then
+          i = i + 1
+          expect_kw("TO")
+          s.rename = (name(true))
+          return s
+        elseif is_word("OWNER") then
+          unsupported(peek(), "OWNER TO of a foreign-data wrapper")
+        end
+        fdw_options(s)
+        s.options = generic(true)
+        if s.handler == nil and s.validator == nil and not s.options then
+          syntax()
+        end
+        return s
+      elseif accept_word("SERVER") then
+        local s = { kind = "alter_server", name = (name(true)) }
+        if is_kw("RENAME") then
+          i = i + 1
+          expect_kw("TO")
+          s.rename = (name(true))
+          return s
+        elseif is_word("OWNER") then
+          unsupported(peek(), "OWNER TO of a server")
+        end
+        if accept_word("VERSION") then
+          local v = peek()
+          if v.type ~= "string" and not is_kw("NULL") then
+            syntax(v)
+          end
+          i = i + 1
+          s.version = v.type == "string" and v.value or false
+        end
+        s.options = generic(true)
+        if s.version == nil and not s.options then
+          syntax()
+        end
+        return s
+      elseif is_word("USER") and is_word("MAPPING", 1) then
+        i = i + 2
+        local s = { kind = "alter_user_mapping" }
+        s.user = mapping_user()
+        if not accept_word("SERVER") then
+          syntax()
+        end
+        s.server = (name(true))
+        s.options = generic(true)
+        if not s.options then
+          syntax()
+        end
+        return s
+      end
+      return nil
+    end
+
+    local function parse_drop_med()
+      -- after DROP
+      if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+        -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
+        i = i + 2
+        local s = { kind = "drop_foreign_table", if_exists = if_exists(), tables = {} }
+        repeat
+          local schema, tname = qualified()
+          s.tables[#s.tables + 1] = { schema = schema, name = tname }
+        until not accept_op(",")
+        if accept_kw("CASCADE") then
+          s.cascade = true
+        else
+          accept_kw("RESTRICT")
+        end
+        return s
+      elseif is_kw("FOREIGN") and is_word("DATA", 1) then
+        i = i + 2
+        if not accept_word("WRAPPER") then
+          syntax()
+        end
+        return drop_names({ kind = "drop_fdw", if_exists = if_exists() })
+      elseif accept_word("SERVER") then
+        return drop_names({ kind = "drop_server", if_exists = if_exists() })
+      elseif is_word("USER") and is_word("MAPPING", 1) then
+        i = i + 2
+        local s = { kind = "drop_user_mapping", if_exists = if_exists() }
+        s.user = mapping_user()
+        if not accept_word("SERVER") then
+          syntax()
+        end
+        s.server = (name(true))
+        return s
+      end
+      return nil
+    end
+
+    med_built = {
+      generic = generic,
+      create = parse_create_med,
+      alter = parse_alter_med,
+      drop = parse_drop_med,
+    }
+    return med_built
   end
 
   local function parse_create()
@@ -2542,7 +2566,7 @@ function M.parse(sql, file)
       return parse_create_table(start, temp)
     end
     local t = peek()
-    local med = not temp and parse_create_med(start)
+    local med = not temp and med_parsers().create(start)
     if med then
       return med
     end
@@ -2674,7 +2698,7 @@ function M.parse(sql, file)
 
   local function parse_drop()
     expect_kw("DROP")
-    local med = parse_drop_med()
+    local med = med_parsers().drop()
     if med then
       return med
     end
@@ -2979,7 +3003,7 @@ function M.parse(sql, file)
           return parse_alter_table(t, true)
         end
         i = i + 1
-        local med = parse_alter_med()
+        local med = med_parsers().alter()
         if med then
           return med
         end

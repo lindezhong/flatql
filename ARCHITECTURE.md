@@ -232,8 +232,11 @@ open(path, opts)
   ▼ rows        to db:rows / the CLI
 ```
 
-The parser's output is plain tables (`parser.lua` documents each kind; `parser.dump`
-prints them as S-expressions, which `spec/golden/parser/` holds):
+The parser is recursive descent, its functions closures of `M.parse` over the token
+list, made again at each call: a parse's fixed cost grows with them, so the functions of
+statements that are rare (SQL/MED's) are made at a parse's first such statement only
+(`med_parsers`). Its output is plain tables (`parser.lua` documents each kind;
+`parser.dump` prints them as S-expressions, which `spec/golden/parser/` holds):
 
 ```
 "SELECT a, count(*) FROM t WHERE a > ? GROUP BY a"
