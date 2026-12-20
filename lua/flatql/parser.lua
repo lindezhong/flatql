@@ -85,6 +85,11 @@ local lexer = require("flatql.lexer")
 local FALLBACK, JOIN_KW = lexer.FALLBACK, lexer.JOIN_KW
 
 -- parse.y's precedence, lowest first (%left / %right lines 309-320).
+-- The standard's string forms (std_call): TRIM's specifications and the functions that
+-- have such forms.
+local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
+local STD_NAMES = { substring = true, trim = true, position = true, overlay = true }
+
 local PREC = {
   OR = 1,
   AND = 2,
@@ -429,124 +434,20 @@ function M.parse(sql, file)
     return w
   end
 
-  -- The standard's forms of SUBSTRING, TRIM, POSITION and OVERLAY (PostgreSQL gram.y
-  -- func_expr_common_subexpr), after the "(": a call node, or nil (the cursor where it
-  -- was) for an ordinary call of a function of that name.
-  local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
-  local STD_NAMES = { substring = true, trim = true, position = true, overlay = true }
-  local function std_call(fname, t)
-    local l = fname:lower()
-    if not STD_NAMES[l] or is_op("*") or is_op(")") or is_kw("DISTINCT") or is_kw("ALL") then
-      return nil
-    end
-    -- Where it was, its parameters' numbering too (a ? parsed again must keep its number).
-    local start, nv, names = i, nvar, {}
-    for k, v in pairs(varnames) do
-      names[k] = v
-    end
-    local function done(fn, args, std)
-      expect_op(")")
-      return {
-        kind = "call",
-        name = fn,
-        args = args,
-        distinct = false,
-        star = false,
-        std = std,
-        line = t.line,
-        col = t.col,
-      }
-    end
-    if l == "trim" then
-      -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,
-      -- rtrim or trim of s [, chars]. LEADING ... are words where an expression or FROM
-      -- follows them (a column named leading stays one).
-      local fn
-      local w, nx = peek(), peek(1)
-      if
-        (w.type == "id" and not w.quoted or w.type == "keyword")
-        and TRIM_SPEC[w.value:upper()]
-        and (
-          (nx.type ~= "op" and nx.type ~= "keyword" and nx.type ~= "eof")
-          or (nx.type == "op" and nx.value == "(")
-          or (
-            nx.type == "keyword"
-            and (
-              nx.value == "FROM"
-              or nx.value == "NULL"
-              or nx.value == "CASE"
-              or nx.value == "CAST"
-            )
-          )
-        )
-      then
-        i = i + 1
-        fn = TRIM_SPEC[w.value:upper()]
-      end
-      if accept_kw("FROM") then
-        return done(fn or "trim", expr_list(")"))
-      end
-      local first = parse_expr()
-      if accept_kw("FROM") then
-        local args = expr_list(")")
-        args[#args + 1] = first
-        return done(fn or "trim", args)
-      elseif fn then
-        local args = { first }
-        while accept_op(",") do
-          args[#args + 1] = parse_expr()
-        end
-        return done(fn, args)
-      end
-    elseif l == "position" then
-      -- POSITION(a IN b): instr(b, a); a and b above IN's precedence (gram.y b_expr).
-      local a = parse_expr(PREC.EQ + 1)
-      if accept_kw("IN") then
-        local b = parse_expr(PREC.EQ + 1)
-        return done("instr", { b, a })
-      end
-    elseif l == "overlay" then
-      -- OVERLAY(s PLACING r FROM a [FOR b]): overlay(s, r, a [, b]).
-      local s1 = parse_expr()
-      if accept_word("PLACING") then
-        local r = parse_expr()
-        expect_kw("FROM")
-        local args = { s1, r, parse_expr() }
-        if accept_kw("FOR") then
-          args[4] = parse_expr()
-        end
-        return done("overlay", args)
-      end
-    else
-      -- SUBSTRING(s FROM a [FOR b]), (s FOR b [FROM a]): PostgreSQL's meaning, not
-      -- substr's (stdfunctions.lua).
-      local s1 = parse_expr()
-      if is_word("SIMILAR") then
-        fail_at(peek(), "UNSUPPORTED", "SUBSTRING ... SIMILAR is not supported")
-      end
-      if is_kw("FROM") or is_kw("FOR") then
-        local from, len
-        for _ = 1, 2 do
-          if not from and accept_kw("FROM") then
-            from = parse_expr()
-          elseif not len and accept_kw("FOR") then
-            len = parse_expr()
-          end
-        end
-        return done("substring", { s1, from or { kind = "literal", value = 1 }, len }, "substring")
-      end
-    end
-    i, nvar, varnames = start, nv, names
-    return nil
-  end
+  -- Functions made at a parse's first use of them, not at every parse (each parse makes the
+  -- closures of M.parse again, each finding its upvalues): SQL/MED's statements' (no kind),
+  -- the standard's string forms' ("std"), MERGE's ("merge"). Below.
+  local later_parsers
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
   -- e) and OVER (window) | OVER name.
   local function call(fname, t)
     expect_op("(")
-    local std = std_call(fname, t)
-    if std then
-      return std
+    if STD_NAMES[fname:lower()] then
+      local std = later_parsers("std")(fname, t)
+      if std then
+        return std
+      end
     end
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
     if accept_op("*") then
@@ -1777,107 +1678,6 @@ function M.parse(sql, file)
     return s
   end
 
-  -- MERGE INTO t [[AS] a] USING source [[AS] s [(columns)]] ON cond WHEN ... [RETURNING
-  -- ...] (PostgreSQL gram.y MergeStmt, 20devel): the source a table, a table-valued
-  -- function or a subquery; each WHEN clause MATCHED, NOT MATCHED BY SOURCE or NOT
-  -- MATCHED [BY TARGET], [AND cond], and its action. Its inner functions are made at a
-  -- parse's first MERGE only.
-  local function parse_merge()
-    local function action(match)
-      local t = peek()
-      if accept_kw("DO") then
-        if not accept_kw("NOTHING") then
-          syntax()
-        end
-        return { action = "nothing" }
-      elseif match ~= "target" and accept_kw("UPDATE") then
-        expect_kw("SET")
-        return { action = "update", set = set_list() }
-      elseif match ~= "target" and accept_kw("DELETE") then
-        return { action = "delete" }
-      elseif match == "target" and accept_kw("INSERT") then
-        local c = { action = "insert" }
-        if accept_op("(") then
-          c.columns = {}
-          repeat
-            c.columns[#c.columns + 1] = (name(true))
-          until not accept_op(",")
-          expect_op(")")
-        end
-        if accept_kw("DEFAULT") then
-          expect_kw("VALUES")
-          c.default_values = true
-        else
-          expect_kw("VALUES")
-          expect_op("(")
-          c.values = expr_list(")")
-          expect_op(")")
-        end
-        return c
-      end
-      syntax(t)
-    end
-    i = i + 1 -- MERGE
-    expect_kw("INTO")
-    local s = { kind = "merge" }
-    s.schema, s.table, s.ttok, s.stok = qualified()
-    if accept_kw("AS") or (is_name(0, true) and not is_kw("USING")) then
-      s.alias = name(true)
-    end
-    expect_kw("USING")
-    local src = {}
-    if accept_op("(") then
-      src.select = parse_select()
-      expect_op(")")
-    else
-      src.schema, src.name, src.ntok, src.stok = qualified()
-      if accept_op("(") then
-        src.args = is_op(")") and {} or expr_list(")")
-        expect_op(")")
-      end
-    end
-    if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then
-      src.alias = name(true)
-      if accept_op("(") then
-        src.columns = {}
-        repeat
-          src.columns[#src.columns + 1] = (name(true))
-        until not accept_op(",")
-        expect_op(")")
-      end
-    end
-    s.source = src
-    expect_kw("ON")
-    s.on = parse_expr()
-    s.clauses = {}
-    repeat
-      expect_kw("WHEN")
-      local match = "matched"
-      if accept_kw("NOT") then
-        if not accept_word("MATCHED") then
-          syntax()
-        end
-        match = "target"
-        if accept_kw("BY") then
-          if accept_word("SOURCE") then
-            match = "source"
-          elseif not accept_word("TARGET") then
-            syntax()
-          end
-        end
-      elseif not accept_word("MATCHED") then
-        syntax()
-      end
-      local cond = accept_kw("AND") and parse_expr() or nil
-      expect_kw("THEN")
-      local c = action(match)
-      c.match, c.cond = match, cond
-      s.clauses[#s.clauses + 1] = c
-    until not is_kw("WHEN")
-    returning_clause(s)
-    return s
-  end
-
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
   function type_name(foreign)
@@ -2057,13 +1857,12 @@ function M.parse(sql, file)
 
   -- A column definition (parse.y columnname carglist) into s: its constraints go to
   -- s.primary_key, s.unique and s.checks as a table's would.
-  local med_parsers -- SQL/MED's statements' functions (below)
   -- SQL/MED's OPTIONS (...), or nil.
   local function generic_options(alter)
     if not is_word("OPTIONS") then
       return nil
     end
-    return med_parsers().generic(alter)
+    return later_parsers().generic(alter)
   end
 
   local function column_def(s)
@@ -2532,12 +2331,235 @@ function M.parse(sql, file)
     return s
   end
 
-  -- SQL/MED (gram.y) ----------------------------------------------------------------
-  -- Its functions are made at a parse's first SQL/MED statement, not at every parse: each
-  -- parse makes the closures of M.parse again, and these would cost every statement.
+  -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
+  -- string forms', MERGE's.
 
-  local med_built
-  med_parsers = function()
+  local med_built, std_built, merge_built
+  later_parsers = function(kind)
+    if kind == "std" then
+      if not std_built then
+        -- The standard's forms of SUBSTRING, TRIM, POSITION and OVERLAY (PostgreSQL gram.y
+        -- func_expr_common_subexpr), after the "(": a call node, or nil (the cursor where it
+        -- was) for an ordinary call of a function of that name.
+        local function std_call(fname, t)
+          local l = fname:lower()
+          if is_op("*") or is_op(")") or is_kw("DISTINCT") or is_kw("ALL") then
+            return nil
+          end
+          -- Where it was, its parameters' numbering too (a ? parsed again must keep its number).
+          local start, nv, names = i, nvar, {}
+          for k, v in pairs(varnames) do
+            names[k] = v
+          end
+          local function done(fn, args, std)
+            expect_op(")")
+            return {
+              kind = "call",
+              name = fn,
+              args = args,
+              distinct = false,
+              star = false,
+              std = std,
+              line = t.line,
+              col = t.col,
+            }
+          end
+          if l == "trim" then
+            -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,
+            -- rtrim or trim of s [, chars]. LEADING ... are words where an expression or FROM
+            -- follows them (a column named leading stays one).
+            local fn
+            local w, nx = peek(), peek(1)
+            if
+              (w.type == "id" and not w.quoted or w.type == "keyword")
+              and TRIM_SPEC[w.value:upper()]
+              and (
+                (nx.type ~= "op" and nx.type ~= "keyword" and nx.type ~= "eof")
+                or (nx.type == "op" and nx.value == "(")
+                or (
+                  nx.type == "keyword"
+                  and (
+                    nx.value == "FROM"
+                    or nx.value == "NULL"
+                    or nx.value == "CASE"
+                    or nx.value == "CAST"
+                  )
+                )
+              )
+            then
+              i = i + 1
+              fn = TRIM_SPEC[w.value:upper()]
+            end
+            if accept_kw("FROM") then
+              return done(fn or "trim", expr_list(")"))
+            end
+            local first = parse_expr()
+            if accept_kw("FROM") then
+              local args = expr_list(")")
+              args[#args + 1] = first
+              return done(fn or "trim", args)
+            elseif fn then
+              local args = { first }
+              while accept_op(",") do
+                args[#args + 1] = parse_expr()
+              end
+              return done(fn, args)
+            end
+          elseif l == "position" then
+            -- POSITION(a IN b): instr(b, a); a and b above IN's precedence (gram.y b_expr).
+            local a = parse_expr(PREC.EQ + 1)
+            if accept_kw("IN") then
+              local b = parse_expr(PREC.EQ + 1)
+              return done("instr", { b, a })
+            end
+          elseif l == "overlay" then
+            -- OVERLAY(s PLACING r FROM a [FOR b]): overlay(s, r, a [, b]).
+            local s1 = parse_expr()
+            if accept_word("PLACING") then
+              local r = parse_expr()
+              expect_kw("FROM")
+              local args = { s1, r, parse_expr() }
+              if accept_kw("FOR") then
+                args[4] = parse_expr()
+              end
+              return done("overlay", args)
+            end
+          else
+            -- SUBSTRING(s FROM a [FOR b]), (s FOR b [FROM a]): PostgreSQL's meaning, not
+            -- substr's (stdfunctions.lua).
+            local s1 = parse_expr()
+            if is_word("SIMILAR") then
+              fail_at(peek(), "UNSUPPORTED", "SUBSTRING ... SIMILAR is not supported")
+            end
+            if is_kw("FROM") or is_kw("FOR") then
+              local from, len
+              for _ = 1, 2 do
+                if not from and accept_kw("FROM") then
+                  from = parse_expr()
+                elseif not len and accept_kw("FOR") then
+                  len = parse_expr()
+                end
+              end
+              return done(
+                "substring",
+                { s1, from or { kind = "literal", value = 1 }, len },
+                "substring"
+              )
+            end
+          end
+          i, nvar, varnames = start, nv, names
+          return nil
+        end
+
+        std_built = std_call
+      end
+      return std_built
+    elseif kind == "merge" then
+      if not merge_built then
+        -- MERGE INTO t [[AS] a] USING source [[AS] s [(columns)]] ON cond WHEN ... [RETURNING
+        -- ...] (PostgreSQL gram.y MergeStmt, 20devel): the source a table, a table-valued
+        -- function or a subquery; each WHEN clause MATCHED, NOT MATCHED BY SOURCE or NOT
+        -- MATCHED [BY TARGET], [AND cond], and its action.
+        local function parse_merge()
+          local function action(match)
+            local t = peek()
+            if accept_kw("DO") then
+              if not accept_kw("NOTHING") then
+                syntax()
+              end
+              return { action = "nothing" }
+            elseif match ~= "target" and accept_kw("UPDATE") then
+              expect_kw("SET")
+              return { action = "update", set = set_list() }
+            elseif match ~= "target" and accept_kw("DELETE") then
+              return { action = "delete" }
+            elseif match == "target" and accept_kw("INSERT") then
+              local c = { action = "insert" }
+              if accept_op("(") then
+                c.columns = {}
+                repeat
+                  c.columns[#c.columns + 1] = (name(true))
+                until not accept_op(",")
+                expect_op(")")
+              end
+              if accept_kw("DEFAULT") then
+                expect_kw("VALUES")
+                c.default_values = true
+              else
+                expect_kw("VALUES")
+                expect_op("(")
+                c.values = expr_list(")")
+                expect_op(")")
+              end
+              return c
+            end
+            syntax(t)
+          end
+          i = i + 1 -- MERGE
+          expect_kw("INTO")
+          local s = { kind = "merge" }
+          s.schema, s.table, s.ttok, s.stok = qualified()
+          if accept_kw("AS") or (is_name(0, true) and not is_kw("USING")) then
+            s.alias = name(true)
+          end
+          expect_kw("USING")
+          local src = {}
+          if accept_op("(") then
+            src.select = parse_select()
+            expect_op(")")
+          else
+            src.schema, src.name, src.ntok, src.stok = qualified()
+            if accept_op("(") then
+              src.args = is_op(")") and {} or expr_list(")")
+              expect_op(")")
+            end
+          end
+          if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then
+            src.alias = name(true)
+            if accept_op("(") then
+              src.columns = {}
+              repeat
+                src.columns[#src.columns + 1] = (name(true))
+              until not accept_op(",")
+              expect_op(")")
+            end
+          end
+          s.source = src
+          expect_kw("ON")
+          s.on = parse_expr()
+          s.clauses = {}
+          repeat
+            expect_kw("WHEN")
+            local match = "matched"
+            if accept_kw("NOT") then
+              if not accept_word("MATCHED") then
+                syntax()
+              end
+              match = "target"
+              if accept_kw("BY") then
+                if accept_word("SOURCE") then
+                  match = "source"
+                elseif not accept_word("TARGET") then
+                  syntax()
+                end
+              end
+            elseif not accept_word("MATCHED") then
+              syntax()
+            end
+            local cond = accept_kw("AND") and parse_expr() or nil
+            expect_kw("THEN")
+            local c = action(match)
+            c.match, c.cond = match, cond
+            s.clauses[#s.clauses + 1] = c
+          until not is_kw("WHEN")
+          returning_clause(s)
+          return s
+        end
+
+        merge_built = parse_merge
+      end
+      return merge_built
+    end
     if med_built then
       return med_built
     end
@@ -2822,7 +2844,7 @@ function M.parse(sql, file)
       return parse_create_table(start, temp)
     end
     local t = peek()
-    local med = not temp and med_parsers().create(start)
+    local med = not temp and later_parsers().create(start)
     if med then
       return med
     end
@@ -2954,7 +2976,7 @@ function M.parse(sql, file)
 
   local function parse_drop()
     expect_kw("DROP")
-    local med = med_parsers().drop()
+    local med = later_parsers().drop()
     if med then
       return med
     end
@@ -3181,7 +3203,7 @@ function M.parse(sql, file)
           if with.recursive then
             fail_at(u, "SYNTAX", "WITH RECURSIVE is not supported for MERGE statement")
           end
-          s = parse_merge()
+          s = later_parsers("merge")()
         else
           syntax(u)
         end
@@ -3264,7 +3286,7 @@ function M.parse(sql, file)
           return parse_alter_table(t, true)
         end
         i = i + 1
-        local med = med_parsers().alter()
+        local med = later_parsers().alter()
         if med then
           return med
         end
@@ -3309,7 +3331,7 @@ function M.parse(sql, file)
         unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
     elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
-      return parse_merge()
+      return later_parsers("merge")()
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
       i = i + 1
       return { kind = "use", name = (name(true)) }
