@@ -56,18 +56,27 @@ of 0.5.1 opens in 0.6.0 as it is. The SQL/MED tables came in 0.10.0: 0.9.0 and e
 do not read their files and leave them as they are, so they open such a database, without
 its servers. A foreign table's `tables.server` and `ftoptions` came with them: 0.9.0
 refuses a database that has one (`the data has a column "server" the table tables does not
-declare`); dropped again, it no longer keeps 0.9.0 out.
+declare`); dropped again, it no longer keeps 0.9.0 out. The `user_version` and
+`application_id` settings came in 0.11.0: 0.10.0 refuses a database that has one (`unknown
+setting user_version`), even at 0; taken out of `settings.json` again, it no longer keeps
+0.10.0 out.
 
 ### `flatql.settings`
 
-Three settings: `isolation_level`, the database's default isolation level
-(`read_committed`, `repeatable_read` or `serializable`; see [Transactions and
-concurrency](transactions-and-concurrency.md#choosing-the-level)), `backup_keep`, how
-many backups of upgrades to keep per extension (default 3; 0: none; see
-[Extensions](extensions.md#backups)), and `foreign_keys`, whether a session that opens it
-checks [foreign keys](sql.md#foreign-keys) unless it says (`on`, the default, or `off`;
-the main database's counts). `PRAGMA isolation_level = serializable` writes one, or edit
-`.flatql/settings.json`:
+Five settings:
+
+- `isolation_level`, the database's default isolation level (`read_committed`,
+  `repeatable_read` or `serializable`; see [Transactions and
+  concurrency](transactions-and-concurrency.md#choosing-the-level));
+- `backup_keep`, how many backups of upgrades to keep per extension (default 3; 0: none;
+  see [Extensions](extensions.md#backups));
+- `foreign_keys`, whether a session that opens it checks [foreign
+  keys](sql.md#foreign-keys) unless it says (`on`, the default, or `off`; the main
+  database's counts);
+- `user_version` and `application_id`, 32-bit integers for the application's own use, as
+  in SQLite's file header (default 0; `PRAGMA user_version = 2`; from 0.11.0).
+
+`PRAGMA isolation_level = serializable` writes one, or edit `.flatql/settings.json`:
 
 ```json
 [
@@ -227,7 +236,31 @@ and the path from it to the code's version.
 | `has_downgrade` | whether a step of it is a downgrade (only `ALTER EXTENSION` takes it) |
 
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
-are `PRAGMA table_list` and `PRAGMA database_list` (`PRAGMA main.table_list`: one
-database's). `PRAGMA table_info(t)` gives SQLite's columns (`cid`, `name`, `type`,
-`notnull`, `dflt_value`, `pk`) for a table or a view; `PRAGMA table_xinfo(t)` also
-`hidden` and the generated columns.
+are `PRAGMA table_list` and `PRAGMA database_list`.
+
+## PRAGMAs
+
+SQLite's PRAGMAs that describe a schema read these tables, with SQLite's columns
+(`pragma.c`), and each is also a table-valued function `pragma_<name>(arg, schema)`
+([SQL](sql.md#table-valued-functions)):
+
+| PRAGMA | Gives |
+|---|---|
+| `table_list [(t)]` | `flatql.table_list`'s rows (`PRAGMA main.table_list`: one database's; `(t)`: that table) |
+| `database_list` | `flatql.database_list`'s rows |
+| `table_info(t)`, `table_xinfo(t)` | `cid`, `name`, `type`, `notnull`, `dflt_value`, `pk` of a table or a view; `xinfo` also `hidden` and the generated columns |
+| `index_list(t)` | `seq`, `name`, `unique`, `origin` (`pk`, `u`, `c`), `partial`: the table's indexes, the latest first |
+| `index_info(i)`, `index_xinfo(i)` | `seqno`, `cid` (-2 for an expression), `name`; `xinfo` also `desc`, `coll`, `key` |
+| `foreign_key_list(t)`, `foreign_key_check [(t)]` | [Foreign keys](sql.md#foreign-keys) |
+| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`) or a CHECK (`CHECK constraint failed in t`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
+| `function_list` | `name`, `builtin`, `type` (`s`, or `w` for a window function or an aggregate), `enc`, `narg` (-1: a variable number), `flags` (`0x800` deterministic) |
+| `collation_list` | `seq`, `name` |
+| `pragma_list` | the PRAGMAs flatql has |
+| `compile_options` | the SQLite build options flatql behaves as |
+| `user_version`, `application_id` | the settings above |
+
+`integrity_check` is for files changed by something else: a file's rows are checked
+against the column types and the keys when it is read (a statement that reads it fails),
+but not against NOT NULL and CHECK, which only writes through flatql check. It reads every
+declared table's file, and lists what it finds instead of failing.
+[Where flatql differs](sql.md#where-flatql-differs-from-sqlite) lists the rest.

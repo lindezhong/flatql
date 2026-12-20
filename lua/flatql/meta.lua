@@ -379,4 +379,6 @@ function M.rows(dbs, name)
   return table_list(dbs)
 end
 
+M.databases = databases
+
 return M

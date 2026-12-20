@@ -3539,6 +3539,9 @@ end
 -- from WHERE, as SQLite's eponymous virtual tables).
 local function table_function(session, f)
   local d = session.realm:table_function(f.name)
+  if not d and #f.name > 7 and f.name:sub(1, 7):lower() == "pragma_" then
+    d = require("flatql.executor").pragma_function(f.name) -- pragma_table_info('t')
+  end
   if not d and not f.args then
     return nil -- a table's name (the common case: nothing more to look up)
   end
@@ -3781,7 +3784,7 @@ local function table_functions(cx, subs, where)
             if not args then
               return nil
             end
-            local ctx = { types = T, name = d.name, constraints = cons }
+            local ctx = { types = T, name = d.name, constraints = cons, _session = cx.session }
             it = realm.table_rows(d, ctx, args)
           end
         end

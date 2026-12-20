@@ -535,7 +535,8 @@ function M.validate(self, sql)
       fail(
         "settings",
         row,
-        "unknown setting %s (isolation_level, backup_keep, foreign_keys)",
+        "unknown setting %s (isolation_level, backup_keep, foreign_keys, user_version, "
+          .. "application_id)",
         tostring(row[1])
       )
     elseif not check(row[2]) then

@@ -200,6 +200,11 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
   it makes: `FROM generate_series(1) WHERE value < 10` ends.
 - `x IN f(args)` is `x IN (SELECT * FROM f(args))`. A function's name is not a table's
   (`'t' is not a function`); a table of that name is found first.
+- `pragma_<name>(arg, schema)` is the `PRAGMA` of that name that gives rows, as in SQLite:
+  its columns, then `arg` (a table's or an index's name, when the PRAGMA takes one) and
+  `schema` (a database), hidden. `SELECT name FROM pragma_table_info('t') WHERE pk = 0`;
+  `FROM pragma_index_list('t') AS l, pragma_index_info(l.name)`. It only reads: no
+  `PRAGMA` value is set through one.
 
 ### Views
 
@@ -1226,15 +1231,38 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   (`jsonb_*` are the `json_*` functions).
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
-  `sqlite_schema`. `PRAGMA` has `table_info`, `table_xinfo`, `table_list` and
-  `database_list` (the last two giving flatql's own columns: [Metadata](metadata.md)),
-  `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
+  `sqlite_schema` (no `sqlite_schema` or `sqlite_master` table: `flatql.tables` has what
+  they would, with the `CREATE` text in `sql`).
+- **PRAGMA** has SQLite's that list a schema or check it, and those of its settings that
+  mean something for files ([Metadata](metadata.md#pragmas)): `table_info`, `table_xinfo`,
+  `table_list` and `database_list` (the last two giving flatql's own columns),
+  `index_list`, `index_info`, `index_xinfo`, `integrity_check`, `quick_check`,
+  `foreign_key_list`, `foreign_key_check` ([Foreign keys](#foreign-keys)),
+  `function_list`, `collation_list`, `pragma_list`, `compile_options`, `user_version`,
+  `application_id`, `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
   [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys`,
-  `defer_foreign_keys`, `foreign_key_list`, `foreign_key_check`
-  ([Foreign keys](#foreign-keys)), `isolation_level` ([Transactions and
+  `defer_foreign_keys`, `optimize`, and flatql's `isolation_level` ([Transactions and
   concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
-  ([Extensions](extensions.md#backups)); any other `PRAGMA`
-  fails with `UNSUPPORTED`, where SQLite ignores one it does not know.
+  ([Extensions](extensions.md#backups)). Any other `PRAGMA` fails with `UNSUPPORTED`,
+  where SQLite ignores one it does not know; those of SQLite's pages, journal and
+  b-trees (`page_size`, `journal_mode`, `synchronous`, ...) have nothing to set.
+  - `index_list` shows the index flatql keeps for an `INTEGER PRIMARY KEY`
+    (`flatql_autoindex_t_1`, origin `pk`), which SQLite has none of (its rowid is the
+    key); the automatic ones are `flatql_autoindex_*`, not `sqlite_autoindex_*`.
+    `index_xinfo` has no last row for the rowid.
+  - `integrity_check` checks each declared table's rows against its NOT NULLs (`NULL
+    value in t.c`) and CHECKs (`CHECK constraint failed in t`), and reports a file that
+    fails to read (`cannot read t: t.json:3: ...`: a value of another type, a duplicate
+    key, its syntax), where SQLite reports its pages and indexes; flatql's indexes are made
+    from the rows. `quick_check` is the same.
+  - `user_version` and `application_id` are the unit's (`flatql.settings`; its
+    subdirectories share them), `temp`'s the session's.
+  - `function_list` gives flatql's functions (`builtin` 0 for an extension's).
+- **No rowid**: a table has no hidden `rowid`, `oid` or `_rowid_` column (`no such column:
+  rowid`), only an `INTEGER PRIMARY KEY` it declares. A file keeps no number for a row,
+  and a row's place changes when one before it is deleted, so a rowid would not stay the
+  row's. `last_insert_rowid()` is the `INTEGER PRIMARY KEY` of the last row inserted, else
+  its place.
 - **Foreign keys** are checked unless the session, the open option or the database's
   setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
   foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.

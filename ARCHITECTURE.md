@@ -90,6 +90,7 @@ unless the [Status](#status) table says so.
 | `file_fdw`: a file in a flatql format read at each scan (`fdw/file_fdw_handler.lua`, storage's `load_fast`), columns by name, read-only | 0.10.0 | done |
 | `flatql_fdw` (another flatql database as a hidden attached unit, committed atomically; writes as nested statements on the remote table, `s.only` / `s.capture`) and `IMPORT FOREIGN SCHEMA` (`med.lua`, the handler's `import`) | 0.10.0 | done |
 | make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
+| SQLite's remaining PRAGMAs (`index_list`, `index_info` / `xinfo`, `integrity_check` / `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`; `user_version` / `application_id` as settings) and `pragma_<name>()` table-valued functions (executor.lua's `PRAGMAS`, `pragma_function`); two table functions joined on their columns | 0.11.0 | done |
 
 ## Overview
 
@@ -446,7 +447,10 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   LIMIT stops `generate_series(1)`); one that reads some is `sc.lateral`: `join.lua`
   joins it after them (`join_order` waits for them; in an outer join's FROM order it is
   moved after them unless a RIGHT JOIN or their LEFT JOIN forbids it) and makes its rows
-  for each joined row, every condition checked on the joined row. `json.each` walks the
+  for each joined row, every condition checked on the joined row. A `pragma_<name>` the
+  realm does not have is `executor.pragma_function`'s: the PRAGMA's columns and hidden
+  `arg` / `schema` (from the `PRAGMAS` table, as pragma.c's pragmaVtab), its rows
+  `run_pragma`'s, with the session as `ctx._session`. `json.each` walks the
   tree as json.c's cursor walks JSONB, the `id` of an element its JSONB offset computed
   from the payloads the tree keeps (`layout`).
 - `CREATE TABLE ... AS SELECT` plans the query first, makes the columns of its names and

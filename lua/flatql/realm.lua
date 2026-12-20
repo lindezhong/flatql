@@ -623,6 +623,32 @@ function Realm:collation(name)
   return c
 end
 
+---The names of a kind's objects, built in and of enabled extensions, sorted (PRAGMA
+---function_list, collation_list).
+---@param t string the realm's table: functions, aggregates, collations, ...
+---@return string[]
+function Realm:names(t)
+  local out = {}
+  for n in pairs(self[t]) do
+    out[#out + 1] = n
+  end
+  for n in pairs(self.pending[t]) do
+    if self[t][n] == nil then
+      out[#out + 1] = n
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+---A kind's object by name (case-insensitive), loaded when an extension provides it, or nil.
+---@param t string
+---@param name string
+---@return table?
+function Realm:descriptor(t, name)
+  return get(self, t, name:lower())
+end
+
 ---The names of the command line's output modes, sorted (built in, and enabled extensions').
 ---@return string[]
 function Realm:mode_names()

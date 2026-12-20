@@ -1,0 +1,277 @@
+# The PRAGMAs of SQLite's that list (tool/mkpragmatab.tcl, pragma.c) and the table-valued
+# pragma_<name>() functions (pragma.c pragmaVtab). index_list and index_info differ from
+# SQLite's: flatql's indexes are named flatql_autoindex_*, and an INTEGER PRIMARY KEY has
+# one (SQLite's is the rowid).
+
+statement ok
+CREATE TABLE t (id INTEGER PRIMARY KEY, n TEXT NOT NULL, v INTEGER CHECK (v > 0), u TEXT UNIQUE)
+
+statement ok
+INSERT INTO t VALUES (1, 'a', 1, 'x'), (2, 'b', 2, NULL)
+
+statement ok
+CREATE INDEX tv ON t (v DESC, u COLLATE NOCASE)
+
+statement ok
+CREATE INDEX te ON t (v + 1) WHERE v > 0
+
+# The latest index first, as SQLite keeps them (build.c sqlite3CreateIndex).
+onlyif flatql
+query
+PRAGMA index_list(t)
+----
+0,'te',0,'c',1
+1,'tv',0,'c',0
+2,'flatql_autoindex_t_2',1,'u',0
+3,'flatql_autoindex_t_1',1,'pk',0
+
+query
+PRAGMA index_info(tv)
+----
+0,2,'v'
+1,3,'u'
+
+query
+PRAGMA index_info(te)
+----
+0,-2,NULL
+
+# index_xinfo: SQLite adds the rowid after the key (cid -1, key 0); flatql's indexes hold
+# none.
+onlyif flatql
+query
+PRAGMA index_xinfo(tv)
+----
+0,2,'v',1,'BINARY',1
+1,3,'u',0,'NOCASE',1
+
+query
+PRAGMA index_list(nosuch)
+----
+
+query
+PRAGMA index_info(nosuch)
+----
+
+# The table-valued functions: the PRAGMA's columns, then arg and schema, hidden.
+query
+SELECT *, arg, schema FROM pragma_table_info('t')
+----
+0,'id','INTEGER',0,NULL,1,'t',NULL
+1,'n','TEXT',1,NULL,0,'t',NULL
+2,'v','INTEGER',0,NULL,0,'t',NULL
+3,'u','TEXT',0,NULL,0,'t',NULL
+
+query
+SELECT name FROM pragma_table_info('t', 'main') WHERE pk = 0 ORDER BY name
+----
+'n'
+'u'
+'v'
+
+query
+SELECT t.name, i.name FROM pragma_table_info('t') AS t, pragma_index_info('tv') AS i WHERE t.cid = i.cid
+----
+'v','v'
+'u','u'
+
+onlyif flatql
+query
+SELECT count(*) FROM pragma_index_list('t')
+----
+4
+
+statement error
+SELECT * FROM pragma_nosuch
+----
+no such table: pragma_nosuch
+
+# A table function only reads: the PRAGMAs that set a value take no argument there.
+statement error
+SELECT * FROM pragma_user_version(7)
+----
+too many arguments on pragma_user_version() - max 0
+
+# user_version and application_id: 32-bit integers (sqlite3Atoi), the database's.
+query
+PRAGMA user_version
+----
+0
+
+statement ok
+PRAGMA user_version = 42
+
+query
+PRAGMA user_version
+----
+42
+
+query
+SELECT * FROM pragma_user_version
+----
+42
+
+statement ok
+PRAGMA application_id = 0x7fffffff
+
+query
+PRAGMA application_id
+----
+2147483647
+
+statement ok
+PRAGMA user_version = '12abc'
+
+query
+PRAGMA user_version
+----
+12
+
+statement ok
+PRAGMA user_version = 99999999999
+
+query
+PRAGMA user_version
+----
+0
+
+statement ok
+PRAGMA user_version = -5
+
+query
+PRAGMA user_version
+----
+-5
+
+# Undone with the transaction.
+statement ok
+BEGIN
+
+statement ok
+PRAGMA user_version = 9
+
+statement ok
+ROLLBACK
+
+query
+PRAGMA user_version
+----
+-5
+
+# temp's are the session's (SQLite's temp database has its own header).
+query
+PRAGMA temp.user_version
+----
+0
+
+statement ok
+PRAGMA temp.user_version = 3
+
+query
+PRAGMA temp.user_version
+----
+3
+
+query
+PRAGMA main.user_version
+----
+-5
+
+statement error
+PRAGMA nosuch.user_version
+----
+unknown database nosuch
+
+# SQLite's text quotes the name: pragma.c pragmaVtabFilter writes PRAGMA 'nosuch'.index_list.
+onlyif flatql
+statement error
+SELECT * FROM pragma_index_list('t', 'nosuch')
+----
+unknown database nosuch
+
+# integrity_check / quick_check: the rows against their NOT NULLs and CHECKs (a file's rows
+# are not checked when read: spec/med_spec.lua and spec/pragma_spec.lua read such files).
+query
+PRAGMA integrity_check
+----
+'ok'
+
+query
+PRAGMA quick_check
+----
+'ok'
+
+query
+PRAGMA integrity_check(t)
+----
+'ok'
+
+query
+SELECT * FROM pragma_integrity_check
+----
+'ok'
+
+statement error
+PRAGMA integrity_check(nosuch)
+----
+no such table: nosuch
+
+# The lists: collations, functions, PRAGMAs, compile options.
+onlyif flatql
+query
+PRAGMA collation_list
+----
+0,'BINARY'
+1,'NOCASE'
+2,'RTRIM'
+
+onlyif flatql
+query
+SELECT * FROM pragma_function_list WHERE name IN ('abs', 'changes', 'count', 'lead', 'like', 'min', 'row_number', 'sum') ORDER BY name, type, narg
+----
+'abs',1,'s','utf8',1,2099200
+'changes',1,'s','utf8',0,2097152
+'count',1,'w','utf8',0,2097152
+'count',1,'w','utf8',1,2097152
+'lead',1,'w','utf8',1,2097152
+'lead',1,'w','utf8',2,2097152
+'lead',1,'w','utf8',3,2097152
+'like',1,'s','utf8',2,2099200
+'like',1,'s','utf8',3,2099200
+'min',1,'s','utf8',-1,2099200
+'min',1,'w','utf8',1,2097152
+'row_number',1,'w','utf8',0,2097152
+'sum',1,'w','utf8',1,2097152
+
+onlyif flatql
+query
+SELECT name FROM pragma_pragma_list WHERE name LIKE 'index%'
+----
+'index_info'
+'index_list'
+'index_xinfo'
+
+onlyif flatql
+query
+PRAGMA compile_options
+----
+'ENABLE_MATH_FUNCTIONS'
+'ENABLE_ORDERED_SET_AGGREGATES'
+'ENABLE_PERCENTILE'
+'ENABLE_UPDATE_DELETE_LIMIT'
+'OMIT_LOAD_EXTENSION'
+'SOUNDEX'
+
+# table_list(t): that table only.
+onlyif flatql
+query
+SELECT schema, name, type, ncol FROM pragma_table_list('t')
+----
+'main','t','table',4
+
+# No rowid: files keep none (Where flatql differs).
+onlyif flatql
+statement error
+SELECT rowid FROM t
+----
+no such column: rowid

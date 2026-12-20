@@ -166,7 +166,23 @@ M.SETTINGS = {
   foreign_keys = function(v)
     return require("flatql.fkey").flag(v)
   end,
+  -- PRAGMA user_version and application_id (SQLite's header values): 32-bit integers.
+  user_version = function(v)
+    return M.int32(v)
+  end,
+  application_id = function(v)
+    return M.int32(v)
+  end,
 }
+
+---A setting's 32-bit integer as text, or nil.
+function M.int32(v)
+  local n = tonumber(v)
+  if n and n == math.floor(n) and n >= -2147483648 and n <= 2147483647 then
+    return ("%d"):format(n)
+  end
+  return nil
+end
 
 local function lower(s)
   return (s:gsub("%u", string.lower))

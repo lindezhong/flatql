@@ -2520,9 +2520,291 @@ local function on(v)
   return w == "1" or w == "on" or w == "yes" or w == "true"
 end
 
+-- sqlite3Atoi (util.c sqlite3GetInt32): a 32-bit integer's text (decimal, or 0x hex), else
+-- 0 (PRAGMA user_version = x).
+local function atoi(v)
+  local z = tostring(v)
+  local hex = z:match("^0[xX](%x+)$")
+  if hex then
+    hex = hex:gsub("^0+", "")
+    local u = #hex <= 8 and tonumber(hex ~= "" and hex or "0", 16) or nil
+    return (u and u < 2147483648) and u or 0
+  end
+  local sign, digits = z:match("^([+-]?)(%d+)")
+  if not digits then
+    return 0
+  end
+  digits = digits:gsub("^0+", "")
+  if #digits > 10 then
+    return 0
+  end
+  local n = tonumber(digits ~= "" and digits or "0")
+  n = sign == "-" and -n or n
+  if n > 2147483647 or n < -2147483648 then
+    return 0
+  end
+  return n
+end
+
+-- The PRAGMAs that give rows, as SQLite's table has them (tool/mkpragmatab.tcl): their
+-- columns (none: the PRAGMA's name), arg when they take an argument (Result1), schema
+-- when a database may be named (SchemaOpt, SchemaReq). pragma_<name>() reads them
+-- (M.pragma_function); PRAGMA pragma_list lists them with those that give none.
+local PRAGMAS = {
+  application_id = {},
+  backup_keep = { schema = true },
+  busy_timeout = { cols = { "timeout" } },
+  cache_size = { schema = true },
+  collation_list = { cols = { "seq", "name" } },
+  compile_options = {},
+  database_list = {}, -- flatql's columns (meta.lua)
+  defer_foreign_keys = {},
+  foreign_key_check = { cols = { "table", "rowid", "parent", "fkid" }, arg = true, schema = true },
+  foreign_key_list = {
+    cols = { "id", "seq", "table", "from", "to", "on_update", "on_delete", "match" },
+    arg = true,
+    schema = true,
+  },
+  foreign_keys = {},
+  function_list = { cols = { "name", "builtin", "type", "enc", "narg", "flags" } },
+  index_info = { cols = { "seqno", "cid", "name" }, arg = true, schema = true },
+  index_list = {
+    cols = { "seq", "name", "unique", "origin", "partial" },
+    arg = true,
+    schema = true,
+  },
+  index_xinfo = {
+    cols = { "seqno", "cid", "name", "desc", "coll", "key" },
+    arg = true,
+    schema = true,
+  },
+  integrity_check = { arg = true, schema = true },
+  isolation_level = {},
+  pragma_list = { cols = { "name" } },
+  quick_check = { arg = true, schema = true },
+  recursive_triggers = {},
+  table_info = {
+    cols = { "cid", "name", "type", "notnull", "dflt_value", "pk" },
+    arg = true,
+    schema = true,
+  },
+  table_list = { arg = true }, -- flatql's columns (meta.lua)
+  table_xinfo = {
+    cols = { "cid", "name", "type", "notnull", "dflt_value", "pk", "hidden" },
+    arg = true,
+    schema = true,
+  },
+  user_version = {},
+}
+-- The PRAGMAs that give no rows (pragma_list only).
+local PRAGMAS_NO_ROWS = { "optimize" }
+
+-- An index by name (sqlite3FindIndex: temp, then the current database; or the one named):
+-- its database and catalog row, or nil.
+local function find_index(session, schema, name)
+  local dbs = session.dbs
+  for _, sc in ipairs(index_schemas(session, schema)) do
+    local d, inner = dbs:unit_of(sc)
+    local found = d.catalog and d.catalog:find_index(inner, name)
+    if found then
+      return d, inner, found
+    end
+  end
+  return nil
+end
+
+-- PRAGMA index_list(t) (pragma.c PragTyp_INDEX_LIST): the table's indexes, the latest
+-- first as SQLite keeps them (sqlite3CreateIndex puts a new one at the head).
+local function index_list(session, s, names)
+  local dbs = session.dbs
+  local rows = { names = names, rows = {} }
+  if s.value == nil then
+    return rows
+  end
+  local ok, schema, def = pcall(dbs.find, dbs, s.schema, tostring(s.value))
+  if not ok then
+    if E.is(schema) and not E.is(schema, "ERROR") then
+      error(schema, 0)
+    end
+    return rows -- no such table: no rows, as SQLite
+  end
+  local d, inner = dbs:unit_of(schema)
+  if not d.catalog then
+    return rows
+  end
+  local found = {}
+  for _, row in ipairs(d.catalog.rows.indexes) do
+    if row[1] == inner and type(row[2]) == "string" and row[2]:lower() == def.name:lower() then
+      found[#found + 1] = row
+    end
+  end
+  table.sort(found, function(a, b)
+    return a[3] > b[3]
+  end)
+  for i, row in ipairs(found) do
+    rows.rows[i] = { i - 1, row[4], row[5] == true and 1 or 0, row[6], row[7] == true and 1 or 0 }
+  end
+  return rows
+end
+
+-- PRAGMA index_info(i) and index_xinfo(i) (PragTyp_INDEX_INFO): its key's columns; xinfo
+-- adds desc, coll and key (always 1: flatql's indexes hold no rowid after the key).
+local function index_info(session, s, names, x)
+  local rows = { names = names, rows = {} }
+  if s.value == nil then
+    return rows
+  end
+  local d, inner, found = find_index(session, s.schema, tostring(s.value))
+  if not (d and found) then
+    return rows
+  end
+  local cols = {}
+  for _, row in ipairs(d.catalog.rows.index_columns) do
+    if row[1] == inner and type(row[3]) == "string" and row[3]:lower() == found.name:lower() then
+      cols[#cols + 1] = row
+    end
+  end
+  table.sort(cols, function(a, b)
+    return a[4] < b[4]
+  end)
+  for i, row in ipairs(cols) do
+    if x then
+      rows.rows[i] = { row[4], row[5], row[6], row[7] == true and 1 or 0, row[8], 1 }
+    else
+      rows.rows[i] = { row[4], row[5], row[6] }
+    end
+  end
+  return rows
+end
+
+-- PRAGMA integrity_check / quick_check (pragma.c PragTyp_INTEGRITY_CHECK): each declared
+-- table's rows against its NOT NULLs and CHECKs, which a file's rows are not checked
+-- against when read. A key is checked when the file is read (a duplicate fails the read),
+-- so quick_check is integrity_check. The argument is a number of errors to stop at
+-- (default 100) or a table's name; the databases, all of them or the one named.
+local function integrity_check(session, s, name)
+  local dbs = session.dbs
+  local max, table_only = 100, nil
+  if s.value ~= nil then
+    local n = tonumber(s.value)
+    if n and n == math.floor(n) then
+      max = n > 0 and n or 100
+    else
+      local sc, def = dbs:find(s.schema, tostring(s.value))
+      table_only = { schema = sc, def = def }
+    end
+  end
+  local schemas
+  if s.schema then
+    schemas = { dbs:need_database(s.schema) }
+  elseif table_only then
+    schemas = { table_only.schema }
+  else
+    schemas = require("flatql.meta").databases(dbs)
+  end
+  local errors = {}
+  local function report(msg)
+    errors[#errors + 1] = { msg }
+    return #errors >= max
+  end
+  for _, sc in ipairs(schemas) do
+    if sc ~= "flatql" then
+      local d, inner = dbs:unit_of(sc)
+      local names = table_only and { table_only.def.name }
+        or (d.catalog and d.catalog:tables(inner) or {})
+      for _, tname in ipairs(names) do
+        -- A file that fails to read (a type, a duplicate key, its syntax) is reported, as
+        -- SQLite reports a page it cannot read, and the others still checked.
+        local ok, _, def, st = pcall(dbs.find, dbs, sc, tname)
+        if not ok then
+          local e = _
+          if not E.is(e) or e.code == "BUSY" or e.code == "BUSY_SNAPSHOT" then
+            error(e, 0)
+          end
+          local where = e.file
+              and (e.line and ("%s:%d: "):format(e.file, e.line) or (e.file .. ": "))
+            or ""
+          if report(("cannot read %s: %s%s"):format(tname, where, e.message)) then
+            return { names = { name }, rows = errors }
+          end
+        elseif not def.view and not def.foreign and st and st.rows then
+          local checks = planner.checks(session, def)
+          for _, row in ipairs(st.rows) do
+            for cid, c in ipairs(def.columns) do
+              if c.notnull and row[cid] == NULL then
+                if report(("NULL value in %s.%s"):format(def.name, c.name)) then
+                  return { names = { name }, rows = errors }
+                end
+              end
+            end
+            if checks and checks(row, true) then
+              if report(("CHECK constraint failed in %s"):format(def.name)) then
+                return { names = { name }, rows = errors }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if #errors == 0 then
+    errors[1] = { "ok" }
+  end
+  return { names = { name }, rows = errors }
+end
+
+-- PRAGMA function_list (PragTyp_FUNCTION_LIST): name, builtin, type (s scalar, w window
+-- or aggregate), enc, narg (-1: any), flags (SQLITE_DETERMINISTIC 0x800 for a
+-- deterministic one, SQLITE_INNOCUOUS 0x200000 for a built-in), one row per number of
+-- arguments, by name.
+local function function_list(session, names)
+  local realm = session.realm
+  local rows = {}
+  local function add(fname, d, kind)
+    local builtin = d.trusted and 1 or 0
+    local flags = (d.deterministic and 0x800 or 0) + (d.trusted and 0x200000 or 0)
+    local nargs = d.nargs
+    local list = {}
+    if type(nargs) == "table" then
+      -- A list of counts (functions/: { 1, 2 }), or a set of them (window.lua's
+      -- { [0] = true, [1] = true }).
+      for k, v in pairs(nargs) do
+        list[#list + 1] = type(v) == "number" and v or k
+      end
+      table.sort(list)
+    else
+      list[1] = nargs or -1
+    end
+    for _, n in ipairs(list) do
+      rows[#rows + 1] = { fname, builtin, kind, "utf8", n, flags }
+    end
+  end
+  for _, fname in ipairs(realm:names("functions")) do
+    add(fname, realm:descriptor("functions", fname) or {}, "s")
+  end
+  -- Every aggregate is also a window function (SQLite's w: one with xValue).
+  for _, fname in ipairs(realm:names("aggregates")) do
+    add(fname, realm:descriptor("aggregates", fname) or {}, "w")
+  end
+  local window = require("flatql.window").BUILTIN
+  for fname, d in pairs(window) do
+    add(fname, { nargs = d.nargs, trusted = true }, "w")
+  end
+  table.sort(rows, function(a, b)
+    if a[1] ~= b[1] then
+      return a[1] < b[1]
+    end
+    return a[5] < b[5]
+  end)
+  return { names = names, rows = rows }
+end
+
 local function run_pragma(session, s)
   local dbs = session.dbs
   local name = s.name:lower()
+  if s.schema then
+    dbs:need_database(s.schema) -- unknown database x (pragma.c sqlite3TwoPartName)
+  end
   if name == "optimize" then
     -- PRAGMA [db.]optimize [(mask)] (pragma.c): ANALYZE where it would help; nothing to do,
     -- as ANALYZE (run_analyze).
@@ -2665,16 +2947,146 @@ local function run_pragma(session, s)
     return { names = names, rows = rows }
   elseif name == "table_list" or name == "database_list" then
     local sql = "SELECT * FROM flatql." .. name
+    local where, params = {}, {}
     if s.schema and name == "table_list" then
-      sql = sql .. " WHERE schema = ?"
+      where[#where + 1] = "schema = ?"
+      params[#params + 1] = dbs:database(s.schema) or s.schema
+    end
+    if s.value ~= nil and name == "table_list" then
+      where[#where + 1] = "name = ? COLLATE NOCASE" -- PRAGMA table_list(t): that table
+      params[#params + 1] = tostring(s.value)
+    end
+    if #where > 0 then
+      sql = sql .. " WHERE " .. table.concat(where, " AND ")
     end
     local q = require("flatql.parser").parse(sql)[1]
-    local plan = planner.select(session, q, function()
-      return s.schema and (dbs:database(s.schema) or s.schema) or NULL
+    local plan = planner.select(session, q, function(e)
+      local v = params[e.index]
+      if v == nil then
+        return NULL
+      end
+      return v
     end)
     return { names = plan.names, rows = plan.run() }
+  elseif name == "index_list" then
+    return index_list(session, s, PRAGMAS.index_list.cols)
+  elseif name == "index_info" or name == "index_xinfo" then
+    return index_info(session, s, PRAGMAS[name].cols, name == "index_xinfo")
+  elseif name == "integrity_check" or name == "quick_check" then
+    return integrity_check(session, s, name)
+  elseif name == "user_version" or name == "application_id" then
+    -- SQLite's header values: flatql.settings' (the unit's, as the file's header is; its
+    -- subdirectories share it); temp's are the session's.
+    local schema = s.schema and dbs:need_database(s.schema) or "main"
+    if schema == "temp" then
+      local kept = session.temp_header or {}
+      session.temp_header = kept
+      if s.value == nil then
+        return { names = { name }, rows = { { kept[name] or 0 } } }
+      end
+      local old = kept[name]
+      kept[name] = atoi(s.value)
+      session.journal:push(function()
+        kept[name] = old
+      end)
+      return { changes = 0 }
+    end
+    local d = dbs:unit_of(schema)
+    if s.value == nil then
+      local v = require("flatql.catalog").int32(d.catalog:setting(name) or "0") -- "3.0": 3
+      return { names = { name }, rows = { { tonumber(v) } } }
+    elseif dbs:readonly_schema(schema) then
+      E.raise("READONLY", "attempt to write a readonly database")
+    end
+    session.journal:push(d.catalog:set_setting(name, ("%d"):format(atoi(s.value))))
+    return { changes = 0 }
+  elseif name == "function_list" then
+    return function_list(session, PRAGMAS.function_list.cols)
+  elseif name == "collation_list" then
+    local rows = {}
+    for i, n in ipairs(session.realm:names("collations")) do
+      local d = session.realm:descriptor("collations", n)
+      rows[i] = { i - 1, (d and d.trusted) and n:upper() or n } -- BINARY, an extension's
+    end
+    return { names = PRAGMAS.collation_list.cols, rows = rows }
+  elseif name == "pragma_list" then
+    local list = {}
+    for n in pairs(PRAGMAS) do
+      list[#list + 1] = n
+    end
+    for _, n in ipairs(PRAGMAS_NO_ROWS) do
+      list[#list + 1] = n
+    end
+    table.sort(list)
+    local rows = {}
+    for i, n in ipairs(list) do
+      rows[i] = { n }
+    end
+    return { names = { "name" }, rows = rows }
+  elseif name == "compile_options" then
+    local rows = {}
+    for i, o in ipairs(require("flatql.compileoptions")) do
+      rows[i] = { o }
+    end
+    return { names = { "compile_options" }, rows = rows }
   end
   E.raise("UNSUPPORTED", "PRAGMA %s is not supported", s.name)
+end
+
+-- pragma_<name>(arg, schema): a PRAGMA that gives rows as a table-valued function
+-- (pragma.c pragmaVtab): its columns, then the hidden arg and schema it takes; nil for a
+-- name that is no such PRAGMA. It only reads: a PRAGMA's value is never set through it.
+---@param fname string
+---@return table?
+function M.pragma_function(fname)
+  local pname = fname:lower():match("^pragma_(.+)$")
+  local p = pname and PRAGMAS[pname]
+  if not p then
+    return nil
+  end
+  local params = {}
+  if p.arg then
+    params[#params + 1] = "arg"
+  end
+  if p.schema then
+    params[#params + 1] = "schema"
+  end
+  local columns = p.cols
+  if not columns then
+    if pname == "table_list" or pname == "database_list" then
+      columns = {}
+      for i, c in ipairs(require("flatql.meta").COMPUTED[pname]) do
+        columns[i] = c[1]
+      end
+    else
+      columns = { pname }
+    end
+  end
+  return {
+    name = fname,
+    columns = columns,
+    params = params,
+    trusted = true,
+    rows = function(ctx, args)
+      local s = { name = pname }
+      local k = 1
+      if p.arg then
+        local a = args[k]
+        if a ~= nil and a ~= NULL then
+          s.value = a
+        end
+        k = k + 1
+      end
+      if p.schema then
+        local sc = args[k]
+        if sc ~= nil and sc ~= NULL then
+          s.schema = T.totext(sc)
+        end
+      end
+      local r = run_pragma(ctx._session, s)
+      return r.rows or {}
+    end,
+  }
 end
 
 -- The statements changes() counts.
