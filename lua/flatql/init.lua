@@ -16,7 +16,7 @@ local txn = require("flatql.txn")
 local NULL = T.NULL
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 
-M._VERSION = "0.7.0"
+M._VERSION = require("flatql.version")
 
 ---SQL NULL (a sentinel: a Lua nil cannot be stored in a row).
 M.NULL = NULL

@@ -931,6 +931,9 @@ SELECT region, product, sum(amount) FROM sales
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
 - **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
   (`error in view v after rename: no such table: main.t`).
+- **`sqlite_version()`** gives flatql's version (`flatql._VERSION`), not the SQLite
+  release whose dialect it speaks; `sqlite_source_id()` and `sqlite_compileoption_used()`
+  are not there.
 - **Databases**: `CREATE DATABASE`, `DROP DATABASE` and `USE` are flatql's (MySQL's
   words). An unqualified table name is looked for in `temp` and the current database, not
   in every attached one as SQLite does ([Databases](databases.md#a-directory)).

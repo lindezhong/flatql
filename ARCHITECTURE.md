@@ -75,6 +75,7 @@ unless the [Status](#status) table says so.
 | `spec/sql/standard.test` (cases from PostgreSQL's regression tests), `example/standard/`; make slt as 0.6.2; 0.7.0 tagged | 0.7.0 | done |
 | SQLite's math functions (`mathfn.lua`; the golden SQLite built with them and the percentile ones), `spec/sql/math.test` | 0.8.0 | done |
 | `changes()`, `total_changes()`, `last_insert_rowid()` and `db:changes()` ... (the session's counts; `spec/sql/changes.test`) | 0.8.0 | done |
+| `sqlite_version()`: flatql's version (`version.lua`, which `_VERSION` reads) | 0.8.0 | done |
 
 ## Overview
 
@@ -1155,6 +1156,7 @@ lua/flatql/
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   mathfn.lua          what the math functions share (0.8.0)
+  version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
   realm.lua           functions, aggregates, collations by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)

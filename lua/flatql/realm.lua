@@ -99,6 +99,7 @@ M.BUILTIN = {
     "sign",
     "sin",
     "sinh",
+    "sqlite_version",
     "sqrt",
     "strftime",
     "substr",
