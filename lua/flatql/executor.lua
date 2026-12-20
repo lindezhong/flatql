@@ -41,8 +41,33 @@ end
 local instead_of -- INSERT, UPDATE, DELETE of a view (below)
 local merge_statement -- MERGE (below)
 
-local function default_of(session, def, cid)
-  return planner.default_value(session, def, cid)
+local function default_of(session, def, cid, st)
+  return planner.default_value(session, def, cid, st)
+end
+
+-- The identity columns among an INSERT's targets (rewriteHandler.c
+-- rewriteTargetListIU): GENERATED ALWAYS takes no value unless OVERRIDING SYSTEM VALUE;
+-- OVERRIDING USER VALUE ignores the values given to any. The places to ignore, or nil.
+local function identity_targets(def, targets, overriding)
+  local skip
+  for i, cid in ipairs(targets) do
+    local col = def.columns[cid]
+    if col.identity == "always" and overriding == nil then
+      E.raise("ERROR", 'cannot insert a non-DEFAULT value into column "%s"', col.name)
+    elseif col.identity and overriding == "user" then
+      skip = skip or {}
+      skip[i] = true
+    end
+  end
+  return skip
+end
+
+-- An UPDATE of a GENERATED ALWAYS identity column (rewriteHandler.c: only to DEFAULT,
+-- which flatql's SET has not).
+local function identity_update(col)
+  if col.identity == "always" then
+    E.raise("ERROR", 'column "%s" can only be updated to DEFAULT', col.name)
+  end
 end
 
 -- A value checked against its column's declared type (STRICT: converted without loss, or
@@ -257,7 +282,7 @@ local function writer(session, def, st, alg, upsert)
   -- The triggers that fire (trigger.select's lists): before and after the statement's
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
-  w.refired, w.updating, w.fk = nil, nil, nil
+  w.refired, w.updating, w.fk, w.skip = nil, nil, nil, nil
   return w
 end
 
@@ -346,7 +371,7 @@ local function admit(w, row, old, alg, upsert)
     if col.notnull and row[cid] == NULL then
       local a = alg or col.notnull_conflict or "abort"
       if a == "replace" and col.default_sql then
-        row[cid] = store_value(def, cid, default_of(session, def, cid), session)
+        row[cid] = store_value(def, cid, default_of(session, def, cid, w.st), session)
       end
       if row[cid] == NULL then
         if a == "ignore" then
@@ -620,6 +645,7 @@ local function plan_upsert(session, s, def, schema, st, param)
         elseif def.columns[cid].generated then
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
+        identity_update(def.columns[cid])
         clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
       end
       clause.where = c.where and planner.compile(c.where, cx)
@@ -761,12 +787,15 @@ local function insert_values(w, vals)
   local session, def, st = w.session, w.def, w.st
   local ncols = #def.columns
   local row, given = {}, {}
+  local skip = w.skip
   for i, cid in ipairs(w.targets) do
-    row[cid], given[cid] = vals[i], true
+    if not (skip and skip[i]) then
+      row[cid], given[cid] = vals[i], true
+    end
   end
   for cid = 1, ncols do
     if not given[cid] then
-      row[cid] = default_of(session, def, cid)
+      row[cid] = default_of(session, def, cid, st)
     end
   end
   local tb = w.tb
@@ -1033,6 +1062,7 @@ local function insert_statement(session, s, param)
   local w = writer(session, def, st, s.alg, up)
   w.capture = s.capture
   w.targets = targets
+  w.skip = identity_targets(def, targets, s.overriding)
   w.fk = fkey.plan(session, schema, def, "insert")
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local trigs = trigger.of(session, schema, def)
@@ -1267,6 +1297,7 @@ local function update_statement(session, s, param)
     elseif def.columns[cid].generated then
       E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
     end
+    identity_update(def.columns[cid])
     sets[i] = { cid = cid }
   end
   -- The rows to change found first (a REPLACE may delete some of them on the way).
@@ -1459,7 +1490,7 @@ fkey.apply = function(session, l, rows, vals)
     sets[j], cids[j] = { cid = cid }, cid
     local x = vals[j]
     if x == fkey.DEFAULT then
-      x = default_of(session, def, cid)
+      x = default_of(session, def, cid, st)
     end
     v[j + 1] = x
   end
@@ -1768,6 +1799,11 @@ local function truncate_statement(session, s)
       E.raise("CONSTRAINT", "constraint failed")
     end
     local old, saved_max, saved_seq = st.rows, st.maxid, st.seq
+    if s.restart then
+      -- Its identity and serial columns' sequences (ExecuteTruncateGuts: ResetSequence).
+      local d, sc = dbs:unit_of(x.schema)
+      require("flatql.sequence").restart_owned(session, d, sc, x.def.name)
+    end
     if x.def.autoincrement then
       fold_seq(st)
       st.seq = not s.restart and math.max(st.seq or 0, maxid(st)) or nil
@@ -1916,6 +1952,7 @@ function merge_statement(session, s, param, explain)
         elseif def.columns[cid].generated then
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
+        identity_update(def.columns[cid])
         sets[i], cids[i] = { cid = cid, x = planner.compile(a.expr, cx) }, cid
       end
       cl.sets, cl.cids = sets, cids
@@ -1943,6 +1980,7 @@ function merge_statement(session, s, param, explain)
           end
         end
       end
+      identity_targets(def, targets, nil) -- MERGE's INSERT: no OVERRIDING (yet)
       local vals = {}
       if not c.default_values then
         if #c.values ~= #targets then
@@ -2097,6 +2135,93 @@ local function as_select(session, s, param)
   return s, plan.run()
 end
 
+-- SERIAL and identity columns (PostgreSQL's parse_utilcmd.c transformColumnDefinition,
+-- generateSerialSequence): a SERIAL column becomes its integer type, NOT NULL, DEFAULT
+-- (nextval('t_c_seq')); an identity column NOT NULL, of an integer type. The statement
+-- comes back with its columns copied (a parsed statement is kept for its next run), and
+-- the sequences to make once the table is.
+local SERIALS = require("flatql.sequence").SERIALS
+local function serial_columns(session, schema, s)
+  local any = false
+  for _, c in ipairs(s.columns) do
+    any = any or c.identity ~= nil or (c.type ~= nil and SERIALS[c.type:lower()] ~= nil)
+  end
+  if not any then
+    return s, {}
+  end
+  local seqmod = require("flatql.sequence")
+  local copy, map, seqs, taken = {}, {}, {}, { [s.name:lower()] = true }
+  for k, v in pairs(s) do
+    copy[k] = v
+  end
+  copy.columns, copy.checks = {}, {}
+  for i, c in ipairs(s.columns) do
+    local n = {}
+    for k, v in pairs(c) do
+      n[k] = v
+    end
+    map[c], copy.columns[i] = n, n
+    local serial = c.type and SERIALS[c.type:lower()]
+    if serial or c.identity then
+      local o = {}
+      for k, v in pairs(c.identity and c.identity.options or {}) do
+        o[k] = v
+      end
+      if serial and c.default then
+        E.raise(
+          "ERROR",
+          'multiple default values specified for column "%s" of table "%s"',
+          c.name,
+          s.name
+        )
+      elseif serial and c.identity then
+        E.raise(
+          "ERROR",
+          'both default and identity specified for column "%s" of table "%s"',
+          c.name,
+          s.name
+        )
+      elseif o.owned ~= nil then
+        E.raise("ERROR", "cannot change ownership of identity sequence")
+      end
+      local name
+      if o.sequence_name then
+        name = o.sequence_name[#o.sequence_name]
+        if taken[name:lower()] or seqmod.relation_exists(session, schema, name) then
+          E.raise("ERROR", 'relation "%s" already exists', name)
+        end
+      else
+        name = seqmod.choose_name(session, schema, s.name, c.name)
+        local base, k = name, 0
+        while taken[name:lower()] do
+          k = k + 1
+          name = base .. k
+        end
+      end
+      taken[name:lower()] = true
+      if serial then
+        n.type, o = serial, { as = serial }
+        n.default_sql = "(nextval('" .. name:gsub("'", "''") .. "'))"
+        n.default = require("flatql.parser").parse("SELECT " .. n.default_sql)[1].columns[1].expr
+      else
+        local ty = seqmod.type_of(c.type or "", true)
+        o.as = o.as or ty
+      end
+      n.notnull = true
+      seqs[#seqs + 1] = { name = name, options = o, column = c.name, identity = c.identity ~= nil }
+    end
+  end
+  for i, ck in ipairs(s.checks or {}) do
+    local n = {}
+    for k, v in pairs(ck) do
+      n[k] = v
+    end
+    n.column = ck.column and map[ck.column]
+    copy.checks[i] = n
+  end
+  return copy, seqs
+end
+
 local function run_create_table(session, s, param)
   local dbs = session.dbs
   local schema = create_schema(session, s, "table")
@@ -2128,6 +2253,8 @@ local function run_create_table(session, s, param)
   if s.foreign then
     med.create_check(session, d, schema, s)
   end
+  local seqs
+  s, seqs = serial_columns(session, schema, s)
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
   local file = not s.foreign and dbs:data_file(schema, s.name)
@@ -2192,6 +2319,17 @@ local function run_create_table(session, s, param)
     end
   end
   session.journal:push(d.catalog:add_table(sc, s, format))
+  for _, q in ipairs(seqs) do
+    require("flatql.sequence").make(
+      session,
+      schema,
+      q.name,
+      q.options,
+      s.name,
+      q.column,
+      q.identity
+    )
+  end
   -- CHECKs name the table's columns, hold no subquery or parameter; so do generated
   -- columns, without a loop.
   local ndef = assert(d.catalog:def(sc, s.name))

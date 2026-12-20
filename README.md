@@ -64,6 +64,7 @@ SQLite lacks) over text files.
 | `TRUNCATE` (`CASCADE`, `RESTART IDENTITY`) | 0.12.0 |
 | `COMMENT ON`, `obj_description`, `col_description` | 0.12.0 |
 | sequences: `CREATE` / `ALTER` / `DROP SEQUENCE`, `nextval`, `currval`, `setval`, `lastval` (PostgreSQL's: outside transactions) | 0.12.0 |
+| identity columns (`GENERATED ALWAYS` / `BY DEFAULT AS IDENTITY`, `OVERRIDING`, `ALTER COLUMN ... IDENTITY`), `SERIAL`, `TRUNCATE ... RESTART IDENTITY` of them | 0.12.0 |
 | `ALTER COLUMN SET / DROP DEFAULT`, `ALTER COLUMN TYPE ... USING` | 0.12.0 |
 
 ## Requirements

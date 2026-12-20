@@ -2313,12 +2313,22 @@ function M.context(session, scope, param)
   return { realm = session.realm, scopes = scopes, param = param, session = session }
 end
 
----A column's DEFAULT value (NULL without one), compiled once per definition.
+---A column's DEFAULT value (NULL without one), compiled once per definition; an
+---identity column's next value when st (the table's store, a row being written) is given.
 ---@param session table { realm }
 ---@param def table
 ---@param cid integer
-function M.default_value(session, def, cid)
+---@param st table?
+function M.default_value(session, def, cid, st)
   local col = def.columns[cid]
+  if col.identity then
+    -- An identity column's next value (sequence.lua), for a row being written: a store
+    -- given. A file's row without the key reads NULL (no value is used up reading it).
+    if not st then
+      return NULL
+    end
+    return require("flatql.sequence").identity_next(session, st, def, cid)
+  end
   if not col.default_sql then
     return NULL
   end
@@ -2329,6 +2339,18 @@ function M.default_value(session, def, cid)
     end)
     cx.default_of = col.name
     col.default_x = compile(e, cx)
+  end
+  if st and st.owner and session.dbs then
+    -- A sequence its nextval('s') names is looked for in the table's database first
+    -- (sequence.lua: PostgreSQL's default names it by oid).
+    local prev = session.default_unit
+    session.default_unit = { d = st.owner, sc = def.schema }
+    local ok, v = pcall(col.default_x.f, {})
+    session.default_unit = prev
+    if not ok then
+      error(v, 0)
+    end
+    return v
   end
   return col.default_x.f({})
 end

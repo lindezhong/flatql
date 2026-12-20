@@ -44,9 +44,14 @@ ALTER TABLE [db.]table DROP CONSTRAINT name
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
 ALTER TABLE [db.]table ALTER [COLUMN] column SET DEFAULT expr | DROP DEFAULT
 ALTER TABLE [db.]table ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE c] [USING expr]
+ALTER TABLE [db.]table ALTER [COLUMN] column ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY
+  [(sequence options)]
+ALTER TABLE [db.]table ALTER [COLUMN] column SET GENERATED ALWAYS | BY DEFAULT
+  | SET sequence option | RESTART [[WITH] n] ...
+ALTER TABLE [db.]table ALTER [COLUMN] column DROP IDENTITY [IF EXISTS]
 
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
-  VALUES (...), (...) | SELECT ... | DEFAULT VALUES
+  [OVERRIDING SYSTEM | USER VALUE] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
   [ON CONFLICT [(columns) [WHERE ...]] DO NOTHING | DO UPDATE SET column = expr, ... [WHERE ...]]...
   [RETURNING columns]
 [WITH ...] REPLACE INTO ...   -- INSERT OR REPLACE INTO ...
@@ -154,7 +159,10 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
 Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT]`, `NOT NULL
 [ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg]`, `CHECK (expr)`, `DEFAULT value |
 (expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED]` ([generated
-columns](#generated-columns)), each after an optional `CONSTRAINT name`; `alg` is
+columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(sequence
+options)]` ([identity columns](#identity-columns-and-serial)), each after an optional
+`CONSTRAINT name`; the types `serial`, `bigserial`, `smallserial` are PostgreSQL's
+shorthand ([SERIAL](#identity-columns-and-serial)); `alg` is
 `ROLLBACK`, `ABORT`, `FAIL`, `IGNORE` or `REPLACE` ([Conflicts](#conflicts-and-upsert)).
 Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
 one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
@@ -528,7 +536,10 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   counts), that a trigger's `UPDATE OF` or `WHEN` names (`cannot alter type of a column
   used in a trigger definition`), that another generated column reads (`cannot alter type
   of a column used by a generated column`); `USING` on a generated column or a foreign
-  table's. An `AUTOINCREMENT` column stays `INTEGER`.
+  table's. An `AUTOINCREMENT` column stays `INTEGER`. An identity column's sequence takes
+  the new type, which must be an integer one.
+- `ALTER [COLUMN] c ADD GENERATED ... AS IDENTITY`, `SET GENERATED ...`, `SET` a sequence
+  option, `RESTART` and `DROP IDENTITY`: [identity columns](#identity-columns-and-serial).
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
   such column: x`), as does one the change would break (`error in view v after rename:
   ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.
@@ -1162,7 +1173,9 @@ PostgreSQL's (`ExecuteTruncate`):
   notice for each (`truncate cascades to table "t"`). With foreign keys off nothing is
   checked.
 - An `AUTOINCREMENT` table's next id follows its largest one, as after `DELETE FROM t`
-  (`CONTINUE IDENTITY`, the default); `RESTART IDENTITY` starts it again at 1.
+  (`CONTINUE IDENTITY`, the default); `RESTART IDENTITY` starts it again at 1, and
+  restarts the [sequences](#sequences) its columns own (identity and `SERIAL` ones) at
+  their `START`, in the transaction: a `ROLLBACK` takes that back too.
 - `ONLY` and `*` are taken and change nothing (flatql has no inheritance).
 - Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
   "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
@@ -1238,7 +1251,50 @@ Read and set it with `nextval`, `currval`, `setval` and `lastval`
   not a sequence`.
 - **`TEMP`** sequences, and those of a `:memory:` database, keep their values in memory.
 - A column's `DEFAULT` that calls `nextval` is written in parentheses, as SQLite's
-  grammar wants a non-constant default.
+  grammar wants a non-constant default. There, `nextval('s')` looks for `s` in the
+  table's database first (PostgreSQL's default names the sequence by its oid).
+- `CREATE SEQUENCE` takes `RESTART [WITH n]` too, as PostgreSQL does: the first value.
+
+### Identity columns and SERIAL
+
+```sql
+CREATE TABLE tickets (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, what TEXT);
+INSERT INTO tickets (what) VALUES ('leak'), ('noise');   -- ids 1, 2
+INSERT INTO tickets VALUES (9, 'x');
+-- cannot insert a non-DEFAULT value into column "id"
+INSERT INTO tickets OVERRIDING SYSTEM VALUE VALUES (9, 'x');
+CREATE TABLE notes (id serial PRIMARY KEY, body TEXT);
+```
+
+PostgreSQL's (the standard's `GENERATED ... AS IDENTITY`; `SERIAL` is PostgreSQL's own):
+
+- An identity column has a [sequence](#sequences) of its own, made with it:
+  `table_column_seq` (with 1, 2... after it when the name is taken), or its `SEQUENCE NAME`
+  option; of the column's type, which must be `smallint`, `integer` or `bigint` (`int`,
+  `int2`, `int4`, `int8`); with the options in parentheses, as `CREATE SEQUENCE`'s. The
+  column is `NOT NULL` and has no `DEFAULT`. A row inserted without a value gets the
+  sequence's next one.
+- `GENERATED ALWAYS` takes no value from an `INSERT` (`cannot insert a non-DEFAULT value
+  into column "id"`) unless `OVERRIDING SYSTEM VALUE`, nor from an `UPDATE` or `DO UPDATE`
+  (`column "id" can only be updated to DEFAULT`). `GENERATED BY DEFAULT` takes one;
+  `OVERRIDING USER VALUE` ignores the values given to either kind. flatql has no `DEFAULT`
+  keyword among `VALUES` or in `SET` (SQLite's grammar): leave the column out instead.
+- The sequence goes with the column: renamed with it, dropped with it or its table; `DROP
+  SEQUENCE` refuses it (`cannot drop sequence t_id_seq because column id of table t
+  requires it`), `ALTER SEQUENCE ... OWNED BY` too (`cannot change ownership of identity
+  sequence`). `ALTER SEQUENCE` its other options.
+- `ALTER COLUMN c ADD GENERATED ... AS IDENTITY [(options)]` makes a `NOT NULL` column
+  without a default one (`column "c" of relation "t" must be declared NOT NULL before
+  identity can be added`); `SET GENERATED ALWAYS | BY DEFAULT`, `SET` an option and
+  `RESTART [WITH n]`, in any number, change it and its sequence; `DROP IDENTITY [IF EXISTS]`
+  drops its sequence. Its `DEFAULT` and `NOT NULL` cannot be changed (`column "id" of
+  relation "t" is an identity column`).
+- `serial`, `bigserial` and `smallserial` (`serial4`, `serial8`, `serial2`) make an
+  `integer`, `bigint` or `smallint` column, `NOT NULL`, with `DEFAULT
+  (nextval('t_c_seq'))` and that sequence, owned by it. Unlike an identity column's, it
+  may be dropped (its `DEFAULT` then fails), and the column takes any value.
+- `ADD COLUMN` of either fills the rows there from the sequence, in their order.
+- `TRUNCATE ... RESTART IDENTITY` restarts both kinds.
 
 ### Foreign data (SQL/MED)
 

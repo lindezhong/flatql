@@ -424,6 +424,12 @@ function M.validate(self, sql)
     elseif not gen and row[14] ~= nil and row[14] ~= NULL then
       fail("columns", row, "column %s has a generated_kind without generated", row[4])
     end
+    local id = row[16]
+    if id ~= nil and id ~= NULL and id ~= "always" and id ~= "by default" then
+      fail("columns", row, "the identity of column %s is always or by default", row[4])
+    elseif id ~= nil and id ~= NULL and (gen or row[7] ~= NULL or row[6] ~= true) then
+      fail("columns", row, "identity column %s is NOT NULL, without a default", row[4])
+    end
   end
   for key, t in pairs(tables) do
     table.sort(t.cids)
@@ -616,6 +622,8 @@ function M.validate(self, sql)
       fail("sequences", row, "the seqcycle of %s is true or false", row[2])
     elseif (type(row[11]) == "string") ~= (type(row[12]) == "string") then
       fail("sequences", row, "sequence %s is owned by a table's column, or by none", row[2])
+    elseif type(row[14]) ~= "boolean" or (row[14] and type(row[11]) ~= "string") then
+      fail("sequences", row, "the seqidentity of %s is true (owned by a column) or false", row[2])
     end
     seqids[row[3]], seqids[row[13]] = true, true
   end

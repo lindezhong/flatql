@@ -660,6 +660,54 @@ local function add_column(session, s)
   local dbs = session.dbs
   local schema, def, st, d, sc = target(session, s)
   local c = s.def
+  -- A SERIAL or identity column: its sequence, made with it; the rows there take its
+  -- values (PostgreSQL's ATExecAddColumn fills them from it).
+  local serial = c.type and require("flatql.sequence").SERIALS[c.type:lower()]
+  local seqname, seqopts
+  if serial or c.identity then
+    local seqmod = require("flatql.sequence")
+    local n = {}
+    for k, v in pairs(c) do
+      n[k] = v -- the parsed statement is kept for its next run: a copy changed
+    end
+    c, seqopts = n, {}
+    for k, v in pairs(c.identity and c.identity.options or {}) do
+      seqopts[k] = v
+    end
+    if serial and c.default then
+      E.raise(
+        "ERROR",
+        'multiple default values specified for column "%s" of table "%s"',
+        c.name,
+        def.name
+      )
+    elseif serial and c.identity then
+      E.raise(
+        "ERROR",
+        'both default and identity specified for column "%s" of table "%s"',
+        c.name,
+        def.name
+      )
+    elseif seqopts.owned ~= nil then
+      E.raise("ERROR", "cannot change ownership of identity sequence")
+    end
+    if seqopts.sequence_name then
+      seqname = seqopts.sequence_name[#seqopts.sequence_name]
+      if seqmod.relation_exists(session, schema, seqname) then
+        E.raise("ERROR", 'relation "%s" already exists', seqname)
+      end
+    else
+      seqname = seqmod.choose_name(session, schema, def.name, c.name)
+    end
+    if serial then
+      c.type, seqopts = serial, { as = serial }
+      c.default_sql = "(nextval('" .. seqname:gsub("'", "''") .. "'))"
+      c.default = nil -- not compiled as a constant one; the rows are filled below
+    else
+      seqopts.as = seqopts.as or seqmod.type_of(c.type or "", true)
+    end
+    c.notnull = true
+  end
   if def.by_name[lower(c.name)] then
     E.raise("ERROR", "duplicate column name: %s", c.name)
   elseif s.primary_key then
@@ -680,7 +728,7 @@ local function add_column(session, s)
   if gen and gen.stored and #rows > 0 then
     E.raise("ERROR", "cannot add a STORED column") -- alter.c:470
   end
-  if #rows > 0 and not gen then
+  if #rows > 0 and not gen and not seqname then
     local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
     if c.notnull and null_default then
       E.raise("ERROR", "Cannot add a NOT NULL column with default value NULL")
@@ -708,6 +756,7 @@ local function add_column(session, s)
         gen and gen.sql or NULL,
         gen and (gen.stored and "stored" or "virtual") or NULL,
         def.foreign and med_options(d, def, c) or NULL,
+        c.identity and c.identity.when or NULL,
       },
     },
   }
@@ -722,8 +771,24 @@ local function add_column(session, s)
     add[#add + 1] = { "constraints", catalog.fkey_row(sc, def.name, fk, cid) }
   end
   session.journal:push(d.catalog:insert_rows(add))
+  local seqrow = seqname
+    and require("flatql.sequence").make(
+      session,
+      schema,
+      seqname,
+      seqopts,
+      def.name,
+      c.name,
+      c.identity ~= nil
+    )
   local ndef = assert(d.catalog:def(sc, def.name))
   local fill = gen and planner.generated(session, ndef)
+  if seqrow then
+    local seq = { d = d, sc = sc, row = seqrow }
+    fill = function(row)
+      row[cid + 1] = require("flatql.sequence").next_of(session, seq)
+    end
+  end
   if #s.checks > 0 then
     -- Names the table's columns only (SQLite tests the table's schema after the change).
     local ok, err = pcall(planner.checks, session, ndef, s.checks)
@@ -732,7 +797,10 @@ local function add_column(session, s)
     end
   end
   if st then
-    local value = planner.default_value(session, ndef, cid + 1)
+    local value = NULL ---@type any
+    if not seqrow then
+      value = planner.default_value(session, ndef, cid + 1)
+    end
     if value ~= NULL and #rows > 0 then
       -- The rows' value must fit the column's type (types are enforced: SQLite's STRICT).
       local col = ndef.columns[cid + 1]
@@ -956,6 +1024,15 @@ local function not_null(session, s)
     E.raise("ERROR", "no such column: %s", s.column)
   end
   local set = s.action == "set_not_null"
+  if not set and def.columns[cid].identity then
+    -- tablecmds.c:8411
+    E.raise(
+      "ERROR",
+      'column "%s" of relation "%s" is an identity column',
+      def.columns[cid].name,
+      def.name
+    )
+  end
   if set and st then
     for _, row in ipairs(st.rows) do
       if row[cid] == NULL then
@@ -1002,6 +1079,9 @@ local function column_default(session, s)
   local cid, col = column_of(def, s)
   if col.generated then
     E.raise("ERROR", 'column "%s" of relation "%s" is a generated column', col.name, def.name)
+  elseif col.identity then
+    -- tablecmds.c:8820 (DROP DEFAULT's hint: ALTER TABLE ... ALTER COLUMN ... DROP IDENTITY)
+    E.raise("ERROR", 'column "%s" of relation "%s" is an identity column', col.name, def.name)
   end
   local text = NULL
   if s.action == "set_default" then
@@ -1066,6 +1146,105 @@ local function type_dependents(session, d, sc, def, cid)
   end
 end
 
+-- ALTER [COLUMN] c ADD GENERATED ... AS IDENTITY [(options)] | SET GENERATED ... | SET
+-- option | RESTART [[WITH] n] | DROP IDENTITY [IF EXISTS] (tablecmds.c ATExecAddIdentity,
+-- ATExecSetIdentity, ATExecDropIdentity). Its sequence is made, changed or dropped with
+-- the column's row, in the transaction.
+local function identity_column(session, s)
+  local schema, def, _, d, sc = target(session, s)
+  local cid = def.by_name[lower(s.column)]
+  if not cid then
+    E.raise("ERROR", 'column "%s" of relation "%s" does not exist', s.column, def.name)
+  end
+  local col = def.columns[cid]
+  local seqmod = require("flatql.sequence")
+  if s.action == "add_identity" then
+    if not col.notnull then
+      E.raise(
+        "ERROR",
+        'column "%s" of relation "%s" must be declared NOT NULL before identity can be added',
+        col.name,
+        def.name
+      )
+    elseif col.identity then
+      E.raise(
+        "ERROR",
+        'column "%s" of relation "%s" is already an identity column',
+        col.name,
+        def.name
+      )
+    elseif col.default_sql or col.generated then
+      E.raise(
+        "ERROR",
+        'column "%s" of relation "%s" already has a default value',
+        col.name,
+        def.name
+      )
+    end
+    local o = {}
+    for k, v in pairs(s.identity.options) do
+      o[k] = v
+    end
+    if o.owned ~= nil then
+      E.raise("ERROR", "cannot change ownership of identity sequence")
+    end
+    local name
+    if o.sequence_name then
+      name = o.sequence_name[#o.sequence_name]
+      if seqmod.relation_exists(session, schema, name) then
+        E.raise("ERROR", 'relation "%s" already exists', name)
+      end
+    else
+      name = seqmod.choose_name(session, schema, def.name, col.name)
+    end
+    o.as = o.as or seqmod.type_of(col.type or "", true)
+    seqmod.make(session, schema, name, o, def.name, col.name, true)
+    update_column(session, d, sc, def, cid, function(r)
+      r[16] = s.identity.when
+      return r
+    end)
+    return 0
+  end
+  if not col.identity then
+    if s.if_exists then
+      require("flatql.declare").notify(
+        session,
+        "notice",
+        'column "%s" of relation "%s" is not an identity column, skipping',
+        col.name,
+        def.name
+      )
+      return 0
+    end
+    E.raise("ERROR", 'column "%s" of relation "%s" is not an identity column', col.name, def.name)
+  end
+  if s.action == "drop_identity" then
+    seqmod.remove_identity(session, d, sc, def.name, col.name)
+    update_column(session, d, sc, def, cid, function(r)
+      r[16] = NULL
+      return r
+    end)
+    return 0
+  end
+  local o, change = {}, false
+  for k, v in pairs(s.identity.options) do
+    if k ~= "generated" and k ~= "at" then
+      o[k], change = v, true
+    end
+  end
+  if change then
+    seqmod.change(session, assert(seqmod.identity_of(d, sc, def.name, col.name)), o)
+  end
+  local when = s.identity.options.generated
+  if when then
+    update_column(session, d, sc, def, cid, function(r)
+      r[16] = when
+      return r
+    end)
+  end
+  return 0
+end
+
 -- ALTER [COLUMN] c [SET DATA] TYPE t [COLLATE c] [USING e] (tablecmds.c
 -- ATPrepAlterColumnType, ATExecAlterColumnType): every row's value converted to the new
 -- type (USING's, computed from the row as it was), without loss as a write converts; the
@@ -1084,6 +1263,13 @@ local function set_type(session, s)
     session.realm:collation(s.collate)
   end
   type_dependents(session, d, sc, def, cid)
+  if col.identity then
+    -- Its sequence takes the type (parse_utilcmd.c transformAlterTableStmt: ALTER SEQUENCE
+    -- ... AS), which must be an integer one.
+    local seqmod = require("flatql.sequence")
+    local ty = seqmod.type_of(s.type, true)
+    seqmod.change(session, assert(seqmod.identity_of(d, sc, def.name, col.name)), { as = ty })
+  end
   local f = s.using and planner.transform_expr(session, def, s.using).f
   local vals = {}
   if f and st then
@@ -1146,6 +1332,9 @@ local ACTIONS = {
   drop_constraint = drop_constraint,
   set_not_null = not_null,
   drop_not_null = not_null,
+  add_identity = identity_column,
+  set_identity = identity_column,
+  drop_identity = identity_column,
   set_default = column_default,
   drop_default = column_default,
   set_type = set_type,

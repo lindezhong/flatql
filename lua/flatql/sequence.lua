@@ -39,6 +39,15 @@ local TYPES = {
   bigint = { min = -MAXINT, max = MAXINT },
 }
 local ALIASES = { int2 = "smallint", int4 = "integer", int = "integer", int8 = "bigint" }
+-- PostgreSQL's SERIAL types: the integer type each is (parse_utilcmd.c).
+M.SERIALS = {
+  serial = "integer",
+  serial4 = "integer",
+  bigserial = "bigint",
+  serial8 = "bigint",
+  smallserial = "smallint",
+  serial2 = "smallint",
+}
 
 -- Columns of flatql.sequences' rows.
 local C = {
@@ -55,6 +64,7 @@ local C = {
   owned_table = 11,
   owned_column = 12,
   seqvalue = 13,
+  identity = 14,
 }
 M.C = C
 
@@ -139,6 +149,14 @@ M.relation_exists = relation_exists
 -- another kind has the name.
 ---@return table?, boolean?
 local function lookup(session, schema, name)
+  local u = not schema and session.default_unit
+  if u and u.d.catalog then
+    -- a column's DEFAULT being computed: its table's database first (planner.default_value)
+    local row = row_in(u.d, u.sc, name)
+    if row then
+      return { d = u.d, sc = u.sc, row = row }
+    end
+  end
   for _, sch in ipairs(schemas(session, schema)) do
     local d, sc = session.dbs:unit_of(sch)
     local row = d.catalog and row_in(d, sc, name)
@@ -355,7 +373,7 @@ end
 -- seqvalue's by default).
 local function update(session, seq, fn, id)
   local d = seq.d
-  if session.dbs.readonly or session.dbs:readonly_schema(seq.schema) then
+  if session.dbs.readonly or (seq.schema and session.dbs:readonly_schema(seq.schema)) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
   id = id or tostring(seq.row[C.seqvalue])
@@ -414,7 +432,14 @@ end
 ---@param text string
 ---@return integer
 function M.nextval(session, text)
-  local seq = by_text(session, text)
+  return M.next_of(session, by_text(session, text))
+end
+
+---nextval of a sequence found: { d, sc, row, schema? }.
+---@param session table
+---@param seq table
+---@return integer
+function M.next_of(session, seq)
   local row = seq.row
   local id = tostring(row[C.seqid])
   local ss = state(session)
@@ -541,21 +566,27 @@ end
 
 -- Definitions ------------------------------------------------------------------------------
 
-local function type_of(name)
+-- identity: an identity column's type (sequence.c:1400).
+local function type_of(name, identity)
   local l = lower(name)
   l = ALIASES[l] or l
   if not TYPES[l] then
-    E.raise("ERROR", "sequence type must be smallint, integer, or bigint")
+    E.raise(
+      "ERROR",
+      identity and "identity column type must be smallint, integer, or bigint"
+        or "sequence type must be smallint, integer, or bigint"
+    )
   end
   return l
 end
+M.type_of = type_of
 
 -- The definition the options give (sequence.c init_params), over old's (ALTER): a row's
 -- values { type, start, increment, max, min, cache, cycle }, and the value RESTART sets.
-local function params(o, old)
+local function params(o, old, identity)
   local init = old == nil
   old = old or {}
-  local ty = o.as and type_of(o.as) or old.type or "bigint"
+  local ty = o.as and type_of(o.as, identity) or old.type or "bigint"
   local bounds = TYPES[ty]
   local reset_max, reset_min = false, false
   if o.as and old.type and ty ~= old.type then
@@ -734,15 +765,23 @@ function M.create(session, s)
     E.raise("ERROR", 'relation "%s" already exists', s.name)
   end
   writable(session, schema)
-  local p = params(s.options, nil)
   local ot, oc = NULL, NULL
   if s.options.owned ~= nil then
     ot, oc = owned_by(session, schema, s.options.owned)
   end
-  local d, sc = dbs:unit_of(schema)
+  M.make(session, schema, s.name, s.options, ot, oc, false)
+  return 0
+end
+
+---A sequence made: CREATE SEQUENCE's, an identity or a serial column's (owned by ot.oc,
+---identity: the identity column's). RESTART in the options sets its value at once.
+---@return table row
+function M.make(session, schema, name, options, ot, oc, identity)
+  local p, restart = params(options, nil, identity)
+  local d, sc = session.dbs:unit_of(schema)
   local row = {
     sc,
-    s.name,
+    name,
     new_id(),
     p.type,
     p.start,
@@ -754,9 +793,52 @@ function M.create(session, s)
     ot,
     oc,
     new_id(),
+    identity,
   }
   session.journal:push(d.catalog:insert_rows({ { "sequences", row } }))
-  return 0
+  if restart ~= nil then
+    update(session, { d = d, sc = sc, row = row, schema = schema }, function()
+      return { last = restart, called = false }
+    end)
+  end
+  return row
+end
+
+---The name of an identity or serial column's sequence (PostgreSQL's ChooseRelationName):
+---table_column_seq, else with 1, 2... after it.
+function M.choose_name(session, schema, tname, cname)
+  local base = tname .. "_" .. cname .. "_seq"
+  local name, n = base, 0
+  while relation_exists(session, schema, name) do
+    n = n + 1
+    name = base .. n
+  end
+  return name
+end
+
+---The sequence of a table's identity column: { d, sc, row }, or nil.
+function M.identity_of(d, sc, tname, cname)
+  for _, row in ipairs(M.owned(d, sc, tname, cname)) do
+    if row[C.identity] == true then
+      return { d = d, sc = sc, row = row }
+    end
+  end
+  return nil
+end
+
+---An identity column's next value (planner.default_value): its sequence's nextval.
+---@param session table
+---@param st table the table's store (st.owner: its unit)
+---@param def table
+---@param cid integer
+---@return integer
+function M.identity_next(session, st, def, cid)
+  local d = st and st.owner or session.dbs
+  local seq = M.identity_of(d, def.schema, def.name, def.columns[cid].name)
+  if not seq then
+    E.raise("CORRUPT", "the identity column %s.%s has no sequence", def.name, def.columns[cid].name)
+  end
+  return M.next_of(session, assert(seq))
 end
 
 ---ALTER SEQUENCE [IF EXISTS] s options | RENAME TO name (sequence.c AlterSequence). The
@@ -783,7 +865,7 @@ function M.alter(session, s)
     session.journal:push(d.catalog:update(function(t, r)
       if t == "sequences" and r == row then
         local n = {}
-        for k = 1, 13 do
+        for k = 1, #catalog.SYSTEM.sequences do
           n[k] = r[k]
         end
         n[C.name] = s.rename
@@ -799,8 +881,18 @@ function M.alter(session, s)
     end))
     return 0
   end
-  local o = s.options
-  local p, restart = params(o, old_params(row))
+  if s.options.owned ~= nil and row[C.identity] == true then
+    E.raise("ERROR", "cannot change ownership of identity sequence") -- sequence.c:1687
+  end
+  M.change(session, seq, s.options)
+  return 0
+end
+
+---A sequence's options changed (ALTER SEQUENCE's; an identity column's ALTER, ALTER
+---COLUMN TYPE; TRUNCATE ... RESTART IDENTITY's restart): seq { d, sc, row, schema? }.
+function M.change(session, seq, o)
+  local d, row = seq.d, seq.row
+  local p, restart = params(o, old_params(row), row[C.identity] == true)
   local ot, oc = row[C.owned_table], row[C.owned_column]
   if o.owned ~= nil then
     ot, oc = owned_by(session, seq.schema, o.owned)
@@ -809,8 +901,9 @@ function M.alter(session, s)
   -- value restarted, or the one it had, which must be within the new bounds
   -- (init_params' crosscheck).
   local rewrite = false
+  local NOT_REWRITE = { owned = true, at = true, sequence_name = true, generated = true }
   for k in pairs(o) do
-    rewrite = rewrite or k ~= "owned"
+    rewrite = rewrite or not NOT_REWRITE[k]
   end
   local entry, v = row[C.seqvalue], nil
   if rewrite then
@@ -850,6 +943,7 @@ function M.alter(session, s)
         ot,
         oc,
         entry,
+        r[C.identity],
       }
     end
   end))
@@ -858,7 +952,6 @@ function M.alter(session, s)
       return v
     end, entry)
   end
-  return 0
 end
 
 -- The rows of a sequence out: its definition and its comment.
@@ -886,6 +979,15 @@ function M.drop(session, s)
         E.raise("ERROR", 'sequence "%s" does not exist', n.name)
       end
       declare.notify(session, "notice", 'sequence "%s" does not exist, skipping', n.name)
+    elseif seq.row[C.identity] == true then
+      -- An identity column's (dependency.c: an internal dependency, CASCADE or not).
+      E.raise(
+        "ERROR",
+        "cannot drop sequence %s because column %s of table %s requires it",
+        tostring(seq.row[C.name]),
+        tostring(seq.row[C.owned_column]),
+        tostring(seq.row[C.owned_table])
+      )
     else
       writable(session, seq.schema)
       remove(session, seq.d, seq.sc, seq.row)
@@ -915,6 +1017,22 @@ function M.owned(d, sc, tname, column)
     end
   end
   return out
+end
+
+---Restart the sequences OWNED BY a table's columns, identity and serial (TRUNCATE ...
+---RESTART IDENTITY: ExecuteTruncateGuts' ResetSequence), in the transaction.
+function M.restart_owned(session, d, sc, tname)
+  for _, row in ipairs(M.owned(d, sc, tname)) do
+    M.change(session, { d = d, sc = sc, row = row }, { restart = true })
+  end
+end
+
+---Remove an identity column's sequence (ALTER COLUMN ... DROP IDENTITY).
+function M.remove_identity(session, d, sc, tname, cname)
+  local seq = M.identity_of(d, sc, tname, cname)
+  if seq then
+    remove(session, d, sc, seq.row)
+  end
 end
 
 ---Drop the sequences OWNED BY a table's columns (one column: column), with the table's

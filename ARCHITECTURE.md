@@ -99,6 +99,7 @@ unless the [Status](#status) table says so.
 | `ALTER COLUMN SET / DROP DEFAULT` (missing JSON / YAML keys written first: `storage.write_missing`) and `TYPE ... USING` (`alter.set_type`: refused by views, triggers' `UPDATE OF` / `WHEN`, generated columns; the rows converted by `syswrite.rebuild`, as a write to `flatql.columns.type` is) | 0.12.0 | done |
 | `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
 | Sequences (`sequence.lua`, PostgreSQL's sequence.c): definitions in `flatql.sequences`, in the transaction; values in `.flatql/sequence_values.json`, each change a one-file `commit.commit` that keeps the transaction's lock (`fs.downgrade`); `ALTER SEQUENCE` options a new entry (`seqvalue`), as PostgreSQL's new relfilenode; `flatql.sequence_list` | 0.12.0 | done |
+| Identity columns and SERIAL (PostgreSQL's parse_utilcmd.c, rewriteHandler.c, tablecmds.c): `columns.identity`; the column's sequence (`seqidentity`) made by `executor.serial_columns` / `alter.add_column`, its value from `planner.default_value` given the store; `alter.identity_column`; TRUNCATE ... RESTART IDENTITY through `sequence.restart_owned` | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 
 ## Overview

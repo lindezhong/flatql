@@ -41,3 +41,36 @@ DROP TABLE entrants;
 SELECT name FROM flatql.sequence_list;
 -- name
 -- lane
+
+-- An identity column has a sequence of its own. GENERATED ALWAYS takes no value unless
+-- OVERRIDING SYSTEM VALUE; BY DEFAULT takes one.
+CREATE TABLE heats (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, lane INTEGER);
+INSERT INTO heats (lane) VALUES (4), (5);
+INSERT INTO heats VALUES (10, 6);
+-- error: cannot insert a non-DEFAULT value into column "id"
+INSERT INTO heats OVERRIDING SYSTEM VALUE VALUES (10, 6);
+SELECT id, lane FROM heats;
+-- id | lane
+-- 1  | 4
+-- 2  | 5
+-- 10 | 6
+
+-- SERIAL: PostgreSQL's shorthand for a column whose DEFAULT is its sequence's nextval.
+CREATE TABLE clubs (id serial PRIMARY KEY, name TEXT);
+INSERT INTO clubs (name) VALUES ('Harriers'), ('Striders');
+SELECT id, name FROM clubs;
+-- id | name
+-- 1  | Harriers
+-- 2  | Striders
+SELECT name, owned_by FROM flatql.sequence_list;
+-- name         | owned_by
+-- clubs_id_seq | clubs.id
+-- heats_id_seq | heats.id
+-- lane         | NULL
+
+-- TRUNCATE ... RESTART IDENTITY starts them again.
+TRUNCATE heats, clubs RESTART IDENTITY;
+INSERT INTO clubs (name) VALUES ('Pacers');
+SELECT id, name FROM clubs;
+-- id | name
+-- 1  | Pacers

@@ -249,6 +249,12 @@ function M.parse(sql, file)
     return false
   end
 
+  local function expect_word(w)
+    if not accept_word(w) then
+      syntax()
+    end
+  end
+
   -- A name: an identifier, a %fallback keyword, a JOIN_KW (parse.y: nm ::= idj | STRING),
   -- and a string where `strings` allows it.
   local function is_name(k, strings)
@@ -1603,6 +1609,17 @@ function M.parse(sql, file)
       until not accept_op(",")
       expect_op(")")
     end
+    if is_word("OVERRIDING") then
+      -- OVERRIDING SYSTEM | USER VALUE (PostgreSQL's gram.y insert_rest)
+      i = i + 1
+      if accept_word("SYSTEM") then
+        s.overriding = "system"
+      else
+        expect_word("USER")
+        s.overriding = "user"
+      end
+      expect_word("VALUE")
+    end
     local default_values = not in_trigger and accept_kw("DEFAULT") -- parse.y trigger_cmd
     if default_values then
       expect_kw("VALUES")
@@ -1690,7 +1707,7 @@ function M.parse(sql, file)
     local words = {}
     while
       is_name(0, true)
-      and not (is_kw("GENERATED") and is_kw("ALWAYS", 1))
+      and not (is_kw("GENERATED") and (is_kw("ALWAYS", 1) or is_kw("BY", 1)))
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
       words[#words + 1] = (name(true))
@@ -1915,6 +1932,15 @@ function M.parse(sql, file)
       elseif accept_kw("DEFAULT") then
         if c.generated then
           fail_at(t, "ERROR", "cannot use DEFAULT on a generated column")
+        elseif c.identity then
+          -- parse_utilcmd.c transformColumnDefinition
+          fail_at(
+            t,
+            "ERROR",
+            'both default and identity specified for column "%s" of table "%s"',
+            c.name,
+            s.name
+          )
         end
         local from = peek()
         if accept_op("(") then
@@ -1961,6 +1987,35 @@ function M.parse(sql, file)
           syntax()
         end
         c.fdw_options = generic_options()
+      elseif
+        is_kw("GENERATED")
+        and (is_kw("BY", 1) or (is_kw("ALWAYS", 1) and is_kw("AS", 2) and is_word("IDENTITY", 3)))
+      then
+        -- GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(options)] (PostgreSQL's gram.y
+        -- ColConstraintElem; parse_utilcmd.c transformColumnDefinition's checks)
+        i = i + 1
+        local when = "always"
+        if accept_kw("BY") then
+          expect_kw("DEFAULT")
+          when = "by default"
+        else
+          expect_kw("ALWAYS")
+        end
+        expect_kw("AS")
+        expect_word("IDENTITY")
+        local options = {}
+        if accept_op("(") then
+          options = later_parsers().seq_options(true)
+          expect_op(")")
+        end
+        local why = c.identity and 'multiple identity specifications for column "%s" of table "%s"'
+          or c.default and 'both default and identity specified for column "%s" of table "%s"'
+          or c.generated
+            and 'both identity and generation expression specified for column "%s" of table "%s"'
+        if why then
+          fail_at(t, "ERROR", why, c.name, s.name)
+        end
+        c.identity = { when = when, options = options }
       elseif is_kw("GENERATED") or is_kw("AS") then
         -- [GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED] (parse.y generated, build.c:2075
         -- sqlite3AddGenerated)
@@ -1968,7 +2023,15 @@ function M.parse(sql, file)
           expect_kw("ALWAYS")
         end
         expect_kw("AS")
-        if c.default then
+        if c.identity then
+          fail_at(
+            t,
+            "ERROR",
+            'both identity and generation expression specified for column "%s" of table "%s"',
+            c.name,
+            s.name
+          )
+        elseif c.default then
           fail_at(t, "ERROR", "cannot use DEFAULT on a generated column")
         elseif c.generated then
           fail_at(t, "ERROR", 'error in generated column "%s"', c.name)
@@ -2074,8 +2137,76 @@ function M.parse(sql, file)
       elseif is_word("TYPE") then
         i = i + 1
         set_type()
+      elseif is_kw("ADD") and is_kw("GENERATED", 1) then
+        -- ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(options)] (gram.y alter_table_cmd)
+        i = i + 2
+        local when = "always"
+        if accept_kw("BY") then
+          expect_kw("DEFAULT")
+          when = "by default"
+        else
+          expect_kw("ALWAYS")
+        end
+        expect_kw("AS")
+        expect_word("IDENTITY")
+        local options = {}
+        if accept_op("(") then
+          options = later_parsers().seq_options(true)
+          expect_op(")")
+        end
+        s.action, s.identity = "add_identity", { when = when, options = options }
+      elseif
+        is_word("RESTART")
+        or (
+          is_kw("SET")
+          and not (is_kw("DEFAULT", 1) or is_kw("NOT", 1) or is_word("DATA", 1))
+          and not is_word("TYPE", 1)
+        )
+      then
+        -- RESTART [[WITH] n] | SET GENERATED ALWAYS | BY DEFAULT | SET option, ...
+        -- (gram.y alter_identity_column_option_list)
+        s.action, s.identity = "set_identity", { options = {} }
+        local o = s.identity.options
+        while true do
+          local t = peek()
+          if is_word("RESTART") then
+            later_parsers().seq_option(o)
+          elseif accept_kw("SET") then
+            if accept_kw("GENERATED") then
+              if o.generated then
+                fail_at(t, "ERROR", "conflicting or redundant options") -- tablecmds.c:9082
+              end
+              if accept_kw("BY") then
+                expect_kw("DEFAULT")
+                o.generated = "by default"
+              else
+                expect_kw("ALWAYS")
+                o.generated = "always"
+              end
+            else
+              local at = peek()
+              local w = at.value and tostring(at.value):lower()
+              if not later_parsers().seq_option(o) then
+                syntax(at)
+              elseif w == "as" or w == "restart" or w == "owned" or w == "sequence" then
+                local opt = (w == "owned" and "owned_by")
+                  or (w == "sequence" and "sequence_name")
+                  or w
+                fail_at(at, "ERROR", 'sequence option "%s" not supported here', opt)
+              end
+            end
+          else
+            break
+          end
+        end
       elseif accept_kw("DROP") then
-        if accept_kw("DEFAULT") then
+        if accept_word("IDENTITY") then
+          s.action = "drop_identity"
+          if accept_kw("IF") then
+            expect_kw("EXISTS")
+            s.if_exists = true
+          end
+        elseif accept_kw("DEFAULT") then
           s.action = "drop_default"
         else
           expect_kw("NOT")
@@ -2697,62 +2828,80 @@ function M.parse(sql, file)
       end
       return sign * v
     end
-    local function seq_options(alter)
-      local o = {}
-      local at -- the option's first token: where PostgreSQL reports it (defel->location)
+    -- One option into o (gram.y SeqOptElem), or false when the next token starts none;
+    -- a second of a kind: conflicting. SEQUENCE NAME (an identity column's): its names.
+    local function seq_option(o)
+      local at = peek() -- the option's first token: where PostgreSQL reports it
       local function set(k, v)
         if o[k] ~= nil then
           fail_at(at, "ERROR", "conflicting or redundant options") -- errorConflictingDefElem
         end
         o[k] = v
+        o.at = o.at or {}
+        o.at[k] = at
       end
-      while true do
-        at = peek()
-        if accept_kw("AS") then
-          set("as", (name(true))) -- one word: smallint, integer, bigint (or int2...)
-        elseif accept_word("INCREMENT") then
-          accept_kw("BY")
-          set("increment", seq_number())
-        elseif accept_word("MINVALUE") then
-          set("minvalue", seq_number())
-        elseif accept_word("MAXVALUE") then
-          set("maxvalue", seq_number())
-        elseif accept_word("START") then
-          accept_kw("WITH")
-          set("start", seq_number())
-        elseif accept_word("CACHE") then
-          set("cache", seq_number())
-        elseif accept_word("CYCLE") then
-          set("cycle", true)
-        elseif
-          is_kw("NO") and (is_word("MINVALUE", 1) or is_word("MAXVALUE", 1) or is_word("CYCLE", 1))
-        then
-          i = i + 1
-          local w = word():lower()
-          set(w == "cycle" and "cycle" or w, false)
-        elseif is_word("OWNED") and is_kw("BY", 1) then
-          i = i + 2
-          if accept_word("NONE") then
-            set("owned", false)
-          else
-            local list = { (name(true)) }
-            while accept_op(".") do
-              list[#list + 1] = (name(true))
-            end
-            set("owned", list)
-          end
-        elseif alter and accept_word("RESTART") then
-          local with = accept_kw("WITH")
-          local t = peek()
-          if with or t.type == "integer" or is_op("-") or is_op("+") then
-            set("restart", seq_number())
-          else
-            set("restart", true)
-          end
-        else
-          return o
+      local function names()
+        local list = { (name(true)) }
+        while accept_op(".") do
+          list[#list + 1] = (name(true))
         end
+        return list
       end
+      if accept_kw("AS") then
+        set("as", (name(true))) -- one word: smallint, integer, bigint (or int2...)
+      elseif accept_word("INCREMENT") then
+        accept_kw("BY")
+        set("increment", seq_number())
+      elseif accept_word("MINVALUE") then
+        set("minvalue", seq_number())
+      elseif accept_word("MAXVALUE") then
+        set("maxvalue", seq_number())
+      elseif accept_word("START") then
+        accept_kw("WITH")
+        set("start", seq_number())
+      elseif accept_word("CACHE") then
+        set("cache", seq_number())
+      elseif accept_word("CYCLE") then
+        set("cycle", true)
+      elseif
+        is_kw("NO") and (is_word("MINVALUE", 1) or is_word("MAXVALUE", 1) or is_word("CYCLE", 1))
+      then
+        i = i + 1
+        local w = word():lower()
+        set(w == "cycle" and "cycle" or w, false)
+      elseif is_word("OWNED") and is_kw("BY", 1) then
+        i = i + 2
+        if accept_word("NONE") then
+          set("owned", false)
+        else
+          set("owned", names())
+        end
+      elseif is_word("SEQUENCE") and is_word("NAME", 1) then
+        i = i + 2
+        set("sequence_name", names())
+      elseif accept_word("RESTART") then
+        local with = accept_kw("WITH")
+        local t = peek()
+        if with or t.type == "integer" or t.type == "float" or is_op("-") or is_op("+") then
+          set("restart", seq_number())
+        else
+          set("restart", true)
+        end
+      else
+        return false
+      end
+      return true
+    end
+    -- A list of options (gram.y SeqOptList); SEQUENCE NAME only for an identity column
+    -- (sequence.c init_params: "invalid sequence option SEQUENCE NAME").
+    local function seq_options(identity)
+      local o = {}
+      while seq_option(o) do
+      end
+      if o.sequence_name and not identity then
+        fail_at(o.at.sequence_name, "ERROR", "invalid sequence option SEQUENCE NAME")
+      end
+      return o
     end
 
     local function parse_sequence(start, temp)
@@ -2762,7 +2911,7 @@ function M.parse(sql, file)
         -- CREATE [TEMP] SEQUENCE [IF NOT EXISTS] [db.]s options (gram.y CreateSeqStmt)
         local s = { kind = "create_sequence", temp = temp, if_not_exists = if_not_exists() }
         s.schema, s.name = qualified()
-        s.options = seq_options(false)
+        s.options = seq_options()
         return s
       elseif w == "alter" then
         -- ALTER SEQUENCE [IF EXISTS] [db.]s options | RENAME TO name (gram.y AlterSeqStmt)
@@ -2773,7 +2922,7 @@ function M.parse(sql, file)
           s.rename = (name(true))
           return s
         end
-        s.options = seq_options(true)
+        s.options = seq_options()
         if next(s.options) == nil then
           syntax()
         end
@@ -2996,6 +3145,8 @@ function M.parse(sql, file)
 
     med_built = {
       generic = generic,
+      seq_option = seq_option,
+      seq_options = seq_options,
       create = parse_create_med,
       alter = parse_alter_med,
       drop = parse_drop_med,
@@ -3986,8 +4137,19 @@ local MED_DUMP = {
   end,
 }
 -- A sequence's options in a fixed order (false: NO ..., NONE).
-local SEQ_OPTIONS =
-  { "as", "increment", "minvalue", "maxvalue", "start", "restart", "cache", "cycle", "owned" }
+local SEQ_OPTIONS = {
+  "sequence_name",
+  "generated",
+  "as",
+  "increment",
+  "minvalue",
+  "maxvalue",
+  "start",
+  "restart",
+  "cache",
+  "cycle",
+  "owned",
+}
 local function seq_options(o)
   local out = {}
   for _, k in ipairs(SEQ_OPTIONS) do
@@ -4091,6 +4253,9 @@ function M.dump(s)
       .. (s.alias and (" as " .. s.alias) or "")
     if s.columns then
       add("(columns %s)", table.concat(s.columns, " "))
+    end
+    if s.overriding then
+      add("(overriding %s)", s.overriding)
     end
     for _, row in ipairs(s.rows or {}) do
       add("(values %s)", dump_list(row))
@@ -4224,6 +4389,9 @@ function M.dump(s)
       if c.autoincrement then
         f[#f + 1] = "autoincrement"
       end
+      if c.identity then
+        f[#f + 1] = "identity=" .. c.identity.when:gsub(" ", "-") .. seq_options(c.identity.options)
+      end
       if c.notnull then
         f[#f + 1] = "not-null"
       end
@@ -4301,6 +4469,13 @@ function M.dump(s)
     end
     if s.using then
       add("(using %s)", dump_expr(s.using))
+    end
+    if s.identity then
+      add(
+        "(identity%s%s)",
+        s.identity.when and (" " .. s.identity.when) or "",
+        seq_options(s.identity.options)
+      )
     end
   elseif k == "create_index" then
     lines[1] = ("(create-index%s%s %s on %s%s"):format(

@@ -254,7 +254,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 ----
 'available_extensions','virtual',7
 'backups','table',7
-'columns','table',15
+'columns','table',16
 'comments','table',5
 'constraints','table',12
 'database_list','virtual',7
@@ -267,7 +267,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'index_columns','table',9
 'indexes','table',10
 'sequence_list','virtual',11
-'sequences','table',13
+'sequences','table',14
 'settings','table',2
 'table_list','virtual',8
 'tables','table',9

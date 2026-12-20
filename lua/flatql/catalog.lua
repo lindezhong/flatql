@@ -41,6 +41,10 @@ M.SYSTEM = {
     { "generated", "TEXT", omit = true }, -- a generated column's expression (AS (...))
     { "generated_kind", "TEXT", omit = true }, -- virtual or stored
     { "fdw_options", "TEXT", omit = true }, -- a foreign table column's OPTIONS (JSON)
+    -- An identity column's GENERATED ALWAYS | BY DEFAULT AS IDENTITY: always, by default
+    -- (PostgreSQL's attidentity); its sequence is the one of flatql.sequences it owns
+    -- with identity true.
+    { "identity", "TEXT", omit = true },
   },
   indexes = {
     { "schema", "TEXT" },
@@ -145,6 +149,7 @@ M.SYSTEM = {
     { "owned_table", "TEXT" },
     { "owned_column", "TEXT" },
     { "seqvalue", "TEXT" }, -- its entry in sequence_values.json (sequence.lua)
+    { "seqidentity", "BOOLEAN" }, -- an identity column's (OWNED BY it): dropped with it only
   },
   -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
   -- foreign table's: objname NULL; a column's, an index's, a trigger's: its name, tbl_name
@@ -515,6 +520,7 @@ function Catalog:add_table(schema, s, format)
       c.generated and c.generated.sql or NULL,
       c.generated and (c.generated.stored and "stored" or "virtual") or NULL,
       med and med.encode(med.apply({}, c.fdw_options)) or NULL,
+      c.identity and c.identity.when or NULL,
     }
   end
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
@@ -1270,6 +1276,9 @@ function Catalog:def(schema, name)
       if trow[3] == "foreign" then
         columns[cid].fdw_options = require("flatql.med").decode(row[15])
       end
+      if row[16] == "always" or row[16] == "by default" then
+        columns[cid].identity = row[16]
+      end
       local col = columns[cid]
       local xt = types and types.resolve(col.type)
       if xt then
@@ -1544,6 +1553,9 @@ function M.create_sql(def)
     end
     if c.generated then
       t[#t + 1] = "AS (" .. c.generated.sql .. ")" .. (c.generated.stored and " STORED" or "")
+    end
+    if c.identity then
+      t[#t + 1] = "GENERATED " .. c.identity:upper() .. " AS IDENTITY"
     end
     if def.foreign and #c.fdw_options > 0 then
       table.insert(t, c.type and 3 or 2, options_sql(c.fdw_options))

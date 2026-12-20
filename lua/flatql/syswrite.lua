@@ -288,6 +288,8 @@ function COLUMNS.insert(cx, row)
     refuse("columns", "column %s comes after the others: its cid is %d (or NULL)", name, n)
   elseif row[10] == true then
     refuse("columns", "column %s cannot be added AUTOINCREMENT", name)
+  elseif row[16] ~= nil and row[16] ~= NULL then
+    refuse("columns", "column %s cannot be added an identity column: ALTER TABLE does", name)
   end
   local dflt = text(row[7])
   alter(cx, {
@@ -328,6 +330,8 @@ function COLUMNS.update(cx, old, new, diff)
     refuse("columns", "the primary key of %s cannot be changed", old[2])
   elseif diff[10] then
     refuse("columns", "the autoincrement of %s cannot be changed", old[2])
+  elseif diff[16] then
+    refuse("columns", "the identity of %s is ALTER COLUMN's to change", old[4])
   elseif diff[12] then
     refuse("columns", "the type_extension of column %s follows its type", old[4])
   elseif diff[13] or diff[14] then

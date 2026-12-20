@@ -467,3 +467,14 @@ statement error
 delete from flatql.sequences
 ----
 table flatql.sequences may not be modified
+
+# CREATE's RESTART (PostgreSQL's SeqOptElem takes it): the first value nextval gives.
+onlyif flatql
+statement ok
+create sequence sq_r restart with 5
+
+onlyif flatql
+query
+select nextval('sq_r'), nextval('sq_r')
+----
+5,6

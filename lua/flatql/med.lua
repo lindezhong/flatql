@@ -831,7 +831,7 @@ function M.alter_options(session, d, sc, def, s)
       return r
     elseif cid and t == "columns" and row[3] == cid - 1 then
       local r = {}
-      for i = 1, 15 do
+      for i = 1, #catalog.SYSTEM.columns do
         r[i] = row[i] == nil and NULL or row[i]
       end
       r[15] = text
