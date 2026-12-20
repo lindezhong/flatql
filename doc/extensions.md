@@ -381,7 +381,11 @@ return {
 - `ctx`: `wrapper`, `server`, `schema` and `table` (names); `columns` (`{ name, type,
   options }` each), `names` (the columns' names, in order); `options.wrapper`, `.server`,
   `.user_mapping` (the one that applies, else nil) and `.table`, each the options by
-  name; `types` (flatql.types: `NULL`, `totext`, ...) and `realm`.
+  name; `types` (flatql.types: `NULL`, `totext`, ...) and `realm`; `dir`, the directory
+  of the table's database (`main`'s for `temp`, nil in memory), and `read_file(name)`, a
+  file's text and path through the handle's file system (a relative name: `dir`'s;
+  PostgreSQL's `could not open file` when it cannot), as the built-in `file_fdw_handler`
+  reads.
 - `scan(ctx, quals)` gives each row as a table: its values in the columns' order, or by
   column name. Values are Lua values or flatql's (`types`); a missing one is NULL. Each
   is converted to its column's type as a file's is (`cannot store TEXT value in INTEGER

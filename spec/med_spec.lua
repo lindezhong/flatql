@@ -162,6 +162,64 @@ describe("SQL/MED", function()
     db:close()
   end)
 
+  it("reads a file through file_fdw, a name relative to the database's directory", function()
+    local function write(path, text)
+      local f = assert(io.open(path, "wb"))
+      f:write(text)
+      f:close()
+    end
+    -- Not a table of the database: its extension is no format's.
+    write(dir .. "/readings.log", "at,value\n1,2.5\n2,3\n")
+    helpers.mkdir(dir .. "/../ffw-" .. dir:match("([^/]+)$"))
+    local outside = dir .. "/../ffw-" .. dir:match("([^/]+)$")
+    write(outside .. "/more.csv", "at,value\n3,4\n")
+    finally(function()
+      helpers.rmdir(outside)
+    end)
+    local db = open()
+    assert(db:exec([[
+      CREATE FOREIGN DATA WRAPPER file_fdw HANDLER file_fdw_handler VALIDATOR file_fdw_validator;
+      CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;
+      CREATE FOREIGN TABLE r (at INTEGER, value REAL) SERVER files
+        OPTIONS (filename 'readings.log', format 'csv');
+    ]]))
+    assert(
+      db:exec(
+        "CREATE FOREIGN TABLE m (at INTEGER, value REAL) SERVER files OPTIONS (filename '"
+          .. "../ffw-"
+          .. dir:match("([^/]+)$")
+          .. "/more.csv')"
+      )
+    )
+    assert.are.same(
+      { "m", "r" },
+      all(db, "SELECT name FROM flatql.table_list WHERE schema = 'main' ORDER BY 1")
+    )
+    assert.are.same(
+      { "1|2.5", "2|3.0", "3|4.0" },
+      all(db, "SELECT at, CAST(value AS TEXT) FROM r UNION ALL SELECT at, value || '' FROM m")
+    )
+    -- A subdirectory database's: its own directory's; temp's: main's.
+    helpers.mkdir(dir .. "/sub")
+    write(dir .. "/sub/readings.log", "at,value\n7,0.5\n")
+    assert(db:exec([[
+      CREATE DATABASE sub;
+      CREATE FOREIGN TABLE sub.r (at INTEGER) SERVER files
+        OPTIONS (filename 'readings.log', format 'csv');
+      CREATE FOREIGN TABLE temp.t (at INTEGER) SERVER files
+        OPTIONS (filename 'readings.log', format 'csv');
+    ]]))
+    assert.are.same({ "7" }, all(db, "SELECT at FROM sub.r"))
+    assert.are.same({ "1", "2" }, all(db, "SELECT at FROM temp.t"))
+    -- Read at each statement: the file as it is now.
+    write(dir .. "/readings.log", "at,value\n9,1\n")
+    assert.are.same({ "9|1.0" }, all(db, "SELECT at, CAST(value AS TEXT) FROM r"))
+    db:close()
+    db = open()
+    assert.are.same({ "1" }, all(db, "SELECT count(*) FROM r"))
+    db:close()
+  end)
+
   describe("foreign tables", function()
     local db
     local function log()

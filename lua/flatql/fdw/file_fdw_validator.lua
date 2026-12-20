@@ -44,8 +44,15 @@ return {
         )
       end
     end
-    if context == "foreign table" and not ctx.map.filename then
-      E.raise("ERROR", "either filename or program is required for file_fdw foreign tables")
+    if context == "foreign table" then
+      local filename = ctx.map.filename
+      if not filename then
+        E.raise("ERROR", "either filename or program is required for file_fdw foreign tables")
+      end
+      local ext = filename:match("%.([%w_]+)$")
+      if not ctx.map.format and not (ext and ctx.realm:format(ext:lower())) then
+        E.raise("ERROR", 'the format of "%s" is not known: the option format names one', filename)
+      end
     end
   end,
 }

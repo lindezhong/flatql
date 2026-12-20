@@ -69,6 +69,7 @@ build = {
     ["flatql.error"] = "lua/flatql/error.lua",
     ["flatql.executor"] = "lua/flatql/executor.lua",
     ["flatql.extension"] = "lua/flatql/extension.lua",
+    ["flatql.fdw.file_fdw_handler"] = "lua/flatql/fdw/file_fdw_handler.lua",
     ["flatql.fdw.file_fdw_validator"] = "lua/flatql/fdw/file_fdw_validator.lua",
     ["flatql.fdw.flatql_fdw_validator"] = "lua/flatql/fdw/flatql_fdw_validator.lua",
     ["flatql.fkey"] = "lua/flatql/fkey.lua",

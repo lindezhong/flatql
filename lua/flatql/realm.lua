@@ -159,7 +159,7 @@ M.BUILTIN = {
   types = {},
   index_types = { "hash", "ordered" },
   table_functions = { "generate_series", "json_each", "json_tree", "jsonb_each", "jsonb_tree" },
-  fdw = { "file_fdw_validator", "flatql_fdw_validator" },
+  fdw = { "file_fdw_handler", "file_fdw_validator", "flatql_fdw_validator" },
 }
 
 -- The formats by extension: each canonical descriptor named (d.name: its directory), an

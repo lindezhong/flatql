@@ -87,7 +87,8 @@ unless the [Status](#status) table says so.
 | make slt as 0.8.0; 0.9.0 tagged | 0.9.0 | done |
 | SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | SQL/MED | done |
 | Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks; textkit's `lines_fdw` | SQL/MED | done |
-| `file_fdw` (files outside the database), `flatql_fdw` (another flatql database, committed atomically) and `IMPORT FOREIGN SCHEMA` | SQL/MED | not yet |
+| `file_fdw`: a file in a flatql format read at each scan (`fdw/file_fdw_handler.lua`, storage's `load_fast`), columns by name, read-only | SQL/MED | done |
+| `flatql_fdw` (another flatql database, committed atomically) and `IMPORT FOREIGN SCHEMA` | SQL/MED | not yet |
 
 ## Overview
 
@@ -1083,7 +1084,7 @@ no path                                           → its tables unavailable
 | an aggregate (init, step, final; inverse, value) | `realm.lua` | `aggregates/<name>.lua` |
 | a table-valued function (columns, params, rows; check) | `realm.lua` | `table_functions/<name>.lua`: generate_series, json_each, json_tree, extensions' |
 | a collation (compare, key) | `realm.lua` | `collations/<name>.lua` |
-| a foreign-data wrapper's validator (validate) or handler (scan, ...) | `med.lua`, `extension.lua` | `fdw/<name>.lua`: file_fdw_validator, flatql_fdw_validator, extensions' |
+| a foreign-data wrapper's validator (validate) or handler (scan, ...) | `med.lua`, `extension.lua` | `fdw/<name>.lua`: file_fdw_handler, file_fdw_validator, flatql_fdw_validator, extensions' |
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |

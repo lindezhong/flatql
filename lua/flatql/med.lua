@@ -832,6 +832,28 @@ function M.alter_options(session, d, sc, def, s)
   end))
 end
 
+-- A file a wrapper reads (ctx.read_file): a relative name is the database's directory's
+-- (the working directory's in memory). Returns its text and path; PostgreSQL's COPY error
+-- (copyfrom.c:1907) when it cannot.
+local function read_file(d, dir, name)
+  local absolute = name:match("^[/\\]") or name:match("^%a:[/\\]")
+  local path = (absolute or not dir) and name or (dir .. "/" .. name)
+  local o = d.attach_opts
+  local fs = d.fs or (o and o.fs and o.fs()) -- a :memory: handle's, opened when first needed
+  if not fs then
+    E.raise("ERROR", 'could not open file "%s" for reading: no file system backend', name)
+  end
+  local text, err = fs.read(path)
+  if not text then
+    local why = tostring(err)
+    if why:sub(1, #path + 2) == path .. ": " then
+      why = why:sub(#path + 3) -- the system's message, as %m
+    end
+    E.raise("IOERR", 'could not open file "%s" for reading: %s', name, why)
+  end
+  return text, path
+end
+
 ---A foreign table's handler and the context its functions get; raises PG's error when
 ---its wrapper has none.
 ---@param session table
@@ -839,7 +861,7 @@ end
 ---@param def table
 ---@return table handler, table ctx
 function M.handler(session, schema, def)
-  local d = session.dbs:unit_of(schema)
+  local d, sc = session.dbs:unit_of(schema)
   local srv = server_of(d, def.foreign.server)
   local w = wrapper_of(d, srv[2])
   if w[2] == NULL or w[2] == nil then
@@ -852,9 +874,17 @@ function M.handler(session, schema, def)
     columns[i] = { name = c.name, type = c.type, options = M.map(c.fdw_options or {}) }
     names[i] = c.name
   end
+  -- The table's database's directory: a subdirectory database's own, temp's main's (nil in
+  -- memory).
+  local info = d.dirs and (d.dirs[sc] or (sc == "temp" and d.dirs.main))
+  local dir = info and info.path or nil
   local ctx = {
     types = T,
     realm = d.realm,
+    dir = dir,
+    read_file = function(name)
+      return read_file(d, dir, name)
+    end,
     wrapper = w[1],
     server = srv[1],
     schema = schema,

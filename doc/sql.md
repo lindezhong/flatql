@@ -1002,8 +1002,9 @@ SELECT * FROM flatql.foreign_servers;
 
 - A wrapper names its handler (what reads and writes the source) and its validator (what
   checks options): Lua modules of the kind `fdw`, built in or an
-  [extension's](extensions.md). flatql has the validators `file_fdw_validator` and
-  `flatql_fdw_validator` built in; without a validator any option is taken. A name that
+  [extension's](extensions.md). flatql has `file_fdw_handler` and the validators
+  `file_fdw_validator` and `flatql_fdw_validator` built in; without a validator any
+  option is taken. A name that
   is no such module is PostgreSQL's `function h() does not exist`.
 - `OPTIONS (name 'value', ...)`: values are strings, names identifiers (folded to lower
   case unless quoted), kept in their order. In `ALTER`, each is `ADD` (the default), `SET`
@@ -1018,9 +1019,8 @@ SELECT * FROM flatql.foreign_servers;
   | file_fdw | none | `filename`, `format`, the format's own (csv's `delimiter`) | none |
   | flatql_fdw | `path`, `updatable` | `schema_name`, `table_name`, `updatable` | `column_name` |
 
-  User mappings take none with either. The handlers of file_fdw and flatql_fdw, which
-  read through them, are not done yet: an extension's wrapper reads [foreign
-  tables](#foreign-tables) now.
+  User mappings take none with either. [file_fdw](#file_fdw) reads files; flatql_fdw's
+  handler is not done yet.
 - They belong to the database (as extensions do) and are kept in its `.flatql/`
   ([foreign_data_wrappers, foreign_servers, user_mappings](metadata.md)); a transaction
   undoes them. These statements are the only way to write those tables.
@@ -1091,6 +1091,39 @@ INSERT INTO chores (task, minutes) VALUES ('bins', 30) RETURNING *;
   TABLE`, with what the wrapper says in parentheses.
 - Not taken: `INHERITS`, `LIKE`, `PARTITION OF`, `IMPORT FOREIGN SCHEMA` (not yet).
 
+### file_fdw
+
+PostgreSQL's file_fdw (`contrib/file_fdw`): a foreign table whose rows are a file's, in a
+flatql format, read at each statement (example/foreign/files.sql).
+
+```sql
+CREATE FOREIGN DATA WRAPPER file_fdw HANDLER file_fdw_handler VALIDATOR file_fdw_validator;
+CREATE SERVER logs FOREIGN DATA WRAPPER file_fdw;
+CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
+  SERVER logs OPTIONS (filename 'readings.log', format 'csv');
+```
+
+- `filename` is required (`either filename or program is required for file_fdw foreign
+  tables`); a relative name is the directory of the table's database (a subdirectory
+  database's own, an attached one's; `temp`'s: `main`'s; in memory, the working
+  directory's). `program` is refused (`UNSUPPORTED`:
+  flatql runs no programs).
+- `format` is a flatql format (`json`, `csv`, `yaml`, an enabled extension's: not
+  PostgreSQL's `text` or `binary`); without it, the file's extension's (`the format of
+  "x.log" is not known: the option format names one`). The format's options follow
+  (csv's `delimiter`); PostgreSQL's COPY options (`header`, `quote`, `null`, ...) are not
+  taken: the format reads its files as a table's.
+- The file's columns are matched with the table's by name, case ignored (not by place, as
+  COPY does): a column the file lacks is NULL, a field the table does not declare is left
+  out. Values are converted to the columns' types; one that does not convert fails the
+  statement, whatever its `WHERE` (as COPY does): `cannot store TEXT value in INTEGER
+  column t.id`. A missing file is PostgreSQL's `could not open file "x" for reading: No
+  such file or directory`, a broken one the format's error, with its place.
+- Read-only: `INSERT`, `UPDATE`, `DELETE` are `cannot insert into foreign table "t"`, ...
+  `EXPLAIN QUERY PLAN` shows `SCAN t FOREIGN TABLE (Foreign File: name)`.
+- A file in the database's directory with a format's extension is a table of the database
+  already: give file_fdw files of other names, or outside it.
+
 ## Where flatql differs from SQLite
 
 - **Booleans** are values of their own: `TRUE`, JSON's `true`, a `BOOLEAN` column.
@@ -1154,7 +1187,7 @@ INSERT INTO chores (task, minutes) VALUES ('bins', 30) RETURNING *;
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). Of SQL/MED,
-`IMPORT FOREIGN SCHEMA` and the handlers of file_fdw and flatql_fdw are not done yet.
+`IMPORT FOREIGN SCHEMA` and flatql_fdw's handler are not done yet.
 `WITHIN GROUP` is taken by the [percentile
 aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
 aggregate`).

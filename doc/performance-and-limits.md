@@ -196,6 +196,24 @@ The `#ext` benchmarks, on LuaJIT (Lua 5.4):
   through the steps' hooks, checked, the file edited, plus the backup files in the same
   commit.
 
+### Foreign tables
+
+A [foreign table](sql.md#foreign-tables) keeps no rows: each statement reads them again
+through its wrapper (a subquery that reads it for each row of a query, each time). For
+[file_fdw](sql.md#file_fdw), on LuaJIT (Lua 5.4), a CSV file of 10k rows of 3 columns:
+
+| | |
+|---|---|
+| `SELECT count(*)` through file_fdw, each time | 51 ms (111 ms) |
+| the same file as a table of the database: opened and counted / counted again | 48 ms (92 ms) / 3.3 ms (7.3 ms) |
+
+- A file_fdw scan costs what opening the file as a table does, at every statement: the
+  file decoded, every value converted. `WHERE` narrows nothing it reads (file_fdw takes
+  no quals). Copy a file read often into a table (`CREATE TABLE t AS SELECT * FROM ft`),
+  or make it a table of the database.
+- An extension's wrapper costs what its `scan` does, plus converting each value; quals it
+  uses can spare it rows.
+
 ## Memory and `cache_size`
 
 A handle keeps each table it used: by default all of them, for as long as it is open.

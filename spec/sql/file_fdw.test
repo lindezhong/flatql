@@ -1,0 +1,173 @@
+# file_fdw: PostgreSQL's file_fdw over flatql's formats. Every record is flatql's alone.
+
+# file_fdw (contrib/file_fdw/file_fdw.c): a foreign table's rows read from a file at each scan,
+# in a flatql format; read-only. The files are spec/fixtures/files/ (relative names: the
+# working directory's, as this handle is in memory; a database's directory's otherwise).
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER file_fdw HANDLER file_fdw_handler VALIDATOR file_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw
+
+# The format by the file's extension; columns matched by name, one the file lacks NULL.
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE people (id INTEGER, name TEXT, score REAL, note TEXT) SERVER files OPTIONS (filename 'spec/fixtures/files/people.csv')
+
+onlyif flatql
+query
+SELECT id, name, score, note FROM people ORDER BY id
+----
+1,'ann',9.5,NULL
+2,'bob',NULL,NULL
+3,'c, d',7.0,NULL
+
+# Values converted to the columns' types, as a table's file's.
+onlyif flatql
+query
+SELECT typeof(id), typeof(score) FROM people WHERE name = 'ann'
+----
+'integer','real'
+
+onlyif flatql
+query
+SELECT p.name, q.name FROM people AS p JOIN people AS q ON q.id = p.id + 1 ORDER BY p.id
+----
+'ann','bob'
+'bob','c, d'
+
+onlyif flatql
+query
+SELECT count(*) FROM people WHERE id IN (SELECT id FROM people WHERE score > 8)
+----
+1
+
+# JSON: keys matched case ignored (Id); a field not declared (extra) left out.
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE items (id INTEGER, label TEXT, tags JSON) SERVER files OPTIONS (filename 'spec/fixtures/files/items.json')
+
+onlyif flatql
+query
+SELECT label, tags FROM items ORDER BY label
+----
+'one','["a", "b"]'
+'two',NULL
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE flags (name TEXT, "on" BOOLEAN) SERVER files OPTIONS (filename 'spec/fixtures/files/flags.json')
+
+onlyif flatql
+query
+SELECT name, "on", typeof("on") FROM flags ORDER BY name
+----
+'a',false,'boolean'
+'b',true,'boolean'
+'c',NULL,'null'
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE ylist (id INTEGER, label TEXT) SERVER files OPTIONS (filename 'spec/fixtures/files/items.yaml')
+
+onlyif flatql
+query
+SELECT sum(id), group_concat(label, '+') FROM ylist
+----
+30,'ten+twenty'
+
+# The option format names the format, its own options follow (csv's delimiter).
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE semi (id INTEGER, name TEXT) SERVER files OPTIONS (filename 'spec/fixtures/files/semi.txt', format 'csv', delimiter ';')
+
+onlyif flatql
+query
+SELECT * FROM semi
+----
+1,'semi'
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE x (a) SERVER files OPTIONS (filename 'x.txt')
+----
+the format of "x.txt" is not known: the option format names one
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE x (a) SERVER files OPTIONS (filename 'spec/fixtures/files/semi.txt', format 'csv', header 'true')
+----
+invalid option "header"
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE x (a) SERVER files OPTIONS (filename 'x.json', delimiter ';')
+----
+invalid option "delimiter"
+
+# A file is read when scanned: a missing one, PostgreSQL's COPY error; a broken one, as a table's;
+# a value that does not convert fails the scan, whatever WHERE says (as COPY does).
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE missing (a) SERVER files OPTIONS (filename 'spec/fixtures/files/nothing.csv')
+
+onlyif flatql
+statement error
+SELECT * FROM missing
+----
+could not open file "spec/fixtures/files/nothing.csv" for reading: No such file or directory
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE broken (id INTEGER, name TEXT) SERVER files OPTIONS (filename 'spec/fixtures/files/broken.csv')
+
+onlyif flatql
+statement error
+SELECT * FROM broken
+----
+1 fields where the header has 2
+
+# Read-only (file_fdw has no write callbacks).
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE bad (id INTEGER) SERVER files OPTIONS (filename 'spec/fixtures/files/bad.json')
+
+onlyif flatql
+statement error
+SELECT * FROM bad WHERE id = 1
+----
+cannot store TEXT value in INTEGER column bad.id
+
+onlyif flatql
+statement error
+INSERT INTO people (id) VALUES (4)
+----
+cannot insert into foreign table "people"
+
+onlyif flatql
+statement error
+UPDATE people SET score = 0
+----
+cannot update foreign table "people"
+
+onlyif flatql
+statement error
+DELETE FROM people
+----
+cannot delete from foreign table "people"
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM people WHERE id = 1
+----
+1,0,0,'SCAN people FOREIGN TABLE (Foreign File: spec/fixtures/files/people.csv)'
+
+onlyif flatql
+statement ok
+DROP SERVER files CASCADE
+
+onlyif flatql
+statement ok
+DROP FOREIGN DATA WRAPPER file_fdw
