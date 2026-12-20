@@ -40,6 +40,7 @@ OPTIONS:
 ]]
 
 local HELP = [[
+.changes on|off          show the rows each line of SQL changed
 .databases               the databases, their files, the current one
 .eqp on|off              show each statement's EXPLAIN QUERY PLAN before its result
 .exit ?CODE?             exit (with CODE)
@@ -170,6 +171,10 @@ local function run_sql(S, sql, line)
       if S.timer then
         write(S, ("Run Time: cpu %.6f\n"):format(os.clock() - t0))
       end
+    end
+    if S.changes then
+      -- shell.c shell_exec: once for the line's statements, when none failed.
+      write(S, ("changes: %d   total_changes: %d\n"):format(db:changes(), db:total_changes()))
     end
   end)
   if not ok then
@@ -447,6 +452,10 @@ end
 
 function DOT.timer(S, args)
   S.timer = on_off(args[1])
+end
+
+function DOT.changes(S, args)
+  S.changes = on_off(args[1])
 end
 
 function DOT.eqp(S, args)

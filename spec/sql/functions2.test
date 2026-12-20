@@ -1,5 +1,6 @@
 # Scalar functions of phase 2: printf / format, quote, iif, concat, sign, unhex, unistr,
-# zeroblob, random, like(), glob(), likely(); SQLite's results.
+# zeroblob, random, like(), glob(), likely(); soundex, sqlite_compileoption_*,
+# sqlite_source_id (0.9.0); SQLite's results.
 
 query
 SELECT printf('%d|%5d|%-5d|%05d|%+d|% d|%,d|%i|%u', 42, 42, 42, 42, 42, 42, 1234567, -7, 7)
@@ -138,3 +139,51 @@ statement error
 SELECT likelihood(3, 2)
 ----
 second argument to likelihood() must be a constant between 0.0 and 1.0
+
+# soundex (func.c soundexFunc, SQLITE_SOUNDEX in the golden build): SQLite's codes, a
+# vowel ending a run (Ashcraft A226), a byte by its low 7 bits.
+query
+SELECT soundex('Robert'), soundex('Rupert'), soundex('Tymczak'), soundex('Pfister'), soundex('Ashcraft'), soundex('lee')
+----
+'R163','R163','T522','P236','A226','L000'
+
+query
+SELECT soundex(''), soundex(NULL), soundex('123'), soundex(' 9x'), soundex(42), soundex('Ünder'), soundex('x' || char(195) || 'b')
+----
+'?000','?000','?000','X000','?000','N360','X100'
+
+query
+SELECT soundex(x'41620063'), soundex(CAST('Gauss' AS BLOB))
+----
+'A100','G200'
+
+# sqlite_compileoption_used (main.c): an option whole or before its =, SQLITE_ and case
+# ignored; the options of SQLite's build that flatql behaves as.
+query
+SELECT sqlite_compileoption_used('ENABLE_MATH_FUNCTIONS'), sqlite_compileoption_used('sqlite_enable_percentile'), sqlite_compileoption_used('SOUNDEX'), sqlite_compileoption_used('ENABLE_UPDATE_DELETE_LIMIT'), sqlite_compileoption_used('OMIT_LOAD_EXTENSION')
+----
+1,1,1,1,1
+
+query
+SELECT sqlite_compileoption_used('ENABLE_MATH'), sqlite_compileoption_used('ENABLE_FTS5'), sqlite_compileoption_used(''), sqlite_compileoption_used(NULL)
+----
+0,0,0,NULL
+
+onlyif flatql
+query
+SELECT sqlite_compileoption_get(0), sqlite_compileoption_get(5), sqlite_compileoption_get(6), sqlite_compileoption_get(-1), sqlite_compileoption_get(NULL)
+----
+'ENABLE_MATH_FUNCTIONS','SOUNDEX',NULL,NULL,'ENABLE_MATH_FUNCTIONS'
+
+onlyif flatql
+query
+SELECT sqlite_compileoption_used('THREADSAFE'), sqlite_compileoption_used('ENABLE_ORDERED_SET_AGGREGATES')
+----
+0,1
+
+# sqlite_source_id(): flatql's version, where SQLite gives its check-in.
+onlyif flatql
+query
+SELECT sqlite_source_id() = 'flatql ' || sqlite_version()
+----
+1

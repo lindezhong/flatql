@@ -60,7 +60,7 @@ SELECT CAST('12abc' AS INTEGER), CAST(7 AS TEXT) || '!', iif(1 > 2, 'yes', 'no')
 SELECT date('2024-01-31', '+1 month', 'floor'), datetime(1700000000, 'unixepoch'),
   strftime('%Y week %V', '2024-01-01'), date('2024-05-15', 'start of month', '-1 day');
 -- date('2024-01-31', '+1 month', 'floor') | datetime(1700000000, 'unixepoch') | strftime('%Y week %V', '2024-01-01') | date('2024-05-15', 'start of month', '-1 day')
--- 2024-02-29                              | 2023-11-14 22:13:20                | 2024 week 01                         | 2024-04-30
+-- 2024-02-29                              | 2023-11-14 22:13:20               | 2024 week 01                         | 2024-04-30
 
 -- JSON: paths, ->, ->>, building and editing.
 
@@ -68,6 +68,16 @@ SELECT '{"a": [1, 2, {"b": "x"}]}' -> '$.a[2]', '{"a": [1, 2, {"b": "x"}]}' ->> 
   '[10, 20, 30]' ->> -1, json_set('{"n": 1}', '$.n', 2, '$.tags', json_array('x', 'y'));
 -- '{"a": [1, 2, {"b": "x"}]}' -> '$.a[2]' | '{"a": [1, 2, {"b": "x"}]}' ->> '$.a[2].b' | '[10, 20, 30]' ->> -1 | json_set('{"n": 1}', '$.n', 2, '$.tags', json_array('x', 'y'))
 -- {"b":"x"}                               | x                                          | 30                    | {"n":2,"tags":["x","y"]}
+
+-- jsonb_* are the json_* functions (flatql has no JSONB blobs).
+SELECT jsonb_object('n', 1) AS made, jsonb_extract('{"a": [5]}', '$.a[0]') AS five;
+-- made    | five
+-- {"n":1} | 5
+
+-- soundex: names that sound alike, as SQLite codes them.
+SELECT soundex('Robert') AS robert, soundex('Rupert') AS rupert, soundex('Ashcraft') AS ashcraft;
+-- robert | rupert | ashcraft
+-- R163   | R163   | A226
 
 SELECT region, json_group_array(amount ORDER BY amount) AS amounts FROM sales GROUP BY region;
 -- region | amounts

@@ -988,7 +988,8 @@ SELECT region, product, sum(amount) FROM sales
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals
   `'{"b":2,"a":1.0}'`. Text compared with a JSON column or a JSON function's result is
   read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
-  JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB.
+  JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB
+  (`jsonb_*` are the `json_*` functions).
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema`. `PRAGMA` has `table_info`, `table_xinfo`, `table_list` and
@@ -1015,8 +1016,9 @@ SELECT region, product, sum(amount) FROM sales
 - **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
   (`error in view v after rename: no such table: main.t`).
 - **`sqlite_version()`** gives flatql's version (`flatql._VERSION`), not the SQLite
-  release whose dialect it speaks; `sqlite_source_id()` and `sqlite_compileoption_used()`
-  are not there.
+  release whose dialect it speaks, and `sqlite_source_id()` `'flatql '` and it;
+  `sqlite_compileoption_used()` knows the options of SQLite's build that flatql behaves
+  as ([Connection functions](functions.md#connection-functions)).
 - **Databases**: `CREATE DATABASE`, `DROP DATABASE` and `USE` are flatql's (MySQL's
   words). An unqualified table name is looked for in `temp` and the current database, not
   in every attached one as SQLite does ([Databases](databases.md#a-directory)).

@@ -216,7 +216,11 @@ describe("cli", function()
           "INSERT INTO p (a) VALUES (7);",
           "SELECT * FROM p WHERE id = 1;",
           ".eqp off",
+          ".changes on",
+          "INSERT INTO p (a) VALUES (8), (9); SELECT 1 AS one;",
           "SELECT count(*) AS n FROM p;",
+          ".changes off",
+          "DELETE FROM p;",
         }, "\n"),
       },
     })

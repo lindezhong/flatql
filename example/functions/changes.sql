@@ -33,3 +33,11 @@ SELECT changes(), total_changes();
 SELECT typeof(sqlite_version()), sqlite_version() GLOB '[0-9]*.[0-9]*.[0-9]*';
 -- typeof(sqlite_version()) | sqlite_version() GLOB '[0-9]*.[0-9]*.[0-9]*'
 -- text                     | 1
+
+-- sqlite_source_id() names flatql; sqlite_compileoption_used() answers for the options of
+-- SQLite's build that flatql behaves as.
+SELECT sqlite_source_id() = 'flatql ' || sqlite_version() AS ours,
+  sqlite_compileoption_used('ENABLE_UPDATE_DELETE_LIMIT') AS delete_limit,
+  sqlite_compileoption_used('SQLITE_ENABLE_FTS5') AS fts5;
+-- ours | delete_limit | fts5
+-- 1    | 1            | 0

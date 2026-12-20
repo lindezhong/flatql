@@ -31,6 +31,7 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
 | `round(X [, N])` | X rounded to N decimal places (0 to 30), a REAL; halfway away from zero |
 | `sign(X)` | -1, 0 or 1 for a number or text that is one; NULL otherwise |
+| `soundex(X)` | X's soundex code, SQLite's: its first ASCII letter, upper case, and three digits (`soundex('Robert')` is `'R163'`); `'?000'` without a letter |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
 | `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'`, `'boolean'` or `'json'` |
 | `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
@@ -116,8 +117,16 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 | `total_changes()` | the rows every `INSERT`, `UPDATE` and `DELETE` changed since the handle opened, triggers' statements and foreign keys' actions included |
 | `last_insert_rowid()` | the `INTEGER PRIMARY KEY` of the last row an `INSERT` added (0 before any) |
 | `sqlite_version()` | flatql's version (`flatql._VERSION`, such as `'0.8.0'`), not SQLite's |
+| `sqlite_source_id()` | `'flatql '` and its version, where SQLite gives its check-in |
+| `sqlite_compileoption_used(X)` | 1 when X (with or without `SQLITE_`, case ignored) names an option of SQLite's build that flatql behaves as, else 0 |
+| `sqlite_compileoption_get(N)` | the Nth such option, from 0; NULL past the last |
 
-They are the handle's, as SQLite's are the connection's; the Lua API has them as
+The options are `ENABLE_MATH_FUNCTIONS`, `ENABLE_ORDERED_SET_AGGREGATES`,
+`ENABLE_PERCENTILE`, `ENABLE_UPDATE_DELETE_LIMIT`, `OMIT_LOAD_EXTENSION` (flatql's own
+extensions are [`LOAD`ed](extensions.md), not SQLite's) and `SOUNDEX`: a program that asks
+whether `median()` or `DELETE ... LIMIT` is there gets flatql's answer.
+
+The counts are the handle's, as SQLite's are the connection's; the Lua API has them as
 `db:changes()`, `db:total_changes()` and `db:last_insert_rowid()` ([Lua API](lua-api.md)).
 Other statements (`SELECT`, `CREATE TABLE`, ...) leave them as they are. In a trigger,
 `changes()` and `last_insert_rowid()` see the trigger's own statements, and go back to
@@ -216,9 +225,13 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 - `->>`, `json_extract` give JSON's `true` and `false` as booleans (SQLite: 1 and 0) and
   integers beyond ±(2⁵³−1) as REAL.
 - Booleans go into JSON as `true` and `false`.
-- There is no JSONB: no `jsonb_*` functions; a blob is not JSON (SQLite reads JSONB
-  blobs, and `json_array(x'00')` gives `[null]` where flatql raises `JSON cannot hold
-  BLOB values`); `json_valid(X, 4)` and `(X, 8)` are 0.
+- There is no JSONB: `jsonb(X)`, `jsonb_array`, `jsonb_object`, `jsonb_extract`,
+  `jsonb_set`, `jsonb_insert`, `jsonb_replace`, `jsonb_array_insert`, `jsonb_remove`,
+  `jsonb_patch`, the aggregates `jsonb_group_array` and `jsonb_group_object`, and
+  `jsonb_each` and `jsonb_tree` are their `json_` functions, giving JSON values where
+  SQLite gives JSONB blobs. A blob is not JSON (SQLite reads JSONB blobs, and
+  `json_array(x'00')` gives `[null]` where flatql raises `JSON cannot hold BLOB values`);
+  `json_valid(X, 4)` and `(X, 8)` are 0.
 - 3.55 behavior where 3.54 differs: `json_array_insert`; keys `true`, `null`, `NaN` in
   JSON5; `json_error_position` after a complete value; `json_tree`'s `path` of its root
   row, its container's path.

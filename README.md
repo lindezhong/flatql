@@ -55,7 +55,7 @@ SQLite lacks) over text files.
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |
 | The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL`, `GROUP BY ROLLUP \| CUBE \| GROUPING SETS`, `grouping()` | 0.7.0 |
 | Math functions (`ceil`, `floor`, `ln`, `log`, `pow`, `sqrt`, `sin`, `atan2`, `pi`, ...); `changes()`, `total_changes()`, `last_insert_rowid()`, `sqlite_version()`; `median`, `percentile`, `percentile_cont` / `percentile_disc` (also `WITHIN GROUP`) | 0.8.0 |
-| `EXPLAIN QUERY PLAN` (and `.eqp`); `WITHOUT ROWID`; a subquery of several columns as a row value; an aggregate of an outer query's columns; of indexes that fit alike, the one with the fewest rows; `ANALYZE` | 0.9.0 |
+| `EXPLAIN QUERY PLAN` (and `.eqp`); `soundex`, `jsonb_*`, `sqlite_source_id()`, `sqlite_compileoption_used()`; the command line's `.changes`; `WITHOUT ROWID`; a subquery of several columns as a row value; an aggregate of an outer query's columns; of indexes that fit alike, the one with the fewest rows; `ANALYZE` | 0.9.0 |
 
 ## Requirements
 

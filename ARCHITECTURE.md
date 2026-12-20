@@ -83,6 +83,7 @@ unless the [Status](#status) table says so.
 | Of indexes that fit alike, the one with the fewest rows for the run's values (`fit_count`, the index types' `count`); `ANALYZE`, `PRAGMA optimize` check their name | 0.9.0 | done |
 | `WITHOUT ROWID` (`flatql.tables`' `without_rowid`; no rowid alias, the key NOT NULL as declared); SQLite's table options separated by commas, `unknown table option` | 0.9.0 | done |
 | `EXPLAIN QUERY PLAN` (`eqp.lua`: lines noted while planning, the statement not run; `join.plan`'s `describe`); the CLI's tree and `.eqp` | 0.9.0 | done |
+| `jsonb_*` (copies of the `json_*` descriptors), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
 
 ## Overview
 
@@ -1112,12 +1113,12 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - SQLite's own results: `make golden` builds the SQLite release pinned in
   `scripts/pins.sh` into `deps/sqlite/` (from its canonical source: the amalgamation
   generated with `--update-limit`, so that `UPDATE` / `DELETE ... LIMIT` parse, compiled
-  with no other option but the two that only add functions: `SQLITE_ENABLE_MATH_FUNCTIONS`
-  and `SQLITE_ENABLE_PERCENTILE`) and writes `spec/golden/sqlite/*.tsv` (arithmetic,
-  comparison, text to numbers, REAL to text); `spec/golden_types_spec.lua` compares
-  `types` with them, accepting only the differences made on purpose (the 2⁵³ range,
-  correctly rounded REAL text, a fix in SQLite trunk after the pinned release), each
-  named and checked in that file. The golden
+  with no other option but the three that only add functions:
+  `SQLITE_ENABLE_MATH_FUNCTIONS`, `SQLITE_ENABLE_PERCENTILE` and `SQLITE_SOUNDEX`) and
+  writes `spec/golden/sqlite/*.tsv` (arithmetic, comparison, text to numbers, REAL to
+  text); `spec/golden_types_spec.lua` compares `types` with them, accepting only the
+  differences made on purpose (the 2⁵³ range, correctly rounded REAL text, a fix in
+  SQLite trunk after the pinned release), each named and checked in that file. The golden
   files are committed; regenerating them needs a C compiler only.
 - SQL against SQLite: `spec/sql/*.test` (a simplified sqllogictest, `spec/sqltest.lua`)
   run statement by statement on `:memory:` (`spec/sql_spec.lua`); `make golden` fills in
@@ -1190,6 +1191,7 @@ lua/flatql/
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   mathfn.lua          what the math functions share (0.8.0)
+  compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
   realm.lua           functions, aggregates, collations by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)

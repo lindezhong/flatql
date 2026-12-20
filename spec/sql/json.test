@@ -514,3 +514,29 @@ query
 SELECT body ->> 'n', body -> 'tags' FROM docs WHERE id = 1
 ----
 10,'["x","y","z"]'
+
+# jsonb_* (json.c): json_*'s, JSON text where SQLite gives a JSONB blob.
+onlyif flatql
+query
+SELECT jsonb('[1, 2]'), jsonb_array(1, 'a'), jsonb_object('k', 2), jsonb_extract('{"a":[5]}', '$.a'), jsonb_set('{}', '$.x', 1), jsonb_insert('[1]', '$[#]', 2), jsonb_replace('{"a":1}', '$.a', 3), jsonb_remove('[1,2]', '$[0]'), jsonb_patch('{"a":1}', '{"b":2}'), jsonb_array_insert('[1,3]', '$[1]', 2)
+----
+'[1,2]','[1,"a"]','{"k":2}','[5]','{"x":1}','[1,2]','{"a":3}','[2]','{"a":1,"b":2}','[1,2,3]'
+
+onlyif flatql
+query
+SELECT jsonb_group_array(id), jsonb_group_object(id, id), typeof(jsonb('1')) FROM docs
+----
+'[1,2,3]','{"1":1,"2":2,"3":3}','json'
+
+onlyif flatql
+query
+SELECT key, value FROM jsonb_each('{"a":1,"b":[2]}')
+----
+'a',1
+'b','[2]'
+
+onlyif flatql
+query
+SELECT count(*) FROM jsonb_tree('{"a":{"b":1}}')
+----
+3
