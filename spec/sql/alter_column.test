@@ -1,0 +1,267 @@
+# ALTER [COLUMN] c SET DEFAULT | DROP DEFAULT | [SET DATA] TYPE t [USING e] (PostgreSQL's:
+# tablecmds.c ATExecColumnDefault, ATPrepAlterColumnType, RememberAllDependentForRebuilding):
+# written by hand, so every record is flatql's.
+
+onlyif flatql
+statement ok
+create table ac(id integer primary key autoincrement, n text, s text default 'a', u text unique, g as (s || '!'), h as (id * 2) stored, check (length(n) < 5))
+
+onlyif flatql
+statement ok
+insert into ac(n, u) values ('1', 'x'), ('2', 'y'), (NULL, 'z')
+
+# SET DEFAULT: for the rows to come; the rows keep their values.
+onlyif flatql
+statement ok
+alter table ac alter column s set default 'b'
+
+onlyif flatql
+statement ok
+insert into ac(n, u) values ('4', 'w')
+
+onlyif flatql
+query
+select id, s from ac
+----
+1,'a'
+2,'a'
+3,'a'
+4,'b'
+
+onlyif flatql
+statement ok
+alter table ac alter s set default 1 + 2
+
+onlyif flatql
+query
+select dflt_value from flatql.columns where tbl_name = 'ac' and name = 's'
+----
+'(1 + 2)'
+
+onlyif flatql
+statement ok
+alter table ac alter s drop default
+
+onlyif flatql
+query
+select dflt_value from flatql.columns where tbl_name = 'ac' and name = 's'
+----
+NULL
+
+onlyif flatql
+statement error
+alter table ac alter s set default n
+----
+default value of column [s] is not constant
+
+onlyif flatql
+statement error
+alter table ac alter g set default 'x'
+----
+column "g" of relation "ac" is a generated column
+
+onlyif flatql
+statement error
+alter table ac alter zz drop default
+----
+no such column: zz
+
+# TYPE: every row converted, without loss.
+onlyif flatql
+statement ok
+alter table ac alter n type integer
+
+onlyif flatql
+query
+select n, typeof(n) from ac
+----
+1,'integer'
+2,'integer'
+NULL,'null'
+4,'integer'
+
+onlyif flatql
+statement ok
+alter table ac alter column n set data type real using n / 2.0
+
+onlyif flatql
+query
+select n, typeof(n) from ac
+----
+0.5,'real'
+1.0,'real'
+NULL,'null'
+2.0,'real'
+
+onlyif flatql
+statement error
+alter table ac alter u type integer
+----
+cannot store TEXT value in integer column ac.u
+
+# The rows checked under the new type: a CHECK, a UNIQUE.
+onlyif flatql
+statement error
+alter table ac alter n type text using 'abcdef'
+----
+CHECK constraint failed: length(n) < 5
+
+onlyif flatql
+statement error
+alter table ac alter u type text using 'same'
+----
+UNIQUE constraint failed: ac.u
+
+# A generated column's type changes, its value computed again; USING is refused there.
+onlyif flatql
+statement ok
+alter table ac alter h type real
+
+onlyif flatql
+query
+select h, typeof(h) from ac where id = 1
+----
+2.0,'real'
+
+onlyif flatql
+statement error
+alter table ac alter g type integer using 1
+----
+cannot specify USING when altering type of generated column
+
+onlyif flatql
+statement error
+alter table ac alter s type integer
+----
+cannot alter type of a column used by a generated column
+
+onlyif flatql
+statement error
+alter table ac alter id type text
+----
+AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY
+
+onlyif flatql
+statement error
+alter table ac alter u type integer using (select 1)
+----
+subqueries prohibited in transform expressions
+
+# The DEFAULT must convert.
+onlyif flatql
+statement ok
+alter table ac alter u set default 'none'
+
+onlyif flatql
+statement error
+alter table ac alter u type integer using id
+----
+default for column "u" cannot be cast automatically to type integer
+
+onlyif flatql
+statement ok
+alter table ac alter u drop default
+
+onlyif flatql
+statement ok
+alter table ac alter u type integer using id
+
+onlyif flatql
+query
+select u, typeof(u) from ac
+----
+1,'integer'
+2,'integer'
+3,'integer'
+4,'integer'
+
+# Refused for a column a view or a trigger's UPDATE OF / WHEN names; a trigger's body is
+# planned again.
+onlyif flatql
+statement ok
+create view ac_v as select * from ac
+
+onlyif flatql
+statement error
+alter table ac alter u type text
+----
+cannot alter type of a column used by a view or rule
+
+onlyif flatql
+statement ok
+drop view ac_v
+
+onlyif flatql
+statement ok
+create trigger ac_t after update of u on ac begin select 1; end
+
+onlyif flatql
+statement error
+alter table ac alter u type text
+----
+cannot alter type of a column used in a trigger definition
+
+onlyif flatql
+statement ok
+drop trigger ac_t
+
+onlyif flatql
+statement ok
+create trigger ac_t after insert on ac when new.u > 0 begin select 1; end
+
+onlyif flatql
+statement error
+alter table ac alter u type text
+----
+cannot alter type of a column used in a trigger definition
+
+onlyif flatql
+statement ok
+drop trigger ac_t
+
+onlyif flatql
+statement ok
+create trigger ac_t after insert on ac begin select new.u; end
+
+onlyif flatql
+statement ok
+alter table ac alter u type text
+
+onlyif flatql
+statement ok
+drop trigger ac_t
+
+# Its indexes made again; undone by ROLLBACK.
+onlyif flatql
+statement ok
+create index ac_i on ac(u)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter table ac alter u type integer using u + 100
+
+onlyif flatql
+query
+select id from ac where u = 101
+----
+1
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select u, typeof(u) from ac where id = 1
+----
+'1','text'
+
+onlyif flatql
+query
+select id from ac where u = '1'
+----
+1

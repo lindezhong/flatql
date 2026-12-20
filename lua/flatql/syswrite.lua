@@ -631,9 +631,16 @@ function converted(cx, def, st)
     map[cid] = cid
   end
   local nst = storage.altered(st, def, map, nil, nil)
+  if cx.fill then
+    cx.fill(nst) -- ALTER COLUMN ... TYPE's USING values
+  end
+  local gen = cx.regenerate and planner.generated(session, def)
   for _, row in ipairs(nst.rows) do
     for cid = 1, #def.columns do
       row[cid] = cx.exec.store_value(def, cid, row[cid])
+    end
+    if gen then
+      gen(row) -- a generated column's value computed as its new type has it
     end
     cx.exec.check_row(session, def, row)
   end
@@ -647,6 +654,21 @@ function converted(cx, def, st)
   nst.idx = idx
   index.fill(nst, all)
   return nst
+end
+
+---A table whose definition ALTER COLUMN ... TYPE changed, as a change of flatql.columns'
+---type is: checked, its rows converted under it (fill(store) first sets USING's values),
+---its generated columns computed again, its views and indexes planned again.
+---@param session table
+---@param schema string
+---@param name string
+---@param fill (fun(store: table))?
+function M.rebuild(session, schema, name, fill)
+  local exec = require("flatql.executor")
+  recheck({ session = session, exec = exec, fill = fill, regenerate = true }, {
+    schema = schema,
+    name = name,
+  })
 end
 
 ---Run an INSERT, UPDATE or DELETE on a system table (M.WRITABLE): run(scratch store)

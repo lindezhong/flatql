@@ -190,6 +190,26 @@ for _, backend in ipairs(backends) do
       assert.are.same({ "1|q,r|NULL", "2|q,r|NULL" }, all(db, "SELECT * FROM c"))
     end)
 
+    it("writes a key records lack before their DEFAULT changes, and converts a type", function()
+      write(p("j.json"), '[\n  {"id": 1},\n  {"id": 2, "s": "x"}\n]\n')
+      write(p("y.yaml"), "- id: 1\n- id: 2\n  s: x\n")
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec("CREATE TABLE j (id INTEGER, s TEXT DEFAULT 'old')"))
+      assert(db:exec("CREATE TABLE y (id INTEGER, s TEXT DEFAULT 'old') USING yaml"))
+      assert(db:exec("ALTER TABLE j ALTER COLUMN s SET DEFAULT 'new'"))
+      assert(db:exec("ALTER TABLE y ALTER COLUMN s DROP DEFAULT"))
+      assert.are.equal('[\n  {"id": 1, "s": "old"},\n  {"id": 2, "s": "x"}\n]\n', read(p("j.json")))
+      assert.are.equal("- id: 1\n  s: old\n- id: 2\n  s: x\n", read(p("y.yaml")))
+      local other = assert(flatql.open(dir, opts))
+      assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM j"))
+      assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM y"))
+      assert(db:exec("ALTER TABLE j ALTER COLUMN id TYPE REAL USING id * 1.5"))
+      assert.are.equal(
+        '[\n  {"id": 1.5, "s": "old"},\n  {"id": 3.0, "s": "x"}\n]\n',
+        read(p("j.json"))
+      )
+    end)
+
     it("gives a table without a file none when it is renamed", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE TABLE e (a); ALTER TABLE e RENAME TO f"))

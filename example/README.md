@@ -35,7 +35,7 @@ with the phase that brings it.
 | [functions](functions/) | the built-in functions and aggregates; the math functions (`math.sql`); `changes()` and `last_insert_rowid()` and `sqlite_version()` (`changes.sql`); `median` and percentiles (`statistics.sql`); `soundex`, `jsonb_*` | 1, 0.8.0, 0.9.0 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX`; SQLite's PRAGMAs and `pragma_*` functions, `integrity_check`, `user_version` (`pragmas.sql`) | 1, 3b, 0.11.0 |
 | [indexes](indexes/) | `CREATE INDEX` (ordered, hash, UNIQUE, partial, expression) and the queries that use them, `INDEXED BY`; `EXPLAIN QUERY PLAN` (`plan.sql`) | 3b, 0.9.0 |
-| [alter](alter/) | `ALTER TABLE`: renaming a table or a column (the views, CHECKs and indexes follow), adding and dropping columns, its constraints | 3b |
+| [alter](alter/) | `ALTER TABLE`: renaming a table or a column (the views, CHECKs and indexes follow), adding and dropping columns, its constraints; a column's `DEFAULT` and `TYPE ... USING` | 3b, 0.12.0 |
 | concurrency | isolation, `BUSY_SNAPSHOT`, read-only handles | 1 |
 | [transactions](transactions/) | `BEGIN` / `COMMIT` / `ROLLBACK`, savepoints, isolation levels, `PRAGMA` | 2 |
 | [attach](attach/) | `CREATE DATABASE`, `ATTACH` / `DETACH`, one transaction over several databases | 2 |

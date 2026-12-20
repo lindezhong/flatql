@@ -42,6 +42,8 @@ ALTER TABLE [db.]table DROP [COLUMN] column
 ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
 ALTER TABLE [db.]table DROP CONSTRAINT name
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
+ALTER TABLE [db.]table ALTER [COLUMN] column SET DEFAULT expr | DROP DEFAULT
+ALTER TABLE [db.]table ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE c] [USING expr]
 
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   VALUES (...), (...) | SELECT ... | DEFAULT VALUES
@@ -502,6 +504,24 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
 - `ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg]`: the rows may have no `NULL` there
   (`constraint failed`); `DROP NOT NULL` drops it (a `PRIMARY KEY`'s column stays NOT
   NULL).
+- `ALTER [COLUMN] c SET DEFAULT expr` and `DROP DEFAULT` (PostgreSQL's): the `DEFAULT` of
+  the rows inserted later. The expression is constant, as `CREATE TABLE`'s (`default value
+  of column [c] is not constant`), and kept in parentheses unless it is a value. The rows
+  keep their values: a JSON or YAML record without the key, which read as the old
+  `DEFAULT`, gets the key with that value. Not a generated column's (`column "g" of
+  relation "t" is a generated column`).
+- `ALTER [COLUMN] c [SET DATA] TYPE type [COLLATE c] [USING expr]` (PostgreSQL's): every
+  row's value is converted to the new type as a write converts it, without loss (`cannot
+  store TEXT value in INTEGER column t.c`), or is `USING`'s value, computed from the row as
+  it was (`ALTER TABLE t ALTER n TYPE REAL USING n / 100.0`; no subquery). The rows are
+  then checked (`NOT NULL`, `CHECK`, `UNIQUE`) and the indexes made again; a generated
+  column is computed again. The column's `DEFAULT` must convert too (`default for column
+  "c" cannot be cast automatically to type integer`). Refused as PostgreSQL refuses: a
+  column a view names (`cannot alter type of a column used by a view or rule`; `*`
+  counts), that a trigger's `UPDATE OF` or `WHEN` names (`cannot alter type of a column
+  used in a trigger definition`), that another generated column reads (`cannot alter type
+  of a column used by a generated column`); `USING` on a generated column or a foreign
+  table's. An `AUTOINCREMENT` column stays `INTEGER`.
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
   such column: x`), as does one the change would break (`error in view v after rename:
   ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.

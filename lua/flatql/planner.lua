@@ -2379,6 +2379,20 @@ function M.index_expr(session, def, e, what)
   return compile(e, cx)
 end
 
+---ALTER COLUMN ... TYPE's USING (PostgreSQL's transform expression) compiled over a row of
+---its table: no subquery, no parameter.
+---@param session table
+---@param def table
+---@param e table
+---@return table compiled { f, ... }
+function M.transform_expr(session, def, e)
+  check_allowed(e, "transform expressions")
+  local cx = M.context(session, { def = def, schema = def.schema }, function()
+    return NULL
+  end)
+  return compile(e, cx)
+end
+
 -- The columns a parsed expression names (unqualified or of any table: an expression of a
 -- table's own row).
 local function names_in(e, out)
@@ -4239,8 +4253,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
         if only or not c.table or scope_matches(sc, nil, c.table) then
           seen = true
-          if c.table and session.renaming then
-            session.renaming.star(c, sc)
+          if session.renaming then
+            session.renaming.star(c, sc) -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)
           end
           -- With a RIGHT or FULL JOIN after it, a USING column is the name (coalesce()).
           local right_after, later_using = false, {}

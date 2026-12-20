@@ -96,6 +96,7 @@ unless the [Status](#status) table says so.
 | `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
 | make slt as 0.10.0; 0.11.0 tagged | 0.11.0 | done |
 | `TRUNCATE` (`executor.truncate_statement`, PostgreSQL's ExecuteTruncate: the tables a foreign key names checked or added by CASCADE through `fkey.referencing`; the rows out at once, no trigger) | 0.12.0 | done |
+| `ALTER COLUMN SET / DROP DEFAULT` (missing JSON / YAML keys written first: `storage.write_missing`) and `TYPE ... USING` (`alter.set_type`: refused by views, triggers' `UPDATE OF` / `WHEN`, generated columns; the rows converted by `syswrite.rebuild`, as a write to `flatql.columns.type` is) | 0.12.0 | done |
 | `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
 
 ## Overview

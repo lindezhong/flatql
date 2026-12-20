@@ -613,6 +613,26 @@ local function literal(store, v, old)
   return lit
 end
 
+---A column's keys that records lack written at the next sync, with the values they read as
+---now: a missing key reads as the column's DEFAULT (design 7.6), which ALTER COLUMN SET /
+---DROP DEFAULT is about to change. A format that writes the file whole writes every key.
+---@param store table
+---@param cid integer
+function M.write_missing(store, cid)
+  if not (store.doc and store.recof) then
+    return
+  end
+  local name = store.def.columns[cid].name
+  for _, row in ipairs(store.rows) do
+    local rec = store.recof[row]
+    if rec and rec.by_name and not rec.by_name[name] then
+      local orig = store.orig[rec]
+      -- Unlike the value, so that sync writes it.
+      orig[cid] = row[cid] == NULL and false or NULL
+    end
+  end
+end
+
 ---Apply the rows' changes since the last sync to the CST (design 8.7). Returns whether
 ---the text changed. keep(row): whether a row belongs in the file (default: all).
 ---@param store table

@@ -119,6 +119,17 @@
 (truncate t)
 (truncate main.t u restart-identity cascade)
 (truncate t)
+-- ALTER TABLE t ALTER COLUMN a SET DEFAULT -1; ALTER TABLE t ALTER a SET DEFAULT 1 + b; ALTER TABLE t ALTER a DROP DEFAULT; ALTER TABLE t ALTER a TYPE INTEGER; ALTER TABLE main.t ALTER COLUMN a SET DATA TYPE DECIMAL(10, 2) COLLATE nocase USING a * 2
+(alter-table t set_default a
+  (default (- 1)))
+(alter-table t set_default a
+  (default (+ 1 (col b))))
+(alter-table t drop_default a)
+(alter-table t set_type a
+  (type INTEGER))
+(alter-table main.t set_type a
+  (type DECIMAL(10,2) collate nocase)
+  (using (* (col a) 2)))
 -- COMMENT ON TABLE main.t IS 'it''s'; COMMENT ON COLUMN t.a IS NULL; COMMENT ON COLUMN db.t.a IS ''; COMMENT ON VIEW v IS 'v'; COMMENT ON INDEX i IS 'i'; COMMENT ON TRIGGER tr ON main.t IS 'tr'; COMMENT ON FOREIGN TABLE f IS 'f'; COMMENT ON SERVER s IS 's'; COMMENT ON FOREIGN DATA WRAPPER w IS 'w'
 (comment table main.t "it's")
 (comment column t.a null)

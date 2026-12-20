@@ -950,6 +950,156 @@ local function not_null(session, s)
   return 0
 end
 
+local function column_of(def, s)
+  local cid = def.by_name[lower(s.column)]
+  if not cid then
+    E.raise("ERROR", "no such column: %s", s.column)
+  end
+  return cid, def.columns[cid]
+end
+
+-- A column's row of flatql.columns changed by fn(copy).
+local function update_column(session, d, sc, def, cid, fn)
+  local lt = lower(def.name)
+  session.journal:push(d.catalog:update(function(t, row)
+    if t == "columns" and row[1] == sc and lower(row[2]) == lt and row[3] == cid - 1 then
+      return fn(copy(row))
+    end
+  end))
+end
+
+-- ALTER [COLUMN] c SET DEFAULT e | DROP DEFAULT (tablecmds.c ATExecColumnDefault): the
+-- catalog's only, the rows keep their values. A JSON or YAML record without the key read
+-- it as the old DEFAULT (design 7.6): it is written with that value.
+local function column_default(session, s)
+  local dbs = session.dbs
+  local schema, def, st, d, sc = target(session, s)
+  local cid, col = column_of(def, s)
+  if col.generated then
+    E.raise("ERROR", 'column "%s" of relation "%s" is a generated column', col.name, def.name)
+  end
+  local text = NULL
+  if s.action == "set_default" then
+    local cx = planner.context(session, nil, null_param)
+    cx.default_of = col.name
+    planner.compile(s.default, cx) -- constant, as CREATE TABLE's
+    -- In parentheses unless a value: CREATE TABLE's DEFAULT takes no more (.schema).
+    text = plain_default(s.default) and s.default_sql or ("(" .. s.default_sql .. ")")
+  end
+  update_column(session, d, sc, def, cid, function(r)
+    r[7] = text
+    return r
+  end)
+  if st and not def.foreign then
+    local ndef = assert(d.catalog:def(sc, def.name))
+    local nst = storage.altered(st, ndef, identity(ndef), nil, nil)
+    storage.write_missing(nst, cid)
+    session.journal:push(dbs:replace_store(schema, def.name, nst))
+  end
+  return 0
+end
+
+-- What names a column whose type ALTER COLUMN ... TYPE changes, as PostgreSQL refuses it
+-- (tablecmds.c RememberAllDependentForRebuilding): a view (any reference, * too), a
+-- trigger's UPDATE OF or WHEN, another generated column. CHECKs and indexes are planned
+-- again with the new type.
+local function type_dependents(session, d, sc, def, cid)
+  for _, x in ipairs(texts_of(session, d, sc, def.name)) do
+    local k = x.kind
+    if k == "view" or k == "trigger" or (k == "generated" and x.row[3] ~= cid - 1) then
+      local tree, _, names = parse_text(x)
+      local when = k == "trigger" and tree.when and owned(tree.when, {}) or nil
+      local of = {}
+      for _, tok in ipairs(k == "trigger" and tree.column_toks or {}) do
+        of[tok] = true
+      end
+      local hit = false
+      session.renaming = {
+        column = function(e, scope, c)
+          if scope.def == def and c == cid then
+            hit = hit or k ~= "trigger" or (when and when[e]) or of[e.tok] or false
+          end
+        end,
+        table = function() end,
+        star = function(_, scope)
+          hit = hit or (k == "view" and scope.def == def)
+        end,
+      }
+      local ok, err = pcall(plan_tree, session, x, def, tree, names)
+      session.renaming = nil
+      if not ok then
+        E.raise("ERROR", "error in %s %s: %s", WHAT[k], x.name, message(err))
+      end
+      if hit and k == "view" then
+        E.raise("ERROR", "cannot alter type of a column used by a view or rule")
+      elseif hit and k == "trigger" then
+        E.raise("ERROR", "cannot alter type of a column used in a trigger definition")
+      elseif hit then
+        E.raise("ERROR", "cannot alter type of a column used by a generated column")
+      end
+    end
+  end
+end
+
+-- ALTER [COLUMN] c [SET DATA] TYPE t [COLLATE c] [USING e] (tablecmds.c
+-- ATPrepAlterColumnType, ATExecAlterColumnType): every row's value converted to the new
+-- type (USING's, computed from the row as it was), without loss as a write converts; the
+-- table checked and its indexes made again; its DEFAULT must convert.
+local function set_type(session, s)
+  local schema, def, st, d, sc = target(session, s)
+  local cid, col = column_of(def, s)
+  if s.using and col.generated then
+    E.raise("ERROR", "cannot specify USING when altering type of generated column")
+  elseif s.using and def.foreign then
+    E.raise("ERROR", '"%s" is not a table', def.name)
+  elseif col.autoincrement and s.type:upper() ~= "INTEGER" then
+    E.raise("ERROR", "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY")
+  end
+  if s.collate then
+    session.realm:collation(s.collate)
+  end
+  type_dependents(session, d, sc, def, cid)
+  local f = s.using and planner.transform_expr(session, def, s.using).f
+  local vals = {}
+  if f and st then
+    for i, row in ipairs(st.rows) do
+      vals[i] = f(row)
+    end
+  end
+  update_column(session, d, sc, def, cid, function(r)
+    r[5] = s.type
+    r[12] = d.catalog:type_owner(s.type) or NULL
+    if s.collate then
+      r[9] = s.collate
+    end
+    return r
+  end)
+  local ndef = assert(d.catalog:def(sc, def.name))
+  local ncol = ndef.columns[cid]
+  if ncol.default_sql then
+    -- tablecmds.c: "default for column ... cannot be cast automatically"
+    local cx = planner.context(session, nil, null_param)
+    local v = planner.compile(parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr, cx)
+    local ok = pcall(require("flatql.executor").store_value, ndef, cid, v.f({}))
+    if not ok then
+      E.raise(
+        "ERROR",
+        'default for column "%s" cannot be cast automatically to type %s',
+        col.name,
+        s.type
+      )
+    end
+  end
+  if st and not def.foreign then
+    require("flatql.syswrite").rebuild(session, schema, def.name, f and function(nst)
+      for i, row in ipairs(nst.rows) do
+        row[cid] = vals[i]
+      end
+    end or nil)
+  end
+  return 0
+end
+
 -- OPTIONS (...) and ALTER [COLUMN] c OPTIONS (...) of a foreign table (SQL/MED).
 local function options(session, s)
   local _, def, _, d, sc = target(session, s)
@@ -971,6 +1121,9 @@ local ACTIONS = {
   drop_constraint = drop_constraint,
   set_not_null = not_null,
   drop_not_null = not_null,
+  set_default = column_default,
+  drop_default = column_default,
+  set_type = set_type,
 }
 
 ---Run an ALTER TABLE statement; returns its changes (0).

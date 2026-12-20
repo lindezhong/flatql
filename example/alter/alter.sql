@@ -80,3 +80,28 @@ INSERT INTO sales (total, status) VALUES (5000, NULL);
 SELECT * FROM sales WHERE status IS NULL;
 -- id | total | status
 -- 4  | 5000  | NULL
+
+-- A column's DEFAULT changed for the rows to come; its type changed with every row
+-- converted, or computed by USING from the row as it was. A view that names the column
+-- keeps it from changing type, as in PostgreSQL.
+ALTER TABLE sales ALTER COLUMN status SET DEFAULT 'new';
+
+INSERT INTO sales (total) VALUES (60);
+
+ALTER TABLE sales ALTER COLUMN total TYPE REAL USING total / 100.0;
+-- error: cannot alter type of a column used by a view or rule
+
+DROP VIEW big_orders;
+
+ALTER TABLE sales ALTER COLUMN total TYPE REAL USING total / 100.0;
+
+SELECT id, total, typeof(total) AS type, status FROM sales;
+-- id | total | type | status
+-- 1  | 1.2   | real | open
+-- 2  | 0.4   | real | open
+-- 3  | 3.0   | real | open
+-- 4  | 50.0  | real | NULL
+-- 5  | 0.6   | real | new
+
+ALTER TABLE sales ALTER COLUMN status TYPE INTEGER;
+-- error: default for column "status" cannot be cast automatically to type INTEGER

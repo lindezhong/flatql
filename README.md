@@ -63,6 +63,7 @@ SQLite lacks) over text files.
 | SQLite's PRAGMAs that list and check a schema: `index_list`, `index_info`, `index_xinfo`, `integrity_check`, `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`, `user_version`, `application_id`; each that gives rows as a table-valued function, `pragma_table_info('t')`; `LATERAL` subqueries (`LEFT JOIN LATERAL ... ON true`), `WITH ORDINALITY`; `SUBSTRING ... FROM ... FOR`, `TRIM(LEADING ... FROM ...)`, `POSITION ... IN`, `OVERLAY ... PLACING`, `SIMILAR TO`; `MERGE` (`WHEN [NOT] MATCHED [BY SOURCE]`, `RETURNING merge_action()`) | 0.11.0 |
 | `TRUNCATE` (`CASCADE`, `RESTART IDENTITY`) | 0.12.0 |
 | `COMMENT ON`, `obj_description`, `col_description` | 0.12.0 |
+| `ALTER COLUMN SET / DROP DEFAULT`, `ALTER COLUMN TYPE ... USING` | 0.12.0 |
 
 ## Requirements
 

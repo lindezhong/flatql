@@ -2046,18 +2046,56 @@ function M.parse(sql, file)
     elseif accept_kw("ALTER") then
       accept_kw("COLUMN")
       s.column = name(true)
+      -- [SET DATA] TYPE t [COLLATE c] [USING expr] (gram.y alter_table_cmd: ALTER
+      -- opt_column ColId opt_set_data TYPE_P Typename opt_collate_clause alter_using).
+      local function set_type()
+        s.action = "set_type"
+        s.type = type_name()
+        if not s.type then
+          syntax()
+        end
+        if accept_kw("COLLATE") then
+          s.collate = name(true)
+        end
+        if accept_kw("USING") then
+          local from = peek()
+          s.using = parse_expr()
+          s.using_sql = sql:sub(from.pos, toks[i - 1].stop)
+        end
+      end
       if is_word("OPTIONS") then
         s.action, s.options = "column_options", generic_options(true)
+      elseif is_word("TYPE") then
+        i = i + 1
+        set_type()
       elseif accept_kw("DROP") then
-        expect_kw("NOT")
-        expect_kw("NULL")
-        s.action = "drop_not_null"
+        if accept_kw("DEFAULT") then
+          s.action = "drop_default"
+        else
+          expect_kw("NOT")
+          expect_kw("NULL")
+          s.action = "drop_not_null"
+        end
       else
         expect_kw("SET")
-        expect_kw("NOT")
-        expect_kw("NULL")
-        s.action = "set_not_null"
-        s.conflict = conflict_clause()
+        if accept_kw("DEFAULT") then
+          -- PostgreSQL's a_expr, kept in parentheses unless a literal (CREATE TABLE's
+          -- DEFAULT takes no more).
+          local from = peek()
+          s.action, s.default = "set_default", parse_expr()
+          s.default_sql = sql:sub(from.pos, toks[i - 1].stop)
+        elseif accept_word("DATA") then
+          if not is_word("TYPE") then
+            syntax()
+          end
+          i = i + 1
+          set_type()
+        else
+          expect_kw("NOT")
+          expect_kw("NULL")
+          s.action = "set_not_null"
+          s.conflict = conflict_clause()
+        end
       end
     else
       syntax()
@@ -4082,6 +4120,15 @@ function M.dump(s)
       detail,
       med_options(s.options)
     )
+    if s.default then
+      add("(default %s)", dump_expr(s.default))
+    end
+    if s.type then
+      add("(type %s%s)", s.type, s.collate and (" collate " .. s.collate) or "")
+    end
+    if s.using then
+      add("(using %s)", dump_expr(s.using))
+    end
   elseif k == "create_index" then
     lines[1] = ("(create-index%s%s %s on %s%s"):format(
       s.unique and " unique" or "",
