@@ -51,6 +51,18 @@
 --   { kind = "create_extension", name, if_not_exists, version?, cascade }
 --   { kind = "drop_extension", name, if_exists }
 --   { kind = "alter_extension", schema?, name, version? }  (UPDATE [TO v])
+--   SQL/MED (PostgreSQL's, ISO/IEC 9075-9): options are { { name, value } } in order; in
+--   ALTER { { op = add | set | drop, name, value? } }; user is "public" or "current_user"
+--   or a role's name:
+--   { kind = "create_fdw", name, handler? (false: NO HANDLER), validator?, options? }
+--   { kind = "alter_fdw", name, handler?, validator?, options?, rename? }
+--   { kind = "drop_fdw", names, if_exists, cascade }
+--   { kind = "create_server", name, if_not_exists, type?, version?, fdw, options? }
+--   { kind = "alter_server", name, version?, options?, rename? }
+--   { kind = "drop_server", names, if_exists, cascade }
+--   { kind = "create_user_mapping", user, server, if_not_exists, options? }
+--   { kind = "alter_user_mapping", user, server, options }
+--   { kind = "drop_user_mapping", user, server, if_exists }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -2214,6 +2226,254 @@ function M.parse(sql, file)
     return s
   end
 
+  -- SQL/MED (gram.y) ----------------------------------------------------------------
+
+  -- OPTIONS ( name 'value' [, ...] ) (gram.y create_generic_options): a name or keyword
+  -- and a string; in ALTER, each [ADD | SET | DROP] name ['value'] (alter_generic_options).
+  local function generic_options(alter)
+    if not accept_word("OPTIONS") then
+      return nil
+    end
+    expect_op("(")
+    local out = {}
+    repeat
+      local o = {}
+      if alter then
+        if is_word("ADD") or is_word("SET") or is_word("DROP") then
+          -- ADD / SET / DROP as an option's own name: followed by its value.
+          if peek(1).type ~= "string" then
+            o.op = word():lower()
+          end
+        end
+        o.op = o.op or "add"
+      end
+      local t = peek()
+      if not (t.type == "id" or t.type == "keyword") then
+        syntax(t)
+      end
+      i = i + 1
+      o.name = t.quoted and t.value or t.value:lower() -- an identifier, folded as PG's
+      if o.op ~= "drop" then
+        local v = peek()
+        if v.type ~= "string" then
+          syntax(v)
+        end
+        i = i + 1
+        o.value = v.value
+      end
+      out[#out + 1] = o
+    until not accept_op(",")
+    expect_op(")")
+    return out
+  end
+
+  -- IF NOT EXISTS / IF EXISTS
+  local function if_not_exists()
+    if accept_kw("IF") then
+      expect_kw("NOT")
+      expect_kw("EXISTS")
+      return true
+    end
+    return nil
+  end
+  local function if_exists()
+    if accept_kw("IF") then
+      expect_kw("EXISTS")
+      return true
+    end
+    return nil
+  end
+
+  -- name [, ...] [CASCADE | RESTRICT] (DROP ... of SQL/MED's objects)
+  local function drop_names(s)
+    s.names = {}
+    repeat
+      s.names[#s.names + 1] = (name(true))
+    until not accept_op(",")
+    if accept_kw("CASCADE") then
+      s.cascade = true
+    else
+      accept_kw("RESTRICT")
+    end
+    return s
+  end
+
+  -- FOR { user | USER | CURRENT_ROLE | CURRENT_USER | SESSION_USER | PUBLIC } (gram.y
+  -- auth_ident): "public", "current_user", or a role's name.
+  local function mapping_user()
+    if not accept_kw("FOR") then
+      syntax()
+    end
+    local t = peek()
+    if t.type == "id" and not t.quoted or t.type == "keyword" then
+      local w = t.value:upper()
+      if w == "PUBLIC" then
+        i = i + 1
+        return "public"
+      elseif w == "USER" or w == "CURRENT_ROLE" or w == "CURRENT_USER" or w == "SESSION_USER" then
+        i = i + 1
+        return "current_user"
+      end
+    end
+    return (name(true))
+  end
+
+  -- What follows CREATE FOREIGN DATA WRAPPER name / ALTER ...: HANDLER h | NO HANDLER,
+  -- VALIDATOR v | NO VALIDATOR (gram.y fdw_options), into s.
+  local function fdw_options(s)
+    while true do
+      local t = peek()
+      if accept_word("HANDLER") then
+        s.handler = (name(true))
+      elseif accept_word("VALIDATOR") then
+        s.validator = (name(true))
+      elseif is_kw("NO") and (is_word("HANDLER", 1) or is_word("VALIDATOR", 1)) then
+        i = i + 1
+        s[word():lower()] = false
+      elseif is_word("CONNECTION") or is_kw("NO") and is_word("CONNECTION", 1) then
+        unsupported(t, "CONNECTION of a foreign-data wrapper")
+      else
+        break
+      end
+    end
+  end
+
+  local function parse_create_med()
+    -- after CREATE
+    if is_kw("FOREIGN") and is_word("DATA", 1) then
+      i = i + 2
+      if not accept_word("WRAPPER") then
+        syntax()
+      end
+      local s = { kind = "create_fdw", name = (name(true)) }
+      fdw_options(s)
+      s.options = generic_options()
+      return s
+    elseif accept_word("SERVER") then
+      local s = { kind = "create_server", if_not_exists = if_not_exists() }
+      s.name = (name(true))
+      if accept_word("TYPE") then
+        local v = peek()
+        if v.type ~= "string" then
+          syntax(v)
+        end
+        i = i + 1
+        s.type = v.value
+      end
+      if accept_word("VERSION") then
+        local v = peek()
+        if v.type ~= "string" and not is_kw("NULL") then
+          syntax(v)
+        end
+        i = i + 1
+        s.version = v.type == "string" and v.value or nil
+      end
+      expect_kw("FOREIGN")
+      if not (accept_word("DATA") and accept_word("WRAPPER")) then
+        syntax()
+      end
+      s.fdw = (name(true))
+      s.options = generic_options()
+      return s
+    elseif is_word("USER") and is_word("MAPPING", 1) then
+      i = i + 2
+      local s = { kind = "create_user_mapping", if_not_exists = if_not_exists() }
+      s.user = mapping_user()
+      if not accept_word("SERVER") then
+        syntax()
+      end
+      s.server = (name(true))
+      s.options = generic_options()
+      return s
+    end
+    return nil
+  end
+
+  local function parse_alter_med()
+    -- after ALTER
+    if is_kw("FOREIGN") and is_word("DATA", 1) then
+      i = i + 2
+      if not accept_word("WRAPPER") then
+        syntax()
+      end
+      local s = { kind = "alter_fdw", name = (name(true)) }
+      if is_kw("RENAME") then
+        i = i + 1
+        expect_kw("TO")
+        s.rename = (name(true))
+        return s
+      elseif is_word("OWNER") then
+        unsupported(peek(), "OWNER TO of a foreign-data wrapper")
+      end
+      fdw_options(s)
+      s.options = generic_options(true)
+      if s.handler == nil and s.validator == nil and not s.options then
+        syntax()
+      end
+      return s
+    elseif accept_word("SERVER") then
+      local s = { kind = "alter_server", name = (name(true)) }
+      if is_kw("RENAME") then
+        i = i + 1
+        expect_kw("TO")
+        s.rename = (name(true))
+        return s
+      elseif is_word("OWNER") then
+        unsupported(peek(), "OWNER TO of a server")
+      end
+      if accept_word("VERSION") then
+        local v = peek()
+        if v.type ~= "string" and not is_kw("NULL") then
+          syntax(v)
+        end
+        i = i + 1
+        s.version = v.type == "string" and v.value or false
+      end
+      s.options = generic_options(true)
+      if s.version == nil and not s.options then
+        syntax()
+      end
+      return s
+    elseif is_word("USER") and is_word("MAPPING", 1) then
+      i = i + 2
+      local s = { kind = "alter_user_mapping" }
+      s.user = mapping_user()
+      if not accept_word("SERVER") then
+        syntax()
+      end
+      s.server = (name(true))
+      s.options = generic_options(true)
+      if not s.options then
+        syntax()
+      end
+      return s
+    end
+    return nil
+  end
+
+  local function parse_drop_med()
+    -- after DROP
+    if is_kw("FOREIGN") and is_word("DATA", 1) then
+      i = i + 2
+      if not accept_word("WRAPPER") then
+        syntax()
+      end
+      return drop_names({ kind = "drop_fdw", if_exists = if_exists() })
+    elseif accept_word("SERVER") then
+      return drop_names({ kind = "drop_server", if_exists = if_exists() })
+    elseif is_word("USER") and is_word("MAPPING", 1) then
+      i = i + 2
+      local s = { kind = "drop_user_mapping", if_exists = if_exists() }
+      s.user = mapping_user()
+      if not accept_word("SERVER") then
+        syntax()
+      end
+      s.server = (name(true))
+      return s
+    end
+    return nil
+  end
+
   local function parse_create()
     local start = peek()
     expect_kw("CREATE")
@@ -2222,6 +2482,10 @@ function M.parse(sql, file)
       return parse_create_table(start, temp)
     end
     local t = peek()
+    local med = not temp and parse_create_med()
+    if med then
+      return med
+    end
     if is_kw("VIRTUAL") then
       unsupported(t, "virtual tables")
     elseif (is_kw("INDEX") or is_kw("UNIQUE")) and not temp then
@@ -2350,6 +2614,10 @@ function M.parse(sql, file)
 
   local function parse_drop()
     expect_kw("DROP")
+    local med = parse_drop_med()
+    if med then
+      return med
+    end
     if accept_kw("TABLE") then
       local s = { kind = "drop_table" }
       if accept_kw("IF") then
@@ -2647,7 +2915,12 @@ function M.parse(sql, file)
           i = i + 2
           return parse_alter_table(t)
         end
-        syntax(peek(1))
+        i = i + 1
+        local med = parse_alter_med()
+        if med then
+          return med
+        end
+        syntax(peek())
       elseif kw == "REINDEX" then
         -- REINDEX [[db.]name] (parse.y): a collation, a table or an index.
         i = i + 1
@@ -2949,6 +3222,91 @@ local function dump_returning(s, add)
   end
 end
 
+-- SQL/MED's statements in a dump: (create-server s (fdw w) (options (k v) ...)) ...
+local function med_options(list)
+  if not list then
+    return ""
+  end
+  local out = {}
+  for n, o in ipairs(list) do
+    out[n] = "("
+      .. (o.op and (o.op .. " ") or "")
+      .. o.name
+      .. (o.value and (" " .. dump_value(o.value)) or "")
+      .. ")"
+  end
+  return " (options " .. table.concat(out, " ") .. ")"
+end
+local function med_fn(word, v)
+  if v == nil then
+    return ""
+  end
+  return " (" .. word .. " " .. (v or "none") .. ")"
+end
+local function med_head(word, s, flag)
+  return "(" .. word .. (s[flag] and (" " .. flag:gsub("_", "-")) or "")
+end
+local MED_DUMP = {
+  create_fdw = function(s)
+    return "(create-fdw "
+      .. s.name
+      .. med_fn("handler", s.handler)
+      .. med_fn("validator", s.validator)
+      .. med_options(s.options)
+  end,
+  alter_fdw = function(s)
+    return "(alter-fdw "
+      .. s.name
+      .. med_fn("handler", s.handler)
+      .. med_fn("validator", s.validator)
+      .. med_options(s.options)
+      .. (s.rename and (" (rename " .. s.rename .. ")") or "")
+  end,
+  create_server = function(s)
+    return med_head("create-server", s, "if_not_exists")
+      .. " "
+      .. s.name
+      .. (s.type and (" (type " .. dump_value(s.type) .. ")") or "")
+      .. (s.version and (" (version " .. dump_value(s.version) .. ")") or "")
+      .. " (fdw "
+      .. s.fdw
+      .. ")"
+      .. med_options(s.options)
+  end,
+  alter_server = function(s)
+    local v = s.version == false and " (version null)"
+      or s.version and (" (version " .. dump_value(s.version) .. ")")
+      or ""
+    return "(alter-server "
+      .. s.name
+      .. v
+      .. med_options(s.options)
+      .. (s.rename and (" (rename " .. s.rename .. ")") or "")
+  end,
+  create_user_mapping = function(s)
+    return med_head("create-user-mapping", s, "if_not_exists")
+      .. " "
+      .. s.user
+      .. " "
+      .. s.server
+      .. med_options(s.options)
+  end,
+  alter_user_mapping = function(s)
+    return "(alter-user-mapping " .. s.user .. " " .. s.server .. med_options(s.options)
+  end,
+  drop_user_mapping = function(s)
+    return med_head("drop-user-mapping", s, "if_exists") .. " " .. s.user .. " " .. s.server
+  end,
+}
+for _, k in ipairs({ "drop_fdw", "drop_server" }) do
+  MED_DUMP[k] = function(s)
+    return med_head(k:gsub("_", "-"), s, "if_exists")
+      .. " "
+      .. table.concat(s.names, " ")
+      .. (s.cascade and " cascade" or "")
+  end
+end
+
 ---A statement as an S-expression, one clause per line (the parser's golden files).
 ---@param s table
 ---@return string
@@ -3186,6 +3544,8 @@ function M.dump(s)
       .. (s.version and (" to " .. s.version) or "")
   elseif k == "drop_extension" then
     lines[1] = "(drop-extension" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
+  elseif MED_DUMP[k] then
+    lines[1] = MED_DUMP[k](s)
   elseif k == "begin" then
     lines[1] = "(begin"
       .. (s.mode and (" " .. s.mode) or "")

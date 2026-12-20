@@ -2547,6 +2547,15 @@ local WRITES = {
   drop_extension = true,
   alter_extension = true,
   restore_backup = true,
+  create_fdw = true,
+  alter_fdw = true,
+  drop_fdw = true,
+  create_server = true,
+  alter_server = true,
+  drop_server = true,
+  create_user_mapping = true,
+  alter_user_mapping = true,
+  drop_user_mapping = true,
 }
 
 -- What a write to a system table does as DDL (syswrite.lua).
@@ -2731,6 +2740,8 @@ function M.run(session, s, param, cache)
       return { changes = require("flatql.declare").drop(session, s) }
     elseif k == "alter_extension" then
       return { changes = require("flatql.declare").alter(session, s) }
+    elseif require("flatql.med").KINDS[k] then
+      return { changes = require("flatql.med").run(session, s) }
     elseif k == "restore_backup" then
       return { changes = require("flatql.backup").restore(session, s) }
     elseif k == "explain" then

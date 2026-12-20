@@ -89,6 +89,16 @@ describe("parser", function()
         "CREATE TABLE s.t (x) STRICT",
         "ANALYZE",
         "ANALYZE main.t",
+        "CREATE FOREIGN DATA WRAPPER w HANDLER h VALIDATOR v OPTIONS (a 'x', \"B\" '1')",
+        "CREATE FOREIGN DATA WRAPPER w NO HANDLER NO VALIDATOR",
+        "ALTER FOREIGN DATA WRAPPER w NO VALIDATOR OPTIONS (ADD a 'x', SET b '2', DROP c, drop 'v')",
+        "ALTER FOREIGN DATA WRAPPER w RENAME TO w2; DROP FOREIGN DATA WRAPPER IF EXISTS w, w2 CASCADE",
+        "CREATE SERVER IF NOT EXISTS s TYPE 't' VERSION '1' FOREIGN DATA WRAPPER w OPTIONS (path 'db')",
+        "ALTER SERVER s VERSION NULL OPTIONS (SET path 'x'); ALTER SERVER s RENAME TO s2",
+        "DROP SERVER s RESTRICT",
+        "CREATE USER MAPPING IF NOT EXISTS FOR PUBLIC SERVER s OPTIONS (u 'x')",
+        "ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (DROP u)",
+        "DROP USER MAPPING IF EXISTS FOR bob SERVER s",
         "EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1",
         "EXPLAIN QUERY PLAN WITH c AS (SELECT 1) DELETE FROM t WHERE a IN c",
         "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
@@ -261,6 +271,15 @@ describe("parser", function()
       err("EXPLAIN QUERY PLAN EXPLAIN QUERY PLAN SELECT 1")
     )
     assert.are.equal('SYNTAX 1:15 near "SELECT": syntax error', err("EXPLAIN QUERY SELECT 1"))
+    -- gram.y generic_option_arg: a string constant only.
+    assert.are.equal(
+      'SYNTAX 1:51 near "1": syntax error',
+      err("CREATE SERVER s FOREIGN DATA WRAPPER w OPTIONS (a 1)")
+    )
+    assert.are.equal(
+      'SYNTAX 1:13 near "SERVER": syntax error',
+      err("CREATE TEMP SERVER s FOREIGN DATA WRAPPER w")
+    )
     assert.are.equal(
       'SYNTAX 1:29 near "ON": syntax error',
       err("CREATE TABLE t (a CHECK (a) ON CONFLICT IGNORE)")
@@ -274,6 +293,11 @@ describe("parser", function()
         "virtual tables is not supported",
       },
       { "EXPLAIN SELECT 1", "EXPLAIN without QUERY PLAN is not supported" },
+      {
+        "ALTER FOREIGN DATA WRAPPER w CONNECTION f",
+        "CONNECTION of a foreign-data wrapper is not supported",
+      },
+      { "ALTER SERVER s OWNER TO bob", "OWNER TO of a server is not supported" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

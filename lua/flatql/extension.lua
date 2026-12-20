@@ -29,6 +29,7 @@ M.KINDS = {
   types = "lua/flatql/types/%s/init.lua",
   index_types = "lua/flatql/index_types/%s/init.lua",
   table_functions = "lua/flatql/table_functions/%s.lua",
+  fdw = "lua/flatql/fdw/%s.lua",
 }
 
 local function join(a, b)
@@ -419,6 +420,14 @@ function M.check_object(pkg, kind, name, d)
         bad("%s is a function", f)
       end
     end
+  end
+  if kind == "fdw" and type(d.scan) ~= "function" and type(d.validate) ~= "function" then
+    E.raise(
+      "ERROR",
+      "extension %s: fdw %s has neither scan (a handler) nor validate (a validator)",
+      pkg.name,
+      name
+    )
   end
   if kind == "table_functions" then
     local function names(f)

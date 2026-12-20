@@ -571,6 +571,7 @@ function M.validate(self, sql)
     end
     ids[id] = true
   end
+  require("flatql.med").check(r, fail)
   local ACTIONS = { ["set null"] = true, ["set default"] = true, cascade = true, restrict = true }
   for _, row in ipairs(r.constraints) do
     if row[4] == "f" then

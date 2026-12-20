@@ -1,0 +1,5 @@
+# Test extension: a foreign-data wrapper's validator, and a module that is neither.
+comment = 'wrapper modules for the specs'
+version = '1.0'
+flatql_api = 1
+provides = 'fdw/kv_validator, fdw/broken'

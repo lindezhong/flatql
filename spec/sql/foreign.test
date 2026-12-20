@@ -1,0 +1,379 @@
+# SQL/MED (ISO/IEC 9075-9) as PostgreSQL has it: foreign-data wrappers, servers, user
+# mappings (commands/foreigncmds.c). There is no golden PostgreSQL: every record is
+# flatql's alone, its error texts PG's, their place cited.
+
+# Wrappers (foreigncmds.c CreateForeignDataWrapper). flatql_fdw's handler comes with
+# foreign tables; its validator is built in.
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER flatql_fdw VALIDATOR flatql_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER file_fdw VALIDATOR file_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER dummy OPTIONS (anything 'goes', "Case" 'kept')
+
+# foreigncmds.c:645
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER dummy
+----
+foreign-data wrapper "dummy" already exists
+
+# A handler or validator is a module of the kind fdw (realm:fdw_routine); PG's texts
+# (foreigncmds.c lookup_fdw_handler_func, lookup_fdw_validator_func; parse_func.c).
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER x HANDLER nosuch
+----
+function nosuch() does not exist
+
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER x HANDLER file_fdw_validator
+----
+function file_fdw_validator must return type fdw_handler
+
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER x VALIDATOR nosuch
+----
+function nosuch() does not exist
+
+# foreigncmds.c:178
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER x OPTIONS (a 'b', a 'c')
+----
+option "a" provided more than once
+
+# A validator's refusal: PG's error with its hint (file_fdw.c:225, postgres_fdw option.c)
+# appended.
+onlyif flatql
+statement error
+CREATE FOREIGN DATA WRAPPER x VALIDATOR flatql_fdw_validator OPTIONS (path 'p')
+----
+invalid option "path"; there are no valid options in this context
+
+# foreigncmds.c:771
+onlyif flatql
+statement error
+ALTER FOREIGN DATA WRAPPER nosuch OPTIONS (a 'b')
+----
+foreign-data wrapper "nosuch" does not exist
+
+onlyif flatql
+statement error
+ALTER FOREIGN DATA WRAPPER dummy CONNECTION f
+----
+CONNECTION of a foreign-data wrapper is not supported
+
+onlyif flatql
+query
+SELECT * FROM flatql.foreign_data_wrappers
+----
+'flatql_fdw',NULL,'flatql_fdw_validator',NULL
+'file_fdw',NULL,'file_fdw_validator',NULL
+'dummy',NULL,NULL,'{"anything": "goes", "Case": "kept"}'
+
+# Servers (foreigncmds.c CreateForeignServer), their options checked by the wrapper's
+# validator.
+onlyif flatql
+statement ok
+CREATE SERVER db2 TYPE 'dir' VERSION '1' FOREIGN DATA WRAPPER flatql_fdw OPTIONS (path 'other', updatable 'off')
+
+# foreigncmds.c:990
+onlyif flatql
+statement error
+CREATE SERVER db2 FOREIGN DATA WRAPPER flatql_fdw
+----
+server "db2" already exists
+
+onlyif flatql
+statement ok
+CREATE SERVER IF NOT EXISTS db2 FOREIGN DATA WRAPPER flatql_fdw
+
+# foreigncmds.c:302
+onlyif flatql
+statement error
+CREATE SERVER s FOREIGN DATA WRAPPER nosuch
+----
+foreign-data wrapper "nosuch" does not exist
+
+# PG's hint names the closest valid option (varlena.c updateClosestMatch).
+onlyif flatql
+statement error
+CREATE SERVER s FOREIGN DATA WRAPPER flatql_fdw OPTIONS (pth 'x')
+----
+invalid option "pth"; perhaps you meant the option "path"
+
+onlyif flatql
+statement error
+CREATE SERVER s FOREIGN DATA WRAPPER flatql_fdw OPTIONS (table_name 'x')
+----
+invalid option "table_name"
+
+# define.c defGetBoolean
+onlyif flatql
+statement error
+CREATE SERVER s FOREIGN DATA WRAPPER flatql_fdw OPTIONS (updatable 'maybe')
+----
+updatable requires a Boolean value
+
+# file_fdw's options are a foreign table's (file_fdw.c:68).
+onlyif flatql
+statement error
+CREATE SERVER s FOREIGN DATA WRAPPER file_fdw OPTIONS (filename 'x.csv')
+----
+invalid option "filename"; there are no valid options in this context
+
+# No validator: any option is taken.
+onlyif flatql
+statement ok
+CREATE SERVER anything FOREIGN DATA WRAPPER dummy OPTIONS (x 'y')
+
+# ALTER's OPTIONS (foreigncmds.c transformGenericOptions): ADD, SET, DROP in order.
+onlyif flatql
+statement ok
+ALTER SERVER db2 VERSION '2' OPTIONS (SET path 'third', DROP updatable, ADD "updatable" 'yes')
+
+# foreigncmds.c:159
+onlyif flatql
+statement error
+ALTER SERVER db2 OPTIONS (DROP nothere)
+----
+option "nothere" not found
+
+onlyif flatql
+statement error
+ALTER SERVER db2 OPTIONS (SET nothere 'x')
+----
+option "nothere" not found
+
+onlyif flatql
+statement error
+ALTER SERVER db2 OPTIONS (path 'x')
+----
+option "path" provided more than once
+
+# foreigncmds.c:1099
+onlyif flatql
+statement error
+ALTER SERVER nosuch VERSION '3'
+----
+server "nosuch" does not exist
+
+onlyif flatql
+query
+SELECT * FROM flatql.foreign_servers
+----
+'db2','flatql_fdw','dir','2','{"path": "third", "updatable": "yes"}'
+'anything','dummy',NULL,NULL,'{"x": "y"}'
+
+# User mappings (foreigncmds.c CreateUserMapping): flatql has one user, the handle's;
+# USER, CURRENT_USER, CURRENT_ROLE and SESSION_USER name it, PUBLIC every user.
+onlyif flatql
+statement ok
+CREATE USER MAPPING FOR PUBLIC SERVER db2
+
+onlyif flatql
+statement ok
+CREATE USER MAPPING FOR CURRENT_USER SERVER db2
+
+# foreigncmds.c:1260
+onlyif flatql
+statement error
+CREATE USER MAPPING FOR USER SERVER db2
+----
+user mapping for "current_user" already exists for server "db2"
+
+onlyif flatql
+statement ok
+CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_ROLE SERVER db2
+
+# acl.c get_role_oid
+onlyif flatql
+statement error
+CREATE USER MAPPING FOR bob SERVER db2
+----
+role "bob" does not exist
+
+onlyif flatql
+statement error
+CREATE USER MAPPING FOR PUBLIC SERVER nosuch
+----
+server "nosuch" does not exist
+
+onlyif flatql
+statement error
+CREATE USER MAPPING FOR PUBLIC SERVER anything OPTIONS (a 'b', a 'c')
+----
+option "a" provided more than once
+
+onlyif flatql
+statement ok
+CREATE USER MAPPING FOR PUBLIC SERVER anything OPTIONS (user 'me')
+
+onlyif flatql
+statement ok
+ALTER USER MAPPING FOR PUBLIC SERVER anything OPTIONS (SET user 'you', ADD password 'x')
+
+# foreigncmds.c:1360
+onlyif flatql
+statement error
+ALTER USER MAPPING FOR CURRENT_USER SERVER anything OPTIONS (a 'b')
+----
+user mapping for "current_user" does not exist for server "anything"
+
+onlyif flatql
+statement error
+ALTER USER MAPPING FOR PUBLIC SERVER db2 OPTIONS (user 'x')
+----
+invalid option "user"; there are no valid options in this context
+
+onlyif flatql
+query
+SELECT * FROM flatql.user_mappings
+----
+'public','db2',NULL
+'current_user','db2',NULL
+'public','anything','{"user": "you", "password": "x"}'
+
+# A transaction undoes them.
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+CREATE SERVER gone FOREIGN DATA WRAPPER dummy
+
+onlyif flatql
+statement ok
+DROP USER MAPPING FOR PUBLIC SERVER db2
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+query
+SELECT (SELECT count(*) FROM flatql.foreign_servers), (SELECT count(*) FROM flatql.user_mappings)
+----
+2,3
+
+# DROP with dependents (dependency.c reportDependentObjects): RESTRICT refuses, CASCADE
+# drops them.
+onlyif flatql
+statement error
+DROP SERVER db2
+----
+cannot drop server db2 because other objects depend on it
+
+onlyif flatql
+statement error
+DROP SERVER db2 RESTRICT
+----
+cannot drop server db2 because other objects depend on it
+
+onlyif flatql
+statement error
+DROP FOREIGN DATA WRAPPER dummy
+----
+cannot drop foreign-data wrapper dummy because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP USER MAPPING FOR PUBLIC SERVER db2
+
+# foreigncmds.c:1480
+onlyif flatql
+statement error
+DROP USER MAPPING FOR PUBLIC SERVER db2
+----
+user mapping for "public" does not exist for server "db2"
+
+onlyif flatql
+statement ok
+DROP USER MAPPING IF EXISTS FOR PUBLIC SERVER db2
+
+onlyif flatql
+statement ok
+DROP USER MAPPING IF EXISTS FOR PUBLIC SERVER nosuch
+
+onlyif flatql
+statement error
+DROP SERVER nosuch
+----
+server "nosuch" does not exist
+
+onlyif flatql
+statement ok
+DROP SERVER IF EXISTS nosuch, db2 CASCADE
+
+onlyif flatql
+statement ok
+DROP FOREIGN DATA WRAPPER dummy CASCADE
+
+onlyif flatql
+query
+SELECT (SELECT count(*) FROM flatql.foreign_servers), (SELECT count(*) FROM flatql.user_mappings)
+----
+0,0
+
+# RENAME TO; a server follows its wrapper's new name.
+onlyif flatql
+statement ok
+ALTER FOREIGN DATA WRAPPER file_fdw RENAME TO files
+
+onlyif flatql
+statement ok
+CREATE SERVER s FOREIGN DATA WRAPPER files
+
+onlyif flatql
+statement ok
+ALTER SERVER s RENAME TO t
+
+onlyif flatql
+statement error
+ALTER SERVER t RENAME TO t
+----
+server "t" already exists
+
+onlyif flatql
+query
+SELECT srvname, srvfdw FROM flatql.foreign_servers
+----
+'t','files'
+
+# NO VALIDATOR: options are no longer checked.
+onlyif flatql
+statement ok
+ALTER FOREIGN DATA WRAPPER files NO VALIDATOR OPTIONS (ADD x 'y')
+
+onlyif flatql
+query
+SELECT * FROM flatql.foreign_data_wrappers WHERE fdwname = 'files'
+----
+'files',NULL,NULL,'{"x": "y"}'
+
+# The tables are written by these statements only.
+onlyif flatql
+statement error
+INSERT INTO flatql.foreign_servers VALUES ('x', 'files', NULL, NULL, NULL)
+----
+table flatql.foreign_servers may not be modified
+
+onlyif flatql
+statement ok
+DROP FOREIGN DATA WRAPPER files, flatql_fdw CASCADE
+
+# SQLite's virtual tables stay refused: SQL/MED is flatql's way to foreign data.
+onlyif flatql
+statement error
+CREATE VIRTUAL TABLE v USING fts5(a)
+----
+virtual tables is not supported

@@ -57,6 +57,7 @@ SQLite lacks) over text files.
 | The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL`, `GROUP BY ROLLUP \| CUBE \| GROUPING SETS`, `grouping()` | 0.7.0 |
 | Math functions (`ceil`, `floor`, `ln`, `log`, `pow`, `sqrt`, `sin`, `atan2`, `pi`, ...); `changes()`, `total_changes()`, `last_insert_rowid()`, `sqlite_version()`; `median`, `percentile`, `percentile_cont` / `percentile_disc` (also `WITHIN GROUP`) | 0.8.0 |
 | `EXPLAIN QUERY PLAN` (and `.eqp`); `soundex`, `jsonb_*`, `sqlite_source_id()`, `sqlite_compileoption_used()`; the command line's `.changes`; `WITHOUT ROWID`; a subquery of several columns as a row value; an aggregate of an outer query's columns; of indexes that fit alike, the one with the fewest rows; `ANALYZE` | 0.9.0 |
+| SQL/MED as PostgreSQL has it: `CREATE` / `ALTER` / `DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` with validated `OPTIONS` (built-in `file_fdw_validator`, `flatql_fdw_validator`; extensions' wrappers); foreign tables next | SQL/MED |
 
 ## Requirements
 

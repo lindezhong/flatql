@@ -85,6 +85,9 @@ unless the [Status](#status) table says so.
 | `EXPLAIN QUERY PLAN` (`eqp.lua`: lines noted while planning, the statement not run; `join.plan`'s `describe`); the CLI's tree and `.eqp` | 0.9.0 | done |
 | `jsonb_*` (the `json_*` descriptors required), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
 | make slt as 0.8.0; 0.9.0 tagged | 0.9.0 | done |
+| SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | SQL/MED | done |
+| Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks | SQL/MED | not yet |
+| `file_fdw` (files outside the database), `flatql_fdw` (another flatql database, committed atomically) and `IMPORT FOREIGN SCHEMA` | SQL/MED | not yet |
 
 ## Overview
 
@@ -188,7 +191,7 @@ open(path, opts)
   the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
   JSON files written like any table (so losslessly, comments kept): `tables`, `columns`,
   `indexes`, `index_columns`, `constraints`, `databases`, `extensions`, `settings`,
-  `backups`, with
+  `backups`, `foreign_data_wrappers`, `foreign_servers`, `user_mappings`, with
   SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
@@ -889,6 +892,13 @@ NULL, CHECK, the indexes filled: UNIQUE). Renames go first, so the store the sec
 converts is the renamed one. Last, `databases.validate` checks the rows as it checks
 hand edits on open, with SQL's errors (`flatql.columns: ...`) in place of `CORRUPT`.
 
+SQL/MED's tables (`foreign_data_wrappers`, `foreign_servers`, `user_mappings`) are stored
+system tables too, written only by their statements (`med.lua`): each replaces the rows of
+its table (`catalog:set_rows`, undone by the journal as other catalog changes are) and
+checks options with the wrapper's validator, a module of the realm's kind `fdw`
+(`realm:fdw_routine`; built in under `fdw/`, or an enabled extension's). `med.check`
+checks hand edits when the database is opened.
+
 ## CLI
 
 `cli.main(args, env)` (`bin/flatql` calls it with the standard streams; the specs with
@@ -963,6 +973,7 @@ datefns/
 ├── lua/flatql/
 │   ├── functions/<name>.lua    aggregates/<name>.lua    collations/<name>.lua
 │   ├── types/<name>/           formats/<ext>/           index_types/<name>/
+│   ├── table_functions/<name>.lua                       fdw/<name>.lua
 │   └── cli/modes/<name>.lua
 ├── lua/datefns/...          its own modules (realm:require)
 └── upgrade/<from>--<to>/    one edge of the version graph: init.lua (+ its files)
@@ -1054,6 +1065,7 @@ no path                                           → its tables unavailable
 | an aggregate (init, step, final; inverse, value) | `realm.lua` | `aggregates/<name>.lua` |
 | a table-valued function (columns, params, rows; check) | `realm.lua` | `table_functions/<name>.lua`: generate_series, json_each, json_tree, extensions' |
 | a collation (compare, key) | `realm.lua` | `collations/<name>.lua` |
+| a foreign-data wrapper's validator (validate) or handler (scan, ...) | `med.lua`, `extension.lua` | `fdw/<name>.lua`: file_fdw_validator, flatql_fdw_validator, extensions' |
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |
@@ -1186,6 +1198,7 @@ lua/flatql/
   trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
+  med.lua             SQL/MED: wrappers, servers, user mappings; options, validators (SQL/MED)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)
@@ -1194,7 +1207,7 @@ lua/flatql/
   mathfn.lua          what the math functions share (0.8.0)
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
-  realm.lua           functions, aggregates, collations by name (P1)
+  realm.lua           functions, aggregates, collations, wrappers' modules (fdw) by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
@@ -1202,7 +1215,7 @@ lua/flatql/
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
   storage/   rows ⇄ CST, the format interface                     (P1)
   formats/, functions/, aggregates/, collations/, types/, index_types/, cli/modes/,
-  table_functions/
+  table_functions/, fdw/ (foreign-data wrappers' handlers and validators)
              built-in objects, found as extensions' are           (P1+)
 bin/flatql            the command (#!/usr/bin/env luajit)
 doc/                  the user guide: README.md (the chapters) and one file per chapter

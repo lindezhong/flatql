@@ -105,6 +105,26 @@ M.SYSTEM = {
     { "files", "TEXT" }, -- JSON: [{"file": path from the unit's root, "bytes": n}]
     { "restored", "BOOLEAN" },
   },
+  -- SQL/MED (ISO/IEC 9075-9), PostgreSQL's catalogs: pg_foreign_data_wrapper,
+  -- pg_foreign_server, pg_user_mapping. Options are JSON objects, in the order given.
+  foreign_data_wrappers = {
+    { "fdwname", "TEXT" },
+    { "fdwhandler", "TEXT" }, -- NULL: NO HANDLER
+    { "fdwvalidator", "TEXT" }, -- NULL: NO VALIDATOR
+    { "fdwoptions", "TEXT" },
+  },
+  foreign_servers = {
+    { "srvname", "TEXT" },
+    { "srvfdw", "TEXT" },
+    { "srvtype", "TEXT" },
+    { "srvversion", "TEXT" },
+    { "srvoptions", "TEXT" },
+  },
+  user_mappings = {
+    { "umuser", "TEXT" }, -- public or current_user (flatql has one user: the handle)
+    { "srvname", "TEXT" },
+    { "umoptions", "TEXT" },
+  },
 }
 M.SYSTEM_NAMES = {
   "tables",
@@ -116,6 +136,9 @@ M.SYSTEM_NAMES = {
   "databases",
   "extensions",
   "backups",
+  "foreign_data_wrappers",
+  "foreign_servers",
+  "user_mappings",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -877,6 +900,24 @@ function Catalog:remove_extension(name)
     end
   end
   refill(self.rows.extensions, kept)
+  return undo
+end
+
+---The rows of a system table that has no rows of a table's (SQL/MED's): the list itself,
+---not to be changed but through set_rows.
+---@param t string
+---@return table[]
+function Catalog:rows_of(t)
+  return self.rows[t]
+end
+
+---Replace the rows of such a system table; returns the undo.
+---@param t string
+---@param rows table[]
+---@return fun() undo
+function Catalog:set_rows(t, rows)
+  local undo = self:snapshot()
+  refill(self.rows[t], rows)
   return undo
 end
 

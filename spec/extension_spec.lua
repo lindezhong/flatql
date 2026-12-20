@@ -171,6 +171,7 @@ describe("LOAD", function()
       "base|2.1|NULL|1",
       "builtin|1|NULL|1",
       "clash|1|NULL|1",
+      "fdwkit|1.0|NULL|1",
       "liar|1|NULL|1",
       "strkit|1.0|base|1",
       "trigram|1.0|NULL|1",

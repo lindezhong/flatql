@@ -33,6 +33,9 @@ the same commit as the data files.
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
 | `backups` | flatql's | `id`, `extname`, `from_version`, `to_version`, `created` (UTC), `files` (JSON: `[{"file", "bytes"}]`), `restored`: the backups of extensions' upgrades ([Extensions](extensions.md#backups)) |
+| `foreign_data_wrappers` | PostgreSQL's `pg_foreign_data_wrapper` | `fdwname`, `fdwhandler`, `fdwvalidator` (NULL: none), `fdwoptions` (a JSON object, in the order given; NULL: none): [SQL/MED](sql.md#foreign-data-sqlmed)'s wrappers |
+| `foreign_servers` | PostgreSQL's `pg_foreign_server` | `srvname`, `srvfdw` (its wrapper), `srvtype`, `srvversion`, `srvoptions` |
+| `user_mappings` | PostgreSQL's `pg_user_mapping` | `umuser` (`public` or `current_user`), `srvname`, `umoptions` |
 
 The columns `notnull_conflict`, `where_sql`, `on_conflict`, `expr` and `constraints.cid`
 came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 refuses a
@@ -49,7 +52,9 @@ database that has one (`the type of tr is trigger: table or view`). A foreign ke
 of `constraints` came in 0.6.0 too: 0.5.1 refuses a database with one (`the data has a
 column "columns" the table constraints does not declare`), and the `foreign_keys` setting
 (`unknown setting foreign_keys`); dropped again, they no longer keep 0.5.1 out. A database
-of 0.5.1 opens in 0.6.0 as it is.
+of 0.5.1 opens in 0.6.0 as it is. The SQL/MED tables came after 0.9.0: 0.9.0 and earlier
+do not read their files and leave them as they are, so they open such a database, without
+its servers.
 
 ### `flatql.settings`
 
@@ -87,6 +92,22 @@ version) does not stop the database from opening: what needs it fails when used.
 directory's `.flatql/` declares them for its subdirectories too, and for one of its files
 opened alone.
 
+### `flatql.foreign_data_wrappers`, `foreign_servers`, `user_mappings`
+
+`CREATE FOREIGN DATA WRAPPER`, `CREATE SERVER` and `CREATE USER MAPPING` add a row, `ALTER`
+changes it, `DROP` removes it ([Foreign data](sql.md#foreign-data-sqlmed)); options are a
+JSON object of strings:
+
+```json
+[
+  {"srvname": "archive", "srvfdw": "flatql_fdw", "srvtype": null, "srvversion": null,
+   "srvoptions": "{\"path\": \"../archive\"}"}
+]
+```
+
+Opening the database checks them: a server's wrapper and a mapping's server must be
+recorded, a mapping's user is `public` or `current_user`. Only these statements write them.
+
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
 The files are written as any table is: the rows that changed, the rest of the file (your
@@ -100,7 +121,7 @@ that is not an algorithm (`rollback`, `abort`, `fail`, `ignore`, `replace`).
 
 `INSERT`, `UPDATE` and `DELETE` write `tables`, `columns`, `indexes`, `index_columns` and
 `constraints` (the others have their statements: `CREATE DATABASE`, `CREATE EXTENSION`,
-`PRAGMA`...). A change does what the DDL with that effect does, in the statement's
+`CREATE SERVER`, `PRAGMA`...). A change does what the DDL with that effect does, in the statement's
 transaction, data files included:
 
 | Change | Is |

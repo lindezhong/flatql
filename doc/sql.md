@@ -77,6 +77,18 @@ CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION 'v'] [CASCADE]
 DROP EXTENSION [IF EXISTS] name [RESTRICT]
 ALTER EXTENSION [db.]name UPDATE [TO 'v']
 
+CREATE FOREIGN DATA WRAPPER name [HANDLER h | NO HANDLER] [VALIDATOR v | NO VALIDATOR]
+  [OPTIONS (...)]   -- SQL/MED: Foreign data, below
+ALTER FOREIGN DATA WRAPPER name [HANDLER ...] [VALIDATOR ...] [OPTIONS (...)] | RENAME TO n
+DROP FOREIGN DATA WRAPPER [IF EXISTS] name, ... [CASCADE | RESTRICT]
+CREATE SERVER [IF NOT EXISTS] name [TYPE 't'] [VERSION 'v'] FOREIGN DATA WRAPPER w
+  [OPTIONS (...)]
+ALTER SERVER name [VERSION 'v' | VERSION NULL] [OPTIONS (...)] | RENAME TO n
+DROP SERVER [IF EXISTS] name, ... [CASCADE | RESTRICT]
+CREATE USER MAPPING [IF NOT EXISTS] FOR user SERVER s [OPTIONS (...)]
+ALTER USER MAPPING FOR user SERVER s OPTIONS (...)
+DROP USER MAPPING [IF EXISTS] FOR user SERVER s
+
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]
 ROLLBACK [TRANSACTION] [TO [SAVEPOINT] name]
@@ -965,6 +977,55 @@ SELECT region, product, sum(amount) FROM sales
 - `ROLLUP`, `CUBE`, `GROUPING` and `SETS` are not keywords: they stay names elsewhere
   (`GROUP BY rollup` is a column).
 
+### Foreign data (SQL/MED)
+
+The standard's way to data that is not the database's own is SQL/MED (ISO/IEC 9075-9): a
+*foreign-data wrapper* knows a kind of source, a *server* is one source, a *user mapping*
+says how a user reaches a server. flatql has PostgreSQL's statements and meaning
+(`commands/foreigncmds.c`); SQLite's virtual tables are its own extension, not taken.
+
+```sql
+CREATE FOREIGN DATA WRAPPER flatql_fdw VALIDATOR flatql_fdw_validator;
+CREATE SERVER archive FOREIGN DATA WRAPPER flatql_fdw OPTIONS (path '../archive');
+CREATE USER MAPPING FOR PUBLIC SERVER archive;
+ALTER SERVER archive OPTIONS (ADD updatable 'false');
+SELECT * FROM flatql.foreign_servers;
+```
+
+- A wrapper names its handler (what reads and writes the source) and its validator (what
+  checks options): Lua modules of the kind `fdw`, built in or an
+  [extension's](extensions.md). flatql has the validators `file_fdw_validator` and
+  `flatql_fdw_validator` built in; without a validator any option is taken. A name that
+  is no such module is PostgreSQL's `function h() does not exist`.
+- `OPTIONS (name 'value', ...)`: values are strings, names identifiers (folded to lower
+  case unless quoted), kept in their order. In `ALTER`, each is `ADD` (the default), `SET`
+  or `DROP name`: `option "x" provided more than once`, `option "x" not found`. A
+  validator refuses an option as PostgreSQL's do, with PostgreSQL's hint appended: `invalid
+  option "pth"; perhaps you meant the option "path"`, or `...; there are no valid options
+  in this context`.
+- Options by wrapper and object:
+
+  | Wrapper | Server | Foreign table | Column |
+  |---|---|---|---|
+  | file_fdw | none | `filename`, `format`, the format's own (csv's `delimiter`) | none |
+  | flatql_fdw | `path`, `updatable` | `schema_name`, `table_name`, `updatable` | `column_name` |
+
+  User mappings take none with either. Foreign tables, and the handlers that read through
+  these wrappers, are not done yet.
+- They belong to the database (as extensions do) and are kept in its `.flatql/`
+  ([foreign_data_wrappers, foreign_servers, user_mappings](metadata.md)); a transaction
+  undoes them. These statements are the only way to write those tables.
+- flatql has one user, the handle's: `FOR USER`, `CURRENT_USER`, `CURRENT_ROLE` and
+  `SESSION_USER` name it (stored `current_user`), `PUBLIC` every user (`public`); another
+  name is `role "x" does not exist`. The mapping that applies is the user's own, else
+  `PUBLIC`'s, as in PostgreSQL.
+- `DROP SERVER` and `DROP FOREIGN DATA WRAPPER` refuse an object others depend on (`cannot
+  drop server s because other objects depend on it`) unless `CASCADE`, which drops them
+  too (notice `drop cascades to ...`). `IF EXISTS` and `IF NOT EXISTS` give PostgreSQL's
+  notices; `ALTER ... HANDLER` and `VALIDATOR` its warnings.
+- Not taken: `CONNECTION` of a wrapper and `OWNER TO` (`UNSUPPORTED`: flatql has no
+  roles); `CREATE TEMP SERVER` is a syntax error, as in PostgreSQL.
+
 ## Where flatql differs from SQLite
 
 - **Booleans** are values of their own: `TRUE`, JSON's `true`, a `BOOLEAN` column.
@@ -1025,8 +1086,10 @@ SELECT region, product, sum(amount) FROM sales
 
 ## Not yet
 
-Virtual tables (`CREATE VIRTUAL TABLE`) and `EXPLAIN` without `QUERY PLAN` (SQLite's
-program: flatql has none) are recognized and refused with `UNSUPPORTED` (`virtual tables
-is not supported`). `WITHIN GROUP` is taken by the [percentile
+Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
+flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
+recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). Of SQL/MED,
+foreign tables (`CREATE FOREIGN TABLE`, `IMPORT FOREIGN SCHEMA`) are not done yet: they
+are syntax errors. `WITHIN GROUP` is taken by the [percentile
 aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
 aggregate`).

@@ -261,11 +261,14 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'extension_status','virtual',6
 'extension_update_paths','virtual',5
 'extensions','table',2
+'foreign_data_wrappers','table',4
+'foreign_servers','table',5
 'index_columns','table',9
 'indexes','table',10
 'settings','table',2
 'table_list','virtual',8
 'tables','table',7
+'user_mappings','table',3
 
 onlyif flatql
 statement error

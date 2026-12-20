@@ -118,6 +118,7 @@ textkit/
 ├── lua/flatql/types/semver/init.lua   a data type: a directory named after it
 ├── lua/flatql/index_types/trigram/    an index type: the same
 ├── lua/flatql/table_functions/words.lua  a table-valued function
+├── lua/flatql/fdw/kv_validator.lua    a foreign-data wrapper's validator (or handler)
 ├── lua/textkit/text.lua               its own modules: require("textkit.text")
 └── samples/todo.txt                   files of its formats, for -check-ext
 ```
@@ -328,6 +329,38 @@ given: it raises to refuse a call (`first argument missing`). `ctx.constraints` 
 WHERE's comparisons of its columns with a value (`{ column, op, value }`, `op` one of `=`,
 `<`, `<=`, `>`, `>=`), to make fewer rows with: WHERE still checks every row. Its rows are
 made again for each row of the tables its arguments read.
+
+### Foreign-data wrappers
+
+A [foreign-data wrapper](sql.md#foreign-data-sqlmed) names Lua modules of the kind `fdw`
+as its handler and validator, as PostgreSQL names functions: `CREATE FOREIGN DATA WRAPPER
+kv VALIDATOR kv_validator` finds `fdw/kv_validator.lua` (built in, or an enabled
+extension's; `function kv_validator() does not exist` otherwise). A validator has
+`validate`:
+
+```lua
+-- CREATE SERVER s FOREIGN DATA WRAPPER kv OPTIONS (dir 'data')
+return {
+  validate = function(options, context, ctx)
+    -- options: { { name, value } } in order; context: "wrapper", "server",
+    -- "user mapping", "foreign table" or "column"
+    local valid = context == "server" and { "dir" } or {}
+    for _, o in ipairs(options) do
+      if not (context == "server" and o[1] == "dir") then
+        ctx.invalid(o[1], valid) -- PostgreSQL's error, with its hint
+      end
+    end
+  end,
+}
+```
+
+It raises to refuse the options (`E.raise` or a plain `error`); `ctx.invalid(name, valid)`
+raises PostgreSQL's `invalid option "x"` with the closest valid name, `ctx.boolean(name,
+value)` reads a Boolean option (`true`, `on`, `yes`, `1`, ...) or raises `name requires a
+Boolean value`, `ctx.map` is the options by name and `ctx.realm` the handle's realm. It
+runs on every `CREATE` and on `ALTER ... OPTIONS`, with all the object's options after the
+change. A handler is a module with `scan`; foreign tables, which use it, are not done yet.
+A module of the kind with neither is refused when loaded.
 
 ### Output modes
 

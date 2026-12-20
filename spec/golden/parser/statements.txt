@@ -130,6 +130,28 @@
 (analyze)
 -- ANALYZE main.t
 (analyze main.t)
+-- CREATE FOREIGN DATA WRAPPER w HANDLER h VALIDATOR v OPTIONS (a 'x', "B" '1')
+(create-fdw w (handler h) (validator v) (options (a 'x') (B '1')))
+-- CREATE FOREIGN DATA WRAPPER w NO HANDLER NO VALIDATOR
+(create-fdw w (handler none) (validator none))
+-- ALTER FOREIGN DATA WRAPPER w NO VALIDATOR OPTIONS (ADD a 'x', SET b '2', DROP c, drop 'v')
+(alter-fdw w (validator none) (options (add a 'x') (set b '2') (drop c) (add drop 'v')))
+-- ALTER FOREIGN DATA WRAPPER w RENAME TO w2; DROP FOREIGN DATA WRAPPER IF EXISTS w, w2 CASCADE
+(alter-fdw w (rename w2))
+(drop-fdw if-exists w w2 cascade)
+-- CREATE SERVER IF NOT EXISTS s TYPE 't' VERSION '1' FOREIGN DATA WRAPPER w OPTIONS (path 'db')
+(create-server if-not-exists s (type 't') (version '1') (fdw w) (options (path 'db')))
+-- ALTER SERVER s VERSION NULL OPTIONS (SET path 'x'); ALTER SERVER s RENAME TO s2
+(alter-server s (version null) (options (set path 'x')))
+(alter-server s (rename s2))
+-- DROP SERVER s RESTRICT
+(drop-server s)
+-- CREATE USER MAPPING IF NOT EXISTS FOR PUBLIC SERVER s OPTIONS (u 'x')
+(create-user-mapping if-not-exists public s (options (u 'x')))
+-- ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (DROP u)
+(alter-user-mapping current_user s (options (drop u)))
+-- DROP USER MAPPING IF EXISTS FOR bob SERVER s
+(drop-user-mapping if-exists bob s)
 -- EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1
 (explain-query-plan
   (select

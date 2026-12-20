@@ -59,8 +59,8 @@ WHERE schema <> 'flatql';
 -- main   | people | table | 2    | csv    | inferred
 -- main   | tasks  | table | 4    | yaml   | declared
 
--- SQL writes the system tables (but settings, databases, extensions and backups, which
--- have their statements): a change does what the DDL with that effect does. A column
+-- SQL writes the system tables (but settings, databases, extensions, backups and SQL/MED's,
+-- which have their statements): a change does what the DDL with that effect does. A column
 -- renamed is ALTER TABLE ... RENAME COLUMN; its type changed, the rows are converted.
 
 INSERT INTO tasks (title, owner) VALUES ('write', 'ann'), ('read', 'bob');

@@ -159,6 +159,7 @@ M.BUILTIN = {
   types = {},
   index_types = { "hash", "ordered" },
   table_functions = { "generate_series", "json_each", "json_tree", "jsonb_each", "jsonb_tree" },
+  fdw = { "file_fdw_validator", "flatql_fdw_validator" },
 }
 
 -- The formats by extension: each canonical descriptor named (d.name: its directory), an
@@ -207,6 +208,7 @@ local TABLE = {
   types = "types",
   index_types = "index_types",
   table_functions = "table_functions",
+  fdw = "fdw",
 }
 
 ---A realm with the built-in functions, aggregates, collations, modes and formats.
@@ -223,6 +225,7 @@ function M.new(opts)
     types = {},
     index_types = load("index_types"),
     table_functions = load("table_functions"),
+    fdw = load("fdw"),
     packages = {}, -- enabled extensions by name, in the order enabled (order)
     order = {},
     unavailable = {}, -- declared extensions that could not be enabled: name -> { version, reason }
@@ -591,6 +594,14 @@ end
 ---@return table?
 function Realm:table_function(name)
   return get(self, "table_functions", name:lower())
+end
+
+---A foreign-data wrapper's handler or validator by name (case-insensitive): a module of
+---the kind fdw (built in, or an enabled extension's); nil when none.
+---@param name string
+---@return table?
+function Realm:fdw_routine(name)
+  return get(self, "fdw", name:lower())
 end
 
 ---A collation by name (case-insensitive).
