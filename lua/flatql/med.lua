@@ -349,6 +349,8 @@ local function cascade(session, d, what, deps, s)
     for _, r in ipairs(d.catalog:rows_of(t)) do
       if not gone[r] then
         kept[#kept + 1] = r
+      elseif t == "foreign_servers" then
+        session.journal:push(d.catalog:move_comment("server", r[1], nil))
       end
     end
     if #kept ~= #d.catalog:rows_of(t) then
@@ -456,6 +458,8 @@ local function create_fdw(session, s)
   local rows = copy_rows(d.catalog:rows_of("foreign_data_wrappers"))
   rows[#rows + 1] = { s.name, s.handler or NULL, s.validator or NULL, M.encode(list) }
   set_rows(session, d, "foreign_data_wrappers", rows)
+  -- A comment a version without comments left (catalog.lua drop_table_comments).
+  session.journal:push(d.catalog:move_comment("foreign data wrapper", s.name, nil))
 end
 
 local function alter_fdw(session, s)
@@ -467,6 +471,7 @@ local function alter_fdw(session, s)
       E.raise("ERROR", 'foreign-data wrapper "%s" already exists', s.rename)
     end
     new[1] = s.rename
+    session.journal:push(d.catalog:move_comment("foreign data wrapper", w[1], s.rename))
     for _, srv in ipairs(d.catalog:rows_of("foreign_servers")) do
       if type(srv[2]) == "string" and lower(srv[2]) == lower(w[1]) then
         local rows = copy_rows(d.catalog:rows_of("foreign_servers"))
@@ -537,6 +542,7 @@ local function drop_fdw(session, s)
         end
       end
       set_rows(session, d, "foreign_data_wrappers", rows)
+      session.journal:push(d.catalog:move_comment("foreign data wrapper", w[1], nil))
     end
   end
 end
@@ -556,6 +562,7 @@ local function create_server(session, s)
   local rows = copy_rows(d.catalog:rows_of("foreign_servers"))
   rows[#rows + 1] = { s.name, w[1], s.type or NULL, s.version or NULL, M.encode(list) }
   set_rows(session, d, "foreign_servers", rows)
+  session.journal:push(d.catalog:move_comment("server", s.name, nil))
 end
 
 local function alter_server(session, s)
@@ -581,6 +588,7 @@ local function alter_server(session, s)
     if M.rename_server then
       M.rename_server(session, d, srv[1], s.rename)
     end
+    session.journal:push(d.catalog:move_comment("server", srv[1], s.rename))
   else
     if s.version ~= nil then
       new[4] = s.version or NULL
@@ -619,6 +627,7 @@ local function drop_server(session, s)
         end
       end
       set_rows(session, d, "foreign_servers", rows)
+      session.journal:push(d.catalog:move_comment("server", srv[1], nil))
     end
   end
 end

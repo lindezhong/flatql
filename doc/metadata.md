@@ -36,6 +36,7 @@ the same commit as the data files.
 | `foreign_data_wrappers` | PostgreSQL's `pg_foreign_data_wrapper` | `fdwname`, `fdwhandler`, `fdwvalidator` (NULL: none), `fdwoptions` (a JSON object, in the order given; NULL: none): [SQL/MED](sql.md#foreign-data-sqlmed)'s wrappers |
 | `foreign_servers` | PostgreSQL's `pg_foreign_server` | `srvname`, `srvfdw` (its wrapper), `srvtype`, `srvversion`, `srvoptions` |
 | `user_mappings` | PostgreSQL's `pg_user_mapping` | `umuser` (`public` or `current_user`), `srvname`, `umoptions` |
+| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's own), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 The columns `notnull_conflict`, `where_sql`, `on_conflict`, `expr` and `constraints.cid`
 came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 refuses a
@@ -59,7 +60,10 @@ refuses a database that has one (`the data has a column "server" the table table
 declare`); dropped again, it no longer keeps 0.9.0 out. The `user_version` and
 `application_id` settings came in 0.11.0: 0.10.0 refuses a database that has one (`unknown
 setting user_version`), even at 0; taken out of `settings.json` again, it no longer keeps
-0.10.0 out.
+0.10.0 out. `comments` came in 0.12.0: 0.11.0 and earlier do not read its file and leave
+it as it is, so they open such a database without its comments. A table one of them drops
+leaves its comments in the file; 0.12.0 opens the database with them, and drops them when
+an object of that name is made.
 
 ### `flatql.settings`
 

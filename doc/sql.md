@@ -76,6 +76,10 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 TRUNCATE [TABLE] [ONLY] [db.]table [*], ... [RESTART IDENTITY | CONTINUE IDENTITY]
   [CASCADE | RESTRICT]
+COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX [db.]name IS 'text' | NULL
+COMMENT ON COLUMN [db.]table.column IS 'text' | NULL
+COMMENT ON TRIGGER [db.]name ON [db.]table IS 'text' | NULL
+COMMENT ON SERVER | FOREIGN DATA WRAPPER name IS 'text' | NULL
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -1132,6 +1136,33 @@ PostgreSQL's (`ExecuteTruncate`):
 - Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
   "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
   catalog`).
+
+### COMMENT ON
+
+```sql
+COMMENT ON TABLE orders IS 'one row per order';
+COMMENT ON COLUMN orders.total IS 'in cents';
+SELECT obj_description('orders'), col_description('orders', 'total');
+-- one row per order | in cents
+```
+
+PostgreSQL's (`comment.c`): a comment on a table, a view, a foreign table, a column (of
+any of them), an index, a trigger, a server or a foreign-data wrapper. They are kept in
+[`flatql.comments`](metadata.md#stored-flatql), and read there or with `obj_description`
+and `col_description` ([Functions](functions.md#catalog-functions)).
+
+- A comment replaces the object's last one; `IS NULL` or `IS ''` drops it. `ROLLBACK`
+  undoes it.
+- It goes with its object: renamed with it (`ALTER TABLE ... RENAME`, `RENAME COLUMN`,
+  `ALTER SERVER ... RENAME TO`), dropped with it (`DROP`, `DROP COLUMN`, a `CASCADE`).
+  A view's column is known by its name: after a `RENAME COLUMN` of its table changes that
+  name, the comment no longer applies.
+- The kind named must be the object's: `"v" is not a table`, `"t" is not a view`, `"t" is
+  not a foreign table`. A trigger is named with its table, as in PostgreSQL: `trigger "tr"
+  for table "t" does not exist`. Not found: `no such table: t`, `no such index: i`,
+  `column "c" of relation "t" does not exist`, `server "s" does not exist`.
+- Of PostgreSQL's other objects, those flatql has not (a schema, a function, a type, a
+  constraint...) are a syntax error.
 
 ### Foreign data (SQL/MED)
 

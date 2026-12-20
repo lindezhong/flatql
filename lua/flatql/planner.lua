@@ -912,6 +912,11 @@ local function connection(session)
     last_insert_rowid = function()
       return session.last_rowid or 0
     end,
+    -- obj_description, col_description (comment.lua): an object's comment.
+    comment = function(what, ...)
+      local c = require("flatql.comment")
+      return c[what](session, ...)
+    end,
   }
 end
 

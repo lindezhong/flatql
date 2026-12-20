@@ -1,0 +1,323 @@
+# COMMENT ON (PostgreSQL's semantics: comment.c CommentObject, objectaddress.c, and its
+# regression test src/test/regress/sql/create_table.sql's comments), obj_description and
+# col_description: written by hand, so every record is flatql's.
+
+onlyif flatql
+statement ok
+create table cm_t(a integer primary key, b text unique, c text)
+
+onlyif flatql
+statement ok
+create index cm_i on cm_t(b)
+
+onlyif flatql
+statement ok
+create view cm_v as select a, b as bee from cm_t
+
+onlyif flatql
+statement ok
+create trigger cm_tr after insert on cm_t begin select 1; end
+
+# Each kind of object; a second comment replaces the first.
+onlyif flatql
+statement ok
+comment on table cm_t is 'first'
+
+onlyif flatql
+statement ok
+comment on table cm_t is 'the table'
+
+onlyif flatql
+statement ok
+comment on column cm_t.a is 'its key'
+
+onlyif flatql
+statement ok
+comment on column main.cm_t.b is 'a name'
+
+onlyif flatql
+statement ok
+comment on index cm_i is 'by b'
+
+onlyif flatql
+statement ok
+comment on index flatql_autoindex_cm_t_1 is 'unique b'
+
+onlyif flatql
+statement ok
+comment on view cm_v is 'the view'
+
+onlyif flatql
+statement ok
+comment on column cm_v.bee is 'b again'
+
+onlyif flatql
+statement ok
+comment on trigger cm_tr on cm_t is 'on insert'
+
+onlyif flatql
+query rowsort
+select tbl_name, objtype, objname, description from flatql.comments
+----
+'cm_t','column','a','its key'
+'cm_t','column','b','a name'
+'cm_t','index','cm_i','by b'
+'cm_t','index','flatql_autoindex_cm_t_1','unique b'
+'cm_t','table',NULL,'the table'
+'cm_t','trigger','cm_tr','on insert'
+'cm_v','column','bee','b again'
+'cm_v','view',NULL,'the view'
+
+# obj_description: a relation by default, else the catalog named; col_description by name
+# or number. NULL for none, and for no such object.
+onlyif flatql
+query
+select obj_description('cm_t'), obj_description('main.cm_v'), obj_description('cm_i'), obj_description('cm_tr', 'pg_trigger')
+----
+'the table','the view','by b','on insert'
+
+onlyif flatql
+query
+select col_description('cm_t', 'A'), col_description('cm_t', 2), col_description('cm_v', 'bee'), col_description('cm_t', 3)
+----
+'its key','a name','b again',NULL
+
+onlyif flatql
+query
+select obj_description('nope'), obj_description('cm_tr'), obj_description('cm_t', 'pg_type'), col_description('nope', 1), obj_description(NULL)
+----
+NULL,NULL,NULL,NULL,NULL
+
+# An empty text and NULL drop the comment (comment.c CreateComments).
+onlyif flatql
+statement ok
+comment on index cm_i is ''
+
+onlyif flatql
+statement ok
+comment on index flatql_autoindex_cm_t_1 is null
+
+onlyif flatql
+query
+select count(*) from flatql.comments where objtype = 'index'
+----
+0
+
+# What is not there, or not of the kind named (objectaddress.c).
+onlyif flatql
+statement error
+comment on table cm_v is 'x'
+----
+"cm_v" is not a table
+
+onlyif flatql
+statement error
+comment on view cm_t is 'x'
+----
+"cm_t" is not a view
+
+onlyif flatql
+statement error
+comment on foreign table cm_t is 'x'
+----
+"cm_t" is not a foreign table
+
+onlyif flatql
+statement error
+comment on column cm_t.zz is 'x'
+----
+column "zz" of relation "cm_t" does not exist
+
+onlyif flatql
+statement error
+comment on table nope is 'x'
+----
+no such table: nope
+
+onlyif flatql
+statement error
+comment on index nope is 'x'
+----
+no such index: nope
+
+onlyif flatql
+statement error
+comment on trigger cm_tr on cm_v is 'x'
+----
+trigger "cm_tr" for table "cm_v" does not exist
+
+onlyif flatql
+statement error
+comment on server nope is 'x'
+----
+server "nope" does not exist
+
+onlyif flatql
+statement error
+comment on foreign data wrapper nope is 'x'
+----
+foreign-data wrapper "nope" does not exist
+
+onlyif flatql
+statement error
+comment on table flatql.tables is 'x'
+----
+permission denied: "tables" is a system catalog
+
+onlyif flatql
+statement error
+comment on column cm_t is 'x'
+----
+near "is": syntax error
+
+# Undone by ROLLBACK.
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+comment on table cm_t is 'changed'
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select obj_description('cm_t')
+----
+'the table'
+
+# Renamed with their objects; dropped with them.
+onlyif flatql
+statement ok
+comment on column cm_t.c is 'goes'
+
+onlyif flatql
+statement ok
+alter table cm_t rename column b to bb
+
+onlyif flatql
+statement ok
+alter table cm_t rename to cm_u
+
+onlyif flatql
+query rowsort
+select tbl_name, objtype, objname from flatql.comments where tbl_name = 'cm_u'
+----
+'cm_u','column','a'
+'cm_u','column','bb'
+'cm_u','column','c'
+'cm_u','table',NULL
+'cm_u','trigger','cm_tr'
+
+onlyif flatql
+query
+select col_description('cm_u', 'bb'), obj_description('cm_u')
+----
+'a name','the table'
+
+onlyif flatql
+statement ok
+drop trigger cm_tr
+
+onlyif flatql
+statement ok
+alter table cm_u drop column c
+
+onlyif flatql
+query rowsort
+select objtype, objname from flatql.comments where tbl_name = 'cm_u'
+----
+'column','a'
+'column','bb'
+'table',NULL
+
+onlyif flatql
+statement ok
+drop view cm_v
+
+onlyif flatql
+statement ok
+drop table cm_u
+
+onlyif flatql
+query
+select count(*) from flatql.comments
+----
+0
+
+# A server's and a wrapper's, renamed and dropped with them.
+onlyif flatql
+statement ok
+create foreign data wrapper cm_w
+
+onlyif flatql
+statement ok
+create server cm_s foreign data wrapper cm_w
+
+onlyif flatql
+statement ok
+comment on server cm_s is 'a server'
+
+onlyif flatql
+statement ok
+comment on foreign data wrapper cm_w is 'a wrapper'
+
+onlyif flatql
+statement ok
+alter server cm_s rename to cm_s2
+
+onlyif flatql
+statement ok
+alter foreign data wrapper cm_w rename to cm_w2
+
+onlyif flatql
+query rowsort
+select schema, tbl_name, objtype, objname from flatql.comments
+----
+NULL,NULL,'foreign data wrapper','cm_w2'
+NULL,NULL,'server','cm_s2'
+
+onlyif flatql
+query
+select obj_description('cm_s2', 'pg_foreign_server'), obj_description('cm_w2', 'pg_foreign_data_wrapper')
+----
+'a server','a wrapper'
+
+onlyif flatql
+statement ok
+drop foreign data wrapper cm_w2 cascade
+
+onlyif flatql
+query
+select count(*) from flatql.comments
+----
+0
+
+# A TEMP table's, kept with TEMP's catalog.
+onlyif flatql
+statement ok
+create temp table cm_tt(x)
+
+onlyif flatql
+statement ok
+comment on table cm_tt is 'temporary'
+
+onlyif flatql
+query
+select schema, obj_description('cm_tt'), obj_description('temp.cm_tt') from flatql.comments
+----
+'temp','temporary','temporary'
+
+onlyif flatql
+statement ok
+drop table cm_tt
+
+# flatql.comments is written by COMMENT ON only.
+onlyif flatql
+statement error
+delete from flatql.comments
+----
+table flatql.comments may not be modified

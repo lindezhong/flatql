@@ -62,6 +62,7 @@ SQLite lacks) over text files.
 | SQL/MED as PostgreSQL has it: `CREATE` / `ALTER` / `DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` with validated `OPTIONS` (built-in `file_fdw_validator`, `flatql_fdw_validator`; extensions' wrappers); `CREATE` / `ALTER` / `DROP FOREIGN TABLE` read and written through a wrapper's handler, `WHERE` passed down, the wrapper in the transaction; file_fdw (a file in any format as a table); flatql_fdw (another flatql database's tables, its constraints and triggers acting there, committed atomically with this one); `IMPORT FOREIGN SCHEMA` | 0.10.0 |
 | SQLite's PRAGMAs that list and check a schema: `index_list`, `index_info`, `index_xinfo`, `integrity_check`, `quick_check`, `function_list`, `collation_list`, `pragma_list`, `compile_options`, `user_version`, `application_id`; each that gives rows as a table-valued function, `pragma_table_info('t')`; `LATERAL` subqueries (`LEFT JOIN LATERAL ... ON true`), `WITH ORDINALITY`; `SUBSTRING ... FROM ... FOR`, `TRIM(LEADING ... FROM ...)`, `POSITION ... IN`, `OVERLAY ... PLACING`, `SIMILAR TO`; `MERGE` (`WHEN [NOT] MATCHED [BY SOURCE]`, `RETURNING merge_action()`) | 0.11.0 |
 | `TRUNCATE` (`CASCADE`, `RESTART IDENTITY`) | 0.12.0 |
+| `COMMENT ON`, `obj_description`, `col_description` | 0.12.0 |
 
 ## Requirements
 

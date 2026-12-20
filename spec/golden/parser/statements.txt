@@ -119,6 +119,16 @@
 (truncate t)
 (truncate main.t u restart-identity cascade)
 (truncate t)
+-- COMMENT ON TABLE main.t IS 'it''s'; COMMENT ON COLUMN t.a IS NULL; COMMENT ON COLUMN db.t.a IS ''; COMMENT ON VIEW v IS 'v'; COMMENT ON INDEX i IS 'i'; COMMENT ON TRIGGER tr ON main.t IS 'tr'; COMMENT ON FOREIGN TABLE f IS 'f'; COMMENT ON SERVER s IS 's'; COMMENT ON FOREIGN DATA WRAPPER w IS 'w'
+(comment table main.t "it's")
+(comment column t.a null)
+(comment column db.t.a "")
+(comment view v "v")
+(comment index i "i")
+(comment trigger tr on main.t "tr")
+(comment foreign-table f "f")
+(comment server s "s")
+(comment foreign-data-wrapper w "w")
 -- WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)
 (merge t
   (with

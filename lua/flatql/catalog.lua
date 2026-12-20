@@ -128,6 +128,17 @@ M.SYSTEM = {
     { "srvname", "TEXT" },
     { "umoptions", "TEXT" },
   },
+  -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
+  -- foreign table's: objname NULL; a column's, an index's, a trigger's: its name, tbl_name
+  -- its table; a server's, a wrapper's: schema and tbl_name NULL.
+  comments = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    -- table, view, foreign table, column, index, trigger, server, foreign data wrapper
+    { "objtype", "TEXT" },
+    { "objname", "TEXT" },
+    { "description", "TEXT" },
+  },
 }
 M.SYSTEM_NAMES = {
   "tables",
@@ -142,10 +153,11 @@ M.SYSTEM_NAMES = {
   "foreign_data_wrappers",
   "foreign_servers",
   "user_mappings",
+  "comments",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
-local TABLE_ROWS = { "tables", "columns", "indexes", "index_columns", "constraints" }
+local TABLE_ROWS = { "tables", "columns", "indexes", "index_columns", "constraints", "comments" }
 
 ---The settings flatql knows, and whether a value is one of them (normalized), else nil.
 M.SETTINGS = {
@@ -435,6 +447,7 @@ function Catalog:add_table(schema, s, format)
     E.raise("ERROR", "PRIMARY KEY missing on table %s", s.name)
   end
   local undo = self:snapshot()
+  self:drop_table_comments(schema, lower(s.name))
   local name = s.name
   local opts = #s.with > 0 and json_object(s.with) or NULL
   local r = self.rows
@@ -577,6 +590,7 @@ end
 ---@return fun() undo
 function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql)
   local undo = self:snapshot()
+  self:drop_comments(schema, "index", lower(name)) -- left by a version without comments
   local r = self.rows
   local seq, ltbl = 0, lower(tbl)
   for _, row in ipairs(r.indexes) do
@@ -600,6 +614,7 @@ end
 function Catalog:remove_index(schema, name)
   local undo = self:snapshot()
   local lname = lower(name)
+  self:drop_comments(schema, "index", lname)
   for _, t in ipairs({ { "indexes", 4 }, { "index_columns", 3 } }) do
     local kept = {}
     for _, row in ipairs(self.rows[t[1]]) do
@@ -620,6 +635,7 @@ end
 ---@return fun() undo
 function Catalog:add_view(schema, s)
   local undo = self:snapshot()
+  self:drop_table_comments(schema, lower(s.name))
   local r = self.rows
   local cols = {}
   for i, c in ipairs(s.columns or {}) do
@@ -641,6 +657,7 @@ end
 ---@return fun() undo
 function Catalog:add_trigger(schema, s)
   local undo = self:snapshot()
+  self:drop_comments(schema, "trigger", lower(s.name))
   local r = self.rows
   r.tables[#r.tables + 1] =
     { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL }
@@ -677,9 +694,101 @@ function Catalog:remove_triggers(keep)
   for _, row in ipairs(self.rows.tables) do
     if row[3] ~= "trigger" or keep(row) then
       kept[#kept + 1] = row
+    else
+      self:drop_comments(row[1], "trigger", lower(row[2]))
     end
   end
   refill(self.rows.tables, kept)
+  return undo
+end
+
+-- Comments (COMMENT ON) -------------------------------------------------------------------
+
+-- Whether a comment's row is of an object: its schema (NULL for a server's, a wrapper's),
+-- its table (nil: any), its type and its name (nil: none, a table's own).
+local function comment_of(row, schema, ltbl, objtype, lname)
+  return row[1] == schema
+    and row[3] == objtype
+    and (ltbl == nil or (type(row[2]) == "string" and lower(row[2]) == ltbl))
+    and (lname == nil and row[4] == NULL or (type(row[4]) == "string" and lower(row[4]) == lname))
+end
+
+-- A table's comments and its objects', without a snapshot of their own: those a version
+-- without comments left when it dropped a table of that name (0.11.0 and earlier).
+function Catalog:drop_table_comments(schema, ltbl)
+  local kept = {}
+  for _, row in ipairs(self.rows.comments) do
+    if not matches(row, schema, ltbl) then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.comments, kept)
+end
+
+-- An object's comments out, without a snapshot of their own (in a change that has one).
+function Catalog:drop_comments(schema, objtype, lname, ltbl)
+  local kept = {}
+  for _, row in ipairs(self.rows.comments) do
+    if not comment_of(row, schema, ltbl, objtype, lname) then
+      kept[#kept + 1] = row
+    end
+  end
+  refill(self.rows.comments, kept)
+end
+
+---An object's comment, or nil. A table's own: name nil; a server's, a wrapper's: schema and
+---tbl nil.
+---@param schema string?
+---@param tbl string?
+---@param objtype string
+---@param name string?
+---@return string?
+function Catalog:comment(schema, tbl, objtype, name)
+  local s = schema == nil and NULL or schema
+  for _, row in ipairs(self.rows.comments) do
+    if comment_of(row, s, tbl and lower(tbl), objtype, name and lower(name)) then
+      return tostring(row[5])
+    end
+  end
+  return nil
+end
+
+---Set an object's comment (text nil: none), as Catalog:comment names it; returns the undo.
+---@param schema string?
+---@param tbl string?
+---@param objtype string
+---@param name string?
+---@param text string?
+---@return fun() undo
+function Catalog:set_comment(schema, tbl, objtype, name, text)
+  local undo = self:snapshot()
+  local s = schema == nil and NULL or schema
+  self:drop_comments(s, objtype, name and lower(name), tbl and lower(tbl))
+  if text then
+    local r = self.rows.comments
+    r[#r + 1] = { s, tbl or NULL, objtype, name or NULL, text }
+  end
+  return undo
+end
+
+---A server's or a wrapper's comment renamed with it, or dropped (new nil); returns the
+---undo.
+---@param objtype string
+---@param old string
+---@param new string?
+---@return fun() undo
+function Catalog:move_comment(objtype, old, new)
+  local undo = self:snapshot()
+  local lold = lower(old)
+  local list = self.rows.comments
+  for i, row in ipairs(list) do
+    if comment_of(row, NULL, nil, objtype, lold) and new then
+      list[i] = { row[1], row[2], row[3], new, row[5] }
+    end
+  end
+  if not new then
+    self:drop_comments(NULL, objtype, lold)
+  end
   return undo
 end
 

@@ -145,6 +145,26 @@ SELECT changes(), total_changes(), last_insert_rowid();
 -- 2 | 2 | 2
 ```
 
+## Catalog functions
+
+| Function | Result |
+|---|---|
+| `obj_description(name [, catalog])` | the comment [`COMMENT ON`](sql.md#comment-on) gave the object of that name: a table, a view, a foreign table or an index (`catalog` `'pg_class'`, the default), a trigger (`'pg_trigger'`), a server (`'pg_foreign_server'`), a foreign-data wrapper (`'pg_foreign_data_wrapper'`) |
+| `col_description(table, column)` | a column's comment; the column by its name, or its number from 1 |
+
+Both give NULL when the object has no comment or there is no such object. PostgreSQL's
+take an object's oid (`obj_description('t'::regclass, 'pg_class')`); flatql has no oids,
+and takes the name, `db.name` for another database's. The comments are also the rows of
+[`flatql.comments`](metadata.md#stored-flatql).
+
+```sql
+CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
+COMMENT ON TABLE notes IS 'to read';
+COMMENT ON COLUMN notes.title IS 'as written';
+SELECT obj_description('notes'), col_description('notes', 2);
+-- to read | as written
+```
+
 ## Dates and times
 
 SQLite's date and time functions, ported from its `date.c` (3.55). A time value is text

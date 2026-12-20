@@ -585,6 +585,42 @@ function M.validate(self, sql)
     ids[id] = true
   end
   require("flatql.med").check(r, fail)
+  -- Comments: of an object that has a name (a table's own: objname NULL), of a table; a
+  -- server's, a wrapper's without schema or table. One of an object there is not is kept
+  -- (0.11.0 and earlier drop a table without its comments), and dropped when an object of
+  -- its name is made.
+  local OBJTYPES = {
+    table = "own",
+    view = "own",
+    ["foreign table"] = "own",
+    column = "part",
+    index = "part",
+    trigger = "part",
+    server = "med",
+    ["foreign data wrapper"] = "med",
+  }
+  for _, row in ipairs(r.comments) do
+    local how = OBJTYPES[row[3]]
+    if not how then
+      fail("comments", row, "the objtype of a comment is not %s", tostring(row[3]))
+    elseif type(row[5]) ~= "string" or row[5] == "" then
+      fail("comments", row, "a comment needs its description")
+    elseif how == "med" then
+      if row[1] ~= NULL or row[2] ~= NULL or type(row[4]) ~= "string" then
+        fail("comments", row, "a comment of a %s has its objname only", row[3])
+      end
+    elseif type(row[1]) ~= "string" or type(row[2]) ~= "string" then
+      fail("comments", row, "a comment of a %s needs its schema and tbl_name", row[3])
+    elseif (how == "own") ~= (row[4] == NULL) or (how == "part" and type(row[4]) ~= "string") then
+      fail(
+        "comments",
+        row,
+        "a comment of a %s %s",
+        row[3],
+        how == "own" and "has no objname" or "needs its objname"
+      )
+    end
+  end
   local ACTIONS = { ["set null"] = true, ["set default"] = true, cascade = true, restrict = true }
   for _, row in ipairs(r.constraints) do
     if row[4] == "f" then

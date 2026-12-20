@@ -3358,6 +3358,65 @@ function M.parse(sql, file)
         accept_kw("RESTRICT")
       end
       return s
+    elseif t.type == "id" and t.value:upper() == "COMMENT" and not t.quoted and is_kw("ON", 1) then
+      -- COMMENT ON object IS 'text' | NULL (PostgreSQL gram.y CommentStmt), of the objects
+      -- flatql has.
+      i = i + 2
+      local s = { kind = "comment" }
+      if accept_kw("TABLE") then
+        s.objtype = "table"
+      elseif accept_kw("VIEW") then
+        s.objtype = "view"
+      elseif accept_kw("INDEX") then
+        s.objtype = "index"
+      elseif accept_kw("TRIGGER") then
+        s.objtype = "trigger"
+      elseif accept_kw("COLUMN") then
+        s.objtype = "column"
+      elseif accept_word("SERVER") then
+        s.objtype = "server"
+      elseif accept_kw("FOREIGN") then
+        if accept_kw("TABLE") then
+          s.objtype = "foreign table"
+        elseif accept_word("DATA") then
+          if not accept_word("WRAPPER") then
+            syntax()
+          end
+          s.objtype = "foreign data wrapper"
+        else
+          syntax()
+        end
+      else
+        syntax()
+      end
+      if s.objtype == "column" then
+        -- [db.]table.column: a relation's name and the column's.
+        local a = name(true)
+        expect_op(".")
+        local b = name(true)
+        if accept_op(".") then
+          s.schema, s.name, s.column = a, b, (name(true))
+        else
+          s.name, s.column = a, b
+        end
+      elseif s.objtype == "server" or s.objtype == "foreign data wrapper" then
+        s.name = name(true)
+      else
+        s.schema, s.name = qualified()
+      end
+      if s.objtype == "trigger" then
+        expect_kw("ON")
+        s.table_schema, s.table = qualified()
+      end
+      expect_kw("IS")
+      local u = peek()
+      if u.type == "string" then
+        i = i + 1
+        s.text = u.value
+      elseif not accept_kw("NULL") then
+        syntax(u)
+      end
+      return s
     elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
       return later_parsers("merge")()
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
@@ -3874,6 +3933,14 @@ function M.dump(s)
     end
     dump_returning(s, add)
     dump_order_limit(s, add)
+  elseif k == "comment" then
+    lines[1] = ("(comment %s %s%s%s %s"):format(
+      (s.objtype:gsub(" ", "-")),
+      q(s.schema, s.name),
+      s.column and ("." .. s.column) or "",
+      s.table and (" on " .. q(s.table_schema, s.table)) or "",
+      s.text and ("%q"):format(s.text) or "null"
+    )
   elseif k == "truncate" then
     local names = {}
     for n, t in ipairs(s.tables) do

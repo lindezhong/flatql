@@ -96,6 +96,7 @@ unless the [Status](#status) table says so.
 | `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
 | make slt as 0.10.0; 0.11.0 tagged | 0.11.0 | done |
 | `TRUNCATE` (`executor.truncate_statement`, PostgreSQL's ExecuteTruncate: the tables a foreign key names checked or added by CASCADE through `fkey.referencing`; the rows out at once, no trigger) | 0.12.0 | done |
+| `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
 
 ## Overview
 
@@ -199,8 +200,8 @@ open(path, opts)
   the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
   JSON files written like any table (so losslessly, comments kept): `tables`, `columns`,
   `indexes`, `index_columns`, `constraints`, `databases`, `extensions`, `settings`,
-  `backups`, `foreign_data_wrappers`, `foreign_servers`, `user_mappings`, with
-  SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
+  `backups`, `foreign_data_wrappers`, `foreign_servers`, `user_mappings`, `comments`,
+  with SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
   too), `extension_status`, `available_extensions`, `extension_update_paths`.
@@ -1270,6 +1271,7 @@ lua/flatql/
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
   med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (0.10.0)
+  comment.lua         COMMENT ON, obj_description, col_description (0.12.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

@@ -503,6 +503,8 @@ local function rename_table(session, s)
         r[4] = autoname(r[4])
       elseif t == "index_columns" then
         r[3] = autoname(r[3])
+      elseif t == "comments" and r[3] == "index" then
+        r[4] = autoname(r[4])
       end
     end
     -- The foreign keys naming it as their parent (alter.c renameTableFunc).
@@ -577,6 +579,10 @@ local function rename_column(session, s)
       return nil
     end
     if t == "columns" and row[3] == cid - 1 then
+      local r = copy(row)
+      r[4] = new
+      return r
+    elseif t == "comments" and row[3] == "column" and lower(tostring(row[4])) == lold then
       local r = copy(row)
       r[4] = new
       return r
@@ -808,6 +814,8 @@ local function drop_column(session, s)
       return row[3] ~= c0
     elseif t == "constraints" then
       return row[6] ~= c0
+    elseif t == "comments" then
+      return not (row[3] == "column" and lower(tostring(row[4])) == lower(col.name))
     end
     return true
   end))

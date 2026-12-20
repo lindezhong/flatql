@@ -3458,6 +3458,7 @@ local WRITES = {
   insert = true,
   merge = true,
   truncate = true,
+  comment = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3637,6 +3638,8 @@ function M.run(session, s, param, cache)
       return { names = plan.names, rows = plan.run() }
     elseif k == "truncate" then
       return truncate_statement(session, s)
+    elseif k == "comment" then
+      return result(require("flatql.comment").run(session, s))
     elseif k == "merge" then
       if s.ctes then
         return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)

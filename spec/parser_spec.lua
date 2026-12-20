@@ -81,6 +81,7 @@ describe("parser", function()
         "DELETE FROM t",
         "MERGE INTO main.t AS x USING s ON x.id = s.id WHEN MATCHED AND s.n > 0 THEN UPDATE SET n = s.n, (a, b) = (1, 2) WHEN MATCHED THEN DELETE WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED BY TARGET THEN INSERT (id, n) VALUES (s.id, s.n) WHEN NOT MATCHED THEN INSERT DEFAULT VALUES RETURNING merge_action(), x.*",
         "TRUNCATE t; TRUNCATE TABLE ONLY main.t *, u RESTART IDENTITY CASCADE; TRUNCATE t CONTINUE IDENTITY RESTRICT",
+        "COMMENT ON TABLE main.t IS 'it''s'; COMMENT ON COLUMN t.a IS NULL; COMMENT ON COLUMN db.t.a IS ''; COMMENT ON VIEW v IS 'v'; COMMENT ON INDEX i IS 'i'; COMMENT ON TRIGGER tr ON main.t IS 'tr'; COMMENT ON FOREIGN TABLE f IS 'f'; COMMENT ON SERVER s IS 's'; COMMENT ON FOREIGN DATA WRAPPER w IS 'w'",
         "WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)",
         [[CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -299,6 +300,9 @@ describe("parser", function()
       err("INSERT INTO t SELECT a FROM u ON CONFLICT DO NOTHING")
     )
     assert.are.equal('SYNTAX 1:11 near "FOO": syntax error', err("INSERT OR FOO INTO t VALUES (1)"))
+    assert.are.equal('SYNTAX 1:12 near "SCHEMA": syntax error', err("COMMENT ON SCHEMA s IS 'x'"))
+    assert.are.equal('SYNTAX 1:23 near "1": syntax error', err("COMMENT ON TABLE t IS 1"))
+    assert.are.equal('SYNTAX 1:23 near "IS": syntax error', err("COMMENT ON TRIGGER tr IS 'x'"))
     assert.are.equal(
       'SYNTAX 1:20 near "EXPLAIN": syntax error',
       err("EXPLAIN QUERY PLAN EXPLAIN QUERY PLAN SELECT 1")
