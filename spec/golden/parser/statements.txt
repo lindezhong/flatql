@@ -115,6 +115,10 @@
   (when not-matched (insert default-values))
   (returning (merge_action))
   (returning (* x)))
+-- TRUNCATE t; TRUNCATE TABLE ONLY main.t *, u RESTART IDENTITY CASCADE; TRUNCATE t CONTINUE IDENTITY RESTRICT
+(truncate t)
+(truncate main.t u restart-identity cascade)
+(truncate t)
 -- WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)
 (merge t
   (with

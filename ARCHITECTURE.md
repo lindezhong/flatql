@@ -95,6 +95,7 @@ unless the [Status](#status) table says so.
 | The standard's string forms (parser `std_call`: TRIM, POSITION and OVERLAY as calls; SUBSTRING FROM / FOR as `stdfunctions.lua`'s PostgreSQL meaning) and `SIMILAR TO` (`pattern.similar`: a Thompson NFA over code points) | 0.11.0 | done |
 | `MERGE` (PostgreSQL 20devel's: `NOT MATCHED BY SOURCE`, `RETURNING`, `merge_action()`): the pairs' places from a join of the target's and the source's rows, each act through INSERT's, UPDATE's or DELETE's row path | 0.11.0 | done |
 | make slt as 0.10.0; 0.11.0 tagged | 0.11.0 | done |
+| `TRUNCATE` (`executor.truncate_statement`, PostgreSQL's ExecuteTruncate: the tables a foreign key names checked or added by CASCADE through `fkey.referencing`; the rows out at once, no trigger) | 0.12.0 | done |
 
 ## Overview
 

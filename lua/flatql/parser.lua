@@ -3330,6 +3330,34 @@ function M.parse(sql, file)
       elseif UNSUPPORTED_STATEMENTS[kw] then
         unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
+    elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
+      -- TRUNCATE [TABLE] [ONLY] t [*], ... [RESTART | CONTINUE IDENTITY] [CASCADE |
+      -- RESTRICT] (PostgreSQL gram.y TruncateStmt).
+      i = i + 1
+      accept_kw("TABLE")
+      local s = { kind = "truncate", tables = {} }
+      repeat
+        accept_word("ONLY")
+        local schema, tname = qualified()
+        accept_op("*")
+        s.tables[#s.tables + 1] = { schema = schema, name = tname }
+      until not accept_op(",")
+      if accept_word("RESTART") then
+        s.restart = true
+        if not accept_word("IDENTITY") then
+          syntax()
+        end
+      elseif accept_word("CONTINUE") then
+        if not accept_word("IDENTITY") then
+          syntax()
+        end
+      end
+      if accept_kw("CASCADE") then
+        s.cascade = true
+      else
+        accept_kw("RESTRICT")
+      end
+      return s
     elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
       return later_parsers("merge")()
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
@@ -3846,6 +3874,15 @@ function M.dump(s)
     end
     dump_returning(s, add)
     dump_order_limit(s, add)
+  elseif k == "truncate" then
+    local names = {}
+    for n, t in ipairs(s.tables) do
+      names[n] = q(t.schema, t.name)
+    end
+    lines[1] = "(truncate "
+      .. table.concat(names, " ")
+      .. (s.restart and " restart-identity" or "")
+      .. (s.cascade and " cascade" or "")
   elseif k == "merge" then
     lines[1] = "(merge " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
     local src = s.source

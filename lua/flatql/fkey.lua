@@ -195,6 +195,27 @@ local function links(session, schema, def)
   return c.child, c.parent
 end
 
+---The tables whose foreign keys name a table (TRUNCATE's check, PostgreSQL heap.c
+---heap_truncate_find_FKs): their defs, each once; none with foreign keys off.
+---@param session table
+---@param schema string
+---@param def table
+---@return table[]
+function M.referencing(session, schema, def)
+  local out, seen = {}, {}
+  if not M.enabled(session) then
+    return out
+  end
+  local _, parent = links(session, schema, def)
+  for _, l in ipairs(parent or {}) do
+    if not seen[l.cdef] then
+      seen[l.cdef] = true
+      out[#out + 1] = l.cdef
+    end
+  end
+  return out
+end
+
 -- Whether a list of cids names one of cids.
 local function touches(list, cids)
   for _, a in ipairs(list) do

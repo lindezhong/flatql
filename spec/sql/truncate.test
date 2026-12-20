@@ -1,0 +1,276 @@
+# TRUNCATE (SQL:2008; PostgreSQL's semantics: tablecmds.c ExecuteTruncate, heap.c
+# heap_truncate_check_FKs, and its regression test src/test/regress/sql/truncate.sql):
+# written by hand, so every record is flatql's.
+
+onlyif flatql
+statement ok
+create table truncate_a(col1 integer primary key autoincrement, v text)
+
+onlyif flatql
+statement ok
+insert into truncate_a(v) values ('a'), ('b'), ('c')
+
+onlyif flatql
+statement ok
+create table log(m text)
+
+onlyif flatql
+statement ok
+create trigger ad after delete on truncate_a begin insert into log values (old.v); end
+
+# Every row out, no DELETE trigger fired; changes() as it was.
+onlyif flatql
+statement ok
+truncate truncate_a
+
+onlyif flatql
+query
+select count(*), changes() from truncate_a
+----
+0,3
+
+onlyif flatql
+query
+select count(*) from log
+----
+0
+
+# The next id goes on from the largest one (CONTINUE IDENTITY, the default); RESTART
+# IDENTITY starts again at 1.
+onlyif flatql
+statement ok
+insert into truncate_a(v) values ('d')
+
+onlyif flatql
+query
+select * from truncate_a
+----
+4,'d'
+
+onlyif flatql
+statement ok
+truncate table only truncate_a restart identity
+
+onlyif flatql
+statement ok
+insert into truncate_a(v) values ('e')
+
+onlyif flatql
+query
+select * from truncate_a
+----
+1,'e'
+
+# Undone by ROLLBACK, as any write.
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+truncate truncate_a
+
+onlyif flatql
+query
+select count(*) from truncate_a
+----
+0
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select * from truncate_a
+----
+1,'e'
+
+# Foreign keys (truncate.sql "Test foreign-key checks"): a table another one's key names is
+# truncated with it, or CASCADE adds it (and those that name it), each once.
+onlyif flatql
+statement ok
+create table trunc_a(a integer primary key)
+
+onlyif flatql
+statement ok
+create table trunc_b(b integer primary key references trunc_a(a))
+
+onlyif flatql
+statement ok
+create table trunc_c(c integer references trunc_b(b))
+
+onlyif flatql
+statement ok
+create table trunc_d(d integer primary key references trunc_a(a), e integer references trunc_d(d))
+
+onlyif flatql
+statement ok
+insert into trunc_a values (1), (2)
+
+onlyif flatql
+statement ok
+insert into trunc_b values (1)
+
+onlyif flatql
+statement ok
+insert into trunc_c values (1)
+
+onlyif flatql
+statement ok
+insert into trunc_d values (2, NULL)
+
+onlyif flatql
+statement error
+truncate trunc_a
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement error
+truncate trunc_a, trunc_b, trunc_d
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+query
+select (select count(*) from trunc_a), (select count(*) from trunc_b)
+----
+2,1
+
+# A table that names itself, with the others that name it.
+onlyif flatql
+statement ok
+truncate trunc_c, trunc_d
+
+# The tables are checked, not their rows: empty, trunc_c and trunc_d still name them.
+onlyif flatql
+statement error
+truncate trunc_a, trunc_b
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement ok
+truncate trunc_a, trunc_b, trunc_c, trunc_d
+
+onlyif flatql
+statement ok
+insert into trunc_a values (1)
+
+onlyif flatql
+statement ok
+insert into trunc_b values (1)
+
+onlyif flatql
+statement ok
+insert into trunc_c values (1)
+
+onlyif flatql
+statement ok
+truncate trunc_a cascade
+
+onlyif flatql
+query
+select (select count(*) from trunc_a), (select count(*) from trunc_b), (select count(*) from trunc_c)
+----
+0,0,0
+
+# With foreign keys off nothing is checked.
+onlyif flatql
+statement ok
+insert into trunc_a values (5)
+
+onlyif flatql
+statement ok
+insert into trunc_b values (5)
+
+onlyif flatql
+statement ok
+pragma foreign_keys = 0
+
+onlyif flatql
+statement ok
+truncate trunc_a
+
+onlyif flatql
+query
+select count(*) from trunc_b
+----
+1
+
+onlyif flatql
+statement ok
+pragma foreign_keys = 1
+
+# The violations of a deferred key its rows were counted for go with them.
+onlyif flatql
+statement ok
+create table trunc_p(id integer primary key)
+
+onlyif flatql
+statement ok
+create table trunc_q(pid integer references trunc_p(id) deferrable initially deferred)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into trunc_q values (5)
+
+onlyif flatql
+statement ok
+truncate trunc_q
+
+onlyif flatql
+statement ok
+commit
+
+# What is not a table.
+onlyif flatql
+statement ok
+create view trunc_v as select 1
+
+onlyif flatql
+statement error
+truncate trunc_v
+----
+"trunc_v" is not a table
+
+onlyif flatql
+statement error
+truncate flatql.tables
+----
+permission denied: "tables" is a system catalog
+
+onlyif flatql
+statement error
+truncate nope
+----
+no such table: nope
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER file_fdw HANDLER file_fdw_handler VALIDATOR file_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE people (id INTEGER) SERVER files OPTIONS (filename 'spec/fixtures/files/people.csv')
+
+onlyif flatql
+statement error
+truncate people
+----
+cannot truncate foreign table "people"
+
+onlyif flatql
+statement error
+truncate trunc_a restart
+----
+incomplete input

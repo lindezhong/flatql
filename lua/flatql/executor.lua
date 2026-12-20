@@ -1682,6 +1682,90 @@ local run_delete = writing(delete_statement)
 
 local run_create_index, run_drop_index, run_reindex, system_target
 
+-- TRUNCATE (PostgreSQL's ExecuteTruncate, tablecmds.c): every row of each table out at
+-- once, no DELETE trigger fired. A table another one's foreign key names must be truncated
+-- with it, or CASCADE adds it (heap.c heap_truncate_check_FKs); with foreign keys off,
+-- nothing is checked. An AUTOINCREMENT table goes on from its largest id, or from 1 with
+-- RESTART IDENTITY. Undone by ROLLBACK; changes() as it was.
+local function truncate_statement(session, s)
+  local dbs = session.dbs
+  local list, seen = {}, {} -- seen: by database and name (a def may be read again)
+  local function key(schema, name)
+    return schema .. "." .. name:lower()
+  end
+  local function add(schema, def, st)
+    if seen[key(schema, def.name)] then
+      return
+    end
+    if schema == "flatql" then
+      E.raise("ERROR", 'permission denied: "%s" is a system catalog', def.name)
+    elseif def.view then
+      E.raise("ERROR", '"%s" is not a table', def.name)
+    elseif def.foreign then
+      E.raise("ERROR", 'cannot truncate foreign table "%s"', def.name)
+    end
+    writable(session, schema, def, st)
+    seen[key(schema, def.name)] = true
+    list[#list + 1] = { schema = schema, def = def, st = st }
+  end
+  for _, t in ipairs(s.tables) do
+    add(dbs:find(t.schema, t.name))
+  end
+  local k = 1
+  while k <= #list do
+    local x = list[k]
+    for _, cdef in ipairs(fkey.referencing(session, x.schema, x.def)) do
+      if not seen[key(x.schema, cdef.name)] then
+        if not s.cascade then
+          E.raise("ERROR", "cannot truncate a table referenced in a foreign key constraint")
+        end
+        require("flatql.declare").notify(
+          session,
+          "notice",
+          'truncate cascades to table "%s"',
+          cdef.name
+        )
+        add(dbs:find(x.schema, cdef.name))
+      end
+    end
+    k = k + 1
+  end
+  -- The foreign key violations its rows were counted for go with them (a deferred key's
+  -- too): the child side of fkey.removing, before any table is emptied. The parent side
+  -- needs nothing: every table that names one of them goes too.
+  for _, x in ipairs(list) do
+    local fp = fkey.plan(session, x.schema, x.def, "delete", nil, true)
+    if fp and fp.child[1] then
+      local child = { session = session, child = fp.child, parent = {} }
+      for _, row in ipairs(x.st.rows) do
+        fkey.removing(child, row)
+      end
+    end
+  end
+  for _, x in ipairs(list) do
+    local st = x.st
+    if st.pinned then
+      E.raise("CONSTRAINT", "constraint failed")
+    end
+    local old, saved_max, saved_seq = st.rows, st.maxid, st.seq
+    if x.def.autoincrement then
+      st.seq = not s.restart and math.max(st.seq or 0, maxid(st)) or nil
+    end
+    dbs:touch(st)
+    for _, row in ipairs(old) do
+      databases.remove_keys(st, row)
+    end
+    st.rows, st.maxid, st.posof = {}, nil, nil
+    session.journal:push(function()
+      st.rows, st.maxid, st.seq = old, saved_max, saved_seq
+      for _, row in ipairs(old) do
+        databases.add_keys(st, row)
+      end
+    end)
+  end
+  return { changes = 0 }
+end
+
 -- MERGE (PostgreSQL's, 20devel: parse_merge.c transformMergeStmt, nodeModifyTable.c
 -- ExecMerge). Its source's rows are read first, then joined with the target's rows as they
 -- were: the places of a target row and a source row in each pair (an inner join; LEFT with
@@ -3373,6 +3457,7 @@ local WRITES_ROWS = { insert = true, update = true, delete = true, merge = true 
 local WRITES = {
   insert = true,
   merge = true,
+  truncate = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3550,6 +3635,8 @@ function M.run(session, s, param, cache)
         end
       end
       return { names = plan.names, rows = plan.run() }
+    elseif k == "truncate" then
+      return truncate_statement(session, s)
     elseif k == "merge" then
       if s.ctes then
         return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)

@@ -74,6 +74,9 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
     INSERT [(columns)] VALUES (...) | DEFAULT VALUES | DO NOTHING
   ... [RETURNING columns]
 
+TRUNCATE [TABLE] [ONLY] [db.]table [*], ... [RESTART IDENTITY | CONTINUE IDENTITY]
+  [CASCADE | RESTRICT]
+
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
@@ -1106,6 +1109,29 @@ PostgreSQL's (20devel's `NOT MATCHED BY SOURCE` and `RETURNING` included):
   a system table as the target (`cannot execute MERGE on relation "v"`).
 - Not taken: `OVERRIDING`, `DEFAULT` in `VALUES`, `ONLY`, `RETURNING old.*` / `new.*`
   (PostgreSQL 18), an updatable view as the target.
+
+### TRUNCATE
+
+```sql
+TRUNCATE orders, order_lines;
+TRUNCATE customers RESTART IDENTITY CASCADE;
+```
+
+PostgreSQL's (`ExecuteTruncate`):
+
+- Every row of each table goes at once; no `DELETE` trigger fires, and `changes()` stays
+  as it was. A `ROLLBACK` brings the rows back.
+- A table another table's foreign key names is truncated with it, else `cannot truncate a
+  table referenced in a foreign key constraint`: the tables are checked, not their rows (an
+  empty one counts). `CASCADE` adds those tables, and the tables that name them, with a
+  notice for each (`truncate cascades to table "t"`). With foreign keys off nothing is
+  checked.
+- An `AUTOINCREMENT` table's next id follows its largest one, as after `DELETE FROM t`
+  (`CONTINUE IDENTITY`, the default); `RESTART IDENTITY` starts it again at 1.
+- `ONLY` and `*` are taken and change nothing (flatql has no inheritance).
+- Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
+  "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
+  catalog`).
 
 ### Foreign data (SQL/MED)
 
