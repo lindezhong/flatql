@@ -21,6 +21,18 @@ SELECT round(degrees(atan2(1, 1)), 6), round(degrees(acos(0.5)), 6), tanh(100);
 -- round(degrees(atan2(1, 1)), 6) | round(degrees(acos(0.5)), 6) | tanh(100)
 -- 45.0                           | 60.0                         | 1.0
 
+-- The other trigonometric and hyperbolic functions; an inverse gives the argument back
+-- (rounded: the last digit may differ from one C library to another).
+SELECT ceiling(1.5), cos(0), round(tan(pi() / 4), 12), round(asin(1) * 2 - pi(), 12),
+  round(atan(1) * 4 - pi(), 12);
+-- ceiling(1.5) | cos(0) | round(tan(pi() / 4), 12) | round(asin(1) * 2 - pi(), 12) | round(atan(1) * 4 - pi(), 12)
+-- 2.0          | 1.0    | 1.0                      | 0.0                           | 0.0
+
+SELECT round(sinh(1), 6), round(cosh(1), 6), round(asinh(sinh(1)), 12),
+  round(acosh(cosh(2)), 12), round(atanh(tanh(0.5)), 12);
+-- round(sinh(1), 6) | round(cosh(1), 6) | round(asinh(sinh(1)), 12) | round(acosh(cosh(2)), 12) | round(atanh(tanh(0.5)), 12)
+-- 1.175201          | 1.543081          | 1.0                       | 2.0                       | 0.5
+
 SELECT sqrt(-1), ln(0), log(1, 8), acos(2), mod(5, 0), ceil('abc'), pow(NULL, 2);
 -- sqrt(-1) | ln(0) | log(1, 8) | acos(2) | mod(5, 0) | ceil('abc') | pow(NULL, 2)
 -- NULL     | NULL  | NULL      | NULL    | NULL      | NULL        | NULL

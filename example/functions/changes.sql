@@ -28,3 +28,8 @@ DELETE FROM notes WHERE done;
 SELECT changes(), total_changes();
 -- changes() | total_changes()
 -- 2         | 12
+
+-- sqlite_version() is flatql's own version (three numbers), not SQLite's.
+SELECT typeof(sqlite_version()), sqlite_version() GLOB '[0-9]*.[0-9]*.[0-9]*';
+-- typeof(sqlite_version()) | sqlite_version() GLOB '[0-9]*.[0-9]*.[0-9]*'
+-- text                     | 1

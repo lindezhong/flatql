@@ -77,6 +77,7 @@ unless the [Status](#status) table says so.
 | `changes()`, `total_changes()`, `last_insert_rowid()` and `db:changes()` ... (the session's counts; `spec/sql/changes.test`) | 0.8.0 | done |
 | `sqlite_version()`: flatql's version (`version.lua`, which `_VERSION` reads) | 0.8.0 | done |
 | `median`, `percentile`, `percentile_cont`, `percentile_disc` (`aggregates/percentile.lua`'s `acc`, an `inverse` for frames), `f(P) WITHIN GROUP (ORDER BY y)` as `f(y, P)` (the parser's `call`); `spec/sql/percentile.test` | 0.8.0 | done |
+| make slt as 0.7.0; the example extension's `median` (now flatql's own) renamed `geomean`; 0.8.0 tagged | 0.8.0 | done |
 
 ## Overview
 
@@ -1122,7 +1123,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.7.0
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.8.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
