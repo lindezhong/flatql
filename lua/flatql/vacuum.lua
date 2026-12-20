@@ -116,6 +116,8 @@ local function metadata_rows(d, sc)
   local out = {}
   local per_table = { tables = true, columns = true, indexes = true, index_columns = true }
   per_table.constraints = true
+  per_table.comments = true -- a server's (no schema) stays: servers are not copied
+  per_table.sequences = true
   for _, t in ipairs(catalog.SYSTEM_NAMES) do
     local rows = {}
     for _, row in ipairs(d.catalog.rows[t]) do
@@ -187,6 +189,21 @@ local function into(session, s, param)
       storage.sync(e)
       metas[#metas + 1] = { path = meta .. "/" .. t .. ".json", text = storage.text(e) }
     end
+  end
+  -- The values of its sequences (sequence.lua): the copy goes on from them.
+  local seq = require("flatql.sequence")
+  local ids, vals = {}, {}
+  for _, row in ipairs(d.catalog.rows.sequences) do
+    if row[1] == sc then
+      local cur = seq.current({ d = d, sc = sc, row = row, schema = schema })
+      if cur then
+        local id = tostring(row[seq.C.seqvalue])
+        ids[#ids + 1], vals[id] = id, cur
+      end
+    end
+  end
+  if #ids > 0 then
+    metas[#metas + 1] = { path = meta .. "/sequence_values.json", text = seq.encode(ids, vals) }
   end
   table.sort(metas, function(a, b)
     return a.path < b.path

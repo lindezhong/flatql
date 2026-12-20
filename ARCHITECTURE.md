@@ -98,6 +98,7 @@ unless the [Status](#status) table says so.
 | `TRUNCATE` (`executor.truncate_statement`, PostgreSQL's ExecuteTruncate: the tables a foreign key names checked or added by CASCADE through `fkey.referencing`; the rows out at once, no trigger) | 0.12.0 | done |
 | `ALTER COLUMN SET / DROP DEFAULT` (missing JSON / YAML keys written first: `storage.write_missing`) and `TYPE ... USING` (`alter.set_type`: refused by views, triggers' `UPDATE OF` / `WHEN`, generated columns; the rows converted by `syswrite.rebuild`, as a write to `flatql.columns.type` is) | 0.12.0 | done |
 | `COMMENT ON` (`comment.lua`; `flatql.comments` as PostgreSQL's pg_description, renamed and dropped with its object in `catalog.lua`; `obj_description`, `col_description` by name) | 0.12.0 | done |
+| Sequences (`sequence.lua`, PostgreSQL's sequence.c): definitions in `flatql.sequences`, in the transaction; values in `.flatql/sequence_values.json`, each change a one-file `commit.commit` that keeps the transaction's lock (`fs.downgrade`); `ALTER SEQUENCE` options a new entry (`seqvalue`), as PostgreSQL's new relfilenode; `flatql.sequence_list` | 0.12.0 | done |
 
 ## Overview
 
@@ -1002,7 +1003,7 @@ fs/init.lua picks the first that works (or opts.fs):
 |---|---|
 | `read`, `write`, `remove`, `rename`, `replace` | `replace` is atomic or `nil, "unsupported"` |
 | `exists`, `stat`, `listdir`, `mkdir`, `rmdir` | `stat`: `size`, `mtime`, `mtime_nsec`, `inode` (text) |
-| `lock`, `unlock`, `sync`, `sleep`, `abspath` | |
+| `lock`, `unlock`, `downgrade`, `sync`, `sleep`, `abspath` | `downgrade`: EXCLUSIVE back to a level held before |
 | `capabilities()` | what the upper layers look at, never the backend's name |
 
 - A failure is `nil, message, kind`, the kind one of `notfound`, `exists`, `denied`,
@@ -1024,13 +1025,22 @@ fs/init.lua picks the first that works (or opts.fs):
 byte 0        PENDING     held while getting EXCLUSIVE, so no new reader starts
 byte 1        RESERVED    one writer preparing; readers go on
 bytes 2-511   SHARED      a read lock per reader; EXCLUSIVE is a write lock on them all
-shared → reserved → exclusive; unlock drops all. One handle per lock file per process
-(closing another descriptor would drop POSIX locks); on Windows, EXCLUSIVE drops the
-process's own SHARED first (LockFileEx locks do not merge), as os_win.c does.
+shared → reserved → exclusive; unlock drops all; downgrade goes back from exclusive to
+shared or reserved (a sequence's commit inside a transaction). One handle per lock file
+per process (closing another descriptor would drop POSIX locks); on Windows, EXCLUSIVE
+drops the process's own SHARED first (LockFileEx locks do not merge), as os_win.c does.
 ```
 
 Callers may add single capabilities (`opts.mkdir`, `opts.listdir`), e.g. a Neovim plugin
 passing `vim.uv` functions from its own code.
+
+A sequence's value (`sequence.lua`) is the one write outside the transaction's journal:
+`nextval`, `setval` and `ALTER SEQUENCE` commit `.flatql/sequence_values.json` alone, by
+`commit.commit` with an `expect` of the text they read (another process's commit in
+between: read again, done again), then `downgrade` the lock to the level the transaction
+held (`opts.held`) instead of unlocking. The definitions stay in the transaction; a
+definition's `seqvalue` names its entry, and an `ALTER` with options gives it a new one,
+so that `ROLLBACK` goes back to the old entry.
 
 ## Extensions
 
@@ -1273,6 +1283,7 @@ lua/flatql/
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
   med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (0.10.0)
   comment.lua         COMMENT ON, obj_description, col_description (0.12.0)
+  sequence.lua        sequences: their statements, nextval and its value file (0.12.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

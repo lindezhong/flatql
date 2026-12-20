@@ -917,6 +917,10 @@ local function connection(session)
       local c = require("flatql.comment")
       return c[what](session, ...)
     end,
+    -- nextval, currval, setval, lastval (sequence.lua)
+    sequence = function(what, ...)
+      return require("flatql.sequence")[what](session, ...)
+    end,
   }
 end
 

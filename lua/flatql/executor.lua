@@ -2090,6 +2090,12 @@ local function run_create_table(session, s, param)
   if d.catalog:find_index(sc, s.name) then
     E.raise("ERROR", "there is already an index named %s", s.name)
   end
+  if require("flatql.sequence").exists(session, schema, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    E.raise("ERROR", 'relation "%s" already exists', s.name) -- a sequence's
+  end
   local rows
   if s.as_select then
     s, rows = as_select(session, s, param)
@@ -2264,6 +2270,12 @@ local function run_create_view(session, s)
   end
   if d.catalog:find_index(sc, s.name) then
     E.raise("ERROR", "there is already an index named %s", s.name)
+  end
+  if require("flatql.sequence").exists(session, schema, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    E.raise("ERROR", 'relation "%s" already exists', s.name) -- a sequence's
   end
   if schema ~= "temp" then
     check_view_tables(session, s.select, schema, s.name, {}, "view")
@@ -2511,6 +2523,12 @@ function run_create_index(session, s)
   end
   if d.catalog:def(sc, s.name) or dbs:exists(schema, s.name) then
     E.raise("ERROR", "there is already a table named %s", s.name)
+  end
+  if require("flatql.sequence").exists(session, schema, s.name) then
+    if s.if_not_exists then
+      return 0
+    end
+    E.raise("ERROR", 'relation "%s" already exists', s.name) -- a sequence's
   end
   if d.catalog:find_index(sc, s.name) then
     if s.if_not_exists then
@@ -3459,6 +3477,9 @@ local WRITES = {
   merge = true,
   truncate = true,
   comment = true,
+  create_sequence = true,
+  alter_sequence = true,
+  drop_sequence = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3638,6 +3659,8 @@ function M.run(session, s, param, cache)
       return { names = plan.names, rows = plan.run() }
     elseif k == "truncate" then
       return truncate_statement(session, s)
+    elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
+      return result(require("flatql.sequence")[k:match("^(%a+)_")](session, s))
     elseif k == "comment" then
       return result(require("flatql.comment").run(session, s))
     elseif k == "merge" then

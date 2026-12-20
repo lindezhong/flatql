@@ -1,0 +1,469 @@
+# Sequences (PostgreSQL's semantics: sequence.c, and its regression test
+# src/test/regress/sql/sequence.sql): written by hand, so every record is flatql's.
+
+# nextval, currval, lastval; ROLLBACK keeps the value nextval gave.
+onlyif flatql
+statement ok
+create sequence sq
+
+onlyif flatql
+query
+select nextval('sq'), nextval('sq'), currval('sq'), lastval()
+----
+1,2,2,2
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+query
+select nextval('sq')
+----
+3
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select nextval('sq')
+----
+4
+
+onlyif flatql
+query
+select nextval('main.sq'), nextval('"SQ"')
+----
+5,6
+
+# Options: INCREMENT, bounds, START, CYCLE, CACHE.
+onlyif flatql
+statement ok
+create sequence sq_c increment by 5 minvalue 10 maxvalue 30 cycle cache 2
+
+onlyif flatql
+query
+select nextval('sq_c'), nextval('sq_c'), nextval('sq_c'), nextval('sq_c'), nextval('sq_c'), nextval('sq_c')
+----
+10,15,20,25,30,10
+
+onlyif flatql
+statement ok
+create sequence sq_d as smallint increment -1 maxvalue 2 minvalue 0
+
+onlyif flatql
+query
+select nextval('sq_d'), nextval('sq_d'), nextval('sq_d')
+----
+2,1,0
+
+onlyif flatql
+statement error
+select nextval('sq_d')
+----
+nextval: reached minimum value of sequence "sq_d" (0)
+
+onlyif flatql
+statement ok
+create sequence sq_e start with 7 maxvalue 8
+
+onlyif flatql
+query
+select nextval('sq_e'), nextval('sq_e')
+----
+7,8
+
+onlyif flatql
+statement error
+select nextval('sq_e')
+----
+nextval: reached maximum value of sequence "sq_e" (8)
+
+# setval: at once; is_called false gives the value itself next.
+onlyif flatql
+query
+select setval('sq_d', 2), nextval('sq_d'), setval('sq_d', 1, false), nextval('sq_d'), currval('sq_d')
+----
+2,1,1,1,1
+
+onlyif flatql
+statement error
+select setval('sq_d', 9)
+----
+setval: value 9 is out of bounds for sequence "sq_d" (0..2)
+
+onlyif flatql
+query
+select setval(NULL, 1), nextval(NULL)
+----
+NULL,NULL
+
+# currval before nextval; names that are not sequences.
+onlyif flatql
+statement ok
+create sequence sq_f
+
+onlyif flatql
+statement error
+select currval('sq_f')
+----
+currval of sequence "sq_f" is not yet defined in this session
+
+onlyif flatql
+statement error
+select nextval('nope')
+----
+relation "nope" does not exist
+
+onlyif flatql
+statement ok
+create table sq_t(a integer, b text)
+
+onlyif flatql
+statement error
+select nextval('sq_t')
+----
+"sq_t" is not a sequence
+
+onlyif flatql
+statement error
+select nextval('a.b.c')
+----
+improper relation name (too many dotted names): a.b.c
+
+# CREATE's checks (sequence.c init_params).
+onlyif flatql
+statement error
+create sequence sq
+----
+relation "sq" already exists
+
+onlyif flatql
+statement ok
+create sequence if not exists sq
+
+onlyif flatql
+statement error
+create sequence sq_x increment 0
+----
+INCREMENT must not be zero
+
+onlyif flatql
+statement error
+create sequence sq_x as text
+----
+sequence type must be smallint, integer, or bigint
+
+onlyif flatql
+statement error
+create sequence sq_x as smallint maxvalue 40000
+----
+MAXVALUE (40000) is out of range for sequence data type smallint
+
+onlyif flatql
+statement error
+create sequence sq_x minvalue 5 maxvalue 5
+----
+MINVALUE (5) must be less than MAXVALUE (5)
+
+onlyif flatql
+statement error
+create sequence sq_x start 0
+----
+START value (0) cannot be less than MINVALUE (1)
+
+onlyif flatql
+statement error
+create sequence sq_x start 10 maxvalue 9
+----
+START value (10) cannot be greater than MAXVALUE (9)
+
+onlyif flatql
+statement error
+create sequence sq_x cache 0
+----
+CACHE (0) must be greater than zero
+
+onlyif flatql
+statement error
+create sequence sq_x start 1 start 2
+----
+conflicting or redundant options
+
+# A sequence's name is a relation's: no table, view or index takes it, nor it theirs.
+onlyif flatql
+statement error
+create table sq(a)
+----
+relation "sq" already exists
+
+onlyif flatql
+statement error
+create view sq as select 1
+----
+relation "sq" already exists
+
+onlyif flatql
+statement error
+create index sq on sq_t(a)
+----
+relation "sq" already exists
+
+onlyif flatql
+statement error
+alter table sq_t rename to sq
+----
+relation "sq" already exists
+
+onlyif flatql
+statement error
+create sequence sq_t
+----
+relation "sq_t" already exists
+
+# flatql.sequence_list: PostgreSQL's pg_sequences, last_value NULL until one is given.
+onlyif flatql
+query rowsort
+select name, data_type, start_value, min_value, max_value, increment_by, cycle, cache_size, last_value, owned_by from flatql.sequence_list where name in ('sq', 'sq_c', 'sq_d', 'sq_f')
+----
+'sq','bigint',1,1,9007199254740991,1,false,1,6,NULL
+'sq_c','bigint',10,10,30,5,true,2,15,NULL
+'sq_d','smallint',2,0,2,-1,false,1,1,NULL
+'sq_f','bigint',1,1,9007199254740991,1,false,1,NULL,NULL
+
+# ALTER SEQUENCE: with the transaction, RESTART too (alter_sequence.sgml); what nextval
+# gave in between is undone with it, as PostgreSQL's new relfilenode is.
+onlyif flatql
+statement ok
+alter sequence sq_f increment by 10 restart with 100
+
+onlyif flatql
+query
+select nextval('sq_f'), nextval('sq_f')
+----
+100,110
+
+onlyif flatql
+statement error
+alter sequence sq_f maxvalue 50
+----
+RESTART value (110) cannot be greater than MAXVALUE (50)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter sequence sq_f restart
+
+onlyif flatql
+query
+select nextval('sq_f'), nextval('sq_f')
+----
+1,11
+
+onlyif flatql
+statement ok
+alter sequence sq_f increment by 2
+
+onlyif flatql
+query
+select nextval('sq_f')
+----
+13
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select nextval('sq_f'), currval('sq_f')
+----
+120,120
+
+onlyif flatql
+statement error
+alter sequence sq_f minvalue 200 start 200
+----
+RESTART value (120) cannot be less than MINVALUE (200)
+
+onlyif flatql
+statement ok
+alter sequence sq_f rename to sq_g
+
+onlyif flatql
+query
+select currval('sq_g')
+----
+120
+
+onlyif flatql
+statement error
+alter sequence sq_g rename to sq
+----
+relation "sq" already exists
+
+onlyif flatql
+statement error
+alter sequence nope restart
+----
+relation "nope" does not exist
+
+onlyif flatql
+statement ok
+alter sequence if exists nope restart
+
+# OWNED BY: a column of a table of its database; dropped with it, renamed with it.
+onlyif flatql
+statement error
+create sequence sq_o owned by sq_t
+----
+invalid OWNED BY option
+
+onlyif flatql
+statement error
+create sequence sq_o owned by sq_t.zz
+----
+column "zz" of relation "sq_t" does not exist
+
+onlyif flatql
+statement ok
+create sequence sq_o owned by sq_t.a
+
+onlyif flatql
+statement ok
+create sequence sq_p owned by sq_t.b
+
+onlyif flatql
+statement ok
+alter table sq_t rename column a to aa
+
+onlyif flatql
+statement ok
+alter table sq_t rename to sq_u
+
+onlyif flatql
+query rowsort
+select name, owned_by from flatql.sequence_list where owned_by is not null
+----
+'sq_o','sq_u.aa'
+'sq_p','sq_u.b'
+
+onlyif flatql
+statement ok
+alter table sq_u drop column b
+
+onlyif flatql
+query
+select name from flatql.sequence_list where owned_by is not null
+----
+'sq_o'
+
+onlyif flatql
+statement ok
+alter sequence sq_o owned by none
+
+onlyif flatql
+statement ok
+alter sequence sq_o owned by sq_u.aa
+
+onlyif flatql
+statement ok
+comment on sequence sq_o is 'ids'
+
+onlyif flatql
+query
+select obj_description('sq_o')
+----
+'ids'
+
+onlyif flatql
+statement ok
+drop table sq_u
+
+onlyif flatql
+query
+select count(*) from flatql.sequences where name = 'sq_o'
+----
+0
+
+onlyif flatql
+query
+select count(*) from flatql.comments
+----
+0
+
+# A DEFAULT that calls nextval.
+onlyif flatql
+statement ok
+create table sq_v(id integer default (nextval('sq')), v text)
+
+onlyif flatql
+statement ok
+insert into sq_v(v) values ('a'), ('b')
+
+onlyif flatql
+query
+select id, v from sq_v
+----
+7,'a'
+8,'b'
+
+# DROP SEQUENCE.
+onlyif flatql
+statement error
+drop sequence nope
+----
+sequence "nope" does not exist
+
+onlyif flatql
+statement ok
+drop sequence if exists nope
+
+onlyif flatql
+statement error
+drop sequence sq_v
+----
+"sq_v" is not a sequence
+
+onlyif flatql
+statement ok
+drop sequence sq_c, sq_d
+
+onlyif flatql
+statement error
+select nextval('sq_c')
+----
+relation "sq_c" does not exist
+
+# TEMP: a schema of its own, found first.
+onlyif flatql
+statement ok
+create temp sequence sq start 50
+
+onlyif flatql
+query
+select nextval('sq'), nextval('main.sq'), nextval('temp.sq')
+----
+50,9,51
+
+onlyif flatql
+statement ok
+drop sequence sq
+
+onlyif flatql
+query
+select nextval('sq')
+----
+10
+
+# flatql.sequences is written by the statements only.
+onlyif flatql
+statement error
+delete from flatql.sequences
+----
+table flatql.sequences may not be modified

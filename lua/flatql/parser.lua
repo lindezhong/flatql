@@ -65,6 +65,12 @@
 --   { kind = "create_user_mapping", user, server, if_not_exists, options? }
 --   { kind = "alter_user_mapping", user, server, options }
 --   { kind = "drop_user_mapping", user, server, if_exists }
+--   Sequences (PostgreSQL's): options { as?, increment?, minvalue?, maxvalue?, start?,
+--   cache?, cycle?, owned? ({ names }), restart? (ALTER: true or a value) }, false for NO
+--   MINVALUE / NO MAXVALUE / NO CYCLE / OWNED BY NONE:
+--   { kind = "create_sequence", temp, if_not_exists, schema?, name, options }
+--   { kind = "alter_sequence", if_exists, schema?, name, options?, rename? }
+--   { kind = "drop_sequence", if_exists, names ({ schema?, name }), cascade }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -2672,6 +2678,121 @@ function M.parse(sql, file)
       return s
     end
 
+    -- A sequence's options (gram.y SeqOptList, SeqOptElem): AS type, INCREMENT [BY] n,
+    -- MINVALUE n | NO MINVALUE, MAXVALUE n | NO MAXVALUE, START [WITH] n, CACHE n, [NO]
+    -- CYCLE, OWNED BY t.c | NONE; ALTER's RESTART [[WITH] n]. A NO ...: false.
+    local function seq_number()
+      local sign = accept_op("-") and -1 or (accept_op("+") and 1) or 1
+      local t = peek()
+      if t.type == "float" then
+        -- defGetInt64: int8in of the text
+        fail_at(t, "ERROR", 'invalid input syntax for type bigint: "%s"', t.value)
+      elseif t.type ~= "integer" then
+        syntax(t)
+      end
+      i = i + 1
+      local v = literal_number(t)
+      if type(v) ~= "number" then
+        fail_at(t, "ERROR", 'value "%s" is out of range for type bigint', t.value)
+      end
+      return sign * v
+    end
+    local function seq_options(alter)
+      local o = {}
+      local at -- the option's first token: where PostgreSQL reports it (defel->location)
+      local function set(k, v)
+        if o[k] ~= nil then
+          fail_at(at, "ERROR", "conflicting or redundant options") -- errorConflictingDefElem
+        end
+        o[k] = v
+      end
+      while true do
+        at = peek()
+        if accept_kw("AS") then
+          set("as", (name(true))) -- one word: smallint, integer, bigint (or int2...)
+        elseif accept_word("INCREMENT") then
+          accept_kw("BY")
+          set("increment", seq_number())
+        elseif accept_word("MINVALUE") then
+          set("minvalue", seq_number())
+        elseif accept_word("MAXVALUE") then
+          set("maxvalue", seq_number())
+        elseif accept_word("START") then
+          accept_kw("WITH")
+          set("start", seq_number())
+        elseif accept_word("CACHE") then
+          set("cache", seq_number())
+        elseif accept_word("CYCLE") then
+          set("cycle", true)
+        elseif
+          is_kw("NO") and (is_word("MINVALUE", 1) or is_word("MAXVALUE", 1) or is_word("CYCLE", 1))
+        then
+          i = i + 1
+          local w = word():lower()
+          set(w == "cycle" and "cycle" or w, false)
+        elseif is_word("OWNED") and is_kw("BY", 1) then
+          i = i + 2
+          if accept_word("NONE") then
+            set("owned", false)
+          else
+            local list = { (name(true)) }
+            while accept_op(".") do
+              list[#list + 1] = (name(true))
+            end
+            set("owned", list)
+          end
+        elseif alter and accept_word("RESTART") then
+          local with = accept_kw("WITH")
+          local t = peek()
+          if with or t.type == "integer" or is_op("-") or is_op("+") then
+            set("restart", seq_number())
+          else
+            set("restart", true)
+          end
+        else
+          return o
+        end
+      end
+    end
+
+    local function parse_sequence(start, temp)
+      -- after CREATE [TEMP] SEQUENCE, ALTER SEQUENCE or DROP SEQUENCE: start's word
+      local w = start
+      if w == "create" then
+        -- CREATE [TEMP] SEQUENCE [IF NOT EXISTS] [db.]s options (gram.y CreateSeqStmt)
+        local s = { kind = "create_sequence", temp = temp, if_not_exists = if_not_exists() }
+        s.schema, s.name = qualified()
+        s.options = seq_options(false)
+        return s
+      elseif w == "alter" then
+        -- ALTER SEQUENCE [IF EXISTS] [db.]s options | RENAME TO name (gram.y AlterSeqStmt)
+        local s = { kind = "alter_sequence", if_exists = if_exists() }
+        s.schema, s.name = qualified()
+        if accept_kw("RENAME") then
+          expect_kw("TO")
+          s.rename = (name(true))
+          return s
+        end
+        s.options = seq_options(true)
+        if next(s.options) == nil then
+          syntax()
+        end
+        return s
+      end
+      -- DROP SEQUENCE [IF EXISTS] [db.]s, ... [CASCADE | RESTRICT]
+      local s = { kind = "drop_sequence", if_exists = if_exists(), names = {} }
+      repeat
+        local schema, n = qualified()
+        s.names[#s.names + 1] = { schema = schema, name = n }
+      until not accept_op(",")
+      if accept_kw("CASCADE") then
+        s.cascade = true
+      else
+        accept_kw("RESTRICT")
+      end
+      return s
+    end
+
     -- FOR { user | USER | CURRENT_ROLE | CURRENT_USER | SESSION_USER | PUBLIC } (gram.y
     -- auth_ident): "public", "current_user", or a role's name.
     local function mapping_user()
@@ -2712,9 +2833,13 @@ function M.parse(sql, file)
       end
     end
 
-    local function parse_create_med(start)
-      -- after CREATE
-      if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+    local function parse_create_med(start, temp)
+      -- after CREATE [TEMP]
+      if accept_word("SEQUENCE") then
+        return parse_sequence("create", temp)
+      elseif temp then
+        return nil
+      elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
         i = i + 2
         return parse_create_table(start, false, true)
       elseif is_kw("FOREIGN") and is_word("DATA", 1) then
@@ -2768,7 +2893,9 @@ function M.parse(sql, file)
 
     local function parse_alter_med()
       -- after ALTER
-      if is_kw("FOREIGN") and is_word("DATA", 1) then
+      if accept_word("SEQUENCE") then
+        return parse_sequence("alter")
+      elseif is_kw("FOREIGN") and is_word("DATA", 1) then
         i = i + 2
         if not accept_word("WRAPPER") then
           syntax()
@@ -2830,7 +2957,9 @@ function M.parse(sql, file)
 
     local function parse_drop_med()
       -- after DROP
-      if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+      if accept_word("SEQUENCE") then
+        return parse_sequence("drop")
+      elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
         -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
         i = i + 2
         local s = { kind = "drop_foreign_table", if_exists = if_exists(), tables = {} }
@@ -2882,7 +3011,7 @@ function M.parse(sql, file)
       return parse_create_table(start, temp)
     end
     local t = peek()
-    local med = not temp and later_parsers().create(start)
+    local med = later_parsers().create(start, temp)
     if med then
       return med
     end
@@ -3413,6 +3542,8 @@ function M.parse(sql, file)
         s.objtype = "column"
       elseif accept_word("SERVER") then
         s.objtype = "server"
+      elseif accept_word("SEQUENCE") then
+        s.objtype = "sequence"
       elseif accept_kw("FOREIGN") then
         if accept_kw("TABLE") then
           s.objtype = "foreign table"
@@ -3854,6 +3985,48 @@ local MED_DUMP = {
     return med_head("drop-user-mapping", s, "if_exists") .. " " .. s.user .. " " .. s.server
   end,
 }
+-- A sequence's options in a fixed order (false: NO ..., NONE).
+local SEQ_OPTIONS =
+  { "as", "increment", "minvalue", "maxvalue", "start", "restart", "cache", "cycle", "owned" }
+local function seq_options(o)
+  local out = {}
+  for _, k in ipairs(SEQ_OPTIONS) do
+    local v = o and o[k]
+    if v ~= nil then
+      if type(v) == "table" then
+        v = table.concat(v, ".")
+      elseif v == false then
+        v = k == "owned" and "none" or "no"
+      end
+      out[#out + 1] = " (" .. k .. " " .. tostring(v) .. ")"
+    end
+  end
+  return table.concat(out)
+end
+MED_DUMP.create_sequence = function(s)
+  return med_head("create-sequence", s, "if_not_exists")
+    .. (s.temp and " temp" or "")
+    .. " "
+    .. q(s.schema, s.name)
+    .. seq_options(s.options)
+end
+MED_DUMP.alter_sequence = function(s)
+  return med_head("alter-sequence", s, "if_exists")
+    .. " "
+    .. q(s.schema, s.name)
+    .. seq_options(s.options)
+    .. (s.rename and (" (rename " .. s.rename .. ")") or "")
+end
+MED_DUMP.drop_sequence = function(s)
+  local names = {}
+  for n, t in ipairs(s.names) do
+    names[n] = q(t.schema, t.name)
+  end
+  return med_head("drop-sequence", s, "if_exists")
+    .. " "
+    .. table.concat(names, " ")
+    .. (s.cascade and " cascade" or "")
+end
 for _, k in ipairs({ "drop_fdw", "drop_server" }) do
   MED_DUMP[k] = function(s)
     return med_head(k:gsub("_", "-"), s, "if_exists")

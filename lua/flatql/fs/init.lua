@@ -75,6 +75,7 @@ local OPS = {
   "stat",
   "lock",
   "unlock",
+  "downgrade",
   "abspath",
   "isatty",
 }

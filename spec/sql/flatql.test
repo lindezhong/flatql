@@ -266,6 +266,8 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'foreign_servers','table',5
 'index_columns','table',9
 'indexes','table',10
+'sequence_list','virtual',11
+'sequences','table',13
 'settings','table',2
 'table_list','virtual',8
 'tables','table',9

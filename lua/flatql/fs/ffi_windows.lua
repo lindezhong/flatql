@@ -470,6 +470,11 @@ function M.unlock(path)
   return locks.unlock(M.abspath(path))
 end
 
+---EXCLUSIVE back to the level held before (lockfile.lua downgrade).
+function M.downgrade(path, mode)
+  return locks.downgrade(M.abspath(path), mode)
+end
+
 M._locks = locks
 
 function M.capabilities()

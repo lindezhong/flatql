@@ -83,6 +83,7 @@ describe("parser", function()
         "TRUNCATE t; TRUNCATE TABLE ONLY main.t *, u RESTART IDENTITY CASCADE; TRUNCATE t CONTINUE IDENTITY RESTRICT",
         "ALTER TABLE t ALTER COLUMN a SET DEFAULT -1; ALTER TABLE t ALTER a SET DEFAULT 1 + b; ALTER TABLE t ALTER a DROP DEFAULT; ALTER TABLE t ALTER a TYPE INTEGER; ALTER TABLE main.t ALTER COLUMN a SET DATA TYPE DECIMAL(10, 2) COLLATE nocase USING a * 2",
         "COMMENT ON TABLE main.t IS 'it''s'; COMMENT ON COLUMN t.a IS NULL; COMMENT ON COLUMN db.t.a IS ''; COMMENT ON VIEW v IS 'v'; COMMENT ON INDEX i IS 'i'; COMMENT ON TRIGGER tr ON main.t IS 'tr'; COMMENT ON FOREIGN TABLE f IS 'f'; COMMENT ON SERVER s IS 's'; COMMENT ON FOREIGN DATA WRAPPER w IS 'w'",
+        "CREATE SEQUENCE s; CREATE TEMP SEQUENCE IF NOT EXISTS main.s AS integer INCREMENT BY -2 MINVALUE -10 NO MAXVALUE START WITH 3 CACHE 5 NO CYCLE OWNED BY t.c; CREATE SEQUENCE s INCREMENT 1 MAXVALUE 9 START 1 CYCLE OWNED BY NONE; ALTER SEQUENCE IF EXISTS db.s RESTART WITH 5 NO MINVALUE; ALTER SEQUENCE s RESTART; ALTER SEQUENCE s RENAME TO r; DROP SEQUENCE IF EXISTS s, db.r CASCADE; DROP SEQUENCE s RESTRICT; COMMENT ON SEQUENCE s IS 's'",
         "WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)",
         [[CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -304,6 +305,19 @@ describe("parser", function()
     assert.are.equal('SYNTAX 1:12 near "SCHEMA": syntax error', err("COMMENT ON SCHEMA s IS 'x'"))
     assert.are.equal('SYNTAX 1:23 near "1": syntax error', err("COMMENT ON TABLE t IS 1"))
     assert.are.equal('SYNTAX 1:23 near "IS": syntax error', err("COMMENT ON TRIGGER tr IS 'x'"))
+    assert.are.equal(
+      "ERROR 1:31 conflicting or redundant options",
+      err("CREATE SEQUENCE s INCREMENT 1 INCREMENT 2")
+    )
+    assert.are.equal(
+      'ERROR 1:29 invalid input syntax for type bigint: "1.5"',
+      err("CREATE SEQUENCE s INCREMENT 1.5")
+    )
+    assert.are.equal(
+      'ERROR 1:29 value "9007199254740992" is out of range for type bigint',
+      err("CREATE SEQUENCE s INCREMENT 9007199254740992")
+    )
+    assert.are.equal('SYNTAX 1:19 near "RESTART": syntax error', err("CREATE SEQUENCE s RESTART"))
     assert.are.equal(
       'SYNTAX 1:20 near "EXPLAIN": syntax error',
       err("EXPLAIN QUERY PLAN EXPLAIN QUERY PLAN SELECT 1")

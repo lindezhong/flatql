@@ -36,6 +36,9 @@ takes about twice as long:
   files a transaction changed, not with the number of rows changed. Put many changes in
   one transaction: 1000 INSERTs take 30 ms in one, and 1 to 2 s as 1000 statements that
   each commit.
+- **`nextval`** of a [sequence](sql.md#sequences) commits its value file each time, in a
+  transaction or not: about 0.17 ms on a tmpfs (LuaJIT), plus a disk's fsync with the
+  `ffi` backend. `CACHE 50` takes 50 values a commit: 0.05 ms a value.
 - **A commit to several databases** (`ATTACH`) costs each database's commit plus a
   super-journal: an UPDATE of one row in each of two 1k-row json tables commits in 7 to
   10 ms.

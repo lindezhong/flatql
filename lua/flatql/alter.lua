@@ -469,6 +469,8 @@ local function rename_table(session, s)
   end
   if dbs:exists(schema, new) or d.catalog:def(sc, new) or d.catalog:find_index(sc, new) then
     E.raise("ERROR", "there is already another table or index with this name: %s", new)
+  elseif require("flatql.sequence").exists(session, schema, new) then
+    E.raise("ERROR", 'relation "%s" already exists', new) -- a sequence's
   end
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be renamed")
@@ -506,6 +508,16 @@ local function rename_table(session, s)
       elseif t == "comments" and r[3] == "index" then
         r[4] = autoname(r[4])
       end
+    end
+    -- The sequences OWNED BY its columns.
+    if
+      t == "sequences"
+      and row[1] == sc
+      and type(row[11]) == "string"
+      and lower(row[11]) == lold
+    then
+      r = r or copy(row)
+      r[11] = new
     end
     -- The foreign keys naming it as their parent (alter.c renameTableFunc).
     if
@@ -564,6 +576,17 @@ local function rename_column(session, s)
     return hit and catalog.json_names(names) or nil
   end
   update_catalog(session, d, changes, function(t, row)
+    if
+      t == "sequences"
+      and row[1] == sc
+      and type(row[11]) == "string"
+      and lower(row[11]) == lt
+      and lower(tostring(row[12])) == lold
+    then
+      local r = copy(row)
+      r[12] = new
+      return r
+    end
     if t == "constraints" and row[1] == sc and row[4] == "f" then
       -- Its columns (the table's own key), its parent's (alter.c renameColumnFunc).
       local r
@@ -819,6 +842,8 @@ local function drop_column(session, s)
     end
     return true
   end))
+  -- The sequences OWNED BY the column go with it.
+  require("flatql.sequence").drop_owned(session, d, sc, def.name, col.name)
   session.journal:push(d.catalog:update(function(t, row)
     if not mine(row) then
       return nil

@@ -585,6 +585,40 @@ function M.validate(self, sql)
     ids[id] = true
   end
   require("flatql.med").check(r, fail)
+  -- Sequences: a name, a seqid no other has, a definition CREATE SEQUENCE could make.
+  local seqids = {}
+  local SEQ_TYPES = { smallint = true, integer = true, bigint = true }
+  for _, row in ipairs(r.sequences) do
+    local function int(k)
+      return type(row[k]) == "number" and row[k] == math.floor(row[k])
+    end
+    if
+      type(row[1]) ~= "string"
+      or type(row[2]) ~= "string"
+      or type(row[3]) ~= "string"
+      or type(row[13]) ~= "string"
+    then
+      fail("sequences", row, "a sequence needs its schema, name, seqid and seqvalue")
+    elseif seqids[row[3]] or seqids[row[13]] then
+      fail("sequences", row, "the seqid or seqvalue of %s is another sequence's", row[2])
+    elseif not SEQ_TYPES[row[4]] then
+      fail("sequences", row, "the seqtypid of %s is smallint, integer or bigint", row[2])
+    elseif not (int(5) and int(6) and int(7) and int(8) and int(9)) or row[6] == 0 then
+      fail("sequences", row, "the numbers of sequence %s are integers, its increment not 0", row[2])
+    elseif not (row[8] < row[7] and row[5] >= row[8] and row[5] <= row[7] and row[9] > 0) then
+      fail(
+        "sequences",
+        row,
+        "sequence %s needs seqmin < seqmax, its start between, a cache > 0",
+        row[2]
+      )
+    elseif type(row[10]) ~= "boolean" then
+      fail("sequences", row, "the seqcycle of %s is true or false", row[2])
+    elseif (type(row[11]) == "string") ~= (type(row[12]) == "string") then
+      fail("sequences", row, "sequence %s is owned by a table's column, or by none", row[2])
+    end
+    seqids[row[3]], seqids[row[13]] = true, true
+  end
   -- Comments: of an object that has a name (a table's own: objname NULL), of a table; a
   -- server's, a wrapper's without schema or table. One of an object there is not is kept
   -- (0.11.0 and earlier drop a table without its comments), and dropped when an object of
@@ -593,6 +627,7 @@ function M.validate(self, sql)
     table = "own",
     view = "own",
     ["foreign table"] = "own",
+    sequence = "own",
     column = "part",
     index = "part",
     trigger = "part",

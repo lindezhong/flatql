@@ -140,6 +140,16 @@
 (comment foreign-table f "f")
 (comment server s "s")
 (comment foreign-data-wrapper w "w")
+-- CREATE SEQUENCE s; CREATE TEMP SEQUENCE IF NOT EXISTS main.s AS integer INCREMENT BY -2 MINVALUE -10 NO MAXVALUE START WITH 3 CACHE 5 NO CYCLE OWNED BY t.c; CREATE SEQUENCE s INCREMENT 1 MAXVALUE 9 START 1 CYCLE OWNED BY NONE; ALTER SEQUENCE IF EXISTS db.s RESTART WITH 5 NO MINVALUE; ALTER SEQUENCE s RESTART; ALTER SEQUENCE s RENAME TO r; DROP SEQUENCE IF EXISTS s, db.r CASCADE; DROP SEQUENCE s RESTRICT; COMMENT ON SEQUENCE s IS 's'
+(create-sequence s)
+(create-sequence if-not-exists temp main.s (as integer) (increment -2) (minvalue -10) (maxvalue no) (start 3) (cache 5) (cycle no) (owned t.c))
+(create-sequence s (increment 1) (maxvalue 9) (start 1) (cycle true) (owned none))
+(alter-sequence if-exists db.s (minvalue no) (restart 5))
+(alter-sequence s (restart true))
+(alter-sequence s (rename r))
+(drop-sequence if-exists s db.r cascade)
+(drop-sequence s)
+(comment sequence s "s")
 -- WITH c AS (SELECT 1 AS k) MERGE INTO t USING (SELECT k FROM c) AS v (id) ON t.id = v.id WHEN MATCHED THEN DO NOTHING; MERGE INTO t g USING generate_series(1, 2) ON true WHEN NOT MATCHED THEN INSERT VALUES (value)
 (merge t
   (with

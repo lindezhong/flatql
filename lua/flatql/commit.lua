@@ -772,7 +772,8 @@ end
 ---           checked after the journal is written (BUSY_SNAPSHOT otherwise)
 ---  mkdirs   { path }: directories to make first, shortest first
 ---  rmdirs   { { path, aside } }: dropped databases' directories, removed last
----opts: { busy_timeout, three_phase }. Raises; on a failure before step 4 the disk is as
+---opts: { busy_timeout, three_phase, held (the level a transaction holds: kept) }.
+---Raises; on a failure before step 4 the disk is as
 ---it was, during step 4 the journal stays and the next settle finishes the commit.
 ---@param fs table
 ---@param unit table
@@ -791,7 +792,12 @@ function M.commit(fs, unit, plan, opts)
     M.apply(fs, unit, p, plan, opts, made)
   end)
   if key then
-    fs.unlock(key)
+    if opts.held then
+      -- A commit inside a transaction that holds a level (nextval): back to that level.
+      fs.downgrade(key, opts.held)
+    else
+      fs.unlock(key)
+    end
   end
   if not ok then
     error(err, 0)

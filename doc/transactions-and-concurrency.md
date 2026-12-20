@@ -69,6 +69,23 @@ savepoint: when `fn` raises, what it did is undone and the transaction goes on. 
 end the transaction it is part of: `COMMIT` and `ROLLBACK` in it fail, and `ROLLBACK TO`
 and `RELEASE` cannot reach a savepoint made before it.
 
+### Sequences
+
+A [sequence](sql.md#sequences)'s values are outside transactions, as PostgreSQL's:
+`nextval` and `setval` commit the database's `.flatql/sequence_values.json` on their own,
+at once, as a commit of that one file (below). The transaction around them goes on with
+the lock it held; its `ROLLBACK` does not take a value back, so values are never handed out
+twice, by one process or several. A commit's check of the file it read is what keeps two
+processes from taking one value: one of them reads the file again and takes the next. That
+commit needs the exclusive lock for a moment, so it waits (`busy_timeout`) while a
+`serializable` transaction of another process holds the database, and fails with `BUSY`
+after that.
+
+The definitions are in the transaction: `CREATE`, `ALTER` and `DROP SEQUENCE` are undone
+by `ROLLBACK`. `ALTER SEQUENCE ... RESTART`, and its options other than `OWNED BY`, give the
+sequence a new entry in the file, so `ROLLBACK` goes back to the old one, with the values
+`nextval` gave from the new one in between undone too: they may be handed out again.
+
 ## What a commit does
 
 All the files of one commit change together, or none does:

@@ -128,13 +128,32 @@ M.SYSTEM = {
     { "srvname", "TEXT" },
     { "umoptions", "TEXT" },
   },
+  -- PostgreSQL's pg_sequence (CREATE SEQUENCE): a sequence's definition. Its value is not
+  -- here: sequence_values.json (sequence.lua), written outside transactions. seqid names
+  -- it there; owned_table and owned_column: OWNED BY's column, dropped with it.
+  sequences = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "seqid", "TEXT" },
+    { "seqtypid", "TEXT" }, -- smallint, integer, bigint
+    { "seqstart", "INTEGER" },
+    { "seqincrement", "INTEGER" },
+    { "seqmax", "INTEGER" },
+    { "seqmin", "INTEGER" },
+    { "seqcache", "INTEGER" },
+    { "seqcycle", "BOOLEAN" },
+    { "owned_table", "TEXT" },
+    { "owned_column", "TEXT" },
+    { "seqvalue", "TEXT" }, -- its entry in sequence_values.json (sequence.lua)
+  },
   -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
   -- foreign table's: objname NULL; a column's, an index's, a trigger's: its name, tbl_name
   -- its table; a server's, a wrapper's: schema and tbl_name NULL.
   comments = {
     { "schema", "TEXT" },
     { "tbl_name", "TEXT" },
-    -- table, view, foreign table, column, index, trigger, server, foreign data wrapper
+    -- table, view, foreign table, sequence, column, index, trigger, server, foreign data
+    -- wrapper
     { "objtype", "TEXT" },
     { "objname", "TEXT" },
     { "description", "TEXT" },
@@ -154,10 +173,12 @@ M.SYSTEM_NAMES = {
   "foreign_servers",
   "user_mappings",
   "comments",
+  "sequences",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
-local TABLE_ROWS = { "tables", "columns", "indexes", "index_columns", "constraints", "comments" }
+local TABLE_ROWS =
+  { "tables", "columns", "indexes", "index_columns", "constraints", "comments", "sequences" }
 
 ---The settings flatql knows, and whether a value is one of them (normalized), else nil.
 M.SETTINGS = {
@@ -923,6 +944,26 @@ end
 function Catalog:remove_table(schema, name)
   local undo = self:snapshot()
   local lname = lower(name)
+  -- The sequences OWNED BY its columns go with it (PostgreSQL's dependency), and their
+  -- comments.
+  local owned, others = {}, {}
+  for _, row in ipairs(self.rows.sequences) do
+    if row[1] == schema and type(row[11]) == "string" and lower(row[11]) == lname then
+      owned[lower(tostring(row[2]))] = true
+    else
+      others[#others + 1] = row
+    end
+  end
+  refill(self.rows.sequences, others)
+  if next(owned) then
+    local left = {}
+    for _, row in ipairs(self.rows.comments) do
+      if not (row[1] == schema and row[3] == "sequence" and owned[lower(tostring(row[2]))]) then
+        left[#left + 1] = row
+      end
+    end
+    refill(self.rows.comments, left)
+  end
   for _, t in ipairs(TABLE_ROWS) do
     local kept = {}
     local m = t == "tables" and matches_table or matches

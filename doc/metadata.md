@@ -36,7 +36,15 @@ the same commit as the data files.
 | `foreign_data_wrappers` | PostgreSQL's `pg_foreign_data_wrapper` | `fdwname`, `fdwhandler`, `fdwvalidator` (NULL: none), `fdwoptions` (a JSON object, in the order given; NULL: none): [SQL/MED](sql.md#foreign-data-sqlmed)'s wrappers |
 | `foreign_servers` | PostgreSQL's `pg_foreign_server` | `srvname`, `srvfdw` (its wrapper), `srvtype`, `srvversion`, `srvoptions` |
 | `user_mappings` | PostgreSQL's `pg_user_mapping` | `umuser` (`public` or `current_user`), `srvname`, `umoptions` |
-| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's own), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
+| `sequences` | PostgreSQL's `pg_sequence` | `schema`, `name`, `seqid` (its identity), `seqtypid` (`smallint`, `integer`, `bigint`), `seqstart`, `seqincrement`, `seqmax`, `seqmin`, `seqcache`, `seqcycle`, `owned_table` and `owned_column` (`OWNED BY`; NULL: none), `seqvalue` (its entry in `sequence_values.json`): the definitions of [sequences](sql.md#sequences) |
+| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `sequence`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's or a sequence's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
+
+A sequence's value is not in `sequences`: it changes outside transactions, so it has a
+file of its own, `.flatql/sequence_values.json`, an array of `{"seqid", "last_value",
+"is_called"}` keyed by the definitions' `seqvalue`, which `nextval`, `setval` and `ALTER
+SEQUENCE` commit on their own ([Transactions](transactions-and-concurrency.md#sequences)).
+A definition without an entry has not given a value yet; an entry no definition names
+(its sequence dropped, its `ALTER SEQUENCE` rolled back) stays, and changes nothing.
 
 The columns `notnull_conflict`, `where_sql`, `on_conflict`, `expr` and `constraints.cid`
 came in 0.4.0; a row has their keys only when they are not NULL. flatql 0.3.0 refuses a
@@ -63,7 +71,9 @@ setting user_version`), even at 0; taken out of `settings.json` again, it no lon
 0.10.0 out. `comments` came in 0.12.0: 0.11.0 and earlier do not read its file and leave
 it as it is, so they open such a database without its comments. A table one of them drops
 leaves its comments in the file; 0.12.0 opens the database with them, and drops them when
-an object of that name is made.
+an object of that name is made. `sequences` and `sequence_values.json` came in 0.12.0 the
+same way: 0.11.0 opens such a database without its sequences (a `DEFAULT (nextval('s'))`
+then fails when used), and a table it drops leaves the sequences it owned.
 
 ### `flatql.settings`
 
@@ -137,8 +147,8 @@ that is not an algorithm (`rollback`, `abort`, `fail`, `ignore`, `replace`).
 
 `INSERT`, `UPDATE` and `DELETE` write `tables`, `columns`, `indexes`, `index_columns` and
 `constraints` (the others have their statements: `CREATE DATABASE`, `CREATE EXTENSION`,
-`CREATE SERVER`, `PRAGMA`...). A change does what the DDL with that effect does, in the statement's
-transaction, data files included:
+`CREATE SERVER`, `CREATE SEQUENCE`, `COMMENT ON`, `PRAGMA`...). A change does what the
+DDL with that effect does, in the statement's transaction, data files included:
 
 | Change | Is |
 |---|---|
@@ -238,6 +248,17 @@ and the path from it to the code's version.
 | `source`, `target` | from a version to the code's |
 | `path` | the versions it goes through, `1.0--1.1--2.0`; NULL when there is none |
 | `has_downgrade` | whether a step of it is a downgrade (only `ALTER EXTENSION` takes it) |
+
+`flatql.sequence_list` (PostgreSQL's `pg_sequences`): the [sequences](sql.md#sequences)
+of every database, by name.
+
+| Column | |
+|---|---|
+| `schema`, `name` | |
+| `data_type` | `smallint`, `integer` or `bigint` |
+| `start_value`, `min_value`, `max_value`, `increment_by`, `cycle`, `cache_size` | its options |
+| `last_value` | the last value committed (with `CACHE`, the end of the last block taken); NULL until `nextval` or `setval` gave one |
+| `owned_by` | `table.column` of `OWNED BY`; NULL: none |
 
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
 are `PRAGMA table_list` and `PRAGMA database_list`.

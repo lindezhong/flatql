@@ -5,6 +5,7 @@
 --   table_list     schema, name, type, ncol, file, format, format_level, type_source
 --   extension_status       the enabled extensions (design 7.4.1)
 --   available_extensions   PostgreSQL's pg_available_extensions: those in the search path
+--   sequence_list  PostgreSQL's pg_sequences: each database's sequences, with their values
 -- table_list has every table, the ones inferred from files too (reading those files).
 local M = {}
 
@@ -49,6 +50,19 @@ M.COMPUTED = {
     { "path", "TEXT" }, -- "1.0--1.1--2.0"; NULL when there is none
     { "has_downgrade", "BOOLEAN" },
   },
+  sequence_list = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "data_type", "TEXT" },
+    { "start_value", "INTEGER" },
+    { "min_value", "INTEGER" },
+    { "max_value", "INTEGER" },
+    { "increment_by", "INTEGER" },
+    { "cycle", "BOOLEAN" },
+    { "cache_size", "INTEGER" },
+    { "last_value", "INTEGER" }, -- NULL until nextval or setval gave one
+    { "owned_by", "TEXT" }, -- table.column of OWNED BY
+  },
   available_extensions = {
     { "name", "TEXT" },
     { "default_version", "TEXT" },
@@ -64,6 +78,7 @@ M.NAMES = {
   "database_list",
   "extension_status",
   "extension_update_paths",
+  "sequence_list",
   "table_list",
 }
 
@@ -255,6 +270,24 @@ local function table_list(dbs)
   return rows
 end
 
+local function sequence_list(dbs)
+  local rows = {}
+  local seq = require("flatql.sequence")
+  local session = { dbs = dbs }
+  for _, sc in ipairs(databases(dbs)) do
+    if sc ~= "flatql" then
+      local a = dbs.by_attached[sc]
+      local u, inner = dbs:unit_of(sc)
+      local info = u.dirs and u.dirs[inner]
+      local dbname = (a and a.name) or (sc == "main" and "main") or (info and info.name or sc)
+      for _, r in ipairs(seq.list(session, sc, dbname)) do
+        rows[#rows + 1] = r
+      end
+    end
+  end
+  return rows
+end
+
 local function text_or_null(v)
   if v == nil or v == "" then
     return NULL
@@ -375,6 +408,8 @@ function M.rows(dbs, name)
     return available_extensions(dbs)
   elseif name == "extension_update_paths" then
     return extension_update_paths(dbs)
+  elseif name == "sequence_list" then
+    return sequence_list(dbs)
   end
   return table_list(dbs)
 end

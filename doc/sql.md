@@ -78,10 +78,17 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 TRUNCATE [TABLE] [ONLY] [db.]table [*], ... [RESTART IDENTITY | CONTINUE IDENTITY]
   [CASCADE | RESTRICT]
-COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX [db.]name IS 'text' | NULL
+COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX | SEQUENCE [db.]name IS 'text' | NULL
 COMMENT ON COLUMN [db.]table.column IS 'text' | NULL
 COMMENT ON TRIGGER [db.]name ON [db.]table IS 'text' | NULL
 COMMENT ON SERVER | FOREIGN DATA WRAPPER name IS 'text' | NULL
+
+CREATE [TEMP] SEQUENCE [IF NOT EXISTS] [db.]name [AS smallint | integer | bigint]
+  [INCREMENT [BY] n] [MINVALUE n | NO MINVALUE] [MAXVALUE n | NO MAXVALUE]
+  [START [WITH] n] [CACHE n] [[NO] CYCLE] [OWNED BY table.column | NONE]
+ALTER SEQUENCE [IF EXISTS] [db.]name [options as above] [RESTART [[WITH] n]]
+ALTER SEQUENCE [IF EXISTS] [db.]name RENAME TO new
+DROP SEQUENCE [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
 USE database
 CREATE DATABASE [IF NOT EXISTS] name
@@ -1167,7 +1174,8 @@ SELECT obj_description('orders'), col_description('orders', 'total');
 ```
 
 PostgreSQL's (`comment.c`): a comment on a table, a view, a foreign table, a column (of
-any of them), an index, a trigger, a server or a foreign-data wrapper. They are kept in
+any of them), an index, a trigger, a [sequence](#sequences), a server or a foreign-data
+wrapper. They are kept in
 [`flatql.comments`](metadata.md#stored-flatql), and read there or with `obj_description`
 and `col_description` ([Functions](functions.md#catalog-functions)).
 
@@ -1183,6 +1191,50 @@ and `col_description` ([Functions](functions.md#catalog-functions)).
   `column "c" of relation "t" does not exist`, `server "s" does not exist`.
 - Of PostgreSQL's other objects, those flatql has not (a schema, a function, a type, a
   constraint...) are a syntax error.
+
+### Sequences
+
+```sql
+CREATE SEQUENCE order_no START WITH 1000;
+CREATE TABLE orders (no INTEGER DEFAULT (nextval('order_no')), item TEXT);
+INSERT INTO orders (item) VALUES ('tea'), ('cake');   -- no 1000, 1001
+SELECT currval('order_no'), setval('order_no', 5000), nextval('order_no');
+-- 1001 | 5000 | 5001
+```
+
+PostgreSQL's (`sequence.c`), with its messages: a counter that hands out each value once.
+Read and set it with `nextval`, `currval`, `setval` and `lastval`
+([Functions](functions.md#sequence-functions)); list the sequences in
+[`flatql.sequence_list`](metadata.md#computed).
+
+- **Options**: `AS` is `smallint`, `integer` or `bigint` (the default), whose range is
+  flatql's integers', ±(2^53 − 1), not 64 bits. `INCREMENT` is 1 by default, and not 0.
+  The bounds are 1 and the type's largest for an increasing sequence, the type's smallest
+  and −1 for a decreasing one. `START` is the first bound by default. Past its last bound
+  a sequence is an error (`nextval: reached maximum value of sequence "s" (n)`), or with
+  `CYCLE` starts again at the other.
+- **Outside transactions**: a value `nextval` hands out is committed at once, and
+  `ROLLBACK` does not take it back, so a rolled back `INSERT` leaves a gap. `setval` is
+  committed at once too. So two connections, or two processes, never get the same value.
+  Each is a commit of one small file
+  ([Transactions](transactions-and-concurrency.md#sequences)).
+- **`CACHE n`** takes n values a commit; the connection hands them out, and those it did
+  not hand out when it closes are skipped. Another connection's values are then not in
+  order with its own.
+- **ALTER SEQUENCE** changes the definition in the transaction. Its options other than
+  `OWNED BY`, `RESTART` included, are undone by `ROLLBACK`, and so is what `nextval` and
+  `setval` did after them in the transaction (alter_sequence.sgml: PostgreSQL makes the
+  sequence a new file). After a committed change, every connection's `CACHE`d values are
+  dropped. `RESTART` starts again at `START`, or at `WITH n`.
+- **`OWNED BY table.column`** ties the sequence to a column of a table of its database:
+  `DROP TABLE` and `DROP COLUMN` drop it, renaming them renames the link.
+- **Names**: a sequence's name is a relation's, which no table, view or index may take
+  (`relation "s" already exists`). `nextval('s')` looks in `temp`, then the current
+  database; `'db.s'` names one, `'"S"'` keeps case as written. A table's name is `"t" is
+  not a sequence`.
+- **`TEMP`** sequences, and those of a `:memory:` database, keep their values in memory.
+- A column's `DEFAULT` that calls `nextval` is written in parentheses, as SQLite's
+  grammar wants a non-constant default.
 
 ### Foreign data (SQL/MED)
 

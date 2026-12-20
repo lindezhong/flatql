@@ -165,6 +165,29 @@ SELECT obj_description('notes'), col_description('notes', 2);
 -- to read | as written
 ```
 
+## Sequence functions
+
+PostgreSQL's (`sequence.c`), on a [sequence](sql.md#sequences) named by text: `'s'` (in
+`temp`, then the current database), `'db.s'`, `'"S"'` (case kept).
+
+| Function | Result |
+|---|---|
+| `nextval(name)` | the sequence's next value, committed at once: `ROLLBACK` does not take it back |
+| `currval(name)` | the value `nextval` last gave this connection of it (`currval of sequence "s" is not yet defined in this session` before one) |
+| `lastval()` | the value `nextval` last gave this connection, of any sequence |
+| `setval(name, n [, is_called])` | n; sets the sequence's value at once, the next `nextval` giving the one after n, or n itself when `is_called` is false |
+
+They are not deterministic, so an index's expression or a generated column cannot use
+them; a column's `DEFAULT (nextval('s'))` can.
+
+```sql
+CREATE SEQUENCE ticket START WITH 100 INCREMENT BY 10;
+SELECT nextval('ticket'), nextval('ticket'), currval('ticket');
+-- 100 | 110 | 110
+SELECT setval('ticket', 500, false), nextval('ticket');
+-- 500 | 500
+```
+
 ## Dates and times
 
 SQLite's date and time functions, ported from its `date.c` (3.55). A time value is text

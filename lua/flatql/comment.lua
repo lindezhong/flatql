@@ -89,6 +89,15 @@ local function trigger_comment(session, s, text)
   E.raise("ERROR", 'trigger "%s" for table "%s" does not exist', s.name, def.name)
 end
 
+-- A sequence's (sequence.lua): tbl_name its name.
+local function sequence_comment(session, s, text)
+  local seq = require("flatql.sequence")
+  local found = seq.find(session, s.schema, s.name)
+  writable(session, found.schema)
+  local name = tostring(found.row[seq.C.name])
+  return found.d.catalog:set_comment(found.sc, name, "sequence", nil, text)
+end
+
 -- A server's or a wrapper's, in the current database's unit (med.lua's objects).
 local function med_comment(session, s, text)
   local med = require("flatql.med")
@@ -126,6 +135,8 @@ function M.run(session, s)
     undo = trigger_comment(session, s, text)
   elseif ot == "server" or ot == "foreign data wrapper" then
     undo = med_comment(session, s, text)
+  elseif ot == "sequence" then
+    undo = sequence_comment(session, s, text)
   else
     undo = relation(session, s, text)
   end
@@ -136,7 +147,7 @@ end
 -- The catalogs obj_description takes (PostgreSQL's names of its system catalogs): which
 -- objects a name is looked for among.
 local CATALOGS = {
-  pg_class = { "table", "view", "foreign table", "index" },
+  pg_class = { "table", "view", "foreign table", "index", "sequence" },
   pg_trigger = { "trigger" },
   pg_foreign_server = { "server" },
   pg_foreign_data_wrapper = { "foreign data wrapper" },
@@ -204,6 +215,9 @@ function M.object(session, text, cat)
     local found = d.catalog:comment(sc, nil, ot, name)
     if found then
       return found
+    end
+    if kinds[1] == "table" and require("flatql.sequence").exists(session, sch, name) then
+      return d.catalog:comment(sc, name, "sequence")
     end
   end
   return nil

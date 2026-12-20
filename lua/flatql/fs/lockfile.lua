@@ -134,6 +134,35 @@ function M.new(prim)
     return true
   end
 
+  ---From EXCLUSIVE back to a level held before ("shared" or "reserved"; nil: none), as a
+  ---commit made inside a transaction leaves it (a sequence's nextval): fcntl turns the
+  ---write lock into a read lock at once; LockFileEx needs the range unlocked first, while
+  ---PENDING keeps another writer out.
+  function lm.downgrade(key, mode)
+    local st = files[key]
+    if not st or not st.exclusive then
+      return true
+    elseif not mode then
+      return lm.unlock(key)
+    end
+    if prim.windows then
+      prim.unlock(st.h, SHARED, SHARED_LEN)
+    end
+    local ok, err = prim.lock(st.h, false, SHARED, SHARED_LEN)
+    st.exclusive = nil
+    if not ok then
+      st.shared = nil
+      lm.unlock(key)
+      return nil, err or "busy", err and "io" or "busy"
+    end
+    st.shared = "s"
+    if mode == "shared" then
+      drop(st, "reserved", RESERVED, 1)
+    end
+    drop(st, "pending", PENDING, 1)
+    return true
+  end
+
   ---The levels held (for tests): a table of booleans.
   function lm.held(key)
     local st = files[key] or {}
