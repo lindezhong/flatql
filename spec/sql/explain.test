@@ -1,0 +1,278 @@
+# EXPLAIN QUERY PLAN: the lines id, parent, notused, detail (eqp.lua). SQLite numbers its
+# lines by their bytecode address, so the records are flatql's own; each detail where
+# flatql reads a table as SQLite does is SQLite's text (where.c, select.c), checked
+# against the golden sqlite3 by hand.
+
+statement ok
+CREATE TABLE t(id INTEGER PRIMARY KEY, a, b, c)
+
+statement ok
+CREATE INDEX tab ON t(a, b)
+
+statement ok
+CREATE TABLE u(x, y)
+
+statement ok
+CREATE UNIQUE INDEX ux ON u(x)
+
+statement ok
+CREATE TABLE w(k TEXT PRIMARY KEY, v) WITHOUT ROWID
+
+statement ok
+INSERT INTO t(a, b, c) VALUES (1, 2, 3), (4, 5, 6)
+
+statement ok
+INSERT INTO u VALUES (1, 1), (2, 2), (3, 3)
+
+# Nothing runs: no change, no error from what running would do.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN DELETE FROM t
+----
+1,0,0,'SCAN t'
+
+query
+SELECT count(*) FROM t
+----
+2
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t
+----
+1,0,0,'SCAN t'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t AS z WHERE id = 3
+----
+1,0,0,'SEARCH z USING INTEGER PRIMARY KEY (rowid=?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1 AND b > 2 AND b <= 9
+----
+1,0,0,'SEARCH t USING INDEX tab (a=? AND b>? AND b<?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t ORDER BY a, b
+----
+1,0,0,'SCAN t USING INDEX tab'
+
+# Rows of one a in tab's order of b, not the table's: sorted.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t ORDER BY a
+----
+1,0,0,'SCAN t'
+2,0,0,'USE TEMP B-TREE FOR ORDER BY'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM w WHERE k = 'x'
+----
+1,0,0,'SEARCH w USING INDEX flatql_autoindex_w_1 (k=?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t NOT INDEXED WHERE a = 1
+----
+1,0,0,'SCAN t'
+
+# Indexes that fit alike: the one giving the fewest rows is read, counted when the query
+# runs; the plan names each.
+statement ok
+CREATE INDEX tc ON t(c)
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1 AND c = 3
+----
+1,0,0,'SEARCH t USING INDEX tab (a=?) OR INDEX tc (c=?)'
+
+statement ok
+DROP INDEX tc
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT DISTINCT c FROM t
+----
+1,0,0,'SCAN t'
+2,0,0,'USE TEMP B-TREE FOR DISTINCT'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT c, count(*) FROM t GROUP BY c ORDER BY 2
+----
+1,0,0,'SCAN t'
+2,0,0,'USE TEMP B-TREE FOR GROUP BY'
+3,0,0,'USE TEMP B-TREE FOR ORDER BY'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT 1
+----
+1,0,0,'SCAN CONSTANT ROW'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN VALUES (1), (2), (3)
+----
+1,0,0,'SCAN 3-ROW VALUES CLAUSE'
+
+# Joins: in the order they run (the table of fewer rows first), each table by its index
+# or by a hash of its keys (SQLite's automatic index).
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t JOIN u ON u.x = t.c
+----
+1,0,0,'SCAN t'
+2,0,0,'SEARCH u USING INDEX ux (x=?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t, u WHERE t.c = u.y
+----
+1,0,0,'SCAN t'
+2,0,0,'SEARCH u USING AUTOMATIC INDEX (y=?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t LEFT JOIN u ON u.x = t.c
+----
+1,0,0,'SCAN t'
+2,0,0,'SEARCH u USING INDEX ux (x=?) LEFT-JOIN'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t, json_each('[1]')
+----
+1,0,0,'SCAN json_each VIRTUAL TABLE'
+2,0,0,'SCAN t'
+
+# Subqueries: under their line, numbered; the tables' lines first.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t WHERE c IN (SELECT y FROM u)
+----
+1,0,0,'SCAN t'
+2,0,0,'LIST SUBQUERY 1'
+3,2,0,'SCAN u'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.y = t.c)
+----
+1,0,0,'SCAN t'
+2,0,0,'CORRELATED SCALAR SUBQUERY 1'
+3,2,0,'SCAN u'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT (a, b) = (SELECT x, y FROM u WHERE x = t.c) FROM t
+----
+1,0,0,'SCAN t'
+2,0,0,'CORRELATED SCALAR SUBQUERY 1'
+3,2,0,'SEARCH u USING INDEX ux (x=?)'
+
+# A query planned again for an aggregate of its columns in a subquery: one plan.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT c, (SELECT count(t.a) FROM u) FROM t
+----
+1,0,0,'SCAN t'
+2,0,0,'CORRELATED SCALAR SUBQUERY 1'
+3,2,0,'SCAN u'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM t UNION ALL SELECT * FROM t EXCEPT SELECT * FROM t
+----
+1,0,0,'COMPOUND QUERY'
+2,1,0,'LEFT-MOST SUBQUERY'
+3,2,0,'SCAN t'
+4,1,0,'UNION ALL'
+5,4,0,'SCAN t'
+6,1,0,'EXCEPT USING TEMP B-TREE'
+7,6,0,'SCAN t'
+
+# FROM terms: their rows made first (MATERIALIZE), a recursive CTE's in two parts.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN WITH r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r
+----
+1,0,0,'MATERIALIZE r'
+2,1,0,'SETUP'
+3,2,0,'SCAN CONSTANT ROW'
+4,1,0,'RECURSIVE STEP'
+5,4,0,'SCAN r'
+6,0,0,'SCAN r'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM (SELECT a, count(*) FROM t GROUP BY a) AS s
+----
+1,0,0,'MATERIALIZE s'
+2,1,0,'SCAN t'
+3,1,0,'USE TEMP B-TREE FOR GROUP BY'
+4,0,0,'SCAN s'
+
+statement ok
+CREATE VIEW v AS SELECT a FROM t WHERE a > 2
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN SELECT * FROM v
+----
+1,0,0,'MATERIALIZE v'
+2,1,0,'SEARCH t USING INDEX tab (a>?)'
+3,0,0,'SCAN v'
+
+# INSERT, UPDATE, DELETE: how they find their rows; an INSERT of VALUES has no lines.
+onlyif flatql
+query
+EXPLAIN QUERY PLAN UPDATE t SET b = (SELECT max(x) FROM u) WHERE id = 3
+----
+1,0,0,'SEARCH t USING INTEGER PRIMARY KEY (rowid=?)'
+2,0,0,'SCALAR SUBQUERY 1'
+3,2,0,'SCAN u USING INDEX ux'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN DELETE FROM t WHERE a = 1
+----
+1,0,0,'SEARCH t USING INDEX tab (a=?)'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN INSERT INTO t(c) SELECT y FROM u
+----
+1,0,0,'SCAN u'
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN INSERT INTO t(c) VALUES (1)
+----
+
+onlyif flatql
+query
+EXPLAIN QUERY PLAN CREATE TABLE z(a)
+----
+
+statement error
+EXPLAIN QUERY PLAN SELECT * FROM nosuch
+----
+no such table: nosuch
+
+statement error
+EXPLAIN QUERY PLAN EXPLAIN QUERY PLAN SELECT 1
+----
+near "EXPLAIN": syntax error
+
+# SQLite's program: flatql has none.
+onlyif flatql
+statement error
+EXPLAIN SELECT 1
+----
+EXPLAIN without QUERY PLAN is not supported

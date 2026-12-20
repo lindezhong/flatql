@@ -130,6 +130,18 @@
 (analyze)
 -- ANALYZE main.t
 (analyze main.t)
+-- EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1
+(explain-query-plan
+  (select
+    (*)
+    (from t)
+    (where (= (col a) 1))))
+-- EXPLAIN QUERY PLAN WITH c AS (SELECT 1) DELETE FROM t WHERE a IN c
+(explain-query-plan
+  (delete t
+    (with
+      (c (select (column 1))))
+    (where (in (col a) c))))
 -- CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID
 (create-table t without-rowid
   (column a type=INTEGER)

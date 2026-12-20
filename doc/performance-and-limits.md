@@ -135,6 +135,10 @@ The `#index` and `#sql3b` benchmarks, in `:memory:` unless a file is named, on L
   (each counts them, a hash index in one step, an ordered one by a binary search):
   above, `g`'s 10 rows, not `k`'s half of the table, whichever index was made first.
   No statistics are kept, so `ANALYZE` has nothing to do.
+- `EXPLAIN QUERY PLAN` (or `.eqp on` in the command line) shows whether a query reads
+  an index (`SEARCH t USING INDEX i (a=?)`) or every row (`SCAN t`), and what it sorts
+  (`USE TEMP B-TREE`): a `SCAN` of a large table where a `WHERE` term is selective is the
+  place for an index ([what each line means](sql.md#explain-query-plan)).
 - `ALTER TABLE` and `VACUUM` write every line of the file: the cost of a file's first
   write (its concrete syntax tree), the lines edited or made anew, and the commit.
 

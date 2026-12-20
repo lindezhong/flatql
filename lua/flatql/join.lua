@@ -160,7 +160,7 @@ end
 
 -- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
 -- (planner.lookup's rule; none NOT INDEXED, only that one INDEXED BY).
-local function index_rows(sc, terms)
+local function index_rows(sc, terms, only_index)
   local store = sc.store
   if #store.idx == 0 or sc.not_indexed then
     return nil
@@ -184,6 +184,9 @@ local function index_rows(sc, terms)
             and ix.cols[1] == l.cid
             and ix.keyfns[1] == keyfn
           then
+            if only_index then
+              return ix -- which index (EXPLAIN QUERY PLAN)
+            end
             local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
             if v == NULL then
               return {}
@@ -337,7 +340,8 @@ end
 ---@param cx table the SELECT's context (scopes with offsets, aliases)
 ---@param where table? WHERE's expression
 ---@param using table[][] from M.prepare
----@return fun(): table[]
+---@return fun(): table[] run
+---@return fun(): table[] describe how each table is read, in the order joined (EXPLAIN)
 function M.plan(cx, where, using)
   local scopes, session = cx.scopes, cx.session
   local n = #scopes
@@ -535,6 +539,29 @@ function M.plan(cx, where, using)
         end
       end
       return found
+    end
+
+    -- EXPLAIN QUERY PLAN: how each table is read (planner select_once writes the lines):
+    -- j, and ix (an index probed, by the first table's own terms or the key) or auto (the
+    -- hash of the keys, SQLite's automatic index: "a=? AND b=?").
+    local info = {}
+    for p = 1, n do
+      local st, j = steps[p], order[p]
+      local sc = scopes[j]
+      local d = { j = j }
+      if p == 1 then
+        d.ix = index_rows(sc, st.pre, true)
+      elseif key_index(st, sc) then
+        d.ix = key_index(st, sc)
+      elseif #st.keys > 0 then
+        local names = {}
+        for i, k in ipairs(st.keys) do
+          local c = k.rx and sc.def.columns[k.rx.cid]
+          names[i] = (c and c.name or "<expr>") .. "=?"
+        end
+        d.auto = table.concat(names, " AND ")
+      end
+      info[p] = d
     end
 
     return function()
@@ -741,19 +768,25 @@ function M.plan(cx, where, using)
         rows = kept
       end
       return rows
-    end
+    end,
+      info
   end
 
-  local plans = {}
-  return function()
+  local plans, infos = {}, {}
+  local function planned()
     local order = join_order(scopes, terms, outer)
     local key = table.concat(order, ",")
     local run = plans[key]
     if not run then
-      run = build(order)
+      run, infos[key] = build(order)
       plans[key] = run
     end
-    return run()
+    return run, infos[key]
+  end
+  return function()
+    return (planned())()
+  end, function()
+    return select(2, planned())
   end
 end
 

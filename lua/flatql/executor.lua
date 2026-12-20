@@ -13,6 +13,7 @@ local databases = require("flatql.databases")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
+local eqp = require("flatql.eqp")
 local fkey = require("flatql.fkey")
 
 local NULL = T.NULL
@@ -1041,7 +1042,7 @@ end
 -- write; which one is arbitrary in SQLite); with LIMIT, GROUP BY pos makes one of each
 -- (that query's bare columns). Gives the rows in the table's order and, with FROM, a map
 -- from each to its SELECT row.
-local function picked(session, s, def, st, schema, param)
+local function picked_plan(session, s, def, st, schema, param)
   if s.order_by and not s.limit then
     E.raise("ERROR", "ORDER BY without LIMIT on %s", s.kind:upper())
   end
@@ -1111,6 +1112,12 @@ local function picked(session, s, def, st, schema, param)
       E.raise("ERROR", "target object/alias may not appear in FROM clause: %s", s.alias or def.name)
     end
   end
+  return plan
+end
+
+local function picked(session, s, def, st, schema, param)
+  local plan = picked_plan(session, s, def, st, schema, param)
+  local rowid = def.rowid
   local by_pos = {}
   for _, r in ipairs(plan.run()) do
     by_pos[r[1]] = r
@@ -1392,6 +1399,72 @@ fkey.apply = function(session, l, rows, vals)
     replace_triggers(session, w, trigs, def)
   end
   counted(session, each_row(w, rows, update_values, nil, nil))
+end
+
+-- EXPLAIN QUERY PLAN of an UPDATE or a DELETE: how its WHERE reads the table (selected,
+-- or picked's SELECT), then its SET's subqueries; nothing written.
+local function explain_write(session, s, param)
+  local schema, def, st = session.dbs:find(s.schema, s.table)
+  if def.view then
+    eqp.add(session, "SCAN " .. (s.alias or def.name), s, "scan")
+    return
+  end
+  local cx
+  if s.from or s.limit or s.order_by then
+    picked_plan(session, s, def, st, schema, param)
+    cx =
+      planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+  else
+    local line = eqp.add(session, "", s, "scan") --[[@as table]]
+    cx =
+      planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
+    cx.clause = "where"
+    if s.where then
+      planner.compile(s.where, cx)
+    end
+    local _, _, desc = planner.access_plan(s.where, cx, st, {
+      indexed_by = s.indexed_by and planner.indexed_by(st, s.indexed_by),
+      not_indexed = s.not_indexed,
+    })
+    line.detail = planner.access_detail(s.alias or def.name, def, desc)
+  end
+  if s.set and not s.from then
+    cx.clause = "set"
+    for _, a in ipairs(s.set) do
+      planner.compile(a.expr, cx)
+    end
+  end
+end
+
+-- EXPLAIN QUERY PLAN statement: the lines its planning notes (eqp.lua), the statement not
+-- run. An INSERT's are its SELECT's; a statement planned no other way has none.
+local function run_explain(session, s, param)
+  local st = s.stmt
+  local k = st.kind
+  local function plan()
+    if k == "select" then
+      planner.select(session, st, param)
+    elseif k == "insert" then
+      if st.select then
+        planner.select(session, st.select, param)
+      end
+    elseif k == "update" or k == "delete" then
+      explain_write(session, st, param)
+    end
+  end
+  local q = eqp.new()
+  session.eqp = q
+  local ok, err = pcall(function()
+    if st.ctes and k ~= "select" then
+      return planner.with_ctes(session, st.ctes, nil, plan)
+    end
+    return plan()
+  end)
+  session.eqp = nil
+  if not ok then
+    error(err, 0)
+  end
+  return eqp.result(q)
 end
 
 local function run_delete(session, s, param)
@@ -2660,6 +2733,8 @@ function M.run(session, s, param, cache)
       return { changes = require("flatql.declare").alter(session, s) }
     elseif k == "restore_backup" then
       return { changes = require("flatql.backup").restore(session, s) }
+    elseif k == "explain" then
+      return run_explain(session, s, param)
     elseif k == "load" then
       -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
       dbs.realm:enable(s.name, "session")

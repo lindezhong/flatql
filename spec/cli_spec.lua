@@ -204,6 +204,21 @@ describe("cli", function()
           ".tables",
         }, "\n"),
       },
+      {
+        args = { dir },
+        input = table.concat({
+          "CREATE TABLE p (id INTEGER PRIMARY KEY, a); CREATE INDEX pa ON p (a);",
+          "EXPLAIN QUERY PLAN SELECT * FROM p WHERE a = 1 ORDER BY id DESC;",
+          ".mode json",
+          "EXPLAIN QUERY PLAN SELECT a, (SELECT count(*) FROM p AS q WHERE q.a = p.a) FROM p"
+            .. " UNION SELECT 1, 2;",
+          ".eqp on",
+          "INSERT INTO p (a) VALUES (7);",
+          "SELECT * FROM p WHERE id = 1;",
+          ".eqp off",
+          "SELECT count(*) AS n FROM p;",
+        }, "\n"),
+      },
     })
     assert.are.equal("2\r\n", read(dir .. "/out.txt"))
   end)

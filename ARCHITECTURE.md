@@ -82,6 +82,7 @@ unless the [Status](#status) table says so.
 | An aggregate of an outer query's columns, that query's (`agg_home`, `outer_aggregate`; `select_core` plans again) | 0.9.0 | done |
 | Of indexes that fit alike, the one with the fewest rows for the run's values (`fit_count`, the index types' `count`); `ANALYZE`, `PRAGMA optimize` check their name | 0.9.0 | done |
 | `WITHOUT ROWID` (`flatql.tables`' `without_rowid`; no rowid alias, the key NOT NULL as declared); SQLite's table options separated by commas, `unknown table option` | 0.9.0 | done |
+| `EXPLAIN QUERY PLAN` (`eqp.lua`: lines noted while planning, the statement not run; `join.plan`'s `describe`); the CLI's tree and `.eqp` | 0.9.0 | done |
 
 ## Overview
 
@@ -287,6 +288,14 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   plan is made once per node (`sub_plan`), and its first item runs it, the others reading
   that row. An aggregate with `ORDER BY` in its arguments keeps each
   row's arguments in its group and steps them, sorted, when the group ends.
+- `EXPLAIN QUERY PLAN` (`eqp.lua`) plans the statement with a recorder in
+  `session.eqp` (nil otherwise: each hook is one test) and runs nothing. Each line is
+  noted where the decision is made: a FROM term's `MATERIALIZE` around its planning, a
+  subquery's line around its plan (`planned_sub`), a compound's parts, and a query's table
+  lines once `access_plan` (its third result) or `join.plan`'s `describe` (the order and
+  how each table is read, computed now as a run would) has decided, put before the lines
+  its WHERE's subqueries noted. An expression compiled twice notes its line once (keyed
+  by parent, node and tag); `select_core` drops what a try planned again had noted.
 - Constant expressions are computed once at compile time (`fold`), keeping their affinity
   and collation (`CAST('5' AS TEXT) = 5` compares text).
 - Joins (`join.lua`): FROM is a list as SQLite's SrcList, joined one table at a time,
@@ -1174,6 +1183,7 @@ lua/flatql/
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
   trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
+  eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

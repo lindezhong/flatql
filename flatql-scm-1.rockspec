@@ -62,6 +62,7 @@ build = {
     ["flatql.databases"] = "lua/flatql/databases.lua",
     ["flatql.date"] = "lua/flatql/date.lua",
     ["flatql.declare"] = "lua/flatql/declare.lua",
+    ["flatql.eqp"] = "lua/flatql/eqp.lua",
     ["flatql.error"] = "lua/flatql/error.lua",
     ["flatql.executor"] = "lua/flatql/executor.lua",
     ["flatql.extension"] = "lua/flatql/extension.lua",

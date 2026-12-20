@@ -90,6 +90,7 @@ that names only it: `.tab` is `.tables`.
 | `.restore ID ?DB?` | restore the backup ID of an extension's upgrade (`flatql.backups`; [Extensions](extensions.md#backups)) |
 | `.timeout MS` | wait up to MS milliseconds for another process's commit ([busy_timeout](transactions-and-concurrency.md#waiting-busy_timeout)) |
 | `.timer on\|off` | the CPU time of each statement |
+| `.eqp on\|off` | the [plan](sql.md#explain-query-plan) of each statement before its result, as `EXPLAIN QUERY PLAN` draws it |
 | `.print TEXT` | print TEXT |
 | `.show` | the current settings |
 | `.help` | the list of commands |

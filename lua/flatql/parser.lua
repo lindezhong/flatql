@@ -125,7 +125,7 @@ do
 end
 
 -- Statements recognized and refused, by the keyword that starts them.
-local UNSUPPORTED_STATEMENTS = { EXPLAIN = "EXPLAIN" }
+local UNSUPPORTED_STATEMENTS = { EXPLAIN = "EXPLAIN without QUERY PLAN" }
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
@@ -2543,11 +2543,18 @@ function M.parse(sql, file)
     return s
   end
 
-  local function parse_statement()
+  local function parse_statement(explained)
     local t = peek()
     if t.type == "keyword" then
       local kw = t.value
-      if kw == "WITH" then
+      if kw == "EXPLAIN" and explained then
+        syntax(t)
+      elseif kw == "EXPLAIN" and is_kw("QUERY", 1) then
+        -- EXPLAIN QUERY PLAN statement (parse.y ecmd ::= explain cmdx): its plan, not run.
+        i = i + 2
+        expect_kw("PLAN")
+        return { kind = "explain", stmt = parse_statement(true) }
+      elseif kw == "WITH" then
         -- A statement's WITH: before SELECT, INSERT, UPDATE or DELETE (parse.y cmd).
         local with = with_clause()
         local u = peek()
@@ -2946,6 +2953,9 @@ end
 ---@param s table
 ---@return string
 function M.dump(s)
+  if s.kind == "explain" then
+    return "(explain-query-plan\n  " .. M.dump(s.stmt):gsub("\n", "\n  ") .. ")"
+  end
   local lines = {}
   local function add(fmt, ...)
     lines[#lines + 1] = "  " .. fmt:format(...)

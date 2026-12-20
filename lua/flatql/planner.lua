@@ -10,6 +10,7 @@
 local M = {}
 
 local E = require("flatql.error")
+local eqp = require("flatql.eqp")
 local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
 local pattern = require("flatql.pattern")
@@ -665,6 +666,26 @@ local function for_row(cx, get)
   end
 end
 
+-- A subquery planned under its line of EXPLAIN QUERY PLAN: "[CORRELATED ]<word> n"
+-- (SQLite's SCALAR SUBQUERY, LIST SUBQUERY), noted once for its node.
+local function planned_sub(cx, node, sel, word)
+  local session = cx.session
+  local line = session.eqp and eqp.add(session, word, node, "subquery")
+  if line and not line.n then
+    line.n = eqp.next_subquery(session)
+  end
+  eqp.push(session, line)
+  local ok, plan = pcall(M.select, session, sel, cx.param, cx)
+  eqp.pop(session, line)
+  if not ok then
+    error(plan, 0)
+  end
+  if line then
+    line.detail = (plan.correlated and "CORRELATED " or "") .. word .. " " .. line.n
+  end
+  return plan
+end
+
 -- A subquery's plan. is_row plans it to count its columns and leaves the plan for the
 -- compile that follows, which takes it (take: true): a later compile of the node, in
 -- another place (join.lua compile_bare), plans it again.
@@ -677,7 +698,7 @@ local function sub_plan(e, cx, take)
     end
     return plan
   end
-  plan = M.select(cx.session, e.select, cx.param, cx)
+  plan = planned_sub(cx, e, e.select, "SCALAR SUBQUERY")
   if not take then
     cx.sub_plans = plans or {}
     cx.sub_plans[e] = plan
@@ -1654,7 +1675,7 @@ local function select_column(e, cx)
   cx.row_subqueries = cx.row_subqueries or {}
   local sq = cx.row_subqueries[e.sub]
   if not sq then
-    local plan = M.select(cx.session, e.sub.select, cx.param, cx)
+    local plan = planned_sub(cx, e.sub, e.sub.select, "SCALAR SUBQUERY")
     if #plan.names ~= e.size then
       E.raise("ERROR", "%d columns assigned %d values", e.size, #plan.names)
     end
@@ -1685,7 +1706,7 @@ end
 
 -- EXISTS (SELECT ...): 1 when it has a row, else 0.
 function exists(e, cx)
-  local plan = M.select(cx.session, e.select, cx.param, cx)
+  local plan = planned_sub(cx, e, e.select, "SCALAR SUBQUERY")
   local get = for_row(cx, rows_of(cx, plan, 1))
   return {
     f = function(row)
@@ -1704,7 +1725,7 @@ local function quantified(e, cx)
   if e.op == "=" and not e.all or e.op == "!=" and e.all then
     return in_select({ expr = e.left, select = e.select, negated = e.all }, cx)
   end
-  local plan = M.select(cx.session, e.select, cx.param, cx)
+  local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
   local lhs = vector_items(e.left, cx) or { compile(e.left, cx) }
   local n = #lhs
   if #plan.names ~= n then
@@ -1767,7 +1788,7 @@ function in_select(e, cx)
       columns = { { star = true } },
       from = { { schema = e.table.schema, name = e.table.name, ntok = e.table.ntok } },
     }
-  local plan = M.select(cx.session, sel, cx.param, cx)
+  local plan = planned_sub(cx, e, sel, "LIST SUBQUERY")
   local lhs = vector_items(e.expr, cx) or { compile(e.expr, cx) }
   local n = #lhs
   if #plan.names ~= n then
@@ -2972,6 +2993,62 @@ local function fit_rows(f, st, ordered, backward)
   index.table_order(st, out)
   return out
 end
+-- EXPLAIN QUERY PLAN's text of an index a fit reads (where.c explainIndexRange): its
+-- terms compared, `=` then `>` or `<` (whatever the operator); an INTEGER PRIMARY KEY's as
+-- rowid.
+local function fit_text(f, def)
+  local ix = f.ix
+  local ipk = def.rowid and ix.origin == "pk" and #ix.cols == 1 and ix.cols[1] == def.rowid
+  local function term(n)
+    local cid = ix.cols[n]
+    if ipk then
+      return "rowid"
+    end
+    local c = type(cid) == "number" and def.columns[cid]
+    return c and c.name or "<expr>"
+  end
+  local parts = {}
+  if f.op then
+    parts[1] = term(1) .. " " .. f.op.op .. " ?"
+  end
+  for n = 1, #f.eqs do
+    parts[#parts + 1] = term(n) .. "=?"
+  end
+  if f.lo then
+    parts[#parts + 1] = term(#f.eqs + 1) .. ">?"
+  end
+  if f.hi then
+    parts[#parts + 1] = term(#f.eqs + 1) .. "<?"
+  end
+  local what = ipk and "INTEGER PRIMARY KEY" or ("INDEX " .. ix.name)
+  if #parts == 0 then
+    return what
+  end
+  return what .. " (" .. table.concat(parts, " AND ") .. ")"
+end
+
+---EXPLAIN QUERY PLAN's line of a table read (where.c sqlite3WhereExplainOneScan): SCAN,
+---SCAN ... USING INDEX (its order, all rows), SEARCH ... USING INDEX (its keys); fits
+---counted when the query runs (access_plan) joined by OR.
+---@param name string the table's name in the query (its alias)
+---@param def table
+---@param desc table? access_plan's third result
+---@return string
+function M.access_detail(name, def, desc)
+  if not desc then
+    return "SCAN " .. name
+  end
+  local f = desc.fits[1]
+  if #desc.fits == 1 and not f.op and #f.eqs == 0 and not f.lo and not f.hi then
+    return "SCAN " .. name .. " USING " .. fit_text(f, def)
+  end
+  local t = {}
+  for i, g in ipairs(desc.fits) do
+    t[i] = fit_text(g, def)
+  end
+  return "SEARCH " .. name .. " USING " .. table.concat(t, " OR ")
+end
+
 ---How a statement reads a table's rows (design 14.4): through an index when WHERE's
 ---conjuncts compare its leading terms with values that read no column of this query
 ---(constants, parameters, an outer query's columns): `=`, `IS`, `IN (...)` on leading
@@ -2983,9 +3060,11 @@ end
 ---coll }; when an ordered index gives that order (after its equal terms), its rows come
 ---so and `ordered` is true. opts.indexed_by: the only index allowed (INDEXED BY);
 ---opts.not_indexed: none. Planned once; the function gives the rows when it runs: a
----list in the table's order, or (ordered) an iterator. nil: a scan.
+---list in the table's order, or (ordered) an iterator. nil: a scan. desc: what it reads,
+---{ fits } (M.access_detail).
 ---@return (fun(): (table[]|fun(): table?))? get
 ---@return boolean? ordered
+---@return table? desc
 function M.access_plan(where, cx, store, opts)
   opts = opts or {}
   local forced = opts.indexed_by
@@ -3060,7 +3139,8 @@ function M.access_plan(where, cx, store, opts)
       -- An ordered fit: never nil (a hash index gives no order).
       return fit_rows(by, store, true, backward) --[[@as fun(): table?]]
     end,
-      true
+      true,
+      { fits = { by } }
   elseif opts.only_order then
     return nil
   elseif best and #tied > 1 then
@@ -3077,12 +3157,14 @@ function M.access_plan(where, cx, store, opts)
       end
       return fit_rows(pick, store) or store.rows --[[@as table[] ]]
     end,
-      false
+      false,
+      { fits = tied }
   elseif best then
     return function()
       return fit_rows(best, store) or store.rows --[[@as table[] ]]
     end,
-      false
+      false,
+      { fits = { best } }
   end
   return nil
 end
@@ -3743,10 +3825,22 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   for k, f in ipairs(s.from or {}) do
     local schema, def, store
     local wrapped -- a table with AS alias (columns), read as (SELECT * FROM table)
+    -- EXPLAIN QUERY PLAN: the query of a FROM term materialized (its rows made first).
+    local function materialized(name, fn, ...)
+      local line = session.eqp and eqp.add(session, "MATERIALIZE " .. name, f, "materialize")
+      eqp.push(session, line)
+      local ok, a, b = pcall(fn, ...)
+      eqp.pop(session, line)
+      if not ok then
+        error(a, 0)
+      end
+      return a, b
+    end
     local function subquery_term(sel)
       -- A subquery in FROM: its rows when the statement runs (it sees the queries outside
       -- this one, not this one's tables).
-      local plan = M.select(session, sel, param, outer)
+      local name = f.alias or ("(subquery-" .. k .. ")")
+      local plan = materialized(name, M.select, session, sel, param, outer)
       local names = column_list(f.columns, #plan.names, f.alias)
       def = subquery_def(plan, f.alias, k, names, sel.quals)
       store = { idx = {}, rows = {} }
@@ -3777,7 +3871,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
         store = cte.rec_store
       elseif cte then
-        local plan = cte_plan(session, cte, param)
+        local plan = cte.plan and cte_plan(session, cte, param)
+          or materialized(cte.name, cte_plan, session, cte, param)
         local names = over(column_list(f.columns, #plan.names, f.alias), cte.ast.columns)
         def = subquery_def(plan, f.alias or cte.name, k, names)
         store = { idx = {}, rows = {} }
@@ -3793,7 +3888,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
         if def.view then
           -- Its query, as a subquery (it sees no query around it).
-          local plan, names = view_plan(session, schema, def, param)
+          local plan, names = materialized(def.name, view_plan, session, schema, def, param)
           names = over(column_list(f.columns, #plan.names, f.alias), names)
           def = subquery_def(plan, f.alias or def.name, k, names)
           store = { idx = {}, rows = {} }
@@ -3843,6 +3938,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     ncols = ncols + #def.columns
   end
   local scope = scopes[1]
+  -- EXPLAIN QUERY PLAN: the tables' lines go here, before the subqueries' of WHERE and
+  -- the result (where.c notes the loops first), once the access paths are known.
+  local eqp_at = eqp.position(session)
   local joins = #scopes > 1 and require("flatql.join")
   local using = joins and joins.prepare(scopes)
   local swhere = s.where
@@ -3973,9 +4071,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   cx.gsets = s.group_by and { active = s.grouping_sets ~= nil, asts = {}, xs = {}, col_term = {} }
     or nil
   cx.clause = "where"
-  local where, joined
+  local where, joined, describe_join
   if joins then
-    joined = joins.plan(cx, swhere, using --[[@as table[][] ]])
+    joined, describe_join = joins.plan(cx, swhere, using --[[@as table[][] ]])
   else
     where = swhere and compile(swhere, cx)
   end
@@ -4098,11 +4196,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   end
   local limits = limits_of(s, M.context(session, nil, param), whole)
   local ties = whole and s.with_ties or false
-  local lookup, by_index, minmax
+  local lookup, by_index, minmax, access
   if scope and not joined and #subs == 0 then
     -- WITH TIES compares the rows after the last with it: it keeps its sort keys.
     local sortable = not is_agg and #W.fns == 0 and not s.distinct and not ties
-    lookup, by_index = M.access_plan(swhere, cx, scope.store, {
+    lookup, by_index, access = M.access_plan(swhere, cx, scope.store, {
       order = sortable and order_by or nil,
       indexed_by = scope.indexed_by,
       not_indexed = scope.not_indexed,
@@ -4125,13 +4223,14 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       and not slot.order
     then
       local arg = slot.args[1]
-      local first = M.access_plan(swhere, cx, scope.store, {
+      local first, _, first_access = M.access_plan(swhere, cx, scope.store, {
         order = { { x = arg, ast = slot.ast, coll = arg.coll, desc = slot.d.name == "max" } },
         indexed_by = scope.indexed_by,
         not_indexed = scope.not_indexed,
         only_order = true,
       })
       if first then
+        access = first_access
         local af = arg.f
         minmax = function()
           for row in first() do
@@ -4142,6 +4241,50 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           return nil
         end
       end
+    end
+  end
+
+  if session.eqp then
+    -- EXPLAIN QUERY PLAN: each table read, in the order it is joined, then what is sorted.
+    local place = eqp_at + 1
+    local function put(detail, node)
+      eqp.add(session, detail, node, "scan", place)
+      place = place + 1
+    end
+    local function name_of(sc)
+      return sc.alias or sc.def.name or ("(subquery-" .. sc.index .. ")")
+    end
+    if not scope then
+      put("SCAN CONSTANT ROW", s)
+    elseif joined and describe_join then
+      for _, step in ipairs(describe_join()) do
+        local sc = scopes[step.j]
+        local name, detail = name_of(sc), "SCAN " .. name_of(sc)
+        if sc.def.tvf then
+          detail = "SCAN " .. name .. " VIRTUAL TABLE"
+        elseif step.ix then
+          detail = M.access_detail(name, sc.def, { fits = { { ix = step.ix, eqs = { true } } } })
+        elseif step.auto then
+          detail = "SEARCH " .. name .. " USING AUTOMATIC INDEX (" .. step.auto .. ")"
+        end
+        put(detail .. (sc.left and " LEFT-JOIN" or ""), sc.from)
+      end
+    elseif scope.def.tvf then
+      put("SCAN " .. name_of(scope) .. " VIRTUAL TABLE", scope.from)
+    else
+      put(
+        M.access_detail(name_of(scope), scope.def, (lookup or minmax) and access or nil),
+        scope.from
+      )
+    end
+    if s.group_by then
+      eqp.add(session, "USE TEMP B-TREE FOR GROUP BY", s, "group")
+    end
+    if s.distinct then
+      eqp.add(session, "USE TEMP B-TREE FOR DISTINCT", s, "distinct")
+    end
+    if #terms > 0 then
+      eqp.add(session, "USE TEMP B-TREE FOR ORDER BY", s, "order")
     end
   end
 
@@ -4521,11 +4664,13 @@ end
 -- own (outer_aggregate's signal names the query by its context).
 local function select_core(session, s, param, outer, whole)
   local oaggs, at = nil, {}
+  local mark = eqp.mark(session)
   while true do
     local ok, plan = pcall(select_once, session, s, param, outer, whole, oaggs, at)
     if ok then
       return plan
     end
+    eqp.truncate(session, mark)
     local sig = plan
     if type(sig) ~= "table" or not sig.outer_agg or sig.level ~= at.cx then
       error(plan, 0)
@@ -4544,6 +4689,15 @@ end
 local function values_core(session, s, param, outer)
   local cx = M.context(session, nil, param)
   cx.outer = outer
+  if session.eqp then
+    local n = #s.values
+    eqp.add(
+      session,
+      n == 1 and "SCAN CONSTANT ROW" or ("SCAN " .. n .. "-ROW VALUES CLAUSE"),
+      s,
+      "scan"
+    )
+  end
   local rows, selects = {}, {}
   for r, list in ipairs(s.values) do
     rows[r] = {}
@@ -4670,7 +4824,29 @@ local function compound(session, s, param, outer, rec)
     end
     return select_core(session, c, param, outer, false)
   end
+  -- EXPLAIN QUERY PLAN: a compound's parts under their operators (select.c
+  -- multiSelect's ExplainQueryPlan), a recursive one's under SETUP and RECURSIVE STEP.
+  local multi = #selects > 1 and session.eqp ~= nil
+  local compound_line = multi
+    and not first_rec
+    and eqp.add(session, "COMPOUND QUERY", s, "compound")
+  eqp.push(session, compound_line or nil)
+  local function part_line(k)
+    if not multi then
+      return nil
+    elseif first_rec then
+      local word = k < first_rec and "SETUP" or "RECURSIVE STEP"
+      return eqp.add(session, word, s, word)
+    elseif k == 1 then
+      return eqp.add(session, "LEFT-MOST SUBQUERY", selects[k], "part")
+    end
+    local op = ops[k]
+    local word = op == "union all" and "UNION ALL" or (op:upper() .. " USING TEMP B-TREE")
+    return eqp.add(session, word, selects[k], "part")
+  end
   for k, c in ipairs(selects) do
+    local part = part_line(k)
+    eqp.push(session, part)
     if k == first_rec then
       -- The recursive table: the setup's columns (the CTE's names for them).
       local names = rec.ast.columns
@@ -4712,6 +4888,7 @@ local function compound(session, s, param, outer, rec)
     else
       cores[k] = core(c)
     end
+    eqp.pop(session, part)
     -- The CTE's columns against its first SELECT's, before the SELECTs' against each other
     -- (select.c resolveFromTermToCte checks it when it expands the CTE).
     local names = k == 1 and rec and rec.ast.columns
@@ -4719,6 +4896,7 @@ local function compound(session, s, param, outer, rec)
       E.raise("ERROR", "table %s has %d values for %d columns", rec.name, #cores[1].names, #names)
     end
   end
+  eqp.pop(session, compound_line or nil)
   local n = #cores[1].names
   for k = 2, #cores do
     if #cores[k].names ~= n then

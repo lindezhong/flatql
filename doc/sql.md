@@ -366,6 +366,52 @@ without `ORDER BY` gives its rows in the table's order where SQLite gives the in
 backward, reverses them. A `LIMIT` without `ORDER BY` on `UPDATE` / `DELETE` takes the
 first rows in the table's order.
 
+### EXPLAIN QUERY PLAN
+
+`EXPLAIN QUERY PLAN statement` plans the statement without running it, and gives what the
+plan does, as SQLite does: rows of `id`, `parent` (the `id` of the line it is part of, `0`
+at the top), `notused` (always `0`) and `detail`. The [command
+line](command-line.md#dot-commands) draws them as a tree, as SQLite's does (`.eqp on`
+shows each statement's before its result):
+
+```
+flatql> EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1 AND c IN (SELECT y FROM u) ORDER BY b;
+QUERY PLAN
+|--SEARCH t USING INDEX ta (a=?)
+|--LIST SUBQUERY 1
+|  `--SCAN u
+`--USE TEMP B-TREE FOR ORDER BY
+```
+
+| `detail` | |
+|---|---|
+| `SCAN t` | every row of `t` (its alias, when it has one) |
+| `SCAN t USING INDEX i` | every row, in the order of `i`: an `ORDER BY` without a sort |
+| `SEARCH t USING INDEX i (a=? AND b>?)` | the rows `i` gives for its terms (`=`, then a range: `>` for a lower bound, `<` for an upper one); `INTEGER PRIMARY KEY (rowid=?)` for the rowid |
+| `SEARCH t USING INDEX i (a=?) OR INDEX j (b=?)` | indexes that fit alike: the one counting the fewest rows is read, when the query runs |
+| `SEARCH u USING AUTOMATIC INDEX (x=?)` | a join's table hashed by its keys |
+| `... LEFT-JOIN` | the right side of a `LEFT JOIN` |
+| `SCAN f VIRTUAL TABLE` | a [table-valued function](#table-valued-functions) |
+| `SCAN CONSTANT ROW`, `SCAN 3-ROW VALUES CLAUSE` | a query without `FROM`, `VALUES` |
+| `USE TEMP B-TREE FOR ORDER BY` (`GROUP BY`, `DISTINCT`) | a sort |
+| `SCALAR SUBQUERY 1`, `LIST SUBQUERY 2` | a subquery (`EXISTS`, `IN`, `ANY`/`ALL`, a value), numbered; `CORRELATED` when it reads the row of the query around it, so it runs for each row |
+| `MATERIALIZE c` | the rows of a CTE, a view or a subquery in `FROM`, made before the query reads them |
+| `SETUP`, `RECURSIVE STEP` | the parts of a recursive CTE |
+| `COMPOUND QUERY`, `LEFT-MOST SUBQUERY`, `UNION ALL`, `UNION USING TEMP B-TREE` | the parts of a compound query |
+
+Joined tables are listed in the order they are read, the one of fewer rows first (counted
+now). An `UPDATE` or `DELETE` gives how it finds its rows (as `SELECT` would), then its
+subqueries; an `INSERT ... SELECT` its `SELECT`'s; an `INSERT ... VALUES` and the other
+statements give no rows. Nothing is run: no trigger fires, no row changes, no file is
+written; the errors are planning's (`no such table: t`).
+
+Where flatql plans as SQLite does, `detail` is SQLite's text. Where it does not, it says
+what flatql does: a subquery in `FROM` and a view are `MATERIALIZE`d (SQLite often runs
+them as a `CO-ROUTINE` or flattens them into the query), a compound query is one
+`COMPOUND QUERY` (not SQLite's `MERGE`), and there are no `COVERING` indexes nor `BLOOM
+FILTER`s. `id`s are numbered from 1 in order (SQLite's are addresses in its program).
+Plain `EXPLAIN` (SQLite's program) is not supported.
+
 ### ALTER TABLE
 
 ```sql
@@ -977,7 +1023,8 @@ SELECT region, product, sum(amount) FROM sales
 
 ## Not yet
 
-Virtual tables (`CREATE VIRTUAL TABLE`) and `EXPLAIN` are recognized and refused with
-`UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
+Virtual tables (`CREATE VIRTUAL TABLE`) and `EXPLAIN` without `QUERY PLAN` (SQLite's
+program: flatql has none) are recognized and refused with `UNSUPPORTED` (`virtual tables
+is not supported`). `WITHIN
 GROUP` is taken by the [percentile aggregates](functions.md#aggregates) only, as in
 SQLite (`sum() is not an ordered-set aggregate`).

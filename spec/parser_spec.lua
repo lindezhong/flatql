@@ -89,6 +89,8 @@ describe("parser", function()
         "CREATE TABLE s.t (x) STRICT",
         "ANALYZE",
         "ANALYZE main.t",
+        "EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1",
+        "EXPLAIN QUERY PLAN WITH c AS (SELECT 1) DELETE FROM t WHERE a IN c",
         "CREATE TABLE t (a INTEGER, b, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID",
         "DROP TABLE t",
         "DROP TABLE IF EXISTS sales.t",
@@ -255,6 +257,11 @@ describe("parser", function()
     )
     assert.are.equal('SYNTAX 1:11 near "FOO": syntax error', err("INSERT OR FOO INTO t VALUES (1)"))
     assert.are.equal(
+      'SYNTAX 1:20 near "EXPLAIN": syntax error',
+      err("EXPLAIN QUERY PLAN EXPLAIN QUERY PLAN SELECT 1")
+    )
+    assert.are.equal('SYNTAX 1:15 near "SELECT": syntax error', err("EXPLAIN QUERY SELECT 1"))
+    assert.are.equal(
       'SYNTAX 1:29 near "ON": syntax error',
       err("CREATE TABLE t (a CHECK (a) ON CONFLICT IGNORE)")
     )
@@ -266,6 +273,7 @@ describe("parser", function()
         "CREATE VIRTUAL TABLE t USING fts5 (a)",
         "virtual tables is not supported",
       },
+      { "EXPLAIN SELECT 1", "EXPLAIN without QUERY PLAN is not supported" },
     }
     for _, c in ipairs(cases) do
       local ok, e = pcall(P.parse, c[1])

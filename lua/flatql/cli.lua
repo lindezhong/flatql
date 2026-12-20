@@ -41,6 +41,7 @@ OPTIONS:
 
 local HELP = [[
 .databases               the databases, their files, the current one
+.eqp on|off              show each statement's EXPLAIN QUERY PLAN before its result
 .exit ?CODE?             exit (with CODE)
 .headers on|off          column names on or off (list and csv modes)
 .help                    this message
@@ -118,6 +119,30 @@ local function no_params()
   return NULL
 end
 
+-- An EXPLAIN QUERY PLAN result as SQLite's shell draws it, in every mode (qrf.c
+-- qrfEqpRender): QUERY PLAN, then each line under its parent; nothing without lines.
+local function draw_plan(S, rows)
+  if #rows == 0 then
+    return
+  end
+  local out = { "QUERY PLAN\n" }
+  local function level(parent, prefix)
+    local kids = {}
+    for _, r in ipairs(rows) do
+      if r[2] == parent then
+        kids[#kids + 1] = r
+      end
+    end
+    for i, r in ipairs(kids) do
+      local more = i < #kids
+      out[#out + 1] = prefix .. (more and "|--" or "`--") .. r[4] .. "\n"
+      level(r[1], prefix .. (more and "|  " or "   "))
+    end
+  end
+  level(0, "")
+  write(S, table.concat(out))
+end
+
 -- SQL ----------------------------------------------------------------------------------
 
 local function need_db(S)
@@ -132,9 +157,14 @@ local function run_sql(S, sql, line)
   local ok, err = E.pcall(function()
     local db = need_db(S)
     for _, s in ipairs(parser.parse(sql)) do
+      if S.eqp and s.kind ~= "explain" then
+        draw_plan(S, executor.run(db, { kind = "explain", stmt = s }, no_params).rows)
+      end
       local t0 = os.clock()
       local res = executor.run(db, s, no_params)
-      if res.names then
+      if s.kind == "explain" then
+        draw_plan(S, res.rows)
+      elseif res.names then
         show(S, res.names, res.rows)
       end
       if S.timer then
@@ -419,6 +449,10 @@ function DOT.timer(S, args)
   S.timer = on_off(args[1])
 end
 
+function DOT.eqp(S, args)
+  S.eqp = on_off(args[1])
+end
+
 function DOT.timeout(S, args)
   local ms = tonumber(args[1])
   if not ms or ms < 0 then
@@ -439,6 +473,7 @@ function DOT.show(S)
     write(S, ("%12s: %s\n"):format(k, v))
   end
   line("database", S.path)
+  line("eqp", S.eqp and "on" or "off")
   line("headers", S.headers and "on" or "off")
   line("mode", S.mode)
   line("nullvalue", '"' .. S.nullvalue .. '"')
