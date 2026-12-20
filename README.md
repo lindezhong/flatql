@@ -53,7 +53,7 @@ SQLite lacks) over text files.
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |
 | The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL`, `GROUP BY ROLLUP \| CUBE \| GROUPING SETS`, `grouping()` | 0.7.0 |
-| Math functions (`ceil`, `floor`, `ln`, `log`, `pow`, `sqrt`, `sin`, `atan2`, `pi`, ...); `changes()`, `total_changes()`, `last_insert_rowid()`, `sqlite_version()` | 0.8.0 |
+| Math functions (`ceil`, `floor`, `ln`, `log`, `pow`, `sqrt`, `sin`, `atan2`, `pi`, ...); `changes()`, `total_changes()`, `last_insert_rowid()`, `sqlite_version()`; `median`, `percentile`, `percentile_cont` / `percentile_disc` (also `WITHIN GROUP`) | 0.8.0 |
 
 ## Requirements
 

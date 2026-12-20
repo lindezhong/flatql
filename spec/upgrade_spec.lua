@@ -310,7 +310,7 @@ describe("an upgrade", function()
       "lua/textkit/text.lua",
       "lua/flatql/formats/txt/init.lua",
       "lua/flatql/functions/slugify.lua",
-      "lua/flatql/aggregates/median.lua",
+      "lua/flatql/aggregates/geomean.lua",
       "lua/flatql/collations/natural.lua",
       "lua/flatql/cli/modes/markdown.lua",
       "lua/flatql/types/semver/init.lua",

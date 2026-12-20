@@ -692,6 +692,7 @@ CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc'
 (year, month) >= (2026, 6)                                  -- row values
 (a, b) IN ((1, 2), (3, 4))
 group_concat(name, ', ' ORDER BY name)                      -- an aggregate's ORDER BY
+percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(pay, 0.5)
 ```
 
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
@@ -940,6 +941,7 @@ SELECT region, product, sum(amount) FROM sales
 
 ## Not yet
 
-`WITHIN GROUP`, `WITHOUT ROWID`, virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and
-`EXPLAIN` are recognized and refused with `UNSUPPORTED` (`virtual tables is not
-supported`).
+`WITHOUT ROWID`, virtual tables (`CREATE VIRTUAL TABLE`), `ANALYZE` and `EXPLAIN` are
+recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). `WITHIN
+GROUP` is taken by the [percentile aggregates](functions.md#aggregates) only, as in
+SQLite (`sum() is not an ordered-set aggregate`).

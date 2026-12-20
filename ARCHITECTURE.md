@@ -76,6 +76,7 @@ unless the [Status](#status) table says so.
 | SQLite's math functions (`mathfn.lua`; the golden SQLite built with them and the percentile ones), `spec/sql/math.test` | 0.8.0 | done |
 | `changes()`, `total_changes()`, `last_insert_rowid()` and `db:changes()` ... (the session's counts; `spec/sql/changes.test`) | 0.8.0 | done |
 | `sqlite_version()`: flatql's version (`version.lua`, which `_VERSION` reads) | 0.8.0 | done |
+| `median`, `percentile`, `percentile_cont`, `percentile_disc` (`aggregates/percentile.lua`'s `acc`, an `inverse` for frames), `f(P) WITHIN GROUP (ORDER BY y)` as `f(y, P)` (the parser's `call`); `spec/sql/percentile.test` | 0.8.0 | done |
 
 ## Overview
 
@@ -237,7 +238,7 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
-- Syntax flatql does not have (`WITHIN GROUP`, virtual tables, ...) is
+- Syntax flatql does not have (`WITHOUT ROWID`, virtual tables, ...) is
   recognized and refused as `UNSUPPORTED`; errors carry the line and column.
 - Joins in parentheses (parse.y:777): one term is that term; several, first in FROM with
   no alias or constraint, are spliced into FROM; else they are a subquery `SELECT *` of
@@ -627,6 +628,11 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   function where Lua has one; `acosh`, `asinh`, `atanh` (and `sinh`, `cosh`, `tanh` on a
   Lua 5.3 / 5.4 without `LUA_COMPAT_MATHLIB`) computed, within a few ulps. `log(B, X)`
   follows SQLite trunk (3cf93639e3: a base between 0 and 1).
+- `aggregates/percentile.lua` is func.c's percentile family (`SQLITE_ENABLE_PERCENTILE`):
+  its `acc` keeps the Ys as doubles, sorted when a result or an `inverse` needs them, then
+  kept so (a binary search for each row); `median`, `percentile_cont`, `percentile_disc`
+  are descriptors over it. The parser turns `f(P) WITHIN GROUP (ORDER BY y)` into
+  `f(y, P)` for these four (`SQLITE_ENABLE_ORDERED_SET_AGGREGATES`, `SQLITE_SELFORDER1`).
 - `changes()`, `total_changes()`, `last_insert_rowid()` read the session's `n_changes`,
   `n_total`, `last_rowid` (`ctx.connection`, given to a descriptor with `connection`;
   `db:changes()` ...). `executor.lua`'s `counted` sets them when an `INSERT`, `UPDATE` or

@@ -836,6 +836,21 @@ local function functions()
     { "group_concat(x)", "(NULL)" },
     { "group_concat(x)", "(''), ('a')" },
     { "string_agg(x, '; ')", "(1), (2.5)" },
+    { "median(x)", "(3), (1), (2)" },
+    { "median(x)", "(4), (1), (3), (2)" },
+    { "median(x)", "(1), (NULL), (2.5)" },
+    { "median(x)", "(NULL)" },
+    { "median(x)", "" },
+    { "median(x)", "(9007199254740991), (9007199254740990)" },
+    { "percentile(x, 25)", "(10), (20), (30), (40), (50)" },
+    { "percentile(x, 0)", "(5), (-5), (0)" },
+    { "percentile(x, 100)", "(5), (-5), (0)" },
+    { "percentile(x, 33.3)", "(1), (2), (3), (4)" },
+    { "percentile(x, '50')", "(1), (2)" },
+    { "percentile_cont(x, 0.1)", "(1), (2), (3), (4), (5), (6)" },
+    { "percentile_disc(x, 0.1)", "(1), (2), (3), (4), (5), (6)" },
+    { "percentile_disc(x, 0.5)", "(1), (2), (3), (4)" },
+    { "percentile_disc(x, 1)", "(1.5), (2.5)" },
   }
   stmts, rows = {}, {}
   for _, c in ipairs(aggs) do

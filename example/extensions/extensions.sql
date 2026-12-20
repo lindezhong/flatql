@@ -47,7 +47,7 @@ SELECT line FROM todo WHERE line LIKE 'item%' ORDER BY line;
 -- item 1: plan 0.2.0
 -- item 2: write the docs
 
--- A function and an aggregate.
+-- A function.
 SELECT slugify(line) AS slug FROM todo WHERE line LIKE 'call%';
 -- slug
 -- call-ana-about-the-trip
@@ -61,19 +61,20 @@ GROUP BY w.word HAVING n > 1 ORDER BY w.word;
 -- item | 3
 -- the  | 3
 
-SELECT who, median(hours) AS median, sum(hours) AS total FROM hours GROUP BY who;
--- who | median | total
--- ana | 4.0    | 8.0
--- ben | 1.75   | 3.5
+-- An aggregate: the geometric mean of each one's hours.
+SELECT who, round(geomean(hours), 3) AS geomean, sum(hours) AS total FROM hours GROUP BY who;
+-- who | geomean | total
+-- ana | 3.873   | 8.0
+-- ben | 1.732   | 3.5
 
--- An extension's aggregate is a window function too: here a running median.
-SELECT who, hours, median(hours) OVER (PARTITION BY who ORDER BY hours) AS so_far
+-- An extension's aggregate is a window function too: here a running geometric mean.
+SELECT who, hours, round(geomean(hours) OVER (PARTITION BY who ORDER BY hours), 3) AS so_far
 FROM hours ORDER BY who, hours;
 -- who | hours | so_far
 -- ana | 3.0   | 3.0
--- ana | 5.0   | 4.0
+-- ana | 5.0   | 3.873
 -- ben | 1.5   | 1.5
--- ben | 2.0   | 1.75
+-- ben | 2.0   | 1.732
 
 -- A data type: a semver column holds versions, TEXT in the file, compared by their
 -- numbers. Values are checked and made canonical (the v and leading zeros dropped).

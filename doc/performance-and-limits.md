@@ -102,6 +102,9 @@ The `#sql3` benchmarks, 10k rows in `:memory:`, on LuaJIT (Lua 5.4):
   without one are computed again for each row from its frame, a cost that grows with the
   frame's width. So does a `sum` or `avg` once a REAL is among the frame's values (its
   rounding would depend on the rows that left: the frame is summed again).
+- `median` and the `percentile` aggregates keep their values: a group's values sorted
+  once at its end (N log N), a sliding frame's kept in order, each row entering or
+  leaving moving the ones after it (N × the frame's width).
 - A recursive CTE reads its queue one row at a time; each step runs the recursive
   `SELECT` again (its joins hashed once, above).
 - `RETURNING` costs about the values it returns: the rows are built anyway.

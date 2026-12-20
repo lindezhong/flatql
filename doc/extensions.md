@@ -111,7 +111,7 @@ SELECT * FROM todo;
 textkit/
 ├── textkit.control                    what it is (never run)
 ├── lua/flatql/functions/slugify.lua   an object: a file named after it, returning a table
-├── lua/flatql/aggregates/median.lua
+├── lua/flatql/aggregates/geomean.lua
 ├── lua/flatql/collations/natural.lua
 ├── lua/flatql/cli/modes/markdown.lua
 ├── lua/flatql/formats/txt/init.lua    a format: a directory named after its file extension
@@ -133,7 +133,7 @@ version = '1.0'
 flatql_api = 1
 requires = 'base'                      # optional: extensions to enable first
 compatible = '0.9'                     # optional: data versions this code reads as is
-provides = 'formats/txt, functions/slugify, aggregates/median, collations/natural'
+provides = 'formats/txt, functions/slugify, aggregates/geomean, collations/natural'
 ```
 
 `provides` lists every object, `kind/name`; where directories can be listed, the files

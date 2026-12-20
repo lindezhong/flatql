@@ -1,0 +1,154 @@
+-- percentile(Y, P) (func.c percentStep / percentCompute, SQLITE_ENABLE_PERCENTILE): the
+-- value at P percent of the non-NULL Ys in order, a REAL, by straight lines between
+-- neighbours: at P * (N - 1) / 100. P must be a number from 0 to 100, the same (within
+-- 0.001) on every row; a Y that is not a number (text, a blob) or is infinite is an error.
+-- NULL with no values. The family shares acc: median(Y) is P 50, percentile_cont(Y, P)
+-- takes P from 0 to 1, percentile_disc(Y, P) gives the lower neighbour, one of the Ys.
+-- The state keeps the Ys, sorted once a result or a window's inverse needs them so.
+local E = require("flatql.error")
+local T = require("flatql.types")
+local mathfn = require("flatql.mathfn")
+
+local NULL, huge, floor, sort = T.NULL, math.huge, math.floor, table.sort
+
+local acc = {}
+
+function acc.init()
+  return { n = 0, sorted = true }
+end
+
+-- Where y is in st (sorted), or would go (percentBinarySearch); exact: -1 when absent.
+local function search(st, y, exact)
+  local lo, hi = 1, st.n
+  while hi >= lo do
+    local mid = floor((lo + hi) / 2)
+    local x = st[mid]
+    if x < y then
+      lo = mid + 1
+    elseif x > y then
+      hi = mid - 1
+    else
+      return mid
+    end
+  end
+  return exact and -1 or lo
+end
+
+local function sorted(st)
+  if not st.sorted then
+    sort(st) -- st[1..n]: the hash part holds n and the flags
+    st.sorted = true
+  end
+end
+
+-- A Y as a double, or nil to skip it (NULL); raises for one that is not a number.
+local function value(name, y)
+  local t = type(y)
+  if t == "number" then
+    return y + 0.0
+  elseif t == "boolean" then
+    return y and 1.0 or 0.0 -- booleans count as 1 / 0 (design 13.10)
+  elseif y == NULL then
+    return nil
+  elseif T.is_real(y) then
+    local r = y.n
+    if r == huge or r == -huge then
+      E.raise("ERROR", "Inf input to %s()", name)
+    end
+    return r
+  end
+  E.raise("ERROR", "input to %s() is not numeric", name)
+end
+
+---A row: P as a fraction from 0 to 1 is pct / scale (scale 100 for percentile, else 1;
+---median passes 0.5 with scale nil).
+function acc.step(st, name, y, pct, scale)
+  local frac = pct
+  if scale then
+    local k, p = mathfn.number(pct)
+    frac = p / scale
+    if not k or frac < 0 or frac > 1 then
+      E.raise("ERROR", "the fraction argument to %s() is not between 0.0 and %.1f", name, scale)
+    end
+  end
+  local was = st.frac
+  if not was then
+    st.frac = frac
+  elseif frac - was < -0.001 or frac - was > 0.001 then -- percentSameValue's a - b
+    E.raise("ERROR", "the fraction argument to %s() is not the same for all input rows", name)
+  end
+  local v = value(name, y)
+  if not v then
+    return st
+  end
+  st.any = true
+  local n = st.n
+  if n == 0 or not st.sorted or v >= st[n] then
+    st[n + 1] = v
+  elseif st.keep then
+    table.insert(st, search(st, v, false), v)
+  else
+    st[n + 1] = v
+    st.sorted = false
+  end
+  st.n = n + 1
+  return st
+end
+
+-- A row leaving a window's frame (percentInverse): the Ys it put in taken out.
+function acc.inverse(st, y)
+  local t = type(y)
+  local v
+  if t == "number" then
+    v = y + 0.0
+  elseif t == "boolean" then
+    v = y and 1.0 or 0.0
+  elseif T.is_real(y) and y.n ~= huge and y.n ~= -huge then
+    v = y.n
+  else
+    return st -- NULL, or what step refused
+  end
+  sorted(st)
+  st.keep = true
+  local i = search(st, v, true)
+  if i > 0 then
+    table.remove(st, i)
+    st.n = st.n - 1
+  end
+  return st
+end
+
+-- The result (percentCompute): NULL without values; discrete: the value at the fraction's
+-- place rounded down, else the line between it and the next.
+function acc.final(st, discrete)
+  local n = st.n
+  if not st.any or n == 0 then
+    return NULL
+  end
+  sorted(st)
+  st.keep = true
+  local ix = st.frac * (n - 1)
+  local i1 = floor(ix)
+  local v1 = st[i1 + 1]
+  if discrete then
+    return T.real(v1)
+  end
+  local i2 = (ix == i1 or i1 == n - 1) and i1 or i1 + 1
+  local v2 = st[i2 + 1]
+  return T.real(v1 + (v2 - v1) * (ix - i1))
+end
+
+return {
+  nargs = 2,
+  acc = acc,
+  init = acc.init,
+  step = function(_, st, y, p)
+    return acc.step(st, "percentile", y, p, 100)
+  end,
+  inverse = function(_, st, y)
+    return acc.inverse(st, y)
+  end,
+  final = function(_, st)
+    return acc.final(st, false)
+  end,
+}

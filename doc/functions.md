@@ -238,6 +238,10 @@ as rows: [Table-valued functions](sql.md#table-valued-functions).
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
 | `json_group_array(X)` | a JSON array of the values, NULL as `null`; `[]` with no rows |
 | `json_group_object(K, V)` | a JSON object of the pairs, rows with a NULL key left out; `{}` with no rows |
+| `median(Y)` | the middle value, or the mean of the middle two, a REAL; NULL with no values |
+| `percentile(Y, P)` | the value at P percent (0 to 100) of the values in order, a REAL |
+| `percentile_cont(Y, P)` | the same with P a fraction (0 to 1): `percentile(Y, P * 100)` |
+| `percentile_disc(Y, P)` | the value at the fraction P rounded down to one of the values, a REAL |
 
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
@@ -247,6 +251,23 @@ integers exactly, whatever their order: an INTEGER when the sum is within ±(2�
 the nearest REAL, where SQLite raises `integer overflow` past 2⁶³. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).
+
+`median`, `percentile`, `percentile_cont` and `percentile_disc` are SQLite's
+(`SQLITE_ENABLE_PERCENTILE`). They put the non-NULL Ys in order and take the place
+P × (N − 1) in it (from 0): between two values, `percentile` and `percentile_cont` draw a
+straight line (`percentile(Y, 25)` of 10, 20, 30, 40, 50 is `20.0`; `median` of 1, 2, 3, 4
+is `2.5`), `percentile_disc` takes the lower one. A Y that is text or a blob is an error
+(`input to median() is not numeric`), as is an infinite one; P must be a number in its
+range and the same on every row (within 0.001: `the fraction argument to percentile() is
+not the same for all input rows`). The standard's form, `percentile_cont(0.5) WITHIN
+GROUP (ORDER BY y)`, is the same as `percentile_cont(y, 0.5)`, for these four only
+(SQLite's `SQLITE_ENABLE_ORDERED_SET_AGGREGATES`; `median() WITHIN GROUP (ORDER BY y)`
+too). They keep every value in memory.
+
+```sql
+SELECT region, median(amount), percentile_cont(0.9) WITHIN GROUP (ORDER BY amount)
+FROM sales GROUP BY region;
+```
 
 `grouping(X, ...)`, in a query with `GROUP BY`, tells which of its arguments, each a
 `GROUP BY` term, a row of [grouping sets](sql.md#grouping-sets) does not group by: a bit

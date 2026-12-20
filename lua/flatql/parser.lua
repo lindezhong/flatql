@@ -85,6 +85,10 @@ local PREC = {
   UNARY = 12, -- BITNOT, unary + -
 }
 
+-- The aggregates that take WITHIN GROUP (func.c: SQLITE_SELFORDER1).
+local ORDERED_SET =
+  { median = true, percentile = true, percentile_cont = true, percentile_disc = true }
+
 local BINARY = {
   ["="] = { PREC.EQ, "=" },
   ["=="] = { PREC.EQ, "=" },
@@ -430,8 +434,24 @@ function M.parse(sql, file)
       end
     end
     expect_op(")")
-    if is_kw("WITHIN") then
-      unsupported(peek(), "WITHIN GROUP")
+    if not node.star and not node.order_by and is_kw("WITHIN") then
+      -- f(P) WITHIN GROUP (ORDER BY y) is f(y, P) (parse.y, SQLite's
+      -- SQLITE_ENABLE_ORDERED_SET_AGGREGATES sqlite3ExprAddOrderedsetFunction), for the
+      -- aggregates that order their values themselves (SQLITE_SELFORDER1).
+      local w = peek()
+      i = i + 1
+      expect_kw("GROUP")
+      expect_op("(")
+      expect_kw("ORDER")
+      expect_kw("BY")
+      local y = parse_expr()
+      expect_op(")")
+      if not ORDERED_SET[fname:lower()] then
+        fail_at(w, "ERROR", "%s() is not an ordered-set aggregate", fname)
+      elseif node.distinct then
+        fail_at(w, "ERROR", "DISTINCT not allowed on ordered-set aggregate %s()", fname)
+      end
+      table.insert(node.args, 1, y)
     end
     if accept_kw("FILTER") then
       expect_op("(")

@@ -106,6 +106,7 @@ describe("parser", function()
         "SELECT 1 FROM t GROUP BY DISTINCT (), GROUPING SETS (a, a); SELECT 1 FROM t GROUP BY rollup, cube",
         "SELECT a FROM t INTERSECT ALL SELECT b FROM u EXCEPT ALL VALUES (1) UNION DISTINCT SELECT 2 EXCEPT DISTINCT SELECT 3",
         "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 3 ROWS ONLY",
+        "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a), MEDIAN() within group (order by b + 1) FILTER (WHERE c) OVER w FROM t",
         "SELECT a FROM t ORDER BY a FETCH FIRST ROW WITH TIES OFFSET 1 ROW",
         "SELECT a FROM t offset LIMIT ALL OFFSET 1; SELECT 1 offset; SELECT 1 OFFSET 2",
         "VALUES (1, 'a'), (2, 'b')",
@@ -156,6 +157,18 @@ describe("parser", function()
     )
     assert.are.equal("RANGE 1:8 variable number must be between ?1 and ?32766", err("SELECT ?0"))
     assert.are.equal("ERROR 1:17 unknown join type: LEFT b", err("SELECT * FROM a LEFT b JOIN c"))
+    assert.are.equal(
+      "ERROR 1:15 sum() is not an ordered-set aggregate",
+      err("SELECT sum(1) WITHIN GROUP (ORDER BY a)")
+    )
+    assert.are.equal(
+      "ERROR 1:29 DISTINCT not allowed on ordered-set aggregate median()",
+      err("SELECT median(DISTINCT 0.5) WITHIN GROUP (ORDER BY a)")
+    )
+    assert.are.equal(
+      'SYNTAX 1:29 near "WITHIN": syntax error',
+      err("SELECT median(a ORDER BY a) WITHIN GROUP (ORDER BY a)")
+    )
     assert.are.equal(
       "ERROR 1:16 all VALUES must have the same number of terms",
       err("VALUES (1, 2), (3)")
@@ -247,8 +260,8 @@ describe("parser", function()
   it("refuses what it does not support", function()
     local cases = {
       {
-        "SELECT percentile(a, 50) WITHIN GROUP (ORDER BY a)",
-        "WITHIN GROUP is not supported",
+        "CREATE TABLE t (a) WITHOUT ROWID",
+        "WITHOUT ROWID is not supported",
       },
     }
     for _, c in ipairs(cases) do

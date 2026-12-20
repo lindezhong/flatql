@@ -232,6 +232,11 @@
   (order-by (col a))
   (limit 3)
   (offset 2))
+-- SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a), MEDIAN() within group (order by b + 1) FILTER (WHERE c) OVER w FROM t
+(select
+  (column (percentile_cont (col a) 0.5r))
+  (column (MEDIAN (+ (col b) 1) (filter (col c)) (over w)))
+  (from t))
 -- SELECT a FROM t ORDER BY a FETCH FIRST ROW WITH TIES OFFSET 1 ROW
 (select
   (column (col a))
