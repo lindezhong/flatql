@@ -75,11 +75,11 @@ that names only it: `.tab` is `.tables`.
 | Command | |
 |---|---|
 | `.databases` | the databases, their paths, `r/w` or `r/o`, the current one |
-| `.tables ?PATTERN?` | the tables (of the current database by name, others qualified), `LIKE PATTERN` |
-| `.schema ?PATTERN?` | the `CREATE TABLE` of each table, then its indexes and triggers; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
+| `.tables ?PATTERN?` | the tables, views and foreign tables (of the current database by name, others qualified), `LIKE PATTERN` |
+| `.schema ?PATTERN?` | the `CREATE TABLE` of each table (`CREATE FOREIGN TABLE ... SERVER s` of a [foreign table](sql.md#foreign-tables)), then its indexes and triggers; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
 | `.use NAME` | make NAME the current database (as `USE NAME`) |
 | `.open ?--readonly? PATH` | close this database and open PATH |
-| `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed) |
+| `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed); not foreign tables (a note says so), whose rows are their servers', nor wrappers and servers |
 | `.import FILE TABLE` | add the rows of a `.json` / `.csv` / `.yaml` file to TABLE, in one transaction; a new TABLE is created with the types inferred from the file |
 | `.load NAME` | load the extension NAME for this session (`LOAD NAME`); its output modes join `.mode`'s. Notices (an extension declared by a table that uses it) are printed to stderr as `notice: ...` |
 | `.mode ?MODE?` | set (or show) the output mode |

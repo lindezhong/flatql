@@ -1,7 +1,6 @@
 -- SQL/MED, the standard's way to foreign data, as PostgreSQL has it: a foreign-data wrapper
 -- knows a kind of source, a server is one source, a user mapping says how a user reaches it.
--- They are kept in the database's .flatql/. (Foreign tables, which read through them, are
--- not done yet.)
+-- They are kept in the database's .flatql/; foreign tables read through them (tables.sql).
 
 -- flatql_fdw reads another flatql database; its validator is built in and checks options.
 CREATE FOREIGN DATA WRAPPER flatql_fdw VALIDATOR flatql_fdw_validator;

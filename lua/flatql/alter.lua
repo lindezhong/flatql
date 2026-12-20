@@ -601,6 +601,17 @@ end
 -- takes what sqlite3ValueFromExpr can read): a literal, signed or in parentheses, TRUE,
 -- FALSE.
 local CURRENT = { current_time = true, current_date = true, current_timestamp = true }
+-- A new column's OPTIONS of a foreign table, checked by its wrapper's validator; stored
+-- as columns.fdw_options.
+local function med_options(d, def, c)
+  local med = require("flatql.med")
+  local srv = assert(med.server(d, def.foreign.server))
+  local w = assert(med.wrapper(d, srv[2]))
+  local list = med.apply({}, c.fdw_options)
+  med.validate(d.realm, w[3], list, "column")
+  return med.encode(list)
+end
+
 local function plain_default(e)
   if e.kind == "literal" then
     return not (e.bare and CURRENT[lower(tostring(e.value))])
@@ -667,6 +678,7 @@ local function add_column(session, s)
         d.catalog:type_owner(c.type) or NULL,
         gen and gen.sql or NULL,
         gen and (gen.stored and "stored" or "virtual") or NULL,
+        def.foreign and med_options(d, def, c) or NULL,
       },
     },
   }
@@ -930,7 +942,19 @@ local function not_null(session, s)
   return 0
 end
 
+-- OPTIONS (...) and ALTER [COLUMN] c OPTIONS (...) of a foreign table (SQL/MED).
+local function options(session, s)
+  local _, def, _, d, sc = target(session, s)
+  if not def.foreign then
+    E.raise("ERROR", '"%s" is not a foreign table', def.name) -- tablecmds.c:21128
+  end
+  require("flatql.med").alter_options(session, d, sc, def, s)
+  return 0
+end
+
 local ACTIONS = {
+  options = options,
+  column_options = options,
   rename_table = rename_table,
   rename_column = rename_column,
   add_column = add_column,
@@ -946,6 +970,22 @@ local ACTIONS = {
 ---@param s table the alter_table statement
 ---@return integer
 function M.run(session, s)
+  if s.foreign then
+    -- ALTER FOREIGN TABLE [IF EXISTS] t: a foreign table's (PG's texts).
+    local dbs = session.dbs
+    local ok, _, def = pcall(dbs.find, dbs, s.schema, s.table)
+    if not ok and s.if_exists then
+      require("flatql.declare").notify(
+        session,
+        "notice",
+        'relation "%s" does not exist, skipping',
+        s.table
+      )
+      return 0
+    elseif ok and not def.foreign then
+      E.raise("ERROR", '"%s" is not a foreign table', def.name)
+    end
+  end
   local fn = ACTIONS[s.action]
   if not fn then
     local what = s.action:upper():gsub("_", " ")

@@ -363,8 +363,18 @@ function M.validate(self, sql)
         fail("tables", row, "the trigger %s is not CREATE TRIGGER ... END", row[2])
       end
       triggers[#triggers + 1] = { row = row, table = s[1].table }
+    elseif row[3] == "foreign" then
+      if type(row[8]) ~= "string" then
+        fail("tables", row, "the foreign table %s needs its server", row[2])
+      end
     elseif row[3] ~= "table" then
-      fail("tables", row, "the type of %s is %s: table, view or trigger", row[2], tostring(row[3]))
+      fail(
+        "tables",
+        row,
+        "the type of %s is %s: table, view, trigger or foreign",
+        row[2],
+        tostring(row[3])
+      )
     end
     local key = row[1] .. "\0" .. lower(row[2])
     local seen = row[3] == "trigger" and trigger_names or tables -- names of their own
@@ -909,6 +919,11 @@ local function load(self, sc, name, def)
       )
     end
   end
+  if def and def.foreign then
+    -- A foreign table (SQL/MED): no file; its rows are its wrapper's, scanned for each
+    -- statement (med.lua).
+    return with_indexes(self, { def = def, rows = {}, foreign = true }, def)
+  end
   if self.unit.kind == "memory" or sc == "temp" then
     if not def then
       return nil
@@ -1406,6 +1421,25 @@ function Dbs:drop_store(schema, name)
     if path then
       self.pending.removes[path] = nil
     end
+  end
+end
+
+---Forget a foreign table's store (DROP FOREIGN TABLE: it has no file); returns the undo.
+---@param schema string
+---@param name string
+---@return fun() undo
+function Dbs:forget_store(schema, name)
+  local d, sc = self:unit_of(schema)
+  if d ~= self then
+    return d:forget_store(sc, name)
+  end
+  local key = schema .. "\0" .. lower(name)
+  local st = self.stores[key]
+  self.stores[key] = nil
+  self.gen = (self.gen or 0) + 1
+  return function()
+    self.stores[key] = st
+    self.gen = (self.gen or 0) + 1
   end
 end
 

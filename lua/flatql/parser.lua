@@ -1622,9 +1622,13 @@ function M.parse(sql, file)
 
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
-  function type_name()
+  function type_name(foreign)
     local words = {}
-    while is_name(0, true) and not (is_kw("GENERATED") and is_kw("ALWAYS", 1)) do
+    while
+      is_name(0, true)
+      and not (is_kw("GENERATED") and is_kw("ALWAYS", 1))
+      and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
+    do
       words[#words + 1] = (name(true))
     end
     if #words == 0 then
@@ -1795,12 +1799,14 @@ function M.parse(sql, file)
 
   -- A column definition (parse.y columnname carglist) into s: its constraints go to
   -- s.primary_key, s.unique and s.checks as a table's would.
+  local generic_options -- SQL/MED's OPTIONS (...), below
+
   local function column_def(s)
     local c = { notnull = false, unique = false, autoincrement = false }
     local nt
     c.name, c.quoted, nt = name(true)
     c.line, c.col = nt.line, nt.col
-    c.type = type_name()
+    c.type = type_name(s.foreign)
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     while true do
       local t = peek()
@@ -1878,6 +1884,13 @@ function M.parse(sql, file)
         if fks and fks[#fks] then
           fks[#fks].deferred = d
         end
+      elseif s.foreign and is_word("OPTIONS") then
+        -- A foreign table column's OPTIONS (gram.y columnDef: after the type, PG's place;
+        -- taken among the constraints too).
+        if c.fdw_options then
+          syntax()
+        end
+        c.fdw_options = generic_options()
       elseif is_kw("GENERATED") or is_kw("AS") then
         -- [GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED] (parse.y generated, build.c:2075
         -- sqlite3AddGenerated)
@@ -1916,8 +1929,12 @@ function M.parse(sql, file)
   -- ALTER TABLE [db.]t ... (parse.y:1892, SQLite 3.54): RENAME TO, RENAME [COLUMN],
   -- ADD [COLUMN], DROP [COLUMN], ADD [CONSTRAINT name] CHECK, DROP CONSTRAINT,
   -- ALTER [COLUMN] c SET / DROP NOT NULL.
-  local function parse_alter_table(start)
-    local s = { kind = "alter_table", line = start.line, col = start.col }
+  local function parse_alter_table(start, foreign)
+    local s = { kind = "alter_table", line = start.line, col = start.col, foreign = foreign }
+    if foreign and accept_kw("IF") then
+      expect_kw("EXISTS")
+      s.if_exists = true
+    end
     s.schema, s.table = qualified()
     local function check_def(cname)
       local tmp = { checks = {} }
@@ -1925,7 +1942,10 @@ function M.parse(sql, file)
       s.action, s.check = "add_check", tmp.checks[1]
       conflict_clause() -- does nothing, as a table CHECK's
     end
-    if accept_kw("RENAME") then
+    if is_word("OPTIONS") then
+      -- A foreign table's OPTIONS (gram.y alter_table_cmd: alter_generic_options).
+      s.action, s.options = "options", generic_options(true)
+    elseif accept_kw("RENAME") then
       if accept_kw("TO") then
         s.action = "rename_table"
         s.new, s.new_quoted = name(true)
@@ -1944,7 +1964,7 @@ function M.parse(sql, file)
         check_def(nil)
       else
         accept_kw("COLUMN")
-        local tmp = { columns = {}, unique = {}, checks = {}, name = s.table }
+        local tmp = { columns = {}, unique = {}, checks = {}, name = s.table, foreign = foreign }
         local c = column_def(tmp)
         s.action, s.def = "add_column", c
         s.primary_key, s.unique, s.checks = tmp.primary_key, tmp.unique, tmp.checks
@@ -1962,7 +1982,9 @@ function M.parse(sql, file)
     elseif accept_kw("ALTER") then
       accept_kw("COLUMN")
       s.column = name(true)
-      if accept_kw("DROP") then
+      if is_word("OPTIONS") then
+        s.action, s.options = "column_options", generic_options(true)
+      elseif accept_kw("DROP") then
         expect_kw("NOT")
         expect_kw("NULL")
         s.action = "drop_not_null"
@@ -1980,10 +2002,11 @@ function M.parse(sql, file)
   end
 
   local table_options
-  local function parse_create_table(start, temp)
+  local function parse_create_table(start, temp, foreign)
     local s = {
       kind = "create_table",
       temp = temp,
+      foreign = foreign,
       columns = {},
       unique = {},
       checks = {},
@@ -1995,7 +2018,9 @@ function M.parse(sql, file)
       s.if_not_exists = true
     end
     s.schema, s.name = qualified()
-    if not is_op("(") then
+    if foreign and not is_op("(") then
+      syntax()
+    elseif not is_op("(") then
       -- CREATE TABLE t [USING fmt [WITH (...)]] AS SELECT ... (parse.y create_table_args;
       -- USING and WITH are flatql's, as after a column list)
       table_options(s)
@@ -2065,7 +2090,23 @@ function M.parse(sql, file)
         )
     until not (accept_op(",") or next_tcons)
     expect_op(")")
-    table_options(s)
+    if foreign then
+      -- CREATE FOREIGN TABLE ... SERVER s [OPTIONS (...)] (gram.y CreateForeignTableStmt);
+      -- keys are refused as parse_utilcmd.c:923 refuses them.
+      local what = s.primary_key and "primary key"
+        or #s.unique > 0 and "unique"
+        or s.foreign_keys and #s.foreign_keys > 0 and "foreign key"
+      if what then
+        fail_at(start, "ERROR", "%s constraints are not supported on foreign tables", what)
+      end
+      if not accept_word("SERVER") then
+        syntax()
+      end
+      s.server = (name(true))
+      s.options = generic_options()
+    else
+      table_options(s)
+    end
     s.line, s.col = start.line, start.col
     return s
   end
@@ -2230,7 +2271,7 @@ function M.parse(sql, file)
 
   -- OPTIONS ( name 'value' [, ...] ) (gram.y create_generic_options): a name or keyword
   -- and a string; in ALTER, each [ADD | SET | DROP] name ['value'] (alter_generic_options).
-  local function generic_options(alter)
+  function generic_options(alter)
     if not accept_word("OPTIONS") then
       return nil
     end
@@ -2338,9 +2379,12 @@ function M.parse(sql, file)
     end
   end
 
-  local function parse_create_med()
+  local function parse_create_med(start)
     -- after CREATE
-    if is_kw("FOREIGN") and is_word("DATA", 1) then
+    if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+      i = i + 2
+      return parse_create_table(start, false, true)
+    elseif is_kw("FOREIGN") and is_word("DATA", 1) then
       i = i + 2
       if not accept_word("WRAPPER") then
         syntax()
@@ -2453,7 +2497,21 @@ function M.parse(sql, file)
 
   local function parse_drop_med()
     -- after DROP
-    if is_kw("FOREIGN") and is_word("DATA", 1) then
+    if is_kw("FOREIGN") and is_kw("TABLE", 1) then
+      -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
+      i = i + 2
+      local s = { kind = "drop_foreign_table", if_exists = if_exists(), tables = {} }
+      repeat
+        local schema, tname = qualified()
+        s.tables[#s.tables + 1] = { schema = schema, name = tname }
+      until not accept_op(",")
+      if accept_kw("CASCADE") then
+        s.cascade = true
+      else
+        accept_kw("RESTRICT")
+      end
+      return s
+    elseif is_kw("FOREIGN") and is_word("DATA", 1) then
       i = i + 2
       if not accept_word("WRAPPER") then
         syntax()
@@ -2482,7 +2540,7 @@ function M.parse(sql, file)
       return parse_create_table(start, temp)
     end
     local t = peek()
-    local med = not temp and parse_create_med()
+    local med = not temp and parse_create_med(start)
     if med then
       return med
     end
@@ -2914,6 +2972,9 @@ function M.parse(sql, file)
         if is_kw("TABLE", 1) then
           i = i + 2
           return parse_alter_table(t)
+        elseif is_kw("FOREIGN", 1) and is_kw("TABLE", 2) then
+          i = i + 3
+          return parse_alter_table(t, true)
         end
         i = i + 1
         local med = parse_alter_med()
@@ -3294,6 +3355,16 @@ local MED_DUMP = {
   alter_user_mapping = function(s)
     return "(alter-user-mapping " .. s.user .. " " .. s.server .. med_options(s.options)
   end,
+  drop_foreign_table = function(s)
+    local names = {}
+    for n, t in ipairs(s.tables) do
+      names[n] = (t.schema and (t.schema .. ".") or "") .. t.name
+    end
+    return med_head("drop-foreign-table", s, "if_exists")
+      .. " "
+      .. table.concat(names, " ")
+      .. (s.cascade and " cascade" or "")
+  end,
   drop_user_mapping = function(s)
     return med_head("drop-user-mapping", s, "if_exists") .. " " .. s.user .. " " .. s.server
   end,
@@ -3423,7 +3494,8 @@ function M.dump(s)
     dump_returning(s, add)
     dump_order_limit(s, add)
   elseif k == "create_table" then
-    lines[1] = ("(create-table%s%s %s%s"):format(
+    lines[1] = ("(create-table%s%s%s %s%s"):format(
+      s.foreign and " foreign" or "",
       s.temp and " temp" or "",
       s.if_not_exists and " if-not-exists" or "",
       q(s.schema, s.name),
@@ -3452,6 +3524,9 @@ function M.dump(s)
       if c.default then
         f[#f + 1] = "default=" .. dump_expr(c.default) .. " [" .. c.default_sql .. "]"
       end
+      if c.fdw_options then
+        f[#f + 1] = med_options(c.fdw_options):sub(2)
+      end
       add("(column %s)", table.concat(f, " "))
     end
     local function keys(cols)
@@ -3478,6 +3553,9 @@ function M.dump(s)
     for _, w in ipairs(s.with) do
       add("(with %s %s)", w.key, w.value)
     end
+    if s.server then
+      add("(server %s)%s", s.server, med_options(s.options))
+    end
   elseif k == "drop_table" then
     lines[1] = "(drop-table" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
   elseif k == "create_view" then
@@ -3495,7 +3573,14 @@ function M.dump(s)
       or s.def and (" " .. s.def.name)
       or s.check and (" (" .. s.check.sql .. ")")
       or ""
-    lines[1] = ("(alter-table %s %s%s"):format(q(s.schema, s.table), s.action, detail)
+    lines[1] = ("(alter-table%s%s %s %s%s%s"):format(
+      s.foreign and " foreign" or "",
+      s.if_exists and " if-exists" or "",
+      q(s.schema, s.table),
+      s.action,
+      detail,
+      med_options(s.options)
+    )
   elseif k == "create_index" then
     lines[1] = ("(create-index%s%s %s on %s%s"):format(
       s.unique and " unique" or "",

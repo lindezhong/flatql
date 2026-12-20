@@ -371,6 +371,273 @@ onlyif flatql
 statement ok
 DROP FOREIGN DATA WRAPPER files, flatql_fdw CASCADE
 
+# Foreign tables (foreigncmds.c CreateForeignTable): a server's, their options and their
+# columns' checked by its wrapper's validator; rows read through its handler (the specs:
+# spec/med_spec.lua).
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER flatql_fdw VALIDATOR flatql_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE FOREIGN DATA WRAPPER file_fdw VALIDATOR file_fdw_validator
+
+onlyif flatql
+statement ok
+CREATE SERVER db2 FOREIGN DATA WRAPPER flatql_fdw
+
+onlyif flatql
+statement ok
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE people (id INTEGER OPTIONS (column_name 'person_id'), name TEXT NOT NULL, tag TEXT DEFAULT 'x', CHECK (id > 0)) SERVER db2 OPTIONS (table_name 'staff', updatable 'false')
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE people (a) SERVER db2
+----
+table people already exists
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE IF NOT EXISTS people (a) SERVER db2
+
+# Keys are refused (parse_utilcmd.c:923); NOT NULL and CHECK are kept, not enforced.
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a PRIMARY KEY) SERVER db2
+----
+primary key constraints are not supported on foreign tables
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a UNIQUE) SERVER db2
+----
+unique constraints are not supported on foreign tables
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a, FOREIGN KEY (a) REFERENCES people (id)) SERVER db2
+----
+foreign key constraints are not supported on foreign tables
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER nosuch
+----
+server "nosuch" does not exist
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER db2 OPTIONS (tablename 'x')
+----
+invalid option "tablename"; perhaps you meant the option "table_name"
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a OPTIONS (col 'x')) SERVER db2
+----
+invalid option "col"
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER db2 OPTIONS (updatable 'sometimes')
+----
+updatable requires a Boolean value
+
+# file_fdw's options (file_fdw.c:347): filename required, program refused, a format's own.
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER files
+----
+either filename or program is required for file_fdw foreign tables
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER files OPTIONS (program 'ls')
+----
+the "program" option of file_fdw is not supported: flatql runs no external programs
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER files OPTIONS (filename 'x.csv', format 'xml')
+----
+COPY format "xml" not recognized
+
+onlyif flatql
+statement error
+CREATE FOREIGN TABLE p2 (a) SERVER files OPTIONS (filename 'x.json', delimiter ';')
+----
+invalid option "delimiter"
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE p2 (a) SERVER files OPTIONS (filename 'x.csv', delimiter ';')
+
+onlyif flatql
+query
+SELECT schema, name, type, ncol, file FROM flatql.table_list WHERE schema = 'main'
+----
+'main','p2','foreign',1,NULL
+'main','people','foreign',3,NULL
+
+# flatql.tables: type foreign, its server and options; columns.fdw_options.
+onlyif flatql
+query
+SELECT name, type, server, ftoptions FROM flatql.tables
+----
+'people','foreign','db2','{"table_name": "staff", "updatable": "false"}'
+'p2','foreign','files','{"filename": "x.csv", "delimiter": ";"}'
+
+onlyif flatql
+query
+SELECT name, fdw_options FROM flatql.columns WHERE tbl_name = 'people'
+----
+'id','{"column_name": "person_id"}'
+'name',NULL
+'tag',NULL
+
+# A wrapper without a handler: no rows (foreigncmds.c:1613's text).
+onlyif flatql
+statement error
+SELECT * FROM people
+----
+foreign-data wrapper "flatql_fdw" has no handler
+
+onlyif flatql
+statement error
+INSERT INTO people VALUES (1, 'a', 'b')
+----
+foreign-data wrapper "flatql_fdw" has no handler
+
+# tablecmds.c:302; indexcmds.c:743.
+onlyif flatql
+statement error
+DROP TABLE people
+----
+"people" is not a table; use DROP FOREIGN TABLE to remove a foreign table
+
+onlyif flatql
+statement error
+CREATE INDEX i ON people (id)
+----
+cannot create index on relation "people"; this operation is not supported for foreign tables
+
+onlyif flatql
+statement ok
+ALTER FOREIGN TABLE people OPTIONS (SET updatable 'true', DROP table_name)
+
+onlyif flatql
+statement ok
+ALTER FOREIGN TABLE people ALTER COLUMN name OPTIONS (column_name 'full_name')
+
+onlyif flatql
+statement error
+ALTER FOREIGN TABLE people ALTER COLUMN nosuch OPTIONS (column_name 'x')
+----
+column "nosuch" of relation "people" does not exist
+
+onlyif flatql
+statement error
+ALTER FOREIGN TABLE people OPTIONS (bad 'x')
+----
+invalid option "bad"
+
+onlyif flatql
+statement ok
+ALTER FOREIGN TABLE people ADD COLUMN age INTEGER OPTIONS (column_name 'years')
+
+onlyif flatql
+statement ok
+ALTER FOREIGN TABLE people RENAME TO persons
+
+onlyif flatql
+query
+SELECT name, fdw_options FROM flatql.columns WHERE tbl_name = 'persons'
+----
+'id','{"column_name": "person_id"}'
+'name','{"column_name": "full_name"}'
+'tag',NULL
+'age','{"column_name": "years"}'
+
+onlyif flatql
+query
+SELECT ftoptions FROM flatql.tables WHERE name = 'persons'
+----
+'{"updatable": "true"}'
+
+# SQL's writes to flatql.tables and columns (syswrite.lua): a row deleted is DROP FOREIGN
+# TABLE; the server and options are ALTER FOREIGN TABLE's to change.
+onlyif flatql
+statement error
+UPDATE flatql.tables SET ftoptions = NULL WHERE name = 'persons'
+----
+flatql.tables: the server and ftoptions of persons are changed by ALTER FOREIGN TABLE ... OPTIONS
+
+onlyif flatql
+statement error
+UPDATE flatql.columns SET fdw_options = NULL WHERE tbl_name = 'persons'
+----
+flatql.columns: the fdw_options of column id are changed by ALTER FOREIGN TABLE
+
+onlyif flatql
+statement error
+INSERT INTO flatql.tables (schema, name, type, server) VALUES ('main', 'x', 'foreign', 'db2')
+----
+flatql.tables: use CREATE FOREIGN TABLE to create foreign table x
+
+onlyif flatql
+statement ok
+CREATE FOREIGN TABLE gone (a) SERVER db2
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.tables WHERE name = 'gone'
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.columns WHERE tbl_name = 'gone'
+----
+0
+
+onlyif flatql
+statement error
+DROP SERVER db2
+----
+cannot drop server db2 because other objects depend on it
+
+onlyif flatql
+statement ok
+DROP SERVER db2 CASCADE
+
+onlyif flatql
+query
+SELECT name FROM flatql.tables
+----
+'p2'
+
+onlyif flatql
+statement error
+DROP FOREIGN TABLE nosuch
+----
+foreign table "nosuch" does not exist
+
+onlyif flatql
+statement ok
+DROP FOREIGN TABLE IF EXISTS nosuch, p2
+
+onlyif flatql
+query
+SELECT count(*) FROM flatql.tables
+----
+0
+
+onlyif flatql
+statement ok
+DROP FOREIGN DATA WRAPPER flatql_fdw, file_fdw CASCADE
+
 # SQLite's virtual tables stay refused: SQL/MED is flatql's way to foreign data.
 onlyif flatql
 statement error

@@ -3810,6 +3810,87 @@ local function table_functions(cx, subs, where)
   return kept
 end
 
+-- The foreign tables of a SELECT's FROM (SQL/MED): each scanned by its wrapper when the
+-- query runs, given WHERE's comparisons of its columns with a value that reads no table
+-- of this query (postgres_fdw's remote_conds, postgres_fdw.c:809); WHERE still checks
+-- every row. Not in an outer join, whose WHERE does not narrow its rows.
+local function foreign_scans(session, cx, subs, where)
+  local scopes = cx.scopes
+  local outer_join = false
+  for _, sc in ipairs(scopes) do
+    outer_join = outer_join or sc.left or sc.right
+  end
+  for k, sc in ipairs(scopes) do
+    if sc.def.foreign and not sc.target and not sc.base then
+      local med = require("flatql.med")
+      med.handler(session, sc.schema, sc.def) -- PG's error when its wrapper has none
+      local quals = {}
+      local function own(e)
+        if e.kind ~= "column" or e.schema then
+          return nil
+        end
+        local cid = sc.def.by_name[lower(e.name)]
+        if not cid then
+          return nil
+        elseif e.table then
+          return scope_matches(sc, nil, e.table) and cid or nil
+        end
+        for m, other in ipairs(scopes) do
+          if m ~= k and other.def.by_name[lower(e.name)] then
+            return nil
+          end
+        end
+        return cid
+      end
+      -- A comparison whose other side reads no table, of BINARY collation (a wrapper compares
+      -- values as they are: postgres_fdw's foreign_expr_walker sends no other collation),
+      -- the value with the comparison's affinity (as the column compares it: '15' is 15 for
+      -- an INTEGER column).
+      local function qual(col, other, op, cid)
+        local saved = cx.used
+        cx.used = {}
+        local ok, x = pcall(compile, other, cx)
+        local used = cx.used
+        cx.used = {} -- the column's own (its scope)
+        local ok2, c = pcall(compile, col, cx)
+        cx.used = saved
+        if not (ok and ok2) or next(used) then
+          return nil
+        end
+        x = typed_const(x, c)
+        local coll = collation(c, x)
+        local aff = compare_affinity(c.aff, x.aff)
+        if (coll and coll.compare ~= T.strcmp) or aff == "json" or c.xtype or x.xtype then
+          return nil
+        end
+        return { column = sc.def.columns[cid].name, op = op, x = x, aff = aff }
+      end
+      for _, t in ipairs(where and not outer_join and and_terms(where, {}) or {}) do
+        if t.kind == "binary" and FLIP[t.op] then
+          local cid, col, other, op = own(t.left), t.left, t.right, t.op
+          if not cid then
+            cid, col, other, op = own(t.right), t.right, t.left, FLIP[t.op]
+          end
+          quals[#quals + 1] = cid and qual(col, other, op, cid) or nil
+        end
+      end
+      local none = {}
+      subs[#subs + 1] = {
+        store = sc.store,
+        plan = {},
+        get = function()
+          local given = {}
+          for i, q in ipairs(quals) do
+            local v = q.x.f(none)
+            given[i] = { column = q.column, op = q.op, value = (apply(q.aff, v, v)) }
+          end
+          return (med.scan(session, sc.schema, sc.def, given))
+        end,
+      }
+    end
+  end
+end
+
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of). oaggs: the aggregates of subqueries that are this
 -- query's (outer_aggregate), { list = { node... } }; at.cx is set to its context.
@@ -3886,6 +3967,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         if session.renaming then
           session.renaming.table(f, schema, def)
         end
+        if def.foreign and not f.columns then
+          -- A foreign table: its rows scanned when the query runs (foreign_scans), into a
+          -- store of this scope's own (a statement writing it has the table's).
+          store = { idx = {}, rows = {} }
+        end
         if def.view then
           -- Its query, as a subquery (it sees no query around it).
           local plan, names = materialized(def.name, view_plan, session, schema, def, param)
@@ -3950,6 +4036,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       break
     end
   end
+  foreign_scans(session, cx, subs, s.where)
 
   -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
@@ -4262,6 +4349,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         local name, detail = name_of(sc), "SCAN " .. name_of(sc)
         if sc.def.tvf then
           detail = "SCAN " .. name .. " VIRTUAL TABLE"
+        elseif sc.def.foreign and sc.schema then
+          detail = require("flatql.med").explain(session, sc.schema, sc.def, name)
         elseif step.ix then
           detail = M.access_detail(name, sc.def, { fits = { { ix = step.ix, eqs = { true } } } })
         elseif step.auto then
@@ -4271,6 +4360,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       end
     elseif scope.def.tvf then
       put("SCAN " .. name_of(scope) .. " VIRTUAL TABLE", scope.from)
+    elseif scope.def.foreign and scope.schema then
+      put(
+        require("flatql.med").explain(session, scope.schema, scope.def, name_of(scope)),
+        scope.from
+      )
     else
       put(
         M.access_detail(name_of(scope), scope.def, (lookup or minmax) and access or nil),

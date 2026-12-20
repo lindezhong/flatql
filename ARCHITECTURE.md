@@ -86,7 +86,7 @@ unless the [Status](#status) table says so.
 | `jsonb_*` (the `json_*` descriptors required), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
 | make slt as 0.8.0; 0.9.0 tagged | 0.9.0 | done |
 | SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | SQL/MED | done |
-| Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks | SQL/MED | not yet |
+| Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks; textkit's `lines_fdw` | SQL/MED | done |
 | `file_fdw` (files outside the database), `flatql_fdw` (another flatql database, committed atomically) and `IMPORT FOREIGN SCHEMA` | SQL/MED | not yet |
 
 ## Overview
@@ -899,6 +899,24 @@ checks options with the wrapper's validator, a module of the realm's kind `fdw`
 (`realm:fdw_routine`; built in under `fdw/`, or an enabled extension's). `med.check`
 checks hand edits when the database is opened.
 
+A foreign table is a `tables` row of type `foreign` (`server`, `ftoptions`; its columns'
+`fdw_options`) and a store without a file (`{ foreign = true }`, never dirty, never
+written). Its rows live for one statement: `select_once` gives each scope of one a store
+of its own, and `foreign_scans` (planner.lua) adds a `subs` entry that fills it from the
+handler's `scan` when the query runs, with the quals of `WHERE` that compare one of its
+columns with an expression reading no scope, of BINARY collation, the value with the
+comparison's affinity (none for an outer join's table). `INSERT`, `UPDATE` and `DELETE` of
+one run in `med.statement`, which counts the statements writing each store and empties it
+when the outermost ends: that one fills it (`med.fill`; a trigger's statement on the same
+table uses the rows already read), then they go row by row:
+`add_row`, `update_row` and the delete loop call `med.write`, which calls the handler with
+the row `scan` gave (`origs`) and puts the row it returns in place. `admit` checks no
+constraint of a foreign table. The handler joins the session's transaction on first use
+(`med.join`: `begin`, `savepoint` for those open, an undo in the journal that aborts
+it); `CONTROL` calls the savepoint
+hooks, `M.commit` calls `pre_commit` before `dbs.commit` (its failure aborts all) and
+`commit` after. Errors in `commit` and `abort` are warnings.
+
 ## CLI
 
 `cli.main(args, env)` (`bin/flatql` calls it with the standard streams; the specs with
@@ -1198,7 +1216,7 @@ lua/flatql/
   trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
-  med.lua             SQL/MED: wrappers, servers, user mappings; options, validators (SQL/MED)
+  med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (SQL/MED)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

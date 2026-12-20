@@ -192,8 +192,15 @@ function TABLES.insert(cx, row)
     cx.exec.create_trigger(cx.session, trigger_statement(cx, row))
   elseif row[3] == "table" then
     refuse("tables", "use CREATE TABLE to create table %s", row[2])
+  elseif row[3] == "foreign" then
+    refuse("tables", "use CREATE FOREIGN TABLE to create foreign table %s", row[2])
   else
-    refuse("tables", "the type of %s is %s: table, view or trigger", row[2], tostring(row[3]))
+    refuse(
+      "tables",
+      "the type of %s is %s: table, view, trigger or foreign",
+      row[2],
+      tostring(row[3])
+    )
   end
 end
 
@@ -203,6 +210,8 @@ function TABLES.delete(cx, row)
     cx.exec.drop_view(cx.session, s)
   elseif row[3] == "trigger" then
     cx.exec.drop_trigger(cx.session, s)
+  elseif row[3] == "foreign" then
+    require("flatql.med").drop_tables(cx.session, { tables = { s } })
   else
     cx.exec.drop_table(cx.session, s)
   end
@@ -234,7 +243,13 @@ function TABLES.update(cx, old, new, diff)
     end
     return
   end
-  if diff[4] or diff[5] then
+  if diff[8] or diff[9] then
+    refuse(
+      "tables",
+      "the server and ftoptions of %s are changed by ALTER FOREIGN TABLE ... OPTIONS",
+      old[2]
+    )
+  elseif diff[4] or diff[5] then
     refuse("tables", "the format and format_options of table %s cannot be changed", old[2])
   elseif new[6] ~= NULL then
     refuse("tables", "table %s has no sql: its CREATE TABLE is made from its rows", old[2])
@@ -317,6 +332,8 @@ function COLUMNS.update(cx, old, new, diff)
     refuse("columns", "the type_extension of column %s follows its type", old[4])
   elseif diff[13] or diff[14] then
     refuse("columns", "the generated expression of column %s cannot be changed", old[4])
+  elseif diff[15] then
+    refuse("columns", "the fdw_options of column %s are changed by ALTER FOREIGN TABLE", old[4])
   end
   if diff[4] then
     if type(new[4]) ~= "string" then

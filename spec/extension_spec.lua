@@ -205,7 +205,7 @@ describe("extension.check", function()
   it("passes the example package", function()
     local ok, report = extension.check("example/extensions/textkit")
     assert(ok, table.concat(report, "\n"))
-    assert.are.same({ "textkit 1.0 (flatql_api 1): 8 objects, 3 samples, 0 problems" }, report)
+    assert.are.same({ "textkit 1.0 (flatql_api 1): 10 objects, 3 samples, 0 problems" }, report)
   end)
 
   it("reports provides that do not match the files, and objects that do not load", function()

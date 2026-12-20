@@ -118,7 +118,7 @@ textkit/
 ├── lua/flatql/types/semver/init.lua   a data type: a directory named after it
 ├── lua/flatql/index_types/trigram/    an index type: the same
 ├── lua/flatql/table_functions/words.lua  a table-valued function
-├── lua/flatql/fdw/kv_validator.lua    a foreign-data wrapper's validator (or handler)
+├── lua/flatql/fdw/lines_fdw_handler.lua  a foreign-data wrapper's handler (or validator)
 ├── lua/textkit/text.lua               its own modules: require("textkit.text")
 └── samples/todo.txt                   files of its formats, for -check-ext
 ```
@@ -359,8 +359,58 @@ raises PostgreSQL's `invalid option "x"` with the closest valid name, `ctx.boole
 value)` reads a Boolean option (`true`, `on`, `yes`, `1`, ...) or raises `name requires a
 Boolean value`, `ctx.map` is the options by name and `ctx.realm` the handle's realm. It
 runs on every `CREATE` and on `ALTER ... OPTIONS`, with all the object's options after the
-change. A handler is a module with `scan`; foreign tables, which use it, are not done yet.
-A module of the kind with neither is refused when loaded.
+change. A module of the kind with neither `validate` nor `scan` is refused when loaded.
+
+A handler (PostgreSQL's `FdwRoutine`, `fdwapi.h`, reduced to what flatql runs) reads and
+writes a [foreign table](sql.md#foreign-tables)'s rows. textkit's
+`fdw/lines_fdw_handler.lua` is a complete one; in short:
+
+```lua
+return {
+  scan = function(ctx, quals)      -- required: the rows, at each statement
+    return { { 1, "a" }, { id = 2, name = "b" } } -- a list, or an iterator of rows
+  end,
+  insert = function(ctx, values) end,      -- optional: the row as stored, or nil
+  update = function(ctx, old, values) end, -- optional: old is the row scan gave
+  delete = function(ctx, old) end,         -- optional
+  begin = function(ctx) end,               -- optional, as the others below
+  explain = function(ctx) return "Remote: x" end,
+}
+```
+
+- `ctx`: `wrapper`, `server`, `schema` and `table` (names); `columns` (`{ name, type,
+  options }` each), `names` (the columns' names, in order); `options.wrapper`, `.server`,
+  `.user_mapping` (the one that applies, else nil) and `.table`, each the options by
+  name; `types` (flatql.types: `NULL`, `totext`, ...) and `realm`.
+- `scan(ctx, quals)` gives each row as a table: its values in the columns' order, or by
+  column name. Values are Lua values or flatql's (`types`); a missing one is NULL. Each
+  is converted to its column's type as a file's is (`cannot store TEXT value in INTEGER
+  column t.id` when it does not convert); a generated column's is computed here.
+  `quals` are `WHERE`'s comparisons of a column with a value, `{ column = "id", op = "=",
+  value = 1 }` (op `=`, `<`, `<=`, `>`, `>=`): the wrapper may give fewer rows with them,
+  or ignore them; `WHERE` still checks every row. Each is of the BINARY collation (text
+  compared byte by byte), its value converted as the column compares it (`15` for `id =
+  '15'` on an `INTEGER` column, `'15'` for `name = 15` on a `TEXT` one): a wrapper
+  compares it with the source's value converted to the column's type.
+- `insert(ctx, values)` gets the new row's values in the columns' order (defaults and
+  generated columns computed); `update(ctx, old, values)` and `delete(ctx, old)` get
+  `old`, the very table `scan` gave for the row, by which the wrapper finds it. A table
+  `insert` or `update` returns is the row as stored (read as `scan`'s are), which
+  `RETURNING` shows. Without one of them, that statement is PostgreSQL's `cannot insert
+  into foreign table "t"` (`update`, `delete from`).
+- Transaction hooks, each `(ctx)` and optional, for each server the transaction used:
+  `begin` (when first used, then `savepoint` for each savepoint open, as postgres_fdw),
+  `savepoint`, `release` and `rollback_to` (`(ctx, name)`, the name in lower case), then
+  `pre_commit` before flatql writes its files (raising fails the commit and undoes the
+  transaction) and `commit` after, or `abort`. An error raised by `commit` or `abort` is a
+  warning: it is too late to fail. flatql does not undo what a wrapper did: a statement
+  that fails after a write through the wrapper calls `abort` (as an inner
+  `db:transaction()` that fails), and the wrapper is used again (`begin`) by the next
+  statement.
+- `explain(ctx)` is the text in parentheses after `SCAN t FOREIGN TABLE` in `EXPLAIN QUERY
+  PLAN`.
+- An error a handler raises with `error("...")` is the statement's, named after the
+  wrapper (`lines: ...`), as other extension code's.
 
 ### Output modes
 
@@ -492,7 +542,7 @@ upgrade them again by itself (the same step made the data you undid): run
 
 ```
 $ flatql -check-ext example/extensions/textkit
-textkit 1.0 (flatql_api 1): 7 objects, 3 samples, 0 problems
+textkit 1.0 (flatql_api 1): 10 objects, 3 samples, 0 problems
 ```
 
 `-check-ext DIR` (`require("flatql.extension").check(dir)` from Lua) reads the control

@@ -28,9 +28,9 @@ local function fails(db, sql)
   return err.message
 end
 
-local function all(db, sql)
+local function all(db, sql, params)
   local out = {}
-  for row in db:rows(sql) do
+  for row in db:rows(sql, params) do
     local cells = {}
     for i = 1, #row do
       cells[i] = tostring(row[i])
@@ -160,6 +160,289 @@ describe("SQL/MED", function()
       fails(db, "CREATE FOREIGN DATA WRAPPER w")
     )
     db:close()
+  end)
+
+  describe("foreign tables", function()
+    local db
+    local function log()
+      local l = _G.FDWKIT and _G.FDWKIT.log or {}
+      if _G.FDWKIT then
+        _G.FDWKIT.log = {}
+      end
+      return l
+    end
+    before_each(function()
+      _G.FDWKIT = nil
+      db = open()
+      assert(db:exec([[
+        CREATE EXTENSION fdwkit;
+        CREATE FOREIGN DATA WRAPPER mem HANDLER memory_fdw_handler;
+        CREATE SERVER m FOREIGN DATA WRAPPER mem;
+        CREATE FOREIGN TABLE t (id INTEGER NOT NULL, v TEXT DEFAULT 'd', w AS (id * 10))
+          SERVER m OPTIONS (stamp 'v');
+        CREATE TABLE local (a);
+      ]]))
+      log()
+    end)
+    after_each(function()
+      db:close()
+      _G.FDWKIT = nil
+    end)
+
+    it("reads and writes through the wrapper, each statement scanning again", function()
+      assert.are.same(
+        { "1|remote|10", "2|remote|20" },
+        all(db, "INSERT INTO t (id) VALUES (1), (2) RETURNING *")
+      )
+      -- What the wrapper gave back is the row (stamp), generated columns computed here;
+      -- NOT NULL is the source's to keep (not checked).
+      assert(db:exec("INSERT INTO t VALUES (NULL, 'x')"))
+      assert.are.same({ "2|u|20" }, all(db, "UPDATE t SET v = 'u' WHERE id = 2 RETURNING *"))
+      assert(db:exec("DELETE FROM t WHERE id = 1"))
+      assert.are.same({ "2|u|20", "NULL|remote|NULL" }, all(db, "SELECT * FROM t"))
+      _G.FDWKIT.tables["m.t"][1].v = "changed there"
+      assert.are.same({ "changed there" }, all(db, "SELECT v FROM t WHERE id = 2"))
+    end)
+
+    it("gives WHERE's comparisons with values to the scan, and checks them again", function()
+      assert(db:exec("INSERT INTO t (id) VALUES (1), (2), (3)"))
+      log()
+      assert.are.same(
+        { "2" },
+        all(db, "SELECT id FROM t WHERE id >= ? AND 3 > id AND v = 'remote' AND id = id", { 2 })
+      )
+      assert.are.same({
+        "begin m",
+        "scan t [id>=2 AND id<3 AND v='remote']",
+        "pre_commit m",
+        "commit m",
+      }, log())
+      -- With the comparison's affinity; not of another collation than BINARY.
+      assert(db:exec([[
+        CREATE FOREIGN TABLE n (i INTEGER, s TEXT, c TEXT COLLATE NOCASE) SERVER m;
+      ]]))
+      all(db, "SELECT * FROM n WHERE i = '15' AND s = 15 AND c = 'A' AND s = 'b' COLLATE NOCASE")
+      all(db, "SELECT * FROM n WHERE i > 1.5 AND c = 'x' COLLATE BINARY")
+      assert.are.same({
+        "begin m",
+        "scan n [i=15 AND s='15']",
+        "pre_commit m",
+        "commit m",
+        "begin m",
+        "scan n [i>1.5 AND c='x']",
+        "pre_commit m",
+        "commit m",
+      }, log())
+      -- Not one of an outer join's table, nor one that reads another table.
+      all(db, "SELECT * FROM local LEFT JOIN t ON 1 WHERE t.id = 1")
+      all(db, "SELECT * FROM local, t WHERE t.id = local.a")
+      assert.are.same({
+        "begin m",
+        "scan t []",
+        "pre_commit m",
+        "commit m",
+        "begin m",
+        "scan t []",
+        "pre_commit m",
+        "commit m",
+      }, log())
+    end)
+
+    it("writes from a trigger, reading the rows unless an outer statement writes them", function()
+      assert(db:exec([[
+        INSERT INTO t (id) VALUES (1), (2), (3);
+        CREATE TRIGGER tl AFTER INSERT ON local BEGIN
+          UPDATE t SET v = 'z' WHERE id = NEW.a;
+        END;
+        CREATE TRIGGER tu AFTER UPDATE ON t WHEN NEW.id = 1 BEGIN
+          UPDATE t SET v = v || '!' WHERE id = 2;
+          DELETE FROM t WHERE id = 3;
+        END;
+      ]]))
+      -- Changed there since: a trigger's statement on a table no outer one writes reads it.
+      _G.FDWKIT.tables["m.t"][2].v = "there"
+      log()
+      assert(db:exec("INSERT INTO local VALUES (2)"))
+      assert.are.same({ "begin m", "scan t []", "update t 2", "pre_commit m", "commit m" }, log())
+      assert.are.same({ "1|remote", "2|z", "3|remote" }, all(db, "SELECT id, v FROM t"))
+      -- On the table the outer statement writes, the rows it read: as a table's (SQLite's).
+      log()
+      assert(db:exec("UPDATE t SET v = v || '+'"))
+      assert.are.same({
+        "begin m",
+        "scan t []",
+        "update t 1",
+        "update t 2",
+        "delete t",
+        "update t 2",
+        "pre_commit m",
+        "commit m",
+      }, log())
+      assert.are.same({ "1|remote+", "2|z!+" }, all(db, "SELECT id, v FROM t"))
+    end)
+
+    it("puts the wrapper in the transaction: commit, abort, savepoints", function()
+      assert(db:exec([[
+        BEGIN;
+        INSERT INTO t (id) VALUES (1);
+        SAVEPOINT s;
+        INSERT INTO t (id) VALUES (2);
+        ROLLBACK TO s;
+        RELEASE s;
+        COMMIT;
+      ]]))
+      assert.are.same({
+        "begin m",
+        "insert t 1",
+        "savepoint m s",
+        "insert t 2",
+        "rollback_to m s",
+        "release m s",
+        "pre_commit m",
+        "commit m",
+      }, log())
+      -- Joining within savepoints: those open first (postgres_fdw's); names in lower case.
+      -- (The fixture keeps row 3: it undoes nothing at rollback_to.)
+      assert(db:exec([[
+        BEGIN;
+        SAVEPOINT A;
+        SAVEPOINT b;
+        INSERT INTO t (id) VALUES (3);
+        ROLLBACK TO a;
+        COMMIT;
+      ]]))
+      assert.are.same({
+        "begin m",
+        "savepoint m a",
+        "savepoint m b",
+        "insert t 3",
+        "rollback_to m a",
+        "pre_commit m",
+        "commit m",
+      }, log())
+      assert(db:exec("BEGIN; DELETE FROM t; ROLLBACK"))
+      assert.are.same(
+        { "begin m", "scan t []", "delete t", "delete t", "delete t", "abort m" },
+        log()
+      )
+      -- A statement that fails after writing through it: the wrapper's transaction is
+      -- aborted (its writes are its own); flatql's goes on.
+      assert(db:exec("BEGIN; INSERT INTO local VALUES (1)"))
+      assert.is_nil(db:exec("INSERT INTO t (id) VALUES (5), ('x')"))
+      assert(db:exec("INSERT INTO t (id) VALUES (6)"))
+      assert(db:exec("COMMIT"))
+      assert.are.same(
+        { "begin m", "insert t 5", "abort m", "begin m", "insert t 6", "pre_commit m", "commit m" },
+        log()
+      )
+      assert.are.same({ "1" }, all(db, "SELECT a FROM local"))
+    end)
+
+    it("fails the commit when pre_commit fails, flatql's changes undone with it", function()
+      assert(db:exec([[
+        CREATE SERVER bad FOREIGN DATA WRAPPER mem OPTIONS (fail_commit 'true');
+        CREATE FOREIGN TABLE b (id INTEGER) SERVER bad;
+      ]]))
+      log()
+      assert.are.equal(
+        "mem: the remote refused to commit",
+        fails(db, "BEGIN; INSERT INTO local VALUES (1); INSERT INTO b VALUES (1); COMMIT")
+      )
+      assert.are.same({ "begin bad", "insert b 1", "pre_commit bad", "abort bad" }, log())
+      assert.are.same({ "0" }, all(db, "SELECT count(*) FROM local"))
+      assert.are.same({}, all(db, "SELECT * FROM t"))
+    end)
+
+    it("refuses what PostgreSQL refuses", function()
+      assert(db:exec([[
+        CREATE FOREIGN DATA WRAPPER ro HANDLER readonly_fdw_handler;
+        CREATE SERVER r FOREIGN DATA WRAPPER ro;
+        CREATE FOREIGN TABLE n (x INTEGER) SERVER r;
+        CREATE FOREIGN DATA WRAPPER none;
+        CREATE SERVER s0 FOREIGN DATA WRAPPER none;
+        CREATE FOREIGN TABLE z (a) SERVER s0;
+      ]]))
+      assert.are.same({ "6" }, all(db, "SELECT sum(x) FROM n"))
+      assert.are.equal(
+        'cannot insert into foreign table "n"',
+        fails(db, "INSERT INTO n VALUES (1)")
+      )
+      assert.are.equal('cannot update foreign table "n"', fails(db, "UPDATE n SET x = 1"))
+      assert.are.equal('cannot delete from foreign table "n"', fails(db, "DELETE FROM n"))
+      assert.are.equal('foreign-data wrapper "none" has no handler', fails(db, "SELECT * FROM z"))
+      assert.are.equal(
+        '"n" is not a table; use DROP FOREIGN TABLE to remove a foreign table',
+        fails(db, "DROP TABLE n")
+      )
+      assert.are.equal(
+        'cannot create index on relation "n"; this operation is not supported for foreign tables',
+        fails(db, "CREATE INDEX i ON n (x)")
+      )
+      assert.are.equal(
+        '"local" is not a foreign table; use DROP TABLE to remove a table',
+        fails(db, "DROP FOREIGN TABLE local")
+      )
+      assert.are.equal(
+        '"local" is not a foreign table',
+        fails(db, "ALTER FOREIGN TABLE local RENAME TO l")
+      )
+      assert.are.equal(
+        '"local" is not a foreign table',
+        fails(db, "ALTER TABLE local OPTIONS (a 'b')")
+      )
+      assert.are.equal(
+        'server "nosuch" does not exist',
+        fails(db, "CREATE FOREIGN TABLE q (a) SERVER nosuch")
+      )
+      assert.are.equal(
+        "cannot store TEXT value in INTEGER column t.id",
+        fails(db, "INSERT INTO t VALUES ('x', 1)")
+      )
+      assert.are.equal('foreign table "q" does not exist', fails(db, "DROP FOREIGN TABLE q"))
+      assert(db:exec("DROP FOREIGN TABLE IF EXISTS q; ALTER FOREIGN TABLE IF EXISTS q RENAME TO r"))
+      assert.are.same({
+        'notice: foreign table "q" does not exist, skipping',
+        'notice: relation "q" does not exist, skipping',
+      }, messages(db))
+    end)
+
+    it("is altered, described and dropped as a table of its server", function()
+      -- Its constraints are not checked on the rows: none are kept between statements.
+      assert(db:exec("INSERT INTO t VALUES (-1, NULL)"))
+      assert(db:exec("ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (id > 0)"))
+      assert(db:exec("ALTER FOREIGN TABLE t DROP CONSTRAINT c"))
+      assert(db:exec([[
+        ALTER FOREIGN TABLE t OPTIONS (ADD name 'other', DROP stamp);
+        ALTER FOREIGN TABLE t ADD COLUMN x TEXT OPTIONS (note 'n');
+        ALTER FOREIGN TABLE t ALTER COLUMN id OPTIONS (ADD "Key" 'yes');
+        ALTER FOREIGN TABLE t RENAME COLUMN v TO val;
+        ALTER FOREIGN TABLE t RENAME TO u;
+      ]]))
+      assert.are.same({ "foreign" }, all(db, "SELECT type FROM flatql.table_list WHERE name = 'u'"))
+      assert.are.same(
+        { "1|0|0|SCAN u FOREIGN TABLE (Memory Table: other)" },
+        all(db, "EXPLAIN QUERY PLAN SELECT * FROM u WHERE id = 1")
+      )
+      db:close()
+      db = open() -- as .flatql/ keeps it
+      local _, def = db.dbs:find(nil, "u")
+      assert.are.equal(
+        "CREATE FOREIGN TABLE u (id INTEGER OPTIONS (\"Key\" 'yes') NOT NULL, val TEXT DEFAULT 'd', "
+          .. "w AS (id * 10), x TEXT OPTIONS (note 'n')) SERVER m OPTIONS (name 'other')",
+        require("flatql.catalog").create_sql(def)
+      )
+      assert(
+        db:exec("CREATE TRIGGER tr AFTER INSERT ON u BEGIN INSERT INTO local VALUES (NEW.id); END")
+      )
+      assert(db:exec("INSERT INTO u (id) VALUES (7)"))
+      assert.are.same({ "7" }, all(db, "SELECT a FROM local"))
+      assert(db:exec("DROP SERVER m CASCADE"))
+      assert.are.same({ "notice: drop cascades to foreign table u" }, messages(db))
+      assert.are.same(
+        {},
+        all(db, "SELECT name FROM flatql.tables WHERE schema = 'main' AND type <> 'table'")
+      )
+    end)
   end)
 
   it("takes an extension's wrapper modules", function()

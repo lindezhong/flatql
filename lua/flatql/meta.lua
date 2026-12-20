@@ -27,7 +27,7 @@ M.COMPUTED = {
   table_list = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
-    { "type", "TEXT" }, -- table; virtual (a computed table)
+    { "type", "TEXT" }, -- table, view, foreign (SQL/MED); virtual (a computed table)
     { "ncol", "INTEGER" },
     { "file", "TEXT" },
     { "format", "TEXT" },
@@ -239,7 +239,7 @@ local function table_list(dbs)
           rows[#rows + 1] = {
             dbname,
             def.name,
-            "table",
+            def.foreign and "foreign" or "table",
             #def.columns,
             exists and abspath(dbs, st.file) or NULL,
             fmt and fmt.name or NULL,

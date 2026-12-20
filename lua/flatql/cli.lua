@@ -656,6 +656,9 @@ function DOT.save(S, args)
         local _, def, st = db.dbs:find(key, r[1])
         if def.view then
           views[#views + 1] = def -- created after the tables they read
+        elseif def.foreign then
+          -- A foreign table is left out: its rows are its server's, which the copy lacks.
+          S.env.stderr:write("note: foreign table ", def.name, " not saved\n")
         else
           ---@cast st -nil
           save_table(target, def, st)

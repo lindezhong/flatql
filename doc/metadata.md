@@ -24,8 +24,8 @@ the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
 |---|---|---|
-| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`, `view` or `trigger`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`, a trigger's `CREATE TRIGGER name ... END`), `without_rowid` (`WITHOUT ROWID`; not written while NULL) |
-| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`) |
+| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`, `view`, `trigger` or `foreign`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`, a trigger's `CREATE TRIGGER name ... END`), `without_rowid` (`WITHOUT ROWID`; not written while NULL); a [foreign table](sql.md#foreign-tables)'s `server` and `ftoptions` (its options, a JSON object; PostgreSQL's `pg_foreign_table`), not written while NULL |
+| `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`), `fdw_options` (a foreign table's column's options, a JSON object; not written while NULL) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK, `f`: [foreign key](sql.md#foreign-keys)), `sql` (a CHECK's expression's text), `cid` (the column a column's CHECK or `REFERENCES` is written on, NULL for a table's: `DROP COLUMN` drops it); a foreign key's `columns` (a JSON array of the table's column names), `ref_table` (the parent, of the same database), `ref_columns` (its columns, a JSON array; NULL: its PRIMARY KEY), `on_delete` and `on_update` (`set null`, `set default`, `cascade`, `restrict`; NULL: no action), `deferred` (`DEFERRABLE INITIALLY DEFERRED`); in the order declared |
@@ -54,7 +54,9 @@ column "columns" the table constraints does not declare`), and the `foreign_keys
 (`unknown setting foreign_keys`); dropped again, they no longer keep 0.5.1 out. A database
 of 0.5.1 opens in 0.6.0 as it is. The SQL/MED tables came after 0.9.0: 0.9.0 and earlier
 do not read their files and leave them as they are, so they open such a database, without
-its servers.
+its servers. A foreign table's `tables.server` and `ftoptions` came with them: 0.9.0
+refuses a database that has one (`the data has a column "server" the table tables does not
+declare`); dropped again, it no longer keeps 0.9.0 out.
 
 ### `flatql.settings`
 
@@ -105,8 +107,9 @@ JSON object of strings:
 ]
 ```
 
-Opening the database checks them: a server's wrapper and a mapping's server must be
-recorded, a mapping's user is `public` or `current_user`. Only these statements write them.
+Opening the database checks them: a server's wrapper, a mapping's server and a foreign
+table's server must be recorded, a mapping's user is `public` or `current_user`. Only these
+statements write them.
 
 `notnull` and `unique` are keywords: quote them, `"notnull"`, as in SQLite.
 
@@ -130,6 +133,7 @@ transaction, data files included:
 | `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (the name is the row's, whatever its `sql` says) |
 | `tables`: a trigger's row inserted, deleted, its `name` or `sql` changed | `CREATE TRIGGER`, `DROP TRIGGER` (the name is the row's) |
 | `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
+| `tables`: a foreign table's row deleted | `DROP FOREIGN TABLE`; its `server` and `ftoptions`, its columns' `fdw_options` are `ALTER FOREIGN TABLE`'s to change, and `CREATE FOREIGN TABLE`'s to add |
 | `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |
 | `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE |
 | `indexes`: a `CREATE INDEX`'s `name`, `unique`, `type`, `where_sql` (`partial` follows) | the index made again; UNIQUE checked on the rows |
@@ -183,9 +187,9 @@ Read-only, made when queried, never stored.
 | Column | |
 |---|---|
 | `schema`, `name` | |
-| `type` | `table`, `view`; `virtual` for the computed tables |
+| `type` | `table`, `view`, `foreign` (a [foreign table](sql.md#foreign-tables)); `virtual` for the computed tables |
 | `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
-| `file` | the absolute path; NULL before the table's first write, for a view, and in memory |
+| `file` | the absolute path; NULL before the table's first write, for a view or a foreign table, and in memory |
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |
 | `type_source` | `declared` (in `flatql.tables`) or `inferred` |
 

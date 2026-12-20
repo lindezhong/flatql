@@ -14,6 +14,7 @@ local storage = require("flatql.storage")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
 local eqp = require("flatql.eqp")
+local med = require("flatql.med")
 local fkey = require("flatql.fkey")
 
 local NULL = T.NULL
@@ -317,6 +318,11 @@ end
 -- and the ON CONFLICT clause for it.
 local function admit(w, row, old, alg, upsert)
   local def, session = w.def, w.session
+  if def.foreign then
+    -- A foreign table's constraints are not checked here (create_foreign_table.sgml:455):
+    -- they say what its source holds. It has no UNIQUE index.
+    return "ok"
+  end
   for cid, col in ipairs(def.columns) do
     if col.notnull and row[cid] == NULL then
       local a = alg or col.notnull_conflict or "abort"
@@ -388,6 +394,9 @@ end
 local function add_row(w, row, at, was)
   local st, session, def = w.st, w.session, w.def
   pinned(w)
+  if st.foreign then
+    med.write(session, st.med_schema, def, st, "insert", nil, row)
+  end
   local saved_max, saved_seq = st.maxid, st.seq
   local keys = w.keys
   for n, ix in ipairs(w.order) do
@@ -461,6 +470,9 @@ local function update_row(w, old, new, alg)
   end
   pinned(w)
   local st, session, fk = w.st, w.session, w.fk
+  if st.foreign then
+    med.write(session, st.med_schema, w.def, st, "update", old, new)
+  end
   if fk then
     fkey.removing(fk, old, new)
   end
@@ -954,12 +966,19 @@ local function replace_triggers(session, w, trigs, def)
   end
 end
 
-local function run_insert(session, s, param)
+local function insert_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  if def.foreign then
+    med.writable(session, schema, def, "insert")
+    st.med_schema = schema
+    if med.outermost(session, st) then
+      st.rows, st.origs = {}, {} -- an INSERT reads none of its rows
+    end
+  end
   local ncols = #def.columns
   local targets = {}
   if s.columns then
@@ -1187,12 +1206,19 @@ local function update_values(w, old)
   end
 end
 
-local function run_update(session, s, param)
+local function update_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  if def.foreign then
+    med.writable(session, schema, def, "update")
+    st.med_schema = schema
+    if med.outermost(session, st) then
+      med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
+    end
+  end
   local sets = {}
   for i, a in ipairs(s.set) do
     local cid = def.by_name[a.column:lower()]
@@ -1314,6 +1340,9 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
     if pos then
       ---@cast cur table
       pinned(w)
+      if st.foreign then
+        med.write(session, st.med_schema, def, st, "delete", cur, nil)
+      end
       if fk then
         fkey.removing(fk, cur)
       end
@@ -1345,7 +1374,7 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
 end
 
 local function delete_rows(session, def, st, removed, before, after, ret, out, fk)
-  local lazy = not before and not after and not (ret and ret.per_row)
+  local lazy = not before and not after and not (ret and ret.per_row) and not st.foreign
   if not lazy or session.pending then
     return delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
   end
@@ -1467,12 +1496,19 @@ local function run_explain(session, s, param)
   return eqp.result(q)
 end
 
-local function run_delete(session, s, param)
+local function delete_statement(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
   if def.view then
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  if def.foreign then
+    med.writable(session, schema, def, "delete")
+    st.med_schema = schema
+    if med.outermost(session, st) then
+      med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
+    end
+  end
   local match
   if s.limit or s.order_by then
     local set = {}
@@ -1500,7 +1536,7 @@ local function run_delete(session, s, param)
     return result(0, ret, out)
   end
   local fk = fkey.plan(session, schema, def, "delete")
-  if before or after or fk then
+  if before or after or fk or st.foreign then
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   if st.pinned then
@@ -1552,6 +1588,21 @@ local function run_delete(session, s, param)
 end
 
 local create_schema, drop_triggers_of
+-- A statement writing a foreign table, counted while it runs (med.statement): a trigger's
+-- statement on the same table writes the rows the outer one read.
+local function writing(f)
+  return function(session, s, param)
+    local _, def, st = session.dbs:find(s.schema, s.table)
+    if def.foreign then
+      return med.statement(session, st, f, session, s, param)
+    end
+    return f(session, s, param)
+  end
+end
+local run_insert = writing(insert_statement)
+local run_update = writing(update_statement)
+local run_delete = writing(delete_statement)
+
 local run_create_index, run_drop_index, run_reindex, system_target
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
@@ -1607,11 +1658,16 @@ local function run_create_table(session, s, param)
   if s.as_select then
     s, rows = as_select(session, s, param)
   end
+  if s.foreign then
+    med.create_check(session, d, schema, s)
+  end
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
-  local file = dbs:data_file(schema, s.name)
+  local file = not s.foreign and dbs:data_file(schema, s.name)
   local format
-  if file and rows then
+  if s.foreign then
+    format = nil -- a foreign table has no file
+  elseif file and rows then
     E.raise("ERROR", "the file %s already exists", file.file)
   elseif file then
     if s.using and s.using:lower() ~= file.ext then
@@ -1944,6 +2000,12 @@ local function run_drop_table(session, s)
   end
   if def.view then
     E.raise("ERROR", "use DROP VIEW to delete view %s", def.name)
+  elseif def.foreign then
+    E.raise(
+      "ERROR",
+      '"%s" is not a table; use DROP FOREIGN TABLE to remove a foreign table',
+      def.name
+    ) -- tablecmds.c:302
   elseif schema == "flatql" then
     E.raise("ERROR", "table %s.%s may not be dropped", schema, def.name)
   elseif dbs:readonly_schema(schema) then
@@ -2000,6 +2062,12 @@ function run_create_index(session, s)
     E.raise("ERROR", "table %s may not be indexed", def.name)
   elseif def.view then
     E.raise("ERROR", "views may not be indexed")
+  elseif def.foreign then
+    E.raise(
+      "ERROR",
+      'cannot create index on relation "%s"; this operation is not supported for foreign tables',
+      def.name
+    ) -- indexcmds.c:743
   end
   local d, sc = dbs:unit_of(schema)
   if reserved_name(s.name) then
@@ -2267,6 +2335,7 @@ local function finish(session, keep)
     journal:release(tx.mark)
   else
     journal:rollback(tx.mark)
+    med.aborted(session)
     session.dbs:finish()
   end
 end
@@ -2324,6 +2393,7 @@ function CONTROL.savepoint(session, s)
   end
   local sps = session.savepoints
   sps[#sps + 1] = { name = s.name:lower(), mark = session.journal:mark(), starts = starts }
+  med.savepoint(session, "savepoint", s.name:lower())
 end
 
 function CONTROL.release(session, s)
@@ -2336,6 +2406,7 @@ function CONTROL.release(session, s)
   for k = #sps, i, -1 do
     sps[k] = nil
   end
+  med.savepoint(session, "release", s.name:lower())
   if starts then
     finish(session, true) -- the savepoint that began the transaction commits it
   end
@@ -2344,10 +2415,17 @@ end
 function CONTROL.rollback_to(session, s)
   local i = savepoint(session, s.name)
   local sps = session.savepoints
-  session.journal:rollback(sps[i].mark)
+  -- A wrapper is told ROLLBACK TO (below), not aborted, for what the journal undoes.
+  session.fdw_rolling_to = true
+  local ok, err = pcall(session.journal.rollback, session.journal, sps[i].mark)
+  session.fdw_rolling_to = nil
+  if not ok then
+    error(err, 0)
+  end
   for k = #sps, i + 1, -1 do
     sps[k] = nil
   end
+  med.savepoint(session, "rollback_to", s.name:lower())
 end
 
 function CONTROL.set_isolation(session, s)
@@ -2767,13 +2845,18 @@ function M.run(session, s, param, cache)
   local keep = ok or (E.is(res) and res.resolve == "fail")
   if keep and autocommit then
     -- Outside a transaction a statement is one: its changes reach the files now.
-    local cok, cerr = pcall(dbs.commit, dbs)
+    local cok, cerr = pcall(med.pre_commit, session)
+    if cok then
+      cok, cerr = pcall(dbs.commit, dbs)
+    end
     if not cok then
       journal:rollback(mark)
+      med.aborted(session)
       pcall(dbs.invalidate, dbs) -- failing, it is tried again at the next
       dbs:finish()
       error(cerr, 0)
     end
+    med.committed(session)
   end
   if WRITES_ROWS[k] then
     if ok then
@@ -2789,6 +2872,7 @@ function M.run(session, s, param, cache)
   if not keep then
     journal:rollback(mark)
     if autocommit then
+      med.aborted(session)
       dbs:finish()
     elseif E.is(res) and res.resolve == "rollback" and not in_lua_transaction(session) then
       finish(session, false) -- OR ROLLBACK: the transaction ends (db:transaction's: ABORT)
@@ -2812,19 +2896,27 @@ function M.run(session, s, param, cache)
   return res
 end
 
+-- DROP FOREIGN TABLE drops a table's triggers as DROP TABLE does (med.lua).
+med.drop_triggers = drop_triggers_of
+
 ---Commit what the transaction changed (db:transaction's end); on a failure undo back to
 ---mark and read the files again.
 function M.commit(session, mark)
   local ok, err = pcall(fkey.check, session, false, true)
   session.fk_deferred, session.defer_fks = nil, nil
   if ok then
+    ok, err = pcall(med.pre_commit, session)
+  end
+  if ok then
     ok, err = pcall(session.dbs.commit, session.dbs)
   end
   if not ok then
     session.journal:rollback(mark)
+    med.aborted(session)
     pcall(session.dbs.invalidate, session.dbs)
     error(err, 0)
   end
+  med.committed(session)
 end
 
 return M

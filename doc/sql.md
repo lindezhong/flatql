@@ -88,6 +88,13 @@ DROP SERVER [IF EXISTS] name, ... [CASCADE | RESTRICT]
 CREATE USER MAPPING [IF NOT EXISTS] FOR user SERVER s [OPTIONS (...)]
 ALTER USER MAPPING FOR user SERVER s OPTIONS (...)
 DROP USER MAPPING [IF EXISTS] FOR user SERVER s
+CREATE FOREIGN TABLE [IF NOT EXISTS] [db.]name (
+  column [type] [OPTIONS (...)] [NOT NULL | NULL | CHECK (expr) | DEFAULT ... | COLLATE c
+  | [GENERATED ALWAYS] AS (expr) [STORED]]..., ..., [CHECK (expr)]
+) SERVER s [OPTIONS (...)]
+ALTER FOREIGN TABLE [IF EXISTS] [db.]name OPTIONS (...) | ALTER [COLUMN] c OPTIONS (...)
+  | RENAME TO n | RENAME [COLUMN] c TO n | ADD [COLUMN] ... | DROP [COLUMN] c | ...
+DROP FOREIGN TABLE [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [ISOLATION LEVEL level]
 COMMIT | END [TRANSACTION]
@@ -404,6 +411,7 @@ QUERY PLAN
 | `SEARCH u USING AUTOMATIC INDEX (x=?)` | a join's table hashed by its keys |
 | `... LEFT-JOIN` | the right side of a `LEFT JOIN` |
 | `SCAN f VIRTUAL TABLE` | a [table-valued function](#table-valued-functions) |
+| `SCAN t FOREIGN TABLE (...)` | a [foreign table](#foreign-tables): its wrapper's scan, with what the wrapper says of it |
 | `SCAN CONSTANT ROW`, `SCAN 3-ROW VALUES CLAUSE` | a query without `FROM`, `VALUES` |
 | `USE TEMP B-TREE FOR ORDER BY` (`GROUP BY`, `DISTINCT`) | a sort |
 | `SCALAR SUBQUERY 1`, `LIST SUBQUERY 2` | a subquery (`EXISTS`, `IN`, `ANY`/`ALL`, a value), numbered; `CORRELATED` when it reads the row of the query around it, so it runs for each row |
@@ -1010,8 +1018,9 @@ SELECT * FROM flatql.foreign_servers;
   | file_fdw | none | `filename`, `format`, the format's own (csv's `delimiter`) | none |
   | flatql_fdw | `path`, `updatable` | `schema_name`, `table_name`, `updatable` | `column_name` |
 
-  User mappings take none with either. Foreign tables, and the handlers that read through
-  these wrappers, are not done yet.
+  User mappings take none with either. The handlers of file_fdw and flatql_fdw, which
+  read through them, are not done yet: an extension's wrapper reads [foreign
+  tables](#foreign-tables) now.
 - They belong to the database (as extensions do) and are kept in its `.flatql/`
   ([foreign_data_wrappers, foreign_servers, user_mappings](metadata.md)); a transaction
   undoes them. These statements are the only way to write those tables.
@@ -1025,6 +1034,62 @@ SELECT * FROM flatql.foreign_servers;
   notices; `ALTER ... HANDLER` and `VALIDATOR` its warnings.
 - Not taken: `CONNECTION` of a wrapper and `OWNER TO` (`UNSUPPORTED`: flatql has no
   roles); `CREATE TEMP SERVER` is a syntax error, as in PostgreSQL.
+
+### Foreign tables
+
+A foreign table is a table of a server: its columns are declared here, its rows are the
+source's, read and written by its wrapper's handler at each statement.
+
+```sql
+CREATE EXTENSION textkit;   -- its lines_fdw (example/foreign/tables.sql)
+CREATE FOREIGN DATA WRAPPER lines HANDLER lines_fdw_handler VALIDATOR lines_fdw_validator;
+CREATE SERVER notes FOREIGN DATA WRAPPER lines;
+CREATE FOREIGN TABLE chores (task TEXT NOT NULL, minutes INTEGER, who TEXT DEFAULT 'me')
+  SERVER notes OPTIONS (rows 'dishes|15|ann;laundry|90|bob');
+SELECT * FROM chores WHERE who = 'ann';
+INSERT INTO chores (task, minutes) VALUES ('bins', 30) RETURNING *;
+```
+
+- Columns are a table's, with `OPTIONS (...)` of their own after the type (the wrapper's
+  validator checks them, and the table's). `PRIMARY KEY`, `UNIQUE` and `REFERENCES` are
+  refused (`primary key constraints are not supported on foreign tables`): the rows are
+  the source's, flatql has no index of them (`CREATE INDEX`: `cannot create index on
+  relation "t"; ...`). `NOT NULL` and `CHECK` are kept but not enforced: they say what
+  the source holds (PostgreSQL's `create_foreign_table.sgml`). A `DEFAULT` and a generated
+  column are computed here, a generated column on every row read.
+- Each statement reads the rows again; nothing is kept between statements (a correlated
+  subquery reads them each time it runs). A value is converted to its column's type as a
+  file's is: one that does not convert is an error (`cannot store TEXT value in INTEGER
+  column t.id`). In `SELECT`, `WHERE`'s comparisons of a column with a value (`=`, `<`,
+  `<=`, `>`, `>=`, not in an outer join's table) are given to the wrapper, which may read
+  fewer rows with them: only those of the BINARY collation, the value converted as the
+  column compares it (`id = '15'` gives `15` for an `INTEGER` column), as postgres_fdw
+  sends only what the source compares alike. `WHERE` still checks every row.
+- `INSERT`, `UPDATE` and `DELETE` go through the wrapper, row by row; a row it gives back
+  is the row as stored (`RETURNING` shows it). `UPDATE` and `DELETE` read the rows first;
+  a trigger's statement on the table an outer statement is writing works on the rows that
+  one read (as on a table), on another foreign table it reads them. A wrapper that cannot
+  write refuses as PostgreSQL does (`cannot insert into foreign table "t"`, `cannot update
+  ...`, `cannot delete from ...`); one without a handler cannot be read (`foreign-data
+  wrapper "w" has no handler`). Triggers on a foreign table fire as on a table. `ON
+  CONFLICT` finds no conflict (there is no key).
+- The wrapper takes part in the transaction (PostgreSQL's callbacks): it begins when
+  first used, is told of `SAVEPOINT`, `RELEASE` and `ROLLBACK TO`, prepares before flatql
+  writes its files (a failure there fails the commit, flatql's changes undone with it),
+  commits after, aborts when the transaction is rolled back. flatql cannot undo what a
+  wrapper did: a statement that fails after writing through one aborts the wrapper's
+  transaction, as an error does in PostgreSQL, while flatql's goes on without the
+  statement (an inner `db:transaction()` of the Lua API that fails, the same). Atomic
+  with flatql's files is only what the wrapper makes so.
+- `DROP TABLE` refuses one (`"t" is not a table; use DROP FOREIGN TABLE to remove a
+  foreign table`), `DROP FOREIGN TABLE` a table; `DROP SERVER ... CASCADE` drops its
+  foreign tables. `ALTER FOREIGN TABLE` (or `ALTER TABLE`) renames, adds and drops columns
+  as `ALTER TABLE` does, and changes options; `IF EXISTS` gives PostgreSQL's notice.
+- `flatql.tables` records one with type `foreign`, its server and options, and
+  [`table_list`](metadata.md#computed) lists it with type `foreign`; the command line's
+  `.schema` prints its `CREATE FOREIGN TABLE`. `EXPLAIN QUERY PLAN` shows `SCAN t FOREIGN
+  TABLE`, with what the wrapper says in parentheses.
+- Not taken: `INHERITS`, `LIKE`, `PARTITION OF`, `IMPORT FOREIGN SCHEMA` (not yet).
 
 ## Where flatql differs from SQLite
 
@@ -1089,7 +1154,7 @@ SELECT * FROM flatql.foreign_servers;
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`). Of SQL/MED,
-foreign tables (`CREATE FOREIGN TABLE`, `IMPORT FOREIGN SCHEMA`) are not done yet: they
-are syntax errors. `WITHIN GROUP` is taken by the [percentile
+`IMPORT FOREIGN SCHEMA` and the handlers of file_fdw and flatql_fdw are not done yet.
+`WITHIN GROUP` is taken by the [percentile
 aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
 aggregate`).

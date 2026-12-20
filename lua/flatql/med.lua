@@ -154,6 +154,16 @@ function M.boolean(name, value)
   return false
 end
 
+-- An error a wrapper's code raised: a flatql error as it is, else named after the
+-- wrapper (as an extension's function's, realm.lua rethrow).
+local function rethrow(wrapper, err)
+  if E.is(err) then
+    error(err, 0)
+  end
+  local msg = tostring(err):gsub("^[^:\n]*:%d+: ", "")
+  E.raise("ERROR", "%s: %s", wrapper, msg)
+end
+
 -- The fdw module a wrapper names, or PG's errors (foreigncmds.c lookup_fdw_handler_func,
 -- lookup_fdw_validator_func): a handler has scan, a validator validate.
 local function fdw_module(realm, name, what)
@@ -178,12 +188,15 @@ function M.validate(realm, validator, list, context)
     return
   end
   local d = fdw_module(realm, tostring(validator), "validator")
-  d.validate(list, context, {
+  local ok, err = pcall(d.validate, list, context, {
     realm = realm,
     invalid = M.invalid,
     boolean = M.boolean,
     map = M.map(list),
   })
+  if not ok then
+    rethrow(tostring(validator), err)
+  end
 end
 
 -- The catalog ----------------------------------------------------------------------------
@@ -398,6 +411,14 @@ function M.check(r, fail)
       )
     end
     options("foreign_servers", row, row[5], row[1])
+  end
+  for _, row in ipairs(r.tables) do
+    if row[3] == "foreign" then
+      if not (type(row[8]) == "string" and servers[lower(row[8])]) then
+        fail("tables", row, "foreign table %s needs a server foreign_servers.json records", row[2])
+      end
+      options("tables", row, row[9], row[2])
+    end
   end
   local seen = {}
   for _, row in ipairs(r.user_mappings) do
@@ -690,6 +711,543 @@ local function drop_user_mapping(session, s)
   set_rows(session, d, "user_mappings", rows)
 end
 
+-- Foreign tables ----------------------------------------------------------------------
+
+-- PG's texts for a write the wrapper cannot do (execMain.c:1137).
+local CANNOT = {
+  insert = 'cannot insert into foreign table "%s"',
+  update = 'cannot update foreign table "%s"',
+  delete = 'cannot delete from foreign table "%s"',
+}
+
+-- Call a handler's function.
+local function call(h, wrapper, fn, ...)
+  local ok, a, b = pcall(h[fn], ...)
+  if not ok then
+    rethrow(wrapper, a)
+  end
+  return a, b
+end
+
+---The tables of a server, for DROP SERVER ... CASCADE and RENAME (dependents above).
+---@param d table
+---@param server string
+---@return table[]
+function M.tables_of(d, server)
+  local out = {}
+  for _, row in ipairs(d.catalog.rows.tables) do
+    if row[3] == "foreign" and type(row[8]) == "string" and lower(row[8]) == lower(server) then
+      local sc, name = row[1], row[2]
+      out[#out + 1] = {
+        kind = "foreign table",
+        row = row,
+        label = "foreign table " .. name,
+        drop = function(session)
+          M.drop_one(session, d, sc, name)
+        end,
+      }
+    end
+  end
+  return out
+end
+
+---A server renamed: its tables follow (ALTER SERVER ... RENAME TO).
+function M.rename_server(session, d, old, new)
+  session.journal:push(d.catalog:update(function(t, row)
+    if t == "tables" and row[3] == "foreign" and lower(tostring(row[8])) == lower(old) then
+      local r = {}
+      for i = 1, 9 do
+        r[i] = row[i] == nil and NULL or row[i]
+      end
+      r[8] = new
+      return r
+    end
+    return nil
+  end))
+end
+
+---CREATE FOREIGN TABLE's checks before it is recorded: its server, the options of the
+---table and of each column (the wrapper's validator), no file of that name.
+---@param session table
+---@param d table the unit's databases
+---@param schema string
+---@param s table the create_table statement
+function M.create_check(session, d, schema, s)
+  local srv = server_of(d, s.server)
+  local w = wrapper_of(d, srv[2])
+  s.server = srv[1]
+  local list = apply({}, s.options)
+  M.validate(d.realm, w[3], list, "foreign table")
+  for _, c in ipairs(s.columns) do
+    M.validate(d.realm, w[3], apply({}, c.fdw_options), "column")
+  end
+  local file = session.dbs:data_file(schema, s.name)
+  if file then
+    E.raise("ERROR", "the file %s already exists: a foreign table has no file", file.file)
+  end
+end
+
+---ALTER FOREIGN TABLE ... OPTIONS, ALTER COLUMN c OPTIONS: the options changed, checked
+---by the wrapper's validator.
+---@param session table
+---@param d table
+---@param sc string
+---@param def table
+---@param s table the alter_table statement
+function M.alter_options(session, d, sc, def, s)
+  local srv = server_of(d, def.foreign.server)
+  local w = wrapper_of(d, srv[2])
+  local cid
+  if s.action == "column_options" then
+    cid = def.by_name[lower(s.column)]
+    if not cid then
+      E.raise("ERROR", 'column "%s" of relation "%s" does not exist', s.column, def.name)
+    end
+  end
+  local before = cid and def.columns[cid].fdw_options or def.foreign.options
+  local list = apply(before, s.options)
+  M.validate(d.realm, w[3], list, cid and "column" or "foreign table")
+  local text = M.encode(list)
+  local lname = lower(def.name)
+  session.journal:push(d.catalog:update(function(t, row)
+    if row[1] ~= sc or lower(tostring(row[2])) ~= lname then
+      return nil
+    end
+    if not cid and t == "tables" and row[3] == "foreign" then
+      local r = {}
+      for i = 1, 9 do
+        r[i] = row[i] == nil and NULL or row[i]
+      end
+      r[9] = text
+      return r
+    elseif cid and t == "columns" and row[3] == cid - 1 then
+      local r = {}
+      for i = 1, 15 do
+        r[i] = row[i] == nil and NULL or row[i]
+      end
+      r[15] = text
+      return r
+    end
+    return nil
+  end))
+end
+
+---A foreign table's handler and the context its functions get; raises PG's error when
+---its wrapper has none.
+---@param session table
+---@param schema string the table's database (as the session names it)
+---@param def table
+---@return table handler, table ctx
+function M.handler(session, schema, def)
+  local d = session.dbs:unit_of(schema)
+  local srv = server_of(d, def.foreign.server)
+  local w = wrapper_of(d, srv[2])
+  if w[2] == NULL or w[2] == nil then
+    E.raise("ERROR", 'foreign-data wrapper "%s" has no handler', w[1])
+  end
+  local h = fdw_module(d.realm, tostring(w[2]), "handler")
+  local um = M.user_mapping(d, srv[1])
+  local columns, names = {}, {}
+  for i, c in ipairs(def.columns) do
+    columns[i] = { name = c.name, type = c.type, options = M.map(c.fdw_options or {}) }
+    names[i] = c.name
+  end
+  local ctx = {
+    types = T,
+    realm = d.realm,
+    wrapper = w[1],
+    server = srv[1],
+    schema = schema,
+    table = def.name,
+    columns = columns,
+    names = names,
+    options = {
+      wrapper = M.map(M.decode(w[4])),
+      server = M.map(M.decode(srv[5])),
+      user_mapping = um and M.map(M.decode(um[3])) or nil,
+      table = M.map(def.foreign.options),
+    },
+  }
+  return h, ctx
+end
+
+-- Transactions: a wrapper used in a transaction is in it (PG's xact callbacks,
+-- postgres_fdw connection.c): begin when it is first used, pre_commit before flatql's
+-- files are written, commit after, abort when the transaction (or the statement that
+-- wrote through it) is undone; savepoint, release and rollback_to with SQL's. One entry
+-- per server and handler, its ctx the server's (no table).
+
+local function entry_ctx(ctx)
+  return {
+    types = ctx.types,
+    realm = ctx.realm,
+    wrapper = ctx.wrapper,
+    server = ctx.server,
+    options = {
+      wrapper = ctx.options.wrapper,
+      server = ctx.options.server,
+      user_mapping = ctx.options.user_mapping,
+    },
+  }
+end
+
+-- A hook called; an error of commit or abort is a warning (PG's callbacks at those points
+-- cannot fail the transaction).
+local function hook(session, e, fn, quiet, ...)
+  if not e.h[fn] then
+    return
+  end
+  local ok, err = pcall(e.h[fn], e.ctx, ...)
+  if not ok then
+    if quiet then
+      declare.notify(
+        session,
+        "warning",
+        "%s: %s",
+        e.ctx.wrapper,
+        E.is(err) and err.message or tostring(err)
+      )
+    else
+      rethrow(e.ctx.wrapper, err)
+    end
+  end
+end
+
+local function abort_entry(session, e)
+  local x = session.fdw_xact
+  if x and x.by_key[e.key] == e then
+    x.by_key[e.key] = nil
+    for i, o in ipairs(x.list) do
+      if o == e then
+        table.remove(x.list, i)
+        break
+      end
+    end
+    hook(session, e, "abort", true)
+  end
+end
+
+-- The wrapper joins the transaction (begin) if it is not in it; the journal undoes it
+-- with the statement that joined.
+local function join(session, h, ctx)
+  local x = session.fdw_xact
+  if not x then
+    x = { list = {}, by_key = {} }
+    session.fdw_xact = x
+  end
+  local key = ctx.wrapper .. "\0" .. ctx.server
+  local e = x.by_key[key]
+  if not e then
+    e = { key = key, h = h, ctx = entry_ctx(ctx) }
+    x.by_key[key] = e
+    x.list[#x.list + 1] = e
+    session.journal:push(function()
+      if not session.fdw_rolling_to then
+        abort_entry(session, e)
+      end
+    end)
+    hook(session, e, "begin", false)
+    -- The savepoints already open, so that ROLLBACK TO one has one to go back to
+    -- (postgres_fdw's begin_remote_xact, connection.c:1026).
+    for _, sp in ipairs(session.savepoints or {}) do
+      if sp.name then
+        hook(session, e, "savepoint", false, sp.name)
+      end
+    end
+  end
+  return e
+end
+
+---Before flatql's commit: each wrapper's pre_commit (an error fails the commit).
+function M.pre_commit(session)
+  local x = session.fdw_xact
+  for _, e in ipairs(x and x.list or {}) do
+    hook(session, e, "pre_commit", false)
+  end
+end
+
+---After flatql's commit: each wrapper's commit; the transaction is over for them.
+function M.committed(session)
+  local x = session.fdw_xact
+  session.fdw_xact = nil
+  for _, e in ipairs(x and x.list or {}) do
+    hook(session, e, "commit", true)
+  end
+end
+
+---The transaction is undone: each wrapper still in it gets abort.
+function M.aborted(session)
+  local x = session.fdw_xact
+  if not x then
+    return
+  end
+  for i = #x.list, 1, -1 do
+    abort_entry(session, x.list[i])
+  end
+  session.fdw_xact = nil
+end
+
+---SAVEPOINT, RELEASE, ROLLBACK TO: each wrapper in the transaction is told.
+---@param session table
+---@param fn string savepoint, release or rollback_to
+---@param name string
+function M.savepoint(session, fn, name)
+  local x = session.fdw_xact
+  for _, e in ipairs(x and x.list or {}) do
+    hook(session, e, fn, false, name)
+  end
+end
+
+-- A value from a wrapper as its column stores it (executor's store_value, without the
+-- widening of inferred types): MISMATCH when it does not convert without loss.
+local function stored(def, cid, v)
+  local col = def.columns[cid]
+  local c = T.coerce(v, col.affinity)
+  if c ~= nil and col.xtype and col.xtype.input then
+    local ok, x = pcall(col.xtype.input, c)
+    c = ok and x or nil
+  end
+  if c == nil then
+    E.raise(
+      "MISMATCH",
+      "cannot store %s value in %s column %s.%s",
+      T.typeof(v):upper(),
+      col.type or col.affinity,
+      def.name,
+      col.name
+    )
+  end
+  return c
+end
+
+-- A row a wrapper gave: a list of values by column, or a table of them by column name;
+-- Lua values read as bound parameters are, converted to the columns' types.
+local function read_row(def, r, wrapper)
+  if type(r) ~= "table" then
+    E.raise("ERROR", "%s: a row is a table: its values in order, or by column name", wrapper)
+  end
+  local keyed = type(next(r)) == "string"
+  local out = {}
+  for cid, col in ipairs(def.columns) do
+    local v
+    if keyed then
+      v = r[col.name]
+    else
+      v = r[cid]
+    end
+    v = v == nil and NULL or T.fromlua(v)
+    out[cid] = col.generated and NULL or stored(def, cid, v)
+  end
+  return out
+end
+
+-- Generated columns computed in rows read (as a file's are: databases.lua load's fill).
+local function generate(session, def, rows)
+  local gen = def.has_generated and require("flatql.planner").generated(session, def)
+  if gen then
+    for _, row in ipairs(rows) do
+      gen(row)
+    end
+  end
+end
+
+---A foreign table's rows: its wrapper's scan with quals ({ column, op, value }: WHERE's
+---comparisons of a column with a value; WHERE still checks every row). Also the row the
+---wrapper gave for each, by row (what update and delete get back).
+---@param session table
+---@param schema string
+---@param def table
+---@param quals table[]
+---@return table[] rows, table origs
+function M.scan(session, schema, def, quals)
+  local h, ctx = M.handler(session, schema, def)
+  join(session, h, ctx)
+  local r = call(h, ctx.wrapper, "scan", ctx, quals or {})
+  local rows, origs = {}, {}
+  local function add(x)
+    local row = read_row(def, x, ctx.wrapper)
+    rows[#rows + 1] = row
+    origs[row] = x
+  end
+  if type(r) == "table" then
+    for _, x in ipairs(r) do
+      add(x)
+    end
+  elseif type(r) == "function" then
+    while true do
+      local ok, x = pcall(r)
+      if not ok then
+        rethrow(ctx.wrapper, x)
+      elseif x == nil then
+        break
+      end
+      add(x)
+    end
+  else
+    E.raise("ERROR", "%s: scan returns a list or an iterator of rows", ctx.wrapper)
+  end
+  generate(session, def, rows)
+  return rows, origs
+end
+
+---A foreign table's store made ready for a write statement: its rows scanned (all of
+---them: the statement's WHERE is checked here).
+---@param session table
+---@param schema string
+---@param def table
+---@param st table
+function M.fill(session, schema, def, st)
+  st.rows, st.origs = M.scan(session, schema, def, {})
+end
+
+---Run f(...) (its one result), a statement writing the foreign table of st: the statements
+---writing it now (a trigger's within one that fires it) counted, so that only the outermost
+---reads its rows (M.outermost), and its store emptied when the outermost ends. The count is
+---restored when f fails as when it returns.
+---@param session table
+---@param st table
+---@param f function
+function M.statement(session, st, f, ...)
+  local busy = session.fdw_busy
+  if not busy then
+    busy = {}
+    session.fdw_busy = busy
+  end
+  busy[st] = (busy[st] or 0) + 1
+  local ok, res = pcall(f, ...)
+  local n = busy[st] - 1
+  busy[st] = n > 0 and n or nil
+  if n == 0 then
+    st.rows, st.origs = {}, {} -- read again by the next: none left for ALTER's checks
+  end
+  if not ok then
+    error(res, 0)
+  end
+  return res
+end
+
+---Whether the statement writing st is the only one: an outer one's rows (which it is
+---going through) are the ones a trigger's statement on the same table writes.
+---@param session table
+---@param st table
+---@return boolean
+function M.outermost(session, st)
+  return (session.fdw_busy and session.fdw_busy[st] or 0) <= 1
+end
+
+---Refuse a write the wrapper cannot do (PG's texts), before any row.
+---@param session table
+---@param schema string
+---@param def table
+---@param op string insert, update or delete
+function M.writable(session, schema, def, op)
+  local h = M.handler(session, schema, def)
+  if type(h[op]) ~= "function" then
+    E.raise("ERROR", CANNOT[op], def.name)
+  end
+end
+
+---A row written through the wrapper: insert (new), update (old, new), delete (old). A row
+---insert or update returns is the row as stored: its values replace new's (RETURNING
+---sees them). old is given as the wrapper's scan gave it.
+---@param session table
+---@param schema string
+---@param def table
+---@param st table
+---@param op string
+---@param old table?
+---@param new table?
+function M.write(session, schema, def, st, op, old, new)
+  local h, ctx = M.handler(session, schema, def)
+  local e = join(session, h, ctx)
+  -- A statement that fails after this undoes nothing the wrapper did: it is aborted.
+  session.journal:push(function()
+    if not session.fdw_rolling_to then
+      abort_entry(session, e)
+    end
+  end)
+  local given = old and st.origs and st.origs[old] or old
+  local back
+  if op == "insert" then
+    back = call(h, ctx.wrapper, "insert", ctx, new)
+  elseif op == "update" then
+    back = call(h, ctx.wrapper, "update", ctx, given, new)
+  else
+    call(h, ctx.wrapper, "delete", ctx, given)
+  end
+  if new and type(back) == "table" then
+    local row = read_row(def, back, ctx.wrapper)
+    generate(session, def, { row })
+    for cid = 1, #def.columns do
+      new[cid] = row[cid]
+    end
+  end
+  if new and st.origs then
+    st.origs[new] = back or new
+  end
+end
+
+---EXPLAIN QUERY PLAN's text of a foreign table's scan: SCAN t FOREIGN TABLE, with what
+---the wrapper's explain says.
+---@param session table
+---@param schema string
+---@param def table
+---@param name string
+---@return string
+function M.explain(session, schema, def, name)
+  local h, ctx = M.handler(session, schema, def)
+  local text = h.explain and call(h, ctx.wrapper, "explain", ctx)
+  return "SCAN " .. name .. " FOREIGN TABLE" .. (text and (" (" .. tostring(text) .. ")") or "")
+end
+
+---Drop one foreign table: its triggers, its rows of the catalog, its store.
+function M.drop_one(session, d, sc, name)
+  local dbs = session.dbs
+  local schema = d == dbs and sc or nil
+  if not schema then
+    for _, n in ipairs(dbs.names) do
+      local u, inner = dbs:unit_of(n)
+      if u == d and inner == sc then
+        schema = n
+      end
+    end
+  end
+  local def = assert(d.catalog:def(sc, name))
+  M.drop_triggers(session, schema, def)
+  session.journal:push(dbs:forget_store(schema, def.name))
+  session.journal:push(d.catalog:remove_table(sc, def.name))
+end
+
+---DROP FOREIGN TABLE [IF EXISTS] t, ... [CASCADE | RESTRICT] (PG's texts,
+---tablecmds.c:302).
+function M.drop_tables(session, s)
+  local dbs = session.dbs
+  for _, t in ipairs(s.tables) do
+    local ok, schema, def = pcall(dbs.find, dbs, t.schema, t.name)
+    if not ok or schema == "flatql" then
+      if not s.if_exists then
+        E.raise("ERROR", 'foreign table "%s" does not exist', t.name)
+      end
+      declare.notify(session, "notice", 'foreign table "%s" does not exist, skipping', t.name)
+    elseif not def.foreign then
+      E.raise(
+        "ERROR",
+        '"%s" is not a foreign table; use DROP %s to remove a %s',
+        def.name,
+        def.view and "VIEW" or "TABLE",
+        def.view and "view" or "table"
+      )
+    else
+      if dbs:readonly_schema(schema) then
+        E.raise("READONLY", "attempt to write a readonly database")
+      end
+      local d, sc = dbs:unit_of(schema)
+      M.drop_one(session, d, sc, def.name)
+    end
+  end
+  return 0
+end
+
 local RUN = {
   create_fdw = create_fdw,
   alter_fdw = alter_fdw,
@@ -700,6 +1258,7 @@ local RUN = {
   create_user_mapping = create_user_mapping,
   alter_user_mapping = alter_user_mapping,
   drop_user_mapping = drop_user_mapping,
+  drop_foreign_table = M.drop_tables,
 }
 M.KINDS = RUN
 

@@ -152,6 +152,20 @@
 (alter-user-mapping current_user s (options (drop u)))
 -- DROP USER MAPPING IF EXISTS FOR bob SERVER s
 (drop-user-mapping if-exists bob s)
+-- CREATE FOREIGN TABLE IF NOT EXISTS s.t (a INTEGER OPTIONS (column_name 'A') NOT NULL, b TEXT DEFAULT 'x', CHECK (a > 0)) SERVER srv OPTIONS (table_name 'x')
+(create-table foreign if-not-exists s.t
+  (column a type=INTEGER not-null (options (column_name 'A')))
+  (column b type=TEXT default='x' ['x'])
+  (check (> (col a) 0) [a > 0])
+  (server srv) (options (table_name 'x')))
+-- ALTER FOREIGN TABLE IF EXISTS t OPTIONS (ADD x 'y', DROP z); ALTER FOREIGN TABLE t ALTER COLUMN a OPTIONS (SET column_name 'b')
+(alter-table foreign if-exists t options (options (add x 'y') (drop z)))
+(alter-table foreign t column_options a (options (set column_name 'b')))
+-- ALTER FOREIGN TABLE t ADD COLUMN d TEXT OPTIONS (column_name 'D'); ALTER TABLE t OPTIONS (x 'y')
+(alter-table foreign t add_column d)
+(alter-table t options (options (add x 'y')))
+-- DROP FOREIGN TABLE IF EXISTS t, s.u CASCADE
+(drop-foreign-table if-exists t s.u cascade)
 -- EXPLAIN QUERY PLAN SELECT * FROM t WHERE a = 1
 (explain-query-plan
   (select

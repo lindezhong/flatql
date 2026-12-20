@@ -17,11 +17,13 @@ M.SYSTEM = {
   tables = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
-    { "type", "TEXT" }, -- table / view
+    { "type", "TEXT" }, -- table / view / trigger / foreign (a foreign table: SQL/MED)
     { "format", "TEXT" }, -- USING
     { "format_options", "TEXT" }, -- WITH (...), as a JSON object
     { "sql", "TEXT" }, -- a view's CREATE VIEW statement
     { "without_rowid", "BOOLEAN", omit = true }, -- WITHOUT ROWID (NULL: not)
+    { "server", "TEXT", omit = true }, -- a foreign table's server (pg_foreign_table)
+    { "ftoptions", "TEXT", omit = true }, -- its OPTIONS, a JSON object (NULL: none)
   },
   columns = {
     { "schema", "TEXT" },
@@ -38,6 +40,7 @@ M.SYSTEM = {
     { "type_extension", "TEXT", omit = true }, -- the extension of its data type (16.10)
     { "generated", "TEXT", omit = true }, -- a generated column's expression (AS (...))
     { "generated_kind", "TEXT", omit = true }, -- virtual or stored
+    { "fdw_options", "TEXT", omit = true }, -- a foreign table column's OPTIONS (JSON)
   },
   indexes = {
     { "schema", "TEXT" },
@@ -419,15 +422,32 @@ function Catalog:add_table(schema, s, format)
   local name = s.name
   local opts = #s.with > 0 and json_object(s.with) or NULL
   local r = self.rows
-  r.tables[#r.tables + 1] = {
-    schema,
-    name,
-    "table",
-    format or s.using or NULL,
-    opts,
-    NULL,
-    s.without_rowid or NULL,
-  }
+  local med = s.foreign and require("flatql.med")
+  if med then
+    r.tables[#r.tables + 1] = {
+      schema,
+      name,
+      "foreign",
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      s.server,
+      med.encode(med.apply({}, s.options)),
+    }
+  else
+    r.tables[#r.tables + 1] = {
+      schema,
+      name,
+      "table",
+      format or s.using or NULL,
+      opts,
+      NULL,
+      s.without_rowid or NULL,
+      NULL,
+      NULL,
+    }
+  end
   for i, c in ipairs(s.columns) do
     r.columns[#r.columns + 1] = {
       schema,
@@ -444,6 +464,7 @@ function Catalog:add_table(schema, s, format)
       self:type_owner(c.type) or NULL,
       c.generated and c.generated.sql or NULL,
       c.generated and (c.generated.stored and "stored" or "virtual") or NULL,
+      med and med.encode(med.apply({}, c.fdw_options)) or NULL,
     }
   end
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
@@ -593,7 +614,7 @@ function Catalog:add_view(schema, s)
     #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
     s.select_sql
   )
-  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL }
+  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL }
   return undo
 end
 
@@ -605,7 +626,8 @@ end
 function Catalog:add_trigger(schema, s)
   local undo = self:snapshot()
   local r = self.rows
-  r.tables[#r.tables + 1] = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL }
+  r.tables[#r.tables + 1] =
+    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL }
   return undo
 end
 
@@ -1079,6 +1101,9 @@ function Catalog:def(schema, name)
         columns[cid].generated = { sql = tostring(row[13]), stored = stored }
         columns[cid].virtual = not stored or nil -- not in the file (storage)
       end
+      if trow[3] == "foreign" then
+        columns[cid].fdw_options = require("flatql.med").decode(row[15])
+      end
       local col = columns[cid]
       local xt = types and types.resolve(col.type)
       if xt then
@@ -1140,6 +1165,10 @@ function Catalog:def(schema, name)
     fkeys = fks[1] and fks or nil,
     without_rowid = trow[7] == true or nil,
   }
+  if trow[3] == "foreign" then
+    -- A foreign table (SQL/MED): its rows are its wrapper's, scanned at each statement.
+    d.foreign = { server = tostring(trow[8]), options = require("flatql.med").decode(trow[9]) }
+  end
   for _, c in ipairs(columns) do
     if c.generated then
       d.has_generated = true
@@ -1181,6 +1210,18 @@ local quote_name = M.quote_name
 
 local function quote_text(s)
   return "'" .. tostring(s):gsub("'", "''") .. "'"
+end
+
+-- SQL/MED's OPTIONS (name 'value', ...) as written.
+local function options_sql(list)
+  local out = {}
+  for i, o in ipairs(list) do
+    -- An option's name unquoted is folded to lower case: other names are quoted.
+    local n = o[1]:find("^[a-z_][a-z0-9_]*$") and quote_name(o[1])
+      or ('"' .. o[1]:gsub('"', '""') .. '"')
+    out[i] = n .. " " .. quote_text(o[2])
+  end
+  return "OPTIONS (" .. table.concat(out, ", ") .. ")"
 end
 
 -- An index's columns as written: name [COLLATE c] [DESC], ... (COLLATE when not the
@@ -1338,6 +1379,9 @@ function M.create_sql(def)
     if c.generated then
       t[#t + 1] = "AS (" .. c.generated.sql .. ")" .. (c.generated.stored and " STORED" or "")
     end
+    if def.foreign and #c.fdw_options > 0 then
+      table.insert(t, c.type and 3 or 2, options_sql(c.fdw_options))
+    end
     for _, ck in ipairs(def.checks or {}) do
       if ck.cid == cid then
         t[#t + 1] = (ck.name and ("CONSTRAINT " .. quote_name(ck.name) .. " ") or "")
@@ -1380,13 +1424,19 @@ function M.create_sql(def)
   end
   local temp = def.schema == "temp"
   local sql = ("CREATE %sTABLE %s%s (%s)"):format(
-    temp and "TEMP " or "",
+    def.foreign and "FOREIGN " or temp and "TEMP " or "",
     def.schema and def.schema ~= "main" and not temp and (quote_name(def.schema) .. ".") or "",
     quote_name(def.name),
     table.concat(parts, ", ")
   )
   if def.without_rowid then
     sql = sql .. " WITHOUT ROWID"
+  end
+  if def.foreign then
+    sql = sql .. " SERVER " .. quote_name(def.foreign.server)
+    if #def.foreign.options > 0 then
+      sql = sql .. " " .. options_sql(def.foreign.options)
+    end
   end
   if def.format then
     sql = sql .. " USING " .. def.format
