@@ -18,6 +18,15 @@ WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.qty >= 5);
 -- name
 -- Grace
 
+-- A subquery of two columns is a row value: each customer's latest order, as a pair.
+SELECT c.name, o.product, o.qty FROM customers c JOIN orders o ON o.customer_id = c.id
+WHERE (o.customer_id, o.id) = (SELECT customer_id, max(id) FROM orders
+                               WHERE customer_id = c.id GROUP BY customer_id)
+ORDER BY c.name;
+-- name  | product | qty
+-- Ada   | cake    | 1
+-- Grace | tea     | 5
+
 -- A subquery in FROM is a table.
 SELECT s.product, s.items, s.items * p.price AS total
 FROM (SELECT product, sum(qty) AS items FROM orders GROUP BY product) AS s

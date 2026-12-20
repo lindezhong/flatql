@@ -26,6 +26,7 @@ local lower = require("flatql.catalog").lower
 local NULL, truth = T.NULL, T.truth
 local compile, apply = planner.compile, planner.apply_affinity
 local compare_affinity, collation = planner.compare_affinity, planner.collation
+local is_row = planner.is_row
 
 -- The ANDed terms of an expression.
 local function conjuncts(e, out)
@@ -67,10 +68,10 @@ end
 -- rows.
 local function compile_bare(e, cx, j)
   local sc = cx.scopes[j]
-  local saved = sc.offset
-  sc.offset = 0
+  local saved, plans = sc.offset, cx.sub_plans
+  sc.offset, cx.sub_plans = 0, nil -- a subquery planned at the joined offsets is not this
   local ok, x = pcall(compile, e, cx)
-  sc.offset = saved
+  sc.offset, cx.sub_plans = saved, plans
   if not ok then
     error(x, 0)
   end
@@ -353,7 +354,8 @@ function M.plan(cx, where, using)
   local function add(e, on)
     local x, used = compile_used(e, cx)
     local t = { e = e, x = x, used = used, on = on }
-    if e.kind == "binary" and e.op == "=" then
+    -- A comparison of row values is a term as a whole (not a hash key).
+    if e.kind == "binary" and e.op == "=" and not (is_row(e.left, cx) or is_row(e.right, cx)) then
       t.lx, t.lu = compile_used(e.left, cx)
       t.rx, t.ru = compile_used(e.right, cx)
     end

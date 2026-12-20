@@ -272,7 +272,9 @@ prints them as S-expressions, which `spec/golden/parser/` holds):
   while the next row's ORDER BY keys equal the last's (PostgreSQL nodeLimit.c).
 - Row values (`(a, b) < (1, 2)`) exist only inside comparisons, `IN` and `BETWEEN`, which
   compile them element by element (`codeVectorCompare`); `CASE x WHEN y` compiles each
-  WHEN as the comparison `x = y`. An aggregate with `ORDER BY` in its arguments keeps each
+  WHEN as the comparison `x = y`. A subquery of several columns is one (`is_row`): its
+  plan is made once per node (`sub_plan`), and its first item runs it, the others reading
+  that row. An aggregate with `ORDER BY` in its arguments keeps each
   row's arguments in its group and steps them, sorted, when the group ends.
 - Constant expressions are computed once at compile time (`fold`), keeping their affinity
   and collation (`CAST('5' AS TEXT) = 5` compares text).

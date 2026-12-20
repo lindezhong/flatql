@@ -638,8 +638,93 @@ end
 
 -- Row values ---------------------------------------------------------------------------
 
+-- A subquery's rows for the statement being run: computed once when they do not depend on
+-- an outer row (vdbe.c OP_Once), else each time. max: the rows needed (nil: all).
+local function rows_of(cx, plan, max)
+  if plan.correlated then
+    return function()
+      return plan.run(max)
+    end
+  end
+  local session = cx.session
+  local at, rows
+  return function()
+    local r = session.runs
+    if rows == nil or at ~= r then
+      rows, at = plan.run(max), r
+    end
+    return rows
+  end
+end
+
+-- get() computed for a row of the query the subquery is in: the subquery's columns of
+-- outer queries read it as env.row.
+local function for_row(cx, get)
+  cx.env = cx.env or {}
+  local env = cx.env
+  return function(row)
+    local saved = env.row
+    env.row = row
+    local rows = get()
+    env.row = saved
+    return rows
+  end
+end
+
+-- A subquery's plan. is_row plans it to count its columns and leaves the plan for the
+-- compile that follows, which takes it (take: true): a later compile of the node, in
+-- another place (join.lua compile_bare), plans it again.
+local function sub_plan(e, cx, take)
+  local plans = cx.sub_plans
+  local plan = plans and plans[e]
+  if plan then
+    if take then
+      plans[e] = nil
+    end
+    return plan
+  end
+  plan = M.select(cx.session, e.select, cx.param, cx)
+  if not take then
+    cx.sub_plans = plans or {}
+    cx.sub_plans[e] = plan
+  end
+  return plan
+end
+
+-- A row value: (a, b, ...), or a subquery of more than one column (expr.c
+-- sqlite3ExprIsVector).
+local function is_row(e, cx)
+  return e.kind == "vector" or e.kind == "subquery" and #sub_plan(e, cx).names > 1
+end
+M.is_row = is_row
+
+-- The items of a subquery as a row value: its first row's columns, NULLs without one. The
+-- first item runs it (a comparison reads its items from the first), the others read
+-- that row.
+local function subquery_items(e, cx)
+  local plan = sub_plan(e, cx, true)
+  local get = for_row(cx, rows_of(cx, plan, 1))
+  local cur
+  local xs = {}
+  for k = 1, #plan.names do
+    local m = plan.last[k]
+    xs[k] = {
+      f = k == 1 and function(row)
+        cur = get(row)[1] or false
+        return cur and cur[1] or NULL
+      end or function()
+        return cur and cur[k] or NULL
+      end,
+      aff = m.aff,
+    }
+  end
+  return xs
+end
+
 local function vector_items(e, cx)
-  if e.kind ~= "vector" then
+  if e.kind == "subquery" then
+    return is_row(e, cx) and subquery_items(e, cx) or nil
+  elseif e.kind ~= "vector" then
     return nil
   end
   local xs = {}
@@ -1317,6 +1402,16 @@ end
 -- with that comparison's affinity and collation, the base computed once per row; without,
 -- each WHEN is a truth value. No WHEN matching: ELSE, or NULL.
 local function case(e, cx)
+  if e.base and is_row(e.base, cx) then
+    -- CASE (a, b) WHEN (x, y): each WHEN a row value comparison, the row value computed for
+    -- each (expr.c sqlite3ExprCodeTarget TK_CASE compares with each WHEN).
+    local whens = {}
+    for i, w in ipairs(e.whens) do
+      whens[i] = { when = { kind = "binary", op = "=", left = e.base, right = w.when } }
+      whens[i]["then"] = w["then"]
+    end
+    return case({ kind = "case", whens = whens, ["else"] = e["else"] }, cx)
+  end
   local n = #e.whens
   local tests, thens = {}, {}
   local allconst = true
@@ -1373,6 +1468,9 @@ end
 local function inlist(e, cx)
   if e.select or e.table then
     return in_select(e, cx)
+  end
+  if e.expr.kind == "subquery" and is_row(e.expr, cx) then
+    E.raise("ERROR", "row value misused") -- (SELECT a, b) IN (list): SQLite refuses it
   end
   local ls = vector_items(e.expr, cx)
   if ls then
@@ -1434,43 +1532,10 @@ end
 
 -- Subqueries -------------------------------------------------------------------------
 
--- A subquery's rows for the statement being run: computed once when they do not depend on
--- an outer row (vdbe.c OP_Once), else each time. max: the rows needed (nil: all).
-local function rows_of(cx, plan, max)
-  if plan.correlated then
-    return function()
-      return plan.run(max)
-    end
-  end
-  local session = cx.session
-  local at, rows
-  return function()
-    local r = session.runs
-    if rows == nil or at ~= r then
-      rows, at = plan.run(max), r
-    end
-    return rows
-  end
-end
-
--- get() computed for a row of the query the subquery is in: the subquery's columns of
--- outer queries read it as env.row.
-local function for_row(cx, get)
-  cx.env = cx.env or {}
-  local env = cx.env
-  return function(row)
-    local saved = env.row
-    env.row = row
-    local rows = get()
-    env.row = saved
-    return rows
-  end
-end
-
 -- (SELECT ...): its first row's value, NULL without rows; the affinity of its column
 -- (expr.c sqlite3ExprAffinity, TK_SELECT), no collation.
 function subquery(e, cx)
-  local plan = M.select(cx.session, e.select, cx.param, cx)
+  local plan = sub_plan(e, cx, true)
   if #plan.names ~= 1 then
     E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
   end
@@ -1802,7 +1867,9 @@ function compile(e, cx)
     return fold(r, r.f)
   elseif k == "binary" then
     local op = e.op
-    if e.left.kind == "vector" or e.right.kind == "vector" then
+    -- A row value in another operator: misused, or (a subquery) of too many columns.
+    local vector = e.left.kind == "vector" or e.right.kind == "vector"
+    if vector or COMPARISON[op] and (is_row(e.left, cx) or is_row(e.right, cx)) then
       local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
       if not (ls and rs) or not COMPARISON[op] then
         E.raise("ERROR", "row value misused")
@@ -1858,7 +1925,14 @@ function compile(e, cx)
     end
     return comparison(op, l, r)
   elseif k == "is" then
-    if e.left.kind == "vector" or e.right.kind == "vector" then
+    -- x IS NULL is SQLite's ISNULL (parse.y): a subquery's columns must be one.
+    local re = e.right
+    local isnull = re.kind == "literal" and re.value == NULL
+    if
+      e.left.kind == "vector"
+      or re.kind == "vector"
+      or not isnull and (is_row(e.left, cx) or is_row(re, cx))
+    then
       local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
       if not (ls and rs) then
         E.raise("ERROR", "row value misused")
@@ -1904,7 +1978,7 @@ function compile(e, cx)
     }
     return fold(r, r.f)
   elseif k == "between" then
-    if e.expr.kind == "vector" then
+    if is_row(e.expr, cx) or is_row(e.low, cx) or is_row(e.high, cx) then
       -- (a, b) BETWEEN x AND y: x <= (a, b) AND (a, b) <= y, the row value computed twice.
       local both = {
         kind = "binary",
@@ -2451,6 +2525,9 @@ local function index_terms(where, cx)
     terms[#terms + 1] = { x = x, ast = ast, op = op, vals = vals, cname = cname, aff = aff }
   end
   local function compared(le, re, op)
+    if is_row(le, cx) or is_row(re, cx) then
+      return -- a row value's comparison is not a term of one column
+    end
     local l, lfree = side(le)
     local r, rfree = side(re)
     l, r = typed_const(l, r), typed_const(r, l)
@@ -2494,9 +2571,15 @@ local function index_terms(where, cx)
       if not free and vfree then
         add(x, e.args[1], e.name:upper(), { v.f }, nil, nil)
       end
-    elseif k == "inlist" and not e.negated and e.list and #e.list > 0 then
+    elseif
+      k == "inlist"
+      and not e.negated
+      and e.list
+      and #e.list > 0
+      and not is_row(e.expr, cx)
+    then
       local x, free = side(e.expr)
-      if not free and not vector_items(e.expr, cx) then
+      if not free then
         local vals, all = {}, true
         for i, a in ipairs(e.list) do
           local y, yfree = side(a)

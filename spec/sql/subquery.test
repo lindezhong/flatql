@@ -343,6 +343,174 @@ select * from c order by 1, 2
 2,'b2b'
 3,'c3'
 
+# A subquery of several columns is a row value (its first row, NULLs without one): in a
+# comparison, IS, BETWEEN, CASE and IN (SELECT ...).
+statement ok
+create table rv (a int, b int, c text)
+
+statement ok
+insert into rv values (1, 10, 'x'), (2, 20, 'y'), (3, NULL, 'z'), (NULL, 40, 'w')
+
+statement ok
+create table rw (k int, a int, b int)
+
+statement ok
+insert into rw values (1, 1, 10), (2, 2, 99), (3, 3, NULL), (4, NULL, 40)
+
+query
+select (1, 2) = (select 1, 2), (select 1, 2) = (select 1, 2), (select 1, 2) = (1, 2), (1, 2) < (select 1, 3)
+----
+1,1,1,1
+
+query
+select (1, 2) = (select 1, 2 where 0), (1, 2) is (select 1, 2 where 0), (1, 2) = (select 1, null), (select 1, 2) is not (1, 3)
+----
+NULL,0,NULL,1
+
+query
+select (1, 2) = (values (1, 2), (3, 4)), (1, 2) > (select 1, 2 union select 0, 9 order by 1)
+----
+1,1
+
+query
+select (select 1, 2) between (0, 0) and (5, 5), (1, 2) between (select 0, 0) and (select 5, 5), (select 1, 2) not between (0, 0) and (1, 1)
+----
+1,1,1
+
+query
+select case (select 1, 2) when (1, 3) then 'a' when (1, 2) then 'b' end, case (1, 2) when (select 1, 2) then 'c' else 'd' end
+----
+'b','c'
+
+query
+select (select 1, 2) in (select 1, 2), (1, 2) in ((select 1, 2)), (select 1, 2) is distinct from (1, 2)
+----
+1,1,0
+
+query
+select c from rv where (a, b) = (select a, b from rw where rw.k = rv.a) order by c
+----
+'x'
+
+query
+select c, (a, b) is (select a, b from rw where k = rv.a), (a, b) < (select a, b from rw where k = rv.a) from rv order by c
+----
+'w',0,NULL
+'x',1,0
+'y',0,1
+'z',1,NULL
+
+query
+select c from rv where (select a, b from rw where k = 2) > (a, b) order by c
+----
+'x'
+'y'
+
+query
+select k, (select a, b from rw r2 where r2.k > rw.k order by k limit 1) = (a + 1, b) from rw order by k
+----
+1,0
+2,NULL
+3,NULL
+4,NULL
+
+statement ok
+update rv set c = c || '!' where (a, b) = (select a, b from rw where rw.k = rv.a)
+
+query
+select * from rv order by a
+----
+NULL,40,'w'
+1,10,'x!'
+2,20,'y'
+3,NULL,'z'
+
+# A row value in a join's WHERE or ON, and on a table with indexes (a row value is not a
+# hash key nor an index term).
+statement ok
+create table ro (id integer primary key, cid int)
+
+statement ok
+create index ro_cid on ro (cid)
+
+statement ok
+insert into ro values (3, 1), (4, 2), (5, 1)
+
+query
+select rw.k, ro.id from rw join ro on ro.cid = rw.k where (ro.cid, ro.id) = (1, 3)
+----
+1,3
+
+query
+select rw.k, ro.id from rw join ro on ro.cid = rw.k where (ro.cid, ro.id) = (select cid, max(id) from ro r2 where r2.cid = rw.k group by cid) order by 1
+----
+1,5
+2,4
+
+query
+select rw.k, ro.id from rw join ro on (ro.cid, ro.id) = (select rw.k, max(id) from ro r2 where r2.cid = rw.k) order by 1
+----
+1,5
+2,4
+
+query
+select id from ro where (cid, id) = (select 1, 3) or (select 1, 5) = (cid, id) order by id
+----
+3
+5
+
+query
+select id from ro where cid = (select 1) and (id, cid) > (select 3, 0)
+----
+3
+5
+
+query
+select id from ro where (cid, id) in ((1, 3), (2, 4)) order by id
+----
+3
+4
+
+query
+select id from ro where (cid, id) between (1, 0) and (1, 4)
+----
+3
+
+statement error
+select (1, 2) = (select 1, 2, 3)
+----
+row value misused
+
+statement error
+select 1 = (select 1, 2)
+----
+row value misused
+
+statement error
+select (select 1, 2) < 1
+----
+row value misused
+
+statement error
+select (select 1, 2) + 1
+----
+sub-select returns 2 columns - expected 1
+
+statement error
+select (select 1, 2) is null
+----
+sub-select returns 2 columns - expected 1
+
+statement error
+select (select 1, 2) in ((1, 2))
+----
+row value misused
+
+statement error
+select 1 between (select 1, 2) and 3
+----
+row value misused
+
 # An aggregate of only an outer query's columns belongs to the outer query in SQLite;
 # flatql refuses it until phase 3.
 onlyif flatql

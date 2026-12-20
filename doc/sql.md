@@ -452,9 +452,13 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   a `CAST`'s; none for others) and collation.
 - `x = (SELECT ...)` with a column of a `PRIMARY KEY` or `UNIQUE` index finds the row
   through it, as `x = constant` does; a correlated subquery does so for each outer row.
+- A subquery of several columns is a row value, its first row (`NULL`s without one):
+  `(a, b) = (SELECT x, y ...)`, `(SELECT x, y ...) < (1, 2)`, in `IS`, `BETWEEN`,
+  `CASE` and `IN (SELECT ...)`. It is computed once for each row it is compared in. In
+  any other place it is SQLite's error, `sub-select returns 2 columns - expected 1`, or
+  `row value misused`.
 - Not yet: an aggregate of only an outer query's columns (`(SELECT count(t.x) FROM u)`,
-  which SQLite counts in the outer query) is refused with `UNSUPPORTED`; a subquery of
-  several columns compared as a row value (`(a, b) = (SELECT x, y ...)`) is an error.
+  which SQLite counts in the outer query) is refused with `UNSUPPORTED`.
 
 ### Compound queries
 
@@ -715,8 +719,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   operand's collation.
 - Row values compare element by element: `=` is every pair equal, `<` decides by the
   first pair that differs (`NULL` when that pair has a `NULL`), `IS` takes `NULL` as a
-  value. They go in comparisons, `IN` and `BETWEEN`, with the same number of elements on
-  each side.
+  value. They go in comparisons, `IN`, `BETWEEN` and `CASE x WHEN`, with the same number
+  of elements on each side. A subquery of several columns is one ([Subqueries](#subqueries)).
 
 ## Types
 
