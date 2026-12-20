@@ -10,7 +10,7 @@ friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor fl
 key-value store): it speaks SQL (SQLite's dialect, and some of the standard's syntax that
 SQLite lacks) over text files.
 
-> **Status: 0.9.0**. SQL runs on directories, single files and `:memory:`, with joins (in
+> **Status: 0.10.0**. SQL runs on directories, single files and `:memory:`, with joins (in
 > parentheses too), subqueries (row values too), views, common table expressions
 > (recursive too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict
 > resolution, triggers, foreign keys, generated columns, table-valued functions
@@ -18,12 +18,13 @@ SQLite lacks) over text files.
 > `INTERSECT ALL` and grouping sets, SQLite's math functions, `median` and percentiles,
 > indexes, `WITHOUT ROWID`, `EXPLAIN QUERY PLAN`, `ALTER TABLE`, `VACUUM`, explicit
 > transactions, isolation levels, several databases and a bounded cache (`cache_size`),
-> from Lua and from the command line;
+> and SQL/MED's foreign tables (file_fdw, flatql_fdw, extensions' wrappers), from Lua and
+> from the command line;
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
 > has the feature. Extensions add functions, aggregates, table-valued functions, collations,
-> output modes, file formats, data types and index types, with versions, upgrades and backups
-> ([doc/extensions.md](doc/extensions.md)). 0.9.0 is tagged (`v0.9.0`, `rockspecs/`) but
-> not on LuaRocks yet.
+> output modes, file formats, data types, index types and foreign-data wrappers, with
+> versions, upgrades and backups ([doc/extensions.md](doc/extensions.md)). 0.10.0 is
+> tagged (`v0.10.0`, `rockspecs/`) but not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.
@@ -57,7 +58,7 @@ SQLite lacks) over text files.
 | The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL`, `GROUP BY ROLLUP \| CUBE \| GROUPING SETS`, `grouping()` | 0.7.0 |
 | Math functions (`ceil`, `floor`, `ln`, `log`, `pow`, `sqrt`, `sin`, `atan2`, `pi`, ...); `changes()`, `total_changes()`, `last_insert_rowid()`, `sqlite_version()`; `median`, `percentile`, `percentile_cont` / `percentile_disc` (also `WITHIN GROUP`) | 0.8.0 |
 | `EXPLAIN QUERY PLAN` (and `.eqp`); `soundex`, `jsonb_*`, `sqlite_source_id()`, `sqlite_compileoption_used()`; the command line's `.changes`; `WITHOUT ROWID`; a subquery of several columns as a row value; an aggregate of an outer query's columns; of indexes that fit alike, the one with the fewest rows; `ANALYZE` | 0.9.0 |
-| SQL/MED as PostgreSQL has it: `CREATE` / `ALTER` / `DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` with validated `OPTIONS` (built-in `file_fdw_validator`, `flatql_fdw_validator`; extensions' wrappers); `CREATE` / `ALTER` / `DROP FOREIGN TABLE` read and written through a wrapper's handler, `WHERE` passed down, the wrapper in the transaction; file_fdw (a file in any format as a table); flatql_fdw (another flatql database's tables, its constraints and triggers acting there, committed atomically with this one); `IMPORT FOREIGN SCHEMA` | SQL/MED |
+| SQL/MED as PostgreSQL has it: `CREATE` / `ALTER` / `DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` with validated `OPTIONS` (built-in `file_fdw_validator`, `flatql_fdw_validator`; extensions' wrappers); `CREATE` / `ALTER` / `DROP FOREIGN TABLE` read and written through a wrapper's handler, `WHERE` passed down, the wrapper in the transaction; file_fdw (a file in any format as a table); flatql_fdw (another flatql database's tables, its constraints and triggers acting there, committed atomically with this one); `IMPORT FOREIGN SCHEMA` | 0.10.0 |
 
 ## Requirements
 

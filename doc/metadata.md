@@ -52,7 +52,7 @@ database that has one (`the type of tr is trigger: table or view`). A foreign ke
 of `constraints` came in 0.6.0 too: 0.5.1 refuses a database with one (`the data has a
 column "columns" the table constraints does not declare`), and the `foreign_keys` setting
 (`unknown setting foreign_keys`); dropped again, they no longer keep 0.5.1 out. A database
-of 0.5.1 opens in 0.6.0 as it is. The SQL/MED tables came after 0.9.0: 0.9.0 and earlier
+of 0.5.1 opens in 0.6.0 as it is. The SQL/MED tables came in 0.10.0: 0.9.0 and earlier
 do not read their files and leave them as they are, so they open such a database, without
 its servers. A foreign table's `tables.server` and `ftoptions` came with them: 0.9.0
 refuses a database that has one (`the data has a column "server" the table tables does not

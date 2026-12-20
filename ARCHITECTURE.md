@@ -85,10 +85,11 @@ unless the [Status](#status) table says so.
 | `EXPLAIN QUERY PLAN` (`eqp.lua`: lines noted while planning, the statement not run; `join.plan`'s `describe`); the CLI's tree and `.eqp` | 0.9.0 | done |
 | `jsonb_*` (the `json_*` descriptors required), `soundex` (golden build with `SQLITE_SOUNDEX`), `sqlite_source_id`, `sqlite_compileoption_used` / `_get` (`compileoptions.lua`); the CLI's `.changes` | 0.9.0 | done |
 | make slt as 0.8.0; 0.9.0 tagged | 0.9.0 | done |
-| SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | SQL/MED | done |
-| Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks; textkit's `lines_fdw` | SQL/MED | done |
-| `file_fdw`: a file in a flatql format read at each scan (`fdw/file_fdw_handler.lua`, storage's `load_fast`), columns by name, read-only | SQL/MED | done |
-| `flatql_fdw` (another flatql database as a hidden attached unit, committed atomically; writes as nested statements on the remote table, `s.only` / `s.capture`) and `IMPORT FOREIGN SCHEMA` (`med.lua`, the handler's `import`) | SQL/MED | done |
+| SQL/MED: `CREATE / ALTER / DROP FOREIGN DATA WRAPPER`, `SERVER`, `USER MAPPING` (`med.lua`; the system tables `foreign_data_wrappers`, `foreign_servers`, `user_mappings`); the realm kind `fdw`, the validators `file_fdw_validator`, `flatql_fdw_validator` | 0.10.0 | done |
+| Foreign tables: `CREATE / ALTER / DROP FOREIGN TABLE`, scans with quals, writes, a wrapper's transaction hooks; textkit's `lines_fdw` | 0.10.0 | done |
+| `file_fdw`: a file in a flatql format read at each scan (`fdw/file_fdw_handler.lua`, storage's `load_fast`), columns by name, read-only | 0.10.0 | done |
+| `flatql_fdw` (another flatql database as a hidden attached unit, committed atomically; writes as nested statements on the remote table, `s.only` / `s.capture`) and `IMPORT FOREIGN SCHEMA` (`med.lua`, the handler's `import`) | 0.10.0 | done |
+| make slt as 0.9.0; 0.10.0 tagged | 0.10.0 | done |
 
 ## Overview
 
@@ -1202,7 +1203,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.9.0
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.10.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
@@ -1237,7 +1238,7 @@ lua/flatql/
   trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
-  med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (SQL/MED)
+  med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (0.10.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)
