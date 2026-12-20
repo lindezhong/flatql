@@ -152,3 +152,314 @@ nullif('a', 'A' COLLATE nocase)	null	""
 nullif(NULL, 1)	null	""
 nullif(1, NULL)	integer	31
 nullif('1', 1)	text	31
+ceil(1.2)	real	322E30
+ceil(-1.2)	real	2D312E30
+ceil(-0.5)	real	302E30
+ceil(7)	integer	37
+ceil(-7)	integer	2D37
+ceil('3.5')	real	342E30
+ceil('-2')	integer	2D32
+ceil(' 4 ')	integer	34
+ceil('abc')	null	""
+ceil('12abc')	null	""
+ceil(x'31')	null	""
+ceil(NULL)	null	""
+ceil(9007199254740991)	integer	39303037313939323534373430393931
+ceil(1e300)	real	312E30652B333030
+ceil(4503599627370497.0)	real	343530333539393632373337303439372E30
+ceiling(1.2)	real	322E30
+ceiling(-1.2)	real	2D312E30
+ceiling(-0.5)	real	302E30
+ceiling(7)	integer	37
+ceiling(-7)	integer	2D37
+ceiling('3.5')	real	342E30
+ceiling('-2')	integer	2D32
+ceiling(' 4 ')	integer	34
+ceiling('abc')	null	""
+ceiling('12abc')	null	""
+ceiling(x'31')	null	""
+ceiling(NULL)	null	""
+ceiling(9007199254740991)	integer	39303037313939323534373430393931
+ceiling(1e300)	real	312E30652B333030
+ceiling(4503599627370497.0)	real	343530333539393632373337303439372E30
+floor(1.2)	real	312E30
+floor(-1.2)	real	2D322E30
+floor(-0.5)	real	2D312E30
+floor(7)	integer	37
+floor(-7)	integer	2D37
+floor('3.5')	real	332E30
+floor('-2')	integer	2D32
+floor(' 4 ')	integer	34
+floor('abc')	null	""
+floor('12abc')	null	""
+floor(x'31')	null	""
+floor(NULL)	null	""
+floor(9007199254740991)	integer	39303037313939323534373430393931
+floor(1e300)	real	312E30652B333030
+floor(4503599627370497.0)	real	343530333539393632373337303439372E30
+trunc(1.2)	real	312E30
+trunc(-1.2)	real	2D312E30
+trunc(-0.5)	real	302E30
+trunc(7)	integer	37
+trunc(-7)	integer	2D37
+trunc('3.5')	real	332E30
+trunc('-2')	integer	2D32
+trunc(' 4 ')	integer	34
+trunc('abc')	null	""
+trunc('12abc')	null	""
+trunc(x'31')	null	""
+trunc(NULL)	null	""
+trunc(9007199254740991)	integer	39303037313939323534373430393931
+trunc(1e300)	real	312E30652B333030
+trunc(4503599627370497.0)	real	343530333539393632373337303439372E30
+round(ln(0), 12)	null	""
+round(ln(1), 12)	real	302E30
+round(ln(2), 12)	real	302E3639333134373138303536
+round(ln(0.5), 12)	real	2D302E3639333134373138303536
+round(ln(-1), 12)	null	""
+round(ln('2'), 12)	real	302E3639333134373138303536
+round(ln('x'), 12)	null	""
+round(ln(x'32'), 12)	null	""
+round(ln(NULL), 12)	null	""
+round(log(0), 12)	null	""
+round(log(1), 12)	real	302E30
+round(log(2), 12)	real	302E333031303239393935363634
+round(log(0.5), 12)	real	2D302E333031303239393935363634
+round(log(-1), 12)	null	""
+round(log('2'), 12)	real	302E333031303239393935363634
+round(log('x'), 12)	null	""
+round(log(x'32'), 12)	null	""
+round(log(NULL), 12)	null	""
+round(log10(0), 12)	null	""
+round(log10(1), 12)	real	302E30
+round(log10(2), 12)	real	302E333031303239393935363634
+round(log10(0.5), 12)	real	2D302E333031303239393935363634
+round(log10(-1), 12)	null	""
+round(log10('2'), 12)	real	302E333031303239393935363634
+round(log10('x'), 12)	null	""
+round(log10(x'32'), 12)	null	""
+round(log10(NULL), 12)	null	""
+round(log2(0), 12)	null	""
+round(log2(1), 12)	real	302E30
+round(log2(2), 12)	real	312E30
+round(log2(0.5), 12)	real	2D312E30
+round(log2(-1), 12)	null	""
+round(log2('2'), 12)	real	312E30
+round(log2('x'), 12)	null	""
+round(log2(x'32'), 12)	null	""
+round(log2(NULL), 12)	null	""
+round(exp(0), 12)	real	312E30
+round(exp(1), 12)	real	322E373138323831383238343539
+round(exp(2), 12)	real	372E333839303536303938393331
+round(exp(0.5), 12)	real	312E36343837323132373037
+round(exp(-1), 12)	real	302E333637383739343431313731
+round(exp('2'), 12)	real	372E333839303536303938393331
+round(exp('x'), 12)	null	""
+round(exp(x'32'), 12)	null	""
+round(exp(NULL), 12)	null	""
+round(sqrt(0), 12)	real	302E30
+round(sqrt(1), 12)	real	312E30
+round(sqrt(2), 12)	real	312E343134323133353632333733
+round(sqrt(0.5), 12)	real	302E373037313036373831313837
+round(sqrt(-1), 12)	null	""
+round(sqrt('2'), 12)	real	312E343134323133353632333733
+round(sqrt('x'), 12)	null	""
+round(sqrt(x'32'), 12)	null	""
+round(sqrt(NULL), 12)	null	""
+round(sin(0), 12)	real	302E30
+round(sin(1), 12)	real	302E383431343730393834383038
+round(sin(2), 12)	real	302E393039323937343236383236
+round(sin(0.5), 12)	real	302E343739343235353338363034
+round(sin(-1), 12)	real	2D302E383431343730393834383038
+round(sin('2'), 12)	real	302E393039323937343236383236
+round(sin('x'), 12)	null	""
+round(sin(x'32'), 12)	null	""
+round(sin(NULL), 12)	null	""
+round(cos(0), 12)	real	312E30
+round(cos(1), 12)	real	302E353430333032333035383638
+round(cos(2), 12)	real	2D302E343136313436383336353437
+round(cos(0.5), 12)	real	302E3837373538323536313839
+round(cos(-1), 12)	real	302E353430333032333035383638
+round(cos('2'), 12)	real	2D302E343136313436383336353437
+round(cos('x'), 12)	null	""
+round(cos(x'32'), 12)	null	""
+round(cos(NULL), 12)	null	""
+round(tan(0), 12)	real	302E30
+round(tan(1), 12)	real	312E353537343037373234363535
+round(tan(2), 12)	real	2D322E313835303339383633323632
+round(tan(0.5), 12)	real	302E353436333032343839383434
+round(tan(-1), 12)	real	2D312E353537343037373234363535
+round(tan('2'), 12)	real	2D322E313835303339383633323632
+round(tan('x'), 12)	null	""
+round(tan(x'32'), 12)	null	""
+round(tan(NULL), 12)	null	""
+round(asin(0), 12)	real	302E30
+round(asin(1), 12)	real	312E353730373936333236373935
+round(asin(2), 12)	null	""
+round(asin(0.5), 12)	real	302E353233353938373735353938
+round(asin(-1), 12)	real	2D312E353730373936333236373935
+round(asin('2'), 12)	null	""
+round(asin('x'), 12)	null	""
+round(asin(x'32'), 12)	null	""
+round(asin(NULL), 12)	null	""
+round(acos(0), 12)	real	312E353730373936333236373935
+round(acos(1), 12)	real	302E30
+round(acos(2), 12)	null	""
+round(acos(0.5), 12)	real	312E303437313937353531313937
+round(acos(-1), 12)	real	332E3134313539323635333539
+round(acos('2'), 12)	null	""
+round(acos('x'), 12)	null	""
+round(acos(x'32'), 12)	null	""
+round(acos(NULL), 12)	null	""
+round(atan(0), 12)	real	302E30
+round(atan(1), 12)	real	302E373835333938313633333937
+round(atan(2), 12)	real	312E313037313438373137373934
+round(atan(0.5), 12)	real	302E343633363437363039303031
+round(atan(-1), 12)	real	2D302E373835333938313633333937
+round(atan('2'), 12)	real	312E313037313438373137373934
+round(atan('x'), 12)	null	""
+round(atan(x'32'), 12)	null	""
+round(atan(NULL), 12)	null	""
+round(sinh(0), 12)	real	302E30
+round(sinh(1), 12)	real	312E313735323031313933363434
+round(sinh(2), 12)	real	332E363236383630343037383437
+round(sinh(0.5), 12)	real	302E353231303935333035343934
+round(sinh(-1), 12)	real	2D312E313735323031313933363434
+round(sinh('2'), 12)	real	332E363236383630343037383437
+round(sinh('x'), 12)	null	""
+round(sinh(x'32'), 12)	null	""
+round(sinh(NULL), 12)	null	""
+round(cosh(0), 12)	real	312E30
+round(cosh(1), 12)	real	312E353433303830363334383135
+round(cosh(2), 12)	real	332E373632313935363931303834
+round(cosh(0.5), 12)	real	312E313237363235393635323036
+round(cosh(-1), 12)	real	312E353433303830363334383135
+round(cosh('2'), 12)	real	332E373632313935363931303834
+round(cosh('x'), 12)	null	""
+round(cosh(x'32'), 12)	null	""
+round(cosh(NULL), 12)	null	""
+round(tanh(0), 12)	real	302E30
+round(tanh(1), 12)	real	302E373631353934313535393536
+round(tanh(2), 12)	real	302E393634303237353830303736
+round(tanh(0.5), 12)	real	302E3436323131373135373236
+round(tanh(-1), 12)	real	2D302E373631353934313535393536
+round(tanh('2'), 12)	real	302E393634303237353830303736
+round(tanh('x'), 12)	null	""
+round(tanh(x'32'), 12)	null	""
+round(tanh(NULL), 12)	null	""
+round(asinh(0), 12)	real	302E30
+round(asinh(1), 12)	real	302E3838313337333538373032
+round(asinh(2), 12)	real	312E343433363335343735313739
+round(asinh(0.5), 12)	real	302E3438313231313832353036
+round(asinh(-1), 12)	real	2D302E3838313337333538373032
+round(asinh('2'), 12)	real	312E343433363335343735313739
+round(asinh('x'), 12)	null	""
+round(asinh(x'32'), 12)	null	""
+round(asinh(NULL), 12)	null	""
+round(acosh(0), 12)	null	""
+round(acosh(1), 12)	real	302E30
+round(acosh(2), 12)	real	312E333136393537383936393235
+round(acosh(0.5), 12)	null	""
+round(acosh(-1), 12)	null	""
+round(acosh('2'), 12)	real	312E333136393537383936393235
+round(acosh('x'), 12)	null	""
+round(acosh(x'32'), 12)	null	""
+round(acosh(NULL), 12)	null	""
+round(atanh(0), 12)	real	302E30
+round(atanh(1), 12)	real	496E66
+round(atanh(2), 12)	null	""
+round(atanh(0.5), 12)	real	302E353439333036313434333334
+round(atanh(-1), 12)	real	2D496E66
+round(atanh('2'), 12)	null	""
+round(atanh('x'), 12)	null	""
+round(atanh(x'32'), 12)	null	""
+round(atanh(NULL), 12)	null	""
+round(radians(0), 12)	real	302E30
+round(radians(1), 12)	real	302E3031373435333239323532
+round(radians(2), 12)	real	302E3033343930363538353034
+round(radians(0.5), 12)	real	302E3030383732363634363236
+round(radians(-1), 12)	real	2D302E3031373435333239323532
+round(radians('2'), 12)	real	302E3033343930363538353034
+round(radians('x'), 12)	null	""
+round(radians(x'32'), 12)	null	""
+round(radians(NULL), 12)	null	""
+round(degrees(0), 12)	real	302E30
+round(degrees(1), 12)	real	35372E323935373739353133303832303033
+round(degrees(2), 12)	real	3131342E353931353539303236313635
+round(degrees(0.5), 12)	real	32382E363437383839373536353431303032
+round(degrees(-1), 12)	real	2D35372E323935373739353133303832303033
+round(degrees('2'), 12)	real	3131342E353931353539303236313635
+round(degrees('x'), 12)	null	""
+round(degrees(x'32'), 12)	null	""
+round(degrees(NULL), 12)	null	""
+typeof(sqrt(4))	text	7265616C
+sqrt(4)	real	322E30
+sqrt(-1)	null	""
+sqrt(0.0)	real	302E30
+sqrt(1e300)	real	312E30652B313530
+exp(0)	real	312E30
+exp(1000)	real	496E66
+exp(-1000)	real	302E30
+ln(0)	null	""
+ln(-1)	null	""
+ln(1)	real	302E30
+log(1000)	real	332E30
+log10(0.001)	real	2D332E30
+log2(1024)	real	31302E30
+log2(0.125)	real	2D332E30
+log(2, 1024)	real	31302E30
+log(10, 0.01)	real	2D312E39393939393939393939393939393936
+log(1, 8)	null	""
+log(0, 8)	null	""
+log(-2, 8)	null	""
+log(2, 0)	null	""
+log(2, NULL)	null	""
+log(NULL, 8)	null	""
+log('x', 8)	null	""
+log(2, 'x')	null	""
+round(log(3, 81), 12)	real	342E30
+pow(2, 10)	real	313032342E30
+power(2, -1)	real	302E35
+round(pow(2, 0.5), 12)	real	312E343134323133353632333733
+pow(0, 0)	real	312E30
+pow(0, -1)	real	496E66
+pow(-8, 0.5)	null	""
+pow(-2, 3)	real	2D382E30
+pow(10, 400)	real	496E66
+pow('2', '3')	real	382E30
+pow(2, NULL)	null	""
+pow(x'32', 2)	null	""
+mod(7, 3)	real	312E30
+mod(-7, 3)	real	2D312E30
+mod(7, -3)	real	312E30
+mod(7.5, 2)	real	312E35
+mod(5, 0)	null	""
+mod(0, 5)	real	302E30
+mod('7', 2)	real	312E30
+mod(7, 'x')	null	""
+mod(NULL, 2)	null	""
+mod(9007199254740991, 2)	real	312E30
+atan2(1, 1)	real	302E3738353339383136333339373434383238
+round(atan2(1, -1), 12)	real	322E333536313934343930313932
+atan2(0, -1)	real	332E31343135393236353335383937393331
+atan2(0, 0)	real	302E30
+atan2(NULL, 1)	null	""
+pi()	real	332E31343135393236353335383937393331
+typeof(pi())	text	7265616C
+radians(180)	real	332E31343135393236353335383937393331
+degrees(pi())	real	3138302E30
+round(degrees(radians(45)), 12)	real	34352E30
+radians(0)	real	302E30
+acos(2)	null	""
+asin(-2)	null	""
+acosh(0.5)	null	""
+atanh(1)	real	496E66
+atanh(-1)	real	2D496E66
+atanh(2)	null	""
+asinh(0)	real	302E30
+sin(0)	real	302E30
+cos(0)	real	312E30
+tanh(100)	real	312E30
+tanh(-100)	real	2D312E30
+sinh(0)	real	302E30
+cosh(0)	real	312E30

@@ -1,0 +1,142 @@
+# The math functions (func.c, SQLITE_ENABLE_MATH_FUNCTIONS) over a table's columns, in
+# WHERE, ORDER BY and GROUP BY, in an index and a CHECK; SQLite's results. A result that is
+# not exact is rounded, as the C library and flatql may differ in the last digit.
+
+statement ok
+CREATE TABLE m(id INTEGER PRIMARY KEY, x, y)
+
+statement ok
+INSERT INTO m(x, y) VALUES (2.5, 2), (-2.5, 3), (16, 0.5), ('9', '2'), ('x', 1), (NULL, 2), (0, 10), (-8, 3)
+
+query
+SELECT id, ceil(x), floor(x), trunc(x), typeof(ceil(x)) FROM m ORDER BY id
+----
+1,3.0,2.0,2.0,'real'
+2,-2.0,-3.0,-2.0,'real'
+3,16,16,16,'integer'
+4,9,9,9,'integer'
+5,NULL,NULL,NULL,'null'
+6,NULL,NULL,NULL,'null'
+7,0,0,0,'integer'
+8,-8,-8,-8,'integer'
+
+query
+SELECT id, round(sqrt(x), 9), round(ln(x), 9), round(pow(x, y), 9) FROM m ORDER BY id
+----
+1,1.58113883,0.916290732,6.25
+2,NULL,NULL,-15.625
+3,4.0,2.772588722,4.0
+4,3.0,2.197224577,81.0
+5,NULL,NULL,NULL
+6,NULL,NULL,NULL
+7,0.0,NULL,0.0
+8,NULL,NULL,-512.0
+
+query
+SELECT id, mod(x, y), round(exp(y), 6), round(degrees(atan2(y, x)), 6) FROM m ORDER BY id
+----
+1,0.5,7.389056,38.659808
+2,-2.5,20.085537,129.805571
+3,0.0,1.648721,1.789911
+4,1.0,7.389056,12.528808
+5,NULL,2.718282,NULL
+6,NULL,7.389056,NULL
+7,0.0,22026.465795,90.0
+8,-2.0,20.085537,159.443955
+
+query
+SELECT id FROM m WHERE sqrt(x) > 2 ORDER BY id
+----
+3
+4
+
+query
+SELECT id FROM m WHERE x IS NOT NULL ORDER BY floor(x) DESC, id
+----
+3
+4
+1
+7
+2
+8
+5
+
+query
+SELECT floor(x / 10) AS bucket, count(*) FROM m WHERE typeof(x) IN ('integer', 'real') GROUP BY bucket ORDER BY bucket
+----
+-1.0,1
+0.0,3
+1,1
+
+query
+SELECT round(sum(pow(x, 2)), 6), round(avg(sqrt(abs(x))), 9) FROM m WHERE typeof(x) <> 'text'
+----
+332.5,1.998140957
+
+statement ok
+CREATE INDEX m_floor ON m(floor(x))
+
+query
+SELECT id FROM m WHERE floor(x) = 2
+----
+1
+
+statement ok
+CREATE TABLE c(r REAL CHECK (sqrt(r) < 10))
+
+statement ok
+INSERT INTO c VALUES (99)
+
+statement error
+INSERT INTO c VALUES (100)
+----
+CHECK constraint failed: sqrt(r) < 10
+
+query
+SELECT id, round(log(y, x), 9) FROM m WHERE y > 1 ORDER BY id
+----
+1,1.321928095
+2,NULL
+4,3.169925001
+6,NULL
+7,NULL
+8,NULL
+
+# log(B, X) with 0 < B < 1, and X read as a number only when it is one: SQLite trunk
+# 3cf93639e3 (after the pinned 3.54.1, which gives NULL for such a base and reads X by its
+# numeric prefix); flatql follows trunk
+onlyif flatql
+query
+SELECT log(0.5, 16), log(0.25, 16), log(2, '8abc'), log(2, '8')
+----
+-4.0,-2.0,NULL,3.0
+
+query
+SELECT pi() = radians(180), ceil(2) = 2, typeof(ceiling(2.0)), log(10) = log10(10)
+----
+1,1,'real',1
+
+query
+SELECT round(sin(pi() / 6), 12), round(cos(pi() / 3), 12), round(tan(pi() / 4), 12), round(asin(1) * 2, 12) = round(pi(), 12)
+----
+0.5,0.5,1.0,1
+
+statement error
+SELECT sqrt()
+----
+wrong number of arguments to function sqrt()
+
+statement error
+SELECT pi(1)
+----
+wrong number of arguments to function pi()
+
+statement error
+SELECT log(1, 2, 3)
+----
+wrong number of arguments to function log()
+
+statement error
+SELECT atan2(1)
+----
+wrong number of arguments to function atan2()

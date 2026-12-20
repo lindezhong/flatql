@@ -1,0 +1,36 @@
+-- The math functions: rounding, logarithms and powers, trigonometry; NULL for what is not
+-- a number.
+
+SELECT ceil(2.1), floor(-2.1), trunc(-2.7), ceil(5), typeof(ceil(5)), ceil('3.5');
+-- ceil(2.1) | floor(-2.1) | trunc(-2.7) | ceil(5) | typeof(ceil(5)) | ceil('3.5')
+-- 3.0       | -3.0        | -2.0        | 5       | integer         | 4.0
+
+SELECT ln(1), log(1000), log10(0.01), log2(1024), log(2, 8), exp(0);
+-- ln(1) | log(1000) | log10(0.01) | log2(1024) | log(2, 8) | exp(0)
+-- 0.0   | 3.0       | -2.0        | 10.0       | 3.0       | 1.0
+
+SELECT pow(2, 10), power(9, 0.5), sqrt(2) * sqrt(2) = 2, round(sqrt(2), 6), mod(7.5, 2);
+-- pow(2, 10) | power(9, 0.5) | sqrt(2) * sqrt(2) = 2 | round(sqrt(2), 6) | mod(7.5, 2)
+-- 1024.0     | 3.0           | 0                     | 1.414214          | 1.5
+
+SELECT pi(), degrees(pi() / 2), radians(180) = pi(), round(sin(radians(30)), 12);
+-- pi()               | degrees(pi() / 2) | radians(180) = pi() | round(sin(radians(30)), 12)
+-- 3.1415926535897931 | 90.0              | 1                   | 0.5
+
+SELECT round(degrees(atan2(1, 1)), 6), round(degrees(acos(0.5)), 6), tanh(100);
+-- round(degrees(atan2(1, 1)), 6) | round(degrees(acos(0.5)), 6) | tanh(100)
+-- 45.0                           | 60.0                         | 1.0
+
+SELECT sqrt(-1), ln(0), log(1, 8), acos(2), mod(5, 0), ceil('abc'), pow(NULL, 2);
+-- sqrt(-1) | ln(0) | log(1, 8) | acos(2) | mod(5, 0) | ceil('abc') | pow(NULL, 2)
+-- NULL     | NULL  | NULL      | NULL    | NULL      | NULL        | NULL
+
+CREATE TABLE points (name TEXT, x REAL, y REAL);
+INSERT INTO points VALUES ('a', 3, 4), ('b', -1, 1), ('c', 0, -2);
+
+SELECT name, sqrt(pow(x, 2) + pow(y, 2)) AS distance, round(degrees(atan2(y, x)), 1) AS angle
+FROM points ORDER BY distance;
+-- name | distance           | angle
+-- b    | 1.4142135623730951 | 135.0
+-- c    | 2.0                | -90.0
+-- a    | 5.0                | 53.1

@@ -32,7 +32,7 @@ with the phase that brings it.
 | [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout; `VACUUM` | 1, 3b |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
-| [functions](functions/) | the built-in functions and aggregates | 1 |
+| [functions](functions/) | the built-in functions and aggregates; the math functions (`math.sql`) | 1, 0.8.0 |
 | [metadata](metadata/) | the `flatql` database: `.flatql/` system tables, `database_list`, `table_list`, `CREATE INDEX` | 1, 3b |
 | [indexes](indexes/) | `CREATE INDEX` (ordered, hash, UNIQUE, partial, expression) and the queries that use them, `INDEXED BY` | 3b |
 | [alter](alter/) | `ALTER TABLE`: renaming a table or a column (the views, CHECKs and indexes follow), adding and dropping columns, its constraints | 3b |

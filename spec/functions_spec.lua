@@ -214,3 +214,54 @@ describe("collations", function()
     assert.are.equal(-1, R:collation("binary").compare("ABC", "abc"))
   end)
 end)
+
+describe("math functions", function()
+  local M = require("flatql.mathfn")
+
+  local function call(name, ...)
+    local args = { ... }
+    local _, d = R:find_function(name, #args)
+    return realm.call(d, { types = T, name = name }, args, #args)
+  end
+
+  it("read booleans as 1 / 0, as numbers do", function()
+    assert.are.equal(1, call("ceil", true))
+    assert.are.equal(0, call("floor", false))
+    assert.are.equal(1.0, call("sqrt", true).n)
+    assert.are.equal(T.NULL, call("ln", false))
+  end)
+
+  -- The computed sinh, cosh, tanh (for a Lua 5.3 / 5.4 built without LUA_COMPAT_MATHLIB)
+  -- and acosh, asinh, atanh (for every Lua) are within a few ulps of the C library's.
+  it("compute the functions Lua lacks to within a few ulps", function()
+    local function near(want, got)
+      local ulp = math.abs(want) * 2 ^ -52
+      assert(math.abs(want - got) <= 4 * ulp + 1e-300, ("%.17g vs %.17g"):format(want, got))
+    end
+    local xs = { -30, -21.5, -3, -1, -0.5, -1e-3, -1e-9, 1e-12, 1e-6, 0.3, 0.75, 2, 10, 23, 40 }
+    local F = M.fallback
+    for _, x in ipairs(xs) do
+      near((math.exp(x) + math.exp(-x)) / 2, F.cosh(x))
+      if math.sinh then
+        near(math.sinh(x), F.sinh(x))
+        near(math.cosh(x), F.cosh(x))
+        near(math.tanh(x), F.tanh(x))
+      end
+      near(x, M.asinh(math.sinh and math.sinh(x) or F.sinh(x)))
+      if x > -1 and x < 1 then
+        near(x, M.atanh(F.tanh(x)))
+      end
+      if x >= 0.3 then -- below, cosh(x) rounds too near 1 to invert
+        near(x, M.acosh(F.cosh(x)))
+      end
+    end
+    near(math.log(10) / math.log(2), M.log2(10))
+    assert.are.equal(10, M.log2(1024))
+    assert.are.equal(-3, M.log2(0.125))
+    if _VERSION ~= "Lua 5.1" then -- 5.1's math.log has no base, and math.log10
+      assert.are.equal(2, F.log10(100))
+    end
+    assert.are.equal(8, F.pow(2, 3))
+    near(math.pi / 4, F.atan2(1, 1))
+  end)
+end)

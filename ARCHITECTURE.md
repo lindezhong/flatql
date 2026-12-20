@@ -73,6 +73,7 @@ unless the [Status](#status) table says so.
 | `INTERSECT ALL` / `EXCEPT ALL` (`compound`'s `combine`: the right side's keys counted) | 0.7.0 | done |
 | `GROUP BY GROUPING SETS / ROLLUP / CUBE / ()`, `grouping()` (the parser's `group_by`: `grouping_sets`; the aggregation run once per set, `grouping_ref`) | 0.7.0 | done |
 | `spec/sql/standard.test` (cases from PostgreSQL's regression tests), `example/standard/`; make slt as 0.6.2; 0.7.0 tagged | 0.7.0 | done |
+| SQLite's math functions (`mathfn.lua`; the golden SQLite built with them and the percentile ones), `spec/sql/math.test` | 0.8.0 | done |
 
 ## Overview
 
@@ -618,6 +619,12 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   DateTime table with the C struct's fields, C's integer arithmetic. `'now'` is the
   statement's time: `executor.run` forgets `session.now`, the first date function of the
   statement reads `session.clock` (the `clock` option, else `date.clock`).
+- `mathfn.lua` holds what the math functions share (func.c `SQLITE_ENABLE_MATH_FUNCTIONS`:
+  `ceilingFunc`, `logFunc`, `math1Func`, `math2Func`): an argument that
+  `sqlite3_value_numeric_type` makes a number, a NaN result as NULL. The C library's
+  function where Lua has one; `acosh`, `asinh`, `atanh` (and `sinh`, `cosh`, `tanh` on a
+  Lua 5.3 / 5.4 without `LUA_COMPAT_MATHLIB`) computed, within a few ulps. `log(B, X)`
+  follows SQLite trunk (3cf93639e3: a base between 0 and 1).
 - `iif` / `if` are not functions: the planner compiles them as `CASE`, so only the chosen
   branch is computed (SQLite's `INLINEFUNC_iif`).
 - `spec/golden/sqlite/{functions,aggregates,pattern}.tsv` hold SQLite's results for each
@@ -1140,6 +1147,7 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
+  mathfn.lua          what the math functions share (0.8.0)
   realm.lua           functions, aggregates, collations by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
