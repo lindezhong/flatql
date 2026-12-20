@@ -3647,6 +3647,19 @@ local function table_functions(cx, subs, where)
         end
         return cid
       end
+      -- A narrowing (a constraint on a column, which WHERE checks anyway) may read only
+      -- what cannot read this table in turn: a table, or an earlier table function that
+      -- reads none. Else two functions joined on their columns (a.value = b.value) would
+      -- each wait for the other's row, and give none.
+      local function acyclic(used)
+        for m in pairs(used) do
+          local o = scopes[m]
+          if o.def.tvf and (m > k or o.lateral) then
+            return false
+          end
+        end
+        return true
+      end
       local narrow = {}
       if not (sc.left or sc.right or outer_join) then
         local all = {}
@@ -3687,7 +3700,7 @@ local function table_functions(cx, subs, where)
                 if cid > nc and op == "=" and not exprs[cid - nc] and not t.virtual then
                   exprs[cid - nc] = other
                   taken[ti] = true
-                elseif cid <= nc then
+                elseif cid <= nc and acyclic(used) then
                   narrow[#narrow + 1] = { column = d.columns[cid], op = op, x = x, used = used }
                 end
               end

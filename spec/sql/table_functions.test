@@ -483,3 +483,26 @@ select * from cnt
 1,1
 3,1
 7,1
+
+# Two functions joined on their columns, either way round: each is narrowed only by what
+# cannot wait for it in turn.
+query
+select a.value, b.value from generate_series(1, 3) a, generate_series(2, 5) b where a.value = b.value
+----
+2,2
+3,3
+
+query
+select a.value from generate_series(1, 3) a, generate_series(2, 5) b where b.value = a.value and b.value < 3
+----
+2
+
+query
+select a.value from json_each('[1,2]') a join json_each('[2,3]') b on a.value = b.value
+----
+2
+
+query
+select count(*) from json_each('[1,2,3]') a, json_each('[3,2]') b, generate_series(1, 9) c where a.value = b.value and c.value = b.value
+----
+2

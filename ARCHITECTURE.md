@@ -439,7 +439,9 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   WHERE's `hidden = expr` terms, taken out of WHERE (whereexpr.c
   sqlite3WhereTabFuncArgs; `hidden IN (...)` calls it for each value), compiled over the
   FROM's row with `cx.used` noting the tables they read, and WHERE's comparisons of its
-  columns as `ctx.constraints` (generate_series narrows by them). One that reads no table
+  columns as `ctx.constraints` (generate_series narrows by them; one reading another
+  table function only when that is earlier and reads no table, so none waits for the
+  other: `acyclic`). One that reads no table
   of the FROM is a subquery-like source filled when the query runs (a stream, so a
   LIMIT stops `generate_series(1)`); one that reads some is `sc.lateral`: `join.lua`
   joins it after them (`join_order` waits for them; in an outer join's FROM order it is
