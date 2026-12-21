@@ -293,8 +293,29 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
 - A view is its query, run where the view is named as a subquery in `FROM` would be; its
   columns are the query's (or the names given), with their affinity and collation. It is
   recorded in [`flatql.tables`](metadata.md) (`type` `view`, `sql` its `CREATE VIEW`),
-  has no file, and is written only through its `INSTEAD OF` triggers
-  ([Triggers](#triggers); without one, `cannot modify v because it is a view`).
+  and has no file. It is written through its `INSTEAD OF` trigger for the event
+  ([Triggers](#triggers)), else, when it is automatically updatable, as its table.
+- **Automatically updatable** (the standard's, PostgreSQL's rules): a view of one table
+  or view (an updatable one), without `WITH`, `DISTINCT`, `GROUP BY`, `HAVING`, `LIMIT`,
+  `OFFSET` or `FETCH`, `UNION` / `INTERSECT` / `EXCEPT`, an aggregate or a window
+  function. Its `WHERE` may have subqueries. `INSERT`, `UPDATE` and `DELETE` of it are the
+  same statement on its table:
+  - `UPDATE` and `DELETE` write the rows the view shows: its `WHERE` is added to the
+    statement's. An `INSERT` may write a row it will not show.
+  - A view column that is a column of the table is written as that column; another
+    (`a * 2 AS a2`) cannot be: `cannot insert into column "a2" of view "v"` (`cannot
+    update ...`). A table column the view does not show takes its default on `INSERT`.
+  - `RETURNING`, `UPDATE ... FROM`, subqueries of the statement and `DEFAULT` work as on
+    a table; a view of a view is written down to its table. `ON CONFLICT` is refused
+    (`cannot UPSERT a view`), and so is `MERGE` into a view.
+  - Any other view, without the trigger, is `cannot modify v because it is a view`.
+
+  ```sql
+  CREATE VIEW open_orders AS SELECT id, amount, amount * 1.2 AS gross FROM orders
+    WHERE closed IS NULL AND customer_id IN (SELECT id FROM customers WHERE active);
+  UPDATE open_orders SET amount = amount + 1 WHERE id = 7;   -- orders, if it shows 7
+  DELETE FROM open_orders WHERE gross > 1000 RETURNING id;
+  ```
 - Its tables are looked up when a statement reads it, not when it is created (as in
   SQLite): one that reads itself is `circularly defined`. The query may not have
   parameters.
@@ -1886,6 +1907,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   winning over the file's value (SQLite trusts what its file has).
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
+- **Views** are written as their table when automatically updatable (the standard's,
+  PostgreSQL's: [Views](#views)); SQLite writes a view only through `INSTEAD OF` triggers.
 - **DROP TABLE and DROP VIEW** are `RESTRICT` (the standard's, PostgreSQL's): a view
   reading the object, or another table's foreign key naming the table, makes them fail
   unless `CASCADE` drops those too. SQLite drops the object alone, leaving views to fail,

@@ -150,7 +150,7 @@ E151-02	ROLLBACK statement	yes
 E152	Basic SET TRANSACTION statement	yes	
 E152-01	SET TRANSACTION statement: ISOLATION LEVEL SERIALIZABLE clause	yes	
 E152-02	SET TRANSACTION statement: READ ONLY and READ WRITE clauses	yes	
-E153	Updatable queries with subqueries	no	no updatable views
+E153	Updatable queries with subqueries	yes	
 E161	SQL comments using leading double minus	yes	
 E171	SQLSTATE support	no	no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception
 E182	Host language binding	host	the Lua API is no standard binding style (direct SQL: B021)
@@ -435,7 +435,7 @@ T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on
 T076	DECFLOAT data type	no	no DECFLOAT (the name is taken: binary floating point)
 T081	Optional string types maximum length	yes	
 T101	Enhanced nullability determination	no	no nullability determination
-T111	Updatable joins, unions, and columns	no	no updatable views
+T111	Updatable joins, unions, and columns	no	one-table views are updatable (E153); joins and unions are not
 T121	WITH (excluding RECURSIVE) in query expression	yes	
 T122	WITH (excluding RECURSIVE) in subquery	yes	
 T131	Recursive query	yes	

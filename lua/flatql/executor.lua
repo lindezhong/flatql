@@ -1014,8 +1014,6 @@ function instead_of(session, s, param, schema, vdef)
   local k = s.kind
   if k == "insert" and s.upsert then
     E.raise("ERROR", "cannot UPSERT a view") -- upsert.c
-  elseif k == "update" then
-    s = with_set(s, set_defaults(s.set, vdef, nil))
   end
   local trigs = trigger.of(session, schema, vdef)
   local cdef = planner.view_def(session, schema, vdef)
@@ -1026,7 +1024,16 @@ function instead_of(session, s, param, schema, vdef)
   end
   local list = select(3, trigger.select(session, trigs, k, cdef, k == "update" and cids or nil))
   if not list then
-    E.raise("ERROR", "cannot modify %s because it is a view", vdef.name)
+    -- No INSTEAD OF trigger for it: the view's table written, when the view is
+    -- automatically updatable (viewwrite.lua; PostgreSQL's rewriteHandler.c).
+    return M.write(
+      session,
+      require("flatql.viewwrite").rewrite(session, s, param, schema, vdef),
+      param
+    )
+  end
+  if k == "update" then
+    s = with_set(s, set_defaults(s.set, vdef, nil))
   end
   for i, a in ipairs(k == "update" and s.set or {}) do
     if not cdef.by_name[a.column:lower()] then
@@ -4308,6 +4315,13 @@ trigger.exec = function(session, st)
 end
 
 -- One statement run within M.run's statement frame (and a CREATE SCHEMA's elements).
+---An INSERT, UPDATE or DELETE (a view's, rewritten on its table: instead_of).
+function M.write(session, s, param)
+  local k = s.kind
+  local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
+  return fn(session, s, param)
+end
+
 function dispatch(session, s, param, cache, autocommit)
   local k = s.kind
   local dbs = session.dbs

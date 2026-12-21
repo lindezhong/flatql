@@ -497,15 +497,32 @@ insert into base values (1, 10, 'x'), (2, 20, 'y'), (3, 30, 'z')
 statement ok
 create view vb as select id, a * 2 as a2, b from base
 
+# flatql writes an automatically updatable view (the standard's, PostgreSQL's) that has
+# no INSTEAD OF trigger for the event; SQLite's views are read-only. a2 is not a column
+# of base, so it cannot be written.
+skipif flatql
 statement error
 insert into vb values (9, 9, 9)
 ----
 cannot modify vb because it is a view
 
+onlyif flatql
+statement error
+insert into vb values (9, 9, 9)
+----
+cannot insert into column "a2" of view "vb"
+
+skipif flatql
 statement error
 update vb set nosuch = 1
 ----
 cannot modify vb because it is a view
+
+onlyif flatql
+statement error
+update vb set nosuch = 1
+----
+no such column: nosuch
 
 statement ok
 create trigger vbi instead of insert on vb begin
@@ -544,10 +561,17 @@ end
 statement ok
 update vb set b = upper(b) where a2 > 30 and id < 10
 
+skipif flatql
 statement error
 update vb set a2 = 0
 ----
 cannot modify vb because it is a view
+
+onlyif flatql
+statement error
+update vb set a2 = 0
+----
+cannot update column "a2" of view "vb"
 
 statement ok
 create trigger vbd instead of delete on vb when old.id <> 2 begin

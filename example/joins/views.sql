@@ -14,9 +14,19 @@ SELECT name, type FROM flatql.tables WHERE type = 'view';
 -- name     | type
 -- spending | view
 
--- A view is read-only.
+-- A view that joins or groups is read-only.
 INSERT INTO spending VALUES ('Linus', 0);
 -- error: cannot modify spending because it is a view
+
+-- A view of one table is written as the table: the rows it shows, its columns.
+CREATE VIEW cheap AS SELECT product, price, price * 2 AS double FROM products WHERE price < 4;
+UPDATE cheap SET price = price + 0.5 RETURNING product, price, double;
+-- product | price | double
+-- tea     | 4.0   | 8.0
+-- jam     | 2.5   | 5.0
+
+UPDATE cheap SET double = 1;
+-- error: cannot update column "double" of view "cheap"
 
 -- CHECK: every row INSERT or UPDATE writes must not make it false.
 CREATE TABLE ratings (

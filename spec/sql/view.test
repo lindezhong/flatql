@@ -789,3 +789,194 @@ DROP TABLE IF EXISTS temp.t
 
 statement ok
 DROP TABLE IF EXISTS main.t
+
+# Automatically updatable views (the standard's, PostgreSQL's rewriteHandler.c): a view
+# of one table or view, without DISTINCT, GROUP BY, HAVING, LIMIT, WITH, a compound or an
+# aggregate or window function, is written as its table, its WHERE added; a column that
+# is not one of the table's cannot be written. SQLite's views are read-only.
+
+statement ok
+create table vt (id integer primary key, a int default 7, b text)
+
+statement ok
+create table vo (id int, x int)
+
+statement ok
+insert into vo values (1, 100)
+
+onlyif flatql
+statement ok
+create view uv as select a as aa, id, b, a * 2 as a2 from vt as base where a > 0 or b = 'keep'
+
+onlyif flatql
+statement ok
+insert into uv default values
+
+onlyif flatql
+statement ok
+insert into uv (id, b) select x, 'sel' from vo
+
+onlyif flatql
+query
+insert into uv (aa, b) values (1, 'one') returning id, aa, b, a2
+----
+101,1,'one',2
+
+onlyif flatql
+statement error
+insert into uv (id, a2) values (5, 10)
+----
+cannot insert into column "a2" of view "uv"
+
+onlyif flatql
+statement error
+update uv set a2 = 0
+----
+cannot update column "a2" of view "uv"
+
+onlyif flatql
+query
+update uv set aa = vo.x from vo where vo.id = uv.id returning uv.id, aa
+----
+1,100
+
+onlyif flatql
+statement ok
+update uv as q set b = 'q' where q.a2 > 100 and exists (select 1 from vt where vt.a = q.aa)
+
+onlyif flatql
+query
+select * from vt order by id
+----
+1,100,'q'
+100,7,'sel'
+101,1,'one'
+
+# the view's WHERE: a row it does not show is not written
+onlyif flatql
+statement ok
+insert into vt values (200, -1, 'hidden')
+
+onlyif flatql
+statement ok
+update uv set b = 'all'
+
+onlyif flatql
+query
+delete from uv where aa < 10 returning *
+----
+7,100,'all',14
+1,101,'all',2
+
+onlyif flatql
+query
+select * from vt order by id
+----
+1,100,'all'
+200,-1,'hidden'
+
+# a view of a view, a subquery in its WHERE, a column list
+onlyif flatql
+statement ok
+create view uw (k, x) as select id, aa from uv where id in (select id from vt where b <> 'none')
+
+onlyif flatql
+statement ok
+update uw set k = k + 1, x = x + 1 where x > 50
+
+onlyif flatql
+query
+select * from vt order by id
+----
+2,101,'all'
+200,-1,'hidden'
+
+# an INSTEAD OF trigger for the event is used instead
+onlyif flatql
+statement ok
+create trigger uwd instead of delete on uw begin
+  update vt set b = 'gone' where id = old.k;
+end
+
+onlyif flatql
+statement ok
+delete from uw
+
+onlyif flatql
+query
+select * from vt order by id
+----
+2,101,'gone'
+200,-1,'hidden'
+
+# FROM t AS x (p, q): the table's columns named otherwise
+onlyif flatql
+statement ok
+create view ur as select p, q from vt as x (p, q) where q > 0
+
+onlyif flatql
+query
+update ur set q = 5 where p = 2 returning *
+----
+2,5
+
+# not automatically updatable: SQLite's error
+onlyif flatql
+statement ok
+create view ug as select a, count(*) as n from vt group by a
+
+onlyif flatql
+statement error
+insert into ug values (1, 1)
+----
+cannot modify ug because it is a view
+
+onlyif flatql
+statement ok
+create view uj as select vt.id from vt, vo
+
+onlyif flatql
+statement error
+delete from uj
+----
+cannot modify uj because it is a view
+
+onlyif flatql
+statement ok
+create view ul as select id from vt limit 1
+
+onlyif flatql
+statement error
+delete from ul
+----
+cannot modify ul because it is a view
+
+onlyif flatql
+statement error
+insert into uv (id) values (9) on conflict do nothing
+----
+cannot UPSERT a view
+
+statement ok
+drop view if exists ur
+
+statement ok
+drop view if exists ug
+
+statement ok
+drop view if exists uj
+
+statement ok
+drop view if exists ul
+
+statement ok
+drop view if exists uw
+
+statement ok
+drop view if exists uv
+
+statement ok
+drop table vt
+
+statement ok
+drop table vo

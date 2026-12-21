@@ -4336,7 +4336,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         elseif f.columns then
           -- A table with AS alias (columns): (SELECT * FROM table) AS alias (columns), its
           -- INDEXED BY inside.
-          wrapped = { def = def, schema = schema, alias = f.alias, index = k }
+          wrapped = { def = def, schema = schema, alias = f.alias, index = k, from = f }
           schema = nil
           subquery_term({
             kind = "select",

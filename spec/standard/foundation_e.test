@@ -828,6 +828,61 @@ delete from t
 statement ok
 rollback work
 
+feature E153
+statement ok
+create table t (id int primary key, a int, b varchar(10))
+
+statement ok
+create table u (id int)
+
+statement ok
+insert into t values (1, 10, 'x'), (2, 20, 'y'), (3, 30, 'z')
+
+statement ok
+insert into u values (2), (3)
+
+statement ok
+create view v as select id, a, b from t where id in (select id from u) and a > 0
+
+statement ok
+update v set b = 'w' where a > (select min(a) from t)
+
+statement ok
+delete from v where id = 3
+
+statement ok
+insert into v (id, a, b) values (4, 40, 'v')
+
+query
+select id, a, b from t order by id
+----
+1,10,'x'
+2,20,'w'
+4,40,'v'
+
+query
+select id, a, b from v order by id
+----
+2,20,'w'
+
+statement ok
+create view w (k, s) as select id, a + 1 from v where a < 100
+
+statement ok
+update w set k = k + 10 where s > 20
+
+statement error
+update w set s = 0
+----
+0A000
+
+query
+select id, a from t order by id
+----
+1,10
+4,40
+12,20
+
 feature E161
 query
 select 1 -- a comment

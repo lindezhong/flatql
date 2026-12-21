@@ -115,6 +115,7 @@ unless the [Status](#status) table says so.
 | A query in parentheses as an operand (the standard's E071, F855, F856, F863): parser `select_core` reads it as `SELECT * FROM (query)`; in an expression, `IN` and `FROM` tried first with backtracking (`try_paren_query`, a failed place not tried again) | 0.13.0 | done |
 | `DROP TABLE` / `VIEW` / `MATERIALIZED VIEW` and `DROP COLUMN` with `RESTRICT` (the default, PostgreSQL's) or `CASCADE` (the standard's F031-13/16, F032, F033): executor `with_dependents` plans the views before and after the drop (`alter.views_planning`, `views_failing`) and finds other tables' foreign keys; `CASCADE` drops them with PostgreSQL's notices | 0.13.0 | done |
 | `CREATE SCHEMA` (with its elements), `DROP SCHEMA ... RESTRICT | CASCADE`, `SET SCHEMA` (the standard's F311-01): a schema is a database; executor `run_create_schema` runs the elements through `dispatch`, `Dbs:database_objects` gives `DROP SCHEMA`'s dependents | 0.13.0 | done |
+| Automatically updatable views (the standard's E153, PostgreSQL's rewriteHandler.c rules): viewwrite.lua rewrites `INSERT` / `UPDATE` / `DELETE` of a view without an `INSTEAD OF` trigger for the event into the statement on its table, references found with the planner's resolution hooks | 0.13.0 | done |
 
 ## Overview
 
@@ -1344,6 +1345,7 @@ lua/flatql/
   sequence.lua        sequences: their statements, nextval and its value file (0.12.0)
   domain.lua          domains: their statements and checks (0.12.0)
   matview.lua         materialized views: CREATE, REFRESH, DROP (0.12.0)
+  viewwrite.lua       automatically updatable views: a write rewritten on the table (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

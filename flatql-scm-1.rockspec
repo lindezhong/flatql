@@ -257,6 +257,7 @@ build = {
     ["flatql.vacuum"] = "lua/flatql/vacuum.lua",
     ["flatql.version"] = "lua/flatql/version.lua",
     ["flatql.versions"] = "lua/flatql/versions.lua",
+    ["flatql.viewwrite"] = "lua/flatql/viewwrite.lua",
     ["flatql.window"] = "lua/flatql/window.lua",
     ["flatql.xtype"] = "lua/flatql/xtype.lua",
   },

@@ -1,0 +1,385 @@
+-- Automatically updatable views (PostgreSQL's rewriteHandler.c, the standard's updatable
+-- views, E153): INSERT, UPDATE and DELETE of a view without an INSTEAD OF trigger for the
+-- event are the same statement on the one table (or view) it reads, its column references
+-- made the view's column expressions, its WHERE added. executor.lua runs the statement
+-- this gives.
+local E = require("flatql.error")
+local planner = require("flatql.planner")
+
+local M = {}
+
+local lower = string.lower
+
+-- A copy of a parsed tree (plain tables; values, which have a metatable, are shared).
+-- map: nodes to replace, each a function giving the node to put in its place.
+local function copy(node, map, memo)
+  if type(node) ~= "table" or getmetatable(node) ~= nil then
+    return node
+  end
+  local f = map and map[node]
+  if f then
+    return f()
+  end
+  memo = memo or {}
+  if memo[node] then
+    return memo[node]
+  end
+  local c = {}
+  memo[node] = c
+  for k, v in pairs(node) do
+    c[k] = copy(v, map, memo)
+  end
+  return c
+end
+
+-- The column references of a probe query (a SELECT over item, a FROM term of it) that
+-- name item's columns, as { [node] = cid }: planned with the resolution hooks ALTER
+-- TABLE ... RENAME uses, so that a name a subquery's own table shadows is not one.
+local function references(session, probe, item, param)
+  local found = {}
+  local saved, no_scan = session.renaming, session.no_scan
+  session.renaming = {
+    column = function(e, scope, cid)
+      if rawequal(scope.from, item) then
+        found[e] = cid
+      end
+    end,
+    table = function() end,
+    star = function() end,
+  }
+  session.no_scan = true
+  local ok, err = pcall(planner.select, session, probe, param or function()
+    return require("flatql.types").NULL
+  end, nil)
+  session.renaming, session.no_scan = saved, no_scan
+  if not ok then
+    error(err, 0)
+  end
+  return found
+end
+
+-- An aggregate or a window function anywhere in a tree (not inside a subquery's own
+-- query, whose aggregates are its own).
+local function finds(node, realm, what, seen)
+  if type(node) ~= "table" or getmetatable(node) ~= nil or seen[node] then
+    return false
+  end
+  seen[node] = true
+  if node.kind == "subquery" or node.kind == "exists" then
+    return false
+  end
+  if node.kind == "call" then
+    if node.over and what == "window" then
+      return true
+    end
+    if what == "aggregate" and not node.over then
+      local ok, kind = pcall(realm.find_function, realm, node.name, #(node.args or {}))
+      if ok and kind == "aggregate" then
+        return true
+      end
+    end
+  end
+  for k, v in pairs(node) do
+    if k ~= "select" and finds(v, realm, what, seen) then
+      return true
+    end
+  end
+  return false
+end
+
+local NOT_SINGLE = "Views that do not select from a single table or view are not "
+  .. "automatically updatable."
+
+-- Why a view's query is not automatically updatable (rewriteHandler.c
+-- view_query_is_auto_updatable's texts), or nil.
+local function not_updatable(session, sel)
+  if sel.ctes then
+    return "Views containing WITH are not automatically updatable."
+  elseif sel.compound then
+    return "Views containing UNION, INTERSECT, or EXCEPT are not automatically updatable."
+  elseif sel.values then
+    return NOT_SINGLE
+  elseif sel.distinct then
+    return "Views containing DISTINCT are not automatically updatable."
+  elseif sel.group_by then
+    return "Views containing GROUP BY are not automatically updatable."
+  elseif sel.having then
+    return "Views containing HAVING are not automatically updatable."
+  elseif sel.limit or sel.offset or sel.fetch then
+    return "Views containing LIMIT or OFFSET are not automatically updatable."
+  elseif not sel.from or #sel.from ~= 1 then
+    return NOT_SINGLE
+  end
+  local item = sel.from[1]
+  if item.select or item.inner or item.args or not item.name then
+    return NOT_SINGLE
+  end
+  local realm = session.realm
+  for _, c in ipairs(sel.columns) do
+    if finds(c.expr, realm, "aggregate", {}) then
+      return "Views that return aggregate functions are not automatically updatable."
+    elseif finds(c.expr, realm, "window", {}) then
+      return "Views that return window functions are not automatically updatable."
+    end
+  end
+  return nil
+end
+
+---What makes a view automatically updatable, or nil and why not: { item (its FROM
+---term), base (the table's or view's definition), schema (its database's name), cols
+---({ expr, base = the base column's name when it is one }, the view's columns in order),
+---names (the view's column names), refs (the view query's references to the base) }.
+---@param session table
+---@param schema string the view's database
+---@param vdef table the view's definition
+---@return table? info, string? why
+function M.analyze(session, schema, vdef)
+  local sel = planner.view_query(vdef, schema)
+  local why = not_updatable(session, sel)
+  if why then
+    return nil, why
+  end
+  local item = sel.from[1]
+  local dbs = session.dbs
+  local ok, bschema, bdef = pcall(dbs.find, dbs, item.schema, item.name)
+  if not ok then
+    error(bschema, 0)
+  end
+  if bdef.matview then
+    return nil, NOT_SINGLE
+  end
+  -- The rewritten statement's name for the base: one no table of the statement or of the
+  -- view's subqueries takes (an identifier SQL does not write unquoted), so that what
+  -- it qualifies is not captured by a table of the same name.
+  local A = lower(vdef.name) .. ":view"
+  local cols = {}
+  local ref_alias = lower(item.alias or item.name)
+  -- The base's columns (a view's as a query of it sees them), by number: a reference
+  -- resolves to one. FROM t AS x (p, q) names them p, q there.
+  local bcols = bdef.view and planner.view_def(session, bschema, bdef).columns or bdef.columns
+  for _, c in ipairs(sel.columns) do
+    if c.star then
+      if c.table and lower(c.table) ~= ref_alias then
+        return nil, NOT_SINGLE
+      end
+      for i, bc in ipairs(bcols) do
+        local shown = item.columns and item.columns[i] or bc.name
+        cols[#cols + 1] =
+          { expr = { kind = "column", table = item.alias or item.name, name = shown } }
+      end
+    else
+      cols[#cols + 1] = { expr = c.expr }
+    end
+  end
+  local probe =
+    { kind = "select", distinct = false, columns = {}, from = { item }, where = sel.where }
+  for i, c in ipairs(cols) do
+    probe.columns[i] = { expr = c.expr }
+  end
+  local refs = references(session, probe, item, nil)
+  for _, c in ipairs(cols) do
+    local e = c.expr
+    if e.kind == "column" and refs[e] then
+      c.base = bcols[refs[e]].name
+    end
+  end
+  local cdef = planner.view_def(session, schema, vdef)
+  local names = {}
+  for i, col in ipairs(cdef.columns) do
+    names[i] = col.name
+  end
+  return {
+    sel = sel,
+    item = item,
+    base = bdef,
+    schema = bschema,
+    cols = cols,
+    names = names,
+    by_name = cdef.by_name,
+    refs = refs,
+    bcols = bcols,
+    alias = A,
+  }
+end
+
+-- A copy of a tree of the view's query, its references to the base qualified by the
+-- rewritten statement's name for it (qual, else info.alias) and named by the base's own
+-- column names.
+local function view_side(info, node, qual)
+  local map = {}
+  for e in pairs(info.refs) do
+    map[e] = function()
+      local c = {}
+      for k, v in pairs(e) do
+        c[k] = v
+      end
+      c.table, c.schema, c.ttok, c.stok = qual or info.alias, nil, nil, nil
+      c.name, c.quoted, c.tok = info.bcols[info.refs[e]].name, nil, nil
+      return c
+    end
+  end
+  return copy(node, map)
+end
+
+local function conj(a, b)
+  if not a then
+    return b
+  elseif not b then
+    return a
+  end
+  return { kind = "binary", op = "AND", left = a, right = b }
+end
+
+---The statement s (an INSERT, UPDATE or DELETE of the view vdef) on the view's base, or
+---raises: why the view is not updatable, or a column of it that is not.
+---@param session table
+---@param s table
+---@param param function
+---@param schema string
+---@param vdef table
+---@return table
+function M.rewrite(session, s, param, schema, vdef)
+  local k = s.kind
+  local info = M.analyze(session, schema, vdef)
+  if not info then
+    -- SQLite's text (PostgreSQL adds why as its detail).
+    E.raise("ERROR", "cannot modify %s because it is a view", vdef.name)
+  end
+  ---@cast info table
+  for _, f in ipairs(s.from or {}) do
+    if lower(f.alias or f.name or "") == info.alias then
+      E.raise(
+        "UNSUPPORTED",
+        "a table of FROM named as the view %s is not supported in its %s",
+        vdef.name,
+        k:upper()
+      )
+    end
+  end
+  -- The statement's references to the view's columns: probed as a SELECT over the view
+  -- (and its FROM), each made the view's column expression.
+  -- RETURNING sees the view under its own name only (SQLite's rule), the rest under the
+  -- statement's alias: two probes.
+  local function probe_of(item)
+    local p = { kind = "select", distinct = false, columns = {}, from = { item } }
+    for _, f in ipairs(s.from or {}) do
+      p.from[#p.from + 1] = f
+    end
+    return p
+  end
+  local vitem = { schema = s.schema, name = s.table, alias = s.alias }
+  local ritem = { schema = s.schema, name = s.table }
+  local probe, rprobe = probe_of(vitem), probe_of(ritem)
+  local function look(e, p)
+    if e and e.kind ~= "default" then
+      p = p or probe
+      p.columns[#p.columns + 1] = { expr = e.kind == "select_column" and e.sub or e }
+    end
+  end
+  -- RETURNING *: the view's columns, named as the view names them.
+  local returning
+  if s.returning then
+    returning = {}
+    for _, c in ipairs(s.returning) do
+      if c.star then
+        for i, n in ipairs(info.names) do
+          local e = { kind = "column", table = s.table, name = n }
+          returning[#returning + 1] = { expr = e, alias = info.names[i] }
+        end
+      else
+        returning[#returning + 1] = c
+      end
+    end
+    for _, c in ipairs(returning) do
+      look(c.expr, rprobe)
+    end
+  end
+  for _, a in ipairs(k == "update" and s.set or {}) do
+    look(a.expr)
+  end
+  for _, o in ipairs(s.order_by or {}) do
+    look(o.expr)
+  end
+  if s.where then
+    probe.where = s.where
+  end
+  if #probe.columns == 0 then
+    probe.columns[1] = { expr = { kind = "literal", value = 1 } }
+  end
+  local mine = references(session, probe, vitem, param)
+  if #rprobe.columns > 0 then
+    for e, cid in pairs(references(session, rprobe, ritem, param)) do
+      mine[e] = cid
+    end
+  end
+  -- qual: RETURNING sees the table being written under its own name only (SQLite's
+  -- rule), not under the alias the rewrite gives it.
+  local function user_side(node, qual)
+    local map = {}
+    for e, cid in pairs(mine) do
+      map[e] = function()
+        return view_side(info, info.cols[cid].expr, qual)
+      end
+    end
+    return copy(node, map)
+  end
+  local n = {}
+  for key, v in pairs(s) do
+    n[key] = v
+  end
+  n.schema, n.table, n.alias = info.schema, info.base.name, info.alias
+  n.ttok, n.stok = nil, nil
+  local function base_column(name, verb)
+    local cid = info.by_name[lower(name)]
+    if not cid then
+      E.raise(
+        "ERROR",
+        verb == "insert" and "table %s has no column named %s" or "no such column: %s",
+        verb == "insert" and vdef.name or name,
+        name
+      )
+    end
+    local b = info.cols[cid].base
+    if not b then
+      -- rewriteHandler.c: view columns that are not columns of their base relation
+      E.raise(
+        "ERROR",
+        'cannot %s column "%s" of view "%s"',
+        verb == "insert" and "insert into" or verb,
+        info.names[cid],
+        vdef.name
+      )
+    end
+    return b
+  end
+  if k == "insert" then
+    local targets = s.columns or info.names
+    if not s.default_values then
+      n.columns = {}
+      for i, name in ipairs(targets) do
+        n.columns[i] = base_column(name, "insert")
+      end
+      n.column_toks = nil
+    end
+  else
+    if k == "update" then
+      n.set = {}
+      for i, a in ipairs(s.set) do
+        local e = a.expr
+        n.set[i] = {
+          column = base_column(a.column, "update"),
+          expr = e.kind == "default" and e or user_side(e),
+        }
+      end
+    end
+    n.where = conj(view_side(info, info.sel.where), user_side(s.where))
+    n.from = s.from and user_side(s.from)
+    n.order_by = s.order_by and user_side(s.order_by)
+  end
+  if returning then
+    n.returning = user_side(returning, info.base.name)
+  end
+  return n
+end
+
+return M
