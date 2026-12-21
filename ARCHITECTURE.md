@@ -105,6 +105,7 @@ unless the [Status](#status) table says so.
 | Dates and times, values and operators (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as types of their own, typed literals, CAST, comparisons, operators, sum / avg of intervals, files as PostgreSQL's JSON text; EXTRACT and date_part, date_trunc, age, make_*, justify_*, AT TIME ZONE / AT LOCAL (fixed offsets; `stdfunctions` extract and timezone) | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 | make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
+| `CREATE TABLE ... (LIKE t)` (the standard's T171 / T173, PostgreSQL's transformTableLikeClause): the parser's `s.likes`, expanded by `executor.like_columns` before `serial_columns` | 0.13.0 | done |
 
 ## Overview
 

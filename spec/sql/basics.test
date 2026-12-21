@@ -139,3 +139,53 @@ UPDATE seen SET v = v + (SELECT count(*) FROM seen AS a WHERE a.v = 3 AND a.k <>
 2,2
 3,3
 4,4
+
+# CREATE TABLE ... (LIKE t): t's columns where it stands, with their types, NOT NULL and
+# collations; INCLUDING DEFAULTS their DEFAULTs (SQLite reads LIKE t as a column named
+# like of type t). A column of that name is written "like".
+
+statement ok
+CREATE TABLE like_src (a INTEGER NOT NULL DEFAULT 7, b TEXT COLLATE nocase)
+
+onlyif flatql
+statement ok
+CREATE TABLE like_copy (pre TEXT, LIKE like_src INCLUDING DEFAULTS, post REAL)
+
+onlyif flatql
+query
+SELECT name, type, "notnull", dflt_value FROM pragma_table_info('like_copy')
+----
+'pre','TEXT',0,NULL
+'a','INTEGER',1,'7'
+'b','TEXT',0,NULL
+'post','REAL',0,NULL
+
+onlyif flatql
+statement ok
+INSERT INTO like_copy (b) VALUES ('X')
+
+onlyif flatql
+query
+SELECT a, b = 'x' FROM like_copy
+----
+7,1
+
+onlyif flatql
+statement error
+CREATE TABLE like_twice (a INTEGER, LIKE like_src)
+----
+column "a" specified more than once
+
+onlyif flatql
+statement error
+CREATE TABLE like_bad (LIKE like_src INCLUDING INDEXES)
+----
+LIKE ... INCLUDING INDEXES is not supported
+
+statement ok
+CREATE TABLE like_named ("like" INTEGER)
+
+query
+SELECT name FROM pragma_table_info('like_named')
+----
+'like'

@@ -2378,7 +2378,7 @@ function M.parse(sql, file)
             for _, c in ipairs(s.columns) do
               found = found or c.name:lower() == n:lower()
             end
-            if not found then
+            if not found and not s.likes then -- a LIKE's columns are known when it is run
               fail_at(t, "ERROR", 'unknown column "%s" in foreign key definition', n)
             end
             cols[#cols + 1] = n
@@ -2389,6 +2389,33 @@ function M.parse(sql, file)
         end
       elseif in_tcons then
         syntax()
+      elseif is_kw("LIKE") then
+        -- LIKE t [INCLUDING | EXCLUDING DEFAULTS | IDENTITY | GENERATED]... (the standard's
+        -- <like clause>, T171 and T173; gram.y TableLikeClause): t's columns, put here by
+        -- the executor (a column named like is written "like").
+        local t = peek()
+        if foreign then
+          unsupported(t, "LIKE in CREATE FOREIGN TABLE")
+        end
+        i = i + 1
+        local like = { position = #s.columns, include = {}, line = t.line, col = t.col }
+        like.schema, like.name = qualified()
+        while is_word("INCLUDING") or is_word("EXCLUDING") do
+          local on = peek().value:upper() == "INCLUDING"
+          i = i + 1
+          local o = peek()
+          local w = (o.type == "id" or o.type == "keyword") and not o.quoted and o.value:upper()
+          if w == "DEFAULTS" or w == "IDENTITY" or w == "GENERATED" then
+            like.include[w:lower()] = on
+            i = i + 1
+          elseif o.type == "id" or o.type == "keyword" then
+            unsupported(o, "LIKE ... INCLUDING " .. o.value:upper())
+          else
+            syntax(o)
+          end
+        end
+        s.likes = s.likes or {}
+        s.likes[#s.likes + 1] = like
       else
         column_def(s)
       end

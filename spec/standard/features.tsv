@@ -444,9 +444,9 @@ T133	Enhanced cycle mark values	no	no CYCLE or SEARCH clause
 T141	SIMILAR predicate	yes	
 T151	DISTINCT predicate	yes	
 T152	DISTINCT predicate with negation	yes	
-T171	LIKE clause in table definition	no	CREATE TABLE b (LIKE a) makes a column named LIKE of type a
+T171	LIKE clause in table definition	yes	
 T172	AS subquery clause in table definition	partial	no WITH [NO] DATA, no query in parentheses
-T173	Extended LIKE clause in table definition	no	no LIKE clause
+T173	Extended LIKE clause in table definition	yes	
 T174	Identity columns	yes	
 T175	Generated columns	yes	
 T176	Sequence generator support	partial	no NEXT VALUE FOR (nextval() is PostgreSQL's)

@@ -12,7 +12,8 @@ the SQL standard (ISO/IEC 9075) feature by feature, flatql's status of each is i
 
 ```sql
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
-  column [type] [constraints...], ...,
+  column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
+  ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
   | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
@@ -1325,6 +1326,29 @@ PostgreSQL's (`ExecuteTruncate`):
 - Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
   "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
   catalog`).
+
+### CREATE TABLE ... LIKE
+
+```sql
+CREATE TABLE orders_2025 (LIKE orders INCLUDING DEFAULTS);
+CREATE TABLE audit (at TIMESTAMP, LIKE orders, who TEXT);
+```
+
+The standard's `<like clause>` (PostgreSQL's `LIKE`): the columns of a table or view where
+the clause stands, among the others, with their types, `NOT NULL` and collations. Options
+add more:
+
+- `INCLUDING DEFAULTS`: their `DEFAULT`s;
+- `INCLUDING IDENTITY`: their identity, a new [sequence](#sequences) with the same options;
+- `INCLUDING GENERATED`: their expressions (without it a generated column is an ordinary
+  one).
+
+`EXCLUDING` takes one back; the last one said holds. A view's columns are typed as `CREATE
+TABLE ... AS` types them. Keys, `CHECK`s, indexes and comments are not copied, and
+PostgreSQL's other options (`INCLUDING ALL`, `CONSTRAINTS`, `INDEXES`, ...) are
+`UNSUPPORTED`. A name met twice is `column "a" specified more than once`. Where SQLite
+reads `LIKE t` as a column named `like` of type `t`, flatql reads the clause: such a
+column is written `"like"`.
 
 ### COMMENT ON
 

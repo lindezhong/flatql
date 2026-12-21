@@ -190,6 +190,22 @@ select x, y from b
 ----
 1,'z'
 
+statement error
+insert into b values (null, 'z')
+----
+23502
+
+statement ok
+create table c (w int, like a, z int)
+
+statement ok
+insert into c values (0, 1, 'z', 2)
+
+query
+select w, x, y, z from c
+----
+0,1,'z',2
+
 feature T172
 statement ok
 create table b as select 1 as x
@@ -221,6 +237,31 @@ query
 select x from b
 ----
 3
+
+statement ok
+create table i (id int generated always as identity (start with 10), g int generated always as (id * 2) stored, v int)
+
+statement ok
+create table j (like i including identity including generated)
+
+statement ok
+insert into j (v) values (1)
+
+query
+select id, g, v from j
+----
+10,20,1
+
+statement ok
+create table k (like i)
+
+statement ok
+insert into k (id, g, v) values (1, 5, 1)
+
+query
+select id, g, v from k
+----
+1,5,1
 
 feature T174
 statement ok

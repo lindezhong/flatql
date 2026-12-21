@@ -2179,6 +2179,100 @@ local function as_select(session, s, param)
   return s, plan.run()
 end
 
+-- CREATE TABLE's LIKE clauses (the standard's <like clause>; PostgreSQL's
+-- parse_utilcmd.c transformTableLikeClause): each puts the columns of a table or view
+-- where it stands, with their types, NOT NULL and collations; INCLUDING DEFAULTS their
+-- DEFAULTs, INCLUDING IDENTITY their identity (a new sequence, of the same options),
+-- INCLUDING GENERATED their expressions (else a generated column is an ordinary one).
+-- The statement comes back with its columns copied (a parsed statement is kept).
+local function like_columns(session, s)
+  local copy = {}
+  for k, v in pairs(s) do
+    copy[k] = v
+  end
+  local parser = require("flatql.parser")
+  local seqmod = require("flatql.sequence")
+  local cols, at = {}, 0
+  local function own_until(n)
+    while at < n do
+      at = at + 1
+      cols[#cols + 1] = s.columns[at]
+    end
+  end
+  for _, like in ipairs(s.likes) do
+    own_until(like.position)
+    local sc, def = session.dbs:find(like.schema, like.name)
+    if not def or sc == "flatql" then
+      E.raise("ERROR", "no such table: %s", like.name)
+    end
+    local inc = like.include
+    local source = def.columns
+    if def.view then
+      -- A view's columns are its query's, typed as CREATE TABLE AS types them.
+      local quote = require("flatql.catalog").quote_name
+      local q = (like.schema and (quote(like.schema) .. ".") or "") .. quote(def.name)
+      local plan = planner.select(session, parser.parse("SELECT * FROM " .. q)[1], function()
+        return NULL
+      end)
+      source = {}
+      for i, name in ipairs(plan.names) do
+        local m = plan.cols[i]
+        local ty = m.type and T.affinity(m.type) or AS_TYPE[m.aff]
+        source[i] = { name = name, type = ty ~= "ANY" and ty or nil }
+      end
+    end
+    for _, c in ipairs(source) do
+      local n = {
+        name = c.name,
+        type = c.type,
+        notnull = c.notnull == true,
+        autoincrement = false,
+        unique = false,
+      }
+      if c.collation and not (c.domain and c.collation == c.domain.collation) then
+        n.collate = c.collation
+      end
+      if inc.defaults and c.default_sql and not c.identity then
+        n.default_sql = c.default_sql
+        n.default = parser.parse("SELECT " .. c.default_sql)[1].columns[1].expr
+      end
+      if inc.identity and c.identity then
+        local ud, usc = session.dbs:unit_of(sc)
+        local found = seqmod.identity_of(ud, usc, def.name, c.name)
+        local options = {}
+        if found then
+          local r, C = found.row, seqmod.C
+          options = {
+            as = tostring(r[C.type]),
+            start = r[C.start],
+            increment = r[C.increment],
+            maxvalue = r[C.max],
+            minvalue = r[C.min],
+            cache = r[C.cache],
+            cycle = r[C.cycle] == true,
+          }
+        end
+        n.identity = { when = c.identity, options = options }
+      end
+      if inc.generated and c.generated then
+        n.generated = { sql = c.generated.sql, stored = c.generated.stored }
+      end
+      cols[#cols + 1] = n
+    end
+  end
+  own_until(#s.columns)
+  local seen = {}
+  for _, c in ipairs(cols) do
+    local l = c.name:lower()
+    if seen[l] then
+      E.raise("ERROR", 'column "%s" specified more than once', c.name) -- tablecmds.c:2678
+    end
+    seen[l] = true
+  end
+  copy.columns = cols
+  return copy
+end
+
 -- SERIAL and identity columns (PostgreSQL's parse_utilcmd.c transformColumnDefinition,
 -- generateSerialSequence): a SERIAL column becomes its integer type, NOT NULL, DEFAULT
 -- (nextval('t_c_seq')); an identity column NOT NULL, of an integer type. The statement
@@ -2292,6 +2386,9 @@ local function run_create_table(session, s, param)
   end
   require("flatql.domain").refuse_name(session, schema, s.name) -- its row type's (heap.c)
   local rows
+  if s.likes then
+    s = like_columns(session, s)
+  end
   if s.as_select then
     s, rows = as_select(session, s, param)
   end
