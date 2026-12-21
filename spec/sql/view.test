@@ -980,3 +980,114 @@ drop table vt
 
 statement ok
 drop table vo
+
+# WITH [CASCADED | LOCAL] CHECK OPTION (the standard's, PostgreSQL's): a row INSERT or
+# UPDATE writes through the view must be one it shows (a NULL condition fails too); a
+# CASCADED view checks the views below it as well, a LOCAL one only those below with an
+# option of their own. SQLite has no CHECK OPTION.
+
+statement ok
+create table ct (id int primary key, a int, b int)
+
+onlyif flatql
+statement ok
+create view cv as select id, a, b from ct where a > 0 with check option
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'cv'
+----
+'CREATE VIEW cv AS select id, a, b from ct where a > 0 WITH CASCADED CHECK OPTION'
+
+onlyif flatql
+statement ok
+insert into cv values (1, 5, 0)
+
+onlyif flatql
+statement error
+insert into cv values (2, -5, 0)
+----
+new row violates check option for view "cv"
+
+onlyif flatql
+statement error
+insert into cv values (3, null, 0)
+----
+new row violates check option for view "cv"
+
+onlyif flatql
+statement error
+update cv set a = a - 10
+----
+new row violates check option for view "cv"
+
+onlyif flatql
+statement ok
+create view cw as select id, a, b from ct where a > 0
+
+onlyif flatql
+statement ok
+create view cl as select id, a, b from cw where b < 10 with local check option
+
+onlyif flatql
+statement ok
+insert into cl values (4, -1, 0)
+
+onlyif flatql
+statement error
+insert into cl values (5, 1, 20)
+----
+new row violates check option for view "cl"
+
+onlyif flatql
+statement ok
+create view cc as select id, a, b from cw where b < 10 with cascaded check option
+
+onlyif flatql
+statement error
+insert into cc values (6, -1, 0)
+----
+new row violates check option for view "cw"
+
+# a view without the option over one with it: that one's is checked
+onlyif flatql
+statement ok
+create view cn as select id, a from cv where id < 100
+
+onlyif flatql
+statement ok
+insert into cn values (100, 1)
+
+onlyif flatql
+statement error
+insert into cn values (7, -1)
+----
+new row violates check option for view "cv"
+
+# DELETE checks nothing
+onlyif flatql
+statement ok
+delete from cv where id = 100
+
+onlyif flatql
+query
+select * from ct order by id
+----
+1,5,0
+4,-1,0
+
+onlyif flatql
+statement error
+create view cg as select a, count(*) as n from ct group by a with check option
+----
+WITH CHECK OPTION is supported only on automatically updatable views
+
+# WITH as an alias stays SQLite's
+query
+select with.x from (select 1 as x) with limit 1
+----
+1
+
+onlyif flatql
+statement ok
+drop table ct cascade

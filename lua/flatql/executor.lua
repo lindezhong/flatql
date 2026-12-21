@@ -370,7 +370,7 @@ local function writer(session, def, st, alg, upsert)
   -- The triggers that fire (trigger.select's lists): before and after the statement's
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
-  w.refired, w.updating, w.fk, w.skip = nil, nil, nil, nil
+  w.refired, w.updating, w.fk, w.skip, w.view_checks = nil, nil, nil, nil, nil
   for _, ix in ipairs(st.idx) do
     if ix.deferrable then
       -- its keys are checked at the statement's end or at COMMIT (check_deferrable)
@@ -949,6 +949,10 @@ local function insert_values(w, vals)
   end
   local done ---@type table?
   if r == "ok" then
+    if w.view_checks then
+      -- WITH CHECK OPTION: after the constraints and keys (PostgreSQL's ExecInsert)
+      w.view_checks(row)
+    end
     local pos = add_row(w, row, a, b)
     -- last_insert_rowid() (OP_Insert's OPFLAG_LASTROWID): set even when the statement
     -- fails later; a table without an INTEGER PRIMARY KEY gives the row's place, one
@@ -1193,6 +1197,7 @@ local function insert_statement(session, s, param)
   local w = writer(session, def, st, s.alg, up)
   w.capture = s.capture
   w.targets = targets
+  w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.skip = identity_targets(def, targets, s.overriding, s.rows and sources)
   w.fk = fkey.plan(session, schema, def, "insert")
   w.gen = def.has_generated and planner.generated(session, def) or nil
@@ -1386,6 +1391,9 @@ local function update_values(w, old)
     end
   end
   if update_row(w, row_now, new, w.alg) then
+    if w.view_checks then
+      w.view_checks(new) -- WITH CHECK OPTION (ExecUpdate: after the constraints)
+    end
     changed(w, new)
     if w.ta then
       fire(w, w.ta, new, old)
@@ -1462,6 +1470,7 @@ local function update_statement(session, s, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
   w.capture = s.capture
+  w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local cids = {}
   for i, a in ipairs(sets) do
@@ -2765,6 +2774,13 @@ local function run_create_view(session, s)
     check_view_tables(session, s.select, schema, s.name, {}, "view")
   end
   session.journal:push(d.catalog:add_view(sc, s))
+  if s.check_option then
+    -- PostgreSQL's view.c: only on a view writes go through
+    local _, def = dbs:find(schema, s.name)
+    if not require("flatql.viewwrite").analyze(session, schema, def) then
+      E.raise("ERROR", "WITH CHECK OPTION is supported only on automatically updatable views")
+    end
+  end
   require("flatql.declare").view_created(session, d, sc, s)
   return 0
 end

@@ -3656,10 +3656,11 @@ M.fix_schema = fix_schema
 
 ---A view's query (its select and column names), parsed once per definition and database
 ---name; a view not TEMP reads the tables of its database (schema: the name it is found
----by, an attached database's, where its definition says main).
+---by, an attached database's, where its definition says main). Its WITH CHECK OPTION
+---("cascaded", "local") third.
 ---@param def table a view's definition
 ---@param schema string
----@return table select, string[]? columns
+---@return table select, string[]? columns, string? check_option
 function M.view_query(def, schema)
   if not def.query or def.query_schema ~= schema then
     local s = require("flatql.parser").parse(def.sql)[1]
@@ -3667,8 +3668,9 @@ function M.view_query(def, schema)
       fix_schema(s.select, schema)
     end
     def.query, def.query_columns, def.query_schema = s.select, s.columns, schema
+    def.query_check = s.check_option or false
   end
-  return def.query, def.query_columns
+  return def.query, def.query_columns, def.query_check or nil
 end
 
 -- A view's plan (select.c, a view is a subquery in FROM). A view that names itself, at

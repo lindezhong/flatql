@@ -22,6 +22,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SEL
 DROP TABLE [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
 CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
+  [WITH [CASCADED | LOCAL] CHECK OPTION]
 
 DROP VIEW [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
@@ -309,6 +310,14 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
     a table; a view of a view is written down to its table. `ON CONFLICT` is refused
     (`cannot UPSERT a view`), and so is `MERGE` into a view.
   - Any other view, without the trigger, is `cannot modify v because it is a view`.
+- **WITH [CASCADED | LOCAL] CHECK OPTION** after the query: a row `INSERT` or `UPDATE`
+  writes through the view must be one the view shows, its `WHERE` true (not NULL), or
+  the statement fails: `new row violates check option for view "v"`, checked after the
+  table's constraints. `CASCADED` (the default) checks the views below it too; `LOCAL`
+  only those below that have an option of their own. A view without one, over one with
+  it, has that one's checked. `DELETE` checks nothing. Only an automatically updatable
+  view takes the option (`WITH CHECK OPTION is supported only on automatically
+  updatable views`). 0.12.0 refuses a database with one ([Metadata](metadata.md)).
 
   ```sql
   CREATE VIEW open_orders AS SELECT id, amount, amount * 1.2 AS gross FROM orders

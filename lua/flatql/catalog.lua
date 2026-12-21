@@ -824,10 +824,11 @@ function Catalog:add_view(schema, s)
   for i, c in ipairs(s.columns or {}) do
     cols[i] = M.quote_name(c)
   end
-  local sql = ("CREATE VIEW %s%s AS %s"):format(
+  local sql = ("CREATE VIEW %s%s AS %s%s"):format(
     M.quote_name(s.name),
     #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
-    s.select_sql
+    s.select_sql,
+    s.check_option and (" WITH %s CHECK OPTION"):format(s.check_option:upper()) or ""
   )
   r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL }
   return undo

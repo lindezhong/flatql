@@ -99,7 +99,10 @@ type DATE`), and 0.12.0 one whose column holds the numbers 0.11.0 took (`column 
 value 20240131 does not fit its type date`). `constraints.match` came in 0.13.0: 0.12.0
 refuses a database with a `MATCH FULL` key (`the data has a column "match" the table
 constraints does not declare`). So with `indexes.deferrable` and a deferrable `PRIMARY KEY`
-or `UNIQUE` (`the data has a column "deferrable" the table indexes does not declare`).
+or `UNIQUE` (`the data has a column "deferrable" the table indexes does not declare`). A
+view's `WITH CHECK OPTION` came in 0.13.0, in its `sql`: 0.12.0 refuses a database with
+one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no longer keeps
+0.12.0 out.
 
 ### `flatql.settings`
 

@@ -116,6 +116,7 @@ unless the [Status](#status) table says so.
 | `DROP TABLE` / `VIEW` / `MATERIALIZED VIEW` and `DROP COLUMN` with `RESTRICT` (the default, PostgreSQL's) or `CASCADE` (the standard's F031-13/16, F032, F033): executor `with_dependents` plans the views before and after the drop (`alter.views_planning`, `views_failing`) and finds other tables' foreign keys; `CASCADE` drops them with PostgreSQL's notices | 0.13.0 | done |
 | `CREATE SCHEMA` (with its elements), `DROP SCHEMA ... RESTRICT | CASCADE`, `SET SCHEMA` (the standard's F311-01): a schema is a database; executor `run_create_schema` runs the elements through `dispatch`, `Dbs:database_objects` gives `DROP SCHEMA`'s dependents | 0.13.0 | done |
 | Automatically updatable views (the standard's E153, PostgreSQL's rewriteHandler.c rules): viewwrite.lua rewrites `INSERT` / `UPDATE` / `DELETE` of a view without an `INSTEAD OF` trigger for the event into the statement on its table, references found with the planner's resolution hooks | 0.13.0 | done |
+| `WITH [CASCADED \| LOCAL] CHECK OPTION` (F311-04, PostgreSQL's view.c / rewriteTargetView): kept in the view's `sql`; the rewrite gives the statement `view_checks` (each a view's `WHERE` over the table, carried down through views), checked on each row written after its constraints | 0.13.0 | done |
 
 ## Overview
 

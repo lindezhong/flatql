@@ -128,13 +128,14 @@ end
 ---What makes a view automatically updatable, or nil and why not: { item (its FROM
 ---term), base (the table's or view's definition), schema (its database's name), cols
 ---({ expr, base = the base column's name when it is one }, the view's columns in order),
----names (the view's column names), refs (the view query's references to the base) }.
+---names (the view's column names), refs (the view query's references to the base), check
+---(its WITH CHECK OPTION: "cascaded", "local") }.
 ---@param session table
 ---@param schema string the view's database
 ---@param vdef table the view's definition
 ---@return table? info, string? why
 function M.analyze(session, schema, vdef)
-  local sel = planner.view_query(vdef, schema)
+  local sel, _, check = planner.view_query(vdef, schema)
   local why = not_updatable(session, sel)
   if why then
     return nil, why
@@ -199,6 +200,7 @@ function M.analyze(session, schema, vdef)
     refs = refs,
     bcols = bcols,
     alias = A,
+    check = check,
   }
 end
 
@@ -300,6 +302,9 @@ function M.rewrite(session, s, param, schema, vdef)
   for _, o in ipairs(s.order_by or {}) do
     look(o.expr)
   end
+  for _, c in ipairs(s.view_checks or {}) do
+    look(c.expr)
+  end
   if s.where then
     probe.where = s.where
   end
@@ -379,7 +384,48 @@ function M.rewrite(session, s, param, schema, vdef)
   if returning then
     n.returning = user_side(returning, info.base.name)
   end
+  -- WITH CHECK OPTION (PostgreSQL's rewriteTargetView): the conditions a row INSERT or
+  -- UPDATE writes must meet, each a view's WHERE over the base. This view's, when it has
+  -- the option or a view above it has CASCADED, first; then those of the views above.
+  if k ~= "delete" then
+    local checks = {}
+    if info.sel.where and (info.check or s.check_cascaded) then
+      checks[1] = { view = vdef.name, expr = view_side(info, info.sel.where) }
+    end
+    for _, c in ipairs(s.view_checks or {}) do
+      checks[#checks + 1] = { view = c.view, expr = user_side(c.expr) }
+    end
+    n.view_checks = #checks > 0 and checks or nil
+    n.check_cascaded = s.check_cascaded or info.check == "cascaded" or nil
+  end
   return n
+end
+
+---What checks the rows a rewritten INSERT or UPDATE writes (s.view_checks): a function
+---of a row of the table, raising when one of the views' conditions is not true (NULL
+---fails, as in PostgreSQL's ExecWithCheckOptions).
+---@param session table
+---@param s table the rewritten statement
+---@param def table its table's definition
+---@param schema string
+---@return fun(row: table)
+function M.checker(session, s, def, schema)
+  local T = require("flatql.types")
+  local fns = {}
+  for i, c in ipairs(s.view_checks) do
+    local cx = planner.context(session, { def = def, schema = schema, alias = s.alias }, function()
+      return T.NULL
+    end)
+    fns[i] = { f = planner.compile(c.expr, cx).f, view = c.view }
+  end
+  return function(row)
+    for _, c in ipairs(fns) do
+      local v = c.f(row)
+      if v == T.NULL or not T.truth(v) then
+        E.raise("CONSTRAINT", 'new row violates check option for view "%s"', c.view)
+      end
+    end
+  end
 end
 
 return M

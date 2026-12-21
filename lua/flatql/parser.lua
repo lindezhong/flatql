@@ -37,7 +37,7 @@
 --       checks[i]: { expr, sql (its text), name? } (column and table CHECKs in order)
 --   { kind = "drop_table", schema?, name, if_exists, cascade? }
 --   { kind = "create_view", schema?, name, temp, if_not_exists, columns?, select,
---     select_sql (its text) }
+--     select_sql (its text), check_option? ("cascaded" | "local") }
 --   { kind = "drop_view", schema?, name, if_exists, cascade? }
 --   { kind = "use", name }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
@@ -1039,10 +1039,14 @@ function M.parse(sql, file)
 
   -- Whether the name at the cursor starts a SELECT's OFFSET or FETCH clause rather than
   -- being an alias without AS: OFFSET before what can start an expression, FETCH before
-  -- FIRST or NEXT. SQLite reads neither as an alias it could use (what follows would be a
-  -- syntax error), so no statement it runs changes.
+  -- FIRST or NEXT; or a view's WITH [LOCAL | CASCADED] CHECK OPTION. SQLite reads none as
+  -- an alias it could use (what follows would be a syntax error), so no statement it runs
+  -- changes.
   local function limit_word()
     local t, nx = peek(), peek(1)
+    if t.type == "keyword" and t.value == "WITH" then
+      return is_kw("CHECK", 1) or is_word("LOCAL", 1) or is_word("CASCADED", 1)
+    end
     if t.type == "keyword" and t.value == "OFFSET" then
       if nx.type == "op" then
         return nx.value == "(" or nx.value == "-" or nx.value == "+" or nx.value == "~"
@@ -3900,6 +3904,17 @@ function M.parse(sql, file)
       if nvar > nv then
         fail_at(start, "ERROR", "parameters are not allowed in views")
       end
+      -- WITH [CASCADED | LOCAL] CHECK OPTION (the standard's; CASCADED when not said)
+      if accept_kw("WITH") then
+        if accept_word("LOCAL") then
+          s.check_option = "local"
+        else
+          s.check_option = "cascaded"
+          accept_word("CASCADED")
+        end
+        expect_kw("CHECK")
+        expect_word("OPTION")
+      end
       s.line, s.col = start.line, start.col
       return s
     elseif accept_kw("TRIGGER") then
@@ -5312,6 +5327,7 @@ function M.dump(s)
       q(s.schema, s.name),
       s.columns and (" (" .. table.concat(s.columns, ", ") .. ")") or "",
       M.dump_inline(s.select)
+        .. (s.check_option and (" with-" .. s.check_option .. "-check-option") or "")
     )
   elseif k == "alter_table" then
     local detail = s.new and (" " .. (s.column and (s.column .. " to ") or "") .. s.new)

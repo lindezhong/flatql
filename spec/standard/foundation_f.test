@@ -746,6 +746,68 @@ insert into v values (-1)
 ----
 44000
 
+statement ok
+insert into v values (1)
+
+statement error
+update v set a = null
+----
+44000
+
+statement ok
+create view w as select a from v where a < 10 with local check option
+
+statement error
+insert into w values (20)
+----
+44000
+
+statement error
+insert into w values (-2)
+----
+44000
+
+statement ok
+create view x as select a from v where a < 10
+
+statement error
+insert into x values (-3)
+----
+44000
+
+statement ok
+insert into x values (30)
+
+statement ok
+create view y as select a from x where a <> 5 with cascaded check option
+
+statement error
+insert into y values (-4)
+----
+44000
+
+statement ok
+create view z as select a, count(*) as n from t group by a
+
+statement ok
+create view z2 as select a from z with check option
+
+statement error
+insert into z2 values (1)
+----
+55000
+
+statement error
+create view z3 as select distinct a from t with check option
+----
+0A000
+
+query
+select a from t order by a
+----
+1
+30
+
 feature F312
 statement ok
 create table t (a int primary key, b int)

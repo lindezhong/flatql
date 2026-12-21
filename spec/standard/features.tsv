@@ -242,7 +242,7 @@ F311	Schema definition statement	partial	see its subfeatures
 F311-01	CREATE SCHEMA	yes	
 F311-02	CREATE TABLE for persistent base tables	yes	
 F311-03	CREATE VIEW	yes	
-F311-04	CREATE VIEW: WITH CHECK OPTION	no	no WITH CHECK OPTION
+F311-04	CREATE VIEW: WITH CHECK OPTION	yes	
 F311-05	GRANT statement	no	no GRANT
 F312	MERGE statement	yes	
 F313	Enhanced MERGE statement	yes	
