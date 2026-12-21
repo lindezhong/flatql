@@ -116,7 +116,9 @@ local function fresh(self, st)
   if st.stamp ~= nil then
     return stamp(self.fs, st.file) == st.stamp
   end
-  local text = self.fs.exists(st.file) == "file" and self.fs.read(st.file) or nil
+  -- One read, no exists() first: a file that is not there (or not read) is nil either way,
+  -- and every statement checks each system table's file so.
+  local text = self.fs.read(st.file) or nil
   return text == st.source
 end
 

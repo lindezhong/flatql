@@ -651,7 +651,7 @@ local function prepare(fs, unit, p, plan, opts, made, super)
     table.sort(paths)
     for _, path in ipairs(paths) do
       local want = plan.expect[path]
-      local text = fs.exists(path) == "file" and fs.read(path) or false
+      local text = fs.read(path) or false -- not there, or not read: false, in one call
       if text ~= want then
         E.raise(
           "BUSY_SNAPSHOT",
