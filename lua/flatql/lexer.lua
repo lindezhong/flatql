@@ -353,7 +353,7 @@ function M.tokenize(sql, file)
   -- WINDOW, OVER and FILTER are keywords only where a window clause, an OVER clause or a
   -- FILTER clause can be, else names (tokenize.c analyzeWindowKeyword, analyzeOverKeyword,
   -- analyzeFilterKeyword): WINDOW before a name and AS; OVER after ")" before "(" or a
-  -- name; FILTER after ")" before "(".
+  -- name (or after NULLS, FROM FIRST | LAST); FILTER after ")" before "(".
   for _, k in ipairs(contextual) do
     local t = tokens[k]
     local w = t.value
@@ -365,7 +365,20 @@ function M.tokenize(sql, file)
       local nn = tokens[k + 2]
       keyword = is_name(nxt) and nn and nn.type == "keyword" and nn.value == "AS"
     elseif w == "OVER" then
-      keyword = after_rp and (lp or is_name(nxt))
+      -- (or after the standard's IGNORE | RESPECT NULLS, FROM FIRST | LAST: T616, T618)
+      local pp = tokens[k - 2]
+      local treated = prev
+        and (
+          (prev.type == "keyword" and prev.value == "NULLS")
+          or (
+            (prev.type == "keyword" or prev.type == "id")
+            and (prev.value:upper() == "FIRST" or prev.value:upper() == "LAST")
+            and pp
+            and pp.type == "keyword"
+            and pp.value == "FROM"
+          )
+        )
+      keyword = (after_rp or treated) and (lp or is_name(nxt))
     else
       keyword = after_rp and lp
     end

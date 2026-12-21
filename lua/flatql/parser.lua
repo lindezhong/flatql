@@ -756,6 +756,22 @@ function M.parse(sql, file)
       node.filter = parse_expr()
       expect_op(")")
     end
+    -- nth_value's FROM FIRST | LAST (T618), a window function's RESPECT | IGNORE NULLS
+    -- (T616, T618): before OVER, so that a FROM clause after a call stays one.
+    local function then_over(k)
+      return is_kw("OVER", k)
+        or ((is_word("RESPECT", k) or is_kw("IGNORE", k)) and is_kw("NULLS", k + 1))
+    end
+    if is_kw("FROM") and (is_kw("FIRST", 1) or is_word("LAST", 1)) and then_over(2) then
+      i = i + 1
+      node.from_last = word() == "LAST" or nil
+      node.from_first = not node.from_last or nil
+    end
+    if (is_word("RESPECT") or is_kw("IGNORE")) and is_kw("NULLS", 1) and is_kw("OVER", 2) then
+      node.ignore_nulls = is_kw("IGNORE") or nil
+      node.null_treatment = true
+      i = i + 2
+    end
     if accept_kw("OVER") then
       if accept_op("(") then
         node.over = window_spec()

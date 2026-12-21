@@ -983,14 +983,18 @@ select x, lag(x) over (order by x), lead(x, 1, 0) over (order by x) from (values
 2,1,0
 
 feature T616
-# no IGNORE NULLS
-xfail flatql
 query
-select y, lag(x) ignore nulls over (order by y) from (values (1, 1), (null, 2), (3, 3)) as v (x, y) order by y
+select y, lag(x) ignore nulls over (order by y), lead(x, 1, 0) ignore nulls over (order by y), lag(x) respect nulls over (order by y) from (values (1, 1), (null, 2), (3, 3), (null, 4)) as v (x, y) order by y
 ----
-1,NULL
-2,1
-3,1
+1,NULL,3,NULL
+2,1,3,1
+3,1,0,NULL
+4,3,0,3
+
+statement error
+select sum(x) ignore nulls over () from (values (1)) as v (x)
+----
+42809
 
 feature T617
 query
@@ -1006,13 +1010,29 @@ select x, nth_value(x, 2) over (order by x rows between unbounded preceding and 
 1,2
 2,2
 
-# no IGNORE NULLS
-xfail flatql
 query
 select y, nth_value(x, 1) ignore nulls over (order by y rows between unbounded preceding and unbounded following) from (values (null, 1), (2, 2)) as v (x, y) order by y
 ----
 1,2
 2,2
+
+query
+select y, nth_value(x, 2) ignore nulls over w, first_value(x) ignore nulls over w, last_value(x) ignore nulls over w from (values (null, 1), (2, 2), (null, 3), (4, 4)) as v (x, y) window w as (order by y rows between unbounded preceding and current row) order by y
+----
+1,NULL,NULL,NULL
+2,NULL,2,2
+3,NULL,2,2
+4,4,2,4
+
+# PostgreSQL has no FROM FIRST or FROM LAST: written by hand
+skipif postgresql
+query
+select y, nth_value(x, 1) from last over w, nth_value(x, 2) from last ignore nulls over w, nth_value(x, 1) from first over w from (values (null, 1), (2, 2), (null, 3), (4, 4)) as v (x, y) window w as (order by y rows between unbounded preceding and unbounded following) order by y
+----
+1,4,2,NULL
+2,4,2,NULL
+3,4,2,NULL
+4,4,2,NULL
 
 feature T620
 query

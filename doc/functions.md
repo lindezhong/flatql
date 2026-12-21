@@ -417,6 +417,12 @@ Only `first_value`, `last_value` and `nth_value` read the frame.
 integer`, `second argument to nth_value must be a positive integer`); `FILTER` with one of
 these is an error, as in SQLite.
 
+The standard's null treatment goes after the call, before `OVER`: `lag(x) IGNORE NULLS
+OVER w` counts only the rows whose X is not NULL (for `lead`, `lag`, `first_value`,
+`last_value` and `nth_value`; `RESPECT NULLS` is the default), and `nth_value(x, 2) FROM
+LAST OVER w` counts from the frame's end (`FROM FIRST` is the default; PostgreSQL has
+neither `FROM`).
+
 ## Collations
 
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`

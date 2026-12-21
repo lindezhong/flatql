@@ -523,9 +523,9 @@ T612	Advanced OLAP operations	yes
 T613	Sampling	no	no TABLESAMPLE
 T614	NTILE function	yes	
 T615	LEAD and LAG functions	yes	
-T616	Null treatment option for LEAD and LAG functions	no	no IGNORE NULLS or RESPECT NULLS
+T616	Null treatment option for LEAD and LAG functions	yes	
 T617	FIRST_VALUE and LAST_VALUE functions	yes	
-T618	NTH_VALUE function	partial	no FROM FIRST or FROM LAST, no IGNORE NULLS
+T618	NTH_VALUE function	yes	
 T619	Nested window functions	no	no nested window functions
 T620	WINDOW clause: GROUPS option	yes	
 T621	Enhanced numeric functions	partial	an invalid argument (SQRT(-1)) gives NULL, not an exception

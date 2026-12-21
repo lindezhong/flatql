@@ -1230,6 +1230,10 @@ local function compile_window(spec, cx)
   return w
 end
 
+-- The window functions that take RESPECT | IGNORE NULLS (the standard's T616, T618).
+local NULL_TREATMENT =
+  { lead = true, lag = true, first_value = true, last_value = true, nth_value = true }
+
 -- f(...) [FILTER (WHERE e)] OVER window: its value for the row, which window.compute
 -- gives the query's rows before their result columns.
 local function window_call(e, cx, lname, n)
@@ -1263,6 +1267,12 @@ local function window_call(e, cx, lname, n)
   local coll = xs[1] and xs[1].coll
   local filter = e.filter and compile(e.filter, cx).f
   cx.in_window = false
+  if e.null_treatment and not NULL_TREATMENT[lname] then
+    -- (PostgreSQL's parse_func.c)
+    E.raise("ERROR", "%s() does not accept RESPECT / IGNORE NULLS", e.name)
+  elseif (e.from_first or e.from_last) and lname ~= "nth_value" then
+    E.raise("ERROR", "%s() does not accept FROM FIRST / LAST", e.name)
+  end
   local fns = W.fns
   local k = #fns + 1
   fns[k] = {
@@ -1272,6 +1282,8 @@ local function window_call(e, cx, lname, n)
     ctx = d and { types = T, name = e.name, collate = cmpfn(coll) },
     args = args,
     filter = filter,
+    ignore_nulls = e.ignore_nulls,
+    from_last = e.from_last,
   }
   return explicit_coll({
     f = function(row)

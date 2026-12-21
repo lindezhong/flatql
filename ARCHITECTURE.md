@@ -128,6 +128,7 @@ unless the [Status](#status) table says so.
 | Statements and clauses (F661, T176, T261, T172, F866): `TABLE t` (the parser's `query_start`, `SELECT * FROM t`); `NEXT VALUE FOR s` (`nextval('s')`); `COMMIT` / `ROLLBACK AND [NO] CHAIN` (executor `chained`: the level and access mode kept in `session.tx`); `CREATE TABLE ... AS ... WITH [NO] DATA` (the parser's `query_before_data`, shared with materialized views); `FETCH FIRST p PERCENT` (planner `percent_plan`: the rows without the limits, then sliced) | 0.13.0 | done |
 | `ROW (x, ...)` (F641): the parser's row value (`vector`), of one element too | 0.13.0 | done |
 | `JOIN ... USING (x) AS j` (F404): the parser's `using_alias`; planner `lookup_name` resolves `j.x` as the unqualified `x` over the scopes up to the join | 0.13.0 | done |
+| `IGNORE` / `RESPECT NULLS` (T616, T618) for `lead`, `lag`, `first_value`, `last_value`, `nth_value`, and `nth_value ... FROM FIRST | LAST`: the parser's `ignore_nulls`, `from_last` (the lexer takes `OVER` after them as a keyword); window.lua counts the rows with a value | 0.13.0 | done |
 
 ## Overview
 

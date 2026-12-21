@@ -266,6 +266,7 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
   elseif name == "lead" or name == "lag" then
     -- window.c: the row at the current one's rowid plus (lead) or minus (lag) the offset,
     -- in the partition; else the default (NULL without one), both of the current row.
+    -- IGNORE NULLS (T616, PostgreSQL's): the offset counts the rows whose value is not NULL.
     local sign = name == "lead" and 1 or -1
     for j = 1, m do
       local row = rows[j]
@@ -275,6 +276,16 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
       end
       local v
       local t = d and j + sign * d
+      if t and fn.ignore_nulls and d ~= 0 then
+        local dir, left = d > 0 and sign or -sign, math.abs(d)
+        t = j
+        repeat
+          t = t + dir
+          if t >= 1 and t <= m and args[1](rows[t]) ~= NULL then
+            left = left - 1
+          end
+        until left == 0 or t < 1 or t > m
+      end
       if t and t >= 1 and t <= m then
         v = args[1](rows[t])
       elseif args[3] then
@@ -283,6 +294,30 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
         v = NULL
       end
       out[row][k] = v
+    end
+  elseif fn.ignore_nulls or fn.from_last then
+    -- first_value, last_value, nth_value with IGNORE NULLS or FROM LAST (T618): the frame's
+    -- rows (without those whose value is NULL), the Nth from its start or end.
+    for j = 1, m do
+      local n = 1 ---@type number?
+      if name == "nth_value" then
+        n = as_int(args[2](rows[j]))
+        if not n or n <= 0 then
+          E.raise("ERROR", "second argument to nth_value must be a positive integer")
+        end
+      end
+      local vals = {}
+      each_in_frame(j, function(p)
+        local v = args[1](rows[p])
+        if not (fn.ignore_nulls and v == NULL) then
+          vals[#vals + 1] = v
+        end
+      end)
+      local at = n
+      if name == "last_value" or fn.from_last then
+        at = #vals - n + 1
+      end
+      out[rows[j]][k] = (at >= 1 and vals[at]) or NULL
     end
   elseif name == "last_value" then
     for j = 1, m do
