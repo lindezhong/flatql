@@ -113,6 +113,31 @@ SELECT (1, 2) = (1, 2, 3)
 ----
 row value misused
 
+# A row value's IS NULL is true when every element is NULL, IS NOT NULL when none is
+# (the standard's F481; SQLite has neither: row value misused).
+
+onlyif flatql
+query
+SELECT (1, NULL) IS NULL, (NULL, NULL) IS NULL, (1, NULL) IS NOT NULL, (1, 2) IS NOT NULL, NOT ((1, NULL) IS NULL), (NULL, NULL) NOTNULL, (NULL, NULL) ISNULL
+----
+0,1,0,1,1,0,1
+
+onlyif flatql
+statement ok
+CREATE TABLE rn (a INTEGER, b INTEGER)
+
+onlyif flatql
+statement ok
+INSERT INTO rn VALUES (1, 2), (1, NULL), (NULL, NULL)
+
+onlyif flatql
+query
+SELECT a, b, (a, b) IS NULL, (a, b) IS NOT NULL FROM rn ORDER BY a, b
+----
+NULL,NULL,1,0
+1,NULL,0,0
+1,2,0,1
+
 statement error
 SELECT (1, 2) + 1
 ----

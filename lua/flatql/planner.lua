@@ -792,6 +792,29 @@ local function vector_items(e, cx)
   return xs
 end
 
+-- A row value's IS NULL (the standard's <null predicate>, F481): true when every element
+-- is NULL; IS NOT NULL (negated) when none is, so that NOT (r IS NULL) differs from it.
+local function vector_isnull(xs, negated)
+  local fs, allconst = {}, true
+  for i, x in ipairs(xs) do
+    fs[i] = x.f
+    allconst = allconst and x.const
+  end
+  local want = not negated
+  local r = {
+    f = function(row)
+      for i = 1, #fs do
+        if (fs[i](row) == NULL) ~= want then
+          return 0
+        end
+      end
+      return 1
+    end,
+    const = allconst,
+  }
+  return r
+end
+
 -- A comparison of two row values (codeVectorCompare, expr.c:764): = and != element by
 -- element as AND; <, <=, >, >= by the first elements that differ, NULL when one of those
 -- is NULL; IS / IS NOT with NULL equal to NULL. Each pair compares with its own affinity
@@ -2181,6 +2204,13 @@ function compile(e, cx)
     -- x IS NULL is SQLite's ISNULL (parse.y): a subquery's columns must be one.
     local re = e.right
     local isnull = re.kind == "literal" and re.value == NULL
+    if isnull and not e.distinct_from and (e.left.kind == "vector" or is_row(e.left, cx)) then
+      local xs = vector_items(e.left, cx)
+      if xs then
+        local r = vector_isnull(xs, e.negated)
+        return fold(r, r.f)
+      end
+    end
     if
       e.left.kind == "vector"
       or re.kind == "vector"
@@ -2220,6 +2250,11 @@ function compile(e, cx)
     }
     return fold(x, x.f)
   elseif k == "isnull" then
+    local xs = (e.expr.kind == "vector" or is_row(e.expr, cx)) and vector_items(e.expr, cx)
+    if xs then
+      local r = vector_isnull(xs, e.negated) -- ISNULL, NOTNULL, IS NOT NULL of a row
+      return fold(r, r.f)
+    end
     local x = compile(e.expr, cx)
     local f, neg = x.f, e.negated
     local r = {

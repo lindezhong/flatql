@@ -496,10 +496,18 @@ select (select 1, 2) + 1
 ----
 sub-select returns 2 columns - expected 1
 
+skipif flatql
 statement error
 select (select 1, 2) is null
 ----
 sub-select returns 2 columns - expected 1
+
+# flatql: a row subquery is a row value, whose IS NULL is the standard's (F481)
+onlyif flatql
+query
+select (select 1, 2) is null, (select null, null) is null, (select 1, 2) is not null
+----
+0,1,1
 
 statement error
 select (select 1, 2) in ((1, 2))

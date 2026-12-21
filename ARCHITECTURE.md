@@ -110,6 +110,7 @@ unless the [Status](#status) table says so.
 | Deferrable `PRIMARY KEY` / `UNIQUE` (the standard's F721, PostgreSQL's deferred unique checks): `indexes.deferrable`; such an index is built without a map (`index.build`), the stores written noted in `session.uq_pending` (`writer`) and checked by `executor.check_deferrable` at the statement's end or at COMMIT (`index.check_unique`) | 0.13.0 | done |
 | Transaction modes (the standard's E151, E152, T241): `COMMIT` / `ROLLBACK WORK`, `START TRANSACTION`; `READ ONLY` / `READ WRITE` beside the isolation level (`executor.take_level` sets `session.read_only`); `run` refuses `WRITES` in a read-only transaction but rows of TEMP tables | 0.13.0 | done |
 | `CHAR_LENGTH` / `CHARACTER_LENGTH`, `LOCALTIME` / `LOCALTIMESTAMP [(p)]` (bare names resolved names-first in the planner, as TRUE); `TIME(p)` / `TIMESTAMP(p)` round the fractional seconds in `CAST` and in a column (`datetime.round`, `store_value`) | 0.13.0 | done |
+| A row value's `IS [NOT] NULL` (the standard's F481; planner `vector_isnull`), a row subquery's too | 0.13.0 | done |
 
 ## Overview
 

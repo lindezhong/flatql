@@ -284,7 +284,7 @@ F442	Mixed column references in set functions	yes
 F451	Character set definition	no	no character set definition
 F461	Named character sets	no	no CHARACTER SET clause or _charset'...' literals
 F471	Scalar subquery values	yes	
-F481	Expanded NULL predicate	no	a row value IS NULL fails (row value misused)
+F481	Expanded NULL predicate	yes	
 F491	Constraint management	yes	
 F492	Optional table constraint enforcement	no	no NOT ENFORCED
 F501	Features and conformance views	no	no conformance views

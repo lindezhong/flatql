@@ -675,7 +675,7 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   through it, as `x = constant` does; a correlated subquery does so for each outer row.
 - A subquery of several columns is a row value, its first row (`NULL`s without one):
   `(a, b) = (SELECT x, y ...)`, `(SELECT x, y ...) < (1, 2)`, in `IS`, `BETWEEN`,
-  `CASE` and `IN (SELECT ...)`. It is computed once for each row it is compared in. In
+  `CASE`, `IS NULL` and `IN (SELECT ...)`. It is computed once for each row it is compared in. In
   any other place it is SQLite's error, `sub-select returns 2 columns - expected 1`, or
   `row value misused`.
 - An aggregate that reads only an outer query's columns is that query's, as in SQLite:
@@ -932,6 +932,9 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
+- A row value `IS NULL` when every element is `NULL`, and `IS NOT NULL` when none is (the
+  standard's; SQLite has neither): `(1, NULL)` is neither, so `NOT ((1, NULL) IS NULL)`
+  is not `(1, NULL) IS NOT NULL`.
 - Comparisons convert as SQLite's: a column of a numeric type compared with text that is
   a number compares numbers (`qty = '3'`), a `TEXT` column compared with a number
   compares text. Values of different kinds order as `NULL` < numbers < text < blobs.
