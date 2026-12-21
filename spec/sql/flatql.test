@@ -256,7 +256,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'backups','table',7
 'columns','table',16
 'comments','table',5
-'constraints','table',12
+'constraints','table',13
 'database_list','virtual',7
 'databases','table',2
 'domain_constraints','table',6

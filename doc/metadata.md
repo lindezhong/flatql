@@ -28,7 +28,7 @@ the same commit as the data files.
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`), `fdw_options` (a foreign table's column's options, a JSON object; not written while NULL), `identity` (an [identity column](sql.md#identity-columns-and-serial)'s `always` or `by default`, PostgreSQL's `attidentity`; not written while NULL) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
-| `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK, `f`: [foreign key](sql.md#foreign-keys)), `sql` (a CHECK's expression's text), `cid` (the column a column's CHECK or `REFERENCES` is written on, NULL for a table's: `DROP COLUMN` drops it); a foreign key's `columns` (a JSON array of the table's column names), `ref_table` (the parent, of the same database), `ref_columns` (its columns, a JSON array; NULL: its PRIMARY KEY), `on_delete` and `on_update` (`set null`, `set default`, `cascade`, `restrict`; NULL: no action), `deferred` (`DEFERRABLE INITIALLY DEFERRED`); in the order declared |
+| `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK, `f`: [foreign key](sql.md#foreign-keys)), `sql` (a CHECK's expression's text), `cid` (the column a column's CHECK or `REFERENCES` is written on, NULL for a table's: `DROP COLUMN` drops it); a foreign key's `columns` (a JSON array of the table's column names), `ref_table` (the parent, of the same database), `ref_columns` (its columns, a JSON array; NULL: its PRIMARY KEY), `on_delete` and `on_update` (`set null`, `set default`, `cascade`, `restrict`; NULL: no action), `deferred` (`DEFERRABLE INITIALLY DEFERRED`), `match` (`full`: `MATCH FULL`; NULL: `MATCH SIMPLE`); in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
 | `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
@@ -96,7 +96,9 @@ not declare`). A column declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `
 holds such values from 0.12.0 on, where 0.11.0 gave it NUMERIC affinity: 0.11.0 fails to
 read a table whose column holds dates (`column d: TEXT value 2024-01-31 does not fit its
 type DATE`), and 0.12.0 one whose column holds the numbers 0.11.0 took (`column d: INTEGER
-value 20240131 does not fit its type date`).
+value 20240131 does not fit its type date`). `constraints.match` came in 0.13.0: 0.12.0
+refuses a database with a `MATCH FULL` key (`the data has a column "match" the table
+constraints does not declare`).
 
 ### `flatql.settings`
 

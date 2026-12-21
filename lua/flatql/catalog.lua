@@ -88,6 +88,7 @@ M.SYSTEM = {
     { "on_delete", "TEXT", omit = true }, -- set null, set default, cascade, restrict
     { "on_update", "TEXT", omit = true }, -- NULL for either: no action
     { "deferred", "BOOLEAN", omit = true }, -- DEFERRABLE INITIALLY DEFERRED
+    { "match", "TEXT", omit = true }, -- full (MATCH FULL); NULL: MATCH SIMPLE
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -486,11 +487,25 @@ end
 ---@param cid integer?
 ---@return table
 function M.check_row(schema, tname, name, sql, cid)
-  return { schema, tname, name or NULL, "c", sql, cid or NULL, NULL, NULL, NULL, NULL, NULL, NULL }
+  return {
+    schema,
+    tname,
+    name or NULL,
+    "c",
+    sql,
+    cid or NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+  }
 end
 
 ---The flatql.constraints row of a FOREIGN KEY (the parser's: name, columns, table,
----ref_columns, on_delete, on_update, deferred); cid: a column's REFERENCES's column.
+---ref_columns, on_delete, on_update, deferred, match); cid: a column's REFERENCES's column.
 ---@param schema string
 ---@param tname string
 ---@param fk table
@@ -510,6 +525,7 @@ function M.fkey_row(schema, tname, fk, cid)
     fk.on_delete or NULL,
     fk.on_update or NULL,
     fk.deferred and true or NULL,
+    fk.match or NULL,
   }
 end
 
@@ -1602,7 +1618,7 @@ function M.index_sqls(def)
 end
 
 ---A FOREIGN KEY of a constraints row: { name, names (its columns'), table, ref_columns
----(names, nil: the parent's PRIMARY KEY), on_delete, on_update, deferred, row }.
+---(names, nil: the parent's PRIMARY KEY), on_delete, on_update, deferred, match, row }.
 ---@param row table
 ---@return table
 function M.fkey_of(row)
@@ -1618,6 +1634,7 @@ function M.fkey_of(row)
     on_delete = text(row[10]),
     on_update = text(row[11]),
     deferred = row[12] == true,
+    match = row[13] == "full" and "full" or nil,
     row = row,
   }
 end
@@ -1631,6 +1648,9 @@ local function fkey_sql(fk)
       q[i] = quote_name(n)
     end
     t[1] = t[1] .. " (" .. table.concat(q, ", ") .. ")"
+  end
+  if fk.match then
+    t[#t + 1] = "MATCH FULL"
   end
   if fk.on_delete then
     t[#t + 1] = "ON DELETE " .. fk.on_delete:upper()

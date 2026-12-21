@@ -1875,8 +1875,8 @@ function M.parse(sql, file)
   -- REFERENCES t [(columns)] [ON DELETE | UPDATE action | MATCH name]... of the child
   -- columns cols (names) into s.foreign_keys (parse.y refargs; build.c
   -- sqlite3CreateForeignKey). An action is "set null", "set default", "cascade",
-  -- "restrict" or "no action" (nil when none is said: NO ACTION); MATCH is ignored, as
-  -- SQLite's. column: a column's constraint (one parent column at most).
+  -- "restrict" or "no action" (nil when none is said: NO ACTION); MATCH FULL is fk.match
+  -- "full". column: a column's constraint (one parent column at most).
   local function references(s, cols, cname, column)
     local t = peek()
     expect_kw("REFERENCES")
@@ -1933,8 +1933,19 @@ function M.parse(sql, file)
           action = "no action"
         end
         fk[which] = action ~= "no action" and action or nil
-      elseif accept_kw("MATCH") then
-        name(true)
+      elseif is_kw("MATCH") then
+        -- MATCH SIMPLE (the default) | FULL (a key all NULL or none) | PARTIAL (gram.y
+        -- key_match; PostgreSQL has no PARTIAL either)
+        local m = peek(1)
+        local w = (m.type == "id" or m.type == "keyword") and not m.quoted and m.value:upper()
+        if w == "FULL" then
+          fk.match = "full"
+        elseif w == "PARTIAL" then
+          unsupported(m, "MATCH PARTIAL")
+        elseif w ~= "SIMPLE" then
+          syntax(m)
+        end
+        i = i + 2
       else
         break
       end

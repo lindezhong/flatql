@@ -315,10 +315,24 @@ local function bump(session, l, n)
 end
 
 -- The parent index's key of a child row's key (each value as the parent column stores
--- it), "null" when a value is NULL (not checked), nil when a value cannot be the parent's.
+-- it), "null" when a value is NULL (not checked), nil when a value cannot be the parent's
+-- (MATCH FULL: a key NULL in part, ri_triggers.c RI_KEYS_SOME_NULL).
 local function parent_probe(l, row)
   local probe = {}
   local pcols = l.pdef.columns
+  if l.fk.match == "full" then
+    local nulls = 0
+    for _, ccid in ipairs(l.ccids) do
+      if row[ccid] == NULL then
+        nulls = nulls + 1
+      end
+    end
+    if nulls == #l.ccids then
+      return "null"
+    elseif nulls > 0 then
+      return nil
+    end
+  end
   for j, ccid in ipairs(l.ccids) do
     local v = row[ccid]
     if v == NULL then
@@ -516,7 +530,7 @@ function M.list(def)
         fk.ref_columns and fk.ref_columns[seq] or NULL,
         ACTION_NAMES[fk.on_update or ""] or "NO ACTION",
         ACTION_NAMES[fk.on_delete or ""] or "NO ACTION",
-        "NONE",
+        fk.match == "full" and "FULL" or "NONE",
       }
     end
   end

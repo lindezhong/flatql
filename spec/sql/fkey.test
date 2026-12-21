@@ -661,3 +661,52 @@ query
 select count(*) from tc
 ----
 0
+
+# MATCH FULL: a key all NULL or none (PostgreSQL's RI_KEYS_SOME_NULL); SQLite ignores MATCH,
+# as MATCH SIMPLE: a key with a NULL is not checked.
+
+statement ok
+create table mp(a, b, primary key (a, b))
+
+statement ok
+create table mf(a, b, foreign key (a, b) references mp match full)
+
+statement ok
+create table ms(a, b, foreign key (a, b) references mp match simple)
+
+statement ok
+insert into mf values (null, null)
+
+onlyif flatql
+statement error
+insert into mf values (1, null)
+----
+FOREIGN KEY constraint failed
+
+statement ok
+insert into ms values (1, null)
+
+statement ok
+insert into mp values (1, 2)
+
+statement ok
+insert into mf values (1, 2)
+
+onlyif flatql
+statement error
+update mf set b = null where a = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+query
+select "from", match from pragma_foreign_key_list('mf') order by seq
+----
+'a','FULL'
+'b','FULL'
+
+onlyif flatql
+statement error
+create table mpart(a references mp match partial)
+----
+MATCH PARTIAL is not supported

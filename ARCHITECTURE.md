@@ -106,6 +106,7 @@ unless the [Status](#status) table says so.
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 | make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
 | `CREATE TABLE ... (LIKE t)` (the standard's T171 / T173, PostgreSQL's transformTableLikeClause): the parser's `s.likes`, expanded by `executor.like_columns` before `serial_columns` | 0.13.0 | done |
+| `MATCH FULL` (the standard's F741; PostgreSQL's ri_triggers.c): `constraints.match`; `fkey.parent_probe` makes a key NULL in part a violation; `MATCH PARTIAL` UNSUPPORTED | 0.13.0 | done |
 
 ## Overview
 

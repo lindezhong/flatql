@@ -313,7 +313,7 @@ F701	Referential update actions	yes
 F711	ALTER domain	yes	
 F721	Deferrable constraints	partial	foreign keys only: UNIQUE ... DEFERRABLE is checked at once, CHECK ... DEFERRABLE a syntax error; no SET CONSTRAINTS
 F731	INSERT column privileges	no	no privileges
-F741	Referential MATCH types	no	MATCH FULL and PARTIAL are taken and not applied
+F741	Referential MATCH types	partial	no MATCH PARTIAL
 F751	View CHECK enhancements	no	no CHECK OPTION
 F761	Session management	partial	SET SESSION CHARACTERISTICS sets the isolation level only; no SET SCHEMA, CATALOG, NAMES, TIME ZONE
 F762	CURRENT_CATALOG	no	no CURRENT_CATALOG

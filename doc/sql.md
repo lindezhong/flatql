@@ -370,8 +370,9 @@ row's of the parent table of the same database. The parent's columns are its `PR
 KEY` when not named; they must be its `PRIMARY KEY` or a `UNIQUE` (of the columns'
 collations, without `WHERE`), else a statement that writes either table fails with
 `foreign key mismatch - "child" referencing "parent"`. A key with a `NULL` is not
-checked. flatql checks foreign keys unless told not to, where SQLite needs `PRAGMA
-foreign_keys = on` first (below).
+checked (`MATCH SIMPLE`, the default); under `MATCH FULL` a key is all `NULL` or none, a
+key `NULL` in part failing as a key without a parent row. flatql checks foreign keys
+unless told not to, where SQLite needs `PRAGMA foreign_keys = on` first (below).
 
 ```sql
 CREATE TABLE orders (
@@ -402,7 +403,10 @@ CREATE TABLE orders (
   `REFERENCES` with it and fails for a column of a table's `FOREIGN KEY`; `ADD COLUMN ...
   REFERENCES` takes no default but `NULL` on a table with rows; `DROP CONSTRAINT name`
   drops a named one.
-- `MATCH` is read and ignored; `NOT DEFERRABLE` and `INITIALLY IMMEDIATE` are the default.
+- `MATCH SIMPLE` and `MATCH FULL` are taken (above), `MATCH PARTIAL` is `UNSUPPORTED`
+  (as in PostgreSQL) and another name a syntax error, where SQLite ignores any; `PRAGMA
+  foreign_key_list` shows `FULL` or `NONE`. `NOT DEFERRABLE` and `INITIALLY IMMEDIATE`
+  are the default.
 - Checking them is the session's choice: `PRAGMA foreign_keys = off` (not within a
   transaction, where it does nothing, as in SQLite), the open option `foreign_keys`
   ([Lua API](lua-api.md)), else the database's setting ([Metadata](metadata.md)), else on.

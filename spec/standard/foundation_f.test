@@ -1135,6 +1135,11 @@ insert into c values (1, null)
 ----
 23503
 
+# MATCH PARTIAL, which PostgreSQL does not implement either: by hand.
+skipif postgresql
+statement ok
+create table c2 (a int, b int, foreign key (a, b) references p match partial)
+
 feature F761
 statement ok
 set session characteristics as transaction isolation level read committed
