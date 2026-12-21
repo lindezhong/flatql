@@ -1037,13 +1037,22 @@ the session's time zone is UTC.
 - All of it is exact: days, microseconds and months are integers, never a REAL. An
   interval's microseconds are limited to ±(2^53−1), some 285 years (PostgreSQL's go to
   292 thousand): past them, `interval out of range`.
+- Functions (PostgreSQL's; [Functions](functions.md#postgresqls-datetime-functions)):
+  `EXTRACT(field FROM x)`, `date_part`, `date_trunc`, `age`, `justify_days`,
+  `justify_hours`, `justify_interval`, `make_date`, `make_time`, `make_timestamp`,
+  `make_timestamptz`, `make_interval`; `x AT TIME ZONE zone` and `x AT LOCAL`, a zone
+  being UTC, a fixed offset or an interval (`'+08'` is POSIX's, UTC−8; `INTERVAL
+  '+08:00'` is UTC+8).
 - SQLite's `date()`, `time()`, `datetime()`, `julianday()`, `strftime()` and
   `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` stay SQLite's: they give TEXT, and
   read a date/time value as its text.
 - Not taken: a precision (`TIMESTAMP(3)`) is accepted and not applied (values keep their
   microseconds); `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is
   NUMERIC, the literal is `UNSUPPORTED`); `INTERVAL YEAR TO MONTH` as a column's type is
-  not; SQLite's `DATETIME` stays NUMERIC.
+  not; an infinite interval (PostgreSQL 17's) is not; time zones' names and
+  abbreviations other than UTC's are not (no time zone database); `now()` and the input
+  `'now'`, `'today'` are not (`CAST(CURRENT_TIMESTAMP AS TIMESTAMPTZ)` is the statement's
+  time); SQLite's `DATETIME` stays NUMERIC.
 
 ### UPDATE ... FROM, ORDER BY and LIMIT
 

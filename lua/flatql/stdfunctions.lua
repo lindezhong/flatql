@@ -39,4 +39,29 @@ M.substring = {
   end,
 }
 
+-- EXTRACT(field FROM x) (PostgreSQL's extract: numeric): a field of a date/time value, an
+-- INTEGER when whole, else the nearest REAL (datetime.part).
+M.extract = {
+  name = "extract",
+  nargs = 2,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, field, x)
+    return require("flatql.datetime").part(T.totext(field), x, true)
+  end,
+}
+
+-- x AT TIME ZONE zone, x AT LOCAL (PostgreSQL's timezone(zone, x)): datetime.at_zone.
+M.timezone = {
+  name = "timezone",
+  nargs = { 1, 2 },
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, x, zone)
+    return require("flatql.datetime").at_zone(x, zone)
+  end,
+}
+
 return M

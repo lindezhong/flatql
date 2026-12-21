@@ -988,6 +988,698 @@ function M.arith(op, a, b)
   op_error(op, a, b)
 end
 
+-- Functions ------------------------------------------------------------------------------
+
+-- A unit's name as PostgreSQL's DecodeUnits, then DecodeSpecial, read it (its first ten
+-- letters, TOKMAXLEN, lower case): a field, "epoch", false for another reserved word
+-- (infinity, now, ...: not supported), nil when it is none.
+local FIELDS = {}
+local function fields_of(names, f)
+  for w in names:gmatch("%S+") do
+    FIELDS[w] = f
+  end
+end
+fields_of("microsecon us usec usecs useconds usecond", "microseconds")
+fields_of("millisecon ms msec msecs mseconds millisecond", "milliseconds")
+fields_of("second seconds s sec secs", "second")
+fields_of("minute minutes m min mins", "minute")
+fields_of("hour hours h hr hrs", "hour")
+fields_of("day days d", "day")
+fields_of("week weeks w", "week")
+fields_of("month months mon mons", "month")
+fields_of("quarter qtr", "quarter")
+fields_of("year years y yr yrs", "year")
+fields_of("decade decades dec decs", "decade")
+fields_of("century centuries c cent", "century")
+fields_of("millennium millennia mil mils", "millennium")
+fields_of("timezone", "timezone")
+fields_of("timezone_h", "timezone_hour")
+fields_of("timezone_m", "timezone_minute")
+fields_of("dow", "dow")
+fields_of("doy", "doy")
+fields_of("isodow", "isodow")
+fields_of("isoyear", "isoyear")
+fields_of("j jd julian", "julian")
+fields_of("mm", "minute")
+fields_of("epoch", "epoch")
+fields_of("infinity +infinity -infinity allballs now today tomorrow yesterday", false)
+
+local function field_of(name)
+  local low = name:lower()
+  return FIELDS[low:sub(1, 10)], low
+end
+
+local PG_TYPE = {
+  date = "date",
+  time = "time without time zone",
+  timestamp = "timestamp without time zone",
+  timestamptz = "timestamp with time zone",
+  interval = "interval",
+}
+local function unit_error(low, k, why)
+  E.raise(
+    why == "recognized" and "ERROR" or "UNSUPPORTED",
+    'unit "%s" not %s for type %s',
+    low,
+    why,
+    PG_TYPE[k]
+  )
+end
+
+-- C's integer division (toward zero).
+local function cdiv(a, b)
+  return trunc(a / b)
+end
+
+-- The day of the week of a day number, 0 Sunday (1970-01-01 was a Thursday).
+local function dow(d)
+  return (d + 4) % 7
+end
+
+-- The ISO 8601 year and week of a day number: those of its week's Thursday.
+local function isoweek(d)
+  local thursday = d - (dow(d) + 6) % 7 + 3
+  local y = M.civil(thursday)
+  return y, floor((thursday - M.days(y, 1, 1)) / 7) + 1
+end
+
+-- The julian day number of a day (date2j): 2440588 is 1970-01-01.
+local JULIAN_1970 = 2440588
+
+-- A number w + f / den, f of w's sign (|f| < den), as EXTRACT gives it (PostgreSQL's
+-- numeric: an INTEGER when whole, else the REAL nearest the exact value) or date_part
+-- (float8: a REAL). The digits of f / den are made exactly, by long division, so the REAL
+-- is correctly rounded.
+local function number_of(w, f, den, numeric)
+  if f == 0 and numeric and w >= -T.MAXINT and w <= T.MAXINT then
+    return w
+  end
+  local neg = w < 0 or f < 0
+  local digits = {}
+  local r = f < 0 and -f or f
+  for _ = 1, 40 do
+    if r == 0 then
+      break
+    end
+    r = r * 10
+    local q = floor(r / den)
+    digits[#digits + 1] = q
+    r = r - q * den
+  end
+  if r ~= 0 then
+    digits[#digits + 1] = 1 -- sticky: not a tie
+  end
+  local text = format(
+    "%s%.0f.%s",
+    neg and "-" or "",
+    w < 0 and -w or w,
+    #digits > 0 and table.concat(digits) or "0"
+  )
+  return T.real((T.atof(text)))
+end
+
+-- An infinite date or timestamp's field (NonFiniteTimestampTzPart): +-infinity for those
+-- that grow with time, NULL for those that cycle (microseconds to doy, the time zone's).
+local GROWING = {
+  year = true,
+  decade = true,
+  century = true,
+  millennium = true,
+  julian = true,
+  isoyear = true,
+  epoch = true,
+}
+
+-- A year's field of a proleptic year (year 0 is 1 BC): timestamp_part_common.
+local function year_field(f, y)
+  if f == "year" then
+    return y > 0 and y or y - 1 -- there is no year 0
+  elseif f == "decade" then
+    return y >= 0 and cdiv(y, 10) or -cdiv(8 - (y - 1), 10)
+  elseif f == "century" then
+    return y > 0 and cdiv(y + 99, 100) or -cdiv(99 - (y - 1), 100)
+  end
+  return y > 0 and cdiv(y + 999, 1000) or -cdiv(999 - (y - 1), 1000) -- millennium
+end
+
+-- A field of a day and the microseconds of it (timestamp_part_common, extract_date).
+local function stamp_part(f, d, us, numeric)
+  local y, m, dd = M.civil(d)
+  local sec_us = us % US_MIN
+  if f == "microseconds" then
+    return number_of(sec_us, 0, 1, numeric)
+  elseif f == "milliseconds" then
+    return number_of(floor(sec_us / 1000), sec_us % 1000, 1000, numeric)
+  elseif f == "second" then
+    return number_of(floor(sec_us / US_SEC), sec_us % US_SEC, US_SEC, numeric)
+  elseif f == "minute" then
+    return number_of(floor(us / US_MIN) % 60, 0, 1, numeric)
+  elseif f == "hour" then
+    return number_of(floor(us / US_HOUR), 0, 1, numeric)
+  elseif f == "day" then
+    return number_of(dd, 0, 1, numeric)
+  elseif f == "month" then
+    return number_of(m, 0, 1, numeric)
+  elseif f == "quarter" then
+    return number_of(cdiv(m - 1, 3) + 1, 0, 1, numeric)
+  elseif f == "week" then
+    local _, w = isoweek(d)
+    return number_of(w, 0, 1, numeric)
+  elseif f == "year" or f == "decade" or f == "century" or f == "millennium" then
+    return number_of(year_field(f, y), 0, 1, numeric)
+  elseif f == "julian" then
+    return number_of(d + JULIAN_1970, us, US_DAY, numeric)
+  elseif f == "isoyear" then
+    local iy = isoweek(d)
+    return number_of(iy <= 0 and iy - 1 or iy, 0, 1, numeric)
+  elseif f == "dow" then
+    return number_of(dow(d), 0, 1, numeric)
+  elseif f == "isodow" then
+    local w = dow(d)
+    return number_of(w == 0 and 7 or w, 0, 1, numeric)
+  elseif f == "doy" then
+    return number_of(d - M.days(y, 1, 1) + 1, 0, 1, numeric)
+  elseif f == "epoch" then
+    return number_of(d * 86400 + floor(us / US_SEC), us % US_SEC, US_SEC, numeric)
+  end
+  return number_of(0, 0, 1, numeric) -- timezone, timezone_hour, timezone_minute: UTC
+end
+
+-- A field of an interval (interval_part_common; interval2itm's fields keep their signs).
+local function interval_part(f, v, numeric, low)
+  local years, months = cdiv(v.m, 12), v.m - cdiv(v.m, 12) * 12
+  local hours = cdiv(v.us, US_HOUR)
+  local rest = v.us - hours * US_HOUR
+  local mins = cdiv(rest, US_MIN)
+  local sec_us = rest - mins * US_MIN
+  if f == "microseconds" then
+    return number_of(sec_us, 0, 1, numeric)
+  elseif f == "milliseconds" then
+    return number_of(cdiv(sec_us, 1000), sec_us - cdiv(sec_us, 1000) * 1000, 1000, numeric)
+  elseif f == "second" then
+    local s = cdiv(sec_us, US_SEC)
+    return number_of(s, sec_us - s * US_SEC, US_SEC, numeric)
+  elseif f == "minute" then
+    return number_of(mins, 0, 1, numeric)
+  elseif f == "hour" then
+    return number_of(hours, 0, 1, numeric)
+  elseif f == "day" then
+    return number_of(v.d, 0, 1, numeric)
+  elseif f == "week" then
+    return number_of(cdiv(v.d, 7), 0, 1, numeric)
+  elseif f == "month" then
+    return number_of(months, 0, 1, numeric)
+  elseif f == "quarter" then
+    local q = v.m >= 0 and cdiv(months, 3) + 1 or -(cdiv(-v.m % 12, 3) + 1)
+    return number_of(q, 0, 1, numeric)
+  elseif f == "year" then
+    return number_of(years, 0, 1, numeric)
+  elseif f == "decade" then
+    return number_of(cdiv(years, 10), 0, 1, numeric)
+  elseif f == "century" then
+    return number_of(cdiv(years, 100), 0, 1, numeric)
+  elseif f == "millennium" then
+    return number_of(cdiv(years, 1000), 0, 1, numeric)
+  elseif f == "epoch" then
+    -- a year of 365.25 days, a month of 30 (interval_part_common)
+    local secs = (1461 * years + 120 * months + 4 * v.d) * 21600
+    local s = cdiv(v.us, US_SEC)
+    local w, r = secs + s, v.us - s * US_SEC
+    if w > 0 and r < 0 then
+      w, r = w - 1, r + US_SEC
+    elseif w < 0 and r > 0 then
+      w, r = w + 1, r - US_SEC
+    end
+    return number_of(w, r, US_SEC, numeric)
+  end
+  unit_error(low, "interval", "supported")
+end
+
+local TIME_FIELDS =
+  { microseconds = true, milliseconds = true, second = true, minute = true, hour = true }
+local DATE_FIELDS = {
+  day = true,
+  month = true,
+  quarter = true,
+  week = true,
+  year = true,
+  decade = true,
+  century = true,
+  millennium = true,
+  julian = true,
+  isoyear = true,
+  dow = true,
+  isodow = true,
+  doy = true,
+  epoch = true,
+}
+
+-- A value a function of a date/time takes: text read as a timestamptz (PostgreSQL resolves
+-- an unknown literal there to its preferred type of the category).
+-- Another value is PostgreSQL's "function f(text, integer) does not exist" (sig: the
+-- signature with %s for v's type).
+local function point(v, sig)
+  if type(v) == "string" then
+    return M.parse("timestamptz", v)
+  elseif getmetatable(v) ~= DT_MT then
+    E.raise("ERROR", "function " .. sig .. " does not exist", T.type_name(v))
+  end
+  return v
+end
+
+---EXTRACT(field FROM v) (numeric: PostgreSQL's extract, an INTEGER when whole) or
+---date_part(field, v) (a REAL): timestamp_part_common, extract_date, time_part_common,
+---interval_part_common. A date's EXTRACT has only a date's fields; its date_part reads it
+---as a timestamp.
+function M.part(name, v, numeric)
+  v = point(v, numeric and "extract(text, %s)" or "date_part(text, %s)")
+  local f, low = field_of(name)
+  local k = v.k
+  if k == "date" and not numeric then
+    v, k = stamp("timestamp", v.d, 0), "timestamp"
+  end
+  if f == nil then
+    unit_error(low, k, "recognized")
+  elseif k == "interval" or k == "time" then
+    if f == false then
+      unit_error(low, k, "recognized") -- only epoch of the reserved words
+    elseif k == "interval" then
+      return interval_part(f, v, numeric, low)
+    elseif f == "epoch" then
+      return number_of(floor(v.us / US_SEC), v.us % US_SEC, US_SEC, numeric)
+    elseif not TIME_FIELDS[f] then
+      unit_error(low, k, "supported")
+    end
+    return stamp_part(f, 0, v.us, numeric)
+  end
+  if not f or (k == "date" and not DATE_FIELDS[f]) then
+    unit_error(low, k, "supported")
+  elseif not finite(v.d) then
+    if GROWING[f] then
+      return T.real(v.d)
+    end
+    return T.NULL -- a field that cycles
+  elseif k == "timestamp" and f:find("^timezone") then
+    unit_error(low, k, "supported")
+  end
+  return stamp_part(f, v.d, v.us or 0, numeric)
+end
+
+local TRUNC_FIELDS = {
+  microseconds = true,
+  milliseconds = true,
+  second = true,
+  minute = true,
+  hour = true,
+  day = true,
+  week = true,
+  month = true,
+  quarter = true,
+  year = true,
+  decade = true,
+  century = true,
+  millennium = true,
+}
+
+-- A year truncated to the start of its decade, century or millennium (timestamp_trunc).
+local function trunc_year(f, y)
+  if f == "millennium" then
+    return y > 0 and cdiv(y + 999, 1000) * 1000 - 999 or -cdiv(999 - (y - 1), 1000) * 1000 + 1
+  elseif f == "century" then
+    return y > 0 and cdiv(y + 99, 100) * 100 - 99 or -cdiv(99 - (y - 1), 100) * 100 + 1
+  end
+  return y > 0 and cdiv(y, 10) * 10 or -cdiv(8 - (y - 1), 10) * 10 -- decade
+end
+
+-- A day and its microseconds truncated to a field.
+local function trunc_stamp(f, d, us)
+  if f == "microseconds" then
+    return d, us
+  elseif f == "milliseconds" then
+    return d, us - us % 1000
+  elseif f == "second" then
+    return d, us - us % US_SEC
+  elseif f == "minute" then
+    return d, us - us % US_MIN
+  elseif f == "hour" then
+    return d, us - us % US_HOUR
+  elseif f == "day" then
+    return d, 0
+  elseif f == "week" then
+    return d - (dow(d) + 6) % 7, 0 -- its Monday
+  end
+  local y, m = M.civil(d)
+  if f == "month" then
+    return M.days(y, m, 1), 0
+  elseif f == "quarter" then
+    return M.days(y, 3 * cdiv(m - 1, 3) + 1, 1), 0
+  elseif f == "year" then
+    return M.days(y, 1, 1), 0
+  end
+  return M.days(trunc_year(f, y), 1, 1), 0
+end
+
+---date_trunc(field, v [, zone]) (timestamp_trunc, timestamptz_trunc_zone, interval_trunc):
+---v to the start of its field; a date (or text) as a timestamptz; a zone (an offset) for
+---a timestamptz's local time there.
+function M.trunc(name, v, zone)
+  v = point(v, "date_trunc(text, %s)")
+  if v.k == "date" or (v.k == "timestamp" and zone ~= nil) then
+    -- a date is a timestamptz; with a zone, a timestamp too (only that form takes one)
+    v = stamp("timestamptz", v.d, v.us or 0)
+  end
+  local f, low = field_of(name)
+  local k = v.k
+  if k == "time" then
+    E.raise("ERROR", "function date_trunc(unknown, time without time zone) does not exist")
+  end
+  -- DecodeUnits alone: a unit of deltatktbl; timezone ones are not supported
+  if not f or not (TRUNC_FIELDS[f] or f:find("^timezone")) or low:sub(1, 10) == "mm" then
+    unit_error(low, k, "recognized")
+  elseif not TRUNC_FIELDS[f] or (k == "interval" and f == "week") then
+    unit_error(low, k, "supported") -- an interval's months have fractional weeks
+  end
+  if k == "interval" then
+    local years, months = cdiv(v.m, 12), v.m - cdiv(v.m, 12) * 12
+    local days, us = v.d, v.us
+    if f == "millennium" then
+      years = cdiv(years, 1000) * 1000
+    elseif f == "century" then
+      years = cdiv(years, 100) * 100
+    elseif f == "decade" then
+      years = cdiv(years, 10) * 10
+    end
+    local order = { "millennium", "century", "decade", "year", "quarter", "month", "day" }
+    local at = 8
+    for i, o in ipairs(order) do
+      if o == f then
+        at = i
+      end
+    end
+    if at <= 4 then
+      months = 0
+    elseif at == 5 then
+      months = 3 * cdiv(months, 3)
+    end
+    if at <= 6 then
+      days = 0
+    end
+    if at <= 7 then
+      us = 0
+    elseif f == "hour" then
+      us = cdiv(us, US_HOUR) * US_HOUR
+    elseif f == "minute" then
+      us = cdiv(us, US_MIN) * US_MIN
+    elseif f == "second" then
+      us = cdiv(us, US_SEC) * US_SEC
+    elseif f == "milliseconds" then
+      us = cdiv(us, 1000) * 1000
+    end
+    return M.interval(years * 12 + months, days, us)
+  end
+  if not finite(v.d) then
+    return v
+  end
+  local east = 0
+  if zone ~= nil and k == "timestamptz" then
+    east = M.zone_east(zone)
+  end
+  local local_us = v.us + east * US_SEC
+  local d, us = trunc_stamp(f, v.d + floor(local_us / US_DAY), local_us % US_DAY)
+  return stamp(k, d, us - east * US_SEC)
+end
+
+---age(a, b) (timestamp_age): a - b in years, months, days and time, field by field, each
+---borrow from the month before the later one.
+function M.age(a, b)
+  a, b = point(a, "age(%s, ...)"), point(b, "age(..., %s)")
+  if a.k == "date" then
+    a = stamp("timestamptz", a.d, 0)
+  end
+  if b.k == "date" then
+    b = stamp("timestamptz", b.d, 0)
+  end
+  if
+    (a.k ~= "timestamp" and a.k ~= "timestamptz") or (b.k ~= "timestamp" and b.k ~= "timestamptz")
+  then
+    E.raise("ERROR", "function age(%s, %s) does not exist", T.type_name(a), T.type_name(b))
+  end
+  if not (finite(a.d) and finite(b.d)) then
+    E.raise("ERROR", "interval out of range") -- flatql's intervals are finite
+  end
+  local y1, m1, d1 = M.civil(a.d)
+  local y2, m2, d2 = M.civil(b.d)
+  local us = a.us - b.us
+  local mday, mon, year = d1 - d2, m1 - m2, y1 - y2
+  local before = a.d < b.d or (a.d == b.d and a.us < b.us)
+  if before then
+    us, mday, mon, year = -us, -mday, -mon, -year
+  end
+  if us < 0 then
+    -- the time's borrow: whole days, as the loops over usec, sec, min, hour do
+    us, mday = us + US_DAY, mday - 1
+  end
+  while mday < 0 do
+    if before then
+      mday = mday + M.days_in_month(y1, m1)
+    else
+      mday = mday + M.days_in_month(y2, m2)
+    end
+    mon = mon - 1
+  end
+  while mon < 0 do
+    mon, year = mon + 12, year - 1
+  end
+  if before then
+    us, mday, mon, year = -us, -mday, -mon, -year
+  end
+  return M.interval(year * 12 + mon, mday, us)
+end
+
+---justify_days, justify_hours, justify_interval (interval_justify_*): 30 days a month, 24
+---hours a day, the fields then of one sign.
+function M.justify(what, v)
+  if getmetatable(v) ~= DT_MT or v.k ~= "interval" then
+    local name = type(v) == "string" and "unknown" or T.type_name(v)
+    if type(v) == "string" then
+      v = M.parse_interval(v)
+    else
+      E.raise("ERROR", "function justify_%s(%s) does not exist", what, name)
+    end
+  end
+  local m, d, us = v.m, v.d, v.us
+  if what == "interval" and ((d > 0 and us > 0) or (d < 0 and us < 0)) then
+    local wm = cdiv(d, 30)
+    d, m = d - wm * 30, m + wm
+  end
+  if what ~= "days" then
+    local wd = cdiv(us, US_DAY)
+    us, d = us - wd * US_DAY, d + wd
+  end
+  if what ~= "hours" then
+    local wm = cdiv(d, 30)
+    d, m = d - wm * 30, m + wm
+    if what == "interval" then
+      if m > 0 and (d < 0 or (d == 0 and us < 0)) then
+        d, m = d + 30, m - 1
+      elseif m < 0 and (d > 0 or (d == 0 and us > 0)) then
+        d, m = d - 30, m + 1
+      end
+    elseif m > 0 and d < 0 then
+      d, m = d + 30, m - 1
+    elseif m < 0 and d > 0 then
+      d, m = d - 30, m + 1
+    end
+  end
+  if what ~= "days" then
+    if d > 0 and us < 0 then
+      us, d = us + US_DAY, d - 1
+    elseif d < 0 and us > 0 then
+      us, d = us - US_DAY, d + 1
+    end
+  end
+  return M.interval(m, d, us)
+end
+
+-- A whole number argument (an int32 of PostgreSQL's), or an error.
+local function int_arg(fname, x)
+  local n = num(x)
+  if n == nil or n ~= floor(n) then
+    E.raise("ERROR", "function %s(%s) does not exist", fname, T.type_name(x))
+  end
+  if n > INT32 or n < -INT32 - 1 then
+    E.raise("ERROR", "integer out of range")
+  end
+  return n
+end
+
+local function sec_arg(fname, x)
+  local n = num(x)
+  if n == nil then
+    E.raise("ERROR", "function %s(%s) does not exist", fname, T.type_name(x))
+  end
+  return n
+end
+
+-- %g of C, for the seconds in make_time's message.
+local function g(x)
+  local s = format("%g", x)
+  if x >= 0 and x < 10 and not s:find("e") then
+    s = "0" .. s
+  end
+  return s
+end
+
+-- A date's day number from make_date's fields (a negative year BC), or its error.
+local function make_day(y, m, d)
+  local text = format("%d-%02d-%02d", y, m, d)
+  if y == 0 or m < 1 or m > 12 or d < 1 then
+    E.raise("ERROR", "date field value out of range: %s", text)
+  end
+  local py = y < 0 and y + 1 or y -- 1 BC is year 0
+  if d > M.days_in_month(py, m) then
+    E.raise("ERROR", "date field value out of range: %s", text)
+  end
+  local day = M.days(py, m, d)
+  if day < DAY_MIN or day > DATE_MAX then
+    E.raise("ERROR", "date out of range: %s", text)
+  end
+  return day
+end
+
+-- The microseconds of make_time's fields (float_time_overflows), or nil when out of range.
+local function make_us(h, mi, sec)
+  if h < 0 or h > 24 or mi < 0 or mi >= 60 or sec ~= sec then
+    return nil
+  end
+  local s = rint(sec * US_SEC)
+  if s < 0 or s > 60 * US_SEC then
+    return nil
+  end
+  local us = (h * 60 + mi) * US_MIN + s
+  if us > US_DAY then
+    return nil
+  end
+  return us
+end
+
+function M.make_date(y, m, d)
+  return M.date(make_day(int_arg("make_date", y), int_arg("make_date", m), int_arg("make_date", d)))
+end
+
+function M.make_time(h, mi, sec)
+  h, mi, sec = int_arg("make_time", h), int_arg("make_time", mi), sec_arg("make_time", sec)
+  local us = make_us(h, mi, sec)
+  if not us then
+    E.raise("ERROR", "time field value out of range: %d:%02d:%s", h, mi, g(sec))
+  end
+  return M.time(us)
+end
+
+---make_timestamp(y, m, d, h, mi, sec) (make_timestamp_internal), and make_timestamptz
+---with an optional zone (its fields the local time there).
+function M.make_timestamp(kind, y, m, d, h, mi, sec, zone)
+  local fname = "make_" .. kind
+  y, m, d = int_arg(fname, y), int_arg(fname, m), int_arg(fname, d)
+  h, mi, sec = int_arg(fname, h), int_arg(fname, mi), sec_arg(fname, sec)
+  local day = make_day(y, m, d)
+  local us = make_us(h, mi, sec)
+  if not us then
+    E.raise("ERROR", "time field value out of range: %d:%02d:%s", h, mi, g(sec))
+  end
+  if zone ~= nil then
+    us = us - M.zone_east(zone) * US_SEC
+  end
+  local carry = floor(us / US_DAY)
+  day, us = day + carry, us - carry * US_DAY
+  if day < DAY_MIN or day > TS_MAX then
+    E.raise("ERROR", "timestamp out of range: %d-%02d-%02d %d:%02d:%s", y, m, d, h, mi, g(sec))
+  end
+  return stamp(kind, day, us)
+end
+
+---make_interval(years, months, weeks, days, hours, mins, secs), each 0 when left out.
+function M.make_interval(...)
+  local a = { ... }
+  local v = {}
+  for i = 1, 6 do
+    v[i] = a[i] == nil and 0 or int_arg("make_interval", a[i])
+  end
+  local secs = a[7] == nil and 0 or sec_arg("make_interval", a[7])
+  if secs ~= secs or secs == huge or secs == -huge then
+    E.raise("ERROR", "interval out of range")
+  end
+  local m, d = v[1] * 12 + v[2], v[3] * 7 + v[4]
+  return M.interval(m, d, v[5] * US_HOUR + v[6] * US_MIN + rint(secs * US_SEC))
+end
+
+---The offset east of UTC, in seconds, of a zone AT TIME ZONE takes (DecodeTimezoneName):
+---UTC, GMT, Z, Zulu, UT; a POSIX time zone of a fixed offset (its sign west of Greenwich:
+---'+08' is UTC-8, 'UTC-8' UTC+8); an interval (ISO's sign: INTERVAL '+08:00' is UTC+8).
+---A zone's name is "not recognized": flatql has no time zone database.
+function M.zone_east(zone)
+  if getmetatable(zone) == DT_MT then
+    if zone.k ~= "interval" then
+      E.raise("ERROR", "function timezone(%s, ...) does not exist", T.type_name(zone))
+    end
+    if zone.m ~= 0 or zone.d ~= 0 then
+      E.raise("ERROR", 'interval time zone "%s" must not include months or days', zone.s)
+    end
+    return cdiv(zone.us, US_SEC)
+  elseif type(zone) ~= "string" then
+    E.raise("ERROR", "function timezone(%s, ...) does not exist", T.type_name(zone))
+  end
+  local low = zone:lower()
+  if low == "utc" or low == "gmt" or low == "z" or low == "zulu" or low == "ut" then
+    return 0
+  end
+  -- POSIX: STD (letters, or <...>, or none) and an offset [+-]hh[:mm[:ss]], nothing else
+  local rest = zone:match("^<[^>]*>(.*)$") or zone:match("^[^%d,+-]*(.*)$")
+  local sign, h, tail = rest:match("^([+-]?)(%d%d?)(.*)$")
+  local mi, s = 0, 0
+  if h and tail ~= "" then
+    local m2, t2 = tail:match("^:(%d%d)(.*)$")
+    if m2 then
+      mi, tail = tonumber(m2) or 0, t2
+      local s2, t3 = tail:match("^:(%d%d)(.*)$")
+      if s2 then
+        s, tail = tonumber(s2) or 0, t3
+      end
+    end
+  end
+  h = tonumber(h)
+  if not h or tail ~= "" or h > 167 or mi > 59 or s > 60 then
+    E.raise("ERROR", 'time zone "%s" not recognized', zone)
+  end
+  local west = (h * 60 + mi) * 60 + s
+  return sign == "-" and west or -west
+end
+
+---x AT TIME ZONE zone (timestamp_zone, timestamptz_zone): a timestamp's local time in the
+---zone to a timestamptz, a timestamptz to the zone's local time (a timestamp); a date or
+---text is a timestamptz. AT LOCAL (zone nil): the session's zone, UTC.
+function M.at_zone(v, zone)
+  v = point(v, "timezone(text, %s)")
+  local east = zone == nil and 0 or M.zone_east(zone)
+  if v.k == "date" then
+    v = stamp("timestamptz", v.d, 0)
+  end
+  if v.k == "timestamp" then
+    if not finite(v.d) then
+      return stamp("timestamptz", v.d, 0)
+    end
+    return stamp("timestamptz", v.d, v.us - east * US_SEC)
+  elseif v.k == "timestamptz" then
+    if not finite(v.d) then
+      return stamp("timestamp", v.d, 0)
+    end
+    return stamp("timestamp", v.d, v.us + east * US_SEC)
+  elseif v.k == "time" then
+    E.raise("UNSUPPORTED", "time with time zone is not supported")
+  end
+  E.raise("ERROR", "function timezone(text, %s) does not exist", T.type_name(v))
+end
+
 ---The text SQLite's date functions read for a value: ISO 8601 with its offset.
 function M.sqlite_text(v)
   if v.k == "timestamptz" then

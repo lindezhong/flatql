@@ -105,7 +105,7 @@ local FALLBACK, JOIN_KW = lexer.FALLBACK, lexer.JOIN_KW
 -- The standard's string forms (std_call): TRIM's specifications and the functions that
 -- have such forms.
 local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
-local STD_NAMES = { substring = true, trim = true, position = true, overlay = true }
+local STD_NAMES = { substring = true, trim = true, position = true, overlay = true, extract = true }
 
 local PREC = {
   OR = 1,
@@ -752,6 +752,34 @@ function M.parse(sql, file)
         end
         i = i + 1
         left = { kind = "binary", op = v, left = left, right = parse_expr(PREC.BIT + 1) }
+      elseif
+        t.type == "id"
+        and not t.quoted
+        and v:upper() == "AT"
+        and ((is_word("TIME", 1) and is_word("ZONE", 2)) or is_word("LOCAL", 1))
+      then
+        -- x AT TIME ZONE zone, x AT LOCAL (PostgreSQL gram.y: timezone(zone, x)), binding
+        -- below COLLATE and above every binary operator.
+        if PREC.COLLATE < min then
+          break
+        end
+        local args = { left }
+        if is_word("LOCAL", 1) then
+          i = i + 2
+        else
+          i = i + 3
+          args[2] = parse_expr(PREC.COLLATE + 1)
+        end
+        left = {
+          kind = "call",
+          name = "timezone",
+          args = args,
+          distinct = false,
+          star = false,
+          std = "timezone",
+          line = t.line,
+          col = t.col,
+        }
       elseif
         (t.type == "id" and not t.quoted and v:upper() == "SIMILAR" and is_kw("TO", 1))
         or (t.type == "keyword" and v == "NOT" and is_word("SIMILAR", 1) and is_kw("TO", 2))
@@ -2713,6 +2741,26 @@ function M.parse(sql, file)
                 args[#args + 1] = parse_expr()
               end
               return done(fn, args)
+            end
+          elseif l == "extract" then
+            -- EXTRACT(field FROM x) (gram.y extract_arg: an identifier, YEAR ... SECOND, or a
+            -- string): extract('field', x).
+            local f = peek()
+            if
+              (f.type == "id" or f.type == "keyword" or f.type == "string")
+              and is_kw("FROM", 1)
+            then
+              i = i + 1
+              expect_kw("FROM")
+              local value = f.value
+              if f.type ~= "string" and not f.quoted then
+                value = value:lower()
+              end
+              return done(
+                "extract",
+                { { kind = "literal", value = value }, parse_expr() },
+                "extract"
+              )
             end
           elseif l == "position" then
             -- POSITION(a IN b): instr(b, a); a and b above IN's precedence (gram.y b_expr).

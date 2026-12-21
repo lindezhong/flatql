@@ -230,6 +230,48 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 - SQLite 3.54 adds nothing for `'+24:00'` and writes the year -44 as `-044` in
   `strftime`; flatql does as SQLite 3.55 does (a day; `-0044`).
 
+### PostgreSQL's date/time functions
+
+For the `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` and `INTERVAL` values
+([SQL](sql.md#dates-and-times)), PostgreSQL's (`timestamp.c`, `date.c`), in UTC. Text where
+a date/time value goes is read as a `TIMESTAMPTZ`, as PostgreSQL resolves an unknown
+literal; a number is `function date_part(text, integer) does not exist`.
+
+| Function | Result |
+|---|---|
+| `EXTRACT(field FROM x)` | a field of x, exact: an INTEGER when whole, else the REAL nearest (PostgreSQL's numeric) |
+| `date_part('field', x)` | the same as a REAL (PostgreSQL's float8); a date is read as a timestamp |
+| `date_trunc('field', x [, zone])` | x at the start of its field: a timestamp, a timestamptz (a date's, text's too; with zone, its local time there) or an interval |
+| `age(a, b)`, `age(a)` | `a - b` in years, months, days and time, counting on the calendar; with one, from midnight today (the statement's day, UTC) |
+| `justify_days(i)`, `justify_hours(i)`, `justify_interval(i)` | 30 days as a month, 24 hours as a day, both (the fields then of one sign) |
+| `make_date(y, m, d)`, `make_time(h, mi, s)`, `make_timestamp(y, m, d, h, mi, s)`, `make_timestamptz(y, m, d, h, mi, s [, zone])` | the value of those fields; a negative year is BC, `s` may have a fraction |
+| `make_interval([years [, months [, weeks [, days [, hours [, mins [, secs]]]]]]])` | an interval; fields left out are 0 (by position: PostgreSQL's `days => 10` is not taken) |
+| `x AT TIME ZONE zone`, `x AT LOCAL` | a timestamp's local time in the zone as a timestamptz; a timestamptz's local time there as a timestamp (a date or text is a timestamptz); `AT LOCAL` is UTC's |
+
+- Fields: `microseconds`, `milliseconds`, `second`, `minute`, `hour`, `day`, `week` (ISO
+  8601's), `month`, `quarter`, `year`, `decade`, `century`, `millennium`, with
+  PostgreSQL's abbreviations (`yr`, `mins`, ...); for `EXTRACT` and `date_part` also
+  `dow` (0 Sunday), `isodow` (7 Sunday), `doy`, `isoyear`, `julian`, `epoch` (seconds since
+  1970, of an interval its length with a year of 365.25 days and a month of 30), and
+  `timezone`, `timezone_hour`, `timezone_minute` (0: UTC). There is no year 0: 1 BC is -1.
+  A field the type has not is `unit "hour" not supported for type date`, a name that is
+  none `unit "foo" not recognized for type date`.
+- Of an infinite date or timestamp, the fields that grow (`year`, `epoch`, ...) are
+  `Inf` or `-Inf`, the others NULL.
+- A zone is `UTC` (`GMT`, `Z`, `Zulu`, `UT`), a fixed offset as POSIX writes one (an
+  optional name, then `[+-]hh[:mm[:ss]]`) or an interval of hours, minutes and seconds.
+  POSIX's sign is west of Greenwich: `'+08'` and `'UTC+8'` are UTC−8, where an interval's
+  is ISO 8601's (`INTERVAL '+08:00'` is UTC+8). A zone's name (`Europe/Paris`) or an
+  abbreviation other than UTC's (`EST`) is `time zone "Europe/Paris" not recognized`:
+  flatql has no time zone database.
+
+```sql
+SELECT EXTRACT(year FROM DATE '2024-01-31'), date_part('epoch', TIMESTAMP '1970-01-02'),
+  date_trunc('month', TIMESTAMP '2024-01-31 08:00'), age(DATE '2024-03-01', DATE '2023-01-31'),
+  TIMESTAMPTZ '2024-01-31 12:00+00' AT TIME ZONE INTERVAL '+08:00';
+-- 2024 | 86400.0 | 2024-01-01 00:00:00 | 1 year 1 mon 1 day | 2024-01-31 20:00:00
+```
+
 ## JSON
 
 SQLite's JSON functions, ported from its `json.c` (3.55). A JSON argument is text that is

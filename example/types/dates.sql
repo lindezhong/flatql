@@ -33,3 +33,19 @@ SELECT strftime('%Y week %W', day), date(departs, '+1 day') FROM trips;
 -- strftime('%Y week %W', day) | date(departs, '+1 day')
 -- 2024 week 05                | 2024-02-01
 -- 2024 week 09                | 2024-02-29
+
+-- PostgreSQL's functions: fields, truncation, calendar differences, made values, zones.
+SELECT name, EXTRACT(dow FROM day) AS dow, date_trunc('month', departs) AS month,
+  age(DATE '2024-03-01', day) AS until_march FROM trips;
+-- name  | dow | month                  | until_march
+-- north | 3   | 2024-01-01 00:00:00+00 | 1 mon 1 day
+-- south | 3   | 2024-02-01 00:00:00+00 | 2 days
+SELECT make_date(2024, 2, 29), make_interval(0, 0, 1, 2), justify_hours(INTERVAL '50 hours');
+-- make_date(2024, 2, 29) | make_interval(0, 0, 1, 2) | justify_hours(INTERVAL '50 hours')
+-- 2024-02-29             | 9 days                    | 2 days 02:00:00
+
+-- AT TIME ZONE: an interval's sign is ISO's (east); text is POSIX's ('+08' is UTC-8).
+SELECT departs AT TIME ZONE INTERVAL '+08:00' AS beijing, departs AT TIME ZONE '+08' AS posix
+  FROM trips WHERE name = 'north';
+-- beijing             | posix
+-- 2024-01-31 08:00:00 | 2024-01-30 16:00:00

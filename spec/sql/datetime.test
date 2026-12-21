@@ -336,3 +336,178 @@ query
 select typeof(a), a, typeof(b), typeof(c) from ty
 ----
 'timestamptz',2024-01-31 08:00:00.123456+00,'time','integer'
+
+# EXTRACT (numeric: an INTEGER when whole) and date_part (a REAL) (timestamp_part_common,
+# extract_date, time_part_common, interval_part_common).
+
+onlyif flatql
+query
+select extract(year from date '2024-01-31'), extract(second from timestamp '2024-01-31 08:00:01.5'), extract('epoch' from timestamptz '2024-01-31 08:00:00.25+00'), extract(dow from date '2024-01-31'), extract(week from date '2024-12-30'), extract(isoyear from date '2024-12-30')
+----
+2024,1.5,1706688000.25,3,1,2025
+
+onlyif flatql
+query
+select date_part('year', date '2024-01-31'), date_part('hour', date '2024-01-31'), date_part('julian', timestamp '2024-01-31 12:00'), extract(julian from timestamp '2024-01-31 08:00'), extract(epoch from interval '1 year 2 mons 3 days 04:05:06.5')
+----
+2024.0,0.0,2460341.5,2460341.3333333335,37015506.5
+
+onlyif flatql
+query
+select extract(century from date '0001-01-01 BC'), extract(year from date '0044-03-15 BC'), extract(decade from date '0005-01-01 BC'), extract(millennium from date '2001-01-01'), extract(doy from date '2024-12-31'), extract(isodow from date '2024-01-28')
+----
+-1,-44,-1,3,366,7
+
+onlyif flatql
+query
+select extract(month from interval '-14 months'), extract(quarter from interval '-14 months'), extract(millisecond from time '08:00:01.2345'), extract(hour from interval '-1 day -25:00'), extract(timezone from timestamptz '2024-01-31 08:00+05')
+----
+-2,-1,1234.5,-25,0
+
+onlyif flatql
+query
+select extract(year from date 'infinity'), extract(day from date 'infinity'), date_part('epoch', timestamp '-infinity')
+----
+Inf,NULL,-Inf
+
+onlyif flatql
+statement error
+select extract(hour from date '2024-01-01')
+----
+unit "hour" not supported for type date
+
+onlyif flatql
+statement error
+select extract(foo from date '2024-01-01')
+----
+unit "foo" not recognized for type date
+
+onlyif flatql
+statement error
+select extract(timezone from timestamp '2024-01-01')
+----
+unit "timezone" not supported for type timestamp without time zone
+
+onlyif flatql
+statement error
+select date_part('dow', interval '1 day')
+----
+unit "dow" not supported for type interval
+
+onlyif flatql
+statement error
+select date_part('year', 5)
+----
+function date_part(text, integer) does not exist
+
+# date_trunc (timestamp_trunc, timestamptz_trunc_zone, interval_trunc): a date as a
+# timestamptz; a zone for a timestamptz's local time.
+
+onlyif flatql
+query
+select date_trunc('month', timestamp '2024-01-31 08:00'), date_trunc('week', date '2024-01-31'), date_trunc('hour', interval '1 day 02:30'), date_trunc('year', interval '15 months')
+----
+2024-01-01 00:00:00,2024-01-29 00:00:00+00,1 day 02:00:00,1 year
+
+onlyif flatql
+query
+select date_trunc('decade', timestamp '2024-05-05'), date_trunc('century', timestamp '2000-12-31'), date_trunc('millennium', timestamp '2001-01-01'), date_trunc('day', timestamptz '2024-01-31 20:00+00', '-08')
+----
+2020-01-01 00:00:00,1901-01-01 00:00:00,2001-01-01 00:00:00,2024-01-31 16:00:00+00
+
+onlyif flatql
+query
+select date_trunc('day', timestamp '2024-01-31 20:00', '-08'), date_trunc('day', date 'infinity')
+----
+2024-01-31 16:00:00+00,infinity
+
+onlyif flatql
+statement error
+select date_trunc('week', interval '1 day')
+----
+unit "week" not supported for type interval
+
+onlyif flatql
+statement error
+select date_trunc('dow', timestamp '2024-01-01')
+----
+unit "dow" not recognized for type timestamp without time zone
+
+# age, justify_* (timestamp_age, interval_justify_*).
+
+onlyif flatql
+query
+select age(timestamp '2001-04-10', timestamp '1957-06-13'), age(timestamp '2024-03-01', timestamp '2024-01-31 12:00'), age(date '2024-01-31', date '2024-03-01'), typeof(age(date '2000-01-01'))
+----
+43 years 9 mons 27 days,1 mon 12:00:00,-1 mons -1 days,'interval'
+
+onlyif flatql
+query
+select justify_days(interval '35 days'), justify_hours(interval '27 hours'), justify_interval(interval '1 mon -1 hour'), justify_days(interval '-35 days 1 mon'), justify_interval(interval '-1 mon 40 days')
+----
+1 mon 5 days,1 day 03:00:00,29 days 23:00:00,-5 days,10 days
+
+# make_* (date.c, timestamp.c).
+
+onlyif flatql
+query
+select make_date(2013, 7, 15), make_date(-44, 3, 15), make_time(8, 15, 23.5), make_timestamp(2013, 7, 15, 8, 15, 23.5), make_timestamptz(2013, 7, 15, 8, 15, 23.5, '+05')
+----
+2013-07-15,0044-03-15 BC,08:15:23.5,2013-07-15 08:15:23.5,2013-07-15 13:15:23.5+00
+
+onlyif flatql
+query
+select make_interval(1, 2, 3, 4, 5, 6, 7.5), make_interval(0, 0, 0, 10), make_interval()
+----
+1 year 2 mons 25 days 05:06:07.5,10 days,00:00:00
+
+onlyif flatql
+statement error
+select make_date(0, 1, 1)
+----
+date field value out of range: 0-01-01
+
+onlyif flatql
+statement error
+select make_date(2024, 2, 30)
+----
+date field value out of range: 2024-02-30
+
+onlyif flatql
+statement error
+select make_time(25, 0, 0)
+----
+time field value out of range: 25:00:00
+
+# AT TIME ZONE, AT LOCAL (timestamp_zone, timestamptz_zone): a text zone is POSIX's, its
+# sign west of Greenwich ('+08' is UTC-8); an interval's is ISO's.
+
+onlyif flatql
+query
+select timestamp '2024-01-31 12:00' at time zone '+08', timestamptz '2024-01-31 12:00+00' at time zone interval '+08:00', timestamptz '2024-01-31 12:00+00' at time zone 'UTC', timestamp '2024-01-31 12:00' at local, timestamptz '2024-01-31 12:00+00' at time zone 'UTC-05:30'
+----
+2024-01-31 20:00:00+00,2024-01-31 20:00:00,2024-01-31 12:00:00,2024-01-31 12:00:00+00,2024-01-31 17:30:00
+
+onlyif flatql
+query
+select typeof(date '2024-01-31' at time zone 'UTC'), timestamp '2024-01-31 12:00' at time zone '+08' + interval '1 hour'
+----
+'timestamp',2024-01-31 21:00:00+00
+
+onlyif flatql
+statement error
+select timestamp '2024-01-01' at time zone 'Europe/Paris'
+----
+time zone "Europe/Paris" not recognized
+
+onlyif flatql
+statement error
+select timestamp '2024-01-01' at time zone interval '1 day'
+----
+interval time zone "1 day" must not include months or days
+
+onlyif flatql
+statement error
+select time '08:00' at time zone 'UTC'
+----
+time with time zone is not supported
