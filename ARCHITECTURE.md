@@ -125,6 +125,7 @@ unless the [Status](#status) table says so.
 | The standard's functions (T054, T055, T056, T621, T031, T625, T626): `greatest` / `least` (NULLs left out), `lpad` / `rpad`, `btrim`, `width_bucket` (PostgreSQL's float.c, integers exactly); the aggregates `every` / `bool_and`, `any` / `some` / `bool_or`, `any_value`, `listagg` (the parser makes `WITHIN GROUP` its `ORDER BY`; `DISTINCT` with a separator); the literal `UNKNOWN` (a name first, as `TRUE`) | 0.13.0 | done |
 | Session values (F321, F762, F763): `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_CATALOG` (`'flatql'`), `CURRENT_SCHEMA` (`dbs.current`); the planner's `SESSION_VALUES`, names first as `TRUE` | 0.13.0 | done |
 | Lexer (T661, T662, F421, T351): `0o` / `0b` literals and a `_` after the prefix (lexer.lua `RADIX`, PostgreSQL's scan.l), `N'...'` a string, bracketed comments nested | 0.13.0 | done |
+| Statements and clauses (F661, T176, T261, T172, F866): `TABLE t` (the parser's `query_start`, `SELECT * FROM t`); `NEXT VALUE FOR s` (`nextval('s')`); `COMMIT` / `ROLLBACK AND [NO] CHAIN` (executor `chained`: the level and access mode kept in `session.tx`); `CREATE TABLE ... AS ... WITH [NO] DATA` (the parser's `query_before_data`, shared with materialized views); `FETCH FIRST p PERCENT` (planner `percent_plan`: the rows without the limits, then sliced) | 0.13.0 | done |
 
 ## Overview
 

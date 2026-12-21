@@ -300,7 +300,7 @@ F591	Derived tables	yes
 F611	Indicator data types	host	indicator parameters
 F641	Row and table constructors	partial	no ROW(...) constructor
 F651	Catalog name qualifiers	no	no catalog names
-F661	Simple tables	partial	no TABLE t
+F661	Simple tables	yes	
 F671	Subqueries in CHECK constraints	no	no subqueries in CHECK
 F672	Retrospective CHECK constraints	yes	
 F673	Reads SQL-data routine invocations in CHECK constraints	yes	
@@ -349,7 +349,7 @@ F862	OFFSET in subqueries	yes
 F863	Nested OFFSET in query expression	yes	
 F864	Top-level OFFSET in views	yes	
 F865	Dynamic offset row count in OFFSET	yes	
-F866	FETCH FIRST clause: PERCENT option	no	no FETCH ... PERCENT
+F866	FETCH FIRST clause: PERCENT option	yes	
 F867	FETCH FIRST clause: WITH TIES option	yes	
 F868	ORDER BY in grouped table	yes	
 F869	SQL implementation info population	no	no SQL_IMPLEMENTATION_INFO
@@ -445,11 +445,11 @@ T141	SIMILAR predicate	yes
 T151	DISTINCT predicate	yes	
 T152	DISTINCT predicate with negation	yes	
 T171	LIKE clause in table definition	yes	
-T172	AS subquery clause in table definition	partial	no WITH [NO] DATA
+T172	AS subquery clause in table definition	yes	
 T173	Extended LIKE clause in table definition	yes	
 T174	Identity columns	yes	
 T175	Generated columns	yes	
-T176	Sequence generator support	partial	no NEXT VALUE FOR (nextval() is PostgreSQL's)
+T176	Sequence generator support	partial	NEXT VALUE FOR twice in a row gives two values (nextval's)
 T177	Sequence generator support: simple restart option	yes	
 T178	Identity columns: simple restart option	yes	
 T180	System-versioned tables	no	no system-versioned tables
@@ -468,7 +468,7 @@ T218	Multiple triggers for the same event executed in the order created	no	trigg
 T231	Sensitive cursors	no	no SENSITIVE cursors: a cursor's rows are computed at DECLARE
 T241	START TRANSACTION statement	yes	
 T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION
-T261	Chained transactions	no	no AND [NO] CHAIN
+T261	Chained transactions	yes	
 T262	Multiple server transactions	network	transactions across servers
 T271	Savepoints	yes	
 T272	Enhanced savepoint management	no	no savepoint levels

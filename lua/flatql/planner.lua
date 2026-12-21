@@ -5835,7 +5835,55 @@ local function compound(session, s, param, outer, rec)
   }
 end
 
-local function plan_select(session, s, param, outer, rec)
+local plan_select
+
+-- FETCH FIRST p PERCENT ROWS ONLY (the standard's F866): the query's rows without its
+-- limits, then from OFFSET on CEILING(p * N / 100) of them, N all of them (Oracle's reading).
+local function percent_plan(session, s, param, outer, rec)
+  local inner = {}
+  for k, v in pairs(s) do
+    inner[k] = v
+  end
+  inner.limit_percent, inner.offset = nil, nil
+  local plan = plan_select(session, inner, param, outer, rec)
+  local cx = M.context(session, nil, param)
+  local px = compile(s.limit_percent, cx)
+  local ox = s.offset and compile(s.offset, cx)
+  local out = {}
+  for k, v in pairs(plan) do
+    out[k] = v
+  end
+  out.stream = nil
+  local run = plan.run
+  out.run = function(max)
+    local rows = run()
+    local p = px.f({})
+    if p == NULL then
+      p = 0
+    end
+    local _, pv = T.numeric(p)
+    pv = pv or 0
+    local n = math.ceil(math.max(0, math.min(100, pv)) * #rows / 100)
+    local offset = ox and limit_value(ox) or 0
+    if offset < 0 then
+      offset = 0
+    end
+    if max and max < n then
+      n = max
+    end
+    local result = {}
+    for i = offset + 1, math.min(offset + n, #rows) do
+      result[#result + 1] = rows[i]
+    end
+    return result
+  end
+  return out
+end
+
+function plan_select(session, s, param, outer, rec)
+  if s.limit_percent then
+    return percent_plan(session, s, param, outer, rec)
+  end
   if not s.compound and not s.values then
     return select_core(session, s, param, outer, true)
   end

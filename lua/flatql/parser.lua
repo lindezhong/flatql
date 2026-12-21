@@ -5,7 +5,7 @@
 --
 -- Statements (every one has .sql, its text, and .pos / .line):
 --   { kind = "select", distinct, columns | values, from, where, group_by, grouping_sets?,
---     having, compound, order_by, limit, offset, with_ties? }
+--     having, compound, order_by, limit, offset, with_ties?, limit_percent? }
 --       grouping_sets: { { term numbers of group_by }, ... } (GROUPING SETS, ROLLUP, CUBE)
 --       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
 --       values: { { exprs }, ... } (VALUES in place of SELECT columns FROM ...)
@@ -29,7 +29,7 @@
 --     SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
 --     unique, checks, using?, with, without_rowid?, as_select? (CREATE TABLE ... AS SELECT:
---     no columns) }
+--     no columns), no_data? (WITH NO DATA) }
 --       column: { name, type?, notnull, pk?, autoincrement, unique, default?,
 --                 default_sql?, collate?, generated? { expr, sql, stored } };
 --                 pk: { order = "ASC"|"DESC"|nil }
@@ -492,13 +492,53 @@ function M.parse(sql, file)
     return nil
   end
 
+  -- Whether a query starts at offset k: SELECT, VALUES, WITH, or TABLE name (F661).
+  local function query_start(k)
+    return is_kw("SELECT", k) or is_kw("VALUES", k) or is_kw("WITH", k) or is_kw("TABLE", k)
+  end
+
+  -- A query that a WITH [NO] DATA may follow (CREATE TABLE / MATERIALIZED VIEW ... AS): the
+  -- trailing WITH hidden while it is read, where SQLite would take WITH for an alias
+  -- (parse.y %fallback ID). The query and its first token.
+  local function query_before_data()
+    local e = i
+    while toks[e].type ~= "eof" and not (toks[e].type == "op" and toks[e].value == ";") do
+      e = e + 1
+    end
+    local w = e - 2
+    if toks[w] and toks[w].type == "keyword" and toks[w].value == "NO" then
+      w = w - 1
+    end
+    local hidden
+    if w > i and is_kw("WITH", w - i) and is_word("DATA", e - 1 - i) then
+      hidden = toks[w]
+      toks[w] = {
+        type = "eof",
+        value = "",
+        pos = hidden.pos,
+        stop = hidden.stop,
+        line = hidden.line,
+        col = hidden.col,
+      }
+    end
+    local from = peek()
+    local ok, sel = pcall(parse_select)
+    if hidden then
+      toks[w] = hidden
+    end
+    if not ok then
+      error(sel, 0)
+    end
+    return sel, from
+  end
+
   -- Whether the tokens from offset k are "(" ... "(" before SELECT, VALUES or WITH: a query
   -- in parentheses, or an expression or a FROM term starting with one.
   local function paren_query(k)
     while is_op("(", k) do
       k = k + 1
     end
-    return k > 0 and (is_kw("SELECT", k) or is_kw("VALUES", k) or is_kw("WITH", k))
+    return k > 0 and query_start(k)
   end
 
   -- At "(": a query in parentheses, read as one when it is and ")" follows, else nil and
@@ -737,6 +777,22 @@ function M.parse(sql, file)
   -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
   local function prefix()
     local t = peek()
+    if is_word("NEXT") and is_word("VALUE", 1) and is_kw("FOR", 2) then
+      -- NEXT VALUE FOR [db.]s (the standard's T176): nextval('[db.]s').
+      i = i + 3
+      local first = peek()
+      qualified()
+      return {
+        kind = "call",
+        name = "nextval",
+        args = { { kind = "literal", value = sql:sub(first.pos, toks[i - 1].stop) } },
+        distinct = false,
+        star = false,
+        syntax = "NEXT VALUE FOR",
+        line = t.line,
+        col = t.col,
+      }
+    end
     if t.type == "integer" or t.type == "float" then
       i = i + 1
       return { kind = "literal", value = literal_number(t) }
@@ -756,7 +812,7 @@ function M.parse(sql, file)
           return { kind = "subquery", select = q, line = t.line, col = t.col }
         end
         i = i + 1
-        if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
+        if query_start() then
           local sub = parse_select()
           expect_op(")")
           return { kind = "subquery", select = sub, line = t.line, col = t.col }
@@ -950,7 +1006,7 @@ function M.parse(sql, file)
       return { kind = "inlist", expr = left, select = q, negated = negated }
     end
     i = i + 1
-    if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
+    if query_start() then
       local sub = parse_select()
       expect_op(")")
       return { kind = "inlist", expr = left, select = sub, negated = negated }
@@ -979,7 +1035,7 @@ function M.parse(sql, file)
           (p == PREC.EQ or p == PREC.CMP)
           and (is_kw("ALL") or is_word("ANY") or is_word("SOME"))
           and is_op("(", 1)
-          and (is_kw("SELECT", 2) or is_kw("VALUES", 2) or is_kw("WITH", 2))
+          and query_start(2)
         then
           -- x op ANY | SOME | ALL (subquery) (SQL-92 quantified comparison; PostgreSQL
           -- gram.y sub_type).
@@ -1292,7 +1348,7 @@ function M.parse(sql, file)
       -- a word, so that a table named lateral stays one.
       local lateral = is_word("LATERAL")
         and (
-          (is_op("(", 1) and (is_kw("SELECT", 2) or is_kw("VALUES", 2) or is_kw("WITH", 2)))
+          (is_op("(", 1) and query_start(2))
           or (is_name(1) and (is_op("(", 2) or (is_op(".", 2) and is_name(3) and is_op("(", 4))))
         )
       if lateral then
@@ -1302,7 +1358,7 @@ function M.parse(sql, file)
       if q then
         sub = q
       elseif accept_op("(") then
-        if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
+        if query_start() then
           sub = parse_select()
         else
           inner = from_list() -- (seltablist), parse.y:777
@@ -1459,27 +1515,33 @@ function M.parse(sql, file)
     return accept_kw("ROW") or accept_kw("ROWS")
   end
 
-  -- FETCH FIRST | NEXT [n] ROW | ROWS ONLY | WITH TIES (SQL:2008; PostgreSQL gram.y
-  -- limit_clause): the count (1 when left out) and whether ties come too.
+  -- FETCH FIRST | NEXT [n [PERCENT]] ROW | ROWS ONLY | WITH TIES (SQL:2008, F866's PERCENT;
+  -- PostgreSQL gram.y limit_clause): the count (1 when left out), whether ties come too,
+  -- whether the count is a percentage.
   local function fetch_clause()
     i = i + 1 -- FETCH
     if not (accept_kw("FIRST") or accept_word("NEXT")) then
       syntax(peek())
     end
-    local n
+    local n, percent
     if row_or_rows() then
       n = { kind = "literal", value = 1 }
     else
       n = parse_expr()
+      percent = accept_word("PERCENT")
       if not row_or_rows() then
         syntax(peek())
       end
     end
     if accept_word("ONLY") then
-      return n, false
+      return n, false, percent
     end
+    local w = peek()
     expect_kw("WITH")
     expect_kw("TIES")
+    if percent then
+      unsupported(w, "FETCH ... PERCENT ROWS WITH TIES")
+    end
     return n, true
   end
 
@@ -1518,7 +1580,11 @@ function M.parse(sql, file)
         end
       elseif not counted and is_word("FETCH") and (is_kw("FIRST", 1) or is_word("NEXT", 1)) then
         counted = true
-        s.limit, s.with_ties = fetch_clause()
+        local percent
+        s.limit, s.with_ties, percent = fetch_clause()
+        if percent then
+          s.limit_percent, s.limit = s.limit, nil
+        end
         s.ties_tok = s.with_ties and t or nil
       elseif not offset and accept_kw("OFFSET") then
         offset = true
@@ -1725,6 +1791,19 @@ function M.parse(sql, file)
         distinct = false,
         columns = { { star = true } },
         from = { { select = inner } },
+        line = start.line,
+        col = start.col,
+      }
+    end
+    if accept_kw("TABLE") then
+      -- TABLE name: SELECT * FROM name (the standard's F661).
+      local schema, tname, ntok, stok = qualified()
+      local item = { schema = schema, name = tname, ntok = ntok, stok = stok }
+      return {
+        kind = "select",
+        distinct = false,
+        columns = { { star = true } },
+        from = { item },
         line = start.line,
         col = start.col,
       }
@@ -2053,7 +2132,7 @@ function M.parse(sql, file)
         i, s.rows = from, nil
         s.select = parse_select()
       end
-    elseif is_kw("SELECT") or is_kw("WITH") or is_op("(") and paren_query(0) then
+    elseif is_kw("SELECT") or is_kw("WITH") or is_kw("TABLE") or is_op("(") and paren_query(0) then
       s.select = parse_select() -- INSERT ... (query) too
     else
       syntax()
@@ -2754,7 +2833,12 @@ function M.parse(sql, file)
       -- USING and WITH are flatql's, as after a column list)
       table_options(s)
       expect_kw("AS")
-      s.as_select = parse_select()
+      s.as_select = query_before_data()
+      if accept_kw("WITH") then
+        -- WITH [NO] DATA (the standard's T172): NO DATA makes the table only.
+        s.no_data = accept_kw("NO") or nil
+        expect_word("DATA")
+      end
       s.line, s.col = start.line, start.col
       return s
     end
@@ -4282,37 +4366,8 @@ function M.parse(sql, file)
         syntax()
       end
       expect_kw("AS")
-      -- A trailing WITH [NO] DATA: hidden from the query while it is read, where SQLite
-      -- would take WITH for an alias (parse.y %fallback ID).
-      local e = i
-      while toks[e].type ~= "eof" and not (toks[e].type == "op" and toks[e].value == ";") do
-        e = e + 1
-      end
-      local w = e - 2
-      if toks[w] and toks[w].type == "keyword" and toks[w].value == "NO" then
-        w = w - 1
-      end
-      local hidden
-      if w > i and is_kw("WITH", w - i) and is_word("DATA", e - 1 - i) then
-        hidden = toks[w]
-        toks[w] = {
-          type = "eof",
-          value = "",
-          pos = hidden.pos,
-          stop = hidden.stop,
-          line = hidden.line,
-          col = hidden.col,
-        }
-      end
       local nv = nvar
-      local from = peek()
-      local ok, sel = pcall(parse_select)
-      if hidden then
-        toks[w] = hidden
-      end
-      if not ok then
-        error(sel, 0)
-      end
+      local sel, from = query_before_data()
       s.select = sel
       s.select_sql = sql:sub(from.pos, toks[i - 1].stop)
       if nvar > nv then
@@ -4793,6 +4848,15 @@ function M.parse(sql, file)
     return s
   end
 
+  -- COMMIT / ROLLBACK's AND [NO] CHAIN (the standard's T261): s.chain.
+  local function chain(s)
+    if accept_kw("AND") then
+      s.chain = not accept_kw("NO")
+      expect_word("CHAIN")
+    end
+    return s
+  end
+
   -- Transactions (parse.y cmd ::= BEGIN / COMMIT / ROLLBACK / SAVEPOINT / RELEASE), SET
   -- TRANSACTION, PRAGMA.
   local function parse_transaction(kw)
@@ -4820,22 +4884,22 @@ function M.parse(sql, file)
         nonstd("END (as COMMIT)")
       end
       if kw == "COMMIT" and accept_word("WORK") then
-        return { kind = "commit" } -- the standard's
+        return chain({ kind = "commit" }) -- the standard's
       end
-      if accept_kw("TRANSACTION") and is_name() then
+      if accept_kw("TRANSACTION") and is_name() and not is_kw("AND") then
         name(true)
       end
-      return { kind = "commit" }
+      return chain({ kind = "commit" })
     elseif kw == "ROLLBACK" then
       local tx = accept_kw("TRANSACTION") or accept_word("WORK")
       if accept_kw("TO") then
         accept_kw("SAVEPOINT")
         return { kind = "rollback_to", name = (name(true)) }
       end
-      if tx and is_name() then
+      if tx and is_name() and not is_kw("AND") then
         name(true)
       end
-      return { kind = "rollback" }
+      return chain({ kind = "rollback" })
     elseif kw == "SAVEPOINT" then
       return { kind = "savepoint", name = (name(true)) }
     elseif kw == "RELEASE" then
@@ -4922,7 +4986,12 @@ function M.parse(sql, file)
         local with = with_clause()
         local u = peek()
         local s
-        if is_kw("SELECT") or is_kw("VALUES") or is_op("(") and paren_query(0) then
+        if
+          is_kw("SELECT")
+          or is_kw("VALUES")
+          or is_kw("TABLE")
+          or is_op("(") and paren_query(0)
+        then
           return parse_select(with)
         elseif is_kw("INSERT") then
           s = parse_insert()
@@ -4942,7 +5011,7 @@ function M.parse(sql, file)
         end
         s.ctes = with
         return s
-      elseif kw == "SELECT" or kw == "VALUES" then
+      elseif kw == "SELECT" or kw == "VALUES" or kw == "TABLE" then
         return parse_select()
       elseif kw == "INSERT" then
         return parse_insert()
@@ -5578,6 +5647,9 @@ local function dump_order_limit(s, add)
   if s.limit then
     add("(limit %s)", dump_expr(s.limit))
   end
+  if s.limit_percent then
+    add("(limit-percent %s)", dump_expr(s.limit_percent))
+  end
   if s.offset then
     add("(offset %s)", dump_expr(s.offset))
   end
@@ -6015,12 +6087,13 @@ function M.dump(s)
     dump_returning(s, add)
     dump_order_limit(s, add)
   elseif k == "create_table" then
-    lines[1] = ("(create-table%s%s%s %s%s"):format(
+    lines[1] = ("(create-table%s%s%s %s%s%s"):format(
       s.foreign and " foreign" or "",
       s.temp and " temp" or "",
       s.if_not_exists and " if-not-exists" or "",
       q(s.schema, s.name),
-      s.without_rowid and " without-rowid" or ""
+      s.without_rowid and " without-rowid" or "",
+      s.no_data and " no-data" or ""
     )
     for _, c in ipairs(s.columns) do
       local f = { c.name }
@@ -6186,7 +6259,7 @@ function M.dump(s)
       .. (s.isolation and (" " .. s.isolation) or "")
       .. (s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or "")
   elseif k == "commit" or k == "rollback" then
-    lines[1] = "(" .. k
+    lines[1] = "(" .. k .. (s.chain and " and-chain" or "")
   elseif k == "savepoint" or k == "release" or k == "rollback_to" then
     lines[1] = ("(%s %s"):format(k:gsub("_", "-"), s.name)
   elseif k == "set_isolation" then

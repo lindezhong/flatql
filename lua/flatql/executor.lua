@@ -2272,7 +2272,7 @@ local function as_select(session, s, param)
   local mv = s.matview
   -- WITH NO DATA plans the query only: it may read a materialized view not populated.
   local no_scan = session.no_scan
-  session.no_scan = no_scan or (mv and not mv.populated) or nil
+  session.no_scan = no_scan or (mv and not mv.populated) or s.no_data or nil
   local ok, plan = pcall(planner.select, session, s.as_select, param)
   session.no_scan = no_scan
   if not ok then
@@ -2319,6 +2319,8 @@ local function as_select(session, s, param)
     if not mv.populated then
       return s, nil -- WITH NO DATA: planned, not run
     end
+  elseif s.no_data then
+    return s, {} -- CREATE TABLE ... AS ... WITH NO DATA (T172): the table, no rows
   end
   return s, plan.run()
 end
@@ -3478,7 +3480,19 @@ local function start(session, level, mode)
   end
   local journal = session.journal
   journal.depth = journal.depth + 1
-  session.tx = { mark = journal:mark() }
+  session.tx = { mark = journal:mark(), level = level, mode = mode }
+end
+
+-- After COMMIT / ROLLBACK AND CHAIN (the standard's T261): a transaction begins as the one
+-- that ended was (its isolation level, access mode).
+local function chained(session, s, run)
+  if not s.chain then
+    return run()
+  end
+  local tx, ro = session.tx, session.read_only
+  run()
+  start(session, tx.level, tx.mode)
+  session.read_only = ro
 end
 
 -- The transaction ends: committed (on a failure everything is undone and the error
@@ -3541,22 +3555,26 @@ function CONTROL.begin(session, s)
   start(session, level, s.mode)
 end
 
-function CONTROL.commit(session)
+function CONTROL.commit(session, s)
   if session.journal.depth == 0 then
     E.raise("ERROR", "cannot commit - no transaction is active")
   elseif in_lua_transaction(session) then
     E.raise("ERROR", "cannot commit inside db:transaction()")
   end
-  finish(session, true)
+  chained(session, s, function()
+    finish(session, true)
+  end)
 end
 
-function CONTROL.rollback(session)
+function CONTROL.rollback(session, s)
   if session.journal.depth == 0 then
     E.raise("ERROR", "cannot rollback - no transaction is active")
   elseif in_lua_transaction(session) then
     E.raise("ERROR", "cannot rollback inside db:transaction()")
   end
-  finish(session, false)
+  chained(session, s, function()
+    finish(session, false)
+  end)
 end
 
 function CONTROL.savepoint(session, s)

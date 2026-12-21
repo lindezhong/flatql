@@ -18,6 +18,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   | UNIQUE (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
+  [WITH [NO] DATA]
 
 DROP TABLE [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
@@ -72,9 +73,11 @@ SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY [DISTINCT] group, 
   [WINDOW name AS (window), ...]
   [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ... | (query)]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
-  -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n] ROW|ROWS ONLY|WITH TIES], either order
+  -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n [PERCENT]] ROW|ROWS ONLY|WITH TIES],
+  -- either order
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
+TABLE [db.]name                   -- SELECT * FROM name: a query, a compound's operand too
 (query) [UNION ...] [ORDER BY ...]  -- a query in parentheses: an operand, with its own
                                    -- WITH, ORDER BY, LIMIT, OFFSET, FETCH
 
@@ -170,8 +173,9 @@ IMPORT FOREIGN SCHEMA remote [LIMIT TO (t, ...) | EXCEPT (t, ...)] FROM SERVER s
 
 BEGIN [DEFERRED | IMMEDIATE | EXCLUSIVE] [TRANSACTION] [modes]
 START TRANSACTION [modes]
-COMMIT [WORK] | END [TRANSACTION]
-ROLLBACK [WORK | TRANSACTION] [TO [SAVEPOINT] name]
+COMMIT [WORK] [AND [NO] CHAIN] | END [TRANSACTION]
+ROLLBACK [WORK | TRANSACTION] [AND [NO] CHAIN] | ROLLBACK [WORK] TO [SAVEPOINT] name
+  -- AND CHAIN: a transaction begins at once, with the modes of the one that ended
 SAVEPOINT name
 RELEASE [SAVEPOINT] name
 SET TRANSACTION modes
@@ -425,7 +429,12 @@ CREATE TABLE items (price REAL, qty INTEGER,
 `CREATE TABLE t AS SELECT ...` makes a table of the query's columns and rows. A column
 is named as the query names it (a repeated name gets `:1`, `:2`, as in SQLite) and has
 the declared type of the column it comes from, else its expression's affinity's
-(`NUMERIC`, `TEXT`, `JSON`; none for others), with no constraint.
+(`NUMERIC`, `TEXT`, `JSON`; none for others), with no constraint. `WITH NO DATA` makes
+the table without the rows (the query is planned, not run); `WITH DATA` is the default.
+
+`FETCH FIRST p PERCENT ROWS ONLY` (the standard's) keeps `CEILING(p × N / 100)` rows,
+from `OFFSET` on, N being all the query's rows; p is clamped to 0–100. It reads every
+row first; `WITH TIES` is not supported with it.
 
 ### CHECK constraints
 
@@ -1522,7 +1531,9 @@ SELECT currval('order_no'), setval('order_no', 5000), nextval('order_no');
 ```
 
 PostgreSQL's (`sequence.c`), with its messages: a counter that hands out each value once.
-Read and set it with `nextval`, `currval`, `setval` and `lastval`
+Read and set it with `nextval`, `currval`, `setval` and `lastval`, or the standard's
+`NEXT VALUE FOR order_no`, which is `nextval('order_no')` (each one a value, where the
+standard gives a row's several the same one)
 ([Functions](functions.md#sequence-functions)); list the sequences in
 [`flatql.sequence_list`](metadata.md#computed).
 

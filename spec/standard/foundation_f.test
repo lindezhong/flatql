@@ -1473,10 +1473,19 @@ values (1)
 ----
 1
 
-# no TABLE t
-xfail flatql
 query
 table t
+----
+1
+
+query
+select 0 union all table t order by 1
+----
+0
+1
+
+query
+select a from (table t) as x
 ----
 1
 
@@ -2059,6 +2068,29 @@ query
 select x from (values (1), (2)) as v (x) order by x offset (0 + 1) rows
 ----
 2
+
+feature F866
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)
+
+# PostgreSQL has no FETCH ... PERCENT: written by hand
+skipif postgresql
+query
+select a from t order by a fetch first 25 percent rows only
+----
+1
+2
+3
+
+skipif postgresql
+query
+select a from t order by a desc offset 2 rows fetch first 20 percent rows only
+----
+8
+7
 
 feature F867
 query

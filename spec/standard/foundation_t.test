@@ -241,17 +241,21 @@ select x from b
 ----
 1
 
-# no WITH [NO] DATA
-xfail flatql
 statement ok
 create table c as (select 1 as x) with no data
 
-# no WITH [NO] DATA (the table above was not made)
-xfail flatql
 query
 select count(*) from c
 ----
 0
+
+statement ok
+create table d as select x from b with data
+
+query
+select count(*) from d
+----
+1
 
 feature T173
 statement ok
@@ -343,13 +347,20 @@ feature T176
 statement ok
 create sequence s start with 5 increment by 2
 
+# PostgreSQL has no NEXT VALUE FOR: written by hand
 skipif postgresql
-# no NEXT VALUE FOR
-xfail flatql
 query
 select next value for s
 ----
 5
+
+# NEXT VALUE FOR twice in a row gives two values (nextval's), not one
+skipif postgresql
+xfail flatql
+query
+select next value for s, next value for s
+----
+7,7
 
 feature T177
 statement ok
@@ -508,8 +519,6 @@ begin
 statement ok
 insert into t values (1)
 
-# no COMMIT AND CHAIN
-xfail flatql
 statement ok
 commit and chain
 
@@ -519,12 +528,31 @@ insert into t values (2)
 statement ok
 rollback
 
-# no COMMIT AND CHAIN (no transaction went on)
-xfail flatql
 query
 select count(*) from t
 ----
 1
+
+statement ok
+start transaction
+
+statement ok
+insert into t values (3)
+
+statement ok
+rollback and chain
+
+statement ok
+insert into t values (4)
+
+statement ok
+commit and no chain
+
+query
+select a from t order by a
+----
+1
+4
 
 feature T271
 statement ok
