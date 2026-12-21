@@ -735,6 +735,47 @@ select g.b from (select distinct b from t) as g where unique (select a from t wh
 'x'
 'y'
 
+feature F301
+statement ok
+create table t1 (a int, b int, c int)
+
+statement ok
+create table t2 (c int, a int, d int)
+
+statement ok
+insert into t1 values (1, 2, 3)
+
+statement ok
+insert into t2 values (3, 1, 9), (4, 5, 6)
+
+# PostgreSQL has no CORRESPONDING: written by hand
+skipif postgresql
+query
+select * from t1 union corresponding select * from t2 order by a
+----
+1,3
+5,4
+
+skipif postgresql
+query
+select * from t1 union all corresponding by (c) select * from t2 order by c
+----
+3
+3
+4
+
+skipif postgresql
+query
+select * from t1 intersect corresponding by (c, a) select * from t2
+----
+3,1
+
+skipif postgresql
+statement error
+select b from t1 union corresponding select d from t2
+----
+42601
+
 feature F302
 query
 select 1 intersect select 1

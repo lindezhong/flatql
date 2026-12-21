@@ -131,6 +131,7 @@ unless the [Status](#status) table says so.
 | `IGNORE` / `RESPECT NULLS` (T616, T618) for `lead`, `lag`, `first_value`, `last_value`, `nth_value`, and `nth_value ... FROM FIRST | LAST`: the parser's `ignore_nulls`, `from_last` (the lexer takes `OVER` after them as a keyword); window.lua counts the rows with a value | 0.13.0 | done |
 | `U&'...'`, `U&"..."` and `UESCAPE` (F392, F393; PostgreSQL's scan.l): lexer.lua `unicode_escapes`, surrogate pairs joined | 0.13.0 | done |
 | `UNIQUE (query)` (F291): an `exists` node with `unique`; planner `exists` keys the rows without a `NULL` | 0.13.0 | done |
+| `CORRESPONDING [BY (columns)]` (F301): planner `corresponding` rewrites the compound, each such operator's sides a `SELECT` of their common columns, the operators nested from the left | 0.13.0 | done |
 
 ## Overview
 

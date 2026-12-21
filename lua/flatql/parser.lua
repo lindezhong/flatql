@@ -1957,8 +1957,23 @@ function M.parse(sql, file)
       else
         break
       end
+      -- CORRESPONDING [BY (columns)] (the standard's F301): the columns of both
+      -- sides by name (planner corresponding).
+      local corr, by
+      if accept_word("CORRESPONDING") then
+        corr = true
+        if accept_kw("BY") then
+          expect_op("(")
+          by = {}
+          repeat
+            by[#by + 1] = (name(true))
+          until not accept_op(",")
+          expect_op(")")
+        end
+      end
       s.compound = s.compound or {}
-      s.compound[#s.compound + 1] = { op = op, select = select_core() }
+      s.compound[#s.compound + 1] =
+        { op = op, select = select_core(), corresponding = corr, by = by }
     end
     -- ORDER BY and LIMIT belong to the last SELECT (parse.y oneselect), so not after VALUES,
     -- and apply to the whole compound.

@@ -5422,7 +5422,86 @@ end
 -- that row as the CTE's table, adding theirs to the queue. UNION adds no row twice; ORDER
 -- BY makes the queue a priority queue (equal rows first in, first out); LIMIT and OFFSET
 -- count the result rows, so a LIMIT ends a recursion that would not end.
+local plan_select
+
+-- A compound with CORRESPONDING [BY (columns)] (the standard's F301, 7.17): each such
+-- operator's sides become SELECT of their common columns (the BY list, else the left's
+-- that the right has, in the left's order) FROM them; the operators then nest from the
+-- left, and the whole keeps ORDER BY and the limits.
+local function corresponding(session, s, param, outer)
+  local function alone(c)
+    local x = {}
+    for k, v in pairs(c) do
+      x[k] = v
+    end
+    x.compound, x.order_by, x.limit, x.offset, x.with_ties, x.limit_percent, x.ctes =
+      nil, nil, nil, nil, nil, nil, nil
+    return x
+  end
+  local function names_of(q)
+    local by, list = {}, M.select(session, q, param, outer).names
+    for _, nm in ipairs(list) do
+      local l = lower(nm)
+      by[l] = (by[l] or 0) + 1
+    end
+    return list, by
+  end
+  local function from(q)
+    return {
+      kind = "select",
+      distinct = false,
+      columns = { { star = true } },
+      from = { { select = q } },
+    }
+  end
+  local left = alone(s)
+  for _, c in ipairs(s.compound) do
+    local right = c.select
+    if c.corresponding then
+      local lnames, lby = names_of(left)
+      local _, rby = names_of(right)
+      local common = {}
+      for _, nm in ipairs(c.by or lnames) do
+        local l = lower(nm)
+        if c.by and not (lby[l] and rby[l]) then
+          E.raise("ERROR", "column %s of CORRESPONDING BY is not in both queries", nm)
+        elseif lby[l] and rby[l] then
+          if lby[l] > 1 or rby[l] > 1 then
+            E.raise("ERROR", "column name %s is not unique in a query of CORRESPONDING", nm)
+          end
+          common[#common + 1] = nm
+        end
+      end
+      if #common == 0 then
+        E.raise("ERROR", "the queries of CORRESPONDING have no column in common")
+      end
+      local function pick(q)
+        local cols = {}
+        for i, nm in ipairs(common) do
+          cols[i] = { expr = { kind = "column", name = nm }, alias = nm, text = nm }
+        end
+        return { kind = "select", distinct = false, columns = cols, from = { { select = q } } }
+      end
+      left, right = pick(left), pick(right)
+    end
+    local x = from(left)
+    x.compound = { { op = c.op, select = right } }
+    left = from(x)
+  end
+  left.order_by, left.limit, left.offset = s.order_by, s.limit, s.offset
+  left.with_ties, left.limit_percent = s.with_ties, s.limit_percent
+  return left
+end
+
 local function compound(session, s, param, outer, rec)
+  for _, c in ipairs(s.compound or {}) do
+    if c.corresponding then
+      if rec then
+        E.raise("UNSUPPORTED", "CORRESPONDING in a recursive query is not supported")
+      end
+      return plan_select(session, corresponding(session, s, param, outer), param, outer)
+    end
+  end
   local rlm = session.realm
   local cores, ops, selects = {}, {}, { s }
   for k, c in ipairs(s.compound or {}) do
@@ -5895,8 +5974,6 @@ local function compound(session, s, param, outer, rec)
     correlated = correlated,
   }
 end
-
-local plan_select
 
 -- FETCH FIRST p PERCENT ROWS ONLY (the standard's F866): the query's rows without its
 -- limits, then from OFFSET on CEILING(p * N / 100) of them, N all of them (Oracle's reading).

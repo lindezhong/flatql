@@ -71,7 +71,8 @@ ALTER TABLE [db.]table ALTER [COLUMN] column DROP IDENTITY [IF EXISTS]
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY [DISTINCT] group, ... [HAVING ...]]
   [WINDOW name AS (window), ...]
-  [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ... | (query)]...
+  [UNION | INTERSECT | EXCEPT [ALL | DISTINCT] [CORRESPONDING [BY (columns)]]
+    SELECT ... | VALUES ... | TABLE t | (query)]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
   -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n [PERCENT]] ROW|ROWS ONLY|WITH TIES],
   -- either order
@@ -776,6 +777,11 @@ keeps its first, and `UNION` the right side's, as SQLite does.
 The operators apply left to right, as in SQLite: `a UNION b INTERSECT c` is `(a UNION b)
 INTERSECT c`, where the standard (and PostgreSQL) binds `INTERSECT` first. `INTERSECT
 ALL` and `EXCEPT ALL` are the standard's ([below](#intersect-all-and-except-all)).
+
+`CORRESPONDING` (the standard's; SQLite and PostgreSQL have none) matches the columns by
+name: `a UNION CORRESPONDING b` keeps the columns both have, in `a`'s order, and
+`CORRESPONDING BY (x, y)` those, which both must have. A name twice on a side, or no
+column in common, is an error.
 
 A query in parentheses is an operand too (the standard's, PostgreSQL's; not SQLite's),
 with its own `WITH`, `ORDER BY` and limits: `(SELECT ... ORDER BY x LIMIT 3) UNION ALL
