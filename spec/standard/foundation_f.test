@@ -714,6 +714,27 @@ select 'abc' like p, 'a%c' like x escape e from (values ('a%', 'a#%c', '#')) as 
 ----
 TRUE,TRUE
 
+feature F291
+statement ok
+create table t (a int, b varchar(3))
+
+statement ok
+insert into t values (1, 'x'), (2, 'x'), (null, 'y'), (null, 'y')
+
+# PostgreSQL has no UNIQUE predicate: written by hand
+skipif postgresql
+query
+select unique (select a from t), unique (select b from t), unique (select a, b from t), not unique (select b from t), unique (select 1 where false)
+----
+TRUE,FALSE,TRUE,TRUE,TRUE
+
+skipif postgresql
+query
+select g.b from (select distinct b from t) as g where unique (select a from t where t.b = g.b) order by 1
+----
+'x'
+'y'
+
 feature F302
 query
 select 1 intersect select 1

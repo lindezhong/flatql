@@ -942,6 +942,12 @@ function M.parse(sql, file)
         local sub = parse_select()
         expect_op(")")
         return { kind = "exists", select = sub, line = t.line, col = t.col }
+      elseif kw == "UNIQUE" and is_op("(", 1) and query_start(2) then
+        -- UNIQUE (query) (the standard's F291): EXISTS's node, unique set.
+        i = i + 2
+        local sub = parse_select()
+        expect_op(")")
+        return { kind = "exists", unique = true, select = sub, line = t.line, col = t.col }
       elseif kw == "RAISE" and is_op("(", 1) then
         -- RAISE(IGNORE) | RAISE(ROLLBACK | ABORT | FAIL, message) (parse.y)
         i = i + 2
@@ -5567,7 +5573,7 @@ function dump_expr(e)
   elseif k == "subquery" then
     return M.dump_inline(e.select)
   elseif k == "exists" then
-    return "(exists " .. M.dump_inline(e.select) .. ")"
+    return "(" .. (e.unique and "unique " or "exists ") .. M.dump_inline(e.select) .. ")"
   elseif k == "quantified" then
     return ("(%s %s %s %s)"):format(
       e.op,

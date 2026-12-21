@@ -130,6 +130,7 @@ unless the [Status](#status) table says so.
 | `JOIN ... USING (x) AS j` (F404): the parser's `using_alias`; planner `lookup_name` resolves `j.x` as the unqualified `x` over the scopes up to the join | 0.13.0 | done |
 | `IGNORE` / `RESPECT NULLS` (T616, T618) for `lead`, `lag`, `first_value`, `last_value`, `nth_value`, and `nth_value ... FROM FIRST | LAST`: the parser's `ignore_nulls`, `from_last` (the lexer takes `OVER` after them as a keyword); window.lua counts the rows with a value | 0.13.0 | done |
 | `U&'...'`, `U&"..."` and `UESCAPE` (F392, F393; PostgreSQL's scan.l): lexer.lua `unicode_escapes`, surrogate pairs joined | 0.13.0 | done |
+| `UNIQUE (query)` (F291): an `exists` node with `unique`; planner `exists` keys the rows without a `NULL` | 0.13.0 | done |
 
 ## Overview
 

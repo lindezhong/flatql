@@ -736,7 +736,8 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
 - A subquery may use the columns of the queries around it (a correlated subquery); it is
   then computed for each of their rows, else once per statement.
 - `(SELECT ...)` is its first row's value, `NULL` without rows; it must have one column.
-  `EXISTS` is 1 when there is a row. `x IN (SELECT ...)` is 1 when a row equals `x`,
+  `EXISTS` is 1 when there is a row; `UNIQUE (SELECT ...)` (the standard's) 1 unless
+  two rows without a `NULL` are equal. `x IN (SELECT ...)` is 1 when a row equals `x`,
   `NULL` when none does but one compared `NULL` (or `x` is `NULL`), else 0; it compares
   as `x = y` (affinity, then `x`'s collation, else the subquery column's).
 - `x > ALL (SELECT ...)`, `x = ANY (SELECT ...)`: the standard's quantified comparisons,

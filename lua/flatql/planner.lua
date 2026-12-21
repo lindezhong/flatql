@@ -1935,6 +1935,40 @@ end
 
 -- EXISTS (SELECT ...): 1 when it has a row, else 0.
 function exists(e, cx)
+  if e.unique then
+    -- UNIQUE (query) (the standard's F291, 8.11): 1 unless two of its rows without a NULL
+    -- are equal (by the columns' collations).
+    local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
+    local get = for_row(cx, rows_of(cx, plan))
+    local n = #plan.names
+    local keyfns = {}
+    for i = 1, n do
+      local m = plan.last[i]
+      keyfns[i] = m and m.coll and m.coll.key or false
+    end
+    return {
+      f = function(row)
+        local seen = {}
+        for _, r in ipairs(get(row)) do
+          local null = false
+          for i = 1, n do
+            if r[i] == NULL then
+              null = true
+              break
+            end
+          end
+          if not null then
+            local k = T.tuple_key(r, n, keyfns)
+            if seen[k] then
+              return 0
+            end
+            seen[k] = true
+          end
+        end
+        return 1
+      end,
+    }
+  end
   local plan = planned_sub(cx, e, e.select, "SCALAR SUBQUERY")
   local get = for_row(cx, rows_of(cx, plan, 1))
   return {
