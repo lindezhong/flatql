@@ -19,6 +19,8 @@ select true and null, not false, true > false
 ----
 NULL,TRUE,TRUE
 
+# no EVERY aggregate
+xfail flatql
 query
 select every(a), bool_or(a) from t
 ----
@@ -62,18 +64,24 @@ select char_length(cast('héllo' as varchar(10)))
 ----
 5
 
+# UPPER maps ASCII letters only
+xfail flatql
 query
 select upper(cast('héllo' as varchar(10)))
 ----
 'HÉLLO'
 
 feature T054
+# no GREATEST or LEAST
+xfail flatql
 query
 select greatest(1, 3, 2), least(1, 3, 2)
 ----
 3,1
 
 feature T055
+# no LPAD or RPAD
+xfail flatql
 query
 select lpad('a', 3, '*'), rpad('a', 3, '*'), lpad('abcd', 2)
 ----
@@ -85,6 +93,8 @@ select ltrim('xyxa', 'xy'), rtrim('axyx', 'xy')
 ----
 'a','a'
 
+# no BTRIM
+xfail flatql
 query
 select btrim('xyaxy', 'xy')
 ----
@@ -96,6 +106,8 @@ select 'é' > 'e', char_length('😀') = 1 or true
 ----
 TRUE,TRUE
 
+# UPPER and LOWER map ASCII letters only
+xfail flatql
 query
 select upper('ß'), lower('Σ')
 ----
@@ -113,6 +125,8 @@ select a from t
 ----
 9007199254740991
 
+# BIGINT holds integers within +-(2^53-1) only (on purpose)
+xfail flatql
 query
 select cast(9223372036854775807 as bigint), -9223372036854775807 - 1
 ----
@@ -155,6 +169,8 @@ select (with recursive r (n) as (select 1 union all select n + 1 from r where n 
 3
 
 feature T133
+# no SEARCH or CYCLE clause
+xfail flatql
 query
 with recursive r (n) as (select 1 union all select n + 1 from r where n < 3) search breadth first by n set o select n from r order by o
 ----
@@ -220,9 +236,13 @@ select x from b
 ----
 1
 
+# no WITH [NO] DATA
+xfail flatql
 statement ok
 create table c as (select 1 as x) with no data
 
+# no WITH [NO] DATA (the table above was not made)
+xfail flatql
 query
 select count(*) from c
 ----
@@ -319,6 +339,8 @@ statement ok
 create sequence s start with 5 increment by 2
 
 skipif postgresql
+# no NEXT VALUE FOR
+xfail flatql
 query
 select next value for s
 ----
@@ -462,6 +484,8 @@ begin
 statement ok
 insert into t values (1)
 
+# no COMMIT AND CHAIN
+xfail flatql
 statement ok
 commit and chain
 
@@ -471,6 +495,8 @@ insert into t values (2)
 statement ok
 rollback
 
+# no COMMIT AND CHAIN (no transaction went on)
+xfail flatql
 query
 select count(*) from t
 ----
@@ -706,6 +732,8 @@ select /* plain */ 1
 ----
 1
 
+# bracketed comments do not nest
+xfail flatql
 query
 select /* a /* nested */ b */ 2
 ----
@@ -767,6 +795,8 @@ select abs(-3), abs(-2.5), mod(7, 3), mod(-7, 3)
 3,2.5,1,-1
 
 feature T461
+# no BETWEEN SYMMETRIC
+xfail flatql
 query
 select 5 between symmetric 10 and 1, 5 not between symmetric 10 and 1, 5 between asymmetric 10 and 1
 ----
@@ -797,6 +827,8 @@ select all 1
 1
 
 feature T581
+# no SUBSTRING ... SIMILAR
+xfail flatql
 query
 select substring('abc' similar 'a#"b#"c' escape '#')
 ----
@@ -846,6 +878,8 @@ select x, lag(x) over (order by x), lead(x, 1, 0) over (order by x) from (values
 2,1,0
 
 feature T616
+# no IGNORE NULLS
+xfail flatql
 query
 select y, lag(x) ignore nulls over (order by y) from (values (1, 1), (null, 2), (3, 3)) as v (x, y) order by y
 ----
@@ -867,6 +901,8 @@ select x, nth_value(x, 2) over (order by x rows between unbounded preceding and 
 1,2
 2,2
 
+# no IGNORE NULLS
+xfail flatql
 query
 select y, nth_value(x, 1) ignore nulls over (order by y rows between unbounded preceding and unbounded following) from (values (null, 1), (2, 2)) as v (x, y) order by y
 ----
@@ -887,11 +923,15 @@ select ceil(1.2), ceiling(-1.2), floor(1.8), power(2, 10), sqrt(16), ln(1), exp(
 ----
 2,-1,1,1024,4,0,1
 
+# no WIDTH_BUCKET
+xfail flatql
 query
 select width_bucket(5, 0, 10, 5)
 ----
 3
 
+# SQRT(-1) gives NULL, not an exception
+xfail flatql
 statement error
 select sqrt(-1)
 ----
@@ -916,6 +956,8 @@ select log10(100), log10(1000.0)
 2,3.0000000000000000
 
 feature T626
+# no ANY_VALUE
+xfail flatql
 query
 select any_value(x) from (values (1), (1)) as v (x)
 ----
@@ -948,6 +990,8 @@ select 0x1F, 0X1f
 ----
 31,31
 
+# no 0o or 0b literals
+xfail flatql
 query
 select 0o17, 0b101
 ----
@@ -959,6 +1003,8 @@ select 1_000_000, 1_000.5
 ----
 1000000,1000.5
 
+# no underscore after 0x
+xfail flatql
 query
 select 0x_FF
 ----
@@ -1001,42 +1047,56 @@ select j from t
 '{"a": 1}'
 
 feature T803
+# no JSON_VALUE
+xfail flatql
 query
 select json_value('{"a": 1}', '$.a')
 ----
 '1'
 
 feature T811
+# no KEY ... VALUE in JSON_OBJECT
+xfail flatql
 query
 select json_object('a' value 1)
 ----
 '{"a" : 1}'
 
 feature T812
+# no JSON_OBJECTAGG
+xfail flatql
 query
 select json_objectagg(k value v) from (values ('a', 1)) as t (k, v)
 ----
 '{ "a" : 1 }'
 
 feature T813
+# no JSON_ARRAYAGG
+xfail flatql
 query
 select json_arrayagg(x order by x desc) from (values (1), (2)) as v (x)
 ----
 '[2, 1]'
 
 feature T814
+# no colon in JSON_OBJECT
+xfail flatql
 query
 select json_object('a' : 1)
 ----
 '{"a" : 1}'
 
 feature T821
+# no IS JSON or JSON_EXISTS
+xfail flatql
 query
 select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
 ----
 TRUE,TRUE,TRUE
 
 feature T828
+# no JSON_QUERY
+xfail flatql
 query
 select json_query('{"a": [1]}', '$.a')
 ----

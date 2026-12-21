@@ -282,6 +282,8 @@ select cast('2020-01-01' as date), cast(date '2020-01-01' as varchar(20)), cast(
 2020-01-01,'2020-01-01',2020-01-01,10:00:00
 
 feature F051-06
+# CURRENT_DATE is TEXT, not a DATE
+xfail flatql
 query
 select current_date = cast(current_timestamp as date), current_date + 0 > date '2000-01-01'
 ----
@@ -317,12 +319,16 @@ select interval '1-2' year to month, interval '3 4:05:06' day to second, interva
 
 # A leading field precision (DAY(3): up to 999 days), which PostgreSQL does not take: by hand.
 skipif postgresql
+# no leading field precision: DAY(3)
+xfail flatql
 query
 select interval '100' day(3), interval '100 10' day(3) to hour
 ----
 100 days,100 days 10:00:00
 
 feature F053
+# no OVERLAPS
+xfail flatql
 query
 select (date '2020-01-01', date '2020-02-01') overlaps (date '2020-01-15', interval '1' month)
 ----
@@ -528,6 +534,8 @@ select cast('12' as integer) + 1, cast(1 as varchar(5)), cast(null as integer), 
 ----
 13,'1',NULL,1.5
 
+# an invalid cast gives a value, not an exception
+xfail flatql
 statement error
 select cast('abc' as integer)
 ----
@@ -639,6 +647,8 @@ select 'abc'
 ----
 'abc'
 
+# 'abc' 'def' is a value and its alias (SQLite's, on purpose)
+xfail flatql
 query
 select 'abc'
   'def' = 'abcdef'
@@ -856,6 +866,8 @@ select a from t
 2
 
 feature F321
+# no CURRENT_USER or SESSION_USER
+xfail flatql
 query
 select current_user is not null, session_user is not null
 ----
@@ -877,6 +889,8 @@ alter table t add constraint c check (a > 0)
 statement ok
 alter table t drop constraint c
 
+# no ADD PRIMARY KEY in ALTER TABLE
+xfail flatql
 statement ok
 alter table t add primary key (a)
 
@@ -932,6 +946,8 @@ feature F385
 statement ok
 create table t (a int, b int generated always as (a + 1) stored)
 
+# no DROP EXPRESSION
+xfail flatql
 statement ok
 alter table t alter column b drop expression
 
@@ -983,6 +999,8 @@ alter table t drop constraint c
 statement ok
 insert into t values (0)
 
+# ADD CONSTRAINT takes CHECK only: no UNIQUE
+xfail flatql
 statement ok
 alter table t add constraint u unique (a)
 
@@ -996,15 +1014,21 @@ select count(*) from abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi
 0
 
 feature F392
+# no U&"..." identifiers
+xfail flatql
 statement ok
 create table U&"d\0061t" (a int)
 
+# no U&"..." identifiers (the table above was not made)
+xfail flatql
 query
 select count(*) from dat
 ----
 0
 
 feature F393
+# no U&'...' literals or UESCAPE
+xfail flatql
 query
 select U&'d\0061t\+000061', U&'d!0061t' uescape '!'
 ----
@@ -1018,6 +1042,8 @@ select * from (values (1)) as a (x) natural join (values (1)) as b (x) cross joi
 NULL,NULL,3
 
 feature F404
+# no JOIN ... USING (x) AS j
+xfail flatql
 query
 select j.x from (values (1)) as a (x) join (values (1)) as b (x) using (x) as j
 ----
@@ -1055,6 +1081,8 @@ select timestamp '2020-01-01 10:00:00' at time zone interval '+03:00' hour to mi
 ----
 2020-01-01 07:00:00+00
 
+# no SET TIME ZONE
+xfail flatql
 statement ok
 set time zone interval '+02:00' hour to minute
 
@@ -1070,6 +1098,8 @@ select b, c from t
 ----
 'x','y'
 
+# no N'...' literals
+xfail flatql
 query
 select n'abc'
 ----
@@ -1126,6 +1156,8 @@ select a from t
 ----
 1
 
+# no LOCAL TEMPORARY tables
+xfail flatql
 statement ok
 create local temporary table u (a int)
 
@@ -1147,6 +1179,8 @@ select (1 + 2) * 3 between 1 + 1 and (select 100), case when (select 1) = 1 then
 TRUE,'y'
 
 feature F571
+# no IS UNKNOWN
+xfail flatql
 query
 select (1 = 1) is true, (1 = 2) is false, (1 = 2) is not true, (null = 1) is unknown
 ----
@@ -1165,6 +1199,8 @@ select a, b from (values (1, 2), (3, 4)) as v (a, b)
 1,2
 3,4
 
+# no ROW(...) constructor
+xfail flatql
 query
 select row(1, 2) = row(1, 2)
 ----
@@ -1182,6 +1218,8 @@ values (1)
 ----
 1
 
+# no TABLE t
+xfail flatql
 query
 table t
 ----
@@ -1195,26 +1233,38 @@ statement ok
 insert into t values (date '2000-01-01')
 
 feature F690
+# no collation "C"
+xfail flatql
 query
 select 'a' collate "C" < 'B'
 ----
 FALSE
 
+# no UCS_BASIC collation
+xfail flatql
 query
 select 'a' collate ucs_basic < 'b'
 ----
 TRUE
 
 feature F692
+# no UCS_BASIC collation
+xfail flatql
 statement ok
 create domain d as varchar(5) collate ucs_basic
 
+# no UCS_BASIC collation
+xfail flatql
 statement ok
 create table t (a d, b varchar(5) collate ucs_basic)
 
+# no UCS_BASIC collation (the table above was not made)
+xfail flatql
 statement ok
 insert into t values ('a', 'b')
 
+# no UCS_BASIC collation (the table above was not made)
+xfail flatql
 query
 select a < b from t
 ----
@@ -1355,6 +1405,8 @@ insert into v values (5), (5)
 statement ok
 begin
 
+# no SET CONSTRAINTS
+xfail flatql
 statement ok
 set constraints all immediate
 
@@ -1375,6 +1427,8 @@ insert into c values (1, null)
 
 # MATCH PARTIAL, which PostgreSQL does not implement either: by hand.
 skipif postgresql
+# no MATCH PARTIAL
+xfail flatql
 statement ok
 create table c2 (a int, b int, foreign key (a, b) references p match partial)
 
@@ -1382,16 +1436,22 @@ feature F761
 statement ok
 set session characteristics as transaction isolation level read committed
 
+# SET SCHEMA names a database: there is no schema public
+xfail flatql
 statement ok
 set schema 'public'
 
 feature F762
+# no CURRENT_CATALOG
+xfail flatql
 query
 select current_catalog is not null
 ----
 TRUE
 
 feature F763
+# no CURRENT_SCHEMA
+xfail flatql
 query
 select current_schema is not null
 ----

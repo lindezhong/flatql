@@ -17,11 +17,13 @@
 -- spec/standard/*.test (the SQL standard's tests, spec/standard_spec.lua) have their
 -- results from PostgreSQL instead, and two more lines: `feature E021-04` names the
 -- standard's feature of the record and of those after it (each feature's records run on a
--- new database), and `skipif postgresql` marks a record PostgreSQL cannot run, its results
--- written by hand.
+-- new database), `skipif postgresql` marks a record PostgreSQL cannot run, its results
+-- written by hand, and `xfail flatql` one flatql is expected to fail (after a comment saying
+-- what it lacks: spec/standardcheck.lua).
 local M = {}
 
----The records of a test file: { kind, sort, sql, results = { lines }, onlyif, line }, and
+---The records of a test file: { kind, sort, sql, results = { lines }, onlyif, skipif,
+---xfail, feature, reset, line }, and
 ---the file's lines that are not records' (comments), kept by position.
 ---@param text string
 ---@return table[]
@@ -44,6 +46,7 @@ function M.parse(text)
       line:match("^#")
       or line:match("^onlyif ")
       or line:match("^skipif ")
+      or line:match("^xfail ")
       or line:match("^feature ")
       or line == "reset"
     then
@@ -58,6 +61,7 @@ function M.parse(text)
           r.onlyif = db
         end
         r.skipif = r.skipif or p:match("^skipif (%S+)")
+        r.xfail = r.xfail or p:match("^xfail (%S+)")
         r.reset = r.reset or p == "reset"
         r.feature = p:match("^feature (%S+)") or r.feature
       end

@@ -5,6 +5,7 @@
 #
 #   LUA=5.1|jit|5.4   one interpreter (default: all three)
 #   FILE=spec/x.lua   one spec file (then no lint first)
+#   STANDARD_REPORT=1 the SQL standard's report after `make test` in full
 #   TAGS=csv          busted tags of the benchmarks to run
 #   TOPIC=basics      the example/ topic `make example` runs
 #   SLT=deps/slt/test/select1.test   the sqllogictest files `make slt` runs (default all)

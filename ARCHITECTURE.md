@@ -1286,11 +1286,18 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   one notation for both (`spec/standardtest.lua`): values, not types, are compared (a
   number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error record checks
   that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none, feature E171).
-  `spec/standard_spec.lua` runs each feature's records on a new `:memory:` database and
-  holds the table to them: a `yes` feature passes every record and has some (through
-  its subfeatures' if it has any); a `partial` or `no` one with records fails one of
-  them, so that a feature made to work must be marked `yes` in the same change; `host`
-  and `network` ones have none; a feature is `yes` exactly when all its subfeatures are.
+  Each record has an expectation: it passes, or, after a comment saying what flatql
+  lacks and an `xfail flatql` line, it fails. `spec/standard_spec.lua` runs each
+  feature's records on a new `:memory:` database (`spec/standardcheck.lua`) and fails
+  when a record does otherwise (an unmarked one failing: a regression, even in a
+  `partial` feature; a marked one passing: done, remove the mark) and when the table
+  disagrees with the marks: a `yes` feature has no `xfail` record and has records
+  (through its subfeatures' if it has any); a `partial` or `no` one with records has an
+  `xfail` one; `host` and `network` ones have none; a feature is `yes` exactly when all
+  its subfeatures are. Nothing changes the table but a hand: the tests only report.
+  After the specs `make test` prints a report (`scripts/standard_report.lua`): the
+  features by status, the disagreements, and those without records, whose change no
+  test can see (`STANDARD_REPORT=1`: by id, with each `xfail` record and why it fails).
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks
   that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.
@@ -1381,15 +1388,16 @@ example/              runnable SQL examples, one directory per topic (with its d
                       expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; codec/; sql/ (SQL
                       tests, sqltest.lua); standard/ (the SQL standard's tests and
-                      features.tsv, standardtest.lua); exampletest.lua (the examples'
-                      format); fs/;
+                      features.tsv, standardtest.lua, standardcheck.lua); exampletest.lua
+                      (the examples' format); fs/;
                       commit_spec.lua (crashes, concurrency); cli_spec.lua (sessions,
                       golden/cli/); wine/runner.lua (the specs under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
-                      example.lua, slt.lua, md5.lua, test_wine.lua (run by deps' LuaJIT)
+                      example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua
+                      (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
                       sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/
 ```

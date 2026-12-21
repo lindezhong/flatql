@@ -93,6 +93,9 @@ describe("SQL", function()
           db:close()
           db = fresh()
         end
+        if r.xfail then
+          bad[#bad + 1] = where .. ": xfail is for spec/standard only (use skipif flatql)"
+        end
         local kind = r.skipif ~= "flatql" and r.kind -- skipif: the comment says why
         if kind == "ok" then
           local ok, err = db:exec(r.sql)

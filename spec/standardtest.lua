@@ -192,9 +192,9 @@ end
 
 -- The statuses of spec/standard/features.tsv.
 M.STATUSES = {
-  yes = "supported: every record of the feature must pass",
-  partial = "supported in part: at least one of its records fails",
-  no = "not supported: its records, if any, include one that fails",
+  yes = "supported: every record of the feature passes (none is marked xfail)",
+  partial = "supported in part: its records marked xfail fail, the others pass",
+  no = "not supported: its records, if any, include xfail ones (they fail)",
   host = "a host language's (embedded SQL, modules, locators): not for flatql's Lua API",
   network = "connections to servers: out of flatql's scope",
 }
