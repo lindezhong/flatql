@@ -328,6 +328,9 @@ function M.fire(session, list, new, old, alg, unset)
       end
       local trigger, frame, runs, ctes =
         session.trigger, session.trig_frame, session.runs, session.ctes
+      -- (nor a procedure's parameters: routine.lua)
+      local scope = session.routine_body
+      session.routine_body = nil
       -- changes() and last_insert_rowid() as the firing found them, once it ends (vdbe.c
       -- OP_Program, sqlite3VdbeFrameRestore).
       local nch, last = session.n_changes, session.last_rowid
@@ -343,6 +346,7 @@ function M.fire(session, list, new, old, alg, unset)
       local n = active[key] - 1
       active[key] = n > 0 and n or nil
       session.trigger, session.trig_frame, session.runs, session.ctes = trigger, frame, runs, ctes
+      session.routine_body = scope
       session.trig_depth = depth
       session.n_changes, session.last_rowid = nch, last
       if not ok then

@@ -121,6 +121,10 @@ DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
+CREATE [OR REPLACE] PROCEDURE [db.]name ([[IN] [param] type [DEFAULT expr], ...])
+  [characteristic ...] BEGIN ATOMIC stmt; ... END | AS 'text'
+DROP PROCEDURE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
+CALL [db.]name ([expr, ...])
 
 USE database | SET SCHEMA 'database'
 CREATE DATABASE [IF NOT EXISTS] name
@@ -1666,8 +1670,8 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   limit exceeded`). A function not `DETERMINISTIC` is refused in an index's expressions,
   as `random()` is.
 - **Names**: a database has one routine of a name (no overloading): `function f already
-  exists` unless `OR REPLACE`. A built-in function's name is refused (`function abs is
-  built in`). A call names a function of the current database, or of temp; one in a
+  exists` unless `OR REPLACE`. A built-in function's name is refused (`abs is a
+  built-in function`). A call names a function of the current database, or of temp; one in a
   view's query, of the view's database. Calls are not qualified (`db.f(x)`).
 - **DROP FUNCTION** is `RESTRICT` while a view calls it, unless `CASCADE` drops the
   views (`cannot drop function f because other objects depend on it`). The types after
@@ -1677,6 +1681,31 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   called.
 - Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages,
   the information schema's `ROUTINES` and `PARAMETERS` views.
+
+**Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics
+and names (a function and a procedure do not share one), and a body of `INSERT`,
+`UPDATE`, `DELETE`, `MERGE`, queries (their rows dropped) and `CALL`, which PostgreSQL
+does not take in `BEGIN ATOMIC`:
+
+```sql
+CREATE PROCEDURE close_order (order_id integer, note text DEFAULT 'closed')
+  BEGIN ATOMIC
+    UPDATE orders SET closed = CURRENT_TIMESTAMP WHERE id = order_id;
+    INSERT INTO order_log VALUES (order_id, note);
+  END;
+CALL close_order(7);
+```
+
+- `CALL` is one statement: its arguments are computed first (a procedure's `CALL` reads
+  its parameters), then the body's statements in order; one failing undoes them all.
+  Calls go 1000 deep, as functions do.
+- No `RETURNS`, no `RETURN`, no `RETURNS NULL ON NULL INPUT`, no transaction statements
+  in the body (`COMMIT is not allowed in a procedure's body`). Its statements are planned
+  when they run, so a table they name need not be there before.
+- A function is not called with `CALL` (`f is not a procedure: call it in an
+  expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
+  `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.
+- `OUT` and `INOUT` parameters, and so `CALL`'s result row, are `UNSUPPORTED`.
 
 ### Foreign data (SQL/MED)
 

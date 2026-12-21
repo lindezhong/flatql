@@ -586,6 +586,46 @@ select plus1(1)
 ----
 42883
 
+feature T321-02
+statement ok
+create table t (id integer primary key, a integer)
+
+statement ok
+create table log (msg varchar(20))
+
+statement ok
+create procedure add_row (x integer, y integer default 0) begin atomic insert into log values ('add'); insert into t values (x, y); end
+
+statement ok
+call add_row(1, 10)
+
+statement ok
+call add_row(2)
+
+query
+select id, a from t order by id
+----
+1,10
+2,0
+
+statement error
+call add_row(1, 5)
+----
+23505
+
+query
+select count(*) from log
+----
+2
+
+statement ok
+drop procedure add_row
+
+statement error
+call add_row(3)
+----
+42883
+
 feature T321-03
 statement ok
 create function twice (x integer, y integer default 1) returns integer return (x + x) * y
@@ -599,6 +639,42 @@ statement error
 select twice()
 ----
 42883
+
+feature T321-04
+statement ok
+create table t (a integer)
+
+statement ok
+create procedure put (x integer) begin atomic insert into t values (x); insert into t values (x + 1); end
+
+statement ok
+call put(1)
+
+query
+select a from t order by a
+----
+1
+2
+
+# CALL in a procedure's body, which PostgreSQL does not take in BEGIN ATOMIC
+skipif postgresql
+statement ok
+create procedure put_twice (x integer) begin atomic call put(x); call put(x * 10); end
+
+skipif postgresql
+statement ok
+call put_twice(3)
+
+skipif postgresql
+query
+select a from t order by a
+----
+1
+2
+3
+4
+30
+31
 
 feature T321-05
 statement ok

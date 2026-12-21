@@ -476,11 +476,11 @@ T281	SELECT privilege with column granularity	no	no privileges
 T285	Enhanced derived column names	yes	
 T301	Functional dependencies	yes	
 T312	OVERLAY function	yes	
-T321	Basic SQL-invoked routines	partial	functions (T321-01, 03, 05); no procedures, no ROUTINES or PARAMETERS views
+T321	Basic SQL-invoked routines	partial	no ROUTINES or PARAMETERS views (flatql.routines instead)
 T321-01	User-defined functions with no overloading	yes	
-T321-02	User-defined stored procedures with no overloading	no	no procedures
+T321-02	User-defined stored procedures with no overloading	yes	
 T321-03	Function invocation	yes	
-T321-04	CALL statement	no	no procedures
+T321-04	CALL statement	yes	
 T321-05	RETURN statement	yes	
 T321-06	ROUTINES view	no	flatql.routines, not INFORMATION_SCHEMA
 T321-07	PARAMETERS view	no	flatql.routines, not INFORMATION_SCHEMA

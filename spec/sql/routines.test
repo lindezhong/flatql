@@ -170,7 +170,7 @@ onlyif flatql
 statement error
 create function abs (x int) returns int return x
 ----
-function abs is built in
+abs is a built-in function
 
 onlyif flatql
 query
@@ -348,3 +348,134 @@ statement error
 select inc(1)
 ----
 no such function: inc
+
+# Procedures (the standard's, PostgreSQL's CREATE PROCEDURE and CALL): a BEGIN ATOMIC
+# body of writes, queries (their rows dropped) and CALL, run as one statement.
+
+onlyif flatql
+statement ok
+create table pt (id int primary key, a int)
+
+onlyif flatql
+statement ok
+create table plog (msg text)
+
+onlyif flatql
+statement ok
+create procedure put (x int, y int default 0) begin atomic insert into plog values ('put ' || x); insert into pt values (x, y); end
+
+onlyif flatql
+statement ok
+call put(1, 10)
+
+onlyif flatql
+statement ok
+call put(2)
+
+# one statement: a failure undoes the body's earlier writes
+onlyif flatql
+statement error
+call put(1, 5)
+----
+UNIQUE constraint failed: pt.id
+
+onlyif flatql
+query
+select (select count(*) from plog), (select group_concat(id || ':' || a, ' ') from pt)
+----
+2,'1:10 2:0'
+
+# a parameter read in a statement's WHERE, a CALL in a body, an argument of an expression
+onlyif flatql
+statement ok
+create procedure bump (d int) begin atomic update pt set a = a + d where a >= d; call put(100 + d, d * 2); end
+
+onlyif flatql
+statement ok
+call bump(5)
+
+onlyif flatql
+query
+select id, a from pt order by id
+----
+1,15
+2,0
+105,10
+
+onlyif flatql
+statement ok
+create procedure quiet () begin atomic select count(*) from pt; end
+
+onlyif flatql
+statement ok
+call quiet()
+
+onlyif flatql
+query
+select name, kind, returns, data_access from flatql.routines where kind = 'procedure' order by name
+----
+'bump','procedure',NULL,'MODIFIES SQL DATA'
+'put','procedure',NULL,'MODIFIES SQL DATA'
+'quiet','procedure',NULL,'MODIFIES SQL DATA'
+
+onlyif flatql
+statement error
+select put(1)
+----
+put is a procedure: run it with CALL
+
+onlyif flatql
+statement error
+call plus(1)
+----
+plus is not a procedure: call it in an expression
+
+onlyif flatql
+statement error
+call nosuch()
+----
+procedure nosuch does not exist
+
+onlyif flatql
+statement error
+call put()
+----
+wrong number of arguments to procedure put()
+
+onlyif flatql
+statement error
+create procedure bad () begin atomic commit; end
+----
+COMMIT is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure bad () returns int begin atomic select 1; end
+----
+procedures cannot have a RETURNS clause
+
+onlyif flatql
+statement error
+create procedure bad () return 1
+----
+RETURN is not allowed in a procedure
+
+onlyif flatql
+statement error
+drop function put
+----
+put is not a function
+
+onlyif flatql
+statement ok
+drop procedure put
+
+onlyif flatql
+statement error
+call bump(1)
+----
+procedure put does not exist
+
+onlyif flatql
+statement ok
+drop procedure if exists bump, quiet, nosuch

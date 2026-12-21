@@ -80,9 +80,25 @@ local function params_json(params)
   return "[" .. table.concat(out, ", ") .. "]"
 end
 
+-- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
+-- rows dropped), CALL.
+local IN_PROCEDURE =
+  { insert = true, update = true, delete = true, merge = true, select = true, call = true }
+
 -- What a function's body may have: queries and RETURN, the last giving the result.
 local function check_body(s)
   local body = s.body
+  if s.routine == "procedure" then
+    for _, st in ipairs(body) do
+      if not IN_PROCEDURE[st.kind] then
+        E.raise("ERROR", "%s is not allowed in a procedure's body", st.kind:gsub("_", " "):upper())
+      end
+    end
+    if s.null_call == false then
+      E.raise("ERROR", "invalid attribute in procedure definition: RETURNS NULL ON NULL INPUT")
+    end
+    return
+  end
   for k, st in ipairs(body) do
     local kind = st.kind
     if kind == "return" then
@@ -109,14 +125,11 @@ local entry_of -- below
 ---@param s table
 ---@param schema string
 function M.create(session, s, schema)
-  if s.routine == "procedure" then
-    E.raise("UNSUPPORTED", "CREATE PROCEDURE is not supported")
-  end
   local dbs = session.dbs
   local d, sc = dbs:unit_of(schema)
   local ln = lower(s.name)
   if SPECIAL[ln] or session.realm:has_function(ln) or require("flatql.window").BUILTIN[ln] then
-    E.raise("ERROR", "function %s is built in", s.name)
+    E.raise("ERROR", "%s is a built-in function", s.name)
   end
   check_body(s)
   local row = {
@@ -127,7 +140,7 @@ function M.create(session, s, schema)
     s.returns or NULL,
     s.deterministic == true,
     s.null_call ~= false,
-    s.data_access or "CONTAINS SQL",
+    s.data_access or (s.routine == "procedure" and "MODIFIES SQL DATA" or "CONTAINS SQL"),
     s.routine_sql,
   }
   local old = row_in(d, sc, s.name)
@@ -249,20 +262,14 @@ function entry_of(session, r)
     home = r.schema,
   }
   entries[row] = entry
-  if entry.procedure then
-    return entry
-  end
-  local planner = require("flatql.planner")
   local names = {}
   for k, p in ipairs(s.params) do
     if p.name then
       names[lower(p.name)] = k
     end
   end
-  local root = planner.context(session, nil, function()
-    return NULL -- (the parser made a body's $n its parameters)
-  end)
-  root.routine = {
+  -- How the planner reads its parameters (planner routine_param): the innermost frame.
+  entry.scope = {
     names = names,
     fname = lower(row[2]),
     ref = function(k)
@@ -274,6 +281,14 @@ function entry_of(session, r)
       }
     end,
   }
+  if entry.procedure then
+    return entry -- its statements are planned as they run (M.run)
+  end
+  local planner = require("flatql.planner")
+  local root = planner.context(session, nil, function()
+    return NULL -- (the parser made a body's $n its parameters)
+  end)
+  root.routine = entry.scope
   -- The body sees none of the caller's: WITH clauses, a trigger's NEW / OLD, ALTER's
   -- notes of names (its text is not the caller's).
   local ctes, trigger, renaming, body = session.ctes, session.trigger, session.renaming, nil
@@ -325,7 +340,7 @@ function M.call(e, cx, r, compile)
   local entry = entry_of(session, r)
   local name = e.name
   if entry.procedure then
-    E.raise("ERROR", "%s is a procedure: call it with CALL", name)
+    E.raise("ERROR", "%s is a procedure: run it with CALL", name)
   elseif e.star or e.distinct or e.filter or e.order_by or e.over then
     E.raise("ERROR", "%s is not an aggregate or window function", name)
   end
@@ -376,6 +391,63 @@ function M.call(e, cx, r, compile)
     coll = shape.coll,
     xtype = shape.xtype,
   }
+end
+
+---CALL (parser call): the procedure's statements run in order with its arguments, each by
+---exec(statement) (the executor's), as one statement: one that fails undoes them all.
+---@param session table
+---@param s table
+---@param param function the CALL's parameters
+---@param exec fun(st: table)
+---@return integer
+function M.run(session, s, param, exec)
+  local dbs = session.dbs
+  local r
+  if s.schema then
+    local schema = dbs:need_database(s.schema)
+    local d, sc = dbs:unit_of(schema)
+    local row = row_in(d, sc, s.name)
+    r = row and { schema = schema, d = d, sc = sc, row = row }
+  else
+    r = M.find(session, s.name)
+  end
+  if not r then
+    E.raise("ERROR", "procedure %s does not exist", s.name)
+  end
+  local entry = entry_of(session, r)
+  if not entry.procedure then
+    E.raise("ERROR", "%s is not a procedure: call it in an expression", s.name)
+  end
+  local params, n = entry.params, #s.args
+  if n < entry.nreq or n > #params then
+    E.raise("ERROR", "wrong number of arguments to procedure %s()", s.name)
+  end
+  -- Its arguments, computed where the CALL is (a procedure's: its parameters readable).
+  local planner = require("flatql.planner")
+  local vals = {}
+  for k, p in ipairs(params) do
+    local cx = planner.context(session, nil, k <= n and param or function()
+      return NULL
+    end)
+    local e = k <= n and s.args[k] or p.default
+    vals[k] = planner.compile({ kind = "cast", expr = e, type = p.type }, cx).f(nil)
+  end
+  local st = frames(session)
+  local depth = #st
+  if depth >= M.MAX_DEPTH then
+    E.raise("ERROR", "stack depth limit exceeded")
+  end
+  -- (An error leaves the frame and the scope: the statement fails, and the next starts
+  -- without them: executor M.run.)
+  st[depth + 1] = vals
+  local scope = session.routine_body
+  session.routine_body = entry.scope
+  for _, x in ipairs(entry.s.body) do
+    exec(x)
+  end
+  session.routine_body = scope
+  st[depth + 1] = nil
+  return 0
 end
 
 return M

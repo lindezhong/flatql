@@ -44,6 +44,7 @@
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
 --     atomic?, text_body?, routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
+--   { kind = "call", schema?, name, args }
 --   { kind = "use", name }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
@@ -4752,6 +4753,15 @@ function M.parse(sql, file)
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2
       return transaction_modes({ kind = "begin" })
+    elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
+      -- CALL name ([expr, ...]) (the standard's <call statement>, T321-04)
+      i = i + 1
+      local s = { kind = "call", line = t.line, col = t.col }
+      s.schema, s.name = qualified()
+      expect_op("(")
+      s.args = expr_list(")")
+      expect_op(")")
+      return s
     elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
       -- TRUNCATE [TABLE] [ONLY] t [*], ... [RESTART | CONTINUE IDENTITY] [CASCADE |
       -- RESTRICT] (PostgreSQL gram.y TruncateStmt).
@@ -5815,6 +5825,12 @@ function M.dump(s)
         add("%s", M.dump_inline(st))
       end
     end
+  elseif k == "call" then
+    local as = {}
+    for j, a in ipairs(s.args) do
+      as[j] = dump_expr(a)
+    end
+    lines[1] = ("(call %s %s"):format(q(s.schema, s.name), table.concat(as, " "))
   elseif k == "drop_routine" then
     local ns = {}
     for j, x in ipairs(s.names) do

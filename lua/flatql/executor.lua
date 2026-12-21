@@ -4239,6 +4239,7 @@ local WRITES = {
   drop_schema = true,
   create_routine = true,
   drop_routine = true,
+  call = true,
   create_extension = true,
   drop_extension = true,
   alter_extension = true,
@@ -4445,6 +4446,15 @@ function dispatch(session, s, param, cache, autocommit)
     return { changes = require("flatql.routine").create(session, s, schema) }
   elseif k == "drop_routine" then
     return { changes = require("flatql.routine").drop(session, s) }
+  elseif k == "call" then
+    local null = function()
+      return T.NULL
+    end
+    return {
+      changes = require("flatql.routine").run(session, s, param, function(st)
+        dispatch(session, st, null, nil, autocommit)
+      end),
+    }
   elseif k == "create_schema" then
     return { changes = run_create_schema(session, s, param, autocommit) }
   elseif k == "drop_schema" then
@@ -4500,7 +4510,8 @@ function M.run(session, s, param, cache)
     session.pinned = nil
   end
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
-  session.routine_frames = nil -- calls an error left (routine.lua frames)
+  -- calls an error left (routine.lua frames), and a procedure's parameters
+  session.routine_frames, session.routine_body = nil, nil
   local runs = session.runs -- a number, unless a statement failed in a run of its own
   session.runs = (type(runs) == "number" and runs or 0) + 1
   local k = s.kind
