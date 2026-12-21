@@ -4209,6 +4209,12 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         if session.renaming then
           session.renaming.table(f, schema, def)
         end
+        local mv = def.matview
+        if mv and not mv.populated and not (session.renaming or session.eqp or session.no_scan) then
+          -- execUtils.c:784 (ExecCheckRelationsScannable): it has rows once REFRESH gives
+          -- them; a query only planned (EXPLAIN, a text checked by ALTER) is not refused.
+          E.raise("ERROR", 'materialized view "%s" has not been populated', def.name)
+        end
         if def.foreign and not f.columns then
           -- A foreign table: its rows scanned when the query runs (foreign_scans), into a
           -- store of this scope's own (a statement writing it has the table's).

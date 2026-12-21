@@ -22,6 +22,12 @@ CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
 DROP VIEW [IF EXISTS] [db.]name
 
+CREATE MATERIALIZED VIEW [IF NOT EXISTS] [db.]name [(columns)] [USING format] [WITH (...)]
+  AS SELECT ... [WITH [NO] DATA]
+REFRESH MATERIALIZED VIEW [CONCURRENTLY] [db.]name [WITH [NO] DATA]
+ALTER MATERIALIZED VIEW [IF EXISTS] [db.]name RENAME [COLUMN] column TO new | RENAME TO new
+DROP MATERIALIZED VIEW [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+
 CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER]
   INSERT | DELETE | UPDATE [OF columns] ON table [FOR EACH ROW] [WHEN expr]
   BEGIN statement; ... END
@@ -83,7 +89,8 @@ VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
 
 TRUNCATE [TABLE] [ONLY] [db.]table [*], ... [RESTART IDENTITY | CONTINUE IDENTITY]
   [CASCADE | RESTRICT]
-COMMENT ON TABLE | VIEW | FOREIGN TABLE | INDEX | SEQUENCE | DOMAIN [db.]name IS 'text' | NULL
+COMMENT ON TABLE | VIEW | MATERIALIZED VIEW | FOREIGN TABLE | INDEX | SEQUENCE | DOMAIN [db.]name
+  IS 'text' | NULL
 COMMENT ON COLUMN [db.]table.column IS 'text' | NULL
 COMMENT ON TRIGGER [db.]name ON [db.]table IS 'text' | NULL
 COMMENT ON SERVER | FOREIGN DATA WRAPPER name IS 'text' | NULL
@@ -267,6 +274,49 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
 - Unqualified names in a view are tables of the view's own database, whatever `USE` made
   current; a view may not name tables of another one (`view v cannot reference objects
   in database sales`) unless it is `TEMP`, or the `flatql` database.
+
+### Materialized views
+
+```sql
+CREATE MATERIALIZED VIEW totals (customer, n) AS
+  SELECT customer_id, count(*) FROM orders GROUP BY 1;
+SELECT * FROM totals;                    -- the rows as they were made
+REFRESH MATERIALIZED VIEW totals;        -- made again from orders
+CREATE MATERIALIZED VIEW later AS SELECT * FROM orders WITH NO DATA;
+SELECT * FROM later;  -- materialized view "later" has not been populated
+```
+
+PostgreSQL's (`createas.c`, `matview.c`): a table its query fills. Its rows are a data
+file of its database, as a table's (`totals.json`; `USING` and `WITH (...)` as in `CREATE
+TABLE`); [`flatql.tables`](metadata.md#stored-flatql) records it as `type` `matview`, `sql`
+its `CREATE MATERIALIZED VIEW` (its columns named), and `populated`.
+
+- Its columns are the query's, named as `CREATE TABLE ... AS` names them, or by the list
+  given (the first ones; more names than columns: `too many column names were
+  specified`).
+- Only `REFRESH` writes it: `INSERT`, `UPDATE`, `DELETE` are `cannot change materialized
+  view "m"`; `TRUNCATE` is `"m" is not a table`, `MERGE` refused; it has no triggers
+  (`relation "m" cannot have triggers`) and is no foreign key's parent (`foreign key
+  mismatch`).
+- `REFRESH` runs the query again and replaces the rows, in the transaction (`ROLLBACK`
+  gives the old ones back), through `INSERT`'s path: a unique index on it fails the
+  `REFRESH` on a duplicate. `CONCURRENTLY` takes PostgreSQL's checks (it needs a unique
+  index of columns without `WHERE`, rows already, and no `WITH NO DATA`) and replaces the
+  rows the same way: no other handle sees them before the commit anyway.
+- `WITH NO DATA` (at `CREATE` or `REFRESH`) leaves it empty and unreadable until a
+  `REFRESH`: a query that reads it fails when it runs (`materialized view "m" has not been
+  populated`); one only planned (`EXPLAIN QUERY PLAN`, a view of it, a text `ALTER`
+  checks) does not.
+- Indexes on it are allowed, `COMMENT ON MATERIALIZED VIEW` too. `ALTER MATERIALIZED VIEW`
+  renames it or a column (its text follows, and so do the views and triggers that name
+  it); `ALTER TABLE`'s other actions are `ALTER action ADD COLUMN cannot be performed on
+  relation "m"`.
+- Its query is planned at `CREATE` and its tables found then, as `CREATE TABLE ... AS`'s;
+  renaming them rewrites its text as a view's. It reads its own database (and `flatql`),
+  as a view does; it is never `TEMP` (`materialized views must not use temporary
+  objects`) and has no parameters. The kind named is checked: `"t" is not a materialized
+  view`, `"m" is not a table; use DROP MATERIALIZED VIEW to remove a materialized view`.
+  `CASCADE` drops nothing more: no view depends on it in flatql's catalog.
 
 ### Generated columns
 
@@ -1200,9 +1250,10 @@ SELECT obj_description('orders'), col_description('orders', 'total');
 -- one row per order | in cents
 ```
 
-PostgreSQL's (`comment.c`): a comment on a table, a view, a foreign table, a column (of
-any of them), an index, a trigger, a [sequence](#sequences), a [domain](#domains), a
-server or a foreign-data wrapper. They are kept in
+PostgreSQL's (`comment.c`): a comment on a table, a view, a [materialized
+view](#materialized-views), a foreign table, a column (of any of them), an index, a
+trigger, a [sequence](#sequences), a [domain](#domains), a server or a foreign-data
+wrapper. They are kept in
 [`flatql.comments`](metadata.md#stored-flatql), and read there or with `obj_description`
 and `col_description` ([Functions](functions.md#catalog-functions)).
 
@@ -1213,9 +1264,10 @@ and `col_description` ([Functions](functions.md#catalog-functions)).
   A view's column is known by its name: after a `RENAME COLUMN` of its table changes that
   name, the comment no longer applies.
 - The kind named must be the object's: `"v" is not a table`, `"t" is not a view`, `"t" is
-  not a foreign table`. A trigger is named with its table, as in PostgreSQL: `trigger "tr"
-  for table "t" does not exist`. Not found: `no such table: t`, `no such index: i`,
-  `column "c" of relation "t" does not exist`, `server "s" does not exist`.
+  not a materialized view`, `"t" is not a foreign table`. A trigger is named with its
+  table, as in PostgreSQL: `trigger "tr" for table "t" does not exist`. Not found: `no
+  such table: t`, `no such index: i`, `column "c" of relation "t" does not exist`,
+  `server "s" does not exist`.
 - Of PostgreSQL's other objects, those flatql has not (a schema, a function, a type that
   is no domain, a constraint...) are a syntax error.
 

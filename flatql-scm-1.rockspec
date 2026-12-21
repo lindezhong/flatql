@@ -214,6 +214,7 @@ build = {
     ["flatql.jsonvalue"] = "lua/flatql/jsonvalue.lua",
     ["flatql.lexer"] = "lua/flatql/lexer.lua",
     ["flatql.mathfn"] = "lua/flatql/mathfn.lua",
+    ["flatql.matview"] = "lua/flatql/matview.lua",
     ["flatql.med"] = "lua/flatql/med.lua",
     ["flatql.meta"] = "lua/flatql/meta.lua",
     ["flatql.parser"] = "lua/flatql/parser.lua",

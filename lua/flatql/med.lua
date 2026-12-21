@@ -765,7 +765,7 @@ function M.rename_server(session, d, old, new)
   session.journal:push(d.catalog:update(function(t, row)
     if t == "tables" and row[3] == "foreign" and lower(tostring(row[8])) == lower(old) then
       local r = {}
-      for i = 1, 9 do
+      for i = 1, #catalog.SYSTEM.tables do
         r[i] = row[i] == nil and NULL or row[i]
       end
       r[8] = new
@@ -824,7 +824,7 @@ function M.alter_options(session, d, sc, def, s)
     end
     if not cid and t == "tables" and row[3] == "foreign" then
       local r = {}
-      for i = 1, 9 do
+      for i = 1, #catalog.SYSTEM.tables do
         r[i] = row[i] == nil and NULL or row[i]
       end
       r[9] = text
@@ -1287,8 +1287,8 @@ function M.drop_tables(session, s)
         "ERROR",
         '"%s" is not a foreign table; use DROP %s to remove a %s',
         def.name,
-        def.view and "VIEW" or "TABLE",
-        def.view and "view" or "table"
+        def.view and "VIEW" or def.matview and "MATERIALIZED VIEW" or "TABLE",
+        def.view and "view" or def.matview and "materialized view" or "table"
       )
     else
       if dbs:readonly_schema(schema) then

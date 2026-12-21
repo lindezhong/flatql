@@ -76,7 +76,7 @@ that names only it: `.tab` is `.tables`.
 |---|---|
 | `.databases` | the databases, their paths, `r/w` or `r/o`, the current one |
 | `.tables ?PATTERN?` | the tables, views and foreign tables (of the current database by name, others qualified), `LIKE PATTERN` |
-| `.schema ?PATTERN?` | the `CREATE TABLE` of each table (`CREATE FOREIGN TABLE ... SERVER s` of a [foreign table](sql.md#foreign-tables)), then its indexes and triggers; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
+| `.schema ?PATTERN?` | the `CREATE TABLE` of each table (`CREATE FOREIGN TABLE ... SERVER s` of a [foreign table](sql.md#foreign-tables), `CREATE MATERIALIZED VIEW` of a [materialized view](sql.md#materialized-views)), then its indexes and triggers; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
 | `.use NAME` | make NAME the current database (as `USE NAME`) |
 | `.open ?--readonly? PATH` | close this database and open PATH |
 | `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed); not foreign tables (a note says so), whose rows are their servers', nor wrappers and servers |

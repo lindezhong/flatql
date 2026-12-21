@@ -67,7 +67,7 @@ local function parent_key(cdef, pdef, fk)
   local function mismatch()
     E.raise("ERROR", 'foreign key mismatch - "%s" referencing "%s"', cdef.name, pdef.name)
   end
-  if pdef.view then
+  if pdef.view or pdef.matview then
     mismatch()
   end
   local n = #fk.names

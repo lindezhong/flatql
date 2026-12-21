@@ -369,11 +369,23 @@ function M.validate(self, sql)
       if type(row[8]) ~= "string" then
         fail("tables", row, "the foreign table %s needs its server", row[2])
       end
+    elseif row[3] == "matview" then
+      local ok, s = pcall(parser.parse, tostring(row[6]))
+      if not ok or #s ~= 1 or s[1].kind ~= "create_matview" then
+        fail(
+          "tables",
+          row,
+          "the materialized view %s is not CREATE MATERIALIZED VIEW ... AS SELECT ...",
+          row[2]
+        )
+      elseif type(row[10]) ~= "boolean" then
+        fail("tables", row, "the materialized view %s needs populated: true or false", row[2])
+      end
     elseif row[3] ~= "table" then
       fail(
         "tables",
         row,
-        "the type of %s is %s: table, view, trigger or foreign",
+        "the type of %s is %s: table, view, trigger, foreign or matview",
         row[2],
         tostring(row[3])
       )
@@ -665,6 +677,7 @@ function M.validate(self, sql)
   local OBJTYPES = {
     table = "own",
     view = "own",
+    ["materialized view"] = "own",
     ["foreign table"] = "own",
     sequence = "own",
     domain = "own",

@@ -1,0 +1,459 @@
+# Materialized views (PostgreSQL's CREATE MATERIALIZED VIEW: createas.c, matview.c, and its
+# regression test matview.sql): written by hand, so every record is flatql's.
+
+# A table its query fills: its rows stay as they were until REFRESH.
+
+onlyif flatql
+statement ok
+create table t (k integer primary key, type text, amt numeric)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'x', 2), (2, 'x', 3), (3, 'y', 5), (4, 'z', 11)
+
+onlyif flatql
+statement ok
+create materialized view tm as select type, sum(amt) as totamt from t group by type
+
+onlyif flatql
+query rowsort
+select * from tm
+----
+'x',5
+'y',5
+'z',11
+
+onlyif flatql
+statement ok
+insert into t values (6, 'z', 13)
+
+onlyif flatql
+query rowsort
+select * from tm where type = 'z'
+----
+'z',11
+
+onlyif flatql
+statement ok
+refresh materialized view tm
+
+onlyif flatql
+query rowsort
+select * from tm where type = 'z'
+----
+'z',24
+
+onlyif flatql
+query rowsort
+select type, sql, populated from flatql.tables where name = 'tm'
+----
+'matview','CREATE MATERIALIZED VIEW tm (type, totamt) AS select type, sum(amt) as totamt from t group by type',true
+
+onlyif flatql
+query rowsort
+select type, ncol from flatql.table_list where name = 'tm'
+----
+'matview',2
+
+# Its columns named, all or the first ones.
+
+onlyif flatql
+statement ok
+create materialized view tn (kind) as select type, amt from t where k < 3
+
+onlyif flatql
+query rowsort
+select * from tn
+----
+'x',2
+'x',3
+
+onlyif flatql
+statement error
+create materialized view tx (a, b, c) as select 1, 2
+----
+too many column names were specified
+
+onlyif flatql
+statement error
+create materialized view tx (a, a) as select 1, 2
+----
+column "a" specified more than once
+
+onlyif flatql
+statement error
+create materialized view tm as select 1
+----
+relation "tm" already exists
+
+onlyif flatql
+statement ok
+create materialized view if not exists tm as select 1
+
+onlyif flatql
+query rowsort
+select count(*) from tm
+----
+3
+
+# Only REFRESH writes it.
+
+onlyif flatql
+statement error
+insert into tm values ('w', 1)
+----
+cannot change materialized view "tm"
+
+onlyif flatql
+statement error
+update tm set totamt = 0
+----
+cannot change materialized view "tm"
+
+onlyif flatql
+statement error
+delete from tm
+----
+cannot change materialized view "tm"
+
+onlyif flatql
+statement error
+truncate tm
+----
+"tm" is not a table
+
+onlyif flatql
+statement error
+merge into tm using t on tm.type = t.type when matched then delete
+----
+cannot execute MERGE on relation "tm"
+
+onlyif flatql
+statement error
+create trigger tr after insert on tm begin select 1; end
+----
+relation "tm" cannot have triggers
+
+onlyif flatql
+statement error
+alter table tm add column c integer
+----
+ALTER action ADD COLUMN cannot be performed on relation "tm"
+
+onlyif flatql
+statement error
+alter table tm drop column totamt
+----
+ALTER action DROP COLUMN cannot be performed on relation "tm"
+
+# WITH NO DATA: no rows, and not readable until REFRESH fills it.
+
+onlyif flatql
+statement ok
+create materialized view tz as select type, count(*) as n from t group by type with no data
+
+onlyif flatql
+statement error
+select * from tz
+----
+materialized view "tz" has not been populated
+
+onlyif flatql
+query rowsort
+select populated from flatql.tables where name = 'tz'
+----
+false
+
+# A view of it may be made, a query of it planned (EXPLAIN), not run.
+
+onlyif flatql
+statement ok
+create view tzv as select * from tz
+
+onlyif flatql
+statement error
+select * from tzv
+----
+materialized view "tz" has not been populated
+
+onlyif flatql
+query rowsort
+explain query plan select * from tz
+----
+1,0,0,'SCAN tz'
+
+onlyif flatql
+statement error
+refresh materialized view concurrently tz
+----
+CONCURRENTLY cannot be used when the materialized view is not populated
+
+onlyif flatql
+statement ok
+refresh materialized view tz
+
+onlyif flatql
+query rowsort
+select * from tzv
+----
+'x',2
+'y',1
+'z',2
+
+onlyif flatql
+statement ok
+refresh materialized view tz with no data
+
+onlyif flatql
+statement error
+select * from tz
+----
+materialized view "tz" has not been populated
+
+onlyif flatql
+statement ok
+refresh materialized view tz with data
+
+onlyif flatql
+query rowsort
+select count(*) from tz
+----
+3
+
+# REFRESH is undone by ROLLBACK.
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+delete from t where type = 'z'
+
+onlyif flatql
+statement ok
+refresh materialized view tm
+
+onlyif flatql
+query rowsort
+select count(*) from tm
+----
+2
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query rowsort
+select * from tm where type = 'z'
+----
+'z',24
+
+# Indexes: a unique one is checked by REFRESH, and lets CONCURRENTLY run.
+
+onlyif flatql
+statement error
+refresh materialized view concurrently tm
+----
+cannot refresh materialized view "main.tm" concurrently
+
+onlyif flatql
+statement ok
+create unique index tm_type on tm (type)
+
+onlyif flatql
+statement ok
+refresh materialized view concurrently tm
+
+onlyif flatql
+statement error
+refresh materialized view concurrently tm with no data
+----
+REFRESH options CONCURRENTLY and WITH NO DATA cannot be used together
+
+onlyif flatql
+statement ok
+create materialized view td as select type from t where amt < 3
+
+onlyif flatql
+statement ok
+create unique index td_type on td (type)
+
+onlyif flatql
+statement ok
+insert into t values (7, 'x', 1)
+
+onlyif flatql
+statement error
+refresh materialized view td
+----
+UNIQUE constraint failed: td.type
+
+onlyif flatql
+query rowsort
+select * from td
+----
+'x'
+
+onlyif flatql
+statement ok
+delete from t where k = 7
+
+# Its kind is checked.
+
+onlyif flatql
+statement error
+refresh materialized view t
+----
+"t" is not a materialized view
+
+onlyif flatql
+statement error
+drop table tm
+----
+"tm" is not a table; use DROP MATERIALIZED VIEW to remove a materialized view
+
+onlyif flatql
+statement error
+drop view tm
+----
+"tm" is not a view; use DROP MATERIALIZED VIEW to remove a materialized view
+
+onlyif flatql
+statement error
+drop materialized view t
+----
+"t" is not a materialized view
+
+onlyif flatql
+statement error
+drop materialized view nope
+----
+materialized view "nope" does not exist
+
+onlyif flatql
+statement ok
+drop materialized view if exists nope
+
+onlyif flatql
+statement error
+alter materialized view t rename to u
+----
+"t" is not a materialized view
+
+onlyif flatql
+statement ok
+alter materialized view if exists nope rename to u
+
+# A foreign key may not name it as its parent (as a view).
+
+onlyif flatql
+statement ok
+create table c (x text references tm (type))
+
+onlyif flatql
+statement error
+insert into c values ('x')
+----
+foreign key mismatch - "c" referencing "tm"
+
+onlyif flatql
+statement ok
+drop table c
+
+# RENAME: its text follows; so do the texts that read it.
+
+onlyif flatql
+statement ok
+alter materialized view tz rename column n to cnt
+
+onlyif flatql
+statement ok
+alter materialized view tz rename to tc
+
+onlyif flatql
+query rowsort
+select sql from flatql.tables where name in ('tc', 'tzv')
+----
+'CREATE MATERIALIZED VIEW tc (type, cnt) AS select type, count(*) as n from t group by type'
+'CREATE VIEW tzv AS select * from tc'
+
+onlyif flatql
+query rowsort
+select cnt from tc where type = 'x'
+----
+2
+
+onlyif flatql
+statement ok
+alter table t rename column type to kind
+
+onlyif flatql
+query rowsort
+select sql from flatql.tables where name = 'tc'
+----
+'CREATE MATERIALIZED VIEW tc (type, cnt) AS select kind, count(*) as n from t group by kind'
+
+onlyif flatql
+statement ok
+refresh materialized view tc
+
+# Its query reads its own database, no parameter.
+
+onlyif flatql
+statement error
+create materialized view tp as select ?
+----
+materialized views may not be defined using bound parameters
+
+onlyif flatql
+statement error
+create materialized view temp.tq as select 1
+----
+materialized views must not use temporary objects
+
+onlyif flatql
+statement ok
+create temp table tt (a integer)
+
+onlyif flatql
+statement error
+create materialized view tq as select * from temp.tt
+----
+materialized view tq cannot reference objects in database temp
+
+# COMMENT ON MATERIALIZED VIEW.
+
+onlyif flatql
+statement ok
+comment on materialized view tc is 'counts'
+
+onlyif flatql
+query rowsort
+select obj_description('tc', 'pg_class')
+----
+'counts'
+
+onlyif flatql
+statement error
+comment on materialized view t is 'x'
+----
+"t" is not a materialized view
+
+onlyif flatql
+statement error
+comment on table tc is 'x'
+----
+"tc" is not a table
+
+onlyif flatql
+statement ok
+drop materialized view tm, tc
+
+onlyif flatql
+query rowsort
+select name from flatql.tables where type = 'matview'
+----
+'td'
+'tn'

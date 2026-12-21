@@ -144,8 +144,9 @@ local function texts(d, sc)
     end
   end
   for _, r in ipairs(cat.rows.tables) do
-    if r[3] == "view" or r[3] == "trigger" then
-      add("tables", r, 6, true, r[3] .. " " .. r[2])
+    if r[3] == "view" or r[3] == "trigger" or r[3] == "matview" then
+      local what = r[3] == "matview" and "materialized view" or r[3]
+      add("tables", r, 6, true, what .. " " .. r[2])
     end
   end
   for _, r in ipairs(cat.rows.columns) do

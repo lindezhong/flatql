@@ -17,13 +17,17 @@ M.SYSTEM = {
   tables = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
-    { "type", "TEXT" }, -- table / view / trigger / foreign (a foreign table: SQL/MED)
+    -- table / view / trigger / foreign (a foreign table: SQL/MED) / matview (a materialized
+    -- view: a table of its query's rows, sql its CREATE MATERIALIZED VIEW)
+    { "type", "TEXT" },
     { "format", "TEXT" }, -- USING
     { "format_options", "TEXT" }, -- WITH (...), as a JSON object
     { "sql", "TEXT" }, -- a view's CREATE VIEW statement
     { "without_rowid", "BOOLEAN", omit = true }, -- WITHOUT ROWID (NULL: not)
     { "server", "TEXT", omit = true }, -- a foreign table's server (pg_foreign_table)
     { "ftoptions", "TEXT", omit = true }, -- its OPTIONS, a JSON object (NULL: none)
+    -- A materialized view's: false until REFRESH fills it (WITH NO DATA)
+    { "populated", "BOOLEAN", omit = true },
   },
   columns = {
     { "schema", "TEXT" },
@@ -173,13 +177,14 @@ M.SYSTEM = {
     { "validated", "BOOLEAN" },
   },
   -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
-  -- foreign table's: objname NULL; a column's, an index's, a trigger's: its name, tbl_name
-  -- its table; a server's, a wrapper's: schema and tbl_name NULL.
+  -- materialized view's, a foreign table's, a sequence's, a domain's: objname NULL; a
+  -- column's, an index's, a trigger's: its name, tbl_name its table; a server's, a
+  -- wrapper's: schema and tbl_name NULL.
   comments = {
     { "schema", "TEXT" },
     { "tbl_name", "TEXT" },
-    -- table, view, foreign table, sequence, column, index, trigger, server, foreign data
-    -- wrapper, domain (objname its name, tbl_name NULL)
+    -- table, view, materialized view, foreign table, sequence, column, index, trigger,
+    -- server, foreign data wrapper, domain
     { "objtype", "TEXT" },
     { "objname", "TEXT" },
     { "description", "TEXT" },
@@ -592,18 +597,25 @@ function Catalog:add_table(schema, s, format)
       NULL,
       s.server,
       med.encode(med.apply({}, s.options)),
+      NULL,
     }
   else
+    local mv = s.matview
+    local populated = NULL ---@type any
+    if mv then
+      populated = mv.populated == true
+    end
     r.tables[#r.tables + 1] = {
       schema,
       name,
-      "table",
+      mv and "matview" or "table",
       format or s.using or NULL,
       opts,
-      NULL,
+      mv and mv.sql or NULL,
       s.without_rowid or NULL,
       NULL,
       NULL,
+      populated,
     }
   end
   for i, c in ipairs(s.columns) do
@@ -776,7 +788,7 @@ function Catalog:add_view(schema, s)
     #cols > 0 and (" (" .. table.concat(cols, ", ") .. ")") or "",
     s.select_sql
   )
-  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL }
+  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL }
   return undo
 end
 
@@ -790,7 +802,7 @@ function Catalog:add_trigger(schema, s)
   self:drop_comments(schema, "trigger", lower(s.name))
   local r = self.rows
   r.tables[#r.tables + 1] =
-    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL }
+    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL }
   return undo
 end
 
@@ -1474,6 +1486,10 @@ function Catalog:def(schema, name)
     fkeys = fks[1] and fks or nil,
     without_rowid = trow[7] == true or nil,
   }
+  if trow[3] == "matview" then
+    -- A materialized view (matview.lua): a table its query fills.
+    d.matview = { sql = tostring(trow[6]), populated = trow[10] == true }
+  end
   if trow[3] == "foreign" then
     -- A foreign table (SQL/MED): its rows are its wrapper's, scanned at each statement.
     d.foreign = { server = tostring(trow[8]), options = require("flatql.med").decode(trow[9]) }
@@ -1628,11 +1644,50 @@ local function fkey_sql(fk)
   return table.concat(t, " ")
 end
 
+-- A table's USING and WITH (...), as CREATE TABLE gives them.
+local function storage_sql(def)
+  local sql = ""
+  if def.format then
+    sql = sql .. " USING " .. def.format
+  end
+  local keys = {}
+  for k in pairs(def.format_options or {}) do
+    keys[#keys + 1] = k
+  end
+  table.sort(keys)
+  if #keys > 0 then
+    local opts = {}
+    for i, k in ipairs(keys) do
+      opts[i] = quote_name(k) .. " = " .. quote_text(def.format_options[k])
+    end
+    sql = sql .. " WITH (" .. table.concat(opts, ", ") .. ")"
+  end
+  return sql
+end
+
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.
 ---@param def table a definition from Catalog:def
 ---@return string
 function M.create_sql(def)
+  if def.matview then
+    -- Its text as recorded (CREATE MATERIALIZED VIEW name (columns) AS ...), with its
+    -- database's name, USING and WITH; WITH NO DATA while it has no rows.
+    local s = require("flatql.parser").parse(def.matview.sql)[1]
+    local cols = {}
+    for i, c in ipairs(s.columns) do
+      cols[i] = quote_name(c)
+    end
+    local schema = def.schema and def.schema ~= "main" and (quote_name(def.schema) .. ".") or ""
+    return ("CREATE MATERIALIZED VIEW %s%s (%s)%s AS %s%s"):format(
+      schema,
+      quote_name(def.name),
+      table.concat(cols, ", "),
+      storage_sql(def),
+      s.select_sql,
+      def.matview.populated and "" or " WITH NO DATA"
+    )
+  end
   if def.view then
     -- The text as recorded (CREATE VIEW name AS ...), with TEMP or the database.
     if def.schema == "temp" then
@@ -1750,22 +1805,7 @@ function M.create_sql(def)
       sql = sql .. " " .. options_sql(def.foreign.options)
     end
   end
-  if def.format then
-    sql = sql .. " USING " .. def.format
-  end
-  local keys = {}
-  for k in pairs(def.format_options or {}) do
-    keys[#keys + 1] = k
-  end
-  table.sort(keys)
-  if #keys > 0 then
-    local opts = {}
-    for i, k in ipairs(keys) do
-      opts[i] = quote_name(k) .. " = " .. quote_text(def.format_options[k])
-    end
-    sql = sql .. " WITH (" .. table.concat(opts, ", ") .. ")"
-  end
-  return sql
+  return sql .. storage_sql(def)
 end
 
 return M

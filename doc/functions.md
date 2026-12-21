@@ -149,7 +149,7 @@ SELECT changes(), total_changes(), last_insert_rowid();
 
 | Function | Result |
 |---|---|
-| `obj_description(name [, catalog])` | the comment [`COMMENT ON`](sql.md#comment-on) gave the object of that name: a table, a view, a foreign table or an index (`catalog` `'pg_class'`, the default), a trigger (`'pg_trigger'`), a [domain](sql.md#domains) (`'pg_type'`), a server (`'pg_foreign_server'`), a foreign-data wrapper (`'pg_foreign_data_wrapper'`) |
+| `obj_description(name [, catalog])` | the comment [`COMMENT ON`](sql.md#comment-on) gave the object of that name: a table, a view, a [materialized view](sql.md#materialized-views), a foreign table, an index or a [sequence](sql.md#sequences) (`catalog` `'pg_class'`, the default), a trigger (`'pg_trigger'`), a [domain](sql.md#domains) (`'pg_type'`), a server (`'pg_foreign_server'`), a foreign-data wrapper (`'pg_foreign_data_wrapper'`) |
 | `col_description(table, column)` | a column's comment; the column by its name, or its number from 1 |
 
 Both give NULL when the object has no comment or there is no such object. PostgreSQL's

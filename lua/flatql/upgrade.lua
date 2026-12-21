@@ -39,7 +39,8 @@ local function affected(d, exts)
   end
   for _, row in ipairs(d.catalog.rows.tables) do
     local sc, name = row[1], row[2]
-    if sc ~= "temp" and row[3] == "table" and type(row[4]) == "string" and exts[row[4]:lower()] then
+    local data = row[3] == "table" or row[3] == "matview" -- one with a data file
+    if sc ~= "temp" and data and type(row[4]) == "string" and exts[row[4]:lower()] then
       add(sc, name)
     end
   end

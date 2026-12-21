@@ -194,10 +194,12 @@ function TABLES.insert(cx, row)
     refuse("tables", "use CREATE TABLE to create table %s", row[2])
   elseif row[3] == "foreign" then
     refuse("tables", "use CREATE FOREIGN TABLE to create foreign table %s", row[2])
+  elseif row[3] == "matview" then
+    refuse("tables", "use CREATE MATERIALIZED VIEW to create materialized view %s", row[2])
   else
     refuse(
       "tables",
-      "the type of %s is %s: table, view, trigger or foreign",
+      "the type of %s is %s: table, view, trigger, foreign or matview",
       row[2],
       tostring(row[3])
     )
@@ -212,6 +214,9 @@ function TABLES.delete(cx, row)
     cx.exec.drop_trigger(cx.session, s)
   elseif row[3] == "foreign" then
     require("flatql.med").drop_tables(cx.session, { tables = { s } })
+  elseif row[3] == "matview" then
+    s.matview = true
+    cx.exec.drop_table(cx.session, s)
   else
     cx.exec.drop_table(cx.session, s)
   end
@@ -251,7 +256,13 @@ function TABLES.update(cx, old, new, diff)
     )
   elseif diff[4] or diff[5] then
     refuse("tables", "the format and format_options of table %s cannot be changed", old[2])
-  elseif new[6] ~= NULL then
+  elseif old[3] == "matview" and (diff[6] or diff[10]) then
+    refuse(
+      "tables",
+      "the sql and populated of materialized view %s are changed by CREATE and REFRESH",
+      old[2]
+    )
+  elseif old[3] ~= "matview" and new[6] ~= NULL then
     refuse("tables", "table %s has no sql: its CREATE TABLE is made from its rows", old[2])
   elseif diff[2] then
     if type(new[2]) ~= "string" then

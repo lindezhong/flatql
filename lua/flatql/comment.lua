@@ -29,7 +29,8 @@ local function columns_of(session, schema, def)
   return def
 end
 
--- A relation's comment: a table's, a view's, a foreign table's, or a column's (objectaddress.c
+-- A relation's comment: a table's, a view's, a materialized view's, a foreign table's, or
+-- a column's (objectaddress.c
 -- get_relation_by_qualified_name, get_object_address_attribute).
 local function relation(session, s, text)
   local dbs = session.dbs
@@ -37,8 +38,10 @@ local function relation(session, s, text)
   local ot = s.objtype
   if schema == "flatql" then
     E.raise("ERROR", 'permission denied: "%s" is a system catalog', def.name)
-  elseif ot == "table" and (def.view or def.foreign) then
+  elseif ot == "table" and (def.view or def.foreign or def.matview) then
     E.raise("ERROR", '"%s" is not a table', def.name)
+  elseif ot == "materialized view" and not def.matview then
+    E.raise("ERROR", '"%s" is not a materialized view', def.name)
   elseif ot == "view" and not def.view then
     E.raise("ERROR", '"%s" is not a view', def.name)
   elseif ot == "foreign table" and not def.foreign then
@@ -156,7 +159,7 @@ end
 -- The catalogs obj_description takes (PostgreSQL's names of its system catalogs): which
 -- objects a name is looked for among.
 local CATALOGS = {
-  pg_class = { "table", "view", "foreign table", "index", "sequence" },
+  pg_class = { "table", "view", "materialized view", "foreign table", "index", "sequence" },
   pg_trigger = { "trigger" },
   pg_type = { "domain" },
   pg_foreign_server = { "server" },
@@ -181,7 +184,10 @@ local function relation_comment(session, text, column)
     return nil, false
   end
   local d, sc = session.dbs:unit_of(found)
-  local ot = def.view and "view" or def.foreign and "foreign table" or "table"
+  local ot = def.view and "view"
+    or def.foreign and "foreign table"
+    or def.matview and "materialized view"
+    or "table"
   if column == nil then
     return d.catalog:comment(sc, def.name, ot), true
   end

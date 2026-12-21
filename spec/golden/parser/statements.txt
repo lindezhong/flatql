@@ -185,6 +185,16 @@
 (alter-domain d rename_constraint c e)
 (alter-domain d validate_constraint c)
 (alter-domain d rename e)
+-- CREATE MATERIALIZED VIEW IF NOT EXISTS db.m (a, b) USING csv WITH (header = true) AS SELECT x, y FROM t WITH NO DATA; CREATE MATERIALIZED VIEW m AS SELECT 1 FROM t WITH DATA; CREATE MATERIALIZED VIEW m AS SELECT 1 FROM t WITH; REFRESH MATERIALIZED VIEW CONCURRENTLY db.m WITH NO DATA; REFRESH MATERIALIZED VIEW m WITH DATA; DROP MATERIALIZED VIEW IF EXISTS m, db.n CASCADE; ALTER MATERIALIZED VIEW IF EXISTS m RENAME TO n; ALTER MATERIALIZED VIEW m RENAME COLUMN a TO b; COMMENT ON MATERIALIZED VIEW m IS 'm'
+(create-matview if-not-exists db.m (columns a b) (using csv) (with header=true) no-data [SELECT x, y FROM t])
+(create-matview m [SELECT 1 FROM t])
+(create-matview m [SELECT 1 FROM t WITH])
+(refresh-matview concurrently db.m no-data)
+(refresh-matview m)
+(drop-matview if-exists m db.n cascade)
+(alter-table matview if-exists m rename_table n)
+(alter-table matview m rename_column a to b)
+(comment materialized-view m "m")
 -- CREATE SEQUENCE s; CREATE TEMP SEQUENCE IF NOT EXISTS main.s AS integer INCREMENT BY -2 MINVALUE -10 NO MAXVALUE START WITH 3 CACHE 5 NO CYCLE OWNED BY t.c; CREATE SEQUENCE s INCREMENT 1 MAXVALUE 9 START 1 CYCLE OWNED BY NONE; ALTER SEQUENCE IF EXISTS db.s RESTART WITH 5 NO MINVALUE; ALTER SEQUENCE s RESTART; ALTER SEQUENCE s RENAME TO r; DROP SEQUENCE IF EXISTS s, db.r CASCADE; DROP SEQUENCE s RESTRICT; COMMENT ON SEQUENCE s IS 's'
 (create-sequence s)
 (create-sequence if-not-exists temp main.s (as integer) (increment -2) (minvalue -10) (maxvalue no) (start 3) (cache 5) (cycle no) (owned t.c))

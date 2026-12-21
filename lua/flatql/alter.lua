@@ -63,9 +63,9 @@ local function texts_of(session, d, sc, tname)
   local function objects(cat, schema)
     for _, row in ipairs(cat.rows.tables) do
       local ty = row[3]
-      if row[1] == schema and (ty == "view" or ty == "trigger") then
+      if row[1] == schema and (ty == "view" or ty == "trigger" or ty == "matview") then
         out[#out + 1] = {
-          kind = ty,
+          kind = ty == "matview" and "view" or ty, -- a materialized view's query is a view's
           name = row[2],
           schema = row[1],
           db = ty == "trigger" and schema ~= "temp" and db_name(session, d, schema) or nil,
@@ -322,7 +322,11 @@ local WHAT = {
 -- Plan every text again, after the change: the first that fails fails the statement.
 function M.check_texts(session, d, sc, def, after)
   for _, x in ipairs(texts_of(session, d, sc, def.name)) do
+    -- Planned only: a materialized view not populated may be read.
+    local no_scan = session.no_scan
+    session.no_scan = true
     local ok, err = pcall(plan_text, session, x, def)
+    session.no_scan = no_scan
     if not ok then
       E.raise("ERROR", "error in %s %s after %s: %s", WHAT[x.kind], x.name, after, message(err))
     end
@@ -386,6 +390,25 @@ local function renamed_texts(session, d, sc, def, new, hooks)
   return changes
 end
 
+-- An action's name in PostgreSQL's refusal of it on a materialized view (tablecmds.c
+-- alter_table_type_to_string).
+local AT_NAMES = {
+  add_column = "ADD COLUMN",
+  drop_column = "DROP COLUMN",
+  add_check = "ADD CONSTRAINT",
+  drop_constraint = "DROP CONSTRAINT",
+  set_not_null = "ALTER COLUMN ... SET NOT NULL",
+  drop_not_null = "ALTER COLUMN ... DROP NOT NULL",
+  set_default = "ALTER COLUMN ... SET DEFAULT",
+  drop_default = "ALTER COLUMN ... SET DEFAULT",
+  set_type = "ALTER COLUMN ... SET DATA TYPE",
+  add_identity = "ALTER COLUMN ... ADD IDENTITY",
+  set_identity = "ALTER COLUMN ... SET",
+  drop_identity = "ALTER COLUMN ... DROP IDENTITY",
+  options = "OPTIONS",
+  column_options = "ALTER COLUMN ... OPTIONS",
+}
+
 -- The table ALTER TABLE names: its schema, definition, store, unit and schema there.
 local function target(session, s)
   local dbs = session.dbs
@@ -395,6 +418,17 @@ local function target(session, s)
   end
   if schema == "flatql" then
     E.raise("ERROR", "table %s may not be altered", def.name)
+  end
+  if s.matview and not def.matview then
+    E.raise("ERROR", '"%s" is not a materialized view', def.name) -- tablecmds.c:21123
+  elseif def.matview and AT_NAMES[s.action] then
+    -- Only RENAME: its columns are its query's (ATSimplePermissions).
+    E.raise(
+      "ERROR",
+      'ALTER action %s cannot be performed on relation "%s"',
+      AT_NAMES[s.action],
+      def.name
+    )
   end
   if def.view then
     local a = s.action
@@ -497,12 +531,18 @@ local function rename_table(session, s)
     end
     return v
   end
+  local mv_columns = {}
+  for i, c in ipairs(def.columns) do
+    mv_columns[i] = c.name
+  end
   update_catalog(session, d, changes, function(t, row)
     local r
     if row[1] == sc and lower(row[2]) == lold then
       r = copy(row)
       r[2] = new
-      if t == "indexes" then
+      if t == "tables" and row[3] == "matview" then
+        r[6] = require("flatql.matview").renamed(tostring(row[6]), new, mv_columns)
+      elseif t == "indexes" then
         r[4] = autoname(r[4])
       elseif t == "index_columns" then
         r[3] = autoname(r[3])
@@ -601,6 +641,16 @@ local function rename_column(session, s)
     end
     if row[1] ~= sc or lower(row[2]) ~= lt then
       return nil
+    end
+    if t == "tables" and row[3] == "matview" then
+      -- Its text names its columns.
+      local names = {}
+      for i, c in ipairs(def.columns) do
+        names[i] = i == cid and new or c.name
+      end
+      local r = copy(row)
+      r[6] = require("flatql.matview").renamed(tostring(row[6]), def.name, names)
+      return r
     end
     if t == "columns" and row[3] == cid - 1 then
       local r = copy(row)
@@ -1361,6 +1411,18 @@ M.plain_default = plain_default
 ---@param s table the alter_table statement
 ---@return integer
 function M.run(session, s)
+  if s.matview and s.if_exists then
+    local ok = pcall(session.dbs.find, session.dbs, s.schema, s.table)
+    if not ok then
+      require("flatql.declare").notify(
+        session,
+        "notice",
+        'relation "%s" does not exist, skipping',
+        s.table
+      )
+      return 0
+    end
+  end
   if s.foreign then
     -- ALTER FOREIGN TABLE [IF EXISTS] t: a foreign table's (PG's texts).
     local dbs = session.dbs

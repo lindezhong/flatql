@@ -20,9 +20,12 @@ local fkey = require("flatql.fkey")
 local NULL = T.NULL
 local truth = T.truth
 
-local function writable(session, schema, def, store)
+-- filling: REFRESH's or CREATE's rows of a materialized view, the only writes it takes.
+local function writable(session, schema, def, store, filling)
   if def.view then
     E.raise("ERROR", "cannot modify %s because it is a view", def.name)
+  elseif def.matview and not filling then
+    E.raise("ERROR", 'cannot change materialized view "%s"', def.name) -- execMain.c:1125
   elseif store.readonly then
     E.raise("ERROR", "table %s.%s may not be modified", schema, def.name)
   elseif session.dbs:readonly_schema(schema) then
@@ -1754,7 +1757,7 @@ local function truncate_statement(session, s)
     end
     if schema == "flatql" then
       E.raise("ERROR", 'permission denied: "%s" is a system catalog', def.name)
-    elseif def.view then
+    elseif def.view or def.matview then
       E.raise("ERROR", '"%s" is not a table', def.name)
     elseif def.foreign then
       E.raise("ERROR", 'cannot truncate foreign table "%s"', def.name)
@@ -1841,7 +1844,7 @@ end
 
 function merge_statement(session, s, param, explain)
   local schema, def, st = session.dbs:find(s.schema, s.table)
-  if def.view or def.foreign or system_target(session, s) then
+  if def.view or def.foreign or def.matview or system_target(session, s) then
     E.raise("ERROR", 'cannot execute MERGE on relation "%s"', def.name)
   end
   local terminal, has = {}, {}
@@ -2113,8 +2116,20 @@ end
 -- type of the column it is (flatql's declared types) or its affinity's; and its rows.
 local AS_TYPE = { numeric = "NUMERIC", text = "TEXT", json = "JSON" }
 local function as_select(session, s, param)
-  local plan = planner.select(session, s.as_select, param)
+  local mv = s.matview
+  -- WITH NO DATA plans the query only: it may read a materialized view not populated.
+  local no_scan = session.no_scan
+  session.no_scan = no_scan or (mv and not mv.populated) or nil
+  local ok, plan = pcall(planner.select, session, s.as_select, param)
+  session.no_scan = no_scan
+  if not ok then
+    error(plan, 0)
+  end
   local core = s.as_select.compound == nil and s.as_select.columns or {}
+  local given = mv and mv.names or {}
+  if #given > #plan.names then
+    E.raise("ERROR", "too many column names were specified") -- createas.c:212
+  end
   local seen = {}
   local copy = {} -- the statement is cached: its columns are this run's
   for k, v in pairs(s) do
@@ -2123,6 +2138,10 @@ local function as_select(session, s, param)
   s = copy
   s.columns = {}
   for i, name in ipairs(plan.names) do
+    name = given[i] or name
+    if given[i] and seen[name:lower()] then
+      E.raise("ERROR", 'column "%s" specified more than once', name) -- tablecmds.c:2678
+    end
     local nm, cnt = name, 0
     while seen[nm:lower()] do
       cnt = cnt + 1
@@ -2135,6 +2154,18 @@ local function as_select(session, s, param)
       or AS_TYPE[m.aff]
     s.columns[i] =
       { name = nm, type = ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
+  end
+  if mv then
+    -- A materialized view's text names its columns (as its query made them, or given).
+    local names = {}
+    for i, c in ipairs(s.columns) do
+      names[i] = c.name
+    end
+    local sql = require("flatql.matview").sql_of(s.name, names, mv.select_sql)
+    s.matview = { sql = sql, populated = mv.populated }
+    if not mv.populated then
+      return s, nil -- WITH NO DATA: planned, not run
+    end
   end
   return s, plan.run()
 end
@@ -2370,7 +2401,7 @@ local function run_create_table(session, s, param)
   end
   if rows and #rows > 0 then
     local _, def, st = dbs:find(schema, s.name)
-    writable(session, schema, def, st)
+    writable(session, schema, def, st, s.matview ~= nil)
     local w = writer(session, def, st, nil)
     w.targets = {}
     for i = 1, #def.columns do
@@ -2379,6 +2410,41 @@ local function run_create_table(session, s, param)
     each_row(w, rows, insert_values)
   end
   return 0
+end
+
+-- REFRESH MATERIALIZED VIEW's rows (matview.c refresh_by_heap_swap): its rows replaced
+-- by the query's, in the transaction (ROLLBACK gives back the old ones), through
+-- INSERT's path (types, NOT NULL, its unique indexes).
+local function refill_matview(session, schema, def, st, rows)
+  local dbs = session.dbs
+  writable(session, schema, def, st, true)
+  if st.pinned then
+    E.raise("CONSTRAINT", "constraint failed")
+  end
+  local old = st.rows
+  dbs:touch(st)
+  for _, row in ipairs(old) do
+    databases.remove_keys(st, row)
+  end
+  local saved_max = st.maxid
+  st.rows, st.maxid, st.posof = {}, nil, nil
+  session.journal:push(function()
+    for _, row in ipairs(st.rows) do
+      databases.remove_keys(st, row)
+    end
+    st.rows, st.maxid, st.posof = old, saved_max, nil
+    for _, row in ipairs(old) do
+      databases.add_keys(st, row)
+    end
+  end)
+  if #rows > 0 then
+    local w = writer(session, def, st, nil)
+    w.targets = {}
+    for i = 1, #def.columns do
+      w.targets[i] = i
+    end
+    each_row(w, rows, insert_values)
+  end
 end
 
 -- The database of a CREATE (TABLE or VIEW): temp, the one named, else the current one.
@@ -2477,7 +2543,13 @@ local function run_drop_view(session, s)
   for _, schema in ipairs(schemas) do
     local d, sc = dbs:unit_of(schema)
     local def = d.catalog:def(sc, s.name)
-    if def and not def.view then
+    if def and def.matview then
+      E.raise(
+        "ERROR",
+        '"%s" is not a view; use DROP MATERIALIZED VIEW to remove a materialized view',
+        def.name
+      ) -- tablecmds.c:282
+    elseif def and not def.view then
       E.raise("ERROR", "use DROP TABLE to delete table %s", def.name)
     elseif def then
       if dbs:readonly_schema(schema) then
@@ -2564,6 +2636,8 @@ local function run_create_trigger(session, s)
   local tschema, def = dbs:find(where, s.table)
   if tschema == "flatql" or schema == "flatql" then
     E.raise("ERROR", "cannot create trigger on system table")
+  elseif def.matview then
+    E.raise("ERROR", 'relation "%s" cannot have triggers', def.name) -- trigger.c:314
   elseif def.view and s.timing ~= "instead" then
     E.raise("ERROR", "cannot create %s trigger on view: %s", s.timing:upper(), def.name)
   elseif not def.view and s.timing == "instead" then
@@ -2629,6 +2703,13 @@ local function run_drop_table(session, s)
   end
   if def.view then
     E.raise("ERROR", "use DROP VIEW to delete view %s", def.name)
+  elseif def.matview and not s.matview then
+    -- tablecmds.c:282 (DropErrorMsgWrongType)
+    E.raise(
+      "ERROR",
+      '"%s" is not a table; use DROP MATERIALIZED VIEW to remove a materialized view',
+      def.name
+    )
   elseif def.foreign then
     E.raise(
       "ERROR",
@@ -3664,6 +3745,9 @@ local WRITES = {
   create_domain = true,
   alter_domain = true,
   drop_domain = true,
+  create_matview = true,
+  refresh_matview = true,
+  drop_matview = true,
   update = true,
   delete = true,
   create_table = true,
@@ -3876,6 +3960,20 @@ function M.run(session, s, param, cache)
       return { changes = run_create_view(session, s) }
     elseif k == "drop_view" then
       return { changes = run_drop_view(session, s) }
+    elseif k == "create_matview" or k == "refresh_matview" or k == "drop_matview" then
+      local mv = require("flatql.matview")
+      mv.exec = mv.exec
+        or {
+          create_schema = create_schema,
+          check_tables = check_view_tables,
+          create_table = run_create_table,
+          drop_table = run_drop_table,
+          refill = refill_matview,
+        }
+      local f = k == "create_matview" and mv.create
+        or k == "refresh_matview" and mv.refresh
+        or mv.drop
+      return { changes = f(session, s) }
     elseif k == "create_trigger" then
       return { changes = run_create_trigger(session, s) }
     elseif k == "drop_trigger" then

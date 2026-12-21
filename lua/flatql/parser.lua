@@ -76,6 +76,12 @@
 --   { kind = "alter_domain", schema?, name, action, default?, default_sql?, constraint?,
 --     if_exists?, cascade?, new? }
 --   { kind = "drop_domain", if_exists, names ({ schema?, name }), cascade }
+--   Materialized views (PostgreSQL's): an ALTER MATERIALIZED VIEW is an alter_table with
+--   matview = true (RENAME only):
+--   { kind = "create_matview", schema?, name, if_not_exists, columns?, using?, with,
+--     select, select_sql, no_data }
+--   { kind = "refresh_matview", schema?, name, concurrently, no_data }
+--   { kind = "drop_matview", if_exists, names ({ schema?, name }), cascade }
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
@@ -2076,13 +2082,21 @@ function M.parse(sql, file)
   -- ALTER TABLE [db.]t ... (parse.y:1892, SQLite 3.54): RENAME TO, RENAME [COLUMN],
   -- ADD [COLUMN], DROP [COLUMN], ADD [CONSTRAINT name] CHECK, DROP CONSTRAINT,
   -- ALTER [COLUMN] c SET / DROP NOT NULL.
-  local function parse_alter_table(start, foreign)
+  local function parse_alter_table(start, foreign, matview)
     local s = { kind = "alter_table", line = start.line, col = start.col, foreign = foreign }
-    if foreign and accept_kw("IF") then
+    if (foreign or matview) and accept_kw("IF") then
       expect_kw("EXISTS")
       s.if_exists = true
     end
     s.schema, s.table = qualified()
+    if matview then
+      -- ALTER MATERIALIZED VIEW [IF EXISTS] [db.]v RENAME [COLUMN] a TO b | RENAME TO n
+      -- (gram.y RenameStmt); its other forms are PostgreSQL's storage's.
+      s.matview = true
+      if not is_kw("RENAME") then
+        unsupported(peek(), "ALTER MATERIALIZED VIEW other than RENAME")
+      end
+    end
     local function check_def(cname)
       local tmp = { checks = {} }
       check_constraint(tmp, cname)
@@ -3166,10 +3180,77 @@ function M.parse(sql, file)
       return s
     end
 
+    -- CREATE MATERIALIZED VIEW [IF NOT EXISTS] [db.]v [(columns)] [USING format] [WITH
+    -- (...)] AS select [WITH [NO] DATA] (gram.y CreateMatViewStmt; USING and WITH as a
+    -- table's), after VIEW.
+    local function parse_create_matview(start)
+      local s = { kind = "create_matview", with = {}, if_not_exists = if_not_exists() }
+      s.schema, s.name = qualified()
+      if accept_op("(") then
+        s.columns = {}
+        repeat
+          s.columns[#s.columns + 1] = name(true)
+        until not accept_op(",")
+        expect_op(")")
+      end
+      table_options(s)
+      if s.without_rowid then
+        syntax()
+      end
+      expect_kw("AS")
+      -- A trailing WITH [NO] DATA: hidden from the query while it is read, where SQLite
+      -- would take WITH for an alias (parse.y %fallback ID).
+      local e = i
+      while toks[e].type ~= "eof" and not (toks[e].type == "op" and toks[e].value == ";") do
+        e = e + 1
+      end
+      local w = e - 2
+      if toks[w] and toks[w].type == "keyword" and toks[w].value == "NO" then
+        w = w - 1
+      end
+      local hidden
+      if w > i and is_kw("WITH", w - i) and is_word("DATA", e - 1 - i) then
+        hidden = toks[w]
+        toks[w] = {
+          type = "eof",
+          value = "",
+          pos = hidden.pos,
+          stop = hidden.stop,
+          line = hidden.line,
+          col = hidden.col,
+        }
+      end
+      local nv = nvar
+      local from = peek()
+      local ok, sel = pcall(parse_select)
+      if hidden then
+        toks[w] = hidden
+      end
+      if not ok then
+        error(sel, 0)
+      end
+      s.select = sel
+      s.select_sql = sql:sub(from.pos, toks[i - 1].stop)
+      if nvar > nv then
+        fail_at(start, "ERROR", "materialized views may not be defined using bound parameters")
+      end
+      if accept_kw("WITH") then
+        s.no_data = accept_kw("NO") or nil
+        if not accept_word("DATA") then
+          syntax()
+        end
+      end
+      s.line, s.col = start.line, start.col
+      return s
+    end
+
     local function parse_create_med(start, temp)
       -- after CREATE [TEMP]
       if accept_word("SEQUENCE") then
         return parse_sequence("create", temp)
+      elseif not temp and is_kw("MATERIALIZED") and is_kw("VIEW", 1) then
+        i = i + 2
+        return parse_create_matview(start)
       elseif not temp and accept_word("DOMAIN") then
         return parse_domain("create")
       elseif temp then
@@ -3296,6 +3377,20 @@ function M.parse(sql, file)
       -- after DROP
       if accept_word("SEQUENCE") then
         return parse_sequence("drop")
+      elseif is_kw("MATERIALIZED") and is_kw("VIEW", 1) then
+        -- DROP MATERIALIZED VIEW [IF EXISTS] [db.]v, ... [CASCADE | RESTRICT]
+        i = i + 2
+        local s = { kind = "drop_matview", if_exists = if_exists(), names = {} }
+        repeat
+          local schema, n = qualified()
+          s.names[#s.names + 1] = { schema = schema, name = n }
+        until not accept_op(",")
+        if accept_kw("CASCADE") then
+          s.cascade = true
+        else
+          accept_kw("RESTRICT")
+        end
+        return s
       elseif accept_word("DOMAIN") then
         return parse_domain("drop")
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
@@ -3792,6 +3887,9 @@ function M.parse(sql, file)
         elseif is_kw("FOREIGN", 1) and is_kw("TABLE", 2) then
           i = i + 3
           return parse_alter_table(t, true)
+        elseif is_kw("MATERIALIZED", 1) and is_kw("VIEW", 2) then
+          i = i + 3
+          return parse_alter_table(t, false, true)
         end
         i = i + 1
         local med = later_parsers().alter()
@@ -3887,6 +3985,9 @@ function M.parse(sql, file)
         s.objtype = "sequence"
       elseif accept_word("DOMAIN") then
         s.objtype = "domain"
+      elseif is_kw("MATERIALIZED") and is_kw("VIEW", 1) then
+        i = i + 2
+        s.objtype = "materialized view"
       elseif accept_kw("FOREIGN") then
         if accept_kw("TABLE") then
           s.objtype = "foreign table"
@@ -3927,6 +4028,26 @@ function M.parse(sql, file)
         s.text = u.value
       elseif not accept_kw("NULL") then
         syntax(u)
+      end
+      return s
+    elseif
+      t.type == "id"
+      and t.value:upper() == "REFRESH"
+      and not t.quoted
+      and is_kw("MATERIALIZED", 1)
+      and is_kw("VIEW", 2)
+    then
+      -- REFRESH MATERIALIZED VIEW [CONCURRENTLY] [db.]v [WITH [NO] DATA] (gram.y
+      -- RefreshMatViewStmt)
+      i = i + 3
+      local s = { kind = "refresh_matview", line = t.line, col = t.col }
+      s.concurrently = accept_word("CONCURRENTLY") or nil
+      s.schema, s.name = qualified()
+      if accept_kw("WITH") then
+        s.no_data = accept_kw("NO") or nil
+        if not accept_word("DATA") then
+          syntax()
+        end
       end
       return s
     elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
@@ -4421,6 +4542,42 @@ MED_DUMP.alter_domain = function(s)
     .. (s.new and (" " .. s.new) or "")
     .. (s.cascade and " cascade" or "")
 end
+local function with_options(with)
+  local o = {}
+  for n, w in ipairs(with) do
+    o[n] = w.key .. "=" .. tostring(w.value)
+  end
+  return #o > 0 and (" (with " .. table.concat(o, " ") .. ")") or ""
+end
+MED_DUMP.create_matview = function(s)
+  return med_head("create-matview", s, "if_not_exists")
+    .. " "
+    .. q(s.schema, s.name)
+    .. (s.columns and (" (columns " .. table.concat(s.columns, " ") .. ")") or "")
+    .. (s.using and (" (using " .. s.using .. ")") or "")
+    .. with_options(s.with)
+    .. (s.no_data and " no-data" or "")
+    .. " ["
+    .. s.select_sql
+    .. "]"
+end
+MED_DUMP.refresh_matview = function(s)
+  return "(refresh-matview"
+    .. (s.concurrently and " concurrently" or "")
+    .. " "
+    .. q(s.schema, s.name)
+    .. (s.no_data and " no-data" or "")
+end
+MED_DUMP.drop_matview = function(s)
+  local names = {}
+  for n, t in ipairs(s.names) do
+    names[n] = q(t.schema, t.name)
+  end
+  return med_head("drop-matview", s, "if_exists")
+    .. " "
+    .. table.concat(names, " ")
+    .. (s.cascade and " cascade" or "")
+end
 MED_DUMP.drop_domain = function(s)
   local names = {}
   for n, t in ipairs(s.names) do
@@ -4696,7 +4853,7 @@ function M.dump(s)
       or s.check and (" (" .. s.check.sql .. ")")
       or ""
     lines[1] = ("(alter-table%s%s %s %s%s%s"):format(
-      s.foreign and " foreign" or "",
+      s.foreign and " foreign" or s.matview and " matview" or "",
       s.if_exists and " if-exists" or "",
       q(s.schema, s.table),
       s.action,

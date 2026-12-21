@@ -24,7 +24,7 @@ the same commit as the data files.
 
 | Table | Like SQLite's | Columns |
 |---|---|---|
-| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`, `view`, `trigger` or `foreign`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`, a trigger's `CREATE TRIGGER name ... END`), `without_rowid` (`WITHOUT ROWID`; not written while NULL); a [foreign table](sql.md#foreign-tables)'s `server` and `ftoptions` (its options, a JSON object; PostgreSQL's `pg_foreign_table`), not written while NULL |
+| `tables` | `sqlite_schema` | `schema`, `name`, `type` (`table`, `view`, `trigger`, `foreign` or `matview`), `format` (`USING`), `format_options` (`WITH (...)`, a JSON object), `sql` (a view's `CREATE VIEW name AS ...`, a trigger's `CREATE TRIGGER name ... END`, a materialized view's `CREATE MATERIALIZED VIEW name (columns) AS ...`), `without_rowid` (`WITHOUT ROWID`; not written while NULL); a [foreign table](sql.md#foreign-tables)'s `server` and `ftoptions` (its options, a JSON object; PostgreSQL's `pg_foreign_table`), not written while NULL; a [materialized view](sql.md#materialized-views)'s `populated` (false after `WITH NO DATA`; PostgreSQL's `relispopulated`), not written while NULL |
 | `columns` | `PRAGMA table_info` | `schema`, `tbl_name`, `cid`, `name`, `type`, `notnull`, `dflt_value` (the DEFAULT expression's text), `pk` (position in the primary key, 0 if not), `collation`, `autoincrement`, `notnull_conflict` (`NOT NULL ON CONFLICT`'s algorithm, `NULL` without one), `type_extension` (the extension whose [data type](extensions.md#data-types) `type` is, else `NULL`), `generated` (a [generated column](sql.md#generated-columns)'s expression), `generated_kind` (`virtual` or `stored`), `fdw_options` (a foreign table's column's options, a JSON object; not written while NULL), `identity` (an [identity column](sql.md#identity-columns-and-serial)'s `always` or `by default`, PostgreSQL's `attidentity`; not written while NULL) |
 | `indexes` | `PRAGMA index_list` | `schema`, `tbl_name`, `seq`, `name`, `unique`, `origin` (`pk`, `u` for UNIQUE, `c` for CREATE INDEX), `partial`, `type` (`hash`, `ordered`, or an extension's [index type](extensions.md#index-types)), `where_sql` (a partial index's WHERE), `on_conflict` (a `PRIMARY KEY` or `UNIQUE` constraint's `ON CONFLICT` algorithm, `NULL` without one) |
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
@@ -39,7 +39,7 @@ the same commit as the data files.
 | `sequences` | PostgreSQL's `pg_sequence` | `schema`, `name`, `seqid` (its identity), `seqtypid` (`smallint`, `integer`, `bigint`), `seqstart`, `seqincrement`, `seqmax`, `seqmin`, `seqcache`, `seqcycle`, `owned_table` and `owned_column` (`OWNED BY`; NULL: none), `seqvalue` (its entry in `sequence_values.json`), `seqidentity` (an identity column's, the one it owns): the definitions of [sequences](sql.md#sequences) |
 | `domains` | PostgreSQL's `pg_type` | `schema`, `name`, `type` (the base type as written, a domain's name for a domain over one), `collation`, `dflt_value` (the DEFAULT's text; a domain over a domain took its base's collation and DEFAULT when it gave none): [domains](sql.md#domains) |
 | `domain_constraints` | PostgreSQL's `pg_constraint` | `schema`, `domain`, `name`, `type` (`n`: NOT NULL, at most one; `c`: CHECK), `sql` (a CHECK's expression's text), `validated` (false: added `NOT VALID`, the rows there not checked): a domain's constraints, in the order made |
-| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
+| `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
 file of its own, `.flatql/sequence_values.json`, an array of `{"seqid", "last_value",
@@ -90,6 +90,9 @@ then fails when used), and a table it drops leaves the sequences it owned.
 an ordinary column with a `DEFAULT` to it. `domains` and `domain_constraints` came in
 0.12.0 as `comments` did: 0.11.0 opens such a database without its domains, a column of
 one being of a type of that name (its constraints not checked, its `DEFAULT` not taken).
+Materialized views (`tables.type` `matview`, `tables.populated`) came in 0.12.0: 0.11.0
+refuses a database that has one (`the data has a column "populated" the table tables does
+not declare`).
 
 ### `flatql.settings`
 
@@ -172,6 +175,7 @@ DDL with that effect does, in the statement's transaction, data files included:
 | `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (the name is the row's, whatever its `sql` says) |
 | `tables`: a trigger's row inserted, deleted, its `name` or `sql` changed | `CREATE TRIGGER`, `DROP TRIGGER` (the name is the row's) |
 | `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
+| `tables`: a materialized view's row deleted, its `name` changed | `DROP MATERIALIZED VIEW`, `ALTER MATERIALIZED VIEW ... RENAME TO` (its `sql` follows); its `sql` and `populated` are `CREATE MATERIALIZED VIEW`'s and `REFRESH`'s |
 | `tables`: a foreign table's row deleted | `DROP FOREIGN TABLE`; its `server` and `ftoptions`, its columns' `fdw_options` are `ALTER FOREIGN TABLE`'s to change, and `CREATE FOREIGN TABLE`'s to add |
 | `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |
 | `columns`: `type`, `notnull`, `notnull_conflict`, `dflt_value`, `collation` | the data converted to the new type without loss, checked against NOT NULL, CHECK and UNIQUE; a JSON or YAML record without the key of a column whose `dflt_value` changes gets it, with the value it read as |
@@ -226,7 +230,7 @@ Read-only, made when queried, never stored.
 | Column | |
 |---|---|
 | `schema`, `name` | |
-| `type` | `table`, `view`, `foreign` (a [foreign table](sql.md#foreign-tables)); `virtual` for the computed tables |
+| `type` | `table`, `view`, `matview` (a [materialized view](sql.md#materialized-views)), `foreign` (a [foreign table](sql.md#foreign-tables)); `virtual` for the computed tables |
 | `ncol` | the number of columns (a view's: of its query; NULL when it fails now) |
 | `file` | the absolute path; NULL before the table's first write, for a view or a foreign table, and in memory |
 | `format`, `format_level` | `json` / `csv` / `yaml`; `cst` (written back without losing a byte that did not change) |

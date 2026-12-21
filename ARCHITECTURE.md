@@ -101,6 +101,7 @@ unless the [Status](#status) table says so.
 | Sequences (`sequence.lua`, PostgreSQL's sequence.c): definitions in `flatql.sequences`, in the transaction; values in `.flatql/sequence_values.json`, each change a one-file `commit.commit` that keeps the transaction's lock (`fs.downgrade`); `ALTER SEQUENCE` options a new entry (`seqvalue`), as PostgreSQL's new relfilenode; `flatql.sequence_list` | 0.12.0 | done |
 | Identity columns and SERIAL (PostgreSQL's parse_utilcmd.c, rewriteHandler.c, tablecmds.c): `columns.identity`; the column's sequence (`seqidentity`) made by `executor.serial_columns` / `alter.add_column`, its value from `planner.default_value` given the store; `alter.identity_column`; TRUNCATE ... RESTART IDENTITY through `sequence.restart_owned` | 0.12.0 | done |
 | Domains (`domain.lua`, PostgreSQL's typecmds.c, domains.c): `flatql.domains` and `domain_constraints`; `Catalog:domain` resolves a column's declared type (its base type's affinity, collation, DEFAULT); `domain.check` from `executor.store_value` and CAST; RENAME TO edits the texts that name it (a CAST's `tytok`) | 0.12.0 | done |
+| Materialized views (`matview.lua`, PostgreSQL's createas.c, matview.c): a table (`def.matview`) made by `CREATE TABLE ... AS`'s path, `tables.type` `matview` with its text and `populated`; `executor.writable` refuses writes but REFRESH's (`refill_matview`: rows replaced in the journal); the planner refuses one not populated unless only planning (`session.no_scan`, EQP, renaming); its query is one of ALTER's texts as a view's | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 
 ## Overview
@@ -386,6 +387,10 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   database); `session.views_busy` catches a view reading itself, and it sees no CTE of
   the query reading it. `dbs:find` gives a view's definition without a store; writing one
   fails in the executor.
+- A materialized view is a table to everything that reads it (its store, its file, its
+  indexes); `def.matview` holds its text and `populated`. Its query is planned as a view's
+  (`planner.view_query`) at CREATE and REFRESH only; REFRESH empties the store as TRUNCATE
+  does and inserts the rows anew, each step undone by the journal.
 - CHECK constraints are compiled once per definition (`planner.checks`, a function of the
   new row) and run after NOT NULL, before the UNIQUE keys; `date('now')` and the like
   raise there through the function context's `not_pure` (`sqlite3NotPureFunc`).
@@ -1293,6 +1298,7 @@ lua/flatql/
   comment.lua         COMMENT ON, obj_description, col_description (0.12.0)
   sequence.lua        sequences: their statements, nextval and its value file (0.12.0)
   domain.lua          domains: their statements and checks (0.12.0)
+  matview.lua         materialized views: CREATE, REFRESH, DROP (0.12.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)
