@@ -92,7 +92,11 @@ an ordinary column with a `DEFAULT` to it. `domains` and `domain_constraints` ca
 one being of a type of that name (its constraints not checked, its `DEFAULT` not taken).
 Materialized views (`tables.type` `matview`, `tables.populated`) came in 0.12.0: 0.11.0
 refuses a database that has one (`the data has a column "populated" the table tables does
-not declare`).
+not declare`). A column declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL`
+holds such values from 0.12.0 on, where 0.11.0 gave it NUMERIC affinity: 0.11.0 fails to
+read a table whose column holds dates (`column d: TEXT value 2024-01-31 does not fit its
+type DATE`), and 0.12.0 one whose column holds the numbers 0.11.0 took (`column d: INTEGER
+value 20240131 does not fit its type date`).
 
 ### `flatql.settings`
 

@@ -10,7 +10,7 @@ friendly to `git diff`. It is not LuaSQL (C bindings to database servers) nor fl
 key-value store): it speaks SQL (SQLite's dialect, and some of the standard's syntax that
 SQLite lacks) over text files.
 
-> **Status: 0.11.0**. SQL runs on directories, single files and `:memory:`, with joins (in
+> **Status: 0.12.0**. SQL runs on directories, single files and `:memory:`, with joins (in
 > parentheses too), subqueries (row values too), views, common table expressions
 > (recursive too), window functions, `RETURNING`, `UPSERT` and SQLite's conflict
 > resolution, triggers, foreign keys, generated columns, table-valued functions
@@ -19,13 +19,14 @@ SQLite lacks) over text files.
 > indexes, `WITHOUT ROWID`, `EXPLAIN QUERY PLAN`, `ALTER TABLE`, `VACUUM`, explicit
 > transactions, isolation levels, several databases and a bounded cache (`cache_size`),
 > SQL/MED's foreign tables (file_fdw, flatql_fdw, extensions' wrappers), SQLite's PRAGMAs
-> and `pragma_*` functions, and the standard's `LATERAL`, `WITH ORDINALITY`, `SIMILAR TO`
-> and `MERGE`, from Lua and from the command line;
+> and `pragma_*` functions, the standard's `LATERAL`, `WITH ORDINALITY`, `SIMILAR TO`
+> and `MERGE`, PostgreSQL's `TRUNCATE`, `COMMENT ON`, sequences and identity columns,
+> domains, materialized views and date/time types, from Lua and from the command line;
 > SQLite's sqllogictest suite and the imported tests of SQLite's own pass wherever flatql
 > has the feature. Extensions add functions, aggregates, table-valued functions, collations,
 > output modes, file formats, data types, index types and foreign-data wrappers, with
-> versions, upgrades and backups ([doc/extensions.md](doc/extensions.md)). 0.11.0 is
-> tagged (`v0.11.0`, `rockspecs/`) but not on LuaRocks yet.
+> versions, upgrades and backups ([doc/extensions.md](doc/extensions.md)). 0.12.0 is
+> tagged (`v0.12.0`, `rockspecs/`) but not on LuaRocks yet.
 > The features below come in three phases; see [ARCHITECTURE.md](ARCHITECTURE.md#status).
 > The user guide is [doc/](doc/README.md), one chapter per file, and runnable SQL
 > examples are in [example/](example/README.md), both written as the features land.

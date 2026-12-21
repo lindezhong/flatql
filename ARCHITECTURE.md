@@ -104,6 +104,7 @@ unless the [Status](#status) table says so.
 | Materialized views (`matview.lua`, PostgreSQL's createas.c, matview.c): a table (`def.matview`) made by `CREATE TABLE ... AS`'s path, `tables.type` `matview` with its text and `populated`; `executor.writable` refuses writes but REFRESH's (`refill_matview`: rows replaced in the journal); the planner refuses one not populated unless only planning (`session.no_scan`, EQP, renaming); its query is one of ALTER's texts as a view's | 0.12.0 | done |
 | Dates and times, values and operators (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as types of their own, typed literals, CAST, comparisons, operators, sum / avg of intervals, files as PostgreSQL's JSON text; EXTRACT and date_part, date_trunc, age, make_*, justify_*, AT TIME ZONE / AT LOCAL (fixed offsets; `stdfunctions` extract and timezone) | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
+| make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
 
 ## Overview
 
@@ -1269,7 +1270,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   failed, 20,574 skipped, 4 tainted; at 0.4.0 (indexes run): 5,936,618 passed, 0 failed,
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
-  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.11.0
+  integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.12.0
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
@@ -1314,8 +1315,9 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
-  datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL values and operators (0.12.0)
-  stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0)
+  datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
+  stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0),
+                      EXTRACT, AT TIME ZONE (0.12.0)
   mathfn.lua          what the math functions share (0.8.0)
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
