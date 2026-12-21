@@ -48,6 +48,38 @@ select interval '3' day, interval '1 day 2:03:04' day to hour, interval '1:30' m
 ----
 3 days,1 day 02:00:00,00:01:30,2 years
 
+# Fields read right to left (DecodeInterval): a number without a unit is a day before a
+# time or an hour, else the qualifier's smallest field; 'Y-M' is SQL's years-months.
+onlyif flatql
+query
+select interval '1-2', interval '-1-2', interval '1-2' year, interval '3 4:05:06', interval '1 +02:03', interval '1 hour 30'
+----
+1 year 2 mons,-1 years -2 mons,1 year,3 days 04:05:06,1 day 02:03:00,01:00:30
+
+onlyif flatql
+query
+select interval '1-2' year to month, interval '3 4:05:06' day to second, interval '3 4' day to hour, interval '3 4:05' day to minute, interval '-1-2 3'
+----
+1 year 2 mons,3 days 04:05:06,3 days 04:00:00,3 days 04:05:00,-1 years -2 mons +00:00:03
+
+onlyif flatql
+statement error
+select interval '1-12'
+----
+interval field value out of range: "1-12"
+
+onlyif flatql
+statement error
+select interval '1 day 2 days'
+----
+invalid input syntax for type interval: "1 day 2 days"
+
+onlyif flatql
+statement error
+select interval '1 2'
+----
+invalid input syntax for type interval: "1 2"
+
 # Bad input: PostgreSQL's errors.
 
 onlyif flatql

@@ -215,6 +215,13 @@ select interval '1-2' year to month, interval '3 4:05:06' day to second, interva
 ----
 1 year 2 mons,3 days 04:05:06,04:05:00
 
+# A leading field precision (DAY(3): up to 999 days), which PostgreSQL does not take: by hand.
+skipif postgresql
+query
+select interval '100' day(3), interval '100 10' day(3) to hour
+----
+100 days,100 days 10:00:00
+
 feature F053
 query
 select (date '2020-01-01', date '2020-02-01') overlaps (date '2020-01-15', interval '1' month)

@@ -1012,9 +1012,12 @@ the session's time zone is UTC.
   recognized`; text that is none is `invalid input syntax for type date: "x"`, a field out
   of range `date/time field value out of range: "2024-02-30"`.
 - Intervals read numbers with units (`1 year 2 mons`, `1.5 hours`, `3d`: microseconds to
-  millennia, PostgreSQL's names), a time (`-01:30:00`), `@` first and `ago` last, or ISO
-  8601's `P1Y2M3DT4H5M6S`; a number alone is seconds. A fraction goes down: half a month
-  is 15 days, half a day 12 hours; a fraction of a year is months.
+  millennia, PostgreSQL's names), a time (`-01:30:00`), SQL's years-months (`1-2`, 1 year
+  2 months), `@` first and `ago` last, or ISO 8601's `P1Y2M3DT4H5M6S`. A number without
+  a unit is days before a time or a number of hours (`'3 4:05:06'`, `'2 3 hours'`), else
+  the qualifier's smallest field (`INTERVAL '3 4' DAY TO HOUR` is 3 days 4 hours), else
+  seconds; a field given twice is an error. A fraction goes down: half a month is 15
+  days, half a day 12 hours; a fraction of a year is months.
 - A column of one stores its values and reads text as one: `'2024-01-31'` into a `DATE`
   is a date; text that is none, a number, or a value of a kind it would lose (a
   `TIMESTAMP` into a `DATE`) is refused (`cannot store TEXT value in date column t.d`). A

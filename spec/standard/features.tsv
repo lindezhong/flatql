@@ -193,7 +193,7 @@ F051-05	Explicit CAST between datetime types and character string types	yes
 F051-06	CURRENT_DATE	partial	CURRENT_DATE is TEXT (SQLite's), not a DATE
 F051-07	LOCALTIME	no	no LOCALTIME
 F051-08	LOCALTIMESTAMP	no	no LOCALTIMESTAMP
-F052	Intervals and datetime arithmetic	partial	the literals 'Y-M' and 'D H:M:S' are read wrong (INTERVAL '1-2' YEAR TO MONTH is -1 mons); no leading precision (DAY(3)), no (a - b) DAY TO SECOND
+F052	Intervals and datetime arithmetic	partial	no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND
 F053	OVERLAPS predicate	no	no OVERLAPS
 F054	TIMESTAMP in DATE type precedence list	yes	
 F081	UNION and EXCEPT in views	yes	

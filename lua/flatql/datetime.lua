@@ -506,8 +506,9 @@ end
 -- Units (datetime.c deltatktbl): the field each counts and how many of it.
 local UNITS = {}
 local function units(names, field, n)
+  local unit = { field, n, names:match("^%a+") } -- the field's name, for DecodeInterval
   for w in names:gmatch("%S+") do
-    UNITS[w] = { field, n }
+    UNITS[w] = unit
   end
 end
 units("microsecond microseconds microsecon us usec usecs useconds", "us", 1)
@@ -629,7 +630,9 @@ function M.parse_interval(s, range)
     if body then
       t, ago = body, true
     end
-    local i, any = 1, false
+    -- Its fields (parts) left to right: a time, years-months, a number, a unit's word.
+    local parts = {}
+    local i = 1
     while i <= #t do
       local j = t:match("^%s+()", i)
       if j then
@@ -638,50 +641,92 @@ function M.parse_interval(s, range)
       if i > #t then
         break
       end
-      -- a time: [+-]h:m[:s[.f]]
       local sign, h, mi, rest = t:match("^([+-]?)(%d+):(%d+)()", i)
+      local ys, y, mo, k = t:match("^([+-]?)(%d+)%-(%d+)()", i)
       if sign then
         local sec, frac, k2 = t:match("^:(%d+)%.?(%d*)()", rest)
-        local k = k2 or rest
-        local hv, mv, sv = tonumber(h), tonumber(mi), tonumber(sec) or 0
-        if range and range.from == "minute" and not sec then
-          hv, mv, sv = 0, hv, mv -- MINUTE TO SECOND: m:s
-        end
-        if mv > 59 or sv > 59 then
-          E.raise("ERROR", 'interval field value out of range: "%s"', s)
-        end
-        local us = hv * US_HOUR + mv * US_MIN + sv * US_SEC + fraction(frac)
-        acc.us = acc.us + (sign == "-" and -us or us)
-        i, any = k, true
+        parts[#parts + 1] = { "time", sign, h, mi, sec, frac }
+        i = k2 or rest
+      elseif ys then
+        parts[#parts + 1] = { "ym", ys, y, mo }
+        i = k
+      elseif t:find("^%a", i) then
+        local word, k3 = t:match("^(%a+)()", i)
+        parts[#parts + 1] = { "unit", UNITS[word] or bad("interval", s) }
+        i = k3
       else
         local sg, int, frac, k1 = t:match("^([+-]?)(%d*)%.?(%d*)()", i)
         if int == "" and frac == "" then
           bad("interval", s)
         end
-        local word, k3 = t:match("^%s*(%a+)()", k1)
-        local u
-        if word then
-          u = UNITS[word]
-          if not u then
-            bad("interval", s)
-          end
-          i = k3
-        else
-          -- no unit: seconds, or the qualifier's smallest field (DecodeInterval
-          -- DTK_NUMBER)
-          u = range and QUNIT[range.to or range.from] or UNITS.second
-          i = k1
-        end
-        local w, f = number(sg, int, frac)
-        add(acc, u, w, f)
-        any = true
+        parts[#parts + 1] = { "number", sg, int, frac }
+        i = k1
       end
-      if i <= #t and not t:find("^%s", i) and not t:find("^[+-]", i) then
+      if i <= #t and not t:find("^[%s%a]", i) and not t:find("^[+-]", i) then
         bad("interval", s)
       end
     end
-    if not any then
+    if #parts == 0 then
       bad("interval", s)
+    end
+    -- Read right to left (DecodeInterval): a number takes the unit after it; with none, DAY
+    -- after a time or an HOUR, else the qualifier's smallest field (seconds without one).
+    -- A field given twice is an error.
+    local unit, seen = nil, {}
+    local function once(name)
+      if seen[name] then
+        bad("interval", s)
+      end
+      seen[name] = true
+    end
+    for n = #parts, 1, -1 do
+      local f = parts[n]
+      local kind = f[1]
+      if kind == "unit" then
+        if unit and unit.word then
+          bad("interval", s) -- two units in a row
+        end
+        unit = { u = f[2], word = true }
+      else
+        local u = unit and unit.u or (range and QUNIT[range.to or range.from]) or UNITS.second
+        if kind == "time" then
+          if unit and unit.word then
+            bad("interval", s)
+          end
+          local sign, h, mi, sec, frac = f[2], f[3], f[4], f[5], f[6]
+          local hv, mv, sv = tonumber(h), tonumber(mi), tonumber(sec) or 0
+          if range and range.from == "minute" and not sec then
+            hv, mv, sv = 0, hv, mv -- MINUTE TO SECOND: m:s
+          end
+          if mv > 59 or sv > 59 then
+            E.raise("ERROR", 'interval field value out of range: "%s"', s)
+          end
+          once("hour")
+          once("minute")
+          once("second")
+          local us = hv * US_HOUR + mv * US_MIN + sv * US_SEC + fraction(frac)
+          acc.us = acc.us + (sign == "-" and -us or us)
+          unit = { u = UNITS.day }
+        elseif kind == "ym" then
+          -- SQL's years-months: '1-2' is 1 year 2 months, the sign both's
+          local yv, mv = tonumber(f[3]), tonumber(f[4])
+          if mv > 11 then
+            E.raise("ERROR", 'interval field value out of range: "%s"', s)
+          end
+          once("month")
+          local m = yv * 12 + mv
+          acc.m = acc.m + (f[2] == "-" and -m or m)
+          unit = { u = UNITS.month }
+        else
+          once(u[3])
+          local w, fr = number(f[2], f[3], f[4])
+          add(acc, u, w, fr)
+          unit = { u = u[3] == "hour" and UNITS.day or u }
+        end
+      end
+    end
+    if unit and unit.word then
+      bad("interval", s) -- a unit with no number
     end
     if ago then
       acc.m, acc.d, acc.us = -acc.m, -acc.d, -acc.us
