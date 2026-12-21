@@ -126,6 +126,7 @@ unless the [Status](#status) table says so.
 | Session values (F321, F762, F763): `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_CATALOG` (`'flatql'`), `CURRENT_SCHEMA` (`dbs.current`); the planner's `SESSION_VALUES`, names first as `TRUE` | 0.13.0 | done |
 | Lexer (T661, T662, F421, T351): `0o` / `0b` literals and a `_` after the prefix (lexer.lua `RADIX`, PostgreSQL's scan.l), `N'...'` a string, bracketed comments nested | 0.13.0 | done |
 | Statements and clauses (F661, T176, T261, T172, F866): `TABLE t` (the parser's `query_start`, `SELECT * FROM t`); `NEXT VALUE FOR s` (`nextval('s')`); `COMMIT` / `ROLLBACK AND [NO] CHAIN` (executor `chained`: the level and access mode kept in `session.tx`); `CREATE TABLE ... AS ... WITH [NO] DATA` (the parser's `query_before_data`, shared with materialized views); `FETCH FIRST p PERCENT` (planner `percent_plan`: the rows without the limits, then sliced) | 0.13.0 | done |
+| `ROW (x, ...)` (F641): the parser's row value (`vector`), of one element too | 0.13.0 | done |
 
 ## Overview
 

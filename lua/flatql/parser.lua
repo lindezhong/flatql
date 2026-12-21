@@ -793,6 +793,13 @@ function M.parse(sql, file)
         col = t.col,
       }
     end
+    if t.type == "keyword" and t.value == "ROW" and is_op("(", 1) then
+      -- ROW (x, ...) (the standard's F641, PostgreSQL's): a row value, of one too.
+      i = i + 2
+      local list = expr_list(")")
+      expect_op(")")
+      return { kind = "vector", list = list, line = t.line, col = t.col }
+    end
     if t.type == "integer" or t.type == "float" then
       i = i + 1
       return { kind = "literal", value = literal_number(t) }

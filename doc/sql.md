@@ -1023,6 +1023,7 @@ CASE qty WHEN < 10 THEN 'few' WHEN 10, 20 THEN 'round' END  -- qty < 10; qty = 1
 x BETWEEN SYMMETRIC 10 AND 1                                -- either order of the bounds
 CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc' -> 12
 (year, month) >= (2026, 6)                                  -- row values
+ROW(a, b) = ROW(1, 2)                                       -- the same, ROW(x) of one too
 (a, b) IN ((1, 2), (3, 4))
 group_concat(name, ', ' ORDER BY name)                      -- an aggregate's ORDER BY
 percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(pay, 0.5)

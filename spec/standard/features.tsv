@@ -298,7 +298,7 @@ F561	Full value expressions	yes
 F571	Truth value tests	yes	
 F591	Derived tables	yes	
 F611	Indicator data types	host	indicator parameters
-F641	Row and table constructors	partial	no ROW(...) constructor
+F641	Row and table constructors	yes	
 F651	Catalog name qualifiers	no	no catalog names
 F661	Simple tables	yes	
 F671	Subqueries in CHECK constraints	no	no subqueries in CHECK
