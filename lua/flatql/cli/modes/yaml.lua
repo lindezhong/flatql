@@ -19,6 +19,8 @@ local function value(v)
     return v.s:find("\n") and require("flatql.jsonvalue").encode(T.json_tree(v), true) or v.s
   elseif ty == "blob" then
     return "!!binary " .. base64.encode(v.s)
+  elseif T.is_datetime(v) then
+    return text(require("flatql.datetime").xsd(v))
   end
   return T.totext(v)
 end

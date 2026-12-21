@@ -193,8 +193,9 @@ SELECT setval('ticket', 500, false), nextval('ticket');
 SQLite's date and time functions, ported from its `date.c` (3.55). A time value is text
 (`'2024-01-15'`, `'2024-01-15 13:45:30.123'`, `'2024-01-15T13:45Z'`, `'13:45'`, with an
 optional `+HH:MM` / `-HH:MM` / `Z` zone), a number (a julian day; seconds since 1970 with
-`'unixepoch'` or `'auto'`) or `'now'`; modifiers change it in order. The result is NULL
-when the value or a modifier is not one.
+`'unixepoch'` or `'auto'`) or `'now'`; a `DATE`, `TIMESTAMP`, ... value
+([SQL](sql.md#dates-and-times)) is read as its text. Modifiers change it in order. The
+result is TEXT (or a number), NULL when the value or a modifier is not one.
 
 | Function | Result |
 |---|---|
@@ -289,9 +290,9 @@ as rows: [Table-valued functions](sql.md#table-valued-functions).
 | Aggregate | Result |
 |---|---|
 | `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
-| `sum(X)` | the sum; INTEGER when the values are and the sum fits, else REAL; NULL with no values |
+| `sum(X)` | the sum; INTEGER when the values are and the sum fits, else REAL; of intervals, an interval; NULL with no values |
 | `total(X)` | the sum as a REAL; `0.0` with no values |
-| `avg(X)` | the average, a REAL; NULL with no values |
+| `avg(X)` | the average, a REAL (of intervals, an interval); NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
 | `json_group_array(X)` | a JSON array of the values, NULL as `null`; `[]` with no rows |

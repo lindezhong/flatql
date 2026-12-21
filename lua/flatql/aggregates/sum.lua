@@ -3,8 +3,9 @@
 -- INTEGER when the sum is within +-(2^53-1), else the REAL nearest to it (SQLite raises
 -- "integer overflow" at 2^63; flatql turns results beyond its range into REALs, design
 -- 13.2). A REAL operand switches to Kahan-Babuska-Neumaier summation and a REAL result.
--- NULL with no rows; booleans count as 1 / 0 (design 13.10). avg and total share the
--- accumulator (acc).
+-- NULL with no rows; booleans count as 1 / 0 (design 13.10). Intervals add up to an
+-- interval (PostgreSQL's interval_sum, exact); another date/time value has no sum. avg and
+-- total share the accumulator (acc).
 local T = require("flatql.types")
 
 local abs, huge = math.abs, math.huge
@@ -50,7 +51,30 @@ function acc.init()
   return { cnt = 0, isum = 0, big = 0, approx = false, rsum = 0.0, rerr = 0.0 }
 end
 
+-- An interval added (sign 1) or taken out (-1); a number after one, or another date/time
+-- value, is an error as PostgreSQL's.
+local function interval_step(st, x, sign, name)
+  local dt = require("flatql.datetime")
+  if x.k ~= "interval" or (st.cnt > 0 and not st.iv) then
+    require("flatql.error").raise(
+      "ERROR",
+      "function %s(%s) does not exist",
+      name or "sum",
+      T.type_name(x)
+    )
+  end
+  st.iv = st.iv and dt.add_intervals(st.iv, x, sign) or x
+  st.cnt = st.cnt + sign
+  return st
+end
+acc.interval_step = interval_step
+
 function acc.step(st, x)
+  if T.is_datetime(x) then
+    return interval_step(st, x, 1)
+  elseif st.iv and x ~= T.NULL then
+    require("flatql.error").raise("ERROR", "function sum(%s) does not exist", T.type_name(x))
+  end
   local kind, v = T.numeric(x)
   if kind == "null" then
     return st
@@ -74,6 +98,9 @@ end
 -- a REAL, nil, the frame summed anew (SQLite goes on with the approximate sum, whose result
 -- then depends on the rows that left).
 function acc.inverse(st, x)
+  if T.is_datetime(x) then
+    return interval_step(st, x, -1)
+  end
   local kind, v = T.numeric(x)
   if kind == "null" then
     return st
@@ -111,6 +138,8 @@ return {
   final = function(_, st)
     if st.cnt == 0 then
       return T.NULL
+    elseif st.iv then
+      return st.iv
     elseif not st.approx then
       local n = exact(st)
       if n then

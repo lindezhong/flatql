@@ -23,6 +23,8 @@ local function value(v)
     return v.s
   elseif ty == "blob" then
     return J.quote(base64.encode(v.s))
+  elseif T.is_datetime(v) then
+    return J.quote(require("flatql.datetime").xsd(v)) -- as PostgreSQL's to_json
   end
   return J.quote(v)
 end

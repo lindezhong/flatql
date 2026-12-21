@@ -66,6 +66,7 @@ SQLite lacks) over text files.
 | sequences: `CREATE` / `ALTER` / `DROP SEQUENCE`, `nextval`, `currval`, `setval`, `lastval` (PostgreSQL's: outside transactions) | 0.12.0 |
 | domains: `CREATE` / `ALTER` / `DROP DOMAIN`, `NOT NULL` and `CHECK (VALUE ...)` checked on writes and `CAST` | 0.12.0 |
 | materialized views: `CREATE MATERIALIZED VIEW ... [WITH [NO] DATA]`, `REFRESH` (in the transaction), indexes on them; their rows a data file of the database | 0.12.0 |
+| dates and times: `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as PostgreSQL's types (exact, UTC, no time zone database), literals, `CAST`, operators; files hold their ISO text | 0.12.0 |
 | identity columns (`GENERATED ALWAYS` / `BY DEFAULT AS IDENTITY`, `OVERRIDING`, `ALTER COLUMN ... IDENTITY`), `SERIAL`, `TRUNCATE ... RESTART IDENTITY` of them | 0.12.0 |
 | `ALTER COLUMN SET / DROP DEFAULT`, `ALTER COLUMN TYPE ... USING` | 0.12.0 |
 

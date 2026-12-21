@@ -29,7 +29,7 @@ with the phase that brings it.
 | Topic | What it shows | Phase |
 |---|---|---|
 | [basics](basics/) | creating a table, inserting, querying, updating, deleting, `RETURNING`, UPSERT, a constraint's `ON CONFLICT` | 1, 3a, 3b |
-| [types](types/) | declared and inferred types, booleans, numbers and their limits | 1 |
+| [types](types/) | declared and inferred types, booleans, numbers and their limits; dates and times (`dates.sql`) | 1, 0.12.0 |
 | [files](files/) | JSON (with comments), CSV and YAML tables; edits that keep the files' layout; `VACUUM` | 1, 3b |
 | [databases](databases/) | a directory of databases, `USE`, qualified names | 1 |
 | [functions](functions/) | the built-in functions and aggregates; the math functions (`math.sql`); `changes()` and `last_insert_rowid()` and `sqlite_version()` (`changes.sql`); `median` and percentiles (`statistics.sql`); `soundex`, `jsonb_*` | 1, 0.8.0, 0.9.0 |

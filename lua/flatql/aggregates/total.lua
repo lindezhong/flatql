@@ -12,6 +12,9 @@ return {
     return acc.inverse(st, x)
   end,
   final = function(_, st)
+    if st.iv then
+      require("flatql.error").raise("ERROR", "function total(interval) does not exist")
+    end
     return T.real(acc.value(st))
   end,
 }

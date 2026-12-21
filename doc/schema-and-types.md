@@ -54,6 +54,18 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 | BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
 | JSON | nested, as written | a nested block or flow collection | the JSON text |
 | BLOB | base64 text | base64 text | base64 text |
+| DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL | a string: its text | a string, quoted when needed | its text |
 
 Integers in a file must be within ±(2⁵³−1): a larger one is an error (write it as a
 decimal or as text).
+
+### Dates and times in the files
+
+A [date/time](sql.md#dates-and-times) column's value is written as the text PostgreSQL's
+JSON gives it (`to_json`): `2024-01-31`, `08:05:00.5`, `2024-01-31T08:00:00`,
+`2024-01-31T00:00:00+00:00` (a `TIMESTAMPTZ` in UTC), `1 day 02:00:00`, `0044-03-15 BC`,
+`infinity`. Reading takes any text the type reads (`20240131`, `2024-01-31 08:00`, an
+offset, `P1DT2H`), and a record not written by a statement keeps its text as it was.
+Text that is no value of the type fails the read with the file and line (`column d: TEXT
+value 2024-13-01 does not fit its type date`). Inference is unchanged: such text in a file
+nobody declared is TEXT.

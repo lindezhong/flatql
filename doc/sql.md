@@ -942,10 +942,11 @@ accepted and changes nothing).
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs |
+| `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
 | a [domain](#domains)'s name (`posint`) | its base type's values | as its base type | what its base type or its constraints refuse |
-| any other name (`NUMERIC`, `DECIMAL(10,2)`, `DATE`) | INTEGER or REAL | numeric text | other text |
+| any other name (`NUMERIC`, `DECIMAL(10,2)`, SQLite's `DATETIME`) | INTEGER or REAL | numeric text | other text |
 
 A [data type from an extension](extensions.md#data-types) also orders and groups its
 values (as a collation does) and makes constants compared with them its values; a name
@@ -973,6 +974,76 @@ table as SQLite does:
 
 Its rows stay in the order of their file, where SQLite keeps them in the key's order: a
 query without `ORDER BY` gives them in file order.
+
+### Dates and times
+
+```sql
+CREATE TABLE events (name TEXT, day DATE, at TIMESTAMPTZ, length INTERVAL);
+INSERT INTO events VALUES ('launch', '2024-01-31', '2024-01-31 08:00+08', '90 minutes');
+SELECT at, at + length, day - DATE '2024-01-01' FROM events WHERE day > '2024-01-01';
+-- 2024-01-31 00:00:00+00 | 2024-01-31 01:30:00+00 | 30
+```
+
+PostgreSQL's types (`date.c`, `timestamp.c`, `datetime.c`), with no time zone database:
+the session's time zone is UTC.
+
+| Type | Holds | Its text |
+|---|---|---|
+| `DATE` | a day, 4713 BC to 5874897 AD | `2024-01-31`, `0044-03-15 BC` |
+| `TIME [WITHOUT TIME ZONE]` | a time of day, to the microsecond (`24:00:00` too) | `08:05:00.5` |
+| `TIMESTAMP [WITHOUT TIME ZONE]` | a day and a time, 4713 BC to 294276 AD | `2024-01-31 08:00:00` |
+| `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | a point in time, kept in UTC | `2024-01-31 08:00:00+00` |
+| `INTERVAL` | months, days and microseconds, each of its own sign | `1 year 2 mons -3 days +04:05:06.5` |
+
+- A value is of its own type (`typeof()` gives `date`, `time`, `timestamp`,
+  `timestamptz`, `interval`); its text is PostgreSQL's (`DateStyle` ISO, `IntervalStyle`
+  postgres). The Lua API gives it as that text and takes text, which the column reads.
+- Literals: `DATE '2024-01-31'`, `TIME '08:00'`, `TIMESTAMP '...'`, `TIMESTAMP WITH TIME
+  ZONE '...'`, `TIMESTAMPTZ '...'`, `INTERVAL '1 day'`, `INTERVAL '3' DAY`, `INTERVAL '1
+  day 2:03:04' DAY TO HOUR` (no field below `HOUR` kept; `MINUTE TO SECOND` reads `1:30`
+  as minutes and seconds). `CAST` reads text the same way.
+- Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`;
+  past six digits a fraction is rounded half to even), both (separated by `T` or a space),
+  an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`; `epoch`, `infinity`, `-infinity`;
+  for a time `allballs`. A `TIMESTAMP` ignores an offset, as PostgreSQL's; a
+  `TIMESTAMPTZ` without one is in UTC. A zone's name is `time zone "Europe/Paris" not
+  recognized`; text that is none is `invalid input syntax for type date: "x"`, a field out
+  of range `date/time field value out of range: "2024-02-30"`.
+- Intervals read numbers with units (`1 year 2 mons`, `1.5 hours`, `3d`: microseconds to
+  millennia, PostgreSQL's names), a time (`-01:30:00`), `@` first and `ago` last, or ISO
+  8601's `P1Y2M3DT4H5M6S`; a number alone is seconds. A fraction goes down: half a month
+  is 15 days, half a day 12 hours; a fraction of a year is months.
+- A column of one stores its values and reads text as one: `'2024-01-31'` into a `DATE`
+  is a date; text that is none, a number, or a value of a kind it would lose (a
+  `TIMESTAMP` into a `DATE`) is refused (`cannot store TEXT value in date column t.d`). A
+  file holds the text PostgreSQL's JSON gives (`2024-01-31T08:00:00`, `...+00:00`): see
+  [Schema and types](schema-and-types.md#dates-and-times-in-the-files).
+- `CAST` converts text, and between the kinds as PostgreSQL: a date to a timestamp, a
+  timestamp to a date or a time, a timestamp to `TIMESTAMPTZ` and back (in UTC), a time to
+  an interval and back; to `TEXT` its text, to `JSON` a string of the file's text. A
+  number is none (`cannot cast type integer to date`), nor is one of them a number.
+- Comparisons: a `DATE`, a `TIMESTAMP` and a `TIMESTAMPTZ` are on one time line (a date is
+  its midnight); text beside one reads as its type, so `day = '2024-01-31'` works, with
+  an index too; an interval's month is 30 days (`INTERVAL '1 mon' = INTERVAL '30
+  days'`). `ORDER BY`, `GROUP BY`, `DISTINCT`, `min`, `max` and indexes use that order.
+- Operators (PostgreSQL's): `date ± integer` (days), `date - date` (an integer), `date +
+  time`, a date, timestamp or time `±` an interval (months on the calendar: `DATE
+  '2024-01-31' + INTERVAL '1 month'` is February 29), `timestamp - timestamp` (an
+  interval of days and time), `time - time`, `interval ± interval`, `- interval`,
+  `interval * number`, `interval / number`. Text beside one is read as PostgreSQL reads
+  an unknown literal: as the other side's type when the operator takes two of it, else
+  as an interval (`TIMESTAMP '2024-01-31' + '1 day'`). Others are `operator does not
+  exist: date + date`. `sum` and `avg` of intervals give an interval.
+- All of it is exact: days, microseconds and months are integers, never a REAL. An
+  interval's microseconds are limited to ±(2^53−1), some 285 years (PostgreSQL's go to
+  292 thousand): past them, `interval out of range`.
+- SQLite's `date()`, `time()`, `datetime()`, `julianday()`, `strftime()` and
+  `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` stay SQLite's: they give TEXT, and
+  read a date/time value as its text.
+- Not taken: a precision (`TIMESTAMP(3)`) is accepted and not applied (values keep their
+  microseconds); `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is
+  NUMERIC, the literal is `UNSUPPORTED`); `INTERVAL YEAR TO MONTH` as a column's type is
+  not; SQLite's `DATETIME` stays NUMERIC.
 
 ### UPDATE ... FROM, ORDER BY and LIMIT
 
@@ -1651,6 +1722,12 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
   JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB
   (`jsonb_*` are the `json_*` functions).
+- **Dates and times** are types ([above](#dates-and-times), PostgreSQL's): a column
+  declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL` holds such values,
+  where SQLite gives these names NUMERIC affinity. Until 0.12.0 flatql did as SQLite: a
+  table whose `DATE` column holds numbers now fails to read (`does not fit its type
+  date`), and one whose column holds dates is not read by 0.11.0. SQLite's date functions
+  are as they were, and give text.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema` (no `sqlite_schema` or `sqlite_master` table: `flatql.tables` has what

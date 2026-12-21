@@ -185,6 +185,24 @@
 (alter-domain d rename_constraint c e)
 (alter-domain d validate_constraint c)
 (alter-domain d rename e)
+-- SELECT DATE '2024-01-31', TIME(3) WITHOUT TIME ZONE '08:00', TIMESTAMP WITHOUT TIME ZONE '2024-01-31', TIMESTAMPTZ 'x', INTERVAL '1' DAY, INTERVAL '1:30' MINUTE TO SECOND(2), INTERVAL '1' YEAR TO MONTH, date, time FROM t; CREATE TABLE t (a TIMESTAMP(3) WITH TIME ZONE, b time without time zone, c interval); SELECT CAST(x AS timestamp(6) with time zone)
+(select
+  (column (cast '2024-01-31' DATE))
+  (column (cast '08:00' TIME(3) WITHOUT TIME ZONE))
+  (column (cast '2024-01-31' TIMESTAMP WITHOUT TIME ZONE))
+  (column (cast 'x' TIMESTAMPTZ))
+  (column (cast '1' INTERVAL day))
+  (column (cast '1:30' INTERVAL minute to second))
+  (column (cast '1' INTERVAL year to month))
+  (column (col date))
+  (column (col time))
+  (from t))
+(create-table t
+  (column a type=TIMESTAMP(3) WITH TIME ZONE)
+  (column b type=time without time zone)
+  (column c type=interval))
+(select
+  (column (cast (col x) timestamp(6) WITH TIME ZONE)))
 -- CREATE MATERIALIZED VIEW IF NOT EXISTS db.m (a, b) USING csv WITH (header = true) AS SELECT x, y FROM t WITH NO DATA; CREATE MATERIALIZED VIEW m AS SELECT 1 FROM t WITH DATA; CREATE MATERIALIZED VIEW m AS SELECT 1 FROM t WITH; REFRESH MATERIALIZED VIEW CONCURRENTLY db.m WITH NO DATA; REFRESH MATERIALIZED VIEW m WITH DATA; DROP MATERIALIZED VIEW IF EXISTS m, db.n CASCADE; ALTER MATERIALIZED VIEW IF EXISTS m RENAME TO n; ALTER MATERIALIZED VIEW m RENAME COLUMN a TO b; COMMENT ON MATERIALIZED VIEW m IS 'm'
 (create-matview if-not-exists db.m (columns a b) (using csv) (with header=true) no-data [SELECT x, y FROM t])
 (create-matview m [SELECT 1 FROM t])

@@ -52,7 +52,25 @@ M.JSON_MT = {
     return j.s
   end,
 }
-local REAL_MT, BLOB_MT, JSON_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT
+-- DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (datetime.lua): { k = kind, s = text, ... }.
+M.DATETIME_MT = {
+  __tostring = function(v)
+    return v.s
+  end,
+}
+local REAL_MT, BLOB_MT, JSON_MT, DT_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT, M.DATETIME_MT
+
+-- datetime.lua, loaded when first needed (it needs this module).
+local dt_module
+local function dt()
+  dt_module = dt_module or require("flatql.datetime")
+  return dt_module
+end
+
+---Whether a value is a date, time, timestamp, timestamptz or interval.
+function M.is_datetime(v)
+  return getmetatable(v) == DT_MT
+end
 
 ---A REAL value.
 ---@param x number
@@ -113,8 +131,9 @@ function M.parse_json(s)
   return nil
 end
 
----The SQL type of a value: "null", "integer", "real", "text", "blob", "boolean" or "json"
----(the result of typeof(); design 13.10, 13.11).
+---The SQL type of a value: "null", "integer", "real", "text", "blob", "boolean", "json",
+---"date", "time", "timestamp", "timestamptz" or "interval" (the result of typeof(); design
+---13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -135,8 +154,31 @@ function M.typeof(v)
     return "blob"
   elseif mt == JSON_MT then
     return "json"
+  elseif mt == DT_MT then
+    return v.k
   end
   error("not a flatql value: " .. tostring(v), 2)
+end
+
+-- PostgreSQL's names of the types, for its messages ("cannot cast type date to integer").
+local PG_NAMES = {
+  integer = "integer",
+  real = "double precision",
+  text = "text",
+  blob = "bytea",
+  boolean = "boolean",
+  json = "json",
+  date = "date",
+  time = "time without time zone",
+  timestamp = "timestamp without time zone",
+  timestamptz = "timestamp with time zone",
+  interval = "interval",
+}
+
+---A value's type as PostgreSQL names it.
+function M.type_name(v)
+  local t = M.typeof(v)
+  return PG_NAMES[t] or t
 end
 
 ---Hex digits of some bytes, upper case (SQLite's hex()).
@@ -489,6 +531,12 @@ end
 ---@return flatql.Value
 function M.arith(op, left, right)
   local ia, ib
+  if getmetatable(left) == DT_MT or getmetatable(right) == DT_MT then
+    if left == NULL or right == NULL then
+      return NULL
+    end
+    return dt().arith(op, left, right) -- PostgreSQL's date/time operators
+  end
   if int_like(left) and int_like(right) then
     ia, ib = as_int(right), as_int(left)
   elseif left == NULL or right == NULL then
@@ -687,6 +735,9 @@ end
 
 ---Unary minus: 0 - v, as SQLite codes it (expr.c, TK_UMINUS).
 function M.negate(v)
+  if getmetatable(v) == DT_MT then
+    return dt().negate(v)
+  end
   return M.arith("-", 0, v)
 end
 
@@ -870,12 +921,15 @@ local function class(v)
     return 1
   elseif mt == JSON_MT then
     return 4
+  elseif mt == DT_MT then
+    return dt().CLASS[v.k]
   end
   return 3
 end
 
 ---Compare two values in SQLite's order (sqlite3MemCompare): NULL < numbers (BOOLEAN as
----1 / 0) < text < blobs; text by the collation's compare (bytes by default). -1, 0 or 1.
+---1 / 0) < text < blobs; text by the collation's compare (bytes by default); then JSON,
+---then dates and timestamps (one time line), times, intervals. -1, 0 or 1.
 ---@param a flatql.Value
 ---@param b flatql.Value
 ---@param collate (fun(a: string, b: string): integer)?
@@ -894,6 +948,8 @@ function M.compare(a, b, collate)
     return M.strcmp(a.s, b.s)
   elseif ca == 4 then
     return jsonvalue.compare(M.json_tree(a), M.json_tree(b))
+  elseif ca >= 5 then
+    return dt().compare(a, b)
   end
   return 0
 end
@@ -921,6 +977,8 @@ function M.key(v)
     return v.n
   elseif mt == JSON_MT then
     return "\255j" .. jsonvalue.key(M.json_tree(v))
+  elseif mt == DT_MT then
+    return dt().key(v)
   end
   return "\255b" .. v.s
 end
@@ -954,13 +1012,60 @@ end
 
 -- Declared types ---------------------------------------------------------------------
 
----The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL and ANY by name,
----then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER; CHAR, CLOB, TEXT ->
----TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; any other name (NUMERIC, DECIMAL(10,2),
----DATE, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no conversion).
+-- PostgreSQL's date/time type names (without their precision), and the type each is.
+local DATETIME_TYPES = {
+  DATE = "DATE",
+  TIME = "TIME",
+  ["TIME WITHOUT TIME ZONE"] = "TIME",
+  TIMESTAMP = "TIMESTAMP",
+  ["TIMESTAMP WITHOUT TIME ZONE"] = "TIMESTAMP",
+  TIMESTAMPTZ = "TIMESTAMPTZ",
+  ["TIMESTAMP WITH TIME ZONE"] = "TIMESTAMPTZ",
+  INTERVAL = "INTERVAL",
+}
+
+local datetime_names = {} -- name -> its type or false (CAST asks for each row)
+
+---The date/time type a declared type name names (TIMESTAMP(3) WITH TIME ZONE is
+---TIMESTAMPTZ), or nil.
+---@param name string?
+---@return string?
+function M.datetime_type(name)
+  if not name then
+    return nil
+  end
+  local known = datetime_names[name]
+  if known == nil then
+    local u = name:upper():gsub("%s*%b()%s*", " "):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    known = DATETIME_TYPES[u] or false
+    datetime_names[name] = known
+  end
+  return known or nil
+end
+
+-- A date/time declared type's kind (typeof's name).
+local KINDS = {
+  DATE = "date",
+  TIME = "time",
+  TIMESTAMP = "timestamp",
+  TIMESTAMPTZ = "timestamptz",
+  INTERVAL = "interval",
+}
+M.DATETIME_KINDS = KINDS
+
+---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL, JSON, ANY and
+---PostgreSQL's date/time types (DATE, TIME, TIMESTAMP [WITH TIME ZONE], TIMESTAMPTZ,
+---INTERVAL) by name, then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER;
+---CHAR, CLOB, TEXT -> TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; any other name
+---(NUMERIC, DECIMAL(10,2), DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB
+---affinity: no conversion).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
----@return "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"JSON"|"BLOB"|"ANY"
+---@return string
 function M.affinity(name)
+  local dtype = M.datetime_type(name)
+  if dtype then
+    return dtype
+  end
   local u = (name or ""):upper():gsub("%s*%(.*$", "")
   if u == "BOOLEAN" or u == "BOOL" then
     return "BOOLEAN"
@@ -987,12 +1092,18 @@ end
 ---A value converted, without loss, to a declared type (STRICT tables, stricttables.html;
 ---design 7.7 and 13.10 for BOOLEAN): the converted value, or nil when it cannot be.
 ---NULL converts to NULL (NOT NULL is checked elsewhere).
+---A date/time type takes text it reads as one, a value of it, a date as a timestamp, a
+---timestamp with or without a zone as the other (datetime.coerce).
 ---@param v flatql.Value
----@param decl "INTEGER"|"REAL"|"NUMERIC"|"TEXT"|"BOOLEAN"|"JSON"|"BLOB"|"ANY"
+---@param decl string an affinity (T.affinity)
 ---@return flatql.Value?
 function M.coerce(v, decl)
   if v == NULL or decl == "ANY" then
     return v
+  end
+  local kind = KINDS[decl]
+  if kind then
+    return dt().coerce(v, kind)
   end
   local t = type(v)
   local real = t == "table" and getmetatable(v) == REAL_MT
@@ -1053,14 +1164,16 @@ function M.coerce(v, decl)
     end
     return nil
   elseif decl == "TEXT" then
-    if t == "table" and not real and getmetatable(v) ~= JSON_MT then
-      return nil -- a BLOB (a JSON value becomes its text)
+    if t == "table" and getmetatable(v) == BLOB_MT then
+      return nil -- (a JSON or date/time value becomes its text)
     end
     return M.totext(v)
   elseif decl == "JSON" then
     -- Design 13.11: JSON as it is, text that is JSON, numbers and booleans as JSON scalars.
     if t == "table" and getmetatable(v) == JSON_MT then
       return v
+    elseif t == "table" and getmetatable(v) == DT_MT then
+      return M.json('"' .. dt().xsd(v) .. '"') -- a JSON string, as PostgreSQL's to_json
     elseif t == "string" then
       return M.parse_json(v)
     elseif t == "number" then
@@ -1130,6 +1243,19 @@ function M.cast(v, name)
   local aff = M.affinity(name)
   local t = type(v)
   local real = t == "table" and getmetatable(v) == REAL_MT
+  local kind = KINDS[aff]
+  if kind then
+    return dt().cast(v, kind)
+  elseif t == "table" and getmetatable(v) == DT_MT and aff ~= "TEXT" and aff ~= "JSON" then
+    -- PostgreSQL has no cast from a date/time type but to text (and to_json).
+    local target = ({
+      INTEGER = "integer",
+      REAL = "double precision",
+      BOOLEAN = "boolean",
+      BLOB = "bytea",
+    })[aff] or "numeric"
+    require("flatql.error").raise("ERROR", "cannot cast type %s to %s", M.type_name(v), target)
+  end
   if aff == "INTEGER" then
     return M.intvalue(v)
   elseif aff == "REAL" then
@@ -1191,8 +1317,8 @@ function M.tolua(v)
     local mt = getmetatable(v)
     if mt == REAL_MT then
       return v.n
-    elseif mt == BLOB_MT or mt == JSON_MT then
-      return v.s -- JSON: its text (design 13.7)
+    elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT then
+      return v.s -- JSON, a date/time: its text (design 13.7)
     end
   end
   return v
@@ -1231,7 +1357,7 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if mt == REAL_MT or mt == BLOB_MT or mt == JSON_MT then
+    if mt == REAL_MT or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT then
       return v
     end
     -- Any other table is JSON (design 13.7, 13.11).

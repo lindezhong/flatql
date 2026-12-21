@@ -102,6 +102,7 @@ unless the [Status](#status) table says so.
 | Identity columns and SERIAL (PostgreSQL's parse_utilcmd.c, rewriteHandler.c, tablecmds.c): `columns.identity`; the column's sequence (`seqidentity`) made by `executor.serial_columns` / `alter.add_column`, its value from `planner.default_value` given the store; `alter.identity_column`; TRUNCATE ... RESTART IDENTITY through `sequence.restart_owned` | 0.12.0 | done |
 | Domains (`domain.lua`, PostgreSQL's typecmds.c, domains.c): `flatql.domains` and `domain_constraints`; `Catalog:domain` resolves a column's declared type (its base type's affinity, collation, DEFAULT); `domain.check` from `executor.store_value` and CAST; RENAME TO edits the texts that name it (a CAST's `tytok`) | 0.12.0 | done |
 | Materialized views (`matview.lua`, PostgreSQL's createas.c, matview.c): a table (`def.matview`) made by `CREATE TABLE ... AS`'s path, `tables.type` `matview` with its text and `populated`; `executor.writable` refuses writes but REFRESH's (`refill_matview`: rows replaced in the journal); the planner refuses one not populated unless only planning (`session.no_scan`, EQP, renaming); its query is one of ALTER's texts as a view's | 0.12.0 | done |
+| Dates and times, values and operators (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as types of their own, typed literals, CAST, comparisons, operators, sum / avg of intervals, files as PostgreSQL's JSON text | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 
 ## Overview
@@ -632,6 +633,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
 | `{ s = text }` with JSON_MT | JSON (its text as written; its tree parsed when needed) |
+| `{ k = kind, s = text, d, us, m }` with DATETIME_MT | DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (`datetime.lua`: days, microseconds, months as integers; `s` PostgreSQL's text) |
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
   become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
@@ -657,6 +659,14 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   A parsed argument is cached on the JSON value and in a 4-entry cache of texts, as
   `json.c`'s `jsonParseCached`. `->` and `->>` compile to `json.arrow`; descriptors with
   `affinity = "json"` make their results compare as JSON.
+- Dates and times (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): a
+  value keeps PostgreSQL's text in `s`, so `totext` and the text paths need nothing
+  more; its fields are integers (day numbers from 1970, microseconds of the day, months),
+  so calendar arithmetic is exact. date, timestamp and timestamptz share one comparison
+  class (one time line, the session's zone UTC), time and interval have their own;
+  `types.coerce` / `cast` / `arith` hand these values to `datetime.lua`. A comparison
+  affinity per type (`date`, ..., planner `AFFINITY`) reads text beside one as its type;
+  files hold PostgreSQL's JSON text (`datetime.xsd`, from `storage.encoding`).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
 
@@ -1304,6 +1314,7 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
+  datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL values and operators (0.12.0)
   stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0)
   mathfn.lua          what the math functions share (0.8.0)
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)

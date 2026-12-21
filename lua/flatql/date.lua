@@ -847,6 +847,9 @@ function M.parse(ctx, args, n)
   end
   local v = args[1]
   local t = T.typeof(v)
+  if T.is_datetime(v) then
+    v = require("flatql.datetime").sqlite_text(v) -- a DATE, TIMESTAMP...: its text
+  end
   if t == "integer" or t == "real" then
     set_raw_number(p, T.realvalue(v))
   elseif

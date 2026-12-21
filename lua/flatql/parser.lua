@@ -314,7 +314,7 @@ function M.parse(sql, file)
     return nil, a, ta, nil
   end
 
-  local parse_expr, parse_select, type_name, order_terms, group_by
+  local parse_expr, parse_select, type_name, typed_literal, order_terms, group_by
 
   local function literal_number(t)
     local text = t.value
@@ -642,6 +642,10 @@ function M.parse(sql, file)
         i = i + 1
         return { kind = "call", name = kw:lower(), args = {}, line = t.line, col = t.col }
       end
+    end
+    local typed = typed_literal()
+    if typed then
+      return typed
     end
     if is_name(0, false) then
       local n1, q1, t1 = name(false)
@@ -1748,8 +1752,110 @@ function M.parse(sql, file)
       until not accept_op(",")
       expect_op(")")
       text = text .. "(" .. table.concat(args, ",") .. ")"
+      -- TIME(p) / TIMESTAMP(p) WITH | WITHOUT TIME ZONE (gram.y ConstDatetime)
+      if (is_kw("WITH") or is_kw("WITHOUT")) and is_word("TIME", 1) and is_word("ZONE", 2) then
+        local w = peek().value:upper()
+        i = i + 3
+        text = text .. " " .. w .. " TIME ZONE"
+      end
     end
     return text
+  end
+
+  -- An INTERVAL's fields: YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [(p)] [TO ...]
+  -- (gram.y opt_interval), or nil. { from, to? } in lower case.
+  local FIELDS = { YEAR = 1, MONTH = 2, DAY = 3, HOUR = 4, MINUTE = 5, SECOND = 6 }
+  local function interval_fields()
+    local t = peek()
+    if t.type ~= "id" or t.quoted or not FIELDS[t.value:upper()] then
+      return nil
+    end
+    i = i + 1
+    local from = t.value:upper()
+    local function precision()
+      if from == "SECOND" and accept_op("(") then
+        if peek().type ~= "integer" then
+          syntax(peek())
+        end
+        i = i + 1
+        expect_op(")")
+      end
+    end
+    precision()
+    local to
+    if accept_kw("TO") then
+      local u = peek()
+      if u.type ~= "id" or u.quoted or not FIELDS[u.value:upper()] then
+        syntax(u)
+      end
+      to = u.value:upper()
+      -- the pairs gram.y takes: a larger field to a smaller one, MONTH only after YEAR
+      if
+        FIELDS[to] <= FIELDS[from]
+        or (from == "YEAR" and to ~= "MONTH")
+        or (from ~= "YEAR" and to == "MONTH")
+      then
+        syntax(u)
+      end
+      i = i + 1
+      if to == "SECOND" and accept_op("(") then
+        if peek().type ~= "integer" then
+          syntax(peek())
+        end
+        i = i + 1
+        expect_op(")")
+      end
+    end
+    return { from = from:lower(), to = to and to:lower() }
+  end
+
+  -- A typed literal: DATE '...', TIME [(p)] [WITH[OUT] TIME ZONE] '...', TIMESTAMP ...,
+  -- TIMESTAMPTZ '...', INTERVAL '...' [fields] (gram.y AexprConst: ConstDatetime Sconst,
+  -- ConstInterval Sconst opt_interval): a CAST of the text, or nil when the tokens are not
+  -- one.
+  local TYPED = { DATE = true, TIME = true, TIMESTAMP = true, TIMESTAMPTZ = true, INTERVAL = true }
+  function typed_literal()
+    local t = peek()
+    if t.type ~= "id" or t.quoted or not TYPED[t.value:upper()] then
+      return nil
+    end
+    local tyword = t.value:upper()
+    local k = 1
+    local text = tyword
+    if (tyword == "TIME" or tyword == "TIMESTAMP") and is_op("(", 1) then
+      local p = peek(2)
+      if p.type ~= "integer" or not is_op(")", 3) then
+        return nil
+      end
+      text, k = text .. "(" .. p.value .. ")", 4
+    end
+    if
+      (tyword == "TIME" or tyword == "TIMESTAMP")
+      and (is_kw("WITH", k) or is_kw("WITHOUT", k))
+      and is_word("TIME", k + 1)
+      and is_word("ZONE", k + 2)
+    then
+      text, k = text .. " " .. peek(k).value:upper() .. " TIME ZONE", k + 3
+    end
+    if peek(k).type ~= "string" then
+      return nil
+    end
+    if tyword == "TIME" and text:find("WITH TIME ZONE", 1, true) then
+      unsupported(t, "time with time zone") -- PostgreSQL's timetz
+    end
+    local str = peek(k)
+    i = i + k + 1
+    local e = {
+      kind = "cast",
+      expr = { kind = "literal", value = str.value, line = str.line, col = str.col },
+      type = text,
+      line = t.line,
+      col = t.col,
+    }
+    if tyword == "INTERVAL" then
+      e.range = interval_fields()
+    end
+    return e
   end
 
   -- An indexed-column list: ( name [COLLATE c] [ASC|DESC], ... ) (parse.y sortlist).
@@ -4277,7 +4383,8 @@ function dump_expr(e)
     end
     return table.concat(parts, " ") .. ")"
   elseif k == "cast" then
-    return ("(cast %s %s)"):format(dump_expr(e.expr), e.type)
+    local range = e.range and (" " .. e.range.from .. (e.range.to and (" to " .. e.range.to) or ""))
+    return ("(cast %s %s%s)"):format(dump_expr(e.expr), e.type, range or "")
   end
   error("unknown expression " .. tostring(k))
 end

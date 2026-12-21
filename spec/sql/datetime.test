@@ -1,0 +1,338 @@
+# Dates and times (PostgreSQL's DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL: date.c,
+# timestamp.c, datetime.c; the session's time zone UTC): written by hand, so every record
+# is flatql's. Expected texts are PostgreSQL's (DateStyle ISO, IntervalStyle postgres).
+
+# Literals and their text.
+
+onlyif flatql
+query
+select date '2024-01-31', time '08:05', timestamp '2024-01-31 08:00:00.5', timestamptz '2024-01-31 08:00-05'
+----
+2024-01-31,08:05:00,2024-01-31 08:00:00.5,2024-01-31 13:00:00+00
+
+onlyif flatql
+query
+select typeof(date '2024-01-31'), typeof(time '08:00'), typeof(timestamp '2024-01-31'), typeof(timestamp with time zone '2024-01-31'), typeof(interval '1 day')
+----
+'date','time','timestamp','timestamptz','interval'
+
+onlyif flatql
+query
+select timestamp '2024-01-31T08:00:00.1234565', time '24:00', date '44-03-15 BC', date '20240131'
+----
+2024-01-31 08:00:00.123456,24:00:00,0044-03-15 BC,2024-01-31
+
+onlyif flatql
+query
+select date 'infinity', timestamp '-infinity', date 'epoch', timestamptz '2024-01-31 08:00 Z'
+----
+infinity,-infinity,1970-01-01,2024-01-31 08:00:00+00
+
+# Intervals: PostgreSQL's input forms, its postgres output style.
+
+onlyif flatql
+query
+select interval '1 year 2 mons -3 days 04:05:06.5', interval '-1 days +02:00', interval 'P1Y2M3DT4H5M6S'
+----
+1 year 2 mons -3 days +04:05:06.5,-1 days +02:00:00,1 year 2 mons 3 days 04:05:06
+
+onlyif flatql
+query
+select interval '1.5 months', interval '@ 1 hour ago', interval '0', interval '2 weeks', interval '90 minutes'
+----
+1 mon 15 days,-01:00:00,00:00:00,14 days,01:30:00
+
+onlyif flatql
+query
+select interval '3' day, interval '1 day 2:03:04' day to hour, interval '1:30' minute to second, interval '2' year
+----
+3 days,1 day 02:00:00,00:01:30,2 years
+
+# Bad input: PostgreSQL's errors.
+
+onlyif flatql
+statement error
+select date 'x'
+----
+invalid input syntax for type date: "x"
+
+onlyif flatql
+statement error
+select timestamp '2024-02-30'
+----
+date/time field value out of range: "2024-02-30"
+
+onlyif flatql
+statement error
+select timestamptz '2024-01-01 10:00 Europe/Paris'
+----
+time zone "Europe/Paris" not recognized
+
+onlyif flatql
+statement error
+select interval '1 fortnight'
+----
+invalid input syntax for type interval: "1 fortnight"
+
+onlyif flatql
+statement error
+select date '5874898-01-01'
+----
+date out of range: "5874898-01-01"
+
+onlyif flatql
+statement error
+select time '25:00'
+----
+date/time field value out of range: "25:00"
+
+# CAST: to and from text, between the kinds; numbers are no dates.
+
+onlyif flatql
+query
+select cast('2024-01-31' as date), cast(date '2024-01-31' as text), cast(timestamp '2024-01-31 08:00' as date), cast(timestamp '2024-01-31 08:00' as time)
+----
+2024-01-31,'2024-01-31',2024-01-31,08:00:00
+
+onlyif flatql
+query
+select cast(date '2024-01-31' as timestamp with time zone), cast(timestamptz '2024-01-31 08:00+00' as timestamp), cast(time '01:30' as interval), cast(interval '1 day 02:00' as time)
+----
+2024-01-31 00:00:00+00,2024-01-31 08:00:00,01:30:00,02:00:00
+
+onlyif flatql
+query
+select cast(date '2024-01-31' as json), json_object('t', timestamptz '2024-01-31 08:00+00')
+----
+'"2024-01-31"','{"t":"2024-01-31T08:00:00+00:00"}'
+
+onlyif flatql
+statement error
+select cast(5 as date)
+----
+cannot cast type integer to date
+
+onlyif flatql
+statement error
+select cast(date '2024-01-31' as integer)
+----
+cannot cast type date to integer
+
+onlyif flatql
+statement error
+select cast(time '08:00' as date)
+----
+cannot cast type time without time zone to date
+
+# Columns: text read as the column's type; a value of another kind converted without loss.
+
+onlyif flatql
+statement ok
+create table ev (id integer primary key, d date, t timestamp, z timestamptz, h time, i interval)
+
+onlyif flatql
+statement ok
+insert into ev values (1, '2024-01-31', '2024-01-31 08:00', '2024-01-31 08:00+08', '13:45:01.5', '1 day 2 hours')
+
+onlyif flatql
+statement ok
+insert into ev values (2, date '2023-06-01', date '2023-06-01', timestamp '2023-06-01 12:00', '00:00', '-90 minutes')
+
+onlyif flatql
+query
+select id, d, t, z, h, i from ev order by id
+----
+1,2024-01-31,2024-01-31 08:00:00,2024-01-31 00:00:00+00,13:45:01.5,1 day 02:00:00
+2,2023-06-01,2023-06-01 00:00:00,2023-06-01 12:00:00+00,00:00:00,-01:30:00
+
+onlyif flatql
+statement error
+insert into ev (id, d) values (3, 'soon')
+----
+cannot store TEXT value in date column ev.d
+
+onlyif flatql
+statement error
+insert into ev (id, d) values (3, 20240131)
+----
+cannot store INTEGER value in date column ev.d
+
+onlyif flatql
+statement error
+insert into ev (id, d) values (3, timestamp '2024-01-01 10:00')
+----
+cannot store TIMESTAMP value in date column ev.d
+
+# Comparisons: text beside a date/time reads as its type; dates and timestamps on one time
+# line; an interval's month is 30 days.
+
+onlyif flatql
+query
+select id from ev where d = '2024-01-31'
+----
+1
+
+onlyif flatql
+query
+select id from ev where t > date '2024-01-01' and z < '2024-02-01 00:00+00'
+----
+1
+
+onlyif flatql
+query
+select timestamp '2024-01-31 08:00' = timestamptz '2024-01-31 08:00+00', date '2024-01-31' = timestamp '2024-01-31', interval '1 mon' = interval '30 days', interval '1 day' > interval '23:59:59'
+----
+1,1,1,1
+
+onlyif flatql
+query
+select id from ev order by i
+----
+2
+1
+
+onlyif flatql
+query
+select d from ev where d between '2023-01-01' and '2023-12-31'
+----
+2023-06-01
+
+onlyif flatql
+statement error
+select id from ev where d = 'tomorrowish'
+----
+invalid input syntax for type date: "tomorrowish"
+
+onlyif flatql
+statement ok
+create unique index ev_d on ev (d)
+
+onlyif flatql
+statement error
+insert into ev (id, d) values (4, '2024-01-31 23:00')
+----
+UNIQUE constraint failed: ev.d
+
+# Operators (date.c, timestamp.c).
+
+onlyif flatql
+query
+select date '2024-01-31' + 1, 7 + date '2024-02-28', date '2024-03-01' - date '2024-02-01', date '2024-03-01' - 1
+----
+2024-02-01,2024-03-06,29,2024-02-29
+
+onlyif flatql
+query
+select date '2024-01-31' + interval '1 month', date '2024-01-31' + time '08:30', timestamp '2024-01-31 08:00' + interval '1 mon 2 days 03:00'
+----
+2024-02-29 00:00:00,2024-01-31 08:30:00,2024-03-02 11:00:00
+
+onlyif flatql
+query
+select timestamp '2024-03-01' - timestamp '2024-01-30 12:00', timestamptz '2024-01-01 00:00+00' - timestamp '2023-12-31 23:00', timestamp '2024-01-01' - interval '1 day'
+----
+30 days 12:00:00,01:00:00,2023-12-31 00:00:00
+
+onlyif flatql
+query
+select time '23:00' + interval '2 hours', time '08:00' - time '09:30', interval '1 day' * 1.5, interval '1 mon' / 3, - interval '1 day', 2 * interval '1 hour'
+----
+01:00:00,-01:30:00,1 day 12:00:00,10 days,-1 days,02:00:00
+
+onlyif flatql
+query
+select timestamp '2024-01-31' + '1 day', date '2024-02-01' - '2024-01-01', interval '1 day' + '2 hours'
+----
+2024-02-01 00:00:00,31,1 day 02:00:00
+
+onlyif flatql
+query
+select date 'infinity' + 1, timestamp 'infinity' + interval '1 day'
+----
+infinity,infinity
+
+onlyif flatql
+statement error
+select date '2024-01-01' + date '2024-01-02'
+----
+operator does not exist: date + date
+
+onlyif flatql
+statement error
+select - date '2024-01-01'
+----
+operator does not exist: - date
+
+onlyif flatql
+statement error
+select interval '1 day' / 0
+----
+division by zero
+
+onlyif flatql
+statement error
+select interval '1 day' % 2
+----
+operator does not exist: interval % integer
+
+onlyif flatql
+statement error
+select date '5874897-12-31' + 1
+----
+date out of range
+
+# Aggregates: min and max of any, sum and avg of intervals.
+
+onlyif flatql
+query
+select min(d), max(t), sum(i), avg(i) from ev
+----
+2023-06-01,2024-01-31 08:00:00,1 day 00:30:00,12:15:00
+
+onlyif flatql
+query
+select count(distinct d), group_concat(h, ';') from ev
+----
+2,'13:45:01.5;00:00:00'
+
+onlyif flatql
+statement error
+select sum(d) from ev
+----
+function sum(date) does not exist
+
+# CREATE TABLE ... AS: the columns' types; SQLite's date functions read the values as text.
+
+onlyif flatql
+statement ok
+create table ev2 as select d, i from ev
+
+onlyif flatql
+query rowsort
+select name, type from flatql.columns where tbl_name = 'ev2'
+----
+'d','DATE'
+'i','INTERVAL'
+
+onlyif flatql
+query
+select date(timestamptz '2024-01-31 23:00-05'), strftime('%Y %H', timestamp '2024-01-31 08:00'), datetime(date '2024-01-31', '+1 day'), typeof(current_date)
+----
+'2024-02-01','2024 08','2024-02-01 00:00:00','text'
+
+# Declared types: PostgreSQL's names, with a precision (accepted, not applied) and WITH TIME
+# ZONE; DATETIME is SQLite's NUMERIC still.
+
+onlyif flatql
+statement ok
+create table ty (a timestamp(3) with time zone, b time without time zone, c datetime)
+
+onlyif flatql
+statement ok
+insert into ty values ('2024-01-31 08:00:00.123456+00', '10:00', 5)
+
+onlyif flatql
+query
+select typeof(a), a, typeof(b), typeof(c) from ty
+----
+'timestamptz',2024-01-31 08:00:00.123456+00,'time','integer'

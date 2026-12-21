@@ -26,7 +26,8 @@ local truth, compare = T.truth, T.compare
 
 -- A column's affinity in comparisons (datatype3.html, 4.2): ANY and BLOB columns convert
 -- nothing (SQLite's BLOB affinity); BOOLEAN acts as a number (design 13.10); a JSON column
--- reads text that is JSON as JSON (design 13.11).
+-- reads text that is JSON as JSON (design 13.11); a date/time column reads text as its
+-- type's (PostgreSQL's unknown literal, given the column's type).
 local AFFINITY = {
   INTEGER = "numeric",
   REAL = "numeric",
@@ -36,7 +37,15 @@ local AFFINITY = {
   TEXT = "text",
   BLOB = "blob",
   ANY = "blob",
+  DATE = "date",
+  TIME = "time",
+  TIMESTAMP = "timestamp",
+  TIMESTAMPTZ = "timestamptz",
+  INTERVAL = "interval",
 }
+local DATETIME_AFF =
+  { date = true, time = true, timestamp = true, timestamptz = true, interval = true }
+M.DATETIME_AFF = DATETIME_AFF
 M.AFFINITY = AFFINITY
 
 local function const(v)
@@ -57,6 +66,15 @@ local COMPARISON =
   { ["="] = true, ["!="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
 
 local function compare_affinity(a, b)
+  local da, db = DATETIME_AFF[a], DATETIME_AFF[b]
+  if da or db then
+    -- Two date/time values compare as they are (one time line); text beside one reads as
+    -- its type.
+    if da and db then
+      return nil
+    end
+    return da and a or b
+  end
   if a and b then
     if a == "numeric" or b == "numeric" then
       return "numeric"
@@ -87,6 +105,14 @@ local function json_aff(v)
   return v
 end
 
+-- A date/time affinity: text read as the type (an error when it is none, as PostgreSQL's).
+local function datetime_aff(kind, v)
+  if type(v) == "string" then
+    return require("flatql.datetime").parse(kind, v)
+  end
+  return v
+end
+
 local function apply(aff, a, b)
   if aff == "numeric" then
     return numeric_aff(a), numeric_aff(b)
@@ -94,6 +120,8 @@ local function apply(aff, a, b)
     return text_aff(a), text_aff(b)
   elseif aff == "json" then
     return json_aff(a), json_aff(b)
+  elseif DATETIME_AFF[aff] then
+    return datetime_aff(aff, a), datetime_aff(aff, b)
   end
   return a, b
 end
@@ -2010,6 +2038,19 @@ function compile(e, cx)
       return fold(r, r.f)
     end
     local decl = T.affinity(name)
+    local range = e.range
+    if range then
+      -- INTERVAL '...' DAY TO SECOND: read with its fields (a literal's text).
+      local parse_interval = require("flatql.datetime").parse_interval
+      local g = f
+      f = function(row)
+        local v = g(row)
+        if type(v) == "string" then
+          return parse_interval(v, range)
+        end
+        return v
+      end
+    end
     local r = {
       f = function(row)
         return T.cast(f(row), name)
@@ -3410,7 +3451,17 @@ end
 -- sqlite3SubqueryColumnTypes): its result names, a TRUE / FALSE name as columnN, a name
 -- seen before made unique with ":N"; each column's affinity (none when its expression
 -- has none) and collation.
-local AFF_NAME = { numeric = "NUMERIC", text = "TEXT", json = "JSON", blob = "BLOB" }
+local AFF_NAME = {
+  numeric = "NUMERIC",
+  text = "TEXT",
+  json = "JSON",
+  blob = "BLOB",
+  date = "DATE",
+  time = "TIME",
+  timestamp = "TIMESTAMP",
+  timestamptz = "TIMESTAMPTZ",
+  interval = "INTERVAL",
+}
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.
 local function subquery_def(plan, alias, k, names, quals)
@@ -4045,7 +4096,13 @@ local function foreign_scans(session, cx, subs, where)
         x = typed_const(x, c)
         local coll = collation(c, x)
         local aff = compare_affinity(c.aff, x.aff)
-        if (coll and coll.compare ~= T.strcmp) or aff == "json" or c.xtype or x.xtype then
+        if
+          (coll and coll.compare ~= T.strcmp)
+          or aff == "json"
+          or DATETIME_AFF[aff]
+          or c.xtype
+          or x.xtype
+        then
           return nil
         end
         return { column = sc.def.columns[cid].name, op = op, x = x, aff = aff }

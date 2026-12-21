@@ -595,6 +595,9 @@ local function encoding(v, fmt)
       return "tree", T.json_tree(v)
     end
     return "json", v.s
+  elseif T.is_datetime(v) then
+    -- A date/time: its text as PostgreSQL's JSON gives it (2024-01-31T08:00:00+00:00).
+    return "string", require("flatql.datetime").xsd(v)
   end
   error("cannot encode " .. t)
 end

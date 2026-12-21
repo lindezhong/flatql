@@ -2114,7 +2114,16 @@ end
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
 -- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
 -- type of the column it is (flatql's declared types) or its affinity's; and its rows.
-local AS_TYPE = { numeric = "NUMERIC", text = "TEXT", json = "JSON" }
+local AS_TYPE = {
+  numeric = "NUMERIC",
+  text = "TEXT",
+  json = "JSON",
+  date = "DATE",
+  time = "TIME",
+  timestamp = "TIMESTAMP",
+  timestamptz = "TIMESTAMPTZ",
+  interval = "INTERVAL",
+}
 local function as_select(session, s, param)
   local mv = s.matview
   -- WITH NO DATA plans the query only: it may read a materialized view not populated.
