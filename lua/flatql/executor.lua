@@ -290,7 +290,41 @@ local function writer(session, def, st, alg, upsert)
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   w.refired, w.updating, w.fk, w.skip = nil, nil, nil, nil
+  for _, ix in ipairs(st.idx) do
+    if ix.deferrable then
+      -- its keys are checked at the statement's end or at COMMIT (check_deferrable)
+      session.uq_pending = session.uq_pending or {}
+      session.uq_pending[st] = true
+      break
+    end
+  end
   return w
+end
+
+-- The deferrable UNIQUE indexes of the stores written since the last check (writer's
+-- session.uq_pending): the immediate ones' at a statement's end, all at COMMIT or when
+-- the statement is the transaction (all). A store that keeps no deferred index is done.
+local function check_deferrable(session, all)
+  local pending = session.uq_pending
+  if not pending then
+    return
+  end
+  for st in pairs(pending) do
+    local keep = false
+    for _, ix in ipairs(st.idx) do
+      if ix.deferrable == "immediate" or (all and ix.deferrable) then
+        index.check_unique(st, ix)
+      elseif ix.deferrable then
+        keep = true
+      end
+    end
+    if not keep then
+      pending[st] = nil
+    end
+  end
+  if next(pending) == nil then
+    session.uq_pending = nil
+  end
 end
 
 -- Fire a list of triggers for a row of a statement writing w (trigger.fire). Whether one
@@ -676,7 +710,8 @@ local function plan_upsert(session, s, def, schema, st, param)
       -- (a partial index's) is the target's (upsert.c sqlite3UpsertAnalyzeTarget).
       local found
       for i, dix in ipairs(def.indexes) do
-        local fits = dix.unique ~= false and #dix.cols == #terms
+        -- not a deferrable one (PostgreSQL: not an arbiter)
+        local fits = dix.unique ~= false and not dix.deferrable and #dix.cols == #terms
         if fits and dix.where_sql then
           fits = c.target_where ~= nil
             and planner.same_expr(c.target_where, parse_expr(dix.where_sql))
@@ -3142,8 +3177,9 @@ end
 local function finish(session, keep)
   if keep then
     fkey.check(session, false, true) -- the transaction stays open (vdbe.c sqlite3VdbeHalt)
+    check_deferrable(session, true)
   end
-  session.fk_deferred, session.defer_fks = nil, nil
+  session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
   local tx = session.tx
   local journal = session.journal
   session.tx, session.savepoints = nil, {}
@@ -4134,6 +4170,9 @@ function M.run(session, s, param, cache)
     -- what FAIL keeps too (vdbeaux.c sqlite3VdbeHalt); outside a transaction, of deferred
     -- ones too.
     local fok, ferr = pcall(fkey.check, session, true, autocommit)
+    if fok then
+      fok, ferr = pcall(check_deferrable, session, autocommit)
+    end
     if not fok then
       ok, res = false, ferr --[[@as table]]
     end
@@ -4179,7 +4218,7 @@ function M.run(session, s, param, cache)
   end
   if autocommit then
     dbs:finish()
-    session.fk_deferred = nil
+    session.fk_deferred, session.uq_pending = nil, nil
     if k ~= "pragma" then
       session.defer_fks = nil -- until a transaction ends (vdbeaux.c sqlite3VdbeHalt)
     end
@@ -4204,7 +4243,10 @@ end
 ---mark and read the files again.
 function M.commit(session, mark)
   local ok, err = pcall(fkey.check, session, false, true)
-  session.fk_deferred, session.defer_fks = nil, nil
+  if ok then
+    ok, err = pcall(check_deferrable, session, true)
+  end
+  session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
   if ok then
     ok, err = pcall(med.pre_commit, session)
   end

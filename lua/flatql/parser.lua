@@ -1956,7 +1956,7 @@ function M.parse(sql, file)
   end
 
   -- [NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE] (parse.y defer_subclause): whether
-  -- a foreign key is deferred; nil when none follows.
+  -- a foreign key is deferred (nil when none follows), and whether it is deferrable.
   local function defer_clause()
     if is_kw("NOT") and is_kw("DEFERRABLE", 1) then
       i = i + 2
@@ -1965,17 +1965,25 @@ function M.parse(sql, file)
           expect_kw("IMMEDIATE")
         end
       end
-      return false
+      return false, false
     elseif accept_kw("DEFERRABLE") then
       if accept_kw("INITIALLY") then
         if accept_kw("DEFERRED") then
-          return true
+          return true, true
         end
         expect_kw("IMMEDIATE")
       end
-      return false
+      return false, true
     end
-    return nil
+    return nil, false
+  end
+
+  -- A PRIMARY KEY's or UNIQUE's deferral (u.deferrable): "deferred" (INITIALLY DEFERRED:
+  -- checked at COMMIT), "immediate" (checked at the statement's end), nil (NOT DEFERRABLE,
+  -- the default: checked at each row). PostgreSQL's, not SQLite's (which has none).
+  local function key_deferral(u)
+    local deferred, deferrable = defer_clause()
+    u.deferrable = deferrable and (deferred and "deferred" or "immediate") or nil
   end
 
   -- A column definition (parse.y columnname carglist) into s: its constraints go to
@@ -1995,11 +2003,15 @@ function M.parse(sql, file)
     c.line, c.col = nt.line, nt.col
     c.type = type_name(s.foreign)
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
+    local last -- the constraint just read: a PRIMARY KEY's or UNIQUE's table, or "check"
     while true do
       local t = peek()
+      local prev = last
+      last = nil
       if accept_kw("CONSTRAINT") then
         ccname = name(true)
-      elseif accept_kw("NOT") then
+      elseif is_kw("NOT") and not is_kw("DEFERRABLE", 1) then
+        i = i + 1
         expect_kw("NULL")
         c.notnull = true
         c.notnull_conflict = conflict_clause() -- the last one's (build.c sqlite3AddNotNull)
@@ -2026,9 +2038,11 @@ function M.parse(sql, file)
           columns = { { name = c.name, desc = c.pk.order == "DESC" } },
           conflict = conflict,
         }
+        last = s.primary_key
       elseif accept_kw("UNIQUE") then
         c.unique = true
         s.unique[#s.unique + 1] = { columns = { { name = c.name } }, conflict = conflict_clause() }
+        last = s.unique[#s.unique]
       elseif accept_kw("DEFAULT") then
         if c.generated then
           fail_at(t, "ERROR", "cannot use DEFAULT on a generated column")
@@ -2048,8 +2062,16 @@ function M.parse(sql, file)
       elseif is_kw("CHECK") then
         check_constraint(s, ccname)
         s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
+        last = "check"
       elseif is_kw("REFERENCES") then
         references(s, { c.name }, ccname, true)
+      elseif (is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1))) and prev then
+        -- right after PRIMARY KEY or UNIQUE: theirs (PostgreSQL's); a CHECK is never
+        -- deferrable (PostgreSQL refuses it too)
+        if prev == "check" then
+          unsupported(t, "a deferrable CHECK constraint")
+        end
+        key_deferral(prev)
       elseif is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1)) then
         -- the table's latest foreign key's (build.c sqlite3DeferForeignKey)
         local d = defer_clause()
@@ -2370,14 +2392,19 @@ function M.parse(sql, file)
           end
           s.primary_key = { columns = key_columns() }
           s.primary_key.conflict = conflict_clause()
+          key_deferral(s.primary_key)
         elseif accept_kw("UNIQUE") then
           local cols = key_columns()
           s.unique[#s.unique + 1] = { columns = cols, conflict = conflict_clause() }
+          key_deferral(s.unique[#s.unique])
         elseif is_kw("CHECK") then
           check_constraint(s, cname)
           -- parse.y tcons: a table CHECK takes ON CONFLICT, which does nothing (a CHECK
           -- that fails is resolved by the statement's algorithm).
           conflict_clause()
+          if is_kw("DEFERRABLE") then
+            unsupported(peek(), "a deferrable CHECK constraint")
+          end
         else
           expect_kw("FOREIGN")
           expect_kw("KEY")

@@ -199,3 +199,142 @@ SELECT id, v FROM ri
 1,'a'
 2,'b'
 3,'d'
+
+# A deferrable UNIQUE or PRIMARY KEY (PostgreSQL's; SQLite reads DEFERRABLE after them as
+# its table's latest foreign key's): INITIALLY IMMEDIATE checked at the statement's end,
+# INITIALLY DEFERRED at COMMIT (outside a transaction, at the statement's end too).
+
+onlyif flatql
+statement ok
+CREATE TABLE dk (a INTEGER UNIQUE DEFERRABLE INITIALLY DEFERRED, b INTEGER, c INTEGER, d INT PRIMARY KEY DEFERRABLE, UNIQUE (b, c) DEFERRABLE)
+
+# SQLite takes no DEFERRABLE after a table's UNIQUE
+skipif flatql
+statement ok
+CREATE TABLE dk (a INTEGER UNIQUE DEFERRABLE INITIALLY DEFERRED, b INTEGER, c INTEGER, d INT PRIMARY KEY DEFERRABLE, UNIQUE (b, c))
+
+statement ok
+INSERT INTO dk VALUES (1, 1, 1, 1), (2, 2, 2, 2), (3, 3, 3, 3)
+
+onlyif flatql
+statement ok
+UPDATE dk SET d = d + 1
+
+onlyif flatql
+query
+SELECT d FROM dk ORDER BY d
+----
+2
+3
+4
+
+onlyif flatql
+statement error
+INSERT INTO dk VALUES (9, 9, 9, 4)
+----
+UNIQUE constraint failed: dk.d
+
+statement error
+INSERT INTO dk VALUES (1, 8, 8, 8)
+----
+UNIQUE constraint failed: dk.a
+
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+INSERT INTO dk VALUES (1, 8, 8, 8)
+
+onlyif flatql
+query
+SELECT count(*) FROM dk WHERE a = 1
+----
+2
+
+onlyif flatql
+statement error
+COMMIT
+----
+UNIQUE constraint failed: dk.a
+
+onlyif flatql
+statement ok
+UPDATE dk SET a = 7 WHERE d = 8
+
+onlyif flatql
+statement ok
+COMMIT
+
+onlyif flatql
+query
+SELECT a, d FROM dk ORDER BY d
+----
+1,2
+2,3
+3,4
+7,8
+
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+SAVEPOINT s
+
+onlyif flatql
+statement ok
+INSERT INTO dk VALUES (1, 5, 5, 5)
+
+onlyif flatql
+statement ok
+ROLLBACK TO s
+
+onlyif flatql
+statement ok
+COMMIT
+
+onlyif flatql
+statement error
+INSERT INTO dk VALUES (10, 1, 1, 10)
+----
+UNIQUE constraint failed: dk.b, dk.c
+
+# Not an arbiter of ON CONFLICT, nor a foreign key's parent key (PostgreSQL refuses both).
+
+onlyif flatql
+statement error
+INSERT INTO dk VALUES (1, 0, 0, 0) ON CONFLICT (a) DO NOTHING
+----
+ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
+
+onlyif flatql
+statement ok
+CREATE TABLE dk_child (x INTEGER REFERENCES dk (a))
+
+onlyif flatql
+statement error
+INSERT INTO dk_child VALUES (1)
+----
+foreign key mismatch - "dk_child" referencing "dk"
+
+onlyif flatql
+statement error
+CREATE TABLE dk_check (a INTEGER CHECK (a > 0) DEFERRABLE)
+----
+a deferrable CHECK constraint is not supported
+
+onlyif flatql
+statement error
+CREATE TABLE dk_rowid (a INTEGER PRIMARY KEY DEFERRABLE)
+----
+a deferrable INTEGER PRIMARY KEY is not supported
+
+statement ok
+CREATE TABLE dk_not (a INTEGER UNIQUE NOT DEFERRABLE)
+
+statement error
+INSERT INTO dk_not VALUES (1), (1)
+----
+UNIQUE constraint failed: dk_not.a

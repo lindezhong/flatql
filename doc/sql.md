@@ -14,8 +14,8 @@ the SQL standard (ISO/IEC 9075) feature by feature, flatql's status of each is i
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
   ...,
-  [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] | UNIQUE (columns) [ON CONFLICT alg]
-  | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
+  [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
+  | UNIQUE (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
 
@@ -175,10 +175,10 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
          | UNBOUNDED FOLLOWING
 ```
 
-Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT]`, `NOT NULL
-[ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg]`, `CHECK (expr)`, `DEFAULT value |
-(expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED]` ([generated
-columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(sequence
+Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT] [deferral]`,
+`NOT NULL [ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg] [deferral]`, `CHECK
+(expr)`, `DEFAULT value | (expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL
+| STORED]` ([generated columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(sequence
 options)]` ([identity columns](#identity-columns-and-serial)), each after an optional
 `CONSTRAINT name`; the types `serial`, `bigserial`, `smallserial` are PostgreSQL's
 shorthand ([SERIAL](#identity-columns-and-serial)); `alg` is
@@ -186,6 +186,22 @@ shorthand ([SERIAL](#identity-columns-and-serial)); `alg` is
 Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
 one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
 `conflicting ON CONFLICT clauses specified`).
+
+A `deferral` is `[NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE]`. After a `PRIMARY KEY`
+or `UNIQUE` it is theirs, as in PostgreSQL (SQLite gives it to the table's latest foreign
+key, as flatql does elsewhere in a column's constraints):
+
+- `NOT DEFERRABLE`, the default: each row is checked as it is written.
+- `DEFERRABLE [INITIALLY IMMEDIATE]`: the rows are checked at the statement's end, which
+  may pass through duplicates (`UPDATE t SET id = id + 1`).
+- `DEFERRABLE INITIALLY DEFERRED`: at `COMMIT`, which fails with `UNIQUE constraint
+  failed: t.a` while two rows share a key, the transaction staying open (as for deferred
+  [foreign keys](#foreign-keys)); outside a transaction, at the statement's end.
+
+A deferrable key is no arbiter of `ON CONFLICT` and no foreign key's parent key (`foreign
+key mismatch`), as PostgreSQL refuses both; `REPLACE` does not resolve it. `DEFERRABLE` on
+an `INTEGER PRIMARY KEY` (the rowid's alias) or a `CHECK` is `UNSUPPORTED`; `SET
+CONSTRAINTS` is not taken.
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no

@@ -79,6 +79,7 @@ local function parent_key(cdef, pdef, fk)
   end
   for i, dix in ipairs(pdef.indexes or {}) do
     local fits = dix.unique ~= false
+      and not dix.deferrable -- PostgreSQL refuses one too
       and #dix.cols == n
       and not dix.where_sql
       and (fk.ref_columns or dix.origin == "pk")

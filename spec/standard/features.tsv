@@ -311,7 +311,7 @@ F695	Translation support	no	no translations
 F696	Additional translation documentation	no	no translations
 F701	Referential update actions	yes	
 F711	ALTER domain	yes	
-F721	Deferrable constraints	partial	foreign keys only: UNIQUE ... DEFERRABLE is checked at once, CHECK ... DEFERRABLE a syntax error; no SET CONSTRAINTS
+F721	Deferrable constraints	partial	no SET CONSTRAINTS; a CHECK is never deferrable (as in PostgreSQL)
 F731	INSERT column privileges	no	no privileges
 F741	Referential MATCH types	partial	no MATCH PARTIAL
 F751	View CHECK enhancements	no	no CHECK OPTION

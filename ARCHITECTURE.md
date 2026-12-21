@@ -107,6 +107,7 @@ unless the [Status](#status) table says so.
 | make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
 | `CREATE TABLE ... (LIKE t)` (the standard's T171 / T173, PostgreSQL's transformTableLikeClause): the parser's `s.likes`, expanded by `executor.like_columns` before `serial_columns` | 0.13.0 | done |
 | `MATCH FULL` (the standard's F741; PostgreSQL's ri_triggers.c): `constraints.match`; `fkey.parent_probe` makes a key NULL in part a violation; `MATCH PARTIAL` UNSUPPORTED | 0.13.0 | done |
+| Deferrable `PRIMARY KEY` / `UNIQUE` (the standard's F721, PostgreSQL's deferred unique checks): `indexes.deferrable`; such an index is built without a map (`index.build`), the stores written noted in `session.uq_pending` (`writer`) and checked by `executor.check_deferrable` at the statement's end or at COMMIT (`index.check_unique`) | 0.13.0 | done |
 
 ## Overview
 

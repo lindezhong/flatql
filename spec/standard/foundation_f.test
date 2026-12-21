@@ -1123,6 +1123,55 @@ insert into u values (1)
 statement ok
 rollback
 
+statement ok
+begin
+
+statement ok
+insert into u values (2)
+
+statement ok
+insert into u values (2)
+
+statement error
+commit
+----
+23505
+
+# flatql's transaction stays open after a COMMIT that fails (SQLite's, as for deferred
+# foreign keys); PostgreSQL's has ended, its ROLLBACK only warns
+statement ok
+rollback
+
+statement ok
+create table v (a int primary key deferrable)
+
+statement ok
+insert into v values (1), (2), (3)
+
+statement ok
+update v set a = a + 1
+
+query rowsort
+select a from v
+----
+2
+3
+4
+
+statement error
+insert into v values (5), (5)
+----
+23505
+
+statement ok
+begin
+
+statement ok
+set constraints all immediate
+
+statement ok
+commit
+
 feature F741
 statement ok
 create table p (a int, b int, primary key (a, b))

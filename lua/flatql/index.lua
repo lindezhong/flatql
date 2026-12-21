@@ -248,7 +248,8 @@ end
 -- Building --------------------------------------------------------------------------------
 
 local function signature(d)
-  local parts = { d.name or "", tostring(d.unique), d.type or "hash", d.where_sql or "" }
+  local parts =
+    { d.name or "", tostring(d.unique), d.type or "hash", d.where_sql or "", d.deferrable or "" }
   for n, cid in ipairs(d.cols) do
     parts[#parts + 1] = tostring(cid)
       .. ":"
@@ -323,8 +324,11 @@ function M.build(realm, def, old, compile)
           get[n] = assert(compile)(d.exprs[n], "expr")
         end
       end
-      local unique = d.unique ~= false
+      -- A deferrable UNIQUE holds a key's rows for a while (no map): the executor checks
+      -- them at the statement's end or at COMMIT (executor.check_deferrable).
+      local unique = d.unique ~= false and not d.deferrable
       ix = {
+        deferrable = d.deferrable,
         name = d.name,
         origin = d.origin,
         unique = unique,
@@ -440,6 +444,23 @@ function M.remove(st, row)
   end
 end
 
+---A store's rows that share a key of a deferrable UNIQUE index (PostgreSQL's
+---check_unique at the statement's end or at COMMIT): raises CONSTRAINT.
+---@param st table
+---@param ix table
+function M.check_unique(st, ix)
+  local seen = {}
+  for _, row in ipairs(st.rows) do
+    local k = M.key(ix, row)
+    if k ~= nil then
+      if seen[k] then
+        E.raise("CONSTRAINT", "UNIQUE constraint failed: %s", ix.label)
+      end
+      seen[k] = true
+    end
+  end
+end
+
 -- Fill an index from the store's rows (CONSTRAINT on a duplicate key of a UNIQUE one).
 local function fill(st, ix)
   local map = ix.map
@@ -466,6 +487,9 @@ local function fill(st, ix)
   local ctx = ix.ctx
   ctx.st, ctx.map = st, map
   ix.data = ix.type.build(ctx, rows)
+  if ix.deferrable then
+    M.check_unique(st, ix) -- rows read or kept: none may share a key
+  end
 end
 
 ---Fill the indexes of a store that only (else all) from its rows: CONSTRAINT when a

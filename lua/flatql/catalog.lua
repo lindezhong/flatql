@@ -61,6 +61,9 @@ M.SYSTEM = {
     { "type", "TEXT" }, -- the index type: hash (PRIMARY KEY, UNIQUE), ordered or hash
     { "where_sql", "TEXT", omit = true }, -- a partial index's WHERE
     { "on_conflict", "TEXT", omit = true }, -- the constraint's ON CONFLICT (NULL: none)
+    -- A deferrable PRIMARY KEY's or UNIQUE's: immediate (checked at the statement's end),
+    -- deferred (at COMMIT); NULL: not deferrable (at each row)
+    { "deferrable", "TEXT", omit = true },
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -662,7 +665,7 @@ function Catalog:add_table(schema, s, format)
     and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
   local seq = 0
   local made = {} -- { key = columns and collations, row }
-  local function index(origin, cols, conflict)
+  local function index(origin, cols, conflict, deferrable)
     local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
@@ -684,13 +687,31 @@ function Catalog:add_table(schema, s, format)
         if conflict and had == NULL then
           m.row[10] = conflict
         end
+        -- one index for both: checked as the sooner of them
+        local d = m.row[11]
+        if d == NULL or not deferrable then
+          m.row[11] = NULL
+        elseif d == "deferred" then
+          m.row[11] = deferrable
+        end
         return
       end
     end
     seq = seq + 1
     local iname = ("flatql_autoindex_%s_%d"):format(name, seq)
-    local row =
-      { schema, name, seq - 1, iname, true, origin, false, "hash", NULL, conflict or NULL }
+    local row = {
+      schema,
+      name,
+      seq - 1,
+      iname,
+      true,
+      origin,
+      false,
+      "hash",
+      NULL,
+      conflict or NULL,
+      deferrable or NULL,
+    }
     r.indexes[#r.indexes + 1] = row
     if not (origin == "pk" and ipk) then
       made[#made + 1] = { key = key, row = row }
@@ -701,10 +722,14 @@ function Catalog:add_table(schema, s, format)
     end
   end
   if s.primary_key then
-    index("pk", s.primary_key.columns, s.primary_key.conflict)
+    if ipk and s.primary_key.deferrable then
+      undo() -- nothing of the table stays
+      E.raise("UNSUPPORTED", "a deferrable INTEGER PRIMARY KEY is not supported")
+    end
+    index("pk", s.primary_key.columns, s.primary_key.conflict, s.primary_key.deferrable)
   end
   for _, u in ipairs(s.unique) do
-    index("u", u.columns, u.conflict)
+    index("u", u.columns, u.conflict, u.deferrable)
   end
   for _, c in ipairs(s.checks or {}) do
     local owner = NULL ---@type any
@@ -757,7 +782,7 @@ function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql)
     end
   end
   r.indexes[#r.indexes + 1] =
-    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL, NULL }
+    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL, NULL, NULL }
   for n, t in ipairs(terms) do
     r.index_columns[#r.index_columns + 1] =
       { schema, tbl, name, n - 1, t.cid, t.name or NULL, t.desc == true, t.coll, t.expr or NULL }
@@ -1463,6 +1488,7 @@ function Catalog:def(schema, name)
         type = row[8] ~= NULL and lower(tostring(row[8])) or "hash",
         where_sql = row[9] ~= NULL and tostring(row[9]) or nil,
         on_conflict = row[10] ~= nil and row[10] ~= NULL and lower(tostring(row[10])) or nil,
+        deferrable = (row[11] == "immediate" or row[11] == "deferred") and row[11] or nil,
         cols = {},
         colls = {},
         desc = {},
@@ -1726,6 +1752,9 @@ function M.create_sql(def)
     local same_coll = c and lower(coll or "binary") == lower(c.collation or "binary")
     -- CREATE INDEX's indexes are statements of their own (index_sqls).
     local onconf = ix.on_conflict and (" ON CONFLICT " .. ix.on_conflict:upper()) or ""
+    if ix.deferrable then
+      onconf = onconf .. " DEFERRABLE INITIALLY " .. ix.deferrable:upper()
+    end
     if ix.origin ~= "c" and one and same_coll and not inline[ix.cols[1]] then
       inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1], onconf = onconf }
     elseif ix.origin ~= "c" then
