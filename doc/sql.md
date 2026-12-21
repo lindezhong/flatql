@@ -1079,8 +1079,10 @@ the session's time zone is UTC.
 - SQLite's `date()`, `time()`, `datetime()`, `julianday()`, `strftime()` and
   `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` stay SQLite's: they give TEXT, and
   read a date/time value as its text.
-- Not taken: a precision (`TIMESTAMP(3)`) is accepted and not applied (values keep their
-  microseconds); `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is
+- A precision (`TIME(0)`, `TIMESTAMP(3)`, 0 to 6; above 6 is 6) rounds the fractional
+  seconds halfway away from zero, as PostgreSQL's, in `CAST`, a typed literal and a
+  column of that type: `CAST(TIME '23:59:59.9' AS TIME(0))` is `24:00:00`.
+- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is
   NUMERIC, the literal is `UNSUPPORTED`); `INTERVAL YEAR TO MONTH` as a column's type is
   not; an infinite interval (PostgreSQL 17's) is not; time zones' names and
   abbreviations other than UTC's are not (no time zone database); `now()` and the input

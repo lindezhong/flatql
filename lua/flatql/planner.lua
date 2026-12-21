@@ -530,13 +530,16 @@ local function resolve_column(e, cx)
     if e.quoted == '"' then
       return const(e.name)
     end
-    -- TRUE and FALSE are names first, then booleans (resolve.c:760, design 13.10).
+    -- TRUE and FALSE are names first, then booleans (resolve.c:760, design 13.10);
+    -- LOCALTIME and LOCALTIMESTAMP names first, then the standard's values (a call).
     if not e.quoted then
       local l = lower(e.name)
       if l == "true" then
         return const(true)
       elseif l == "false" then
         return const(false)
+      elseif l == "localtime" or l == "localtimestamp" then
+        return compile({ kind = "call", name = l, args = {}, line = e.line, col = e.col }, cx)
       end
     end
   end

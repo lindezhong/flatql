@@ -10,6 +10,7 @@ as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
 |---|---|
 | `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
+| `char_length(X)`, `character_length(X)` | the characters of X's text, all of them (the standard's; `length` stops at a NUL) |
 | `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL |
 | `concat(X, ...)` | the text of the arguments that are not NULL, joined |
 | `concat_ws(SEP, X, ...)` | the same, joined by SEP; NULL when SEP is NULL |
@@ -223,7 +224,9 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 
 - `'now'`, `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are the statement's
   time: the same for every row and every call of one statement (SQLite reads its clock
-  again at each step). The clock has milliseconds with LuaJIT, seconds otherwise; tests
+  again at each step). So are the standard's `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`,
+  which give a `TIME` and a `TIMESTAMP` (in UTC; p rounds the fractional seconds), a
+  column of that name coming first. The clock has milliseconds with LuaJIT, seconds otherwise; tests
   can set it (`clock` in [`flatql.open`](lua-api.md)).
 - Times are UTC; `'localtime'` and `'utc'` convert with the system's time zone (Lua's
   `os.date`).

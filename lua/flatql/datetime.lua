@@ -216,6 +216,52 @@ function M.timestamptz(d, us)
   return stamp("timestamptz", d, us)
 end
 
+---The fractional seconds precision of a TIME(p), TIMESTAMP(p) or TIMESTAMPTZ(p) type's
+---name (above 6: 6, as PostgreSQL warns), or nil.
+---@param name string?
+---@return integer?
+function M.precision_of(name)
+  if not name then
+    return nil
+  end
+  local w, p = name:upper():match("^%s*(TIME%a*)%s*%(%s*(%d+)%s*%)")
+  if w ~= "TIME" and w ~= "TIMESTAMP" and w ~= "TIMESTAMPTZ" then
+    return nil
+  end
+  local n = tonumber(p) --[[@as integer]]
+  return n > 6 and 6 or n
+end
+
+---A time or timestamp rounded to p fractional digits of seconds, halfway cases away from
+---zero (PostgreSQL's AdjustTimeForTypmod, AdjustTimestampForTypmod); another value as it
+---is.
+function M.round(v, p)
+  if getmetatable(v) ~= DT_MT or p >= 6 then
+    return v
+  end
+  local k = v.k
+  if k ~= "time" and k ~= "timestamp" and k ~= "timestamptz" then
+    return v
+  end
+  local scale = 10 ^ (6 - p)
+  local us = floor((v.us + scale / 2) / scale) * scale
+  if us == v.us then
+    return v
+  elseif k == "time" then
+    return M.time(us)
+  end
+  return stamp(k, v.d, us)
+end
+
+---LOCALTIME and LOCALTIMESTAMP: the statement's time (ms since 1970, the session's zone
+---UTC) as a time or a timestamp, rounded to p digits when p is given.
+function M.local_now(ms, kind, p)
+  local day = floor(ms / 86400000)
+  local us = (ms - day * 86400000) * 1000
+  local v = kind == "time" and M.time(us) or M.timestamp(day, us)
+  return p and M.round(v, p) or v
+end
+
 local INT32 = 2147483647
 function M.interval(months, days, us)
   if

@@ -187,3 +187,12 @@ query
 SELECT sqlite_source_id() = 'flatql ' || sqlite_version()
 ----
 1
+
+# char_length and character_length (the standard's): the characters of a text, past a NUL
+# too (length() stops there, as SQLite's).
+
+onlyif flatql
+query
+select char_length('héllo'), character_length(''), char_length(12.5), char_length(null), length('a' || char(0) || 'b'), char_length('a' || char(0) || 'b')
+----
+5,0,4,NULL,1,3

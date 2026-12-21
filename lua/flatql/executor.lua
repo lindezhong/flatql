@@ -78,6 +78,13 @@ end
 local function store_value(def, cid, v, session)
   local col = def.columns[cid]
   local c = T.coerce(v, col.affinity)
+  if col.precision == nil then
+    -- TIME(p), TIMESTAMP(p): its values rounded to p digits (false: no precision)
+    col.precision = require("flatql.datetime").precision_of(col.type) or false
+  end
+  if col.precision and c ~= nil then
+    c = require("flatql.datetime").round(c, col.precision)
+  end
   if c == nil and def.inferred then
     -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to
     -- ANY (TEXT in CSV, which holds any value as text).

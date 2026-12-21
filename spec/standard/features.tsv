@@ -58,7 +58,7 @@ E021	Character data types	partial	see its subfeatures
 E021-01	CHARACTER data type	partial	CHARACTER(n) is not padded with spaces nor its length checked
 E021-02	CHARACTER VARYING data type	partial	the length of CHARACTER VARYING(n) is not checked (no SQLSTATE 22001)
 E021-03	Character literals	yes	
-E021-04	CHARACTER_LENGTH function	no	no CHARACTER_LENGTH or CHAR_LENGTH (length() is SQLite's)
+E021-04	CHARACTER_LENGTH function	yes	
 E021-05	OCTET_LENGTH function	yes	
 E021-06	SUBSTRING function	yes	
 E021-07	Character concatenation	yes	
@@ -186,13 +186,13 @@ F041-07	The inner table in a left or right outer join can also be used in an inn
 F041-08	All comparison operators are supported (rather than just =)	yes	
 F051	Basic date and time	partial	see its subfeatures
 F051-01	DATE data type (including support of DATE literal)	yes	
-F051-02	TIME data type (including support of TIME literal) with fractional seconds precision of at least 0	partial	the precision of TIME(p) is not applied
-F051-03	TIMESTAMP data type (including support of TIMESTAMP literal) with fractional seconds precision of at least 0 and 6	partial	the precision of TIMESTAMP(p) is not applied
+F051-02	TIME data type (including support of TIME literal) with fractional seconds precision of at least 0	yes	
+F051-03	TIMESTAMP data type (including support of TIMESTAMP literal) with fractional seconds precision of at least 0 and 6	yes	
 F051-04	Comparison predicate on DATE, TIME, and TIMESTAMP data types	yes	
 F051-05	Explicit CAST between datetime types and character string types	yes	
 F051-06	CURRENT_DATE	partial	CURRENT_DATE is TEXT (SQLite's), not a DATE
-F051-07	LOCALTIME	no	no LOCALTIME
-F051-08	LOCALTIMESTAMP	no	no LOCALTIMESTAMP
+F051-07	LOCALTIME	yes	
+F051-08	LOCALTIMESTAMP	yes	
 F052	Intervals and datetime arithmetic	partial	no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND
 F053	OVERLAPS predicate	no	no OVERLAPS
 F054	TIMESTAMP in DATE type precedence list	yes	
@@ -293,7 +293,7 @@ F501-02	SQL_SIZING view	no	no SQL_SIZING view
 F502	Enhanced documentation tables	no	no documentation tables
 F521	Assertions	no	no assertions
 F531	Temporary tables	partial	CREATE TEMP TABLE only (SQLite's); no GLOBAL or LOCAL, ON COMMIT, DECLARE LOCAL TEMPORARY TABLE
-F555	Enhanced seconds precision	partial	a precision is not applied; microseconds at most
+F555	Enhanced seconds precision	yes	
 F561	Full value expressions	yes	
 F571	Truth value tests	partial	no IS UNKNOWN
 F591	Derived tables	yes	
@@ -423,7 +423,7 @@ T046	CLOB data type	yes
 T047	POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs	partial	no TRIM of binary strings
 T048	Concatenation of BLOBs	no	binary || binary gives TEXT
 T049	BLOB locator: non-holdable	host	locators
-T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	partial	no CHAR_LENGTH; UPPER and LOWER map ASCII only
+T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	partial	UPPER and LOWER map ASCII only
 T051	Row types	no	no row types
 T053	Explicit aliases for all-fields reference	no	no aliases for an all-fields reference
 T054	GREATEST and LEAST	no	no GREATEST or LEAST (max and min of several arguments are SQLite's)

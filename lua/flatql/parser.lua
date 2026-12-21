@@ -1860,6 +1860,9 @@ function M.parse(sql, file)
         syntax(from)
       end
       e = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
+    elseif (is_word("LOCALTIME") or is_word("LOCALTIMESTAMP")) and not peek().quoted then
+      -- the standard's values, as CURRENT_TIMESTAMP (PostgreSQL's)
+      e = prefix()
     elseif is_name() and not is_op("(", 1) then
       -- DEFAULT name: the name as a string (parse.y ccons ::= DEFAULT scantok id)
       local v = name()

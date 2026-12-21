@@ -1245,7 +1245,9 @@ function M.cast(v, name)
   local real = t == "table" and getmetatable(v) == REAL_MT
   local kind = KINDS[aff]
   if kind then
-    return dt().cast(v, kind)
+    local p = dt().precision_of(name) -- TIME(p), TIMESTAMP(p)
+    local x = dt().cast(v, kind)
+    return p and dt().round(x, p) or x
   elseif t == "table" and getmetatable(v) == DT_MT and aff ~= "TEXT" and aff ~= "JSON" then
     -- PostgreSQL has no cast from a date/time type but to text (and to_json).
     local target = ({
