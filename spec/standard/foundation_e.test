@@ -1,8 +1,17 @@
-# Foundation's features E (Core SQL), and B021.
+# Foundation's features E (Core SQL), and B021 and B128.
 
 feature B021
 query
 select 1
+----
+1
+
+feature B128
+statement ok
+create function f () returns int language sql return 1
+
+query
+select f()
 ----
 1
 

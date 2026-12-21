@@ -484,6 +484,30 @@ select count(*) from g group by 1 = 1 having count(*) = 2
 ----
 2
 
+feature F171
+statement ok
+create schema s1
+
+statement ok
+create schema s2
+
+statement ok
+create table s1.t (a int)
+
+statement ok
+create table s2.t (a int)
+
+statement ok
+insert into s1.t values (1)
+
+statement ok
+insert into s2.t values (2)
+
+query
+select (select a from s1.t), (select a from s2.t)
+----
+1,2
+
 feature F191
 statement ok
 create table p (a int primary key)
@@ -1105,6 +1129,214 @@ select n'abc'
 ----
 'abc'
 
+feature F431
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a for read only
+
+query
+fetch last from c
+----
+3
+
+query
+fetch prior from c
+----
+2
+
+query
+fetch first from c
+----
+1
+
+statement ok
+commit
+
+feature F432
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+statement ok
+commit
+
+feature F433
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch first from c
+----
+1
+
+statement ok
+commit
+
+feature F434
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch last from c
+----
+3
+
+statement ok
+commit
+
+feature F435
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+query
+fetch next from c
+----
+2
+
+query
+fetch prior from c
+----
+1
+
+statement ok
+commit
+
+feature F436
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch absolute 2 from c
+----
+2
+
+statement ok
+commit
+
+feature F437
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+query
+fetch next from c
+----
+2
+
+query
+fetch relative -1 from c
+----
+1
+
+statement ok
+commit
+
+feature F438
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c scroll cursor for select a from t order by a
+
+query
+fetch absolute 3 from c
+----
+3
+
+query
+fetch relative -2 from c
+----
+1
+
+query
+fetch absolute -1 from c
+----
+3
+
+statement ok
+commit
+
 feature F441
 query
 select count(distinct x + 1), sum(x * 2), avg(case when x > 1 then x end) from (values (1), (2)) as v (x)
@@ -1231,6 +1463,35 @@ create table t (d date check (d <= current_date))
 
 statement ok
 insert into t values (date '2000-01-01')
+
+feature F673
+# PostgreSQL has no DETERMINISTIC (the standard's: a CHECK calls only deterministic
+# routines): these records' results are written by hand
+skipif postgresql
+statement ok
+create table r (a int)
+
+skipif postgresql
+statement ok
+insert into r values (1), (2)
+
+skipif postgresql
+statement ok
+create function n () returns int deterministic reads sql data return (select count(*) from r)
+
+skipif postgresql
+statement ok
+create table c (x int check (x <= n()))
+
+skipif postgresql
+statement ok
+insert into c values (2)
+
+skipif postgresql
+statement error
+insert into c values (3)
+----
+23514
 
 feature F690
 # no collation "C"
@@ -1432,6 +1693,41 @@ xfail flatql
 statement ok
 create table c2 (a int, b int, foreign key (a, b) references p match partial)
 
+feature F751
+statement ok
+create table t (a int)
+
+statement ok
+create view v1 as select a from t where a > 0
+
+statement ok
+create view v2 as select a from v1 where a < 10 with local check option
+
+statement ok
+create view v3 as select a from v1 where a < 10 with cascaded check option
+
+statement ok
+insert into v2 values (-1)
+
+statement error
+insert into v2 values (20)
+----
+44000
+
+statement error
+insert into v3 values (-1)
+----
+44000
+
+statement ok
+insert into v3 values (5)
+
+query
+select a from t order by a
+----
+-1
+5
+
 feature F761
 statement ok
 set session characteristics as transaction isolation level read committed
@@ -1479,11 +1775,134 @@ select a from t
 3
 4
 
+feature F791
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c insensitive cursor for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+statement ok
+delete from t
+
+query
+fetch next from c
+----
+2
+
+statement ok
+commit
+
 feature F801
 query
 select count(distinct x), sum(distinct y), count(*) from (values (1, 2), (1, 3)) as v (x, y)
 ----
 1,5,2
+
+feature F831
+statement ok
+create table t (a int, b varchar(5))
+
+statement ok
+insert into t values (1, 'x'), (2, 'y')
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a, b from t order by a desc for update
+
+query
+fetch next from c
+----
+2,'y'
+
+statement ok
+update t set b = 'u' where current of c
+
+query
+select a, b from t order by a
+----
+1,'x'
+2,'u'
+
+statement ok
+commit
+
+# PostgreSQL refuses DECLARE SCROLL CURSOR ... FOR UPDATE (0A000): written by hand
+skipif postgresql
+statement ok
+start transaction
+
+# no updatable scrollable cursors (PostgreSQL's refusal)
+skipif postgresql
+xfail flatql
+statement ok
+declare d scroll cursor for select a from t for update
+
+skipif postgresql
+statement ok
+rollback
+
+feature F832
+statement ok
+create table t (a int)
+
+# PostgreSQL refuses DECLARE SCROLL CURSOR ... FOR UPDATE (0A000): written by hand
+skipif postgresql
+statement ok
+start transaction
+
+# no updatable scrollable cursors (PostgreSQL's refusal)
+skipif postgresql
+xfail flatql
+statement ok
+declare c scroll cursor for select a from t for update
+
+skipif postgresql
+statement ok
+rollback
+
+feature F833
+statement ok
+create table t (a int, b varchar(5))
+
+statement ok
+insert into t values (1, 'x'), (2, 'y')
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a, b from t order by a desc for update
+
+query
+fetch next from c
+----
+2,'y'
+
+statement ok
+update t set b = 'u' where current of c
+
+query
+select a, b from t order by a
+----
+1,'x'
+2,'u'
+
+statement ok
+commit
 
 feature F850
 query

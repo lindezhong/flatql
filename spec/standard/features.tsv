@@ -34,7 +34,7 @@ B124	Routine language Fortran	host	external routines in a host language
 B125	Routine language MUMPS	host	external routines in a host language
 B126	Routine language Pascal	host	external routines in a host language
 B127	Routine language PL/I	host	external routines in a host language
-B128	Routine language SQL	no	no SQL-invoked routines
+B128	Routine language SQL	yes	
 B200	Polymorphic table functions	no	no polymorphic table functions (extensions' table-valued functions are Lua)
 B201	More than one PTF generic table parameter	no	no polymorphic table functions (extensions' table-valued functions are Lua)
 B202	PTF copartitioning	no	no polymorphic table functions (extensions' table-valued functions are Lua)
@@ -212,7 +212,7 @@ F131-02	Multiple tables supported in queries with grouped views	yes
 F131-03	Set functions supported in queries with grouped views	yes	
 F131-04	Subqueries with GROUP BY and HAVING clauses and grouped views	yes	
 F131-05	Single row SELECT with GROUP BY and HAVING clauses and grouped views	yes	
-F171	Multiple schemas per user	partial	no schemas; attached databases qualify names as schemas would
+F171	Multiple schemas per user	yes	
 F181	Multiple module support	host	modules
 F191	Referential delete actions	yes	
 F200	TRUNCATE TABLE statement	yes	
@@ -250,7 +250,7 @@ F314	MERGE statement with DELETE branch	yes
 F321	User authorization	no	no CURRENT_USER, SESSION_USER or SYSTEM_USER
 F341	Usage tables	no	no usage tables
 F361	Subprogram support	host	modules
-F381	Extended schema manipulation	partial	no DROP SCHEMA, no ADD of PRIMARY KEY, UNIQUE or FOREIGN KEY, no drop behavior
+F381	Extended schema manipulation	partial	no ADD PRIMARY KEY, UNIQUE or FOREIGN KEY in ALTER TABLE
 F382	Alter column data type	yes	
 F383	Set column not null clause	yes	
 F384	Drop identity property clause	yes	
@@ -271,14 +271,14 @@ F406	FULL OUTER JOIN	yes
 F407	CROSS JOIN	yes	
 F411	Time zone specification	partial	fixed offsets only, the value kept in UTC (not its offset); no TIME WITH TIME ZONE, no SET TIME ZONE
 F421	National character	partial	NCHAR and the others are type names (as E021); no N'...' literals
-F431	Read-only scrollable cursors	no	no cursors
-F432	FETCH with explicit NEXT	no	no cursors
-F433	FETCH FIRST	no	no cursors
-F434	FETCH LAST	no	no cursors
-F435	FETCH PRIOR	no	no cursors
-F436	FETCH ABSOLUTE	no	no cursors
-F437	FETCH RELATIVE	no	no cursors
-F438	Scrollable cursors	no	no cursors
+F431	Read-only scrollable cursors	yes	
+F432	FETCH with explicit NEXT	yes	
+F433	FETCH FIRST	yes	
+F434	FETCH LAST	yes	
+F435	FETCH PRIOR	yes	
+F436	FETCH ABSOLUTE	yes	
+F437	FETCH RELATIVE	yes	
+F438	Scrollable cursors	yes	
 F441	Extended set function support	yes	
 F442	Mixed column references in set functions	yes	
 F451	Character set definition	no	no character set definition
@@ -303,7 +303,7 @@ F651	Catalog name qualifiers	no	no catalog names
 F661	Simple tables	partial	no TABLE t
 F671	Subqueries in CHECK constraints	no	no subqueries in CHECK
 F672	Retrospective CHECK constraints	yes	
-F673	Reads SQL-data routine invocations in CHECK constraints	no	no SQL-invoked routines
+F673	Reads SQL-data routine invocations in CHECK constraints	yes	
 F690	Collation support	partial	BINARY, NOCASE, RTRIM and extensions' collations; no UCS_BASIC or UNICODE, no CREATE COLLATION
 F692	Extended collation support	partial	collations on columns and domains, by flatql's names (BINARY, NOCASE, RTRIM); no UCS_BASIC
 F693	SQL-session and client module collations	no	no SET COLLATION
@@ -314,20 +314,20 @@ F711	ALTER domain	yes
 F721	Deferrable constraints	partial	no SET CONSTRAINTS; a CHECK is never deferrable (as in PostgreSQL)
 F731	INSERT column privileges	no	no privileges
 F741	Referential MATCH types	partial	no MATCH PARTIAL
-F751	View CHECK enhancements	no	no CHECK OPTION
+F751	View CHECK enhancements	yes	
 F761	Session management	partial	SET SESSION CHARACTERISTICS and SET SCHEMA only; no SET CATALOG, NAMES, TIME ZONE
 F762	CURRENT_CATALOG	no	no CURRENT_CATALOG
 F763	CURRENT_SCHEMA	no	no CURRENT_SCHEMA
 F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)
 F781	Self-referencing operations	yes	
-F791	Insensitive cursors	no	no cursors
+F791	Insensitive cursors	yes	
 F801	Full set function	yes	
 F812	Basic flagging	yes	PRAGMA flagging: warning events for the constructs doc/sql.md lists (spec/flagging_spec.lua tests the warnings)
-F813	Extended flagging	no	no flagging
+F813	Extended flagging	no	flagging (F812) is of the syntax only: not against a conformance level or the catalog
 F821	Local table references	no	no module-local tables
-F831	Full cursor update	no	no cursors
-F832	Updatable scrollable cursors	no	no cursors
-F833	Updatable ordered cursors	no	no cursors
+F831	Full cursor update	partial	no updatable scrollable cursors (F832)
+F832	Updatable scrollable cursors	no	DECLARE SCROLL CURSOR ... FOR UPDATE is refused (as in PostgreSQL)
+F833	Updatable ordered cursors	yes	
 F841	LIKE_REGEX predicate	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F842	OCCURRENCES_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F843	POSITION_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
@@ -465,7 +465,7 @@ T215	AFTER triggers	partial	SQLite's syntax only (T200, T211)
 T216	Ability to require true search condition before trigger is invoked	partial	SQLite's syntax only (T200, T211)
 T217	TRIGGER privilege	no	no privileges
 T218	Multiple triggers for the same event executed in the order created	no	triggers run in reverse order of creation (SQLite's)
-T231	Sensitive cursors	no	no cursors
+T231	Sensitive cursors	no	no SENSITIVE cursors: a cursor's rows are computed at DECLARE
 T241	START TRANSACTION statement	yes	
 T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION
 T261	Chained transactions	no	no AND [NO] CHAIN
@@ -500,24 +500,24 @@ T434	GROUP BY DISTINCT	yes
 T441	ABS and MOD functions	yes	
 T461	Symmetric BETWEEN predicate	no	no BETWEEN SYMMETRIC
 T471	Result sets return value	no	no result sets
-T472	DESCRIBE CURSOR	no	no cursors
+T472	DESCRIBE CURSOR	no	no DESCRIBE CURSOR
 T491	LATERAL derived table	yes	
 T495	Combined data change and retrieval	no	no FINAL TABLE or NEW TABLE (RETURNING is a dialect's)
 T501	Enhanced EXISTS predicate	yes	
 T502	Period predicates	no	no periods
 T511	Transaction counts	no	no transaction counts
-T521	Named arguments in CALL statement	no	no SQL-invoked routines
-T522	Default values for IN parameters of SQL-invoked procedures	no	no SQL-invoked routines
-T523	Default values for INOUT parameters of SQL-invoked procedures	no	no SQL-invoked routines
-T524	Named arguments in routine invocations other than a CALL statement	no	no SQL-invoked routines
-T525	Default values for parameters of SQL-invoked functions	no	no SQL-invoked routines
+T521	Named arguments in CALL statement	no	no named arguments (=>)
+T522	Default values for IN parameters of SQL-invoked procedures	yes	
+T523	Default values for INOUT parameters of SQL-invoked procedures	no	no INOUT parameters
+T524	Named arguments in routine invocations other than a CALL statement	no	no named arguments (=>)
+T525	Default values for parameters of SQL-invoked functions	yes	
 T551	Optional key words for default syntax	yes	
 T561	Holdable locators	host	locators
 T571	Array-returning external SQL-invoked functions	no	no external routines
 T572	Multiset-returning external SQL-invoked functions	no	no external routines
 T581	Regular expression substring function	no	no SUBSTRING ... SIMILAR
 T591	UNIQUE constraints of possibly null columns	yes	
-T601	Local cursor references	no	no cursors
+T601	Local cursor references	no	no cursors of a module's (modules are a host's)
 T611	Elementary OLAP operations	yes	
 T612	Advanced OLAP operations	yes	
 T613	Sampling	no	no TABLESAMPLE
@@ -537,11 +537,11 @@ T626	ANY_VALUE	no	no ANY_VALUE
 T627	Window framed COUNT DISTINCT	no	no COUNT(DISTINCT ...) as a window function
 T631	IN predicate with one list element	yes	
 T641	Multiple column assignment	yes	
-T651	SQL-schema statements in SQL routines	no	no SQL-invoked routines
-T652	SQL-dynamic statements in SQL routines	no	no SQL-invoked routines
-T653	SQL-schema statements in external routines	no	no SQL-invoked routines
-T654	SQL-dynamic statements in external routines	no	no SQL-invoked routines
-T655	Cyclically dependent routines	no	no SQL-invoked routines
+T651	SQL-schema statements in SQL routines	no	a routine's body takes no schema statements (CREATE TABLE is not allowed)
+T652	SQL-dynamic statements in SQL routines	no	no dynamic SQL statements (PREPARE, EXECUTE)
+T653	SQL-schema statements in external routines	no	no external routines
+T654	SQL-dynamic statements in external routines	no	no external routines
+T655	Cyclically dependent routines	yes	
 T661	Non-decimal integer literals	partial	0x only; no 0o or 0b
 T662	Underscores in numeric literals	partial	not after the prefix of a hexadecimal literal (0x_FF)
 T670	Schema and data statement mixing	yes	
