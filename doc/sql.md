@@ -69,11 +69,13 @@ ALTER TABLE [db.]table ALTER [COLUMN] column DROP IDENTITY [IF EXISTS]
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY [DISTINCT] group, ... [HAVING ...]]
   [WINDOW name AS (window), ...]
-  [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ...]...
+  [UNION | INTERSECT | EXCEPT [ALL | DISTINCT]  SELECT ... | VALUES ... | (query)]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
   -- or [OFFSET m [ROW|ROWS]] [FETCH FIRST|NEXT [n] ROW|ROWS ONLY|WITH TIES], either order
 
 VALUES (expr, ...), (expr, ...)   -- a query of columns column1, column2, ...
+(query) [UNION ...] [ORDER BY ...]  -- a query in parentheses: an operand, with its own
+                                   -- WITH, ORDER BY, LIMIT, OFFSET, FETCH
 
 [WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
   SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ...
@@ -703,6 +705,14 @@ keeps its first, and `UNION` the right side's, as SQLite does.
 The operators apply left to right, as in SQLite: `a UNION b INTERSECT c` is `(a UNION b)
 INTERSECT c`, where the standard (and PostgreSQL) binds `INTERSECT` first. `INTERSECT
 ALL` and `EXCEPT ALL` are the standard's ([below](#intersect-all-and-except-all)).
+
+A query in parentheses is an operand too (the standard's, PostgreSQL's; not SQLite's),
+with its own `WITH`, `ORDER BY` and limits: `(SELECT ... ORDER BY x LIMIT 3) UNION ALL
+(SELECT ...)`. It may also start a statement, follow `INSERT INTO t`, `CREATE VIEW ... AS`
+and `CREATE TABLE ... AS`, stand in `FROM` (`((SELECT ...) UNION ...) AS s`) and in
+`IN ((SELECT ...) UNION ...)`. It is `SELECT * FROM (query)`, so `a UNION (b INTERSECT
+c)` gives the standard's grouping. In `FROM`, `((SELECT ...) t)` stays SQLite's
+parenthesized join term.
 
 ### Common table expressions
 

@@ -422,6 +422,11 @@ query
 1
 1
 
+query
+select 2 in ((select 1) union all (select 2)), (select count(*) from ((select 1) union all (select 1)) as s)
+----
+TRUE,2
+
 feature E071-03
 query
 select 1 except select 2

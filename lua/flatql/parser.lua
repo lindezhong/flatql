@@ -380,6 +380,38 @@ function M.parse(sql, file)
     return list
   end
 
+  -- Whether the tokens from offset k are "(" ... "(" before SELECT, VALUES or WITH: a query
+  -- in parentheses, or an expression or a FROM term starting with one.
+  local function paren_query(k)
+    while is_op("(", k) do
+      k = k + 1
+    end
+    return k > 0 and (is_kw("SELECT", k) or is_kw("VALUES", k) or is_kw("WITH", k))
+  end
+
+  -- At "(": a query in parentheses, read as one when it is and ")" follows, else nil and
+  -- nothing read (an expression or a FROM term in parentheses that starts with a query).
+  -- A place tried in vain is not tried again, so that nesting stays linear.
+  local not_query = {}
+  local function try_paren_query()
+    if not paren_query(0) or not_query[i] then
+      return nil
+    end
+    local from = i
+    local ok, q = pcall(function()
+      expect_op("(")
+      local q = parse_select()
+      expect_op(")")
+      return q
+    end)
+    if ok then
+      return q
+    end
+    i = from
+    not_query[from] = true
+    return nil
+  end
+
   -- An INSERT's VALUES item or a SET's value: an expression, or DEFAULT, the column's
   -- default (the standard's <contextually typed value specification>, F221), when it is
   -- the whole item.
@@ -589,6 +621,10 @@ function M.parse(sql, file)
       return variable(t)
     elseif t.type == "op" then
       if t.value == "(" then
+        local q = is_op("(", 1) and try_paren_query() -- ((SELECT ...) UNION ...)
+        if q then
+          return { kind = "subquery", select = q, line = t.line, col = t.col }
+        end
         i = i + 1
         if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
           local sub = parse_select()
@@ -740,6 +776,10 @@ function M.parse(sql, file)
         table = { schema = schema, name = tname, ntok = ntok, stok = stok },
         negated = negated,
       }
+    end
+    local q = is_op("(", 1) and try_paren_query() -- IN ((SELECT ...) UNION ...)
+    if q then
+      return { kind = "inlist", expr = left, select = q, negated = negated }
     end
     i = i + 1
     if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
@@ -1017,7 +1057,10 @@ function M.parse(sql, file)
       if lateral then
         i = i + 1
       end
-      if accept_op("(") then
+      local q = is_op("(") and is_op("(", 1) and try_paren_query() -- ((SELECT ...) UNION ...)
+      if q then
+        sub = q
+      elseif accept_op("(") then
         if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
           sub = parse_select()
         else
@@ -1430,6 +1473,21 @@ function M.parse(sql, file)
   -- A SELECT without ORDER BY and LIMIT (parse.y oneselect), or VALUES (...), (...).
   local function select_core()
     local start = peek()
+    if is_op("(") and paren_query(0) then
+      -- ( query ): an operand that is a whole query, its WITH, compound, ORDER BY and
+      -- limits its own (the standard's <query primary>, E071, F855): SELECT * FROM it.
+      i = i + 1
+      local inner = parse_select()
+      expect_op(")")
+      return {
+        kind = "select",
+        distinct = false,
+        columns = { { star = true } },
+        from = { { select = inner } },
+        line = start.line,
+        col = start.col,
+      }
+    end
     if accept_kw("VALUES") then
       local s = { kind = "select", values = {}, line = start.line, col = start.col }
       repeat
@@ -1708,7 +1766,7 @@ function M.parse(sql, file)
     if accept_kw("AS") then
       s.alias = name(true)
     end
-    if accept_op("(") then
+    if is_op("(") and not paren_query(0) and accept_op("(") then
       s.columns, s.column_toks = {}, {}
       repeat
         local n, _, tok = name(true)
@@ -1752,8 +1810,8 @@ function M.parse(sql, file)
         i, s.rows = from, nil
         s.select = parse_select()
       end
-    elseif is_kw("SELECT") or is_kw("WITH") then
-      s.select = parse_select()
+    elseif is_kw("SELECT") or is_kw("WITH") or is_op("(") and paren_query(0) then
+      s.select = parse_select() -- INSERT ... (query) too
     else
       syntax()
     end
@@ -4109,7 +4167,7 @@ function M.parse(sql, file)
         local with = with_clause()
         local u = peek()
         local s
-        if is_kw("SELECT") or is_kw("VALUES") then
+        if is_kw("SELECT") or is_kw("VALUES") or is_op("(") and paren_query(0) then
           return parse_select(with)
         elseif is_kw("INSERT") then
           s = parse_insert()
@@ -4253,6 +4311,8 @@ function M.parse(sql, file)
       elseif UNSUPPORTED_STATEMENTS[kw] then
         unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
+    elseif is_op("(") and paren_query(0) then
+      return parse_select() -- ( query ) [UNION ...] [ORDER BY ...]
     elseif is_word("START") and is_kw("TRANSACTION", 1) then
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2

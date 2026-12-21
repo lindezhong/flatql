@@ -1266,6 +1266,20 @@ select * from ((select 1 as a order by a) union all (select 2 order by 1)) as s 
 1
 2
 
+feature F856
+query
+(select 3 as x union select 1 union select 2 order by x fetch first 2 rows only) union all (select 9) order by 1
+----
+1
+2
+9
+
+query
+select * from ((select 1 as x) union all (select x from (values (5), (6)) as v (x) order by x desc fetch first 1 row only)) as s order by x
+----
+1
+6
+
 feature F857
 query
 select x from (values (1), (2), (3)) as v (x) order by x offset 1 row fetch next 1 rows only
@@ -1305,6 +1319,14 @@ query
 select * from (select x from (values (1), (2)) as v (x) order by x offset 1 row) as s
 ----
 2
+
+feature F863
+query
+(select x from (values (1), (2), (3)) as v (x) order by x offset 1 row) union all (select 9) order by 1
+----
+2
+3
+9
 
 feature F864
 statement ok

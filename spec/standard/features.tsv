@@ -94,9 +94,9 @@ E061-11	Subqueries in IN predicate	yes
 E061-12	Subqueries in quantified comparison predicate	yes	
 E061-13	Correlated subqueries	yes	
 E061-14	Search condition	yes	
-E071	Basic query expressions	partial	see its subfeatures
-E071-01	UNION DISTINCT table operator	partial	a query in parentheses as an operand, (SELECT ...) UNION (SELECT ...), is a syntax error
-E071-02	UNION ALL table operator	partial	the same as E071-01
+E071	Basic query expressions	yes	
+E071-01	UNION DISTINCT table operator	yes	
+E071-02	UNION ALL table operator	yes	
 E071-03	EXCEPT DISTINCT table operator	yes	
 E071-05	Columns combined via table operators need not have exactly the same data type	yes	
 E071-06	Table operators in subqueries	yes	
@@ -338,15 +338,15 @@ F847	Non-constant regular expressions	no	no regular expressions (LIKE_REGEX, the
 F850	Top-level ORDER BY in query expression	yes	
 F851	ORDER BY in subqueries	yes	
 F852	Top-level ORDER BY in views	yes	
-F855	Nested ORDER BY in query expression	no	no query in parentheses as an operand
-F856	Nested FETCH FIRST in query expression	no	no query in parentheses as an operand
+F855	Nested ORDER BY in query expression	yes	
+F856	Nested FETCH FIRST in query expression	yes	
 F857	Top-level FETCH FIRST in query expression	yes	
 F858	FETCH FIRST in subqueries	yes	
 F859	Top-level FETCH FIRST in views	yes	
 F860	Dynamic FETCH FIRST row count	yes	
 F861	Top-level OFFSET in query expression	yes	
 F862	OFFSET in subqueries	yes	
-F863	Nested OFFSET in query expression	no	no query in parentheses as an operand
+F863	Nested OFFSET in query expression	yes	
 F864	Top-level OFFSET in views	yes	
 F865	Dynamic offset row count in OFFSET	yes	
 F866	FETCH FIRST clause: PERCENT option	no	no FETCH ... PERCENT
@@ -445,7 +445,7 @@ T141	SIMILAR predicate	yes
 T151	DISTINCT predicate	yes	
 T152	DISTINCT predicate with negation	yes	
 T171	LIKE clause in table definition	yes	
-T172	AS subquery clause in table definition	partial	no WITH [NO] DATA, no query in parentheses
+T172	AS subquery clause in table definition	partial	no WITH [NO] DATA
 T173	Extended LIKE clause in table definition	yes	
 T174	Identity columns	yes	
 T175	Generated columns	yes	
