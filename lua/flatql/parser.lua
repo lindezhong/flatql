@@ -39,6 +39,11 @@
 --   { kind = "create_view", schema?, name, temp, if_not_exists, columns?, select,
 --     select_sql (its text), check_option? ("cascaded" | "local") }
 --   { kind = "drop_view", schema?, name, if_exists, cascade? }
+--   { kind = "create_routine", routine ("function" | "procedure"), or_replace?, schema?,
+--     name, params ({ name?, type, default?, default_sql? }), returns?, deterministic?,
+--     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
+--     atomic?, text_body?, routine_sql (its CREATE text) }
+--   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "use", name }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
@@ -546,6 +551,7 @@ function M.parse(sql, file)
   -- the standard's string forms' ("std"), MERGE's ("merge"), typed literals' ("typed").
   -- Below.
   local later_parsers
+  local parse_statement -- (a routine's BEGIN ATOMIC body has statements)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
   -- e) and OVER (window) | OVER name.
@@ -2792,7 +2798,7 @@ function M.parse(sql, file)
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
   -- string forms', MERGE's, typed literals'.
 
-  local med_built, std_built, merge_built, typed_built
+  local med_built, std_built, merge_built, typed_built, routine_built
   later_parsers = function(kind)
     if kind == "typed" then
       if not typed_built then
@@ -3136,6 +3142,329 @@ function M.parse(sql, file)
         merge_built = parse_merge
       end
       return merge_built
+    elseif kind == "routine" then
+      if not routine_built then
+        -- The words that end a routine's RETURNS type: its characteristics and body.
+        local ENDS = {
+          LANGUAGE = true,
+          DETERMINISTIC = true,
+          NOT = true,
+          IMMUTABLE = true,
+          STABLE = true,
+          VOLATILE = true,
+          CONTAINS = true,
+          READS = true,
+          MODIFIES = true,
+          NO = true,
+          RETURNS = true,
+          RETURN = true,
+          CALLED = true,
+          STRICT = true,
+          SPECIFIC = true,
+          BEGIN = true,
+          AS = true,
+        }
+        local function word_in(t, set)
+          return ((t.type == "id" and not t.quoted) or t.type == "keyword")
+            and set[t.value:upper()] ~= nil
+        end
+        -- A type's tokens, up to stop(t) outside parentheses (a ',' or ')' there too).
+        local function type_toks(stop)
+          local list, depth = {}, 0
+          while true do
+            local t = peek()
+            if t.type == "eof" or (t.type == "op" and t.value == ";") then
+              break
+            elseif t.type == "op" and t.value == "(" then
+              depth = depth + 1
+            elseif t.type == "op" and t.value == ")" then
+              if depth == 0 then
+                break
+              end
+              depth = depth - 1
+            elseif depth == 0 and ((t.type == "op" and t.value == ",") or stop(t)) then
+              break
+            end
+            list[#list + 1] = t
+            i = i + 1
+          end
+          if #list == 0 then
+            syntax(peek())
+          end
+          return list
+        end
+        local function text_of(list, k)
+          return sql:sub(list[k].pos, list[#list].stop)
+        end
+
+        -- $n in a body: the routine's nth parameter (routine_param, read per call).
+        local function own_params(node, nparams, t, seen)
+          if type(node) ~= "table" or seen[node] then
+            return
+          end
+          seen[node] = true
+          if node.kind == "param" then
+            local n = tonumber(tostring(node.name):match("^%$(%d+)$"))
+            if not n then
+              fail_at(t, "ERROR", "a routine's body takes no parameter %s", node.name)
+            elseif n < 1 or n > nparams then
+              fail_at(t, "ERROR", "there is no parameter $%d", n) -- parse_param.c
+            end
+            node.kind, node.n, node.name, node.index = "routine_param", n, nil, nil
+            return
+          end
+          for _, v in pairs(node) do
+            own_params(v, nparams, t, seen)
+          end
+        end
+
+        -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN] [name] type [DEFAULT expr],
+        -- ...]) [RETURNS type] [characteristic ...] body (the standard's <SQL-invoked
+        -- routine>, PostgreSQL's CREATE FUNCTION). The body: RETURN expr, BEGIN ATOMIC
+        -- statement; ... END, or AS 'text' (PostgreSQL's).
+        local function create(start)
+          expect_kw("CREATE")
+          local s = { kind = "create_routine", params = {} }
+          if accept_kw("OR") then
+            expect_kw("REPLACE")
+            s.or_replace = true
+          end
+          local what = peek()
+          if accept_word("FUNCTION") then
+            s.routine = "function"
+          else
+            expect_word("PROCEDURE")
+            s.routine = "procedure"
+          end
+          local from = peek()
+          s.schema, s.name = qualified()
+          expect_op("(")
+          local seen_default, names = false, {}
+          if not is_op(")") then
+            repeat
+              local u = peek()
+              if is_word("OUT") or is_word("INOUT") or is_word("VARIADIC") then
+                unsupported(u, u.value:upper() .. " parameters")
+              end
+              accept_kw("IN")
+              local list = type_toks(function(t)
+                return (t.type == "op" and t.value == "=")
+                  or (t.type == "keyword" and t.value == "DEFAULT")
+              end)
+              local p = {}
+              if #list > 1 and not (list[2].type == "op" and list[2].value == "(") then
+                p.name, p.type = list[1].value, text_of(list, 2)
+                local l = p.name:lower()
+                if names[l] then
+                  fail_at(list[1], "ERROR", 'parameter name "%s" used more than once', p.name)
+                end
+                names[l] = true
+              else
+                p.type = text_of(list, 1)
+              end
+              if accept_kw("DEFAULT") or accept_op("=") then
+                local d0 = peek()
+                p.default = parse_expr()
+                p.default_sql = sql:sub(d0.pos, toks[i - 1].stop)
+                seen_default = true
+              elseif seen_default then
+                fail_at(
+                  u,
+                  "ERROR",
+                  "input parameters after one with a default value must also have defaults"
+                )
+              end
+              s.params[#s.params + 1] = p
+            until not accept_op(",")
+          end
+          expect_op(")")
+          local done = {}
+          local function once(t, key)
+            if done[key] then
+              fail_at(t, "ERROR", "conflicting or redundant options")
+            end
+            done[key] = true
+          end
+          if is_word("RETURNS") then
+            local u = peek()
+            i = i + 1
+            if s.routine == "procedure" then
+              fail_at(u, "ERROR", "procedures cannot have a RETURNS clause") -- PostgreSQL's
+            elseif is_word("TABLE") or is_word("SETOF") then
+              unsupported(peek(), "RETURNS " .. peek().value:upper())
+            end
+            if is_word("NULL") and is_kw("ON", 1) then
+              i = i - 1 -- RETURNS NULL ON NULL INPUT: a characteristic
+            else
+              s.returns = text_of(
+                type_toks(function(t)
+                  return word_in(t, ENDS)
+                end),
+                1
+              )
+            end
+          end
+          if s.routine == "function" and not s.returns then
+            fail_at(what, "ERROR", "function result type must be specified")
+          end
+          -- The characteristics, in any order, each once.
+          while true do
+            local u = peek()
+            if accept_word("LANGUAGE") then
+              once(u, "language")
+              local l = peek()
+              local lang = l.type == "string" and l.value or nil
+              if lang then
+                i = i + 1
+              else
+                lang = (name(true))
+              end
+              if lang:lower() ~= "sql" then
+                unsupported(l, "LANGUAGE " .. lang)
+              end
+            elseif accept_word("DETERMINISTIC") or accept_word("IMMUTABLE") then
+              once(u, "deterministic")
+              s.deterministic = true
+            elseif is_kw("NOT") and is_word("DETERMINISTIC", 1) then
+              i = i + 2
+              once(u, "deterministic")
+              s.deterministic = false
+            elseif accept_word("STABLE") or accept_word("VOLATILE") then
+              once(u, "deterministic")
+              s.deterministic = false
+            elseif accept_word("CONTAINS") then
+              expect_word("SQL")
+              once(u, "access")
+              s.data_access = "CONTAINS SQL"
+            elseif accept_word("READS") or accept_word("MODIFIES") then
+              local w = u.value:upper()
+              expect_word("SQL")
+              expect_word("DATA")
+              once(u, "access")
+              s.data_access = w .. " SQL DATA"
+            elseif is_kw("NO") and is_word("SQL", 1) then
+              i = i + 2
+              once(u, "access")
+              s.data_access = "NO SQL"
+            elseif is_word("RETURNS") and is_word("NULL", 1) then
+              i = i + 2
+              expect_kw("ON")
+              expect_kw("NULL")
+              expect_word("INPUT")
+              once(u, "null_call")
+              s.null_call = false
+            elseif accept_word("STRICT") then
+              once(u, "null_call")
+              s.null_call = false
+            elseif accept_word("CALLED") then
+              expect_kw("ON")
+              expect_kw("NULL")
+              expect_word("INPUT")
+              once(u, "null_call")
+              s.null_call = true
+            elseif accept_word("SPECIFIC") then
+              once(u, "specific")
+              s.specific = (name(true))
+            else
+              break
+            end
+          end
+          -- The body: its $n are the routine's parameters, not the statement's.
+          local body_at = peek()
+          local nv, saved = nvar, {}
+          for k, v in pairs(varnames) do
+            saved[k] = v
+          end
+          if accept_word("RETURN") then
+            if s.routine == "procedure" then
+              fail_at(body_at, "ERROR", "RETURN is not allowed in a procedure")
+            end
+            s.body = { { kind = "return", expr = parse_expr(), line = body_at.line } }
+          elseif is_kw("BEGIN") and is_word("ATOMIC", 1) then
+            i = i + 2
+            s.body, s.atomic = {}, true
+            while not is_kw("END") do
+              local u = peek()
+              local st
+              if accept_word("RETURN") then
+                st = { kind = "return", expr = parse_expr() }
+              else
+                st = parse_statement()
+                if not st then
+                  syntax(u)
+                end
+              end
+              ---@cast st table
+              st.line, st.col = st.line or u.line, st.col or u.col
+              s.body[#s.body + 1] = st
+              expect_op(";")
+            end
+            i = i + 1
+          elseif accept_kw("AS") then
+            local u = peek()
+            if u.type ~= "string" then
+              syntax(u)
+            end
+            i = i + 1
+            s.body = M.parse(u.value, file)
+            s.text_body = true
+          else
+            fail_at(peek(), "ERROR", "no function body specified") -- functioncmds.c
+          end
+          own_params(s.body, #s.params, body_at, {})
+          for _, p in ipairs(s.params) do
+            if p.default then
+              own_params(p.default, 0, body_at, {})
+            end
+          end
+          nvar, varnames = nv, saved
+          s.routine_sql = "CREATE "
+            .. s.routine:upper()
+            .. " "
+            .. sql:sub(from.pos, toks[i - 1].stop)
+          s.line, s.col = start.line, start.col
+          return s
+        end
+
+        -- DROP FUNCTION | PROCEDURE [IF EXISTS] name [(types)], ... [CASCADE | RESTRICT]:
+        -- the types are not needed (a name has one routine).
+        local function drop()
+          expect_kw("DROP")
+          local s = { kind = "drop_routine", names = {} }
+          if accept_word("FUNCTION") then
+            s.routine = "function"
+          else
+            expect_word("PROCEDURE")
+            s.routine = "procedure"
+          end
+          if accept_kw("IF") then
+            expect_kw("EXISTS")
+            s.if_exists = true
+          end
+          repeat
+            local schema, n = qualified()
+            if accept_op("(") then
+              if not is_op(")") then
+                type_toks(function()
+                  return false
+                end)
+                while accept_op(",") do
+                  type_toks(function()
+                    return false
+                  end)
+                end
+              end
+              expect_op(")")
+            end
+            s.names[#s.names + 1] = { schema = schema, name = n }
+          until not accept_op(",")
+          s.cascade = drop_behavior()
+          return s
+        end
+
+        routine_built = { create = create, drop = drop }
+      end
+      return routine_built
     end
     if med_built then
       return med_built
@@ -4190,7 +4519,7 @@ function M.parse(sql, file)
     return s
   end
 
-  local function parse_statement(explained)
+  function parse_statement(explained)
     local t = peek()
     if t.type == "keyword" then
       local kw = t.value
@@ -4279,6 +4608,15 @@ function M.parse(sql, file)
           fail_at(t, "SYNTAX", "CREATE SCHEMA IF NOT EXISTS cannot include schema elements")
         end
         return s
+      elseif
+        kw == "CREATE"
+        and (
+          is_word("FUNCTION", 1)
+          or is_word("PROCEDURE", 1)
+          or (is_kw("OR", 1) and is_kw("REPLACE", 2))
+        )
+      then
+        return later_parsers("routine").create(t)
       elseif kw == "CREATE" then
         return parse_create()
       elseif kw == "DROP" and is_word("SCHEMA", 1) then
@@ -4294,6 +4632,8 @@ function M.parse(sql, file)
         until not accept_op(",")
         s.cascade = drop_behavior()
         return s
+      elseif kw == "DROP" and (is_word("FUNCTION", 1) or is_word("PROCEDURE", 1)) then
+        return later_parsers("routine").drop()
       elseif kw == "DROP" then
         return parse_drop()
       elseif
@@ -4664,6 +5004,8 @@ function dump_expr(e)
     return dump_value(e.value)
   elseif k == "param" then
     return ("(param %s %d)"):format(e.name, e.index)
+  elseif k == "routine_param" then
+    return ("$%d"):format(e.n)
   elseif k == "column" then
     local parts = {}
     for _, part in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -5452,6 +5794,38 @@ function M.dump(s)
     lines[1] = "(pragma "
       .. q(s.schema, s.name)
       .. (s.value ~= nil and (" " .. tostring(s.value)) or "")
+  elseif k == "create_routine" then
+    local ps = {}
+    for j, p in ipairs(s.params) do
+      ps[j] = (p.name and (p.name .. " ") or "")
+        .. p.type
+        .. (p.default and (" default " .. dump_expr(p.default)) or "")
+    end
+    lines[1] = ("(create-%s%s %s (%s)%s"):format(
+      s.routine,
+      s.or_replace and " or-replace" or "",
+      q(s.schema, s.name),
+      table.concat(ps, ", "),
+      s.returns and (" returns " .. s.returns) or ""
+    )
+    for _, st in ipairs(s.body) do
+      if st.kind == "return" then
+        add("(return %s)", dump_expr(st.expr))
+      else
+        add("%s", M.dump_inline(st))
+      end
+    end
+  elseif k == "drop_routine" then
+    local ns = {}
+    for j, x in ipairs(s.names) do
+      ns[j] = q(x.schema, x.name)
+    end
+    lines[1] = ("(drop-%s%s%s %s"):format(
+      s.routine,
+      s.if_exists and " if-exists" or "",
+      s.cascade and " cascade" or "",
+      table.concat(ns, " ")
+    )
   end
   if s.ctes then
     -- (with [recursive] (name (columns) [materialized] select)...) after the first line

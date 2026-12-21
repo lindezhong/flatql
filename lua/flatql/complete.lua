@@ -1,32 +1,44 @@
 -- Whether SQL text ends a statement (ARCHITECTURE.md#cli): SQLite's sqlite3_complete
--- (complete.c:144), its state machine as it is, CREATE TRIGGER ... END; included. The
+-- (complete.c:144), its state machine as it is, CREATE TRIGGER ... END; included; and
+-- CREATE [OR REPLACE] FUNCTION | PROCEDURE ... BEGIN ATOMIC ... END; (states 8, 9). The
 -- command line reads lines until this is true.
 local M = {}
 
 local byte, sub, find = string.byte, string.sub, string.find
 
 local SEMI, WS, OTHER, EXPLAIN, CREATE, TEMP, TRIGGER, END = 1, 2, 3, 4, 5, 6, 7, 8
+local ROUTINE, BEGIN, ATOMIC = 9, 10, 11
 
 -- complete.c's trans[state][token], states 0-7 (NOTHING, START, NORMAL, EXPLAIN, CREATE,
--- TRIGGER, SEMI, END), tokens in the order above.
+-- TRIGGER, SEMI, END), tokens in the order above; then flatql's: 8 a routine before its
+-- body, 9 its BEGIN (ATOMIC makes the rest a body ended by END;, as a trigger's).
 local TRANS = {
-  [0] = { 1, 0, 2, 3, 4, 2, 2, 2 },
-  [1] = { 1, 1, 2, 3, 4, 2, 2, 2 },
-  [2] = { 1, 2, 2, 2, 2, 2, 2, 2 },
-  [3] = { 1, 3, 3, 2, 4, 2, 2, 2 },
-  [4] = { 1, 4, 2, 2, 2, 4, 5, 2 },
-  [5] = { 6, 5, 5, 5, 5, 5, 5, 5 },
-  [6] = { 6, 6, 5, 5, 5, 5, 5, 7 },
-  [7] = { 1, 7, 5, 5, 5, 5, 5, 5 },
+  [0] = { 1, 0, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
+  [1] = { 1, 1, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
+  [2] = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 },
+  [3] = { 1, 3, 3, 2, 4, 2, 2, 2, 2, 2, 2 },
+  [4] = { 1, 4, 2, 2, 2, 4, 5, 2, 8, 2, 2 },
+  [5] = { 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
+  [6] = { 6, 6, 5, 5, 5, 5, 5, 7, 5, 5, 5 },
+  [7] = { 1, 7, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
+  [8] = { 1, 8, 8, 8, 8, 8, 8, 8, 8, 9, 8 },
+  [9] = { 1, 9, 8, 8, 8, 8, 8, 8, 8, 9, 5 },
 }
 
 local WORDS = {
   create = CREATE,
   temp = TEMP,
   temporary = TEMP,
+  -- CREATE OR REPLACE: as TEMP, the CREATE going on (elsewhere: OTHER's transitions)
+  ["or"] = TEMP,
+  replace = TEMP,
   trigger = TRIGGER,
   ["end"] = END,
   explain = EXPLAIN,
+  ["function"] = ROUTINE,
+  procedure = ROUTINE,
+  begin = BEGIN,
+  atomic = ATOMIC,
 }
 
 -- IdChar: ASCII letters, digits, _ and $, and every byte of a non-ASCII character.

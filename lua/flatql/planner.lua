@@ -461,6 +461,39 @@ local function trigger_column(e, tg, cx)
   }
 end
 
+-- A parameter of the routine whose body is being compiled (routine.lua): a name no column
+-- has (PostgreSQL's: columns first), f.p (the function's name qualifying it), or $n. Every
+-- query from here out to the body depends on it: correlated, not computed once.
+local function routine_param(e, cx)
+  local root = cx
+  while root.outer do
+    root = root.outer
+  end
+  local r = root.routine or (cx.session and cx.session.routine_body)
+  if not r then
+    return nil
+  end
+  local k
+  if e.kind == "routine_param" then
+    k = e.n
+  elseif e.schema then
+    return nil
+  elseif e.table then
+    k = lower(e.table) == r.fname and r.names[lower(e.name)] or nil
+  else
+    k = r.names[lower(e.name)]
+  end
+  if not k then
+    return nil
+  end
+  local c = cx
+  while c do
+    c.correlated = true
+    c = c.outer
+  end
+  return r.ref(k)
+end
+
 local function resolve_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
@@ -524,6 +557,10 @@ local function resolve_column(e, cx)
     if x then
       return x
     end
+  end
+  local rp = routine_param(e, cx)
+  if rp then
+    return rp
   end
   if not e.table then
     -- A double-quoted name that is no column is a string (DQS, SQLite's default).
@@ -1396,6 +1433,14 @@ local function call(e, cx)
     }
   end
   local kind, d
+  local session = cx.session
+  if not e.std and session and session.dbs then
+    -- A routine of CREATE FUNCTION (routine.lua)
+    local r = require("flatql.routine").find(session, e.name, e.home)
+    if r then
+      return require("flatql.routine").call(e, cx, r, compile)
+    end
+  end
   if e.std then
     kind, d = "scalar", require("flatql.stdfunctions")[e.std] -- SUBSTRING(s FROM a FOR b)
   else
@@ -2102,6 +2147,10 @@ function compile(e, cx)
     }
   elseif k == "column" then
     return resolve_column(e, cx)
+  elseif k == "routine_param" then
+    -- $n of a routine's body (parser own_params)
+    return routine_param(e, cx)
+      or error(E.new("ERROR", ("there is no parameter $%d"):format(e.n)), 0)
   elseif k == "colref" then
     return colref(e.scope or cx.scopes[e.src or 1], e.cid, cx, e.env)
   elseif k == "subquery" then
@@ -3616,6 +3665,8 @@ end
 local function fix_schema(node, db, seen, ctes)
   if node.kind == "insert" or node.kind == "update" or node.kind == "delete" then
     node.schema = node.schema or db -- a trigger's statement's table
+  elseif node.kind == "call" then
+    node.home = node.home or db -- a routine of its database's (routine.lua find)
   end
   seen = seen or {}
   if seen[node] then
@@ -3684,11 +3735,12 @@ local function view_plan(session, schema, def, param)
   end
   local sel, names = M.view_query(def, schema)
   busy[key] = true
-  local ctes, trigger = session.ctes, session.trigger
-  -- A view does not see the WITH clauses around the query reading it, nor a trigger's NEW.
-  session.ctes, session.trigger = nil, nil
+  local ctes, trigger, body = session.ctes, session.trigger, session.routine_body
+  -- A view does not see the WITH clauses around the query reading it, nor a trigger's NEW,
+  -- nor the parameters of a routine whose body reads it.
+  session.ctes, session.trigger, session.routine_body = nil, nil, nil
   local ok, plan = pcall(M.select, session, sel, param, nil)
-  session.ctes, session.trigger = ctes, trigger
+  session.ctes, session.trigger, session.routine_body = ctes, trigger, body
   busy[key] = nil
   if not ok then
     error(plan, 0)

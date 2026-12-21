@@ -238,6 +238,7 @@ build = {
     ["flatql.planner"] = "lua/flatql/planner.lua",
     ["flatql.printf"] = "lua/flatql/printf.lua",
     ["flatql.realm"] = "lua/flatql/realm.lua",
+    ["flatql.routine"] = "lua/flatql/routine.lua",
     ["flatql.sequence"] = "lua/flatql/sequence.lua",
     ["flatql.sort"] = "lua/flatql/sort.lua",
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",

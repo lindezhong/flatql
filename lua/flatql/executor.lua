@@ -4237,6 +4237,8 @@ local WRITES = {
   drop_database = true,
   create_schema = true,
   drop_schema = true,
+  create_routine = true,
+  drop_routine = true,
   create_extension = true,
   drop_extension = true,
   alter_extension = true,
@@ -4435,6 +4437,14 @@ function dispatch(session, s, param, cache, autocommit)
     return { changes = run_create_database(session, s) }
   elseif k == "drop_database" then
     return { changes = run_drop_database(session, s) }
+  elseif k == "create_routine" then
+    local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+    if dbs:readonly_schema(schema) then
+      E.raise("READONLY", "attempt to write a readonly database")
+    end
+    return { changes = require("flatql.routine").create(session, s, schema) }
+  elseif k == "drop_routine" then
+    return { changes = require("flatql.routine").drop(session, s) }
   elseif k == "create_schema" then
     return { changes = run_create_schema(session, s, param, autocommit) }
   elseif k == "drop_schema" then
@@ -4490,6 +4500,7 @@ function M.run(session, s, param, cache)
     session.pinned = nil
   end
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
+  session.routine_frames = nil -- calls an error left (routine.lua frames)
   local runs = session.runs -- a number, unless a statement failed in a run of its own
   session.runs = (type(runs) == "number" and runs or 0) + 1
   local k = s.kind

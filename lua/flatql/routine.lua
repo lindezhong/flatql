@@ -1,0 +1,381 @@
+-- SQL-invoked routines (the standard's T321; PostgreSQL's functioncmds.c and functions.c):
+-- CREATE FUNCTION, DROP FUNCTION, and a call of one in an expression. A routine is a row of
+-- flatql.routines, its CREATE text what it is. A function's body is compiled once per
+-- catalog generation (recursion finds it being compiled), with a context of its own: no
+-- table of the caller's, its parameters by name ($n too) after the columns of its
+-- queries. A call converts its arguments and its result as CAST does, and keeps the
+-- values in a frame on session.routine_frames, which the body's parameters read.
+local E = require("flatql.error")
+local T = require("flatql.types")
+local catalog = require("flatql.catalog")
+
+local NULL = T.NULL
+local lower = catalog.lower
+
+local M = {}
+
+-- How deep calls may go (PostgreSQL's max_stack_depth gives "stack depth limit exceeded").
+M.MAX_DEPTH = 1000
+
+-- Names a routine may not take: the built-in functions the planner knows by name.
+local SPECIAL = { iif = true, ["if"] = true, grouping = true, merge_action = true }
+
+-- A routine's statement, parsed once per row.
+local parsed = setmetatable({}, { __mode = "k" })
+local function definition(row)
+  local s = parsed[row]
+  if not s then
+    s = require("flatql.parser").parse(row[9])[1]
+    parsed[row] = s
+  end
+  return s
+end
+
+local function row_in(d, sc, name)
+  if not d.catalog then
+    return nil
+  end
+  local ln = lower(name)
+  for _, row in ipairs(d.catalog.rows.routines) do
+    if row[1] == sc and lower(tostring(row[2])) == ln then
+      return row
+    end
+  end
+  return nil
+end
+
+---A routine by name: in the database a call's names are of (home: a view's, else the
+---current), then in temp's. { schema, d, sc, row }, or nil.
+---@param session table
+---@param name string
+---@param home string?
+---@return table?
+function M.find(session, name, home)
+  local dbs = session.dbs
+  for _, schema in ipairs({ home or dbs.current, "temp" }) do
+    local ok, d, sc = pcall(dbs.unit_of, dbs, schema)
+    local row = ok and row_in(d, sc, name)
+    if row then
+      return { schema = schema, d = d, sc = sc, row = row }
+    end
+  end
+  return nil
+end
+
+-- params as flatql.routines keeps them: a JSON array.
+local function params_json(params)
+  local json = require("flatql.codec.json")
+  local out = {}
+  for i, p in ipairs(params) do
+    local f = {}
+    if p.name then
+      f[#f + 1] = '"name": ' .. json.quote(p.name)
+    end
+    f[#f + 1] = '"type": ' .. json.quote(p.type)
+    if p.default_sql then
+      f[#f + 1] = '"default": ' .. json.quote(p.default_sql)
+    end
+    out[i] = "{" .. table.concat(f, ", ") .. "}"
+  end
+  return "[" .. table.concat(out, ", ") .. "]"
+end
+
+-- What a function's body may have: queries and RETURN, the last giving the result.
+local function check_body(s)
+  local body = s.body
+  for k, st in ipairs(body) do
+    local kind = st.kind
+    if kind == "return" then
+      if k ~= #body then
+        E.raise("ERROR", "RETURN must be the last statement of a function's body")
+      end
+    elseif kind ~= "select" then
+      local what = kind:gsub("_", " "):upper()
+      if kind == "insert" or kind == "update" or kind == "delete" or kind == "merge" then
+        E.raise("UNSUPPORTED", "%s in a function's body is not supported: use a procedure", what)
+      end
+      E.raise("ERROR", "%s is not allowed in a function's body", what)
+    end
+  end
+  if #body == 0 then
+    E.raise("ERROR", "a function's body needs a RETURN or a query to give its result")
+  end
+end
+
+local entry_of -- below
+
+---CREATE [OR REPLACE] FUNCTION (parser create_routine) in schema.
+---@param session table
+---@param s table
+---@param schema string
+function M.create(session, s, schema)
+  if s.routine == "procedure" then
+    E.raise("UNSUPPORTED", "CREATE PROCEDURE is not supported")
+  end
+  local dbs = session.dbs
+  local d, sc = dbs:unit_of(schema)
+  local ln = lower(s.name)
+  if SPECIAL[ln] or session.realm:has_function(ln) or require("flatql.window").BUILTIN[ln] then
+    E.raise("ERROR", "function %s is built in", s.name)
+  end
+  check_body(s)
+  local row = {
+    sc,
+    s.name,
+    s.routine,
+    params_json(s.params),
+    s.returns or NULL,
+    s.deterministic == true,
+    s.null_call ~= false,
+    s.data_access or "CONTAINS SQL",
+    s.routine_sql,
+  }
+  local old = row_in(d, sc, s.name)
+  if old and not s.or_replace then
+    E.raise("ERROR", "%s %s already exists", old[3], s.name)
+  elseif old and old[3] ~= s.routine then
+    E.raise("ERROR", "cannot change routine kind: %s is a %s", s.name, old[3])
+  end
+  if old then
+    session.journal:push(d.catalog:edit({ "routines" }, function(_, r)
+      return r == old and row or nil
+    end))
+  else
+    session.journal:push(d.catalog:insert_rows({ { "routines", row } }))
+  end
+  -- Its body compiles (its tables and columns are there), as PostgreSQL's validator; it
+  -- may call itself, made above.
+  entry_of(session, { schema = schema, d = d, sc = sc, row = row })
+  return 0
+end
+
+---DROP FUNCTION (parser drop_routine): RESTRICT unless CASCADE while a view calls it.
+---@param session table
+---@param s table
+function M.drop(session, s)
+  local dbs = session.dbs
+  local declare = require("flatql.declare")
+  for _, x in ipairs(s.names) do
+    local schema = x.schema and dbs:need_database(x.schema) or nil
+    local found
+    if schema then
+      local d, sc = dbs:unit_of(schema)
+      local row = row_in(d, sc, x.name)
+      found = row and { schema = schema, d = d, sc = sc, row = row }
+    else
+      found = M.find(session, x.name)
+    end
+    if not found then
+      if not s.if_exists then
+        E.raise("ERROR", "%s %s does not exist", s.routine, x.name)
+      end
+      declare.notify(session, "notice", "%s %s() does not exist, skipping", s.routine, x.name)
+    else
+      local row = found.row
+      if row[3] ~= s.routine then
+        E.raise("ERROR", "%s is not a %s", x.name, s.routine)
+      elseif dbs:readonly_schema(found.schema) then
+        E.raise("READONLY", "attempt to write a readonly database")
+      end
+      local alter = require("flatql.alter")
+      local views = alter.views_planning(session, found.d, found.sc)
+      session.journal:push(found.d.catalog:edit({ "routines" }, function(_, r)
+        if r == row then
+          return false
+        end
+        return nil
+      end))
+      local failing = alter.views_failing(session, views)
+      if #failing > 0 and not s.cascade then
+        E.raise("ERROR", "cannot drop %s %s because other objects depend on it", s.routine, x.name)
+      end
+      require("flatql.executor").drop_dependents(session, found.schema, failing, {})
+    end
+  end
+  return 0
+end
+
+-- Compiling bodies ----------------------------------------------------------------------
+
+-- The frames of the calls running: each the values of a call's arguments, the innermost
+-- last. A statement starts with none (executor M.run): a call an error left is gone.
+local function frames(session)
+  local st = session.routine_frames
+  if not st then
+    st = {}
+    session.routine_frames = st
+  end
+  return st
+end
+M.frames = frames
+
+-- The compiled bodies, per routine row, for the catalogs' and realm's generation.
+local function cache(session)
+  local gen = tostring(session.dbs:generation()) .. "/" .. tostring(session.realm.generation)
+  local c = session.routine_cache
+  if not c or c.gen ~= gen then
+    c = { gen = gen, entries = setmetatable({}, { __mode = "k" }) }
+    session.routine_cache = c
+  end
+  return c.entries
+end
+
+-- A routine's compiled form: { s (its statement), params, nreq (how many have no
+-- default), strict, deterministic, body = { f } once compiled }. Its body is compiled
+-- here, or being compiled (a recursive call): entry.body is set when done.
+function entry_of(session, r)
+  local entries = cache(session)
+  local row = r.row
+  local entry = entries[row]
+  if entry then
+    return entry
+  end
+  local s = definition(row)
+  local nreq = 0
+  for k, p in ipairs(s.params) do
+    if not p.default then
+      nreq = k
+    end
+  end
+  entry = {
+    s = s,
+    name = row[2],
+    params = s.params,
+    nreq = nreq,
+    strict = row[7] == false,
+    deterministic = row[6] == true,
+    returns = s.returns,
+    procedure = row[3] == "procedure",
+    home = r.schema,
+  }
+  entries[row] = entry
+  if entry.procedure then
+    return entry
+  end
+  local planner = require("flatql.planner")
+  local names = {}
+  for k, p in ipairs(s.params) do
+    if p.name then
+      names[lower(p.name)] = k
+    end
+  end
+  local root = planner.context(session, nil, function()
+    return NULL -- (the parser made a body's $n its parameters)
+  end)
+  root.routine = {
+    names = names,
+    fname = lower(row[2]),
+    ref = function(k)
+      return {
+        f = function()
+          local st = session.routine_frames
+          return st[#st][k]
+        end,
+      }
+    end,
+  }
+  -- The body sees none of the caller's: WITH clauses, a trigger's NEW / OLD, ALTER's
+  -- notes of names (its text is not the caller's).
+  local ctes, trigger, renaming, body = session.ctes, session.trigger, session.renaming, nil
+  local outer_body = session.routine_body
+  session.ctes, session.trigger, session.renaming = nil, nil, nil
+  session.routine_body = root.routine
+  local ok, err = pcall(function()
+    local steps = {}
+    for k, st in ipairs(s.body) do
+      local e
+      if st.kind == "return" then
+        e = st.expr
+      else
+        e = { kind = "subquery", select = st, line = st.line, col = st.col }
+      end
+      if k == #s.body then
+        e = { kind = "cast", expr = e, type = s.returns }
+      end
+      steps[k] = planner.compile(e, root).f
+    end
+    local n = #steps
+    body = function()
+      for k = 1, n - 1 do
+        steps[k](nil)
+      end
+      return steps[n](nil)
+    end
+  end)
+  session.ctes, session.trigger, session.renaming = ctes, trigger, renaming
+  session.routine_body = outer_body
+  if not ok then
+    entries[row] = nil
+    error(err, 0)
+  end
+  entry.body = body
+  return entry
+end
+
+---A call of a function in an expression (planner call): its arguments compiled in cx,
+---converted to the parameters' types; missing ones their defaults; its result converted
+---to the type it returns.
+---@param e table the call
+---@param cx table
+---@param r table M.find's
+---@param compile function the planner's
+---@return table compiled
+function M.call(e, cx, r, compile)
+  local session = cx.session
+  local entry = entry_of(session, r)
+  local name = e.name
+  if entry.procedure then
+    E.raise("ERROR", "%s is a procedure: call it with CALL", name)
+  elseif e.star or e.distinct or e.filter or e.order_by or e.over then
+    E.raise("ERROR", "%s is not an aggregate or window function", name)
+  end
+  local n, params = #e.args, entry.params
+  if n < entry.nreq or n > #params then
+    E.raise("ERROR", "wrong number of arguments to function %s()", name)
+  end
+  if cx.index_in and not entry.deterministic then
+    E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
+  end
+  local planner = require("flatql.planner")
+  local fs = {}
+  for k, p in ipairs(params) do
+    if k <= n then
+      fs[k] = compile({ kind = "cast", expr = e.args[k], type = p.type }, cx).f
+    else
+      local dcx = planner.context(session, nil, function()
+        return NULL
+      end)
+      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type }, dcx).f
+    end
+  end
+  -- What the result is (affinity, collation, data type): a NULL cast to its type.
+  local shape =
+    compile({ kind = "cast", expr = { kind = "literal", value = NULL }, type = entry.returns }, cx)
+  local np, strict, max = #params, entry.strict, M.MAX_DEPTH
+  return {
+    f = function(row)
+      local vals = {}
+      for k = 1, np do
+        local v = fs[k](row)
+        if strict and v == NULL then
+          return NULL -- RETURNS NULL ON NULL INPUT
+        end
+        vals[k] = v
+      end
+      local st = frames(session)
+      local depth = #st
+      if depth >= max then
+        E.raise("ERROR", "stack depth limit exceeded")
+      end
+      st[depth + 1] = vals
+      local v = entry.body()
+      st[depth + 1] = nil
+      return v
+    end,
+    aff = shape.aff,
+    coll = shape.coll,
+    xtype = shape.xtype,
+  }
+end
+
+return M

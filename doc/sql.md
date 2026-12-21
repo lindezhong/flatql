@@ -118,6 +118,10 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
+  RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
+DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
+
 USE database | SET SCHEMA 'database'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
@@ -1626,6 +1630,53 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
 - Domains are kept in [`flatql.domains` and
   `flatql.domain_constraints`](metadata.md#stored-flatql); `COMMENT ON DOMAIN`, read with
   `obj_description('posint', 'pg_type')`.
+
+### Functions
+
+```sql
+CREATE FUNCTION tax (amount real, rate real DEFAULT 0.2) RETURNS real
+  DETERMINISTIC RETURN amount * rate;
+CREATE FUNCTION open_orders (cust integer) RETURNS integer
+  BEGIN ATOMIC SELECT count(*) FROM orders WHERE customer_id = cust AND closed IS NULL; END;
+CREATE FUNCTION fact (n integer) RETURNS integer
+  RETURN CASE WHEN n <= 1 THEN 1 ELSE n * fact(n - 1) END;
+SELECT id, tax(amount), open_orders(customer_id) FROM orders;
+```
+
+The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncmds.c`,
+`functions.c`):
+
+- **The body** is `RETURN expr`; or `BEGIN ATOMIC` queries `;` ... `END`, the last a
+  query or a `RETURN`, whose value (the first column of the first row, NULL without one)
+  is the result; or `AS 'text'`, PostgreSQL's string, its queries the same. A function
+  does not write: `INSERT`, `UPDATE`, `DELETE` or `MERGE` in its body is `UNSUPPORTED`.
+  The body is checked when made: its tables and columns must be there.
+- **Parameters**: `name type`, or a type alone (one word); `IN` may come first (`OUT`,
+  `INOUT` and `VARIADIC` are `UNSUPPORTED`). The body names them by name, `fn.name`
+  (`T325`), or `$1`, `$2`, ...; a column of the body's queries wins over a parameter of
+  its name. A parameter with `DEFAULT expr` may be left out of a call, and those after it
+  must have one too.
+- **Characteristics**, in any order, each once: `LANGUAGE SQL` (another is
+  `UNSUPPORTED`); `[NOT] DETERMINISTIC` (or `IMMUTABLE`, `STABLE`, `VOLATILE`; not
+  deterministic unless said, as the standard has it); `CONTAINS SQL`, `READS SQL DATA`,
+  `MODIFIES SQL DATA`, `NO SQL`; `RETURNS NULL ON NULL INPUT` (or `STRICT`: NULL without
+  running the body when an argument is NULL) or `CALLED ON NULL INPUT`; `SPECIFIC name`.
+- **A call** converts each argument to its parameter's type and the result to `RETURNS`'s
+  as `CAST` does (domains too). It may call itself, to 1000 calls deep (`stack depth
+  limit exceeded`). A function not `DETERMINISTIC` is refused in an index's expressions,
+  as `random()` is.
+- **Names**: a database has one routine of a name (no overloading): `function f already
+  exists` unless `OR REPLACE`. A built-in function's name is refused (`function abs is
+  built in`). A call names a function of the current database, or of temp; one in a
+  view's query, of the view's database. Calls are not qualified (`db.f(x)`).
+- **DROP FUNCTION** is `RESTRICT` while a view calls it, unless `CASCADE` drops the
+  views (`cannot drop function f because other objects depend on it`). The types after
+  the name are taken and not needed.
+- Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. A table its
+  body reads is not followed by `ALTER TABLE ... RENAME`: the function then fails when
+  called.
+- Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages,
+  the information schema's `ROUTINES` and `PARAMETERS` views.
 
 ### Foreign data (SQL/MED)
 

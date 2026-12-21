@@ -672,6 +672,20 @@ function M.validate(self, sql)
       fail("domain_constraints", row, "the validated of %s is true or false", row[3])
     end
   end
+  -- Routines: a name of their database's no other routine has, a kind, a CREATE text.
+  local routines = {}
+  for _, row in ipairs(r.routines) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[9]) ~= "string" then
+      fail("routines", row, "a routine needs its schema, name and sql")
+    elseif row[3] ~= "function" and row[3] ~= "procedure" then
+      fail("routines", row, "routine %s is a function or a procedure", row[2])
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if routines[key] then
+      fail("routines", row, "routine %s is there twice", row[2])
+    end
+    routines[key] = true
+  end
   -- Comments: of an object that has a name (a table's own: objname NULL), of a table; a
   -- server's, a wrapper's without schema or table. One of an object there is not is kept
   -- (0.11.0 and earlier drop a table without its comments), and dropped when an object of

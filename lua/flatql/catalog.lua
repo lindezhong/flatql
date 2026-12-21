@@ -193,6 +193,23 @@ M.SYSTEM = {
     { "objname", "TEXT" },
     { "description", "TEXT" },
   },
+  -- SQL-invoked routines (CREATE FUNCTION, CREATE PROCEDURE; the standard's ROUTINES and
+  -- PARAMETERS views, PostgreSQL's pg_proc): kind function or procedure; params a JSON
+  -- array of { name?, type, default? (its text) }; returns the result's type (NULL for a
+  -- procedure); deterministic; null_call false: RETURNS NULL ON NULL INPUT; data_access
+  -- CONTAINS SQL, READS SQL DATA, MODIFIES SQL DATA or NO SQL; sql the CREATE text, which
+  -- is what it is (the others say what it says).
+  routines = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "kind", "TEXT" },
+    { "params", "TEXT" },
+    { "returns", "TEXT" },
+    { "deterministic", "BOOLEAN" },
+    { "null_call", "BOOLEAN" },
+    { "data_access", "TEXT" },
+    { "sql", "TEXT" },
+  },
 }
 M.SYSTEM_NAMES = {
   "tables",
@@ -211,6 +228,7 @@ M.SYSTEM_NAMES = {
   "sequences",
   "domains",
   "domain_constraints",
+  "routines",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -1186,7 +1204,7 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
-  local names = { "domains", "domain_constraints" }
+  local names = { "domains", "domain_constraints", "routines" }
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

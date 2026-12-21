@@ -117,6 +117,7 @@ unless the [Status](#status) table says so.
 | `CREATE SCHEMA` (with its elements), `DROP SCHEMA ... RESTRICT | CASCADE`, `SET SCHEMA` (the standard's F311-01): a schema is a database; executor `run_create_schema` runs the elements through `dispatch`, `Dbs:database_objects` gives `DROP SCHEMA`'s dependents | 0.13.0 | done |
 | Automatically updatable views (the standard's E153, PostgreSQL's rewriteHandler.c rules): viewwrite.lua rewrites `INSERT` / `UPDATE` / `DELETE` of a view without an `INSTEAD OF` trigger for the event into the statement on its table, references found with the planner's resolution hooks | 0.13.0 | done |
 | `WITH [CASCADED \| LOCAL] CHECK OPTION` (F311-04, PostgreSQL's view.c / rewriteTargetView): kept in the view's `sql`; the rewrite gives the statement `view_checks` (each a view's `WHERE` over the table, carried down through views), checked on each row written after its constraints | 0.13.0 | done |
+| SQL functions (T321-01/03/05, T325; PostgreSQL's functioncmds.c, functions.c): `CREATE [OR REPLACE] FUNCTION` with `RETURN`, `BEGIN ATOMIC` or `AS 'text'` bodies, `DROP FUNCTION`; `flatql.routines`; routine.lua compiles a body once per generation with a context of its own (parameters after columns, every query out to the body correlated), a call's frame on `session.routine_frames`; complete.lua reads `BEGIN ATOMIC ... END;` | 0.13.0 | done |
 
 ## Overview
 
@@ -1347,6 +1348,7 @@ lua/flatql/
   domain.lua          domains: their statements and checks (0.12.0)
   matview.lua         materialized views: CREATE, REFRESH, DROP (0.12.0)
   viewwrite.lua       automatically updatable views: a write rewritten on the table (0.13.0)
+  routine.lua         SQL functions: CREATE / DROP FUNCTION, bodies compiled, calls (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

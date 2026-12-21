@@ -78,6 +78,11 @@ describe("complete (sqlite3_complete)", function()
       "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1; END;",
       "CREATE TEMP TABLE t (a);",
       "EXPLAIN SELECT 1;",
+      "CREATE FUNCTION f () RETURNS INT RETURN 1;",
+      "CREATE FUNCTION f () RETURNS INT BEGIN ATOMIC SELECT 1; END;",
+      "CREATE OR REPLACE FUNCTION f () RETURNS INT BEGIN ATOMIC RETURN CASE WHEN 1 THEN 2 END; END;",
+      "REPLACE INTO t VALUES (1);",
+      "CREATE TABLE function (a);",
     }
     local no = {
       "",
@@ -90,6 +95,8 @@ describe("complete (sqlite3_complete)", function()
       "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1;",
       "CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT 1; END",
       "SELECT [a;",
+      "CREATE FUNCTION f () RETURNS INT BEGIN ATOMIC SELECT 1;",
+      "CREATE OR REPLACE PROCEDURE p () BEGIN ATOMIC SELECT 1; END",
     }
     for _, s in ipairs(yes) do
       assert(complete(s), s)

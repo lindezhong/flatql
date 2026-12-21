@@ -1,8 +1,10 @@
 # Functions
 
 The built-in functions are SQLite's, ported from its source and checked against its
-results. A string function reads a number as its text and a blob as its bytes; a boolean
-as `'true'` / `'false'` (but as 1 / 0 in arithmetic and aggregates).
+results. Functions of SQL's own are made with [`CREATE FUNCTION`](sql.md#functions);
+those in Lua come with [extensions](extensions.md). A string function reads a number as
+its text and a blob as its bytes; a boolean as `'true'` / `'false'` (but as 1 / 0 in
+arithmetic and aggregates).
 
 ## Scalar functions
 

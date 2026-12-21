@@ -39,6 +39,7 @@ the same commit as the data files.
 | `sequences` | PostgreSQL's `pg_sequence` | `schema`, `name`, `seqid` (its identity), `seqtypid` (`smallint`, `integer`, `bigint`), `seqstart`, `seqincrement`, `seqmax`, `seqmin`, `seqcache`, `seqcycle`, `owned_table` and `owned_column` (`OWNED BY`; NULL: none), `seqvalue` (its entry in `sequence_values.json`), `seqidentity` (an identity column's, the one it owns): the definitions of [sequences](sql.md#sequences) |
 | `domains` | PostgreSQL's `pg_type` | `schema`, `name`, `type` (the base type as written, a domain's name for a domain over one), `collation`, `dflt_value` (the DEFAULT's text; a domain over a domain took its base's collation and DEFAULT when it gave none): [domains](sql.md#domains) |
 | `domain_constraints` | PostgreSQL's `pg_constraint` | `schema`, `domain`, `name`, `type` (`n`: NOT NULL, at most one; `c`: CHECK), `sql` (a CHECK's expression's text), `validated` (false: added `NOT VALID`, the rows there not checked): a domain's constraints, in the order made |
+| `routines` | PostgreSQL's `pg_proc` | `schema`, `name`, `kind` (`function`), `params` (a JSON array of `{"name", "type", "default"}`, `name` and `default` there when given), `returns` (the result's type), `deterministic`, `null_call` (false: `RETURNS NULL ON NULL INPUT`), `data_access` (`CONTAINS SQL`, `READS SQL DATA`, `MODIFIES SQL DATA`, `NO SQL`), `sql` (its `CREATE FUNCTION`, which is what it is; the others say what it says): [functions](sql.md#functions) |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
@@ -102,7 +103,9 @@ constraints does not declare`). So with `indexes.deferrable` and a deferrable `P
 or `UNIQUE` (`the data has a column "deferrable" the table indexes does not declare`). A
 view's `WITH CHECK OPTION` came in 0.13.0, in its `sql`: 0.12.0 refuses a database with
 one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no longer keeps
-0.12.0 out.
+0.12.0 out. `routines` came in 0.13.0 as `comments` did: 0.12.0 opens such a database
+without its functions, leaving the file as it is (a view calling one fails there: `no
+such function: f`).
 
 ### `flatql.settings`
 
