@@ -1755,6 +1755,10 @@ function M.parse(sql, file)
     return s
   end
 
+  -- The standard's type constructors flatql has not: as words of a type's name they would
+  -- make an ordinary (numeric) type, so they are refused.
+  local CONSTRUCTORS = { ARRAY = true, MULTISET = true, REF = true, ROW = true, DATALINK = true }
+
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
   function type_name(foreign)
@@ -1764,6 +1768,14 @@ function M.parse(sql, file)
       and not (is_kw("GENERATED") and (is_kw("ALWAYS", 1) or is_kw("BY", 1)))
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
+      local t = peek()
+      if is_word("FORMAT") and peek(1).type == "string" then
+        unsupported(t, "CAST ... FORMAT") -- the standard's T839
+      elseif not t.quoted and CONSTRUCTORS[t.value:upper()] then
+        unsupported(t, "the type " .. t.value:upper())
+      elseif #words > 0 and t.quoted == "[" and t.value:match("^%d*$") then
+        unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
+      end
       words[#words + 1] = (name(true))
     end
     if #words == 0 then

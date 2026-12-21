@@ -229,7 +229,7 @@ F261-03	NULLIF	yes
 F261-04	COALESCE	yes	
 F262	Extended CASE expression	no	no WHEN < 3 in a simple CASE
 F263	Comma-separated predicates in simple CASE expression	no	no WHEN 1, 2 in a simple CASE
-F271	Compound character literals	no	'abc' 'def' is read as a value and its alias, not one literal
+F271	Compound character literals	no	kept as SQLite reads it, on purpose: 'abc' 'def' is a value and its alias
 F281	LIKE enhancements	yes	
 F291	UNIQUE predicate	no	no UNIQUE predicate
 F292	UNIQUE null treatment	no	no NULLS NOT DISTINCT
@@ -570,7 +570,7 @@ T835	SQL/JSON path language: filter expressions	no	no SQL/JSON query functions
 T836	SQL/JSON path language: starts with predicate	no	no SQL/JSON query functions
 T837	SQL/JSON path language: regex_like predicate	no	no SQL/JSON query functions
 T838	JSON_TABLE: PLAN DEFAULT clause	no	no SQL/JSON query functions
-T839	Formatted cast of datetimes to/from character strings	no	no CAST ... FORMAT (CAST(x AS DATE FORMAT '...') reads DATE FORMAT '...' as a type name)
+T839	Formatted cast of datetimes to/from character strings	no	CAST ... FORMAT is UNSUPPORTED
 T840	Hex integer literals in SQL/JSON path language	no	no SQL/JSON path language
 T851	SQL/JSON: optional keywords for default syntax	no	no SQL/JSON query functions
 T860	SQL/JSON simplified accessor: column reference only	no	no simplified accessor (j.a.b)

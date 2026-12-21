@@ -975,6 +975,11 @@ A [data type from an extension](extensions.md#data-types) also orders and groups
 values (as a collation does) and makes constants compared with them its values; a name
 it does not provide is an ordinary type name.
 
+A type's name is free, as in SQLite, but for the standard's constructors flatql has not:
+a name with the word `ARRAY`, `MULTISET`, `REF`, `ROW` or `DATALINK`, or an array's
+brackets (`INT[3]`, `INT[]`), is `UNSUPPORTED`, where SQLite makes it an ordinary type
+name; so is `CAST(x AS type FORMAT '...')`.
+
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
 `AUTOINCREMENT`, never a value used before). As SQLite's `sqlite_sequence`, the largest id

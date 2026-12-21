@@ -157,3 +157,39 @@ SELECT x, CASE WHEN x % 2 = 0 THEN 'even' ELSE 'odd' END AS parity FROM t WHERE 
 2,'even'
 3,'odd'
 5,'odd'
+
+# The standard's CAST ... FORMAT and type constructors flatql has not are refused, where
+# SQLite reads them as words of a type's name (an ordinary, numeric type).
+
+onlyif flatql
+statement error
+SELECT CAST('2024-01-31' AS DATE FORMAT 'YYYY-MM-DD')
+----
+CAST ... FORMAT is not supported
+
+onlyif flatql
+statement error
+CREATE TABLE tc_array (a INTEGER ARRAY[3])
+----
+the type ARRAY is not supported
+
+onlyif flatql
+statement error
+CREATE TABLE tc_multiset (a INTEGER MULTISET)
+----
+the type MULTISET is not supported
+
+onlyif flatql
+statement error
+CREATE TABLE tc_ref (a REF(t))
+----
+the type REF is not supported
+
+onlyif flatql
+statement error
+CREATE TABLE tc_brackets (a INT[3])
+----
+an array type is not supported
+
+statement ok
+CREATE TABLE tc_names (ref TEXT, format INT, a [big int], b x y z)
