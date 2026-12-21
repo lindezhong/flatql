@@ -117,9 +117,12 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
-USE database
+USE database | SET SCHEMA 'database'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
+CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [CREATE TABLE | VIEW | INDEX
+  | SEQUENCE | TRIGGER ...]...
+DROP SCHEMA [IF EXISTS] name, ... [RESTRICT | CASCADE]
 ATTACH [DATABASE] expr AS name
 DETACH [DATABASE] name
 
@@ -1894,8 +1897,10 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   `sqlite_compileoption_used()` knows the options of SQLite's build that flatql behaves
   as ([Connection functions](functions.md#connection-functions)).
 - **Databases**: `CREATE DATABASE`, `DROP DATABASE` and `USE` are flatql's (MySQL's
-  words). An unqualified table name is looked for in `temp` and the current database, not
-  in every attached one as SQLite does ([Databases](databases.md#a-directory)).
+  words); the standard's `CREATE SCHEMA`, `DROP SCHEMA` and `SET SCHEMA` name the same
+  databases ([Databases](databases.md#schemas)). An unqualified table name is looked for
+  in `temp` and the current database, not in every attached one as SQLite does
+  ([Databases](databases.md#a-directory)).
 
 ## Not yet
 

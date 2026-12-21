@@ -47,6 +47,9 @@
 --   { kind = "attach", file (an expression), name }   { kind = "detach", name }
 --   { kind = "create_database", name, if_not_exists }
 --   { kind = "drop_database", name, if_exists }
+--   { kind = "create_schema", name, if_not_exists, authorization?, elements (CREATE
+--     TABLE, VIEW, INDEX, SEQUENCE, TRIGGER statements) }
+--   { kind = "drop_schema", names, if_exists, cascade? }
 --   { kind = "load", name }  (an extension, for this session: design 16.4)
 --   { kind = "import_foreign_schema", remote, list_type? ("limit" | "except"), tables?,
 --     server, into, options? }
@@ -4111,6 +4114,15 @@ function M.parse(sql, file)
       if accept_kw("TRANSACTION") then
         return transaction_modes({ kind = "set_isolation", scope = "transaction" }, true)
       end
+      if accept_word("SCHEMA") then
+        -- SET SCHEMA 'name' (the standard's, PostgreSQL's): USE name
+        local u = peek()
+        if u.type ~= "string" then
+          syntax(u)
+        end
+        i = i + 1
+        return { kind = "use", name = u.value }
+      end
       if not accept_word("SESSION") then
         syntax()
       end
@@ -4209,8 +4221,64 @@ function M.parse(sql, file)
         return parse_update()
       elseif kw == "DELETE" then
         return parse_delete()
+      elseif kw == "CREATE" and is_word("SCHEMA", 1) then
+        -- CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [element ...] (the
+        -- standard's <schema definition>; flatql's schema is a database)
+        i = i + 2
+        local s = { kind = "create_schema", elements = {} }
+        if accept_kw("IF") then
+          expect_kw("NOT")
+          expect_kw("EXISTS")
+          s.if_not_exists = true
+        end
+        if accept_word("AUTHORIZATION") then
+          s.authorization = (name(true)) -- PostgreSQL's: the schema named after the user
+          s.name = s.authorization
+        else
+          s.name = (name(true))
+          if accept_word("AUTHORIZATION") then
+            s.authorization = (name(true))
+          end
+        end
+        while is_kw("CREATE") or is_word("GRANT") do
+          local u = peek()
+          if is_word("GRANT") then
+            unsupported(u, "GRANT")
+          end
+          local el = parse_statement() --[[@as table]]
+          local ek = el.kind
+          if
+            ek ~= "create_table"
+            and ek ~= "create_view"
+            and ek ~= "create_index"
+            and ek ~= "create_sequence"
+            and ek ~= "create_trigger"
+          then
+            fail_at(u, "SYNTAX", "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER")
+          end
+          el.line, el.col = el.line or u.line, el.col or u.col
+          s.elements[#s.elements + 1] = el
+        end
+        if s.if_not_exists and #s.elements > 0 then
+          -- gram.y: CREATE SCHEMA IF NOT EXISTS cannot include schema elements
+          fail_at(t, "SYNTAX", "CREATE SCHEMA IF NOT EXISTS cannot include schema elements")
+        end
+        return s
       elseif kw == "CREATE" then
         return parse_create()
+      elseif kw == "DROP" and is_word("SCHEMA", 1) then
+        -- DROP SCHEMA [IF EXISTS] name, ... [RESTRICT | CASCADE]
+        i = i + 2
+        local s = { kind = "drop_schema", names = {} }
+        if accept_kw("IF") then
+          expect_kw("EXISTS")
+          s.if_exists = true
+        end
+        repeat
+          s.names[#s.names + 1] = (name(true))
+        until not accept_op(",")
+        s.cascade = drop_behavior()
+        return s
       elseif kw == "DROP" then
         return parse_drop()
       elseif
@@ -5353,6 +5421,17 @@ function M.dump(s)
     lines[1] = "(create-database" .. (s.if_not_exists and " if-not-exists" or "") .. " " .. s.name
   elseif k == "drop_database" then
     lines[1] = "(drop-database" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
+  elseif k == "create_schema" then
+    lines[1] = "(create-schema" .. (s.if_not_exists and " if-not-exists" or "") .. " " .. s.name
+    for _, el in ipairs(s.elements) do
+      lines[#lines + 1] = "  " .. M.dump(el):gsub("\n", "\n  ")
+    end
+  elseif k == "drop_schema" then
+    lines[1] = "(drop-schema"
+      .. (s.if_exists and " if-exists" or "")
+      .. (s.cascade and " cascade" or "")
+      .. " "
+      .. table.concat(s.names, " ")
   elseif k == "pragma" then
     lines[1] = "(pragma "
       .. q(s.schema, s.name)

@@ -239,7 +239,7 @@ F303	INTERSECT DISTINCT table operator	yes
 F304	EXCEPT ALL table operator	yes	
 F305	INTERSECT ALL table operator	yes	
 F311	Schema definition statement	partial	see its subfeatures
-F311-01	CREATE SCHEMA	no	no CREATE SCHEMA
+F311-01	CREATE SCHEMA	yes	
 F311-02	CREATE TABLE for persistent base tables	yes	
 F311-03	CREATE VIEW	yes	
 F311-04	CREATE VIEW: WITH CHECK OPTION	no	no WITH CHECK OPTION
@@ -315,7 +315,7 @@ F721	Deferrable constraints	partial	no SET CONSTRAINTS; a CHECK is never deferra
 F731	INSERT column privileges	no	no privileges
 F741	Referential MATCH types	partial	no MATCH PARTIAL
 F751	View CHECK enhancements	no	no CHECK OPTION
-F761	Session management	partial	SET SESSION CHARACTERISTICS sets the isolation level and READ ONLY only; no SET SCHEMA, CATALOG, NAMES, TIME ZONE
+F761	Session management	partial	SET SESSION CHARACTERISTICS and SET SCHEMA only; no SET CATALOG, NAMES, TIME ZONE
 F762	CURRENT_CATALOG	no	no CURRENT_CATALOG
 F763	CURRENT_SCHEMA	no	no CURRENT_SCHEMA
 F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)

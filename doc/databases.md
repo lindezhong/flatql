@@ -74,6 +74,34 @@ DROP DATABASE sales;               -- its tables' files, its directory, its meta
   the files it does not know: it removes the tables' files, then moves the directory,
   if it is not empty, aside as `.<name>.flatql-dropped` rather than lose anything.
 
+## Schemas
+
+```sql
+CREATE SCHEMA sales
+  CREATE TABLE orders (id INTEGER PRIMARY KEY, amount REAL)
+  CREATE VIEW big AS SELECT * FROM orders WHERE amount > 100;
+SET SCHEMA 'sales';                -- USE sales
+DROP SCHEMA sales;                 -- fails: it holds orders and big
+DROP SCHEMA sales CASCADE;         -- drop cascades to 2 other objects
+```
+
+The standard's schema is flatql's database (the first part of `sales.orders`):
+
+- `CREATE SCHEMA [IF NOT EXISTS] name` is `CREATE DATABASE name`, except that a schema
+  there already is an error (`schema "sales" already exists`), or a notice with `IF NOT
+  EXISTS`.
+- Its elements are made in it, in one statement: `CREATE TABLE`, `VIEW`, `INDEX`,
+  `SEQUENCE` and `TRIGGER`, not separated by `;`. An element naming another schema fails
+  (`CREATE specifies a schema (other) different from the one being created (sales)`), as
+  does `IF NOT EXISTS` with elements, and a `GRANT` is `UNSUPPORTED`.
+- `AUTHORIZATION user` is taken and recorded nowhere: a handle has one user. Without a
+  name the schema is named after the user, as in PostgreSQL.
+- `DROP SCHEMA [IF EXISTS] name, ...` is `RESTRICT` unless `CASCADE`: a schema that
+  holds a table, a view, a materialized view, a sequence or a domain is not dropped
+  (`cannot drop schema sales because other objects depend on it`). `CASCADE` drops it as
+  `DROP DATABASE` does, with PostgreSQL's notice (`drop cascades to table sales.orders`).
+- `SET SCHEMA 'name'` is `USE name`.
+
 ## Attaching another database
 
 ```sql

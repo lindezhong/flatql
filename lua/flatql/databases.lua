@@ -1774,6 +1774,50 @@ local function strangers(self, path)
 end
 M.strangers = strangers
 
+---What a database holds, as PostgreSQL names it ("table t", "view v", ...): its tables
+---(declared or files), views, materialized views, sequences and domains. DROP SCHEMA's
+---dependents.
+---@param name string
+---@return string[]
+function Dbs:database_objects(name)
+  local key = self:database(name)
+  local out, seen = {}, {}
+  if not key then
+    return out
+  end
+  local KIND = { table = "table", view = "view", matview = "materialized view" }
+  for _, row in ipairs(self.catalog.rows.tables) do
+    if row[1] == key and KIND[row[3]] then
+      seen[lower(row[2])] = true
+      out[#out + 1] = ("%s %s.%s"):format(KIND[row[3]], key, row[2])
+    end
+  end
+  local info = self.dirs[key]
+  if info then
+    local files = {}
+    for _, f in pairs(info.files) do
+      if not seen[lower(f.name)] then
+        files[#files + 1] = f.name
+      end
+    end
+    table.sort(files)
+    for _, f in ipairs(files) do
+      out[#out + 1] = ("table %s.%s"):format(key, f)
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.sequences) do
+    if row[1] == key then
+      out[#out + 1] = ("sequence %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.domains) do
+    if row[1] == key then
+      out[#out + 1] = ("type %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  return out
+end
+
 ---DROP DATABASE (design 7.4): its tables and records go now, its files and directory at
 ---the commit. Refused for main, temp, flatql, an attached database, and a directory
 ---holding files that are not tables'. Returns the undo, or nil when if_exists found none.

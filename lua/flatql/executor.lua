@@ -3334,6 +3334,75 @@ local function run_drop_database(session, s)
   return 0
 end
 
+-- CREATE SCHEMA (the standard's <schema definition>): a database, as CREATE DATABASE
+-- makes, then its elements with the schema as theirs (PostgreSQL's schemacmds.c).
+local dispatch
+local function run_create_schema(session, s, param, autocommit)
+  writable_unit(session)
+  local dbs = session.dbs
+  local key = dbs:database(s.name)
+  -- (a subdirectory nobody recorded is taken, as CREATE DATABASE takes it)
+  if key and (dbs.dirs[key] or {}).origin ~= "subdir" then
+    if s.if_not_exists then
+      require("flatql.declare").notify(
+        session,
+        "notice",
+        'schema "%s" already exists, skipping',
+        s.name
+      )
+      return 0
+    end
+    E.raise("ERROR", 'schema "%s" already exists', s.name)
+  end
+  run_create_database(session, { name = s.name })
+  for _, el in ipairs(s.elements) do
+    if el.schema and el.schema:lower() ~= s.name:lower() then
+      E.raise(
+        "ERROR",
+        "CREATE specifies a schema (%s) different from the one being created (%s)",
+        el.schema,
+        s.name
+      )
+    elseif el.temp then
+      E.raise("ERROR", "cannot create temporary relation in non-temporary schema")
+    end
+    local c = {}
+    for k, v in pairs(el) do
+      c[k] = v
+    end
+    c.schema = s.name
+    dispatch(session, c, param, nil, autocommit)
+  end
+  return 0
+end
+
+-- DROP SCHEMA: RESTRICT (the default) while the database holds anything, PostgreSQL's;
+-- CASCADE drops it as DROP DATABASE does.
+local function run_drop_schema(session, s)
+  writable_unit(session)
+  local dbs = session.dbs
+  local declare = require("flatql.declare")
+  for _, n in ipairs(s.names) do
+    if not dbs:database(n) then
+      if not s.if_exists then
+        E.raise("ERROR", 'schema "%s" does not exist', n)
+      end
+      declare.notify(session, "notice", 'schema "%s" does not exist, skipping', n)
+    else
+      local objs = dbs:database_objects(n)
+      if #objs > 0 and not s.cascade then
+        E.raise("ERROR", "cannot drop schema %s because other objects depend on it", n)
+      elseif #objs == 1 then
+        declare.notify(session, "notice", "drop cascades to %s", objs[1])
+      elseif #objs > 1 then
+        declare.notify(session, "notice", "drop cascades to %d other objects", #objs)
+      end
+      run_drop_database(session, { name = n })
+    end
+  end
+  return 0
+end
+
 -- ATTACH: the file is an expression (attach.c), a parameter often.
 local function run_attach(session, s, param)
   local cx = planner.context(session, nil, param)
@@ -4143,6 +4212,8 @@ local WRITES = {
   alter_table = true,
   create_database = true,
   drop_database = true,
+  create_schema = true,
+  drop_schema = true,
   create_extension = true,
   drop_extension = true,
   alter_extension = true,
@@ -4236,6 +4307,133 @@ trigger.exec = function(session, st)
   end
 end
 
+-- One statement run within M.run's statement frame (and a CREATE SCHEMA's elements).
+function dispatch(session, s, param, cache, autocommit)
+  local k = s.kind
+  local dbs = session.dbs
+  local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
+  if session.read_only and WRITES[k] and not temp_target(session, s) then
+    E.raise( -- PostgreSQL's 25006
+      "ERROR",
+      "cannot execute %s in a read-only transaction",
+      (k:gsub("_", " "):upper())
+    )
+  end
+  dbs:access(write or false)
+  if k == "select" then
+    local plan
+    if cache and cache.plan and cache.gen == dbs:generation() then
+      plan = cache.plan
+    else
+      plan = planner.select(session, s, param)
+      if cache then
+        cache.plan, cache.gen = plan, dbs:generation()
+      end
+    end
+    return { names = plan.names, rows = plan.run() }
+  elseif k == "truncate" then
+    return truncate_statement(session, s)
+  elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
+    return result(require("flatql.sequence")[k:match("^(%a+)_")](session, s))
+  elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
+    return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
+  elseif k == "comment" then
+    return result(require("flatql.comment").run(session, s))
+  elseif k == "merge" then
+    if s.ctes then
+      return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)
+    end
+    return merge_statement(session, s, param)
+  elseif k == "insert" or k == "update" or k == "delete" then
+    local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
+    local function go()
+      if s.ctes then
+        -- Its WITH clause: for its SELECT and subqueries (never its target table).
+        return planner.with_ctes(session, s.ctes, nil, fn, session, s, param)
+      end
+      return fn(session, s, param)
+    end
+    local sys = system_target(session, s)
+    if sys then
+      return require("flatql.syswrite").run(session, s, sys, go, SYS_EXEC)
+    end
+    return go()
+  elseif k == "create_table" then
+    return { changes = run_create_table(session, s, param) }
+  elseif k == "drop_table" then
+    return { changes = run_drop_table(session, s) }
+  elseif k == "create_view" then
+    return { changes = run_create_view(session, s) }
+  elseif k == "drop_view" then
+    return { changes = run_drop_view(session, s) }
+  elseif k == "create_matview" or k == "refresh_matview" or k == "drop_matview" then
+    local mv = require("flatql.matview")
+    mv.exec = mv.exec
+      or {
+        create_schema = create_schema,
+        check_tables = check_view_tables,
+        create_table = run_create_table,
+        drop_table = run_drop_table,
+        refill = refill_matview,
+      }
+    local f = k == "create_matview" and mv.create
+      or k == "refresh_matview" and mv.refresh
+      or mv.drop
+    return { changes = f(session, s) }
+  elseif k == "create_trigger" then
+    return { changes = run_create_trigger(session, s) }
+  elseif k == "drop_trigger" then
+    return { changes = run_drop_trigger(session, s) }
+  elseif k == "create_index" then
+    return { changes = run_create_index(session, s) }
+  elseif k == "drop_index" then
+    return { changes = run_drop_index(session, s) }
+  elseif k == "reindex" then
+    return { changes = run_reindex(session, s) }
+  elseif k == "analyze" then
+    return { changes = run_analyze(session, s) }
+  elseif k == "alter_table" then
+    return { changes = require("flatql.alter").run(session, s) }
+  elseif k == "vacuum" then
+    return { changes = require("flatql.vacuum").run(session, s, param) }
+  elseif k == "pragma" then
+    return run_pragma(session, s)
+  elseif k == "use" then
+    dbs:use(s.name)
+    return { changes = 0 }
+  elseif k == "create_database" then
+    return { changes = run_create_database(session, s) }
+  elseif k == "drop_database" then
+    return { changes = run_drop_database(session, s) }
+  elseif k == "create_schema" then
+    return { changes = run_create_schema(session, s, param, autocommit) }
+  elseif k == "drop_schema" then
+    return { changes = run_drop_schema(session, s) }
+  elseif k == "attach" then
+    return { changes = run_attach(session, s, param) }
+  elseif k == "detach" then
+    dbs:detach(s.name, not autocommit)
+    return { changes = 0 }
+  elseif k == "create_extension" then
+    return { changes = require("flatql.declare").create(session, s) }
+  elseif k == "drop_extension" then
+    return { changes = require("flatql.declare").drop(session, s) }
+  elseif k == "alter_extension" then
+    return { changes = require("flatql.declare").alter(session, s) }
+  elseif require("flatql.med").KINDS[k] then
+    return { changes = require("flatql.med").run(session, s) }
+  elseif k == "restore_backup" then
+    return { changes = require("flatql.backup").restore(session, s) }
+  elseif k == "explain" then
+    return run_explain(session, s, param)
+  elseif k == "load" then
+    -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
+    dbs.realm:enable(s.name, "session")
+    return { changes = 0 }
+  end
+  error("unknown statement " .. tostring(k))
+end
+
 ---Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
 ---{...}, rows = { {values}... } }; any other statement { changes = n }, an INSERT, UPDATE
 ---or DELETE with RETURNING both (its rows given once every change is done). A failure undoes
@@ -4293,125 +4491,7 @@ function M.run(session, s, param, cache)
   local mark = journal:mark()
   session.fk_stmt = nil
   session.top_writer = nil
-  local ok, res = pcall(function()
-    local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
-    if session.read_only and WRITES[k] and not temp_target(session, s) then
-      E.raise( -- PostgreSQL's 25006
-        "ERROR",
-        "cannot execute %s in a read-only transaction",
-        (k:gsub("_", " "):upper())
-      )
-    end
-    dbs:access(write or false)
-    if k == "select" then
-      local plan
-      if cache and cache.plan and cache.gen == dbs:generation() then
-        plan = cache.plan
-      else
-        plan = planner.select(session, s, param)
-        if cache then
-          cache.plan, cache.gen = plan, dbs:generation()
-        end
-      end
-      return { names = plan.names, rows = plan.run() }
-    elseif k == "truncate" then
-      return truncate_statement(session, s)
-    elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
-      return result(require("flatql.sequence")[k:match("^(%a+)_")](session, s))
-    elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
-      return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
-    elseif k == "comment" then
-      return result(require("flatql.comment").run(session, s))
-    elseif k == "merge" then
-      if s.ctes then
-        return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)
-      end
-      return merge_statement(session, s, param)
-    elseif k == "insert" or k == "update" or k == "delete" then
-      local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
-      local function go()
-        if s.ctes then
-          -- Its WITH clause: for its SELECT and subqueries (never its target table).
-          return planner.with_ctes(session, s.ctes, nil, fn, session, s, param)
-        end
-        return fn(session, s, param)
-      end
-      local sys = system_target(session, s)
-      if sys then
-        return require("flatql.syswrite").run(session, s, sys, go, SYS_EXEC)
-      end
-      return go()
-    elseif k == "create_table" then
-      return { changes = run_create_table(session, s, param) }
-    elseif k == "drop_table" then
-      return { changes = run_drop_table(session, s) }
-    elseif k == "create_view" then
-      return { changes = run_create_view(session, s) }
-    elseif k == "drop_view" then
-      return { changes = run_drop_view(session, s) }
-    elseif k == "create_matview" or k == "refresh_matview" or k == "drop_matview" then
-      local mv = require("flatql.matview")
-      mv.exec = mv.exec
-        or {
-          create_schema = create_schema,
-          check_tables = check_view_tables,
-          create_table = run_create_table,
-          drop_table = run_drop_table,
-          refill = refill_matview,
-        }
-      local f = k == "create_matview" and mv.create
-        or k == "refresh_matview" and mv.refresh
-        or mv.drop
-      return { changes = f(session, s) }
-    elseif k == "create_trigger" then
-      return { changes = run_create_trigger(session, s) }
-    elseif k == "drop_trigger" then
-      return { changes = run_drop_trigger(session, s) }
-    elseif k == "create_index" then
-      return { changes = run_create_index(session, s) }
-    elseif k == "drop_index" then
-      return { changes = run_drop_index(session, s) }
-    elseif k == "reindex" then
-      return { changes = run_reindex(session, s) }
-    elseif k == "analyze" then
-      return { changes = run_analyze(session, s) }
-    elseif k == "alter_table" then
-      return { changes = require("flatql.alter").run(session, s) }
-    elseif k == "vacuum" then
-      return { changes = require("flatql.vacuum").run(session, s, param) }
-    elseif k == "pragma" then
-      return run_pragma(session, s)
-    elseif k == "use" then
-      dbs:use(s.name)
-      return { changes = 0 }
-    elseif k == "create_database" then
-      return { changes = run_create_database(session, s) }
-    elseif k == "drop_database" then
-      return { changes = run_drop_database(session, s) }
-    elseif k == "attach" then
-      return { changes = run_attach(session, s, param) }
-    elseif k == "detach" then
-      dbs:detach(s.name, not autocommit)
-      return { changes = 0 }
-    elseif k == "create_extension" then
-      return { changes = require("flatql.declare").create(session, s) }
-    elseif k == "drop_extension" then
-      return { changes = require("flatql.declare").drop(session, s) }
-    elseif k == "alter_extension" then
-      return { changes = require("flatql.declare").alter(session, s) }
-    elseif require("flatql.med").KINDS[k] then
-      return { changes = require("flatql.med").run(session, s) }
-    elseif k == "restore_backup" then
-      return { changes = require("flatql.backup").restore(session, s) }
-    elseif k == "explain" then
-      return run_explain(session, s, param)
-    elseif k == "load" then
-      -- For this handle only, not undone by ROLLBACK (as ATTACH): design 16.4.
-      dbs.realm:enable(s.name, "session")
-      return { changes = 0 }
-    end
-    error("unknown statement " .. tostring(k))
-  end)
+  local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
   if ok or (E.is(res) and res.resolve == "fail") then
     -- Violations of immediate foreign keys left by the statement (vdbe.c OP_FkCheck),
     -- what FAIL keeps too (vdbeaux.c sqlite3VdbeHalt); outside a transaction, of deferred

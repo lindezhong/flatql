@@ -689,6 +689,33 @@ select count(*) from s.t
 ----
 0
 
+statement ok
+create schema s2 create table t (a int) create view v as select a from t
+
+statement ok
+insert into s2.t values (1)
+
+query
+select a from s2.v
+----
+1
+
+statement error
+drop schema s2
+----
+2BP01
+
+statement ok
+drop schema s2 cascade
+
+statement error
+select * from s2.t
+----
+42P01
+
+statement ok
+drop schema s cascade
+
 feature F311-02
 statement ok
 create table t (a int)

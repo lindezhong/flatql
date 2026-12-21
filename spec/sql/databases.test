@@ -283,3 +283,92 @@ query
 select name from flatql.database_list where is_current
 ----
 'main'
+
+# CREATE SCHEMA and DROP SCHEMA (the standard's, PostgreSQL's): a schema is a database.
+# Elements are its; DROP SCHEMA is RESTRICT unless CASCADE. SET SCHEMA 'name' is USE.
+
+onlyif flatql
+statement ok
+create schema sc create table t (a int primary key) create view v as select a from t create index sci on t (a)
+
+onlyif flatql
+statement ok
+insert into sc.t values (1), (2)
+
+onlyif flatql
+query
+select count(*) from sc.v
+----
+2
+
+onlyif flatql
+statement error
+create schema sc
+----
+schema "sc" already exists
+
+onlyif flatql
+statement ok
+create schema if not exists sc
+
+onlyif flatql
+statement error
+create schema sd create table other.t (a int)
+----
+CREATE specifies a schema (other) different from the one being created (sd)
+
+onlyif flatql
+statement error
+create schema if not exists sd create table t (a int)
+----
+CREATE SCHEMA IF NOT EXISTS cannot include schema elements
+
+onlyif flatql
+statement error
+create schema sd grant select on t to bob
+----
+GRANT is not supported
+
+onlyif flatql
+statement error
+drop schema sc
+----
+cannot drop schema sc because other objects depend on it
+
+onlyif flatql
+statement ok
+set schema 'sc'
+
+onlyif flatql
+query
+select count(*) from t
+----
+2
+
+onlyif flatql
+statement ok
+use main
+
+onlyif flatql
+statement ok
+drop schema if exists nosuch, sc cascade
+
+onlyif flatql
+statement error
+select * from sc.t
+----
+no such table: sc.t
+
+onlyif flatql
+statement ok
+create schema authorization se
+
+onlyif flatql
+statement ok
+drop schema se
+
+onlyif flatql
+statement error
+drop schema se
+----
+schema "se" does not exist
