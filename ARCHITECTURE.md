@@ -111,6 +111,7 @@ unless the [Status](#status) table says so.
 | Transaction modes (the standard's E151, E152, T241): `COMMIT` / `ROLLBACK WORK`, `START TRANSACTION`; `READ ONLY` / `READ WRITE` beside the isolation level (`executor.take_level` sets `session.read_only`); `run` refuses `WRITES` in a read-only transaction but rows of TEMP tables | 0.13.0 | done |
 | `CHAR_LENGTH` / `CHARACTER_LENGTH`, `LOCALTIME` / `LOCALTIMESTAMP [(p)]` (bare names resolved names-first in the planner, as TRUE); `TIME(p)` / `TIMESTAMP(p)` round the fractional seconds in `CAST` and in a column (`datetime.round`, `store_value`) | 0.13.0 | done |
 | A row value's `IS [NOT] NULL` (the standard's F481; planner `vector_isnull`), a row subquery's too | 0.13.0 | done |
+| `DEFAULT` in `VALUES` and as a `SET` value (the standard's F221): parser `value_or_default`; executor `DEFAULT` marker for an INSERT's places, `set_defaults` for SET (planner `column_default`); identity ALWAYS and generated columns take it | 0.13.0 | done |
 
 ## Overview
 

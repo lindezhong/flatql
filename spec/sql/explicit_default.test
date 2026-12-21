@@ -1,0 +1,82 @@
+# DEFAULT among VALUES and as a SET's value (the standard's F221): the column's default;
+# a generated column and an identity ALWAYS take only it. SQLite has neither.
+
+onlyif flatql
+statement ok
+create table dv (id int generated always as identity, a int default 7, b text default 'x', g int generated always as (a * 2) stored)
+
+onlyif flatql
+statement ok
+insert into dv (a, b) values (default, 'y'), (1, default)
+
+onlyif flatql
+statement ok
+insert into dv (id, a, g) values (default, 3, default)
+
+onlyif flatql
+statement error
+insert into dv (id, a) values (default, 3), (5, 4)
+----
+cannot insert a non-DEFAULT value into column "id"
+
+onlyif flatql
+statement error
+insert into dv (g) values (1)
+----
+cannot INSERT into generated column "g"
+
+onlyif flatql
+statement ok
+update dv set a = default, b = default where id = 2
+
+onlyif flatql
+statement ok
+update dv set (a, b) = (100, default) where id = 3
+
+onlyif flatql
+statement ok
+update dv set id = default, g = default where id = 1
+
+onlyif flatql
+query
+select * from dv order by id
+----
+2,7,'x',14
+3,100,'x',200
+4,7,'y',14
+
+onlyif flatql
+statement error
+update dv set a = default + 1
+----
+near "default": syntax error
+
+onlyif flatql
+statement error
+insert into dv (a) values (default) union select 1
+----
+near "default": syntax error
+
+onlyif flatql
+statement ok
+create table du (k int primary key, v int default 42)
+
+onlyif flatql
+statement ok
+insert into du values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+insert into du values (1, 5) on conflict (k) do update set v = default
+
+onlyif flatql
+statement ok
+merge into du using (select 2 as k union all select 3) s on du.k = s.k when matched then update set v = default when not matched then insert values (s.k, default)
+
+onlyif flatql
+query
+select * from du order by k
+----
+1,42
+2,42
+3,42

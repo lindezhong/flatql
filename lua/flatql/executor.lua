@@ -48,14 +48,38 @@ local function default_of(session, def, cid, st)
   return planner.default_value(session, def, cid, st)
 end
 
+-- The value of a VALUES item DEFAULT (the standard's F221): its place takes the column's
+-- default, as a column not named does.
+local DEFAULT = setmetatable({}, {
+  __tostring = function()
+    return "DEFAULT"
+  end,
+})
+
+-- Whether place i of every row is DEFAULT (rows: an INSERT's VALUES' values, or MERGE's
+-- INSERT's expressions).
+local function all_default(rows, i)
+  if not rows then
+    return false
+  end
+  for _, vals in ipairs(rows) do
+    local v = vals[i]
+    if not (v == DEFAULT or type(v) == "table" and v.kind == "default") then
+      return false
+    end
+  end
+  return true
+end
+
 -- The identity columns among an INSERT's targets (rewriteHandler.c
--- rewriteTargetListIU): GENERATED ALWAYS takes no value unless OVERRIDING SYSTEM VALUE;
--- OVERRIDING USER VALUE ignores the values given to any. The places to ignore, or nil.
-local function identity_targets(def, targets, overriding)
+-- rewriteTargetListIU): GENERATED ALWAYS takes no value unless OVERRIDING SYSTEM VALUE,
+-- or DEFAULT in every row; OVERRIDING USER VALUE ignores the values given to any. The
+-- places to ignore, or nil.
+local function identity_targets(def, targets, overriding, rows)
   local skip
   for i, cid in ipairs(targets) do
     local col = def.columns[cid]
-    if col.identity == "always" and overriding == nil then
+    if col.identity == "always" and overriding == nil and not all_default(rows, i) then
       E.raise("ERROR", 'cannot insert a non-DEFAULT value into column "%s"', col.name)
     elseif col.identity and overriding == "user" then
       skip = skip or {}
@@ -65,12 +89,62 @@ local function identity_targets(def, targets, overriding)
   return skip
 end
 
--- An UPDATE of a GENERATED ALWAYS identity column (rewriteHandler.c: only to DEFAULT,
--- which flatql's SET has not).
-local function identity_update(col)
-  if col.identity == "always" then
+-- A generated column among an INSERT's targets: only DEFAULT, in every row (PostgreSQL's).
+local function generated_targets(def, targets, rows)
+  for i, cid in ipairs(targets) do
+    local col = def.columns[cid]
+    if col.generated and not all_default(rows, i) then
+      E.raise("ERROR", 'cannot INSERT into generated column "%s"', col.name)
+    end
+  end
+end
+
+-- An UPDATE of a GENERATED ALWAYS identity column (rewriteHandler.c: only to DEFAULT).
+local function identity_update(col, a)
+  if col.identity == "always" and a.expr.kind ~= "column_default" then
     E.raise("ERROR", 'column "%s" can only be updated to DEFAULT', col.name)
   end
+end
+
+-- A SET list with its c = DEFAULT items (the standard's F221) made the column's default,
+-- computed for each row it is written in; a generated column's dropped (it is computed
+-- anyway, PostgreSQL's). A view's columns have none: NULL.
+local function set_defaults(set, def, st)
+  local out
+  for i, a in ipairs(set) do
+    if a.expr.kind == "default" then
+      if not out then
+        out = {}
+        for j = 1, i - 1 do
+          out[j] = set[j]
+        end
+      end
+      local cid = def.by_name[a.column:lower()]
+      if def.view then
+        out[#out + 1] =
+          { column = a.column, tok = a.tok, expr = { kind = "literal", value = NULL } }
+      elseif not (cid and def.columns[cid].generated) then
+        local x = cid and { kind = "column_default", def = def, cid = cid, st = st } or a.expr
+        out[#out + 1] = { column = a.column, tok = a.tok, expr = x }
+      end
+    elseif out then
+      out[#out + 1] = a
+    end
+  end
+  return out or set
+end
+
+-- A statement with another SET list (the parsed one is kept as it is: it is run again).
+local function with_set(s, set)
+  if set == s.set then
+    return s
+  end
+  local c = {}
+  for k, v in pairs(s) do
+    c[k] = v
+  end
+  c.set = set
+  return c
 end
 
 -- A value checked against its column's declared type (STRICT: converted without loss, or
@@ -686,14 +760,14 @@ local function plan_upsert(session, s, def, schema, st, param)
     local clause = { nothing = c.set == nil }
     if c.set then
       clause.sets = {}
-      for i, a in ipairs(c.set) do
+      for i, a in ipairs(set_defaults(c.set, def, st)) do
         local cid = def.by_name[a.column:lower()]
         if not cid then
           E.raise("ERROR", "no such column: %s", a.column)
         elseif def.columns[cid].generated then
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
-        identity_update(def.columns[cid])
+        identity_update(def.columns[cid], a)
         clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
       end
       clause.where = c.where and planner.compile(c.where, cx)
@@ -838,7 +912,7 @@ local function insert_values(w, vals)
   local row, given = {}, {}
   local skip = w.skip
   for i, cid in ipairs(w.targets) do
-    if not (skip and skip[i]) then
+    if not (skip and skip[i]) and vals[i] ~= DEFAULT then
       row[cid], given[cid] = vals[i], true
     end
   end
@@ -918,7 +992,7 @@ local function insert_sources(session, s, param, name, ntargets, ncols)
       end
       local vals = {}
       for i, e in ipairs(exprs) do
-        vals[i] = planner.value(e, cx)
+        vals[i] = e.kind == "default" and DEFAULT or planner.value(e, cx)
       end
       sources[r] = vals
     end
@@ -940,6 +1014,8 @@ function instead_of(session, s, param, schema, vdef)
   local k = s.kind
   if k == "insert" and s.upsert then
     E.raise("ERROR", "cannot UPSERT a view") -- upsert.c
+  elseif k == "update" then
+    s = with_set(s, set_defaults(s.set, vdef, nil))
   end
   local trigs = trigger.of(session, schema, vdef)
   local cdef = planner.view_def(session, schema, vdef)
@@ -991,7 +1067,7 @@ function instead_of(session, s, param, schema, vdef)
         new[i] = NULL
       end
       for i, cid in ipairs(targets) do
-        new[cid] = vals[i]
+        new[cid] = vals[i] == DEFAULT and NULL or vals[i] -- a view's columns have no default
       end
       fired(new, nil)
     end
@@ -1089,8 +1165,6 @@ local function insert_statement(session, s, param)
       local cid = def.by_name[name:lower()]
       if not cid then
         E.raise("ERROR", "table %s has no column named %s", def.name, name)
-      elseif def.columns[cid].generated then
-        E.raise("ERROR", 'cannot INSERT into generated column "%s"', def.columns[cid].name)
       end
       targets[i] = cid
     end
@@ -1106,12 +1180,13 @@ local function insert_statement(session, s, param)
     targets = {}
   end
   local sources = insert_sources(session, s, param, def.name, #targets, ncols)
+  generated_targets(def, targets, s.rows and sources)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
   w.capture = s.capture
   w.targets = targets
-  w.skip = identity_targets(def, targets, s.overriding)
+  w.skip = identity_targets(def, targets, s.overriding, s.rows and sources)
   w.fk = fkey.plan(session, schema, def, "insert")
   w.gen = def.has_generated and planner.generated(session, def) or nil
   local trigs = trigger.of(session, schema, def)
@@ -1338,6 +1413,7 @@ local function update_statement(session, s, param)
       med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
     end
   end
+  s = with_set(s, set_defaults(s.set, def, st))
   local sets = {}
   for i, a in ipairs(s.set) do
     local cid = def.by_name[a.column:lower()]
@@ -1346,7 +1422,7 @@ local function update_statement(session, s, param)
     elseif def.columns[cid].generated then
       E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
     end
-    identity_update(def.columns[cid])
+    identity_update(def.columns[cid], a)
     sets[i] = { cid = cid }
   end
   -- The rows to change found first (a REPLACE may delete some of them on the way).
@@ -1994,14 +2070,14 @@ function merge_statement(session, s, param, explain)
     cx.clause = "set"
     if c.action == "update" then
       local sets, cids = {}, {}
-      for i, a in ipairs(c.set) do
+      for i, a in ipairs(set_defaults(c.set, def, st)) do
         local cid = def.by_name[a.column:lower()]
         if not cid then
           E.raise("ERROR", "no such column: %s", a.column)
         elseif def.columns[cid].generated then
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
-        identity_update(def.columns[cid])
+        identity_update(def.columns[cid], a)
         sets[i], cids[i] = { cid = cid, x = planner.compile(a.expr, cx) }, cid
       end
       cl.sets, cl.cids = sets, cids
@@ -2017,8 +2093,6 @@ function merge_statement(session, s, param, explain)
           local cid = def.by_name[name:lower()]
           if not cid then
             E.raise("ERROR", "table %s has no column named %s", def.name, name)
-          elseif def.columns[cid].generated then
-            E.raise("ERROR", 'cannot INSERT into generated column "%s"', def.columns[cid].name)
           end
           targets[i] = cid
         end
@@ -2029,7 +2103,9 @@ function merge_statement(session, s, param, explain)
           end
         end
       end
-      identity_targets(def, targets, nil) -- MERGE's INSERT: no OVERRIDING (yet)
+      local rows = c.values and { c.values }
+      generated_targets(def, targets, rows)
+      identity_targets(def, targets, nil, rows) -- MERGE's INSERT: no OVERRIDING (yet)
       local vals = {}
       if not c.default_values then
         if #c.values ~= #targets then
@@ -2045,7 +2121,13 @@ function merge_statement(session, s, param, explain)
           )
         end
         for i, e in ipairs(c.values) do
-          vals[i] = planner.compile(e, cx)
+          vals[i] = e.kind == "default"
+              and {
+                f = function()
+                  return DEFAULT
+                end,
+              }
+            or planner.compile(e, cx)
         end
       end
       cl.targets, cl.vals = targets, vals

@@ -380,6 +380,41 @@ function M.parse(sql, file)
     return list
   end
 
+  -- An INSERT's VALUES item or a SET's value: an expression, or DEFAULT, the column's
+  -- default (the standard's <contextually typed value specification>, F221), when it is
+  -- the whole item.
+  local function value_or_default()
+    if is_kw("DEFAULT") then
+      local t = peek()
+      i = i + 1
+      if
+        not (peek().type == "eof" or is_op(",") or is_op(")") or is_op(";") or is_kw("WHERE"))
+        and not (
+          is_kw("FROM")
+          or is_kw("RETURNING")
+          or is_kw("ORDER")
+          or is_kw("LIMIT")
+          or is_kw("WHEN")
+        )
+      then
+        syntax(t) -- DEFAULT in an expression
+      end
+      return { kind = "default" }
+    end
+    return parse_expr()
+  end
+
+  local function values_list(stop)
+    local list = {}
+    if is_op(stop) then
+      return list
+    end
+    repeat
+      list[#list + 1] = value_or_default()
+    until not accept_op(",")
+    return list
+  end
+
   -- A frame boundary (parse.y frame_bound_s, frame_bound_e): UNBOUNDED PRECEDING (a start)
   -- or FOLLOWING (an end), CURRENT ROW, expr PRECEDING | FOLLOWING.
   local function frame_bound(start)
@@ -1559,7 +1594,26 @@ function M.parse(sql, file)
         expect_op(")")
         expect_op("=")
         local t = peek()
-        local e = parse_expr()
+        local e
+        if is_op("(") and not (is_kw("SELECT", 1) or is_kw("VALUES", 1) or is_kw("WITH", 1)) then
+          -- (a, b) = (x, DEFAULT): a row of values, DEFAULT among them; without one, read
+          -- again as an expression
+          local from = i
+          i = i + 1
+          local list = values_list(")")
+          expect_op(")")
+          local any = false
+          for _, x in ipairs(list) do
+            any = any or x.kind == "default"
+          end
+          if any then
+            e = #list == 1 and list[1]
+              or { kind = "vector", list = list, line = t.line, col = t.col }
+          else
+            i = from
+          end
+        end
+        e = e or parse_expr()
         local n = e.kind == "vector" and #e.list or 1
         if e.kind ~= "subquery" and n ~= #columns then
           fail_at(t, "ERROR", "%d columns assigned %d values", #columns, n)
@@ -1572,7 +1626,7 @@ function M.parse(sql, file)
       else
         local column, _, tok = name(true)
         expect_op("=")
-        set[#set + 1] = { column = column, expr = parse_expr(), tok = tok }
+        set[#set + 1] = { column = column, expr = value_or_default(), tok = tok }
       end
     until not accept_op(",")
     return set
@@ -1684,7 +1738,7 @@ function M.parse(sql, file)
       s.rows = {}
       repeat
         expect_op("(")
-        s.rows[#s.rows + 1] = expr_list(")")
+        s.rows[#s.rows + 1] = values_list(")")
         expect_op(")")
       until not accept_op(",")
       if
@@ -2936,7 +2990,7 @@ function M.parse(sql, file)
               else
                 expect_kw("VALUES")
                 expect_op("(")
-                c.values = expr_list(")")
+                c.values = values_list(")")
                 expect_op(")")
               end
               return c
@@ -4449,7 +4503,9 @@ end
 
 function dump_expr(e)
   local k = e.kind
-  if k == "literal" then
+  if k == "default" then
+    return "default"
+  elseif k == "literal" then
     return dump_value(e.value)
   elseif k == "param" then
     return ("(param %s %d)"):format(e.name, e.index)

@@ -218,7 +218,7 @@ F191	Referential delete actions	yes
 F200	TRUNCATE TABLE statement	yes	
 F201	CAST function	partial	an invalid cast gives a value, not an exception (CAST('abc' AS INTEGER) is 0)
 F202	TRUNCATE TABLE: identity column restart option	yes	
-F221	Explicit defaults	no	DEFAULT in VALUES and in SET is a syntax error
+F221	Explicit defaults	yes	
 F222	INSERT statement: DEFAULT VALUES clause	yes	
 F231	Privilege tables	no	no privilege tables
 F251	Domain support	yes	

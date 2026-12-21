@@ -2249,6 +2249,17 @@ function compile(e, cx)
       const = l.const and r.const,
     }
     return fold(x, x.f)
+  elseif k == "default" then
+    -- DEFAULT is an INSERT's VALUES item or a SET's value, whole (executor.lua)
+    E.raise("ERROR", "DEFAULT is not allowed in this context")
+  elseif k == "column_default" then
+    -- SET c = DEFAULT (executor.lua set_defaults): the column's default for each row
+    local session, def, cid, st = cx.session, e.def, e.cid, e.st
+    return {
+      f = function()
+        return M.default_value(session, def, cid, st)
+      end,
+    }
   elseif k == "isnull" then
     local xs = (e.expr.kind == "vector" or is_row(e.expr, cx)) and vector_items(e.expr, cx)
     if xs then
