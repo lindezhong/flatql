@@ -993,8 +993,8 @@ END;
 
 ## Expressions
 
-Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`,
-`UNKNOWN`),
+Literals (`42`, `0x2A`, `0o52`, `0b101010`, `1_000`, `0x_FF`, `1.5e3`, `'text'`,
+`N'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`, `UNKNOWN`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
 `IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN
@@ -1019,6 +1019,9 @@ group_concat(name, ', ' ORDER BY name)                      -- an aggregate's OR
 percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(pay, 0.5)
 ```
 
+- `0o` (octal) and `0b` (binary) literals, a `_` after the prefix (`0x_FF`), `N'...'`
+  (the same as `'...'`) and nested `/* /* */ */` comments are the standard's, as in
+  PostgreSQL; SQLite has none of them, and ends a comment at its first `*/`.
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
 - A simple `CASE`'s `WHEN` takes a list, each an expression (`x = it`) or a predicate's

@@ -124,6 +124,7 @@ unless the [Status](#status) table says so.
 | Predicates (F571, T461, F053, F262, F263): `IS [NOT] UNKNOWN` (the parser's `NULL`), `BETWEEN SYMMETRIC` (planner: two `BETWEEN`s, PostgreSQL's rewrite), `OVERLAPS` (stdfunctions.lua `overlaps`, timestamp.c overlaps_timestamp), the extended simple `CASE` (`WHEN < 3`, `WHEN 1, 2`: the parser makes the searched `CASE` it equals, the operand in each predicate) | 0.13.0 | done |
 | The standard's functions (T054, T055, T056, T621, T031, T625, T626): `greatest` / `least` (NULLs left out), `lpad` / `rpad`, `btrim`, `width_bucket` (PostgreSQL's float.c, integers exactly); the aggregates `every` / `bool_and`, `any` / `some` / `bool_or`, `any_value`, `listagg` (the parser makes `WITHIN GROUP` its `ORDER BY`; `DISTINCT` with a separator); the literal `UNKNOWN` (a name first, as `TRUE`) | 0.13.0 | done |
 | Session values (F321, F762, F763): `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_CATALOG` (`'flatql'`), `CURRENT_SCHEMA` (`dbs.current`); the planner's `SESSION_VALUES`, names first as `TRUE` | 0.13.0 | done |
+| Lexer (T661, T662, F421, T351): `0o` / `0b` literals and a `_` after the prefix (lexer.lua `RADIX`, PostgreSQL's scan.l), `N'...'` a string, bracketed comments nested | 0.13.0 | done |
 
 ## Overview
 

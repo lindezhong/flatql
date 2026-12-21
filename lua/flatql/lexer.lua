@@ -118,6 +118,9 @@ local function is_name(t)
       and (M.FALLBACK[t.value] or M.JOIN_KW[t.value] or CONTEXTUAL[t.value] and t.value ~= "FILTER")
 end
 
+-- The digits of a non-decimal integer literal after its prefix.
+local RADIX = { ["0x"] = "%x", ["0o"] = "0-7", ["0b"] = "01" }
+
 ---The tokens of a SQL text.
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -155,6 +158,25 @@ function M.tokenize(sql, file)
     tokens[#tokens + 1] = tok
   end
 
+  -- A quoted string or name from the quote at q: its text (doubled quotes one) and its end.
+  local function quoted(c, q0)
+    local j = q0 + 1
+    local parts = {}
+    while true do
+      local q = find(sql, c, j, true)
+      if not q then
+        fail(q0, "unrecognized token: %s", sub(sql, q0, q0 + 20))
+      end
+      parts[#parts + 1] = sub(sql, j, q - 1)
+      if sub(sql, q + 1, q + 1) == c then
+        parts[#parts + 1] = c
+        j = q + 2
+      else
+        return table.concat(parts), q
+      end
+    end
+  end
+
   local function advance_lines(s, e)
     for q = s, e do
       if byte(sql, q) == 10 then
@@ -173,31 +195,38 @@ function M.tokenize(sql, file)
     elseif c == "-" and sub(sql, i + 1, i + 1) == "-" then
       stop = (find(sql, "\n", i, true) or (n + 1)) - 1
     elseif c == "/" and sub(sql, i + 1, i + 1) == "*" then
-      local _, e = find(sql, "*/", i + 2, true)
-      stop = e or n -- an unterminated comment runs to the end (tokenize.c)
-    elseif c == "'" or c == '"' or c == "`" then
-      local j = i + 1
-      local parts = {}
+      -- A bracketed comment, nested ones in it (the standard's T351; PostgreSQL's scan.l;
+      -- SQLite's ends at the first */); an unterminated one runs to the end (tokenize.c).
+      local depth, j = 1, i + 2
+      stop = n
       while true do
-        local q = find(sql, c, j, true)
-        if not q then
-          fail(start, "unrecognized token: %s", sub(sql, start, start + 20))
-        end
-        parts[#parts + 1] = sub(sql, j, q - 1)
-        if sub(sql, q + 1, q + 1) == c then
-          parts[#parts + 1] = c
-          j = q + 2
-        else
-          stop = q
+        local o = find(sql, "/*", j, true)
+        local e = find(sql, "*/", j, true)
+        if not e then
           break
+        elseif o and o < e then
+          depth, j = depth + 1, o + 2
+        else
+          depth, j = depth - 1, e + 2
+          if depth == 0 then
+            stop = e + 1
+            break
+          end
         end
       end
-      local text = table.concat(parts)
+    elseif c == "'" or c == '"' or c == "`" then
+      local text
+      text, stop = quoted(c, i)
       if c == "'" then
         push("string", text, start, stop)
       else
         push("id", text, start, stop, c)
       end
+    elseif (c == "n" or c == "N") and sub(sql, i + 1, i + 1) == "'" then
+      -- N'...': a national character string (the standard's F421), a string.
+      local text
+      text, stop = quoted("'", i + 1)
+      push("string", text, start, stop)
     elseif c == "[" then
       local q = find(sql, "]", i + 1, true)
       if not q then
@@ -224,9 +253,12 @@ function M.tokenize(sql, file)
         local _, e = find(sql, "^[" .. class .. "_]*", j)
         j = e + 1
       end
-      if sub(sql, i, i + 1):lower() == "0x" and find(sub(sql, i + 2, i + 2), "%x") then
+      local prefix = sub(sql, i, i + 1):lower()
+      local class = RADIX[prefix]
+      if class and find(sql, "^_?[" .. class .. "]", i + 2) then
+        -- 0x, 0o, 0b and their digits, a _ before each (T661, T662: PostgreSQL's scan.l)
         j = i + 2
-        digits("%x")
+        digits(class)
       else
         digits("%d")
         if sub(sql, j, j) == "." then
@@ -247,7 +279,13 @@ function M.tokenize(sql, file)
       end
       -- Digit separators: each _ between two digits (sqlite3DequoteNumber, util.c).
       if find(text, "_", 1, true) then
-        if find(text, "_[^%x]") or find(text, "[^%x]_") or find(text, "_$") then
+        local body = class and sub(text, 3) or text
+        if
+          find(body, "_[^%x]")
+          or find(body, "[^%x]_")
+          or find(body, "_$")
+          or (not class and find(body, "^_"))
+        then
           fail(start, "unrecognized token: %s", text)
         end
         text = text:gsub("_", "")

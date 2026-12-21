@@ -1149,12 +1149,10 @@ select b, c from t
 ----
 'x','y'
 
-# no N'...' literals
-xfail flatql
 query
-select n'abc'
+select n'abc', N'it''s'
 ----
-'abc'
+'abc','it''s'
 
 feature F431
 statement ok

@@ -756,10 +756,8 @@ select /* plain */ 1
 ----
 1
 
-# bracketed comments do not nest
-xfail flatql
 query
-select /* a /* nested */ b */ 2
+select /* a /* nested /* twice */ */ b */ 2
 ----
 2
 
@@ -1113,12 +1111,15 @@ select 0x1F, 0X1f
 ----
 31,31
 
-# no 0o or 0b literals
-xfail flatql
 query
-select 0o17, 0b101
+select 0o17, 0b101, 0O_1_7, 0B1_0
 ----
-15,5
+15,5,15,2
+
+statement error
+select 0b2
+----
+42601
 
 feature T662
 query
@@ -1126,12 +1127,15 @@ select 1_000_000, 1_000.5
 ----
 1000000,1000.5
 
-# no underscore after 0x
-xfail flatql
 query
-select 0x_FF
+select 0x_FF, 0x1_F
 ----
-255
+255,31
+
+statement error
+select 0x__1
+----
+42601
 
 feature T670
 statement ok

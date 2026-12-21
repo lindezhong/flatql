@@ -426,11 +426,14 @@ function M.parse(sql, file)
     if t.type == "float" then
       return T.real(assert(tonumber(text)))
     end
-    if text:sub(1, 2):lower() == "0x" then
+    local base = ({ ["0x"] = 16, ["0o"] = 8, ["0b"] = 2 })[text:sub(1, 2):lower()]
+    if base then
+      -- (0o and 0b: the standard's T661, PostgreSQL's)
       local digits = text:sub(3):gsub("^0+", "")
-      local v = tonumber(digits ~= "" and digits or "0", 16)
-      if #digits > 14 or v > T.MAXINT then
-        fail_at(t, "SYNTAX", "hex literal too big: %s", text) -- expr.c codeInteger
+      local v = tonumber(digits ~= "" and digits or "0", base)
+      if #digits > 56 or v > T.MAXINT then
+        local what = base == 16 and "hex" or base == 8 and "octal" or "binary"
+        fail_at(t, "SYNTAX", "%s literal too big: %s", what, text) -- expr.c codeInteger
       end
       return v
     end
