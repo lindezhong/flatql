@@ -144,8 +144,13 @@ BEGIN
 statement ok
 PRAGMA defer_foreign_keys = 1
 
+skipif flatql
 statement ok
 DROP TABLE p1
+
+onlyif flatql
+statement ok
+DROP TABLE p1 CASCADE
 
 # PRAGMA vdbe_trace: not supported
 skipif flatql

@@ -200,7 +200,10 @@ DROP INDEX flatql_autoindex_k_2
 ----
 index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped
 
-# DROP TABLE drops its indexes.
+# DROP TABLE drops its indexes (its view first: flatql's DROP is RESTRICT).
+statement ok
+DROP VIEW v
+
 statement ok
 DROP TABLE t
 

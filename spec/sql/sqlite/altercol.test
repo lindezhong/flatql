@@ -221,9 +221,16 @@ SELECT sql FROM sqlite_master WHERE type='view'
 ----
 'CREATE VIEW v2 AS SELECT xxx, xxx+xxx, a, a+a FROM a1, a2'
 
+skipif flatql
 statement ok
 DROP TABLE a2
 
+onlyif flatql
+statement ok
+DROP TABLE a2 CASCADE
+
+# flatql: gone with a2 (CASCADE)
+skipif flatql
 statement ok
 DROP VIEW v2
 
@@ -692,8 +699,13 @@ SELECT sql FROM sqlite_master WHERE name='t1'
 ----
 'CREATE TABLE t1(f, b)'
 
+skipif flatql
 statement ok
 DROP TABLE t1
+
+onlyif flatql
+statement ok
+DROP TABLE t1 CASCADE
 
 statement ok
 CREATE TABLE t1(aaa,b,c,UNIQUE(aaA),PRIMARY KEY(aAa),UNIQUE(aAA))WITHOUT ROWID

@@ -362,8 +362,13 @@ SELECT * FROM t2
 3,4
 7,8
 
+skipif flatql
 statement ok
 DROP TABLE t1
+
+onlyif flatql
+statement ok
+DROP TABLE t1 CASCADE
 
 query rowsort
 SELECT * FROM t2

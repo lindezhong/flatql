@@ -43,10 +43,18 @@ DELETE FROM t1 WHERE x=100
 ----
 FOREIGN KEY constraint failed
 
+skipif flatql
 statement error
 DROP TABLE t1
 ----
 FOREIGN KEY constraint failed
+
+# flatql: DROP TABLE is RESTRICT while another table's key names it (PostgreSQL's)
+onlyif flatql
+statement error
+DROP TABLE t1
+----
+cannot drop table t1 because other objects depend on it
 
 statement ok
 DROP TABLE t2

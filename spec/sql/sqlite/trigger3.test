@@ -197,11 +197,18 @@ INSERT INTO tbl_view VALUES(3, 2, 3)
 ----
 View abort
 
+skipif flatql
 statement ok
 DROP TABLE tbl
+
+onlyif flatql
+statement ok
+DROP TABLE tbl CASCADE
 
 statement ok
 DROP TABLE tbl2
 
+# flatql: gone with tbl (CASCADE)
+skipif flatql
 statement ok
 DROP VIEW tbl_view

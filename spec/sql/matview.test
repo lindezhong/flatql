@@ -447,9 +447,16 @@ comment on table tc is 'x'
 ----
 "tc" is not a table
 
+# tc's view tzv goes with it (CASCADE; RESTRICT, the default, would refuse).
+onlyif flatql
+statement error
+drop materialized view tc
+----
+cannot drop materialized view tc because other objects depend on it
+
 onlyif flatql
 statement ok
-drop materialized view tm, tc
+drop materialized view tm, tc cascade
 
 onlyif flatql
 query rowsort

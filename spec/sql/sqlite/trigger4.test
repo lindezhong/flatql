@@ -66,14 +66,23 @@ select * from test2
 ----
 1,3
 
+# flatql: DROP TABLE is RESTRICT while view test reads test2 (PostgreSQL's): its rows
+# go instead, which leaves what follows as it is
+skipif flatql
 statement ok
 drop table test2
 
+onlyif flatql
+statement ok
+delete from test2
+
+skipif flatql
 statement error
 insert into test values(7,8,9)
 ----
 no such table: main.test2
 
+skipif flatql
 statement error
 update test set a=222 where id=1
 ----
@@ -84,6 +93,7 @@ select * from test1
 ----
 1,22
 
+skipif flatql
 statement ok
 create table test2(id,b)
 

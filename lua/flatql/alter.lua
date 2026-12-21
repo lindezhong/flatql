@@ -319,17 +319,54 @@ local WHAT = {
   trigger = "trigger",
 }
 
+-- Whether a text plans (planned only: a materialized view not populated may be read),
+-- and the error when it does not.
+local function plans(session, x, def)
+  local no_scan = session.no_scan
+  session.no_scan = true
+  local ok, err = pcall(plan_text, session, x, def)
+  session.no_scan = no_scan
+  return ok, err
+end
+
+---The views and materialized views of a database's schema (sc) and temp's that plan now,
+---each { name, schema (the catalog's: sc or "temp"), matview }: the ones a DROP may break.
+function M.views_planning(session, d, sc)
+  local out = {}
+  for _, x in ipairs(texts_of(session, d, sc, "")) do
+    if x.kind == "view" and plans(session, x, nil) then
+      out[#out + 1] = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
+    end
+  end
+  return out
+end
+
+---Of those views (M.views_planning), the ones that plan no longer (a DROP's dependents).
+function M.views_failing(session, list)
+  local out = {}
+  for _, v in ipairs(list) do
+    if not plans(session, v.x, nil) then
+      out[#out + 1] = v
+    end
+  end
+  return out
+end
+
 -- Plan every text again, after the change: the first that fails fails the statement.
-function M.check_texts(session, d, sc, def, after)
+-- cascade (the session's name of the database): a view that fails is dropped instead (DROP
+-- COLUMN ... CASCADE), with a notice.
+function M.check_texts(session, d, sc, def, after, cascade)
+  local gone = {}
   for _, x in ipairs(texts_of(session, d, sc, def.name)) do
-    -- Planned only: a materialized view not populated may be read.
-    local no_scan = session.no_scan
-    session.no_scan = true
-    local ok, err = pcall(plan_text, session, x, def)
-    session.no_scan = no_scan
-    if not ok then
+    local ok, err = plans(session, x, def)
+    if not ok and cascade and x.kind == "view" then
+      gone[#gone + 1] = { name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
+    elseif not ok then
       E.raise("ERROR", "error in %s %s after %s: %s", WHAT[x.kind], x.name, after, message(err))
     end
+  end
+  if #gone > 0 then
+    require("flatql.executor").drop_dependents(session, cascade, gone)
   end
 end
 
@@ -1001,7 +1038,7 @@ local function drop_column(session, s)
       def.name
     )
   end
-  M.check_texts(session, d, sc, ndef, "drop column")
+  M.check_texts(session, d, sc, ndef, "drop column", s.cascade and schema or nil)
   if st then
     local map = {}
     for k = 1, #def.columns do

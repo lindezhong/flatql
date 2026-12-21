@@ -35,10 +35,10 @@
 --                 pk: { order = "ASC"|"DESC"|nil }
 --       primary_key / unique[i]: { columns = { { name, desc, collate } } }
 --       checks[i]: { expr, sql (its text), name? } (column and table CHECKs in order)
---   { kind = "drop_table", schema?, name, if_exists }
+--   { kind = "drop_table", schema?, name, if_exists, cascade? }
 --   { kind = "create_view", schema?, name, temp, if_not_exists, columns?, select,
 --     select_sql (its text) }
---   { kind = "drop_view", schema?, name, if_exists }
+--   { kind = "drop_view", schema?, name, if_exists, cascade? }
 --   { kind = "use", name }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
@@ -378,6 +378,15 @@ function M.parse(sql, file)
       list[#list + 1] = parse_expr()
     until not accept_op(",")
     return list
+  end
+
+  -- The standard's <drop behavior>: CASCADE (true) or RESTRICT, the default (nil).
+  local function drop_behavior()
+    if accept_kw("CASCADE") then
+      return true
+    end
+    accept_kw("RESTRICT")
+    return nil
   end
 
   -- Whether the tokens from offset k are "(" ... "(" before SELECT, VALUES or WITH: a query
@@ -2345,6 +2354,7 @@ function M.parse(sql, file)
         accept_kw("COLUMN")
         s.action = "drop_column"
         s.column = name(true)
+        s.cascade = drop_behavior()
       end
     elseif accept_kw("ALTER") then
       accept_kw("COLUMN")
@@ -3947,6 +3957,7 @@ function M.parse(sql, file)
         s.if_exists = true
       end
       s.schema, s.name = qualified()
+      s.cascade = drop_behavior()
       return s
     end
     if accept_kw("VIEW") then
@@ -3956,6 +3967,7 @@ function M.parse(sql, file)
         s.if_exists = true
       end
       s.schema, s.name = qualified()
+      s.cascade = drop_behavior()
       return s
     end
     local t = peek()
@@ -5220,7 +5232,11 @@ function M.dump(s)
       add("(server %s)%s", s.server, med_options(s.options))
     end
   elseif k == "drop_table" then
-    lines[1] = "(drop-table" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
+    lines[1] = "(drop-table"
+      .. (s.if_exists and " if-exists" or "")
+      .. (s.cascade and " cascade" or "")
+      .. " "
+      .. q(s.schema, s.name)
   elseif k == "create_view" then
     lines[1] = ("(create-view%s%s %s%s %s"):format(
       s.temp and " temp" or "",
@@ -5289,7 +5305,11 @@ function M.dump(s)
       add("(into %s)", dump_expr(s.into))
     end
   elseif k == "drop_view" then
-    lines[1] = "(drop-view" .. (s.if_exists and " if-exists" or "") .. " " .. q(s.schema, s.name)
+    lines[1] = "(drop-view"
+      .. (s.if_exists and " if-exists" or "")
+      .. (s.cascade and " cascade" or "")
+      .. " "
+      .. q(s.schema, s.name)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
   elseif k == "load" then

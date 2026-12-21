@@ -19,11 +19,11 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
 
-DROP TABLE [IF EXISTS] [db.]name
+DROP TABLE [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
 CREATE [TEMP] VIEW [IF NOT EXISTS] [db.]name [(columns)] AS SELECT ...
 
-DROP VIEW [IF EXISTS] [db.]name
+DROP VIEW [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
 CREATE MATERIALIZED VIEW [IF NOT EXISTS] [db.]name [(columns)] [USING format] [WITH (...)]
   AS SELECT ... [WITH [NO] DATA]
@@ -47,7 +47,7 @@ VACUUM [db | [db.]table] [INTO 'path']
 ALTER TABLE [db.]table RENAME TO name
 ALTER TABLE [db.]table RENAME [COLUMN] column TO name
 ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
-ALTER TABLE [db.]table DROP [COLUMN] column
+ALTER TABLE [db.]table DROP [COLUMN] column [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
 ALTER TABLE [db.]table DROP CONSTRAINT name
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
@@ -293,8 +293,15 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
   has no file, and is written only through its `INSTEAD OF` triggers
   ([Triggers](#triggers); without one, `cannot modify v because it is a view`).
 - Its tables are looked up when a statement reads it, not when it is created (as in
-  SQLite): a view of a table dropped since fails then (`no such table: main.t`), and one
-  that reads itself is `circularly defined`. The query may not have parameters.
+  SQLite): one that reads itself is `circularly defined`. The query may not have
+  parameters.
+- A view depends on the tables, views and columns it reads: `DROP TABLE`, `DROP VIEW`,
+  `DROP MATERIALIZED VIEW` and `DROP COLUMN` of one are `RESTRICT` unless `CASCADE` is
+  said (the standard's, PostgreSQL's; SQLite drops it and leaves the view to fail):
+  `cannot drop table t because other objects depend on it`. `CASCADE` drops the views
+  and materialized views it breaks too (`drop cascades to view v`). A dependent is a view
+  (of its database or `TEMP`) that plans before the drop and not after: one that failed
+  already does not hold a drop back.
 - Unqualified names in a view are tables of the view's own database, whatever `USE` made
   current; a view may not name tables of another one (`view v cannot reference objects
   in database sales`) unless it is `TEMP`, or the `flatql` database.
@@ -340,7 +347,7 @@ its `CREATE MATERIALIZED VIEW` (its columns named), and `populated`.
   as a view does; it is never `TEMP` (`materialized views must not use temporary
   objects`) and has no parameters. The kind named is checked: `"t" is not a materialized
   view`, `"m" is not a table; use DROP MATERIALIZED VIEW to remove a materialized view`.
-  `CASCADE` drops nothing more: no view depends on it in flatql's catalog.
+  A view that reads it holds its `DROP` back unless `CASCADE` ([Views](#views)).
 
 ### Generated columns
 
@@ -418,8 +425,11 @@ CREATE TABLE orders (
   parent's is taken as the parent's column would store it, by the actions as by the
   check (SQLite 3.54.1's actions miss some such rows; later SQLite does as flatql).
 - `REPLACE` deleting a parent row deletes it as `DELETE` would. `DROP TABLE` of a parent
-  deletes its rows first (its triggers not firing): the actions run, and the statement
-  fails if child rows are left without a parent. `ALTER TABLE ... RENAME` (the table, a
+  another table's key names is `RESTRICT` (`cannot drop table p because other objects
+  depend on it`; SQLite deletes its rows first); `DROP TABLE p CASCADE` drops those keys,
+  leaving the child rows, as PostgreSQL does (`drop cascades to constraint c_x_fkey on
+  table c`). A table whose own key names it drops as SQLite's: its rows deleted first
+  (its triggers not firing), its actions run. `ALTER TABLE ... RENAME` (the table, a
   column) rewrites the foreign keys that name it; `DROP COLUMN` drops a column's
   `REFERENCES` with it and fails for a column of a table's `FOREIGN KEY`; `ADD COLUMN ...
   REFERENCES` takes no default but `NULL` on a table with rows; `DROP CONSTRAINT name`
@@ -594,7 +604,8 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   line's field), and the column its own `CHECK`s and `REFERENCES`. Not a `PRIMARY KEY`'s
   or a single-column `UNIQUE`'s column (`cannot drop UNIQUE column: "u"`), nor the last
   one; a column an index, a table constraint, a `CHECK` or a view names fails (`error in
-  index i after drop column: no such column: x`).
+  index i after drop column: no such column: x`), but with `CASCADE` its views are
+  dropped instead.
 - `ADD [CONSTRAINT name] CHECK (expr)`: a table `CHECK` the rows must pass (`constraint
   failed`); its name may not be another `CHECK`'s or foreign key's (`constraint c already
   exists`).
@@ -1872,6 +1883,10 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   winning over the file's value (SQLite trusts what its file has).
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
+- **DROP TABLE and DROP VIEW** are `RESTRICT` (the standard's, PostgreSQL's): a view
+  reading the object, or another table's foreign key naming the table, makes them fail
+  unless `CASCADE` drops those too. SQLite drops the object alone, leaving views to fail,
+  and deletes a parent's rows first ([Views](#views), [Foreign keys](#foreign-keys)).
 - **ALTER TABLE ... RENAME TO** rewrites `x IN t` too, where SQLite leaves it and fails
   (`error in view v after rename: no such table: main.t`).
 - **`sqlite_version()`** gives flatql's version (`flatql._VERSION`), not the SQLite

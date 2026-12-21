@@ -1555,17 +1555,32 @@ CREATE TABLE t2(x REFERENCES t1)
 statement ok
 INSERT INTO t2 VALUES('a')
 
+# flatql: DROP TABLE is RESTRICT while another table's key names it (PostgreSQL's), and
+# CASCADE drops the key; SQLite deletes the parent's rows first and keeps the key.
+skipif flatql
 statement error
 DROP TABLE t1
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+DROP TABLE t1
+----
+cannot drop table t1 because other objects depend on it
+
 statement ok
 DELETE FROM t2
 
+skipif flatql
 statement ok
 DROP TABLE t1
 
+onlyif flatql
+statement ok
+DROP TABLE t1 CASCADE
+
+skipif flatql
 statement error
 INSERT INTO t2 VALUES('x')
 ----
@@ -1580,6 +1595,8 @@ INSERT INTO t1 VALUES('x')
 statement ok
 INSERT INTO t2 VALUES('x')
 
+# flatql: t2 has no key now
+skipif flatql
 statement error
 DROP TABLE t1
 ----
@@ -1619,8 +1636,13 @@ INSERT INTO cc VALUES('a', 'b')
 statement ok
 BEGIN
 
+skipif flatql
 statement ok
 DROP TABLE pp
+
+onlyif flatql
+statement ok
+DROP TABLE pp CASCADE
 
 statement ok
 CREATE TABLE pp(a, b, c, PRIMARY KEY(b, c))
@@ -1649,14 +1671,24 @@ CREATE TABLE b1(a, b)
 statement ok
 CREATE TABLE b2(a, b REFERENCES b1)
 
+skipif flatql
 statement ok
 DROP TABLE b1
+
+onlyif flatql
+statement ok
+DROP TABLE b1 CASCADE
 
 statement ok
 CREATE TABLE b3(a, b REFERENCES b2 DEFERRABLE INITIALLY DEFERRED)
 
+skipif flatql
 statement ok
 DROP TABLE b2
+
+onlyif flatql
+statement ok
+DROP TABLE b2 CASCADE
 
 reset
 statement ok

@@ -2762,6 +2762,108 @@ local function run_create_view(session, s)
   return 0
 end
 
+-- DROP's dependents (PostgreSQL's dependency.c, the standard's <drop behavior>) ----------
+
+-- The FOREIGN KEYs of other tables whose parent is a table (its catalog's rows).
+local function fk_children(d, sc, name)
+  local out, ln = {}, name:lower()
+  for _, row in ipairs(d.catalog.rows.constraints) do
+    if
+      row[1] == sc
+      and row[4] == "f"
+      and type(row[8]) == "string"
+      and row[8]:lower() == ln
+      and tostring(row[2]):lower() ~= ln
+    then
+      out[#out + 1] = row
+    end
+  end
+  return out
+end
+
+-- A foreign key's name, its own or PostgreSQL's table_column_fkey.
+local function fk_label(row)
+  local n = row[3]
+  if type(n) ~= "string" then
+    local cols = require("flatql.catalog").names_of(row[7]) or {}
+    n = tostring(row[2]) .. "_" .. table.concat(cols, "_") .. "_fkey"
+  end
+  return ("constraint %s on table %s"):format(n, tostring(row[2]))
+end
+
+-- The foreign keys a DROP ... CASCADE takes with it (constraints rows) dropped.
+local function drop_fks(session, schema, fks)
+  if #fks == 0 then
+    return
+  end
+  local d = session.dbs:unit_of(schema)
+  local gone = {}
+  for _, row in ipairs(fks) do
+    gone[row] = true
+  end
+  session.journal:push(d.catalog:remove_rows(function(_, row)
+    return not gone[row]
+  end))
+end
+
+-- The views and materialized views (alter.views_planning's entries) a DROP ... CASCADE
+-- takes with it dropped, with PostgreSQL's notice of them and of the foreign keys (fks,
+-- dropped already). schema: the session's name of their database.
+function M.drop_dependents(session, schema, views, fks)
+  fks = fks or {}
+  local n = #views + #fks
+  if n == 0 then
+    return
+  end
+  local declare = require("flatql.declare")
+  if n == 1 then
+    local v = views[1]
+    local label = v and ((v.matview and "materialized view " or "view ") .. v.name)
+      or fk_label(fks[1])
+    declare.notify(session, "notice", "drop cascades to %s", label)
+  else
+    declare.notify(session, "notice", "drop cascades to %d other objects", n)
+  end
+  for _, v in ipairs(views) do
+    local vs = v.schema == "temp" and "temp" or schema
+    -- CASCADE: what depends on it fails already, so it drops alone
+    if v.matview then
+      M.drop_table_cascade(session, { schema = vs, name = v.name, matview = true, cascade = true })
+    else
+      M.drop_view_cascade(session, { schema = vs, name = v.name, cascade = true })
+    end
+  end
+end
+
+-- A DROP of a table or a view (def) whose drop() does it: the views that planned before
+-- and do not after, and the foreign keys of other tables naming it, are its dependents.
+-- RESTRICT (the default, PostgreSQL's): "cannot drop table t because other objects
+-- depend on it"; CASCADE drops them too.
+local function with_dependents(session, schema, def, s, what, drop)
+  local d, sc = session.dbs:unit_of(schema)
+  local fks = what == "table" and fk_children(d, sc, def.name) or {}
+  local function refuse()
+    E.raise("ERROR", "cannot drop %s %s because other objects depend on it", what, def.name)
+  end
+  if #fks > 0 and not s.cascade then
+    refuse()
+  end
+  local alter = require("flatql.alter")
+  local mine = {}
+  for _, v in ipairs(alter.views_planning(session, d, sc)) do
+    if not (v.name:lower() == def.name:lower() and v.schema == sc) then
+      mine[#mine + 1] = v
+    end
+  end
+  drop_fks(session, schema, fks) -- CASCADE: first, so that its rows have no children then
+  drop()
+  local views = alter.views_failing(session, mine)
+  if #views > 0 and not s.cascade then
+    refuse()
+  end
+  M.drop_dependents(session, schema, views, fks)
+end
+
 local function run_drop_view(session, s)
   local dbs = session.dbs
   local schemas
@@ -2785,8 +2887,10 @@ local function run_drop_view(session, s)
       if dbs:readonly_schema(schema) then
         E.raise("READONLY", "attempt to write a readonly database")
       end
-      drop_triggers_of(session, schema, def)
-      session.journal:push(d.catalog:remove_table(sc, def.name))
+      with_dependents(session, schema, def, s, "view", function()
+        drop_triggers_of(session, schema, def)
+        session.journal:push(d.catalog:remove_table(sc, def.name))
+      end)
       return 0
     end
   end
@@ -2795,6 +2899,7 @@ local function run_drop_view(session, s)
   end
   E.raise("ERROR", "no such view: %s", (s.schema and (s.schema .. ".") or "") .. s.name)
 end
+M.drop_view_cascade = run_drop_view
 
 -- The triggers of a table, dropped with it (build.c sqlite3DropTable: its own database's,
 -- and TEMP ones on it).
@@ -2955,26 +3060,38 @@ local function run_drop_table(session, s)
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
   end
-  -- A parent table's rows deleted first, its keys' actions run (fkey.c sqlite3FkDropTable;
-  -- not its triggers): the statement fails if that leaves children without one.
-  local fk = fkey.plan(session, schema, def, "delete", nil, true)
-  if fk and (fk.parent[1] or (session.fk_deferred or 0) > 0) then
-    local _, _, st = dbs:find(schema, def.name)
-    local rows = {}
-    for i, r in ipairs(st.rows) do
-      rows[i] = r
+  with_dependents(
+    session,
+    schema,
+    def,
+    s,
+    def.matview and "materialized view" or "table",
+    function()
+      -- A parent table's rows deleted first, its keys' actions run (fkey.c
+      -- sqlite3FkDropTable; not its triggers): the statement fails if that leaves children
+      -- without one. Other tables' keys are gone by now (CASCADE) or refused (RESTRICT): its
+      -- own, referring to itself, remain.
+      local fk = fkey.plan(session, schema, def, "delete", nil, true)
+      if fk and (fk.parent[1] or (session.fk_deferred or 0) > 0) then
+        local _, _, st = dbs:find(schema, def.name)
+        local rows = {}
+        for i, r in ipairs(st.rows) do
+          rows[i] = r
+        end
+        delete_rows(session, def, st, rows, nil, nil, nil, nil, fk)
+      end
+      drop_triggers_of(session, schema, def) -- while TEMP ones still find it
+      local undo_rows = dbs:drop_store(schema, def.name)
+      local undo_catalog = d.catalog:remove_table(sc, def.name)
+      session.journal:push(function()
+        undo_catalog()
+        undo_rows()
+      end)
     end
-    delete_rows(session, def, st, rows, nil, nil, nil, nil, fk)
-  end
-  drop_triggers_of(session, schema, def) -- while TEMP ones still find it
-  local undo_rows = dbs:drop_store(schema, def.name)
-  local undo_catalog = d.catalog:remove_table(sc, def.name)
-  session.journal:push(function()
-    undo_catalog()
-    undo_rows()
-  end)
+  )
   return 0
 end
+M.drop_table_cascade = run_drop_table
 
 -- Indexes -------------------------------------------------------------------------------
 

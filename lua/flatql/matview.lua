@@ -196,7 +196,10 @@ function M.drop(session, s)
     elseif not def.matview then
       E.raise("ERROR", '"%s" is not a materialized view', def.name)
     else
-      M.exec.drop_table(session, { schema = n.schema, name = n.name, matview = true })
+      M.exec.drop_table(
+        session,
+        { schema = n.schema, name = n.name, matview = true, cascade = s.cascade }
+      )
     end
   end
   return 0

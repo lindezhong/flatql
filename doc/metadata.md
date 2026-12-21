@@ -179,9 +179,9 @@ DDL with that effect does, in the statement's transaction, data files included:
 | Change | Is |
 |---|---|
 | `tables`: `name` of a table | `ALTER TABLE ... RENAME TO` (views follow, the file is renamed) |
-| `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (the name is the row's, whatever its `sql` says) |
+| `tables`: a view's row inserted, deleted, its `name` or `sql` changed | `CREATE VIEW`, `DROP VIEW` (`RESTRICT`; the name is the row's, whatever its `sql` says) |
 | `tables`: a trigger's row inserted, deleted, its `name` or `sql` changed | `CREATE TRIGGER`, `DROP TRIGGER` (the name is the row's) |
-| `tables`: a table's row deleted | `DROP TABLE` (its rows in the other tables and its file go with it) |
+| `tables`: a table's row deleted | `DROP TABLE` (`RESTRICT`: not while a view or another table's key depends on it; its rows in the other tables and its file go with it) |
 | `tables`: a materialized view's row deleted, its `name` changed | `DROP MATERIALIZED VIEW`, `ALTER MATERIALIZED VIEW ... RENAME TO` (its `sql` follows); its `sql` and `populated` are `CREATE MATERIALIZED VIEW`'s and `REFRESH`'s |
 | `tables`: a foreign table's row deleted | `DROP FOREIGN TABLE`; its `server` and `ftoptions`, its columns' `fdw_options` are `ALTER FOREIGN TABLE`'s to change, and `CREATE FOREIGN TABLE`'s to add |
 | `columns`: a row inserted, deleted, its `name` changed | `ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN` |

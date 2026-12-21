@@ -113,6 +113,7 @@ unless the [Status](#status) table says so.
 | A row value's `IS [NOT] NULL` (the standard's F481; planner `vector_isnull`), a row subquery's too | 0.13.0 | done |
 | `DEFAULT` in `VALUES` and as a `SET` value (the standard's F221): parser `value_or_default`; executor `DEFAULT` marker for an INSERT's places, `set_defaults` for SET (planner `column_default`); identity ALWAYS and generated columns take it | 0.13.0 | done |
 | A query in parentheses as an operand (the standard's E071, F855, F856, F863): parser `select_core` reads it as `SELECT * FROM (query)`; in an expression, `IN` and `FROM` tried first with backtracking (`try_paren_query`, a failed place not tried again) | 0.13.0 | done |
+| `DROP TABLE` / `VIEW` / `MATERIALIZED VIEW` and `DROP COLUMN` with `RESTRICT` (the default, PostgreSQL's) or `CASCADE` (the standard's F031-13/16, F032, F033): executor `with_dependents` plans the views before and after the drop (`alter.views_planning`, `views_failing`) and finds other tables' foreign keys; `CASCADE` drops them with PostgreSQL's notices | 0.13.0 | done |
 
 ## Overview
 

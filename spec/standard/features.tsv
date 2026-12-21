@@ -166,11 +166,11 @@ F031-01	CREATE TABLE statement to create persistent base tables	yes
 F031-02	CREATE VIEW statement	yes	
 F031-03	GRANT statement	no	no GRANT
 F031-04	ALTER TABLE statement: ADD COLUMN clause	yes	
-F031-13	DROP TABLE statement: RESTRICT clause	no	no DROP TABLE ... RESTRICT; a table a view uses is dropped
-F031-16	DROP VIEW statement: RESTRICT clause	no	no DROP VIEW ... RESTRICT
+F031-13	DROP TABLE statement: RESTRICT clause	yes	
+F031-16	DROP VIEW statement: RESTRICT clause	yes	
 F031-19	REVOKE statement: RESTRICT clause	no	no REVOKE
-F032	CASCADE drop behavior	no	no CASCADE drop behavior
-F033	ALTER TABLE statement: DROP COLUMN clause	partial	DROP COLUMN takes no RESTRICT or CASCADE
+F032	CASCADE drop behavior	yes	
+F033	ALTER TABLE statement: DROP COLUMN clause	yes	
 F034	Extended REVOKE statement	no	no REVOKE
 F035	REVOKE with CASCADE	no	no REVOKE
 F036	REVOKE statement performed by non-owner	no	no REVOKE

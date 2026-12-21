@@ -52,9 +52,53 @@ create table t (a int)
 statement ok
 drop table t restrict
 
+statement ok
+create table t (a int primary key)
+
+statement ok
+create view v as select a from t
+
+statement error
+drop table t restrict
+----
+2BP01
+
+statement error
+drop table t
+----
+2BP01
+
+statement ok
+drop view v
+
+statement ok
+create table c (x int references t)
+
+statement error
+drop table t restrict
+----
+2BP01
+
+statement ok
+drop table c
+
+statement ok
+drop table t
+
 feature F031-16
 statement ok
 create view v as select 1 as a
+
+statement ok
+create view w as select a from v
+
+statement error
+drop view v restrict
+----
+2BP01
+
+statement ok
+drop view w restrict
 
 statement ok
 drop view v restrict
@@ -74,6 +118,43 @@ select * from v
 ----
 42P01
 
+statement ok
+create table p (id int primary key)
+
+statement ok
+create table c (x int references p)
+
+statement ok
+insert into p values (1)
+
+statement ok
+insert into c values (1)
+
+statement ok
+drop table p cascade
+
+statement ok
+insert into c values (2)
+
+query
+select count(*) from c
+----
+2
+
+statement ok
+create view w as select 1 as a
+
+statement ok
+create view w2 as select a from w
+
+statement ok
+drop view w cascade
+
+statement error
+select * from w2
+----
+42P01
+
 feature F033
 statement ok
 create table t (a int, b int, c int)
@@ -87,6 +168,25 @@ alter table t drop c restrict
 query
 select * from t
 ----
+
+statement ok
+alter table t add column d int
+
+statement ok
+create view v as select a, d from t
+
+statement error
+alter table t drop column d restrict
+----
+2BP01
+
+statement ok
+alter table t drop column d cascade
+
+statement error
+select * from v
+----
+42P01
 
 feature F041-01
 query

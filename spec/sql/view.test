@@ -341,13 +341,46 @@ create view v as select 1
 statement ok
 create view w as select * from v
 
+# SQLite drops v and leaves w broken; flatql refuses (RESTRICT, PostgreSQL's), and
+# CASCADE drops w too.
+skipif flatql
 statement ok
 drop view v
 
+skipif flatql
 statement error
 select * from w
 ----
 no such table: main.v
+
+onlyif flatql
+statement error
+drop view v
+----
+cannot drop view v because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view v cascade
+
+onlyif flatql
+statement error
+select * from w
+----
+no such table: w
+
+# A view broken before (SQLite allows one) is no dependent: t drops alone.
+statement ok
+create table vt (a)
+
+statement ok
+create view vb as select a, nosuch from vt
+
+statement ok
+drop table vt
+
+statement ok
+DROP VIEW vb
 
 statement ok
 DROP VIEW IF EXISTS w

@@ -598,7 +598,18 @@ SELECT * FROM v ORDER BY 1
 'y',7
 'z',1
 
-# tables: a table's row deleted is DROP TABLE; the other system tables and computed ones are read-only.
+# tables: a table's row deleted is DROP TABLE (RESTRICT: not while view v reads it); the
+# other system tables and computed ones are read-only.
+onlyif flatql
+statement error
+DELETE FROM flatql.tables WHERE name = 't2'
+----
+cannot drop table t2 because other objects depend on it
+
+onlyif flatql
+statement ok
+DELETE FROM flatql.tables WHERE name = 'v'
+
 onlyif flatql
 statement ok
 DELETE FROM flatql.tables WHERE name = 't2'
@@ -613,7 +624,7 @@ onlyif flatql
 statement error
 SELECT * FROM v
 ----
-no such table: main.t2
+no such table: v
 
 onlyif flatql
 statement error

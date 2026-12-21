@@ -470,7 +470,9 @@ insert into rp values (2, 'bb') on conflict (id) do update set id = 3
 ----
 FOREIGN KEY constraint failed
 
-# DROP TABLE of a parent deletes its rows first: the actions run, checks apply.
+# DROP TABLE of a parent: SQLite deletes its rows first (the actions run, checks apply);
+# flatql refuses it while another table's key names it (RESTRICT, PostgreSQL's), and
+# CASCADE drops those keys, leaving their rows.
 statement ok
 create table xp(id integer primary key)
 
@@ -489,26 +491,72 @@ insert into xc values (1)
 statement ok
 insert into xd values (2)
 
+skipif flatql
 statement error
 drop table xp
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+drop table xp
+----
+cannot drop table xp because other objects depend on it
+
+onlyif flatql
+statement error
+drop table xp restrict
+----
+cannot drop table xp because other objects depend on it
+
 statement ok
 delete from xd
 
+skipif flatql
 statement ok
 drop table xp
 
+skipif flatql
 query
 select count(*) from xc
 ----
 0
 
+skipif flatql
 statement error
 insert into xc values (1)
 ----
 no such table: main.xp
+
+onlyif flatql
+statement ok
+drop table xp cascade
+
+onlyif flatql
+query
+select count(*) from xc
+----
+1
+
+onlyif flatql
+statement ok
+insert into xc values (5)
+
+onlyif flatql
+query
+select count(*) from flatql.constraints where tbl_name in ('xc', 'xd')
+----
+0
+
+# A table whose own key names it drops alone; its rows go first, as SQLite's.
+statement ok
+create table xs (id integer primary key, up integer references xs)
+
+statement ok
+insert into xs values (1, null), (2, 1)
+
+statement ok
+drop table xs
 
 # ALTER TABLE: RENAME follows the parent, ADD COLUMN may not give a default.
 statement ok
