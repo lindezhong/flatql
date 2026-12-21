@@ -60,6 +60,7 @@ ALTER TABLE [db.]table ALTER [COLUMN] column ADD GENERATED ALWAYS | BY DEFAULT A
 ALTER TABLE [db.]table ALTER [COLUMN] column SET GENERATED ALWAYS | BY DEFAULT
   | SET sequence option | RESTART [[WITH] n] ...
 ALTER TABLE [db.]table ALTER [COLUMN] column DROP IDENTITY [IF EXISTS]
+ALTER TABLE [db.]table ALTER [COLUMN] column DROP EXPRESSION [IF EXISTS]
 
 [WITH ...] INSERT [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] INTO [db.]table [AS alias] [(columns)]
   [OVERRIDING SYSTEM | USER VALUE] VALUES (...), (...) | SELECT ... | DEFAULT VALUES
@@ -696,6 +697,10 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   of a column used by a generated column`); `USING` on a generated column or a foreign
   table's. An `AUTOINCREMENT` column stays `INTEGER`. An identity column's sequence takes
   the new type, which must be an integer one.
+- `ALTER [COLUMN] c DROP EXPRESSION [IF EXISTS]` (the standard's, PostgreSQL's): a
+  `STORED` generated column becomes an ordinary one, keeping its values. A `VIRTUAL` one
+  is refused (`ALTER TABLE / DROP EXPRESSION is not supported for virtual generated
+  columns`), as is a column that is not generated (`IF EXISTS`: a notice).
 - `ALTER [COLUMN] c ADD GENERATED ... AS IDENTITY`, `SET GENERATED ...`, `SET` a sequence
   option, `RESTART` and `DROP IDENTITY`: [identity columns](#identity-columns-and-serial).
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no

@@ -442,6 +442,7 @@ local AT_NAMES = {
   add_identity = "ALTER COLUMN ... ADD IDENTITY",
   set_identity = "ALTER COLUMN ... SET",
   drop_identity = "ALTER COLUMN ... DROP IDENTITY",
+  drop_expression = "ALTER COLUMN ... DROP EXPRESSION",
   options = "OPTIONS",
   column_options = "ALTER COLUMN ... OPTIONS",
 }
@@ -1205,6 +1206,43 @@ local function column_default(session, s)
   return 0
 end
 
+-- ALTER [COLUMN] c DROP EXPRESSION [IF EXISTS] (the standard's F385; tablecmds.c
+-- ATExecDropExpression): a stored generated column becomes an ordinary one, its values
+-- those it holds. A virtual one has none to keep: refused, as PostgreSQL's.
+local function drop_expression(session, s)
+  local dbs = session.dbs
+  local schema, def, st, d, sc = target(session, s)
+  local cid, col = column_of(def, s)
+  if not (col.generated and col.generated.stored) then
+    if col.generated then
+      E.raise(
+        "UNSUPPORTED",
+        "ALTER TABLE / DROP EXPRESSION is not supported for virtual generated columns"
+      )
+    elseif s.if_exists then
+      require("flatql.declare").notify(
+        session,
+        "notice",
+        'column "%s" of relation "%s" is not a generated column, skipping',
+        col.name,
+        def.name
+      )
+      return 0
+    end
+    E.raise("ERROR", 'column "%s" of relation "%s" is not a generated column', col.name, def.name)
+  end
+  update_column(session, d, sc, def, cid, function(r)
+    r[13], r[14] = NULL, NULL
+    return r
+  end)
+  if st and not def.foreign then
+    local ndef = assert(d.catalog:def(sc, def.name))
+    local nst = storage.altered(st, ndef, identity(ndef), nil, nil)
+    session.journal:push(dbs:replace_store(schema, def.name, nst))
+  end
+  return 0
+end
+
 -- What names a column whose type ALTER COLUMN ... TYPE changes, as PostgreSQL refuses it
 -- (tablecmds.c RememberAllDependentForRebuilding): a view (any reference, * too), a
 -- trigger's UPDATE OF or WHEN, another generated column. CHECKs and indexes are planned
@@ -1439,6 +1477,7 @@ local ACTIONS = {
   set_default = column_default,
   drop_default = column_default,
   set_type = set_type,
+  drop_expression = drop_expression,
 }
 
 M.plain_default = plain_default

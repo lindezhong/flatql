@@ -2826,6 +2826,13 @@ function M.parse(sql, file)
           end
         elseif accept_kw("DEFAULT") then
           s.action = "drop_default"
+        elseif accept_word("EXPRESSION") then
+          -- DROP EXPRESSION [IF EXISTS] (the standard's F385, PostgreSQL's)
+          s.action = "drop_expression"
+          if accept_kw("IF") then
+            expect_kw("EXISTS")
+            s.if_exists = true
+          end
         else
           expect_kw("NOT")
           expect_kw("NULL")

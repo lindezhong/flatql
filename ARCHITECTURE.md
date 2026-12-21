@@ -132,6 +132,7 @@ unless the [Status](#status) table says so.
 | `U&'...'`, `U&"..."` and `UESCAPE` (F392, F393; PostgreSQL's scan.l): lexer.lua `unicode_escapes`, surrogate pairs joined | 0.13.0 | done |
 | `UNIQUE (query)` (F291): an `exists` node with `unique`; planner `exists` keys the rows without a `NULL` | 0.13.0 | done |
 | `CORRESPONDING [BY (columns)]` (F301): planner `corresponding` rewrites the compound, each such operator's sides a `SELECT` of their common columns, the operators nested from the left | 0.13.0 | done |
+| `ALTER COLUMN ... DROP EXPRESSION [IF EXISTS]` (F385; tablecmds.c ATExecDropExpression): alter.lua `drop_expression` clears the column's `generated` in `flatql.columns`, a stored column keeping its values; a virtual one refused | 0.13.0 | done |
 
 ## Overview
 

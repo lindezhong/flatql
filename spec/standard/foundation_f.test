@@ -1059,10 +1059,28 @@ feature F385
 statement ok
 create table t (a int, b int generated always as (a + 1) stored)
 
-# no DROP EXPRESSION
-xfail flatql
+statement ok
+insert into t (a) values (1)
+
 statement ok
 alter table t alter column b drop expression
+
+statement ok
+insert into t (a, b) values (2, 20)
+
+query
+select a, b from t order by a
+----
+1,2
+2,20
+
+statement error
+alter table t alter column a drop expression
+----
+55000
+
+statement ok
+alter table t alter column a drop expression if exists
 
 feature F386
 statement ok
