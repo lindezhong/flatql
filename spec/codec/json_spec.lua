@@ -75,6 +75,15 @@ describe("json codec", function()
     assert.are.same({ "a" }, J.decode('\239\187\191[{"a": 1,},]').columns)
   end)
 
+  it("takes a record's comma after a line break or a comment, as JSON does", function()
+    local text = '[{"a": 1}\n,{"a": 2}\n  /* c */ , {"a": 3}\n]\n'
+    local doc = J.parse(text)
+    assert.are.equal(3, #doc.records)
+    assert.are.equal(text, J.serialize(doc))
+    assert.are.same({ "a" }, J.decode(text).columns)
+    assert.are.equal("CORRUPT 2:1 ',' or ']' expected", S.err(J.parse, '[{"a": 1}\n{"a": 2}]'))
+  end)
+
   it("parses JSON that is no table, and does not decode it", function()
     local doc = J.parse('{"a": 1}')
     assert.is_nil(doc.records)

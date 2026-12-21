@@ -399,6 +399,15 @@ local function scan(text, ctx, want_cst)
       end
       lead_from, j = t, t
       trailing = true
+    elseif byte(text, skip(m)) == 44 then
+      -- the comma after a line break (or a comment): the separator holds them
+      local k2 = skip(m)
+      local t = skip_inline(k2 + 1)
+      if want_cst then
+        rec.sep, rec.trail = sub(text, e, k2), sub(text, k2 + 1, t - 1)
+      end
+      lead_from, j = t, t
+      trailing = true
     else
       local k2 = skip(m)
       if byte(text, k2) ~= 93 then
