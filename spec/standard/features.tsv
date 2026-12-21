@@ -259,8 +259,8 @@ F386	Set identity column generation clause	yes
 F387	ALTER TABLE statement: ALTER COLUMN clause	yes	
 F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	partial	ADD CONSTRAINT takes CHECK only
 F391	Long identifiers	yes	
-F392	Unicode escapes in identifiers	no	no U&"..." identifiers
-F393	Unicode escapes in literals	no	no U&'...' literals or UESCAPE
+F392	Unicode escapes in identifiers	yes	
+F393	Unicode escapes in literals	yes	
 F394	Optional normal form specification	no	no NORMALIZE
 F401	Extended joined table	yes	
 F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets

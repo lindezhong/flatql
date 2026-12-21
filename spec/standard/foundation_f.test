@@ -1065,25 +1065,29 @@ select count(*) from abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi
 0
 
 feature F392
-# no U&"..." identifiers
-xfail flatql
 statement ok
 create table U&"d\0061t" (a int)
 
-# no U&"..." identifiers (the table above was not made)
-xfail flatql
 query
 select count(*) from dat
 ----
 0
 
 feature F393
-# no U&'...' literals or UESCAPE
-xfail flatql
 query
-select U&'d\0061t\+000061', U&'d!0061t' uescape '!'
+select U&'d\0061t\+000061', U&'d!0061t' uescape '!', u&'a\\b', U&'\D83D\DE00' = U&'\+01F600'
 ----
-'data','dat'
+'data','dat','a\b',TRUE
+
+statement error
+select U&'\D83D'
+----
+42601
+
+statement error
+select U&'x' uescape '+'
+----
+42601
 
 feature F401
 query rowsort

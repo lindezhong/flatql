@@ -18,6 +18,7 @@
 local M = {}
 
 local E = require("flatql.error")
+local U8 = require("flatql.utf8util")
 
 local byte, sub, find, char = string.byte, string.sub, string.find, string.char
 
@@ -121,6 +122,59 @@ end
 -- The digits of a non-decimal integer literal after its prefix.
 local RADIX = { ["0x"] = "%x", ["0o"] = "0-7", ["0b"] = "01" }
 
+-- A U& string's text with its escapes made characters (esc the escape character); bad()
+-- raises. A surrogate pair is one character.
+local function unicode_escapes(text, esc, bad)
+  local out, j, n = {}, 1, #text
+  local high -- a high surrogate waiting for its low one
+  while j <= n do
+    local ch = sub(text, j, j)
+    if ch ~= esc then
+      if high then
+        bad()
+      end
+      out[#out + 1] = ch
+      j = j + 1
+    elseif sub(text, j + 1, j + 1) == esc then
+      out[#out + 1] = esc
+      j = j + 2
+    else
+      local hex
+      if sub(text, j + 1, j + 1) == "+" then
+        hex = sub(text, j + 2, j + 7)
+        j = j + 8
+        if #hex ~= 6 or find(hex, "%X") then
+          bad()
+        end
+      else
+        hex = sub(text, j + 1, j + 4)
+        j = j + 5
+        if #hex ~= 4 or find(hex, "%X") then
+          bad()
+        end
+      end
+      local cp = tonumber(hex, 16)
+      if high then
+        if cp < 0xDC00 or cp > 0xDFFF then
+          bad()
+        end
+        cp, high = 0x10000 + (high - 0xD800) * 1024 + (cp - 0xDC00), nil
+        out[#out + 1] = U8.encode(cp)
+      elseif cp >= 0xD800 and cp <= 0xDBFF then
+        high = cp
+      elseif cp >= 0xDC00 and cp <= 0xDFFF or cp == 0 or cp > 0x10FFFF then
+        bad()
+      else
+        out[#out + 1] = U8.encode(cp)
+      end
+    end
+  end
+  if high then
+    bad()
+  end
+  return table.concat(out)
+end
+
 ---The tokens of a SQL text.
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -221,6 +275,29 @@ function M.tokenize(sql, file)
         push("string", text, start, stop)
       else
         push("id", text, start, stop, c)
+      end
+    elseif (c == "u" or c == "U") and find(sql, "^&['\"]", i + 1) then
+      -- U&'...' and U&"..." [UESCAPE 'c'] (the standard's F392, F393; PostgreSQL's
+      -- scan.l): c (\ without UESCAPE) and 4 hex digits, or c + and 6, is that code point;
+      -- cc is c.
+      local q = sub(sql, i + 2, i + 2)
+      local text
+      text, stop = quoted(q, i + 2)
+      local esc = "\\"
+      local _, ue, ec = find(sql, "^%s+[uU][eE][sS][cC][aA][pP][eE]%s*'([^'])'", stop + 1)
+      if ue then
+        esc, stop = ec, ue
+        if find(esc, "^[%x%+'\"%s]$") then
+          fail(start, "invalid Unicode escape character")
+        end
+      end
+      text = unicode_escapes(text, esc, function()
+        fail(start, "invalid Unicode escape")
+      end)
+      if q == "'" then
+        push("string", text, start, stop)
+      else
+        push("id", text, start, stop, '"')
       end
     elseif (c == "n" or c == "N") and sub(sql, i + 1, i + 1) == "'" then
       -- N'...': a national character string (the standard's F421), a string.

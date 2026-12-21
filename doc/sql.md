@@ -1032,8 +1032,10 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 ```
 
 - `0o` (octal) and `0b` (binary) literals, a `_` after the prefix (`0x_FF`), `N'...'`
-  (the same as `'...'`) and nested `/* /* */ */` comments are the standard's, as in
-  PostgreSQL; SQLite has none of them, and ends a comment at its first `*/`.
+  (the same as `'...'`), `U&'...'` and `U&"..."` and nested `/* /* */ */` comments are
+  the standard's, as in PostgreSQL; SQLite has none of them, and ends a comment at its
+  first `*/`. In `U&'d\0061t'` a `\` and 4 hex digits, or `\+` and 6, is that character
+  (`\\` a `\`); `UESCAPE '!'` after it makes `!` the escape.
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
 - A simple `CASE`'s `WHEN` takes a list, each an expression (`x = it`) or a predicate's
