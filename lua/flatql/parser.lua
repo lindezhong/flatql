@@ -45,6 +45,11 @@
 --     atomic?, text_body?, routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args }
+--   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
+--     for_update?, read_only? }
+--   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
+--     "relative"), count (a number; math.huge for ALL) }
+--   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
@@ -1053,6 +1058,8 @@ function M.parse(sql, file)
     local t, nx = peek(), peek(1)
     if t.type == "keyword" and t.value == "WITH" then
       return is_kw("CHECK", 1) or is_word("LOCAL", 1) or is_word("CASCADED", 1)
+    elseif t.type == "keyword" and t.value == "FOR" then
+      return is_word("READ", 1) or is_kw("UPDATE", 1) -- a cursor's (DECLARE)
     end
     if t.type == "keyword" and t.value == "OFFSET" then
       if nx.type == "op" then
@@ -1845,6 +1852,16 @@ function M.parse(sql, file)
     return s
   end
 
+  -- WHERE CURRENT OF cursor (the standard's positioned UPDATE and DELETE, E121-06/07).
+  local function current_of()
+    if is_kw("CURRENT") and is_kw("OF", 1) and is_name(2) then
+      local t = peek()
+      i = i + 2
+      return { kind = "current_of", name = name():lower(), line = t.line, col = t.col }
+    end
+    return nil
+  end
+
   local function parse_update()
     expect_kw("UPDATE")
     local alg = accept_kw("OR") and conflict_algorithm() or nil
@@ -1861,7 +1878,7 @@ function M.parse(sql, file)
       s.from = from_list()
     end
     if accept_kw("WHERE") then
-      s.where = parse_expr()
+      s.where = current_of() or parse_expr()
     end
     returning_clause(s)
     if not in_trigger then
@@ -1881,7 +1898,7 @@ function M.parse(sql, file)
     end
     trigger_indexed(s)
     if accept_kw("WHERE") then
-      s.where = parse_expr()
+      s.where = current_of() or parse_expr()
     end
     returning_clause(s)
     if not in_trigger then
@@ -2799,7 +2816,7 @@ function M.parse(sql, file)
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
   -- string forms', MERGE's, typed literals'.
 
-  local med_built, std_built, merge_built, typed_built, routine_built
+  local med_built, std_built, merge_built, typed_built, routine_built, cursor_built
   later_parsers = function(kind)
     if kind == "typed" then
       if not typed_built then
@@ -3143,6 +3160,142 @@ function M.parse(sql, file)
         merge_built = parse_merge
       end
       return merge_built
+    elseif kind == "cursor" then
+      if not cursor_built then
+        local function ended(k)
+          return peek(k).type == "eof" or is_op(";", k)
+        end
+
+        -- DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH | WITHOUT HOLD]
+        -- [WITHOUT RETURN] FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]] (the
+        -- standard's <declare cursor>; PostgreSQL's, its options in any order).
+        local function declare()
+          local start = peek()
+          i = i + 1
+          local s = { kind = "declare_cursor", line = start.line, col = start.col }
+          s.name = name():lower()
+          local sens
+          while not is_word("CURSOR") do
+            local u = peek()
+            local w = word()
+            if w == "SCROLL" or w == "NO" then
+              if w == "NO" then
+                expect_word("SCROLL")
+              end
+              if s.scroll ~= nil then
+                fail_at(u, "ERROR", "cannot specify both SCROLL and NO SCROLL")
+              end
+              s.scroll = w == "SCROLL"
+            elseif w == "INSENSITIVE" or w == "ASENSITIVE" then
+              if sens and sens ~= w then
+                fail_at(u, "ERROR", "cannot specify both INSENSITIVE and ASENSITIVE")
+              end
+              sens = w
+            elseif w == "SENSITIVE" then
+              unsupported(u, "SENSITIVE (a cursor's rows are computed at DECLARE)")
+            else
+              syntax(u)
+            end
+          end
+          i = i + 1
+          while not is_kw("FOR") do
+            if accept_kw("WITH") then
+              if is_word("RETURN") then
+                unsupported(peek(), "WITH RETURN")
+              end
+              expect_word("HOLD")
+              s.hold = true
+            elseif accept_word("WITHOUT") then
+              if not accept_word("RETURN") then
+                expect_word("HOLD")
+                s.hold = nil
+              end
+            else
+              syntax()
+            end
+          end
+          i = i + 1
+          s.select = parse_select()
+          if accept_kw("FOR") then
+            local u = peek()
+            if accept_word("READ") then
+              expect_word("ONLY")
+              s.read_only = true
+            elseif accept_kw("UPDATE") then
+              s.for_update = true
+              if accept_kw("OF") then
+                repeat
+                  name()
+                until not accept_op(",")
+              end
+            else
+              syntax(u)
+            end
+          end
+          return s
+        end
+
+        -- FETCH | MOVE [direction] [FROM | IN] name (PostgreSQL's; the standard's
+        -- <fetch statement> without INTO): NEXT, PRIOR, FIRST, LAST, ABSOLUTE n, RELATIVE n,
+        -- n, ALL, FORWARD [n | ALL], BACKWARD [n | ALL].
+        local function fetch()
+          local start = peek()
+          local s = { kind = "fetch", dir = "forward", count = 1 }
+          s.move = word() == "MOVE" or nil
+          s.line, s.col = start.line, start.col
+          local function signed(k)
+            local neg = false
+            if is_op("-", k) or is_op("+", k) then
+              neg = is_op("-", k)
+              k = k + 1
+            end
+            local u = peek(k)
+            if u.type ~= "integer" then
+              return nil
+            end
+            i = i + k + 1
+            local n = assert(tonumber(u.value))
+            return neg and -n or n
+          end
+          local function count(k)
+            if is_kw("ALL", k) then
+              i = i + k + 1
+              return math.huge
+            end
+            return signed(k)
+          end
+          if not ended(1) then
+            local w = peek()
+            local u = (w.type == "id" and not w.quoted or w.type == "keyword") and w.value:upper()
+            if u == "NEXT" then
+              i = i + 1
+            elseif u == "PRIOR" then
+              i = i + 1
+              s.dir = "backward"
+            elseif u == "FIRST" or u == "LAST" then
+              i = i + 1
+              s.dir, s.count = "absolute", u == "FIRST" and 1 or -1
+            elseif u == "ABSOLUTE" or u == "RELATIVE" then
+              s.dir = u:lower()
+              s.count = signed(1) or syntax(peek(1))
+            elseif u == "FORWARD" or u == "BACKWARD" then
+              i = i + 1
+              s.dir = u:lower()
+              s.count = count(0) or 1
+            else
+              s.count = count(0) or 1
+            end
+          end
+          if not accept_kw("FROM") then
+            accept_kw("IN")
+          end
+          s.name = name():lower()
+          return s
+        end
+
+        cursor_built = { declare = declare, fetch = fetch }
+      end
+      return cursor_built
     elseif kind == "routine" then
       if not routine_built then
         -- The words that end a routine's RETURNS type: its characteristics and body.
@@ -4753,6 +4906,16 @@ function M.parse(sql, file)
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2
       return transaction_modes({ kind = "begin" })
+    elseif is_word("DECLARE") and is_name(1) and t.type == "id" then
+      return later_parsers("cursor").declare()
+    elseif (is_word("FETCH") or is_word("MOVE")) and t.type == "id" and not is_op("(", 1) then
+      return later_parsers("cursor").fetch()
+    elseif is_word("CLOSE") and t.type == "id" and (is_name(1) or is_kw("ALL", 1)) then
+      i = i + 1
+      if accept_kw("ALL") then
+        return { kind = "close_cursor" }
+      end
+      return { kind = "close_cursor", name = name():lower() }
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
       -- CALL name ([expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
@@ -5016,6 +5179,8 @@ function dump_expr(e)
     return ("(param %s %d)"):format(e.name, e.index)
   elseif k == "routine_param" then
     return ("$%d"):format(e.n)
+  elseif k == "current_of" then
+    return ("(current-of %s)"):format(e.name)
   elseif k == "column" then
     local parts = {}
     for _, part in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -5842,6 +6007,20 @@ function M.dump(s)
       s.cascade and " cascade" or "",
       table.concat(ns, " ")
     )
+  elseif k == "declare_cursor" then
+    lines[1] = ("(declare-cursor %s%s%s%s%s %s"):format(
+      s.name,
+      s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "",
+      s.hold and " hold" or "",
+      s.for_update and " for-update" or "",
+      s.read_only and " read-only" or "",
+      M.dump_inline(s.select)
+    )
+  elseif k == "fetch" then
+    local n = s.count == math.huge and "all" or tostring(s.count)
+    lines[1] = ("(%s %s %s %s"):format(s.move and "move" or "fetch", s.dir, n, s.name)
+  elseif k == "close_cursor" then
+    lines[1] = ("(close %s"):format(s.name or "all")
   end
   if s.ctes then
     -- (with [recursive] (name (columns) [materialized] select)...) after the first line

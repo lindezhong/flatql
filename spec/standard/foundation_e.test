@@ -551,6 +551,35 @@ select a from t
 ----
 2
 
+feature E121-01
+statement ok
+create table t (a int, b varchar(10))
+
+statement ok
+insert into t values (1, 'x'), (2, 'y'), (3, 'z')
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a, b from t order by a
+
+statement ok
+declare d insensitive scroll cursor without hold for select a from t where a > 1 order by a desc
+
+query
+fetch next from c
+----
+1,'x'
+
+query
+fetch next from d
+----
+3
+
+statement ok
+commit
+
 feature E121-02
 query
 select x from (values (1, 2), (2, 1)) as v (x, y) order by y
@@ -564,6 +593,168 @@ select x from (values (1), (2)) as v (x) order by -x
 ----
 2
 1
+
+feature E121-06
+statement ok
+create table t (a int, b varchar(10))
+
+statement ok
+insert into t values (1, 'x'), (2, 'y'), (3, 'z')
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a, b from t where a >= 2 for update
+
+query
+fetch next from c
+----
+2,'y'
+
+statement ok
+update t set b = 'u' where current of c
+
+statement ok
+commit
+
+query
+select a, b from t order by a
+----
+1,'x'
+2,'u'
+3,'z'
+
+feature E121-07
+statement ok
+create table t (a int, b varchar(10))
+
+statement ok
+insert into t values (1, 'x'), (2, 'y'), (3, 'z')
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a, b from t for update
+
+query
+fetch next from c
+----
+1,'x'
+
+query
+fetch next from c
+----
+2,'y'
+
+statement ok
+delete from t where current of c
+
+statement ok
+commit
+
+query
+select a, b from t order by a
+----
+1,'x'
+3,'z'
+
+feature E121-08
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2)
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+statement ok
+close c
+
+statement error
+fetch next from c
+----
+34000
+
+statement ok
+rollback
+
+feature E121-10
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a from t order by a
+
+query
+fetch from c
+----
+1
+
+query
+fetch from c
+----
+2
+
+query
+fetch next from c
+----
+3
+
+query
+fetch from c
+----
+
+statement ok
+commit
+
+feature E121-17
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2), (3)
+
+statement ok
+start transaction
+
+statement ok
+declare c cursor with hold for select a from t order by a
+
+query
+fetch next from c
+----
+1
+
+statement ok
+commit
+
+statement ok
+delete from t
+
+query
+fetch next from c
+----
+2
+
+statement ok
+close c
 
 feature E131
 query

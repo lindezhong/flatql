@@ -46,7 +46,8 @@ before it stay done. `assert(db:exec(...))` turns the error into a Lua error.
 `db:rows(sql, params)` runs one statement (more is `MISUSE`) and returns an iterator over
 its rows; it raises its errors. A statement that returns no rows (an `INSERT`) gives an
 empty iteration; an `INSERT`, `UPDATE`, `DELETE` or `MERGE` with `RETURNING` gives its
-rows, as do `stmt:rows` and the command line (`exec` runs it and drops them).
+rows, as do `stmt:rows` and the command line (`exec` runs it and drops them), and so does a
+cursor's `FETCH` ([cursors](sql.md#cursors)).
 
 ```lua
 for row in db:rows("SELECT id, title AS t FROM notes WHERE id > ?", { 1 }) do

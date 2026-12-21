@@ -1,0 +1,620 @@
+# Cursors (the standard's E121; PostgreSQL's direct SQL): DECLARE computes the rows,
+# FETCH and MOVE go through them, CLOSE ends the cursor, UPDATE and DELETE ... WHERE
+# CURRENT OF write the row it is on. Results checked against PostgreSQL 19, but a FOR READ
+# ONLY cursor's WHERE CURRENT OF (PostgreSQL takes it) and one over ORDER BY without FOR
+# UPDATE (PostgreSQL's is not simply updatable). SQLite has no cursors: every record is
+# flatql's.
+
+onlyif flatql
+statement ok
+create table ct (a int primary key, b text)
+
+onlyif flatql
+statement ok
+insert into ct values (1, 'x'), (2, 'y'), (3, 'z'), (4, 'w')
+
+# DECLARE without WITH HOLD only in a transaction (PostgreSQL's)
+onlyif flatql
+statement error
+declare c cursor for select a from ct
+----
+DECLARE CURSOR can only be used in transaction blocks
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select a, b from ct order by a
+
+onlyif flatql
+query
+fetch c
+----
+1,'x'
+
+onlyif flatql
+query
+fetch 2 from c
+----
+2,'y'
+3,'z'
+
+onlyif flatql
+query
+fetch prior in c
+----
+2,'y'
+
+onlyif flatql
+query
+fetch relative 0 c
+----
+2,'y'
+
+onlyif flatql
+query
+fetch absolute -1 c
+----
+4,'w'
+
+onlyif flatql
+query
+fetch next c
+----
+
+onlyif flatql
+query
+fetch prior c
+----
+4,'w'
+
+onlyif flatql
+query
+fetch backward 2 c
+----
+3,'z'
+2,'y'
+
+onlyif flatql
+query
+fetch first c
+----
+1,'x'
+
+onlyif flatql
+query
+fetch last c
+----
+4,'w'
+
+onlyif flatql
+query
+fetch absolute 2 c
+----
+2,'y'
+
+onlyif flatql
+query
+fetch relative -1 c
+----
+1,'x'
+
+onlyif flatql
+query
+fetch -1 c
+----
+
+onlyif flatql
+query
+fetch forward all c
+----
+1,'x'
+2,'y'
+3,'z'
+4,'w'
+
+onlyif flatql
+query
+fetch backward all c
+----
+4,'w'
+3,'z'
+2,'y'
+1,'x'
+
+onlyif flatql
+statement ok
+move forward 2 c
+
+onlyif flatql
+query
+fetch c
+----
+3,'z'
+
+onlyif flatql
+statement ok
+move all c
+
+onlyif flatql
+query
+fetch c
+----
+
+# its rows are computed at DECLARE
+onlyif flatql
+statement ok
+insert into ct values (5, 'v')
+
+onlyif flatql
+query
+fetch absolute 5 c
+----
+
+onlyif flatql
+statement ok
+delete from ct where a = 5
+
+onlyif flatql
+statement error
+declare c cursor for select 1
+----
+cursor "c" already exists
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+fetch c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement error
+close c
+----
+cursor "c" does not exist
+
+# NO SCROLL: forward only; FOR UPDATE makes one so
+onlyif flatql
+statement ok
+declare n no scroll cursor for select a from ct order by a
+
+onlyif flatql
+query
+fetch absolute 1 n
+----
+1
+
+onlyif flatql
+query
+fetch absolute 3 n
+----
+3
+
+onlyif flatql
+statement error
+fetch absolute 2 n
+----
+cursor can only scan forward
+
+onlyif flatql
+statement error
+fetch 0 n
+----
+cursor can only scan forward
+
+onlyif flatql
+statement error
+fetch prior n
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+declare u cursor for select a from ct order by a for update
+
+onlyif flatql
+query
+fetch u
+----
+1
+
+onlyif flatql
+statement error
+fetch prior u
+----
+cursor can only scan forward
+
+onlyif flatql
+statement error
+declare y scroll cursor for select a from ct for update
+----
+DECLARE SCROLL CURSOR ... FOR UPDATE is not supported
+
+onlyif flatql
+statement error
+declare y cursor with hold for select a from ct for update
+----
+DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported
+
+onlyif flatql
+statement error
+declare y scroll no scroll cursor for select 1
+----
+cannot specify both SCROLL and NO SCROLL
+
+onlyif flatql
+statement error
+declare y sensitive cursor for select 1
+----
+SENSITIVE (a cursor's rows are computed at DECLARE) is not supported
+
+onlyif flatql
+statement error
+declare y cursor for select count(*) from ct for update
+----
+FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement ok
+close all
+
+# WHERE CURRENT OF: the row the cursor is on, followed through an UPDATE; a row deleted
+# since is not there
+onlyif flatql
+statement ok
+declare p cursor for select a, b from ct where a >= 2
+
+onlyif flatql
+statement error
+update ct set b = 'q' where current of p
+----
+cursor "p" is not positioned on a row
+
+onlyif flatql
+query
+fetch p
+----
+2,'y'
+
+onlyif flatql
+statement ok
+update ct set b = 'u' where current of p
+
+onlyif flatql
+statement ok
+update ct set b = b || 'v' where current of p
+
+onlyif flatql
+query
+fetch relative 0 p
+----
+2,'y'
+
+onlyif flatql
+query
+select a, b from ct order by a
+----
+1,'x'
+2,'uv'
+3,'z'
+4,'w'
+
+onlyif flatql
+statement ok
+delete from ct where current of p
+
+onlyif flatql
+statement ok
+delete from ct where current of p
+
+onlyif flatql
+statement ok
+update ct set b = 'gone' where current of p
+
+onlyif flatql
+query
+fetch p
+----
+3,'z'
+
+onlyif flatql
+query
+delete from ct where current of p returning a
+----
+3
+
+onlyif flatql
+query
+select a, b from ct order by a
+----
+1,'x'
+4,'w'
+
+onlyif flatql
+statement ok
+move all p
+
+onlyif flatql
+statement error
+delete from ct where current of p
+----
+cursor "p" is not positioned on a row
+
+onlyif flatql
+statement ok
+create table ct2 (a int)
+
+onlyif flatql
+statement ok
+declare g cursor for select count(*) from ct
+
+onlyif flatql
+query
+fetch g
+----
+2
+
+onlyif flatql
+statement error
+update ct set b = 'q' where current of g
+----
+cursor "g" is not a simply updatable scan of table "ct"
+
+onlyif flatql
+statement ok
+declare j cursor for select x.a from ct x, ct y where x.a = y.a
+
+onlyif flatql
+query
+fetch j
+----
+1
+
+onlyif flatql
+statement error
+delete from ct where current of j
+----
+cursor "j" is not a simply updatable scan of table "ct"
+
+onlyif flatql
+statement ok
+declare s cursor for select a from ct order by a desc
+
+onlyif flatql
+query
+fetch s
+----
+4
+
+onlyif flatql
+statement error
+delete from ct2 where current of s
+----
+cursor "s" is not a simply updatable scan of table "ct2"
+
+onlyif flatql
+statement ok
+update ct set b = 'last' where current of s
+
+onlyif flatql
+statement ok
+declare r cursor for select a from ct for read only
+
+onlyif flatql
+query
+fetch r
+----
+1
+
+onlyif flatql
+statement error
+update ct set b = 'R' where current of r
+----
+cursor "r" is declared FOR READ ONLY
+
+onlyif flatql
+statement error
+delete from ct where current of nosuch
+----
+cursor "nosuch" does not exist
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement error
+fetch s
+----
+cursor "s" does not exist
+
+onlyif flatql
+query
+select a, b from ct order by a
+----
+1,'x'
+2,'y'
+3,'z'
+4,'w'
+
+# WITH HOLD: a COMMIT keeps it (without WHERE CURRENT OF); a ROLLBACK ends one declared in
+# it; ROLLBACK does not move it back
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare h cursor with hold for select a from ct order by a
+
+onlyif flatql
+query
+fetch h
+----
+1
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+fetch h
+----
+2
+
+onlyif flatql
+statement error
+update ct set b = 'H' where current of h
+----
+cursor "h" is held from a previous transaction
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare h2 cursor with hold for select 1
+
+onlyif flatql
+query
+fetch h
+----
+3
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement error
+fetch h2
+----
+cursor "h2" does not exist
+
+onlyif flatql
+query
+fetch h
+----
+4
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+declare w cursor with hold for select a from ct where a = 2
+
+onlyif flatql
+query
+fetch all w
+----
+2
+
+onlyif flatql
+query
+fetch backward all w
+----
+2
+
+onlyif flatql
+statement ok
+close all
+
+# ROLLBACK TO a savepoint ends the cursors declared after it
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare p cursor for select a from ct order by a
+
+onlyif flatql
+statement ok
+savepoint s1
+
+onlyif flatql
+statement ok
+declare q cursor for select a from ct order by a
+
+onlyif flatql
+query
+fetch p
+----
+1
+
+onlyif flatql
+query
+fetch q
+----
+1
+
+onlyif flatql
+statement ok
+update ct set b = 'S' where current of p
+
+onlyif flatql
+statement ok
+savepoint s2
+
+onlyif flatql
+statement ok
+update ct set b = 'T' where current of p
+
+onlyif flatql
+statement ok
+rollback to s2
+
+onlyif flatql
+statement ok
+update ct set b = b || '2' where current of p
+
+onlyif flatql
+query
+select b from ct where a = 1
+----
+'S2'
+
+onlyif flatql
+statement ok
+rollback to s1
+
+onlyif flatql
+query
+fetch p
+----
+2
+
+onlyif flatql
+statement error
+fetch q
+----
+cursor "q" does not exist
+
+onlyif flatql
+query
+select a, b from ct order by a
+----
+1,'x'
+2,'y'
+3,'z'
+4,'w'
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+fetch p
+----
+cursor "p" does not exist

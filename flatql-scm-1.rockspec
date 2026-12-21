@@ -63,6 +63,7 @@ build = {
     ["flatql.commit"] = "lua/flatql/commit.lua",
     ["flatql.compileoptions"] = "lua/flatql/compileoptions.lua",
     ["flatql.complete"] = "lua/flatql/complete.lua",
+    ["flatql.cursor"] = "lua/flatql/cursor.lua",
     ["flatql.databases"] = "lua/flatql/databases.lua",
     ["flatql.date"] = "lua/flatql/date.lua",
     ["flatql.datetime"] = "lua/flatql/datetime.lua",

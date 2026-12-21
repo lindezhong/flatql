@@ -12,6 +12,7 @@ local executor = require("flatql.executor")
 local databases = require("flatql.databases")
 local realm = require("flatql.realm")
 local txn = require("flatql.txn")
+local cursor = require("flatql.cursor")
 
 local NULL = T.NULL
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
@@ -533,12 +534,16 @@ function DB:transaction(fn, opts)
       j:release(mark)
       if outer then
         self.dbs:finish()
+        cursor.ended(self, true)
       end
       return unpack(res, 2, res.n)
     end
     j:rollback(mark)
     if outer then
       self.dbs:finish()
+      cursor.ended(self, false)
+    else
+      cursor.rolled_back_to(self, base + 1)
     end
     if not (E.is(res[2], "BUSY_SNAPSHOT") and retries > 0 and outer) then
       error(res[2], 0)

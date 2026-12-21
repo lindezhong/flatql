@@ -126,6 +126,13 @@ CREATE [OR REPLACE] PROCEDURE [db.]name ([[IN] [param] type [DEFAULT expr], ...]
 DROP PROCEDURE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
 CALL [db.]name ([expr, ...])
 
+DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH HOLD | WITHOUT HOLD]
+  FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
+FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
+  | FORWARD [n | ALL] | BACKWARD [n | ALL]] [FROM | IN] name
+CLOSE name | ALL
+UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
+
 USE database | SET SCHEMA 'database'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
@@ -1706,6 +1713,49 @@ CALL close_order(7);
   expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
   `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.
 - `OUT` and `INOUT` parameters, and so `CALL`'s result row, are `UNSUPPORTED`.
+
+### Cursors
+
+A cursor (the standard's E121, as PostgreSQL's direct SQL has it) goes through a query's
+rows a few at a time, and can write the table row it is on:
+
+```sql
+BEGIN;
+DECLARE late CURSOR FOR SELECT id, due FROM orders WHERE closed IS NULL ORDER BY due;
+FETCH 10 FROM late;              -- the first ten, as a query gives them
+FETCH PRIOR FROM late;           -- the ninth
+UPDATE orders SET closed = CURRENT_TIMESTAMP WHERE CURRENT OF late;
+CLOSE late;
+COMMIT;
+```
+
+- **DECLARE** computes the rows then (an insensitive cursor: writes after it do not change
+  them; `SENSITIVE` is `UNSUPPORTED`) and opens it: there is no `OPEN`. Its name is the
+  session's, until `CLOSE` or the end of its transaction. Outside a transaction only a
+  `WITH HOLD` cursor is declared (`DECLARE CURSOR can only be used in transaction
+  blocks`).
+- **FETCH** gives rows as a query does (`db:rows`, `stmt:rows`, the command line); `MOVE`
+  moves the same way and gives none. The directions and counts are PostgreSQL's: `n` and
+  `ALL` are forward, a negative count goes the other way, `ABSOLUTE -1` is the last row,
+  `RELATIVE 0` and `FETCH 0` the current one. Past either end the cursor is before the
+  first row or after the last, and a fetch gives nothing.
+- **NO SCROLL** cursors only go forward (`cursor can only scan forward`), as do `FOR
+  UPDATE` ones. Without either, a cursor scrolls: PostgreSQL scrolls one only when its plan
+  can go backward, and the standard only with `SCROLL`.
+- **WITH HOLD**: a `COMMIT` keeps the cursor, for `FETCH` (not for `WHERE CURRENT OF`:
+  `cursor "c" is held from a previous transaction`). `ROLLBACK` ends the cursors declared
+  in the transaction, held ones too; it does not move a cursor back. `ROLLBACK TO` a
+  savepoint ends those declared after it.
+- **WHERE CURRENT OF** in `UPDATE` and `DELETE` names the table row the cursor is on. The
+  cursor reads that table alone: no join, grouping, aggregate, `DISTINCT`, window function
+  or set operator (`cursor "c" is not a simply updatable scan of table "t"`). A row the
+  cursor's transaction updated is still the cursor's; one deleted since is not there,
+  and the statement changes nothing. Off a row: `cursor "c" is not positioned on a row`.
+- Unlike PostgreSQL's, a cursor over `ORDER BY` without `FOR UPDATE` writes its row too, and
+  one `FOR READ ONLY` does not (the standard's: `cursor "c" is declared FOR READ ONLY`).
+  `FOR UPDATE` refuses a query a cursor cannot write through, and `SCROLL` or `WITH HOLD`
+  with it (PostgreSQL's). It locks nothing more: a transaction holds the files.
+- Not taken: `OPEN`, `FETCH ... INTO` (they need host variables), `WITH RETURN`.
 
 ### Foreign data (SQL/MED)
 

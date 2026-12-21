@@ -16,6 +16,7 @@ local trigger = require("flatql.trigger")
 local eqp = require("flatql.eqp")
 local med = require("flatql.med")
 local fkey = require("flatql.fkey")
+local cursor = require("flatql.cursor")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -659,6 +660,9 @@ local function update_row(w, old, new, alg)
   storage.replaced(st, old, new)
   if session.trig_depth then
     trigger.moved(session, old, new)
+  end
+  if session.cursors then
+    cursor.moved(session, old, new)
   end
   session.dbs:touch(st)
   local saved_max = st.maxid
@@ -3492,6 +3496,7 @@ local function finish(session, keep)
   if keep then
     local ok, err = pcall(M.commit, session, tx.mark)
     session.dbs:finish()
+    cursor.ended(session, ok)
     if not ok then
       error(err, 0)
     end
@@ -3500,6 +3505,7 @@ local function finish(session, keep)
     journal:rollback(tx.mark)
     med.aborted(session)
     session.dbs:finish()
+    cursor.ended(session, false)
   end
 end
 
@@ -3592,6 +3598,7 @@ function CONTROL.rollback_to(session, s)
   for k = #sps, i + 1, -1 do
     sps[k] = nil
   end
+  cursor.rolled_back_to(session, i)
   med.savepoint(session, "rollback_to", s.name:lower())
 end
 
@@ -4364,6 +4371,12 @@ function dispatch(session, s, param, cache, autocommit)
       end
     end
     return { names = plan.names, rows = plan.run() }
+  elseif k == "declare_cursor" then
+    return require("flatql.cursor").declare(session, s, param)
+  elseif k == "fetch" then
+    return require("flatql.cursor").fetch(session, s)
+  elseif k == "close_cursor" then
+    return require("flatql.cursor").close(session, s)
   elseif k == "truncate" then
     return truncate_statement(session, s)
   elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then

@@ -2147,6 +2147,8 @@ function compile(e, cx)
     }
   elseif k == "column" then
     return resolve_column(e, cx)
+  elseif k == "current_of" then
+    return require("flatql.cursor").current_of(cx, e)
   elseif k == "routine_param" then
     -- $n of a routine's body (parser own_params)
     return routine_param(e, cx)
@@ -4817,6 +4819,27 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     out[#out + 1] = { vals = vals, keys = k }
   end
   local emit = emit_row
+  -- A cursor's query reading one table (cursor.lua): each result row's table row, for
+  -- WHERE CURRENT OF.
+  local cursor
+  if
+    s.cursor
+    and not is_agg
+    and #W.fns == 0
+    and not s.distinct
+    and #scopes == 1
+    and #subs == 0
+    and scope.schema ~= nil
+    and not (scope.from and scope.from.given)
+    and not (scope.def.view or scope.def.tvf or scope.def.foreign or scope.def.matview)
+  then
+    local bases = setmetatable({}, { __mode = "k" })
+    cursor = { schema = scope.schema, def = scope.def, bases = bases }
+    emit = function(out, row)
+      emit_row(out, row)
+      bases[out[#out].vals] = row
+    end
+  end
 
   -- A query reading only a subquery that gives its rows one at a time (a recursive CTE,
   -- which may never end), and keeping its rows in that order, reads them so: a LIMIT stops
@@ -5160,6 +5183,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     aliases = alias_index,
     agg = is_agg,
     win = nwin > 0,
+    cursor = cursor,
   }
 end
 

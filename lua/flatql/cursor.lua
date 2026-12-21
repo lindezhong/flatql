@@ -1,0 +1,344 @@
+-- Cursors (the standard's E121; PostgreSQL's direct SQL, portalcmds.c and pquery.c):
+-- DECLARE computes a query's rows, FETCH and MOVE go through them, CLOSE ends the cursor,
+-- and UPDATE / DELETE ... WHERE CURRENT OF write the table row the cursor is on.
+--
+-- A cursor's rows are computed when it is declared (an insensitive cursor: what is written
+-- after does not change them). The position follows PostgreSQL's portal: before the first
+-- row (at_start), on row cur, or after the last (at_end), with pos the count PostgreSQL
+-- keeps, so that FETCH, MOVE and a NO SCROLL cursor's refusals are PostgreSQL's.
+--
+-- A cursor reading one table (no join, grouping, DISTINCT, window function or set
+-- operator) keeps, for each of its rows, the table's row object it came from (the planner's
+-- s.cursor): WHERE CURRENT OF compares the rows of the statement's table with that one. A
+-- row deleted since is in the table no longer, and the statement changes nothing.
+--
+-- A cursor ends with the transaction it was declared in (DECLARE outside one is refused),
+-- unless WITH HOLD: then a COMMIT keeps it (no more WHERE CURRENT OF), a ROLLBACK ends it.
+-- ROLLBACK TO a savepoint ends the cursors declared after it.
+
+local E = require("flatql.error")
+
+local M = {}
+
+local ALL = math.huge
+
+local function get(session, name)
+  local c = session.cursors and session.cursors[name]
+  if not c then
+    E.raise("ERROR", 'cursor "%s" does not exist', name)
+  end
+  return c
+end
+
+---DECLARE name ... CURSOR FOR query.
+---@param session table
+---@param s table the declare_cursor statement
+---@param param fun(e: table): flatql.Value
+---@return table result (no rows)
+function M.declare(session, s, param)
+  local cs = session.cursors or {}
+  session.cursors = cs
+  if cs[s.name] then
+    E.raise("ERROR", 'cursor "%s" already exists', s.name)
+  end
+  local in_tx = session.journal.depth > 0
+  if not s.hold and not in_tx then
+    E.raise("ERROR", "DECLARE CURSOR can only be used in transaction blocks")
+  end
+  if s.for_update and s.scroll then
+    E.raise("ERROR", "DECLARE SCROLL CURSOR ... FOR UPDATE is not supported")
+  elseif s.for_update and s.hold then
+    E.raise("ERROR", "DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported")
+  end
+  local sel = {}
+  for k, v in pairs(s.select) do
+    sel[k] = v
+  end
+  sel.cursor = true
+  local plan = require("flatql.planner").select(session, sel, param)
+  if s.for_update and not plan.cursor then
+    E.raise(
+      "ERROR",
+      "FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions"
+        .. " or set operators"
+    )
+  end
+  cs[s.name] = {
+    name = s.name,
+    names = plan.names,
+    rows = plan.run(),
+    cur = 0, -- the row read last (0: before the first, #rows + 1: after the last)
+    at_start = true,
+    at_end = false,
+    pos = 0,
+    -- Without SCROLL or NO SCROLL, PostgreSQL scrolls a plan that can go backward, and
+    -- not one with FOR UPDATE: here every query can.
+    no_scroll = s.scroll == false or (s.scroll == nil and s.for_update) or nil,
+    hold = s.hold,
+    held = not in_tx or nil, -- committed already (autocommit)
+    savepoints = #session.savepoints,
+    read_only = s.read_only,
+    base = plan.cursor,
+  }
+  return {}
+end
+
+local function forward_only(c)
+  if c.no_scroll then
+    E.raise("ERROR", "cursor can only scan forward")
+  end
+end
+
+-- pquery.c PortalRunSelect: count rows (ALL: all) one way, the rows into out when given;
+-- the number read.
+local function run(c, forward, count, out)
+  local rows = c.rows
+  local n = 0
+  if forward then
+    if c.at_end or count <= 0 then
+      return 0
+    end
+    while n < count and c.cur < #rows do
+      c.cur = c.cur + 1
+      n = n + 1
+      if out then
+        out[#out + 1] = rows[c.cur]
+      end
+    end
+    if n < count then
+      c.cur = #rows + 1
+    end
+    if n > 0 then
+      c.at_start = false
+    end
+    if count == ALL or n < count then
+      c.at_end = true
+    end
+    c.pos = c.pos + n
+    return n
+  end
+  forward_only(c)
+  if c.at_start or count <= 0 then
+    return 0
+  end
+  while n < count and c.cur > 1 do
+    c.cur = c.cur - 1
+    n = n + 1
+    if out then
+      out[#out + 1] = rows[c.cur]
+    end
+  end
+  if n < count then
+    c.cur = 0
+  end
+  if n > 0 and c.at_end then
+    c.at_end = false
+    c.pos = c.pos + 1
+  end
+  if count == ALL or n < count then
+    c.at_start = true
+    c.pos = 0
+  else
+    c.pos = c.pos - n
+  end
+  return n
+end
+
+-- pquery.c DoPortalRewind
+local function rewind(c)
+  if c.at_start and not c.at_end then
+    return
+  end
+  forward_only(c)
+  c.cur, c.at_start, c.at_end, c.pos = 0, true, false, 0
+end
+
+-- pquery.c DoPortalRunFetch: out nil for MOVE.
+local function fetch(c, dir, count, out)
+  if dir == "forward" then
+    if count < 0 then
+      dir, count = "backward", -count
+    end
+  elseif dir == "backward" then
+    if count < 0 then
+      dir, count = "forward", -count
+    end
+  elseif dir == "absolute" then
+    if count > 0 then
+      if count - 1 <= c.pos / 2 then
+        rewind(c)
+        if count > 1 then
+          run(c, true, count - 1)
+        end
+      else
+        local pos = c.pos
+        if c.at_end then
+          pos = pos + 1 -- need one extra fetch if off end
+        end
+        if count <= pos then
+          run(c, false, pos - count + 1)
+        elseif count > pos + 1 then
+          run(c, true, count - pos - 1)
+        end
+      end
+      return run(c, true, 1, out)
+    elseif count < 0 then
+      run(c, true, ALL)
+      if count < -1 then
+        run(c, false, -count - 1)
+      end
+      return run(c, false, 1, out)
+    end
+    rewind(c)
+    return run(c, true, 0, out)
+  else -- relative
+    if count > 0 then
+      if count > 1 then
+        run(c, true, count - 1)
+      end
+      return run(c, true, 1, out)
+    elseif count < 0 then
+      if count < -1 then
+        run(c, false, -count - 1)
+      end
+      return run(c, false, 1, out)
+    end
+    dir = "forward"
+  end
+  local forward = dir == "forward"
+  if count == 0 then
+    local on_row = not c.at_start and not c.at_end
+    if not out then
+      return on_row and 1 or 0
+    elseif on_row then
+      -- the current row again: back one, then forward one
+      run(c, false, 1)
+      count, forward = 1, true
+    end
+  end
+  if not forward and count == ALL and not out then
+    local n = c.pos
+    if n > 0 and not c.at_end then
+      n = n - 1
+    end
+    rewind(c)
+    return n
+  end
+  return run(c, forward, count, out)
+end
+
+---FETCH (rows, as a query's) and MOVE (none).
+---@param session table
+---@param s table the fetch statement
+---@return table result
+function M.fetch(session, s)
+  local c = get(session, s.name)
+  if s.move then
+    fetch(c, s.dir, s.count, nil)
+    return {}
+  end
+  local out = {}
+  fetch(c, s.dir, s.count, out)
+  return { names = c.names, rows = out }
+end
+
+---CLOSE name | ALL.
+---@param session table
+---@param s table the close_cursor statement
+---@return table result
+function M.close(session, s)
+  if s.name then
+    get(session, s.name)
+    session.cursors[s.name] = nil
+  else
+    session.cursors = nil
+  end
+  return {}
+end
+
+---WHERE CURRENT OF name, compiled over the statement's table (cx.scopes[1]): true for the
+---row the cursor is on.
+---@param cx table the planner's context
+---@param e table { kind = "current_of", name }
+---@return table compiled
+function M.current_of(cx, e)
+  local c = get(cx.session, e.name)
+  local sc = cx.scopes[1]
+  local tname = sc and sc.def.name or "?"
+  if c.held then
+    E.raise("ERROR", 'cursor "%s" is held from a previous transaction', e.name)
+  elseif c.read_only then
+    E.raise("ERROR", 'cursor "%s" is declared FOR READ ONLY', e.name)
+  end
+  local b = c.base
+  if not b or not sc or b.schema ~= sc.schema or b.def.name:lower() ~= tname:lower() then
+    E.raise("ERROR", 'cursor "%s" is not a simply updatable scan of table "%s"', e.name, tname)
+  elseif c.at_start or c.at_end then
+    E.raise("ERROR", 'cursor "%s" is not positioned on a row', e.name)
+  end
+  local target = b.bases[c.rows[c.cur]]
+  local moved = cx.session.cursor_moved
+  while moved and moved[target] do
+    target = moved[target]
+  end
+  return {
+    f = function(row)
+      return row == target
+    end,
+  }
+end
+
+---A row of a table was updated (executor update_row): a cursor on the old one is on the
+---new one, until the change is undone.
+---@param session table
+---@param old table
+---@param new table
+function M.moved(session, old, new)
+  local m = session.cursor_moved
+  if not m then
+    m = setmetatable({}, { __mode = "k" })
+    session.cursor_moved = m
+  end
+  m[old] = new
+  session.journal:push(function()
+    m[old] = nil
+  end)
+end
+
+---The transaction ended: committed (kept) or rolled back. Its cursors end, but WITH HOLD
+---ones on a commit.
+---@param session table
+---@param kept boolean
+function M.ended(session, kept)
+  local cs = session.cursors
+  if not cs then
+    return
+  end
+  for name, c in pairs(cs) do
+    if c.held then
+      c.savepoints = 0
+    elseif c.hold and kept then
+      c.held, c.base, c.savepoints = true, nil, 0
+    else
+      cs[name] = nil
+    end
+  end
+end
+
+---ROLLBACK TO the savepoint at index i of session.savepoints (it stays): the cursors
+---declared after it end.
+---@param session table
+---@param i integer
+function M.rolled_back_to(session, i)
+  local cs = session.cursors
+  if not cs then
+    return
+  end
+  for name, c in pairs(cs) do
+    if not c.held and c.savepoints >= i then
+      cs[name] = nil
+    end
+  end
+end
+
+return M

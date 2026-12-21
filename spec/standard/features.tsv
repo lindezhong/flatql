@@ -124,16 +124,16 @@ E101-01	INSERT statement	yes
 E101-03	Searched UPDATE statement	yes	
 E101-04	Searched DELETE statement	yes	
 E111	Single row SELECT statement	host	its targets are host parameters or SQL variables
-E121	Basic cursor support	no	no cursors
-E121-01	DECLARE CURSOR	no	no cursors
+E121	Basic cursor support	partial	no OPEN: DECLARE opens the cursor (PostgreSQL's); no FETCH ... INTO (host variables)
+E121-01	DECLARE CURSOR	yes	
 E121-02	ORDER BY columns need not be in select list	yes	
 E121-03	Value expressions in ORDER BY clause	yes	
-E121-04	OPEN statement	no	no cursors
-E121-06	Positioned UPDATE statement	no	no cursors
-E121-07	Positioned DELETE statement	no	no cursors
-E121-08	CLOSE statement	no	no cursors
-E121-10	FETCH statement implicit NEXT	no	no cursors
-E121-17	WITH HOLD cursors	no	no cursors
+E121-04	OPEN statement	no	DECLARE opens the cursor (PostgreSQL's direct SQL)
+E121-06	Positioned UPDATE statement	yes	
+E121-07	Positioned DELETE statement	yes	
+E121-08	CLOSE statement	yes	
+E121-10	FETCH statement implicit NEXT	yes	
+E121-17	WITH HOLD cursors	yes	
 E131	Null value support (nulls in lieu of values)	yes	
 E141	Basic integrity constraints	yes	
 E141-01	NOT NULL constraints	yes	
