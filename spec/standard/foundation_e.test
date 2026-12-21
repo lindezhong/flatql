@@ -1,0 +1,818 @@
+# Foundation's features E (Core SQL), and B021.
+
+feature B021
+query
+select 1
+----
+1
+
+feature E011-01
+statement ok
+create table t (a integer, b smallint, c int)
+
+statement ok
+insert into t values (1, -2, 2147483647)
+
+query
+select a, b, c from t
+----
+1,-2,2147483647
+
+statement error
+insert into t (b) values (40000)
+----
+22003
+
+statement error
+select cast(40000 as smallint)
+----
+22003
+
+feature E011-02
+statement ok
+create table t (a real, b double precision, c float, d float(10))
+
+statement ok
+insert into t values (1.5, 2.5, 3.5, 4.5)
+
+query
+select a, b, c, d from t
+----
+1.5,2.5,3.5,4.5
+
+query
+select cast(1 as double precision) / 4
+----
+0.25
+
+feature E011-03
+statement ok
+create table t (a decimal(5, 2), b numeric(4, 1), c numeric)
+
+statement ok
+insert into t values (1.234, 2.25, 0.1)
+
+query
+select a, b from t
+----
+1.23,2.3
+
+query
+select c + 0.2 = 0.3 from t
+----
+TRUE
+
+query
+select cast(0.1 as decimal(10, 2)) + cast(0.2 as decimal(10, 2)) = 0.3
+----
+TRUE
+
+statement error
+insert into t (b) values (1000)
+----
+22003
+
+feature E011-04
+query
+select 1 + 2, 5 - 7, 3 * 4, 7 / 2, -(3), +4
+----
+3,-2,12,3,-3,4
+
+query
+select 7.0 / 2, 1.5 * 2
+----
+3.5000000000000000,3.0
+
+feature E011-05
+query
+select 1 < 2, 2 <= 2, 3 > 1, 1 <> 2, 1 = 1.0, 2.5 >= 2
+----
+TRUE,TRUE,TRUE,TRUE,TRUE,TRUE
+
+feature E011-06
+query
+select 1 + 1.5, cast(2 as smallint) + cast(3 as bigint), 2 * 0.5
+----
+2.5,5,1.0
+
+feature E021-01
+statement ok
+create table t (a character(4), b char(2))
+
+statement ok
+insert into t values ('ab', 'x')
+
+query
+select a || '|', b || '|' from t
+----
+'ab|','x|'
+
+query
+select a = 'ab' from t
+----
+TRUE
+
+statement error
+insert into t (b) values ('abc')
+----
+22001
+
+feature E021-02
+statement ok
+create table t (a varchar(3), b character varying(3), c char varying(3))
+
+statement ok
+insert into t values ('abc', 'x', 'y')
+
+query
+select a, b, c from t
+----
+'abc','x','y'
+
+statement error
+insert into t (a) values ('abcd')
+----
+22001
+
+feature E021-03
+query
+select 'it''s', '', 'a b'
+----
+'it''s','','a b'
+
+feature E021-04
+query
+select character_length('héllo'), char_length('')
+----
+5,0
+
+feature E021-05
+query
+select octet_length('héllo'), octet_length('')
+----
+6,0
+
+feature E021-06
+query
+select substring('abcdef' from 2 for 3), substring('abcdef' from 4), substring('abc' from 0 for 2)
+----
+'bcd','def','a'
+
+feature E021-07
+query
+select 'a' || 'b' || 'c', 'x' || ''
+----
+'abc','x'
+
+feature E021-08
+query
+select upper('abc'), lower('ABC')
+----
+'ABC','abc'
+
+query
+select upper('é'), lower('É'), upper('straße')
+----
+'É','é','STRASSE'
+
+feature E021-09
+query
+select trim('  a  ') || '|', trim(leading 'x' from 'xxa'), trim(trailing from 'a  ') || '|', trim(both 'x' from 'xax')
+----
+'a|','a','a|','a'
+
+feature E021-10
+statement ok
+create table t (a char(5), b varchar(5))
+
+statement ok
+insert into t values ('ab', 'ab')
+
+query
+select a = b from t
+----
+TRUE
+
+query
+select cast(a as varchar(5)) || '|' from t
+----
+'ab|'
+
+feature E021-11
+query
+select position('c' in 'abc'), position('z' in 'abc'), position('' in 'abc')
+----
+3,0,1
+
+feature E021-12
+query
+select 'a' < 'b', 'abc' = 'abc', 'b' > 'abc', 'A' < 'a'
+----
+TRUE,TRUE,TRUE,TRUE
+
+feature E031-01
+statement ok
+create table "Select" ("Group" int, "a b" int)
+
+statement ok
+insert into "Select" values (1, 2)
+
+query
+select "Group", "a b" from "Select"
+----
+1,2
+
+statement ok
+create table "t" ("a" int, "A" int)
+
+feature E031-02
+statement ok
+create table abc (x int)
+
+statement ok
+insert into abc values (1)
+
+query
+select X from ABC
+----
+1
+
+feature E031-03
+statement ok
+create table t_ (a_ int)
+
+statement ok
+insert into t_ values (1)
+
+query
+select a_ from t_
+----
+1
+
+feature E051-01
+query rowsort
+select distinct x from (values (1), (1), (2)) as v (x)
+----
+1
+2
+
+feature E051-02
+query rowsort
+select x, count(*) from (values (1), (1), (2)) as v (x) group by x
+----
+1,2
+2,1
+
+feature E051-04
+query rowsort
+select count(*) from (values (1, 2), (1, 3)) as v (x, y) group by x, y
+----
+1
+1
+
+feature E051-05
+query
+select 1 as a, 2 b
+----
+1,2
+
+feature E051-06
+query
+select x from (values (1), (1), (2)) as v (x) group by x having count(*) > 1
+----
+1
+
+feature E051-07
+query
+select v.* from (values (1, 2)) as v (x, y)
+----
+1,2
+
+feature E051-08
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1)
+
+query
+select u.a from t as u, t w where u.a = w.a
+----
+1
+
+feature E051-09
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 2)
+
+query
+select p, q from t as u (p, q)
+----
+1,2
+
+feature E061-01
+query
+select 1 = 1, 1 <> 2, 1 < 2, 1 > 0, 1 <= 1, 1 >= 1
+----
+TRUE,TRUE,TRUE,TRUE,TRUE,TRUE
+
+feature E061-02
+query
+select 2 between 1 and 3, 2 not between 1 and 3, 3 between 3 and 3
+----
+TRUE,FALSE,TRUE
+
+feature E061-03
+query
+select 2 in (1, 2, 3), 2 not in (1, 3), null in (1)
+----
+TRUE,TRUE,NULL
+
+feature E061-04
+query
+select 'abc' like 'a%', 'abc' like 'a_c', 'abc' not like 'b%', 'ABC' like 'abc'
+----
+TRUE,TRUE,TRUE,FALSE
+
+feature E061-05
+query
+select 'a%b' like 'a!%b' escape '!', 'axb' like 'a!%b' escape '!'
+----
+TRUE,FALSE
+
+feature E061-06
+query
+select null is null, 1 is not null, null is not null
+----
+TRUE,TRUE,FALSE
+
+feature E061-07
+query
+select 1 < all (select 2), 1 = any (select 1), 1 = some (select 1), 1 > all (select 1 where false)
+----
+TRUE,TRUE,TRUE,TRUE
+
+feature E061-08
+query
+select exists (select 1), not exists (select 1 where 1 = 0)
+----
+TRUE,TRUE
+
+feature E061-09
+query
+select 1 = (select 1), 2 > (select 1)
+----
+TRUE,TRUE
+
+feature E061-11
+query
+select 1 in (select 1), 1 not in (select 2)
+----
+TRUE,TRUE
+
+feature E061-12
+query
+select 3 > all (select x from (values (1), (2)) as v (x)), 1 = any (select x from (values (1), (2)) as v (x))
+----
+TRUE,TRUE
+
+feature E061-13
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2)
+
+query
+select a from t as o where exists (select 1 from t as i where i.a = o.a + 1)
+----
+1
+
+feature E061-14
+query
+select (1 = 1 and not 1 = 2) or null, null and false, null or true, (null and true) is null
+----
+TRUE,FALSE,TRUE,TRUE
+
+feature E071-01
+query
+select 1 union select 1 union distinct select 2 order by 1
+----
+1
+2
+
+query
+(select 1) union (select 2) order by 1
+----
+1
+2
+
+feature E071-02
+query
+select 1 union all select 1
+----
+1
+1
+
+query
+(select 1) union all (select 1)
+----
+1
+1
+
+feature E071-03
+query
+select 1 except select 2
+----
+1
+
+query
+select 1 except distinct select 1
+----
+
+feature E071-05
+query
+select 1 union select 1.5 union select cast(2 as smallint) order by 1
+----
+1
+1.5
+2
+
+feature E071-06
+query
+select x from (select 1 union select 2) as s (x) where x in (select 1 union select 2) order by x
+----
+1
+2
+
+feature E091-01
+query
+select avg(x) from (values (1), (2), (null)) as v (x)
+----
+1.5000000000000000
+
+feature E091-02
+query
+select count(x), count(*) from (values (1), (2), (null)) as v (x)
+----
+2,3
+
+feature E091-03
+query
+select max(x) from (values (1), (2), (null)) as v (x)
+----
+2
+
+feature E091-04
+query
+select min(x) from (values (1), (2), (null)) as v (x)
+----
+1
+
+feature E091-05
+query
+select sum(x), sum(y) from (values (1, 1.5), (2, 2.5), (null, null)) as v (x, y)
+----
+3,4.0
+
+query
+select sum(x) from (values (1)) as v (x) where false
+----
+NULL
+
+feature E091-06
+query
+select count(all x), sum(all x) from (values (1), (1)) as v (x)
+----
+2,2
+
+feature E091-07
+query
+select count(distinct x), sum(distinct x), avg(distinct x) from (values (1), (1), (2)) as v (x)
+----
+2,3,1.5000000000000000
+
+feature E101-01
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 2)
+
+statement ok
+insert into t (b, a) values (3, 4)
+
+statement ok
+insert into t select * from t
+
+query rowsort
+select a, b from t
+----
+1,2
+1,2
+4,3
+4,3
+
+feature E101-03
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 2), (5, 6)
+
+statement ok
+update t set a = a + 1, b = a where a = 1
+
+query rowsort
+select a, b from t
+----
+2,1
+5,6
+
+feature E101-04
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2)
+
+statement ok
+delete from t where a = 1
+
+query
+select a from t
+----
+2
+
+feature E121-02
+query
+select x from (values (1, 2), (2, 1)) as v (x, y) order by y
+----
+2
+1
+
+feature E121-03
+query
+select x from (values (1), (2)) as v (x) order by -x
+----
+2
+1
+
+feature E131
+query
+select null + 1, 'a' || null, coalesce(null, null), (null = null) is null
+----
+NULL,NULL,NULL,TRUE
+
+feature E141-01
+statement ok
+create table t (a int not null)
+
+statement error
+insert into t values (null)
+----
+23502
+
+feature E141-02
+statement ok
+create table t (a int not null unique)
+
+statement ok
+insert into t values (1)
+
+statement error
+insert into t values (1)
+----
+23505
+
+feature E141-03
+statement ok
+create table t (a int primary key)
+
+statement ok
+insert into t values (1)
+
+statement error
+insert into t values (1)
+----
+23505
+
+feature E141-04
+statement ok
+create table p (a int primary key)
+
+statement ok
+create table c (a int references p)
+
+statement error
+insert into c values (1)
+----
+23503
+
+statement ok
+insert into p values (1)
+
+statement ok
+insert into c values (1)
+
+statement error
+delete from p
+----
+23503
+
+statement error
+update p set a = 2
+----
+23503
+
+feature E141-06
+statement ok
+create table t (a int check (a > 0), b int, constraint ck check (b < a))
+
+statement ok
+insert into t values (5, 1)
+
+statement error
+insert into t values (1, 5)
+----
+23514
+
+statement error
+insert into t values (0, -1)
+----
+23514
+
+statement ok
+insert into t values (null, 1)
+
+feature E141-07
+statement ok
+create table t (a int default 7, b varchar(5) default 'x', c int)
+
+statement ok
+insert into t (c) values (1)
+
+query
+select a, b, c from t
+----
+7,'x',1
+
+feature E141-08
+statement ok
+create table t (a varchar(5) primary key)
+
+statement error
+insert into t values (null)
+----
+23502
+
+statement ok
+create table u (a int, b int, primary key (a, b))
+
+statement error
+insert into u values (1, null)
+----
+23502
+
+feature E141-10
+statement ok
+create table p (a int, b int, primary key (a, b))
+
+statement ok
+create table c (x int, y int, foreign key (y, x) references p (b, a))
+
+statement ok
+insert into p values (1, 2)
+
+statement ok
+insert into c values (1, 2)
+
+statement error
+insert into c values (2, 1)
+----
+23503
+
+feature E151-01
+statement ok
+create table t (a int)
+
+statement ok
+begin
+
+statement ok
+insert into t values (1)
+
+statement ok
+commit
+
+statement ok
+begin
+
+statement ok
+commit work
+
+query
+select count(*) from t
+----
+1
+
+feature E151-02
+statement ok
+create table t (a int)
+
+statement ok
+begin
+
+statement ok
+insert into t values (1)
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement ok
+rollback work
+
+query
+select count(*) from t
+----
+0
+
+# SET TRANSACTION sets the next transaction; in one it fails (25001). PostgreSQL takes it
+# only within the transaction, so these records' results are written by hand.
+feature E152-01
+skipif postgresql
+statement ok
+set transaction isolation level serializable
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+commit
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement error
+set transaction isolation level serializable
+----
+25001
+
+skipif postgresql
+statement ok
+rollback
+
+# The same, PostgreSQL taking it only within the transaction: by hand. A write in a
+# read-only transaction fails (25006).
+feature E152-02
+statement ok
+create table t (a int)
+
+skipif postgresql
+statement ok
+set transaction read only
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement error
+insert into t values (1)
+----
+25006
+
+skipif postgresql
+statement ok
+rollback
+
+skipif postgresql
+statement ok
+set transaction read write
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+insert into t values (1)
+
+skipif postgresql
+statement ok
+commit
+
+feature E161
+query
+select 1 -- a comment
+----
+1

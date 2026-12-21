@@ -1,0 +1,760 @@
+# The SQL standard's features (ISO/IEC 9075:2023, its conformance annex: Foundation,
+# SQL/MED, SQL/XML; the list of PostgreSQL's src/backend/catalog/sql_features.txt) and
+# flatql's status of each: yes, partial, no, host (a host language's: not for the Lua
+# API) or network (out of scope). spec/standard_spec.lua checks it against
+# spec/standard/*.test. Columns: id, name, status, note (tab-separated).
+B011	Embedded Ada	host	embedded SQL: flatql has no precompiler
+B012	Embedded C	host	embedded SQL: flatql has no precompiler
+B013	Embedded COBOL	host	embedded SQL: flatql has no precompiler
+B014	Embedded Fortran	host	embedded SQL: flatql has no precompiler
+B015	Embedded MUMPS	host	embedded SQL: flatql has no precompiler
+B016	Embedded Pascal	host	embedded SQL: flatql has no precompiler
+B017	Embedded PL/I	host	embedded SQL: flatql has no precompiler
+B021	Direct SQL	yes	
+B030	Enhanced dynamic SQL	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B031	Basic dynamic SQL	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B032	Extended dynamic SQL	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B033	Untyped SQL-invoked function arguments	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B034	Dynamic specification of cursor attributes	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B035	Non-extended descriptor names	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B036	Describe input statement	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
+B041	Extensions to embedded SQL exception declarations	host	embedded SQL exception declarations
+B051	Enhanced execution rights	no	no privileges
+B111	Module language Ada	host	module language
+B112	Module language C	host	module language
+B113	Module language COBOL	host	module language
+B114	Module language Fortran	host	module language
+B115	Module language MUMPS	host	module language
+B116	Module language Pascal	host	module language
+B117	Module language PL/I	host	module language
+B121	Routine language Ada	host	external routines in a host language
+B122	Routine language C	host	external routines in a host language
+B123	Routine language COBOL	host	external routines in a host language
+B124	Routine language Fortran	host	external routines in a host language
+B125	Routine language MUMPS	host	external routines in a host language
+B126	Routine language Pascal	host	external routines in a host language
+B127	Routine language PL/I	host	external routines in a host language
+B128	Routine language SQL	no	no SQL-invoked routines
+B200	Polymorphic table functions	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B201	More than one PTF generic table parameter	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B202	PTF copartitioning	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B203	More than one copartition specification	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B204	PRUNE WHEN EMPTY	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B205	Pass-through columns	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B206	PTF descriptor parameters	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B207	Cross products of partitionings	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B208	PTF component procedure interface	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B209	PTF extended names	no	no polymorphic table functions (extensions' table-valued functions are Lua)
+B211	Module language Ada: VARCHAR and NUMERIC support	host	module language
+B221	Routine language Ada: VARCHAR and NUMERIC support	host	external routines in a host language
+E011	Numeric data types	partial	see its subfeatures
+E011-01	INTEGER and SMALLINT data types	partial	the range of SMALLINT and INTEGER is not checked
+E011-02	REAL, DOUBLE PRECISION, and FLOAT data types	yes	
+E011-03	DECIMAL and NUMERIC data types	partial	DECIMAL and NUMERIC are binary floating point: no precision, scale or exact arithmetic
+E011-04	Arithmetic operators	yes	
+E011-05	Numeric comparison	yes	
+E011-06	Implicit casting among the numeric data types	yes	
+E021	Character data types	partial	see its subfeatures
+E021-01	CHARACTER data type	partial	CHARACTER(n) is not padded with spaces nor its length checked
+E021-02	CHARACTER VARYING data type	partial	the length of CHARACTER VARYING(n) is not checked (no SQLSTATE 22001)
+E021-03	Character literals	yes	
+E021-04	CHARACTER_LENGTH function	no	no CHARACTER_LENGTH or CHAR_LENGTH (length() is SQLite's)
+E021-05	OCTET_LENGTH function	yes	
+E021-06	SUBSTRING function	yes	
+E021-07	Character concatenation	yes	
+E021-08	UPPER and LOWER functions	partial	UPPER and LOWER map ASCII letters only
+E021-09	TRIM function	yes	
+E021-10	Implicit casting among the character string types	yes	
+E021-11	POSITION function	yes	
+E021-12	Character comparison	yes	
+E031	Identifiers	partial	see its subfeatures
+E031-01	Delimited identifiers	partial	delimited identifiers are not case-sensitive ("a" and "A" are one name)
+E031-02	Lower case identifiers	yes	
+E031-03	Trailing underscore	yes	
+E051	Basic query specification	yes	
+E051-01	SELECT DISTINCT	yes	
+E051-02	GROUP BY clause	yes	
+E051-04	GROUP BY can contain columns not in <select list>	yes	
+E051-05	Select list items can be renamed	yes	
+E051-06	HAVING clause	yes	
+E051-07	Qualified * in select list	yes	
+E051-08	Correlation names in the FROM clause	yes	
+E051-09	Rename columns in the FROM clause	yes	
+E061	Basic predicates and search conditions	partial	see its subfeatures
+E061-01	Comparison predicate	yes	
+E061-02	BETWEEN predicate	yes	
+E061-03	IN predicate with list of values	yes	
+E061-04	LIKE predicate	partial	LIKE ignores the case of ASCII letters (SQLite's): 'ABC' LIKE 'abc' is true
+E061-05	LIKE predicate ESCAPE clause	yes	
+E061-06	NULL predicate	yes	
+E061-07	Quantified comparison predicate	yes	
+E061-08	EXISTS predicate	yes	
+E061-09	Subqueries in comparison predicate	yes	
+E061-11	Subqueries in IN predicate	yes	
+E061-12	Subqueries in quantified comparison predicate	yes	
+E061-13	Correlated subqueries	yes	
+E061-14	Search condition	yes	
+E071	Basic query expressions	partial	see its subfeatures
+E071-01	UNION DISTINCT table operator	partial	a query in parentheses as an operand, (SELECT ...) UNION (SELECT ...), is a syntax error
+E071-02	UNION ALL table operator	partial	the same as E071-01
+E071-03	EXCEPT DISTINCT table operator	yes	
+E071-05	Columns combined via table operators need not have exactly the same data type	yes	
+E071-06	Table operators in subqueries	yes	
+E081	Basic Privileges	no	no GRANT or REVOKE
+E081-01	SELECT privilege	no	no privileges
+E081-02	DELETE privilege	no	no privileges
+E081-03	INSERT privilege at the table level	no	no privileges
+E081-04	UPDATE privilege at the table level	no	no privileges
+E081-05	UPDATE privilege at the column level	no	no privileges
+E081-06	REFERENCES privilege at the table level	no	no privileges
+E081-07	REFERENCES privilege at the column level	no	no privileges
+E081-08	WITH GRANT OPTION	no	no privileges
+E081-09	USAGE privilege	no	no privileges
+E081-10	EXECUTE privilege	no	no privileges
+E091	Set functions	yes	
+E091-01	AVG	yes	
+E091-02	COUNT	yes	
+E091-03	MAX	yes	
+E091-04	MIN	yes	
+E091-05	SUM	yes	
+E091-06	ALL quantifier	yes	
+E091-07	DISTINCT quantifier	yes	
+E101	Basic data manipulation	yes	
+E101-01	INSERT statement	yes	
+E101-03	Searched UPDATE statement	yes	
+E101-04	Searched DELETE statement	yes	
+E111	Single row SELECT statement	host	its targets are host parameters or SQL variables
+E121	Basic cursor support	no	no cursors
+E121-01	DECLARE CURSOR	no	no cursors
+E121-02	ORDER BY columns need not be in select list	yes	
+E121-03	Value expressions in ORDER BY clause	yes	
+E121-04	OPEN statement	no	no cursors
+E121-06	Positioned UPDATE statement	no	no cursors
+E121-07	Positioned DELETE statement	no	no cursors
+E121-08	CLOSE statement	no	no cursors
+E121-10	FETCH statement implicit NEXT	no	no cursors
+E121-17	WITH HOLD cursors	no	no cursors
+E131	Null value support (nulls in lieu of values)	yes	
+E141	Basic integrity constraints	yes	
+E141-01	NOT NULL constraints	yes	
+E141-02	UNIQUE constraints of NOT NULL columns	yes	
+E141-03	PRIMARY KEY constraints	yes	
+E141-04	Basic FOREIGN KEY constraint with the NO ACTION default for both referential delete action and referential update action	yes	
+E141-06	CHECK constraints	yes	
+E141-07	Column defaults	yes	
+E141-08	NOT NULL inferred on PRIMARY KEY	yes	
+E141-10	Names in a foreign key can be specified in any order	yes	
+E151	Transaction support	partial	see its subfeatures
+E151-01	COMMIT statement	partial	COMMIT WORK is a syntax error
+E151-02	ROLLBACK statement	partial	ROLLBACK WORK is a syntax error
+E152	Basic SET TRANSACTION statement	partial	see its subfeatures
+E152-01	SET TRANSACTION statement: ISOLATION LEVEL SERIALIZABLE clause	yes	
+E152-02	SET TRANSACTION statement: READ ONLY and READ WRITE clauses	no	SET TRANSACTION READ ONLY and READ WRITE are syntax errors
+E153	Updatable queries with subqueries	no	no updatable views
+E161	SQL comments using leading double minus	yes	
+E171	SQLSTATE support	no	no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception
+E182	Host language binding	host	the Lua API is no standard binding style (direct SQL: B021)
+F021	Basic information schema	no	no INFORMATION_SCHEMA (the flatql database has the metadata)
+F021-01	COLUMNS view	no	no INFORMATION_SCHEMA
+F021-02	TABLES view	no	no INFORMATION_SCHEMA
+F021-03	VIEWS view	no	no INFORMATION_SCHEMA
+F021-04	TABLE_CONSTRAINTS view	no	no INFORMATION_SCHEMA
+F021-05	REFERENTIAL_CONSTRAINTS view	no	no INFORMATION_SCHEMA
+F021-06	CHECK_CONSTRAINTS view	no	no INFORMATION_SCHEMA
+F031	Basic schema manipulation	partial	see its subfeatures
+F031-01	CREATE TABLE statement to create persistent base tables	yes	
+F031-02	CREATE VIEW statement	yes	
+F031-03	GRANT statement	no	no GRANT
+F031-04	ALTER TABLE statement: ADD COLUMN clause	yes	
+F031-13	DROP TABLE statement: RESTRICT clause	no	no DROP TABLE ... RESTRICT; a table a view uses is dropped
+F031-16	DROP VIEW statement: RESTRICT clause	no	no DROP VIEW ... RESTRICT
+F031-19	REVOKE statement: RESTRICT clause	no	no REVOKE
+F032	CASCADE drop behavior	no	no CASCADE drop behavior
+F033	ALTER TABLE statement: DROP COLUMN clause	partial	DROP COLUMN takes no RESTRICT or CASCADE
+F034	Extended REVOKE statement	no	no REVOKE
+F035	REVOKE with CASCADE	no	no REVOKE
+F036	REVOKE statement performed by non-owner	no	no REVOKE
+F037	REVOKE statement: GRANT OPTION FOR clause	no	no REVOKE
+F038	REVOKE of a WITH GRANT OPTION privilege	no	no REVOKE
+F041	Basic joined table	yes	
+F041-01	Inner join (but not necessarily the INNER keyword)	yes	
+F041-02	INNER keyword	yes	
+F041-03	LEFT OUTER JOIN	yes	
+F041-04	RIGHT OUTER JOIN	yes	
+F041-05	Outer joins can be nested	yes	
+F041-07	The inner table in a left or right outer join can also be used in an inner join	yes	
+F041-08	All comparison operators are supported (rather than just =)	yes	
+F051	Basic date and time	partial	see its subfeatures
+F051-01	DATE data type (including support of DATE literal)	yes	
+F051-02	TIME data type (including support of TIME literal) with fractional seconds precision of at least 0	partial	the precision of TIME(p) is not applied
+F051-03	TIMESTAMP data type (including support of TIMESTAMP literal) with fractional seconds precision of at least 0 and 6	partial	the precision of TIMESTAMP(p) is not applied
+F051-04	Comparison predicate on DATE, TIME, and TIMESTAMP data types	yes	
+F051-05	Explicit CAST between datetime types and character string types	yes	
+F051-06	CURRENT_DATE	partial	CURRENT_DATE is TEXT (SQLite's), not a DATE
+F051-07	LOCALTIME	no	no LOCALTIME
+F051-08	LOCALTIMESTAMP	no	no LOCALTIMESTAMP
+F052	Intervals and datetime arithmetic	partial	the literals 'Y-M' and 'D H:M:S' are read wrong (INTERVAL '1-2' YEAR TO MONTH is -1 mons); no leading precision (DAY(3)), no (a - b) DAY TO SECOND
+F053	OVERLAPS predicate	no	no OVERLAPS
+F054	TIMESTAMP in DATE type precedence list	yes	
+F081	UNION and EXCEPT in views	yes	
+F111	Isolation levels other than SERIALIZABLE	yes	
+F112	Isolation level READ UNCOMMITTED	yes	
+F113	Isolation level READ COMMITTED	yes	
+F114	Isolation level REPEATABLE READ	yes	
+F120	Get diagnostics statement	no	no GET DIAGNOSTICS
+F121	Basic diagnostics management	no	no GET DIAGNOSTICS
+F122	Enhanced diagnostics management	no	no GET DIAGNOSTICS
+F123	All diagnostics	no	no GET DIAGNOSTICS
+F124	SET TRANSACTION statement: DIAGNOSTICS SIZE clause	no	no GET DIAGNOSTICS
+F131	Grouped operations	yes	
+F131-01	WHERE, GROUP BY, and HAVING clauses supported in queries with grouped views	yes	
+F131-02	Multiple tables supported in queries with grouped views	yes	
+F131-03	Set functions supported in queries with grouped views	yes	
+F131-04	Subqueries with GROUP BY and HAVING clauses and grouped views	yes	
+F131-05	Single row SELECT with GROUP BY and HAVING clauses and grouped views	yes	
+F171	Multiple schemas per user	partial	no schemas; attached databases qualify names as schemas would
+F181	Multiple module support	host	modules
+F191	Referential delete actions	yes	
+F200	TRUNCATE TABLE statement	yes	
+F201	CAST function	partial	an invalid cast gives a value, not an exception (CAST('abc' AS INTEGER) is 0)
+F202	TRUNCATE TABLE: identity column restart option	yes	
+F221	Explicit defaults	no	DEFAULT in VALUES and in SET is a syntax error
+F222	INSERT statement: DEFAULT VALUES clause	yes	
+F231	Privilege tables	no	no privilege tables
+F251	Domain support	yes	
+F261	CASE expression	yes	
+F261-01	Simple CASE	yes	
+F261-02	Searched CASE	yes	
+F261-03	NULLIF	yes	
+F261-04	COALESCE	yes	
+F262	Extended CASE expression	no	no WHEN < 3 in a simple CASE
+F263	Comma-separated predicates in simple CASE expression	no	no WHEN 1, 2 in a simple CASE
+F271	Compound character literals	no	'abc' 'def' is read as a value and its alias, not one literal
+F281	LIKE enhancements	yes	
+F291	UNIQUE predicate	no	no UNIQUE predicate
+F292	UNIQUE null treatment	no	no NULLS NOT DISTINCT
+F301	CORRESPONDING in query expressions	no	no CORRESPONDING
+F302	INTERSECT table operator	yes	
+F303	INTERSECT DISTINCT table operator	yes	
+F304	EXCEPT ALL table operator	yes	
+F305	INTERSECT ALL table operator	yes	
+F311	Schema definition statement	partial	see its subfeatures
+F311-01	CREATE SCHEMA	no	no CREATE SCHEMA
+F311-02	CREATE TABLE for persistent base tables	yes	
+F311-03	CREATE VIEW	yes	
+F311-04	CREATE VIEW: WITH CHECK OPTION	no	no WITH CHECK OPTION
+F311-05	GRANT statement	no	no GRANT
+F312	MERGE statement	yes	
+F313	Enhanced MERGE statement	yes	
+F314	MERGE statement with DELETE branch	yes	
+F321	User authorization	no	no CURRENT_USER, SESSION_USER or SYSTEM_USER
+F341	Usage tables	no	no usage tables
+F361	Subprogram support	host	modules
+F381	Extended schema manipulation	partial	no DROP SCHEMA, no ADD of PRIMARY KEY, UNIQUE or FOREIGN KEY, no drop behavior
+F382	Alter column data type	yes	
+F383	Set column not null clause	yes	
+F384	Drop identity property clause	yes	
+F385	Drop column generation expression clause	no	no DROP EXPRESSION
+F386	Set identity column generation clause	yes	
+F387	ALTER TABLE statement: ALTER COLUMN clause	yes	
+F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	partial	ADD CONSTRAINT takes CHECK only
+F391	Long identifiers	yes	
+F392	Unicode escapes in identifiers	no	no U&"..." identifiers
+F393	Unicode escapes in literals	no	no U&'...' literals or UESCAPE
+F394	Optional normal form specification	no	no NORMALIZE
+F401	Extended joined table	yes	
+F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets
+F403	Partitioned join tables	no	no partitioned joins
+F404	Range variable for common column names	no	no JOIN ... USING (x) AS j
+F405	NATURAL JOIN	yes	
+F406	FULL OUTER JOIN	yes	
+F407	CROSS JOIN	yes	
+F411	Time zone specification	partial	fixed offsets only, the value kept in UTC (not its offset); no TIME WITH TIME ZONE, no SET TIME ZONE
+F421	National character	partial	NCHAR and the others are type names (as E021); no N'...' literals
+F431	Read-only scrollable cursors	no	no cursors
+F432	FETCH with explicit NEXT	no	no cursors
+F433	FETCH FIRST	no	no cursors
+F434	FETCH LAST	no	no cursors
+F435	FETCH PRIOR	no	no cursors
+F436	FETCH ABSOLUTE	no	no cursors
+F437	FETCH RELATIVE	no	no cursors
+F438	Scrollable cursors	no	no cursors
+F441	Extended set function support	yes	
+F442	Mixed column references in set functions	yes	
+F451	Character set definition	no	no character set definition
+F461	Named character sets	no	no CHARACTER SET clause or _charset'...' literals
+F471	Scalar subquery values	yes	
+F481	Expanded NULL predicate	no	a row value IS NULL fails (row value misused)
+F491	Constraint management	yes	
+F492	Optional table constraint enforcement	no	no NOT ENFORCED
+F501	Features and conformance views	no	no conformance views
+F501-01	SQL_FEATURES view	no	no SQL_FEATURES view
+F501-02	SQL_SIZING view	no	no SQL_SIZING view
+F502	Enhanced documentation tables	no	no documentation tables
+F521	Assertions	no	no assertions
+F531	Temporary tables	partial	CREATE TEMP TABLE only (SQLite's); no GLOBAL or LOCAL, ON COMMIT, DECLARE LOCAL TEMPORARY TABLE
+F555	Enhanced seconds precision	partial	a precision is not applied; microseconds at most
+F561	Full value expressions	yes	
+F571	Truth value tests	partial	no IS UNKNOWN
+F591	Derived tables	yes	
+F611	Indicator data types	host	indicator parameters
+F641	Row and table constructors	partial	no ROW(...) constructor
+F651	Catalog name qualifiers	no	no catalog names
+F661	Simple tables	partial	no TABLE t
+F671	Subqueries in CHECK constraints	no	no subqueries in CHECK
+F672	Retrospective CHECK constraints	yes	
+F673	Reads SQL-data routine invocations in CHECK constraints	no	no SQL-invoked routines
+F690	Collation support	partial	BINARY, NOCASE, RTRIM and extensions' collations; no UCS_BASIC or UNICODE, no CREATE COLLATION
+F692	Extended collation support	partial	collations on columns and domains, by flatql's names (BINARY, NOCASE, RTRIM); no UCS_BASIC
+F693	SQL-session and client module collations	no	no SET COLLATION
+F695	Translation support	no	no translations
+F696	Additional translation documentation	no	no translations
+F701	Referential update actions	yes	
+F711	ALTER domain	yes	
+F721	Deferrable constraints	partial	foreign keys only: UNIQUE ... DEFERRABLE is checked at once, CHECK ... DEFERRABLE a syntax error; no SET CONSTRAINTS
+F731	INSERT column privileges	no	no privileges
+F741	Referential MATCH types	no	MATCH FULL and PARTIAL are taken and not applied
+F751	View CHECK enhancements	no	no CHECK OPTION
+F761	Session management	partial	SET SESSION CHARACTERISTICS sets the isolation level only; no SET SCHEMA, CATALOG, NAMES, TIME ZONE
+F762	CURRENT_CATALOG	no	no CURRENT_CATALOG
+F763	CURRENT_SCHEMA	no	no CURRENT_SCHEMA
+F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)
+F781	Self-referencing operations	yes	
+F791	Insensitive cursors	no	no cursors
+F801	Full set function	yes	
+F812	Basic flagging	no	no flagging
+F813	Extended flagging	no	no flagging
+F821	Local table references	no	no module-local tables
+F831	Full cursor update	no	no cursors
+F832	Updatable scrollable cursors	no	no cursors
+F833	Updatable ordered cursors	no	no cursors
+F841	LIKE_REGEX predicate	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F842	OCCURRENCES_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F843	POSITION_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F844	SUBSTRING_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F845	TRANSLATE_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F846	Octet support in regular expression operators	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F847	Non-constant regular expressions	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F850	Top-level ORDER BY in query expression	yes	
+F851	ORDER BY in subqueries	yes	
+F852	Top-level ORDER BY in views	yes	
+F855	Nested ORDER BY in query expression	no	no query in parentheses as an operand
+F856	Nested FETCH FIRST in query expression	no	no query in parentheses as an operand
+F857	Top-level FETCH FIRST in query expression	yes	
+F858	FETCH FIRST in subqueries	yes	
+F859	Top-level FETCH FIRST in views	yes	
+F860	Dynamic FETCH FIRST row count	yes	
+F861	Top-level OFFSET in query expression	yes	
+F862	OFFSET in subqueries	yes	
+F863	Nested OFFSET in query expression	no	no query in parentheses as an operand
+F864	Top-level OFFSET in views	yes	
+F865	Dynamic offset row count in OFFSET	yes	
+F866	FETCH FIRST clause: PERCENT option	no	no FETCH ... PERCENT
+F867	FETCH FIRST clause: WITH TIES option	yes	
+F868	ORDER BY in grouped table	yes	
+F869	SQL implementation info population	no	no SQL_IMPLEMENTATION_INFO
+R010	Row pattern recognition: FROM clause	no	no row pattern recognition
+R020	Row pattern recognition: WINDOW clause	no	no row pattern recognition
+R030	Row pattern recognition: full aggregate support	no	no row pattern recognition
+S011	Distinct data types	no	no distinct types (domains are the closest)
+S011-01	USER_DEFINED_TYPES view	no	no USER_DEFINED_TYPES view
+S023	Basic structured types	no	no structured types
+S024	Enhanced structured types	no	no structured types
+S025	Final structured types	no	no structured types
+S026	Self-referencing structured types	no	no structured types
+S027	Create method by specific method name	no	no structured types
+S028	Permutable UDT options list	no	no structured types
+S041	Basic reference types	no	no reference types
+S043	Enhanced reference types	no	no reference types
+S051	Create table of type	no	no typed tables
+S071	SQL paths in function and type name resolution	no	no SQL paths
+S081	Subtables	no	no subtables
+S090	Minimal array support	no	no arrays
+S091	Basic array support	no	no arrays
+S092	Arrays of user-defined types	no	no arrays
+S093	Arrays of distinct types	no	no arrays
+S094	Arrays of reference types	no	no arrays
+S095	Array constructors by query	no	no arrays
+S096	Optional array bounds	no	no arrays
+S097	Array element assignment	no	no arrays
+S098	ARRAY_AGG	no	no arrays
+S099	Array expressions	no	no arrays
+S111	ONLY in query expressions	no	no ONLY
+S151	Type predicate	no	no type predicate
+S161	Subtype treatment	no	no subtypes
+S162	Subtype treatment for references	no	no subtypes
+S201	SQL-invoked routines on arrays	no	no arrays
+S202	SQL-invoked routines on multisets	no	no arrays
+S203	Array parameters	no	no arrays
+S204	Array as result type of functions	no	no arrays
+S211	User-defined cast functions	no	no CREATE CAST (an extension's data type has casts in Lua)
+S231	Structured type locators	host	locators
+S232	Array locators	host	locators
+S233	Multiset locators	host	locators
+S241	Transform functions	no	no transforms
+S242	Alter transform statement	no	no transforms
+S251	User-defined orderings	no	no user-defined orderings
+S261	Specific type method	no	no methods
+S271	Basic multiset support	no	no multisets
+S272	Multisets of user-defined types	no	no multisets
+S274	Multisets of reference types	no	no multisets
+S275	Advanced multiset support	no	no multisets
+S281	Nested collection types	no	no collection types
+S291	Unique constraint on entire row	no	no UNIQUE (VALUE)
+S301	Enhanced UNNEST	no	no arrays
+S401	Distinct types based on array types	no	no arrays or multisets
+S402	Distinct types based on multiset types	no	no arrays or multisets
+S403	ARRAY_MAX_CARDINALITY	no	no arrays or multisets
+S404	TRIM_ARRAY	no	no arrays or multisets
+T011	Timestamp in Information Schema	no	no INFORMATION_SCHEMA
+T021	BINARY and VARBINARY data types	no	BINARY and VARBINARY have NUMERIC affinity: a BINARY(2) column refuses a binary string
+T022	Advanced support for BINARY and VARBINARY data types	no	no BINARY or VARBINARY
+T023	Compound binary literals	no	no compound binary literals
+T024	Spaces in binary literals	no	no spaces in binary literals
+T031	BOOLEAN data type	partial	BOOLEAN, TRUE and FALSE; no UNKNOWN literal, no EVERY, SOME or ANY aggregates
+T039	CLOB locator: non-holdable	host	locators
+T040	Concatenation of CLOBs	yes	
+T041	Basic LOB data type support	partial	no K, M, G length multipliers; a BINARY LARGE OBJECT column refuses a binary string
+T042	Extended LOB data type support	partial	binary strings compare and aggregate; see T041
+T043	Multiplier T	no	no length multiplier T
+T044	Multiplier P	no	no length multiplier P
+T045	BLOB data type	partial	BLOB is a type; BINARY LARGE OBJECT is not
+T046	CLOB data type	yes	
+T047	POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs	partial	no TRIM of binary strings
+T048	Concatenation of BLOBs	no	binary || binary gives TEXT
+T049	BLOB locator: non-holdable	host	locators
+T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	partial	no CHAR_LENGTH; UPPER and LOWER map ASCII only
+T051	Row types	no	no row types
+T053	Explicit aliases for all-fields reference	no	no aliases for an all-fields reference
+T054	GREATEST and LEAST	no	no GREATEST or LEAST (max and min of several arguments are SQLite's)
+T055	String padding functions	no	no LPAD or RPAD
+T056	Multi-character TRIM functions	partial	LTRIM and RTRIM of two arguments; no BTRIM
+T061	UCS support	partial	text is UTF-8; UPPER and LOWER map ASCII only, no NORMALIZE
+T062	Character length units	no	no length units
+T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on purpose)
+T076	DECFLOAT data type	no	no DECFLOAT (the name is taken: binary floating point)
+T081	Optional string types maximum length	yes	
+T101	Enhanced nullability determination	no	no nullability determination
+T111	Updatable joins, unions, and columns	no	no updatable views
+T121	WITH (excluding RECURSIVE) in query expression	yes	
+T122	WITH (excluding RECURSIVE) in subquery	yes	
+T131	Recursive query	yes	
+T132	Recursive query in subquery	yes	
+T133	Enhanced cycle mark values	no	no CYCLE or SEARCH clause
+T141	SIMILAR predicate	yes	
+T151	DISTINCT predicate	yes	
+T152	DISTINCT predicate with negation	yes	
+T171	LIKE clause in table definition	no	CREATE TABLE b (LIKE a) makes a column named LIKE of type a
+T172	AS subquery clause in table definition	partial	no WITH [NO] DATA, no query in parentheses
+T173	Extended LIKE clause in table definition	no	no LIKE clause
+T174	Identity columns	yes	
+T175	Generated columns	yes	
+T176	Sequence generator support	partial	no NEXT VALUE FOR (nextval() is PostgreSQL's)
+T177	Sequence generator support: simple restart option	yes	
+T178	Identity columns: simple restart option	yes	
+T180	System-versioned tables	no	no system-versioned tables
+T181	Application-time period tables	no	no application-time period tables
+T191	Referential action RESTRICT	yes	
+T200	Trigger DDL	partial	SQLite's syntax only (a BEGIN ... END body); no single statement or BEGIN ATOMIC body
+T201	Comparable data types for referential constraints	yes	
+T211	Basic trigger capability	partial	row triggers (NEW and OLD implied); no REFERENCING, no FOR EACH STATEMENT; run in reverse order of creation
+T212	Enhanced trigger capability	no	no statement triggers or transition tables
+T213	INSTEAD OF triggers	partial	SQLite's syntax only (T200, T211)
+T214	BEFORE triggers	partial	SQLite's syntax only (T200, T211)
+T215	AFTER triggers	partial	SQLite's syntax only (T200, T211)
+T216	Ability to require true search condition before trigger is invoked	partial	SQLite's syntax only (T200, T211)
+T217	TRIGGER privilege	no	no privileges
+T218	Multiple triggers for the same event executed in the order created	no	triggers run in reverse order of creation (SQLite's)
+T231	Sensitive cursors	no	no cursors
+T241	START TRANSACTION statement	no	no START TRANSACTION
+T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION
+T261	Chained transactions	no	no AND [NO] CHAIN
+T262	Multiple server transactions	network	transactions across servers
+T271	Savepoints	yes	
+T272	Enhanced savepoint management	no	no savepoint levels
+T281	SELECT privilege with column granularity	no	no privileges
+T285	Enhanced derived column names	yes	
+T301	Functional dependencies	yes	
+T312	OVERLAY function	yes	
+T321	Basic SQL-invoked routines	no	no SQL-invoked routines (CREATE FUNCTION, CREATE PROCEDURE, CALL)
+T321-01	User-defined functions with no overloading	no	no SQL-invoked routines
+T321-02	User-defined stored procedures with no overloading	no	no SQL-invoked routines
+T321-03	Function invocation	no	no SQL-invoked routines
+T321-04	CALL statement	no	no SQL-invoked routines
+T321-05	RETURN statement	no	no SQL-invoked routines
+T321-06	ROUTINES view	no	no SQL-invoked routines
+T321-07	PARAMETERS view	no	no SQL-invoked routines
+T322	Declared data type attributes	no	no SQL-invoked routines
+T323	Explicit security for external routines	no	no external routines
+T324	Explicit security for SQL routines	no	no SQL-invoked routines
+T325	Qualified SQL parameter references	no	no SQL-invoked routines
+T326	Table functions	no	no table functions in SQL (extensions' are Lua)
+T331	Basic roles	no	no roles
+T332	Extended roles	no	no roles
+T341	Overloading of SQL-invoked functions and SQL-invoked procedures	no	no SQL-invoked routines
+T351	Bracketed comments	partial	bracketed comments do not nest
+T431	Extended grouping capabilities	yes	
+T432	Nested and concatenated GROUPING SETS	yes	
+T433	Multi-argument GROUPING function	yes	
+T434	GROUP BY DISTINCT	yes	
+T441	ABS and MOD functions	yes	
+T461	Symmetric BETWEEN predicate	no	no BETWEEN SYMMETRIC
+T471	Result sets return value	no	no SQL-invoked routines
+T472	DESCRIBE CURSOR	no	no cursors
+T491	LATERAL derived table	yes	
+T495	Combined data change and retrieval	no	no FINAL TABLE or NEW TABLE (RETURNING is a dialect's)
+T501	Enhanced EXISTS predicate	yes	
+T502	Period predicates	no	no periods
+T511	Transaction counts	no	no transaction counts
+T521	Named arguments in CALL statement	no	no SQL-invoked routines
+T522	Default values for IN parameters of SQL-invoked procedures	no	no SQL-invoked routines
+T523	Default values for INOUT parameters of SQL-invoked procedures	no	no SQL-invoked routines
+T524	Named arguments in routine invocations other than a CALL statement	no	no SQL-invoked routines
+T525	Default values for parameters of SQL-invoked functions	no	no SQL-invoked routines
+T551	Optional key words for default syntax	yes	
+T561	Holdable locators	host	locators
+T571	Array-returning external SQL-invoked functions	no	no external routines
+T572	Multiset-returning external SQL-invoked functions	no	no external routines
+T581	Regular expression substring function	no	no SUBSTRING ... SIMILAR
+T591	UNIQUE constraints of possibly null columns	yes	
+T601	Local cursor references	no	no cursors
+T611	Elementary OLAP operations	yes	
+T612	Advanced OLAP operations	yes	
+T613	Sampling	no	no TABLESAMPLE
+T614	NTILE function	yes	
+T615	LEAD and LAG functions	yes	
+T616	Null treatment option for LEAD and LAG functions	no	no IGNORE NULLS or RESPECT NULLS
+T617	FIRST_VALUE and LAST_VALUE functions	yes	
+T618	NTH_VALUE function	partial	no FROM FIRST or FROM LAST, no IGNORE NULLS
+T619	Nested window functions	no	no nested window functions
+T620	WINDOW clause: GROUPS option	yes	
+T621	Enhanced numeric functions	partial	no WIDTH_BUCKET; an invalid argument (SQRT(-1)) gives NULL, not an exception
+T622	Trigonometric functions	yes	
+T623	General logarithm functions	yes	
+T624	Common logarithm functions	yes	
+T625	LISTAGG	no	no LISTAGG
+T626	ANY_VALUE	no	no ANY_VALUE
+T627	Window framed COUNT DISTINCT	no	no COUNT(DISTINCT ...) as a window function
+T631	IN predicate with one list element	yes	
+T641	Multiple column assignment	yes	
+T651	SQL-schema statements in SQL routines	no	no SQL-invoked routines
+T652	SQL-dynamic statements in SQL routines	no	no SQL-invoked routines
+T653	SQL-schema statements in external routines	no	no SQL-invoked routines
+T654	SQL-dynamic statements in external routines	no	no SQL-invoked routines
+T655	Cyclically dependent routines	no	no SQL-invoked routines
+T661	Non-decimal integer literals	partial	0x only; no 0o or 0b
+T662	Underscores in numeric literals	partial	not after the prefix of a hexadecimal literal (0x_FF)
+T670	Schema and data statement mixing	yes	
+T801	JSON data type	yes	
+T802	Enhanced JSON data type	partial	the length of JSON(n) is not applied
+T803	String-based JSON	no	no SQL/JSON functions (T821) over character strings; json_* are SQLite's
+T811	Basic SQL/JSON constructor functions	partial	SQLite's json_object and json_array calls only; no KEY ... VALUE, no ON NULL
+T812	SQL/JSON: JSON_OBJECTAGG	no	no JSON_OBJECTAGG (json_group_object is SQLite's)
+T813	SQL/JSON: JSON_ARRAYAGG with ORDER BY	no	no JSON_ARRAYAGG (json_group_array is SQLite's)
+T814	Colon in JSON_OBJECT or JSON_OBJECTAGG	no	no colon in JSON_OBJECT
+T821	Basic SQL/JSON query operators	no	no JSON_VALUE, JSON_QUERY, JSON_EXISTS, JSON_TABLE or IS JSON
+T822	SQL/JSON: IS JSON WITH UNIQUE KEYS predicate	no	no SQL/JSON query functions
+T823	SQL/JSON: PASSING clause	no	no SQL/JSON query functions
+T824	JSON_TABLE: specific PLAN clause	no	no SQL/JSON query functions
+T825	SQL/JSON: ON EMPTY and ON ERROR clauses	no	no SQL/JSON query functions
+T826	General value expression in ON ERROR or ON EMPTY clauses	no	no SQL/JSON query functions
+T827	JSON_TABLE: sibling NESTED COLUMNS clauses	no	no SQL/JSON query functions
+T828	JSON_QUERY	no	no SQL/JSON query functions
+T829	JSON_QUERY: array wrapper options	no	no SQL/JSON query functions
+T830	Enforcing unique keys in SQL/JSON constructor functions	no	no SQL/JSON query functions
+T831	SQL/JSON path language: strict mode	no	no SQL/JSON query functions
+T832	SQL/JSON path language: item method	no	no SQL/JSON query functions
+T833	SQL/JSON path language: multiple subscripts	no	no SQL/JSON query functions
+T834	SQL/JSON path language: wildcard member accessor	no	no SQL/JSON query functions
+T835	SQL/JSON path language: filter expressions	no	no SQL/JSON query functions
+T836	SQL/JSON path language: starts with predicate	no	no SQL/JSON query functions
+T837	SQL/JSON path language: regex_like predicate	no	no SQL/JSON query functions
+T838	JSON_TABLE: PLAN DEFAULT clause	no	no SQL/JSON query functions
+T839	Formatted cast of datetimes to/from character strings	no	no CAST ... FORMAT (CAST(x AS DATE FORMAT '...') reads DATE FORMAT '...' as a type name)
+T840	Hex integer literals in SQL/JSON path language	no	no SQL/JSON path language
+T851	SQL/JSON: optional keywords for default syntax	no	no SQL/JSON query functions
+T860	SQL/JSON simplified accessor: column reference only	no	no simplified accessor (j.a.b)
+T861	SQL/JSON simplified accessor: case-sensitive JSON member accessor	no	no simplified accessor (j.a.b)
+T862	SQL/JSON simplified accessor: wildcard member accessor	no	no simplified accessor (j.a.b)
+T863	SQL/JSON simplified accessor: single-quoted string literal as member accessor	no	no simplified accessor (j.a.b)
+T864	SQL/JSON simplified accessor	no	no simplified accessor (j.a.b)
+T865	SQL/JSON item method: bigint()	no	no SQL/JSON path language
+T866	SQL/JSON item method: boolean()	no	no SQL/JSON path language
+T867	SQL/JSON item method: date()	no	no SQL/JSON path language
+T868	SQL/JSON item method: decimal()	no	no SQL/JSON path language
+T869	SQL/JSON item method: decimal() with precision and scale	no	no SQL/JSON path language
+T870	SQL/JSON item method: integer()	no	no SQL/JSON path language
+T871	SQL/JSON item method: number()	no	no SQL/JSON path language
+T872	SQL/JSON item method: string()	no	no SQL/JSON path language
+T873	SQL/JSON item method: time()	no	no SQL/JSON path language
+T874	SQL/JSON item method: time_tz()	no	no SQL/JSON path language
+T875	SQL/JSON item method: time precision	no	no SQL/JSON path language
+T876	SQL/JSON item method: timestamp()	no	no SQL/JSON path language
+T877	SQL/JSON item method: timestamp_tz()	no	no SQL/JSON path language
+T878	SQL/JSON item method: timestamp precision	no	no SQL/JSON path language
+T879	JSON in equality operations	yes	
+T880	JSON in grouping operations	yes	
+T881	JSON in ordering operations	yes	
+T882	JSON in multiset element grouping operations	no	no multisets
+M001	Datalinks	no	no DATALINK (the name is taken as a type name)
+M002	Datalinks via SQL/CLI	host	host language
+M003	Datalinks via Embedded SQL	host	host language
+M004	Foreign data support	yes	
+M005	Foreign schema support	yes	
+M006	GetSQLString routine	no	wrappers have flatql's Lua interface, not the standard's routines
+M007	TransmitRequest	no	wrappers have flatql's Lua interface, not the standard's routines
+M009	GetOpts and GetStatistics routines	no	wrappers have flatql's Lua interface, not the standard's routines
+M010	Foreign-data wrapper support	yes	
+M011	Datalinks via Ada	host	host language
+M012	Datalinks via C	host	host language
+M013	Datalinks via COBOL	host	host language
+M014	Datalinks via Fortran	host	host language
+M015	Datalinks via M	host	host language
+M016	Datalinks via Pascal	host	host language
+M017	Datalinks via PL/I	host	host language
+M018	Foreign-data wrapper interface routines in Ada	host	host language
+M019	Foreign-data wrapper interface routines in C	host	host language
+M020	Foreign-data wrapper interface routines in COBOL	host	host language
+M021	Foreign-data wrapper interface routines in Fortran	host	host language
+M022	Foreign-data wrapper interface routines in MUMPS	host	host language
+M023	Foreign-data wrapper interface routines in Pascal	host	host language
+M024	Foreign-data wrapper interface routines in PL/I	host	host language
+M030	SQL-server foreign data support	partial	flatql_fdw has another flatql database as its server; no SQL sent to it
+M031	Foreign-data wrapper general routines	no	wrappers have flatql's Lua interface, not the standard's routines
+X010	XML type	no	no SQL/XML
+X011	Arrays of XML type	no	no SQL/XML
+X012	Multisets of XML type	no	no SQL/XML
+X013	Distinct types of XML type	no	no SQL/XML
+X014	Attributes of XML type	no	no SQL/XML
+X015	Fields of XML type	no	no SQL/XML
+X016	Persistent XML values	no	no SQL/XML
+X020	XMLConcat	no	no SQL/XML
+X025	XMLCast	no	no SQL/XML
+X030	XMLDocument	no	no SQL/XML
+X031	XMLElement	no	no SQL/XML
+X032	XMLForest	no	no SQL/XML
+X034	XMLAgg	no	no SQL/XML
+X035	XMLAgg: ORDER BY option	no	no SQL/XML
+X036	XMLComment	no	no SQL/XML
+X037	XMLPI	no	no SQL/XML
+X038	XMLText	no	no SQL/XML
+X040	Basic table mapping	no	no SQL/XML
+X041	Basic table mapping: null absent	no	no SQL/XML
+X042	Basic table mapping: null as nil	no	no SQL/XML
+X043	Basic table mapping: table as forest	no	no SQL/XML
+X044	Basic table mapping: table as element	no	no SQL/XML
+X045	Basic table mapping: with target namespace	no	no SQL/XML
+X046	Basic table mapping: data mapping	no	no SQL/XML
+X047	Basic table mapping: metadata mapping	no	no SQL/XML
+X048	Basic table mapping: base64 encoding of binary strings	no	no SQL/XML
+X049	Basic table mapping: hex encoding of binary strings	no	no SQL/XML
+X050	Advanced table mapping	no	no SQL/XML
+X051	Advanced table mapping: null absent	no	no SQL/XML
+X052	Advanced table mapping: null as nil	no	no SQL/XML
+X053	Advanced table mapping: table as forest	no	no SQL/XML
+X054	Advanced table mapping: table as element	no	no SQL/XML
+X055	Advanced table mapping: with target namespace	no	no SQL/XML
+X056	Advanced table mapping: data mapping	no	no SQL/XML
+X057	Advanced table mapping: metadata mapping	no	no SQL/XML
+X058	Advanced table mapping: base64 encoding of binary strings	no	no SQL/XML
+X059	Advanced table mapping: hex encoding of binary strings	no	no SQL/XML
+X060	XMLParse: character string input and CONTENT option	no	no SQL/XML
+X061	XMLParse: character string input and DOCUMENT option	no	no SQL/XML
+X065	XMLParse: binary string input and CONTENT option	no	no SQL/XML
+X066	XMLParse: binary string input and DOCUMENT option	no	no SQL/XML
+X068	XMLSerialize: BOM	no	no SQL/XML
+X069	XMLSerialize: INDENT	no	no SQL/XML
+X070	XMLSerialize: character string serialization and CONTENT option	no	no SQL/XML
+X071	XMLSerialize: character string serialization and DOCUMENT option	no	no SQL/XML
+X072	XMLSerialize: character string serialization	no	no SQL/XML
+X073	XMLSerialize: binary string serialization and CONTENT option	no	no SQL/XML
+X074	XMLSerialize: binary string serialization and DOCUMENT option	no	no SQL/XML
+X075	XMLSerialize: binary string serialization	no	no SQL/XML
+X076	XMLSerialize: VERSION	no	no SQL/XML
+X077	XMLSerialize: explicit ENCODING option	no	no SQL/XML
+X078	XMLSerialize: explicit XML declaration	no	no SQL/XML
+X080	Namespaces in XML publishing	no	no SQL/XML
+X081	Query-level XML namespace declarations	no	no SQL/XML
+X082	XML namespace declarations in DML	no	no SQL/XML
+X083	XML namespace declarations in DDL	no	no SQL/XML
+X084	XML namespace declarations in compound statements	no	no SQL/XML
+X085	Predefined namespace prefixes	no	no SQL/XML
+X086	XML namespace declarations in XMLTable	no	no SQL/XML
+X090	XML document predicate	no	no SQL/XML
+X091	XML content predicate	no	no SQL/XML
+X096	XMLExists	no	no SQL/XML
+X100	Host language support for XML: CONTENT option	no	no SQL/XML
+X101	Host language support for XML: DOCUMENT option	no	no SQL/XML
+X110	Host language support for XML: VARCHAR mapping	no	no SQL/XML
+X111	Host language support for XML: CLOB mapping	no	no SQL/XML
+X112	Host language support for XML: BLOB mapping	no	no SQL/XML
+X113	Host language support for XML: STRIP WHITESPACE option	no	no SQL/XML
+X114	Host language support for XML: PRESERVE WHITESPACE option	no	no SQL/XML
+X120	XML parameters in SQL routines	no	no SQL/XML
+X121	XML parameters in external routines	no	no SQL/XML
+X131	Query-level XMLBINARY clause	no	no SQL/XML
+X132	XMLBINARY clause in DML	no	no SQL/XML
+X133	XMLBINARY clause in DDL	no	no SQL/XML
+X134	XMLBINARY clause in compound statements	no	no SQL/XML
+X135	XMLBINARY clause in subqueries	no	no SQL/XML
+X141	IS VALID predicate: data-driven case	no	no SQL/XML
+X142	IS VALID predicate: ACCORDING TO clause	no	no SQL/XML
+X143	IS VALID predicate: ELEMENT clause	no	no SQL/XML
+X144	IS VALID predicate: schema location	no	no SQL/XML
+X145	IS VALID predicate outside check constraints	no	no SQL/XML
+X151	IS VALID predicate: with DOCUMENT option	no	no SQL/XML
+X152	IS VALID predicate: with CONTENT option	no	no SQL/XML
+X153	IS VALID predicate: with SEQUENCE option	no	no SQL/XML
+X155	IS VALID predicate: NAMESPACE without ELEMENT clause	no	no SQL/XML
+X157	IS VALID predicate: NO NAMESPACE with ELEMENT clause	no	no SQL/XML
+X160	Basic Information Schema for registered XML schemas	no	no SQL/XML
+X161	Advanced Information Schema for registered XML schemas	no	no SQL/XML
+X170	XML null handling options	no	no SQL/XML
+X171	NIL ON NO CONTENT option	no	no SQL/XML
+X181	XML(DOCUMENT(UNTYPED)) type	no	no SQL/XML
+X182	XML(DOCUMENT(ANY)) type	no	no SQL/XML
+X190	XML(SEQUENCE) type	no	no SQL/XML
+X191	XML(DOCUMENT(XMLSCHEMA)) type	no	no SQL/XML
+X192	XML(CONTENT(XMLSCHEMA)) type	no	no SQL/XML
+X200	XMLQuery	no	no SQL/XML
+X201	XMLQuery: RETURNING CONTENT	no	no SQL/XML
+X202	XMLQuery: RETURNING SEQUENCE	no	no SQL/XML
+X203	XMLQuery: passing a context item	no	no SQL/XML
+X204	XMLQuery: initializing an XQuery variable	no	no SQL/XML
+X205	XMLQuery: EMPTY ON EMPTY option	no	no SQL/XML
+X206	XMLQuery: NULL ON EMPTY option	no	no SQL/XML
+X211	XML 1.1 support	no	no SQL/XML
+X221	XML passing mechanism BY VALUE	no	no SQL/XML
+X222	XML passing mechanism BY REF	no	no SQL/XML
+X231	XML(CONTENT(UNTYPED)) type	no	no SQL/XML
+X232	XML(CONTENT(ANY)) type	no	no SQL/XML
+X241	RETURNING CONTENT in XML publishing	no	no SQL/XML
+X242	RETURNING SEQUENCE in XML publishing	no	no SQL/XML
+X251	Persistent XML values of XML(DOCUMENT(UNTYPED)) type	no	no SQL/XML
+X252	Persistent XML values of XML(DOCUMENT(ANY)) type	no	no SQL/XML
+X253	Persistent XML values of XML(CONTENT(UNTYPED)) type	no	no SQL/XML
+X254	Persistent XML values of XML(CONTENT(ANY)) type	no	no SQL/XML
+X255	Persistent XML values of XML(SEQUENCE) type	no	no SQL/XML
+X256	Persistent XML values of XML(DOCUMENT(XMLSCHEMA)) type	no	no SQL/XML
+X257	Persistent XML values of XML(CONTENT(XMLSCHEMA)) type	no	no SQL/XML
+X260	XML type: ELEMENT clause	no	no SQL/XML
+X261	XML type: NAMESPACE without ELEMENT clause	no	no SQL/XML
+X263	XML type: NO NAMESPACE with ELEMENT clause	no	no SQL/XML
+X264	XML type: schema location	no	no SQL/XML
+X271	XMLValidate: data-driven case	no	no SQL/XML
+X272	XMLValidate: ACCORDING TO clause	no	no SQL/XML
+X273	XMLValidate: ELEMENT clause	no	no SQL/XML
+X274	XMLValidate: schema location	no	no SQL/XML
+X281	XMLValidate with DOCUMENT option	no	no SQL/XML
+X282	XMLValidate with CONTENT option	no	no SQL/XML
+X283	XMLValidate with SEQUENCE option	no	no SQL/XML
+X284	XMLValidate: NAMESPACE without ELEMENT clause	no	no SQL/XML
+X286	XMLValidate: NO NAMESPACE with ELEMENT clause	no	no SQL/XML
+X300	XMLTable	no	no SQL/XML
+X301	XMLTable: derived column list option	no	no SQL/XML
+X302	XMLTable: ordinality column option	no	no SQL/XML
+X303	XMLTable: column default option	no	no SQL/XML
+X304	XMLTable: passing a context item	no	no SQL/XML
+X305	XMLTable: initializing an XQuery variable	no	no SQL/XML
+X400	Name and identifier mapping	no	no SQL/XML
+X410	Alter column data type: XML type	no	no SQL/XML

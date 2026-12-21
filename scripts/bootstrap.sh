@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make deps`: build and download every development dependency into deps/, at the versions
 # of scripts/pins.sh. Nothing is installed on the system; the bootstrap needs a C compiler,
-# make, git, curl, tar and unzip. It runs before any Lua exists, hence POSIX sh; everything
+# make, git, curl, tar and unzip (and perl for deps-golden's PostgreSQL). It runs before any Lua exists, hence POSIX sh; everything
 # after it (lint, test, bench) is Lua run by deps/lua/jit/bin/luajit.
 #
 #   sh scripts/bootstrap.sh            everything
@@ -227,6 +227,49 @@ sqlite() {
   stamp sqlite "$SQLITE_VERSION+update-limit+math+percentile+soundex"
 }
 
+# One GNU-style tool (m4, bison, flex) for PostgreSQL's build: configured and installed
+# into the prefix $2 (deps/build/pgtools), which the next ones find on PATH.
+# pgtool NAME PREFIX URL SHA256
+pgtool() {
+  say "build $1 (for postgres)"
+  src=$(builddir "pg-$1")
+  tar -xzf "$(fetch "$3" "$4")" -C "$src" --strip-components=1
+  (cd "$src" && ./configure --prefix="$2" && make -j"$JOBS" && make install) \
+    >"$src.log" 2>&1 || fail "$1: build failed, see $src.log"
+}
+
+# PostgreSQL for `make golden` only: the server and initdb in deps/postgres/, without
+# readline, ICU or compression libraries (none changes a query's result), and a cluster
+# made once by initdb (deps/postgres/template) that golden.lua copies for each run: UTF8,
+# the C collation (code point order), and the builtin provider's PG_UNICODE_FAST for
+# character classes and case: Unicode's full mappings (upper('straße') is 'STRASSE'), as
+# the standard's UPPER and LOWER, whatever the system's locales. It runs in single-user
+# mode (postgres --single): no server, no network.
+postgres() {
+  stamped postgres "$POSTGRES_VERSION+unicode" && return 0
+  command -v perl >/dev/null 2>&1 || fail "postgres: its build needs perl"
+  tools="$DEPS/build/pgtools"
+  rm -rf "$tools"
+  pgtool m4 "$tools" "$M4_URL" "$M4_SHA256"
+  PATH="$tools/bin:$PATH" pgtool bison "$tools" "$BISON_URL" "$BISON_SHA256"
+  PATH="$tools/bin:$PATH" pgtool flex "$tools" "$FLEX_URL" "$FLEX_SHA256"
+  say "build postgres $POSTGRES_VERSION"
+  src=$(builddir postgres)
+  tar -xzf "$(fetch "$POSTGRES_URL" "$POSTGRES_SHA256")" -C "$src" --strip-components=1
+  rm -rf "$DEPS/postgres"
+  (cd "$src" && PATH="$tools/bin:$PATH" && export PATH &&
+    ./configure --prefix="$DEPS/postgres" --without-readline --without-icu \
+      --without-zlib --without-zstd --without-lz4 &&
+    make -j"$JOBS" && make install) >"$src.log" 2>&1 ||
+    fail "postgres: build failed, see $src.log"
+  "$DEPS/postgres/bin/initdb" -D "$DEPS/postgres/template" -U postgres -A trust \
+    -E UTF8 --locale=C --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST \
+    --no-sync >"$src-initdb.log" 2>&1 ||
+    fail "postgres: initdb failed, see $src-initdb.log"
+  rm -rf "$src" "$tools" "$DEPS"/build/pg-m4 "$DEPS"/build/pg-bison "$DEPS"/build/pg-flex
+  stamp postgres "$POSTGRES_VERSION+unicode"
+}
+
 # sqllogictest's test files (make slt): only test/ is kept, in deps/slt/test/.
 slt() {
   stamped slt "$SLT_COMMIT" && return 0
@@ -294,7 +337,10 @@ all)
   rocks
   tools
   ;;
-golden) sqlite ;;
+golden)
+  sqlite
+  postgres
+  ;;
 slt) slt ;;
 wine) wine_luajit ;;
 test) testdata ;;

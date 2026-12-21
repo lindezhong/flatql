@@ -139,7 +139,8 @@ Everything the recipes need is built or downloaded into `deps/` by `make deps`, 
 versions and checksums of `scripts/pins.sh`: Lua 5.1, Lua 5.4 and LuaJIT built from
 source, LuaRocks and busted for each of them, luacheck, StyLua and lua-language-server.
 Nothing is installed on the system; the bootstrap needs a C compiler, `make`, `git`,
-`curl`, `tar` and `unzip`, on Linux or macOS. `make test-wine` also needs Wine; it builds
+`curl`, `tar` and `unzip`, on Linux or macOS. `make golden` also needs `perl` (to build
+PostgreSQL). `make test-wine` also needs Wine; it builds
 a Windows LuaJIT with llvm-mingw (pinned, into `deps/`).
 
 ```sh
@@ -152,7 +153,9 @@ UPDATE_GOLDEN=1 make test             # rewrite the golden files of spec/golden/
 make bench                            # benchmarks on LuaJIT and Lua 5.4, against the baseline
 make bench LUA=5.4 TAGS=noop          # one interpreter, the cases tagged #noop
 make bench-baseline                   # keep the last benchmark results as the baseline
-make golden                           # SQLite's results: spec/golden/sqlite/, spec/sql/*.test
+make golden                           # SQLite's results: spec/golden/sqlite/, spec/sql/*.test;
+                                      # PostgreSQL's: spec/standard/*.test
+make golden STANDARD=1                # PostgreSQL's results only
 make example TOPIC=basics              # run an example topic, statement by statement
 make slt                              # sqllogictest on flatql: passed / failed / skipped (~9 min)
 make slt SLT=deps/slt/test/select1.test   # some of its files

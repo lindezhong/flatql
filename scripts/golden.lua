@@ -950,12 +950,113 @@ local function sqltests()
   p:close()
 end
 
-local f = io.open(SQLITE, "rb")
-if not f then
-  io.stderr:write("golden: ", SQLITE, " is missing; run make deps-golden\n")
-  os.exit(1)
+-- The SQL standard's tests (spec/standard/*.test, spec/standardtest.lua): PostgreSQL's
+-- results, each feature's records on a new database. The pinned PostgreSQL runs in
+-- single-user mode on a copy of the cluster deps-golden made: one process makes the
+-- database, another runs the records, which it reads as statements ended by `;` and an
+-- empty line (-j). A record marked `skipif postgresql` keeps its results (by hand).
+local POSTGRES = "deps/postgres/bin/postgres"
+local PG_SETTINGS = {
+  "TimeZone=UTC",
+  "DateStyle=ISO,YMD",
+  "IntervalStyle=postgres",
+  "extra_float_digits=1",
+  "lc_messages=C",
+  "log_line_prefix=@@%e ",
+  "log_min_error_statement=panic",
+}
+
+local function postgres(data, db, statements)
+  local input = os.tmpname()
+  local w = assert(io.open(input, "wb"))
+  for _, s in ipairs(statements) do
+    w:write((s:gsub(";%s*$", "")), ";\n\n")
+  end
+  w:close()
+  local cmd = { tools.q(POSTGRES), "--single", "-j", "-D", tools.q(data) }
+  for _, s in ipairs(PG_SETTINGS) do
+    cmd[#cmd + 1] = "-c " .. tools.q(s)
+  end
+  cmd[#cmd + 1] = db .. " < " .. tools.q(input) .. " 2>&1"
+  local p = assert(io.popen(table.concat(cmd, " ")))
+  local out = p:read("*a")
+  p:close()
+  os.remove(input)
+  return out
 end
-f:close()
+
+local function pgtests()
+  local sqltest = require("spec.sqltest")
+  local std = require("spec.standardtest")
+  local data = os.tmpname()
+  os.remove(data)
+  assert(os.execute("cp -R deps/postgres/template " .. tools.q(data)))
+  local p = assert(io.popen("ls spec/standard/*.test 2>/dev/null"))
+  for path in p:lines() do
+    local f = assert(io.open(path, "rb"))
+    local records = sqltest.parse(f:read("*a"))
+    f:close()
+    for _, block in ipairs(std.blocks(records, path)) do
+      local made = postgres(data, "postgres", { "DROP DATABASE IF EXISTS b", "CREATE DATABASE b" })
+      assert(not made:find("@@%w+ ERROR:"), made)
+      local run, stmts = {}, {}
+      for _, r in ipairs(block.records) do
+        if r.skipif ~= "postgresql" then
+          run[#run + 1] = r
+          stmts[#stmts + 1] = r.sql
+        end
+      end
+      -- Last, the domains the records made: a value of one is its base type's.
+      stmts[#stmts + 1] = "SELECT oid, typbasetype FROM pg_type WHERE typtype = 'd'"
+      local out = postgres(data, "b", stmts)
+      local base = {}
+      for _, row in ipairs(std.parse_pg(out, #stmts)[#stmts].rows or {}) do
+        local d, b = row:match("^(%d+),(%d+)$")
+        base[tonumber(d)] = tonumber(b)
+      end
+      local got = std.parse_pg(out, #stmts, base)
+      for k, r in ipairs(run) do
+        local g = got[k]
+        local where = ("%s:%d"):format(path, r.line)
+        if not g then
+          error(where .. ": no output from PostgreSQL")
+        elseif r.kind == "error" then
+          if not g.error then
+            error(where .. ": PostgreSQL does not fail")
+          end
+          r.results = { g.error }
+        elseif g.error then
+          error(("%s: PostgreSQL fails with SQLSTATE %s"):format(where, g.error))
+        elseif r.kind == "query" then
+          if r.sort then
+            table.sort(g.rows)
+          end
+          r.results = g.rows
+        end
+      end
+    end
+    local wf = assert(io.open(path, "wb"))
+    wf:write(sqltest.format(records))
+    wf:close()
+    io.stdout:write("golden: ", path, " (", #records, " records)\n")
+  end
+  p:close()
+  os.execute("rm -rf " .. tools.q(data))
+end
+
+for _, file in ipairs({ SQLITE, POSTGRES }) do
+  local f = io.open(file, "rb")
+  if not f then
+    io.stderr:write("golden: ", file, " is missing; run make deps-golden\n")
+    os.exit(1)
+  end
+  f:close()
+end
+-- `make golden STANDARD=1`: only PostgreSQL's results for spec/standard/.
+if os.getenv("STANDARD") == "1" then
+  pgtests()
+  os.exit(0)
+end
 arith()
 bitwise()
 compare()
@@ -964,3 +1065,4 @@ format_real()
 patterns()
 functions()
 sqltests()
+pgtests()

@@ -1,0 +1,41 @@
+# SQL/MED's features M.
+
+feature M004
+statement ok
+create foreign data wrapper w
+
+statement ok
+create server s foreign data wrapper w
+
+statement ok
+create foreign table ft (a int) server s
+
+statement ok
+drop foreign table ft
+
+# Without a handler a wrapper imports nothing: the statement is taken and fails, here and
+# in PostgreSQL. spec/med_spec.lua imports through flatql_fdw.
+feature M005
+statement ok
+create foreign data wrapper w
+
+statement ok
+create server s foreign data wrapper w
+
+statement error
+import foreign schema remote from server s into x
+----
+3F000
+
+feature M010
+statement ok
+create foreign data wrapper w
+
+statement ok
+create server s foreign data wrapper w
+
+statement ok
+drop server s
+
+statement ok
+drop foreign data wrapper w

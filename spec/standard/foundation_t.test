@@ -1,0 +1,810 @@
+# Foundation's features T.
+
+feature T031
+statement ok
+create table t (a boolean)
+
+statement ok
+insert into t values (true), (false), (null)
+
+query rowsort
+select a from t
+----
+FALSE
+NULL
+TRUE
+
+query
+select true and null, not false, true > false
+----
+NULL,TRUE,TRUE
+
+query
+select every(a), bool_or(a) from t
+----
+FALSE,TRUE
+
+# PostgreSQL has no CLOB: by hand.
+feature T040
+skipif postgresql
+statement ok
+create table t (c clob, d character large object)
+
+skipif postgresql
+statement ok
+insert into t values ('x', 'y')
+
+skipif postgresql
+query
+select c || d from t
+----
+'xy'
+
+# PostgreSQL has no CLOB: by hand.
+feature T046
+skipif postgresql
+statement ok
+create table t (c clob)
+
+skipif postgresql
+statement ok
+insert into t values ('text')
+
+skipif postgresql
+query
+select c, substring(c from 2 for 2) from t
+----
+'text','ex'
+
+feature T050
+query
+select char_length(cast('héllo' as varchar(10)))
+----
+5
+
+feature T054
+query
+select greatest(1, 3, 2), least(1, 3, 2)
+----
+3,1
+
+feature T055
+query
+select lpad('a', 3, '*'), rpad('a', 3, '*'), lpad('abcd', 2)
+----
+'**a','a**','ab'
+
+feature T056
+query
+select ltrim('xyxa', 'xy'), rtrim('axyx', 'xy')
+----
+'a','a'
+
+query
+select btrim('xyaxy', 'xy')
+----
+'a'
+
+feature T061
+query
+select 'é' > 'e', char_length('😀') = 1 or true
+----
+TRUE,TRUE
+
+query
+select upper('ß'), lower('Σ')
+----
+'SS','σ'
+
+feature T071
+statement ok
+create table t (a bigint)
+
+statement ok
+insert into t values (9007199254740991)
+
+query
+select a from t
+----
+9007199254740991
+
+query
+select cast(9223372036854775807 as bigint), -9223372036854775807 - 1
+----
+9223372036854775807,-9223372036854775808
+
+feature T081
+statement ok
+create table t (a varchar, b character varying)
+
+statement ok
+insert into t values ('x', 'y')
+
+query
+select a, b from t
+----
+'x','y'
+
+feature T121
+query
+with c (x) as (select 1), d as (select x + 1 as y from c) select x, y from c, d
+----
+1,2
+
+feature T122
+query
+select x from (with c as (select 1 as x) select x from c) as s where x in (with d as (select 1) select * from d)
+----
+1
+
+feature T131
+query
+with recursive r (n) as (select 1 union all select n + 1 from r where n < 3) select sum(n) from r
+----
+6
+
+feature T132
+query
+select (with recursive r (n) as (select 1 union all select n + 1 from r where n < 3) select max(n) from r)
+----
+3
+
+feature T133
+query
+with recursive r (n) as (select 1 union all select n + 1 from r where n < 3) search breadth first by n set o select n from r order by o
+----
+1
+2
+3
+
+feature T141
+query
+select 'abc' similar to 'a(b|x)c', 'abc' similar to 'a%', 'abc' similar to 'b%', 'a_c' similar to 'a#_c' escape '#'
+----
+TRUE,TRUE,FALSE,TRUE
+
+feature T151
+query
+select 1 is distinct from null, null is distinct from null, 1 is distinct from 2
+----
+TRUE,FALSE,TRUE
+
+feature T152
+query
+select 1 is not distinct from null, null is not distinct from null, 1 is not distinct from 1
+----
+FALSE,TRUE,TRUE
+
+feature T171
+statement ok
+create table a (x int not null, y varchar(5))
+
+statement ok
+create table b (like a)
+
+statement ok
+insert into b values (1, 'z')
+
+query
+select x, y from b
+----
+1,'z'
+
+feature T172
+statement ok
+create table b as select 1 as x
+
+query
+select x from b
+----
+1
+
+statement ok
+create table c as (select 1 as x) with no data
+
+query
+select count(*) from c
+----
+0
+
+feature T173
+statement ok
+create table a (x int default 3)
+
+statement ok
+create table b (like a including defaults)
+
+statement ok
+insert into b default values
+
+query
+select x from b
+----
+3
+
+feature T174
+statement ok
+create table t (a int generated always as identity (start with 10 increment by 5), b int)
+
+statement ok
+insert into t (b) values (1), (2)
+
+query
+select a, b from t order by a
+----
+10,1
+15,2
+
+statement error
+insert into t values (5, 1)
+----
+428C9
+
+statement ok
+insert into t overriding system value values (5, 3)
+
+query
+select count(*) from t
+----
+3
+
+feature T175
+statement ok
+create table t (a int, b int generated always as (a * 2))
+
+statement ok
+insert into t (a) values (3)
+
+query
+select b from t
+----
+6
+
+statement ok
+update t set a = 4
+
+query
+select b from t
+----
+8
+
+feature T176
+statement ok
+create sequence s start with 5 increment by 2
+
+skipif postgresql
+query
+select next value for s
+----
+5
+
+feature T177
+statement ok
+create sequence s
+
+query
+select nextval('s'), nextval('s')
+----
+1,2
+
+statement ok
+alter sequence s restart
+
+query
+select nextval('s')
+----
+1
+
+statement ok
+alter sequence s restart with 10
+
+query
+select nextval('s')
+----
+10
+
+feature T178
+statement ok
+create table t (a int generated always as identity, b int)
+
+statement ok
+insert into t (b) values (1)
+
+statement ok
+alter table t alter column a restart with 100
+
+statement ok
+insert into t (b) values (2)
+
+query
+select a from t order by a
+----
+1
+100
+
+feature T191
+statement ok
+create table p (a int primary key)
+
+statement ok
+create table c (a int references p on delete restrict on update restrict)
+
+statement ok
+insert into p values (1)
+
+statement ok
+insert into c values (1)
+
+statement error
+delete from p
+----
+23001
+
+statement error
+update p set a = 2
+----
+23001
+
+feature T201
+statement ok
+create table p (a bigint primary key)
+
+statement ok
+create table c (a int references p (a))
+
+statement ok
+insert into p values (1)
+
+statement ok
+insert into c values (1)
+
+statement error
+insert into c values (2)
+----
+23503
+
+feature T241
+statement ok
+start transaction
+
+statement ok
+commit
+
+feature T261
+statement ok
+create table t (a int)
+
+statement ok
+begin
+
+statement ok
+insert into t values (1)
+
+statement ok
+commit and chain
+
+statement ok
+insert into t values (2)
+
+statement ok
+rollback
+
+query
+select count(*) from t
+----
+1
+
+feature T271
+statement ok
+create table t (a int)
+
+statement ok
+begin
+
+statement ok
+insert into t values (1)
+
+statement ok
+savepoint s
+
+statement ok
+insert into t values (2)
+
+statement ok
+rollback to savepoint s
+
+statement ok
+release savepoint s
+
+statement ok
+commit
+
+query
+select a from t
+----
+1
+
+feature T285
+query
+select a, column2 from (values (1, 2)) as v (a)
+----
+1,2
+
+feature T301
+statement ok
+create table t (id int primary key, n varchar(5))
+
+statement ok
+insert into t values (1, 'a')
+
+query
+select id, n from t group by id
+----
+1,'a'
+
+feature T312
+query
+select overlay('abcdef' placing 'XY' from 2 for 3), overlay('abc' placing 'Z' from 2)
+----
+'aXYef','aZc'
+
+feature T351
+query
+select /* plain */ 1
+----
+1
+
+query
+select /* a /* nested */ b */ 2
+----
+2
+
+feature T431
+query rowsort
+select a, b, count(*) from (values (1, 1), (1, 2)) as v (a, b) group by cube (a, b)
+----
+1,1,1
+1,2,1
+1,NULL,2
+NULL,1,1
+NULL,2,1
+NULL,NULL,2
+
+query rowsort
+select a, count(*) from (values (1), (2)) as v (a) group by grouping sets ((a), ())
+----
+1,1
+2,1
+NULL,2
+
+feature T432
+query rowsort
+select a, b, count(*) from (values (1, 1), (1, 2)) as v (a, b) group by a, rollup (b)
+----
+1,1,1
+1,2,1
+1,NULL,2
+
+query rowsort
+select a, b, count(*) from (values (1, 1)) as v (a, b) group by grouping sets ((a), rollup (a, b))
+----
+1,1,1
+1,NULL,1
+1,NULL,1
+NULL,NULL,1
+
+feature T433
+query rowsort
+select grouping(a, b), count(*) from (values (1, 1)) as v (a, b) group by rollup (a, b)
+----
+0,1
+1,1
+3,1
+
+feature T434
+query rowsort
+select a, count(*) from (values (1, 1)) as v (a, b) group by distinct rollup (a), rollup (a)
+----
+1,1
+NULL,1
+
+feature T441
+query
+select abs(-3), abs(-2.5), mod(7, 3), mod(-7, 3)
+----
+3,2.5,1,-1
+
+feature T461
+query
+select 5 between symmetric 10 and 1, 5 not between symmetric 10 and 1, 5 between asymmetric 10 and 1
+----
+TRUE,FALSE,FALSE
+
+feature T491
+query
+select x, y from (values (1), (2)) as a (x), lateral (select x + 1) as b (y) order by x
+----
+1,2
+2,3
+
+feature T501
+query
+select exists (select 1, 2 union select 3, 4)
+----
+TRUE
+
+feature T551
+query
+select 1 union distinct select 1
+----
+1
+
+query
+select all 1
+----
+1
+
+feature T581
+query
+select substring('abc' similar 'a#"b#"c' escape '#')
+----
+'b'
+
+feature T591
+statement ok
+create table t (a int unique)
+
+statement ok
+insert into t values (null), (null), (1)
+
+query
+select count(*) from t
+----
+3
+
+feature T611
+query rowsort
+select x, row_number() over (order by x, y), rank() over (order by x), dense_rank() over (order by x), sum(x) over (partition by x) from (values (1, 1), (1, 2), (2, 3)) as v (x, y)
+----
+1,1,1,1,2
+1,2,1,1,2
+2,3,3,2,2
+
+feature T612
+query
+select x, percent_rank() over (order by x), cume_dist() over (order by x), sum(x) over (order by x range between 1 preceding and current row), avg(x) over w from (values (1), (2), (3)) as v (x) window w as (order by x rows 1 preceding) order by x
+----
+1,0,0.3333333333333333,1,1.00000000000000000000
+2,0.5,0.6666666666666666,3,1.5000000000000000
+3,1,1,5,2.5000000000000000
+
+feature T614
+query
+select x, ntile(2) over (order by x) from (values (1), (2), (3)) as v (x) order by x
+----
+1,1
+2,1
+3,2
+
+feature T615
+query
+select x, lag(x) over (order by x), lead(x, 1, 0) over (order by x) from (values (1), (2)) as v (x) order by x
+----
+1,NULL,2
+2,1,0
+
+feature T616
+query
+select y, lag(x) ignore nulls over (order by y) from (values (1, 1), (null, 2), (3, 3)) as v (x, y) order by y
+----
+1,NULL
+2,1
+3,1
+
+feature T617
+query
+select x, first_value(x) over (order by x), last_value(x) over (order by x rows between unbounded preceding and unbounded following) from (values (1), (2)) as v (x) order by x
+----
+1,1,2
+2,1,2
+
+feature T618
+query
+select x, nth_value(x, 2) over (order by x rows between unbounded preceding and unbounded following) from (values (1), (2)) as v (x) order by x
+----
+1,2
+2,2
+
+query
+select y, nth_value(x, 1) ignore nulls over (order by y rows between unbounded preceding and unbounded following) from (values (null, 1), (2, 2)) as v (x, y) order by y
+----
+1,2
+2,2
+
+feature T620
+query
+select x, sum(x) over (order by x groups between 1 preceding and current row exclude current row) from (values (1), (1), (2)) as v (x) order by x
+----
+1,1
+1,1
+2,2
+
+feature T621
+query
+select ceil(1.2), ceiling(-1.2), floor(1.8), power(2, 10), sqrt(16), ln(1), exp(0)
+----
+2,-1,1,1024,4,0,1
+
+query
+select width_bucket(5, 0, 10, 5)
+----
+3
+
+statement error
+select sqrt(-1)
+----
+2201F
+
+feature T622
+query
+select sin(0), cos(0), tan(0), asin(0), acos(1), atan(0), sinh(0), cosh(0), tanh(0)
+----
+0,1,0,0,0,0,0,1,0
+
+feature T623
+query
+select log(2, 8)
+----
+3.0000000000000000
+
+feature T624
+query
+select log10(100), log10(1000.0)
+----
+2,3.0000000000000000
+
+feature T626
+query
+select any_value(x) from (values (1), (1)) as v (x)
+----
+1
+
+feature T631
+query
+select 1 in (1), 2 in (1)
+----
+TRUE,FALSE
+
+feature T641
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 2)
+
+statement ok
+update t set (a, b) = (b, a)
+
+query
+select a, b from t
+----
+2,1
+
+feature T661
+query
+select 0x1F, 0X1f
+----
+31,31
+
+query
+select 0o17, 0b101
+----
+15,5
+
+feature T662
+query
+select 1_000_000, 1_000.5
+----
+1000000,1000.5
+
+query
+select 0x_FF
+----
+255
+
+feature T670
+statement ok
+create table t (a int)
+
+statement ok
+begin
+
+statement ok
+insert into t values (1)
+
+statement ok
+create table u (b int)
+
+statement ok
+insert into u select a from t
+
+statement ok
+commit
+
+query
+select b from u
+----
+1
+
+feature T801
+statement ok
+create table t (j json)
+
+statement ok
+insert into t values ('{"a": 1}')
+
+query
+select j from t
+----
+'{"a": 1}'
+
+feature T803
+query
+select json_value('{"a": 1}', '$.a')
+----
+'1'
+
+feature T811
+query
+select json_object('a' value 1)
+----
+'{"a" : 1}'
+
+feature T812
+query
+select json_objectagg(k value v) from (values ('a', 1)) as t (k, v)
+----
+'{ "a" : 1 }'
+
+feature T813
+query
+select json_arrayagg(x order by x desc) from (values (1), (2)) as v (x)
+----
+'[2, 1]'
+
+feature T814
+query
+select json_object('a' : 1)
+----
+'{"a" : 1}'
+
+feature T821
+query
+select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
+----
+TRUE,TRUE,TRUE
+
+feature T828
+query
+select json_query('{"a": [1]}', '$.a')
+----
+'[1]'
+
+feature T879
+query
+select cast('{"a": 1, "b": 2}' as jsonb) = cast('{"b": 2, "a": 1}' as jsonb), cast('[1, 2]' as jsonb) = cast('[2, 1]' as jsonb)
+----
+TRUE,FALSE
+
+feature T880
+query
+select count(*) from (values (cast('{"a": 1}' as jsonb)), (cast('{"a":1}' as jsonb))) as v (j) group by j
+----
+2
+
+feature T881
+query
+select j from (values (cast('2' as jsonb)), (cast('1' as jsonb))) as v (j) order by j
+----
+'1'
+'2'

@@ -1,0 +1,1275 @@
+# Foundation's features F.
+
+feature F031-01
+statement ok
+create table t (a int, b varchar(10) not null)
+
+statement ok
+insert into t values (1, 'x')
+
+query
+select a, b from t
+----
+1,'x'
+
+feature F031-02
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2)
+
+statement ok
+create view v (x) as select a from t where a > 1
+
+query
+select x from v
+----
+2
+
+feature F031-04
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1)
+
+statement ok
+alter table t add column b int default 5
+
+statement ok
+alter table t add c int
+
+query
+select a, b, c from t
+----
+1,5,NULL
+
+feature F031-13
+statement ok
+create table t (a int)
+
+statement ok
+drop table t restrict
+
+feature F031-16
+statement ok
+create view v as select 1 as a
+
+statement ok
+drop view v restrict
+
+feature F032
+statement ok
+create table t (a int)
+
+statement ok
+create view v as select a from t
+
+statement ok
+drop table t cascade
+
+statement error
+select * from v
+----
+42P01
+
+feature F033
+statement ok
+create table t (a int, b int, c int)
+
+statement ok
+alter table t drop column b
+
+statement ok
+alter table t drop c restrict
+
+query
+select * from t
+----
+
+feature F041-01
+query
+select * from (values (1)) as a (x) join (values (1)) as b (y) on x = y
+----
+1,1
+
+feature F041-02
+query
+select * from (values (1)) as a (x) inner join (values (1), (2)) as b (y) on x = y
+----
+1,1
+
+feature F041-03
+query
+select * from (values (1)) as a (x) left outer join (values (2)) as b (y) on x = y
+----
+1,NULL
+
+feature F041-04
+query
+select * from (values (1)) as a (x) right outer join (values (2)) as b (y) on x = y
+----
+NULL,2
+
+feature F041-05
+query
+select * from (values (1)) as a (x) left join ((values (1)) as b (y) left join (values (2)) as c (z) on y = z) on x = y
+----
+1,1,NULL
+
+feature F041-07
+query
+select * from (values (1)) as a (x) left join (values (1)) as b (y) on x = y join (values (1)) as c (z) on y = z
+----
+1,1,1
+
+feature F041-08
+query
+select * from (values (1), (3)) as a (x) join (values (2)) as b (y) on x < y
+----
+1,2
+
+feature F051-01
+statement ok
+create table t (d date)
+
+statement ok
+insert into t values (date '2020-02-29')
+
+query
+select d, d = date '2020-02-29' from t
+----
+2020-02-29,TRUE
+
+statement error
+select date '2021-02-29'
+----
+22008
+
+feature F051-02
+query
+select time '10:11:12', time '10:11:12.5'
+----
+10:11:12,10:11:12.5
+
+query
+select cast(time '10:11:12.25' as time(0))
+----
+10:11:12
+
+feature F051-03
+query
+select timestamp '2020-01-02 03:04:05.123456'
+----
+2020-01-02 03:04:05.123456
+
+query
+select cast(timestamp '2020-01-02 03:04:05.25' as timestamp(0))
+----
+2020-01-02 03:04:05
+
+feature F051-04
+query
+select date '2020-01-01' < date '2020-01-02', time '10:00' = time '10:00:00', timestamp '2020-01-01 00:00' > timestamp '2019-12-31 23:59'
+----
+TRUE,TRUE,TRUE
+
+feature F051-05
+query
+select cast('2020-01-01' as date), cast(date '2020-01-01' as varchar(20)), cast(timestamp '2020-01-01 10:00:00' as date), cast(timestamp '2020-01-01 10:00:00' as time)
+----
+2020-01-01,'2020-01-01',2020-01-01,10:00:00
+
+feature F051-06
+query
+select current_date = cast(current_timestamp as date), current_date + 0 > date '2000-01-01'
+----
+TRUE,TRUE
+
+feature F051-07
+query
+select localtime is not null
+----
+TRUE
+
+feature F051-08
+query
+select localtimestamp is not null, localtimestamp <= cast(current_timestamp as timestamp) + interval '1' day
+----
+TRUE,TRUE
+
+feature F052
+query
+select date '2020-01-31' + interval '1' month, timestamp '2020-01-01 00:00:00' - interval '1' hour
+----
+2020-02-29 00:00:00,2019-12-31 23:00:00
+
+query
+select interval '2' day * 3, interval '1' hour / 2, timestamp '2020-01-02 00:00:00' - timestamp '2020-01-01 00:00:00'
+----
+6 days,00:30:00,1 day
+
+query
+select interval '1-2' year to month, interval '3 4:05:06' day to second, interval '4:05' hour to minute
+----
+1 year 2 mons,3 days 04:05:06,04:05:00
+
+feature F053
+query
+select (date '2020-01-01', date '2020-02-01') overlaps (date '2020-01-15', interval '1' month)
+----
+TRUE
+
+feature F054
+query
+select date '2020-01-01' = timestamp '2020-01-01 00:00:00', date '2020-01-01' < timestamp '2020-01-01 10:00:00'
+----
+TRUE,TRUE
+
+feature F081
+statement ok
+create view v as select 1 as a union select 2 except select 2
+
+query
+select a from v
+----
+1
+
+# SET TRANSACTION before the transaction (E152-01): by hand.
+feature F111
+skipif postgresql
+statement ok
+set transaction isolation level repeatable read
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+commit
+
+# SET TRANSACTION before the transaction (E152-01): by hand.
+feature F112
+skipif postgresql
+statement ok
+set transaction isolation level read uncommitted
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+commit
+
+# SET TRANSACTION before the transaction (E152-01): by hand.
+feature F113
+skipif postgresql
+statement ok
+set transaction isolation level read committed
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+commit
+
+# SET TRANSACTION before the transaction (E152-01): by hand.
+feature F114
+skipif postgresql
+statement ok
+set transaction isolation level repeatable read
+
+skipif postgresql
+statement ok
+begin
+
+skipif postgresql
+statement ok
+commit
+
+feature F131-01
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 1), (1, 2), (2, 3)
+
+statement ok
+create view g as select a, sum(b) as s from t group by a
+
+query rowsort
+select a, s from g where s > 0 group by a, s having s < 5
+----
+1,3
+2,3
+
+feature F131-02
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 1), (1, 2), (2, 3)
+
+statement ok
+create view g as select a, sum(b) as s from t group by a
+
+query rowsort
+select g.a, s, t.b from g, t where g.a = t.a
+----
+1,3,1
+1,3,2
+2,3,3
+
+feature F131-03
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 1), (1, 2), (2, 3)
+
+statement ok
+create view g as select a, sum(b) as s from t group by a
+
+query
+select max(s), count(*) from g
+----
+3,2
+
+feature F131-04
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 1), (1, 2), (2, 3)
+
+statement ok
+create view g as select a, sum(b) as s from t group by a
+
+query rowsort
+select a from g where s = (select max(s) from g group by 1 = 1 having count(*) > 0)
+----
+1
+2
+
+feature F131-05
+statement ok
+create table t (a int, b int)
+
+statement ok
+insert into t values (1, 1), (1, 2), (2, 3)
+
+statement ok
+create view g as select a, sum(b) as s from t group by a
+
+query
+select count(*) from g group by 1 = 1 having count(*) = 2
+----
+2
+
+feature F191
+statement ok
+create table p (a int primary key)
+
+statement ok
+create table c (a int references p on delete cascade, b int references p on delete set null)
+
+statement ok
+insert into p values (1), (2)
+
+statement ok
+insert into c values (1, 2)
+
+statement ok
+delete from p where a = 2
+
+query
+select a, b from c
+----
+1,NULL
+
+statement ok
+delete from p
+
+query
+select count(*) from c
+----
+0
+
+feature F200
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1)
+
+statement ok
+truncate table t
+
+query
+select count(*) from t
+----
+0
+
+feature F201
+query
+select cast('12' as integer) + 1, cast(1 as varchar(5)), cast(null as integer), cast('1.5' as double precision)
+----
+13,'1',NULL,1.5
+
+statement error
+select cast('abc' as integer)
+----
+22P02
+
+feature F202
+statement ok
+create table t (a int generated always as identity, b int)
+
+statement ok
+insert into t (b) values (1), (2)
+
+statement ok
+truncate table t restart identity
+
+statement ok
+insert into t (b) values (1)
+
+query
+select a from t
+----
+1
+
+statement ok
+truncate table t continue identity
+
+statement ok
+insert into t (b) values (1)
+
+query
+select a from t
+----
+2
+
+feature F221
+statement ok
+create table t (a int default 5, b int)
+
+statement ok
+insert into t values (default, 1)
+
+statement ok
+update t set b = default
+
+query
+select a, b from t
+----
+5,NULL
+
+feature F222
+statement ok
+create table t (a int default 5, b int)
+
+statement ok
+insert into t default values
+
+query
+select a, b from t
+----
+5,NULL
+
+feature F251
+statement ok
+create domain pos as integer check (value > 0)
+
+statement ok
+create table t (a pos)
+
+statement ok
+insert into t values (1)
+
+statement error
+insert into t values (-1)
+----
+23514
+
+query
+select a from t
+----
+1
+
+feature F261-01
+query
+select case 1 when 1 then 'a' when 2 then 'b' else 'c' end, case 3 when 1 then 'a' end
+----
+'a',NULL
+
+feature F261-02
+query
+select case when 1 > 2 then 'x' when 2 > 1 then 'y' end
+----
+'y'
+
+feature F261-03
+query
+select nullif(1, 1), nullif(1, 2)
+----
+NULL,1
+
+feature F261-04
+query
+select coalesce(null, 2, 3), coalesce(null, null)
+----
+2,NULL
+
+feature F271
+query
+select 'abc'
+----
+'abc'
+
+query
+select 'abc'
+  'def' = 'abcdef'
+----
+TRUE
+
+feature F281
+query
+select 'abc' like p, 'a%c' like x escape e from (values ('a%', 'a#%c', '#')) as v (p, x, e)
+----
+TRUE,TRUE
+
+feature F302
+query
+select 1 intersect select 1
+----
+1
+
+feature F303
+query
+select 1 intersect distinct select 1
+----
+1
+
+feature F304
+query rowsort
+select x from (values (1), (1), (2)) as v (x) except all select 1
+----
+1
+2
+
+feature F305
+query rowsort
+select x from (values (1), (1), (1)) as v (x) intersect all select x from (values (1), (1)) as w (x)
+----
+1
+1
+
+feature F311-01
+statement ok
+create schema s
+
+statement ok
+create table s.t (a int)
+
+query
+select count(*) from s.t
+----
+0
+
+feature F311-02
+statement ok
+create table t (a int)
+
+query
+select count(*) from t
+----
+0
+
+feature F311-03
+statement ok
+create view v as select 1 as a
+
+query
+select a from v
+----
+1
+
+feature F311-04
+statement ok
+create table t (a int)
+
+statement ok
+create view v as select a from t where a > 0 with check option
+
+statement error
+insert into v values (-1)
+----
+44000
+
+feature F312
+statement ok
+create table t (a int primary key, b int)
+
+statement ok
+insert into t values (1, 1)
+
+statement ok
+merge into t using (values (1, 5), (2, 6)) as s (a, b) on t.a = s.a when matched then update set b = s.b when not matched then insert (a, b) values (s.a, s.b)
+
+query rowsort
+select a, b from t
+----
+1,5
+2,6
+
+feature F313
+statement ok
+create table t (a int primary key, b int)
+
+statement ok
+insert into t values (1, 1), (3, 3)
+
+statement ok
+merge into t using (values (1, 5), (3, 6)) as s (a, b) on t.a = s.a when matched and s.b > 5 then update set b = 0 when matched then update set b = s.b
+
+query rowsort
+select a, b from t
+----
+1,5
+3,0
+
+feature F314
+statement ok
+create table t (a int primary key)
+
+statement ok
+insert into t values (1), (2)
+
+statement ok
+merge into t using (values (1)) as s (a) on t.a = s.a when matched then delete
+
+query
+select a from t
+----
+2
+
+feature F321
+query
+select current_user is not null, session_user is not null
+----
+TRUE,TRUE
+
+feature F381
+statement ok
+create table t (a int)
+
+statement ok
+alter table t alter column a set default 3
+
+statement ok
+alter table t alter a drop default
+
+statement ok
+alter table t add constraint c check (a > 0)
+
+statement ok
+alter table t drop constraint c
+
+statement ok
+alter table t add primary key (a)
+
+feature F382
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1)
+
+statement ok
+alter table t alter column a set data type varchar(10)
+
+query
+select a || 'x' from t
+----
+'1x'
+
+feature F383
+statement ok
+create table t (a int)
+
+statement ok
+alter table t alter column a set not null
+
+statement error
+insert into t values (null)
+----
+23502
+
+statement ok
+alter table t alter column a drop not null
+
+statement ok
+insert into t values (null)
+
+feature F384
+statement ok
+create table t (a int generated always as identity, b int)
+
+statement ok
+alter table t alter column a drop identity
+
+statement ok
+insert into t values (5, 1)
+
+query
+select a, b from t
+----
+5,1
+
+feature F385
+statement ok
+create table t (a int, b int generated always as (a + 1) stored)
+
+statement ok
+alter table t alter column b drop expression
+
+feature F386
+statement ok
+create table t (a int generated always as identity, b int)
+
+statement ok
+alter table t alter column a set generated by default
+
+statement ok
+insert into t values (10, 1)
+
+query
+select a from t
+----
+10
+
+feature F387
+statement ok
+create table t (a int)
+
+statement ok
+alter table t alter column a set default 2
+
+statement ok
+insert into t default values
+
+query
+select a from t
+----
+2
+
+feature F388
+statement ok
+create table t (a int)
+
+statement ok
+alter table t add constraint c check (a > 0)
+
+statement error
+insert into t values (0)
+----
+23514
+
+statement ok
+alter table t drop constraint c
+
+statement ok
+insert into t values (0)
+
+statement ok
+alter table t add constraint u unique (a)
+
+feature F391
+statement ok
+create table abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij (a int)
+
+query
+select count(*) from abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij
+----
+0
+
+feature F392
+statement ok
+create table U&"d\0061t" (a int)
+
+query
+select count(*) from dat
+----
+0
+
+feature F393
+query
+select U&'d\0061t\+000061', U&'d!0061t' uescape '!'
+----
+'data','dat'
+
+feature F401
+query rowsort
+select * from (values (1)) as a (x) natural join (values (1)) as b (x) cross join (values (2)) as c (z) full outer join (values (3)) as d (w) on z = w
+----
+1,2,NULL
+NULL,NULL,3
+
+feature F404
+query
+select j.x from (values (1)) as a (x) join (values (1)) as b (x) using (x) as j
+----
+1
+
+feature F405
+query
+select * from (values (1, 2)) as a (x, y) natural join (values (1, 3)) as b (x, z)
+----
+1,2,3
+
+feature F406
+query rowsort
+select * from (values (1), (2)) as a (x) full outer join (values (2), (3)) as b (y) on x = y
+----
+1,NULL
+2,2
+NULL,3
+
+feature F407
+query rowsort
+select * from (values (1), (2)) as a (x) cross join (values ('a')) as b (y)
+----
+1,'a'
+2,'a'
+
+feature F411
+query
+select timestamp with time zone '2020-01-01 10:00:00+02:00'
+----
+2020-01-01 08:00:00+00
+
+query
+select timestamp '2020-01-01 10:00:00' at time zone interval '+03:00' hour to minute
+----
+2020-01-01 07:00:00+00
+
+statement ok
+set time zone interval '+02:00' hour to minute
+
+feature F421
+statement ok
+create table t (a nchar(3), b national character varying(5), c nchar varying(4))
+
+statement ok
+insert into t values ('ab', 'x', 'y')
+
+query
+select b, c from t
+----
+'x','y'
+
+query
+select n'abc'
+----
+'abc'
+
+feature F441
+query
+select count(distinct x + 1), sum(x * 2), avg(case when x > 1 then x end) from (values (1), (2)) as v (x)
+----
+2,6,2.0000000000000000
+
+feature F442
+query
+select sum(a.x + b.y) from (values (1)) as a (x), (values (2)) as b (y)
+----
+3
+
+feature F471
+query
+select (select max(x) from (values (1), (2)) as v (x)) + 1
+----
+3
+
+feature F481
+query
+select (1, null) is null, (null, null) is null, (1, 2) is not null
+----
+FALSE,TRUE,TRUE
+
+feature F491
+statement ok
+create table t (a int constraint nn not null constraint pk primary key, b int constraint ck check (b > 0))
+
+statement ok
+alter table t drop constraint ck
+
+statement ok
+insert into t values (1, -1)
+
+query
+select b from t
+----
+-1
+
+feature F531
+statement ok
+create temporary table t (a int)
+
+statement ok
+insert into t values (1)
+
+query
+select a from t
+----
+1
+
+statement ok
+create local temporary table u (a int)
+
+feature F555
+query
+select time '10:11:12.123456', timestamp '2020-01-01 00:00:00.123456'
+----
+10:11:12.123456,2020-01-01 00:00:00.123456
+
+query
+select cast(time '10:11:12.123456' as time(3))
+----
+10:11:12.123
+
+feature F561
+query
+select (1 + 2) * 3 between 1 + 1 and (select 100), case when (select 1) = 1 then 'y' end
+----
+TRUE,'y'
+
+feature F571
+query
+select (1 = 1) is true, (1 = 2) is false, (1 = 2) is not true, (null = 1) is unknown
+----
+TRUE,TRUE,TRUE,TRUE
+
+feature F591
+query
+select a from (select 1 as a) as d
+----
+1
+
+feature F641
+query rowsort
+select a, b from (values (1, 2), (3, 4)) as v (a, b)
+----
+1,2
+3,4
+
+query
+select row(1, 2) = row(1, 2)
+----
+TRUE
+
+feature F661
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1)
+
+query
+values (1)
+----
+1
+
+query
+table t
+----
+1
+
+feature F672
+statement ok
+create table t (d date check (d <= current_date))
+
+statement ok
+insert into t values (date '2000-01-01')
+
+feature F690
+query
+select 'a' collate "C" < 'B'
+----
+FALSE
+
+query
+select 'a' collate ucs_basic < 'b'
+----
+TRUE
+
+feature F692
+statement ok
+create domain d as varchar(5) collate ucs_basic
+
+statement ok
+create table t (a d, b varchar(5) collate ucs_basic)
+
+statement ok
+insert into t values ('a', 'b')
+
+query
+select a < b from t
+----
+TRUE
+
+feature F701
+statement ok
+create table p (a int primary key)
+
+statement ok
+create table c (a int references p on update cascade)
+
+statement ok
+insert into p values (1)
+
+statement ok
+insert into c values (1)
+
+statement ok
+update p set a = 2
+
+query
+select a from c
+----
+2
+
+feature F711
+statement ok
+create domain d as int
+
+statement ok
+alter domain d set default 1
+
+statement ok
+alter domain d add constraint c check (value > 0)
+
+statement ok
+create table t (a d, b int)
+
+statement ok
+insert into t (b) values (1)
+
+query
+select a from t
+----
+1
+
+statement error
+insert into t values (0, 1)
+----
+23514
+
+statement ok
+alter domain d drop constraint c
+
+statement ok
+alter domain d drop default
+
+feature F721
+statement ok
+create table p (a int primary key)
+
+statement ok
+create table c (a int references p deferrable initially deferred)
+
+statement ok
+begin
+
+statement ok
+insert into c values (1)
+
+statement ok
+insert into p values (1)
+
+statement ok
+commit
+
+query
+select count(*) from c
+----
+1
+
+statement ok
+create table u (a int unique deferrable initially deferred)
+
+statement ok
+begin
+
+statement ok
+insert into u values (1)
+
+statement ok
+insert into u values (1)
+
+statement ok
+rollback
+
+feature F741
+statement ok
+create table p (a int, b int, primary key (a, b))
+
+statement ok
+create table c (a int, b int, foreign key (a, b) references p match full)
+
+statement error
+insert into c values (1, null)
+----
+23503
+
+feature F761
+statement ok
+set session characteristics as transaction isolation level read committed
+
+statement ok
+set schema 'public'
+
+feature F762
+query
+select current_catalog is not null
+----
+TRUE
+
+feature F763
+query
+select current_schema is not null
+----
+TRUE
+
+feature F781
+statement ok
+create table t (a int)
+
+statement ok
+insert into t values (1), (2)
+
+statement ok
+insert into t select a + 10 from t
+
+statement ok
+delete from t where a > (select avg(a) from t)
+
+statement ok
+update t set a = (select max(a) from t) + a
+
+query rowsort
+select a from t
+----
+3
+4
+
+feature F801
+query
+select count(distinct x), sum(distinct y), count(*) from (values (1, 2), (1, 3)) as v (x, y)
+----
+1,5,2
+
+feature F850
+query
+select 1 as a union select 2 order by a desc
+----
+2
+1
+
+feature F851
+query
+select (select x from (values (2), (1)) as v (x) order by x fetch first 1 row only)
+----
+1
+
+feature F852
+statement ok
+create view v as select x from (values (2), (1)) as v (x) order by x
+
+query
+select x from v
+----
+1
+2
+
+feature F855
+query
+select * from ((select 1 as a order by a) union all (select 2 order by 1)) as s order by a
+----
+1
+2
+
+feature F857
+query
+select x from (values (1), (2), (3)) as v (x) order by x offset 1 row fetch next 1 rows only
+----
+2
+
+feature F858
+query
+select * from (select x from (values (1), (2)) as v (x) order by x fetch first row only) as s
+----
+1
+
+feature F859
+statement ok
+create view v as select x from (values (1), (2)) as v (x) order by x fetch first 1 row only
+
+query
+select x from v
+----
+1
+
+feature F860
+query
+select x from (values (1), (2), (3)) as v (x) order by x fetch first (1 + 1) rows only
+----
+1
+2
+
+feature F861
+query
+select x from (values (1), (2), (3)) as v (x) order by x offset 2 rows
+----
+3
+
+feature F862
+query
+select * from (select x from (values (1), (2)) as v (x) order by x offset 1 row) as s
+----
+2
+
+feature F864
+statement ok
+create view v as select x from (values (1), (2)) as v (x) order by x offset 1 rows
+
+query
+select x from v
+----
+2
+
+feature F865
+query
+select x from (values (1), (2)) as v (x) order by x offset (0 + 1) rows
+----
+2
+
+feature F867
+query
+select x from (values (1), (1), (2)) as v (x) order by x fetch first 1 row with ties
+----
+1
+1
+
+feature F868
+query
+select x from (values (1), (2), (2)) as v (x) group by x order by count(*) desc
+----
+2
+1

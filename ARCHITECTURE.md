@@ -1251,6 +1251,28 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   marked `skipif flatql` after a comment saying why, with an `onlyif flatql` record
   instead where a statement only needed another spelling (no rowid).
   `reset` starts a new database, as their `reset_db`.
+- The SQL standard (ISO/IEC 9075): `spec/standard/features.tsv` lists the features of
+  its conformance annex (Foundation, SQL/MED, SQL/XML: the list PostgreSQL keeps in
+  `src/backend/catalog/sql_features.txt`) with flatql's status of each: `yes`,
+  `partial`, `no`, `host` (embedded SQL, modules, locators: not for a Lua API) or
+  `network` (connections, out of scope), and a note saying what is missing.
+  `spec/standard/*.test` hold the tests, in `spec/sqltest.lua`'s format with a `feature`
+  line before each feature's records; `make golden` fills in their results by running
+  them through the PostgreSQL release pinned in `scripts/pins.sh` (`deps-golden` builds
+  it into `deps/postgres/`, after the m4, bison and flex its build needs, and makes a
+  cluster with Unicode's case mappings), in single-user mode (`postgres --single`: no
+  server, no socket), each feature on a new database. PostgreSQL is the reference where
+  the standard leaves room or where it differs from it; a record it cannot run is
+  `skipif postgresql`, its results written by hand after a comment saying why (it takes
+  `SET TRANSACTION` only within a transaction, it has no `CLOB`). Results are written in
+  one notation for both (`spec/standardtest.lua`): values, not types, are compared (a
+  number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error record checks
+  that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none, feature E171).
+  `spec/standard_spec.lua` runs each feature's records on a new `:memory:` database and
+  holds the table to them: a `yes` feature passes every record and has some (through
+  its subfeatures' if it has any); a `partial` or `no` one with records fails one of
+  them, so that a feature made to work must be marked `yes` in the same change; `host`
+  and `network` ones have none; a feature is `yes` exactly when all its subfeatures are.
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks
   that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.
@@ -1336,7 +1358,9 @@ doc/                  the user guide: README.md (the chapters) and one file per 
 example/              runnable SQL examples, one directory per topic (with its db/), their
                       expected results as comments; README.md lists the topics
 spec/                 busted specs; helpers.lua; meta/ (conventions); golden/; codec/; sql/ (SQL
-                      tests, sqltest.lua); exampletest.lua (the examples' format); fs/;
+                      tests, sqltest.lua); standard/ (the SQL standard's tests and
+                      features.tsv, standardtest.lua); exampletest.lua (the examples'
+                      format); fs/;
                       commit_spec.lua (crashes, concurrency); cli_spec.lua (sessions,
                       golden/cli/); wine/runner.lua (the specs under Wine)
 bench/                busted benchmarks; helpers.lua (measure); report.lua; output.lua;
@@ -1345,5 +1369,5 @@ scripts/              pins.sh (every pinned version and checksum); bootstrap.sh 
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
                       example.lua, slt.lua, md5.lua, test_wine.lua (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
-                      sqlite/, slt/, test/, example/, lua/jit-win/, wine/
+                      sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/
 ```

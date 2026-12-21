@@ -51,7 +51,9 @@ bench-baseline:
 	@$(RUN) scripts/bench.lua --baseline $(LUA)
 
 # Reference results computed by SQLite (the release pinned in scripts/pins.sh, built into
-# deps/sqlite/ by deps-golden) into spec/golden/sqlite/, which the specs compare with.
+# deps/sqlite/ by deps-golden) into spec/golden/sqlite/ and spec/sql/, which the specs
+# compare with; and by PostgreSQL (pinned too, deps/postgres/, run in single-user mode)
+# into the SQL standard's tests, spec/standard/. STANDARD=1: only the latter.
 deps-golden:
 	@sh scripts/bootstrap.sh golden
 

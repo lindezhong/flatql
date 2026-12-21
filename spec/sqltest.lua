@@ -13,6 +13,12 @@
 -- line before a record starts a new database (:memory:) for it and the records after.
 --
 -- spec/sql/sqlite/ has tests imported from SQLite's own (test/*.test, TCL), once.
+--
+-- spec/standard/*.test (the SQL standard's tests, spec/standard_spec.lua) have their
+-- results from PostgreSQL instead, and two more lines: `feature E021-04` names the
+-- standard's feature of the record and of those after it (each feature's records run on a
+-- new database), and `skipif postgresql` marks a record PostgreSQL cannot run, its results
+-- written by hand.
 local M = {}
 
 ---The records of a test file: { kind, sort, sql, results = { lines }, onlyif, line }, and
@@ -38,6 +44,7 @@ function M.parse(text)
       line:match("^#")
       or line:match("^onlyif ")
       or line:match("^skipif ")
+      or line:match("^feature ")
       or line == "reset"
     then
       pending[#pending + 1] = line
@@ -52,6 +59,7 @@ function M.parse(text)
         end
         r.skipif = r.skipif or p:match("^skipif (%S+)")
         r.reset = r.reset or p == "reset"
+        r.feature = p:match("^feature (%S+)") or r.feature
       end
       local kind, rest = line:match("^(%S+)%s*(.-)%s*$")
       r.kind = kind == "query" and "query" or (rest == "ok" and "ok" or "error")
