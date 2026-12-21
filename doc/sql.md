@@ -281,6 +281,14 @@ are the same joins without the parentheses; elsewhere they are one table, joined
 whole, whose columns are still named by their tables (`FROM a LEFT JOIN (b JOIN c ON
 b.id = c.id) ON a.id = b.id WHERE c.x > 1`), or by its alias.
 
+`FROM t [AS a] TABLESAMPLE BERNOULLI | SYSTEM (percent) [REPEATABLE (seed)]` (the
+standard's, PostgreSQL's) reads a sample of a table: each row with a chance of `percent`
+(0 to 100: `sample percentage must be between 0 and 100`). flatql has no pages, so
+`SYSTEM` samples rows as `BERNOULLI` does. Without `REPEATABLE` the sample is random; with
+it, a seed gives the same rows each time while the table's rows stay as they were, two
+equal rows alike (the choice is of a row's values and the seed). A view or a `WITH` query
+has no sample (`TABLESAMPLE clause can only be applied to tables and materialized views`).
+
 Tables are joined one at a time. With only inner joins, the first is the table with the
 fewest rows, and the next the smallest that an `=` ties to the tables joined so far (so
 `FROM a, b, c WHERE a.x = c.x AND c.y = b.y` never makes all pairs of a and b), decided
@@ -892,6 +900,10 @@ WINDOW w AS (ORDER BY start);
   an `inverse` (all built-in ones but `min` and `max`) adds the rows entering the frame
   and takes out those leaving it; the others are computed again over each frame. The
   result is the same either way.
+- An aggregate of one argument may be `DISTINCT` (`count(DISTINCT x) OVER (...)`, the
+  standard's, which SQLite and PostgreSQL refuse): each value counted once in the frame,
+  computed again over each frame that does not only grow. Other window functions refuse
+  it (`DISTINCT is not supported for window functions`).
 - `WINDOW` names windows; `OVER name` uses one as it is, `OVER (name ...)` adds an `ORDER
   BY` (when it has none) and a frame (when it has none) to it.
 - Without `ORDER BY`, rows come in the order of the first window (its partitions and

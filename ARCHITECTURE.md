@@ -136,6 +136,7 @@ unless the [Status](#status) table says so.
 | `SEARCH` / `CYCLE` of a recursive CTE (T131-T133; PostgreSQL's rewriteSearchCycle.c): planner `search_cycle` rewrites the CTE's query when first planned, the columns computed by stdfunctions.lua `search_depth`, `search_breadth`, `cycle_path`, `cycle_has` (JSON values: no arrays) | 0.13.0 | done |
 | `GLOBAL` / `LOCAL TEMPORARY` tables and `ON COMMIT PRESERVE ROWS \| DELETE ROWS \| DROP` (F531; PostgreSQL's PreCommit_on_commit_actions): the actions kept in `session.on_commit`, run by executor `on_commit_actions` before each commit | 0.13.0 | done |
 | `SET CONSTRAINTS ALL \| names DEFERRED \| IMMEDIATE` (F721; PostgreSQL's AfterTriggerSetState): `session.constraint_modes`, journaled, read by fkey `mode` for foreign keys (a `DEFERRABLE [INITIALLY IMMEDIATE]` one now kept: `deferred` false) and deferrable keys (`check_deferrable`); made IMMEDIATE, what was put off is checked at once | 0.13.0 | done |
+| `TABLESAMPLE BERNOULLI \| SYSTEM (p) [REPEATABLE (s)]` (T613): the table read as `(SELECT * FROM t WHERE tablesample(...))` (planner `sample_where`, the wrapper of `AS alias (columns)`), stdfunctions `tablesample` a hash of the seed and the row's values; `DISTINCT` window aggregates (T627): window.lua skips values seen in the frame | 0.13.0 | done |
 
 ## Overview
 

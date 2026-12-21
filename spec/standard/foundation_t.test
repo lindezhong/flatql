@@ -1015,6 +1015,44 @@ select x, percent_rank() over (order by x), cume_dist() over (order by x), sum(x
 2,0.5,0.6666666666666666,3,1.5000000000000000
 3,1,1,5,2.5000000000000000
 
+feature T613
+statement ok
+create table smp (g int, x int)
+
+statement ok
+insert into smp values (1, 1), (1, 1), (1, 2), (2, 3), (2, 3)
+
+query
+select count(*) from smp tablesample bernoulli (100)
+----
+5
+
+query
+select count(*) from smp tablesample system (0)
+----
+0
+
+query
+select s.x from smp as s tablesample bernoulli (100) repeatable (7) where s.g = 2
+----
+3
+3
+
+query
+select (select count(*) from smp tablesample bernoulli (50) repeatable (1)) = (select count(*) from smp tablesample bernoulli (50) repeatable (1))
+----
+TRUE
+
+statement error
+select count(*) from smp tablesample bernoulli (101)
+----
+2202H
+
+statement error
+select count(*) from smp tablesample no_such (10)
+----
+42704
+
 feature T614
 query
 select x, ntile(2) over (order by x) from (values (1), (2), (3)) as v (x) order by x
@@ -1164,6 +1202,29 @@ query
 select any_value(x) from (values (null), (2)) as v (x)
 ----
 2
+
+feature T627
+# PostgreSQL has no DISTINCT window aggregates: results written by hand
+skipif postgresql
+query
+select g, x, count(distinct x) over (partition by g order by x) from (values (1, 1), (1, 1), (1, 2), (2, 3), (2, 3)) as v (g, x) order by g, x
+----
+1,1,1
+1,1,1
+1,2,2
+2,3,1
+2,3,1
+
+# a frame that slides: the distinct values of rows x-1..x
+skipif postgresql
+query
+select x, count(distinct x) over (order by x rows between 1 preceding and current row) from (values (1), (1), (2), (3), (3)) as v (x) order by x
+----
+1,1
+1,1
+2,2
+3,2
+3,1
 
 feature T631
 query

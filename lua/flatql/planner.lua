@@ -227,6 +227,7 @@ M.ordinal = ordinal
 local compile, subquery, exists, in_select, lookup_name, grouping_term, grouping_ref
 local grouping_call
 local search_cycle
+local sample_where
 
 -- Grouping sets ------------------------------------------------------------------------
 
@@ -1258,6 +1259,10 @@ local function window_call(e, cx, lname, n)
   local w = compile_window(spec, cx)
   if builtin and e.filter then
     E.raise("ERROR", "FILTER clause may only be used with aggregate window functions")
+  elseif builtin and e.distinct then
+    E.raise("ERROR", "DISTINCT is not supported for window functions")
+  elseif e.distinct and n ~= 1 then
+    E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
   end
   cx.in_window = true
   local args, xs = {}, {}
@@ -1285,6 +1290,8 @@ local function window_call(e, cx, lname, n)
     filter = filter,
     ignore_nulls = e.ignore_nulls,
     from_last = e.from_last,
+    distinct = e.distinct,
+    keyfns = coll and { coll.key } or nil,
   }
   return explicit_coll({
     f = function(row)
@@ -3920,6 +3927,32 @@ end
 M.find_cte = find_cte
 M.has_agg = has_agg
 
+-- TABLESAMPLE's WHERE over a table's rows (def): stdfunctions tablesample of the percent,
+-- whether REPEATABLE gave a seed, the seed, and the row's columns. BERNOULLI and SYSTEM
+-- (PostgreSQL's methods; flatql has no pages, so SYSTEM samples rows as BERNOULLI does).
+function sample_where(ts, def)
+  local m = lower(ts.method)
+  if m ~= "bernoulli" and m ~= "system" then
+    E.raise("ERROR", "tablesample method %s does not exist", ts.method)
+  end
+  local args = {
+    ts.percent,
+    { kind = "literal", value = ts.seed ~= nil },
+    ts.seed or { kind = "literal", value = NULL },
+  }
+  for _, c in ipairs(def.columns) do
+    args[#args + 1] = { kind = "column", name = c.name }
+  end
+  return {
+    kind = "call",
+    name = "tablesample",
+    std = "tablesample",
+    args = args,
+    distinct = false,
+    star = false,
+  }
+end
+
 -- A recursive WITH query's SEARCH and CYCLE clauses (the standard's T131-T133; PostgreSQL's
 -- rewriteSearchCycle.c): the query rewritten, each side a SELECT of the query's columns
 -- and the clauses' ones (stdfunctions.lua: JSON values, as flatql has no arrays):
@@ -4654,6 +4687,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           def = renamed(def, f.columns, f.alias)
         end
         store = cte.rec_store
+      elseif cte and f.tablesample then
+        E.raise("ERROR", "TABLESAMPLE clause can only be applied to tables and materialized views")
       elseif cte then
         local plan = cte.plan and cte_plan(session, cte, param)
           or materialized(cte.name, cte_plan, session, cte, param)
@@ -4681,21 +4716,27 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           -- store of this scope's own (a statement writing it has the table's).
           store = { idx = {}, rows = {} }
         end
-        if def.view then
+        if def.view and f.tablesample then
+          E.raise(
+            "ERROR",
+            "TABLESAMPLE clause can only be applied to tables and materialized views"
+          )
+        elseif def.view then
           -- Its query, as a subquery (it sees no query around it).
           local plan, names = materialized(def.name, view_plan, session, schema, def, param)
           names = over(column_list(f.columns, #plan.names, f.alias), names)
           def = subquery_def(plan, f.alias or def.name, k, names)
           store = { idx = {}, rows = {} }
           subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
-        elseif f.columns then
+        elseif f.columns or f.tablesample then
           -- A table with AS alias (columns): (SELECT * FROM table) AS alias (columns), its
-          -- INDEXED BY inside.
+          -- INDEXED BY inside; with TABLESAMPLE, its rows those the sample takes.
           wrapped = { def = def, schema = schema, alias = f.alias, index = k, from = f }
           schema = nil
           subquery_term({
             kind = "select",
             distinct = false,
+            where = f.tablesample and sample_where(f.tablesample, def),
             columns = { { star = true } },
             from = {
               {

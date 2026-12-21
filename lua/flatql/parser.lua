@@ -780,9 +780,7 @@ function M.parse(sql, file)
         node.over = { name = (name()) }
       end
       -- window.c sqlite3WindowAttach, expr.c sqlite3ExprAddFunctionOrderBy
-      if node.distinct then
-        fail_at(t, "ERROR", "DISTINCT is not supported for window functions")
-      elseif node.order_by then
+      if node.order_by then
         fail_at(t, "ERROR", "ORDER BY may not be used with non-aggregate %s()", fname)
       end
     end
@@ -1407,9 +1405,17 @@ function M.parse(sql, file)
         end
       end
       local alias
+      local function sample_next()
+        return is_word("TABLESAMPLE") and is_name(1) and is_op("(", 2)
+      end
       if accept_kw("AS") then
         alias = name(true)
-      elseif is_name(0, true) and not JOIN_KW[peek().value] and not limit_word() then
+      elseif
+        is_name(0, true)
+        and not JOIN_KW[peek().value]
+        and not limit_word()
+        and not sample_next()
+      then
         alias = name(true)
       end
       local columns
@@ -1424,6 +1430,26 @@ function M.parse(sql, file)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
+      if sample_next() then
+        -- TABLESAMPLE method (percent) [REPEATABLE (seed)] (the standard's T613,
+        -- PostgreSQL's gram.y tablesample_clause): of a table (planner from_scope).
+        local st = peek()
+        if not tname or args or inner then
+          syntax(st)
+        end
+        i = i + 1
+        local mt = peek()
+        local method = name(true)
+        expect_op("(")
+        local percent = parse_expr()
+        expect_op(")")
+        item.tablesample = { method = method, percent = percent, line = mt.line, col = mt.col }
+        if accept_word("REPEATABLE") then
+          expect_op("(")
+          item.tablesample.seed = parse_expr()
+          expect_op(")")
+        end
+      end
       item.lateral, item.ordinality = lateral or nil, ordinality
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.

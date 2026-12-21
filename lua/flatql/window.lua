@@ -362,9 +362,12 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     -- frame only grows: its rows are stepped once and the value taken at each row (a
     -- built-in aggregate's final leaves its state as it was); else each frame is computed
     -- anew (window.c uses xInverse; flatql's aggregates have none yet).
+    -- DISTINCT (T627; PostgreSQL has none): a value the frame stepped already is skipped
+    -- (seen, of the frame's state: the frame is computed anew unless it only grows).
     local d, ctx, filter = fn.d, fn.ctx, fn.filter
     local n = #args
     local buf = {}
+    local seen
     local function step(st, row)
       if filter and not truth(filter(row)) then
         return st
@@ -372,10 +375,20 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
       for i = 1, n do
         buf[i] = args[i](row)
       end
+      if seen then
+        local key = T.tuple_key(buf, 1, fn.keyfns)
+        if seen[key] then
+          return st
+        end
+        seen[key] = true
+      end
       return (realm.step(d, ctx, st, buf, n))
     end
     local growing = w.frame.start.kind == "unbounded" and not ex and d.trusted
-    if not growing and d.inverse and not ex then
+    if fn.distinct then
+      seen = {}
+    end
+    if not growing and d.inverse and not ex and not fn.distinct then
       -- A frame that slides (window.c windowCodeOp): the rows entering it are stepped,
       -- those leaving it taken out by inverse, with the arguments they were stepped with;
       -- the frame is computed anew when the aggregate cannot take a row out exactly
@@ -447,6 +460,7 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     else
       for j = 1, m do
         local st = realm.init(d, ctx)
+        seen = seen and {}
         each_in_frame(j, function(p)
           st = step(st, rows[p])
         end)

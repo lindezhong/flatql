@@ -520,7 +520,7 @@ T591	UNIQUE constraints of possibly null columns	yes
 T601	Local cursor references	no	no cursors of a module's (modules are a host's)
 T611	Elementary OLAP operations	yes	
 T612	Advanced OLAP operations	yes	
-T613	Sampling	no	no TABLESAMPLE
+T613	Sampling	yes	
 T614	NTILE function	yes	
 T615	LEAD and LAG functions	yes	
 T616	Null treatment option for LEAD and LAG functions	yes	
@@ -534,7 +534,7 @@ T623	General logarithm functions	yes
 T624	Common logarithm functions	yes	
 T625	LISTAGG	yes	
 T626	ANY_VALUE	yes	
-T627	Window framed COUNT DISTINCT	no	no COUNT(DISTINCT ...) as a window function
+T627	Window framed COUNT DISTINCT	yes	
 T631	IN predicate with one list element	yes	
 T641	Multiple column assignment	yes	
 T651	SQL-schema statements in SQL routines	no	a routine's body takes no schema statements (CREATE TABLE is not allowed)

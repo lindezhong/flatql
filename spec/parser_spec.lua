@@ -279,10 +279,6 @@ describe("parser", function()
       err("SELECT sum(a) OVER (ORDER BY a ROWS BETWEEN CURRENT ROW AND 1 PRECEDING) FROM t")
     )
     assert.are.equal(
-      "ERROR 1:8 DISTINCT is not supported for window functions",
-      err("SELECT count(DISTINCT a) OVER () FROM t")
-    )
-    assert.are.equal(
       "ERROR 1:8 ORDER BY may not be used with non-aggregate sum()",
       err("SELECT sum(a ORDER BY a) OVER () FROM t")
     )

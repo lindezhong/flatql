@@ -108,6 +108,48 @@ M.overlaps = {
   end,
 }
 
+-- TABLESAMPLE (planner sample_where): whether the sample takes a row, of the percent
+-- (0 to 100), and, with REPEATABLE, of the seed and the row's columns: the same rows each
+-- time for the same table (two equal rows alike); without it at random.
+local MOD = 2147483647 -- Park-Miller's modulus: products below 2^53 stay exact
+M.tablesample = {
+  name = "tablesample",
+  nargs = -1,
+  trusted = true,
+  fn = function(_, percent, repeatable, seed, ...)
+    if percent == T.NULL then
+      E.raise("ERROR", "TABLESAMPLE parameter cannot be null")
+    end
+    local p = T.realvalue(percent)
+    if not (p >= 0 and p <= 100) then
+      E.raise("ERROR", "sample percentage must be between 0 and 100")
+    end
+    local u
+    if repeatable then
+      if seed == T.NULL then
+        E.raise("ERROR", "TABLESAMPLE REPEATABLE parameter cannot be null")
+      end
+      local n = select("#", ...)
+      local key = T.tuple_key({ ... }, n) .. "\0" .. tostring(T.totext(seed))
+      local h = 7
+      for i = 1, #key do
+        h = (h * 31 + key:byte(i)) % MOD
+      end
+      -- squared (exactly, in 16-bit halves) and stepped: a nonlinear mix, so that rows
+      -- of keys in a row do not fall in a pattern
+      for r = 1, 4 do
+        local hi, lo = math.floor(h / 65536), h % 65536
+        h = ((h * hi % MOD) * 65536 % MOD + h * lo + r) % MOD
+        h = (h * 48271) % MOD
+      end
+      u = h / MOD
+    else
+      u = math.random()
+    end
+    return u * 100 < p
+  end,
+}
+
 -- SEARCH and CYCLE of a recursive WITH query (planner search_cycle): the sequence and
 -- path columns are JSON values, flatql having no arrays. A row's columns as a JSON array.
 local function row_node(...)

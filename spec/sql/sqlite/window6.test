@@ -140,11 +140,24 @@ FROM c
 4,'2,3,4'
 5,'3,4,5'
 
+# flatql takes the standard's DISTINCT window aggregates (T627)
+skipif flatql
 statement error
 WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<5)
 SELECT count(DISTINCT x) OVER (ORDER BY x) FROM c;
 ----
 DISTINCT is not supported for window functions
+
+onlyif flatql
+query
+WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<5)
+SELECT count(DISTINCT x) OVER (ORDER BY x) FROM c;
+----
+1
+2
+3
+4
+5
 
 statement error
 WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<5)
