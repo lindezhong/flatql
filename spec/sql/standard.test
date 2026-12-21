@@ -344,7 +344,7 @@ onlyif flatql
 statement error
 select 1 < any (1, 2)
 ----
-no such function: any
+wrong number of arguments to function any()
 
 onlyif flatql
 statement error

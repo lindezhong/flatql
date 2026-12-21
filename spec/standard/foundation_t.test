@@ -19,12 +19,23 @@ select true and null, not false, true > false
 ----
 NULL,TRUE,TRUE
 
-# no EVERY aggregate
-xfail flatql
 query
 select every(a), bool_or(a) from t
 ----
 FALSE,TRUE
+
+# PostgreSQL has no SOME or ANY aggregate, nor the literal UNKNOWN: written by hand
+skipif postgresql
+query
+select some(a), any(a), every(a) from t where a
+----
+TRUE,TRUE,TRUE
+
+skipif postgresql
+query
+select unknown is null, true and unknown, false and unknown
+----
+TRUE,NULL,FALSE
 
 # PostgreSQL has no CLOB: by hand.
 feature T040
@@ -72,20 +83,16 @@ select upper(cast('héllo' as varchar(10)))
 'HÉLLO'
 
 feature T054
-# no GREATEST or LEAST
-xfail flatql
 query
-select greatest(1, 3, 2), least(1, 3, 2)
+select greatest(1, 3, 2), least(1, 3, 2), greatest(1, null, 3), least(null, null)
 ----
-3,1
+3,1,3,NULL
 
 feature T055
-# no LPAD or RPAD
-xfail flatql
 query
-select lpad('a', 3, '*'), rpad('a', 3, '*'), lpad('abcd', 2)
+select lpad('a', 3, '*'), rpad('a', 3, '*'), lpad('abcd', 2), lpad('ab', 5, 'xy'), rpad('é', 3, 'ü'), lpad('a', 3)
 ----
-'**a','a**','ab'
+'**a','a**','ab','xyxab','éüü','  a'
 
 feature T056
 query
@@ -93,12 +100,10 @@ select ltrim('xyxa', 'xy'), rtrim('axyx', 'xy')
 ----
 'a','a'
 
-# no BTRIM
-xfail flatql
 query
-select btrim('xyaxy', 'xy')
+select btrim('xyaxy', 'xy'), btrim('  a  ')
 ----
-'a'
+'a','a'
 
 feature T061
 query
@@ -997,12 +1002,15 @@ select ceil(1.2), ceiling(-1.2), floor(1.8), power(2, 10), sqrt(16), ln(1), exp(
 ----
 2,-1,1,1024,4,0,1
 
-# no WIDTH_BUCKET
-xfail flatql
 query
-select width_bucket(5, 0, 10, 5)
+select width_bucket(5, 0, 10, 5), width_bucket(-1, 0, 10, 5), width_bucket(10, 0, 10, 5), width_bucket(5.35, 0.024, 10.06, 5), width_bucket(0, 10, 0, 5)
 ----
-3
+3,0,6,3,6
+
+statement error
+select width_bucket(1, 0, 10, 0)
+----
+2201G
 
 # SQRT(-1) gives NULL, not an exception
 xfail flatql
@@ -1029,13 +1037,39 @@ select log10(100), log10(1000.0)
 ----
 2,3.0000000000000000
 
+feature T625
+# PostgreSQL has no LISTAGG: written by hand
+skipif postgresql
+statement ok
+create table t (g int, s varchar(5))
+
+skipif postgresql
+statement ok
+insert into t values (1, 'b'), (1, 'a'), (2, 'c'), (2, null), (2, 'c')
+
+skipif postgresql
+query
+select g, listagg(s, ', ') within group (order by s desc) from t group by g order by g
+----
+1,'b, a'
+2,'c, c'
+
+skipif postgresql
+query
+select listagg(s) within group (order by s), listagg(distinct s, '-' on overflow error) within group (order by s) from t
+----
+'abcc','a-b-c'
+
 feature T626
-# no ANY_VALUE
-xfail flatql
 query
 select any_value(x) from (values (1), (1)) as v (x)
 ----
 1
+
+query
+select any_value(x) from (values (null), (2)) as v (x)
+----
+2
 
 feature T631
 query

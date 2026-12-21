@@ -993,7 +993,8 @@ END;
 
 ## Expressions
 
-Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
+Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`,
+`UNKNOWN`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
 `IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN
@@ -1036,8 +1037,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 - Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
   `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration.
 - `"name"` is a column, or a string when no column has that name (SQLite's default);
-  `'text'` is always a string. `TRUE` and `FALSE` are booleans unless a column has that
-  name.
+  `'text'` is always a string. `TRUE` and `FALSE` are booleans, and `UNKNOWN` the
+  boolean `NULL`, unless a column has that name.
 - Names of tables, columns and functions are case-insensitive (for ASCII letters).
 - `CASE x WHEN y` compares as `x = y` does, with its conversions and collation.
 - `CAST` converts whatever it loses, unlike a column's type: to `INTEGER` it takes the

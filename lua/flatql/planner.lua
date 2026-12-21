@@ -570,7 +570,7 @@ local function resolve_column(e, cx)
       end
       return const(e.name)
     end
-    -- TRUE and FALSE are names first, then booleans (resolve.c:760, design 13.10);
+    -- TRUE, FALSE and UNKNOWN are names first, then booleans (resolve.c:760, design 13.10);
     -- LOCALTIME and LOCALTIMESTAMP names first, then the standard's values (a call).
     if not e.quoted then
       local l = lower(e.name)
@@ -578,6 +578,8 @@ local function resolve_column(e, cx)
         return const(true)
       elseif l == "false" then
         return const(false)
+      elseif l == "unknown" then
+        return const(NULL) -- the standard's boolean literal UNKNOWN (T031)
       elseif l == "localtime" or l == "localtimestamp" then
         return compile({ kind = "call", name = l, args = {}, line = e.line, col = e.col }, cx)
       end
@@ -1049,7 +1051,7 @@ local function is_constant(e)
     e.kind == "column"
     and not e.table
     and not e.quoted
-    and (lower(e.name) == "true" or lower(e.name) == "false")
+    and (lower(e.name) == "true" or lower(e.name) == "false" or lower(e.name) == "unknown")
   then
     return true
   elseif NOT_CONSTANT[e.kind] or e.query or e.select then
@@ -1475,7 +1477,8 @@ local function call(e, cx)
         e.name
       )
     end
-    if e.distinct and n ~= 1 then
+    -- (LISTAGG(DISTINCT x, sep): its values are x's, the separator a constant, T625)
+    if e.distinct and n ~= 1 and not (n == 2 and lower(e.name) == "listagg") then
       E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
     end
     cx.in_agg = true

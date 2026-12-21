@@ -1,0 +1,65 @@
+-- width_bucket(X, LOW, HIGH, N) (the standard's T621; PostgreSQL's float.c
+-- width_bucket_float8): which of N equal buckets from LOW to HIGH holds X, 1 to N; 0 before
+-- LOW, N + 1 from HIGH on (LOW > HIGH counts down). Integers exactly while N * (X - LOW)
+-- is below 2^53, else as doubles.
+local E = require("flatql.error")
+local T = require("flatql.types")
+
+local floor = math.floor
+
+local EXACT = 9007199254740992
+
+local function bucket(x, lo, hi, n)
+  local kx, vx = T.numeric(x)
+  local kl, vl = T.numeric(lo)
+  local kh, vh = T.numeric(hi)
+  if vl ~= vl or vh ~= vh then
+    E.raise("ERROR", "lower and upper bounds cannot be NaN")
+  elseif vl == math.huge or vl == -math.huge or vh == math.huge or vh == -math.huge then
+    E.raise("ERROR", "lower and upper bounds must be finite")
+  elseif vl == vh then
+    E.raise("ERROR", "lower bound cannot equal upper bound")
+  end
+  local a, b -- X's distance into the range, the range's width: 0 <= a < b
+  if vl < vh then
+    if vx ~= vx or vx >= vh then
+      return n + 1
+    elseif vx < vl then
+      return 0
+    end
+    a, b = vx - vl, vh - vl
+  else
+    if vx ~= vx or vx > vl then
+      return 0
+    elseif vx <= vh then
+      return n + 1
+    end
+    a, b = vl - vx, vl - vh
+  end
+  local r
+  if kx == "int" and kl == "int" and kh == "int" and a * n < EXACT and b < EXACT then
+    r = floor(a * n / b) -- a * n and b exact: the quotient's floor is
+    if r * b > a * n then
+      r = r - 1
+    end
+  else
+    r = floor(n * (a / b))
+  end
+  if r >= n then
+    r = n - 1 -- a quotient rounded to 1
+  end
+  return r + 1
+end
+
+return {
+  nargs = 4,
+  deterministic = true,
+  returns_null_on_null = true,
+  fn = function(_, x, lo, hi, count)
+    local n = T.intvalue(count)
+    if n <= 0 then
+      E.raise("ERROR", "count must be greater than zero")
+    end
+    return bucket(x, lo, hi, n)
+  end,
+}

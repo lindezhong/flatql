@@ -24,8 +24,10 @@ arithmetic and aggregates).
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
 | `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a REAL from 0.0 to 1.0) |
 | `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
-| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends |
+| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`, `btrim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends (`trim`, `btrim`) |
+| `lpad(X, N [, F])`, `rpad(X, N [, F])` | X filled to N characters with F (a space without it) repeated at the left / right, or its first N characters; `''` for N ≤ 0 (PostgreSQL's) |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
+| `greatest(X, ...)`, `least(X, ...)` | the largest / smallest argument that is not NULL; NULL when all are (the standard's and PostgreSQL's) |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)` | the bytes of X's text or blob |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
@@ -96,6 +98,7 @@ makes the result NULL.
 | `asinh(X)`, `acosh(X)`, `atanh(X)` | their inverses; NULL for X < 1 (`acosh`), \|X\| > 1 (`atanh`) |
 | `radians(X)`, `degrees(X)` | X degrees in radians, X radians in degrees |
 | `pi()` | the REAL nearest π (`3.1415926535897931`) |
+| `width_bucket(X, LOW, HIGH, N)` | which of N equal buckets from LOW to HIGH holds X: 1 to N, 0 below LOW, N + 1 from HIGH on (LOW > HIGH counts down); N ≤ 0 or LOW = HIGH fails (PostgreSQL's) |
 
 All but `ceil`, `floor` and `trunc` of an INTEGER give a REAL. A result that is not a
 number (`sqrt(-1)`, `mod(5, 0)`, `pow(-8, 0.5)`) is NULL; an infinite one stays (`pow(0,
@@ -348,6 +351,10 @@ as rows: [Table-valued functions](sql.md#table-valued-functions).
 | `percentile(Y, P)` | the value at P percent (0 to 100) of the values in order, a REAL |
 | `percentile_cont(Y, P)` | the same with P a fraction (0 to 1): `percentile(Y, P * 100)` |
 | `percentile_disc(Y, P)` | the value at the fraction P rounded down to one of the values, a REAL |
+| `listagg(X [, Y]) WITHIN GROUP (ORDER BY ...)` | the standard's `string_agg`: the values in that order joined by Y (`''` without Y); `ON OVERFLOW ERROR` after Y is accepted (no limit to overflow), `TRUNCATE` is not |
+| `every(X)`, `bool_and(X)` | TRUE when each non-NULL X is true; NULL with none |
+| `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
+| `any_value(X)` | one of the non-NULL values (the first); NULL with none |
 
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that

@@ -665,13 +665,30 @@ function M.parse(sql, file)
         accept_kw("ALL")
       end
       node.args = expr_list(")")
+      if fname:lower() == "listagg" and is_kw("ON") and is_word("OVERFLOW", 1) then
+        -- LISTAGG's ON OVERFLOW ERROR (T625): no length limit to overflow.
+        local o = peek()
+        i = i + 2
+        if not accept_word("ERROR") then
+          unsupported(o, "ON OVERFLOW TRUNCATE")
+        end
+      end
       if accept_kw("ORDER") then
         expect_kw("BY")
         node.order_by = order_terms()
       end
     end
     expect_op(")")
-    if not node.star and not node.order_by and is_kw("WITHIN") then
+    if fname:lower() == "listagg" and not node.order_by and is_kw("WITHIN") then
+      -- LISTAGG(x, sep) WITHIN GROUP (ORDER BY ...) (T625): the aggregate's ORDER BY.
+      i = i + 1
+      expect_kw("GROUP")
+      expect_op("(")
+      expect_kw("ORDER")
+      expect_kw("BY")
+      node.order_by = order_terms()
+      expect_op(")")
+    elseif not node.star and not node.order_by and is_kw("WITHIN") then
       -- f(P) WITHIN GROUP (ORDER BY y) is f(y, P) (parse.y, SQLite's
       -- SQLITE_ENABLE_ORDERED_SET_AGGREGATES sqlite3ExprAddOrderedsetFunction), for the
       -- aggregates that order their values themselves (SQLITE_SELFORDER1).

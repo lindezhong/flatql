@@ -411,7 +411,7 @@ T021	BINARY and VARBINARY data types	no	BINARY and VARBINARY have NUMERIC affini
 T022	Advanced support for BINARY and VARBINARY data types	no	no BINARY or VARBINARY
 T023	Compound binary literals	no	no compound binary literals
 T024	Spaces in binary literals	no	no spaces in binary literals
-T031	BOOLEAN data type	partial	BOOLEAN, TRUE and FALSE; no UNKNOWN literal, no EVERY, SOME or ANY aggregates
+T031	BOOLEAN data type	yes	
 T039	CLOB locator: non-holdable	host	locators
 T040	Concatenation of CLOBs	yes	
 T041	Basic LOB data type support	partial	no K, M, G length multipliers; a BINARY LARGE OBJECT column refuses a binary string
@@ -426,9 +426,9 @@ T049	BLOB locator: non-holdable	host	locators
 T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	partial	UPPER and LOWER map ASCII only
 T051	Row types	no	no row types
 T053	Explicit aliases for all-fields reference	no	no aliases for an all-fields reference
-T054	GREATEST and LEAST	no	no GREATEST or LEAST (max and min of several arguments are SQLite's)
-T055	String padding functions	no	no LPAD or RPAD
-T056	Multi-character TRIM functions	partial	LTRIM and RTRIM of two arguments; no BTRIM
+T054	GREATEST and LEAST	yes	
+T055	String padding functions	yes	
+T056	Multi-character TRIM functions	yes	
 T061	UCS support	partial	text is UTF-8; UPPER and LOWER map ASCII only, no NORMALIZE
 T062	Character length units	no	no length units
 T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on purpose)
@@ -528,12 +528,12 @@ T617	FIRST_VALUE and LAST_VALUE functions	yes
 T618	NTH_VALUE function	partial	no FROM FIRST or FROM LAST, no IGNORE NULLS
 T619	Nested window functions	no	no nested window functions
 T620	WINDOW clause: GROUPS option	yes	
-T621	Enhanced numeric functions	partial	no WIDTH_BUCKET; an invalid argument (SQRT(-1)) gives NULL, not an exception
+T621	Enhanced numeric functions	partial	an invalid argument (SQRT(-1)) gives NULL, not an exception
 T622	Trigonometric functions	yes	
 T623	General logarithm functions	yes	
 T624	Common logarithm functions	yes	
-T625	LISTAGG	no	no LISTAGG
-T626	ANY_VALUE	no	no ANY_VALUE
+T625	LISTAGG	yes	
+T626	ANY_VALUE	yes	
 T627	Window framed COUNT DISTINCT	no	no COUNT(DISTINCT ...) as a window function
 T631	IN predicate with one list element	yes	
 T641	Multiple column assignment	yes	
