@@ -811,6 +811,18 @@ skipif postgresql
 statement ok
 commit
 
+# READ ONLY given to BEGIN, which PostgreSQL takes too
+statement ok
+begin read only
+
+statement error
+delete from t
+----
+25006
+
+statement ok
+rollback work
+
 feature E161
 query
 select 1 -- a comment

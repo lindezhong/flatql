@@ -144,12 +144,12 @@ E141-06	CHECK constraints	yes
 E141-07	Column defaults	yes	
 E141-08	NOT NULL inferred on PRIMARY KEY	yes	
 E141-10	Names in a foreign key can be specified in any order	yes	
-E151	Transaction support	partial	see its subfeatures
-E151-01	COMMIT statement	partial	COMMIT WORK is a syntax error
-E151-02	ROLLBACK statement	partial	ROLLBACK WORK is a syntax error
-E152	Basic SET TRANSACTION statement	partial	see its subfeatures
+E151	Transaction support	yes	
+E151-01	COMMIT statement	yes	
+E151-02	ROLLBACK statement	yes	
+E152	Basic SET TRANSACTION statement	yes	
 E152-01	SET TRANSACTION statement: ISOLATION LEVEL SERIALIZABLE clause	yes	
-E152-02	SET TRANSACTION statement: READ ONLY and READ WRITE clauses	no	SET TRANSACTION READ ONLY and READ WRITE are syntax errors
+E152-02	SET TRANSACTION statement: READ ONLY and READ WRITE clauses	yes	
 E153	Updatable queries with subqueries	no	no updatable views
 E161	SQL comments using leading double minus	yes	
 E171	SQLSTATE support	no	no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception
@@ -315,7 +315,7 @@ F721	Deferrable constraints	partial	no SET CONSTRAINTS; a CHECK is never deferra
 F731	INSERT column privileges	no	no privileges
 F741	Referential MATCH types	partial	no MATCH PARTIAL
 F751	View CHECK enhancements	no	no CHECK OPTION
-F761	Session management	partial	SET SESSION CHARACTERISTICS sets the isolation level only; no SET SCHEMA, CATALOG, NAMES, TIME ZONE
+F761	Session management	partial	SET SESSION CHARACTERISTICS sets the isolation level and READ ONLY only; no SET SCHEMA, CATALOG, NAMES, TIME ZONE
 F762	CURRENT_CATALOG	no	no CURRENT_CATALOG
 F763	CURRENT_SCHEMA	no	no CURRENT_SCHEMA
 F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)
@@ -466,7 +466,7 @@ T216	Ability to require true search condition before trigger is invoked	partial	
 T217	TRIGGER privilege	no	no privileges
 T218	Multiple triggers for the same event executed in the order created	no	triggers run in reverse order of creation (SQLite's)
 T231	Sensitive cursors	no	no cursors
-T241	START TRANSACTION statement	no	no START TRANSACTION
+T241	START TRANSACTION statement	yes	
 T251	SET TRANSACTION statement: LOCAL option	no	no SET LOCAL TRANSACTION
 T261	Chained transactions	no	no AND [NO] CHAIN
 T262	Multiple server transactions	network	transactions across servers

@@ -406,10 +406,46 @@ insert into c values (2)
 
 feature T241
 statement ok
+create table t (a int)
+
+statement ok
 start transaction
 
 statement ok
+insert into t values (1)
+
+statement ok
 commit
+
+statement ok
+start transaction read only, isolation level serializable
+
+query
+select count(*) from t
+----
+1
+
+statement error
+insert into t values (2)
+----
+25006
+
+statement ok
+rollback
+
+statement ok
+start transaction isolation level read committed, read write
+
+statement ok
+insert into t values (2)
+
+statement ok
+commit work
+
+query
+select count(*) from t
+----
+2
 
 feature T261
 statement ok

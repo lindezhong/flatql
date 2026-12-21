@@ -8,8 +8,8 @@ sees when someone else writes.
 ## Transactions
 
 Outside a transaction every statement is one: its changes reach the files when it ends.
-In SQL, `BEGIN` starts a transaction and `COMMIT` (or `END`) or `ROLLBACK` ends it, as in
-SQLite:
+In SQL, `BEGIN` (or the standard's `START TRANSACTION`) starts a transaction and `COMMIT`
+(`COMMIT WORK`, `END`) or `ROLLBACK` (`ROLLBACK WORK`) ends it, as in SQLite:
 
 ```sql
 BEGIN;
@@ -37,6 +37,15 @@ on. `db:close()` rolls back a transaction still open.
 `serializable` locks below when the transaction starts instead of when it first reads or
 writes; under the other levels they change nothing. `BEGIN ISOLATION LEVEL ...` sets the
 transaction's isolation level.
+
+A transaction is `READ WRITE` unless it is said `READ ONLY` (the standard's, PostgreSQL's)
+in `BEGIN READ ONLY`, `START TRANSACTION READ ONLY`, `SET TRANSACTION READ ONLY` (before
+it: the next transaction, or the next statement outside one) or `SET SESSION
+CHARACTERISTICS AS TRANSACTION READ ONLY` (every one from then on). A read-only
+transaction refuses a statement that writes (`cannot execute INSERT in a read-only
+transaction`), but for `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` of `TEMP`
+tables. Modes are separated by commas: `START TRANSACTION ISOLATION LEVEL SERIALIZABLE,
+READ ONLY`.
 
 ### Deferred foreign keys
 

@@ -3143,10 +3143,17 @@ end
 -- Transactions (vdbe.c OP_AutoCommit, OP_Savepoint) ------------------------------------
 
 -- The isolation level of the next transaction: SET TRANSACTION's (once), else the
--- session's (SET SESSION CHARACTERISTICS), else nil (the databases' default).
+-- session's (SET SESSION CHARACTERISTICS), else nil (the databases' default). Its READ
+-- ONLY or READ WRITE the same way, into session.read_only (default: READ WRITE).
 function M.take_level(session)
   local level = session.next_isolation
   session.next_isolation = nil
+  local ro = session.next_read_only
+  session.next_read_only = nil
+  if ro == nil then
+    ro = session.session_read_only
+  end
+  session.read_only = ro or nil
   return level or session.session_isolation
 end
 
@@ -3222,7 +3229,11 @@ function CONTROL.begin(session, s)
   if session.journal.depth > 0 then
     E.raise("ERROR", "cannot start a transaction within a transaction")
   end
-  local level = s.isolation and level_of(s.isolation) or M.take_level(session)
+  local level = M.take_level(session)
+  level = s.isolation and level_of(s.isolation) or level
+  if s.read_only ~= nil then
+    session.read_only = s.read_only or nil -- BEGIN / START TRANSACTION READ ONLY
+  end
   start(session, level, s.mode)
 end
 
@@ -3287,14 +3298,37 @@ function CONTROL.rollback_to(session, s)
 end
 
 function CONTROL.set_isolation(session, s)
-  local level = level_of(s.isolation)
+  local level = s.isolation and level_of(s.isolation)
   if s.scope == "session" then
-    session.session_isolation = level
+    session.session_isolation = level or session.session_isolation
+    if s.read_only ~= nil then
+      session.session_read_only = s.read_only
+    end
   elseif session.journal.depth > 0 then
     E.raise("ERROR", "SET TRANSACTION sets the next transaction: run it before BEGIN")
   else
-    session.next_isolation = level
+    session.next_isolation = level or session.next_isolation
+    if s.read_only ~= nil then
+      session.next_read_only = s.read_only
+    end
   end
+end
+
+-- The writes a read-only transaction takes (PostgreSQL's): those of a TEMP table's rows.
+local ROW_WRITES = { insert = true, update = true, delete = true, merge = true, truncate = true }
+local function temp_target(session, s)
+  local k = s.kind
+  if not ROW_WRITES[k] then
+    return false
+  end
+  local list = k == "truncate" and s.tables or { { schema = s.schema, name = s.table } }
+  for _, t in ipairs(list) do
+    local ok, sc = pcall(session.dbs.find, session.dbs, t.schema, t.name)
+    if not (ok and sc == "temp") then
+      return false
+    end
+  end
+  return true
 end
 
 -- PRAGMA (pragma.c): the ones flatql has; the others are refused.
@@ -4055,6 +4089,13 @@ function M.run(session, s, param, cache)
   session.top_writer = nil
   local ok, res = pcall(function()
     local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
+    if session.read_only and WRITES[k] and not temp_target(session, s) then
+      E.raise( -- PostgreSQL's 25006
+        "ERROR",
+        "cannot execute %s in a read-only transaction",
+        (k:gsub("_", " "):upper())
+      )
+    end
     dbs:access(write or false)
     if k == "select" then
       local plan

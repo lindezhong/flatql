@@ -453,3 +453,89 @@ query
 pragma isolation_level
 ----
 'read_committed'
+
+# READ ONLY and READ WRITE (the standard's transaction characteristics): SET TRANSACTION's
+# for the next transaction, SET SESSION CHARACTERISTICS' for all, BEGIN's and START
+# TRANSACTION's for theirs. A read-only one refuses writes but to a TEMP table's rows
+# (PostgreSQL's). COMMIT WORK and ROLLBACK WORK are the standard's COMMIT and ROLLBACK.
+
+statement ok
+CREATE TABLE ro (a INTEGER)
+
+statement ok
+CREATE TEMP TABLE ro_temp (a INTEGER)
+
+onlyif flatql
+statement ok
+SET TRANSACTION READ ONLY
+
+statement ok
+BEGIN
+
+onlyif flatql
+statement error
+INSERT INTO ro VALUES (1)
+----
+cannot execute INSERT in a read-only transaction
+
+statement ok
+INSERT INTO ro_temp VALUES (1)
+
+onlyif flatql
+statement error
+CREATE TABLE ro2 (a)
+----
+cannot execute CREATE TABLE in a read-only transaction
+
+onlyif flatql
+statement ok
+COMMIT WORK
+
+skipif flatql
+statement ok
+COMMIT
+
+onlyif flatql
+statement ok
+START TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ WRITE
+
+onlyif flatql
+statement ok
+INSERT INTO ro VALUES (2)
+
+onlyif flatql
+statement ok
+ROLLBACK WORK
+
+onlyif flatql
+statement ok
+BEGIN READ ONLY
+
+onlyif flatql
+statement error
+DELETE FROM ro
+----
+cannot execute DELETE in a read-only transaction
+
+onlyif flatql
+statement ok
+ROLLBACK
+
+onlyif flatql
+statement ok
+SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY
+
+onlyif flatql
+statement error
+UPDATE ro SET a = 3
+----
+cannot execute UPDATE in a read-only transaction
+
+onlyif flatql
+statement ok
+SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE
+
+query
+SELECT count(*) FROM ro
+----
+0

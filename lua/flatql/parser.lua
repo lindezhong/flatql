@@ -40,9 +40,9 @@
 --     select_sql (its text) }
 --   { kind = "drop_view", schema?, name, if_exists }
 --   { kind = "use", name }
---   { kind = "begin", mode? (deferred | immediate | exclusive), isolation? }
+--   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
---   { kind = "set_isolation", scope = "transaction" | "session", isolation }
+--   { kind = "set_isolation", scope = "transaction" | "session", isolation?, read_only? }
 --   { kind = "pragma", schema?, name, value? }
 --   { kind = "attach", file (an expression), name }   { kind = "detach", name }
 --   { kind = "create_database", name, if_not_exists }
@@ -3897,9 +3897,6 @@ function M.parse(sql, file)
   -- ISOLATION LEVEL {READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE}
   -- (SQL-92), as flatql names the levels.
   local function isolation_level()
-    if not accept_word("ISOLATION") then
-      syntax()
-    end
     if not accept_word("LEVEL") then
       syntax()
     end
@@ -3918,6 +3915,27 @@ function M.parse(sql, file)
     syntax(t)
   end
 
+  -- Transaction modes, separated by commas (the standard's <transaction characteristics>,
+  -- gram.y transaction_mode_list): ISOLATION LEVEL ..., READ ONLY, READ WRITE. Into s:
+  -- s.isolation, s.read_only (true or false; nil when not said). required: one at least.
+  local function transaction_modes(s, required)
+    local any = false
+    repeat
+      if accept_word("ISOLATION") then
+        s.isolation = isolation_level()
+      elseif is_word("READ") and (is_word("ONLY", 1) or is_word("WRITE", 1)) then
+        i = i + 1
+        s.read_only = word() == "ONLY"
+      elseif any or required then
+        syntax()
+      else
+        return s
+      end
+      any = true
+    until not accept_op(",")
+    return s
+  end
+
   -- Transactions (parse.y cmd ::= BEGIN / COMMIT / ROLLBACK / SAVEPOINT / RELEASE), SET
   -- TRANSACTION, PRAGMA.
   local function parse_transaction(kw)
@@ -3931,24 +3949,24 @@ function M.parse(sql, file)
       elseif accept_kw("EXCLUSIVE") then
         s.mode = "exclusive"
       end
-      local function is_isolation()
-        local t = peek()
-        return t.type == "id" and not t.quoted and t.value:upper() == "ISOLATION"
+      local function is_mode()
+        return is_word("ISOLATION")
+          or is_word("READ") and (is_word("ONLY", 1) or is_word("WRITE", 1))
       end
-      if accept_kw("TRANSACTION") and is_name() and not is_isolation() then
+      if accept_kw("TRANSACTION") and is_name() and not is_mode() then
         name(true) -- a transaction's name: ignored, as SQLite
       end
-      if is_isolation() then
-        s.isolation = isolation_level() -- flatql's (PostgreSQL's BEGIN ISOLATION LEVEL)
-      end
-      return s
+      return transaction_modes(s) -- PostgreSQL's BEGIN [modes]
     elseif kw == "COMMIT" or kw == "END" then
+      if kw == "COMMIT" and accept_word("WORK") then
+        return { kind = "commit" } -- the standard's
+      end
       if accept_kw("TRANSACTION") and is_name() then
         name(true)
       end
       return { kind = "commit" }
     elseif kw == "ROLLBACK" then
-      local tx = accept_kw("TRANSACTION")
+      local tx = accept_kw("TRANSACTION") or accept_word("WORK")
       if accept_kw("TO") then
         accept_kw("SAVEPOINT")
         return { kind = "rollback_to", name = (name(true)) }
@@ -3964,7 +3982,7 @@ function M.parse(sql, file)
       return { kind = "release", name = (name(true)) }
     elseif kw == "SET" then
       if accept_kw("TRANSACTION") then
-        return { kind = "set_isolation", scope = "transaction", isolation = isolation_level() }
+        return transaction_modes({ kind = "set_isolation", scope = "transaction" }, true)
       end
       if not accept_word("SESSION") then
         syntax()
@@ -3974,7 +3992,7 @@ function M.parse(sql, file)
       end
       expect_kw("AS")
       expect_kw("TRANSACTION")
-      return { kind = "set_isolation", scope = "session", isolation = isolation_level() }
+      return transaction_modes({ kind = "set_isolation", scope = "session" }, true)
     end
     -- PRAGMA [schema.]name [= value | (value)] (parse.y cmd ::= PRAGMA)
     local s = { kind = "pragma" }
@@ -4178,6 +4196,10 @@ function M.parse(sql, file)
       elseif UNSUPPORTED_STATEMENTS[kw] then
         unsupported(t, UNSUPPORTED_STATEMENTS[kw])
       end
+    elseif is_word("START") and is_kw("TRANSACTION", 1) then
+      -- START TRANSACTION [modes] (the standard's T241): BEGIN's
+      i = i + 2
+      return transaction_modes({ kind = "begin" })
     elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
       -- TRUNCATE [TABLE] [ONLY] t [*], ... [RESTART | CONTINUE IDENTITY] [CASCADE |
       -- RESTRICT] (PostgreSQL gram.y TruncateStmt).
@@ -5173,12 +5195,17 @@ function M.dump(s)
     lines[1] = "(begin"
       .. (s.mode and (" " .. s.mode) or "")
       .. (s.isolation and (" " .. s.isolation) or "")
+      .. (s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or "")
   elseif k == "commit" or k == "rollback" then
     lines[1] = "(" .. k
   elseif k == "savepoint" or k == "release" or k == "rollback_to" then
     lines[1] = ("(%s %s"):format(k:gsub("_", "-"), s.name)
   elseif k == "set_isolation" then
-    lines[1] = ("(set-isolation %s %s"):format(s.scope, s.isolation)
+    lines[1] = ("(set-isolation %s%s%s"):format(
+      s.scope,
+      s.isolation and (" " .. s.isolation) or "",
+      s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or ""
+    )
   elseif k == "attach" then
     lines[1] = ("(attach %s %s"):format(dump_expr(s.file), s.name)
   elseif k == "detach" then
