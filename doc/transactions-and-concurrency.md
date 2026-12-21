@@ -50,7 +50,8 @@ READ ONLY`.
 ### Deferred foreign keys
 
 A [foreign key](sql.md#foreign-keys) declared `DEFERRABLE INITIALLY DEFERRED` (or every
-one, after `PRAGMA defer_foreign_keys = on`, until the transaction ends) is checked when
+one, after `PRAGMA defer_foreign_keys = on`, until the transaction ends; a `DEFERRABLE` one
+after `SET CONSTRAINTS ... DEFERRED`) is checked when
 the transaction commits, not when a statement ends: the transaction may write a child row
 before its parent. While a child row has no parent, `COMMIT` (and the `RELEASE` that would
 commit) fails with `FOREIGN KEY constraint failed` and the transaction stays open, to be

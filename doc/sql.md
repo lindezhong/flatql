@@ -185,6 +185,7 @@ SET TRANSACTION modes
 SET SESSION CHARACTERISTICS AS TRANSACTION modes
   -- modes: ISOLATION LEVEL level | READ ONLY | READ WRITE, separated by commas
   -- level: READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE
+SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE
 
 PRAGMA [db.]name [= value | (value)]
 
@@ -238,8 +239,18 @@ key, as flatql does elsewhere in a column's constraints):
 
 A deferrable key is no arbiter of `ON CONFLICT` and no foreign key's parent key (`foreign
 key mismatch`), as PostgreSQL refuses both; `REPLACE` does not resolve it. `DEFERRABLE` on
-an `INTEGER PRIMARY KEY` (the rowid's alias) or a `CHECK` is `UNSUPPORTED`; `SET
-CONSTRAINTS` is not taken.
+an `INTEGER PRIMARY KEY` (the rowid's alias) or a `CHECK` is `UNSUPPORTED`.
+
+`SET CONSTRAINTS` (the standard's, PostgreSQL's) changes when the transaction's deferrable
+keys and [foreign keys](#foreign-keys) are checked, until it ends (`ROLLBACK TO` restores
+what it changed after the savepoint): `ALL` of them, or those named, `DEFERRED` (at
+`COMMIT`) or `IMMEDIATE` (at a statement's end; what they had put off is checked at once,
+and the statement fails while it does not hold). A name is a foreign key's `CONSTRAINT`
+name or a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`, PostgreSQL's
+`t_pkey`), of the current database and `temp` unless `db.` names one: `constraint "c" does
+not exist`, `constraint "c" is not deferrable`. Outside a transaction it does nothing but
+warn (`SET CONSTRAINTS can only be used in transaction blocks`). `PRAGMA
+defer_foreign_keys = on` defers every foreign key whatever it says.
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
@@ -510,7 +521,8 @@ CREATE TABLE orders (
 - Checking them is the session's choice: `PRAGMA foreign_keys = off` (not within a
   transaction, where it does nothing, as in SQLite), the open option `foreign_keys`
   ([Lua API](lua-api.md)), else the database's setting ([Metadata](metadata.md)), else on.
-  `PRAGMA defer_foreign_keys = on` defers every key until the transaction ends.
+  `PRAGMA defer_foreign_keys = on` defers every key until the transaction ends, and `SET
+  CONSTRAINTS` a deferrable one ([deferral](#statements)).
   `PRAGMA foreign_key_check [(table)]` lists the rows without a parent (table, the
   `INTEGER PRIMARY KEY` or else the row's place in its table, `NULL` for a table
   `WITHOUT ROWID`, parent, the key's number),

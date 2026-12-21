@@ -2621,10 +2621,10 @@ function M.parse(sql, file)
         key_deferral(prev)
       elseif is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1)) then
         -- the table's latest foreign key's (build.c sqlite3DeferForeignKey)
-        local d = defer_clause()
+        local d, able = defer_clause()
         local fks = s.foreign_keys
         if fks and fks[#fks] then
-          fks[#fks].deferred = d
+          fks[#fks].deferred, fks[#fks].deferrable = d, able
         end
       elseif s.foreign and is_word("OPTIONS") then
         -- A foreign table column's OPTIONS (gram.y columnDef: after the type, PG's place;
@@ -2983,7 +2983,7 @@ function M.parse(sql, file)
           until not accept_op(",")
           expect_op(")")
           local fk = references(s, cols, cname, false)
-          fk.deferred = defer_clause()
+          fk.deferred, fk.deferrable = defer_clause()
         end
       elseif in_tcons then
         syntax()
@@ -5024,6 +5024,28 @@ function M.parse(sql, file)
       accept_kw("SAVEPOINT")
       return { kind = "release", name = (name(true)) }
     elseif kw == "SET" then
+      if accept_word("CONSTRAINTS") then
+        -- SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE (the standard's F721,
+        -- PostgreSQL's gram.y ConstraintsSetStmt)
+        local s = { kind = "set_constraints" }
+        if not accept_kw("ALL") then
+          s.names = {}
+          repeat
+            local n = { name = (name(true)) }
+            if accept_op(".") then
+              n.schema, n.name = n.name, (name(true))
+            end
+            s.names[#s.names + 1] = n
+          until not accept_op(",")
+        end
+        if accept_kw("DEFERRED") then
+          s.mode = "deferred"
+        else
+          expect_kw("IMMEDIATE")
+          s.mode = "immediate"
+        end
+        return s
+      end
       if accept_kw("TRANSACTION") then
         return transaction_modes({ kind = "set_isolation", scope = "transaction" }, true)
       end
@@ -6380,6 +6402,15 @@ function M.dump(s)
     lines[1] = "(" .. k .. (s.chain and " and-chain" or "")
   elseif k == "savepoint" or k == "release" or k == "rollback_to" then
     lines[1] = ("(%s %s"):format(k:gsub("_", "-"), s.name)
+  elseif k == "set_constraints" then
+    local names = {}
+    for n, c in ipairs(s.names or {}) do
+      names[n] = (c.schema and (c.schema .. ".") or "") .. c.name
+    end
+    lines[1] = ("(set-constraints %s %s"):format(
+      s.names and table.concat(names, ",") or "all",
+      s.mode
+    )
   elseif k == "set_isolation" then
     lines[1] = ("(set-isolation %s%s%s"):format(
       s.scope,

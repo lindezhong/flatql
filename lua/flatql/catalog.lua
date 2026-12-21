@@ -90,7 +90,8 @@ M.SYSTEM = {
     { "ref_columns", "TEXT", omit = true }, -- its columns (JSON array); NULL: its PRIMARY KEY
     { "on_delete", "TEXT", omit = true }, -- set null, set default, cascade, restrict
     { "on_update", "TEXT", omit = true }, -- NULL for either: no action
-    { "deferred", "BOOLEAN", omit = true }, -- DEFERRABLE INITIALLY DEFERRED
+    -- DEFERRABLE INITIALLY DEFERRED: true, DEFERRABLE [INITIALLY IMMEDIATE]: false
+    { "deferred", "BOOLEAN", omit = true },
     { "match", "TEXT", omit = true }, -- full (MATCH FULL); NULL: MATCH SIMPLE
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
@@ -533,6 +534,12 @@ end
 ---@param cid integer? 0-based
 ---@return table
 function M.fkey_row(schema, tname, fk, cid)
+  local deferred = NULL ---@type any
+  if fk.deferred then
+    deferred = true
+  elseif fk.deferrable then
+    deferred = false
+  end
   return {
     schema,
     tname,
@@ -545,7 +552,7 @@ function M.fkey_row(schema, tname, fk, cid)
     fk.ref_columns and json_names(fk.ref_columns) or NULL,
     fk.on_delete or NULL,
     fk.on_update or NULL,
-    fk.deferred and true or NULL,
+    deferred,
     fk.match or NULL,
   }
 end
@@ -1679,6 +1686,7 @@ function M.fkey_of(row)
     on_delete = text(row[10]),
     on_update = text(row[11]),
     deferred = row[12] == true,
+    deferrable = row[12] == true or row[12] == false,
     match = row[13] == "full" and "full" or nil,
     row = row,
   }
@@ -1705,6 +1713,8 @@ local function fkey_sql(fk)
   end
   if fk.deferred then
     t[#t + 1] = "DEFERRABLE INITIALLY DEFERRED"
+  elseif fk.deferrable then
+    t[#t + 1] = "DEFERRABLE"
   end
   return table.concat(t, " ")
 end

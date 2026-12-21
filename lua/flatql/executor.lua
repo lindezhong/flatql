@@ -394,7 +394,8 @@ local function check_deferrable(session, all)
   for st in pairs(pending) do
     local keep = false
     for _, ix in ipairs(st.idx) do
-      if ix.deferrable == "immediate" or (all and ix.deferrable) then
+      local mode = ix.deferrable and fkey.mode(session, ix.name, ix.deferrable)
+      if mode == "immediate" or (all and ix.deferrable) then
         index.check_unique(st, ix)
       elseif ix.deferrable then
         keep = true
@@ -3507,6 +3508,7 @@ local function finish(session, keep)
     check_deferrable(session, true)
   end
   session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
+  session.constraint_modes = nil
   local tx = session.tx
   local journal = session.journal
   session.tx, session.savepoints = nil, {}
@@ -3622,6 +3624,100 @@ function CONTROL.rollback_to(session, s)
   end
   cursor.rolled_back_to(session, i)
   med.savepoint(session, "rollback_to", s.name:lower())
+end
+
+-- SET CONSTRAINTS ALL | names DEFERRED | IMMEDIATE (the standard's F721; PostgreSQL's
+-- AfterTriggerSetState): the modes of the transaction's deferrable constraints, by name (a
+-- FOREIGN KEY's CONSTRAINT name, a PRIMARY KEY's or UNIQUE's index name) or all of them,
+-- until it ends (journaled: a ROLLBACK TO restores them). Made IMMEDIATE, what they
+-- deferred is checked now. Outside a transaction it does nothing (PostgreSQL warns).
+function CONTROL.set_constraints(session, s)
+  local lower = string.lower
+  if session.journal.depth == 0 then
+    require("flatql.declare").notify(
+      session,
+      "warning",
+      "SET CONSTRAINTS can only be used in transaction blocks"
+    )
+    return
+  end
+  local dbs = session.dbs
+  -- The named constraints: { schema, table, fk index (or nil), index name (or nil) }.
+  local found = {}
+  for _, n in ipairs(s.names or {}) do
+    local l = lower(n.name)
+    local any, able = false, false
+    local schemas = n.schema and { n.schema } or { "temp", dbs.current or "main" }
+    for _, schema in ipairs(schemas) do
+      local cat, sc
+      if schema == "temp" then
+        cat, sc = dbs.catalog, "temp"
+      else
+        local unit
+        unit, sc = dbs:unit_of(schema)
+        cat = unit.catalog
+      end
+      for _, row in ipairs(cat.rows.constraints) do
+        if row[1] == sc and row[4] == "f" and row[3] ~= NULL and lower(row[3]) == l then
+          any = true
+          if row[12] == true or row[12] == false then
+            able = true
+            found[#found + 1] = { schema = schema, table = row[2], fk = row[3] }
+          end
+        end
+      end
+      for _, row in ipairs(cat.rows.indexes) do
+        if row[1] == sc and lower(row[4]) == l then
+          any = true
+          able = able or row[11] ~= NULL
+        end
+      end
+    end
+    if not any then
+      E.raise("ERROR", 'constraint "%s" does not exist', n.name)
+    elseif not able then
+      E.raise("ERROR", 'constraint "%s" is not deferrable', n.name)
+    end
+  end
+  local old = session.constraint_modes
+  local new = { all = s.names and old and old.all or nil, names = {} }
+  if s.names then
+    for k, v in pairs(old and old.names or {}) do
+      new.names[k] = v
+    end
+    for _, n in ipairs(s.names) do
+      new.names[lower(n.name)] = s.mode
+    end
+  else
+    new.all = s.mode
+  end
+  session.constraint_modes = new
+  session.journal:push(function()
+    session.constraint_modes = old
+  end)
+  if s.mode ~= "immediate" then
+    return
+  end
+  -- What the constraints made immediate deferred: their keys now (as at COMMIT).
+  check_deferrable(session, false)
+  if (session.fk_deferred or 0) > 0 and not session.defer_fks then
+    if not s.names then
+      E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+    end
+    for _, f in ipairs(found) do
+      local _, def = dbs:find(f.schema, f.table)
+      local fks = def.fkeys or {}
+      for i, fk in ipairs(fks) do
+        if fk.name and lower(fk.name) == lower(f.fk) then
+          for _, r in ipairs(fkey.check_rows(session, f.schema, { def }).rows) do
+            if r[4] == #fks - i then
+              E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+            end
+          end
+        end
+      end
+    end
+  end
 end
 
 function CONTROL.set_isolation(session, s)
@@ -4707,6 +4803,7 @@ function M.commit(session, mark)
     ok, err = pcall(check_deferrable, session, true)
   end
   session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
+  session.constraint_modes = nil
   if ok then
     ok, err = pcall(med.pre_commit, session)
   end

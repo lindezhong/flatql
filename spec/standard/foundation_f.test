@@ -1825,13 +1825,96 @@ insert into v values (5), (5)
 statement ok
 begin
 
-# no SET CONSTRAINTS
-xfail flatql
 statement ok
 set constraints all immediate
 
 statement ok
 commit
+
+statement ok
+create table f1 (a int, constraint f1_fk foreign key (a) references p deferrable)
+
+statement ok
+create table f2 (a int, constraint f2_fk foreign key (a) references p)
+
+statement ok
+begin
+
+statement ok
+set constraints all deferred
+
+statement ok
+insert into f1 values (7)
+
+statement ok
+insert into p values (7)
+
+statement ok
+commit
+
+query
+select count(*) from f1
+----
+1
+
+statement ok
+begin
+
+statement ok
+set constraints f1_fk deferred
+
+statement ok
+insert into f1 values (8)
+
+statement error
+set constraints f1_fk immediate
+----
+23503
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement error
+set constraints f2_fk deferred
+----
+42809
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement error
+set constraints no_such deferred
+----
+42704
+
+statement ok
+rollback
+
+statement ok
+create table w (a int unique deferrable initially deferred)
+
+statement ok
+begin
+
+statement ok
+insert into w values (1)
+
+statement ok
+insert into w values (1)
+
+statement error
+set constraints all immediate
+----
+23505
+
+statement ok
+rollback
 
 feature F741
 statement ok

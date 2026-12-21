@@ -289,8 +289,28 @@ end
 
 -- Counting -------------------------------------------------------------------------------
 
+---A deferrable constraint's mode in the session's transaction: SET CONSTRAINTS's for its
+---name, else for ALL, else its own (initial). (session.constraint_modes: { all, names }.)
+---@param session table
+---@param name string?
+---@param initial string "deferred" | "immediate"
+---@return string
+function M.mode(session, name, initial)
+  local m = session.constraint_modes
+  if not m then
+    return initial
+  end
+  return name and m.names[lower(name)] or m.all or initial
+end
+
 local function deferred(session, l)
-  return l.fk.deferred or session.defer_fks
+  local fk = l.fk
+  if session.defer_fks then
+    return true
+  elseif not fk.deferrable then
+    return false
+  end
+  return M.mode(session, fk.name, fk.deferred and "deferred" or "immediate") == "deferred"
 end
 
 local function count(session, l)
