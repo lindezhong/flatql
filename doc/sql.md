@@ -17,6 +17,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
   | UNIQUE (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
+  [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
   [WITH [NO] DATA]
 
@@ -216,6 +217,13 @@ shorthand ([SERIAL](#identity-columns-and-serial)); `alg` is
 Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
 one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
 `conflicting ON CONFLICT clauses specified`).
+
+`GLOBAL TEMPORARY` and `LOCAL TEMPORARY` (the standard's) are `TEMP`, as in PostgreSQL: the
+table is the session's. A `TEMP` table's `ON COMMIT` (the standard's, and PostgreSQL's
+`DROP`) says what each commit does to it: nothing (`PRESERVE ROWS`, the default), delete
+its rows (`DELETE ROWS`; outside a transaction each statement commits), or drop it
+(`DROP`); on another table it is an error (`ON COMMIT can only be used on temporary
+tables`).
 
 A `deferral` is `[NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE]`. After a `PRIMARY KEY`
 or `UNIQUE` it is theirs, as in PostgreSQL (SQLite gives it to the table's latest foreign
@@ -1828,9 +1836,9 @@ it would without. What is flagged:
   n)`), a routine of the database's or an extension's function.
 - **Writes**: `INSERT OR ...` and `REPLACE`, `ON CONFLICT`.
 - **Definitions**: `IF [NOT] EXISTS`, `TEMP` / `TEMPORARY` (the standard's are `GLOBAL` and
-  `LOCAL TEMPORARY`), `CREATE` / `DROP INDEX`, `INDEXED BY`, `AUTOINCREMENT`, `WITHOUT
-  ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`, `MATERIALIZED`,
-  `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`.
+  `LOCAL TEMPORARY`, which flatql takes too), `CREATE` / `DROP INDEX`, `INDEXED BY`,
+  `AUTOINCREMENT`, `WITHOUT ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`,
+  `MATERIALIZED`, `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`.
 - **Other statements**: `BEGIN` (the standard's is `START TRANSACTION`), `END`, `USE`,
   `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
   `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`.

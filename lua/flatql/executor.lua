@@ -2661,6 +2661,10 @@ local function run_create_table(session, s, param)
     end
     each_row(w, rows, insert_values)
   end
+  if s.on_commit == "delete" or s.on_commit == "drop" then
+    session.on_commit = session.on_commit or {}
+    session.on_commit[s.name:lower()] = { name = s.name, action = s.on_commit }
+  end
   return 0
 end
 
@@ -4375,6 +4379,34 @@ function M.write(session, s, param)
   return fn(session, s, param)
 end
 
+-- A commit's actions on temporary tables (CREATE TEMP TABLE ... ON COMMIT DELETE ROWS |
+-- DROP: the standard's F531, PostgreSQL's PreCommit_on_commit_actions): their rows deleted,
+-- or the table dropped, in the transaction before it commits.
+local function on_commit_actions(session)
+  local list = session.on_commit
+  if not list then
+    return
+  end
+  local parser = require("flatql.parser")
+  for key, a in pairs(list) do
+    if not session.dbs:exists("temp", a.name) then
+      list[key] = nil
+    else
+      local q = '"' .. a.name:gsub('"', '""') .. '"'
+      local sql = a.action == "drop" and ("DROP TABLE temp." .. q) or ("DELETE FROM temp." .. q)
+      if a.action == "drop" then
+        list[key] = nil
+      end
+      for _, st in ipairs(parser.parse(sql)) do
+        dispatch(session, st, no_param, nil, false)
+      end
+    end
+  end
+  if next(list) == nil then
+    session.on_commit = nil
+  end
+end
+
 function dispatch(session, s, param, cache, autocommit)
   local k = s.kind
   local dbs = session.dbs
@@ -4604,7 +4636,10 @@ function M.run(session, s, param, cache)
   local keep = ok or (E.is(res) and res.resolve == "fail")
   if keep and autocommit then
     -- Outside a transaction a statement is one: its changes reach the files now.
-    local cok, cerr = pcall(med.pre_commit, session)
+    local cok, cerr = pcall(on_commit_actions, session)
+    if cok then
+      cok, cerr = pcall(med.pre_commit, session)
+    end
     if cok then
       cok, cerr = pcall(dbs.commit, dbs)
     end
@@ -4664,7 +4699,10 @@ end
 ---Commit what the transaction changed (db:transaction's end); on a failure undo back to
 ---mark and read the files again.
 function M.commit(session, mark)
-  local ok, err = pcall(fkey.check, session, false, true)
+  local ok, err = pcall(on_commit_actions, session)
+  if ok then
+    ok, err = pcall(fkey.check, session, false, true)
+  end
   if ok then
     ok, err = pcall(check_deferrable, session, true)
   end

@@ -1506,10 +1506,46 @@ select a from t
 ----
 1
 
-# no LOCAL TEMPORARY tables
-xfail flatql
 statement ok
 create local temporary table u (a int)
+
+statement ok
+create global temporary table g (a int) on commit preserve rows
+
+statement ok
+create temp table d (a int) on commit delete rows
+
+statement ok
+insert into d values (1)
+
+query
+select count(*) from d
+----
+0
+
+statement ok
+start transaction
+
+statement ok
+insert into d values (2)
+
+query
+select count(*) from d
+----
+1
+
+statement ok
+commit
+
+query
+select count(*) from d
+----
+0
+
+statement error
+create table p (a int) on commit delete rows
+----
+42P16
 
 feature F555
 query

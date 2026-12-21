@@ -3071,7 +3071,25 @@ function M.parse(sql, file)
         syntax(peek())
       end
       first = false
-      if accept_kw("USING") then
+      if is_kw("ON") and is_kw("COMMIT", 1) then
+        -- ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP (the standard's F531, PostgreSQL's
+        -- DROP): of a temporary table.
+        local t = peek()
+        i = i + 2
+        if not s.temp then
+          fail_at(t, "ERROR", "ON COMMIT can only be used on temporary tables")
+        elseif accept_kw("DROP") then
+          s.on_commit = "drop"
+        else
+          if accept_word("PRESERVE") then
+            s.on_commit = "preserve"
+          else
+            expect_kw("DELETE")
+            s.on_commit = "delete"
+          end
+          expect_kw("ROWS")
+        end
+      elseif accept_kw("USING") then
         nonstd("USING (a table's format)")
         s.using = name(true)
       elseif accept_kw("WITH") then
@@ -4674,6 +4692,13 @@ function M.parse(sql, file)
   local function parse_create()
     local start = peek()
     expect_kw("CREATE")
+    if
+      (is_word("GLOBAL") or is_word("LOCAL"))
+      and (is_kw("TEMP", 1) or is_kw("TEMPORARY", 1))
+      and is_kw("TABLE", 2)
+    then
+      i = i + 1 -- GLOBAL | LOCAL TEMPORARY (the standard's F531): a TEMP table, as PostgreSQL
+    end
     local temp = accept_kw("TEMP") or accept_kw("TEMPORARY")
     if accept_kw("TABLE") then
       return parse_create_table(start, temp)
