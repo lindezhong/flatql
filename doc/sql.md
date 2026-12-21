@@ -833,6 +833,15 @@ SELECT * FROM chain;
   `multiple references to recursive table: c`, `multiple recursive references: c` (in a
   subquery of a recursive `SELECT`), `recursive aggregate queries not supported`, `table c
   has 2 values for 1 columns`, `duplicate WITH table name: c`.
+- After a `WITH RECURSIVE` query's parentheses, the standard's (and PostgreSQL's) `SEARCH
+  DEPTH | BREADTH FIRST BY columns SET s` adds a column `s` that orders the rows depth or
+  breadth first (`ORDER BY s`), and `CYCLE columns SET m [TO v DEFAULT d] USING p` a column
+  `m`, `d` (`FALSE`) for a row and `v` (`TRUE`) for one whose columns were seen on its
+  path, which is not followed further, and `p`, that path. The query must be one `UNION
+  [ALL]` of two `SELECT`s, the second without `*`. flatql has no arrays: `s` and `p` are
+  JSON values, `p` an array of the rows' columns (`[[1],[2]]`), `s` `[depth, columns]`
+  breadth first, and depth first a nested pair per row (`[[1],[[2],null]]`) that orders as
+  PostgreSQL's array does.
 
 ### Window functions
 

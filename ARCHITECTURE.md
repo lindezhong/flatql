@@ -133,6 +133,7 @@ unless the [Status](#status) table says so.
 | `UNIQUE (query)` (F291): an `exists` node with `unique`; planner `exists` keys the rows without a `NULL` | 0.13.0 | done |
 | `CORRESPONDING [BY (columns)]` (F301): planner `corresponding` rewrites the compound, each such operator's sides a `SELECT` of their common columns, the operators nested from the left | 0.13.0 | done |
 | `ALTER COLUMN ... DROP EXPRESSION [IF EXISTS]` (F385; tablecmds.c ATExecDropExpression): alter.lua `drop_expression` clears the column's `generated` in `flatql.columns`, a stored column keeping its values; a virtual one refused | 0.13.0 | done |
+| `SEARCH` / `CYCLE` of a recursive CTE (T131-T133; PostgreSQL's rewriteSearchCycle.c): planner `search_cycle` rewrites the CTE's query when first planned, the columns computed by stdfunctions.lua `search_depth`, `search_breadth`, `cycle_path`, `cycle_has` (JSON values: no arrays) | 0.13.0 | done |
 
 ## Overview
 

@@ -440,7 +440,7 @@ T121	WITH (excluding RECURSIVE) in query expression	yes
 T122	WITH (excluding RECURSIVE) in subquery	yes	
 T131	Recursive query	yes	
 T132	Recursive query in subquery	yes	
-T133	Enhanced cycle mark values	no	no CYCLE or SEARCH clause
+T133	Enhanced cycle mark values	yes	
 T141	SIMILAR predicate	yes	
 T151	DISTINCT predicate	yes	
 T152	DISTINCT predicate with negation	yes	

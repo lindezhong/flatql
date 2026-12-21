@@ -226,6 +226,7 @@ M.ordinal = ordinal
 
 local compile, subquery, exists, in_select, lookup_name, grouping_term, grouping_ref
 local grouping_call
+local search_cycle
 
 -- Grouping sets ------------------------------------------------------------------------
 
@@ -3919,6 +3920,196 @@ end
 M.find_cte = find_cte
 M.has_agg = has_agg
 
+-- A recursive WITH query's SEARCH and CYCLE clauses (the standard's T131-T133; PostgreSQL's
+-- rewriteSearchCycle.c): the query rewritten, each side a SELECT of the query's columns
+-- and the clauses' ones (stdfunctions.lua: JSON values, as flatql has no arrays):
+--   SEARCH ... SET s: s from search_depth / search_breadth of the previous row's s;
+--   CYCLE ... SET m TO v DEFAULT d USING p: m is v when the row's columns are in the
+--   previous row's p (cycle_has), else d; p the path with them; a row whose m is v is
+--   not followed.
+-- The recursive side reads the previous row's columns as its own last ones.
+function search_cycle(session, c, param)
+  local ast = c.ast
+  local q = ast.select
+  local rec = q.compound and #q.compound == 1 and q.compound[1] or nil
+  if not (rec and (rec.op == "union" or rec.op == "union all")) then
+    E.raise("ERROR", "with a SEARCH or CYCLE clause, the WITH query must be a UNION of two queries")
+  end
+  ---@cast rec table
+  local function std_call(name, args)
+    return { kind = "call", name = name, std = name, args = args, distinct = false, star = false }
+  end
+  local function col(t, name)
+    return { kind = "column", table = t, name = name }
+  end
+  local first = {}
+  for k, v in pairs(q) do
+    first[k] = v
+  end
+  first.compound, first.order_by, first.limit, first.offset, first.ctes = nil, nil, nil, nil, nil
+  local names = ast.columns
+  if not names then
+    local saved = session.ctes
+    session.ctes = c.env
+    local ok, plan = pcall(M.select, session, first, param, c.env.outer)
+    session.ctes = saved
+    if not ok then
+      error(plan, 0)
+    end
+    names = plan.names
+  end
+  local known = {}
+  for _, nm in ipairs(names) do
+    known[lower(nm)] = true
+  end
+  local added = {}
+  local function new_name(nm)
+    if known[lower(nm)] then
+      E.raise(
+        "ERROR",
+        'search sequence or cycle column name "%s" already used in WITH query column list',
+        nm
+      )
+    end
+    known[lower(nm)] = true
+    added[#added + 1] = nm
+  end
+  local function by(list)
+    for _, nm in ipairs(list) do
+      if not known[lower(nm)] then
+        E.raise("ERROR", 'column "%s" not in WITH query column list', nm)
+      end
+    end
+  end
+  local se, cy = ast.search, ast.cycle
+  if se then
+    by(se.by)
+    new_name(se.set)
+  end
+  if cy then
+    by(cy.by)
+    new_name(cy.set)
+    new_name(cy.using)
+  end
+  local mark = cy and (cy.mark or { kind = "literal", value = true })
+  local default = cy and (cy.default or { kind = "literal", value = false })
+  -- The recursive side's reference to the query: its previous row.
+  local right = rec.select
+  local ref
+  for _, f in ipairs(right.from or {}) do
+    if not f.select and not f.schema and f.name and lower(f.name) == lower(c.name) then
+      ref = f.alias or f.name
+    end
+  end
+  if not ref then
+    E.raise("ERROR", "with a SEARCH or CYCLE clause, the recursive side must read %s", c.name)
+  end
+  local null = { kind = "literal", value = NULL }
+  -- The clauses' columns: of each of the BY columns' expressions (at), the previous row's
+  -- columns (prev: nil on the first side).
+  local function extra(at, prev)
+    local function args_of(head, list)
+      local a = { head }
+      for _, nm in ipairs(list) do
+        a[#a + 1] = at(nm)
+      end
+      return a
+    end
+    local cols = {}
+    if se then
+      local p = prev and prev(se.set) or null
+      local x = std_call(se.depth and "search_depth" or "search_breadth", args_of(p, se.by))
+      cols[#cols + 1] = { expr = x, alias = se.set, text = se.set }
+    end
+    if cy then
+      local p = prev and prev(cy.using) or null
+      local m = default
+      if prev then
+        m = {
+          kind = "case",
+          whens = { { when = std_call("cycle_has", args_of(p, cy.by)), ["then"] = mark } },
+          ["else"] = default,
+        }
+      end
+      cols[#cols + 1] = { expr = m, alias = cy.set, text = cy.set }
+      cols[#cols + 1] =
+        { expr = std_call("cycle_path", args_of(p, cy.by)), alias = cy.using, text = cy.using }
+    end
+    return cols
+  end
+  -- The first side: SELECT sub.columns, the clauses' FROM (side) AS sub (names).
+  local top
+  do
+    local cols = {}
+    for i, nm in ipairs(names) do
+      cols[i] = { expr = col("sub", nm), alias = nm, text = nm }
+    end
+    for _, x in
+      ipairs(extra(function(nm)
+        return col("sub", nm)
+      end))
+    do
+      cols[#cols + 1] = x
+    end
+    top = {
+      kind = "select",
+      distinct = false,
+      columns = cols,
+      from = { { select = first, alias = "sub", columns = names } },
+    }
+  end
+  -- The recursive side: its columns, then the clauses', of its own columns' expressions
+  -- (it reads the query in its FROM, which makes it the recursive one).
+  local second = {}
+  for k, v in pairs(right) do
+    second[k] = v
+  end
+  second.columns = {}
+  local by_col = {}
+  for i, rc in ipairs(right.columns) do
+    if rc.star then
+      E.raise(
+        "UNSUPPORTED",
+        "* in the recursive query of a SEARCH or CYCLE clause is not supported"
+      )
+    end
+    second.columns[i] = rc
+    if names[i] then
+      by_col[lower(names[i])] = rc.expr
+    end
+  end
+  for _, x in
+    ipairs(extra(function(nm)
+      return by_col[lower(nm)]
+    end, function(nm)
+      return col(ref, nm)
+    end))
+  do
+    second.columns[#second.columns + 1] = x
+  end
+  if cy then
+    local stop = { kind = "binary", op = "!=", left = col(ref, cy.set), right = mark }
+    second.where = second.where
+        and { kind = "binary", op = "AND", left = second.where, right = stop }
+      or stop
+  end
+  top.compound = { { op = rec.op, select = second } }
+  top.order_by, top.limit, top.offset = q.order_by, q.limit, q.offset
+  local out = {}
+  for k, v in pairs(ast) do
+    out[k] = v
+  end
+  out.select, out.search, out.cycle = top, nil, nil
+  out.columns = {}
+  for i, nm in ipairs(names) do
+    out.columns[i] = nm
+  end
+  for _, nm in ipairs(added) do
+    out.columns[#out.columns + 1] = nm
+  end
+  return out
+end
+
 -- A CTE's plan, made once for the statement: every reference reads the same rows. Its
 -- query sees the WITH clause it is part of and those outside that, not those around the
 -- reference (select.c resolveFromTermToCte sets pParse->pWith). While it is planned a
@@ -3926,6 +4117,9 @@ M.has_agg = has_agg
 local function cte_plan(session, c, param)
   if c.err then
     E.raise("ERROR", c.err, c.name)
+  end
+  if not c.plan and (c.ast.search or c.ast.cycle) and not c.searched then
+    c.ast, c.searched = search_cycle(session, c, param), true
   end
   if not c.plan then
     local saved = session.ctes

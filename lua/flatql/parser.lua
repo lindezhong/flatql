@@ -1924,6 +1924,43 @@ function M.parse(sql, file)
       expect_op("(")
       c.select = parse_select()
       expect_op(")")
+      -- SEARCH DEPTH | BREADTH FIRST BY columns SET name, CYCLE columns SET name [TO v
+      -- DEFAULT d] USING name (the standard's T131-T133; PostgreSQL's gram.y
+      -- opt_search_clause, opt_cycle_clause): planner search_cycle.
+      local function columns()
+        local list = {}
+        repeat
+          list[#list + 1] = (name(true))
+        until not accept_op(",")
+        return list
+      end
+      if is_word("SEARCH") and (is_word("DEPTH", 1) or is_word("BREADTH", 1)) then
+        local st = peek()
+        i = i + 1
+        local depth = word() == "DEPTH"
+        expect_kw("FIRST")
+        expect_kw("BY")
+        c.search = { depth = depth, by = columns(), line = st.line, col = st.col }
+        expect_kw("SET")
+        c.search.set = (name(true))
+      end
+      if is_word("CYCLE") and is_name(1) then
+        local ct = peek()
+        i = i + 1
+        c.cycle = { by = columns(), line = ct.line, col = ct.col }
+        expect_kw("SET")
+        c.cycle.set = (name(true))
+        if accept_kw("TO") then
+          c.cycle.mark = parse_expr()
+          expect_kw("DEFAULT")
+          c.cycle.default = parse_expr()
+        end
+        expect_kw("USING")
+        c.cycle.using = (name(true))
+      end
+      if (c.search or c.cycle) and not w.recursive then
+        fail_at(t, "ERROR", "WITH query %s must be recursive for a SEARCH or CYCLE clause", c.name)
+      end
       if seen[c.name:lower()] then
         fail_at(t, "ERROR", "duplicate WITH table name: %s", c.name)
       end

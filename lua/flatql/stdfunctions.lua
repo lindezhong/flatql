@@ -108,4 +108,110 @@ M.overlaps = {
   end,
 }
 
+-- SEARCH and CYCLE of a recursive WITH query (planner search_cycle): the sequence and
+-- path columns are JSON values, flatql having no arrays. A row's columns as a JSON array.
+local function row_node(...)
+  local jv = require("flatql.jsonvalue")
+  local node = { t = "a", n = select("#", ...) }
+  for i = 1, node.n do
+    local v = select(i, ...)
+    local t = type(v)
+    if v == T.NULL then
+      node[i] = { t = "z" }
+    elseif t == "boolean" then
+      node[i] = { t = "b", v = v }
+    elseif t == "number" then
+      node[i] = { t = "n", v = ("%d"):format(v) }
+    elseif T.is_json(v) then
+      node[i] = T.json_tree(v)
+    elseif T.is_real(v) then
+      local text = T.totext(v) --[[@as string]]
+      node[i] = jv.parse(text) or { t = "s", v = text }
+    else
+      node[i] = { t = "s", v = T.is_blob(v) and v.s or T.totext(v) }
+    end
+  end
+  return node
+end
+
+local function json_of(tree)
+  return T.json(require("flatql.jsonvalue").encode(tree), tree)
+end
+
+-- SEARCH DEPTH FIRST: the path from the first row, as [row, [row, ... [row, null]]], which
+-- JSON's order (an array's elements in turn, null first) sorts depth first.
+M.search_depth = {
+  name = "search_depth",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  fn = function(_, prev, ...)
+    local cell = { t = "a", n = 2, row_node(...), { t = "z" } }
+    if prev == T.NULL then
+      return json_of(cell)
+    end
+    local function append(node)
+      if node.t == "z" then
+        return cell
+      end
+      return { t = "a", n = 2, node[1], append(node[2]) }
+    end
+    return json_of(append(T.json_tree(prev)))
+  end,
+}
+
+-- SEARCH BREADTH FIRST: [depth, columns...], depth from 0.
+M.search_breadth = {
+  name = "search_breadth",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  fn = function(_, prev, ...)
+    local node = row_node(...)
+    local depth = prev == T.NULL and 0 or tonumber(T.json_tree(prev)[1].v) + 1
+    table.insert(node, 1, { t = "n", v = ("%d"):format(depth) })
+    node.n = node.n + 1
+    return json_of(node)
+  end,
+}
+
+-- CYCLE's path: [row, ...], the row's columns appended.
+M.cycle_path = {
+  name = "cycle_path",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  fn = function(_, prev, ...)
+    local node = { t = "a", n = 0 }
+    if prev ~= T.NULL then
+      for i, e in ipairs(T.json_tree(prev)) do
+        node[i] = e
+      end
+      node.n = T.json_tree(prev).n
+    end
+    node.n = node.n + 1
+    node[node.n] = row_node(...)
+    return json_of(node)
+  end,
+}
+
+-- Whether the row's columns are in CYCLE's path: TRUE or FALSE.
+M.cycle_has = {
+  name = "cycle_has",
+  nargs = -1,
+  deterministic = true,
+  trusted = true,
+  fn = function(_, path, ...)
+    local jv = require("flatql.jsonvalue")
+    local row = row_node(...)
+    local tree = T.json_tree(path)
+    for i = 1, tree.n do
+      if jv.compare(tree[i], row) == 0 then
+        return true
+      end
+    end
+    return false
+  end,
+}
+
 return M
