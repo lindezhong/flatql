@@ -919,12 +919,10 @@ select a from t
 2
 
 feature F321
-# no CURRENT_USER or SESSION_USER
-xfail flatql
 query
-select current_user is not null, session_user is not null
+select current_user is not null, session_user is not null, current_user = session_user
 ----
-TRUE,TRUE
+TRUE,TRUE,TRUE
 
 feature F381
 statement ok
@@ -1765,20 +1763,27 @@ statement ok
 set schema 'public'
 
 feature F762
-# no CURRENT_CATALOG
-xfail flatql
 query
 select current_catalog is not null
 ----
 TRUE
 
 feature F763
-# no CURRENT_SCHEMA
-xfail flatql
 query
 select current_schema is not null
 ----
 TRUE
+
+statement ok
+create schema s1
+
+statement ok
+set schema 's1'
+
+query
+select current_schema
+----
+'s1'
 
 feature F781
 statement ok

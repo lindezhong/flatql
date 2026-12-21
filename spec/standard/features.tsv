@@ -247,7 +247,7 @@ F311-05	GRANT statement	no	no GRANT
 F312	MERGE statement	yes	
 F313	Enhanced MERGE statement	yes	
 F314	MERGE statement with DELETE branch	yes	
-F321	User authorization	no	no CURRENT_USER, SESSION_USER or SYSTEM_USER
+F321	User authorization	yes	
 F341	Usage tables	no	no usage tables
 F361	Subprogram support	host	modules
 F381	Extended schema manipulation	partial	no ADD PRIMARY KEY, UNIQUE or FOREIGN KEY in ALTER TABLE
@@ -316,8 +316,8 @@ F731	INSERT column privileges	no	no privileges
 F741	Referential MATCH types	partial	no MATCH PARTIAL
 F751	View CHECK enhancements	yes	
 F761	Session management	partial	SET SESSION CHARACTERISTICS and SET SCHEMA only; no SET CATALOG, NAMES, TIME ZONE
-F762	CURRENT_CATALOG	no	no CURRENT_CATALOG
-F763	CURRENT_SCHEMA	no	no CURRENT_SCHEMA
+F762	CURRENT_CATALOG	yes	
+F763	CURRENT_SCHEMA	yes	
 F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECTION)
 F781	Self-referencing operations	yes	
 F791	Insensitive cursors	yes	

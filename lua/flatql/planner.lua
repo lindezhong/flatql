@@ -461,6 +461,28 @@ local function trigger_column(e, tg, cx)
   }
 end
 
+-- The standard's session values, names first as TRUE (F321, F762, F763): one user, named
+-- flatql (no authorization); the catalog, every database of the handle, named flatql too;
+-- the schema, the current database (USE, SET SCHEMA).
+local function user()
+  return const("flatql")
+end
+local SESSION_VALUES = {
+  current_user = user,
+  session_user = user,
+  system_user = user,
+  current_catalog = user,
+  current_schema = function(session)
+    local dbs = session and session.dbs
+    return {
+      f = function()
+        return dbs and dbs.current or "main"
+      end,
+      aff = AFFINITY.TEXT,
+    }
+  end,
+}
+
 -- A parameter of the routine whose body is being compiled (routine.lua): a name no column
 -- has (PostgreSQL's: columns first), f.p (the function's name qualifying it), or $n. Every
 -- query from here out to the body depends on it: correlated, not computed once.
@@ -582,6 +604,8 @@ local function resolve_column(e, cx)
         return const(NULL) -- the standard's boolean literal UNKNOWN (T031)
       elseif l == "localtime" or l == "localtimestamp" then
         return compile({ kind = "call", name = l, args = {}, line = e.line, col = e.col }, cx)
+      elseif SESSION_VALUES[l] then
+        return SESSION_VALUES[l](cx.session)
       end
     end
   end

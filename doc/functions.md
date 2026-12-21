@@ -128,11 +128,17 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 | `sqlite_source_id()` | `'flatql '` and its version, where SQLite gives its check-in |
 | `sqlite_compileoption_used(X)` | 1 when X (with or without `SQLITE_`, case ignored) names an option of SQLite's build that flatql behaves as, else 0 |
 | `sqlite_compileoption_get(N)` | the Nth such option, from 0; NULL past the last |
+| `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER` | `'flatql'`: a handle has one user, with every privilege (the standard's; names without parentheses) |
+| `CURRENT_CATALOG` | `'flatql'`: the catalog is every database of the handle |
+| `CURRENT_SCHEMA` | the current database (`'main'`, or the one `USE` / `SET SCHEMA` chose) |
 
 The options are `ENABLE_MATH_FUNCTIONS`, `ENABLE_ORDERED_SET_AGGREGATES`,
 `ENABLE_PERCENTILE`, `ENABLE_UPDATE_DELETE_LIMIT`, `OMIT_LOAD_EXTENSION` (flatql's own
 extensions are [`LOAD`ed](extensions.md), not SQLite's) and `SOUNDEX`: a program that asks
 whether `median()` or `DELETE ... LIMIT` is there gets flatql's answer.
+
+The standard's session values are names first, as `TRUE` is: a column named
+`current_user` is that column.
 
 The counts are the handle's, as SQLite's are the connection's; the Lua API has them as
 `db:changes()`, `db:total_changes()` and `db:last_insert_rowid()` ([Lua API](lua-api.md)).
