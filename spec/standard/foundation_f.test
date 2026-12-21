@@ -1093,12 +1093,21 @@ select * from (values (1)) as a (x) natural join (values (1)) as b (x) cross joi
 NULL,NULL,3
 
 feature F404
-# no JOIN ... USING (x) AS j
-xfail flatql
 query
 select j.x from (values (1)) as a (x) join (values (1)) as b (x) using (x) as j
 ----
 1
+
+query
+select j.x, a.y, b.z from (values (1, 2)) as a (x, y) full join (values (3, 4)) as b (x, z) using (x) as j order by 1
+----
+1,2,NULL
+3,NULL,4
+
+statement error
+select j.y from (values (1, 2)) as a (x, y) join (values (1, 4)) as b (x, z) using (x) as j
+----
+42703
 
 feature F405
 query

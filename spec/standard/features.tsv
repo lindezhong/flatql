@@ -265,7 +265,7 @@ F394	Optional normal form specification	no	no NORMALIZE
 F401	Extended joined table	yes	
 F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets
 F403	Partitioned join tables	no	no partitioned joins
-F404	Range variable for common column names	no	no JOIN ... USING (x) AS j
+F404	Range variable for common column names	yes	
 F405	NATURAL JOIN	yes	
 F406	FULL OUTER JOIN	yes	
 F407	CROSS JOIN	yes	

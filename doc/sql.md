@@ -252,6 +252,8 @@ side; `,`, `CROSS JOIN` and `JOIN` (`INNER`) are the same. `USING (x)` joins on 
 `x` and `NATURAL` on every column the two sides share; `*` then shows `x` once, and a
 plain `x` is the left table's (the right one's for `RIGHT JOIN`, `coalesce()` of both
 for `FULL JOIN`). A name in two tables must be qualified (`ambiguous column name`).
+`USING (x) AS j` (the standard's) names the joined columns: `j.x` is that plain `x`, and
+`j` has only the `USING` columns.
 
 Joins in parentheses are SQLite's: first in FROM, without an alias, `ON` or `USING`, they
 are the same joins without the parentheses; elsewhere they are one table, joined as a

@@ -1432,6 +1432,11 @@ function M.parse(sql, file)
           item.using[#item.using + 1] = (name())
         until not accept_op(",")
         expect_op(")")
+        if accept_kw("AS") then
+          -- USING (x) AS j (the standard's F404, PostgreSQL's join_using_alias): j.x is the
+          -- join's x, as the unqualified x is.
+          item.using_alias = (name(true))
+        end
       end
       if (item.on or item.using) and not join then
         -- build.c sqlite3SrcListAppendFromTerm, when the parser reduces the term: a token

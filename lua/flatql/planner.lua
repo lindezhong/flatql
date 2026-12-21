@@ -18,6 +18,7 @@ local realm = require("flatql.realm")
 local sort = require("flatql.sort")
 local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
 local xtype = require("flatql.xtype")
 
@@ -332,6 +333,20 @@ end
 -- table's column, a RIGHT JOIN the right one's, a FULL JOIN coalesce() of both.
 function lookup_name(e, cx, env)
   local lname = lower(e.name)
+  if e.table and not e.schema then
+    -- j.x of JOIN ... USING (x) AS j: x as the join's tables up to it give it unqualified.
+    local lt = lower(e.table)
+    for k, sc in ipairs(cx.scopes) do
+      local ua = sc.from and sc.from.using_alias
+      if ua and lower(ua) == lt then
+        if not (sc.using_set and sc.using_set[lname]) then
+          E.raise("ERROR", "no such column: %s", qualified(e))
+        end
+        local sub = setmetatable({ scopes = { unpack(cx.scopes, 1, k) } }, { __index = cx })
+        return lookup_name({ kind = "column", name = e.name }, sub, env)
+      end
+    end
+  end
   local cnt, fj = 0, nil
   local msc, mcid ---@type table, integer
   for _, sc in ipairs(cx.scopes) do
