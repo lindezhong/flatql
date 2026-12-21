@@ -1757,6 +1757,38 @@ COMMIT;
   with it (PostgreSQL's). It locks nothing more: a transaction holds the files.
 - Not taken: `OPEN`, `FETCH ... INTO` (they need host variables), `WITH RETURN`.
 
+### Flagging
+
+With `PRAGMA flagging = on` (for the session), or `flatql.open(path, { flagging = true })`,
+a statement that uses what is not the standard's SQL (the standard's F812) gives a warning
+event for each such thing, once, before it runs: `{ kind = "warning", message =
+"non-standard SQL: LIMIT" }` (to `on_event`, else `db:events()`). The statement runs as
+it would without. What is flagged:
+
+- **Operators**: `==`, `!=`, `%`, the bitwise ones (`&`, `|`, `~`, `<<`, `>>`), `->` and
+  `->>`; `x IS y` other than `IS [NOT] NULL | TRUE | FALSE | UNKNOWN | JSON` and `IS [NOT]
+  DISTINCT FROM`; `x NOT NULL`, `ISNULL`, `NOTNULL`, `GLOB`, `REGEXP`, `MATCH` (but a
+  foreign key's).
+- **Names and values**: `` `quoted` `` and `[quoted]` names, a `"double-quoted"` name
+  taken as a string (when the statement is planned: a prepared query's first run), and
+  parameters but `?` (`?N`, `:a`, `@a`, `$a`).
+- **Queries**: `LIMIT`, `SELECT` without `FROM`, `UPDATE ... FROM`, `RETURNING`.
+- **Calls** of built-in functions the standard does not have (`length()`, `substr()`,
+  `group_concat()`, `nextval()`, ...): not those its syntax calls (`SUBSTRING(s FROM
+  n)`), a routine of the database's or an extension's function.
+- **Writes**: `INSERT OR ...` and `REPLACE`, `ON CONFLICT`.
+- **Definitions**: `IF [NOT] EXISTS`, `TEMP` / `TEMPORARY` (the standard's are `GLOBAL` and
+  `LOCAL TEMPORARY`), `CREATE` / `DROP INDEX`, `INDEXED BY`, `AUTOINCREMENT`, `WITHOUT
+  ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`, `MATERIALIZED`,
+  `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`.
+- **Other statements**: `BEGIN` (the standard's is `START TRANSACTION`), `END`, `USE`,
+  `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
+  `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`.
+
+Not flagged: type names (SQLite's `TEXT`, a column without a type), a trigger's SQLite
+form (`BEGIN ... END` without `ATOMIC`, no `FOR EACH`), and what fails anyway. A keyword
+used as a name is not its keyword.
+
 ### Foreign data (SQL/MED)
 
 The standard's way to data that is not the database's own is SQL/MED (ISO/IEC 9075-9): a
@@ -2013,10 +2045,11 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   `application_id`, `recursive_triggers`, `busy_timeout`, `cache_size` (KiB,
   [Performance](performance-and-limits.md#memory-and-cache_size)), `foreign_keys`,
   `defer_foreign_keys`, `optimize`, and flatql's `isolation_level` ([Transactions and
-  concurrency](transactions-and-concurrency.md#choosing-the-level)) and `backup_keep`
-  ([Extensions](extensions.md#backups)). Any other `PRAGMA` fails with `UNSUPPORTED`,
-  where SQLite ignores one it does not know; those of SQLite's pages, journal and
-  b-trees (`page_size`, `journal_mode`, `synchronous`, ...) have nothing to set.
+  concurrency](transactions-and-concurrency.md#choosing-the-level)), `backup_keep`
+  ([Extensions](extensions.md#backups)) and `flagging` ([Flagging](#flagging)). Any other
+  `PRAGMA` fails with `UNSUPPORTED`, where SQLite ignores one it does not know; those of
+  SQLite's pages, journal and b-trees (`page_size`, `journal_mode`, `synchronous`, ...)
+  have nothing to set.
   - `index_list` shows the index flatql keeps for an `INTEGER PRIMARY KEY`
     (`flatql_autoindex_t_1`, origin `pk`), which SQLite has none of (its rowid is the
     key); the automatic ones are `flatql_autoindex_*`, not `sqlite_autoindex_*`.

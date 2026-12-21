@@ -565,6 +565,9 @@ local function resolve_column(e, cx)
   if not e.table then
     -- A double-quoted name that is no column is a string (DQS, SQLite's default).
     if e.quoted == '"' then
+      if cx.session and cx.session.flagging then
+        require("flatql.flagging").warn(cx.session, 'a "double-quoted" string')
+      end
       return const(e.name)
     end
     -- TRUE and FALSE are names first, then booleans (resolve.c:760, design 13.10);

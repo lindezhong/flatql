@@ -120,6 +120,7 @@ unless the [Status](#status) table says so.
 | SQL functions (T321-01/03/05, T325; PostgreSQL's functioncmds.c, functions.c): `CREATE [OR REPLACE] FUNCTION` with `RETURN`, `BEGIN ATOMIC` or `AS 'text'` bodies, `DROP FUNCTION`; `flatql.routines`; routine.lua compiles a body once per generation with a context of its own (parameters after columns, every query out to the body correlated), a call's frame on `session.routine_frames`; complete.lua reads `BEGIN ATOMIC ... END;` | 0.13.0 | done |
 | Procedures and `CALL` (T321-02/04): `CREATE` / `DROP PROCEDURE`, a `BEGIN ATOMIC` body of writes, queries and `CALL`; routine.lua `run` pushes the arguments' frame and the parameters' scope (`session.routine_body`, hidden from views and triggers) and runs the statements through the executor's `dispatch`, within the CALL's statement | 0.13.0 | done |
 | Cursors (E121-01/06/07/08/10/17; PostgreSQL's portalcmds.c, pquery.c): `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `WITH HOLD`, `UPDATE` / `DELETE ... WHERE CURRENT OF`; cursor.lua keeps the rows computed at DECLARE and PostgreSQL's portal position, a one-table query's plan maps each row to its table row (planner `s.cursor`), update_row carries that through an UPDATE, the transaction's end and ROLLBACK TO end cursors | 0.13.0 | done |
+| Flagging (F812): `PRAGMA flagging` and open's `flagging`; the parser's labels (`s.nonstandard`: a statement's tokens, then the clauses it takes), flagging.lua's calls of non-standard built-ins and the planner's double-quoted strings, each a warning event | 0.13.0 | done |
 
 ## Overview
 
@@ -1352,6 +1353,7 @@ lua/flatql/
   viewwrite.lua       automatically updatable views: a write rewritten on the table (0.13.0)
   routine.lua         SQL routines: CREATE / DROP FUNCTION, PROCEDURE; bodies, calls, CALL (0.13.0)
   cursor.lua          cursors: DECLARE, FETCH, MOVE, CLOSE, WHERE CURRENT OF (0.13.0)
+  flagging.lua        F812 flagging: warnings for non-standard SQL (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

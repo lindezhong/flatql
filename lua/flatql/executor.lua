@@ -3688,6 +3688,7 @@ local PRAGMAS = {
     arg = true,
     schema = true,
   },
+  flagging = {},
   foreign_keys = {},
   function_list = { cols = { "name", "builtin", "type", "enc", "narg", "flags" } },
   index_info = { cols = { "seqno", "cid", "name" }, arg = true, schema = true },
@@ -3984,6 +3985,14 @@ local function run_pragma(session, s)
       end
     end
     return { names = { "timeout" }, rows = { { dbs.busy_timeout or 0 } } }
+  elseif name == "flagging" then
+    -- Warnings for what is not the standard's SQL (F812, flagging.lua): for this session,
+    -- off unless open's flagging option says otherwise.
+    if s.value ~= nil then
+      session.flagging = on(s.value) or nil
+      return { changes = 0 }
+    end
+    return { names = { "flagging" }, rows = { { session.flagging and 1 or 0 } } }
   elseif name == "recursive_triggers" then
     -- Whether a trigger fires again within itself (and on REPLACE's deletes): for this
     -- session, off at first, as SQLite's.
@@ -4513,6 +4522,9 @@ end
 function M.run(session, s, param, cache)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
+  if session.flagging then
+    require("flatql.flagging").statement(session, s)
+  end
   if session.trig_depth or session.moved then
     trigger.reset(session) -- what a statement that failed in a trigger left
   end

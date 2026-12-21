@@ -322,7 +322,7 @@ F771	Connection management	network	connections (CONNECT, DISCONNECT, SET CONNECT
 F781	Self-referencing operations	yes	
 F791	Insensitive cursors	no	no cursors
 F801	Full set function	yes	
-F812	Basic flagging	no	no flagging
+F812	Basic flagging	yes	PRAGMA flagging: warning events for the constructs doc/sql.md lists (spec/flagging_spec.lua tests the warnings)
 F813	Extended flagging	no	no flagging
 F821	Local table references	no	no module-local tables
 F831	Full cursor update	no	no cursors

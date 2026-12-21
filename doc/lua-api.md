@@ -24,6 +24,7 @@ directory made at the first write.
 | `three_phase` | `true`: commit with Windows' three-phase protocol on any system (for tests) |
 | `clock` | a function returning the time in milliseconds since 1970, for `'now'` and `CURRENT_TIMESTAMP` (for tests; default the system's clock) |
 | `on_event` | a function called with each notice, `{ kind = "notice", message }` (an extension declared, ...), and each warning, `{ kind = "warning", message }` (a foreign-data wrapper's commit that failed, ...); without it `db:events()` returns them |
+| `flagging` | `true`: a warning event for what each statement uses that is not the standard's SQL ([Flagging](sql.md#flagging)); also `PRAGMA flagging` |
 | `extension_path` | a directory, or a list of them, to find extensions in, before `FLATQL_EXTENSION_PATH`'s ([Extensions](extensions.md)) |
 | `extension_upgrade` | `"manual"`: do not upgrade a declared extension's data when its code is newer; wait for `ALTER EXTENSION ... UPDATE` ([Versions and upgrades](extensions.md#versions-and-upgrades)) |
 | `mkdir`, `listdir` | functions to make a directory and list one (`{ names }`), for a backend without them, e.g. from a Neovim plugin's `vim.uv` |

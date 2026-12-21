@@ -1,0 +1,127 @@
+-- Flagging (the standard's F812): with PRAGMA flagging on, or open's flagging option, what
+-- of a statement is not the standard's SQL gives a warning event, "non-standard SQL: ...";
+-- the standard's SQL gives none (doc/sql.md#flagging).
+local flatql = require("flatql")
+
+local function open(opts)
+  local db = assert(flatql.open(":memory:", opts or { flagging = true }))
+  assert(db:exec("CREATE TABLE t (a integer PRIMARY KEY, b varchar(10))"))
+  db:events()
+  return db
+end
+
+-- The labels of the warnings a statement gives (it runs, or fails: they come first).
+local function flags(db, sql)
+  db:exec(sql)
+  local out = {}
+  for _, ev in ipairs(db:events()) do
+    assert.equal("warning", ev.kind)
+    out[#out + 1] = (ev.message:gsub("^non%-standard SQL: ", ""))
+  end
+  return out
+end
+
+describe("flagging", function()
+  it("is off by default, and PRAGMA flagging turns it on and off", function()
+    local db = open({})
+    assert.same({}, flags(db, "SELECT a FROM t LIMIT 1"))
+    assert.equal(0, db:rows("PRAGMA flagging")()[1])
+    assert(db:exec("PRAGMA flagging = on"))
+    assert.equal(1, db:rows("PRAGMA flagging")()[1])
+    assert.same({ { kind = "warning", message = "non-standard SQL: PRAGMA" } }, db:events())
+    assert.same({ "LIMIT" }, flags(db, "SELECT a FROM t LIMIT 1"))
+    assert(db:exec("PRAGMA flagging = off"))
+    db:events() -- its own PRAGMA's
+    assert.same({}, flags(db, "SELECT a FROM t LIMIT 1"))
+    db:close()
+  end)
+
+  it("gives no warning for the standard's SQL", function()
+    local db = open()
+    for _, sql in ipairs({
+      "INSERT INTO t VALUES (1, 'x'), (2, 'y')",
+      "SELECT a, upper(b), char_length(b), coalesce(b, 'z') FROM t WHERE a <> 2 ORDER BY a"
+        .. " OFFSET 0 ROWS FETCH FIRST 1 ROW ONLY",
+      "SELECT trim(LEADING 'x' FROM b), substring(b FROM 1 FOR 1), position('x' IN b),"
+        .. " extract(YEAR FROM CURRENT_DATE) FROM t",
+      "SELECT count(*), sum(a), max(b) FROM t GROUP BY b HAVING count(*) > 0",
+      "SELECT a FROM t WHERE b IS NOT NULL AND (a > 0) IS TRUE AND a IS NOT DISTINCT FROM 1",
+      "SELECT a FROM t WHERE a = ?",
+      "SELECT row_number() OVER (ORDER BY a) FROM t",
+      "VALUES (1, 'a')",
+      "START TRANSACTION",
+      "UPDATE t SET b = 'z' WHERE a = 1",
+      "COMMIT",
+      "CREATE TABLE c (a int, b int, FOREIGN KEY (a) REFERENCES t (a) MATCH FULL)",
+      "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION",
+      "CREATE FUNCTION plus1 (x integer) RETURNS integer RETURN x + 1",
+      "SELECT plus1(a) FROM t",
+      "MERGE INTO t USING (VALUES (3, 'w')) AS s (a, b) ON t.a = s.a"
+        .. " WHEN NOT MATCHED THEN INSERT VALUES (s.a, s.b)",
+    }) do
+      assert.same({}, flags(db, sql), sql)
+    end
+    db:close()
+  end)
+
+  -- Each once: the clauses the grammar flags first, then the tokens that say so alone,
+  -- then the functions.
+  it("flags each construct once", function()
+    local db = open()
+    local cases = {
+      { "SELECT a FROM t WHERE a == 1 LIMIT 1", { "==", "LIMIT" } },
+      { "SELECT a FROM t WHERE b != 'x' AND a = 1 AND a == 2", { "!=", "==" } },
+      { "SELECT a % 2, a << 1, a & 3 FROM t", { "% (as MOD)", "bitwise operators" } },
+      { "SELECT b -> '$' FROM t", { "-> and ->>" } },
+      { "SELECT a FROM t WHERE a IS 1", { "IS (as IS NOT DISTINCT FROM)" } },
+      { "SELECT a FROM t WHERE a NOT NULL", { "NOT NULL (as IS NOT NULL)" } },
+      { "SELECT a FROM t WHERE a ISNULL OR a NOTNULL", { "ISNULL", "NOTNULL" } },
+      { "SELECT a FROM t WHERE b GLOB 'x*'", { "GLOB" } },
+      { "SELECT 1", { "SELECT without FROM" } },
+      { "SELECT `a`, [b] FROM t", { "`quoted` names", "[quoted] names" } },
+      { 'SELECT a FROM t WHERE b = "x"', { 'a "double-quoted" string' } },
+      { "SELECT a FROM t WHERE a = :x", { "parameters other than ?" } },
+      { "SELECT length(b), group_concat(b) FROM t", { "length()", "group_concat()" } },
+      { "INSERT OR REPLACE INTO t VALUES (1, 'z')", { "REPLACE" } },
+      { "INSERT OR IGNORE INTO t VALUES (1, 'z')", { "OR IGNORE" } },
+      {
+        "INSERT INTO t VALUES (1, 'z') ON CONFLICT (a) DO NOTHING RETURNING a",
+        { "ON CONFLICT", "RETURNING" },
+      },
+      { "UPDATE t SET b = s.b FROM t AS s WHERE t.a = s.a", { "UPDATE ... FROM" } },
+      { "CREATE INDEX IF NOT EXISTS i ON t (b)", { "CREATE / DROP INDEX", "IF [NOT] EXISTS" } },
+      { "CREATE TEMP TABLE tt (a int) STRICT", { "STRICT", "TEMP" } },
+      { "CREATE TABLE w (a int) WITHOUT ROWID", { "WITHOUT ROWID" } },
+      { "CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)", { "AUTOINCREMENT" } },
+      { "PRAGMA user_version", { "PRAGMA" } },
+      { "EXPLAIN QUERY PLAN SELECT a FROM t", { "EXPLAIN" } },
+      { "BEGIN", { "BEGIN (as START TRANSACTION)" } },
+      { "END", { "END (as COMMIT)" } },
+      { "COMMENT ON TABLE t IS 'x'", { "COMMENT ON" } },
+      { "USE main", { "USE" } },
+      { "VACUUM", { "VACUUM" } },
+    }
+    for _, c in ipairs(cases) do
+      assert.same(c[2], flags(db, c[1]), c[1])
+    end
+    db:close()
+  end)
+
+  it("flags a statement each time it runs, a prepared one too", function()
+    local db = open()
+    assert.same({ "LIMIT" }, flags(db, "SELECT a FROM t LIMIT 1"))
+    assert.same({ "LIMIT" }, flags(db, "SELECT a FROM t LIMIT 1"))
+    local st = assert(db:prepare("SELECT a FROM t LIMIT ?"))
+    st:rows({ 1 })()
+    st:rows({ 1 })()
+    assert.equal(2, #db:events())
+    db:close()
+  end)
+
+  it("does not flag a keyword taken as a name", function()
+    local db = open()
+    assert.same({}, flags(db, "CREATE TABLE k (replace int, abort int)"))
+    assert.same({}, flags(db, "SELECT replace, abort FROM k"))
+    db:close()
+  end)
+end)

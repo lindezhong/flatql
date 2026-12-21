@@ -77,6 +77,7 @@ build = {
     ["flatql.fdw.file_fdw_validator"] = "lua/flatql/fdw/file_fdw_validator.lua",
     ["flatql.fdw.flatql_fdw_handler"] = "lua/flatql/fdw/flatql_fdw_handler.lua",
     ["flatql.fdw.flatql_fdw_validator"] = "lua/flatql/fdw/flatql_fdw_validator.lua",
+    ["flatql.flagging"] = "lua/flatql/flagging.lua",
     ["flatql.fkey"] = "lua/flatql/fkey.lua",
     ["flatql.formats.csv"] = "lua/flatql/formats/csv/init.lua",
     ["flatql.formats.json"] = "lua/flatql/formats/json/init.lua",

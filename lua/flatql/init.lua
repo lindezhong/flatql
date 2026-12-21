@@ -119,7 +119,7 @@ end
 ---@param path string
 ---@param opts table? { fs, mkdir, listdir, readonly, format, meta, busy_timeout,
 ---  isolation_level, three_phase, clock, extension_path, on_event, extension_upgrade,
----  cache_size, foreign_keys }
+---  cache_size, foreign_keys, flagging }
 ---  (doc/lua-api.md)
 ---@return flatql.Database|nil db, flatql.Error? err
 function M.open(path, opts)
@@ -184,6 +184,7 @@ function M.open(path, opts)
     closed = false,
     on_event = opts.on_event, -- notices (design 16.4): opts.on_event, else db:events()
     foreign_keys = fks, -- the session's, over the database's setting (fkey.enabled)
+    flagging = opts.flagging and true or nil, -- warnings for non-standard SQL (flagging.lua)
     events_queue = {},
     n_changes = 0, -- changes(), total_changes(), last_insert_rowid() (executor counted)
     n_total = 0,

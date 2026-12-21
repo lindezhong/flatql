@@ -1490,6 +1490,25 @@ select x from v
 ----
 1
 
+# Flagging gives warning events (spec/flagging_spec.lua tests them); a record can only
+# turn it on, and see a statement run as it would without. PostgreSQL has no flagging.
+feature F812
+skipif postgresql
+statement ok
+pragma flagging = on
+
+skipif postgresql
+query
+pragma flagging
+----
+1
+
+skipif postgresql
+query
+select 1 limit 1
+----
+1
+
 feature F860
 query
 select x from (values (1), (2), (3)) as v (x) order by x fetch first (1 + 1) rows only

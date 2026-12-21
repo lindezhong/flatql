@@ -182,6 +182,55 @@ end
 -- Statements recognized and refused, by the keyword that starts them.
 local UNSUPPORTED_STATEMENTS = { EXPLAIN = "EXPLAIN without QUERY PLAN" }
 
+-- Flagging (F812): the tokens that are not the standard's SQL wherever they are (keywords
+-- not taken as names), by what the warning calls them.
+local NONSTANDARD_OPS = {
+  ["=="] = "==",
+  ["!="] = "!=",
+  ["%"] = "% (as MOD)",
+  ["<<"] = "bitwise operators",
+  [">>"] = "bitwise operators",
+  ["&"] = "bitwise operators",
+  ["|"] = "bitwise operators",
+  ["~"] = "bitwise operators",
+  ["->"] = "-> and ->>",
+  ["->>"] = "-> and ->>",
+}
+local NONSTANDARD_KEYWORDS = {
+  LIMIT = "LIMIT",
+  GLOB = "GLOB",
+  REGEXP = "REGEXP",
+  MATCH = "MATCH",
+  ISNULL = "ISNULL",
+  NOTNULL = "NOTNULL",
+  PRAGMA = "PRAGMA",
+  ATTACH = "ATTACH",
+  DETACH = "DETACH",
+  DATABASE = "DATABASE",
+  VACUUM = "VACUUM",
+  REINDEX = "REINDEX",
+  ANALYZE = "ANALYZE",
+  EXPLAIN = "EXPLAIN",
+  INDEX = "CREATE / DROP INDEX",
+  INDEXED = "INDEXED BY / NOT INDEXED",
+  AUTOINCREMENT = "AUTOINCREMENT",
+  CONFLICT = "ON CONFLICT",
+  IGNORE = "OR IGNORE",
+  ABORT = "OR ABORT",
+  FAIL = "OR FAIL",
+  REPLACE = "REPLACE",
+  RETURNING = "RETURNING",
+  IF = "IF [NOT] EXISTS",
+  TEMP = "TEMP",
+  TEMPORARY = "TEMPORARY",
+  MATERIALIZED = "MATERIALIZED",
+  RAISE = "RAISE",
+  VIRTUAL = "VIRTUAL",
+}
+local NONSTANDARD_QUOTES = { ["`"] = "`quoted` names", ["["] = "[quoted] names" }
+-- what IS may be followed by in the standard: IS [NOT] TRUE | FALSE | UNKNOWN | JSON
+local BOOL_NAMES = { ["true"] = true, ["false"] = true, unknown = true, json = true }
+
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -195,6 +244,17 @@ function M.parse(sql, file)
 
   local function peek(k)
     return toks[i + (k or 0)]
+  end
+
+  -- Flagging (the standard's F812): what of the statement is not the standard's SQL, as
+  -- labels in order (s.nonstandard); the tokens that say so alone are found after it is
+  -- parsed (NONSTANDARD_TOKENS), the rest where the grammar takes them.
+  local flags
+  local function nonstd(label)
+    if flags and not flags[label] then
+      flags[label] = true
+      flags[#flags + 1] = label
+    end
   end
 
   local function fail_at(t, code, msg, ...)
@@ -304,6 +364,7 @@ function M.parse(sql, file)
     end
     i = i + 1
     if t.type == "keyword" then
+      t.named = true -- not flagged as its keyword
       return sql:sub(t.pos, t.stop), nil, t -- a keyword as a name keeps its spelling
     end
     return t.value, t.quoted, t
@@ -937,12 +998,25 @@ function M.parse(sql, file)
             distinct = true
           end
           local right = parse_expr(PREC.EQ + 1)
+          if
+            not distinct
+            and not (right.kind == "literal" and right.value == T.NULL)
+            and not (
+              right.kind == "column"
+              and not right.quoted
+              and not right.table
+              and BOOL_NAMES[right.name:lower()]
+            )
+          then
+            nonstd("IS (as IS NOT DISTINCT FROM)")
+          end
           left =
             { kind = "is", left = left, right = right, negated = negated, distinct_from = distinct }
         elseif kw == "ISNULL" or kw == "NOTNULL" then
           i = i + 1
           left = { kind = "isnull", expr = left, negated = kw == "NOTNULL" }
         elseif kw == "NOT" and is_kw("NULL", 1) then
+          nonstd("NOT NULL (as IS NOT NULL)")
           i = i + 2
           left = { kind = "isnull", expr = left, negated = true }
         elseif kw == "NOT" or kw == "IN" or kw == "BETWEEN" or LIKE_KW[kw] then
@@ -1542,6 +1616,8 @@ function M.parse(sql, file)
     s.columns = result_columns()
     if accept_kw("FROM") then
       s.from = from_list()
+    else
+      nonstd("SELECT without FROM")
     end
     if accept_kw("WHERE") then
       s.where = parse_expr()
@@ -1875,6 +1951,7 @@ function M.parse(sql, file)
     expect_kw("SET")
     s.set = set_list()
     if accept_kw("FROM") then
+      nonstd("UPDATE ... FROM")
       s.from = from_list()
     end
     if accept_kw("WHERE") then
@@ -2102,7 +2179,8 @@ function M.parse(sql, file)
         fk[which] = action ~= "no action" and action or nil
       elseif is_kw("MATCH") then
         -- MATCH SIMPLE (the default) | FULL (a key all NULL or none) | PARTIAL (gram.y
-        -- key_match; PostgreSQL has no PARTIAL either)
+        -- key_match; PostgreSQL has no PARTIAL either): the standard's MATCH, not flagged
+        peek().named = true
         local m = peek(1)
         local w = (m.type == "id" or m.type == "keyword") and not m.quoted and m.value:upper()
         if w == "FULL" then
@@ -2680,8 +2758,10 @@ function M.parse(sql, file)
       end
       first = false
       if accept_kw("USING") then
+        nonstd("USING (a table's format)")
         s.using = name(true)
       elseif accept_kw("WITH") then
+        nonstd("WITH (a table's options)")
         expect_op("(")
         repeat
           local k = name(true)
@@ -2709,7 +2789,9 @@ function M.parse(sql, file)
         end
         i = i + 2
         s.without_rowid = true
+        nonstd("WITHOUT ROWID")
       elseif is_name() and not peek().quoted and peek().value:upper() == "STRICT" then
+        nonstd("STRICT")
         i = i + 1 -- declared tables are always strict in flatql
       elseif is_name() then
         fail_at(peek(), "ERROR", "unknown table option: %s", option_text(peek()))
@@ -2941,6 +3023,7 @@ function M.parse(sql, file)
               distinct = false,
               star = false,
               std = std,
+              syntax = true, -- the standard's syntax (not flagged as the function it calls)
               line = t.line,
               col = t.col,
             }
@@ -3242,6 +3325,9 @@ function M.parse(sql, file)
           local start = peek()
           local s = { kind = "fetch", dir = "forward", count = 1 }
           s.move = word() == "MOVE" or nil
+          if s.move then
+            nonstd("MOVE")
+          end
           s.line, s.col = start.line, start.col
           local function signed(k)
             local neg = false
@@ -3279,11 +3365,15 @@ function M.parse(sql, file)
               s.dir = u:lower()
               s.count = signed(1) or syntax(peek(1))
             elseif u == "FORWARD" or u == "BACKWARD" then
+              nonstd("FETCH FORWARD / BACKWARD")
               i = i + 1
               s.dir = u:lower()
               s.count = count(0) or 1
             else
               s.count = count(0) or 1
+              if s.count ~= 1 then
+                nonstd("FETCH n / ALL")
+              end
             end
           end
           if not accept_kw("FROM") then
@@ -4413,6 +4503,7 @@ function M.parse(sql, file)
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
+      nonstd("EXTENSION")
       -- PostgreSQL's CREATE EXTENSION [IF NOT EXISTS] name [WITH] [VERSION v] [CASCADE].
       i = i + 1
       local s = { kind = "create_extension" }
@@ -4498,6 +4589,7 @@ function M.parse(sql, file)
       s.name = (name(true))
       return s
     elseif t.type == "id" and t.value:upper() == "EXTENSION" then
+      nonstd("EXTENSION")
       i = i + 1
       local s = { kind = "drop_extension" }
       if accept_kw("IF") then
@@ -4569,6 +4661,7 @@ function M.parse(sql, file)
   local function parse_transaction(kw)
     i = i + 1
     if kw == "BEGIN" then
+      nonstd("BEGIN (as START TRANSACTION)")
       local s = { kind = "begin" }
       if accept_kw("DEFERRED") then
         s.mode = "deferred"
@@ -4586,6 +4679,9 @@ function M.parse(sql, file)
       end
       return transaction_modes(s) -- PostgreSQL's BEGIN [modes]
     elseif kw == "COMMIT" or kw == "END" then
+      if kw == "END" then
+        nonstd("END (as COMMIT)")
+      end
       if kw == "COMMIT" and accept_word("WORK") then
         return { kind = "commit" } -- the standard's
       end
@@ -4913,6 +5009,7 @@ function M.parse(sql, file)
     elseif is_word("CLOSE") and t.type == "id" and (is_name(1) or is_kw("ALL", 1)) then
       i = i + 1
       if accept_kw("ALL") then
+        nonstd("CLOSE ALL")
         return { kind = "close_cursor" }
       end
       return { kind = "close_cursor", name = name():lower() }
@@ -4957,6 +5054,7 @@ function M.parse(sql, file)
       -- COMMENT ON object IS 'text' | NULL (PostgreSQL gram.y CommentStmt), of the objects
       -- flatql has.
       i = i + 2
+      nonstd("COMMENT ON")
       local s = { kind = "comment" }
       if accept_kw("TABLE") then
         s.objtype = "table"
@@ -5042,6 +5140,7 @@ function M.parse(sql, file)
     elseif t.type == "id" and t.value:upper() == "MERGE" and not t.quoted and is_kw("INTO", 1) then
       return later_parsers("merge")()
     elseif t.type == "id" and t.value:upper() == "USE" and not t.quoted then
+      nonstd("USE")
       i = i + 1
       return { kind = "use", name = (name(true)) }
     elseif t.type == "id" and t.value:upper() == "LOAD" and not t.quoted then
@@ -5086,13 +5185,25 @@ function M.parse(sql, file)
   local statements = {}
   while peek().type ~= "eof" do
     if not accept_op(";") then
-      local first = peek()
-      nvar, varnames = 0, {}
+      local first, from = peek(), i
+      nvar, varnames, flags = 0, {}, {}
       local s = parse_statement()
       local t = peek()
       if t.type ~= "eof" and not is_op(";") then
         syntax(t)
       end
+      for k = from, i - 1 do
+        local u = toks[k]
+        local label = u.type == "op" and NONSTANDARD_OPS[u.value]
+          or u.type == "keyword" and not u.named and NONSTANDARD_KEYWORDS[u.value]
+          or u.type == "id" and NONSTANDARD_QUOTES[u.quoted]
+          or u.type == "variable" and u.value ~= "?" and "parameters other than ?"
+        if label then
+          nonstd(label)
+        end
+      end
+      s.nonstandard = #flags > 0 and flags or nil
+      flags = nil
       s.pos, s.line = first.pos, first.line
       s.sql = sql:sub(first.pos, toks[i - 1].stop)
       s.nparams = nvar
