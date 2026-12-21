@@ -879,7 +879,9 @@ local function sqltests()
     f:close()
     local input = os.tmpname()
     local w = assert(io.open(input, "wb"))
-    w:write(".mode quote\n")
+    -- A fixed seed: random() and randomblob() give the same values at every run (it
+    -- holds across .open), so that the files change only when SQLite's results do.
+    w:write(".mode quote\n.testctrl prng_seed 1\n")
     for k, r in ipairs(records) do
       if r.reset then
         -- A new database and no files (SQLite's tests forcedelete test.db2 to attach anew).

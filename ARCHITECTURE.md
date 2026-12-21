@@ -1243,8 +1243,10 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - SQL against SQLite: `spec/sql/*.test` (a simplified sqllogictest, `spec/sqltest.lua`)
   run statement by statement on `:memory:` (`spec/sql_spec.lua`); `make golden` fills in
   each record's results (typed, as `.mode quote`) or error message by running the file
-  through the pinned SQLite. Records marked `onlyif flatql` are where flatql differs on
-  purpose (booleans, the 2⁵³ range, types beyond STRICT's, metadata), written by hand.
+  through the pinned SQLite, its random seed fixed (`.testctrl prng_seed`) so that
+  `random()` and `randomblob()` give the same values at every run. Records marked
+  `onlyif flatql` are where flatql differs on purpose (booleans, the 2⁵³ range, types
+  beyond STRICT's, metadata), written by hand.
   `spec/sql/sqlite/` holds tests of SQLite's own (`test/*.test` of the pinned release),
   converted once into this format from the SQL of their `do_execsql_test` /
   `do_catchsql_test` (the TCL around them left out); a record flatql does not run is
