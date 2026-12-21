@@ -396,6 +396,31 @@ function M.parse(sql, file)
 
   local parse_expr, parse_select, type_name, order_terms, group_by
 
+  -- Whether a predicate's rest is next: a simple CASE's WHEN < 3, IS NULL, NOT IN (...).
+  local CASE_CMP = { ["="] = true, ["=="] = true, ["<>"] = true, ["!="] = true }
+  local function case_predicate()
+    local t = peek()
+    if t.type == "op" then
+      local b = BINARY[t.value]
+      return b ~= nil and (b[1] == PREC.CMP or CASE_CMP[t.value] == true)
+    elseif t.type == "keyword" then
+      local v = t.value
+      if v == "NOT" then
+        local n = peek(1)
+        return n.type == "keyword"
+            and (n.value == "IN" or n.value == "BETWEEN" or LIKE_KW[n.value] == true)
+          or is_word("SIMILAR", 1)
+      end
+      return v == "IS"
+        or v == "IN"
+        or v == "BETWEEN"
+        or v == "ISNULL"
+        or v == "NOTNULL"
+        or LIKE_KW[v] == true
+    end
+    return is_word("SIMILAR") and is_kw("TO", 1)
+  end
+
   local function literal_number(t)
     local text = t.value
     if t.type == "float" then
@@ -752,11 +777,49 @@ function M.parse(sql, file)
           node.base = parse_expr()
         end
         expect_kw("WHEN")
+        local extended = false
         repeat
-          local w = parse_expr()
+          local w
+          if node.base then
+            -- The standard's WHEN operands (SQL:2023 6.12, F262 and F263): a list, each an
+            -- expression or a predicate's rest after the CASE operand (< 3, IS NULL, IN ...).
+            local ops = {}
+            repeat
+              if case_predicate() then
+                ops[#ops + 1] = parse_expr(PREC.EQ, node.base)
+              else
+                ops[#ops + 1] =
+                  { kind = "binary", op = "=", left = node.base, right = parse_expr() }
+                ops[#ops].plain = true
+              end
+            until not accept_op(",")
+            if #ops > 1 or not ops[1].plain then
+              extended = true
+            end
+            w = ops
+          else
+            w = parse_expr()
+          end
           expect_kw("THEN")
           node.whens[#node.whens + 1] = { when = w, ["then"] = parse_expr() }
         until not accept_kw("WHEN")
+        if node.base then
+          for _, wh in ipairs(node.whens) do
+            if not extended then
+              wh.when = wh.when[1].right -- CASE x WHEN y: x evaluated once (SQLite's)
+            else
+              -- the searched CASE it is equivalent to (6.12 SR 2): CO = W1 OR CO < W2 ...
+              local c = wh.when[1]
+              for k = 2, #wh.when do
+                c = { kind = "binary", op = "OR", left = c, right = wh.when[k] }
+              end
+              wh.when = c
+            end
+          end
+          if extended then
+            node.base = nil
+          end
+        end
         if accept_kw("ELSE") then
           node["else"] = parse_expr()
         end
@@ -877,10 +940,11 @@ function M.parse(sql, file)
     return { kind = "inlist", expr = left, list = list, negated = negated }
   end
 
-  -- Infix and postfix operators of precedence >= min (Pratt).
-  function parse_expr(min)
+  -- Infix and postfix operators of precedence >= min (Pratt); after left when it is given
+  -- (a simple CASE's operand, before a WHEN's predicate).
+  function parse_expr(min, left)
     min = min or 0
-    local left = prefix()
+    left = left or prefix()
     while true do
       local t = peek()
       local v = t.value
@@ -949,6 +1013,33 @@ function M.parse(sql, file)
           col = t.col,
         }
       elseif
+        t.type == "id"
+        and not t.quoted
+        and v:upper() == "OVERLAPS"
+        and left.kind == "vector"
+        and is_op("(", 1)
+      then
+        -- (s1, e1) OVERLAPS (s2, e2) (F053; PostgreSQL gram.y: overlaps(s1, e1, s2, e2)), a
+        -- predicate as IS binds.
+        if PREC.EQ < min then
+          break
+        end
+        i = i + 1
+        local right = parse_expr(PREC.EQ + 1)
+        if #left.list ~= 2 or right.kind ~= "vector" or #right.list ~= 2 then
+          fail_at(t, "ERROR", "OVERLAPS takes two rows of two values each")
+        end
+        left = {
+          kind = "call",
+          name = "overlaps",
+          args = { left.list[1], left.list[2], right.list[1], right.list[2] },
+          distinct = false,
+          star = false,
+          std = "overlaps",
+          line = t.line,
+          col = t.col,
+        }
+      elseif
         (t.type == "id" and not t.quoted and v:upper() == "SIMILAR" and is_kw("TO", 1))
         or (t.type == "keyword" and v == "NOT" and is_word("SIMILAR", 1) and is_kw("TO", 2))
       then
@@ -997,7 +1088,19 @@ function M.parse(sql, file)
             expect_kw("FROM")
             distinct = true
           end
-          local right = parse_expr(PREC.EQ + 1)
+          local right
+          if
+            not distinct
+            and peek().type == "id"
+            and not peek().quoted
+            and peek().value:upper() == "UNKNOWN"
+          then
+            -- x IS [NOT] UNKNOWN (F571): a boolean's unknown is NULL.
+            i = i + 1
+            right = { kind = "literal", value = T.NULL }
+          else
+            right = parse_expr(PREC.EQ + 1)
+          end
           if
             not distinct
             and not (right.kind == "literal" and right.value == T.NULL)
@@ -1037,10 +1140,24 @@ function M.parse(sql, file)
           if kw == "IN" then
             left = in_list(left, negated)
           elseif kw == "BETWEEN" then
+            -- [ASYMMETRIC | SYMMETRIC] (T461): SYMMETRIC is either order of the bounds.
+            local symmetric = false
+            if is_word("SYMMETRIC") then
+              i, symmetric = i + 1, true
+            elseif is_word("ASYMMETRIC") then
+              i = i + 1
+            end
             local low = parse_expr(PREC.EQ + 1)
             expect_kw("AND")
             local high = parse_expr(PREC.EQ + 1)
-            left = { kind = "between", expr = left, low = low, high = high, negated = negated }
+            left = {
+              kind = "between",
+              expr = left,
+              low = low,
+              high = high,
+              negated = negated,
+              symmetric = symmetric or nil,
+            }
           else
             local pattern = parse_expr(PREC.EQ + 1)
             local escape
@@ -5313,8 +5430,9 @@ function dump_expr(e)
   elseif k == "isnull" then
     return ("(%s %s)"):format(e.negated and "notnull" or "isnull", dump_expr(e.expr))
   elseif k == "between" then
-    return ("(%sbetween %s %s %s)"):format(
+    return ("(%sbetween%s %s %s %s)"):format(
       e.negated and "not-" or "",
+      e.symmetric and "-symmetric" or "",
       dump_expr(e.expr),
       dump_expr(e.low),
       dump_expr(e.high)

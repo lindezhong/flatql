@@ -194,7 +194,7 @@ F051-06	CURRENT_DATE	partial	CURRENT_DATE is TEXT (SQLite's), not a DATE
 F051-07	LOCALTIME	yes	
 F051-08	LOCALTIMESTAMP	yes	
 F052	Intervals and datetime arithmetic	partial	no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND
-F053	OVERLAPS predicate	no	no OVERLAPS
+F053	OVERLAPS predicate	yes	
 F054	TIMESTAMP in DATE type precedence list	yes	
 F081	UNION and EXCEPT in views	yes	
 F111	Isolation levels other than SERIALIZABLE	yes	
@@ -227,8 +227,8 @@ F261-01	Simple CASE	yes
 F261-02	Searched CASE	yes	
 F261-03	NULLIF	yes	
 F261-04	COALESCE	yes	
-F262	Extended CASE expression	no	no WHEN < 3 in a simple CASE
-F263	Comma-separated predicates in simple CASE expression	no	no WHEN 1, 2 in a simple CASE
+F262	Extended CASE expression	yes	
+F263	Comma-separated predicates in simple CASE expression	yes	
 F271	Compound character literals	no	kept as SQLite reads it, on purpose: 'abc' 'def' is a value and its alias
 F281	LIKE enhancements	yes	
 F291	UNIQUE predicate	no	no UNIQUE predicate
@@ -295,7 +295,7 @@ F521	Assertions	no	no assertions
 F531	Temporary tables	partial	CREATE TEMP TABLE only (SQLite's); no GLOBAL or LOCAL, ON COMMIT, DECLARE LOCAL TEMPORARY TABLE
 F555	Enhanced seconds precision	yes	
 F561	Full value expressions	yes	
-F571	Truth value tests	partial	no IS UNKNOWN
+F571	Truth value tests	yes	
 F591	Derived tables	yes	
 F611	Indicator data types	host	indicator parameters
 F641	Row and table constructors	partial	no ROW(...) constructor
@@ -498,7 +498,7 @@ T432	Nested and concatenated GROUPING SETS	yes
 T433	Multi-argument GROUPING function	yes	
 T434	GROUP BY DISTINCT	yes	
 T441	ABS and MOD functions	yes	
-T461	Symmetric BETWEEN predicate	no	no BETWEEN SYMMETRIC
+T461	Symmetric BETWEEN predicate	yes	
 T471	Result sets return value	no	no result sets
 T472	DESCRIBE CURSOR	no	no DESCRIBE CURSOR
 T491	LATERAL derived table	yes	

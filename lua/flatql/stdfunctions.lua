@@ -64,4 +64,48 @@ M.timezone = {
   end,
 }
 
+-- (s1, e1) OVERLAPS (s2, e2) (timestamp.c overlaps_timestamp; SQL:2023 8.14): an end that is
+-- an interval is its start plus it; each pair ordered; NULL where the standard's
+-- (s1 > s2 AND (s1 < e2 OR e1 < e2)) OR ... is unknown.
+local function lt(a, b)
+  return T.compare(a, b) < 0
+end
+M.overlaps = {
+  name = "overlaps",
+  nargs = 4,
+  deterministic = true,
+  trusted = true,
+  fn = function(_, s1, e1, s2, e2)
+    local NULL = T.NULL
+    local function pair(s, e)
+      if e ~= NULL and T.typeof(e) == "interval" then
+        e = T.arith("+", s, e)
+      end
+      if s == NULL then
+        return e, NULL
+      elseif e ~= NULL and lt(e, s) then
+        return e, s
+      end
+      return s, e
+    end
+    s1, e1 = pair(s1, e1)
+    s2, e2 = pair(s2, e2)
+    if s1 == NULL or s2 == NULL then
+      return NULL
+    end
+    if lt(s2, s1) then
+      if e2 == NULL then
+        return NULL
+      end
+      return lt(s1, e2) and 1 or (e1 == NULL and NULL or 0)
+    elseif lt(s1, s2) then
+      if e1 == NULL then
+        return NULL
+      end
+      return lt(s2, e1) and 1 or (e2 == NULL and NULL or 0)
+    end
+    return (e1 == NULL or e2 == NULL) and NULL or 1
+  end,
+}
+
 return M

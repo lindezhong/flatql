@@ -121,6 +121,7 @@ unless the [Status](#status) table says so.
 | Procedures and `CALL` (T321-02/04): `CREATE` / `DROP PROCEDURE`, a `BEGIN ATOMIC` body of writes, queries and `CALL`; routine.lua `run` pushes the arguments' frame and the parameters' scope (`session.routine_body`, hidden from views and triggers) and runs the statements through the executor's `dispatch`, within the CALL's statement | 0.13.0 | done |
 | Cursors (E121-01/06/07/08/10/17; PostgreSQL's portalcmds.c, pquery.c): `DECLARE`, `FETCH`, `MOVE`, `CLOSE`, `WITH HOLD`, `UPDATE` / `DELETE ... WHERE CURRENT OF`; cursor.lua keeps the rows computed at DECLARE and PostgreSQL's portal position, a one-table query's plan maps each row to its table row (planner `s.cursor`), update_row carries that through an UPDATE, the transaction's end and ROLLBACK TO end cursors | 0.13.0 | done |
 | Flagging (F812): `PRAGMA flagging` and open's `flagging`; the parser's labels (`s.nonstandard`: a statement's tokens, then the clauses it takes), flagging.lua's calls of non-standard built-ins and the planner's double-quoted strings, each a warning event | 0.13.0 | done |
+| Predicates (F571, T461, F053, F262, F263): `IS [NOT] UNKNOWN` (the parser's `NULL`), `BETWEEN SYMMETRIC` (planner: two `BETWEEN`s, PostgreSQL's rewrite), `OVERLAPS` (stdfunctions.lua `overlaps`, timestamp.c overlaps_timestamp), the extended simple `CASE` (`WHEN < 3`, `WHEN 1, 2`: the parser makes the searched `CASE` it equals, the operand in each predicate) | 0.13.0 | done |
 
 ## Overview
 

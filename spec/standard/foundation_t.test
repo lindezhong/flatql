@@ -814,12 +814,10 @@ select abs(-3), abs(-2.5), mod(7, 3), mod(-7, 3)
 3,2.5,1,-1
 
 feature T461
-# no BETWEEN SYMMETRIC
-xfail flatql
 query
-select 5 between symmetric 10 and 1, 5 not between symmetric 10 and 1, 5 between asymmetric 10 and 1
+select 5 between symmetric 10 and 1, 5 not between symmetric 10 and 1, 5 between asymmetric 10 and 1, null between symmetric 1 and 2
 ----
-TRUE,FALSE,FALSE
+TRUE,FALSE,FALSE,NULL
 
 feature T491
 query

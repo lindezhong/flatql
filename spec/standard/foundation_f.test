@@ -327,12 +327,25 @@ select interval '100' day(3), interval '100 10' day(3) to hour
 100 days,100 days 10:00:00
 
 feature F053
-# no OVERLAPS
-xfail flatql
 query
 select (date '2020-01-01', date '2020-02-01') overlaps (date '2020-01-15', interval '1' month)
 ----
 TRUE
+
+query
+select (date '2020-01-01', date '2020-02-01') overlaps (date '2020-02-01', date '2020-03-01'), (date '2020-03-01', date '2020-01-01') overlaps (date '2020-01-15', date '2020-01-16')
+----
+FALSE,TRUE
+
+query
+select (date '2020-01-01', null) overlaps (date '2020-01-15', date '2020-01-16'), (timestamp '2020-01-01 00:00', null) overlaps (timestamp '2020-01-01 00:00', timestamp '2020-01-02 00:00')
+----
+NULL,NULL
+
+statement error
+select (1, 2, 3) overlaps (1, 2)
+----
+42601
 
 feature F054
 query
@@ -664,6 +677,22 @@ query
 select coalesce(null, 2, 3), coalesce(null, null)
 ----
 2,NULL
+
+feature F262
+# PostgreSQL has no extended CASE operands: written by hand
+skipif postgresql
+query
+select case 5 when < 3 then 'a' when >= 5 then 'b' else 'c' end, case null when is null then 'n' end, case 7 when between 6 and 8 then 'in' end, case 3 when not in (1, 2) then 'b' end, case 'ab' when like 'a%' then 'l' end
+----
+'b','n','in','b','l'
+
+feature F263
+# PostgreSQL has no comma-separated CASE operands: written by hand
+skipif postgresql
+query
+select case 5 when 1, 2 then 'a' when 4, 5 then 'b' end, case 2 when 1, < 3 then 'a' end, case 9 when 1, 2 then 'a' else 'c' end
+----
+'b','a','c'
 
 feature F271
 query
@@ -1411,12 +1440,10 @@ select (1 + 2) * 3 between 1 + 1 and (select 100), case when (select 1) = 1 then
 TRUE,'y'
 
 feature F571
-# no IS UNKNOWN
-xfail flatql
 query
-select (1 = 1) is true, (1 = 2) is false, (1 = 2) is not true, (null = 1) is unknown
+select (1 = 1) is true, (1 = 2) is false, (1 = 2) is not true, (null = 1) is unknown, (1 = 1) is not unknown
 ----
-TRUE,TRUE,TRUE,TRUE
+TRUE,TRUE,TRUE,TRUE,TRUE
 
 feature F591
 query

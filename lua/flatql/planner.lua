@@ -2331,6 +2331,20 @@ function compile(e, cx)
     }
     return fold(r, r.f)
   elseif k == "between" then
+    if e.symmetric then
+      -- x BETWEEN SYMMETRIC a AND b: (x BETWEEN a AND b) OR (x BETWEEN b AND a) (PostgreSQL
+      -- gram.y's rewrite; x, a and b computed twice).
+      local either = {
+        kind = "binary",
+        op = "OR",
+        left = { kind = "between", expr = e.expr, low = e.low, high = e.high },
+        right = { kind = "between", expr = e.expr, low = e.high, high = e.low },
+      }
+      if e.negated then
+        return compile({ kind = "unary", op = "NOT", expr = either }, cx)
+      end
+      return compile(either, cx)
+    end
     if is_row(e.expr, cx) or is_row(e.low, cx) or is_row(e.high, cx) then
       -- (a, b) BETWEEN x AND y: x <= (a, b) AND (a, b) <= y, the row value computed twice.
       local both = {
@@ -2968,7 +2982,7 @@ local function index_terms(where, cx)
           end,
         }, x.coll, nil)
       end
-    elseif k == "between" and not e.negated then
+    elseif k == "between" and not e.negated and not e.symmetric then
       compared(e.expr, e.low, "ge")
       compared(e.expr, e.high, "le")
     elseif k == "like" and not e.negated and not e.escape then
@@ -3926,7 +3940,7 @@ local function table_functions(cx, subs, where)
   -- x BETWEEN a AND b as x >= a AND x <= b, to narrow by (whereexpr.c exprAnalyze)
   local extra = {}
   for _, t in ipairs(terms) do
-    if t.kind == "between" and not t.negated then
+    if t.kind == "between" and not t.negated and not t.symmetric then
       extra[#extra + 1] =
         { kind = "binary", op = ">=", left = t.expr, right = t.low, virtual = true }
       extra[#extra + 1] =

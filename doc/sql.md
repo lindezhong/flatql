@@ -996,11 +996,11 @@ END;
 Literals (`42`, `0x2A`, `1_000`, `1.5e3`, `'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
-`IS [NOT] NULL`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN`, `[NOT] IN (list |
-SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE
-c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ... [ESCAPE c]`
-([below](#string-forms-and-similar-to)), `NOT`, `AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row
-values,
+`IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN
+[SYMMETRIC | ASYMMETRIC]`, `[NOT] IN (list | SELECT ... | table)`, `[NOT] EXISTS (SELECT
+...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ...
+[ESCAPE c]` ([below](#string-forms-and-similar-to)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`,
+`AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), calls of the
 [functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
@@ -1009,6 +1009,8 @@ values,
 ```sql
 CASE x WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'many' END  -- x = 1, then x = 2
 CASE WHEN qty > 10 THEN 'bulk' END                          -- NULL when no WHEN holds
+CASE qty WHEN < 10 THEN 'few' WHEN 10, 20 THEN 'round' END  -- qty < 10; qty = 10 OR qty = 20
+x BETWEEN SYMMETRIC 10 AND 1                                -- either order of the bounds
 CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc' -> 12
 (year, month) >= (2026, 6)                                  -- row values
 (a, b) IN ((1, 2), (3, 4))
@@ -1018,6 +1020,13 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
+- A simple `CASE`'s `WHEN` takes a list, each an expression (`x = it`) or a predicate's
+  rest (`< 3`, `IS NULL`, `[NOT] IN (...)`, `BETWEEN ...`, `LIKE ...`): the standard's
+  extended `CASE`, which SQLite and PostgreSQL lack. Then the operand is computed for each
+  (the searched `CASE` it equals); with plain `WHEN`s, once.
+- `(s1, e1) OVERLAPS (s2, e2)`: whether two periods overlap, each a start and an end or a
+  start and an interval, as PostgreSQL's (a period's ends in either order; a `NULL` end
+  makes it `NULL` unless the other ends decide).
 - A row value `IS NULL` when every element is `NULL`, and `IS NOT NULL` when none is (the
   standard's; SQLite has neither): `(1, NULL)` is neither, so `NOT ((1, NULL) IS NULL)`
   is not `(1, NULL) IS NOT NULL`.
