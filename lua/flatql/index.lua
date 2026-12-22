@@ -134,7 +134,8 @@ end
 local value = M.value
 
 ---The key of a row in an index's map, nil when a key value is NULL (NULLs are distinct
----in a UNIQUE index, nullinunique.html) or the row is not in the index.
+---in a UNIQUE index, nullinunique.html, but in one of NULLS NOT DISTINCT) or the row is not
+---in the index.
 ---@param ix table
 ---@param row table
 ---@return string?
@@ -142,11 +143,11 @@ function M.key(ix, row)
   if ix.where and not M.member(ix, row) then
     return nil
   end
-  local vals = {}
+  local vals, nulls = {}, ix.nulls_not_distinct
   if ix.get then
     for n = 1, #ix.cols do
       local v = value(ix, n, row)
-      if v == NULL then
+      if v == NULL and not nulls then
         return nil
       end
       vals[n] = v
@@ -154,7 +155,7 @@ function M.key(ix, row)
   else
     for n, cid in ipairs(ix.cols) do
       local v = row[cid]
-      if v == NULL then
+      if v == NULL and not nulls then
         return nil
       end
       vals[n] = v
@@ -248,8 +249,14 @@ end
 -- Building --------------------------------------------------------------------------------
 
 local function signature(d)
-  local parts =
-    { d.name or "", tostring(d.unique), d.type or "hash", d.where_sql or "", d.deferrable or "" }
+  local parts = {
+    d.name or "",
+    tostring(d.unique),
+    d.type or "hash",
+    d.where_sql or "",
+    d.deferrable or "",
+    tostring(d.nulls_not_distinct),
+  }
   for n, cid in ipairs(d.cols) do
     parts[#parts + 1] = tostring(cid)
       .. ":"
@@ -329,6 +336,7 @@ function M.build(realm, def, old, compile)
       local unique = d.unique ~= false and not d.deferrable
       ix = {
         deferrable = d.deferrable,
+        nulls_not_distinct = d.nulls_not_distinct,
         name = d.name,
         origin = d.origin,
         unique = unique,

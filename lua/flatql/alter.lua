@@ -1162,6 +1162,7 @@ local function add_key(session, s)
     conflict = k.conflict,
     deferrable = k.deferrable,
     name = k.name,
+    nulls = k.nulls_not_distinct,
   }))
   rebuild(session, d, sc, schema, def, st)
   return 0

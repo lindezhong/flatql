@@ -232,7 +232,7 @@ F263	Comma-separated predicates in simple CASE expression	yes
 F271	Compound character literals	no	kept as SQLite reads it, on purpose: 'abc' 'def' is a value and its alias
 F281	LIKE enhancements	yes	
 F291	UNIQUE predicate	yes	
-F292	UNIQUE null treatment	no	no NULLS NOT DISTINCT
+F292	UNIQUE null treatment	yes	
 F301	CORRESPONDING in query expressions	yes	
 F302	INTERSECT table operator	yes	
 F303	INTERSECT DISTINCT table operator	yes	

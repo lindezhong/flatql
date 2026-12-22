@@ -301,6 +301,20 @@
 -- ALTER FOREIGN TABLE IF EXISTS t OPTIONS (ADD x 'y', DROP z); ALTER FOREIGN TABLE t ALTER COLUMN a OPTIONS (SET column_name 'b')
 (alter-table foreign if-exists t options (options (add x 'y') (drop z)))
 (alter-table foreign t column_options a (options (set column_name 'b')))
+-- CREATE TABLE t (a UNIQUE NULLS NOT DISTINCT, b UNIQUE NULLS DISTINCT, UNIQUE NULLS NOT DISTINCT (a, b)); CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT WHERE a > 0; ALTER TABLE t ADD UNIQUE NULLS NOT DISTINCT (a); SELECT UNIQUE NULLS NOT DISTINCT (SELECT 1)
+(create-table t
+  (column a unique)
+  (column b unique)
+  (unique nulls-not-distinct a)
+  (unique b)
+  (unique nulls-not-distinct a, b))
+(create-index unique i on t
+  (term (col a))
+  (nulls-not-distinct)
+  (where (> (col a) 0)))
+(alter-table t add_key unique nulls-not-distinct (a))
+(select
+  (column (unique nulls-not-distinct (select (column 1)))))
 -- ALTER TABLE t ADD PRIMARY KEY (a, b DESC); ALTER TABLE t ADD CONSTRAINT u UNIQUE (a) DEFERRABLE INITIALLY DEFERRED; ALTER TABLE t ADD CONSTRAINT f FOREIGN KEY (a) REFERENCES p (b); ALTER TABLE t DROP CONSTRAINT u CASCADE
 (alter-table t add_key primary-key (a b desc))
 (alter-table t add_key u unique (a) deferrable-deferred)

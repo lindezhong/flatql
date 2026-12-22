@@ -1945,7 +1945,7 @@ end
 function exists(e, cx)
   if e.unique then
     -- UNIQUE (query) (the standard's F291, 8.11): 1 unless two of its rows without a NULL
-    -- are equal (by the columns' collations).
+    -- (any two, NULLs equal, with NULLS NOT DISTINCT) are equal by the columns' collations.
     local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
     local get = for_row(cx, rows_of(cx, plan))
     local n = #plan.names
@@ -1960,7 +1960,7 @@ function exists(e, cx)
         for _, r in ipairs(get(row)) do
           local null = false
           for i = 1, n do
-            if r[i] == NULL then
+            if r[i] == NULL and not e.nulls_not_distinct then
               null = true
               break
             end

@@ -404,6 +404,11 @@ end
 local function children(l, prow, skip)
   local k = index.key(l.ix, prow)
   local out = {}
+  for _, pcid in ipairs(l.pcids) do
+    if prow[pcid] == NULL then
+      k = nil -- no child row has it (a NULLS NOT DISTINCT key)
+    end
+  end
   if not k then
     return out
   end

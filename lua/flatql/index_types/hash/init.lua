@@ -1,6 +1,7 @@
 -- The hash index type (design 14.4, 16.13): whole keys only. A UNIQUE one is the core's
 -- map alone (key -> the row, kept for the constraint: ctx.map); another keeps buckets,
--- key -> its rows. A key with a NULL is in neither (ctx.key gives nil).
+-- key -> its rows. A key with a NULL is in neither (ctx.key gives nil), but in the map of a
+-- NULLS NOT DISTINCT one, where no lookup asks for it.
 local M = {
   unique = true,
   ordered = false,

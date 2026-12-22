@@ -15,7 +15,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
   ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
-  | UNIQUE (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
+  | UNIQUE [NULLS [NOT] DISTINCT] (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
   [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
@@ -40,7 +40,7 @@ CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER]
 DROP TRIGGER [IF EXISTS] [db.]name
 
 CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
-  (column | expr [COLLATE name] [ASC|DESC], ...) [WHERE expr]
+  (column | expr [COLLATE name] [ASC|DESC], ...) [NULLS [NOT] DISTINCT] [WHERE expr]
 DROP INDEX [IF EXISTS] [db.]name
 REINDEX [[db.]name]
 ANALYZE [db | [db.]table | [db.]index]
@@ -52,8 +52,8 @@ ALTER TABLE [db.]table RENAME [COLUMN] column TO name
 ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
 ALTER TABLE [db.]table DROP [COLUMN] column [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
-ALTER TABLE [db.]table ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE (columns) [ON CONFLICT alg]
-    [deferral]
+ALTER TABLE [db.]table ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE [NULLS [NOT] DISTINCT]
+    (columns) [ON CONFLICT alg] [deferral]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ...
 ALTER TABLE [db.]table DROP CONSTRAINT name [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
@@ -210,17 +210,21 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
          | UNBOUNDED FOLLOWING
 ```
 
-Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT] [deferral]`,
-`NOT NULL [ON CONFLICT alg]`, `NULL`, `UNIQUE [ON CONFLICT alg] [deferral]`, `CHECK
-(expr)`, `DEFAULT value | (expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL
-| STORED]` ([generated columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(sequence
-options)]` ([identity columns](#identity-columns-and-serial)), each after an optional
-`CONSTRAINT name`; the types `serial`, `bigserial`, `smallserial` are PostgreSQL's
-shorthand ([SERIAL](#identity-columns-and-serial)); `alg` is
-`ROLLBACK`, `ABORT`, `FAIL`, `IGNORE` or `REPLACE` ([Conflicts](#conflicts-and-upsert)).
+Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT] [deferral]`, `NOT
+NULL [ON CONFLICT alg]`, `NULL`, `UNIQUE [NULLS [NOT] DISTINCT] [ON CONFLICT alg] [deferral]`,
+`CHECK (expr)`, `DEFAULT value | (expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL
+| STORED]` ([generated columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY
+[(sequence options)]` ([identity columns](#identity-columns-and-serial)), each after an optional
+`CONSTRAINT name`; the types `serial`, `bigserial`, `smallserial` are PostgreSQL's shorthand
+([SERIAL](#identity-columns-and-serial)); `alg` is `ROLLBACK`, `ABORT`, `FAIL`, `IGNORE` or
+`REPLACE` ([Conflicts](#conflicts-and-upsert)).
 Two `PRIMARY KEY` / `UNIQUE` constraints on the same columns with the same collations are
 one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
 `conflicting ON CONFLICT clauses specified`).
+
+`UNIQUE NULLS NOT DISTINCT` (the standard's, PostgreSQL's) takes `NULL`s as equal: of the
+rows with a key `(1, NULL)` there may be one. `NULLS DISTINCT` is the default, as in
+SQLite: a key with a `NULL` is never another's. `a = NULL` is true of no row either way.
 
 `GLOBAL TEMPORARY` and `LOCAL TEMPORARY` (the standard's) are `TEMP`, as in PostgreSQL: the
 table is the session's. A `TEMP` table's `ON COMMIT` (the standard's, and PostgreSQL's
@@ -559,7 +563,8 @@ same order with it as without (rows of one key in the table's order).
   a function whose result changes (`random()`, `CURRENT_DATE`; `date('now')` fails when
   it is run) or a column named with its table (`t.a`), as in SQLite.
 - `WHERE expr` makes a partial index: it holds the rows the expression is true of.
-- `UNIQUE`: no two rows of the index have the same key (`NULL`s are distinct). Made over a
+- `UNIQUE`: no two rows of the index have the same key (`NULL`s are distinct, but with `NULLS
+  NOT DISTINCT`, which says nothing of an index not `UNIQUE`). Made over a
   table that has such rows, it fails with `UNIQUE constraint failed: t.a`; then every
   write checks it, with the statement's conflict algorithm, and an `ON CONFLICT` target
   may name it (with the same `WHERE` for a partial index, the same expressions for an
@@ -788,7 +793,8 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   then computed for each of their rows, else once per statement.
 - `(SELECT ...)` is its first row's value, `NULL` without rows; it must have one column.
   `EXISTS` is 1 when there is a row; `UNIQUE (SELECT ...)` (the standard's) 1 unless
-  two rows without a `NULL` are equal. `x IN (SELECT ...)` is 1 when a row equals `x`,
+  two rows without a `NULL` are equal, `UNIQUE NULLS NOT DISTINCT (SELECT ...)` 1 unless
+  any two are, `NULL`s equal. `x IN (SELECT ...)` is 1 when a row equals `x`,
   `NULL` when none does but one compared `NULL` (or `x` is `NULL`), else 0; it compares
   as `x = y` (affinity, then `x`'s collation, else the subquery column's).
 - `x > ALL (SELECT ...)`, `x = ANY (SELECT ...)`: the standard's quantified comparisons,

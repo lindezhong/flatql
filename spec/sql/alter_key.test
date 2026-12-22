@@ -350,3 +350,170 @@ statement error
 alter table gen add primary key (b)
 ----
 generated columns cannot be part of the PRIMARY KEY
+
+# NULLS NOT DISTINCT (the standard's F292)
+onlyif flatql
+statement ok
+create table nd (a int, b int)
+
+onlyif flatql
+statement ok
+insert into nd values (null, 1), (null, 2), (3, 3)
+
+onlyif flatql
+statement error
+alter table nd add constraint ndu unique nulls not distinct (a)
+----
+UNIQUE constraint failed: nd.a
+
+onlyif flatql
+statement ok
+delete from nd where b = 2
+
+onlyif flatql
+statement ok
+alter table nd add constraint ndu unique nulls not distinct (a)
+
+onlyif flatql
+query
+select constraint_name, nulls_not_distinct from flatql.indexes where tbl_name = 'nd'
+----
+'ndu',true
+
+onlyif flatql
+statement error
+insert into nd values (null, 4)
+----
+UNIQUE constraint failed: nd.a
+
+onlyif flatql
+statement error
+update nd set a = null
+----
+UNIQUE constraint failed: nd.a
+
+# = NULL is still true of no row, by the index too
+onlyif flatql
+query
+select count(*) from nd where a = null
+----
+0
+
+onlyif flatql
+query
+select b from nd where a is null
+----
+1
+
+onlyif flatql
+query
+select count(*) from nd x join nd y on x.a = y.a
+----
+1
+
+# an ON CONFLICT target
+onlyif flatql
+statement ok
+insert into nd values (null, 9) on conflict do nothing
+
+onlyif flatql
+statement ok
+insert into nd values (null, 9) on conflict (a) do update set b = excluded.b + 1
+
+onlyif flatql
+query
+select a, b from nd order by b
+----
+3,3
+NULL,10
+
+# a foreign key to it: a row's NULL key has no child rows
+onlyif flatql
+statement ok
+create table ndc (a int references nd (a) on delete cascade)
+
+onlyif flatql
+statement ok
+insert into ndc values (null), (3)
+
+onlyif flatql
+statement ok
+delete from nd where a is null
+
+onlyif flatql
+query
+select a from ndc order by a
+----
+NULL
+3
+
+onlyif flatql
+statement ok
+insert into nd values (null, 9)
+
+onlyif flatql
+statement ok
+update nd set a = 4 where a is null
+
+onlyif flatql
+query
+select a from ndc order by a
+----
+NULL
+3
+
+# deferred; on a column of its own; both treatments of one column
+onlyif flatql
+statement ok
+create table nf (a int unique nulls not distinct unique nulls distinct, b int, unique nulls not distinct (b) deferrable initially deferred)
+
+onlyif flatql
+query
+select origin, nulls_not_distinct, "deferrable" from flatql.indexes where tbl_name = 'nf' order by seq
+----
+'u',true,NULL
+'u',NULL,NULL
+'u',true,'deferred'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into nf values (1, null), (2, null)
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: nf.b
+
+onlyif flatql
+statement ok
+rollback
+
+# CREATE UNIQUE INDEX: after its columns, as PostgreSQL; on expressions and in part
+onlyif flatql
+statement ok
+create table ne (a int, b int)
+
+onlyif flatql
+statement ok
+create unique index nei on ne (a + 1) nulls not distinct where b > 0
+
+onlyif flatql
+statement ok
+insert into ne values (null, 0), (null, 0), (null, 1)
+
+onlyif flatql
+statement error
+insert into ne values (null, 2)
+----
+UNIQUE constraint failed: index 'nei'
+
+onlyif flatql
+statement error
+create table bad (a int primary key nulls not distinct)
+----
+near "nulls": syntax error

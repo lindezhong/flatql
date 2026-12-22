@@ -3237,6 +3237,7 @@ function run_create_index(session, s)
         unique = s.unique == true,
         type = kind,
         where_sql = s.where_sql,
+        nulls_not_distinct = s.nulls_not_distinct,
         cols = {},
         colls = {},
         desc = {},
@@ -3266,7 +3267,16 @@ function run_create_index(session, s)
     error(err, 0)
   end
   session.journal:push(
-    d.catalog:add_index(sc, def.name, s.name, s.unique == true, kind, terms, s.where_sql)
+    d.catalog:add_index(
+      sc,
+      def.name,
+      s.name,
+      s.unique == true,
+      kind,
+      terms,
+      s.where_sql,
+      s.nulls_not_distinct
+    )
   )
   dbs:find(schema, def.name) -- the store takes the new definition
   return 0

@@ -1103,6 +1103,65 @@ select g.b from (select distinct b from t) as g where unique (select a from t wh
 'x'
 'y'
 
+feature F292
+statement ok
+create table t (a int, b int, unique nulls not distinct (a, b))
+
+statement ok
+insert into t values (1, null), (null, null), (2, null)
+
+statement error
+insert into t values (1, null)
+----
+23505
+
+statement error
+insert into t values (null, null)
+----
+23505
+
+statement error
+update t set a = 1 where a = 2
+----
+23505
+
+statement ok
+create table u (a int unique nulls distinct, b int unique nulls not distinct)
+
+statement ok
+insert into u values (null, 1), (null, null)
+
+statement error
+insert into u values (null, null)
+----
+23505
+
+query
+select a, b from u order by b nulls last
+----
+NULL,1
+NULL,NULL
+
+statement error
+alter table u add constraint n unique nulls not distinct (a)
+----
+23505
+
+statement ok
+alter table u add constraint n unique nulls distinct (a)
+
+statement error
+create table e (a int primary key nulls not distinct)
+----
+42601
+
+# PostgreSQL has no UNIQUE predicate: written by hand
+skipif postgresql
+query
+select unique (select a from u), unique nulls distinct (select a from u), unique nulls not distinct (select a from u), unique nulls not distinct (select b from u)
+----
+TRUE,TRUE,FALSE,TRUE
+
 feature F301
 statement ok
 create table t1 (a int, b int, c int)

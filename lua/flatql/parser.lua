@@ -492,6 +492,18 @@ function M.parse(sql, file)
     return nil
   end
 
+  -- NULLS [NOT] DISTINCT (the standard's F292, <unique null treatment>) of a UNIQUE: true
+  -- when NOT, nil when DISTINCT (the default) or not written.
+  local function null_treatment()
+    if is_kw("NULLS") and (is_kw("DISTINCT", 1) or is_kw("NOT", 1)) then
+      i = i + 1
+      local nulls = accept_kw("NOT") or nil
+      expect_kw("DISTINCT")
+      return nulls
+    end
+    return nil
+  end
+
   -- Whether a query starts at offset k: SELECT, VALUES, WITH, or TABLE name (F661).
   local function query_start(k)
     return is_kw("SELECT", k) or is_kw("VALUES", k) or is_kw("WITH", k) or is_kw("TABLE", k)
@@ -940,12 +952,22 @@ function M.parse(sql, file)
         local sub = parse_select()
         expect_op(")")
         return { kind = "exists", select = sub, line = t.line, col = t.col }
-      elseif kw == "UNIQUE" and is_op("(", 1) and query_start(2) then
-        -- UNIQUE (query) (the standard's F291): EXISTS's node, unique set.
-        i = i + 2
+      elseif kw == "UNIQUE" and (is_op("(", 1) and query_start(2) or is_kw("NULLS", 1)) then
+        -- UNIQUE [NULLS [NOT] DISTINCT] (query) (the standard's F291, F292): EXISTS's node,
+        -- unique set.
+        i = i + 1
+        local nulls = null_treatment()
+        expect_op("(")
         local sub = parse_select()
         expect_op(")")
-        return { kind = "exists", unique = true, select = sub, line = t.line, col = t.col }
+        return {
+          kind = "exists",
+          unique = true,
+          nulls_not_distinct = nulls,
+          select = sub,
+          line = t.line,
+          col = t.col,
+        }
       elseif kw == "RAISE" and is_op("(", 1) then
         -- RAISE(IGNORE) | RAISE(ROLLBACK | ABORT | FAIL, message) (parse.y)
         i = i + 2
@@ -2618,8 +2640,12 @@ function M.parse(sql, file)
         last = s.primary_key
       elseif accept_kw("UNIQUE") then
         c.unique = true
-        s.unique[#s.unique + 1] =
-          { columns = { { name = c.name } }, conflict = conflict_clause(), name = key_name }
+        s.unique[#s.unique + 1] = {
+          columns = { { name = c.name } },
+          nulls_not_distinct = null_treatment(),
+          conflict = conflict_clause(),
+          name = key_name,
+        }
         last = s.unique[#s.unique]
       elseif accept_kw("DEFAULT") then
         if c.generated then
@@ -2749,6 +2775,7 @@ function M.parse(sql, file)
     else
       expect_kw("UNIQUE")
       s.unique[#s.unique + 1] = k
+      k.nulls_not_distinct = null_treatment()
     end
     k.columns = key_columns()
     k.conflict = conflict_clause()
@@ -4929,6 +4956,10 @@ function M.parse(sql, file)
         s.terms[#s.terms + 1] = term
       until not accept_op(",")
       expect_op(")")
+      s.nulls_not_distinct = null_treatment() -- PostgreSQL's place for it
+      if not s.unique then
+        s.nulls_not_distinct = nil -- says nothing of an index not UNIQUE, as there
+      end
       if accept_kw("WHERE") then
         local from = peek()
         s.where = parse_expr()
@@ -5851,7 +5882,11 @@ function dump_expr(e)
   elseif k == "subquery" then
     return M.dump_inline(e.select)
   elseif k == "exists" then
-    return "(" .. (e.unique and "unique " or "exists ") .. M.dump_inline(e.select) .. ")"
+    return "("
+      .. (e.unique and "unique " or "exists ")
+      .. (e.nulls_not_distinct and "nulls-not-distinct " or "")
+      .. M.dump_inline(e.select)
+      .. ")"
   elseif k == "quantified" then
     return ("(%s %s %s %s)"):format(
       e.op,
@@ -6451,7 +6486,7 @@ function M.dump(s)
       add("(primary-key %s)", keys(s.primary_key.columns))
     end
     for _, u in ipairs(s.unique) do
-      add("(unique %s)", keys(u.columns))
+      add("(unique %s%s)", u.nulls_not_distinct and "nulls-not-distinct " or "", keys(u.columns))
     end
     for _, c in ipairs(s.checks) do
       add("(check%s %s [%s])", c.name and (" " .. c.name) or "", dump_expr(c.expr), c.sql)
@@ -6494,7 +6529,8 @@ function M.dump(s)
         cols[n] = c.name .. (c.desc and " desc" or "")
       end
       detail = (key.name and (" " .. key.name) or "")
-        .. (key.origin == "pk" and " primary-key (" or " unique (")
+        .. (key.origin == "pk" and " primary-key" or " unique")
+        .. (key.nulls_not_distinct and " nulls-not-distinct (" or " (")
         .. table.concat(cols, " ")
         .. ")"
         .. (key.deferrable and (" deferrable-" .. key.deferrable) or "")
@@ -6542,6 +6578,9 @@ function M.dump(s)
         t.collate and (" collate " .. t.collate) or "",
         t.desc and " desc" or ""
       )
+    end
+    if s.nulls_not_distinct then
+      add("(nulls-not-distinct)")
     end
     if s.where then
       add("(where %s)", dump_expr(s.where))
