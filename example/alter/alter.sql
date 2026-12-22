@@ -73,6 +73,14 @@ INSERT INTO sales (total) VALUES (5000);
 
 ALTER TABLE sales DROP CONSTRAINT small;
 
+-- A key: the rows must have it.
+ALTER TABLE sales ADD CONSTRAINT once UNIQUE (total);
+
+INSERT INTO sales (total) VALUES (120);
+-- error: UNIQUE constraint failed: sales.total
+
+ALTER TABLE sales DROP CONSTRAINT once;
+
 ALTER TABLE sales ALTER COLUMN status DROP NOT NULL;
 
 INSERT INTO sales (total, status) VALUES (5000, NULL);

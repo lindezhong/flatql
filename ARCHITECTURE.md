@@ -137,6 +137,7 @@ unless the [Status](#status) table says so.
 | `GLOBAL` / `LOCAL TEMPORARY` tables and `ON COMMIT PRESERVE ROWS \| DELETE ROWS \| DROP` (F531; PostgreSQL's PreCommit_on_commit_actions): the actions kept in `session.on_commit`, run by executor `on_commit_actions` before each commit | 0.13.0 | done |
 | `SET CONSTRAINTS ALL \| names DEFERRED \| IMMEDIATE` (F721; PostgreSQL's AfterTriggerSetState): `session.constraint_modes`, journaled, read by fkey `mode` for foreign keys (a `DEFERRABLE [INITIALLY IMMEDIATE]` one now kept: `deferred` false) and deferrable keys (`check_deferrable`); made IMMEDIATE, what was put off is checked at once | 0.13.0 | done |
 | `TABLESAMPLE BERNOULLI \| SYSTEM (p) [REPEATABLE (s)]` (T613): the table read as `(SELECT * FROM t WHERE tablesample(...))` (planner `sample_where`, the wrapper of `AS alias (columns)`), stdfunctions `tablesample` a hash of the seed and the row's values; `DISTINCT` window aggregates (T627): window.lua skips values seen in the frame | 0.13.0 | done |
+| `ALTER TABLE ... ADD [CONSTRAINT n] PRIMARY KEY \| UNIQUE \| FOREIGN KEY`, `DROP CONSTRAINT` of them `[RESTRICT \| CASCADE]` (F381, F388): alter.lua `add_key` (`Catalog:add_key`, the store rebuilt), `add_foreign_key` (fkey `check_added`), `drop_key` (fkey `broken`: the foreign keys that lose their parent key); a key's `CONSTRAINT` name kept in `flatql.indexes.constraint_name` | 0.13.0 | done |
 
 ## Overview
 

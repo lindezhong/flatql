@@ -434,6 +434,8 @@ function INDEXES.update(cx, old, new, diff)
         )
       end
     end
+  elseif diff[12] then
+    refuse("indexes", "index %s is CREATE INDEX's: it has no constraint_name", old[4])
   end
   local dbs = cx.session.dbs
   local d, sc = dbs:unit_of(old[1])

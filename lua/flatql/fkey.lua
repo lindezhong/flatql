@@ -217,6 +217,28 @@ function M.referencing(session, schema, def)
   return out
 end
 
+---The foreign keys (rows of flatql.constraints) that name a table and have no parent key
+---there: before is none, or those of before the table lost a key (its rows as they are).
+---@param session table
+---@param schema string
+---@param def table
+---@param before table? { [row] = true }
+---@return table broken { [row] = true }
+---@return table[] new the ones not in before: { row, def = the child's }
+function M.broken(session, schema, def, before)
+  local all, new = {}, {}
+  local _, parent = links(session, schema, def)
+  for _, l in ipairs(parent or {}) do
+    if l.err then
+      all[l.fk.row] = true
+      if before and not before[l.fk.row] then
+        new[#new + 1] = { row = l.fk.row, def = l.cdef }
+      end
+    end
+  end
+  return all, new
+end
+
 -- Whether a list of cids names one of cids.
 local function touches(list, cids)
   for _, a in ipairs(list) do
@@ -521,6 +543,33 @@ end
 function M.check(session, stmt, txn)
   if (stmt and (session.fk_stmt or 0) > 0) or (txn and (session.fk_deferred or 0) > 0) then
     E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+  end
+end
+
+---ALTER TABLE ... ADD FOREIGN KEY: the parent and its key must be there and every row
+---have its parent row (as PostgreSQL's ATAddForeignKeyConstraint and its check of the
+---rows), when the session checks foreign keys.
+---@param session table
+---@param schema string
+---@param def table with the key
+---@param fk table one of def.fkeys
+function M.check_added(session, schema, def, fk)
+  if not M.enabled(session) then
+    return
+  end
+  for _, l in ipairs(links(session, schema, def) or {}) do
+    if l.fk == fk then
+      if l.err then
+        error(l.err, 0)
+      end
+      local bound = bind(session, l)
+      local _, _, st = session.dbs:find(schema, def.name)
+      for _, row in ipairs(st.rows) do
+        if orphan(bound, row) then
+          E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+        end
+      end
+    end
   end
 end
 

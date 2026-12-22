@@ -64,6 +64,7 @@ M.SYSTEM = {
     -- A deferrable PRIMARY KEY's or UNIQUE's: immediate (checked at the statement's end),
     -- deferred (at COMMIT); NULL: not deferrable (at each row)
     { "deferrable", "TEXT", omit = true },
+    { "constraint_name", "TEXT", omit = true }, -- its CONSTRAINT name (NULL: none)
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -690,7 +691,7 @@ function Catalog:add_table(schema, s, format)
     and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
   local seq = 0
   local made = {} -- { key = columns and collations, row }
-  local function index(origin, cols, conflict, deferrable)
+  local function index(origin, cols, conflict, deferrable, cname)
     local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
@@ -719,6 +720,9 @@ function Catalog:add_table(schema, s, format)
         elseif d == "deferred" then
           m.row[11] = deferrable
         end
+        if m.row[12] == NULL then
+          m.row[12] = cname or NULL
+        end
         return
       end
     end
@@ -736,6 +740,7 @@ function Catalog:add_table(schema, s, format)
       NULL,
       conflict or NULL,
       deferrable or NULL,
+      cname or NULL,
     }
     r.indexes[#r.indexes + 1] = row
     if not (origin == "pk" and ipk) then
@@ -751,10 +756,11 @@ function Catalog:add_table(schema, s, format)
       undo() -- nothing of the table stays
       E.raise("UNSUPPORTED", "a deferrable INTEGER PRIMARY KEY is not supported")
     end
-    index("pk", s.primary_key.columns, s.primary_key.conflict, s.primary_key.deferrable)
+    local k = s.primary_key
+    index("pk", k.columns, k.conflict, k.deferrable, k.name)
   end
   for _, u in ipairs(s.unique) do
-    index("u", u.columns, u.conflict, u.deferrable)
+    index("u", u.columns, u.conflict, u.deferrable, u.name)
   end
   for _, c in ipairs(s.checks or {}) do
     local owner = NULL ---@type any
@@ -806,13 +812,112 @@ function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql)
       seq = row[3] + 1
     end
   end
-  r.indexes[#r.indexes + 1] =
-    { schema, tbl, seq, name, unique, "c", where_sql ~= nil, kind, where_sql or NULL, NULL, NULL }
+  r.indexes[#r.indexes + 1] = {
+    schema,
+    tbl,
+    seq,
+    name,
+    unique,
+    "c",
+    where_sql ~= nil,
+    kind,
+    where_sql or NULL,
+    NULL,
+    NULL,
+    NULL,
+  }
   for n, t in ipairs(terms) do
     r.index_columns[#r.index_columns + 1] =
       { schema, tbl, name, n - 1, t.cid, t.name or NULL, t.desc == true, t.coll, t.expr or NULL }
   end
   return undo
+end
+
+---Record a PRIMARY KEY or UNIQUE constraint added to a table (ALTER TABLE ... ADD): its
+---index, under the first flatql_autoindex_ name free, a PRIMARY KEY's before the table's
+---others (as CREATE TABLE records it: a definition's first index is its key's), and the
+---columns' place in the key. key: { origin = "pk" | "u", terms = { { cid (0-based), name,
+---desc, coll } }, conflict, deferrable, name }; returns the undo.
+---@param schema string
+---@param tbl string the table's name as recorded
+---@param key table
+---@return fun() undo
+function Catalog:add_key(schema, tbl, key)
+  local undo = self:snapshot()
+  local r, ltbl = self.rows, lower(tbl)
+  local n = 1
+  while self:find_index(schema, ("flatql_autoindex_%s_%d"):format(tbl, n)) do
+    n = n + 1
+  end
+  local iname = ("flatql_autoindex_%s_%d"):format(tbl, n)
+  self:drop_comments(schema, "index", lower(iname))
+  local pk = key.origin == "pk"
+  local kept, seq, at = {}, pk and 1 or 0, nil
+  for _, row in ipairs(r.indexes) do
+    if matches(row, schema, ltbl) then
+      at = at or #kept + 1
+      if row[3] ~= seq then
+        local c = {}
+        for i = 1, #row do
+          c[i] = row[i]
+        end
+        c[3], row = seq, c
+      end
+      seq = seq + 1
+    end
+    kept[#kept + 1] = row
+  end
+  table.insert(kept, pk and at or #kept + 1, {
+    schema,
+    tbl,
+    pk and 0 or seq,
+    iname,
+    true,
+    key.origin,
+    false,
+    "hash",
+    NULL,
+    key.conflict or NULL,
+    key.deferrable or NULL,
+    key.name or NULL,
+  })
+  refill(r.indexes, kept)
+  local place = {}
+  for i, t in ipairs(key.terms) do
+    place[t.cid] = i
+    r.index_columns[#r.index_columns + 1] =
+      { schema, tbl, iname, i - 1, t.cid, t.name, t.desc == true, t.coll, NULL }
+  end
+  for i, row in ipairs(r.columns) do
+    if pk and matches(row, schema, ltbl) and place[row[3]] then
+      local c = {}
+      for k = 1, #row do
+        c[k] = row[k]
+      end
+      c[8] = place[row[3]]
+      r.columns[i] = c
+    end
+  end
+  return undo
+end
+
+---Forget a table's PRIMARY KEY's columns (its index: remove_index), which stay NOT NULL
+---(PostgreSQL's); returns the undo.
+---@param schema string
+---@param tbl string
+---@return fun() undo
+function Catalog:remove_primary_key(schema, tbl)
+  local ltbl = lower(tbl)
+  return self:update(function(t, row)
+    if t == "columns" and matches(row, schema, ltbl) and (tonumber(row[8]) or 0) > 0 then
+      local c = {}
+      for k = 1, #row do
+        c[k] = row[k]
+      end
+      c[6], c[8] = true, 0
+      return c
+    end
+  end)
 end
 
 ---Forget an index (DROP INDEX); returns the undo.
@@ -1515,6 +1620,7 @@ function Catalog:def(schema, name)
         where_sql = row[9] ~= NULL and tostring(row[9]) or nil,
         on_conflict = row[10] ~= nil and row[10] ~= NULL and lower(tostring(row[10])) or nil,
         deferrable = (row[11] == "immediate" or row[11] == "deferred") and row[11] or nil,
+        constraint = row[12] ~= nil and row[12] ~= NULL and tostring(row[12]) or nil,
         cols = {},
         colls = {},
         desc = {},
@@ -1774,6 +1880,7 @@ function M.create_sql(def)
   end
   local parts = {}
   local inline, tables = {}, {}
+  local tabled = {} -- the columns of a PRIMARY KEY written after them
   for _, ix in ipairs(def.indexes or {}) do
     local one = #ix.cols == 1
     local c = one and def.columns[ix.cols[1]]
@@ -1784,10 +1891,19 @@ function M.create_sql(def)
     if ix.deferrable then
       onconf = onconf .. " DEFERRABLE INITIALLY " .. ix.deferrable:upper()
     end
-    if ix.origin ~= "c" and one and same_coll and not inline[ix.cols[1]] then
-      inline[ix.cols[1]] = { pk = ix.origin == "pk", desc = ix.desc[1], onconf = onconf }
+    -- A named one is the table's: on a column its name would be the next constraints' too
+    -- (column_def); but AUTOINCREMENT is only a column's.
+    local cname = ix.constraint and ("CONSTRAINT " .. quote_name(ix.constraint) .. " ") or ""
+    local named = ix.constraint and not (c and ix.origin == "pk" and c.autoincrement)
+    if ix.origin ~= "c" and one and same_coll and not named and not inline[ix.cols[1]] then
+      inline[ix.cols[1]] =
+        { pk = ix.origin == "pk", desc = ix.desc[1], onconf = onconf, cname = cname }
     elseif ix.origin ~= "c" then
-      tables[#tables + 1] = (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE (")
+      if ix.origin == "pk" and one then
+        tabled[ix.cols[1]] = true
+      end
+      tables[#tables + 1] = cname
+        .. (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE (")
         .. key_terms(def, ix)
         .. ")"
         .. onconf
@@ -1800,12 +1916,16 @@ function M.create_sql(def)
     end
     local k = inline[cid]
     if k and k.pk then
-      t[#t + 1] = "PRIMARY KEY" .. (k.desc and " DESC" or "") .. k.onconf
+      t[#t + 1] = k.cname .. "PRIMARY KEY" .. (k.desc and " DESC" or "") .. k.onconf
       if c.autoincrement then
         t[#t + 1] = "AUTOINCREMENT"
       end
     end
-    if c.notnull and not (k and k.pk and not c.notnull_conflict) then
+    if
+      c.notnull
+      and not (k and k.pk and not c.notnull_conflict)
+      and not (tabled[cid] and not c.declared_notnull)
+    then
       t[#t + 1] = "NOT NULL"
         .. (c.notnull_conflict and (" ON CONFLICT " .. c.notnull_conflict:upper()) or "")
     end

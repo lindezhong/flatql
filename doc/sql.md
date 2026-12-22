@@ -52,7 +52,10 @@ ALTER TABLE [db.]table RENAME [COLUMN] column TO name
 ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
 ALTER TABLE [db.]table DROP [COLUMN] column [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
-ALTER TABLE [db.]table DROP CONSTRAINT name
+ALTER TABLE [db.]table ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE (columns) [ON CONFLICT alg]
+    [deferral]
+ALTER TABLE [db.]table ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ...
+ALTER TABLE [db.]table DROP CONSTRAINT name [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
 ALTER TABLE [db.]table ALTER [COLUMN] column SET DEFAULT expr | DROP DEFAULT
 ALTER TABLE [db.]table ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE c] [USING expr]
@@ -245,8 +248,8 @@ an `INTEGER PRIMARY KEY` (the rowid's alias) or a `CHECK` is `UNSUPPORTED`.
 keys and [foreign keys](#foreign-keys) are checked, until it ends (`ROLLBACK TO` restores
 what it changed after the savepoint): `ALL` of them, or those named, `DEFERRED` (at
 `COMMIT`) or `IMMEDIATE` (at a statement's end; what they had put off is checked at once,
-and the statement fails while it does not hold). A name is a foreign key's `CONSTRAINT`
-name or a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`, PostgreSQL's
+and the statement fails while it does not hold). A name is a constraint's `CONSTRAINT`
+name, or a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`, PostgreSQL's
 `t_pkey`), of the current database and `temp` unless `db.` names one: `constraint "c" does
 not exist`, `constraint "c" is not deferrable`. Outside a transaction it does nothing but
 warn (`SET CONSTRAINTS can only be used in transaction blocks`). `PRAGMA
@@ -696,13 +699,27 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   index i after drop column: no such column: x`), but with `CASCADE` its views are
   dropped instead.
 - `ADD [CONSTRAINT name] CHECK (expr)`: a table `CHECK` the rows must pass (`constraint
-  failed`); its name may not be another `CHECK`'s or foreign key's (`constraint c already
+  failed`); its name may not be another constraint's of the table (`constraint c already
   exists`).
-  `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
+- `ADD [CONSTRAINT name] PRIMARY KEY (columns)` and `UNIQUE (columns)` (the standard's,
+  PostgreSQL's; SQLite has neither): as `CREATE TABLE`'s, `ON CONFLICT` and deferral
+  included. The rows must have the key (`UNIQUE constraint failed: t.a`), a `PRIMARY
+  KEY`'s columns no `NULL` (`NOT NULL constraint failed: t.a`), and the table no other
+  `PRIMARY KEY`. One on a single `INTEGER` column is the rowid's alias from then on: a
+  `NULL` inserted takes the next integer.
+- `ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ...`: each row must have its
+  parent row (`FOREIGN KEY constraint failed`) and the parent its key, unless the session
+  does not check [foreign keys](#foreign-keys).
+- `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
   foreign key while deferred violations are counted: `cannot drop foreign key fk: deferred
-  foreign key violations are pending`). flatql records the names of `CHECK`s and foreign
-  keys only: a named `NOT NULL`, `UNIQUE` or `DEFAULT` is `no such constraint` (SQLite
-  drops the first two's name or refuses, `constraint may not be dropped`).
+  foreign key violations are pending`), else the `PRIMARY KEY` or `UNIQUE` of that name
+  (one without a name goes by its index's, `flatql_autoindex_t_1`). A key that another
+  table's foreign key uses stays (`cannot drop constraint pk on table p because other
+  objects depend on it`); `CASCADE` drops those foreign keys too, leaving their rows. The
+  columns of a `PRIMARY KEY` dropped stay `NOT NULL`, as in PostgreSQL. A `WITHOUT ROWID`
+  table and an `AUTOINCREMENT` column keep theirs. A named `NOT NULL` or `DEFAULT` is `no
+  such constraint`: flatql does not record those names (SQLite drops the first's or
+  refuses, `constraint may not be dropped`).
 - `ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg]`: the rows may have no `NULL` there
   (`constraint failed`); `DROP NOT NULL` drops it (a `PRIMARY KEY`'s column stays NOT
   NULL).

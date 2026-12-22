@@ -1,0 +1,352 @@
+# ALTER TABLE ... ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE | FOREIGN KEY, and DROP
+# CONSTRAINT of them (the standard's F381, F388; PostgreSQL's behaviour). SQLite has none
+# of it: every record is flatql's.
+
+onlyif flatql
+statement ok
+create table p (id integer, b int, c text)
+
+onlyif flatql
+statement ok
+insert into p values (3, 1, 'x'), (7, 2, 'y'), (null, 2, 'z')
+
+# the rows must have the key
+onlyif flatql
+statement error
+alter table p add constraint pk primary key (id)
+----
+NOT NULL constraint failed: p.id
+
+onlyif flatql
+statement error
+alter table p add constraint u unique (b)
+----
+UNIQUE constraint failed: p.b
+
+onlyif flatql
+query
+select count(*) from flatql.indexes
+----
+0
+
+onlyif flatql
+statement ok
+delete from p where id is null
+
+onlyif flatql
+statement ok
+alter table p add constraint u unique (b)
+
+# an INTEGER PRIMARY KEY is the rowid's alias; undone by ROLLBACK
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter table p add constraint pk primary key (id)
+
+onlyif flatql
+statement ok
+insert into p (b, c) values (5, 'z')
+
+onlyif flatql
+query
+select * from p order by id
+----
+3,1,'x'
+7,2,'y'
+8,5,'z'
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+insert into p (b, c) values (5, 'z')
+
+onlyif flatql
+statement ok
+delete from p where id is null
+
+onlyif flatql
+statement ok
+alter table p add constraint pk primary key (id)
+
+onlyif flatql
+query
+select name, seq, origin, constraint_name from flatql.indexes order by seq
+----
+'flatql_autoindex_p_2',0,'pk','pk'
+'flatql_autoindex_p_1',1,'u','u'
+
+onlyif flatql
+statement error
+insert into p values (3, 9, 'q')
+----
+UNIQUE constraint failed: p.id
+
+onlyif flatql
+statement error
+insert into p values (9, 1, 'q')
+----
+UNIQUE constraint failed: p.b
+
+onlyif flatql
+statement error
+alter table p add primary key (b)
+----
+table "p" has more than one primary key
+
+# names are the table's constraints', in any letter case
+onlyif flatql
+statement error
+alter table p add constraint PK unique (c)
+----
+constraint PK already exists
+
+onlyif flatql
+statement error
+alter table p add constraint u check (b > 0)
+----
+constraint u already exists
+
+onlyif flatql
+statement error
+alter table p add unique (zz)
+----
+no such column: zz
+
+onlyif flatql
+statement error
+alter table p add unique (b, B)
+----
+column "b" appears twice in unique constraint
+
+# FOREIGN KEY: each row must have its parent row
+onlyif flatql
+statement ok
+create table c (x int, y int)
+
+onlyif flatql
+statement ok
+insert into c values (3, 1), (8, null)
+
+onlyif flatql
+statement error
+alter table c add constraint f foreign key (x) references p on delete cascade
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+delete from c where x = 8
+
+onlyif flatql
+statement ok
+alter table c add constraint f foreign key (x) references p on delete cascade
+
+onlyif flatql
+statement ok
+alter table c add constraint g foreign key (y) references p (b)
+
+onlyif flatql
+statement error
+alter table c add constraint f unique (x)
+----
+constraint f already exists
+
+onlyif flatql
+statement error
+alter table c add foreign key (zz) references p
+----
+unknown column "zz" in foreign key definition
+
+onlyif flatql
+statement error
+alter table c add foreign key (x) references p (c)
+----
+foreign key mismatch - "c" referencing "p"
+
+onlyif flatql
+statement error
+alter table c add foreign key (x) references nosuch
+----
+no such table: main.nosuch
+
+onlyif flatql
+statement error
+insert into c values (100, null)
+----
+FOREIGN KEY constraint failed
+
+# DROP CONSTRAINT: not a key a foreign key uses, but with CASCADE; the PRIMARY KEY's
+# columns stay NOT NULL
+onlyif flatql
+statement error
+alter table p drop constraint pk
+----
+cannot drop constraint pk on table p because other objects depend on it
+
+onlyif flatql
+statement error
+alter table p drop constraint u restrict
+----
+cannot drop constraint u on table p because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table p drop constraint pk cascade
+
+onlyif flatql
+query
+select name, type from flatql.constraints
+----
+'g','f'
+
+onlyif flatql
+statement ok
+insert into p values (3, 9, 'q')
+
+onlyif flatql
+statement error
+insert into p values (null, 10, 'q')
+----
+NOT NULL constraint failed: p.id
+
+onlyif flatql
+statement ok
+alter table c drop constraint g
+
+onlyif flatql
+statement ok
+alter table p drop constraint u
+
+onlyif flatql
+statement ok
+insert into p values (4, 9, 'q')
+
+onlyif flatql
+statement error
+alter table p drop constraint u
+----
+no such constraint: u
+
+# a key without a name goes by its index's
+onlyif flatql
+statement ok
+alter table c add unique (y)
+
+onlyif flatql
+statement ok
+alter table c drop constraint flatql_autoindex_c_1
+
+# the keys a table cannot lose
+onlyif flatql
+statement ok
+create table w (a int constraint wk primary key, b int) without rowid
+
+onlyif flatql
+statement error
+alter table w drop constraint wk
+----
+cannot drop the PRIMARY KEY of a WITHOUT ROWID table: w
+
+onlyif flatql
+statement ok
+create table ai (a integer constraint ak primary key autoincrement)
+
+onlyif flatql
+statement error
+alter table ai drop constraint ak
+----
+cannot drop the PRIMARY KEY of an AUTOINCREMENT column: ai
+
+# SET CONSTRAINTS knows a key by its name
+onlyif flatql
+statement ok
+create table d (a int)
+
+onlyif flatql
+statement ok
+alter table d add constraint dk unique (a) deferrable
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints dk deferred
+
+onlyif flatql
+statement ok
+insert into d values (1), (1)
+
+onlyif flatql
+statement error
+set constraints dk immediate
+----
+UNIQUE constraint failed: d.a
+
+onlyif flatql
+statement ok
+rollback
+
+# ON CONFLICT
+onlyif flatql
+statement ok
+create table o (a int, b int)
+
+onlyif flatql
+statement ok
+alter table o add constraint r unique (a) on conflict replace
+
+onlyif flatql
+statement ok
+insert into o values (1, 1), (1, 2)
+
+onlyif flatql
+query
+select * from o
+----
+1,2
+
+# the constraint_name of an index is a PRIMARY KEY's or UNIQUE's, not to be changed
+onlyif flatql
+statement error
+update flatql.indexes set constraint_name = 'z' where tbl_name = 'o'
+----
+flatql.indexes: index flatql_autoindex_o_1 is a PRIMARY KEY's or UNIQUE's: only its on_conflict can be changed
+
+onlyif flatql
+statement ok
+create index oi on o (b)
+
+onlyif flatql
+statement error
+update flatql.indexes set constraint_name = 'z' where name = 'oi'
+----
+flatql.indexes: index oi is CREATE INDEX's: it has no constraint_name
+
+# not of a view, nor a generated column's PRIMARY KEY
+onlyif flatql
+statement ok
+create view v as select 1 as a
+
+onlyif flatql
+statement error
+alter table v add primary key (a)
+----
+cannot edit constraints of view "v"
+
+onlyif flatql
+statement ok
+create table gen (a int, b int as (a + 1) stored)
+
+onlyif flatql
+statement error
+alter table gen add primary key (b)
+----
+generated columns cannot be part of the PRIMARY KEY

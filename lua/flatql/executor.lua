@@ -3628,7 +3628,7 @@ end
 
 -- SET CONSTRAINTS ALL | names DEFERRED | IMMEDIATE (the standard's F721; PostgreSQL's
 -- AfterTriggerSetState): the modes of the transaction's deferrable constraints, by name (a
--- FOREIGN KEY's CONSTRAINT name, a PRIMARY KEY's or UNIQUE's index name) or all of them,
+-- constraint's CONSTRAINT name, a PRIMARY KEY's or UNIQUE's index name) or all of them,
 -- until it ends (journaled: a ROLLBACK TO restores them). Made IMMEDIATE, what they
 -- deferred is checked now. Outside a transaction it does nothing (PostgreSQL warns).
 function CONTROL.set_constraints(session, s)
@@ -3642,8 +3642,9 @@ function CONTROL.set_constraints(session, s)
     return
   end
   local dbs = session.dbs
-  -- The named constraints: { schema, table, fk index (or nil), index name (or nil) }.
-  local found = {}
+  -- The foreign keys named ({ schema, table, fk = its name }), and the names set: a
+  -- PRIMARY KEY's or UNIQUE's mode is kept under its index's name.
+  local found, set = {}, {}
   for _, n in ipairs(s.names or {}) do
     local l = lower(n.name)
     local any, able = false, false
@@ -3667,9 +3668,11 @@ function CONTROL.set_constraints(session, s)
         end
       end
       for _, row in ipairs(cat.rows.indexes) do
-        if row[1] == sc and lower(row[4]) == l then
+        local cname = row[12] ~= nil and row[12] ~= NULL and lower(tostring(row[12]))
+        if row[1] == sc and (lower(row[4]) == l or cname == l) then
           any = true
           able = able or row[11] ~= NULL
+          set[lower(row[4])] = true
         end
       end
     end
@@ -3678,6 +3681,7 @@ function CONTROL.set_constraints(session, s)
     elseif not able then
       E.raise("ERROR", 'constraint "%s" is not deferrable', n.name)
     end
+    set[l] = true
   end
   local old = session.constraint_modes
   local new = { all = s.names and old and old.all or nil, names = {} }
@@ -3685,8 +3689,8 @@ function CONTROL.set_constraints(session, s)
     for k, v in pairs(old and old.names or {}) do
       new.names[k] = v
     end
-    for _, n in ipairs(s.names) do
-      new.names[lower(n.name)] = s.mode
+    for n in pairs(set) do
+      new.names[n] = s.mode
     end
   else
     new.all = s.mode

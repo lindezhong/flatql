@@ -250,14 +250,14 @@ F314	MERGE statement with DELETE branch	yes
 F321	User authorization	yes	
 F341	Usage tables	no	no usage tables
 F361	Subprogram support	host	modules
-F381	Extended schema manipulation	partial	no ADD PRIMARY KEY, UNIQUE or FOREIGN KEY in ALTER TABLE
+F381	Extended schema manipulation	yes	
 F382	Alter column data type	yes	
 F383	Set column not null clause	yes	
 F384	Drop identity property clause	yes	
 F385	Drop column generation expression clause	yes	
 F386	Set identity column generation clause	yes	
 F387	ALTER TABLE statement: ALTER COLUMN clause	yes	
-F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	partial	ADD CONSTRAINT takes CHECK only
+F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	yes	
 F391	Long identifiers	yes	
 F392	Unicode escapes in identifiers	yes	
 F393	Unicode escapes in literals	yes	

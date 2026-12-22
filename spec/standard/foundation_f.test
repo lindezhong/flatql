@@ -1405,10 +1405,54 @@ alter table t add constraint c check (a > 0)
 statement ok
 alter table t drop constraint c
 
-# no ADD PRIMARY KEY in ALTER TABLE
-xfail flatql
 statement ok
 alter table t add primary key (a)
+
+statement error
+alter table t add primary key (a)
+----
+42P16
+
+statement ok
+insert into t (a) values (1)
+
+statement error
+insert into t (a) values (1)
+----
+23505
+
+statement error
+insert into t (a) values (null)
+----
+23502
+
+statement ok
+create table c (x int)
+
+statement ok
+insert into c values (2)
+
+statement error
+alter table c add constraint cf foreign key (x) references t (a)
+----
+23503
+
+statement ok
+delete from c
+
+statement ok
+alter table c add constraint cf foreign key (x) references t (a)
+
+statement error
+insert into c values (2)
+----
+23503
+
+statement ok
+alter table c drop constraint cf
+
+statement ok
+insert into c values (2)
 
 feature F382
 statement ok
@@ -1533,10 +1577,51 @@ alter table t drop constraint c
 statement ok
 insert into t values (0)
 
-# ADD CONSTRAINT takes CHECK only: no UNIQUE
-xfail flatql
 statement ok
 alter table t add constraint u unique (a)
+
+statement error
+insert into t values (0)
+----
+23505
+
+statement error
+alter table t add constraint u check (a = 0)
+----
+42710
+
+statement ok
+alter table t drop constraint u restrict
+
+statement ok
+insert into t values (0)
+
+statement error
+alter table t add constraint u unique (a)
+----
+23505
+
+statement ok
+create table p (a int, constraint pk primary key (a))
+
+statement ok
+create table r (x int, constraint rf foreign key (x) references p)
+
+statement error
+alter table p drop constraint pk restrict
+----
+2BP01
+
+statement ok
+alter table p drop constraint pk cascade
+
+statement ok
+insert into r values (9)
+
+statement error
+alter table p drop constraint pk
+----
+42704
 
 feature F391
 statement ok

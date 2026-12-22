@@ -2576,13 +2576,16 @@ function M.parse(sql, file)
     c.line, c.col = nt.line, nt.col
     c.type = type_name(s.foreign)
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
+    local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
     local last -- the constraint just read: a PRIMARY KEY's or UNIQUE's table, or "check"
     while true do
       local t = peek()
       local prev = last
-      last = nil
+      local key_name = kname
+      last, kname = nil, nil
       if accept_kw("CONSTRAINT") then
         ccname = name(true)
+        kname = ccname
       elseif is_kw("NOT") and not is_kw("DEFERRABLE", 1) then
         i = i + 1
         expect_kw("NULL")
@@ -2610,11 +2613,13 @@ function M.parse(sql, file)
         s.primary_key = {
           columns = { { name = c.name, desc = c.pk.order == "DESC" } },
           conflict = conflict,
+          name = key_name,
         }
         last = s.primary_key
       elseif accept_kw("UNIQUE") then
         c.unique = true
-        s.unique[#s.unique + 1] = { columns = { { name = c.name } }, conflict = conflict_clause() }
+        s.unique[#s.unique + 1] =
+          { columns = { { name = c.name } }, conflict = conflict_clause(), name = key_name }
         last = s.unique[#s.unique]
       elseif accept_kw("DEFAULT") then
         if c.generated then
@@ -2731,8 +2736,54 @@ function M.parse(sql, file)
     return c
   end
 
+  -- A table's PRIMARY KEY (...) or UNIQUE (...) named cname, into s.primary_key or s.unique.
+  local function table_key(s, cname)
+    local t = peek()
+    local k = { name = cname }
+    if accept_kw("PRIMARY") then
+      expect_kw("KEY")
+      if s.primary_key then
+        fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
+      end
+      s.primary_key = k
+    else
+      expect_kw("UNIQUE")
+      s.unique[#s.unique + 1] = k
+    end
+    k.columns = key_columns()
+    k.conflict = conflict_clause()
+    key_deferral(k)
+    return k
+  end
+
+  -- A table's FOREIGN KEY (...) REFERENCES ... named cname, into s.foreign_keys. Its
+  -- columns are s.columns', or any (they are known when it is run).
+  local function table_foreign_key(s, cname, any)
+    local t = peek()
+    expect_kw("FOREIGN")
+    expect_kw("KEY")
+    expect_op("(")
+    local cols = {}
+    repeat
+      local n = name(true)
+      local found = any
+      for _, c in ipairs(s.columns) do
+        found = found or c.name:lower() == n:lower()
+      end
+      if not found then
+        fail_at(t, "ERROR", 'unknown column "%s" in foreign key definition', n)
+      end
+      cols[#cols + 1] = n
+    until not accept_op(",")
+    expect_op(")")
+    local fk = references(s, cols, cname, false)
+    fk.deferred, fk.deferrable = defer_clause()
+    return fk
+  end
+
   -- ALTER TABLE [db.]t ... (parse.y:1892, SQLite 3.54): RENAME TO, RENAME [COLUMN],
   -- ADD [COLUMN], DROP [COLUMN], ADD [CONSTRAINT name] CHECK, DROP CONSTRAINT,
+  -- the standard's ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE | FOREIGN KEY,
   -- ALTER [COLUMN] c SET / DROP NOT NULL.
   local function parse_alter_table(start, foreign, matview)
     local s = { kind = "alter_table", line = start.line, col = start.col, foreign = foreign }
@@ -2770,11 +2821,19 @@ function M.parse(sql, file)
         s.new, s.new_quoted = name(true)
       end
     elseif accept_kw("ADD") then
+      local cname
       if accept_kw("CONSTRAINT") then
-        local cname = name(true)
+        cname = name(true)
+      end
+      if is_kw("PRIMARY") or is_kw("UNIQUE") then
+        local tmp = { name = s.table, unique = {} }
+        s.action, s.key = "add_key", table_key(tmp, cname)
+        s.key.origin = tmp.primary_key and "pk" or "u"
+      elseif is_kw("FOREIGN") then
+        s.action = "add_foreign_key"
+        s.foreign_key = table_foreign_key({ name = s.table, columns = {} }, cname, true)
+      elseif cname or is_kw("CHECK") then
         check_def(cname)
-      elseif is_kw("CHECK") then
-        check_def(nil)
       else
         accept_kw("COLUMN")
         local tmp = { columns = {}, unique = {}, checks = {}, name = s.table, foreign = foreign }
@@ -2787,6 +2846,7 @@ function M.parse(sql, file)
       if accept_kw("CONSTRAINT") then
         s.action = "drop_constraint"
         s.name = name(true)
+        s.cascade = drop_behavior()
       else
         accept_kw("COLUMN")
         s.action = "drop_column"
@@ -2970,19 +3030,8 @@ function M.parse(sql, file)
       end
       if is_kw("PRIMARY") or is_kw("UNIQUE") or is_kw("CHECK") or is_kw("FOREIGN") then
         in_tcons = true
-        local t = peek()
-        if accept_kw("PRIMARY") then
-          expect_kw("KEY")
-          if s.primary_key then
-            fail_at(t, "ERROR", 'table "%s" has more than one primary key', s.name)
-          end
-          s.primary_key = { columns = key_columns() }
-          s.primary_key.conflict = conflict_clause()
-          key_deferral(s.primary_key)
-        elseif accept_kw("UNIQUE") then
-          local cols = key_columns()
-          s.unique[#s.unique + 1] = { columns = cols, conflict = conflict_clause() }
-          key_deferral(s.unique[#s.unique])
+        if is_kw("PRIMARY") or is_kw("UNIQUE") then
+          table_key(s, cname)
         elseif is_kw("CHECK") then
           check_constraint(s, cname)
           -- parse.y tcons: a table CHECK takes ON CONFLICT, which does nothing (a CHECK
@@ -2992,24 +3041,7 @@ function M.parse(sql, file)
             unsupported(peek(), "a deferrable CHECK constraint")
           end
         else
-          expect_kw("FOREIGN")
-          expect_kw("KEY")
-          expect_op("(")
-          local cols = {}
-          repeat
-            local n = name(true)
-            local found = false
-            for _, c in ipairs(s.columns) do
-              found = found or c.name:lower() == n:lower()
-            end
-            if not found and not s.likes then -- a LIKE's columns are known when it is run
-              fail_at(t, "ERROR", 'unknown column "%s" in foreign key definition', n)
-            end
-            cols[#cols + 1] = n
-          until not accept_op(",")
-          expect_op(")")
-          local fk = references(s, cols, cname, false)
-          fk.deferred, fk.deferrable = defer_clause()
+          table_foreign_key(s, cname, s.likes ~= nil) -- a LIKE's are known when it is run
         end
       elseif in_tcons then
         syntax()
@@ -6455,6 +6487,22 @@ function M.dump(s)
       or s.def and (" " .. s.def.name)
       or s.check and (" (" .. s.check.sql .. ")")
       or ""
+    local key, fk = s.key, s.foreign_key
+    if key then
+      local cols = {}
+      for n, c in ipairs(key.columns) do
+        cols[n] = c.name .. (c.desc and " desc" or "")
+      end
+      detail = (key.name and (" " .. key.name) or "")
+        .. (key.origin == "pk" and " primary-key (" or " unique (")
+        .. table.concat(cols, " ")
+        .. ")"
+        .. (key.deferrable and (" deferrable-" .. key.deferrable) or "")
+    elseif fk then
+      detail = (fk.name and (" " .. fk.name) or "")
+        .. (" (%s) references %s"):format(table.concat(fk.columns, " "), fk.table)
+    end
+    detail = detail .. (s.cascade and s.action == "drop_constraint" and " cascade" or "")
     lines[1] = ("(alter-table%s%s %s %s%s%s"):format(
       s.foreign and " foreign" or s.matview and " matview" or "",
       s.if_exists and " if-exists" or "",

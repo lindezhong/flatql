@@ -433,6 +433,8 @@ local AT_NAMES = {
   add_column = "ADD COLUMN",
   drop_column = "DROP COLUMN",
   add_check = "ADD CONSTRAINT",
+  add_key = "ADD CONSTRAINT",
+  add_foreign_key = "ADD CONSTRAINT",
   drop_constraint = "DROP CONSTRAINT",
   set_not_null = "ALTER COLUMN ... SET NOT NULL",
   drop_not_null = "ALTER COLUMN ... DROP NOT NULL",
@@ -1055,20 +1057,143 @@ local function drop_column(session, s)
   return 0
 end
 
+-- A constraint's name must be new in its table, in any letter case.
+local function new_constraint(def, name)
+  if not name then
+    return
+  end
+  local ln = lower(name)
+  for _, list in ipairs({ def.checks or {}, def.fkeys or {}, def.indexes or {} }) do
+    for _, c in ipairs(list) do
+      local n = c.name
+      if list == def.indexes then
+        n = c.constraint
+      end
+      if n and lower(n) == ln then
+        E.raise("ERROR", "constraint %s already exists", name)
+      end
+    end
+  end
+end
+
+-- PostgreSQL's refusal of a key on a foreign table (parse_utilcmd.c:923).
+local function no_foreign_table(def, what)
+  if def.foreign then
+    E.raise("ERROR", "%s constraints are not supported on foreign tables", what)
+  end
+end
+
+-- The table's store under its definition as the catalog has it now: its indexes built from
+-- the rows again (a UNIQUE one fails on a duplicate key).
+local function rebuild(session, d, sc, schema, def, st)
+  local ndef = assert(d.catalog:def(sc, def.name))
+  if st then
+    session.journal:push(
+      session.dbs:replace_store(schema, def.name, storage.altered(st, ndef, identity(ndef)))
+    )
+  end
+  return ndef
+end
+
+-- ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE (columns) (the standard's F381, F388;
+-- PostgreSQL's ATExecAddIndexConstraint): recorded as CREATE TABLE records it (an INTEGER
+-- PRIMARY KEY is the rowid's alias); the rows must have the key, a PRIMARY KEY's columns
+-- no NULL.
+local function add_key(session, s)
+  local schema, def, st, d, sc = target(session, s)
+  local k = s.key
+  local pk = k.origin == "pk"
+  no_foreign_table(def, pk and "primary key" or "unique")
+  if pk and def.pk then
+    E.raise("ERROR", 'table "%s" has more than one primary key', def.name)
+  end
+  new_constraint(def, k.name)
+  local terms, cids = {}, {}
+  for n, c in ipairs(k.columns) do
+    local cid = def.by_name[lower(c.name)]
+    if not cid then
+      E.raise("ERROR", "no such column: %s", c.name)
+    end
+    local col = def.columns[cid]
+    for _, had in ipairs(cids) do
+      if had == cid then -- parse_utilcmd.c transformIndexConstraint
+        E.raise(
+          "ERROR",
+          'column "%s" appears twice in %s constraint',
+          col.name,
+          pk and "primary key" or "unique"
+        )
+      end
+    end
+    if pk and col.generated then
+      E.raise("ERROR", "generated columns cannot be part of the PRIMARY KEY")
+    end
+    local coll = c.collate or d.catalog:type_collation(col.type) or col.collation or "BINARY"
+    session.realm:collation(coll) -- no such collation sequence
+    terms[n] = { cid = cid - 1, name = col.name, desc = c.desc == true, coll = coll }
+    cids[n] = cid
+  end
+  if pk then
+    local col = def.columns[cids[1]]
+    if
+      k.deferrable
+      and #cids == 1
+      and not terms[1].desc
+      and (col.type or ""):upper() == "INTEGER"
+    then
+      E.raise("UNSUPPORTED", "a deferrable INTEGER PRIMARY KEY is not supported")
+    end
+    for _, row in ipairs(st and st.rows or {}) do
+      for _, cid in ipairs(cids) do
+        if row[cid] == NULL then
+          E.raise(
+            "CONSTRAINT",
+            "NOT NULL constraint failed: %s.%s",
+            def.name,
+            def.columns[cid].name
+          )
+        end
+      end
+    end
+  end
+  session.journal:push(d.catalog:add_key(sc, def.name, {
+    origin = k.origin,
+    terms = terms,
+    conflict = k.conflict,
+    deferrable = k.deferrable,
+    name = k.name,
+  }))
+  rebuild(session, d, sc, schema, def, st)
+  return 0
+end
+
+-- ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ... (F381; PostgreSQL's
+-- ATAddForeignKeyConstraint): each row must have its parent row, unless the session does
+-- not check foreign keys.
+local function add_foreign_key(session, s)
+  local schema, def, _, d, sc = target(session, s)
+  local fk = s.foreign_key
+  no_foreign_table(def, "foreign key")
+  new_constraint(def, fk.name)
+  for _, n in ipairs(fk.columns) do
+    if not def.by_name[lower(n)] then
+      E.raise("ERROR", 'unknown column "%s" in foreign key definition', n)
+    end
+  end
+  session.journal:push(
+    d.catalog:insert_rows({ { "constraints", catalog.fkey_row(sc, def.name, fk) } })
+  )
+  local ndef = assert(d.catalog:def(sc, def.name))
+  require("flatql.fkey").check_added(session, schema, ndef, ndef.fkeys[#ndef.fkeys])
+  return 0
+end
+
 -- ADD [CONSTRAINT name] CHECK (expr) (alter.c, SQLite 3.54): a table's CHECK, which the
 -- rows must pass ("constraint failed").
 local function add_check(session, s)
   local _, def, st, d, sc = target(session, s)
   local k = s.check
-  if k.name then
-    for _, list in ipairs({ def.checks, def.fkeys or {} }) do
-      for _, c in ipairs(list) do
-        if c.name and lower(c.name) == lower(k.name) then
-          E.raise("ERROR", "constraint %s already exists", k.name)
-        end
-      end
-    end
-  end
+  new_constraint(def, k.name)
   local check = planner.checks(session, def, { k }) -- its errors: no such column...
   if check and st then
     for _, row in ipairs(st.rows) do
@@ -1083,10 +1208,55 @@ local function add_check(session, s)
   return 0
 end
 
--- DROP CONSTRAINT name: the first CHECK of that name (flatql records no other constraint's
--- name: a named NOT NULL, UNIQUE or DEFAULT is "no such constraint").
+-- DROP CONSTRAINT of a PRIMARY KEY or UNIQUE (ix of def.indexes). A foreign key whose
+-- parent key it is keeps it, or goes with it (CASCADE); a PRIMARY KEY's columns stay NOT
+-- NULL (both PostgreSQL's).
+local function drop_key(session, s, schema, def, st, d, sc, ix)
+  local pk = ix.origin == "pk"
+  if pk and def.without_rowid then
+    E.raise("ERROR", "cannot drop the PRIMARY KEY of a WITHOUT ROWID table: %s", def.name)
+  elseif pk and def.autoincrement then
+    E.raise("ERROR", "cannot drop the PRIMARY KEY of an AUTOINCREMENT column: %s", def.name)
+  end
+  local fkey = require("flatql.fkey")
+  local before = fkey.broken(session, schema, def)
+  session.journal:push(d.catalog:remove_index(sc, ix.name))
+  if pk then
+    session.journal:push(d.catalog:remove_primary_key(sc, def.name))
+  end
+  local ndef = rebuild(session, d, sc, schema, def, st)
+  local _, new = fkey.broken(session, schema, ndef, before)
+  if new[1] and not s.cascade then
+    E.raise(
+      "ERROR",
+      "cannot drop constraint %s on table %s because other objects depend on it",
+      s.name,
+      def.name
+    )
+  elseif new[1] then
+    if (session.fk_deferred or 0) > 0 then
+      E.raise(
+        "ERROR",
+        "cannot drop constraint %s: deferred foreign key violations are pending",
+        s.name
+      )
+    end
+    local gone = {}
+    for _, x in ipairs(new) do
+      gone[x.row] = true
+    end
+    session.journal:push(d.catalog:remove_rows(function(_, row)
+      return not gone[row]
+    end))
+  end
+  return 0
+end
+
+-- DROP CONSTRAINT name [RESTRICT | CASCADE]: the first CHECK or foreign key of that name,
+-- else the PRIMARY KEY or UNIQUE of that name, or whose index has it (one without a name).
+-- A named NOT NULL's or DEFAULT's name is not recorded: "no such constraint".
 local function drop_constraint(session, s)
-  local _, def, _, d, sc = target(session, s)
+  local schema, def, st, d, sc = target(session, s)
   local lt, ln = lower(def.name), lower(s.name)
   for _, fk in ipairs(def.fkeys or {}) do
     if fk.name and lower(fk.name) == ln and (session.fk_deferred or 0) > 0 then
@@ -1112,10 +1282,17 @@ local function drop_constraint(session, s)
     end
     return true
   end))
-  if not done then
-    E.raise("ERROR", "no such constraint: %s", s.name)
+  if done then
+    return 0
   end
-  return 0
+  for _, field in ipairs({ "constraint", "name" }) do
+    for _, ix in ipairs(def.indexes) do
+      if ix.origin ~= "c" and ix[field] and lower(ix[field]) == ln then
+        return drop_key(session, s, schema, def, st, d, sc, ix)
+      end
+    end
+  end
+  E.raise("ERROR", "no such constraint: %s", s.name)
 end
 
 -- ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg] / DROP NOT NULL.
@@ -1468,6 +1645,8 @@ local ACTIONS = {
   add_column = add_column,
   drop_column = drop_column,
   add_check = add_check,
+  add_key = add_key,
+  add_foreign_key = add_foreign_key,
   drop_constraint = drop_constraint,
   set_not_null = not_null,
   drop_not_null = not_null,

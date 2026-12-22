@@ -8,7 +8,7 @@
 statement ok
 CREATE TABLE t2(x, y CONSTRAINT ccc UNIQUE)
 
-# flatql records the names of CHECKs only: another constraint's is no constraint's
+# flatql drops a UNIQUE (the standard's F388, as PostgreSQL)
 skipif flatql
 statement error
 ALTER TABLE t2 DROP CONSTRAINT ccc;
@@ -16,10 +16,8 @@ ALTER TABLE t2 DROP CONSTRAINT ccc;
 constraint may not be dropped: ccc
 
 onlyif flatql
-statement error
+statement ok
 ALTER TABLE t2 DROP CONSTRAINT ccc;
-----
-no such constraint: ccc
 
 statement error
 ALTER TABLE t2 DROP CONSTRAINT ddd;
