@@ -1978,12 +1978,130 @@ select U&'x' uescape '+'
 ----
 42601
 
+feature F394
+# no NORMALIZE, no IS NORMALIZED
+xfail flatql
+query
+select normalize(u&'e\0301') = u&'\00E9', character_length(normalize(u&'\00E9', nfd))
+----
+TRUE,2
+
+# no NORMALIZE, no IS NORMALIZED
+xfail flatql
+query
+select normalize(u&'\FB01', nfkc), normalize(u&'\FB01', nfc) = u&'\FB01', character_length(normalize(u&'\00E9', nfkd))
+----
+'fi',TRUE,2
+
+# no NORMALIZE, no IS NORMALIZED
+xfail flatql
+query
+select u&'e\0301' is nfd normalized, u&'e\0301' is nfc normalized, u&'e\0301' is normalized, u&'\00E9' is not nfd normalized
+----
+TRUE,FALSE,FALSE,TRUE
+
+# no NORMALIZE, no IS NORMALIZED
+xfail flatql
+query
+select u&'\FB01' is nfkc normalized, u&'\FB01' is nfkd normalized, 'a' is nfkd normalized
+----
+FALSE,FALSE,TRUE
+
+# no NORMALIZE, no IS NORMALIZED
+xfail flatql
+query
+select normalize(cast(null as varchar(5)), nfc), cast(null as varchar(5)) is nfc normalized
+----
+NULL,NULL
+
+statement error
+select normalize('a', nfx)
+----
+42601
+
 feature F401
 query rowsort
 select * from (values (1)) as a (x) natural join (values (1)) as b (x) cross join (values (2)) as c (z) full outer join (values (3)) as d (w) on z = w
 ----
 1,2,NULL
 NULL,NULL,3
+
+feature F402
+# no arrays
+xfail flatql
+statement ok
+create table a (k integer array, x integer)
+
+# no arrays
+xfail flatql
+statement ok
+create table b (k integer array, y integer)
+
+# no arrays
+xfail flatql
+statement ok
+insert into a values (array[1, 2], 1), (array[3], 2)
+
+# no arrays
+xfail flatql
+statement ok
+insert into b values (array[1, 2], 10), (array[1], 20)
+
+# no arrays
+xfail flatql
+query
+select x, y from a join b using (k)
+----
+1,10
+
+# no arrays
+xfail flatql
+query
+select x, y from a natural join b
+----
+1,10
+
+# no arrays
+xfail flatql
+query
+select x, y from a natural left join b order by x
+----
+1,10
+2,NULL
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+statement ok
+create table c (k blob, x integer)
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+statement ok
+create table d (k blob, y integer)
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+statement ok
+insert into c values (x'0a', 1), (x'0b', 2)
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+statement ok
+insert into d values (x'0a', 10), (x'0c', 30)
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+query
+select x, y from c join d using (k)
+----
+1,10
+
+# by hand: 9075-2, 7.7; PostgreSQL has no BLOB
+skipif postgresql
+query
+select x, y from c natural join d
+----
+1,10
 
 feature F404
 query
@@ -2303,6 +2421,89 @@ select b from t
 ----
 -1
 
+feature F492
+# no NOT ENFORCED
+xfail flatql
+statement ok
+create table t (id integer primary key, a integer, constraint c check (a > 0) not enforced)
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+insert into t values (1, -1)
+
+# no NOT ENFORCED
+xfail flatql
+query
+select id, a from t
+----
+1,-1
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+create table u (a integer, constraint d check (a > 0) enforced)
+
+statement error
+insert into u values (-1)
+----
+23514
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+alter table u alter constraint d not enforced
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+insert into u values (-1)
+
+# no NOT ENFORCED
+xfail flatql
+query
+select a from u
+----
+-1
+
+# no NOT ENFORCED
+xfail flatql
+query
+select constraint_name, enforced from information_schema.table_constraints where constraint_name in ('c', 'd') order by constraint_name
+----
+'c','NO'
+'d','NO'
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+create table v (a integer, constraint e foreign key (a) references t (id) not enforced)
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+insert into v values (99)
+
+statement error
+alter table v alter constraint e enforced
+----
+23503
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+delete from v
+
+# no NOT ENFORCED
+xfail flatql
+statement ok
+alter table v alter constraint e enforced
+
+statement error
+insert into v values (99)
+----
+23503
+
 feature F501-01
 query
 select feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported from information_schema.sql_features where feature_id in ('F021', 'F501') order by feature_id, sub_feature_id
@@ -2363,6 +2564,27 @@ query
 select supported_value from information_schema.sql_sizing where sizing_name = 'MAXIMUM COLUMNS IN GROUP BY'
 ----
 0
+
+feature F502
+# no such views
+xfail flatql
+query
+select count(*) > 0 from information_schema.sql_parts
+----
+TRUE
+
+# no such views
+xfail flatql
+query
+select count(*) from information_schema.sql_parts where is_supported not in ('YES', 'NO')
+----
+0
+
+# no such views
+xfail flatql
+query
+select implementation_info_id, implementation_info_name, integer_value, character_value, comments from information_schema.sql_implementation_info where 1 = 0
+----
 
 feature F531
 statement ok
@@ -2457,6 +2679,65 @@ query
 select row(1, 2) = row(1, 2), row(1, 2) < (1, 3), (1, 2) in (row(1, 2), row(3, 4)), row(1, null) is null, row(1) = row(1)
 ----
 TRUE,TRUE,TRUE,FALSE,TRUE
+
+feature F651
+# by hand: 9075-2, 5.4; a catalog is named by the system: flatql's is flatql; no catalog names
+skipif postgresql
+xfail flatql
+statement ok
+create schema flatql.s
+
+# by hand: 9075-2, 5.4; a catalog is named by the system: flatql's is flatql; no catalog names
+skipif postgresql
+xfail flatql
+statement ok
+create table flatql.s.t (id integer)
+
+# by hand: 9075-2, 5.4; a catalog is named by the system: flatql's is flatql; no catalog names
+skipif postgresql
+xfail flatql
+statement ok
+insert into flatql.s.t values (1)
+
+# by hand: 9075-2, 5.4; a catalog is named by the system: flatql's is flatql; no catalog names
+skipif postgresql
+xfail flatql
+query
+select id from flatql.s.t
+----
+1
+
+# by hand: 9075-2, 5.4; a catalog is named by the system: flatql's is flatql; no catalog names
+skipif postgresql
+xfail flatql
+query
+select flatql.s.t.id from flatql.s.t
+----
+1
+
+# by hand: 9075-2, 19.5; no catalog names
+skipif postgresql
+xfail flatql
+statement ok
+set catalog current_catalog
+
+# by hand: 9075-2, 19.5; no catalog names
+skipif postgresql
+xfail flatql
+statement ok
+set catalog 'flatql'
+
+# by hand: 9075-2, 19.5
+skipif postgresql
+query
+select current_catalog
+----
+'flatql'
+
+statement error
+select * from nosuch.s.t
+----
+0A000
 
 feature F661
 statement ok
@@ -2966,6 +3247,23 @@ select count(distinct x), sum(distinct y), count(*) from (values (1, 2), (1, 3))
 ----
 1,5,2
 
+feature F812
+skipif postgresql
+statement ok
+pragma flagging = on
+
+skipif postgresql
+query
+pragma flagging
+----
+1
+
+skipif postgresql
+query
+select 1 limit 1
+----
+1
+
 feature F831
 statement ok
 create table t (a int, b varchar(5))
@@ -3337,23 +3635,6 @@ select x from v
 # Flagging gives warning events (spec/flagging_spec.lua tests them); a record can only
 # turn it on, and see a statement run as it would without. PostgreSQL has no flagging.
 
-feature F812
-skipif postgresql
-statement ok
-pragma flagging = on
-
-skipif postgresql
-query
-pragma flagging
-----
-1
-
-skipif postgresql
-query
-select 1 limit 1
-----
-1
-
 feature F860
 query
 select x from (values (1), (2), (3)) as v (x) order by x fetch first (1 + 1) rows only
@@ -3432,3 +3713,25 @@ select x from (values (1), (2), (2)) as v (x) group by x order by count(*) desc
 ----
 2
 1
+
+feature F869
+# no SQL_IMPLEMENTATION_INFO
+xfail flatql
+query
+select count(*) from information_schema.sql_implementation_info where implementation_info_name in ('DBMS NAME', 'DBMS VERSION') and character_value is not null
+----
+2
+
+# no SQL_IMPLEMENTATION_INFO
+xfail flatql
+query
+select integer_value between 1 and 4, character_value from information_schema.sql_implementation_info where implementation_info_name = 'IDENTIFIER CASE'
+----
+TRUE,NULL
+
+# no SQL_IMPLEMENTATION_INFO
+xfail flatql
+query
+select count(*) from information_schema.sql_implementation_info where integer_value is not null and character_value is not null
+----
+0

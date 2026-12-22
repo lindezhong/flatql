@@ -1502,3 +1502,41 @@ query
 select 1 -- a comment
 ----
 1
+
+feature E171
+# no exceptions of these
+xfail flatql
+statement error
+select 1 / 0
+----
+22012
+
+# no exceptions of these
+xfail flatql
+statement error
+select cast('abc' as integer)
+----
+22P02
+
+statement error
+insert into nosuch values (1)
+----
+42P01
+
+statement ok
+create table t (id integer primary key, a integer check (a > 0))
+
+statement error
+insert into t values (1, -1)
+----
+23514
+
+statement error
+insert into t values (1, 1), (1, 2)
+----
+23505
+
+query
+select count(*) from t
+----
+0

@@ -19,7 +19,7 @@ B034	Dynamic specification of cursor attributes	no	no dynamic SQL statements (PR
 B035	Non-extended descriptor names	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
 B036	Describe input statement	no	no dynamic SQL statements (PREPARE, EXECUTE, DESCRIBE); the Lua API prepares statements
 B041	Extensions to embedded SQL exception declarations	host	embedded SQL exception declarations
-B051	Enhanced execution rights	no	no privileges
+B051	Enhanced execution rights	host	modules
 B111	Module language Ada	host	module language
 B112	Module language C	host	module language
 B113	Module language COBOL	host	module language
@@ -261,7 +261,7 @@ F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	yes
 F391	Long identifiers	yes	
 F392	Unicode escapes in identifiers	yes	
 F393	Unicode escapes in literals	yes	
-F394	Optional normal form specification	no	no NORMALIZE
+F394	Optional normal form specification	no	no NORMALIZE, no IS NORMALIZED
 F401	Extended joined table	yes	
 F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets
 F403	Partitioned join tables	no	no partitioned joins
@@ -290,7 +290,7 @@ F492	Optional table constraint enforcement	no	no NOT ENFORCED
 F501	Features and conformance views	yes	
 F501-01	SQL_FEATURES view	yes	
 F501-02	SQL_SIZING view	yes	
-F502	Enhanced documentation tables	no	no documentation tables
+F502	Enhanced documentation tables	no	no SQL_PARTS, no SQL_IMPLEMENTATION_INFO
 F521	Assertions	no	no assertions
 F531	Temporary tables	yes	
 F555	Enhanced seconds precision	yes	
@@ -299,7 +299,7 @@ F571	Truth value tests	yes
 F591	Derived tables	yes	
 F611	Indicator data types	host	indicator parameters
 F641	Row and table constructors	yes	
-F651	Catalog name qualifiers	no	no catalog names
+F651	Catalog name qualifiers	no	no catalog names in names, no SET CATALOG (CURRENT_CATALOG is 'flatql')
 F661	Simple tables	yes	
 F671	Subqueries in CHECK constraints	no	no subqueries in CHECK
 F672	Retrospective CHECK constraints	yes	
@@ -324,7 +324,7 @@ F791	Insensitive cursors	yes
 F801	Full set function	yes	
 F812	Basic flagging	yes	PRAGMA flagging: warning events for the constructs doc/sql.md lists (spec/flagging_spec.lua tests the warnings)
 F813	Extended flagging	no	flagging (F812) is of the syntax only: not against a conformance level or the catalog
-F821	Local table references	no	no module-local tables
+F821	Local table references	host	modules
 F831	Full cursor update	partial	no updatable scrollable cursors (F832)
 F832	Updatable scrollable cursors	no	DECLARE SCROLL CURSOR ... FOR UPDATE is refused (as in PostgreSQL)
 F833	Updatable ordered cursors	yes	
@@ -485,7 +485,7 @@ T321-05	RETURN statement	yes
 T321-06	ROUTINES view	yes	
 T321-07	PARAMETERS view	yes	
 T322	Declared data type attributes	no	no declared data type attributes
-T323	Explicit security for external routines	no	no external routines
+T323	Explicit security for external routines	host	external routines in a host language
 T324	Explicit security for SQL routines	no	one user: no SQL SECURITY
 T325	Qualified SQL parameter references	yes	
 T326	Table functions	no	no table functions in SQL (extensions' are Lua)
@@ -513,11 +513,11 @@ T524	Named arguments in routine invocations other than a CALL statement	yes
 T525	Default values for parameters of SQL-invoked functions	yes	
 T551	Optional key words for default syntax	yes	
 T561	Holdable locators	host	locators
-T571	Array-returning external SQL-invoked functions	no	no external routines
-T572	Multiset-returning external SQL-invoked functions	no	no external routines
+T571	Array-returning external SQL-invoked functions	host	external routines in a host language
+T572	Multiset-returning external SQL-invoked functions	host	external routines in a host language
 T581	Regular expression substring function	yes	
 T591	UNIQUE constraints of possibly null columns	yes	
-T601	Local cursor references	no	no cursors of a module's (modules are a host's)
+T601	Local cursor references	host	modules
 T611	Elementary OLAP operations	yes	
 T612	Advanced OLAP operations	yes	
 T613	Sampling	yes	
@@ -539,8 +539,8 @@ T631	IN predicate with one list element	yes
 T641	Multiple column assignment	yes	
 T651	SQL-schema statements in SQL routines	no	a routine's body takes no schema statements (CREATE TABLE is not allowed)
 T652	SQL-dynamic statements in SQL routines	no	no dynamic SQL statements (PREPARE, EXECUTE)
-T653	SQL-schema statements in external routines	no	no external routines
-T654	SQL-dynamic statements in external routines	no	no external routines
+T653	SQL-schema statements in external routines	host	external routines in a host language
+T654	SQL-dynamic statements in external routines	host	external routines in a host language
 T655	Cyclically dependent routines	yes	
 T661	Non-decimal integer literals	yes	
 T662	Underscores in numeric literals	yes	
@@ -601,9 +601,9 @@ M002	Datalinks via SQL/CLI	host	host language
 M003	Datalinks via Embedded SQL	host	host language
 M004	Foreign data support	yes	
 M005	Foreign schema support	yes	
-M006	GetSQLString routine	no	wrappers have flatql's Lua interface, not the standard's routines
-M007	TransmitRequest	no	wrappers have flatql's Lua interface, not the standard's routines
-M009	GetOpts and GetStatistics routines	no	wrappers have flatql's Lua interface, not the standard's routines
+M006	GetSQLString routine	host	interface routines of wrappers in a host language (flatql's are Lua)
+M007	TransmitRequest	host	interface routines of wrappers in a host language (flatql's are Lua)
+M009	GetOpts and GetStatistics routines	host	interface routines of wrappers in a host language (flatql's are Lua)
 M010	Foreign-data wrapper support	yes	
 M011	Datalinks via Ada	host	host language
 M012	Datalinks via C	host	host language
@@ -619,8 +619,8 @@ M021	Foreign-data wrapper interface routines in Fortran	host	host language
 M022	Foreign-data wrapper interface routines in MUMPS	host	host language
 M023	Foreign-data wrapper interface routines in Pascal	host	host language
 M024	Foreign-data wrapper interface routines in PL/I	host	host language
-M030	SQL-server foreign data support	partial	flatql_fdw has another flatql database as its server; no SQL sent to it
-M031	Foreign-data wrapper general routines	no	wrappers have flatql's Lua interface, not the standard's routines
+M030	SQL-server foreign data support	host	interface routines of wrappers in a host language (flatql's are Lua)
+M031	Foreign-data wrapper general routines	host	interface routines of wrappers in a host language (flatql's are Lua)
 X010	XML type	no	no SQL/XML
 X011	Arrays of XML type	no	no SQL/XML
 X012	Multisets of XML type	no	no SQL/XML
@@ -691,7 +691,7 @@ X112	Host language support for XML: BLOB mapping	host	XML host variables: embedd
 X113	Host language support for XML: STRIP WHITESPACE option	host	XML host variables: embedded SQL, modules, external routines
 X114	Host language support for XML: PRESERVE WHITESPACE option	host	XML host variables: embedded SQL, modules, external routines
 X120	XML parameters in SQL routines	no	no SQL/XML
-X121	XML parameters in external routines	no	no external routines, no SQL/XML
+X121	XML parameters in external routines	host	external routines in a host language
 X131	Query-level XMLBINARY clause	no	no SQL/XML
 X132	XMLBINARY clause in DML	no	no SQL/XML
 X133	XMLBINARY clause in DDL	no	no SQL/XML

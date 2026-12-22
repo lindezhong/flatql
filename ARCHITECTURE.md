@@ -1336,8 +1336,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 - The SQL standard (ISO/IEC 9075): `spec/standard/features.tsv` lists the features of
   its conformance annex (Foundation, SQL/MED, SQL/XML: the list PostgreSQL keeps in
   `src/backend/catalog/sql_features.txt`) with flatql's status of each: `yes`,
-  `partial`, `no`, `host` (embedded SQL, modules, locators: not for a Lua API) or
-  `network` (connections, out of scope), and a note saying what is missing.
+  `partial`, `no`, `host` (embedded SQL, modules, locators, routines and foreign-data
+  wrappers' interface written in a host language: not for a Lua API) or `network`
+  (connections, out of scope), and a note saying what is missing.
   `spec/standard/*.test` hold the tests, in `spec/sqltest.lua`'s format with a `feature`
   line before each feature's records; `make golden` fills in their results by running
   them through the PostgreSQL release pinned in `scripts/pins.sh` (`deps-golden` builds
@@ -1347,8 +1348,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   each feature on a new database. PostgreSQL is the reference where the standard
   leaves room or where it differs from it; a record it cannot run is
   `skipif postgresql`, its results written by hand after a comment saying why (it takes
-  `SET TRANSACTION` only within a transaction, it has no `CLOB`; much of SQL/XML is written
-  from the standard's public working draft, which `xml.test` names). Results are written in
+  `SET TRANSACTION` only within a transaction, it has no `CLOB`; these come
+  from the standard's public working drafts of 2011-12, whose part and subclause the comment
+  names: `by hand: 9075-2, 7.7`). Results are written in
   one notation for both (`spec/standardtest.lua`): values, not types, are compared (a
   number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error record checks
   that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none, feature E171).
