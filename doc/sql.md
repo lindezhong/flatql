@@ -201,6 +201,7 @@ tables:  table [join table [ON expr | USING (columns)]]...
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
+         | [LATERAL] JSON_TABLE(...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
@@ -346,6 +347,47 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
   `schema` (a database), hidden. `SELECT name FROM pragma_table_info('t') WHERE pk = 0`;
   `FROM pragma_index_list('t') AS l, pragma_index_info(l.name)`. It only reads: no
   `PRAGMA` value is set through one.
+
+### JSON_TABLE
+
+```sql
+JSON_TABLE(json, 'path' [AS name] [PASSING v AS name [, ...]]
+           COLUMNS (column [, ...])
+           [PLAN (plan) | PLAN DEFAULT ({OUTER | INNER} [, {UNION | CROSS}])]
+           [{ERROR | EMPTY [ARRAY]} ON ERROR])
+column:    name FOR ORDINALITY
+         | name type [FORMAT JSON] [PATH 'path'] [wrapper] [quotes] [b ON EMPTY] [b ON ERROR]
+         | name type EXISTS [PATH 'path'] [b ON ERROR]
+         | NESTED [PATH] 'path' [AS name] COLUMNS (column [, ...])
+plan:      name [{OUTER | INNER} p] | p UNION p [UNION ...] | p CROSS p [CROSS ...]
+           -- p: name | (plan)
+```
+
+```sql
+SELECT o.id, l.* FROM orders o, JSON_TABLE(o.doc, '$.lines[*]' COLUMNS (
+  line FOR ORDINALITY, sku TEXT, qty INTEGER PATH '$.n' DEFAULT 1 ON EMPTY)) AS l;
+```
+
+The standard's table made of JSON: a row for each item the path finds, its columns read by
+their own paths, whose `$` is that item (the [path language](functions.md#the-path-language)).
+
+- A column is as [`JSON_VALUE`](functions.md#the-standards-query-functions) gives it; as
+  `JSON_QUERY` when its type is `JSON` or it has `FORMAT JSON`, a wrapper or `QUOTES`; as
+  `JSON_EXISTS` with `EXISTS`, of a boolean, integer, text or JSON type. Without `PATH` it is
+  the member of its name, as the name is written.
+- `NESTED PATH` reads the items inside: a row for each, with the columns around them
+  repeated. Two of them side by side give their rows one after the other, the other's columns
+  NULL. A row with nothing nested is there once, with NULLs.
+- `PLAN` says otherwise: `INNER` leaves out the rows with nothing nested, `CROSS` pairs the
+  rows of two nested paths. `PLAN (...)` names every path (`AS name`), `PLAN DEFAULT` is for
+  all of them. PostgreSQL 19 has no `PLAN`.
+- The columns' order is a path's own, then those of the paths nested in it, whatever `PLAN`
+  says.
+- `json`, `PASSING` and `DEFAULT` may read the tables before it in FROM, with or without
+  `LATERAL`. A NULL gives no rows, as does an error of a row's path or a text that is not
+  JSON, unless `ERROR ON ERROR`; an error of a column is the column's `ON ERROR`.
+- The paths are literals. Names of columns and paths are all different.
+- `json_table` followed by no `(` is a table's name.
 
 ### Views
 

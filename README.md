@@ -58,6 +58,7 @@ SQLite lacks) over text files.
 | The standard's triggers (`REFERENCING`, `FOR EACH STATEMENT` and transition tables, a single statement or `BEGIN ATOMIC`, fired in the order made) | 0.13.0 |
 | The standard's SQL/JSON constructors (`JSON_OBJECT(k VALUE v)`, `JSON_ARRAY`, `JSON_OBJECTAGG`, `JSON_ARRAYAGG`, ...) and `IS JSON` | 0.13.0 |
 | The standard's `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS` and its path language (`$.a[*] ? (@.b > 1)`) | 0.13.0 |
+| `JSON_TABLE`, with `NESTED PATH` and `PLAN` | 0.13.0 |
 | Datetime templates: `CAST('02.01.2024' AS DATE FORMAT 'DD.MM.YYYY')`, and back to text | 0.13.0 |
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |

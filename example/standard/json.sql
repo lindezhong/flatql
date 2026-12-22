@@ -55,3 +55,12 @@ SELECT JSON_VALUE('{}', 'lax $.a' DEFAULT 'empty' ON EMPTY DEFAULT 'error' ON ER
   JSON_VALUE('{}', 'strict $.a' DEFAULT 'empty' ON EMPTY DEFAULT 'error' ON ERROR) AS strict;
 -- lax   | strict
 -- empty | error
+
+-- JSON_TABLE: rows of a document, a nested array's elements beside what is around them.
+SELECT t.* FROM JSON_TABLE('[{"name": "ann", "tags": ["x", "y"]}, {"name": "bob"}]', '$[*]'
+  COLUMNS (n FOR ORDINALITY, name TEXT, has_tags BOOLEAN EXISTS PATH '$.tags',
+    NESTED PATH '$.tags[*]' COLUMNS (tag TEXT PATH '$'))) AS t;
+-- n | name | has_tags | tag
+-- 1 | ann  | true     | x
+-- 1 | ann  | true     | y
+-- 2 | bob  | false    | NULL

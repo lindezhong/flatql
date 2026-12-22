@@ -1475,6 +1475,7 @@ function M.parse(sql, file)
     local join, natural, jt = nil, false, nil
     while true do
       local schema, tname, sub, ntok, stok, inner, args, ordinality
+      local json_table -- the standard's: what parsejson.lua reads
       -- LATERAL (subquery) and LATERAL f(args) (PostgreSQL gram.y table_ref; SQL:1999):
       -- a word, so that a table named lateral stays one.
       local lateral = is_word("LATERAL")
@@ -1495,6 +1496,10 @@ function M.parse(sql, file)
           inner = from_list() -- (seltablist), parse.y:777
         end
         expect_op(")")
+      elseif is_word("JSON_TABLE") and is_op("(", 1) then
+        tname, ntok = peek().value, peek()
+        i = i + 2
+        args, json_table = later_parsers("json").json_table()
       else
         schema, tname, ntok, stok = qualified()
         if accept_op("(") then
@@ -1554,7 +1559,7 @@ function M.parse(sql, file)
           expect_op(")")
         end
       end
-      item.lateral, item.ordinality = lateral or nil, ordinality
+      item.lateral, item.ordinality, item.json_table = lateral or nil, ordinality, json_table
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]

@@ -2331,13 +2331,57 @@ select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
 ----
 TRUE,TRUE,TRUE
 
-# no JSON_TABLE
-xfail flatql
 query
 select a from json_table('[{"a": 1}, {"a": 2}]', '$[*]' columns (a integer path '$.a')) as t
 ----
 1
 2
+
+query
+select * from json_table('[{"a": 1, "b": {"c": "x"}}, {"a": "y"}]', 'lax $[*]' columns (n for ordinality, a varchar(5), b varchar(20) format json path '$.b', c varchar(5) path '$.b.c' default 'none' on empty, e boolean exists path '$.b')) as t
+----
+1,'1','{"c": "x"}','x',TRUE
+2,'y',NULL,'none',FALSE
+
+query
+select v.id, t.x from (values (1, '[1, 2]'), (2, '[]'), (3, '[3]')) as v (id, j), json_table(v.j, '$[*]' columns (x integer path '$')) as t
+----
+1,1
+1,2
+3,3
+
+query
+select t.y from json_table('[1, 2, 3]', '$[*] ? (@ > $low)' passing 1 as low columns (x integer path '$')) as t (y)
+----
+2
+3
+
+query
+select n, x from json_table('[{"n": 1, "l": [5, 6]}, {"n": 2}]', '$[*]' columns (n integer, nested path '$.l[*]' columns (x integer path '$'))) as t
+----
+1,5
+1,6
+2,NULL
+
+query
+select count(*) from json_table('{}', 'strict $.a' columns (x integer path '$')) as t
+----
+0
+
+statement error
+select * from json_table('{}', 'strict $.a' columns (x integer path '$') error on error) as t
+----
+2203A
+
+query
+select x from json_table('"a"', '$' columns (x integer path '$')) as t
+----
+NULL
+
+statement error
+select x from json_table('"a"', '$' columns (x integer path '$' error on error)) as t
+----
+22P02
 
 feature T822
 
@@ -2375,20 +2419,41 @@ select json_value('1', '$x' passing 1 as y)
 42704
 
 feature T824
-# PostgreSQL's JSON_TABLE has no PLAN clause: by hand; flatql: no JSON_TABLE
+# PostgreSQL 19's JSON_TABLE has no PLAN clause: by hand
 skipif postgresql
-xfail flatql
 query
 select a, b from json_table('{"a": 1, "b": [2, 3]}', '$' as r columns (a integer path '$.a', nested path '$.b[*]' as n columns (b integer path '$')) plan (r outer n)) as t order by b
 ----
 1,2
 1,3
 
-# an INNER plan drops a parent without children; flatql: no JSON_TABLE
+# an INNER plan drops a parent without children
 skipif postgresql
-xfail flatql
 query
 select a, b from json_table('{"a": 1, "b": []}', '$' as r columns (a integer path '$.a', nested path '$.b[*]' as n columns (b integer path '$')) plan (r inner n)) as t
+----
+
+# by hand, as above
+skipif postgresql
+query
+select * from json_table('{"a": [1, 2], "b": [3, 4], "c": [5]}', '$' as r columns (nested path '$.a[*]' as p columns (a integer path '$'), nested path '$.b[*]' as q columns (b integer path '$'), nested path '$.c[*]' as s columns (c integer path '$')) plan (r outer ((p cross q) union s))) as t
+----
+1,3,NULL
+1,4,NULL
+2,3,NULL
+2,4,NULL
+NULL,NULL,5
+
+# by hand, as above
+skipif postgresql
+statement error
+select * from json_table('{}', '$' as r columns (nested path '$.a' as n columns (x integer)) plan (r)) as t
+----
+
+# by hand, as above
+skipif postgresql
+statement error
+select * from json_table('{}', '$' as r columns (nested path '$.a' as n columns (x integer)) plan (r outer m)) as t
 ----
 
 feature T825
@@ -2471,14 +2536,22 @@ select json_value('{}', '$.a' default upper(x) on empty) from (values ('q')) as 
 'Q'
 
 feature T827
-# no JSON_TABLE
-xfail flatql
 query
 select a, b from json_table('{"a": [1, 2], "b": [3]}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$'))) as t
 ----
 1,NULL
 2,NULL
 NULL,3
+
+query
+select n, a, b, c from json_table('[{"n": 1, "a": [1, 2], "b": [{"c": [7, 8]}, {"c": []}]}, {"n": 2}]', '$[*]' columns (n integer, nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b for ordinality, nested path '$.c[*]' columns (c integer path '$')))) as t
+----
+1,1,NULL,NULL
+1,2,NULL,NULL
+1,NULL,1,7
+1,NULL,1,8
+1,NULL,2,NULL
+2,NULL,NULL,NULL
 
 feature T828
 
@@ -2657,16 +2730,14 @@ select json_query('["ab", "cd"]', '$[*] ? (@ like_regex "^c")' with wrapper)
 '["cd"]'
 
 feature T838
-# PostgreSQL's JSON_TABLE has no PLAN clause: by hand; flatql: no JSON_TABLE
+# PostgreSQL 19's JSON_TABLE has no PLAN clause: by hand
 skipif postgresql
-xfail flatql
 query
 select a, b from json_table('{"a": 1, "b": []}', '$' columns (a integer path '$.a', nested path '$.b[*]' columns (b integer path '$')) plan default (inner)) as t
 ----
 
-# siblings crossed, not joined by UNION; flatql: no JSON_TABLE
+# siblings crossed, not joined by UNION
 skipif postgresql
-xfail flatql
 query
 select a, b from json_table('{"a": [1, 2], "b": [3, 4]}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$')) plan default (cross)) as t order by a, b
 ----
@@ -2674,6 +2745,21 @@ select a, b from json_table('{"a": [1, 2], "b": [3, 4]}', '$' columns (nested pa
 1,4
 2,3
 2,4
+
+# by hand, as above
+skipif postgresql
+query
+select a, b from json_table('{"a": [1, 2], "b": []}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$')) plan default (inner, union)) as t
+----
+1,NULL
+2,NULL
+
+# by hand, as above
+skipif postgresql
+query
+select a, b from json_table('{"a": [1, 2], "b": []}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$')) plan default (cross, outer)) as t
+----
+NULL,NULL
 
 feature T839
 

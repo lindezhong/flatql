@@ -335,92 +335,117 @@ end
 
 local NULL_ON = { kind = "null" }
 
----What a query function computes for a row (ExecEvalJsonExprPath): fs its arguments (the
----document, the path, PASSING's values, the DEFAULTs), o its clauses (parsejson.lua): names,
----on_empty, on_error { kind, arg? }, wrapper, omit_quotes, column (JSON_TABLE's); conv the
----RETURNING type (planner.lua returning).
----@param result function? the items as a value; nil for JSON_EXISTS
+-- PASSING's values for a path: check(path), an error when it has a variable of another
+-- name; of(row), what jsonpath.run asks for the variables' items (each computed once).
+local function passing(names, fs)
+  -- The value a path's name is: as written, else an unquoted one in any case.
+  local function find(name)
+    for i, n in ipairs(names) do
+      if n.name == name then
+        return i
+      end
+    end
+    for i, n in ipairs(names) do
+      if not n.quoted and n.name:lower() == name:lower() then
+        return i
+      end
+    end
+    return nil
+  end
+  local checked
+  local function check(path)
+    if path ~= checked then
+      for _, name in ipairs(path.vars) do
+        if not find(name) then
+          E.raise("ERROR", 'could not find the JSON path variable "%s"', name)
+        end
+      end
+      checked = path
+    end
+  end
+  local function of(row)
+    local values = {}
+    return function(name)
+      local i = find(name) --[[@as integer]]
+      values[i] = values[i] or item_of(fs[i + 2](row))
+      return values[i]
+    end
+  end
+  return check, of
+end
+
+-- What a query function computes (ExecEvalJsonExprPath): fs its arguments (the document, the
+-- path, PASSING's values, the DEFAULTs), o its clauses (parsejson.lua): names, on_empty,
+-- on_error { kind, arg? }, wrapper, omit_quotes, column (JSON_TABLE's); conv the RETURNING
+-- type (planner.lua returning). result: the items as a value; nil for JSON_EXISTS.
+-- Returns apply(tree, path, row), the value for a document's tree, and invalid(path, row),
+-- the one for a text that is not JSON.
+local function evaluator(result, fs, o, conv)
+  local on_error, on_empty = o.on_error, o.on_empty
+  local check, vars_of = passing(o.names or {}, fs)
+  local function failed(row)
+    if not result then
+      local kind = on_error and on_error.kind or "false"
+      return kind == "true" and 1 or kind == "false" and 0 or NULL
+    end
+    return given(on_error or NULL_ON, fs, row, conv, "ON ERROR")
+  end
+  local throw = on_error ~= nil and on_error.kind == "error"
+  local function apply(tree, path, row)
+    check(path)
+    local found = jsonpath.run(path, tree, vars_of(row), throw, result ~= nil)
+    if found == nil then
+      return failed(row)
+    elseif not result then
+      return found and 1 or 0
+    end
+    ---@cast found table
+    if found.n == 0 then
+      local clause = on_empty or NULL_ON
+      if clause.kind == "error" then
+        E.raise(
+          "ERROR",
+          "no SQL/JSON item found for the path%s",
+          o.column and (' of column "%s"'):format(o.column) or ""
+        )
+      end
+      return given(clause, fs, row, conv, "ON EMPTY")
+    elseif throw then
+      return result(found, conv, o, o.column)
+    end
+    local ok, v = pcall(result, found, conv, o, o.column)
+    if ok then
+      return v
+    elseif not E.is(v) then
+      error(v, 0)
+    end
+    return failed(row)
+  end
+  local function invalid(path, row)
+    check(path)
+    if throw then
+      E.raise("ERROR", "invalid input syntax for type json")
+    end
+    return failed(row)
+  end
+  return apply, invalid
+end
+
+-- A query function's value for a row.
 local function build(result)
   return function(fs, o, conv)
-    local names = o.names or {}
-    local on_error, on_empty = o.on_error, o.on_empty
-    -- The PASSING value a path's name is: as written, else an unquoted one in any case.
-    local function find(name)
-      for i, n in ipairs(names) do
-        if n.name == name then
-          return i
-        end
-      end
-      for i, n in ipairs(names) do
-        if not n.quoted and n.name:lower() == name:lower() then
-          return i
-        end
-      end
-      return nil
-    end
-    local checked
-    local function failed(row)
-      if not result then
-        local kind = on_error and on_error.kind or "false"
-        return kind == "true" and 1 or kind == "false" and 0 or NULL
-      end
-      return given(on_error or NULL_ON, fs, row, conv, "ON ERROR")
-    end
-    local throw = on_error ~= nil and on_error.kind == "error"
+    local apply, invalid = evaluator(result, fs, o, conv)
     return function(row)
       local doc, text = fs[1](row), fs[2](row)
       if doc == NULL or text == NULL then
         return result and conv.finish(NULL) or NULL
       end
       local path = jsonpath.parse(T.totext(text) --[[@as string]])
-      if path ~= checked then
-        for _, name in ipairs(path.vars) do
-          if not find(name) then
-            E.raise("ERROR", 'could not find the JSON path variable "%s"', name)
-          end
-        end
-        checked = path
-      end
       local tree = document(doc)
       if not tree then
-        if throw then
-          E.raise("ERROR", "invalid input syntax for type json")
-        end
-        return failed(row)
+        return invalid(path, row)
       end
-      local values = {}
-      local function vars(name)
-        local i = find(name) --[[@as integer]]
-        values[i] = values[i] or item_of(fs[i + 2](row))
-        return values[i]
-      end
-      local found = jsonpath.run(path, tree, vars, throw, result ~= nil)
-      if found == nil then
-        return failed(row)
-      elseif not result then
-        return found and 1 or 0
-      end
-      ---@cast found table
-      if found.n == 0 then
-        local clause = on_empty or NULL_ON
-        if clause.kind == "error" then
-          E.raise(
-            "ERROR",
-            "no SQL/JSON item found for the path%s",
-            o.column and (' of column "%s"'):format(o.column) or ""
-          )
-        end
-        return given(clause, fs, row, conv, "ON EMPTY")
-      elseif throw then
-        return result(found, conv, o, o.column)
-      end
-      local ok, v = pcall(result, found, conv, o, o.column)
-      if ok then
-        return v
-      elseif not E.is(v) then
-        error(v, 0)
-      end
-      return failed(row)
+      return apply(tree, path, row)
     end
   end
 end
@@ -437,6 +462,149 @@ M.json_value = query("json_value", value_result)
 -- JSON_QUERY(json, path [PASSING ...] [RETURNING t] [wrapper] [quotes] [b ON EMPTY]
 -- [b ON ERROR]): JSON.
 M.json_query = query("json_query", query_result)
+
+-- JSON_TABLE ------------------------------------------------------------------------------
+
+-- JSON_EXISTS's 1, 0 or NULL as a value of an EXISTS column's type.
+local function exists_value(v, conv)
+  if v == NULL then
+    return conv.finish(NULL)
+  end
+  local decl, out = conv.decl, nil
+  if decl == "BOOLEAN" then
+    out = v == 1
+  elseif decl == "INTEGER" or decl == "ANY" then
+    out = v
+  elseif decl == "TEXT" then
+    out = v == 1 and "true" or "false"
+  elseif decl == "JSON" then
+    out = T.coerce(v == 1, "JSON")
+  else
+    E.raise("ERROR", "an EXISTS column cannot be of the type %s", conv.name)
+  end
+  return conv.finish(out)
+end
+
+---The rows of JSON_TABLE (jsonpath_exec.c JsonTablePlanNextRow): spec what parsejson.lua
+---read; fs its arguments, as a query function's; convs the columns' types. A plan is a
+---scan { path, columns, child? (a plan), outer } or two joined { left, right, cross }.
+---@param spec table
+---@param fs function[]
+---@param convs table[]
+---@return fun(row: table): table[] rows for a row of FROM
+function M.json_table(spec, fs, convs)
+  local check, vars_of = passing(spec.names or {}, fs)
+  local scans, compiled, values = {}, {}, {}
+  local function prepare(plan)
+    if plan.left then
+      prepare(plan.left)
+      prepare(plan.right)
+      return
+    end
+    scans[#scans + 1] = plan
+    compiled[plan] = jsonpath.parse(plan.path)
+    check(compiled[plan])
+    for _, c in ipairs(plan.columns) do
+      if c.path then
+        local conv, path = convs[c.index], jsonpath.parse(c.path)
+        check(path)
+        local result = (c.query or conv.decl == "JSON") and query_result or value_result
+        local apply = evaluator(not c.exists and result or nil, fs, c.opts, conv)
+        values[c.index] = function(item, row)
+          local v = apply(item, path, row)
+          if not c.exists then
+            return v
+          end
+          local ok, r = pcall(exists_value, v, conv)
+          local kind = c.opts.on_error and c.opts.on_error.kind or "false"
+          if ok then
+            return r
+          elseif kind == "error" or not E.is(r) then
+            error(r, 0)
+          end
+          v = NULL
+          if kind ~= "unknown" then
+            v = kind == "true" and 1 or 0
+          end
+          return exists_value(v, conv)
+        end
+      end
+    end
+    if plan.child then
+      prepare(plan.child)
+    end
+  end
+  prepare(spec.plan)
+
+  return function(row)
+    local rows = {}
+    local doc = fs[1](row)
+    if doc == NULL then
+      return rows
+    end
+    local tree = document(doc)
+    if not tree then
+      if spec.throw then
+        E.raise("ERROR", "invalid input syntax for type json")
+      end
+      return rows
+    end
+    local vars = vars_of(row)
+    -- The current item of each scan (none: its columns are NULL), its number and its
+    -- columns' values, computed when a row has it.
+    local now = {}
+    local function emit()
+      local out = {}
+      for i = 1, #convs do
+        out[i] = NULL
+      end
+      for _, scan in ipairs(scans) do
+        local cur = now[scan]
+        if cur then
+          for _, c in ipairs(scan.columns) do
+            local v = cur.values[c.index]
+            if v == nil then
+              v = c.path and values[c.index](cur.item, row) or not c.path and cur.n
+              cur.values[c.index] = v
+            end
+            out[c.index] = v
+          end
+        end
+      end
+      rows[#rows + 1] = out
+    end
+    -- Each row of a plan for the item of the scan around it: found() called with it set.
+    local function each(plan, item, found)
+      if plan.left then
+        each(plan.left, item, plan.cross and function()
+          each(plan.right, item, found)
+        end or found)
+        if not plan.cross then
+          each(plan.right, item, found)
+        end
+        return
+      end
+      local items = jsonpath.run(compiled[plan], item, vars, spec.throw, true) or { n = 0 }
+      ---@cast items table
+      for i = 1, plain(items).n do
+        now[plan] = { item = items[i], n = i, values = {} }
+        local any = false
+        if plan.child then
+          each(plan.child, items[i], function()
+            any = true
+            found()
+          end)
+        end
+        if not any and (plan.outer or not plan.child) then
+          found()
+        end
+      end
+      now[plan] = nil
+    end
+    each(spec.plan, tree, emit)
+    return rows
+  end
+end
 
 -- The aggregates' (aggregates/json_objectagg.lua, json_arrayagg.lua).
 M.key_text, M.value_text, M.duplicate = key_text, value_text, duplicate

@@ -1,0 +1,374 @@
+# JSON_TABLE (parsejson.lua, sqljson.lua) beyond the features' records of
+# spec/standard/foundation_t.test: joins, scopes, plans PostgreSQL 19 has not, errors,
+# schemas. SQLite has none of it.
+
+onlyif flatql
+statement ok
+create table o (id integer primary key, doc json)
+
+onlyif flatql
+statement ok
+insert into o values (1, '{"who": "ann", "lines": [{"sku": "a", "n": 2}, {"sku": "b", "n": 1}]}'), (2, '{"who": "bob", "lines": []}'), (3, null)
+
+onlyif flatql
+query
+select o.id, t.* from o, json_table(o.doc, '$.lines[*]' columns (line for ordinality, sku varchar(9), qty integer path '$.n')) as t order by o.id, line
+----
+1,1,'a',2
+1,2,'b',1
+
+onlyif flatql
+query
+select o.id, sku from o left join json_table(doc, '$.lines[*]' columns (sku text)) as t on true order by o.id, sku
+----
+1,'a'
+1,'b'
+2,NULL
+3,NULL
+
+onlyif flatql
+query
+select o.id, sku from o join json_table(doc, '$.lines[*]' columns (sku text, n integer)) as t on n = o.id
+----
+1,'b'
+
+onlyif flatql
+query
+select who, count(sku), sum(n) from o, lateral json_table(doc, '$' columns (who text, nested path '$.lines[*]' columns (sku text, n integer))) group by who order by who
+----
+'ann',2,3
+'bob',0,NULL
+
+onlyif flatql
+query
+select t.* from o cross join json_table(doc, '$' as r columns (who text, nested '$.lines[*]' as l columns (sku text)) plan (r inner l)) as t
+----
+'ann','a'
+'ann','b'
+
+onlyif flatql
+query
+select a, typeof(a), b, typeof(b), c, typeof(c), d, typeof(d), e, typeof(e) from json_table('{"a": 1, "b": "2024-01-02", "c": [1], "d": 1.5, "e": true}', '$' columns (a integer, b date, c json, d real, e boolean)) as t
+----
+1,'integer',2024-01-02,'date','[1]','json',1.5,'real',true,'boolean'
+
+onlyif flatql
+query
+select b + interval '1' day from json_table('{"b": "2024-01-02"}', '$' columns (b date)) as t
+----
+2024-01-03 00:00:00
+
+# names: as written; the alias's columns
+onlyif flatql
+query
+select x, y from json_table('{"Aa": 1, "b\"c": 2}', '$' columns (Aa integer, "b""c" integer)) as t (x, y)
+----
+1,2
+
+onlyif flatql
+query
+select * from json_table('{"nested": 1, "path": 2, "plan": 3}', '$' columns (nested integer, path integer, plan integer path '$.plan')) as t
+----
+1,2,3
+
+onlyif flatql
+query
+select * from (select 1 as json_table) as json_table
+----
+1
+
+# its arguments see the tables before it, not its own columns or later tables
+onlyif flatql
+query
+select t.id from o, json_table(doc, '$' passing id as id columns (id integer path '$id')) as t order by t.id
+----
+1
+2
+
+onlyif flatql
+statement error
+select * from json_table(o.doc, '$' columns (a integer)) as t, o
+----
+no such column: o.doc
+
+onlyif flatql
+statement error
+select * from json_table(a, '$' columns (a integer)) as t
+----
+no such column: a
+
+# DEFAULT with a column of a SELECT around it
+onlyif flatql
+query
+select id, (select max(q) from json_table(o.doc, '$.lines[*]' columns (q integer path '$.zz' default o.id * 10 on empty)) as t) from o order by id
+----
+1,10
+2,NULL
+3,NULL
+
+onlyif flatql
+query
+select id from o where 'b' in (select sku from json_table(doc, '$.lines[*]' columns (sku text)) as t)
+----
+1
+
+# column values are computed only for the rows there are: an INNER plan has none here
+onlyif flatql
+query
+select * from json_table('{"a": "x", "b": []}', '$' as r columns (a integer error on error, nested path '$.b[*]' as n columns (b integer path '$')) plan (r inner n)) as t
+----
+
+onlyif flatql
+statement error
+select * from json_table('{"a": "x", "b": []}', '$' as r columns (a integer error on error, nested path '$.b[*]' as n columns (b integer path '$')) plan (r outer n)) as t
+----
+cannot convert "x" to the type integer
+
+# plans
+onlyif flatql
+query
+select * from json_table('{"a": [1, 2], "b": [3, 4], "c": [5]}', '$' as r columns (nested '$.a[*]' as a columns (x integer path '$'), nested '$.b[*]' as b columns (y integer path '$'), nested '$.c[*]' as c columns (z integer path '$')) plan (r outer ((a cross b) union c))) as t
+----
+1,3,NULL
+1,4,NULL
+2,3,NULL
+2,4,NULL
+NULL,NULL,5
+
+onlyif flatql
+query
+select * from json_table('{"a": [1, 2], "b": []}', '$' columns (nested '$.a[*]' columns (x integer path '$'), nested '$.b[*]' columns (y integer path '$')) plan default (cross)) as t
+----
+NULL,NULL
+
+onlyif flatql
+query
+select * from json_table('{"a": [1, 2], "b": []}', '$' columns (nested '$.a[*]' columns (x integer path '$'), nested '$.b[*]' columns (y integer path '$')) plan default (union, inner)) as t
+----
+1,NULL
+2,NULL
+
+onlyif flatql
+query
+select * from json_table('[{"a": [{"b": [1]}, {"b": []}]}, {"a": []}]', '$[*]' as r columns (n for ordinality, nested '$.a[*]' as a columns (m for ordinality, nested '$.b[*]' as b columns (x integer path '$')))  plan (r outer (a inner b))) as t
+----
+1,1,1
+2,NULL,NULL
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' as a columns (x integer)) plan (r)) as t
+----
+invalid JSON_TABLE plan: the nested path "a" is not in it
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' as a columns (x integer)) plan (q outer a)) as t
+----
+invalid JSON_TABLE plan: the path "r" expected
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' as a columns (x integer)) plan (r outer b)) as t
+----
+invalid JSON_TABLE plan: no nested path "b" here
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' columns (x integer)) plan (r)) as t
+----
+invalid JSON_TABLE plan: a nested path without a name (AS) is not in it
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (x integer) plan (r)) as t
+----
+invalid JSON_TABLE plan: a path without a name (AS)
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' as a columns (x integer), nested '$.b' as b columns (y integer)) plan (r outer (a union a))) as t
+----
+invalid JSON_TABLE plan: no nested path "a" here
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (x integer) plan default (outer, inner)) as t
+----
+near "inner": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' as r columns (nested '$.a' as a columns (x integer)) plan ((r) outer a)) as t
+----
+near "outer": syntax error
+
+# errors
+onlyif flatql
+query
+select count(*) from json_table('not json', '$' columns (a integer)) as t
+----
+0
+
+onlyif flatql
+statement error
+select count(*) from json_table('not json', '$' columns (a integer) error on error) as t
+----
+invalid input syntax for type json
+
+onlyif flatql
+query
+select count(*) from json_table('{}', 'strict $.a' columns (a integer) empty array on error) as t
+----
+0
+
+onlyif flatql
+statement error
+select count(*) from json_table('{}', 'strict $.a' columns (a integer) error on error) as t
+----
+JSON object does not contain key "a"
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$.' columns (a integer)) as t
+----
+syntax error at the end of a JSON path
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$x' columns (a integer)) as t
+----
+could not find the JSON path variable "x"
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' || '.a' columns (a integer)) as t
+----
+near "||": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns ()) as t
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$') as t
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (a integer empty on empty)) as t
+----
+near "empty": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (a integer exists path '$' null on error)) as t
+----
+near "null": syntax error
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (a real exists path '$')) as t
+----
+an EXISTS column cannot be of the type real
+
+onlyif flatql
+statement error
+select * from json_table('{}', '$' columns (a integer, A text)) as t
+----
+duplicate JSON_TABLE column or path name: A
+
+onlyif flatql
+statement error
+select a from json_table('{}', '$' columns (a integer)) as t (b)
+----
+no such column: a
+
+onlyif flatql
+query
+select a, b from json_table('{}', '$' columns (a json empty array on empty, b text format json empty object on empty)) as t
+----
+'[]','{}'
+
+# a table of the name json_table; as another table
+onlyif flatql
+statement ok
+create table json_table (a integer)
+
+onlyif flatql
+statement ok
+insert into json_table values (7)
+
+onlyif flatql
+query
+select a from json_table
+----
+7
+
+# in a view, a trigger, INSERT ... SELECT, CREATE TABLE AS, MERGE
+onlyif flatql
+statement ok
+create view ol as select o.id, t.sku, t.n from o, json_table(o.doc, '$.lines[*]' passing o.id as i columns (sku text default 'none' on empty, n integer path '$.n')) as t
+
+onlyif flatql
+query
+select * from ol order by sku
+----
+1,'a',2
+1,'b',1
+
+onlyif flatql
+statement ok
+alter table o rename column doc to body
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'ol'
+----
+'CREATE VIEW ol AS select o.id, t.sku, t.n from o, json_table(o.body, ''$.lines[*]'' passing o.id as i columns (sku text default ''none'' on empty, n integer path ''$.n'')) as t'
+
+onlyif flatql
+query
+select * from ol order by sku
+----
+1,'a',2
+1,'b',1
+
+onlyif flatql
+statement ok
+create table l as select * from ol
+
+onlyif flatql
+query
+select name, type from pragma_table_info('l')
+----
+'id','INTEGER'
+'sku','TEXT'
+'n','INTEGER'
+
+onlyif flatql
+statement ok
+insert into l select 9, sku, n from json_table('[{"sku": "z", "n": 5}]', '$[*]' columns (sku text, n integer)) as t
+
+onlyif flatql
+query
+select * from l where id = 9
+----
+9,'z',5
+
+onlyif flatql
+query
+explain query plan select * from o, json_table(o.body, '$' columns (a integer)) as t
+----
+1,0,0,'SCAN o'
+2,0,0,'SCAN t VIRTUAL TABLE'
+
+onlyif flatql
+query
+select sku from json_table('[{"sku": "z"}, {"sku": "y"}]', '$[*]' columns (sku text)) as t order by sku limit 1
+----
+'y'

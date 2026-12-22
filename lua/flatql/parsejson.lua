@@ -438,6 +438,237 @@ function M.new(p)
 
   P.returned = returned
 
+  -- JSON_TABLE ----------------------------------------------------------------------------
+
+  -- 'path' [AS name], where a literal is wanted.
+  local function path_literal()
+    local t = peek()
+    if t.type ~= "string" then
+      p.fail_at(t, "ERROR", "a path of JSON_TABLE must be a string literal")
+    end
+    advance(1)
+    return t.value
+  end
+
+  -- '$."name"', a column's path when it has none.
+  local function member(name)
+    return '$."' .. name:gsub('[\\"]', "\\%0") .. '"'
+  end
+
+  -- A specific plan: name [{OUTER | INNER} primary] | primary {UNION | CROSS} primary ...;
+  -- as { name, child?, outer } or { left, right, cross }, each with the token t it is at.
+  local plan
+  local function plan_primary()
+    if accept_op("(") then
+      local x = plan()
+      expect_op(")")
+      return x
+    end
+    local t = peek()
+    return { name = p.name(), t = t }
+  end
+  function plan()
+    local t = peek()
+    local bare = not is_op("(")
+    local x = plan_primary()
+    if is_kw("OUTER") or is_kw("INNER") then
+      if not bare then
+        p.syntax()
+      end
+      x.outer = is_kw("OUTER")
+      advance(1)
+      x.child = plan_primary()
+      return x
+    end
+    local op = is_kw("UNION") and "UNION" or is_kw("CROSS") and "CROSS"
+    while op and is_kw(op) do
+      advance(1)
+      x = { left = x, right = plan_primary(), cross = op == "CROSS", t = t }
+    end
+    return x
+  end
+
+  -- PLAN DEFAULT ({OUTER | INNER} [, {UNION | CROSS}] | ...): { outer, cross }.
+  local function default_plan()
+    local d = { outer = true, cross = false }
+    local seen = {}
+    expect_op("(")
+    repeat
+      local what
+      if is_kw("OUTER") or is_kw("INNER") then
+        what, d.outer = "outer", is_kw("OUTER")
+      elseif is_kw("UNION") or is_kw("CROSS") then
+        what, d.cross = "cross", is_kw("CROSS")
+      end
+      if not what or seen[what] then
+        p.syntax()
+      end
+      seen[what] = true
+      advance(1)
+    until not accept_op(",")
+    expect_op(")")
+    return d
+  end
+
+  ---JSON_TABLE after its "(" (gram.y json_table): its arguments (the document, the path,
+  ---PASSING's values, the DEFAULTs) and what sqljson.lua json_table takes: { names, throw,
+  ---plan, columns = { { name, type?, ... }, ... } }.
+  function P.json_table()
+    local args, s = {}, { columns = {} }
+    local names = {} -- of the columns and the paths, one namespace
+    local function named(name, t)
+      if names[name:lower()] then
+        p.fail_at(t, "ERROR", "duplicate JSON_TABLE column or path name: %s", name)
+      end
+      names[name:lower()] = true
+    end
+
+    local columns
+    -- A scan: its path, [AS name] and, from COLUMNS on, its columns, nested the scans in it.
+    local function scan()
+      local t = peek()
+      local x = { path = path_literal(), columns = {}, nested = {}, t = t }
+      if is_kw("AS") then
+        advance(1)
+        t = peek()
+        x.name = p.name()
+        named(x.name, t)
+      end
+      return x
+    end
+
+    local function column(x)
+      local t = peek()
+      if is_word("NESTED") and (is_word("PATH", 1) or peek(1).type == "string") then
+        advance(1)
+        accept_word("PATH")
+        local n = scan()
+        columns(n)
+        x.nested[#x.nested + 1] = n
+        return
+      end
+      local c = { name = p.name(true) }
+      named(c.name, t)
+      x.columns[#x.columns + 1] = c
+      if is_kw("FOR") then
+        advance(1)
+        expect_word("ORDINALITY")
+        if x.ordinality then
+          p.fail_at(t, "ERROR", "only one FOR ORDINALITY column is allowed")
+        end
+        x.ordinality, c.type = true, "INTEGER"
+        return
+      end
+      local o = { names = s.names, column = c.name }
+      c.opts, c.type = o, type_name()
+      if is_kw("EXISTS") then
+        advance(1)
+        c.exists = true
+      elseif format_json() then
+        c.query = true
+      end
+      c.path = accept_word("PATH") and path_literal() or member(c.name)
+      if not c.exists then
+        local w = peek()
+        P.wrapper(o)
+        c.query = c.query or w ~= peek() or nil
+      end
+      local query = c.query or T.affinity(c.type) == "JSON"
+      P.behaviors(args, o, c.exists and "exists" or query and "query" or "value")
+    end
+
+    function columns(x)
+      expect_word("COLUMNS")
+      expect_op("(")
+      repeat
+        column(x)
+      until not accept_op(",")
+      expect_op(")")
+    end
+
+    value_arg(args, {})
+    expect_op(",")
+    local root = scan()
+    args[2] = { kind = "literal", value = root.path }
+    P.passing(args, s)
+    columns(root)
+    -- Their order: a path's own columns, then those of the paths nested in it (PostgreSQL).
+    local function number(x)
+      for _, c in ipairs(x.columns) do
+        c.index = #s.columns + 1
+        s.columns[c.index] = c
+      end
+      for _, n in ipairs(x.nested) do
+        number(n)
+      end
+    end
+    number(root)
+
+    -- The plan: which scans are in which, and how joined.
+    local function arrange(x, spec, default)
+      if default then
+        x.outer = default.outer
+        for _, n in ipairs(x.nested) do
+          arrange(n, nil, default)
+          x.child = x.child and { left = x.child, right = n, cross = default.cross } or n
+        end
+        return x
+      end
+      if spec.name ~= x.name then
+        local want = x.name and ('the path "%s" expected'):format(x.name)
+          or "a path without a name (AS)"
+        p.fail_at(spec.t, "ERROR", "invalid JSON_TABLE plan: %s", want)
+      end
+      x.outer = spec.outer
+      local covered = {}
+      local function nest(q)
+        if q.left then
+          return { left = nest(q.left), right = nest(q.right), cross = q.cross }
+        end
+        for _, n in ipairs(x.nested) do
+          if n.name == q.name and not covered[n] then
+            covered[n] = true
+            return arrange(n, q)
+          end
+        end
+        p.fail_at(q.t, "ERROR", 'invalid JSON_TABLE plan: no nested path "%s" here', q.name)
+      end
+      x.child = spec.child and nest(spec.child) or nil
+      for _, n in ipairs(x.nested) do
+        if not covered[n] then
+          local what = n.name and ('the nested path "%s"'):format(n.name)
+            or "a nested path without a name (AS)"
+          p.fail_at(n.t, "ERROR", "invalid JSON_TABLE plan: %s is not in it", what)
+        end
+      end
+      return x
+    end
+    local default, specific = { outer = true, cross = false }, nil
+    if is_word("PLAN") then
+      advance(1)
+      if is_kw("DEFAULT") then
+        advance(1)
+        default = default_plan()
+      else
+        expect_op("(")
+        default, specific = nil, plan()
+        expect_op(")")
+      end
+    end
+    s.plan = arrange(root, specific, default)
+    if is_word("ERROR") or is_word("EMPTY") then
+      s.throw = is_word("ERROR")
+      advance(1)
+      if not s.throw then
+        accept_word("ARRAY")
+      end
+      expect_kw("ON")
+      expect_word("ERROR")
+    end
+    expect_op(")")
+    return args, s
+  end
+
   local TYPES = { VALUE = "value", OBJECT = "object", ARRAY = "array", SCALAR = "scalar" }
 
   ---left IS [NOT] JSON [type] [WITH | WITHOUT UNIQUE [KEYS]], the cursor at JSON.

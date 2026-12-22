@@ -1742,6 +1742,7 @@ function returning(name, cx)
     local check, session = require("flatql.domain").check, cx.session
     return {
       name = name,
+      base = base.base or base.name, -- the type a column of it has
       decl = base.decl,
       finish = function(v)
         v = base.finish(v)
@@ -4327,6 +4328,25 @@ local function table_function(session, f)
   return nil
 end
 
+-- JSON_TABLE's def: its columns, of the types COLUMNS gives them.
+local function json_table_def(f, cx)
+  local columns, by_name, convs = {}, {}, {}
+  for i, c in ipairs(f.json_table.columns) do
+    local conv = returning(c.type, cx)
+    convs[i] = conv
+    columns[i] = {
+      name = c.name,
+      type = conv.base or c.type,
+      affinity = conv.decl,
+      collation = conv.coll and conv.coll.name or nil,
+      xtype = conv.xtype,
+    }
+    by_name[lower(c.name)] = i
+  end
+  local d = { name = f.name, columns = {}, params = {}, convs = convs }
+  return { name = f.name, columns = columns, by_name = by_name, tvf = d }
+end
+
 -- A table-valued function's def: its columns, then its parameters as hidden columns.
 local function tvf_def(d, f)
   local columns, by_name = {}, {}
@@ -4367,6 +4387,25 @@ local FLIP = { ["="] = "=", ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<
 -- join.lua). Returns WHERE without the terms taken.
 local function table_functions(cx, subs, where)
   local scopes = cx.scopes
+  -- all(row): the rows of a function for a row of FROM; deps: the tables it reads.
+  local function rows_from(sc, deps, all, produce)
+    if next(deps) then
+      sc.lateral = { deps = deps, rows = all }
+      return
+    end
+    local none = {}
+    subs[#subs + 1] = {
+      store = sc.store,
+      get = function()
+        return all(none)
+      end,
+      plan = {
+        stream = function()
+          return produce(none)
+        end,
+      },
+    }
+  end
   local outer_join = false
   for _, sc in ipairs(scopes) do
     outer_join = outer_join or sc.left or sc.right
@@ -4385,7 +4424,29 @@ local function table_functions(cx, subs, where)
   local taken = {}
   for k, sc in ipairs(scopes) do
     local d = sc.def.tvf
-    if d then
+    if d and d.convs then
+      -- JSON_TABLE: nothing of WHERE narrows it.
+      local fs, saved = {}, cx.used
+      -- Its arguments see the tables before it only, not its own columns.
+      local before = {}
+      for m = 1, k - 1 do
+        before[m] = scopes[m]
+      end
+      cx.used, cx.scopes = {}, before
+      for i, a in ipairs(sc.from.args) do
+        fs[i] = compile(a, cx).f
+      end
+      local deps = cx.used
+      cx.used, cx.scopes = saved, scopes
+      local all = require("flatql.sqljson").json_table(sc.from.json_table, fs, d.convs)
+      rows_from(sc, deps, all, function(row)
+        local rows, i = all(row), 0
+        return function()
+          i = i + 1
+          return rows[i]
+        end
+      end)
+    elseif d then
       local f, np, nc = sc.from, #d.params, #d.columns
       -- WITH ORDINALITY: its column after the function's, before the parameters.
       local ord = sc.def.ordinality
@@ -4573,22 +4634,7 @@ local function table_functions(cx, subs, where)
         end
         return out
       end
-      if next(deps) then
-        sc.lateral = { deps = deps, rows = all }
-      else
-        local none = {}
-        subs[#subs + 1] = {
-          store = sc.store,
-          get = function()
-            return all(none)
-          end,
-          plan = {
-            stream = function()
-              return produce(none)
-            end,
-          },
-        }
-      end
+      rows_from(sc, deps, all, produce)
     end
   end
   if not next(taken) then
@@ -4799,6 +4845,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
       -- executor's SELECT, update.c updateFromSelect): never a CTE.
       schema, def, store = f.given.schema, f.given.def, f.given.store
+    elseif f.json_table then
+      def, store = json_table_def(f, cx), { idx = {}, rows = {} }
+      if f.columns then
+        def = renamed(def, f.columns, f.alias)
+      end
     elseif f.args or table_function(session, f) then
       def, store = tvf_def(table_function(session, f), f), { idx = {}, rows = {} }
       if f.columns then
