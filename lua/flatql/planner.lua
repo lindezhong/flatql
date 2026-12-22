@@ -3091,7 +3091,7 @@ end
 ---@param session table
 ---@param def table
 ---@param checks table[]? { expr, sql, name } (CREATE TABLE's); else def.checks
----@return (fun(row: table, soft: boolean?): string?)?
+---@return (fun(row: table, soft: boolean?): string?, table?)?
 function M.checks(session, def, checks)
   if not checks and def.check_fn ~= nil then
     return def.check_fn or nil
@@ -3105,19 +3105,23 @@ function M.checks(session, def, checks)
       return NULL
     end)
     cx.check = true
-    fns[i] = { f = compile(e, cx).f, name = c.name or c.sql }
+    fns[i] = { f = compile(e, cx).f, name = c.name or c.sql, item = c }
   end
-  local fn = false ---@type (fun(row: table, soft: boolean?): string?)|false
+  local fn = false ---@type (fun(row: table, soft: boolean?): string?, table?)|false
   if #fns > 0 then
-    -- soft: the name of the first that fails returned, not raised.
+    -- soft: the name of the first that fails returned, and it (of the list), not raised.
     fn = function(row, soft)
       for _, c in ipairs(fns) do
         local v = c.f(row)
         if v ~= NULL and T.truth(v) == false then
           if soft then
-            return c.name
+            return c.name, c.item
           end
-          E.raise("CONSTRAINT", "CHECK constraint failed: %s", c.name)
+          require("flatql.constraint").fail(
+            { def = def, item = c.item },
+            "CHECK constraint failed: %s",
+            c.name
+          )
         end
       end
     end

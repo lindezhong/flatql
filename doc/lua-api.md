@@ -231,3 +231,19 @@ if not ok and err.sqlstate == "23505" then print("there is a note 1") end
 The class is the standard's where it has one; the other characters, and the classes the
 standard leaves to products (`42P01`, `55000`, `58030` for a file operation, `XX000` for a
 failure inside flatql), are PostgreSQL's. A `RAISE(ABORT, ...)` of a trigger is `23000`.
+
+An error of a constraint also says which one, in fields named as PostgreSQL's error fields:
+
+| field | |
+|---|---|
+| `constraint_name` | the constraint, as `INFORMATION_SCHEMA` has it: the name written, or the one made (`notes_pkey`); a unique index's name |
+| `schema_name`, `table_name` | the database and the table; the child table of a foreign key; the view of a `WITH CHECK OPTION`, which has no `constraint_name` |
+| `column_name` | the column that was `NULL`, for a NOT NULL |
+| `datatype_name` | the domain, for a domain's constraint, which has no table |
+
+```lua
+local ok, err = db:exec("INSERT INTO notes (id) VALUES (1)")
+if not ok and err.constraint_name == "notes_pkey" then print("there is a note 1") end
+```
+
+They are absent (`nil`) when they do not apply, and from every other error, a `RAISE`'s too.

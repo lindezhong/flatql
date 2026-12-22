@@ -30,6 +30,12 @@ M.codes = {
 ---@field file string? the file (or "<sql>") the error is about
 ---@field line integer? 1-based
 ---@field col integer? 1-based
+---@field constraint_name string? a constraint's error (constraint.lua): its name
+---@field schema_name string? the database
+---@field table_name string? the table, or the view (WITH CHECK OPTION)
+---@field column_name string? a NOT NULL's column
+---@field datatype_name string? the domain of a domain's constraint
+---@field about flatql.About? what those are made from, until they are
 ---@field resolve string? a constraint's conflict algorithm when it is FAIL or ROLLBACK
 local Error = {}
 

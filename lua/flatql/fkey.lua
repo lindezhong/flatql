@@ -21,6 +21,7 @@ local M = {}
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local constraint = require("flatql.constraint")
 local index = require("flatql.index")
 
 local NULL = T.NULL
@@ -382,9 +383,23 @@ local function count(session, l)
   return session.fk_stmt or 0
 end
 
+-- The keys whose violations were counted since the transaction began, each once:
+-- M.violated finds which one failed.
+local function note(session, l)
+  local list = session.fk_counted or {}
+  session.fk_counted = list
+  local row = l.fk.row
+  if not list[row] then
+    list[row] = true
+    list[#list + 1] = l
+  end
+end
+
 local function bump(session, l, n)
   if n == 0 then
     return
+  elseif n > 0 then
+    note(session, l)
   end
   if deferred(session, l) then
     local old = session.fk_deferred or 0
@@ -548,7 +563,7 @@ function M.actions(fp, old, new)
     if action and not (new and same_key(l, old, new)) then
       if action == "restrict" then
         if not session.defer_fks and children(l, old, nil)[1] then
-          E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+          constraint.fail({ def = l.cdef, item = l.fk }, "FOREIGN KEY constraint failed")
         end
       else
         local kids = children(l, old, nil)
@@ -592,9 +607,41 @@ end
 ---@param stmt boolean
 ---@param txn boolean
 function M.check(session, stmt, txn)
-  if (stmt and (session.fk_stmt or 0) > 0) or (txn and (session.fk_deferred or 0) > 0) then
-    E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+  local now = stmt and (session.fk_stmt or 0) > 0
+  if now or (txn and (session.fk_deferred or 0) > 0) then
+    constraint.fail({ fkey = now and "immediate" or "any" }, "FOREIGN KEY constraint failed")
   end
+end
+
+---The foreign key a failed check is about, for its error (constraint.lua): the first, of
+---those whose violations were counted since the transaction began, with a row without parent.
+---@param session table
+---@param which string "immediate": not one still deferred; "any"
+---@return flatql.About?
+function M.violated(session, which)
+  for _, l in ipairs(session.fk_counted or {}) do
+    local ok, about = pcall(function()
+      local _, def, st = session.dbs:find(l.schema, l.cdef.name)
+      for _, now in ipairs(links(session, l.schema, def) or {}) do
+        if
+          now.fk.row == l.fk.row
+          and not now.err
+          and (which == "any" or not deferred(session, now))
+        then
+          local bound = bind(session, now)
+          for _, row in ipairs(st.rows) do
+            if orphan(bound, row) then
+              return { def = def, item = now.fk }
+            end
+          end
+        end
+      end
+    end)
+    if ok and about then
+      return about
+    end
+  end
+  return nil
 end
 
 ---ALTER TABLE ... ADD FOREIGN KEY: the parent and its key must be there and every row
@@ -617,7 +664,7 @@ function M.check_added(session, schema, def, fk)
       local _, _, st = session.dbs:find(schema, def.name)
       for _, row in ipairs(st.rows) do
         if orphan(bound, row) then
-          E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+          constraint.fail({ def = def, item = fk }, "FOREIGN KEY constraint failed")
         end
       end
     end

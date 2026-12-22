@@ -10,6 +10,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local planner = require("flatql.planner")
 local databases = require("flatql.databases")
+local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
@@ -205,7 +206,8 @@ end
 local function check_row(session, def, row)
   for cid, col in ipairs(def.columns) do
     if col.notnull and row[cid] == NULL then
-      E.raise("CONSTRAINT", "NOT NULL constraint failed: %s.%s", def.name, col.name)
+      local about = { def = def, column = cid }
+      constraint.fail(about, "NOT NULL constraint failed: %s.%s", def.name, col.name)
     end
   end
   local checks = planner.checks(session, def)
@@ -238,8 +240,8 @@ end
 -- A constraint failed under alg: FAIL keeps the statement's earlier rows, ROLLBACK ends
 -- the transaction (M.run reads err.resolve); ABORT, and REPLACE where it cannot replace,
 -- undo the statement.
-local function violated(alg, fmt, ...)
-  local err = E.new("CONSTRAINT", fmt:format(...))
+local function violated(alg, about, fmt, ...)
+  local err = constraint.new(about, fmt, ...)
   if alg == "fail" or alg == "rollback" then
     err.resolve = alg
   end
@@ -496,17 +498,22 @@ local function admit(w, row, old, alg, upsert)
         if a == "ignore" then
           return "ignore"
         end
-        violated(a, "NOT NULL constraint failed: %s.%s", def.name, col.name)
+        local about = { def = def, column = cid }
+        violated(a, about, "NOT NULL constraint failed: %s.%s", def.name, col.name)
       end
     end
   end
   local checks = planner.checks(session, def)
-  local failed = checks and checks(row, true)
+  local failed, check
+  if checks then
+    failed, check = checks(row, true)
+  end
   if failed then
     if alg == "ignore" then
       return "ignore"
     end
-    violated(alg or "abort", "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
+    local about = { def = def, item = check }
+    violated(alg or "abort", about, "CHECK constraint failed: %s", failed) -- REPLACE: as ABORT
   end
   local at, was
   local keys = w.keys
@@ -529,7 +536,8 @@ local function admit(w, row, old, alg, upsert)
           at = at - 1
         end
       else
-        violated(a, "UNIQUE constraint failed: %s", ix.label)
+        local about = { def = def, index = ix.name }
+        violated(a, about, "UNIQUE constraint failed: %s", ix.label)
       end
     end
   end
@@ -3569,7 +3577,7 @@ local function finish(session, keep)
     check_deferrable(session, true)
   end
   session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
-  session.constraint_modes = nil
+  session.constraint_modes, session.fk_counted = nil, nil
   local tx = session.tx
   local journal = session.journal
   session.tx, session.savepoints = nil, {}
@@ -3790,7 +3798,7 @@ function CONTROL.set_constraints(session, s)
     check_deferrable(session, false)
     if (session.fk_deferred or 0) > 0 and not session.defer_fks then
       if not s.names then
-        E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+        constraint.fail({ fkey = "any" }, "FOREIGN KEY constraint failed")
       end
       for _, f in ipairs(found) do
         local _, def = dbs:find(f.schema, f.table)
@@ -3799,7 +3807,7 @@ function CONTROL.set_constraints(session, s)
           if fk.row == f.row then
             for _, r in ipairs(fkey.check_rows(session, f.schema, { def }).rows) do
               if r[4] == #fks - i then
-                E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+                constraint.fail({ def = def, item = fk }, "FOREIGN KEY constraint failed")
               end
             end
           end
@@ -3808,6 +3816,7 @@ function CONTROL.set_constraints(session, s)
     end
   end)
   if not ok then
+    constraint.name(session, err)
     session.journal:rollback(mark)
     error(err, 0)
   end
@@ -4800,6 +4809,7 @@ function M.run(session, s, param, cache)
   if control then
     local ok, res = pcall(control, session, s)
     if not ok then
+      constraint.name(session, res)
       error(located(res, s), 0)
     end
     return { changes = 0 }
@@ -4875,9 +4885,13 @@ function M.run(session, s, param, cache)
     end
   end
   session.top_writer = nil
+  if not ok then
+    constraint.name(session, res)
+  end
   if not keep then
     journal:rollback(mark)
     if autocommit then
+      session.fk_counted = nil
       med.aborted(session)
       dbs:finish()
     elseif E.is(res) and res.resolve == "rollback" and not in_lua_transaction(session) then
@@ -4887,7 +4901,7 @@ function M.run(session, s, param, cache)
   end
   if autocommit then
     dbs:finish()
-    session.fk_deferred, session.uq_pending = nil, nil
+    session.fk_deferred, session.fk_counted, session.uq_pending = nil, nil, nil
     if k ~= "pragma" then
       session.defer_fks = nil -- until a transaction ends (vdbeaux.c sqlite3VdbeHalt)
     end
@@ -4927,11 +4941,14 @@ function M.commit(session, mark)
     ok, err = pcall(session.dbs.commit, session.dbs)
   end
   if not ok then
+    constraint.name(session, err)
+    session.fk_counted = nil
     session.journal:rollback(mark)
     med.aborted(session)
     pcall(session.dbs.invalidate, session.dbs)
     error(err, 0)
   end
+  session.fk_counted = nil
   med.committed(session)
 end
 

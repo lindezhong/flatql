@@ -10,6 +10,7 @@
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local constraint = require("flatql.constraint")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
 local storage = require("flatql.storage")
@@ -1134,9 +1135,12 @@ local function add_column(session, s)
     if checks or notnull then
       for _, row in ipairs(nst.rows) do
         if notnull and row[cid + 1] == NULL then
-          E.raise("CONSTRAINT", "NOT NULL constraint failed")
-        elseif checks and checks(row, true) then
-          E.raise("CONSTRAINT", "CHECK constraint failed")
+          constraint.fail({ def = ndef, column = cid + 1 }, "NOT NULL constraint failed")
+        elseif checks then
+          local bad, check = checks(row, true)
+          if bad then
+            constraint.fail({ def = ndef, item = check }, "CHECK constraint failed")
+          end
         end
       end
     end
@@ -1347,8 +1351,8 @@ local function add_key(session, s)
     for _, row in ipairs(st and st.rows or {}) do
       for _, cid in ipairs(cids) do
         if row[cid] == NULL then
-          E.raise(
-            "CONSTRAINT",
+          constraint.fail(
+            { def = def, column = cid, name = k.name, adding = { cids = cids, suffix = "pkey" } },
             "NOT NULL constraint failed: %s.%s",
             def.name,
             def.columns[cid].name
@@ -1400,7 +1404,8 @@ local function add_check(session, s)
   if check and st then
     for _, row in ipairs(st.rows) do
       if check(row, true) then
-        E.raise("CONSTRAINT", "constraint failed")
+        local adding = { cids = catalog.columns_named(def, k.sql), suffix = "check" }
+        constraint.fail({ def = def, name = k.name, adding = adding }, "constraint failed")
       end
     end
   end
@@ -1530,7 +1535,8 @@ local function not_null(session, s)
   if set and st then
     for _, row in ipairs(st.rows) do
       if row[cid] == NULL then
-        E.raise("CONSTRAINT", "constraint failed")
+        local adding = { cids = { cid }, suffix = "not_null" }
+        constraint.fail({ def = def, column = cid, adding = adding }, "constraint failed")
       end
     end
   end

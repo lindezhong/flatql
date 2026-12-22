@@ -390,7 +390,7 @@ function M.rewrite(session, s, param, schema, vdef)
   if k ~= "delete" then
     local checks = {}
     if info.sel.where and (info.check or s.check_cascaded) then
-      checks[1] = { view = vdef.name, expr = view_side(info, info.sel.where) }
+      checks[1] = { view = vdef, expr = view_side(info, info.sel.where) }
     end
     for _, c in ipairs(s.view_checks or {}) do
       checks[#checks + 1] = { view = c.view, expr = user_side(c.expr) }
@@ -422,7 +422,8 @@ function M.checker(session, s, def, schema)
     for _, c in ipairs(fns) do
       local v = c.f(row)
       if v == T.NULL or not T.truth(v) then
-        E.raise("CONSTRAINT", 'new row violates check option for view "%s"', c.view)
+        local fmt = 'new row violates check option for view "%s"'
+        require("flatql.constraint").fail({ def = c.view }, fmt, c.view.name)
       end
     end
   end

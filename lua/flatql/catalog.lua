@@ -425,7 +425,7 @@ function Catalog:domain(schema, typename)
     for _, c in ipairs(self.rows.domain_constraints) do
       if c[1] == lv[1] and lower(tostring(c[2])) == ln then
         if c[4] == "n" then
-          info.notnull = true
+          info.notnull, info.notnull_name = true, tostring(c[3])
         else
           list[#list + 1] = { name = tostring(c[3]), sql = tostring(c[5]) }
         end
@@ -1846,6 +1846,38 @@ end
 
 M.columns_named = columns_named
 
+-- The name PostgreSQL makes for a constraint of a table's columns: none of taken.
+local function made_name(def, cids, suffix, taken)
+  local parts = { def.name }
+  for _, cid in ipairs(suffix == "pkey" and {} or cids) do
+    if suffix == "check" and #cids > 1 then
+      break -- of several columns: the table's
+    end
+    parts[#parts + 1] = def.columns[cid].name
+  end
+  parts[#parts + 1] = suffix
+  local base = table.concat(parts, "_")
+  local name, n = base, 0
+  while taken[lower(name)] do
+    n = n + 1
+    name = base .. n
+  end
+  return name
+end
+
+---The name a constraint added to a table without one would have (constraints_of).
+---@param def table
+---@param cids integer[] its columns
+---@param suffix string "check", "not_null"...
+---@return string
+function M.made_name(def, cids, suffix)
+  local taken = {}
+  for _, c in ipairs(M.constraints_of(def)) do
+    taken[lower(c.name)] = true
+  end
+  return made_name(def, cids, suffix, taken)
+end
+
 ---A table's constraints, each with a name: its CONSTRAINT name, else one made as
 ---PostgreSQL makes it (ChooseConstraintName, ChooseIndexName: t_pkey, t_b_key, t_c_check,
 ---t_x_fkey, t_b_not_null, with a number when the table has the name), computed from the
@@ -1873,22 +1905,8 @@ function M.constraints_of(def)
     if written then
       c.name = written
     else
-      local parts = { def.name }
-      for _, cid in ipairs(suffix == "pkey" and {} or c.cids) do
-        if suffix == "check" and #c.cids > 1 then
-          break -- of several columns: the table's
-        end
-        parts[#parts + 1] = def.columns[cid].name
-      end
-      parts[#parts + 1] = suffix
-      local base = table.concat(parts, "_")
-      local name, n = base, 0
-      while taken[lower(name)] do
-        n = n + 1
-        name = base .. n
-      end
-      taken[lower(name)] = true
-      c.name, c.made = name, true
+      c.name, c.made = made_name(def, c.cids, suffix, taken), true
+      taken[lower(c.name)] = true
     end
     out[#out + 1] = c
   end

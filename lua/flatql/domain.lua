@@ -10,6 +10,7 @@
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local constraint = require("flatql.constraint")
 local declare = require("flatql.declare")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
@@ -298,7 +299,8 @@ end
 ---@param v any
 function M.check(session, dom, v)
   if v == NULL and dom.notnull then
-    E.raise("CONSTRAINT", "domain %s does not allow null values", dom.name)
+    local about = { domain = dom, name = dom.notnull_name }
+    constraint.fail(about, "domain %s does not allow null values", dom.name)
   end
   if dom.checks[1] then
     local fn = dom.check_fn
@@ -308,7 +310,8 @@ function M.check(session, dom, v)
     end
     local bad = fn(v)
     if bad then
-      E.raise("CONSTRAINT", 'value for domain %s violates check constraint "%s"', dom.name, bad)
+      local about = { domain = dom, name = bad }
+      constraint.fail(about, 'value for domain %s violates check constraint "%s"', dom.name, bad)
     end
   end
 end
@@ -534,8 +537,8 @@ local function validate(session, x, c)
     for _, row in ipairs(t.st and t.st.rows or {}) do
       for _, cid in ipairs(t.cids) do
         if test(row[cid]) then
-          E.raise(
-            "CONSTRAINT",
+          constraint.fail(
+            { def = t.def, column = cid, name = c.name },
             c.kind == "n" and 'column "%s" of table "%s" contains null values'
               or 'column "%s" of table "%s" contains values that violate the new constraint',
             t.def.columns[cid].name,

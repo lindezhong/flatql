@@ -447,6 +447,12 @@ local function take(st, ix, row)
   ix.type.delete(ctx, ix.data, row)
 end
 
+-- Two rows of a store with one key of a UNIQUE index.
+local function duplicate(st, ix)
+  local about = { def = st.def, index = ix.name }
+  require("flatql.constraint").fail(about, "UNIQUE constraint failed: %s", ix.label)
+end
+
 ---Check that a row fits every UNIQUE index of a store (raises CONSTRAINT), then add it to
 ---every index. A row of an UPDATE takes the old row's number first (carry).
 ---@param st table
@@ -457,7 +463,7 @@ function M.add(st, row)
     if ix.map then
       local k = M.key(ix, row)
       if k ~= nil and ix.map[k] ~= nil then
-        E.raise("CONSTRAINT", "UNIQUE constraint failed: %s", ix.label)
+        duplicate(st, ix)
       end
       keys[i] = k
     end
@@ -506,7 +512,7 @@ function M.check_unique(st, ix)
     local k = M.key(ix, row)
     if k ~= nil then
       if seen[k] then
-        E.raise("CONSTRAINT", "UNIQUE constraint failed: %s", ix.label)
+        duplicate(st, ix)
       end
       seen[k] = true
     end
@@ -521,7 +527,7 @@ local function fill(st, ix)
       local k = M.key(ix, row)
       if k ~= nil then
         if map[k] ~= nil then
-          E.raise("CONSTRAINT", "UNIQUE constraint failed: %s", ix.label)
+          duplicate(st, ix)
         end
         map[k] = row
       end

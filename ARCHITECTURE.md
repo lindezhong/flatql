@@ -508,6 +508,11 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   (the executor's `delete_rows` and `update_values`, a level deeper by `trigger.nest`,
   so triggers and further keys follow); RESTRICT fails at once. `DROP TABLE` of a parent
   runs `delete_rows` over its rows first.
+- Which constraint an error is about (`constraint.lua`): what raises it leaves what it
+  knows in the error's `about` (the definition, the CHECK or the index), and `executor.run`
+  makes the names (`catalog.constraints_of`) only when the statement fails, before its
+  changes are undone. A foreign key is only counted, so `session.fk_counted` keeps the keys
+  whose count rose in the transaction, and `fkey.violated` finds the one with an orphan row.
 - `delete_rows` goes one row at a time, but a row of a table without triggers (and
   without RETURNING's subqueries) leaves only the indexes at once: it waits in `st.dead`
   (`databases.mark_dead`), its store in the statement's `session.pending`, and the first
@@ -1292,7 +1297,7 @@ no path                                           → its tables unavailable
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |
-| an error (`flatql.Error`: code, message, sqlstate, file, line) | `init.lua` | every error a caller sees |
+| an error (`flatql.Error`: code, message, sqlstate, file, line; of a constraint its names) | `init.lua` | every error a caller sees |
 
 ## Conventions
 
@@ -1477,6 +1482,7 @@ lua/flatql/
   cursor.lua          cursors: DECLARE, FETCH, MOVE, CLOSE, WHERE CURRENT OF (0.13.0)
   flagging.lua        F812 flagging: warnings for non-standard SQL (0.13.0)
   sqlstate.lua        an error's SQLSTATE, by its code and message (0.13.0)
+  constraint.lua      which constraint an error is about: its names (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)
