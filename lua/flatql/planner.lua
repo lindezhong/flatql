@@ -1252,6 +1252,7 @@ local function window_call(e, cx, lname, n)
   if not W or cx.in_agg or cx.in_window or cx.clause ~= "result" and cx.clause ~= "order" then
     E.raise("ERROR", "misuse of window function %s()", e.name)
   end
+  M.positional(e)
   if builtin and not builtin.nargs[n] then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
   end
@@ -1509,6 +1510,7 @@ local function call(e, cx)
     kind, d = "scalar", require("flatql.stdfunctions")[e.std] -- SUBSTRING(s FROM a FOR b)
   else
     kind, d = cx.realm:find_function(e.name, n)
+    M.positional(e)
   end
   if e.star and lower(e.name) ~= "count" then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
@@ -2507,6 +2509,14 @@ function compile(e, cx)
 end
 M.compile = compile
 
+---A built-in function's arguments have no names (name => value: a routine's, T524).
+---@param e table a call
+function M.positional(e)
+  if e.arg_names then
+    E.raise("ERROR", "%s() takes no named arguments", e.name)
+  end
+end
+
 ---An aggregate call in an expression (outside nested aggregates' arguments), or nil.
 ---@param e table
 ---@param rlm table the realm
@@ -2534,6 +2544,7 @@ local function has_agg(e, rlm, cx)
     else
       local ok, kind = pcall(rlm.find_function, rlm, e.name, n)
       if ok and kind == "aggregate" then
+        M.positional(e)
         if not (cx and agg_home(e, cx)) then
           return e
         end

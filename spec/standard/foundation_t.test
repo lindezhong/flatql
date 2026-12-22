@@ -1156,10 +1156,32 @@ create table t (a int, b int)
 statement ok
 create procedure p (x int, y int) begin atomic insert into t values (x, y); end
 
-# no named arguments (=>)
-xfail flatql
 statement ok
 call p(y => 2, x => 3)
+
+statement ok
+call p(4, y => 5)
+
+query
+select a, b from t order by a
+----
+3,2
+4,5
+
+statement error
+call p(x => 1, 2)
+----
+42601
+
+statement error
+call p(1, x => 2)
+----
+42883
+
+statement error
+call p(x => 1, z => 2)
+----
+42883
 
 feature T522
 statement ok
@@ -1181,17 +1203,66 @@ select a, b from t order by a
 2,3
 
 feature T523
-# no INOUT parameters
-xfail flatql
 statement ok
 create procedure p (inout x int default 1) begin atomic select x + 1; end
+
+query
+call p()
+----
+2
+
+query
+call p(5)
+----
+6
+
+query
+call p(x => 6)
+----
+7
+
+statement ok
+create procedure q (in a int, out b int, inout c int default 3) begin atomic select a * 2, a + c; end
+
+query
+call q(1, null)
+----
+2,4
+
+query
+call q(c => 10, b => null, a => 1)
+----
+2,11
+
+statement error
+call q(1)
+----
+42883
+
+statement error
+create procedure r (out x int default 1) begin atomic select 1; end
+----
+42P13
 
 feature T524
 statement ok
 create function f (x int, y int) returns int return x - y
 
-# no named arguments (=>)
-xfail flatql
+query
+select f(5, y => 2), f(x => 1, y => 1)
+----
+3,0
+
+statement error
+select f(x => 1, 2)
+----
+42601
+
+statement error
+select f(5, x => 2)
+----
+42883
+
 query
 select f(y => 1, x => 5)
 ----

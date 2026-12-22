@@ -44,7 +44,7 @@
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
 --     atomic?, text_body?, routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
---   { kind = "call", schema?, name, args }
+--   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
 --     for_update?, read_only? }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
@@ -483,6 +483,31 @@ function M.parse(sql, file)
     return list
   end
 
+  -- The arguments of a routine's call: expr, ..., then the named ones (the standard's
+  -- T521, T524), name => expr, ...; and their names, { [place] = name }, or nil.
+  local function arguments()
+    local list, names, seen = {}, nil, {}
+    if is_op(")") then
+      return list, nil
+    end
+    repeat
+      local t, eq = peek(), peek(1)
+      if is_name() and is_op("=", 1) and is_op(">", 2) and peek(2).pos == eq.pos + 1 then
+        local n = name(true)
+        if seen[n:lower()] then
+          fail_at(t, "ERROR", 'argument name "%s" used more than once', n) -- parse_func.c
+        end
+        i = i + 2
+        seen[n:lower()], names = true, names or {}
+        names[#list + 1] = n
+      elseif names then
+        fail_at(t, "ERROR", "positional argument cannot follow named argument")
+      end
+      list[#list + 1] = parse_expr()
+    until not accept_op(",")
+    return list, names
+  end
+
   -- The standard's <drop behavior>: CASCADE (true) or RESTRICT, the default (nil).
   local function drop_behavior()
     if accept_kw("CASCADE") then
@@ -719,7 +744,7 @@ function M.parse(sql, file)
       else
         accept_kw("ALL")
       end
-      node.args = expr_list(")")
+      node.args, node.arg_names = arguments()
       if fname:lower() == "listagg" and is_kw("ON") and is_word("OVERFLOW", 1) then
         -- LISTAGG's ON OVERFLOW ERROR (T625): no length limit to overflow.
         local o = peek()
@@ -3968,8 +3993,9 @@ function M.parse(sql, file)
           return text_of(list, k)
         end
 
-        -- $n in a body: the routine's nth parameter (routine_param, read per call).
-        local function own_params(node, nparams, t, seen)
+        -- $n in a body: the routine's nth parameter (routine_param, read per call) but its
+        -- OUT ones, which have no value to read (as in PostgreSQL): inputs, their places.
+        local function own_params(node, inputs, t, seen)
           if type(node) ~= "table" or seen[node] then
             return
           end
@@ -3978,21 +4004,22 @@ function M.parse(sql, file)
             local n = tonumber(tostring(node.name):match("^%$(%d+)$"))
             if not n then
               fail_at(t, "ERROR", "a routine's body takes no parameter %s", node.name)
-            elseif n < 1 or n > nparams then
+            elseif not inputs[n] then
               fail_at(t, "ERROR", "there is no parameter $%d", n) -- parse_param.c
             end
-            node.kind, node.n, node.name, node.index = "routine_param", n, nil, nil
+            node.kind, node.n = "routine_param", inputs[n]
+            node.name, node.index = nil, nil
             return
           end
           for _, v in pairs(node) do
-            own_params(v, nparams, t, seen)
+            own_params(v, inputs, t, seen)
           end
         end
 
-        -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN] [name] type [DEFAULT expr],
-        -- ...]) [RETURNS type] [characteristic ...] body (the standard's <SQL-invoked
-        -- routine>, PostgreSQL's CREATE FUNCTION). The body: RETURN expr, BEGIN ATOMIC
-        -- statement; ... END, or AS 'text' (PostgreSQL's).
+        -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN | OUT | INOUT] [name] type
+        -- [DEFAULT expr], ...]) [RETURNS type] [characteristic ...] body (the standard's
+        -- <SQL-invoked routine>, PostgreSQL's CREATE FUNCTION). The body: RETURN expr,
+        -- BEGIN ATOMIC statement; ... END, or AS 'text' (PostgreSQL's).
         local function create(start)
           expect_kw("CREATE")
           local s = { kind = "create_routine", params = {} }
@@ -4014,15 +4041,25 @@ function M.parse(sql, file)
           if not is_op(")") then
             repeat
               local u = peek()
-              if is_word("OUT") or is_word("INOUT") or is_word("VARIADIC") then
-                unsupported(u, u.value:upper() .. " parameters")
+              if is_word("VARIADIC") then
+                unsupported(u, "VARIADIC parameters")
               end
-              accept_kw("IN")
+              local mode -- out, inout: a procedure's (the standard's); nil: IN
+              if accept_word("OUT") then
+                mode = "out"
+              elseif accept_word("INOUT") then
+                mode = "inout"
+              elseif accept_kw("IN") and accept_word("OUT") then
+                mode = "inout" -- PostgreSQL's IN OUT
+              end
+              if mode and s.routine == "function" then
+                unsupported(u, "a function's " .. mode:upper() .. " parameter")
+              end
               local list = type_toks(function(t)
                 return (t.type == "op" and t.value == "=")
                   or (t.type == "keyword" and t.value == "DEFAULT")
               end)
-              local p = {}
+              local p = { mode = mode }
               if
                 #list > 1
                 and list[2].type ~= "op"
@@ -4037,7 +4074,15 @@ function M.parse(sql, file)
               else
                 p.type = type_of(list, 1)
               end
-              if accept_kw("DEFAULT") or accept_op("=") then
+              if mode == "out" and seen_default then
+                fail_at(
+                  u,
+                  "ERROR",
+                  "procedure OUT parameters cannot appear after one with a default value"
+                )
+              elseif mode == "out" and (is_kw("DEFAULT") or is_op("=")) then
+                fail_at(u, "ERROR", "only input parameters can have default values")
+              elseif accept_kw("DEFAULT") or accept_op("=") then
                 local d0 = peek()
                 p.default = parse_expr()
                 p.default_sql = sql:sub(d0.pos, toks[i - 1].stop)
@@ -4186,10 +4231,16 @@ function M.parse(sql, file)
           else
             fail_at(peek(), "ERROR", "no function body specified") -- functioncmds.c
           end
-          own_params(s.body, #s.params, body_at, {})
+          local inputs = {}
+          for k, p in ipairs(s.params) do
+            if p.mode ~= "out" then
+              inputs[#inputs + 1] = k
+            end
+          end
+          own_params(s.body, inputs, body_at, {})
           for _, p in ipairs(s.params) do
             if p.default then
-              own_params(p.default, 0, body_at, {})
+              own_params(p.default, {}, body_at, {})
             end
           end
           nvar, varnames = nv, saved
@@ -5563,12 +5614,12 @@ function M.parse(sql, file)
       end
       return { kind = "close_cursor", name = name():lower() }
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
-      -- CALL name ([expr, ...]) (the standard's <call statement>, T321-04)
+      -- CALL name ([[name =>] expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
       local s = { kind = "call", line = t.line, col = t.col }
       s.schema, s.name = qualified()
       expect_op("(")
-      s.args = expr_list(")")
+      s.args, s.arg_names = arguments()
       expect_op(")")
       return s
     elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
@@ -5794,6 +5845,16 @@ local function dump_list(list)
   return table.concat(out, " ")
 end
 
+-- A call's arguments, the named ones with their names.
+local function dump_args(e)
+  local out = {}
+  for n, a in ipairs(e.args) do
+    local name = e.arg_names and e.arg_names[n]
+    out[n] = (name and (name .. "=>") or "") .. dump_expr(a)
+  end
+  return table.concat(out, " ")
+end
+
 -- A window as (window [base] (partition ...) (order-by ...) (rows|range|groups start end
 -- [exclude])).
 local function dump_window(w)
@@ -5905,7 +5966,7 @@ function dump_expr(e)
   elseif k == "collate" then
     return ("(collate %s %s)"):format(dump_expr(e.expr), e.collation)
   elseif k == "call" then
-    local args = e.star and "*" or dump_list(e.args)
+    local args = e.star and "*" or dump_args(e)
     local order = ""
     for _, o in ipairs(e.order_by or {}) do
       order = order .. " (order-by " .. dump_expr(o.expr) .. (o.desc and " desc" or "") .. ")"
@@ -6670,7 +6731,8 @@ function M.dump(s)
   elseif k == "create_routine" then
     local ps = {}
     for j, p in ipairs(s.params) do
-      ps[j] = (p.name and (p.name .. " ") or "")
+      ps[j] = (p.mode and (p.mode .. " ") or "")
+        .. (p.name and (p.name .. " ") or "")
         .. p.type
         .. (p.default and (" default " .. dump_expr(p.default)) or "")
     end
@@ -6689,11 +6751,7 @@ function M.dump(s)
       end
     end
   elseif k == "call" then
-    local as = {}
-    for j, a in ipairs(s.args) do
-      as[j] = dump_expr(a)
-    end
-    lines[1] = ("(call %s %s"):format(q(s.schema, s.name), table.concat(as, " "))
+    lines[1] = ("(call %s %s"):format(q(s.schema, s.name), dump_args(s))
   elseif k == "drop_routine" then
     local ns = {}
     for j, x in ipairs(s.names) do

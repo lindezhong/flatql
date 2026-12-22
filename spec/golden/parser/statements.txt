@@ -301,6 +301,12 @@
 -- ALTER FOREIGN TABLE IF EXISTS t OPTIONS (ADD x 'y', DROP z); ALTER FOREIGN TABLE t ALTER COLUMN a OPTIONS (SET column_name 'b')
 (alter-table foreign if-exists t options (options (add x 'y') (drop z)))
 (alter-table foreign t column_options a (options (set column_name 'b')))
+-- CREATE PROCEDURE p (a int, OUT b text, INOUT int DEFAULT 1) BEGIN ATOMIC SELECT a, $2; END; CALL p(1, c => 2, b => NULL); SELECT f(1, x => 2)
+(create-procedure p (a int, out b text, inout int default 1)
+  (select (column (col a)) (column $3)))
+(call p 1 c=>2 b=>NULL)
+(select
+  (column (f 1 x=>2)))
 -- CREATE TABLE t (a UNIQUE NULLS NOT DISTINCT, b UNIQUE NULLS DISTINCT, UNIQUE NULLS NOT DISTINCT (a, b)); CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT WHERE a > 0; ALTER TABLE t ADD UNIQUE NULLS NOT DISTINCT (a); SELECT UNIQUE NULLS NOT DISTINCT (SELECT 1)
 (create-table t
   (column a unique)

@@ -506,10 +506,10 @@ T495	Combined data change and retrieval	no	no FINAL TABLE or NEW TABLE (RETURNIN
 T501	Enhanced EXISTS predicate	yes	
 T502	Period predicates	no	no periods
 T511	Transaction counts	no	no transaction counts
-T521	Named arguments in CALL statement	no	no named arguments (=>)
+T521	Named arguments in CALL statement	yes	
 T522	Default values for IN parameters of SQL-invoked procedures	yes	
-T523	Default values for INOUT parameters of SQL-invoked procedures	no	no INOUT parameters
-T524	Named arguments in routine invocations other than a CALL statement	no	no named arguments (=>)
+T523	Default values for INOUT parameters of SQL-invoked procedures	yes	
+T524	Named arguments in routine invocations other than a CALL statement	yes	
 T525	Default values for parameters of SQL-invoked functions	yes	
 T551	Optional key words for default syntax	yes	
 T561	Holdable locators	host	locators

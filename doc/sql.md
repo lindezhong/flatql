@@ -1767,8 +1767,8 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   is the result; or `AS 'text'`, PostgreSQL's string, its queries the same. A function
   does not write: `INSERT`, `UPDATE`, `DELETE` or `MERGE` in its body is `UNSUPPORTED`.
   The body is checked when made: its tables and columns must be there.
-- **Parameters**: `name type`, or a type alone; `IN` may come first (`OUT`, `INOUT` and
-  `VARIADIC` are `UNSUPPORTED`). The body names them by name, `fn.name`
+- **Parameters**: `name type`, or a type alone; `IN` may come first (`OUT` and `INOUT` are
+  a procedure's, below; `VARIADIC` is `UNSUPPORTED`). The body names them by name, `fn.name`
   (`T325`), or `$1`, `$2`, ...; a column of the body's queries wins over a parameter of
   its name. A parameter with `DEFAULT expr` may be left out of a call, and those after it
   must have one too.
@@ -1782,6 +1782,11 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   deterministic unless said, as the standard has it); `CONTAINS SQL`, `READS SQL DATA`,
   `MODIFIES SQL DATA`, `NO SQL`; `RETURNS NULL ON NULL INPUT` (or `STRICT`: NULL without
   running the body when an argument is NULL) or `CALLED ON NULL INPUT`; `SPECIFIC name`.
+- **Named arguments** (the standard's T521, T524): `tax(rate => 0.1, amount => 50)`, in
+  any order, after those given by place: `tax(50, rate => 0.1)`. A parameter not given
+  takes its default (`function tax needs a value for its parameter "amount"` without one).
+  A built-in function takes none (`abs() takes no named arguments`); PostgreSQL's old `:=`
+  is not taken.
 - **A call** converts each argument to its parameter's type and the result to `RETURNS`'s
   as `CAST` does (domains too). It may call itself, to 1000 calls deep (`stack depth
   limit exceeded`). A function not `DETERMINISTIC` is refused in an index's expressions,
@@ -1822,7 +1827,23 @@ CALL close_order(7);
 - A function is not called with `CALL` (`f is not a procedure: call it in an
   expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
   `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.
-- `OUT` and `INOUT` parameters, and so `CALL`'s result row, are `UNSUPPORTED`.
+- `CALL` takes [named arguments](#functions) too: `CALL close_order(note => 'paid',
+  order_id => 7)`.
+- With `OUT` or `INOUT` parameters a `CALL` gives a row, as a query does: their values, in
+  their order, are the first row of the body's last statement, a query or a write with
+  `RETURNING` (PostgreSQL's rule; there is no `SET` of a parameter), each converted to its
+  parameter's type. The body reads an `INOUT` one, not an `OUT` one, which `$n` does not
+  count. The argument of an `OUT` parameter is needed but only holds its place: `NULL`
+  does. An `INOUT` one may have a `DEFAULT`. A `CALL` within a procedure drops the row.
+
+```sql
+CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real DEFAULT 0)
+  BEGIN ATOMIC
+    INSERT INTO orders (customer_id, amount) VALUES (cust, total)
+      RETURNING id, amount;
+  END;
+CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
+```
 
 ### Cursors
 

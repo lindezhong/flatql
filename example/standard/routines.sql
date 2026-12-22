@@ -1,0 +1,34 @@
+-- Functions and procedures (CREATE FUNCTION, CREATE PROCEDURE), their arguments by name.
+
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, total REAL);
+
+CREATE FUNCTION with_tax (amount REAL, rate REAL DEFAULT 0.2) RETURNS REAL
+  DETERMINISTIC RETURN amount * (1 + rate);
+
+-- name => value, in any order; what is left out takes its default.
+SELECT with_tax(100) AS usual, with_tax(rate => 0.5, amount => 100) AS high;
+-- usual | high
+-- 120.0 | 150.0
+
+-- A procedure writes; its OUT and INOUT parameters are the row its CALL gives.
+CREATE PROCEDURE add_order (who TEXT, OUT order_id INTEGER, INOUT amount REAL DEFAULT 10)
+  BEGIN ATOMIC
+    INSERT INTO orders (customer, total) VALUES (who, with_tax(amount))
+      RETURNING id, total;
+  END;
+
+CALL add_order('ana', NULL);
+-- order_id | amount
+-- 1        | 12.0
+
+CALL add_order(amount => 50, who => 'ben', order_id => NULL);
+-- order_id | amount
+-- 2        | 60.0
+
+CALL add_order('cho');
+-- error: wrong number of arguments to procedure add_order()
+
+SELECT * FROM orders;
+-- id | customer | total
+-- 1  | ana      | 12.0
+-- 2  | ben      | 60.0

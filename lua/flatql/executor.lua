@@ -4642,11 +4642,9 @@ function dispatch(session, s, param, cache, autocommit)
     local null = function()
       return T.NULL
     end
-    return {
-      changes = require("flatql.routine").run(session, s, param, function(st)
-        dispatch(session, st, null, nil, autocommit)
-      end),
-    }
+    return require("flatql.routine").run(session, s, param, function(st)
+      return dispatch(session, st, null, nil, autocommit)
+    end)
   elseif k == "create_schema" then
     return { changes = run_create_schema(session, s, param, autocommit) }
   elseif k == "drop_schema" then

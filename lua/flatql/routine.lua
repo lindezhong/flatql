@@ -71,6 +71,9 @@ local function params_json(params)
     if p.name then
       f[#f + 1] = '"name": ' .. json.quote(p.name)
     end
+    if p.mode then
+      f[#f + 1] = '"mode": ' .. json.quote(p.mode)
+    end
     f[#f + 1] = '"type": ' .. json.quote(p.type)
     if p.default_sql then
       f[#f + 1] = '"default": ' .. json.quote(p.default_sql)
@@ -85,7 +88,17 @@ end
 local IN_PROCEDURE =
   { insert = true, update = true, delete = true, merge = true, select = true, call = true }
 
--- What a function's body may have: queries and RETURN, the last giving the result.
+-- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
+local function outputs(params)
+  local n = 0
+  for _, p in ipairs(params) do
+    n = n + (p.mode and 1 or 0)
+  end
+  return n
+end
+
+-- What a function's body may have: queries and RETURN, the last giving the result. A
+-- procedure's last statement gives its OUT and INOUT parameters' values (PostgreSQL's).
 local function check_body(s)
   local body = s.body
   if s.routine == "procedure" then
@@ -93,6 +106,16 @@ local function check_body(s)
       if not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", st.kind:gsub("_", " "):upper())
       end
+    end
+    local last = body[#body]
+    if
+      outputs(s.params) > 0
+      and not (last and (last.kind == "select" or last.kind ~= "call" and last.returning))
+    then
+      E.raise(
+        "ERROR",
+        "a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values"
+      )
     end
     if s.null_call == false then
       E.raise("ERROR", "invalid attribute in procedure definition: RETURNS NULL ON NULL INPUT")
@@ -264,7 +287,7 @@ function entry_of(session, r)
   entries[row] = entry
   local names = {}
   for k, p in ipairs(s.params) do
-    if p.name then
+    if p.name and p.mode ~= "out" then -- (an OUT one has no value to read)
       names[lower(p.name)] = k
     end
   end
@@ -327,6 +350,49 @@ function entry_of(session, r)
   return entry
 end
 
+-- A call's arguments by the parameters they are for: { [parameter] = expression }, those
+-- left out their defaults' (nil). The first are by place, then those named (name => value,
+-- the standard's T521 and T524).
+local function matched(entry, e)
+  local params, names = entry.params, e.arg_names
+  local n, what = #e.args, entry.procedure and "procedure" or "function"
+  if not names then
+    if n < entry.nreq or n > #params then
+      E.raise("ERROR", "wrong number of arguments to %s %s()", what, e.name)
+    end
+    return e.args
+  end
+  local args = {}
+  for k, a in ipairs(e.args) do
+    local at = names[k] and 0 or k
+    for j, p in ipairs(params) do
+      if names[k] and p.name and lower(p.name) == lower(names[k]) then
+        at = j
+      end
+    end
+    if at == 0 then
+      E.raise("ERROR", '%s %s has no parameter "%s"', what, e.name, names[k])
+    elseif at > #params then
+      E.raise("ERROR", "wrong number of arguments to %s %s()", what, e.name)
+    elseif args[at] then
+      E.raise("ERROR", 'parameter "%s" of %s %s is given twice', names[k], what, e.name)
+    end
+    args[at] = a
+  end
+  for k, p in ipairs(params) do
+    if not args[k] and not p.default then
+      E.raise(
+        "ERROR",
+        "%s %s needs a value for its parameter %s",
+        what,
+        e.name,
+        p.name and ('"' .. p.name .. '"') or ("$" .. k)
+      )
+    end
+  end
+  return args
+end
+
 ---A call of a function in an expression (planner call): its arguments compiled in cx,
 ---converted to the parameters' types; missing ones their defaults; its result converted
 ---to the type it returns.
@@ -344,18 +410,15 @@ function M.call(e, cx, r, compile)
   elseif e.star or e.distinct or e.filter or e.order_by or e.over then
     E.raise("ERROR", "%s is not an aggregate or window function", name)
   end
-  local n, params = #e.args, entry.params
-  if n < entry.nreq or n > #params then
-    E.raise("ERROR", "wrong number of arguments to function %s()", name)
-  end
+  local args, params = matched(entry, e), entry.params
   if cx.index_in and not entry.deterministic then
     E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
   end
   local planner = require("flatql.planner")
   local fs = {}
   for k, p in ipairs(params) do
-    if k <= n then
-      fs[k] = compile({ kind = "cast", expr = e.args[k], type = p.type }, cx).f
+    if args[k] then
+      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type }, cx).f
     else
       local dcx = planner.context(session, nil, function()
         return NULL
@@ -393,13 +456,49 @@ function M.call(e, cx, r, compile)
   }
 end
 
+-- The row a CALL gives: the OUT and INOUT parameters' values, the first row of the body's
+-- last statement (res), each converted to its parameter's type.
+local function output_row(session, s, params, res)
+  local names, row = {}, {}
+  local got = res and res.names or {}
+  local rows = res and res.rows or {}
+  local want = outputs(params)
+  if #got ~= want then
+    E.raise(
+      "ERROR",
+      "procedure %s gives %d values for its %d OUT and INOUT parameters",
+      s.name,
+      #got,
+      want
+    )
+  end
+  local first = rows[1]
+  if not first then
+    E.raise("ERROR", "procedure %s gives no row for its OUT and INOUT parameters", s.name)
+  end
+  local planner = require("flatql.planner")
+  local cx = planner.context(session, nil, function()
+    return NULL
+  end)
+  for _, p in ipairs(params) do
+    if p.mode then
+      local n = #names + 1
+      names[n] = p.name or ("column" .. n)
+      local value = { kind = "literal", value = first[n] }
+      row[n] = planner.compile({ kind = "cast", expr = value, type = p.type }, cx).f(nil)
+    end
+  end
+  return { changes = 0, names = names, rows = { row } }
+end
+
 ---CALL (parser call): the procedure's statements run in order with its arguments, each by
----exec(statement) (the executor's), as one statement: one that fails undoes them all.
+---exec(statement) (the executor's), as one statement: one that fails undoes them all. With
+---OUT or INOUT parameters it gives a row, their values.
 ---@param session table
 ---@param s table
 ---@param param function the CALL's parameters
----@param exec fun(st: table)
----@return integer
+---@param exec fun(st: table): table
+---@return table result
 function M.run(session, s, param, exec)
   local dbs = session.dbs
   local r
@@ -418,19 +517,21 @@ function M.run(session, s, param, exec)
   if not entry.procedure then
     E.raise("ERROR", "%s is not a procedure: call it in an expression", s.name)
   end
-  local params, n = entry.params, #s.args
-  if n < entry.nreq or n > #params then
-    E.raise("ERROR", "wrong number of arguments to procedure %s()", s.name)
-  end
+  local params, args = entry.params, matched(entry, s)
   -- Its arguments, computed where the CALL is (a procedure's: its parameters readable).
   local planner = require("flatql.planner")
   local vals = {}
   for k, p in ipairs(params) do
-    local cx = planner.context(session, nil, k <= n and param or function()
+    local cx = planner.context(session, nil, args[k] and param or function()
       return NULL
     end)
-    local e = k <= n and s.args[k] or p.default
-    vals[k] = planner.compile({ kind = "cast", expr = e, type = p.type }, cx).f(nil)
+    local e = { kind = "cast", expr = args[k] or p.default, type = p.type }
+    local f = planner.compile(e, cx).f
+    if p.mode == "out" then
+      vals[k] = NULL -- its argument only holds its place: not computed (PostgreSQL's)
+    else
+      vals[k] = f(nil)
+    end
   end
   local st = frames(session)
   local depth = #st
@@ -442,12 +543,16 @@ function M.run(session, s, param, exec)
   st[depth + 1] = vals
   local scope = session.routine_body
   session.routine_body = entry.scope
+  local last
   for _, x in ipairs(entry.s.body) do
-    exec(x)
+    last = exec(x)
   end
   session.routine_body = scope
   st[depth + 1] = nil
-  return 0
+  if outputs(params) > 0 then
+    return output_row(session, s, params, last)
+  end
+  return { changes = 0 }
 end
 
 return M

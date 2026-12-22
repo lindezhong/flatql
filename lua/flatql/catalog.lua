@@ -199,10 +199,10 @@ M.SYSTEM = {
   },
   -- SQL-invoked routines (CREATE FUNCTION, CREATE PROCEDURE; the standard's ROUTINES and
   -- PARAMETERS views, PostgreSQL's pg_proc): kind function or procedure; params a JSON
-  -- array of { name?, type, default? (its text) }; returns the result's type (NULL for a
-  -- procedure); deterministic; null_call false: RETURNS NULL ON NULL INPUT; data_access
-  -- CONTAINS SQL, READS SQL DATA, MODIFIES SQL DATA or NO SQL; sql the CREATE text, which
-  -- is what it is (the others say what it says).
+  -- array of { name?, mode? (out, inout; else in), type, default? (its text) }; returns the
+  -- result's type (NULL for a procedure); deterministic; null_call false: RETURNS NULL ON
+  -- NULL INPUT; data_access CONTAINS SQL, READS SQL DATA, MODIFIES SQL DATA or NO SQL; sql
+  -- the CREATE text, which is what it is (the others say what it says).
   routines = {
     { "schema", "TEXT" },
     { "name", "TEXT" },

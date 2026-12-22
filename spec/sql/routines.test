@@ -249,7 +249,7 @@ onlyif flatql
 statement error
 create function g (out x int) returns int return 1
 ----
-OUT parameters is not supported
+a function's OUT parameter is not supported
 
 onlyif flatql
 statement error
@@ -531,3 +531,289 @@ procedure put does not exist
 onlyif flatql
 statement ok
 drop procedure if exists bump, quiet, nosuch
+
+# Named arguments (the standard's T524, and T521 of CALL): name => value, after those by
+# place; what is left out takes its default
+onlyif flatql
+statement ok
+create table n (a int, b int)
+
+onlyif flatql
+statement ok
+insert into n values (1, 2), (3, 5)
+
+onlyif flatql
+statement ok
+create function nf (a int, b int default 10, c int default 100) returns int return a + b * 2 + c * 3
+
+onlyif flatql
+query
+select nf(1), nf(1, c => 0), nf(c => 1, a => 2), nf(1, C=>-1)
+----
+321,21,25,18
+
+onlyif flatql
+query
+select nf(c => a, a => b) from n order by 1
+----
+25
+34
+
+onlyif flatql
+query
+select sum(nf(a => a, c => 0)) from n
+----
+44
+
+onlyif flatql
+statement error
+select nf(b => 1)
+----
+function nf needs a value for its parameter "a"
+
+onlyif flatql
+statement error
+select nf(1, a => 2)
+----
+parameter "a" of function nf is given twice
+
+onlyif flatql
+statement error
+select nf(1, zz => 2)
+----
+function nf has no parameter "zz"
+
+onlyif flatql
+statement error
+select nf(a => 1, 2)
+----
+positional argument cannot follow named argument
+
+onlyif flatql
+statement error
+select nf(a => 1, A => 2)
+----
+argument name "A" used more than once
+
+onlyif flatql
+statement error
+select nf(1, 2, 3, 4, a => 5)
+----
+wrong number of arguments to function nf()
+
+# a parameter without a name; a view keeps the names
+onlyif flatql
+statement ok
+create function nk (int, b int) returns int return $1 - b
+
+onlyif flatql
+query
+select nk(5, b => 2)
+----
+3
+
+onlyif flatql
+statement error
+select nk(b => 2)
+----
+function nk needs a value for its parameter $1
+
+onlyif flatql
+statement ok
+create view nv as select nk(b, b => a) as d from n
+
+onlyif flatql
+query
+select d from nv order by d
+----
+1
+2
+
+# not of the built-in functions
+onlyif flatql
+statement error
+select abs(x => 1)
+----
+abs() takes no named arguments
+
+onlyif flatql
+statement error
+select count(x => a) from n
+----
+count() takes no named arguments
+
+onlyif flatql
+statement error
+select sum(x => a) over () from n
+----
+sum() takes no named arguments
+
+onlyif flatql
+statement error
+select nosuch(x => 1)
+----
+no such function: nosuch
+
+# OUT and INOUT parameters: CALL gives a row, the values of the body's last query
+# (PostgreSQL's); an OUT one's argument holds its place, not computed
+onlyif flatql
+statement ok
+create procedure np (in a int, out b int, inout c int default 4) begin atomic insert into n values (a, c); select a + 1, c * 2; end
+
+onlyif flatql
+query
+call np(7, null)
+----
+8,8
+
+onlyif flatql
+query
+call np(7, 1 / 0, 5)
+----
+8,10
+
+onlyif flatql
+query
+call np(c => 6, b => null, a => 7)
+----
+8,12
+
+onlyif flatql
+statement error
+call np(7)
+----
+wrong number of arguments to procedure np()
+
+onlyif flatql
+statement error
+call np(7, c => 1)
+----
+procedure np needs a value for its parameter "b"
+
+onlyif flatql
+statement error
+call np(7, nosuch)
+----
+no such column: nosuch
+
+onlyif flatql
+query
+select count(*) from n where a = 7
+----
+3
+
+onlyif flatql
+query
+select params from flatql.routines where name = 'np'
+----
+'[{"name": "a", "type": "int"}, {"name": "b", "mode": "out", "type": "int"}, {"name": "c", "mode": "inout", "type": "int", "default": "4"}]'
+
+# $n is the nth parameter that is not OUT; an OUT one has no value to read
+onlyif flatql
+statement ok
+create procedure nq (out x int, a int, in out b int) begin atomic select $1, $2; end
+
+onlyif flatql
+query
+call nq(null, 1, 2)
+----
+1,2
+
+onlyif flatql
+statement error
+create procedure nr (out x int, a int) begin atomic select $2; end
+----
+there is no parameter $2
+
+onlyif flatql
+statement ok
+create procedure nr (out x int, a int) begin atomic select x; end
+
+onlyif flatql
+statement error
+call nr(null, 1)
+----
+no such column: x
+
+# each value converted to its parameter's type; the first row; RETURNING
+onlyif flatql
+statement ok
+create or replace procedure nr (out x text, out date) begin atomic select 1, '2024-01-31' union all select 2, null; end
+
+onlyif flatql
+query
+call nr(null, null)
+----
+'1',2024-01-31
+
+onlyif flatql
+statement ok
+create or replace procedure nr (a int, out s int) begin atomic update n set b = b + 1 where n.a = nr.a returning a + b; end
+
+onlyif flatql
+query
+call nr(1, null)
+----
+4
+
+# called by another procedure, its row is dropped
+onlyif flatql
+statement ok
+create procedure nt (out s int) begin atomic call np(c => 40, a => 50, b => null); select max(a) + max(b) from n; end
+
+onlyif flatql
+query
+call nt(null)
+----
+90
+
+# a body that does not give them: the CALL undone
+onlyif flatql
+statement error
+create procedure nu (out s int) begin atomic insert into n values (1, 1); end
+----
+a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values
+
+onlyif flatql
+statement ok
+create procedure nu (out s int, out t int) begin atomic insert into n values (0, 0); select 1; end
+
+onlyif flatql
+statement error
+call nu(null, null)
+----
+procedure nu gives 1 values for its 2 OUT and INOUT parameters
+
+onlyif flatql
+statement ok
+create or replace procedure nu (out s int) begin atomic insert into n values (0, 0); select 1 where false; end
+
+onlyif flatql
+statement error
+call nu(null)
+----
+procedure nu gives no row for its OUT and INOUT parameters
+
+onlyif flatql
+query
+select count(*) from n where a = 0
+----
+0
+
+onlyif flatql
+statement error
+create procedure nw (a int default 1, out s int) begin atomic select 1; end
+----
+procedure OUT parameters cannot appear after one with a default value
+
+onlyif flatql
+statement error
+create procedure nw (out s int default 1) begin atomic select 1; end
+----
+only input parameters can have default values
+
+onlyif flatql
+statement error
+create function nw (variadic x int) returns int return 1
+----
+VARIADIC parameters is not supported
