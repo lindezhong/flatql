@@ -1344,6 +1344,10 @@ the session's time zone is UTC.
   ZONE '...'`, `TIMESTAMPTZ '...'`, `INTERVAL '1 day'`, `INTERVAL '3' DAY`, `INTERVAL '1
   day 2:03:04' DAY TO HOUR` (no field below `HOUR` kept; `MINUTE TO SECOND` reads `1:30`
   as minutes and seconds). `CAST` reads text the same way.
+- `INTERVAL` takes its fields and the digits of its seconds as a type too: `INTERVAL YEAR TO
+  MONTH`, `INTERVAL DAY`, `INTERVAL DAY TO SECOND(3)`, `INTERVAL(2)`. A column of it, or a
+  `CAST`, reads a number without a unit as its smallest field (`'5'` into `INTERVAL DAY` is
+  5 days) and cuts a value to its fields: none below the smallest is kept, those above are.
 - Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`;
   past six digits a fraction is rounded half to even), both (separated by `T` or a space),
   an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`; `epoch`, `infinity`, `-infinity`;
@@ -1391,15 +1395,14 @@ the session's time zone is UTC.
 - SQLite's `date()`, `time()`, `datetime()`, `julianday()`, `strftime()` and
   `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` stay SQLite's: they give TEXT, and
   read a date/time value as its text.
-- A precision (`TIME(0)`, `TIMESTAMP(3)`, 0 to 6; above 6 is 6) rounds the fractional
+- A precision (`TIME(0)`, `TIMESTAMP(3)`, `INTERVAL(1)`, 0 to 6; above 6 is 6) rounds the fractional
   seconds halfway away from zero, as PostgreSQL's, in `CAST`, a typed literal and a
   column of that type: `CAST(TIME '23:59:59.9' AS TIME(0))` is `24:00:00`.
-- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is
-  NUMERIC, the literal is `UNSUPPORTED`); `INTERVAL YEAR TO MONTH` as a column's type is
-  not; an infinite interval (PostgreSQL 17's) is not; time zones' names and
-  abbreviations other than UTC's are not (no time zone database); `now()` and the input
-  `'now'`, `'today'` are not (`CAST(CURRENT_TIMESTAMP AS TIMESTAMPTZ)` is the statement's
-  time); SQLite's `DATETIME` stays NUMERIC.
+- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is NUMERIC,
+  the literal is `UNSUPPORTED`); an infinite interval (PostgreSQL 17's) is not; time
+  zones' names and abbreviations other than UTC's are not (no time zone database); `now()`
+  and the input `'now'`, `'today'` are not (`CAST(CURRENT_TIMESTAMP AS TIMESTAMPTZ)` is
+  the statement's time); SQLite's `DATETIME` stays NUMERIC.
 
 ### CAST ... FORMAT
 

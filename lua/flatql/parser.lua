@@ -1021,19 +1021,18 @@ function M.parse(sql, file)
         local e = parse_expr()
         expect_kw("AS")
         local t0 = peek()
-        local function template()
-          return is_word("FORMAT") and peek(1).type == "string"
-        end
-        local ty = type_name(template)
+        local ty = type_name(function()
+          return is_word("FORMAT")
+        end)
         if not ty then
           syntax(peek())
         end
         -- where the type's name is (a domain's renamed: domain.lua)
         local tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
         local fmt
-        if template() then -- a datetime template (T839)
-          fmt = peek(1).value
-          i = i + 2
+        if accept_word("FORMAT") then -- a datetime template (T839), a literal
+          fmt = peek().type == "string" and peek().value or syntax()
+          i = i + 1
         end
         expect_op(")")
         local node = { kind = "cast", expr = e, type = ty, tytok = tytok, format = fmt }
@@ -2501,14 +2500,50 @@ function M.parse(sql, file)
   -- make an ordinary (numeric) type, so they are refused.
   local CONSTRUCTORS = { ARRAY = true, MULTISET = true, REF = true, ROW = true, DATALINK = true }
 
+  -- An INTERVAL's fields: YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [(p)] [TO ...]
+  -- (gram.y opt_interval), as a type's name has them (" DAY TO SECOND(3)"), or "".
+  local function interval_fields()
+    local text = ""
+    local function field()
+      local t = peek()
+      local n = t.type == "id" and not t.quoted and INTERVAL_FIELDS[t.value:upper()]
+      if not n then
+        return nil, t
+      end
+      i = i + 1
+      text = text .. " " .. t.value
+      if t.value:upper() == "SECOND" and accept_op("(") then
+        if peek().type ~= "integer" then
+          syntax(peek())
+        end
+        text = text .. "(" .. peek().value .. ")"
+        i = i + 1
+        expect_op(")")
+      end
+      return n, t
+    end
+    local from = field()
+    if from and from < INTERVAL_FIELDS.SECOND and is_kw("TO") then
+      text = text .. " " .. sql:sub(peek().pos, peek().stop)
+      i = i + 1
+      local to, t = field()
+      -- the pairs gram.y takes: a larger field to a smaller one, MONTH only after YEAR
+      if not to or to <= from or from == 2 or (from == 1) ~= (to == 2) then
+        syntax(t)
+      end
+    end
+    return text
+  end
+
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
-  -- (ends: whether the token at the cursor ends the name; foreign: a foreign table's column)
+  -- (ends: whether the token at the cursor ends the name begun; foreign: a foreign table's
+  -- column)
   function type_name(ends, foreign)
     local words = {}
     while
       is_name(0, true)
-      and not (ends and ends())
+      and not (ends and words[1] and ends())
       and not (is_kw("GENERATED") and (is_kw("ALWAYS", 1) or is_kw("BY", 1)))
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
@@ -2519,6 +2554,12 @@ function M.parse(sql, file)
         unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
       end
       words[#words + 1] = (name(true))
+      if #words == 1 and not t.quoted and t.value:upper() == "INTERVAL" then
+        local fields = interval_fields()
+        if fields ~= "" then
+          return words[1] .. fields
+        end
+      end
     end
     if #words == 0 then
       return nil
@@ -3628,56 +3669,10 @@ function M.parse(sql, file)
     end
     if kind == "typed" then
       if not typed_built then
-        -- An INTERVAL's fields: YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [(p)] [TO ...]
-        -- (gram.y opt_interval), or nil. { from, to? } in lower case.
-        local function interval_fields()
-          local t = peek()
-          if t.type ~= "id" or t.quoted or not INTERVAL_FIELDS[t.value:upper()] then
-            return nil
-          end
-          i = i + 1
-          local from = t.value:upper()
-          local function precision()
-            if from == "SECOND" and accept_op("(") then
-              if peek().type ~= "integer" then
-                syntax(peek())
-              end
-              i = i + 1
-              expect_op(")")
-            end
-          end
-          precision()
-          local to
-          if accept_kw("TO") then
-            local u = peek()
-            if u.type ~= "id" or u.quoted or not INTERVAL_FIELDS[u.value:upper()] then
-              syntax(u)
-            end
-            to = u.value:upper()
-            -- the pairs gram.y takes: a larger field to a smaller one, MONTH only after YEAR
-            if
-              INTERVAL_FIELDS[to] <= INTERVAL_FIELDS[from]
-              or (from == "YEAR" and to ~= "MONTH")
-              or (from ~= "YEAR" and to == "MONTH")
-            then
-              syntax(u)
-            end
-            i = i + 1
-            if to == "SECOND" and accept_op("(") then
-              if peek().type ~= "integer" then
-                syntax(peek())
-              end
-              i = i + 1
-              expect_op(")")
-            end
-          end
-          return { from = from:lower(), to = to and to:lower() }
-        end
-
         -- A typed literal: DATE '...', TIME [(p)] [WITH[OUT] TIME ZONE] '...', TIMESTAMP ...,
-        -- TIMESTAMPTZ '...', INTERVAL '...' [fields] (gram.y AexprConst: ConstDatetime Sconst,
-        -- ConstInterval Sconst opt_interval): a CAST of the text, or nil when the tokens are not
-        -- one.
+        -- TIMESTAMPTZ '...', INTERVAL [(p)] '...' [fields] (gram.y AexprConst: ConstDatetime
+        -- Sconst, ConstInterval Sconst opt_interval): a CAST of the text, or nil when the
+        -- tokens are not one.
         local function typed_literal()
           local t = peek()
           if t.type ~= "id" or t.quoted or not TYPED[t.value:upper()] then
@@ -3686,7 +3681,7 @@ function M.parse(sql, file)
           local tyword = t.value:upper()
           local k = 1
           local text = tyword
-          if (tyword == "TIME" or tyword == "TIMESTAMP") and is_op("(", 1) then
+          if tyword ~= "DATE" and tyword ~= "TIMESTAMPTZ" and is_op("(", 1) then
             local p = peek(2)
             if p.type ~= "integer" or not is_op(")", 3) then
               return nil
@@ -3717,7 +3712,7 @@ function M.parse(sql, file)
             col = t.col,
           }
           if tyword == "INTERVAL" then
-            e.range = interval_fields()
+            e.type = text .. interval_fields()
           end
           return e
         end
@@ -6352,9 +6347,8 @@ function dump_expr(e)
     end
     return table.concat(parts, " ") .. ")"
   elseif k == "cast" then
-    local range = e.range and (" " .. e.range.from .. (e.range.to and (" to " .. e.range.to) or ""))
     local fmt = e.format and (" format '%s'"):format((e.format:gsub("'", "''")))
-    return ("(cast %s %s%s)"):format(dump_expr(e.expr), e.type, range or fmt or "")
+    return ("(cast %s %s%s)"):format(dump_expr(e.expr), e.type, fmt or "")
   end
   error("unknown expression " .. tostring(k))
 end

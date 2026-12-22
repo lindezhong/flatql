@@ -232,6 +232,29 @@ function M.precision_of(name)
   return n > 6 and 6 or n
 end
 
+local qualifiers = {} -- name -> its qualifier or false (CAST asks for each row)
+
+---What an INTERVAL type's name says of its values: { from, to } (its fields, in lower case;
+---to nil for one) and p (the digits of its seconds: INTERVAL(2), DAY TO SECOND(3)); nil for
+---INTERVAL alone, or another type.
+---@param name string
+---@return table?
+function M.qualifier_of(name)
+  local q = qualifiers[name]
+  if q == nil then
+    q = false
+    local rest = name:lower():match("^%s*interval%s*(%A?.*)$")
+    if rest and rest ~= "" then
+      local p = tonumber(rest:match("^%((%s*%d+)") or rest:match("second%s*%(%s*(%d+)"))
+      local from, to = rest:gsub("%s*%b()", ""):match("^(%a*)%s*t?o?%s*(%a*)$")
+      from, to = from ~= "" and from or nil, to ~= "" and to or nil
+      q = { from = from, to = to, p = p and (p > 6 and 6 or p) }
+    end
+    qualifiers[name] = q
+  end
+  return q or nil
+end
+
 ---A time or timestamp rounded to p fractional digits of seconds, halfway cases away from
 ---zero (PostgreSQL's AdjustTimeForTypmod, AdjustTimestampForTypmod); another value as it
 ---is.
@@ -657,11 +680,37 @@ local function iso8601(s, t, acc)
   end
 end
 
+---An interval as its type's qualifier has it (AdjustIntervalForTypmod): no field below the
+---smallest, the seconds rounded to p digits, halfway cases away from zero.
+---@param v table
+---@param range table qualifier_of's
+---@return table
+function M.qualified(v, range)
+  local m, d, us = v.m, v.d, v.us
+  local low = ORDER[range.to or range.from or "second"]
+  if low == 1 then
+    m, d, us = trunc(m / 12) * 12, 0, 0
+  elseif low == 2 then
+    d, us = 0, 0
+  elseif low == 3 then
+    us = 0
+  elseif low == 4 then
+    us = trunc(us / US_HOUR) * US_HOUR
+  elseif low == 5 then
+    us = trunc(us / US_MIN) * US_MIN
+  elseif range.p and range.p < 6 then
+    local scale = 10 ^ (6 - range.p)
+    local n = floor((math.abs(us) + scale / 2) / scale) * scale
+    us = us < 0 and -n or n
+  end
+  return M.interval(m, d, us)
+end
+
 ---An interval from its text (interval_in, DecodeInterval and DecodeISO8601Interval):
 ---numbers with units ("1 year 2 mons", "1.5 hours", "3d"), a time ("-01:30:00"), "@"
 ---first and "ago" last as PostgreSQL's verbose style, or ISO 8601's "P1Y2M3DT4H"; a number
----alone is seconds, or the qualifier's smallest field. range: { from, to } of INTERVAL
----'...' DAY TO SECOND; the value then keeps no field below to.
+---alone is seconds, or the qualifier's smallest field. range: the type's qualifier
+---(qualifier_of), which the value is cut to.
 function M.parse_interval(s, range)
   local t = s:match("^%s*(.-)%s*$"):lower()
   local acc = { m = 0, d = 0, us = 0 }
@@ -734,7 +783,9 @@ function M.parse_interval(s, range)
         end
         unit = { u = f[2], word = true }
       else
-        local u = unit and unit.u or (range and QUNIT[range.to or range.from]) or UNITS.second
+        local u = unit and unit.u
+          or (range and range.from and QUNIT[range.to or range.from])
+          or UNITS.second
         if kind == "time" then
           if unit and unit.word then
             bad("interval", s)
@@ -778,22 +829,8 @@ function M.parse_interval(s, range)
       acc.m, acc.d, acc.us = -acc.m, -acc.d, -acc.us
     end
   end
-  if range then
-    -- AdjustIntervalForTypmod: no field below the qualifier's smallest.
-    local low = ORDER[range.to or range.from]
-    if low <= 1 then
-      acc.m, acc.d, acc.us = trunc(acc.m / 12) * 12, 0, 0
-    elseif low == 2 then
-      acc.d, acc.us = 0, 0
-    elseif low == 3 then
-      acc.us = 0
-    elseif low == 4 then
-      acc.us = trunc(acc.us / US_HOUR) * US_HOUR
-    elseif low == 5 then
-      acc.us = trunc(acc.us / US_MIN) * US_MIN
-    end
-  end
-  return M.interval(acc.m, acc.d, acc.us)
+  local v = M.interval(acc.m, acc.d, acc.us)
+  return range and M.qualified(v, range) or v
 end
 
 -- Conversions ---------------------------------------------------------------------------

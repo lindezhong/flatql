@@ -274,6 +274,10 @@ local function put_type(r, declared)
   end
   local n, scale = tonumber(a), tonumber(b)
   local t = TYPES[base]
+  if require("flatql.types").datetime_type(declared) == "INTERVAL" and base ~= "INTERVAL" then
+    t = TYPES.INTERVAL
+    r.interval_type = u:match("^ ?INTERVAL (.-) ?$") -- its fields (PostgreSQL's spelling)
+  end
   if base == "FLOAT" then
     t = n and n <= 24 and REAL or DOUBLE
   end

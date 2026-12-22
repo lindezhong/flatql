@@ -2424,19 +2424,6 @@ function compile(e, cx)
       return fold(r, r.f)
     end
     local decl = T.affinity(name)
-    local range = e.range
-    if range then
-      -- INTERVAL '...' DAY TO SECOND: read with its fields (a literal's text).
-      local parse_interval = require("flatql.datetime").parse_interval
-      local g = f
-      f = function(row)
-        local v = g(row)
-        if type(v) == "string" then
-          return parse_interval(v, range)
-        end
-        return v
-      end
-    end
     local r = {
       f = function(row)
         return T.cast(f(row), name)
@@ -2997,7 +2984,7 @@ function M.generated(session, def)
     -- input), else MISMATCH.
     local function stored(cid, v)
       local col = def.columns[cid]
-      local c = T.coerce(v, col.affinity)
+      local c = T.store(v, col)
       local xt = col.xtype
       if c ~= nil and xt and xt.input then
         local ok, x = pcall(xt.input, c)

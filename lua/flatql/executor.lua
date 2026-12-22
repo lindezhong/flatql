@@ -152,19 +152,12 @@ end
 -- refused; design 7.7).
 local function store_value(def, cid, v, session)
   local col = def.columns[cid]
-  local c = T.coerce(v, col.affinity)
-  if col.precision == nil then
-    -- TIME(p), TIMESTAMP(p): its values rounded to p digits (false: no precision)
-    col.precision = require("flatql.datetime").precision_of(col.type) or false
-  end
+  local c = T.store(v, col)
   if col.json_length == nil then
     col.json_length = col.affinity == "JSON" and T.json_length(col.type) or false
   end
   if col.json_length and c ~= nil then
     T.check_json_length(c, col.json_length)
-  end
-  if col.precision and c ~= nil then
-    c = require("flatql.datetime").round(c, col.precision)
   end
   if c == nil and def.inferred then
     -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to

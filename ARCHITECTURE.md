@@ -733,7 +733,9 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   more; its fields are integers (day numbers from 1970, microseconds of the day, months),
   so calendar arithmetic is exact. date, timestamp and timestamptz share one comparison
   class (one time line, the session's zone UTC), time and interval have their own;
-  `types.coerce` / `cast` / `arith` hand these values to `datetime.lua`. A comparison
+  `types.store` (what a column stores: `coerce`, then the type's parameters by `fit_of`:
+  `TIME(p)`, `INTERVAL DAY TO SECOND(3)`), `cast` and `arith` hand these values to
+  `datetime.lua`. A comparison
   affinity per type (`date`, ..., planner `AFFINITY`) reads text beside one as its type;
   files hold PostgreSQL's JSON text (`datetime.xsd`, from `storage.encoding`).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with

@@ -1054,7 +1054,7 @@ end
 -- widening of inferred types): MISMATCH when it does not convert without loss.
 local function stored(def, cid, v)
   local col = def.columns[cid]
-  local c = T.coerce(v, col.affinity)
+  local c = T.store(v, col)
   if c ~= nil and col.xtype and col.xtype.input then
     local ok, x = pcall(col.xtype.input, c)
     c = ok and x or nil

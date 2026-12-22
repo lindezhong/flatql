@@ -586,3 +586,82 @@ query
 select localtime from lt
 ----
 5
+
+# INTERVAL with its fields and digits as a type: a text is read with them, a value cut to them
+# (AdjustIntervalForTypmod); PostgreSQL's results.
+onlyif flatql
+statement ok
+create domain idom as interval day to minute
+
+onlyif flatql
+statement ok
+create table iq (a interval year to month, b interval day to second(3), c interval day, d interval second(1), e interval(2), f interval hour, g interval year, h idom)
+
+onlyif flatql
+statement ok
+insert into iq values ('1-2', '1 02:03:04.56789', '5', '1.26', '1.23456', '3:04:59', '3', '1 2:03:04')
+
+onlyif flatql
+statement ok
+insert into iq select x, x, x, x, x, x, x, x from (values (interval '3 years 4 mons 5 days 06:07:08.98765')) v (x)
+
+onlyif flatql
+query
+select * from iq
+----
+1 year 2 mons,1 day 02:03:04.568,5 days,00:00:01.3,00:00:01.23,03:00:00,3 years,1 day 02:03:00
+3 years 4 mons,3 years 4 mons 5 days 06:07:08.988,3 years 4 mons 5 days,3 years 4 mons 5 days 06:07:09,3 years 4 mons 5 days 06:07:08.99,3 years 4 mons 5 days 06:00:00,3 years,3 years 4 mons 5 days 06:07:00
+
+onlyif flatql
+query
+select cast('5' as interval day), cast('7' as interval year), cast(interval '-1.25' as interval second(1)), cast('2:03' as interval minute to second), interval '1.2345' second(2), interval(2) '1.2345'
+----
+5 days,7 years,-00:00:01.3,00:02:03,00:00:01.23,00:00:01.23
+
+onlyif flatql
+query
+select column_name, data_type, interval_type, datetime_precision from information_schema.columns where table_name = 'iq' and column_name in ('a', 'b', 'e') order by 1
+----
+'a','interval','YEAR TO MONTH',6
+'b','interval','DAY TO SECOND(3)',3
+'e','interval',NULL,2
+
+onlyif flatql
+statement error
+insert into iq (c) values (7)
+----
+cannot store INTEGER value in interval day column iq.c
+
+onlyif flatql
+statement error
+create table iq2 (a interval month to day)
+----
+near "day": syntax error
+
+onlyif flatql
+statement error
+create table iq2 (a interval day days)
+----
+near "days": syntax error
+
+# A generated column's value is rounded as a stored one.
+onlyif flatql
+statement ok
+create table ig (t timestamp, s timestamp(0) generated always as (t) stored)
+
+onlyif flatql
+statement ok
+insert into ig values (timestamp '2024-01-01 10:00:00.7')
+
+onlyif flatql
+query
+select s from ig
+----
+2024-01-01 10:00:01
+
+# CAST ... FORMAT takes a literal: a name is not part of the type.
+onlyif flatql
+statement error
+select cast(d as date format f) from (values ('2024-01-02', 'YYYY-MM-DD')) as v (d, f)
+----
+near "f": syntax error

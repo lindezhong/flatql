@@ -1041,6 +1041,20 @@ local DATETIME_TYPES = {
   INTERVAL = "INTERVAL",
 }
 
+-- INTERVAL with its fields: INTERVAL DAY, INTERVAL DAY TO SECOND (datetime.qualifier_of).
+local INTERVALS = {}
+do
+  local fields = { "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND" }
+  for i, from in ipairs(fields) do
+    INTERVALS["INTERVAL " .. from] = "INTERVAL"
+    for k = i + 1, #fields do
+      if (i == 1) == (k == 2) then -- YEAR TO MONTH, or fields from DAY down
+        INTERVALS["INTERVAL " .. from .. " TO " .. fields[k]] = i ~= 2 and "INTERVAL" or nil
+      end
+    end
+  end
+end
+
 local datetime_names = {} -- name -> its type or false (CAST asks for each row)
 
 ---The date/time type a declared type name names (TIMESTAMP(3) WITH TIME ZONE is
@@ -1054,7 +1068,7 @@ function M.datetime_type(name)
   local known = datetime_names[name]
   if known == nil then
     local u = name:upper():gsub("%s*%b()%s*", " "):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
-    known = DATETIME_TYPES[u] or false
+    known = DATETIME_TYPES[u] or INTERVALS[u] or false
     datetime_names[name] = known
   end
   return known or nil
@@ -1101,6 +1115,8 @@ function M.affinity(name)
   end
   return "NUMERIC"
 end
+
+local fit_of -- below
 
 local function integral(x)
   return x == floor(x) and x <= MAXINT and x >= -MAXINT
@@ -1246,6 +1262,53 @@ local function numerify(s)
   return M.real(r)
 end
 
+local fits = {} -- name -> what fit_of gives
+
+-- What a type's parameters do to a value: a function giving the value of the type (a text
+-- read, a value of another kind converted), or false when it has none. TIME(p), TIMESTAMP(p)
+-- and INTERVAL's fields and digits.
+function fit_of(name)
+  local fit = fits[name]
+  if fit == nil then
+    fit = false
+    local kind = KINDS[M.affinity(name)]
+    local range = kind == "interval" and dt().qualifier_of(name)
+    local p = kind and dt().precision_of(name)
+    if range then
+      fit = function(v)
+        if type(v) == "string" then
+          return dt().parse_interval(v, range)
+        end
+        return dt().qualified(dt().cast(v, kind), range)
+      end
+    elseif p then
+      fit = function(v)
+        return dt().round(dt().cast(v, kind), p)
+      end
+    end
+    fits[name] = fit
+  end
+  return fit
+end
+
+---A value as a column stores it: converted without loss to its declared type (M.coerce) and
+---made to fit its parameters (fit_of), or nil.
+---@param v flatql.Value
+---@param col table { type, affinity, domain }: a domain's type is its base's
+---@return flatql.Value?
+function M.store(v, col)
+  local name = col.domain and col.domain.base or col.type
+  local fit = name and fit_of(name)
+  if not fit or v == NULL then
+    return M.coerce(v, col.affinity)
+  elseif type(v) == "string" then
+    local ok, x = pcall(fit, v) -- (an interval's text is read with its fields)
+    return ok and x or nil
+  end
+  local c = M.coerce(v, col.affinity)
+  return c ~= nil and fit(c) or nil
+end
+
 ---A value converted by CAST (sqlite3VdbeMemCast, vdbemem.c:956), which, unlike a column's
 ---type, converts whatever it loses: the type name gives an affinity as a column's does
 ---(T.affinity), ANY being NUMERIC as in SQLite (build.c:1748). BOOLEAN and JSON are
@@ -1262,9 +1325,8 @@ function M.cast(v, name)
   local real = t == "table" and getmetatable(v) == REAL_MT
   local kind = KINDS[aff]
   if kind then
-    local p = dt().precision_of(name) -- TIME(p), TIMESTAMP(p)
-    local x = dt().cast(v, kind)
-    return p and dt().round(x, p) or x
+    local fit = fit_of(name)
+    return fit and fit(v) or dt().cast(v, kind)
   elseif t == "table" and getmetatable(v) == DT_MT and aff ~= "TEXT" and aff ~= "JSON" then
     -- PostgreSQL has no cast from a date/time type but to text (and to_json).
     local target = ({
