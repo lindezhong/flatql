@@ -257,6 +257,7 @@ build = {
     ["flatql.routine"] = "lua/flatql/routine.lua",
     ["flatql.sequence"] = "lua/flatql/sequence.lua",
     ["flatql.sort"] = "lua/flatql/sort.lua",
+    ["flatql.sqlfeatures"] = "lua/flatql/sqlfeatures.lua",
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",
     ["flatql.storage"] = "lua/flatql/storage/init.lua",
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",

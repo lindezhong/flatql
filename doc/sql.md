@@ -6,7 +6,8 @@ with SQLite statement by statement. It also takes some of the SQL standard's syn
 SQLite lacks, with PostgreSQL's meaning ([The standard's syntax](#the-standards-syntax)).
 This chapter lists what is supported and where flatql differs on purpose. Measured against
 the SQL standard (ISO/IEC 9075) feature by feature, flatql's status of each is in
-[spec/standard/features.tsv](../spec/standard/features.tsv), checked by the test suite.
+[spec/standard/features.tsv](../spec/standard/features.tsv), checked by the test suite,
+and in [`information_schema.sql_features`](metadata.md#information_schema).
 
 ## Statements
 

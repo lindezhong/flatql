@@ -144,6 +144,7 @@ unless the [Status](#status) table says so.
 | `INFORMATION_SCHEMA`'s constraints and domains (F021-04, -05, -06): `catalog.constraints_of` names every constraint, those without a name as PostgreSQL does, computed and kept with the definition; `DROP CONSTRAINT`, `SET CONSTRAINTS` (`fkey.made_key`) and DROP's notice use the same names | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s `ROUTINES`, `PARAMETERS`, `SEQUENCES`, `TRIGGERS`, `TRIGGERED_UPDATE_COLUMNS`, `USER_DEFINED_TYPES` (T321-06, -07, S011-01): from the `CREATE` texts, the parser giving a body's and a `WHEN`'s text (`body_sql`, `when_sql`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s usage and privilege views (F341, F231), `ENABLED_ROLES`: what a view's query or a routine's body names is noted as it is planned, by ALTER TABLE ... RENAME's hooks (`session.renaming`; infoschema.lua `uses`) | 0.13.0 | done |
+| `INFORMATION_SCHEMA`'s `SQL_FEATURES`, `SQL_SIZING` (F501): sqlfeatures.lua, written from features.tsv by `scripts/sqlfeatures.lua` when run by hand; standard_spec fails when they differ | 0.13.0 | done |
 
 ## Overview
 
@@ -1322,6 +1323,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   (through its subfeatures' if it has any); a `partial` or `no` one with records has an
   `xfail` one; `host` and `network` ones have none; a feature is `yes` exactly when all
   its subfeatures are. Nothing changes the table but a hand: the tests only report.
+  `lua/flatql/sqlfeatures.lua` is the table for `INFORMATION_SCHEMA.SQL_FEATURES`: after
+  changing the table run `scripts/sqlfeatures.lua`, or standard_spec fails.
   After the specs `make test` prints a report (`scripts/standard_report.lua`): the
   features by status, the disagreements, and those without records, whose change no
   test can see (`STANDARD_REPORT=1`: by id, with each `xfail` record and why it fails).
@@ -1402,7 +1405,7 @@ lua/flatql/
   realm.lua           functions, aggregates, collations, wrappers' modules (fdw) by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
-  infoschema.lua      the standard's INFORMATION_SCHEMA (0.13.0)
+  infoschema.lua, sqlfeatures.lua   the standard's INFORMATION_SCHEMA (0.13.0)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)
@@ -1424,7 +1427,8 @@ bench/                busted benchmarks; helpers.lua (measure); report.lua; outp
                       baseline/
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
-                      example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua
+                      example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua,
+                      sqlfeatures.lua
                       (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
                       sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/

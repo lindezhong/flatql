@@ -2303,6 +2303,67 @@ select b from t
 ----
 -1
 
+feature F501-01
+query
+select feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported from information_schema.sql_features where feature_id in ('F021', 'F501') order by feature_id, sub_feature_id
+----
+'F021','Basic information schema','','','YES'
+'F021','Basic information schema','01','COLUMNS view','YES'
+'F021','Basic information schema','02','TABLES view','YES'
+'F021','Basic information schema','03','VIEWS view','YES'
+'F021','Basic information schema','04','TABLE_CONSTRAINTS view','YES'
+'F021','Basic information schema','05','REFERENTIAL_CONSTRAINTS view','YES'
+'F021','Basic information schema','06','CHECK_CONSTRAINTS view','YES'
+'F501','Features and conformance views','','','YES'
+'F501','Features and conformance views','01','SQL_FEATURES view','YES'
+'F501','Features and conformance views','02','SQL_SIZING view','YES'
+
+query
+select count(*) from information_schema.sql_features where is_supported not in ('YES', 'NO')
+----
+0
+
+# flatql's own answer: a feature it has in part is not supported
+skipif postgresql
+query
+select is_supported, comments is not null from information_schema.sql_features where feature_id = 'S011' and sub_feature_id = '01'
+----
+'NO',TRUE
+
+feature F501-02
+query
+select sizing_id, sizing_name from information_schema.sql_sizing order by sizing_id
+----
+0,'MAXIMUM DRIVER CONNECTIONS'
+1,'MAXIMUM CONCURRENT ACTIVITIES'
+30,'MAXIMUM COLUMN NAME LENGTH'
+31,'MAXIMUM CURSOR NAME LENGTH'
+32,'MAXIMUM SCHEMA NAME LENGTH'
+34,'MAXIMUM CATALOG NAME LENGTH'
+35,'MAXIMUM TABLE NAME LENGTH'
+97,'MAXIMUM COLUMNS IN GROUP BY'
+99,'MAXIMUM COLUMNS IN ORDER BY'
+100,'MAXIMUM COLUMNS IN SELECT'
+101,'MAXIMUM COLUMNS IN TABLE'
+106,'MAXIMUM TABLES IN SELECT'
+107,'MAXIMUM USER NAME LENGTH'
+10005,'MAXIMUM IDENTIFIER LENGTH'
+20000,'MAXIMUM STATEMENT OCTETS'
+20001,'MAXIMUM STATEMENT OCTETS DATA'
+20002,'MAXIMUM STATEMENT OCTETS SCHEMA'
+25000,'MAXIMUM CURRENT DEFAULT TRANSFORM GROUP LENGTH'
+25001,'MAXIMUM CURRENT TRANSFORM GROUP LENGTH'
+25002,'MAXIMUM CURRENT PATH LENGTH'
+25003,'MAXIMUM CURRENT ROLE LENGTH'
+25004,'MAXIMUM SESSION USER LENGTH'
+25005,'MAXIMUM SYSTEM USER LENGTH'
+
+# 0: no limit
+query
+select supported_value from information_schema.sql_sizing where sizing_name = 'MAXIMUM COLUMNS IN GROUP BY'
+----
+0
+
 feature F531
 statement ok
 create temporary table t (a int)

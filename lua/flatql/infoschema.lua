@@ -142,6 +142,9 @@ local VIEWS = {
     routine_catalog routine_schema routine_name privilege_type is_grantable]],
   enabled_roles = "role_name",
   applicable_roles = "grantee role_name is_grantable",
+  sql_features = [[feature_id feature_name sub_feature_id sub_feature_name is_supported
+    is_verified_by comments]],
+  sql_sizing = "#sizing_id sizing_name #supported_value comments",
 }
 
 M.NAMES = {}
@@ -1332,6 +1335,61 @@ function ROWS.enabled_roles(_, emit)
 end
 
 function ROWS.applicable_roles() end
+
+-- Conformance ---------------------------------------------------------------------------
+
+-- The standard's features (sqlfeatures.lua, from spec/standard/features.tsv): one flatql
+-- has in part is not supported, its comment saying what is missing (as PostgreSQL's).
+function ROWS.sql_features(_, emit)
+  local names = {}
+  for _, e in ipairs(require("flatql.sqlfeatures")) do
+    names[e[1]] = e[2]
+    local id, part = e[1]:match("^(.-)%-(%d+)$")
+    emit({
+      feature_id = id or e[1],
+      feature_name = id and names[id] or e[2],
+      sub_feature_id = part or "",
+      sub_feature_name = part and e[2] or "",
+      is_supported = yes(e[3] == "yes"),
+      comments = e[4],
+    })
+  end
+end
+
+-- The standard's sizing items: 0 is no limit of flatql's own, NULL what flatql has not
+-- (connections, users and roles to name, transforms, a path).
+local FILE = "a file's or directory's name: the file system's limit"
+local SIZING = {
+  { 0, "MAXIMUM DRIVER CONNECTIONS" },
+  { 1, "MAXIMUM CONCURRENT ACTIVITIES", 0 },
+  { 30, "MAXIMUM COLUMN NAME LENGTH", 0 },
+  { 31, "MAXIMUM CURSOR NAME LENGTH", 0 },
+  { 32, "MAXIMUM SCHEMA NAME LENGTH", 0, FILE },
+  { 34, "MAXIMUM CATALOG NAME LENGTH" },
+  { 35, "MAXIMUM TABLE NAME LENGTH", 0, FILE },
+  { 97, "MAXIMUM COLUMNS IN GROUP BY", 0 },
+  { 99, "MAXIMUM COLUMNS IN ORDER BY", 0 },
+  { 100, "MAXIMUM COLUMNS IN SELECT", 0 },
+  { 101, "MAXIMUM COLUMNS IN TABLE", 0 },
+  { 106, "MAXIMUM TABLES IN SELECT", 0 },
+  { 107, "MAXIMUM USER NAME LENGTH" },
+  { 10005, "MAXIMUM IDENTIFIER LENGTH", 0 },
+  { 20000, "MAXIMUM STATEMENT OCTETS", 0 },
+  { 20001, "MAXIMUM STATEMENT OCTETS DATA", 0 },
+  { 20002, "MAXIMUM STATEMENT OCTETS SCHEMA", 0 },
+  { 25000, "MAXIMUM CURRENT DEFAULT TRANSFORM GROUP LENGTH" },
+  { 25001, "MAXIMUM CURRENT TRANSFORM GROUP LENGTH" },
+  { 25002, "MAXIMUM CURRENT PATH LENGTH" },
+  { 25003, "MAXIMUM CURRENT ROLE LENGTH" },
+  { 25004, "MAXIMUM SESSION USER LENGTH" },
+  { 25005, "MAXIMUM SYSTEM USER LENGTH" },
+}
+
+function ROWS.sql_sizing(_, emit)
+  for _, x in ipairs(SIZING) do
+    emit({ sizing_id = x[1], sizing_name = x[2], supported_value = x[3], comments = x[4] })
+  end
+end
 
 ---The rows of a view now. While they are made, a user's view that reads this schema (or
 ---flatql.table_list) is planned, not run: it finds no rows.

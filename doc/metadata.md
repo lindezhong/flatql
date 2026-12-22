@@ -303,9 +303,10 @@ are `PRAGMA table_list` and `PRAGMA database_list`.
 
 ## `INFORMATION_SCHEMA`
 
-The SQL standard's views (ISO/IEC 9075-11, feature F021), under the names other SQL
-products have them, with PostgreSQL's columns in its order. Read-only, made from the
-definitions when queried, never stored. A column flatql has nothing for is NULL.
+The SQL standard's views (ISO/IEC 9075-11, features F021, F231, F341 and F501), under the
+names other SQL products have them, with PostgreSQL's columns in its order. Read-only,
+made from the definitions when queried, never stored. A column flatql has nothing for is
+NULL.
 
 ```sql
 SELECT table_name, table_type FROM information_schema.tables
@@ -332,6 +333,8 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s call |
 | `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |
+| `sql_features` | the standard's features, and whether flatql has them (`is_supported`): one it has in part is `NO`, `comments` saying what is missing. The list the test suite checks, [features.tsv](../spec/standard/features.tsv) |
+| `sql_sizing` | the standard's limits: `supported_value` 0 is no limit of flatql's own, NULL one that has no meaning here |
 
 `created` and `last_altered` are NULL: flatql does not record when.
 
