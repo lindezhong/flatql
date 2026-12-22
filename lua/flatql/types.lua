@@ -17,6 +17,7 @@ local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local bigint = require("flatql.bigint")
 local jsonvalue = require("flatql.jsonvalue")
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
+local rep = string.rep
 
 ---The largest integer an INTEGER holds: every interpreter flatql runs on has doubles,
 ---exact up to 2^53 (design 13.2). SQLite's is 2^63-1.
@@ -144,23 +145,6 @@ function M.parse_json(s)
     return M.json(s, tree)
   end
   return nil
-end
-
----The n of a JSON(n) type (the standard's T802), or nil.
----@param name string?
----@return integer?
-function M.json_length(name)
-  local n = name and name:upper():match("^%s*JSONB?%s*%(%s*(%d+)%s*%)")
-  return n and tonumber(n) --[[@as integer?]]
-end
-
----Raise an error when a JSON value's text is longer than n characters.
----@param v flatql.Value
----@param n integer
-function M.check_json_length(v, n)
-  if v ~= NULL and require("flatql.utf8util").length(v.s) > n then
-    require("flatql.error").raise("MISMATCH", "value too long for type json(%d)", n)
-  end
 end
 
 ---The SQL type of a value: "null", "integer", "real", "text", "blob", "boolean", "json",
@@ -1128,7 +1112,7 @@ function M.affinity(name)
     return "INTEGER"
   elseif find(u, "CHAR", 1, true) or find(u, "CLOB", 1, true) or find(u, "TEXT", 1, true) then
     return "TEXT"
-  elseif find(u, "BLOB", 1, true) then
+  elseif find(u, "BLOB", 1, true) or u == "BINARY LARGE OBJECT" then
     return "BLOB"
   elseif find(u, "REAL", 1, true) or find(u, "FLOA", 1, true) or find(u, "DOUB", 1, true) then
     return "REAL"
@@ -1137,6 +1121,7 @@ function M.affinity(name)
 end
 
 local fit_of -- below
+local limit_of ---@type fun(name: string): (fun(v: any, cast: boolean?, loose: boolean?): any)|false
 
 local function integral(x)
   return x == floor(x) and x <= MAXINT and x >= -MAXINT
@@ -1288,6 +1273,139 @@ local function numerify(s)
   return M.real(r)
 end
 
+-- The character types (upper case): of a fixed length (n is 1 when it is not written), and
+-- those whose length is a limit. Other names with CHAR or TEXT in them are TEXT of any length.
+local FIXED = {
+  ["CHARACTER"] = true,
+  ["CHAR"] = true,
+  ["NATIONAL CHARACTER"] = true,
+  ["NATIONAL CHAR"] = true,
+  ["NCHAR"] = true,
+}
+local VARYING = {
+  ["CHARACTER VARYING"] = true,
+  ["CHAR VARYING"] = true,
+  ["VARCHAR"] = true,
+  ["NATIONAL CHARACTER VARYING"] = true,
+  ["NATIONAL CHAR VARYING"] = true,
+  ["NCHAR VARYING"] = true,
+  ["NVARCHAR"] = true,
+  ["CHARACTER LARGE OBJECT"] = true,
+  ["CHAR LARGE OBJECT"] = true,
+  ["NATIONAL CHARACTER LARGE OBJECT"] = true,
+  ["NCHAR LARGE OBJECT"] = true,
+  ["CLOB"] = true,
+  ["NCLOB"] = true,
+}
+local BINARY = { ["BLOB"] = true, ["BINARY LARGE OBJECT"] = true }
+local SMALL = { SMALLINT = true, INT2 = true }
+
+local CUT = { blob = true, json = true } -- the kinds besides text whose text a CAST cuts
+
+local limits = {} -- name -> what limit_of gives
+
+-- What a type's length or range does to a value of it (converted already, not NULL): a
+-- function(v, cast, loose), or false when it has none. A character string of CHAR(n) is
+-- padded with spaces to n characters. A longer one loses the spaces after its first n, and is
+-- an error when they are not all spaces; a CAST cuts it to n. A binary string longer than
+-- BLOB(n), an integer beyond SMALLINT's range and a JSON text longer than JSON(n) are errors,
+-- but a CAST cuts the binary string. loose: no error, and nothing cut (what a file holds).
+function limit_of(name)
+  local limit = limits[name] ---@type any
+  if limit ~= nil then
+    return limit
+  end
+  limit = false
+  local E = require("flatql.error")
+  local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
+  base = base or name:upper():match("^%s*(.-)%s*$")
+  local n = (args or ""):match("^%s*(%d+)%s*$")
+  n = n and tonumber(n) --[[@as integer?]]
+  if FIXED[base] or VARYING[base] then
+    local fixed = FIXED[base]
+    n = n or (fixed and not args and 1)
+    if n and n > 0 then
+      local U8 = require("flatql.utf8util")
+      local type_name = ("%s(%d)"):format(fixed and "character" or "character varying", n)
+      limit = function(v, cast, loose)
+        local bytes = #v
+        if bytes <= n and not fixed then
+          return v
+        end
+        local len = U8.length(v)
+        if len <= n then
+          return fixed and len < n and v .. rep(" ", n - len) or v
+        elseif loose then
+          return v
+        end
+        local i = 1 -- the byte after the first n characters
+        for _ = 1, n do
+          i = U8.skip(v, i)
+        end
+        if not cast and find(v, "[^ ]", i) then
+          E.raise("MISMATCH", "value too long for type %s", type_name)
+        end
+        return sub(v, 1, i - 1)
+      end
+    end
+  elseif BINARY[base] and n and n > 0 then
+    limit = function(v, cast, loose)
+      if #v.s <= n or loose then
+        return v
+      elseif cast then
+        return M.blob(sub(v.s, 1, n))
+      end
+      E.raise("MISMATCH", "value too long for type blob(%d)", n)
+    end
+  elseif SMALL[base] then
+    limit = function(v, _, loose)
+      if (v > 32767 or v < -32768) and not loose then
+        E.raise("MISMATCH", "smallint out of range")
+      end
+      return v
+    end
+  elseif (base == "JSON" or base == "JSONB") and n then
+    limit = function(v, _, loose)
+      if not loose and require("flatql.utf8util").length(v.s) > n then
+        E.raise("MISMATCH", "value too long for type json(%d)", n)
+      end
+      return v
+    end
+  end
+  limits[name] = limit
+  return limit
+end
+
+---Whether a type is CHAR(n), whose values compare without their trailing spaces.
+---@param name string?
+---@return boolean
+function M.padded(name)
+  local u = (name or ""):upper():gsub("%s*%(.*$", ""):match("^%s*(.-)$")
+  return FIXED[u] == true
+end
+
+---The collation an index of a column records when it names none: the column's; BINARY for one of
+---CHAR(n), whose own ("type:char") the catalog gives both when it reads them.
+---@param col table
+---@return string
+function M.own_collation(col)
+  return col.collation ~= "type:char" and col.collation or "BINARY"
+end
+
+---Why a value a file holds is none of its column's type (PRAGMA integrity_check), or nil.
+---@param v flatql.Value
+---@param col table { type, domain }
+---@return string?
+function M.misfit(v, col)
+  local name = col.domain and col.domain.base or col.type
+  local limit = v ~= NULL and name and limit_of(name)
+  if limit then
+    local ok, e = pcall(limit, v)
+    return not ok and e.message or nil
+  end
+  return nil
+end
+
 local fits = {} -- name -> what fit_of gives
 
 -- What a type's parameters do to a value: a function giving the value of the type (a text
@@ -1318,15 +1436,24 @@ function fit_of(name)
 end
 
 ---A value as a column stores it: converted without loss to its declared type (M.coerce) and
----made to fit its parameters (fit_of), or nil.
+---made to fit its parameters (fit_of), or nil. An error when it is too long or beyond the
+---type's range (limit_of), unless loose: a value a file has, or is computed from one.
 ---@param v flatql.Value
 ---@param col table { type, affinity, domain }: a domain's type is its base's
+---@param loose boolean?
 ---@return flatql.Value?
-function M.store(v, col)
+function M.store(v, col, loose)
   local name = col.domain and col.domain.base or col.type
   local fit = name and fit_of(name)
-  if not fit or v == NULL then
-    return M.coerce(v, col.affinity)
+  if v == NULL then
+    return v
+  elseif not fit then
+    local c = M.coerce(v, col.affinity)
+    local limit = c ~= nil and name and limit_of(name)
+    if limit then
+      return limit(c, false, loose)
+    end
+    return c
   elseif type(v) == "string" then
     local ok, x = pcall(fit, v) -- (an interval's text is read with its fields)
     return ok and x or nil
@@ -1360,14 +1487,8 @@ local function to_integer(n, s)
   return M.real_to_int(n)
 end
 
----A value converted by CAST (sqlite3VdbeMemCast, vdbemem.c:956), which, unlike a column's
----type, converts whatever it loses: the type name gives an affinity as a column's does
----(T.affinity), ANY being NUMERIC as in SQLite (build.c:1748). BOOLEAN and JSON are
----flatql's (design 13.10, 13.11); text that is no JSON raises an error.
----@param v flatql.Value
----@param name string the type name
----@return flatql.Value
-function M.cast(v, name)
+-- A CAST but for the type's length or range.
+local function cast(v, name)
   if v == NULL then
     return NULL
   end
@@ -1454,11 +1575,25 @@ function M.cast(v, name)
   if j == nil then
     require("flatql.error").raise("ERROR", "malformed JSON")
   end
-  local n = M.json_length(name)
-  if n then
-    M.check_json_length(j --[[@as flatql.Value]], n)
-  end
   return j --[[@as flatql.Value]]
+end
+
+---A value converted by CAST (sqlite3VdbeMemCast, vdbemem.c:956), which, unlike a column's
+---type, converts whatever it loses: the type name gives an affinity as a column's does
+---(T.affinity), ANY being NUMERIC as in SQLite (build.c:1748). BOOLEAN and JSON are
+---flatql's (design 13.10, 13.11); text that is no JSON raises an error.
+---@param v flatql.Value
+---@param name string the type name
+---@param assign boolean? a string too long is an error, as a column's, not cut
+---@return flatql.Value
+function M.cast(v, name, assign)
+  local r = cast(v, name)
+  local limit = r ~= NULL and limit_of(name)
+  if limit then
+    -- (only a string is cut, 9075-2 6.13: a number's or a date's text too long is an error)
+    return limit(r, not assign and (type(v) == "string" or CUT[M.typeof(v)]))
+  end
+  return r
 end
 
 -- The API boundary -------------------------------------------------------------------

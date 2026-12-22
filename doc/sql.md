@@ -1260,8 +1260,9 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   (`integer out of range`); to `NUMERIC` it gives an INTEGER when the number is one; to
   `BOOLEAN` it takes `'true'`, `'false'` (any case) and numbers (0 is false); to `TEXT` and
   `BLOB` it gives the text. JSON's `null` is `NULL`. The type name decides as in a column
-  (`CAST(x AS VARCHAR(5))` is `TEXT`; `ANY` and unknown names are `NUMERIC`). A `CAST` keeps
-  its operand's collation.
+  (`CAST(x AS VARCHAR(5))` is `TEXT` of at most 5 characters; `ANY` and
+  unknown names are `NUMERIC`). A `CAST` keeps its operand's collation, but one to `CHAR(n)`
+  compares without the spaces at the end.
 - `/` and `%` by zero are an error (`division by zero`), also for REALs, and for a `%` whose
   divisor's integer part is 0 (`5 % 0.5`); with a `NULL` operand they are `NULL`. `x /
   NULLIF(y, 0)` gives `NULL` instead. The same holds for [math
@@ -1284,7 +1285,7 @@ accepted and changes nothing).
 |---|---|---|---|
 | contains `INT` | INTEGER | `'12'`, `3.0`, booleans | `'abc'`, `1.5`, blobs |
 | contains `CHAR`, `CLOB`, `TEXT` | TEXT | numbers, booleans to their text | blobs |
-| contains `BLOB` | BLOB | — | anything else |
+| contains `BLOB`; `BINARY LARGE OBJECT` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
@@ -1293,6 +1294,31 @@ accepted and changes nothing).
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
 | a [domain](#domains)'s name (`posint`) | its base type's values | as its base type | what its base type or its constraints refuse |
 | any other name (`NUMERIC`, `DECIMAL(10,2)`, SQLite's `DATETIME`) | INTEGER or REAL | numeric text | other text |
+
+A type's length and range are checked when a value is written:
+
+- `VARCHAR(n)` and `CLOB(n)` (`CHARACTER VARYING`, `NVARCHAR`, `CHARACTER LARGE OBJECT`, ...)
+  hold n characters. A longer text is an error (`value too long for type character
+  varying(3)`), unless it only has spaces too many, which are cut. `BLOB(n)` holds n bytes,
+  `JSON(n)` n characters.
+- `CHAR(n)` (`CHARACTER`, `NCHAR`; `CHAR` is `CHAR(1)`) pads a shorter text with spaces, and
+  they are part of the value: `length(c)` is n, `c || '|'` is `'ab  |'`, and a `LIKE` sees
+  them (write `rtrim(c)` without them). Comparisons, `GROUP BY`, `UNIQUE` and joins do not:
+  `c = 'ab'` finds it, as with [`RTRIM`](functions.md#collations), unless the column declares
+  another collation.
+- `SMALLINT` (`INT2`) holds −32768 to 32767 (`smallint out of range`); the other integer types
+  hold any [integer](#where-flatql-differs-from-sqlite).
+- A `CAST` cuts a text or a blob to its length without an error, and pads for `CHAR(n)`. The
+  text of a number, a date or a boolean is not cut but an error, as in the standard
+  (`CAST(12345 AS VARCHAR(2))`; PostgreSQL gives `'12'`), and so is a number beyond
+  `SMALLINT`.
+- The arguments and results of functions and procedures, and domains, are checked as columns.
+- Only what is written is checked. A file's values are read as they are (longer ones, and
+  `CHAR(n)`'s without their spaces), and an
+  `UPDATE` of other columns keeps them; `PRAGMA integrity_check` lists them. `ALTER COLUMN ...
+  TYPE` checks every row of its column. Foreign tables' values are not checked when read.
+
+Other names with a length (`TEXT(5)`, `TINYINT`, `DECIMAL(5, 2)`) hold what the table says.
 
 A [data type from an extension](extensions.md#data-types) also orders and groups its
 values (as a collation does) and makes constants compared with them its values; a name
@@ -2415,7 +2441,10 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **REAL to text** uses SQLite's format (up to 17 significant digits, the fewest that
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.
-- **Types** are always enforced (above), with more type names than `STRICT` allows.
+- **Types** are always enforced (above), with more type names than `STRICT` allows, and so
+  are [lengths and ranges](#types), which SQLite ignores: `VARCHAR(3)` refuses `'abcd'`,
+  `SMALLINT` refuses 40000, `CHAR(4)` pads `'ab'` with spaces. For a text of any length write
+  `TEXT` or `VARCHAR`. A table made before reads as it did.
 - **Errors, not `NULL` or 0**, as in the standard: a division by zero (SQLite: `NULL`;
   write `x / NULLIF(y, 0)`), a math function outside its domain (`sqrt(-1)`, `ln(0)`:
   `NULL`; write `CASE WHEN x > 0 THEN ln(x) END`), a `CAST` of text that is no number
@@ -2470,7 +2499,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
     key); the automatic ones are `flatql_autoindex_*`, not `sqlite_autoindex_*`.
     `index_xinfo` has no last row for the rowid.
   - `integrity_check` checks each declared table's rows against its NOT NULLs (`NULL
-    value in t.c`) and CHECKs (`CHECK constraint failed in t`), and reports a file that
+    value in t.c`), CHECKs (`CHECK constraint failed in t`) and types' lengths and ranges
+    (`value too long for type character varying(3) in t.c`), and reports a file that
     fails to read (`cannot read t: t.json:3: ...`: a value of another type, a duplicate
     key, its syntax), where SQLite reports its pages and indexes; flatql's indexes are made
     from the rows. `quick_check` is the same.

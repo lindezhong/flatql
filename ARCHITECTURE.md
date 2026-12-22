@@ -772,7 +772,11 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   ±(2⁵³−1) and the nearest REAL past it (SQLite raises `integer overflow` at 2⁶³);
   `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
-  GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM.
+  GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM. A CHAR(n)
+  column without one gets `type:char` when the catalog reads it: RTRIM's, but no index row or
+  CREATE text has it, and it wins over a VARCHAR column's BINARY.
+- Lengths and ranges are `types.lua`'s `limit_of`, cached by type name: `store` (a written
+  value: an error), `cast` (cut) and loose (a file's or a foreign table's value: as it is).
 - `pattern.lua` is SQLite's `patternCompare` for LIKE (case-sensitive, `ESCAPE`) and
   GLOB (`*`, `?`, `[...]`), and SIMILAR TO's matcher: the pattern parsed as PostgreSQL's
   `similar_escape` reads it (up to three parts between escape-double-quotes, each its own
@@ -1407,7 +1411,9 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted;
   with division by zero an error, 5,934,890 passed, 0 failed, 4,985 skipped (119 queries
   that divide by zero, where SQLite gives NULL; 4,860 `DROP VIEW`s of a view another reads
-  and four changes of a view; the two), 4 tainted.
+  and four changes of a view; the two), 4 tainted; with
+  lengths checked, two more skipped (a text too long for its VARCHAR(16)) and two more
+  tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

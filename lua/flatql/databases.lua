@@ -1133,7 +1133,7 @@ local function load(self, sc, name, def)
         local gen = planner.generated({ realm = self.realm }, d)
         if gen then
           for _, row in ipairs(rows) do
-            gen(row)
+            gen(row, true)
           end
         end
       end,

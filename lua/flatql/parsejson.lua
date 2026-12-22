@@ -182,7 +182,7 @@ function M.new(p)
     if not ty or T.affinity(ty) == "JSON" then
       return e
     end
-    return { kind = "cast", expr = e, type = ty, line = e.line, col = e.col }
+    return { kind = "cast", expr = e, type = ty, assign = true, line = e.line, col = e.col }
   end
 
   -- [KEY] k VALUE v | k : v; false (nothing read for good) when it is neither.
@@ -340,7 +340,7 @@ function M.new(p)
     end
     expect_op(")")
     local e = node(fname, args, "json_serialize", {}, t)
-    return ty and { kind = "cast", expr = e, type = ty, line = t.line, col = t.col } or e
+    return ty and returned(e, ty) or e
   end
 
   -- What a query function says for no item or an error: { kind, arg? (DEFAULT's) }, from

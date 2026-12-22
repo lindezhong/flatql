@@ -149,16 +149,10 @@ local function with_set(s, set)
 end
 
 -- A value checked against its column's declared type (STRICT: converted without loss, or
--- refused; design 7.7).
-local function store_value(def, cid, v, session)
+-- refused; design 7.7). loose: a value the table has already, of any length (types.store).
+local function store_value(def, cid, v, session, loose)
   local col = def.columns[cid]
-  local c = T.store(v, col)
-  if col.json_length == nil then
-    col.json_length = col.affinity == "JSON" and T.json_length(col.type) or false
-  end
-  if col.json_length and c ~= nil then
-    T.check_json_length(c, col.json_length)
-  end
+  local c = T.store(v, col, loose)
   if c == nil and def.inferred then
     -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to
     -- ANY (TEXT in CSV, which holds any value as text).
@@ -2419,7 +2413,11 @@ local function like_columns(session, s)
         autoincrement = false,
         unique = false,
       }
-      if c.collation and not (c.domain and c.collation == c.domain.collation) then
+      if
+        c.collation
+        and c.collation ~= "type:char"
+        and not (c.domain and c.collation == c.domain.collation)
+      then
         n.collate = c.collation
       end
       if inc.defaults and c.default_sql and not c.identity then
@@ -3261,7 +3259,7 @@ function run_create_index(session, s)
       end
       local col = def.columns[cid]
       local typed = col.xtype and col.xtype.coll and col.xtype.coll.name -- design 16.10
-      local coll = t.collate or typed or col.collation or "BINARY"
+      local coll = t.collate or typed or T.own_collation(col)
       session.realm:collation(coll) -- no such collation sequence
       terms[n] = { cid = cid - 1, name = col.name, desc = t.desc == true, coll = coll }
     else
@@ -4009,10 +4007,11 @@ local function index_info(session, s, names, x)
 end
 
 -- PRAGMA integrity_check / quick_check (pragma.c PragTyp_INTEGRITY_CHECK): each declared
--- table's rows against its NOT NULLs and CHECKs, which a file's rows are not checked
--- against when read. A key is checked when the file is read (a duplicate fails the read),
--- so quick_check is integrity_check. The argument is a number of errors to stop at
--- (default 100) or a table's name; the databases, all of them or the one named.
+-- table's rows against its NOT NULLs, its CHECKs and its types' lengths and ranges, which a
+-- file's rows are not checked against when read. A key is checked when the file is read (a
+-- duplicate fails the read), so quick_check is integrity_check. The argument is a number of
+-- errors to stop at (default 100) or a table's name; the databases, all of them or the one
+-- named.
 local function integrity_check(session, s, name)
   local dbs = session.dbs
   local max, table_only = 100, nil
@@ -4062,10 +4061,15 @@ local function integrity_check(session, s, name)
           local checks = planner.checks(session, def)
           for _, row in ipairs(st.rows) do
             for cid, c in ipairs(def.columns) do
+              local why
               if c.notnull and row[cid] == NULL then
-                if report(("NULL value in %s.%s"):format(def.name, c.name)) then
-                  return { names = { name }, rows = errors }
-                end
+                why = ("NULL value in %s.%s"):format(def.name, c.name)
+              else
+                why = T.misfit(row[cid], c) -- too long, or beyond SMALLINT's range
+                why = why and ("%s in %s.%s"):format(why, def.name, c.name)
+              end
+              if why and report(why) then
+                return { names = { name }, rows = errors }
               end
             end
             if checks and checks(row, true) then

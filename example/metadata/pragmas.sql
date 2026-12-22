@@ -35,8 +35,9 @@ GROUP BY c.cid ORDER BY c.cid;
 -- points | tasks_points
 
 -- A file's rows are checked against its table's types and keys when they are read;
--- integrity_check also checks the NOT NULLs and CHECKs, which a file edited by hand may
--- break, and lists the files that fail to read. people.csv is inferred: it declares none.
+-- integrity_check also checks the NOT NULLs, CHECKs and lengths (VARCHAR(80)), which a file
+-- edited by hand may break, and lists the files that fail to read. people.csv is inferred: it
+-- declares none.
 
 INSERT INTO tasks (title, owner, points) VALUES ('write', 'ann', 3);
 

@@ -364,7 +364,7 @@ function entry_of(session, r)
         e = { kind = "subquery", select = st, line = st.line, col = st.col }
       end
       if k == #s.body then
-        e = { kind = "cast", expr = e, type = s.returns }
+        e = { kind = "cast", expr = e, type = s.returns, assign = true }
       end
       steps[k] = planner.compile(e, root).f
     end
@@ -454,12 +454,12 @@ function M.call(e, cx, r, compile)
   local fs = {}
   for k, p in ipairs(params) do
     if args[k] then
-      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type }, cx).f
+      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type, assign = true }, cx).f
     else
       local dcx = planner.context(session, nil, function()
         return NULL
       end)
-      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type }, dcx).f
+      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type, assign = true }, dcx).f
     end
   end
   -- What the result is (affinity, collation, data type): a NULL cast to its type.
@@ -521,7 +521,8 @@ local function output_row(session, s, params, res)
       local n = #names + 1
       names[n] = p.name or ("column" .. n)
       local value = { kind = "literal", value = first[n] }
-      row[n] = planner.compile({ kind = "cast", expr = value, type = p.type }, cx).f(nil)
+      row[n] =
+        planner.compile({ kind = "cast", expr = value, type = p.type, assign = true }, cx).f(nil)
     end
   end
   return { changes = 0, names = names, rows = { row } }
@@ -561,7 +562,7 @@ function M.run(session, s, param, exec)
     local cx = planner.context(session, nil, args[k] and param or function()
       return NULL
     end)
-    local e = { kind = "cast", expr = args[k] or p.default, type = p.type }
+    local e = { kind = "cast", expr = args[k] or p.default, type = p.type, assign = true }
     local f = planner.compile(e, cx).f
     if p.mode == "out" then
       vals[k] = NULL -- its argument only holds its place: not computed (PostgreSQL's)

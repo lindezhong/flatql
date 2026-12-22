@@ -663,7 +663,8 @@ function converted(cx, def, st, missing)
   local gen = cx.regenerate and planner.generated(session, def)
   for _, row in ipairs(nst.rows) do
     for cid = 1, #def.columns do
-      row[cid] = cx.exec.store_value(def, cid, row[cid], session)
+      local loose = cx.only and cx.only ~= cid
+      row[cid] = cx.exec.store_value(def, cid, row[cid], session, loose)
     end
     if gen then
       gen(row) -- a generated column's value computed as its new type has it
@@ -688,10 +689,11 @@ end
 ---@param session table
 ---@param schema string
 ---@param name string
+---@param cid integer the column: the others' values may be longer than their types, as read
 ---@param fill (fun(store: table))?
-function M.rebuild(session, schema, name, fill)
+function M.rebuild(session, schema, name, cid, fill)
   local exec = require("flatql.executor")
-  recheck({ session = session, exec = exec, fill = fill, regenerate = true }, {
+  recheck({ session = session, exec = exec, only = cid, fill = fill, regenerate = true }, {
     schema = schema,
     name = name,
   })

@@ -1095,7 +1095,7 @@ local function add_column(session, s)
     if value ~= NULL and #rows > 0 then
       -- The rows' value must fit the column's type (types are enforced: SQLite's STRICT).
       local col = ndef.columns[cid + 1]
-      value = T.coerce(value, col.affinity)
+      value = T.store(value, col)
       if value == nil then
         E.raise("ERROR", "type mismatch on DEFAULT")
       elseif col.xtype and col.xtype.input then
@@ -1327,7 +1327,7 @@ local function add_key(session, s)
     if pk and col.generated then
       E.raise("ERROR", "generated columns cannot be part of the PRIMARY KEY")
     end
-    local coll = c.collate or d.catalog:type_collation(col.type) or col.collation or "BINARY"
+    local coll = c.collate or d.catalog:type_collation(col.type) or T.own_collation(col)
     session.realm:collation(coll) -- no such collation sequence
     terms[n] = { cid = cid - 1, name = col.name, desc = c.desc == true, coll = coll }
     cids[n] = cid
@@ -1831,7 +1831,7 @@ local function set_type(session, s)
     end
   end
   if st and not def.foreign then
-    require("flatql.syswrite").rebuild(session, schema, def.name, f and function(nst)
+    require("flatql.syswrite").rebuild(session, schema, def.name, cid, f and function(nst)
       for i, row in ipairs(nst.rows) do
         row[cid] = vals[i]
       end

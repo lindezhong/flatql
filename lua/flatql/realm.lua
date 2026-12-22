@@ -641,10 +641,19 @@ function Realm:fdw_routine(name)
   return get(self, "fdw", name:lower())
 end
 
+-- CHAR(n)'s ordering: the collation of a column of the type that declares none. RTRIM's, so the
+-- spaces a value is padded with, which a file may lack, make no difference; pad: a comparison
+-- with a column of another character type is this one too (planner collation).
+local rtrim = require("flatql.collations.rtrim")
+local CHAR = { name = "type:char", compare = rtrim.compare, key = rtrim.key, pad = true }
+
 ---A collation by name (case-insensitive).
 ---@param name string
 ---@return table
 function Realm:collation(name)
+  if name == "type:char" then
+    return CHAR
+  end
   local tname = xtype.collation_type(name)
   if tname then
     local d = self:type(tname)

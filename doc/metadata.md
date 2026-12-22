@@ -354,7 +354,8 @@ is dropped, one with a number can get another.
   is `integer`, `VARCHAR(10)` is `character varying` with a `character_maximum_length` of
   10, `BLOB` is `binary large object`. A type the standard has not is as declared, and a
   column without a type is NULL. The lengths and precisions are those the declaration
-  says (32 bits for an `INTEGER`), not limits flatql enforces.
+  says; flatql enforces the [lengths and `SMALLINT`'s range](sql.md#types), not the 32 bits
+  of an `INTEGER` nor a `DECIMAL`'s precision.
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.
@@ -380,7 +381,7 @@ SQLite's PRAGMAs that describe a schema read these tables, with SQLite's columns
 | `index_list(t)` | `seq`, `name`, `unique`, `origin` (`pk`, `u`, `c`), `partial`: the table's indexes, the latest first |
 | `index_info(i)`, `index_xinfo(i)` | `seqno`, `cid` (-2 for an expression), `name`; `xinfo` also `desc`, `coll`, `key` |
 | `foreign_key_list(t)`, `foreign_key_check [(t)]` | [Foreign keys](sql.md#foreign-keys) |
-| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`) or a CHECK (`CHECK constraint failed in t`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
+| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`), a CHECK (`CHECK constraint failed in t`) or a type's length or range (`smallint out of range in t.c`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
 | `function_list` | `name`, `builtin`, `type` (`s`, or `w` for a window function or an aggregate), `enc`, `narg` (-1: a variable number), `flags` (`0x800` deterministic) |
 | `collation_list` | `seq`, `name` |
 | `pragma_list` | the PRAGMAs flatql has |
@@ -389,6 +390,6 @@ SQLite's PRAGMAs that describe a schema read these tables, with SQLite's columns
 
 `integrity_check` is for files changed by something else: a file's rows are checked
 against the column types and the keys when it is read (a statement that reads it fails),
-but not against NOT NULL and CHECK, which only writes through flatql check. It reads every
-declared table's file, and lists what it finds instead of failing.
+but not against NOT NULL, CHECK and lengths, which only writes through flatql check. It reads
+every declared table's file, and lists what it finds instead of failing.
 [Where flatql differs](sql.md#where-flatql-differs-from-sqlite) lists the rest.

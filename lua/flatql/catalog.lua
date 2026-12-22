@@ -1608,6 +1608,9 @@ function Catalog:def(schema, name)
         col.domain, col.affinity = dom, T.affinity(dom.base)
         col.collation = col.collation or dom.collation
       end
+      if not col.collation and T.padded(dom and dom.base or col.type) then
+        col.collation = "type:char" -- compared without the spaces that pad it (realm.lua)
+      end
       local xt = types and types.resolve(dom and dom.base or col.type)
       if xt then
         col.xtype, col.affinity = xt, xt.affinity
@@ -1646,6 +1649,8 @@ function Catalog:def(schema, name)
         ix.cols[n], ix.desc[n], ix.colls[n] = row[5] + 1, row[7] == true, row[8]
         if row[9] ~= NULL then
           ix.cols[n], ix.exprs[n] = false, tostring(row[9]) -- an expression
+        elseif columns[ix.cols[n]] and columns[ix.cols[n]].collation == "type:char" then
+          ix.colls[n] = lower(ix.colls[n]) == "binary" and "type:char" or ix.colls[n]
         end
       end
     end
@@ -2073,7 +2078,7 @@ function M.create_sql(def)
     if c.default_sql then
       t[#t + 1] = "DEFAULT " .. c.default_sql
     end
-    if c.collation then
+    if c.collation and c.collation ~= "type:char" then
       t[#t + 1] = "COLLATE " .. c.collation
     end
     if c.generated then

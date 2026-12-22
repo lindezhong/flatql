@@ -27,15 +27,11 @@ select a, b, c from t
 ----
 1,-2,2147483647
 
-# no range check: SMALLINT takes 40000
-xfail flatql
 statement error
 insert into t (b) values (40000)
 ----
 22003
 
-# no range check: CAST to SMALLINT takes 40000
-xfail flatql
 statement error
 select cast(40000 as smallint)
 ----
@@ -123,18 +119,18 @@ create table t (a character(4), b char(2))
 statement ok
 insert into t values ('ab', 'x')
 
+# by hand: 9075-2, 4.2.1, 9.2: the spaces that pad a value are its own; PostgreSQL drops them
+skipif postgresql
 query
 select a || '|', b || '|' from t
 ----
-'ab|','x|'
+'ab  |','x |'
 
 query
 select a = 'ab' from t
 ----
 TRUE
 
-# no length check of CHARACTER(n)
-xfail flatql
 statement error
 insert into t (b) values ('abc')
 ----
@@ -152,8 +148,6 @@ select a, b, c from t
 ----
 'abc','x','y'
 
-# no length check of CHARACTER VARYING(n)
-xfail flatql
 statement error
 insert into t (a) values ('abcd')
 ----
@@ -218,10 +212,12 @@ select a = b from t
 ----
 TRUE
 
+# by hand: 9075-2, 6.13: the spaces that pad a value are its own; PostgreSQL drops them
+skipif postgresql
 query
 select cast(a as varchar(5)) || '|' from t
 ----
-'ab|'
+'ab   |'
 
 feature E021-11
 query

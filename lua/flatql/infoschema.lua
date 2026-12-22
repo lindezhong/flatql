@@ -461,7 +461,7 @@ local function domain_of(rel, declared)
 end
 
 local function put_collation(r, coll)
-  if type(coll) == "string" and coll:upper() ~= "BINARY" then
+  if type(coll) == "string" and coll:upper() ~= "BINARY" and coll ~= "type:char" then
     r.collation_catalog, r.collation_schema, r.collation_name = OWNER, "flatql", coll
   end
 end

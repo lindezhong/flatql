@@ -1054,7 +1054,7 @@ end
 -- widening of inferred types): MISMATCH when it does not convert without loss.
 local function stored(def, cid, v)
   local col = def.columns[cid]
-  local c = T.store(v, col)
+  local c = T.store(v, col, true)
   if c ~= nil and col.xtype and col.xtype.input then
     local ok, x = pcall(col.xtype.input, c)
     c = ok and x or nil
@@ -1098,7 +1098,7 @@ local function generate(session, def, rows)
   local gen = def.has_generated and require("flatql.planner").generated(session, def)
   if gen then
     for _, row in ipairs(rows) do
-      gen(row)
+      gen(row, true)
     end
   end
 end

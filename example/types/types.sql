@@ -43,3 +43,20 @@ SELECT item FROM prices WHERE qty = '3';
 SELECT "item", "no such column" FROM prices WHERE item = 'pen';
 -- item | "no such column"
 -- pen  | no such column
+
+-- Lengths and ranges are checked too. CHAR(n) is padded with spaces, which comparisons ignore;
+-- a CAST cuts a text.
+
+CREATE TABLE codes (code CHAR(4), label VARCHAR(5), size SMALLINT);
+
+INSERT INTO codes VALUES ('ab', 'small', 10);
+
+INSERT INTO codes VALUES ('cd', 'medium', 20);
+-- error: value too long for type character varying(5)
+
+INSERT INTO codes VALUES ('cd', 'big', 40000);
+-- error: smallint out of range
+
+SELECT code || '|', length(code), code = 'ab', CAST('medium' AS VARCHAR(3)) FROM codes;
+-- code || '|' | length(code) | code = 'ab' | CAST('medium' AS VARCHAR(3))
+-- ab  |       | 4            | 1           | med

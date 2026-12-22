@@ -140,10 +140,10 @@ local function collation(l, r)
     return l.coll
   elseif r.explicit then
     return r.coll
-  elseif l.coll or l.column then
+  elseif l.coll or l.column and not (r.coll and r.coll.pad) then
     return l.coll
   end
-  return r.coll
+  return r.coll -- CHAR(n)'s own too, beside a column of another character type
 end
 M.collation = collation
 
@@ -1817,7 +1817,7 @@ local function cast_format(e, x, cx)
       local today = clock and math.floor(clock() / 86400000) or nil
       return T.cast(template.value(tpl, kind, v, today), name)
     elseif not kind and T.is_datetime(v) and v.k ~= "interval" then
-      return template.text(tpl, v)
+      return T.cast(template.text(tpl, v), name, true) -- (too long: an error, not cut)
     end
     E.raise("ERROR", "cannot cast type %s to %s with a FORMAT", T.type_name(v), name)
     return NULL
@@ -1869,7 +1869,7 @@ function returning(name, cx)
     name = name,
     decl = decl,
     finish = function(v)
-      return (v == NULL or decl == "ANY") and v or T.cast(v, name)
+      return (v == NULL or decl == "ANY") and v or T.cast(v, name, true)
     end,
     aff = AFFINITY[decl],
   }
@@ -2385,6 +2385,7 @@ function compile(e, cx)
       -- CAST(x AS d): to its base type, then its constraints checked (domains.c domain_in;
       -- not folded: they may change).
       local node = { kind = "cast", expr = e.expr, type = dom.base, format = e.format }
+      node.assign = e.assign
       local inner = compile(node, cx)
       local g, session = inner.f, cx.session
       local check = require("flatql.domain").check
@@ -2439,15 +2440,18 @@ function compile(e, cx)
       return fold(r, r.f)
     end
     local decl = T.affinity(name)
+    local padded = T.padded(name) and not x.explicit
+    local assign = e.assign -- a routine's argument or result: as a column stores it
     local r = {
       f = function(row)
-        return T.cast(f(row), name)
+        return T.cast(f(row), name, assign)
       end,
       aff = AFFINITY[decl == "ANY" and "NUMERIC" or decl],
-      -- A CAST keeps its operand's collation (expr.c sqlite3ExprCollSeq).
-      coll = x.coll,
+      -- A CAST keeps its operand's collation (expr.c sqlite3ExprCollSeq), but one to CHAR(n)
+      -- has the type's.
+      coll = padded and cx.realm:collation("type:char") or x.coll,
       explicit = x.explicit,
-      column = x.column,
+      column = not padded and x.column or nil,
       const = x.const,
     }
     return fold(r, r.f)
@@ -2943,13 +2947,13 @@ end
 
 ---A table's generated columns, compiled once per definition: a function computing them in
 ---a row in place, each after the generated columns it reads (insert.c
----sqlite3ComputeGeneratedColumns), its value stored as its column's type; nil without
----any. Raises on a loop (`generated column loop on "c"`) or an expression a generated
----column may not hold (resolve.c NC_GenCol: subqueries, parameters, non-deterministic
----functions).
+---sqlite3ComputeGeneratedColumns), its value stored as its column's type (loose, a row that
+---is read: of any length, types.store); nil without any. Raises on a loop (`generated column
+---loop on "c"`) or an expression a generated column may not hold (resolve.c NC_GenCol:
+---subqueries, parameters, non-deterministic functions).
 ---@param session table { realm }
 ---@param def table
----@return (fun(row: table))?
+---@return (fun(row: table, loose: boolean?))?
 function M.generated(session, def)
   if def.gen_fn ~= nil then
     return def.gen_fn or nil
@@ -2992,14 +2996,14 @@ function M.generated(session, def)
     cx.index_in, cx.gen_where = "generated columns", "a generated column"
     fns[k] = compile(exprs[cid], cx).f
   end
-  local fn = false ---@type (fun(row: table))|false
+  local fn = false ---@type (fun(row: table, loose: boolean?))|false
   if #order > 0 then
     local n = #order
     -- A value as its column stores it (executor's store_value: STRICT, a data type's
     -- input), else MISMATCH.
-    local function stored(cid, v)
+    local function stored(cid, v, loose)
       local col = def.columns[cid]
-      local c = T.store(v, col)
+      local c = T.store(v, col, loose)
       local xt = col.xtype
       if c ~= nil and xt and xt.input then
         local ok, x = pcall(xt.input, c)
@@ -3017,10 +3021,11 @@ function M.generated(session, def)
       end
       return c
     end
-    fn = function(row)
+    fn = function(row, loose)
       for k = 1, n do
         local cid = order[k]
-        row[cid] = stored(cid, fns[k](row))
+        local v = fns[k](row)
+        row[cid] = stored(cid, v, loose or v == row[cid]) -- (an UPDATE keeps what a file has)
       end
     end
   end

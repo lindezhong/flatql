@@ -254,19 +254,19 @@ select b is null, c is not null from t
 ----
 FALSE,TRUE
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
 skipif postgresql
 xfail flatql
 statement ok
 create table k (b blob(1k), c clob(1m), d blob(2g))
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
 skipif postgresql
 xfail flatql
 statement ok
 insert into k values (x'0a', 'a', x'')
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
 skipif postgresql
 xfail flatql
 query
@@ -279,15 +279,13 @@ skipif postgresql
 statement ok
 create table l (b binary large object, c character large object)
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into l values (x'0a', 'a')
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b, c from l
 ----
@@ -298,16 +296,14 @@ skipif postgresql
 statement ok
 create table n (b blob(2), c clob(2))
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; lengths are not enforced
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement error
 insert into n (b) values (x'010203')
 ----
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; lengths are not enforced
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement error
 insert into n (c) values ('abc')
 ----
@@ -373,15 +369,13 @@ skipif postgresql
 statement ok
 create table l (b binary large object)
 
-# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into l values (x'0a')
 
-# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b from l where b = x'0a'
 ----
@@ -452,15 +446,13 @@ skipif postgresql
 statement ok
 create table l (b binary large object)
 
-# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into l values (x'0a')
 
-# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b, cast(x'0b' as binary large object) from l
 ----

@@ -28,6 +28,9 @@ local DELIBERATE = {
   ["evidence/slt_lang_createview.test:80"] = true,
   ["evidence/slt_lang_createview.test:90"] = true,
   ["evidence/slt_lang_createview.test:102"] = true,
+  -- 'insert or replace' is too long for its VARCHAR(16) column; SQLite checks no lengths.
+  ["evidence/slt_lang_replace.test:38"] = true,
+  ["evidence/slt_lang_replace.test:58"] = true,
 }
 
 -- Errors flatql gives on purpose where SQLite has none, wherever they are, counted the same.

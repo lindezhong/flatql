@@ -40,6 +40,7 @@ local RULES = {
   },
   MISMATCH = {
     { "^value too long for type", "22001" }, -- string data, right truncation
+    { "^smallint out of range$", "22003" }, -- numeric value out of range
     { "^cannot convert ", "22P02" },
     { "^could not coerce ", "22P02" },
     { "^cannot CAST ", "42846" },

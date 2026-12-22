@@ -415,8 +415,7 @@ SELECT JSON_ARRAY(SELECT x FROM (VALUES (2), (1)) AS v (x) ORDER BY x);
 - Text goes in as a string, `v FORMAT JSON` as the JSON it holds. A JSON value goes in as
   JSON.
 - The result is a JSON value, written without spaces (PostgreSQL's have some). `RETURNING`
-  a text type gives text; another type is an error. The length in `VARCHAR(n)` is not
-  checked.
+  a text type gives text; another type is an error.
 - `JSON_SCALAR(v)` is one value as JSON. `JSON_SERIALIZE` gives the text of JSON as it was
   written. `JSON(text)` without a clause is `json(text)`.
 - After a key, `:x` is a colon and the column x; elsewhere it is a parameter.
@@ -458,7 +457,6 @@ SELECT JSON_VALUE('{}', '$.a' DEFAULT 'none' ON EMPTY);   -- none
   when it is needed, a constant one when the statement is prepared.
 - A NULL JSON or path gives NULL, whatever the clauses.
 - A name of `PASSING` without quotes is found in any case (`$Min` for `AS min`).
-- The length in `RETURNING VARCHAR(n)` is not checked.
 
 Rows of JSON: [`JSON_TABLE`](sql.md#json_table). A short form for a JSON column's members:
 `t.doc.lines[0].qty.integer()`, the [simplified accessor](sql.md#the-simplified-accessor).
@@ -586,4 +584,5 @@ neither `FROM`).
 ## Collations
 
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`
-(trailing spaces ignored), in `COLLATE` and in column declarations.
+(trailing spaces ignored), in `COLLATE` and in column declarations. A `CHAR(n)` column that
+declares none compares as `RTRIM` does.

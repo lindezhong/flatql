@@ -262,7 +262,7 @@ local function def_refs(def, ext)
     r.formats[format:lower()] = true
   end
   for _, c in ipairs(def.columns) do
-    if c.collation then
+    if c.collation and c.collation ~= "type:char" then
       r.collations[c.collation:lower()] = true
     end
     local t = c.type and xtype.parse(c.type)

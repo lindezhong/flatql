@@ -1,0 +1,204 @@
+# Lengths and ranges of types: VARCHAR(n), CHAR(n), CLOB(n), BLOB(n), SMALLINT (types.lua
+# limit_of). SQLite ignores them; the results are the standard's, and PostgreSQL's but for the
+# spaces that pad a CHAR(n), which it drops from length() and ||.
+
+onlyif flatql
+statement ok
+CREATE TABLE t (id INTEGER PRIMARY KEY, a VARCHAR(3), b CHAR(4), c CHAR, s SMALLINT, x BLOB(2), y CLOB(2))
+
+# only spaces are cut; a length is in characters
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, 'ab    ', 'x', 'q', 32767, x'0102', 'é€'), (2, 'é€𝄞', 'abcd  ', 'é', -32768, x'', 'a  '), (3, NULL, NULL, NULL, NULL, NULL, NULL)
+
+onlyif flatql
+query
+SELECT a || '|', b || '|', c, s, x, y || '|', length(b) FROM t ORDER BY id
+----
+'ab |','x   |','q',32767,x'0102','é€|',4
+'é€𝄞|','abcd|','é',-32768,x'','a |',4
+NULL,NULL,NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('abcd')
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement error
+UPDATE t SET b = 'abcde' WHERE id = 1
+----
+value too long for type character(4)
+
+onlyif flatql
+statement error
+INSERT INTO t (c) VALUES ('ab')
+----
+value too long for type character(1)
+
+onlyif flatql
+statement error
+INSERT INTO t (y) VALUES ('abc')
+----
+value too long for type character varying(2)
+
+onlyif flatql
+statement error
+INSERT INTO t (x) VALUES (x'010203')
+----
+value too long for type blob(2)
+
+onlyif flatql
+statement error
+INSERT INTO t (s) VALUES (32768)
+----
+smallint out of range
+
+# a number's text has a length too
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES (1234)
+----
+value too long for type character varying(3)
+
+# CAST cuts, but a number is out of range
+onlyif flatql
+query
+SELECT CAST('abcdef' AS VARCHAR(3)), CAST('é€𝄞' AS CHAR(2)), CAST('a' AS CHAR(3)) || '|', CAST('ab' AS CHAR), CAST(x'010203' AS BLOB(2))
+----
+'abc','é€','a  |','a',x'0102'
+
+onlyif flatql
+statement error
+SELECT CAST(40000 AS SMALLINT)
+----
+smallint out of range
+
+# 9075-2 6.13: only a string is cut (PostgreSQL cuts these too)
+onlyif flatql
+statement error
+SELECT CAST(12345 AS VARCHAR(2))
+----
+value too long for type character varying(2)
+
+onlyif flatql
+statement error
+SELECT CAST(DATE '2024-01-02' AS VARCHAR(4))
+----
+value too long for type character varying(4)
+
+onlyif flatql
+statement error
+SELECT CAST(DATE '2024-01-02' AS VARCHAR(3) FORMAT 'YYYY')
+----
+value too long for type character varying(3)
+
+onlyif flatql
+query
+SELECT CAST(DATE '2024-01-02' AS CHAR(6) FORMAT 'YYYY') || '|', CAST(12 AS VARCHAR(2))
+----
+'2024  |','12'
+
+# CHAR(n) compares without the spaces at the end
+onlyif flatql
+query
+SELECT b = 'x', 'x' = b, b = 'x      ', b IN ('y', 'x'), b LIKE 'x', rtrim(b) LIKE 'x', CAST('x' AS CHAR(2)) = 'x' FROM t WHERE id = 1
+----
+1,1,1,1,0,1,1
+
+onlyif flatql
+statement ok
+CREATE TABLE k (c CHAR(3) PRIMARY KEY, v VARCHAR(5), n CHAR(3) COLLATE NOCASE)
+
+onlyif flatql
+statement ok
+INSERT INTO k VALUES ('a', 'a', 'P'), ('b', 'b ', 'Q')
+
+onlyif flatql
+statement error
+INSERT INTO k (c) VALUES ('a  ')
+----
+UNIQUE constraint failed: k.c
+
+onlyif flatql
+query
+SELECT x.c || '|', y.v || '|' FROM k x JOIN k y ON x.c = y.v ORDER BY x.c
+----
+'a  |','a|'
+'b  |','b |'
+
+onlyif flatql
+query
+SELECT count(*), sum(n = 'p') FROM k WHERE c = 'a'
+----
+1,0
+
+onlyif flatql
+query
+SELECT count(*) FROM (SELECT c FROM k UNION SELECT 'a')
+----
+2
+
+# domains, functions and generated columns
+onlyif flatql
+statement ok
+CREATE DOMAIN d3 AS VARCHAR(3)
+
+onlyif flatql
+statement ok
+CREATE FUNCTION f (x VARCHAR(2)) RETURNS CHAR(3) RETURN x
+
+onlyif flatql
+statement ok
+CREATE TABLE g (a d3, b VARCHAR(2) AS (a || 'x') STORED)
+
+onlyif flatql
+query
+SELECT f('ab') || '|', CAST('abcd' AS d3)
+----
+'ab |','abc'
+
+onlyif flatql
+statement error
+SELECT f('abc')
+----
+value too long for type character varying(2)
+
+onlyif flatql
+statement error
+INSERT INTO g (a) VALUES ('abcd')
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement error
+INSERT INTO g (a) VALUES ('ab')
+----
+value too long for type character varying(2)
+
+# ALTER TABLE
+onlyif flatql
+statement error
+ALTER TABLE t ALTER COLUMN b TYPE VARCHAR(2)
+----
+value too long for type character varying(2)
+
+onlyif flatql
+statement error
+ALTER TABLE t ADD COLUMN z VARCHAR(2) DEFAULT 'abc'
+----
+value too long for type character varying(2)
+
+# SQL/JSON: RETURNING is as a column stores
+onlyif flatql
+statement error
+SELECT JSON_OBJECT('a': 1234 RETURNING VARCHAR(3))
+----
+value too long for type character varying(3)
+
+onlyif flatql
+query
+SELECT JSON_VALUE('{"a": "abcdef"}', '$.a' RETURNING VARCHAR(3)), JSON_VALUE('{"a": "abc"}', '$.a' RETURNING VARCHAR(3))
+----
+NULL,'abc'
