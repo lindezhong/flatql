@@ -770,7 +770,7 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
   GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM.
-- `pattern.lua` is SQLite's `patternCompare` for LIKE (ASCII case folding, `ESCAPE`) and
+- `pattern.lua` is SQLite's `patternCompare` for LIKE (case-sensitive, `ESCAPE`) and
   GLOB (`*`, `?`, `[...]`), and SIMILAR TO's matcher: the pattern parsed as PostgreSQL's
   `similar_escape` reads it (up to three parts between escape-double-quotes, each its own
   `|`), compiled to a Thompson NFA (`{m,n}` as copies, at most 255) and run over the
@@ -788,8 +788,8 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   at first use (33 KB of source, about 2 ms and 1 MB). `scripts/unicode.lua` writes
   them from the files pinned in `scripts/pins.sh`, by hand; no build step needs those.
   regex.lua uses it, and `upper()` and `lower()` (the full mappings, a final sigma's rule
-  included, as PostgreSQL's `pg_unicode_fast`; ASCII text does not load them): names,
-  `NOCASE` and `LIKE` are ASCII, as SQLite's.
+  included, as PostgreSQL's `pg_unicode_fast`; ASCII text does not load them): names
+  and `NOCASE` are ASCII, as SQLite's.
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),

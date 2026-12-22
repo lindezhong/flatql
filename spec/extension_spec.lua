@@ -493,12 +493,12 @@ describe("an index type from an extension (design 16.13)", function()
       return through
     end
     local before = t.lookups
-    -- 'fla' and 'lat' are in "Flat files" and "flatql": the LIKE keeps both (ASCII
-    -- folded); "plain" has 'la' only.
-    assert.are.same({ "1", "3" }, both("title LIKE '%flat%'"))
+    -- 'fla' and 'lat' (folded) are in "Flat files" and "flatql": the LIKE keeps the one of
+    -- its case; "plain" has 'la' only.
+    assert.are.same({ "3" }, both("title LIKE '%flat%'"))
     assert.are.same({ "3" }, both("title LIKE '%atq%'"))
     assert.are.same({}, both("title LIKE '%zzz%'"))
-    assert.are.same({ "1", "3", "4" }, both("title LIKE '%tale%' OR title LIKE 'Flat%'"))
+    assert.are.same({ "1", "4" }, both("title LIKE '%tale%' OR title LIKE 'Flat%'"))
     assert.are.equal(before + 3, t.lookups) -- the OR is not an index's term
     assert.are.same({ "1", "3", "6" }, both("title LIKE '%la%'")) -- cost: a scan
     assert.are.equal(before + 3, t.lookups)

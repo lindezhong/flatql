@@ -1116,7 +1116,8 @@ end
 ---The CREATE TRIGGER statements of a table's triggers (of schema, here inner), in the order
 ---they were made, as .schema writes them: TEMP's as CREATE TEMP TRIGGER, an attached
 ---database's with its name (shown). With name nil: the TEMP triggers on tables of other
----databases (a table of that name not TEMP), those whose table is like pattern.
+---databases (a table of that name not TEMP), those whose table is like pattern
+---(in any case, as names are).
 ---@param inner string
 ---@param name string?
 ---@param shown string
@@ -1132,7 +1133,8 @@ function Catalog:trigger_sqls(inner, name, shown, pattern)
         fits = lower(s.table) == lower(name)
       else
         local like = require("flatql.pattern").like
-        fits = not self:def("temp", s.table) and (not pattern or like(pattern, s.table))
+        fits = not self:def("temp", s.table)
+          and (not pattern or like(lower(pattern), lower(s.table)))
       end
       if fits then
         local sql = tostring(row[6])

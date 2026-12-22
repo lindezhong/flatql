@@ -1,6 +1,7 @@
 -- LIKE and GLOB matching (ARCHITECTURE.md#values): SQLite's patternCompare (func.c), with
--- its reading of UTF-8 and its ASCII-only case folding for LIKE. Strings end at their end
--- or at a NUL byte, as C strings do in SQLite.
+-- its reading of UTF-8. LIKE is case-sensitive, as the standard's and PostgreSQL's (SQLite's
+-- with PRAGMA case_sensitive_like). Strings end at their end or at a NUL byte, as C strings
+-- do in SQLite.
 local M = {}
 
 local U8 = require("flatql.utf8util")
@@ -21,17 +22,10 @@ local function read(s, i)
   return U8.read(s, i)
 end
 
-local function lower(c)
-  if c >= 65 and c <= 90 then
-    return c + 32
-  end
-  return c
-end
-
--- patternCompare (func.c): info = { all, one, nocase, set }; other is the escape character
+-- patternCompare (func.c): info = { all, one, set }; other is the escape character
 -- (LIKE) or '[' (GLOB).
 local function compare(p, pi, s, si, info, other)
-  local all, one, nocase = info.all, info.one, info.nocase
+  local all, one = info.all, info.one
   local escaped = nil -- one past the last escaped pattern character
   while true do
     local c
@@ -82,7 +76,7 @@ local function compare(p, pi, s, si, info, other)
         if c2 == 0 then
           break
         end
-        if c2 == c or (nocase and c < 0x80 and c2 < 0x80 and lower(c2) == lower(c)) then
+        if c2 == c then
           local m = compare(p, pi, s, si, info, other)
           if m ~= NOMATCH then
             return m
@@ -143,11 +137,8 @@ local function compare(p, pi, s, si, info, other)
     if not in_set then
       local c2
       c2, si = read(s, si)
-      if c ~= c2 then
-        local ok = nocase and c < 0x80 and c2 < 0x80 and lower(c) == lower(c2)
-        if not ok and not (c == one and pi ~= escaped and c2 ~= 0) then
-          return NOMATCH
-        end
+      if c ~= c2 and not (c == one and pi ~= escaped and c2 ~= 0) then
+        return NOMATCH
       end
     end
   end
@@ -155,10 +146,10 @@ local function compare(p, pi, s, si, info, other)
   return (not b or b == 0) and MATCH or NOMATCH
 end
 
-local LIKE = { all = 37, one = 95, nocase = true, set = false } -- % _
-local GLOB = { all = 42, one = 63, nocase = false, set = true } -- * ?
+local LIKE = { all = 37, one = 95, set = false } -- % _
+local GLOB = { all = 42, one = 63, set = true } -- * ?
 
----Whether s matches a LIKE pattern (case-insensitive for ASCII letters); esc is the
+---Whether s matches a LIKE pattern (case-sensitive; %, _); esc is the
 ---escape character's code point or nil.
 ---@param pattern string
 ---@param s string

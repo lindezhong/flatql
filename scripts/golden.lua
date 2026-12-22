@@ -319,6 +319,8 @@ local function patterns()
       rows[#rows + 1] = { lit(pat), lit(str) }
     end
   end
+  -- LIKE as the standard's, case-sensitive.
+  stmts[1] = "PRAGMA case_sensitive_like = ON; " .. stmts[1]
   for i, line in ipairs(sqlite(stmts)) do
     local a, b, c = line:match("^x\t(.-)\t(.-)\t(.-)$")
     rows[i][3], rows[i][4], rows[i][5] = a, b, c

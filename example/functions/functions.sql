@@ -16,9 +16,9 @@ SELECT min(3, 1, 2), max('a', 'B'), max('a', 'B' COLLATE nocase);
 -- min(3, 1, 2) | max('a', 'B') | max('a', 'B' COLLATE nocase)
 -- 1            | a             | B
 
-SELECT 'abc' LIKE 'A%', 'abc' GLOB 'A*', 'a_c' LIKE 'a\_c' ESCAPE '\';
--- 'abc' LIKE 'A%' | 'abc' GLOB 'A*' | 'a_c' LIKE 'a\_c' ESCAPE '\'
--- 1               | 0               | 1
+SELECT 'abc' LIKE 'a%', 'ABC' LIKE 'a%', 'abc' GLOB 'a*', 'a_c' LIKE 'a\_c' ESCAPE '\';
+-- 'abc' LIKE 'a%' | 'ABC' LIKE 'a%' | 'abc' GLOB 'a*' | 'a_c' LIKE 'a\_c' ESCAPE '\'
+-- 1               | 0               | 1               | 1
 
 CREATE TABLE sales (region TEXT, amount INTEGER);
 INSERT INTO sales VALUES ('north', 10), ('north', 30), ('south', 5), ('south', NULL), ('west', 7);

@@ -261,12 +261,13 @@ local function columns(S, names)
   end
 end
 
--- The tables of table_list as { schema, name, type_source }, LIKE pattern when given.
+-- The tables of table_list as { schema, name, type_source }, LIKE pattern when given
+-- (in any case, as names are).
 local function tables(S, pattern)
   local rows = query(
     S,
     "SELECT schema, name, type_source FROM flatql.table_list"
-      .. " WHERE (schema <> 'flatql' OR ?1 = 'flatql') AND (?2 IS NULL OR name LIKE ?2)",
+      .. " WHERE (schema <> 'flatql' OR ?1 = 'flatql') AND (?2 IS NULL OR lower(name) LIKE lower(?2))",
     { need_db(S):current(), pattern or NULL }
   )
   return rows

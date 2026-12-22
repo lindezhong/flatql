@@ -81,11 +81,11 @@ E051-06	HAVING clause	yes
 E051-07	Qualified * in select list	yes	
 E051-08	Correlation names in the FROM clause	yes	
 E051-09	Rename columns in the FROM clause	yes	
-E061	Basic predicates and search conditions	partial	see its subfeatures
+E061	Basic predicates and search conditions	yes	
 E061-01	Comparison predicate	yes	
 E061-02	BETWEEN predicate	yes	
 E061-03	IN predicate with list of values	yes	
-E061-04	LIKE predicate	partial	LIKE ignores the case of ASCII letters (SQLite's): 'ABC' LIKE 'abc' is true
+E061-04	LIKE predicate	yes	
 E061-05	LIKE predicate ESCAPE clause	yes	
 E061-06	NULL predicate	yes	
 E061-07	Quantified comparison predicate	yes	

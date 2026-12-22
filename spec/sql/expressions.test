@@ -25,10 +25,23 @@ SELECT 3 IN (1, 2, 3), 4 IN (1, 2), 4 IN (1, NULL), NULL IN (1), NULL IN (), 1 N
 ----
 1,0,NULL,NULL,0,NULL
 
+# LIKE is case-sensitive, as in the standard; SQLite's ignores the case of ASCII letters.
+skipif flatql
 query
 SELECT 'abc' LIKE 'A%', 'abc' GLOB 'A*', 'a_c' LIKE 'a\_c' ESCAPE '\', 'abc' NOT LIKE '%b%', NULL LIKE 'a'
 ----
 1,0,1,0,NULL
+
+onlyif flatql
+query
+SELECT 'abc' LIKE 'A%', 'abc' LIKE 'a%', 'ABC' LIKE '%b_', lower('ABC') LIKE 'a%', 'É' LIKE 'é', 'abc' COLLATE nocase LIKE 'A%'
+----
+0,1,0,1,0,0
+
+query
+SELECT 'abc' GLOB 'A*', 'a_c' LIKE 'a\_c' ESCAPE '\', 'abc' NOT LIKE '%b%', NULL LIKE 'a'
+----
+0,1,0,NULL
 
 query
 SELECT 'a' = 'A', 'a' = 'A' COLLATE nocase, 'a ' = 'a' COLLATE rtrim, 'B' < 'a' COLLATE nocase

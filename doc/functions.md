@@ -17,7 +17,7 @@ arithmetic and aggregates).
 | `concat(X, ...)` | the text of the arguments that are not NULL, joined |
 | `concat_ws(SEP, X, ...)` | the same, joined by SEP; NULL when SEP is NULL |
 | `format(F, ...)`, `printf(F, ...)` | the arguments formatted by F (below) |
-| `glob(P, X)`, `like(P, X [, E])` | `X GLOB P`, `X LIKE P [ESCAPE E]` |
+| `glob(P, X)`, `like(P, X [, E])` | `X GLOB P`, `X LIKE P [ESCAPE E]` (case-sensitive both) |
 | `hex(X)` | the bytes of X (a blob, or the text of anything else) in upper-case hex |
 | `iif(C, X [, C2, X2 ...] [, Y])`, `if(...)` | X for the first true C, else Y (NULL without Y); only the chosen argument is computed |
 | `instr(X, Y)`, `POSITION(Y IN X)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |

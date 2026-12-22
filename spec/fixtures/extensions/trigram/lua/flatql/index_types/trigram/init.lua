@@ -1,6 +1,6 @@
--- trigram: an index of a text's three-letter pieces (ASCII letters folded, as LIKE
--- folds them) serving x LIKE '%abc%'. Lossy: it gives the rows that have every piece of
--- the pattern's literal runs, which the core checks against the LIKE again.
+-- trigram: an index of a text's three-letter pieces (ASCII letters folded) serving
+-- x LIKE '%abc%'. Lossy: it gives the rows that have every piece of the pattern's literal
+-- runs, in any case, which the core checks against the LIKE again.
 local M = {
   unique = false,
   ordered = false,

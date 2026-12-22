@@ -121,9 +121,22 @@ SELECT zeroblob(3), length(zeroblob(-1)), typeof(randomblob(0)), length(randombl
 x'000000',0,'blob',1,4,'integer',1
 
 query
-SELECT like('a%', 'abc'), like('a!%', 'a%c', '!'), like('a!%', 'a%', '!'), glob('a*', 'abc'), glob('A*', 'abc'), like(NULL, 'a'), like('A%', 'abc'), like('a', 'a', NULL)
+SELECT like('a%', 'abc'), like('a!%', 'a%c', '!'), like('a!%', 'a%', '!'), glob('a*', 'abc'), glob('A*', 'abc'), like(NULL, 'a'), like('a', 'a', NULL)
 ----
-1,0,1,1,0,NULL,1,NULL
+1,0,1,1,0,NULL,NULL
+
+# As LIKE, case-sensitive in flatql.
+skipif flatql
+query
+SELECT like('A%', 'abc')
+----
+1
+
+onlyif flatql
+query
+SELECT like('A%', 'abc')
+----
+0
 
 statement error
 SELECT like('a', 'b', 'xy')
