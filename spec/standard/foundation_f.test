@@ -3122,6 +3122,124 @@ statement error
 select 'a' like_regex 'a' flag 'g'
 ----
 
+feature F842
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select occurrences_regex('a' in 'banana'), occurrences_regex('A' flag 'i' in 'banana' from 3), occurrences_regex('x' in 'banana'), occurrences_regex('an|na' in 'banana' using characters)
+----
+3,2,0,2
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select occurrences_regex('^b' in 'bbb'), occurrences_regex('a' in 'abc' from 9), occurrences_regex(null in 'a'), occurrences_regex('a' in null)
+----
+1,0,NULL,NULL
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select occurrences_regex('(' in 'a')
+----
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select occurrences_regex('a' flag 'g' in 'a')
+----
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select occurrences_regex('a' in 'a' from 0)
+----
+
+feature F843
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select position_regex('an' in 'banana'), position_regex(start 'an' in 'banana'), position_regex(after 'an' in 'banana'), position_regex('x' in 'banana')
+----
+2,2,4,0
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select position_regex('an' in 'banana' from 3), position_regex('an' in 'banana' occurrence 2), position_regex('an' in 'banana' occurrence 3), position_regex('b(a)(n)' in 'banana' group 2), position_regex(after 'B(a)(n)' flag 'i' in 'banana' from 1 using characters occurrence 1 group 1)
+----
+4,4,0,3,3
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select position_regex('t' in u&'\00E9t\00E9'), position_regex('a' in 'a' group null)
+----
+2,NULL
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select position_regex('a' in 'a' occurrence 0)
+----
+
+feature F844
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select substring_regex('\d+' in 'a12b345'), substring_regex('\d+' in 'a12b345' occurrence 2), substring_regex('\d+' in 'a12b345' from 3), substring_regex('x' in 'a')
+----
+'12','345','2',NULL
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select substring_regex('(\w)(\d+)' in 'a12b345' occurrence 2 group 2), substring_regex('<(.+)>' in '<a><b>' group 1), substring_regex('<(.+?)>' in '<a><b>' group 1), substring_regex('(a)|(b)' in 'b' group 1)
+----
+'345','a><b','a',NULL
+
+feature F845
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select translate_regex('a' in 'banana' with 'o'), translate_regex('a' in 'banana'), translate_regex('a' in 'banana' with 'o' from 3), translate_regex('a' in 'banana' with 'o' occurrence 2), translate_regex('A' flag 'i' in 'banana' with 'o' occurrence all)
+----
+'bonono','bnn','banono','banona','bonono'
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select translate_regex('(\w+) (\w+)' in 'Ann Lee' with '$2, $1'), translate_regex('a' in 'a' with '\$1\\'), translate_regex('a' in 'banana' with 'o' occurrence 9), translate_regex('a' in null with 'o')
+----
+'Lee, Ann','$1\','banana',NULL
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select translate_regex('x*' in 'abc' with 'y')
+----
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+statement error
+select translate_regex('a' in 'a' with '$')
+----
+
+feature F846
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select position_regex('t' in u&'\00E9t\00E9' using octets), position_regex(after 't' in u&'\00E9t\00E9' using octets), position_regex(u&'\00E9' in u&'\00E9t\00E9' from 3 using octets), occurrences_regex(u&'\00E9' in u&'\00E9t\00E9' from 5 using octets)
+----
+3,4,4,0
+
+# PostgreSQL has none of these functions: by hand
+skipif postgresql
+query
+select translate_regex(u&'\00E9' in u&'\00E9t\00E9' with 'e' from 3 using octets), substring_regex('.' in u&'\00E9t\00E9' from 3 using octets)
+----
+'éte','t'
+
 feature F847
 # PostgreSQL has no LIKE_REGEX: by hand
 skipif postgresql

@@ -299,3 +299,196 @@ statement error
 select json_query('["ab"]', '$[*] ? (@ like_regex $p)' passing 'a' as p)
 ----
 syntax error at or near "$p)" of a JSON path
+
+# OCCURRENCES_REGEX, POSITION_REGEX, SUBSTRING_REGEX, TRANSLATE_REGEX
+onlyif flatql
+query
+select occurrences_regex('a' in 'banana'), occurrences_regex('A' flag 'i' in 'banana' from 3), occurrences_regex('x' in 'banana'), occurrences_regex('^b' in 'bbb'), occurrences_regex('^' in 'bbb' from 2)
+----
+3,2,0,1,0
+
+onlyif flatql
+query
+select occurrences_regex('x*' in 'abc'), occurrences_regex('a*' in 'baac'), occurrences_regex('b' in 'abc' from 4), occurrences_regex('x*' in 'abc' from 4), occurrences_regex('x*' in 'abc' from 5), occurrences_regex('x*' in ''), occurrences_regex('.' in 'été')
+----
+4,4,0,1,0,1,3
+
+onlyif flatql
+query
+select position_regex('an' in 'banana'), position_regex(start 'an' in 'banana'), position_regex(after 'an' in 'banana'), position_regex('an' in 'banana' from 3), position_regex('an' in 'banana' occurrence 2), position_regex('an' in 'banana' occurrence 3), position_regex('b(a)(n)' in 'banana' group 2), position_regex(after 'b(a)(n)' in 'banana' group 2), position_regex('b(x)?' in 'banana' group 1), position_regex('b' in 'banana' group 1)
+----
+2,2,4,4,4,0,3,4,0,0
+
+onlyif flatql
+query
+select position_regex('t' in 'été'), position_regex('t' in 'été' using octets), position_regex(after 't' in 'été' using octets), position_regex('é' in 'été' from 2 using octets), position_regex('é' in 'été' from 2 using characters), position_regex('é' in 'été' from 6 using octets)
+----
+2,3,4,4,3,0
+
+onlyif flatql
+query
+select substring_regex('\d+' in 'a12b345'), substring_regex('\d+' in 'a12b345' occurrence 2), substring_regex('\d+' in 'a12b345' from 3), substring_regex('(\w)(\d+)' in 'a12b345' occurrence 2 group 1), substring_regex('x' in 'a'), substring_regex('x*' in 'a'), substring_regex('a(x)?' in 'a' group 1), substring_regex('a' in 'a' group 1)
+----
+'12','345','2','b',NULL,'',NULL,NULL
+
+onlyif flatql
+query
+select translate_regex('a' in 'banana' with 'o'), translate_regex('a' in 'banana'), translate_regex('a' in 'banana' with 'o' from 3), translate_regex('a' in 'banana' with 'o' occurrence 2), translate_regex('a' in 'banana' with 'o' occurrence all), translate_regex('a' in 'banana' with 'o' occurrence 9), translate_regex('A' flag 'i' in 'banana' with '')
+----
+'bonono','bnn','banono','banona','bonono','banana','bnn'
+
+onlyif flatql
+query
+select translate_regex('(\w+) (\w+)' in 'Ann Lee' with '$2, $1'), translate_regex('a(b)?' in 'xay' with '<$1$0>'), translate_regex('a' in 'a' with '\$1\\'), translate_regex('(a)' in 'a' with '$12'), translate_regex('a' in 'a' with '$1'), translate_regex('.' flag 'q' in 'a.b' with '$1\')
+----
+'Lee, Ann','x<a>y','$1\','a2','','a$1\b'
+
+onlyif flatql
+query
+select translate_regex('é' in 'été' with 'e' from 3 using octets), translate_regex('é' in 'été' with 'e' from 3), translate_regex('\s+' in '  a  b ' with ' ')
+----
+'éte','éte',' a b '
+
+onlyif flatql
+query
+select occurrences_regex(null in 'a'), position_regex('a' in null), substring_regex('a' in 'a' from null), translate_regex('a' in 'a' with null), translate_regex('a' flag null in 'a')
+----
+NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select occurrences_regex('1' in 1231), typeof(occurrences_regex('1' in 1231)), typeof(substring_regex('1' in 1231))
+----
+2,'integer','text'
+
+onlyif flatql
+statement error
+select translate_regex('x*' in 'abc' with 'y')
+----
+the pattern of translate_regex() matches the empty text
+
+onlyif flatql
+statement error
+select translate_regex('a' in 'a' with '$')
+----
+invalid replacement string: $ without a number, or \ before no $ or \
+
+onlyif flatql
+statement error
+select translate_regex('a' in 'a' with '\a')
+----
+invalid replacement string: $ without a number, or \ before no $ or \
+
+onlyif flatql
+statement error
+select position_regex('a' in 'a' from 0)
+----
+FROM in position_regex() must be at least 1
+
+onlyif flatql
+statement error
+select position_regex('a' in 'a' occurrence 0)
+----
+OCCURRENCE in position_regex() must be at least 1
+
+onlyif flatql
+statement error
+select substring_regex('a' in 'a' group -1)
+----
+GROUP in substring_regex() must be at least 0
+
+onlyif flatql
+statement error
+select occurrences_regex('a' in 'a' occurrence 2)
+----
+near "occurrence": syntax error
+
+onlyif flatql
+statement error
+select occurrences_regex('a' in 'a' using bytes)
+----
+near "bytes": syntax error
+
+onlyif flatql
+statement error
+select substring_regex('a' in 'a' group 1 occurrence 2)
+----
+near "occurrence": syntax error
+
+onlyif flatql
+statement error
+select substring_regex('a', 'a')
+----
+no such function: substring_regex
+
+onlyif flatql
+statement error
+select occurrences_regex('(' in 'a')
+----
+invalid regular expression: a ( without its )
+
+onlyif flatql
+statement ok
+create table rw (start text, after text, flag text, occurrence integer, characters text)
+
+onlyif flatql
+statement ok
+insert into rw values ('a', 'n', 'i', 2, 'banANA')
+
+onlyif flatql
+query
+select position_regex(start in characters), position_regex(after in characters), position_regex(start start in characters), position_regex(after after flag flag in characters occurrence occurrence) from rw
+----
+2,3,2,6
+
+onlyif flatql
+query
+select flag, occurrence, characters from rw where occurrences_regex(start flag flag in characters) = 3
+----
+'i',2,'banANA'
+
+onlyif flatql
+statement ok
+create view v4 as select substring_regex(start flag 'i' in characters occurrence 3) as x, translate_regex(after in characters with after || '$0') as y from rw
+
+onlyif flatql
+statement ok
+alter table rw rename column characters to body
+
+onlyif flatql
+statement ok
+alter table rw rename column after to nd
+
+onlyif flatql
+query
+select * from v4
+----
+'A','bannANA'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v4'
+----
+'CREATE VIEW v4 AS select substring_regex(start flag ''i'' in body occurrence 3) as x, translate_regex(nd in body with nd || ''$0'') as y from rw'
+
+onlyif flatql
+statement ok
+create index rwx on rw (occurrences_regex('a' flag 'i' in body))
+
+onlyif flatql
+query
+select body from rw where occurrences_regex('a' flag 'i' in body) = 3
+----
+'banANA'
+
+onlyif flatql
+query
+select occurrences_regex('a' flag 'i' in body) as n, count(*) from rw group by occurrences_regex('a' flag 'i' in body)
+----
+3,1
+
+onlyif flatql
+query
+select substring_regex('n+' in max(body)) from rw
+----
+'n'

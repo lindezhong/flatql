@@ -2,7 +2,7 @@
 -- function of that name means another thing: SUBSTRING(s FROM a FOR b) is not substr(s, a,
 -- b), whose negative a counts from the end and negative b takes characters before a. The
 -- parser names one with a call's std (planner.lua call). Not in the realm: no name reaches
--- them.
+-- them. So are the functions with a syntax of their own (SUBSTRING ... SIMILAR, *_REGEX).
 local E = require("flatql.error")
 local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
@@ -277,6 +277,196 @@ M.cycle_has = {
     return false
   end,
 }
+
+-- The functions of regular expressions (F842-F846; regex.lua) --------------------------------
+-- f(pattern, ..., ctx.opts: which argument is each clause's). NULL when an argument is.
+
+-- A clause's whole number, at least least; default when it is not there.
+local function whole(ctx, args, clause, default, least)
+  local k = ctx.opts[clause]
+  if not k then
+    return default
+  end
+  local n = T.intvalue(args[k])
+  if n < least then
+    E.raise("ERROR", "%s in %s() must be at least %d", clause:upper(), ctx.name, least)
+  end
+  return n
+end
+
+-- The pattern compiled, the text, and the byte where FROM is: past the text's end when it is.
+-- A byte inside a character (USING OCTETS) is the next character's.
+local function subject(ctx, args)
+  local o = ctx.opts
+  local flags = o.flag and T.totext(args[o.flag]) or ""
+  local pattern, s = T.totext(args[1]), T.totext(args[o.text])
+  ---@cast flags string
+  ---@cast pattern string
+  ---@cast s string
+  local re = require("flatql.regex").compile(pattern, flags)
+  local from = whole(ctx, args, "from", 1, 1)
+  local at = 1
+  if o.octets then
+    at = math.min(from, #s + 2)
+    while at <= #s and s:byte(at) >= 0x80 and s:byte(at) < 0xC0 do
+      at = at + 1
+    end
+  else
+    for _ = 2, from do
+      if at > #s then
+        at = #s + 2 -- (behind the end: no match, not even an empty one)
+        break
+      end
+      at = U8.skip(s, at)
+    end
+  end
+  return re, s, at
+end
+
+-- The matches of re in s from byte at on, one a call: where it begins, what follows it, its
+-- groups. An empty match is one too, but the next one begins a character on (PostgreSQL's).
+local function matches(re, s, at, groups)
+  local find = require("flatql.regex").find
+  return function()
+    if at > #s + 1 then
+      return nil
+    end
+    local from, after, caps = find(re, s, at, groups)
+    if not from or not after then
+      at = #s + 2
+      return nil
+    elseif after > from then
+      at = after
+    else
+      at = after <= #s and U8.skip(s, after) or after + 1
+    end
+    return from, after, caps
+  end
+end
+
+-- The match OCCURRENCE says (the first), or its GROUP: where it begins and what follows it.
+local function occurrence(ctx, args)
+  local re, s, at = subject(ctx, args)
+  local n = whole(ctx, args, "occurrence", 1, 1)
+  local group = whole(ctx, args, "group", 0, 0)
+  local next_match = matches(re, s, at, group > 0)
+  local from, after, caps
+  for _ = 1, n do
+    from, after, caps = next_match()
+    if not from then
+      return s, nil, nil
+    end
+  end
+  if group > 0 then
+    ---@cast caps table
+    from, after = caps[2 * group], caps[2 * group + 1]
+    if not after then
+      from = nil
+    end
+  end
+  return s, from, after
+end
+
+local function regex_function(name, fn)
+  M[name] = {
+    name = name,
+    nargs = -1,
+    deterministic = true,
+    returns_null_on_null = true,
+    trusted = true,
+    fn = function(ctx, ...)
+      return fn(ctx, { ... })
+    end,
+  }
+end
+
+-- OCCURRENCES_REGEX(p [FLAG f] IN s [FROM n] [USING u]): how many matches there are.
+regex_function("occurrences_regex", function(ctx, args)
+  local n = 0
+  for _ in matches(subject(ctx, args)) do
+    n = n + 1
+  end
+  return n
+end)
+
+-- POSITION_REGEX([START | AFTER] p [FLAG f] IN s [FROM n] [USING u] [OCCURRENCE n] [GROUP n]):
+-- where it begins, or what follows it; 0 when it is not there.
+regex_function("position_regex", function(ctx, args)
+  local s, from, after = occurrence(ctx, args)
+  if not from then
+    return 0
+  end
+  local at = ctx.opts.after and after or from
+  return ctx.opts.octets and at or U8.length(s:sub(1, at - 1)) + 1
+end)
+
+-- SUBSTRING_REGEX(p [FLAG f] IN s [FROM n] [USING u] [OCCURRENCE n] [GROUP n]): its text.
+regex_function("substring_regex", function(ctx, args)
+  local s, from, after = occurrence(ctx, args)
+  return from and s:sub(from, after - 1) or T.NULL
+end)
+
+-- A replacement as its parts, texts and groups' numbers: $1, \$ and \\ in it (XQuery's
+-- fn:replace). $12 is the group 1 and a 2 when there are fewer than 12.
+local function replacement(text, groups)
+  local parts, i = {}, 1 ---@type any[], integer
+  while i <= #text do
+    local plain = text:match("^[^$\\]+", i)
+    local digits = text:match("^%$(%d+)", i)
+    if plain then
+      parts[#parts + 1] = plain
+      i = i + #plain
+    elseif digits then
+      while #digits > 1 and tonumber(digits) > groups do
+        digits = digits:sub(1, -2)
+      end
+      parts[#parts + 1] = tonumber(digits)
+      i = i + 1 + #digits
+    elseif text:find("^\\[$\\]", i) then
+      parts[#parts + 1] = text:sub(i + 1, i + 1)
+      i = i + 2
+    else
+      E.raise("ERROR", "invalid replacement string: $ without a number, or \\ before no $ or \\")
+    end
+  end
+  return parts
+end
+
+-- TRANSLATE_REGEX(p [FLAG f] IN s [WITH r] [FROM n] [USING u] [OCCURRENCE n | ALL]): s with r
+-- in place of the matches.
+regex_function("translate_regex", function(ctx, args)
+  local re, s, at = subject(ctx, args)
+  local o = ctx.opts
+  local with = o.with and T.totext(args[o.with]) or "" --[[@as string]]
+  local only = whole(ctx, args, "occurrence", nil, 1)
+  local flags = o.flag and T.totext(args[o.flag]) or "" --[[@as string]]
+  local plain = flags:find("q", 1, true)
+  local parts = plain and { with } or replacement(with, re.groups) ---@type any[]
+  local out, copied, n = {}, 1, 0
+  for from, after, caps in matches(re, s, at, true) do
+    n = n + 1
+    if not only or n == only then
+      if after == from then
+        E.raise("ERROR", "the pattern of translate_regex() matches the empty text")
+      end
+      out[#out + 1] = s:sub(copied, from - 1)
+      for _, part in ipairs(parts) do
+        if part == 0 then
+          part = s:sub(from, after - 1)
+        elseif type(part) == "number" then
+          local a, b = caps[2 * part], caps[2 * part + 1]
+          part = a and b and s:sub(a, b - 1) or ""
+        end
+        out[#out + 1] = part
+      end
+      copied = after
+      if only then
+        break
+      end
+    end
+  end
+  return table.concat(out) .. s:sub(copied)
+end)
 
 -- SQL/JSON's (sqljson.lua), loaded at their first use.
 setmetatable(M, {

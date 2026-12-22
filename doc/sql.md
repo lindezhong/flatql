@@ -1647,6 +1647,8 @@ The flags, in any order: `i` letters in either case; `s` `.` matches newlines to
 `$` at every line; `x` white space in the pattern (outside brackets) is not part of it; `q` the
 pattern is plain text.
 
+- Four [functions](functions.md#functions-of-regular-expressions) count, find, take and replace
+  what matches.
 - Characters are Unicode's (17.0), also for `i`, whatever the collation is; `LIKE`, `upper()`
   and `lower()` know the case of ASCII letters only.
 - Newlines are `\n`, `\r`, `\r\n` (one for `.` and `\s`), U+0085, U+2028 and U+2029.
@@ -1654,7 +1656,8 @@ pattern is plain text.
   are `\b`, `(?=...)` and `[[:alpha:]]`, errors here, no `[a-z-[aeiou]]`, `\p{...}` or flag `x`;
   the longest alternative matches.
 - Time grows with the text's length times the pattern's, whatever the pattern; only one with a
-  back-reference may take more, and stops with an error after 5 million steps.
+  back-reference may take more, and stops with an error after 5 million steps
+  ([limits](performance-and-limits.md#limits)).
 - `REGEXP` is SQLite's operator for a function an application gives it: `no such function`.
 
 ### ANY, SOME and ALL

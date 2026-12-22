@@ -52,6 +52,40 @@ as 1.00499999999999989... (SQLite does the same).
 
 `random()` and `randomblob()` use Lua's `math.random`: they are not for secrets.
 
+### Functions of regular expressions
+
+```sql
+OCCURRENCES_REGEX(pattern [FLAG f] IN s [FROM n] [USING units])
+POSITION_REGEX([START | AFTER] pattern [FLAG f] IN s [FROM n] [USING units]
+               [OCCURRENCE n] [GROUP n])
+SUBSTRING_REGEX(pattern [FLAG f] IN s [FROM n] [USING units] [OCCURRENCE n] [GROUP n])
+TRANSLATE_REGEX(pattern [FLAG f] IN s [WITH replacement] [FROM n] [USING units]
+                [OCCURRENCE n | ALL])
+-- units: CHARACTERS | OCTETS
+```
+
+The standard's, with its [regular expressions and flags](sql.md#regular-expressions):
+
+```sql
+SELECT OCCURRENCES_REGEX('a' IN 'banana'),                      -- 3
+  POSITION_REGEX(AFTER 'an' IN 'banana'),                       -- 4
+  SUBSTRING_REGEX('(\w)(\d+)' IN 'a12b345' OCCURRENCE 2 GROUP 2), -- 345
+  TRANSLATE_REGEX('(\w+) (\w+)' IN 'Ann Lee' WITH '$2, $1');    -- Lee, Ann
+```
+
+- How many matches there are; where one begins, or with `AFTER` the place after it (0: there is
+  none); its text (`NULL`: none); `s` with the replacement in place of the matches, all of them
+  without `OCCURRENCE`, nothing in their place without `WITH`.
+- `GROUP n` is a group in parentheses, 0 the match. A group that matched nothing is not there.
+- `FROM n` begins at the n-th character; places are still counted from the beginning of `s`,
+  and `^` is there. With `USING OCTETS` both are bytes of UTF-8 (a byte inside a character: the
+  next character).
+- In the replacement `$1` is a group's text, `$0` the match's, `\$` and `\\` a dollar and a
+  backslash; other uses of the two are errors. With the flag `q` it is plain text.
+- A match of the empty text counts (`OCCURRENCES_REGEX('x*' IN 'abc')` is 4, as PostgreSQL's
+  `regexp_count`); replacing one is an error.
+- A `NULL` argument gives `NULL`. `n` below 1 (of `GROUP` below 0) is an error.
+
 ### printf
 
 `printf(F, ...)` (and `format`) is SQLite's printf: `%d %i %u`, `%x %X %o`, `%f %e %E %g

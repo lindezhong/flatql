@@ -148,6 +148,7 @@ unless the [Status](#status) table says so.
 | The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
 | Statement triggers and transition tables (T212, T200, T211): `trigger.begin` fires `BEFORE` ones and enters `AFTER` ones in the statement's frame, whose rows are the tables, found through `session.ctes` | 0.13.0 | done |
 | SQL/JSON's constructors and `IS JSON` (T811-T814, T822, T830), `JSON(n)` (T802): parsejson.lua reads their syntax (`later_parsers("json")`) into calls with `opts`, their clauses, which sqljson.lua's descriptors and the aggregates `json_objectagg`, `json_arrayagg` get as `ctx.opts`; `RETURNING` a text type is a `CAST` around the call; `JSON_ARRAY(query)` a subquery with `json_arrayagg`; the lexer's `:x` taken apart after a key (`accept_colon`); `jsonvalue.parse` strict and telling a key twice | 0.13.0 | done |
+| `OCCURRENCES_REGEX`, `POSITION_REGEX`, `SUBSTRING_REGEX`, `TRANSLATE_REGEX` (F842–F846): the parser's `REGEX_NAMES`; calls with `std` whose `opts` say which argument is each clause's (stdfunctions.lua) | 0.13.0 | done |
 | Regular expressions (F841, F847, T837): `LIKE_REGEX` (a `like` node, its FLAG in `escape`) and a path's `like_regex` over regex.lua, unicode.lua its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | The simplified accessor (T860–T864): the parser makes `t.j.a[1].integer()` the call of `JSON_QUERY` or `JSON_VALUE` it stands for (parsejson.lua `P.accessor`), marked `accessor`; planner.lua finds its column (`find_column`: `schema.table.column` first) and checks that it is JSON; a bare `a.b.c` is tried as a member when no such column exists; a result column ending in `[1]` keeps both readings (`accessor` of the column, `subscripted`) | 0.13.0 | done |
@@ -1437,7 +1438,7 @@ lua/flatql/
   jsonpath.lua, decimal.lua     SQL/JSON's path language; its exact decimals (0.13.0)
   template.lua        datetime templates: CAST ... FORMAT, a path's datetime() (0.13.0)
   stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0),
-                      EXTRACT, AT TIME ZONE (0.12.0)
+                      EXTRACT, AT TIME ZONE (0.12.0), the *_REGEX functions (0.13.0)
   mathfn.lua          what the math functions share (0.8.0)
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)

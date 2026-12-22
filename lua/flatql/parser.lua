@@ -133,6 +133,16 @@ local JSON_NAMES = {
   json_serialize = true,
 }
 local STD_NAMES = { substring = true, trim = true, position = true, overlay = true, extract = true }
+-- The functions of regular expressions, and what may follow the text in each.
+local REGEX_NAMES = {
+  occurrences_regex = {},
+  position_regex = { OCCURRENCE = true, GROUP = true },
+  substring_regex = { OCCURRENCE = true, GROUP = true },
+  translate_regex = { WITH = true, OCCURRENCE = true },
+}
+for name in pairs(REGEX_NAMES) do
+  STD_NAMES[name] = true
+end
 
 -- An INTERVAL's fields in their order (interval_fields), and the words of typed literals
 -- (typed_literal).
@@ -3737,7 +3747,55 @@ function M.parse(sql, file)
               col = t.col,
             }
           end
-          if l == "trim" then
+          if REGEX_NAMES[l] then
+            -- f([START | AFTER] pattern [FLAG f] IN s [WITH r] [FROM n] [USING CHARACTERS |
+            -- OCTETS] [OCCURRENCE n | ALL] [GROUP n]), the clauses in this order: opts says
+            -- which argument each is (stdfunctions.lua).
+            local may, opts = REGEX_NAMES[l], {}
+            if l == "position_regex" and (operand(1) or is_name(1)) then
+              if accept_word("AFTER") then
+                opts.after = true
+              else
+                accept_word("START")
+              end
+            end
+            local args = { parse_expr(PREC.EQ + 1) }
+            local function clause(what)
+              args[#args + 1] = parse_expr(PREC.EQ + 1)
+              opts[what] = #args
+            end
+            if accept_word("FLAG") then
+              clause("flag")
+            end
+            if not accept_kw("IN") then
+              i, nvar, varnames = start, nv, names
+              return nil -- an ordinary call: no such function
+            end
+            clause("text")
+            if may.WITH and accept_kw("WITH") then
+              clause("with")
+            end
+            if accept_kw("FROM") then
+              clause("from")
+            end
+            if accept_kw("USING") then
+              opts.octets = accept_word("OCTETS") or nil
+              if not opts.octets and not accept_word("CHARACTERS") then
+                syntax()
+              end
+            end
+            if may.OCCURRENCE and accept_word("OCCURRENCE") then
+              if not (may.WITH and accept_kw("ALL")) then
+                clause("occurrence")
+              end
+            end
+            if may.GROUP and accept_kw("GROUP") then
+              clause("group")
+            end
+            local node = done(l, args, l)
+            node.opts = opts
+            return node
+          elseif l == "trim" then
             -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,
             -- rtrim or trim of s [, chars]. LEADING ... are words where an expression or FROM
             -- follows them (a column named leading stays one).

@@ -58,3 +58,11 @@ FROM (VALUES ('AB-12'), ('ab-7X'), ('xab-1')) AS v (code);
 -- AB-12 | 1    | 0
 -- ab-7X | 1    | 1
 -- xab-1 | 0    | 0
+
+-- The functions of regular expressions: how many, where, what, and in its place.
+SELECT OCCURRENCES_REGEX('\d+' IN t) AS numbers, POSITION_REGEX('\d+' IN t OCCURRENCE 2) AS second,
+  SUBSTRING_REGEX('(\d+)km' IN t GROUP 1) AS km, TRANSLATE_REGEX('(\d+)(km|m)' IN t WITH '$1 $2') AS t
+FROM (VALUES ('12km in 58m'), ('5km')) AS v (t);
+-- numbers | second | km | t
+-- 2       | 9      | 12 | 12 km in 58 m
+-- 1       | 0      | 5  | 5 km

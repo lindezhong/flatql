@@ -51,6 +51,10 @@ takes about twice as long:
   twice as long with the index as without. Which queries use them: [SQL](sql.md#indexes).
   An extension's [index type](extensions.md#index-types) costs what its callbacks do,
   each call guarded by a `pcall`.
+- **[Regular expressions](sql.md#regular-expressions)** take time linear in the text. Over
+  20,000 texts of about 45 characters, on LuaJIT (Lua 5.4): `LIKE_REGEX 'AB-7'`, a plain
+  text, 32 ms (34 ms); `'[0-9]+$'` 77 ms (370 ms); with a back-reference, which is matched by
+  backtracking, `'(\w)\1'` 450 ms (1.1 s). `LIKE '%AB-7%'` takes 5 ms (120 ms).
 - **Parsing**: `db:exec` and `db:rows` keep the last 32 SQL texts parsed and planned, and
   `db:prepare` keeps one: 1000 lookups by primary key take 4.5 ms either way, 32 ms with a
   new SQL text each time.
@@ -269,6 +273,7 @@ attached one) has its own.
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |
 | concurrency | optimistic: a commit fails with `BUSY_SNAPSHOT` if a file it read changed ([Transactions](transactions-and-concurrency.md)) |
 | attached databases | 10 per handle |
+| regular expressions | 100,000 states when compiled (about the pattern's length, its `{n}` written out), 250 parentheses in each other, and with a back-reference 5 million steps a search; beyond is an error |
 
 ## Checked against SQLite
 
