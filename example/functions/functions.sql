@@ -23,12 +23,12 @@ SELECT 'abc' LIKE 'a%', 'ABC' LIKE 'a%', 'abc' GLOB 'a*', 'a_c' LIKE 'a\_c' ESCA
 CREATE TABLE sales (region TEXT, amount INTEGER);
 INSERT INTO sales VALUES ('north', 10), ('north', 30), ('south', 5), ('south', NULL), ('west', 7);
 
-SELECT region, count(*), count(amount), sum(amount), avg(amount), group_concat(amount, '+')
+SELECT region, count(*), count(amount), sum(amount), round(avg(amount), 1), group_concat(amount, '+')
 FROM sales GROUP BY region;
--- region | count(*) | count(amount) | sum(amount) | avg(amount) | group_concat(amount, '+')
--- north  | 2        | 2             | 40          | 20.0        | 10+30
--- south  | 2        | 1             | 5           | 5.0         | 5
--- west   | 1        | 1             | 7           | 7.0         | 7
+-- region | count(*) | count(amount) | sum(amount) | round(avg(amount), 1) | group_concat(amount, '+')
+-- north  | 2        | 2             | 40          | 20.0                  | 10+30
+-- south  | 2        | 1             | 5           | 5.0                   | 5
+-- west   | 1        | 1             | 7           | 7.0                   | 7
 
 SELECT count(DISTINCT region), total(amount), max(amount) FROM sales;
 -- count(DISTINCT region) | total(amount) | max(amount)

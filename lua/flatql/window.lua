@@ -101,19 +101,10 @@ end
 -- v moved by n (RANGE offsets, window.c windowCodeRangeTest): numbers add, any other value
 -- (NULL, text, a blob) stays as it is.
 local function shift(v, n, sign)
-  local tv = T.typeof(v)
-  if tv == "decimal" or T.is_decimal(n) and (tv == "integer" or tv == "real") then
+  if type(v) == "number" or type(v) == "boolean" or T.is_real(v) or T.is_decimal(v) then
     return T.arith(sign > 0 and "+" or "-", v, n)
-  elseif tv ~= "integer" and tv ~= "real" and tv ~= "boolean" then
-    return v
   end
-  local a = select(2, T.numeric(v))
-  local b = type(n) == "number" and n or n.n
-  local r = a + sign * b
-  if tv == "real" or type(n) ~= "number" or r ~= math.floor(r) or math.abs(r) > 2 ^ 53 then
-    return T.real(r)
-  end
-  return r
+  return v
 end
 
 -- The frame of position j of a partition of m rows: its first and last positions (empty

@@ -14,8 +14,8 @@ sum(x)	(9007199254740990), (1)	integer	39303037313939323534373430393931
 total(x)	(1), (2)	real	332E30
 total(x)		real	302E30
 total(x)	(NULL)	real	302E30
-avg(x)	(1), (2)	real	312E35
-avg(x)	(1), (NULL), (4)	real	322E35
+avg(x)	(1e0), (2)	real	312E35
+avg(x)	(1e0), (NULL), (4)	real	322E35
 avg(x)		null	""
 min(x)	(3), (1), (NULL), (2)	integer	31
 max(x)	(3), ('a'), (x'00'), (NULL)	blob	00

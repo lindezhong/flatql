@@ -11,7 +11,7 @@ local D = require("flatql.decimal")
 
 local M = {}
 
-local fmod, format, rep = math.fmod, string.format, string.rep
+local abs, floor, fmod, format, rep = math.abs, math.floor, math.fmod, string.format, string.rep
 local max = math.max
 
 local MAXINT = 2 ^ 53 - 1
@@ -244,8 +244,84 @@ function M.is_zero(v)
   return v.c == 0
 end
 
+-- Where the first base-10000 digit of x * 10^-e (x > 0) is and what it is, by which PostgreSQL
+-- chooses a quotient's scale (select_div_scale; decimal.lua's leading).
+local function leading(x, e)
+  local n = 1
+  while n < 16 and x >= P[n] do
+    n = n + 1
+  end
+  local ten = n - e - 1 -- the first digit's power of ten
+  local w = ten % 4 + 1
+  return (ten - w + 1) / 4, n > w and floor(x / P[n - w]) or x * P[w - n]
+end
+
+local LONG = 9e8 -- a divisor below it: a remainder times 10^7 is below 2^53
+
+-- a / b in the short form (b < LONG): long division, seven digits a step, each a limb; nil when
+-- a step would pass 2^53.
+local function short_div(x, ea, y, eb)
+  local neg = (x < 0) ~= (y < 0)
+  x, y = abs(x) + 0.0, abs(y) + 0.0
+  local w1, d1 = leading(x, ea)
+  local w2, d2 = leading(y, eb)
+  local scale = max(16 - (w1 - w2 - (d1 <= d2 and 1 or 0)) * 4, ea, eb)
+  local up = scale + eb - ea
+  if up < 0 or scale > 300 then
+    return nil
+  end
+  local first = up % 7
+  local rest = fmod(x, y)
+  local top = (x - rest) / y * P[first]
+  if top > 9e15 then
+    return nil
+  end
+  local t = rest * P[first]
+  rest = fmod(t, y)
+  top = top + (t - rest) / y
+  local int = {}
+  local m = (up - first) / 7
+  for i = 1, m do
+    int[i] = 0
+  end
+  for i = m, 1, -1 do
+    t = rest * 1e7
+    rest = fmod(t, y)
+    int[i] = (t - rest) / y
+  end
+  while top > 0 do
+    local r = fmod(top, 1e7)
+    m = m + 1
+    int[m] = r
+    top = (top - r) / 1e7
+  end
+  if rest * 2 >= y then -- halves away from zero
+    local i = 1
+    while int[i] == 9999999 do
+      int[i] = 0
+      i = i + 1
+    end
+    int[i] = (int[i] or 0) + 1
+  end
+  for i = #int, 1, -1 do
+    if int[i] ~= 0 then
+      break
+    end
+    int[i] = nil
+  end
+  return wrap({ neg = neg and #int > 0, int = int, scale = scale })
+end
+
 ---a / b, b not zero.
 function M.div(a, b)
+  local x, ea = parts(a)
+  local y, eb = parts(b)
+  if x and y and x ~= 0 and y < LONG and y > -LONG then
+    local q = short_div(x, ea, y, eb)
+    if q then
+      return q
+    end
+  end
   return wrap(D.div(big(a), big(b)))
 end
 

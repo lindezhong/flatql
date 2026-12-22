@@ -717,7 +717,8 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   where SQLite saturates at 2⁶³−1.
 - Decimals (`numeric.lua`): exact, of any size; the small form is plain arithmetic on a
   double's integers, about a REAL's cost, and what passes 2⁵³ goes to `decimal.lua`'s limbs
-  (SQL/JSON's), with PostgreSQL's scales for a quotient (`select_div_scale`). The text `s`
+  (SQL/JSON's), with PostgreSQL's scales for a quotient (`select_div_scale`; a divisor below
+  9·10⁸ divides seven digits a step, `short_div`). The text `s`
   and the nearest double `n` are made when first asked for, by the metatable's `__index`.
   With a REAL the arithmetic and the comparison are a REAL's. `limit_of` rounds to a
   `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
@@ -781,7 +782,7 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   `DISTINCT` arguments are removed by the executor, not by the aggregate.
 - `sum` adds integers exactly in any order (big × 2⁵³ + a remainder), an INTEGER within
   ±(2⁵³−1) and a decimal past it (SQLite raises `integer overflow` at 2⁶³), and
-  decimals beside them, of the largest scale in the frame;
+  decimals beside them, of the largest scale in the frame; `avg` is that over the count;
   `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
   GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM. A CHAR(n)

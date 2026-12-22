@@ -146,6 +146,16 @@ function acc.inverse(st, x)
   return st
 end
 
+-- The sum as an INTEGER or a decimal, nil when a REAL is among the values.
+function acc.exact(st)
+  if st.approx then
+    return nil
+  elseif st.decimals and st.decimals > 0 then
+    return decimal(st)
+  end
+  return exact(st) or decimal(st)
+end
+
 -- The sum as a double, the nearest to it (sumFinalize, avgFinalize, totalFinalize).
 function acc.value(st)
   if not st.approx then
@@ -176,12 +186,7 @@ return {
       return T.NULL
     elseif st.iv then
       return st.iv
-    elseif not st.approx then
-      if st.decimals and st.decimals > 0 then
-        return decimal(st)
-      end
-      return exact(st) or decimal(st)
     end
-    return T.real(acc.value(st))
+    return acc.exact(st) or T.real(acc.value(st))
   end,
 }

@@ -1,7 +1,9 @@
 -- avg(X) (func.c avgFinalize): the sum, as sum() computes it, over the number of non-NULL
--- values, a REAL; NULL with no rows. Of intervals, an interval (interval_avg: the sum
--- over the count, as interval / number divides).
+-- values: a decimal of PostgreSQL's digits for INTEGERs and decimals (9075-2 10.9: AVG of an
+-- exact number is exact), a REAL with a REAL among them; NULL with no rows. Of
+-- intervals, an interval (interval_avg: the sum over the count, as interval / number divides).
 local T = require("flatql.types")
+local N = require("flatql.numeric")
 local acc = require("flatql.aggregates.sum").acc
 
 return {
@@ -18,6 +20,10 @@ return {
       return T.NULL
     elseif st.iv then
       return require("flatql.datetime").scale(st.iv, st.cnt, true)
+    end
+    local sum = acc.exact(st)
+    if sum then
+      return N.div(sum, st.cnt)
     end
     return T.real(acc.value(st) / st.cnt)
   end,

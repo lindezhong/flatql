@@ -1353,7 +1353,8 @@ SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.
 - Comparisons go by value (1.5 equals 1.50), beside a REAL as REALs. So do `GROUP BY`,
   `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal of more than 15
   digits and the REAL nearest to it are two.
-- `sum`, `min`, `max` give decimals; `avg`, `round` and the other functions of numbers REALs.
+- `sum`, `min`, `max` and `avg` give decimals, `avg` of integers too (`avg` of 1 and 2 is
+  `1.5000000000000000`); `total`, `round` and the other functions of numbers REALs.
 - A file has the [digits](schema-and-types.md#in-the-files), and Lua gets [text](lua-api.md#values).
 - Until 0.12.0 such a column held INTEGERs and REALs: a table made then is read as decimals
   now. For a REAL declare the column `REAL`.
@@ -2486,6 +2487,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   | `0.1 + 0.2` is `0.30000000000000004` | `0.3` | `0.1e0 + 0.2` |
   | `10.0 / 4` is `2.5` | `2.5000000000000000` | `10e0 / 4` |
   | `1.0 / 3 * 3` is `1.0` | `0.99999999999999999999` | `1e0 / 3 * 3` |
+  | `avg(n)` of 1 and 2 is `1.5` | `1.5000000000000000` | `avg(CAST(n AS REAL))` |
   | `5.5 % 2` is `1.0` (of the integer parts) | `1.5` | `5.5e0 % 2` |
   | `typeof(0.5)` is `'real'` | `'decimal'` | `5e-1` |
 
