@@ -3522,7 +3522,8 @@ end
 
 -- The isolation level of the next transaction: SET TRANSACTION's (once), else the
 -- session's (SET SESSION CHARACTERISTICS), else nil (the databases' default). Its READ
--- ONLY or READ WRITE the same way, into session.read_only (default: READ WRITE).
+-- ONLY or READ WRITE the same way, into session.read_only (default: READ WRITE), and its
+-- DIAGNOSTICS SIZE, into session.diagnostics_size (default: diagnostics.lua SIZE).
 function M.take_level(session)
   local level = session.next_isolation
   session.next_isolation = nil
@@ -3532,6 +3533,8 @@ function M.take_level(session)
     ro = session.session_read_only
   end
   session.read_only = ro or nil
+  session.diagnostics_size = session.next_diagnostics_size or session.session_diagnostics_size
+  session.next_diagnostics_size = nil
   return level or session.session_isolation
 end
 
@@ -3558,15 +3561,22 @@ local function start(session, level, mode)
 end
 
 -- After COMMIT / ROLLBACK AND CHAIN (the standard's T261): a transaction begins as the one
--- that ended was (its isolation level, access mode).
+-- that ended was (its isolation level, access mode, diagnostics size).
 local function chained(session, s, run)
   if not s.chain then
     return run()
   end
-  local tx, ro = session.tx, session.read_only
+  local tx, ro, size = session.tx, session.read_only, session.diagnostics_size
   run()
   start(session, tx.level, tx.mode)
-  session.read_only = ro
+  session.read_only, session.diagnostics_size = ro, size
+end
+
+-- A DIAGNOSTICS SIZE: at least one condition (9075-2 17.1, 17.2).
+local function check_size(s)
+  if s.diagnostics_size and s.diagnostics_size < 1 then
+    E.raise("ERROR", "invalid condition number")
+  end
 end
 
 -- The transaction ends: committed (on a failure everything is undone and the error
@@ -3622,11 +3632,13 @@ function CONTROL.begin(session, s)
   if session.journal.depth > 0 then
     E.raise("ERROR", "cannot start a transaction within a transaction")
   end
+  check_size(s)
   local level = M.take_level(session)
   level = s.isolation and level_of(s.isolation) or level
   if s.read_only ~= nil then
     session.read_only = s.read_only or nil -- BEGIN / START TRANSACTION READ ONLY
   end
+  session.diagnostics_size = s.diagnostics_size or session.diagnostics_size
   start(session, level, s.mode)
 end
 
@@ -3824,11 +3836,13 @@ end
 
 function CONTROL.set_isolation(session, s)
   local level = s.isolation and level_of(s.isolation)
+  check_size(s)
   if s.scope == "session" then
     session.session_isolation = level or session.session_isolation
     if s.read_only ~= nil then
       session.session_read_only = s.read_only
     end
+    session.session_diagnostics_size = s.diagnostics_size or session.session_diagnostics_size
   elseif session.journal.depth > 0 then
     E.raise("ERROR", "SET TRANSACTION sets the next transaction: run it before BEGIN")
   else
@@ -3836,6 +3850,7 @@ function CONTROL.set_isolation(session, s)
     if s.read_only ~= nil then
       session.next_read_only = s.read_only
     end
+    session.next_diagnostics_size = s.diagnostics_size or session.next_diagnostics_size
   end
 end
 

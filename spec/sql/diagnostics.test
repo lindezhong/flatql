@@ -258,6 +258,188 @@ onlyif flatql
 statement ok
 pragma flagging = off
 
+# DIAGNOSTICS SIZE (F124): the conditions kept of a statement; here two, no data and a warning
+onlyif flatql
+statement ok
+pragma flagging = on
+
+onlyif flatql
+statement ok
+create procedure size (inout n int, out m char(1), out st char(5)) begin atomic select "abc" from t where a > 1000; get diagnostics n = number, m = more; get diagnostics condition n st = returned_sqlstate; end
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+onlyif flatql
+statement ok
+start transaction isolation level serializable, diagnostics size 1
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+# AND CHAIN keeps it, the next transaction does not
+onlyif flatql
+statement ok
+commit and chain
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+rollback and chain
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+onlyif flatql
+statement ok
+begin diagnostics size 1, read only; commit; begin transaction diagnostics size 1
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+commit
+
+# SET TRANSACTION: the next transaction, or statement
+onlyif flatql
+statement ok
+set transaction read write, diagnostics size 1
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+onlyif flatql
+statement ok
+set transaction diagnostics size 1; begin
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+# SET SESSION CHARACTERISTICS: each; a transaction's own goes before
+onlyif flatql
+statement ok
+set session characteristics as transaction diagnostics size 1
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+begin diagnostics size 2
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+1,'Y','02000'
+
+onlyif flatql
+statement ok
+set session characteristics as transaction diagnostics size 50
+
+onlyif flatql
+query
+call size(null, null, null)
+----
+2,'N','01000'
+
+onlyif flatql
+statement error
+begin diagnostics size 0
+----
+invalid condition number
+
+onlyif flatql
+statement error
+set transaction diagnostics size -1
+----
+invalid condition number
+
+onlyif flatql
+statement error
+set session characteristics as transaction diagnostics size 0
+----
+invalid condition number
+
+onlyif flatql
+statement error
+set transaction diagnostics size 1.5
+----
+near "1.5": syntax error
+
+onlyif flatql
+statement ok
+pragma flagging = off
+
 # one body without BEGIN ATOMIC, and in ROUTINES; ALTER TABLE ... RENAME passes over it
 onlyif flatql
 statement ok

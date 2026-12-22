@@ -546,6 +546,9 @@
 (rollback-to b)
 -- SET TRANSACTION ISOLATION LEVEL REPEATABLE READ
 (set-isolation transaction repeatable_read)
+-- START TRANSACTION DIAGNOSTICS SIZE 3, READ ONLY; SET SESSION CHARACTERISTICS AS TRANSACTION DIAGNOSTICS SIZE 5
+(begin read-only diagnostics-size 3)
+(set-isolation session diagnostics-size 5)
 -- SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
 (set-isolation session read_uncommitted)
 -- PRAGMA table_list; PRAGMA main.table_info(t); PRAGMA table_info('t')

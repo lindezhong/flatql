@@ -14,7 +14,8 @@ local NULL = T.NULL
 
 local M = {}
 
--- The conditions an area keeps of a statement (the standard leaves the number open).
+-- The conditions an area keeps of a statement without DIAGNOSTICS SIZE (the standard leaves
+-- the number open).
 M.SIZE = 100
 
 -- Table 30's items and Table 31's, in the standard's order (ALL's here).
@@ -110,7 +111,7 @@ function M.done(session, st, res)
     all[1] = { state = "00000", message = "successful completion" }
   end
   area.conditions, area.more = all, false
-  for n = #all, M.SIZE + 1, -1 do
+  for n = #all, (session.diagnostics_size or M.SIZE) + 1, -1 do
     all[n], area.more = nil, true
   end
 end

@@ -5557,8 +5557,9 @@ function M.parse(sql, file)
   end
 
   -- Transaction modes, separated by commas (the standard's <transaction characteristics>,
-  -- gram.y transaction_mode_list): ISOLATION LEVEL ..., READ ONLY, READ WRITE. Into s:
-  -- s.isolation, s.read_only (true or false; nil when not said). required: one at least.
+  -- gram.y transaction_mode_list): ISOLATION LEVEL ..., READ ONLY, READ WRITE, DIAGNOSTICS
+  -- SIZE n (the standard's F124). Into s: s.isolation, s.read_only (true or false; nil when
+  -- not said), s.diagnostics_size. required: one at least.
   local function transaction_modes(s, required)
     local any = false
     repeat
@@ -5567,6 +5568,15 @@ function M.parse(sql, file)
       elseif is_word("READ") and (is_word("ONLY", 1) or is_word("WRITE", 1)) then
         i = i + 1
         s.read_only = word() == "ONLY"
+      elseif is_word("DIAGNOSTICS") and is_word("SIZE", 1) then
+        i = i + 2
+        local sign = accept_op("-") and -1 or 1
+        local t = peek()
+        if t.type ~= "integer" then
+          syntax(t)
+        end
+        i = i + 1
+        s.diagnostics_size = sign * assert(tonumber(t.value))
       elseif any or required then
         syntax()
       else
@@ -5603,6 +5613,7 @@ function M.parse(sql, file)
       local function is_mode()
         return is_word("ISOLATION")
           or is_word("READ") and (is_word("ONLY", 1) or is_word("WRITE", 1))
+          or is_word("DIAGNOSTICS") and is_word("SIZE", 1)
       end
       if accept_kw("TRANSACTION") and is_name() and not is_mode() then
         name(true) -- a transaction's name: ignored, as SQLite
@@ -7110,6 +7121,7 @@ function M.dump(s)
       .. (s.mode and (" " .. s.mode) or "")
       .. (s.isolation and (" " .. s.isolation) or "")
       .. (s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or "")
+      .. (s.diagnostics_size and (" diagnostics-size " .. s.diagnostics_size) or "")
   elseif k == "commit" or k == "rollback" then
     lines[1] = "(" .. k .. (s.chain and " and-chain" or "")
   elseif k == "savepoint" or k == "release" or k == "rollback_to" then
@@ -7124,10 +7136,11 @@ function M.dump(s)
       s.mode
     )
   elseif k == "set_isolation" then
-    lines[1] = ("(set-isolation %s%s%s"):format(
+    lines[1] = ("(set-isolation %s%s%s%s"):format(
       s.scope,
       s.isolation and (" " .. s.isolation) or "",
-      s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or ""
+      s.read_only ~= nil and (s.read_only and " read-only" or " read-write") or "",
+      s.diagnostics_size and (" diagnostics-size " .. s.diagnostics_size) or ""
     )
   elseif k == "attach" then
     lines[1] = ("(attach %s %s"):format(dump_expr(s.file), s.name)

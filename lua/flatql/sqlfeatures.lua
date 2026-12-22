@@ -341,10 +341,10 @@ local M = {
   { "F113", "Isolation level READ COMMITTED", "yes" },
   { "F114", "Isolation level REPEATABLE READ", "yes" },
   { "F120", "Get diagnostics statement", "yes" },
-  { "F121", "Basic diagnostics management", "partial", "no DIAGNOSTICS SIZE" },
+  { "F121", "Basic diagnostics management", "yes" },
   { "F122", "Enhanced diagnostics management", "yes" },
   { "F123", "All diagnostics", "yes" },
-  { "F124", "SET TRANSACTION statement: DIAGNOSTICS SIZE clause", "no", "no DIAGNOSTICS SIZE" },
+  { "F124", "SET TRANSACTION statement: DIAGNOSTICS SIZE clause", "yes" },
   { "F131", "Grouped operations", "yes" },
   {
     "F131-01",

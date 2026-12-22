@@ -47,6 +47,10 @@ transaction`), but for `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` of `
 tables. Modes are separated by commas: `START TRANSACTION ISOLATION LEVEL SERIALIZABLE,
 READ ONLY`.
 
+`DIAGNOSTICS SIZE n` (the standard's) is a mode too, in the same places: how many conditions
+of a statement [`GET DIAGNOSTICS`](sql.md#get-diagnostics) has at most, 100 without it. An n
+below 1 fails with `invalid condition number`. PostgreSQL does not have it.
+
 ### Deferred foreign keys
 
 A [foreign key](sql.md#foreign-keys) declared `DEFERRABLE INITIALLY DEFERRED` (or every

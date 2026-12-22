@@ -194,7 +194,8 @@ SAVEPOINT name
 RELEASE [SAVEPOINT] name
 SET TRANSACTION modes
 SET SESSION CHARACTERISTICS AS TRANSACTION modes
-  -- modes: ISOLATION LEVEL level | READ ONLY | READ WRITE, separated by commas
+  -- modes: ISOLATION LEVEL level | READ ONLY | READ WRITE | DIAGNOSTICS SIZE n, separated
+  --   by commas
   -- level: READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE
 SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE
 
@@ -2192,7 +2193,7 @@ CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 
 ### GET DIAGNOSTICS
 
-In a procedure's body, `GET DIAGNOSTICS` (the standard's F120 to F123, T511) puts what the
+In a procedure's body, `GET DIAGNOSTICS` (the standard's F120 to F124, T511) puts what the
 statement before it did into `OUT` and `INOUT` parameters:
 
 ```sql
@@ -2208,7 +2209,8 @@ CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
 - **The statement's items**: `ROW_COUNT`; `COMMAND_FUNCTION` and `COMMAND_FUNCTION_CODE` (the
   standard's `INSERT` 50, `UPDATE WHERE` 82, `DELETE WHERE` 19, `UPDATE CURSOR` 81, `DELETE
   CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7); `NUMBER`, how many conditions there are,
-  and `MORE`, `Y` when there were more than are kept (100), else `N`; `TRANSACTION_ACTIVE`,
+  and `MORE`, `Y` when there were more than are kept (100, or the transaction's [`DIAGNOSTICS
+  SIZE`](transactions-and-concurrency.md#transactions)), else `N`; `TRANSACTION_ACTIVE`,
   1, and `TRANSACTIONS_COMMITTED` and `TRANSACTIONS_ROLLED_BACK`, 0, a body having no
   `COMMIT`; `DYNAMIC_FUNCTION` (`''`) and `DYNAMIC_FUNCTION_CODE` (0).
 - **`ROW_COUNT`** is the rows written, as `changes()` has them; after a `MERGE` too, where the
