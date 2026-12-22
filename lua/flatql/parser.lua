@@ -4571,6 +4571,19 @@ function M.parse(sql, file)
             i = i + 1
             s.body = M.parse(u.value, file)
             s.text_body, s.body_sql = u, u.value -- (its token: ALTER TABLE ... RENAME)
+          elseif
+            s.routine == "procedure"
+            and not body_at.quoted
+            and (body_at.type == "keyword" or is_word("CALL") or is_word("MERGE"))
+          then
+            -- <SQL procedure statement>: the body is one statement.
+            local st = parse_statement()
+            if not st then
+              syntax(body_at)
+            end
+            ---@cast st table
+            st.line, st.col = st.line or body_at.line, st.col or body_at.col
+            s.body = { st }
           else
             fail_at(peek(), "ERROR", "no function body specified") -- functioncmds.c
           end

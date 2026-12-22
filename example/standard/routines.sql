@@ -28,7 +28,13 @@ CALL add_order(amount => 50, who => 'ben', order_id => NULL);
 CALL add_order('cho');
 -- error: wrong number of arguments to procedure add_order()
 
+-- A body of one statement needs no BEGIN ATOMIC.
+CREATE PROCEDURE discount (percent REAL)
+  UPDATE orders SET total = total * (100 - percent) / 100;
+
+CALL discount(50);
+
 SELECT * FROM orders;
 -- id | customer | total
--- 1  | ana      | 12.0
--- 2  | ben      | 60.0
+-- 1  | ana      | 6.0
+-- 2  | ben      | 30.0

@@ -506,6 +506,111 @@ create procedure bad () returns int begin atomic select 1; end
 ----
 procedures cannot have a RETURNS clause
 
+# the standard's body: one statement, without BEGIN ATOMIC
+onlyif flatql
+statement ok
+create table one (a int, b text)
+
+onlyif flatql
+statement ok
+create procedure add1 (x int, y text default 'd') language sql insert into one values (x, y)
+
+onlyif flatql
+statement ok
+call add1(1); call add1(y => 'e', x => 2); call add1(3)
+
+onlyif flatql
+statement ok
+create procedure del1 (x int) delete from one where a = x; call del1(3)
+
+onlyif flatql
+statement ok
+create procedure up1 (n int) with w as (select max(a) as m from one) update one set a = a + n where a = (select m from w); call up1(10)
+
+onlyif flatql
+statement ok
+create procedure merge1 (x int) merge into one using (select x as k) as s on a = s.k when matched then update set b = 'm' when not matched then insert values (s.k, 'new'); call merge1(1); call merge1(7)
+
+onlyif flatql
+query
+select a, b from one order by a
+----
+1,'m'
+7,'new'
+12,'e'
+
+onlyif flatql
+statement ok
+create procedure sum1 (out n int, out s int, inout k int) select count(*), sum(a), k * 2 from one
+
+onlyif flatql
+query
+call sum1(null, null, 4)
+----
+3,20,8
+
+onlyif flatql
+statement ok
+create procedure call1 (x int) call add1(x, 'c')
+
+onlyif flatql
+statement ok
+create procedure ret1 (x int, out y int) insert into one values (x, 'r') returning a * 2
+
+onlyif flatql
+query
+call ret1(5, null)
+----
+10
+
+# ALTER TABLE ... RENAME goes into such a body; its text is ROUTINES' routine_definition
+onlyif flatql
+statement ok
+alter table one rename to uno; alter table uno rename column b to t; call call1(8)
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines where routine_name in ('add1', 'call1', 'merge1') order by routine_name
+----
+'insert into uno values (x, y)'
+'call add1(x, ''c'')'
+'merge into uno using (select x as k) as s on a = s.k when matched then update set t = ''m'' when not matched then insert values (s.k, ''new'')'
+
+onlyif flatql
+query
+select a, t from uno where t in ('c', 'r')
+----
+5,'r'
+8,'c'
+
+onlyif flatql
+statement error
+create procedure bad () commit
+----
+COMMIT is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure bad () create table x (a int)
+----
+CREATE TABLE is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure bad (out x int) insert into uno values (1, 'a')
+----
+a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values
+
+onlyif flatql
+statement error
+create procedure bad (x int)
+----
+no function body specified
+
+onlyif flatql
+statement ok
+drop procedure add1; drop procedure del1; drop procedure up1; drop procedure merge1; drop procedure sum1; drop procedure call1; drop procedure ret1; drop table uno
+
 onlyif flatql
 statement error
 create procedure bad () return 1

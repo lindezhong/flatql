@@ -83,6 +83,7 @@ describe("complete (sqlite3_complete)", function()
       "CREATE FUNCTION f () RETURNS INT RETURN 1;",
       "CREATE FUNCTION f () RETURNS INT BEGIN ATOMIC SELECT 1; END;",
       "CREATE OR REPLACE FUNCTION f () RETURNS INT BEGIN ATOMIC RETURN CASE WHEN 1 THEN 2 END; END;",
+      "CREATE PROCEDURE p () INSERT INTO t VALUES (1);",
       "REPLACE INTO t VALUES (1);",
       "CREATE TABLE function (a);",
     }

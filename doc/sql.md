@@ -136,7 +136,7 @@ CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
 CREATE [OR REPLACE] PROCEDURE [db.]name ([[IN] [param] type [DEFAULT expr], ...])
-  [characteristic ...] BEGIN ATOMIC stmt; ... END | AS 'text'
+  [characteristic ...] stmt | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP PROCEDURE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
 CALL [db.]name ([expr, ...])
 
@@ -2144,9 +2144,12 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 **Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics
 and names (a function and a procedure do not share one), and a body of `INSERT`,
 `UPDATE`, `DELETE`, `MERGE`, queries (their rows dropped) and `CALL`, which PostgreSQL
-does not take in `BEGIN ATOMIC`:
+does not take in `BEGIN ATOMIC`. A body of one statement needs no `BEGIN ATOMIC` (the
+standard's form, which PostgreSQL does not take):
 
 ```sql
+CREATE PROCEDURE rename_customer (cust integer, new_name text)
+  UPDATE customers SET name = new_name WHERE id = cust;
 CREATE PROCEDURE close_order (order_id integer, note text DEFAULT 'closed')
   BEGIN ATOMIC
     UPDATE orders SET closed = CURRENT_TIMESTAMP WHERE id = order_id;
