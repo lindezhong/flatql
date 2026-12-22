@@ -40,7 +40,7 @@ CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER]
   BEGIN statement; ... END
 CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER | INSTEAD OF]
   INSERT | DELETE | UPDATE [OF columns] ON table
-  [REFERENCING OLD | NEW [ROW] [AS] name ...] FOR EACH ROW [WHEN expr]
+  [REFERENCING OLD | NEW [ROW | TABLE] [AS] name ...] [FOR EACH ROW | STATEMENT] [WHEN expr]
   statement | BEGIN ATOMIC statement; ... END
 DROP TRIGGER [IF EXISTS] [db.]name
 
@@ -1100,8 +1100,11 @@ INSERT INTO history VALUES (n.id, n.balance - o.balance);
 ```
 
 A trigger whose body is one statement, or `BEGIN ATOMIC statement; ... END` (ISO/IEC
-9075-2, features T213 to T216 and T218). What differs from SQLite's form:
+9075-2, features T200 and T211 to T218 but the `TRIGGER` privilege). What differs from
+SQLite's form:
 
+- Without `FOR EACH ROW` it is `FOR EACH STATEMENT`: it fires once for a statement, before it
+  writes its first row or after it has written all, also when there is none.
 - They fire in the order they were made, the first first (PostgreSQL's fire in the order
   of their names), `TEMP` ones before the others. Where a table has triggers of both forms,
   SQLite's fire first.
@@ -1122,8 +1125,30 @@ A trigger whose body is one statement, or `BEGIN ATOMIC statement; ... END` (ISO
   `FAIL` keeps the rows before the failure, and they fire their `AFTER` triggers.
 - A `BEFORE INSERT` sees `NEW` of an `INTEGER PRIMARY KEY` not given as `NULL`.
 - An `INSTEAD OF` one takes neither `WHEN` nor `UPDATE OF`, as in PostgreSQL.
-- `FOR EACH STATEMENT`, which the standard has a trigger be without `FOR EACH ROW`, and the
-  transition tables (`REFERENCING NEW TABLE`) are not supported yet.
+
+The rows a statement wrote, all together, are the transition tables: `OLD TABLE` as they
+were (`UPDATE`, `DELETE`), `NEW TABLE` as they are (`INSERT`, `UPDATE`). An `AFTER`
+trigger of either kind names them in `REFERENCING`, and its `WHEN` and body read them:
+
+```sql
+CREATE TRIGGER daily AFTER INSERT ON sales
+REFERENCING NEW TABLE AS added
+INSERT INTO totals SELECT day, sum(amount) FROM added GROUP BY day;
+```
+
+- They have the table's columns and are read only. A database's table of the same name is
+  hidden; a procedure the body calls does not see them. A foreign table's trigger has none.
+- With `UPDATE OF columns` they are the rows of the updates that set one of the columns
+  (PostgreSQL refuses the two together).
+- An `INSERT ... ON CONFLICT DO UPDATE` fires the statement triggers of `INSERT` and of
+  `UPDATE`, a `MERGE` those of each action it names, whether or not a row took it; the
+  tables have the rows that did.
+- A foreign key's action fires the child table's too, once for the statement that caused it.
+- The rows `REPLACE` deletes fire no statement trigger, and `TRUNCATE` no trigger at all.
+- A `BEFORE` statement trigger fires after the statement has picked its rows and computed an
+  `INSERT`'s (PostgreSQL's fires first): a row it deletes is not written, one it adds is not
+  picked.
+- A view has no statement trigger.
 
 ## Expressions
 

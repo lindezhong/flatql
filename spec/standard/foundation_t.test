@@ -487,6 +487,62 @@ update p set a = 2
 ----
 23001
 
+feature T200
+# PostgreSQL's triggers only call a function (EXECUTE FUNCTION): those of T200 to T218 are
+# checked against the same ones written so
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger one after insert on t insert into log(msg) values ('one')
+
+skipif postgresql
+statement ok
+create trigger many after insert on t for each statement begin atomic insert into log(msg) values ('many, 1'); insert into log(msg) values ('many, 2'); end
+
+skipif postgresql
+statement ok
+insert into t values (1, 1)
+
+skipif postgresql
+statement ok
+drop trigger one
+
+skipif postgresql
+statement ok
+insert into t values (2, 2)
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'one'
+'many, 1'
+'many, 2'
+'many, 1'
+'many, 2'
+
+skipif postgresql
+statement error
+drop trigger one
+----
+
+skipif postgresql
+statement error
+create trigger many after insert on t for each statement delete from log
+----
+
+skipif postgresql
+statement error
+create trigger other after insert on nowhere for each statement delete from log
+----
+
 feature T201
 statement ok
 create table p (a bigint primary key)
@@ -505,9 +561,133 @@ insert into c values (2)
 ----
 23503
 
+feature T211
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger bs before insert on t for each statement insert into log(msg) values ('before the statement')
+
+skipif postgresql
+statement ok
+create trigger br before insert on t referencing new row as n for each row insert into log(msg) values ('before ' || n.id)
+
+skipif postgresql
+statement ok
+create trigger ar after insert on t referencing new row as n for each row insert into log(msg) values ('after ' || n.id)
+
+skipif postgresql
+statement ok
+create trigger s after insert on t insert into log(msg) values ('after the statement')
+
+skipif postgresql
+statement ok
+insert into t values (1, 1), (2, 2)
+
+skipif postgresql
+statement ok
+create trigger u after update of v on t referencing old row as o new row as n for each row insert into log(msg) values (o.v || ' to ' || n.v)
+
+skipif postgresql
+statement ok
+update t set id = 3 where id = 2
+
+skipif postgresql
+statement ok
+update t set v = 5 where id = 3
+
+skipif postgresql
+statement ok
+create trigger d after delete on t referencing old row as o for each row insert into log(msg) values ('no ' || o.id)
+
+skipif postgresql
+statement ok
+delete from t where id = 3
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'before the statement'
+'before 1'
+'before 2'
+'after 1'
+'after 2'
+'after the statement'
+'2 to 5'
+'no 3'
+
+# the names of rows are a row trigger's
+skipif postgresql
+statement error
+create trigger x after insert on t referencing new row as n for each statement insert into log(msg) values (n.id)
+----
+
+feature T212
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger i after insert on t referencing new table as added for each statement insert into log(msg) select 'added ' || count(*) || ', sum ' || coalesce(sum(v), 0) from added
+
+skipif postgresql
+statement ok
+create trigger d after delete on t referencing old table as gone for each statement insert into log(msg) select 'gone ' || count(*) from gone
+
+skipif postgresql
+statement ok
+create trigger u after update on t referencing old table as o new table as n for each statement insert into log(msg) select o.id || ': ' || o.v || ' to ' || n.v from o join n on o.id = n.id order by o.id
+
+skipif postgresql
+statement ok
+create trigger r after update on t referencing new table as n new row as r for each row when (r.v = (select max(v) from n)) insert into log(msg) values ('most: ' || r.id)
+
+skipif postgresql
+statement ok
+insert into t values (1, 10), (2, 20), (3, 30)
+
+skipif postgresql
+statement ok
+insert into t select id + 10, v from t where v > 100
+
+skipif postgresql
+statement ok
+update t set v = v + 1 where id < 3
+
+skipif postgresql
+statement ok
+delete from t
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'added 3, sum 60'
+'added 0, sum 0'
+'1: 10 to 11'
+'2: 20 to 21'
+'most: 2'
+'gone 3'
+
+# only an AFTER trigger has them
+skipif postgresql
+statement error
+create trigger x before insert on t referencing new table as n for each statement insert into log(msg) select 'x' from n
+----
+
 feature T213
-# PostgreSQL's triggers only call a function (EXECUTE FUNCTION): those of T213 to T218 are
-# checked against the same ones written so
 skipif postgresql
 statement ok
 create table t (id int primary key, cents int)

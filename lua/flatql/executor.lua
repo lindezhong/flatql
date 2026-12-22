@@ -1153,11 +1153,17 @@ local function upsert_triggers(session, trigs, def, clause)
   end
 end
 
+local function begin_upsert(session, trigs, def, clause)
+  if clause.sets then
+    trigger.begin(session, trigs, "update", def, clause.set_cids)
+  end
+end
+
 -- The DELETE triggers of the rows a REPLACE deletes: they fire with recursive_triggers
 -- (insert.c:2229).
 local function replace_triggers(session, w, trigs, def)
   if session.recursive_triggers then
-    w.rdb, w.rda = trigger.select(session, trigs, "delete", def)
+    w.rdb, w.rda = trigger.select(session, trigs, "delete", def, nil, true)
   end
 end
 
@@ -1216,6 +1222,13 @@ local function insert_statement(session, s, param)
       upsert_triggers(session, trigs, def, up.any)
     end
     replace_triggers(session, w, trigs, def)
+    trigger.begin(session, trigs, "insert", def)
+    for _, clause in pairs(up and up.by_index or {}) do
+      begin_upsert(session, trigs, def, clause)
+    end
+    if up and up.any then
+      begin_upsert(session, trigs, def, up.any)
+    end
   end
   return result(each_row(w, sources, insert_values, ret, out), ret, out)
 end
@@ -1488,6 +1501,7 @@ local function update_statement(session, s, param)
     w.set_cids = cids
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
     replace_triggers(session, w, trigs, def)
+    trigger.begin(session, trigs, "update", def, cids)
   end
   return result(each_row(w, olds, update_values, ret, out), ret, out)
 end
@@ -1634,6 +1648,7 @@ fkey.apply = function(session, l, rows, vals)
   local trigs = trigger.of(session, schema, def)
   if not vals then
     local before, after = trigger.select(session, trigs, "delete", def)
+    trigger.begin(session, trigs, "delete", def)
     local fk = fkey.plan(session, schema, def, "delete")
     counted(session, delete_rows(session, def, st, rows, before, after, nil, nil, fk).changes)
     return
@@ -1660,6 +1675,7 @@ fkey.apply = function(session, l, rows, vals)
     w.set_cids = cids
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
     replace_triggers(session, w, trigs, def)
+    trigger.begin(session, trigs, "update", def, cids)
   end
   counted(session, each_row(w, rows, update_values, nil, nil))
 end
@@ -1788,11 +1804,12 @@ local function delete_statement(session, s, param)
   end
   local trigs = trigger.of(session, schema, def)
   local before, after = trigger.select(session, trigs, "delete", def)
+  local began = trigger.begin(session, trigs, "delete", def)
   if #removed == 0 then
     return result(0, ret, out)
   end
   local fk = fkey.plan(session, schema, def, "delete")
-  if before or after or fk or st.foreign then
+  if before or after or fk or st.foreign or began then
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   if st.pinned then
@@ -2207,6 +2224,11 @@ function merge_statement(session, s, param, explain)
     session.top_writer = w -- the rows written before a FAIL (M.run)
   end
   local gen = def.has_generated and planner.generated(session, def) or nil
+  for _, cl in ipairs(clauses) do
+    if trigs and cl.action ~= "nothing" then
+      trigger.begin(session, trigs, cl.action, def, cl.cids)
+    end
+  end
   local touched = {}
   local ACTION = { insert = "INSERT", update = "UPDATE", delete = "DELETE" }
   for _, p in ipairs(jplan.run()) do
@@ -3035,7 +3057,7 @@ local function run_create_trigger(session, s)
     E.raise("READONLY", "attempt to write a readonly database")
   end
   if s.std then
-    trigger.check_form(s)
+    trigger.check_form(s, def)
   end
   local d, sc = dbs:unit_of(schema)
   if d.catalog:find_trigger(sc, s.name) then
@@ -4530,11 +4552,11 @@ trigger.exec = function(session, st)
     counted(session, run_merge(session, st, no_param).changes)
   elseif k == "call" then
     require("flatql.routine").run(session, st, no_param, function(x)
-      -- The procedure sees none of the trigger's NEW and OLD.
-      local tr = session.trigger
-      session.trigger = nil
+      -- The procedure sees none of the trigger's NEW and OLD, nor its transition tables.
+      local tr, ctes = session.trigger, session.ctes
+      session.trigger, session.ctes = nil, nil
       local res = dispatch(session, x, no_param, nil, false)
-      session.trigger = tr
+      session.trigger, session.ctes = tr, ctes
       return res
     end)
   elseif st.ctes then -- the standard's form: a WITH before a write

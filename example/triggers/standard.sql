@@ -39,3 +39,20 @@ SELECT RAISE(ABORT, 'not enough in stock');
 
 UPDATE stock SET qty = qty - 5 WHERE item = 'pen';
 -- error: not enough in stock
+
+-- FOR EACH STATEMENT fires once, for all the rows together: the transition table NEW TABLE.
+CREATE TABLE sales (day TEXT, amount INTEGER);
+
+CREATE TABLE totals (day TEXT, amount INTEGER);
+
+CREATE TRIGGER daily AFTER INSERT ON sales
+REFERENCING NEW TABLE AS added
+FOR EACH STATEMENT
+INSERT INTO totals SELECT day, sum(amount) FROM added GROUP BY day;
+
+INSERT INTO sales VALUES ('mon', 10), ('tue', 5), ('mon', 20);
+
+SELECT day, amount FROM totals ORDER BY day;
+-- day | amount
+-- mon | 30
+-- tue | 5

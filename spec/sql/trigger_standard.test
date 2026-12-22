@@ -740,10 +740,505 @@ onlyif flatql
 statement error
 create trigger x after update on base referencing new as a old as a for each row select 1
 ----
-OLD ROW name and NEW ROW name cannot be the same
+NEW ROW name and OLD ROW name cannot be the same
 
 onlyif flatql
 statement error
 create trigger x after insert on base for each row insert into nowhere.log values (1)
 ----
 trigger x cannot reference objects in database nowhere
+
+# FOR EACH STATEMENT (or no FOR EACH): once, BEFORE any row and AFTER all, rows or none;
+# transition tables have the rows as they were and as they are
+onlyif flatql
+statement ok
+drop trigger w1
+
+onlyif flatql
+statement ok
+drop trigger w2
+
+onlyif flatql
+statement ok
+drop view w
+
+onlyif flatql
+statement ok
+create table s (id int primary key, v int)
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+create trigger s1 before insert on s insert into log(msg) values ('s1 of ' || (select count(*) from s))
+
+onlyif flatql
+statement ok
+create trigger s2 after insert on s referencing new table as nt insert into log(msg) select 's2 ' || count(*) || ' sum ' || coalesce(sum(v), 0) from nt
+
+onlyif flatql
+statement ok
+create trigger s3 after insert on s referencing new table as nt new as n for each row insert into log(msg) values ('s3 ' || n.id || ' of ' || (select count(*) from nt))
+
+onlyif flatql
+statement ok
+create trigger s4 after insert on s for each statement when ((select count(*) from s) > 2) begin atomic insert into log(msg) values ('s4'); end
+
+onlyif flatql
+statement ok
+insert into s values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+insert into s select 9, 9 where false
+
+onlyif flatql
+statement ok
+insert into s values (3, 3)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'s1 of 0'
+'s2 2 sum 3'
+'s3 1 of 2'
+'s3 2 of 2'
+'s1 of 2'
+'s2 0 sum 0'
+'s1 of 2'
+'s2 1 sum 3'
+'s3 3 of 1'
+'s4'
+
+onlyif flatql
+query
+select trigger_name, action_orientation, action_order, action_reference_new_table, action_reference_new_row from information_schema.triggers where event_object_table = 's' order by action_order, trigger_name
+----
+'s1','STATEMENT',1,NULL,NULL
+'s2','STATEMENT',1,'nt',NULL
+'s3','ROW',2,'nt','n'
+'s4','STATEMENT',3,NULL,NULL
+
+onlyif flatql
+statement ok
+delete from log
+
+# an UPDATE OF one sees the updates that set its columns
+onlyif flatql
+statement ok
+create trigger s5 before update on s insert into log(msg) values ('s5')
+
+onlyif flatql
+statement ok
+create trigger s6 after update of v on s referencing old table as o new table as n for each statement insert into log(msg) select 's6 ' || o.id || ': ' || o.v || '->' || n.v from o join n on o.id = n.id
+
+onlyif flatql
+statement ok
+update s set v = v * 10 where id > 1
+
+onlyif flatql
+statement ok
+update s set id = 7 where id = 1
+
+onlyif flatql
+statement ok
+update s set v = 0 where id = 100
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'s5'
+'s6 2: 2->20'
+'s6 3: 3->30'
+'s5'
+'s5'
+
+onlyif flatql
+statement ok
+delete from log
+
+# an upsert is an INSERT and an UPDATE; DO NOTHING an INSERT only
+onlyif flatql
+statement ok
+drop trigger s4
+
+onlyif flatql
+statement ok
+insert into s values (2, 5), (4, 4) on conflict (id) do update set v = 9
+
+onlyif flatql
+statement ok
+insert into s values (2, 5) on conflict do nothing
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'s1 of 3'
+'s5'
+'s2 1 sum 4'
+'s3 4 of 1'
+'s6 2: 20->9'
+'s1 of 4'
+'s2 0 sum 0'
+
+onlyif flatql
+statement ok
+delete from log
+
+# MERGE: the statements it names, whether or not a row takes them
+onlyif flatql
+statement ok
+merge into s using (values (2)) x(k) on s.id = x.k when matched then update set v = 1 when not matched then insert values (k, k)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'s5'
+'s1 of 4'
+'s2 0 sum 0'
+'s6 2: 9->1'
+
+# renaming follows into transition tables, and their names stay
+onlyif flatql
+statement ok
+alter table s rename column v to w
+
+onlyif flatql
+statement ok
+alter table s rename to s0
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 's6'
+----
+'CREATE TRIGGER s6 after update of w on s0 referencing old table as o new table as n for each statement insert into log(msg) select ''s6 '' || o.id || '': '' || o.w || ''->'' || n.w from o join n on o.id = n.id'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 's2'
+----
+'CREATE TRIGGER s2 after insert on s0 referencing new table as nt insert into log(msg) select ''s2 '' || count(*) || '' sum '' || coalesce(sum(w), 0) from nt'
+
+onlyif flatql
+statement error
+alter table s0 drop column w
+----
+error in trigger s2 after drop column: no such column: w
+
+onlyif flatql
+statement ok
+drop table s0
+
+onlyif flatql
+statement ok
+delete from log
+
+# foreign keys' actions: the child's fire once, also for no row
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+drop table p
+
+onlyif flatql
+statement ok
+create table p (id int primary key)
+
+onlyif flatql
+statement ok
+create table c (p int references p on delete cascade)
+
+onlyif flatql
+statement ok
+create trigger c1 before delete on c insert into log(msg) values ('c1')
+
+onlyif flatql
+statement ok
+create trigger c2 after delete on c referencing old table as gone insert into log(msg) select 'c2 ' || count(*) from gone
+
+onlyif flatql
+statement ok
+create trigger p1 after delete on p insert into log(msg) values ('p1')
+
+onlyif flatql
+statement ok
+insert into p values (1), (2), (3)
+
+onlyif flatql
+statement ok
+insert into c values (1), (1), (2)
+
+onlyif flatql
+statement ok
+delete from p where id < 3
+
+onlyif flatql
+statement ok
+delete from p where id = 3
+
+onlyif flatql
+statement ok
+delete from p
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'c1'
+'c2 3'
+'p1'
+'c1'
+'c2 0'
+'p1'
+'p1'
+
+onlyif flatql
+statement ok
+delete from log
+
+# a BEFORE one may change the rows already picked
+onlyif flatql
+statement ok
+create table q (id int primary key, v int)
+
+onlyif flatql
+statement ok
+insert into q values (1, 1), (2, 2), (3, 3)
+
+onlyif flatql
+statement ok
+create trigger q1 before delete on q update q set v = 0 where id = 3
+
+onlyif flatql
+statement ok
+create trigger q2 before update of id on q delete from q where v = 2
+
+onlyif flatql
+statement ok
+create trigger q3 after delete on q referencing old table as o insert into log(msg) select o.id || '=' || o.v from o
+
+onlyif flatql
+statement ok
+update q set id = id + 10
+
+onlyif flatql
+query
+select * from q
+----
+11,1
+13,0
+
+onlyif flatql
+statement ok
+delete from q where v > 0
+
+onlyif flatql
+query
+select * from q
+----
+13,0
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'2=2'
+'11=1'
+
+onlyif flatql
+statement ok
+drop trigger q1
+
+onlyif flatql
+statement ok
+drop trigger q2
+
+onlyif flatql
+statement ok
+delete from log
+
+# FAIL: they fire for the rows kept
+onlyif flatql
+statement ok
+create trigger q4 after insert on q referencing new table as n insert into log(msg) select 'q4 ' || count(*) from n
+
+onlyif flatql
+statement error
+insert or fail into q values (20, 1), (21, 1), (20, 2)
+----
+UNIQUE constraint failed: q.id
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'q4 2'
+
+onlyif flatql
+statement ok
+delete from log
+
+# REPLACE's deletes fire none of them; TRUNCATE none at all
+onlyif flatql
+statement ok
+pragma recursive_triggers = on
+
+onlyif flatql
+statement ok
+insert or replace into q values (20, 5)
+
+onlyif flatql
+statement ok
+pragma recursive_triggers = off
+
+onlyif flatql
+statement ok
+truncate q
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'q4 1'
+
+onlyif flatql
+statement ok
+delete from log
+
+# within each other: a statement of a trigger has transition tables of its own
+onlyif flatql
+statement ok
+create trigger q5 after insert on q referencing new table as n when ((select min(id) from n) < 33) insert into q select id + 1, count(*) over () from n
+
+onlyif flatql
+statement ok
+insert into q values (30, 0), (40, 0)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'q4 2'
+'q4 2'
+'q4 2'
+'q4 2'
+
+onlyif flatql
+query
+select * from q
+----
+30,0
+40,0
+31,2
+41,2
+32,2
+42,2
+33,2
+43,2
+
+onlyif flatql
+statement ok
+drop trigger q5
+
+# a transition table hides the database's of its name; a procedure called does not see it
+onlyif flatql
+statement ok
+create trigger q6 after insert on q referencing new table as log for each statement call note2()
+
+onlyif flatql
+statement ok
+create procedure note2() begin atomic insert into log(msg) select 'log has ' || count(*) from log; end
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+insert into q values (50, 0)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'q4 1'
+'log has 1'
+
+# refused
+onlyif flatql
+statement error
+create trigger x after insert on q for each statement begin select 1; end
+----
+near "statement": syntax error
+
+onlyif flatql
+statement error
+create trigger x before insert on q referencing new table as n select 1
+----
+transition table name can only be specified for an AFTER trigger
+
+onlyif flatql
+statement error
+create trigger x after insert on q referencing old table as o select 1
+----
+OLD TABLE can only be specified for a DELETE or UPDATE trigger
+
+onlyif flatql
+statement error
+create trigger x after delete on q referencing new table as n select 1
+----
+NEW TABLE can only be specified for an INSERT or UPDATE trigger
+
+onlyif flatql
+statement error
+create trigger x after insert on q referencing new as n select 1
+----
+NEW ROW can only be specified for a FOR EACH ROW trigger
+
+onlyif flatql
+statement error
+create trigger x after insert on q referencing new table as a new as a for each row select 1
+----
+NEW TABLE name and NEW ROW name cannot be the same
+
+onlyif flatql
+statement ok
+create view qv as select * from q
+
+onlyif flatql
+statement error
+create trigger x after insert on qv select 1
+----
+cannot create AFTER trigger on view: qv
+
+onlyif flatql
+statement ok
+create trigger x after insert on q select new.id
+
+onlyif flatql
+statement error
+insert into q values (60, 0)
+----
+no such column: new.id
+
+onlyif flatql
+statement ok
+drop trigger x
+
+onlyif flatql
+statement ok
+create trigger x after insert on q referencing new table as nt insert into nt values (1, 1)
+
+onlyif flatql
+statement error
+insert into q values (60, 0)
+----
+no such table: main.nt

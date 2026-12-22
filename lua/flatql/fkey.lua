@@ -567,6 +567,12 @@ function M.actions(fp, old, new)
             end
           end
           require("flatql.trigger").nest(session, M.apply, session, l, kids, vals)
+        else
+          -- An action on no row: only the child's triggers FOR EACH STATEMENT fire.
+          local trigger = require("flatql.trigger")
+          local list = trigger.of(session, l.schema, l.cdef)
+          local event = action == "cascade" and not new and "delete" or "update"
+          trigger.begin(session, list, event, l.cdef, l.ccids)
         end
       end
     end

@@ -922,9 +922,9 @@ function ROWS.triggers(cx, emit)
   each_trigger(cx, function(r, s, _, order)
     r.event_manipulation, r.action_order = s.event:upper(), order
     r.action_condition, r.action_statement = s.when_sql, s.body_sql
-    r.action_orientation = "ROW"
+    r.action_orientation = s.std and s.each == "statement" and "STATEMENT" or "ROW"
     for _, x in ipairs(s.refs or {}) do
-      r["action_reference_" .. x.which .. "_row"] = x.name
+      r["action_reference_" .. x.which .. (x.table and "_table" or "_row")] = x.name
     end
     r.action_timing = s.timing == "instead" and "INSTEAD OF" or s.timing:upper()
     emit(r)

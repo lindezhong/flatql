@@ -4606,6 +4606,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local subs = {}
   for k, f in ipairs(s.from or {}) do
     local schema, def, store
+    local alias = f.alias
     local wrapped -- a table with AS alias (columns), read as (SELECT * FROM table)
     -- EXPLAIN QUERY PLAN: the query of a FROM term materialized (its rows made first).
     local mline -- its line (a lateral subquery's is CORRELATED)
@@ -4709,6 +4710,17 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           def = renamed(def, f.columns, f.alias)
         end
         store = cte.rec_store
+      elseif cte and cte.transition then
+        -- A trigger's transition table (trigger.lua): rows of the trigger's table. ALTER's
+        -- renaming hooks know its columns by the table's own definition.
+        def = cte.transition
+        if session.renaming then
+          alias = f.alias or cte.name
+        else
+          def = { name = cte.name, columns = def.columns, by_name = def.by_name }
+          def = f.columns and renamed(def, f.columns, f.alias) or def
+        end
+        store = { idx = {}, rows = cte.rows }
       elseif cte and f.tablesample then
         E.raise("ERROR", "TABLESAMPLE clause can only be applied to tables and materialized views")
       elseif cte then
@@ -4777,7 +4789,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     scopes[k] = {
       def = def,
       schema = schema,
-      alias = f.alias,
+      alias = alias,
       store = store,
       realm = rlm,
       index = k,

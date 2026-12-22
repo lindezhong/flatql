@@ -274,12 +274,13 @@ end
 -- A trigger planned as it would fire (trigger.lua): its table, UPDATE OF's columns, WHEN
 -- and statements, NEW and OLD its table's rows.
 local function plan_trigger(session, x, s)
+  local tables = require("flatql.trigger").transition_names(s)
   if x.db then
     for _, st in ipairs(s.body) do
-      planner.fix_schema(st, x.db)
+      planner.fix_schema(st, x.db, nil, tables)
     end
     if s.when then
-      planner.fix_schema(s.when, x.db)
+      planner.fix_schema(s.when, x.db, nil, tables)
     end
   end
   local tschema, tdef = session.dbs:find(x.db or s.table_schema, s.table)
@@ -299,22 +300,24 @@ end
 
 ---Plan a trigger's WHEN and statements as they would run on a table (def; a view's, its
 ---query's), for their errors (and ALTER TABLE's renaming hooks): s { event, when, body,
----refs, std }.
+---refs, std, each }.
 ---@param session table
 ---@param def table
 ---@param s table
 function M.check_trigger(session, def, s)
   local saved, ctes = session.trigger, session.ctes
-  local new_name, old_name = require("flatql.trigger").row_names(s)
+  local trigger = require("flatql.trigger")
+  local new_name, old_name = trigger.row_names(s)
+  local once = s.std and s.each == "statement"
   session.trigger = {
     def = def,
-    has_new = s.event ~= "delete",
-    has_old = s.event ~= "insert",
+    has_new = s.event ~= "delete" and not once,
+    has_old = s.event ~= "insert" and not once,
     new_name = new_name,
     old_name = old_name,
     std = s.std,
   }
-  session.ctes = nil -- the statement's WITH is not the trigger's
+  session.ctes = trigger.transitions(s, def) -- (the statement's WITH is not the trigger's)
   local ok, err = pcall(function()
     if s.when then
       planner.compile(s.when, planner.context(session, nil, null_param))

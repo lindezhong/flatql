@@ -146,6 +146,7 @@ unless the [Status](#status) table says so.
 | `INFORMATION_SCHEMA`'s usage and privilege views (F341, F231), `ENABLED_ROLES`: what a view's query or a routine's body names is noted as it is planned, by ALTER TABLE ... RENAME's hooks (`session.renaming`; infoschema.lua `uses`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s `SQL_FEATURES`, `SQL_SIZING` (F501): sqlfeatures.lua, written from features.tsv by `scripts/sqlfeatures.lua` when run by hand; standard_spec fails when they differ | 0.13.0 | done |
 | The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
+| Statement triggers and transition tables (T212, T200, T211): `trigger.begin` fires `BEFORE` ones and enters `AFTER` ones in the statement's frame, whose rows are the tables, found through `session.ctes` | 0.13.0 | done |
 
 ## Overview
 
@@ -474,7 +475,12 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   a foreign key's action adds to the frame of the statement that caused it, and a
   trigger's statement has its own; when the statement has written all, the frame's
   triggers run in order. A statement failing under FAIL leaves its frames to
-  `trigger.finish_failed` (`M.run`).
+  `trigger.finish_failed` (`M.run`). A trigger FOR EACH STATEMENT (`once`) is begun by each
+  write path before its first row (`trigger.begin`: once in a frame, so an upsert, a MERGE
+  and foreign keys' actions may each call it). `trigger.select` gives it for a row only when
+  it has transition tables: then the frame keeps its rows, `trigger.transitions` makes
+  relations of them, and the planner finds these as CTEs (`cte.transition`), under the
+  table's own definition while ALTER renames.
 - Foreign keys (`fkey.lua`, fkey.c) are rows of `flatql.constraints` (type `f`), on the
   child's definition as `def.fkeys`. `fkey.plan` gives a statement the links it owes,
   resolved once per definition while `Dbs:generation` stays (the parent's unique index,

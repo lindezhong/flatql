@@ -14,6 +14,8 @@
 -- statement or BEGIN ATOMIC ... END. The standard's fire after SQLite's, the first made
 -- first, within themselves too; an AFTER one's rows are kept in the statement's frame
 -- (session.trig_rows, M.statement) and it fires for each when the statement has written all.
+-- One FOR EACH STATEMENT fires once: BEFORE from M.begin, AFTER with the frame's others. Its
+-- transition tables (REFERENCING NEW TABLE) are the frame's rows, found as CTEs are.
 local M = {}
 
 local E = require("flatql.error")
@@ -85,9 +87,47 @@ function M.row_names(s)
   return names.new, names.old
 end
 
+---The names of a trigger's transition tables, lower-cased: they hide its database's tables
+---(planner.fix_schema's ctes). Nil when it has none.
+---@param s table { refs }
+---@return table<string, true>?
+function M.transition_names(s)
+  local out
+  for _, r in ipairs(s.refs or {}) do
+    if r.table then
+      out = out or {}
+      out[lower(r.name)] = true
+    end
+  end
+  return out
+end
+
+---What session.ctes is for a trigger's WHEN and statements: its transition tables (rows of
+---its table, def), or nil when it has none. events: the rows written, each { new, old }
+---(none: it is only planned).
+---@param s table { refs }
+---@param def table
+---@param events table[]?
+---@return table?
+function M.transitions(s, def, events)
+  local list
+  for _, r in ipairs(s.refs or {}) do
+    if r.table then
+      local rows = {}
+      for k, e in ipairs(events or {}) do
+        rows[k] = r.which == "new" and e[1] or e[2]
+      end
+      list = list or {}
+      list[lower(r.name)] = { name = r.name, transition = def, rows = rows }
+    end
+  end
+  return list and { list = list } or nil
+end
+
 ---Refuse what the standard's form may not say (PostgreSQL's CreateTriggerFiringOn).
 ---@param s table the create_trigger statement
-function M.check_form(s)
+---@param def table its table's definition
+function M.check_form(s, def)
   if s.timing == "instead" then
     if s.each ~= "row" then
       E.raise("ERROR", "INSTEAD OF triggers must be FOR EACH ROW")
@@ -97,43 +137,50 @@ function M.check_form(s)
       E.raise("ERROR", "INSTEAD OF triggers cannot have column lists")
     end
   end
-  if s.each == "statement" then
-    E.raise("UNSUPPORTED", "FOR EACH STATEMENT (a trigger without FOR EACH ROW) is not supported")
-  end
-  local seen = {}
+  local seen, names = {}, {}
   for _, r in ipairs(s.refs or {}) do
     local what = r.which:upper() .. (r.table and " TABLE" or " ROW")
-    if r.table then
-      E.raise("UNSUPPORTED", "REFERENCING %s is not supported", what)
+    local name = lower(r.name)
+    if r.table and s.timing ~= "after" then
+      E.raise("ERROR", "transition table name can only be specified for an AFTER trigger")
+    elseif r.table and def.foreign then
+      E.raise("ERROR", "triggers on foreign tables cannot have transition tables")
+    elseif not r.table and s.each == "statement" then
+      E.raise("ERROR", "%s can only be specified for a FOR EACH ROW trigger", what)
     elseif s.event == "insert" and r.which == "old" then
       E.raise("ERROR", "%s can only be specified for a DELETE or UPDATE trigger", what)
     elseif s.event == "delete" and r.which == "new" then
       E.raise("ERROR", "%s can only be specified for an INSERT or UPDATE trigger", what)
     elseif seen[what] then
       E.raise("ERROR", "%s cannot be specified multiple times", what)
+    elseif names[name] then
+      E.raise("ERROR", "%s name and %s name cannot be the same", names[name], what)
     end
-    seen[what] = true
+    seen[what], names[name] = true, what
   end
   local new_name, old_name = M.row_names(s)
-  if s.event == "update" and new_name == old_name then
-    E.raise("ERROR", "OLD ROW name and NEW ROW name cannot be the same")
+  if s.event == "update" and s.each == "row" and new_name == old_name then
+    E.raise("ERROR", "OLD ROW name and NEW ROW name cannot be the same") -- NEW AS old
   end
 end
 
 -- A trigger's program on a table (def) found by schema: { key, name, timing, event,
 -- columns (lower-cased names, UPDATE OF's) or nil, when, body, def, has_new, has_old,
--- new_name, old_name, refs, has_ignore, std, place (the order the standard's fire in) }.
+-- new_name, old_name, refs, has_ignore, std, place (the order the standard's fire in),
+-- once (FOR EACH STATEMENT), tables (has transition tables) }.
 -- db: the database the trigger is in as the session names it, or nil for a TEMP one.
 local function program(row, def, db, place)
   local s = parse(row)
   local body, when = s.body, s.when
+  local tables = M.transition_names(s)
+  local once = s.std and s.each == "statement"
   if db then
     body, when = copy(body), when and copy(when)
     for _, st in ipairs(body) do
-      planner.fix_schema(st, db)
+      planner.fix_schema(st, db, nil, tables)
     end
     if when then
-      planner.fix_schema(when, db)
+      planner.fix_schema(when, db, nil, tables)
     end
   end
   local cols
@@ -148,6 +195,8 @@ local function program(row, def, db, place)
     std = s.std,
     refs = s.refs,
     place = place,
+    once = once,
+    tables = tables ~= nil,
     new_name = new_name,
     old_name = old_name,
     key = row[1] .. "\0" .. lower(row[2]),
@@ -158,8 +207,8 @@ local function program(row, def, db, place)
     when = when,
     body = body,
     def = def,
-    has_new = s.event ~= "delete",
-    has_old = s.event ~= "insert",
+    has_new = s.event ~= "delete" and not once,
+    has_old = s.event ~= "insert" and not once,
     has_ignore = has_ignore(s),
     variants = {},
   }
@@ -251,6 +300,7 @@ local function checked(session, tr)
       event = tr.event,
       refs = tr.refs,
       std = tr.std,
+      each = tr.once and "statement" or "row",
       when = tr.when and copy(tr.when),
       body = copy(tr.body),
     })
@@ -258,30 +308,42 @@ local function checked(session, tr)
   end
 end
 
----The triggers of a table for an event, split by timing: before, after, instead (a view's;
----each nil when none). For UPDATE, cids: the columns the statement sets (UPDATE OF fires
----for those).
+-- Whether a trigger fires for an event (cids: the columns an UPDATE sets, UPDATE OF's).
+local function fires_for(tr, event, def, cids)
+  if tr.event ~= event then
+    return false
+  elseif not (tr.columns and cids) then
+    return true
+  end
+  for _, cid in ipairs(cids) do
+    if tr.columns[lower(def.columns[cid].name)] then
+      return true
+    end
+  end
+  return false
+end
+
+---The triggers of a table a row fires for an event, split by timing: before, after, instead
+---(a view's; each nil when none). For UPDATE, cids: the columns the statement sets (UPDATE
+---OF fires for those). One FOR EACH STATEMENT is among AFTER's when it has transition
+---tables: it takes the rows; M.begin fires them. rows: none of those (REPLACE's deletes).
 ---@param session table
 ---@param list table[]? M.of's
 ---@param event string
 ---@param def table
 ---@param cids integer[]?
+---@param rows boolean?
 ---@return table[]?, table[]?, table[]?
-function M.select(session, list, event, def, cids)
+function M.select(session, list, event, def, cids, rows)
   if not list then
     return nil, nil, nil
   end
   local before, after, instead
   for _, tr in ipairs(list) do
-    local fires = tr.event == event
-    if fires and tr.columns and cids then
-      fires = false
-      for _, cid in ipairs(cids) do
-        if tr.columns[lower(def.columns[cid].name)] then
-          fires = true
-          break
-        end
-      end
+    local fires = fires_for(tr, event, def, cids)
+    if fires and tr.once then
+      checked(session, tr)
+      fires = tr.tables and not rows
     end
     if fires and tr.timing == "before" then
       before = before or {}
@@ -331,7 +393,7 @@ end
 -- A WHEN clause compiled (once while the definitions stay).
 local function when_of(session, tr)
   local gen = session.dbs:generation()
-  if tr.when_x and tr.when_gen == gen then
+  if tr.when_x and tr.when_gen == gen and not tr.tables then -- (a table's rows: this firing's)
     return tr.when_x
   end
   local cx = planner.context(session, nil, function()
@@ -372,8 +434,9 @@ local function at_depth(depth, f, ...)
   return finish(coroutine.resume(co, ...))
 end
 
--- Run a program for a row, a level deeper. Whether it raised IGNORE.
-local function run(session, tr, new, old, alg, unset)
+-- Run a program for a row, a level deeper (ctes: its transition tables, M.transitions).
+-- Whether it raised IGNORE.
+local function run(session, tr, new, old, alg, unset, tables)
   local depth = session.trig_depth or 0
   if depth >= M.MAX_DEPTH then
     E.raise("ERROR", "triggers nested too deep") -- vdbe.c:7831
@@ -389,7 +452,7 @@ local function run(session, tr, new, old, alg, unset)
   -- OP_Program, sqlite3VdbeFrameRestore).
   local nch, last = session.n_changes, session.last_rowid
   session.trigger, session.trig_frame = tr, { new = new, old = old, unset = unset }
-  session.ctes, session.trig_depth = nil, depth + 1
+  session.ctes, session.trig_depth = tables, depth + 1
   active[key] = (active[key] or 0) + 1
   local ok, err = true, nil
   if tr.has_ignore then
@@ -407,6 +470,16 @@ local function run(session, tr, new, old, alg, unset)
     error(err, 0)
   end
   return not ok
+end
+
+-- The rows a trigger has in a frame, each { new, old }.
+local function events_of(frame, tr)
+  local events = frame[tr]
+  if not events then
+    events = {}
+    frame[tr], frame[#frame + 1] = events, tr
+  end
+  return events
 end
 
 ---Fire the triggers of a list for a row: new (INSERT, UPDATE), old (UPDATE, DELETE); an
@@ -431,12 +504,7 @@ function M.fire(session, list, new, old, alg, unset)
   local ignored = false
   for _, tr in ipairs(list) do
     if tr.std and tr.timing == "after" then
-      local rows = session.trig_rows
-      local events = rows[tr]
-      if not events then
-        events = {}
-        rows[tr], rows[#rows + 1] = events, tr
-      end
+      local events = events_of(session.trig_rows, tr)
       events[#events + 1] = { new, old }
     elseif tr.std or session.recursive_triggers or not active[tr.key] then
       -- A program sees every row deleted so far gone (databases.mark_dead); its own DELETEs
@@ -453,6 +521,40 @@ function M.fire(session, list, new, old, alg, unset)
   end
   session.pending = pending
   return ignored
+end
+
+---An INSERT, UPDATE or DELETE of a table begins, before it writes a row: fire its BEFORE
+---triggers FOR EACH STATEMENT, and have its AFTER ones fire when the statement ends; each
+---once in a statement, whatever begins again (an upsert's clauses, a MERGE's, the foreign
+---keys' actions). Whether one fired now (it may have changed the table's rows).
+---@param session table
+---@param list table[]? M.of's
+---@param event string
+---@param def table
+---@param cids integer[]?
+---@return boolean
+function M.begin(session, list, event, def, cids)
+  local fired = false
+  local frame = session.trig_rows
+  for _, tr in ipairs(list or {}) do
+    if tr.once and not frame[tr] and fires_for(tr, event, def, cids) then
+      checked(session, tr)
+      if tr.timing == "after" then
+        events_of(frame, tr)
+      else
+        frame[tr], fired = {}, true
+        session.trig_active = session.trig_active or {}
+        local pending = session.pending
+        if pending then
+          databases.settle_all(session, pending)
+          session.pending = nil
+        end
+        run(session, tr)
+        session.pending = pending
+      end
+    end
+  end
+  return fired
 end
 
 -- Fire the AFTER triggers of a statement's frame: each for all its rows, in the order they
@@ -472,8 +574,14 @@ local function fire_rows(session, frame)
   end
   session.trig_active = session.trig_active or {}
   for _, tr in ipairs(list) do
-    for _, e in ipairs(frame[tr]) do
-      run(session, tr, e[1], e[2])
+    local events = frame[tr]
+    local tables = M.transitions(tr, tr.def, events)
+    if tr.once then
+      run(session, tr, nil, nil, nil, nil, tables)
+    else
+      for _, e in ipairs(events) do
+        run(session, tr, e[1], e[2], nil, nil, tables)
+      end
     end
   end
   session.pending = pending
