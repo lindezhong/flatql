@@ -758,3 +758,71 @@ statement error
 create table mpart(a references mp match partial)
 ----
 MATCH PARTIAL is not supported
+
+# SET CONSTRAINTS ... IMMEDIATE that fails leaves the constraint deferred: what it put off
+# is still the transaction's, and COMMIT takes it once it holds
+onlyif flatql
+statement ok
+create table scp (id int primary key)
+
+onlyif flatql
+statement ok
+create table scc (id int constraint sck references scp deferrable, u int constraint scu unique deferrable)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints sck, scu deferred
+
+onlyif flatql
+statement ok
+insert into scc values (8, 5)
+
+onlyif flatql
+statement error
+set constraints sck immediate
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+set constraints all immediate
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into scc values (7, 5)
+
+onlyif flatql
+statement error
+set constraints scu immediate
+----
+UNIQUE constraint failed: scc.u
+
+onlyif flatql
+statement ok
+insert into scc values (null, 5)
+
+onlyif flatql
+statement ok
+update scc set u = id
+
+onlyif flatql
+statement ok
+insert into scp values (7), (8)
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select id, u from scc order by id nulls last
+----
+7,7
+8,8
+NULL,NULL

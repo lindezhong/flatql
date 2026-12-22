@@ -3730,6 +3730,7 @@ function CONTROL.set_constraints(session, s)
   else
     new.all = s.mode
   end
+  local mark = session.journal:mark()
   session.constraint_modes = new
   session.journal:push(function()
     session.constraint_modes = old
@@ -3738,24 +3739,31 @@ function CONTROL.set_constraints(session, s)
     return
   end
   -- What the constraints made immediate deferred: their keys now (as at COMMIT).
-  check_deferrable(session, false)
-  if (session.fk_deferred or 0) > 0 and not session.defer_fks then
-    if not s.names then
-      E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
-    end
-    for _, f in ipairs(found) do
-      local _, def = dbs:find(f.schema, f.table)
-      local fks = def.fkeys or {}
-      for i, fk in ipairs(fks) do
-        if fk.row == f.row then
-          for _, r in ipairs(fkey.check_rows(session, f.schema, { def }).rows) do
-            if r[4] == #fks - i then
-              E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+  -- One that does not hold fails the statement, which leaves the modes as they were.
+  local ok, err = pcall(function()
+    check_deferrable(session, false)
+    if (session.fk_deferred or 0) > 0 and not session.defer_fks then
+      if not s.names then
+        E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+      end
+      for _, f in ipairs(found) do
+        local _, def = dbs:find(f.schema, f.table)
+        local fks = def.fkeys or {}
+        for i, fk in ipairs(fks) do
+          if fk.row == f.row then
+            for _, r in ipairs(fkey.check_rows(session, f.schema, { def }).rows) do
+              if r[4] == #fks - i then
+                E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")
+              end
             end
           end
         end
       end
     end
+  end)
+  if not ok then
+    session.journal:rollback(mark)
+    error(err, 0)
   end
 end
 

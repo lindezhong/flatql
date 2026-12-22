@@ -253,8 +253,9 @@ an `INTEGER PRIMARY KEY` (the rowid's alias) or a `CHECK` is `UNSUPPORTED`.
 keys and [foreign keys](#foreign-keys) are checked, until it ends (`ROLLBACK TO` restores
 what it changed after the savepoint): `ALL` of them, or those named, `DEFERRED` (at
 `COMMIT`) or `IMMEDIATE` (at a statement's end; what they had put off is checked at once,
-and the statement fails while it does not hold). A name is a constraint's `CONSTRAINT`
-name, a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`), or the name
+and the statement fails while it does not hold, changing nothing). A name is a
+constraint's `CONSTRAINT` name, a `PRIMARY KEY`'s or `UNIQUE`'s index name
+(`flatql_autoindex_t_1`), or the name
 [`INFORMATION_SCHEMA`](metadata.md#information_schema) shows for one declared without
 (`t_pkey`, `t_x_fkey`), of the current database and `temp` unless `db.` names one:
 `constraint "c" does not exist`, `constraint "c" is not deferrable`. Outside a transaction
