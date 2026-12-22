@@ -3495,10 +3495,11 @@ commit
 ----
 23505
 
-# flatql's transaction stays open after a COMMIT that fails (SQLite's, as for deferred
-# foreign keys); PostgreSQL's has ended, its ROLLBACK only warns
-statement ok
-rollback
+# a COMMIT that fails has undone the transaction and ended it
+query
+select count(*) from u
+----
+0
 
 statement ok
 create table v (a int primary key deferrable)

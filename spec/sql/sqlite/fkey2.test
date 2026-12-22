@@ -162,8 +162,17 @@ BEGIN
 statement ok
 INSERT INTO node VALUES(1, 0)
 
+# flatql's COMMIT that fails ends the transaction (the standard's): SET CONSTRAINTS checks
+# the same and leaves it open
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -184,16 +193,30 @@ BEGIN
 statement ok
 INSERT INTO leaf VALUES('a', 2)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO node VALUES(2, 0)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -220,8 +243,15 @@ BEGIN
 statement ok
 DELETE FROM node WHERE nodeid = 2
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -287,16 +317,30 @@ DELETE FROM node WHERE nodeid = 1
 statement ok
 RELEASE save
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 DELETE FROM leaf WHERE cellid = 'b'
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -322,26 +366,54 @@ SAVEPOINT outer
 statement ok
 INSERT INTO leaf VALUES('d', 3)
 
+skipif flatql
 statement error
 COMMIT
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
+----
+FOREIGN KEY constraint failed
+
+skipif flatql
 statement error
 RELEASE outer
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
+----
+FOREIGN KEY constraint failed
+
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO leaf VALUES('e', 3)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -357,8 +429,15 @@ SAVEPOINT outer
 statement ok
 DELETE FROM node WHERE nodeid=3
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -377,47 +456,96 @@ SAVEPOINT outer
 statement ok
 INSERT INTO leaf VALUES('f', 4)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 SAVEPOINT inner
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO leaf VALUES('g', 4)
 
+skipif flatql
 statement error
 COMMIT
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
+----
+FOREIGN KEY constraint failed
+
+skipif flatql
 statement error
 RELEASE outer
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
+----
+FOREIGN KEY constraint failed
+
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 ROLLBACK TO inner
 
+skipif flatql
 statement error
 COMMIT
 ----
 FOREIGN KEY constraint failed
 
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
+----
+FOREIGN KEY constraint failed
+
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -454,24 +582,45 @@ DELETE FROM node
 statement ok
 INSERT INTO leaf VALUES('a', 1)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO leaf VALUES('b', 2)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO leaf VALUES('c', 1)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -480,16 +629,30 @@ INSERT INTO node SELECT parent, 3 FROM leaf
 ----
 UNIQUE constraint failed: node.nodeid
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
 statement ok
 INSERT INTO node VALUES(1, NULL)
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -505,8 +668,15 @@ BEGIN
 statement ok
 DELETE FROM node
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 
@@ -1054,8 +1224,15 @@ FOREIGN KEY constraint failed
 statement ok
 DELETE FROM t1 WHERE b = 'two'
 
+skipif flatql
 statement error
 COMMIT
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 FOREIGN KEY constraint failed
 

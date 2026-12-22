@@ -58,8 +58,11 @@ one, after `PRAGMA defer_foreign_keys = on`, until the transaction ends; a `DEFE
 after `SET CONSTRAINTS ... DEFERRED`) is checked when
 the transaction commits, not when a statement ends: the transaction may write a child row
 before its parent. While a child row has no parent, `COMMIT` (and the `RELEASE` that would
-commit) fails with `FOREIGN KEY constraint failed` and the transaction stays open, to be
-mended or rolled back, as in SQLite; `db:transaction(fn)` fails and undoes `fn`'s changes.
+commit) fails with `FOREIGN KEY constraint failed`, undoes the transaction and ends it, as
+the standard and PostgreSQL have it, `AND CHAIN` beginning no other (SQLite's stays open);
+`db:transaction(fn)` fails and undoes `fn`'s changes. `SET CONSTRAINTS ALL IMMEDIATE` before
+the `COMMIT` checks the same and leaves the transaction open when it fails, to be mended
+(but for the keys `PRAGMA defer_foreign_keys` defers).
 `ROLLBACK TO` forgets the violations made after its savepoint. Outside a transaction a
 statement is checked when it ends.
 

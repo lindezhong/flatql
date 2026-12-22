@@ -502,7 +502,8 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   before the row leaves, `fkey.added` after it is in; a parent row's children by a child
   index whose first columns are the key's, else by a scan), an immediate key's in
   `session.fk_stmt`, which `executor.run` checks when the statement ends (what FAIL keeps
-  too), a deferred one's in `session.fk_deferred`, journaled, checked at COMMIT. A
+  too), a deferred one's in `session.fk_deferred`, journaled, checked at COMMIT, which undoes
+  and ends the transaction when it fails (`M.commit`; not SQLite's, 9075-2 4.18.2). A
   key's value is compared as the parent's column stores it (`T.coerce` to its affinity,
   then the parent index's key). The actions (`fkey.actions`, after the write, before
   AFTER triggers) delete or update the very rows the count saw, through `fkey.apply`

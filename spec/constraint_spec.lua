@@ -77,11 +77,10 @@ describe("a constraint's error", function()
       BEGIN;
       INSERT INTO d VALUES (9, 1);
     ]])
-    assert.are.equal("d_x_fkey main d - -", fields("COMMIT"))
     assert.are.equal("d_x_fkey main d - -", fields("SET CONSTRAINTS ALL IMMEDIATE"))
-    run("UPDATE d SET x = 1; INSERT INTO d VALUES (2, 1)")
+    assert.are.equal("d_x_fkey main d - -", fields("COMMIT")) -- which ends the transaction
+    run("BEGIN; INSERT INTO d VALUES (1, 1), (2, 1)")
     assert.are.equal("d_y_key main d - -", fields("COMMIT"))
-    run("ROLLBACK")
     local ok, e = pcall(db.transaction, db, function()
       run("INSERT INTO d VALUES (8, 1)")
     end)

@@ -272,6 +272,8 @@ COMMIT
 ----
 FOREIGN KEY constraint failed
 
+# flatql's COMMIT that fails ends the transaction (the standard's)
+skipif flatql
 statement ok
 ROLLBACK
 

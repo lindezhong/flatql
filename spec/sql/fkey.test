@@ -353,8 +353,16 @@ insert into dc values (2)
 statement ok
 rollback to s
 
+# flatql's commit that fails ends the transaction (the standard's; below)
+skipif flatql
 statement error
 commit
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+set constraints all immediate
 ----
 FOREIGN KEY constraint failed
 
@@ -364,6 +372,54 @@ insert into dp values (1)
 statement ok
 commit
 
+query
+select x from dc
+----
+1
+
+# A COMMIT that fails on a deferred key undoes the transaction and ends it (9075-2 4.18.2),
+# and AND CHAIN begins no other; so does the RELEASE that would commit.
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into dc values (8)
+
+onlyif flatql
+statement error
+commit and chain
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+rollback
+----
+cannot rollback - no transaction is active
+
+onlyif flatql
+statement ok
+savepoint a
+
+onlyif flatql
+statement ok
+insert into dc values (8)
+
+onlyif flatql
+statement error
+release a
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+rollback to a
+----
+no such savepoint: a
+
+onlyif flatql
 query
 select x from dc
 ----
@@ -389,6 +445,7 @@ commit
 ----
 FOREIGN KEY constraint failed
 
+skipif flatql
 statement ok
 rollback
 

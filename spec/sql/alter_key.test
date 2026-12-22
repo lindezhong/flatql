@@ -489,10 +489,6 @@ commit
 ----
 UNIQUE constraint failed: nf.b
 
-onlyif flatql
-statement ok
-rollback
-
 # CREATE UNIQUE INDEX: after its columns, as PostgreSQL; on expressions and in part
 onlyif flatql
 statement ok

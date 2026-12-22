@@ -254,7 +254,7 @@ SELECT count(*) FROM dk WHERE a = 1
 
 onlyif flatql
 statement error
-COMMIT
+SET CONSTRAINTS ALL IMMEDIATE
 ----
 UNIQUE constraint failed: dk.a
 
@@ -265,6 +265,27 @@ UPDATE dk SET a = 7 WHERE d = 8
 onlyif flatql
 statement ok
 COMMIT
+
+# a COMMIT that fails undoes the transaction and ends it (9075-2 4.18.2)
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+INSERT INTO dk VALUES (1, 9, 9, 9)
+
+onlyif flatql
+statement error
+COMMIT
+----
+UNIQUE constraint failed: dk.a
+
+onlyif flatql
+statement error
+ROLLBACK
+----
+cannot rollback - no transaction is active
 
 onlyif flatql
 query
@@ -338,3 +359,27 @@ statement error
 INSERT INTO dk_not VALUES (1), (1)
 ----
 UNIQUE constraint failed: dk_not.a
+
+# The rows of a temporary table ON COMMIT DELETE ROWS go before the COMMIT checks (9075-2
+# 17.7 GR 4, 5)
+onlyif flatql
+statement ok
+CREATE TEMP TABLE dt (a INTEGER UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DELETE ROWS
+
+onlyif flatql
+statement ok
+BEGIN
+
+onlyif flatql
+statement ok
+INSERT INTO dt VALUES (1), (1)
+
+onlyif flatql
+statement ok
+COMMIT
+
+onlyif flatql
+query
+SELECT count(*) FROM dt
+----
+0

@@ -3579,15 +3579,10 @@ local function check_size(s)
   end
 end
 
--- The transaction ends: committed (on a failure everything is undone and the error
--- raised: the transaction is over either way) or rolled back.
+-- The transaction ends: committed (on a failure, a deferred constraint's too, everything is
+-- undone and the error raised: the transaction is over either way, 9075-2 4.18.2) or
+-- rolled back.
 local function finish(session, keep)
-  if keep then
-    fkey.check(session, false, true) -- the transaction stays open (vdbe.c sqlite3VdbeHalt)
-    check_deferrable(session, true)
-  end
-  session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
-  session.constraint_modes, session.fk_counted = nil, nil
   local tx = session.tx
   local journal = session.journal
   session.tx, session.savepoints = nil, {}
@@ -3601,6 +3596,8 @@ local function finish(session, keep)
     end
     journal:release(tx.mark)
   else
+    session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
+    session.constraint_modes, session.fk_counted = nil, nil
     journal:rollback(tx.mark)
     med.aborted(session)
     session.dbs:finish()
@@ -3678,9 +3675,6 @@ function CONTROL.release(session, s)
   local i = savepoint(session, s.name)
   local sps = session.savepoints
   local starts = sps[i].starts
-  if starts then
-    fkey.check(session, false, true) -- before it ends, as COMMIT's
-  end
   for k = #sps, i, -1 do
     sps[k] = nil
   end

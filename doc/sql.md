@@ -251,8 +251,8 @@ key, as flatql does elsewhere in a column's constraints):
 - `DEFERRABLE [INITIALLY IMMEDIATE]`: the rows are checked at the statement's end, which
   may pass through duplicates (`UPDATE t SET id = id + 1`).
 - `DEFERRABLE INITIALLY DEFERRED`: at `COMMIT`, which fails with `UNIQUE constraint
-  failed: t.a` while two rows share a key, the transaction staying open (as for deferred
-  [foreign keys](#foreign-keys)); outside a transaction, at the statement's end.
+  failed: t.a` while two rows share a key, undoing the transaction and ending it (as for
+  deferred [foreign keys](#foreign-keys)); outside a transaction, at the statement's end.
 
 A deferrable key is no arbiter of `ON CONFLICT` and no foreign key's parent key (`foreign
 key mismatch`), as PostgreSQL refuses both; `REPLACE` does not resolve it. `DEFERRABLE` on
@@ -561,7 +561,8 @@ CREATE TABLE orders (
 - A statement fails with `FOREIGN KEY constraint failed` when, at its end, a child row
   has no parent row: it may pass through such rows on its way (a table referencing
   itself, written in any order). `DEFERRABLE INITIALLY DEFERRED` puts the check off to
-  `COMMIT`, which fails (the transaction staying open) while there are any;
+  `COMMIT`, which fails while there are any, undoing the transaction and ending it (the
+  standard's and PostgreSQL's; SQLite's stays open);
   `ROLLBACK TO` forgets the ones after its savepoint. Outside a transaction a
   statement is one, checked at its end.
 - `ON DELETE` and `ON UPDATE` (of the parent key) say what becomes of the child rows:
@@ -2588,6 +2589,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   date`), and one whose column holds dates is not read by 0.11.0. `CURRENT_DATE`,
   `CURRENT_TIME` and `CURRENT_TIMESTAMP` are such values too, not text; SQLite's date
   functions give text as they did: `datetime('now')` is what `CURRENT_TIMESTAMP` is in SQLite.
+- **A `COMMIT` that fails** on a deferred foreign key or `UNIQUE` undoes the transaction and
+  ends it, as in the standard and PostgreSQL; SQLite's leaves it open. To see what is wrong
+  while it can be mended, run `SET CONSTRAINTS ALL IMMEDIATE` first.
 - **No SQL/XML**: `XML` is a type name like any other, so for numbers, as in SQLite: such a
   column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
