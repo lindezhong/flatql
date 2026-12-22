@@ -3,8 +3,9 @@
 -- An argument counts when sqlite3_value_numeric_type makes it a number: an INTEGER, a
 -- REAL, a BOOLEAN (1 / 0), text that is a number all of it (' 4 ', '1e3'); anything else
 -- (NULL, other text, a blob) gives NULL. A result is a REAL from the C library's function
--- where Lua has it, else computed here (below); a NaN result is NULL, as
--- sqlite3_result_double makes it.
+-- where Lua has it, else computed here (below). An argument the function is not defined for
+-- (SQLite: NULL) is an error, as in the standard, in PostgreSQL's words.
+local E = require("flatql.error")
 local T = require("flatql.types")
 
 -- math.log(x, base) and math.atan(y, x) of Lua 5.2+ (the language server checks for 5.1).
@@ -42,10 +43,10 @@ end
 
 local number = M.number
 
----A double as a result: NULL for a NaN.
+---A double as a result; a NaN is an argument outside the function's domain.
 local function result(x)
   if x ~= x then
-    return NULL
+    E.raise("ERROR", "input is out of range")
   end
   return real(x) -- -0.0 as 0.0 (types.lua)
 end
@@ -253,25 +254,61 @@ function M.atanh(x)
   return x < 0 and -r or r
 end
 
+---@param x number
+---@return number
+function M.sqrt(x)
+  if x < 0 then
+    E.raise("ERROR", "cannot take square root of a negative number")
+  end
+  return sqrt(x)
+end
+
+function M.power(x, y)
+  if x == 0 and y < 0 then
+    E.raise("ERROR", "zero raised to a negative power is undefined")
+  elseif x < 0 and x > -huge and y ~= cfloor(y) then
+    E.raise("ERROR", "a negative number raised to a non-integer power yields a complex result")
+  end
+  return M.pow(x, y)
+end
+
+function M.mod(x, y)
+  if y == 0 then
+    E.raise("ERROR", "division by zero")
+  end
+  return math.fmod(x, y)
+end
+
+-- What a logarithm is taken of.
+local function above_zero(x)
+  if x <= 0 then
+    local what = x == 0 and "zero" or "a negative number"
+    E.raise("ERROR", "cannot take logarithm of %s", what)
+  end
+end
+
 ---The fn of ln / log10 / log2 / log (logFunc): f of a number above 0, a REAL; with a second
----argument, log(B, X): ln(X) / ln(B), NULL for B = 1.
+---argument, log(B, X): ln(X) / ln(B).
 ---@param f fun(x: number): number
 function M.logarithm(f)
   return function(_, a, b)
     local k, x = number(a)
-    if not k or x <= 0 then
+    if not k then
       return NULL
     end
     if b == nil then
+      above_zero(x)
       return result(f(x + 0.0))
     end
-    local base = log(x)
-    if base == 0 then
+    local k2, y = number(b)
+    if not k2 then
       return NULL
     end
-    local k2, y = number(b)
-    if not k2 or y <= 0 then
-      return NULL
+    above_zero(x)
+    above_zero(y)
+    local base = log(x)
+    if base == 0 then
+      E.raise("ERROR", "division by zero")
     end
     return result(log(y) / base)
   end

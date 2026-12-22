@@ -20,6 +20,8 @@ SELECT id, ceil(x), floor(x), trunc(x), typeof(ceil(x)) FROM m ORDER BY id
 7,0,0,0,'integer'
 8,-8,-8,-8,'integer'
 
+# An argument a function is not defined for is NULL in SQLite, an error in flatql (below).
+skipif flatql
 query
 SELECT id, round(sqrt(x), 9), round(ln(x), 9), round(pow(x, y), 9) FROM m ORDER BY id
 ----
@@ -31,6 +33,15 @@ SELECT id, round(sqrt(x), 9), round(ln(x), 9), round(pow(x, y), 9) FROM m ORDER 
 6,NULL,NULL,NULL
 7,0.0,NULL,0.0
 8,NULL,NULL,-512.0
+
+query
+SELECT id, round(sqrt(abs(x)), 9), round(ln(abs(x)), 9), round(pow(x, y), 9) FROM m WHERE abs(x) > 0 ORDER BY id
+----
+1,1.58113883,0.916290732,6.25
+2,1.58113883,0.916290732,-15.625
+3,4.0,2.772588722,4.0
+4,3.0,2.197224577,81.0
+8,2.828427125,2.079441542,-512.0
 
 query
 SELECT id, mod(x, y), round(exp(y), 6), round(degrees(atan2(y, x)), 6) FROM m ORDER BY id
@@ -45,7 +56,7 @@ SELECT id, mod(x, y), round(exp(y), 6), round(degrees(atan2(y, x)), 6) FROM m OR
 8,-2.0,20.085537,159.443955
 
 query
-SELECT id FROM m WHERE sqrt(x) > 2 ORDER BY id
+SELECT id FROM m WHERE x >= 0 AND sqrt(x) > 2 ORDER BY id
 ----
 3
 4
@@ -93,14 +104,10 @@ INSERT INTO c VALUES (100)
 CHECK constraint failed: sqrt(r) < 10
 
 query
-SELECT id, round(log(y, x), 9) FROM m WHERE y > 1 ORDER BY id
+SELECT id, round(log(y, x), 9) FROM m WHERE id IN (1, 4) ORDER BY id
 ----
 1,1.321928095
-2,NULL
 4,3.169925001
-6,NULL
-7,NULL
-8,NULL
 
 # log(B, X) with 0 < B < 1, and X read as a number only when it is one: SQLite trunk
 # 3cf93639e3 (after the pinned 3.54.1, which gives NULL for such a base and reads X by its
@@ -140,3 +147,80 @@ statement error
 SELECT atan2(1)
 ----
 wrong number of arguments to function atan2()
+
+onlyif flatql
+statement error
+SELECT sqrt(-1)
+----
+cannot take square root of a negative number
+
+onlyif flatql
+statement error
+SELECT ln(0)
+----
+cannot take logarithm of zero
+
+onlyif flatql
+statement error
+SELECT log2(-1)
+----
+cannot take logarithm of a negative number
+
+onlyif flatql
+statement error
+SELECT log(2, 0)
+----
+cannot take logarithm of zero
+
+onlyif flatql
+statement error
+SELECT log(1, 8)
+----
+division by zero
+
+onlyif flatql
+statement error
+SELECT pow(0, -1)
+----
+zero raised to a negative power is undefined
+
+onlyif flatql
+statement error
+SELECT pow(-8, 0.5)
+----
+a negative number raised to a non-integer power yields a complex result
+
+onlyif flatql
+statement error
+SELECT acos(2)
+----
+input is out of range
+
+onlyif flatql
+statement error
+SELECT acosh(0.5)
+----
+input is out of range
+
+onlyif flatql
+statement error
+SELECT atanh(2)
+----
+input is out of range
+
+onlyif flatql
+statement error
+SELECT sin(9e999)
+----
+input is out of range
+
+onlyif flatql
+statement error
+SELECT mod(5, 0)
+----
+division by zero
+
+query
+SELECT sqrt(NULL), ln(NULL), log(NULL, 0), pow(NULL, 2), mod(NULL, 0), ceil('abc'), sqrt('abc')
+----
+NULL,NULL,NULL,NULL,NULL,NULL,NULL

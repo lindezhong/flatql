@@ -62,6 +62,11 @@ local RULES = {
     { "^interval time zone ", "22023" },
     { "is out of range for type ", "22003" }, -- numeric value out of range
     { "^%a+ out of range$", "22003" },
+    { "^input is out of range$", "22003" },
+    { "^cannot take square root ", "2201F" },
+    { "^zero raised to a negative power ", "2201F" },
+    { "^a negative number raised to ", "2201F" },
+    { "^cannot take logarithm ", "2201E" },
     { "^argument of ntile ", "22014" },
     { "^second argument to nth_value ", "22016" },
     { "^count must be greater than zero$", "2201G" },

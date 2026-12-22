@@ -3161,8 +3161,6 @@ select width_bucket(1, 0, 10, 0)
 ----
 2201G
 
-# SQRT(-1) gives NULL, not an exception
-xfail flatql
 statement error
 select sqrt(-1)
 ----

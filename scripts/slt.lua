@@ -23,7 +23,19 @@ local DELIBERATE = {
   -- declared INTEGER refuses (MISMATCH); the file then tests sum()'s overflow at 2^63.
   ["evidence/slt_lang_aggfunc.test:470"] = true,
   ["evidence/slt_lang_aggfunc.test:473"] = true,
+  -- A view of one table's columns can be changed, as in the standard; SQLite refuses it.
+  ["evidence/slt_lang_createview.test:69"] = true,
+  ["evidence/slt_lang_createview.test:80"] = true,
+  ["evidence/slt_lang_createview.test:90"] = true,
+  ["evidence/slt_lang_createview.test:102"] = true,
 }
+
+-- Errors flatql gives on purpose where SQLite has none, wherever they are, counted the same.
+local function deliberate_error(e)
+  return e.message == "division by zero" -- SQLite's is NULL
+    -- DROP VIEW is RESTRICT, as in the standard: SQLite leaves the views over it broken.
+    or e.message:find("^cannot drop view .* because other objects depend on it$") ~= nil
+end
 
 local targets = {}
 for i = 1, #arg do
@@ -164,7 +176,7 @@ for _, path in ipairs(files) do
         local deliberate = DELIBERATE[rel .. ":" .. start]
         if ok == want_ok then
           count("pass")
-        elseif not ok and (E.is(res, "UNSUPPORTED") or deliberate) then
+        elseif deliberate or not ok and (E.is(res, "UNSUPPORTED") or deliberate_error(res)) then
           count("skip")
           skipped_statement = skipped_statement or want_ok
         else
@@ -174,7 +186,7 @@ for _, path in ipairs(files) do
         local types, mode = line:match("^query (%S+)%s*(%S*)")
         local ok, res = run_sql(db, text)
         if not ok then
-          if E.is(res, "UNSUPPORTED") then
+          if E.is(res, "UNSUPPORTED") or deliberate_error(res) then
             count("skip")
           else
             count("fail", start, text .. "\n  " .. tostring(res))

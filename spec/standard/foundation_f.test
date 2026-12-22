@@ -1114,8 +1114,6 @@ select cast('12' as integer) + 1, cast(1 as varchar(5)), cast(null as integer), 
 ----
 13,'1',NULL,1.5
 
-# an invalid cast gives a value, not an exception
-xfail flatql
 statement error
 select cast('abc' as integer)
 ----

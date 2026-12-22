@@ -65,12 +65,31 @@ local function golden(name)
   return rows
 end
 
+-- The math functions' errors, as in the standard, and what SQLite gives.
+local DOMAIN = {
+  ["cannot take square root of a negative number"] = T.NULL,
+  ["cannot take logarithm of zero"] = T.NULL,
+  ["cannot take logarithm of a negative number"] = T.NULL,
+  ["zero raised to a negative power is undefined"] = T.real(math.huge),
+  ["a negative number raised to a non-integer power yields a complex result"] = T.NULL,
+  ["division by zero"] = T.NULL,
+  ["input is out of range"] = T.NULL,
+}
+
 describe("functions", function()
   it("give SQLite's results", function()
     local bad, n = {}, 0
     for _, r in ipairs(golden("functions")) do
       n = n + 1
-      local t, h = show(eval(expr(r[1]), {}))
+      local ok, v = pcall(eval, expr(r[1]), {})
+      local t, h
+      if ok then
+        t, h = show(v)
+      elseif DOMAIN[v.message] then
+        t, h = show(DOMAIN[v.message])
+      else
+        error(v)
+      end
       if t ~= r[2] or h ~= r[3] then
         bad[#bad + 1] = ("%s: %s %s, SQLite %s %s"):format(r[1], t, h, r[2], r[3])
       end
@@ -228,7 +247,9 @@ describe("math functions", function()
     assert.are.equal(1, call("ceil", true))
     assert.are.equal(0, call("floor", false))
     assert.are.equal(1.0, call("sqrt", true).n)
-    assert.are.equal(T.NULL, call("ln", false))
+    local ok, e = pcall(call, "ln", false)
+    assert.is_false(ok)
+    assert.are.equal("cannot take logarithm of zero", e.message)
   end)
 
   -- The computed sinh, cosh, tanh (for a Lua 5.3 / 5.4 built without LUA_COMPAT_MATHLIB)

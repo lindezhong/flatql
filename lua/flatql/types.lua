@@ -456,6 +456,11 @@ local function idiv(b, a)
   return q + 0
 end
 
+---@return any
+local function by_zero()
+  return require("flatql.error").raise("ERROR", "division by zero")
+end
+
 local function fp_math(op, left, right)
   -- Floats: on Lua 5.3+ an integer subtype would wrap around on overflow.
   local ra, rb = M.realvalue(right) + 0.0, M.realvalue(left) + 0.0
@@ -468,7 +473,7 @@ local function fp_math(op, left, right)
     r = rb * ra
   elseif op == "/" then
     if ra == 0 then
-      return NULL
+      return by_zero()
     end
     r = rb / ra
   else -- %: the integer parts, the result a REAL (vdbe.c, fp_math), exact (design 13.4)
@@ -519,9 +524,9 @@ local function exact_int(v)
 end
 
 ---left % right when an operand is not an INTEGER (fp_math's %, vdbe.c): the remainder of
----the exact integer parts, its sign the dividend's, as a REAL; NULL for a zero divisor or
----an infinite operand. Exact for any size (design 13.4: where SQLite saturates the parts
----at 2^63-1, flatql takes their mathematical value).
+---the exact integer parts, its sign the dividend's, as a REAL; an error for a divisor whose
+---integer part is 0, NULL for an infinite operand. Exact for any size (design 13.4: where
+---SQLite saturates the parts at 2^63-1, flatql takes their mathematical value).
 ---@param left flatql.Value
 ---@param right flatql.Value
 ---@return flatql.Value
@@ -532,7 +537,7 @@ function M.remainder(left, right)
     return NULL
   end
   if a == 0 then
-    return NULL
+    return by_zero()
   end
   if a and b then
     if a == -1 then
@@ -590,12 +595,12 @@ function M.arith(op, left, right)
     r = (ib + 0.0) * ia
   elseif op == "/" then
     if ia == 0 then
-      return NULL
+      return by_zero()
     end
     return idiv(ib, ia)
   else
     if ia == 0 then
-      return NULL
+      return by_zero()
     elseif ia == -1 then
       ia = 1
     end
@@ -1330,6 +1335,31 @@ function M.store(v, col)
   return c ~= nil and fit(c) or nil
 end
 
+-- A CAST's text that must be a number, all of it but spaces around it: its value; an error
+-- names the type (PostgreSQL's words).
+---@return number
+local function number_text(s, type_name)
+  local n, full = M.atof(s)
+  if not full then
+    require("flatql.error").raise("ERROR", 'invalid input syntax for type %s: "%s"', type_name, s)
+  elseif (n == huge or n == -huge) and not find(s, "[iI]") then
+    require("flatql.error").raise("ERROR", '"%s" is out of range for type %s', s, type_name)
+  end
+  return n
+end
+
+-- A CAST's number as an INTEGER, its fraction cut; s: the text it was, for the error.
+local function to_integer(n, s)
+  if n ~= n or n >= MAXINT + 1 or n <= -MAXINT - 1 then
+    if s then
+      s = s:match("^%s*(.-)%s*$")
+      require("flatql.error").raise("ERROR", 'value "%s" is out of range for type integer', s)
+    end
+    require("flatql.error").raise("ERROR", "integer out of range")
+  end
+  return M.real_to_int(n)
+end
+
 ---A value converted by CAST (sqlite3VdbeMemCast, vdbemem.c:956), which, unlike a column's
 ---type, converts whatever it loses: the type name gives an affinity as a column's does
 ---(T.affinity), ANY being NUMERIC as in SQLite (build.c:1748). BOOLEAN and JSON are
@@ -1358,9 +1388,29 @@ function M.cast(v, name)
     })[aff] or "numeric"
     require("flatql.error").raise("ERROR", "cannot cast type %s to %s", M.type_name(v), target)
   end
+  if t == "table" and getmetatable(v) == JSON_MT and v.s == "null" and aff ~= "JSON" then
+    if aff ~= "TEXT" and aff ~= "BLOB" then
+      return NULL -- as PostgreSQL's
+    end
+  end
   if aff == "INTEGER" then
-    return M.intvalue(v)
+    if t == "number" then
+      return v
+    elseif t == "boolean" then
+      return v and 1 or 0
+    elseif real then
+      return to_integer(v.n)
+    end
+    local s = t == "string" and v or v.s
+    local ix, rc = M.atoi(s)
+    if rc == 0 then
+      return ix
+    end
+    return to_integer(number_text(s, "integer"), s)
   elseif aff == "REAL" then
+    if t == "string" or t == "table" and not real then
+      return M.real(number_text(t == "string" and v or v.s, "double precision"))
+    end
     return M.real(M.realvalue(v))
   elseif aff == "NUMERIC" or aff == "ANY" then
     if t == "number" or real then
@@ -1368,7 +1418,9 @@ function M.cast(v, name)
     elseif t == "boolean" then
       return v and 1 or 0
     end
-    return numerify(t == "string" and v or v.s)
+    local s = t == "string" and v or v.s
+    number_text(s, "numeric")
+    return numerify(s)
   elseif aff == "TEXT" then
     return M.totext(v)
   elseif aff == "BLOB" then
@@ -1377,18 +1429,20 @@ function M.cast(v, name)
     end
     return M.blob(M.totext(v) --[[@as string]])
   elseif aff == "BOOLEAN" then
-    -- Numbers: not 0; 'true' / 'false' in any case; other text as a number (design 13.10).
+    -- Numbers: not 0; 'true' / 'false' in any case, spaces around them; text that is a
+    -- number as the number (design 13.10).
     if t == "boolean" then
       return v
     end
     local s = t == "string" and v or (not real and t == "table" and v.s)
     if s then
-      local l = s:lower()
+      local l = s:lower():match("^%s*(.-)%s*$")
       if l == "true" then
         return true
       elseif l == "false" then
         return false
       end
+      return number_text(s, "boolean") ~= 0
     end
     return M.realvalue(v) ~= 0
   end

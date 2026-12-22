@@ -1,4 +1,5 @@
--- cos(X) (func.c math1Func): C's cos of X, a REAL; NULL unless X is a number, or for a NaN.
+-- cos(X) (func.c math1Func): C's cos of X, a REAL; NULL unless X is a number,
+-- an error for an infinite one.
 local m = require("flatql.mathfn")
 
 return {

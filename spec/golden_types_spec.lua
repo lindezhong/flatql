@@ -123,7 +123,13 @@ describe("types against SQLite", function()
           end
         end
       end
-      return check(T.arith(r[2], a, b), r[4], r[5])
+      local ok, v = pcall(T.arith, r[2], a, b)
+      if not ok then
+        -- Where SQLite has NULL (golden: a zero divisor), flatql has the standard's error.
+        local want = v.message == "division by zero" and r[4] == "null"
+        return want and "" or tostring(v)
+      end
+      return check(v, r[4], r[5])
     end)
     assert(skipped < 250, "too many results beyond 2^53: " .. skipped)
   end)

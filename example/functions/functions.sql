@@ -50,10 +50,10 @@ FROM sales GROUP BY region;
 -- south  | small |   5.00  | 5
 -- west   | small |   7.00  | 7
 
-SELECT CAST('12abc' AS INTEGER), CAST(7 AS TEXT) || '!', iif(1 > 2, 'yes', 'no'),
+SELECT CAST(' 12 ' AS INTEGER), CAST(7 AS TEXT) || '!', iif(1 > 2, 'yes', 'no'),
   concat_ws('-', 'a', NULL, 'b'), quote('it''s');
--- CAST('12abc' AS INTEGER) | CAST(7 AS TEXT) || '!' | iif(1 > 2, 'yes', 'no') | concat_ws('-', 'a', NULL, 'b') | quote('it''s')
--- 12                       | 7!                     | no                      | a-b                            | 'it''s'
+-- CAST(' 12 ' AS INTEGER) | CAST(7 AS TEXT) || '!' | iif(1 > 2, 'yes', 'no') | concat_ws('-', 'a', NULL, 'b') | quote('it''s')
+-- 12                      | 7!                     | no                      | a-b                            | 'it''s'
 
 -- Dates: text in, text out; modifiers in order.
 

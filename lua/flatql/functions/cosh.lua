@@ -1,4 +1,4 @@
--- cosh(X) (func.c math1Func): the cosh of X, a REAL; NULL unless X is a number, or for a NaN
+-- cosh(X) (func.c math1Func): the cosh of X, a REAL; NULL unless X is a number
 -- (mathfn.lua: C's where Lua has it, else computed).
 local m = require("flatql.mathfn")
 

@@ -1219,7 +1219,7 @@ CASE x WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'many' END  -- x = 1, then x = 2
 CASE WHEN qty > 10 THEN 'bulk' END                          -- NULL when no WHEN holds
 CASE qty WHEN < 10 THEN 'few' WHEN 10, 20 THEN 'round' END  -- qty < 10; qty = 10 OR qty = 20
 x BETWEEN SYMMETRIC 10 AND 1                                -- either order of the bounds
-CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc' -> 12
+CAST(price AS INTEGER)                                      -- 3.9 -> 3, '12abc' an error
 (year, month) >= (2026, 6)                                  -- row values
 ROW(a, b) = ROW(1, 2)                                       -- the same, ROW(x) of one too
 (a, b) IN ((1, 2), (3, 4))
@@ -1254,12 +1254,21 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   boolean `NULL`, unless a column has that name.
 - Names of tables, columns and functions are case-insensitive (for ASCII letters).
 - `CASE x WHEN y` compares as `x = y` does, with its conversions and collation.
-- `CAST` converts whatever it loses, unlike a column's type: to `INTEGER` it takes the
-  integer at the start of text (`'12abc'` is 12, `'abc'` 0) and truncates REALs; to
-  `REAL` the number at the start; to `NUMERIC` an INTEGER when the number is one; to
-  `TEXT` and `BLOB` the text. The type name decides as in a column (`CAST(x AS
-  VARCHAR(5))` is `TEXT`; `ANY` and unknown names are `NUMERIC`). A `CAST` keeps its
-  operand's collation.
+- `CAST` to a number takes text that is a number, all of it but spaces around it; other
+  text is an error, as in the standard (`invalid input syntax for type integer: "12abc"`).
+  To `INTEGER` it cuts the fraction (`3.9` and `'3.9'` are 3), and fails beyond ±(2⁵³−1)
+  (`integer out of range`); to `NUMERIC` it gives an INTEGER when the number is one; to
+  `BOOLEAN` it takes `'true'`, `'false'` (any case) and numbers (0 is false); to `TEXT` and
+  `BLOB` it gives the text. JSON's `null` is `NULL`. The type name decides as in a column
+  (`CAST(x AS VARCHAR(5))` is `TEXT`; `ANY` and unknown names are `NUMERIC`). A `CAST` keeps
+  its operand's collation.
+- `/` and `%` by zero are an error (`division by zero`), also for REALs, and for a `%` whose
+  divisor's integer part is 0 (`5 % 0.5`); with a `NULL` operand they are `NULL`. `x /
+  NULLIF(y, 0)` gives `NULL` instead. The same holds for [math
+  functions](functions.md#math-functions) outside their domain (`sqrt(-1)`).
+- An error of a part that is not computed is none: a `CASE` computes the branch it takes,
+  `COALESCE` and `IFNULL` stop at the first value, `AND` and `OR` at the first operand that
+  decides (`y <> 0 AND x / y > 2`). A view's columns are all computed, asked for or not.
 - Row values compare element by element: `=` is every pair equal, `<` decides by the
   first pair that differs (`NULL` when that pair has a `NULL`), `IS` takes `NULL` as a
   value. They go in comparisons, `IN`, `BETWEEN` and `CASE x WHEN`, with the same number
@@ -2407,10 +2416,16 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.
 - **Types** are always enforced (above), with more type names than `STRICT` allows.
+- **Errors, not `NULL` or 0**, as in the standard: a division by zero (SQLite: `NULL`;
+  write `x / NULLIF(y, 0)`), a math function outside its domain (`sqrt(-1)`, `ln(0)`:
+  `NULL`; write `CASE WHEN x > 0 THEN ln(x) END`), a `CAST` of text that is no number
+  (`CAST('abc' AS INTEGER)`: 0, and 12 for `'12abc'`) or of a number beyond the type. Text in
+  arithmetic is read as SQLite does (`'abc' + 1` is 1), a REAL too large is infinite, and
+  SQLite's date functions give `NULL` for what is no date. A `CHECK`, a generated column or
+  a view made before has the new meaning when it is computed.
 - **`CAST`** to `BOOLEAN` gives `false` for 0 and `'false'`, `true` for other numbers and
-  `'true'` (any case), and reads other text as a number (`'abc'` is `false`). `CAST(x AS
-  JSON)` reads text as JSON (an error when it is not) and makes numbers and booleans
-  JSON scalars. To `INTEGER` it saturates at ±(2⁵³−1).
+  `'true'` (any case). `CAST(x AS JSON)` reads text as JSON (an error when it is not) and
+  makes numbers and booleans JSON scalars.
 - **`upper()` and `lower()`** map every letter Unicode does (`upper('é')` is `É`), the
   standard's; `NOCASE` and names still know the case of ASCII letters only.
 - **`LIKE`** is case-sensitive, as in the standard: `'ABC' LIKE 'abc'` is 0, whatever the

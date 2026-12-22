@@ -1,4 +1,5 @@
--- atanh(X) (func.c math1Func): the atanh of X, a REAL; NULL unless X is a number, or for a NaN
+-- atanh(X) (func.c math1Func): the atanh of X, a REAL; NULL unless X is a number,
+-- an error outside its domain
 -- (mathfn.lua: C's where Lua has it, else computed).
 local m = require("flatql.mathfn")
 

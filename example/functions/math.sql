@@ -33,9 +33,15 @@ SELECT round(sinh(1), 6), round(cosh(1), 6), round(asinh(sinh(1)), 12),
 -- round(sinh(1), 6) | round(cosh(1), 6) | round(asinh(sinh(1)), 12) | round(acosh(cosh(2)), 12) | round(atanh(tanh(0.5)), 12)
 -- 1.175201          | 1.543081          | 1.0                       | 2.0                       | 0.5
 
-SELECT sqrt(-1), ln(0), log(1, 8), acos(2), mod(5, 0), ceil('abc'), pow(NULL, 2);
--- sqrt(-1) | ln(0) | log(1, 8) | acos(2) | mod(5, 0) | ceil('abc') | pow(NULL, 2)
--- NULL     | NULL  | NULL      | NULL    | NULL      | NULL        | NULL
+SELECT sqrt(NULL), ceil('abc'), pow(NULL, 2), mod(5, nullif(0, 0));
+-- sqrt(NULL) | ceil('abc') | pow(NULL, 2) | mod(5, nullif(0, 0))
+-- NULL       | NULL        | NULL         | NULL
+
+-- An argument a function is not defined for, or a zero divisor, is an error.
+SELECT sqrt(-1);
+-- error: cannot take square root of a negative number
+SELECT 1 / 0;
+-- error: division by zero
 
 CREATE TABLE points (name TEXT, x REAL, y REAL);
 INSERT INTO points VALUES ('a', 3, 4), ('b', -1, 1), ('c', 0, -2);

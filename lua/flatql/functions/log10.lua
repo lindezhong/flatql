@@ -1,5 +1,5 @@
 -- log10(X) (func.c logFunc): the logarithm of X base 10, a REAL; NULL unless X is a
--- number above 0.
+-- number, an error unless it is above 0.
 local m = require("flatql.mathfn")
 
 return {

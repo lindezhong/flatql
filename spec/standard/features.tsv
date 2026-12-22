@@ -153,7 +153,7 @@ E152-01	SET TRANSACTION statement: ISOLATION LEVEL SERIALIZABLE clause	yes
 E152-02	SET TRANSACTION statement: READ ONLY and READ WRITE clauses	yes	
 E153	Updatable queries with subqueries	yes	
 E161	SQL comments using leading double minus	yes	
-E171	SQLSTATE support	partial	1/0 and CAST('abc' AS INTEGER) raise no exception
+E171	SQLSTATE support	yes	
 E182	Host language binding	host	the Lua API is no standard binding style (direct SQL: B021)
 F021	Basic information schema	yes	
 F021-01	COLUMNS view	yes	
@@ -217,7 +217,7 @@ F171	Multiple schemas per user	yes
 F181	Multiple module support	host	modules
 F191	Referential delete actions	yes	
 F200	TRUNCATE TABLE statement	yes	
-F201	CAST function	partial	an invalid cast gives a value, not an exception (CAST('abc' AS INTEGER) is 0)
+F201	CAST function	yes	
 F202	TRUNCATE TABLE: identity column restart option	yes	
 F221	Explicit defaults	yes	
 F222	INSERT statement: DEFAULT VALUES clause	yes	
@@ -529,7 +529,7 @@ T617	FIRST_VALUE and LAST_VALUE functions	yes
 T618	NTH_VALUE function	yes	
 T619	Nested window functions	no	no nested window functions
 T620	WINDOW clause: GROUPS option	yes	
-T621	Enhanced numeric functions	partial	an invalid argument (SQRT(-1)) gives NULL, not an exception
+T621	Enhanced numeric functions	yes	
 T622	Trigonometric functions	yes	
 T623	General logarithm functions	yes	
 T624	Common logarithm functions	yes	

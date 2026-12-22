@@ -89,11 +89,18 @@ describe("arithmetic", function()
     assert.are.equal("1.2089258196146292e+24r", a("*", 2 ^ 40, 2 ^ 40))
   end)
 
-  it("is NULL for NULL, a zero divisor and NaN", function()
+  it("is NULL for NULL and NaN, an error for a zero divisor", function()
     assert.are.equal("NULL", a("+", NULL, 1))
-    assert.are.equal("NULL", a("/", 1, 0))
-    assert.are.equal("NULL", a("%", 1, 0))
-    assert.are.equal("NULL", a("/", T.real(1), T.real(0)))
+    assert.are.equal("NULL", a("/", NULL, 0))
+    for _, op in ipairs({ "/", "%" }) do
+      for _, zero in ipairs({ 0, false, T.real(0), "abc" }) do
+        for _, x in ipairs({ 1, T.real(1) }) do
+          local ok, e = pcall(a, op, x, zero)
+          assert.is_false(ok)
+          assert.are.equal("division by zero", e.message)
+        end
+      end
+    end
     assert.are.equal("NULL", a("-", T.real(math.huge), T.real(math.huge)))
   end)
 

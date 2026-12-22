@@ -1,4 +1,5 @@
--- tan(X) (func.c math1Func): C's tan of X, a REAL; NULL unless X is a number, or for a NaN.
+-- tan(X) (func.c math1Func): C's tan of X, a REAL; NULL unless X is a number,
+-- an error for an infinite one.
 local m = require("flatql.mathfn")
 
 return {

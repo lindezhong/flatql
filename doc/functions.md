@@ -13,7 +13,7 @@ arithmetic and aggregates).
 | `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
 | `char_length(X)`, `character_length(X)` | the characters of X's text, all of them (the standard's; `length` stops at a NUL) |
-| `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL |
+| `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL; those after it are not computed |
 | `concat(X, ...)` | the text of the arguments that are not NULL, joined |
 | `concat_ws(SEP, X, ...)` | the same, joined by SEP; NULL when SEP is NULL |
 | `format(F, ...)`, `printf(F, ...)` | the arguments formatted by F (below) |
@@ -110,7 +110,8 @@ SQLite rounds its own approximation of the double and can differ in the last dig
 SQLite's math functions, which its own command line has (`SQLITE_ENABLE_MATH_FUNCTIONS`).
 An argument is a number when it is an INTEGER, a REAL, a boolean (1 / 0) or text that is a
 number all of it (`' 4 '`, `'1e3'`); any other argument (NULL, `'abc'`, `'12abc'`, a blob)
-makes the result NULL.
+makes the result NULL. A number the function is not defined for is an error, as in the
+standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives NULL instead.
 
 | Function | Result |
 |---|---|
@@ -118,29 +119,28 @@ makes the result NULL.
 | `floor(X)` | the largest integer not above X, the same way |
 | `trunc(X)` | X without its fraction, toward zero, the same way |
 | `exp(X)` | e to the power X |
-| `ln(X)` | the natural logarithm; NULL for X ≤ 0 |
-| `log(X)`, `log10(X)` | the logarithm base 10; NULL for X ≤ 0 |
-| `log2(X)` | the logarithm base 2; NULL for X ≤ 0 |
-| `log(B, X)` | the logarithm of X base B; NULL for B ≤ 0, B = 1 or X ≤ 0 |
-| `pow(X, Y)`, `power(X, Y)` | X to the power Y |
-| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`); NULL for Y = 0 |
-| `sqrt(X)` | the square root; NULL for X < 0 |
+| `ln(X)` | the natural logarithm; fails for X ≤ 0 (`cannot take logarithm of zero`) |
+| `log(X)`, `log10(X)` | the logarithm base 10; fails for X ≤ 0 |
+| `log2(X)` | the logarithm base 2; fails for X ≤ 0 |
+| `log(B, X)` | the logarithm of X base B; fails for B ≤ 0, B = 1 or X ≤ 0 |
+| `pow(X, Y)`, `power(X, Y)` | X to the power Y; fails for `pow(0, -1)` and `pow(-8, 0.5)` (0 to a negative power, a negative number to a fraction) |
+| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`); fails for Y = 0 (`division by zero`) |
+| `sqrt(X)` | the square root; fails for X < 0 |
 | `sin(X)`, `cos(X)`, `tan(X)` | of X radians |
-| `asin(X)`, `acos(X)`, `atan(X)` | in radians; NULL for X outside -1 to 1 (`asin`, `acos`) |
+| `asin(X)`, `acos(X)`, `atan(X)` | in radians; fails for X outside -1 to 1 (`asin`, `acos`: `input is out of range`) |
 | `atan2(Y, X)` | the angle of the point (X, Y) in radians, from -π to π |
 | `sinh(X)`, `cosh(X)`, `tanh(X)` | the hyperbolic functions |
-| `asinh(X)`, `acosh(X)`, `atanh(X)` | their inverses; NULL for X < 1 (`acosh`), \|X\| > 1 (`atanh`) |
+| `asinh(X)`, `acosh(X)`, `atanh(X)` | their inverses; fails for X < 1 (`acosh`), \|X\| > 1 (`atanh`) |
 | `radians(X)`, `degrees(X)` | X degrees in radians, X radians in degrees |
 | `pi()` | the REAL nearest π (`3.1415926535897931`) |
 | `width_bucket(X, LOW, HIGH, N)` | which of N equal buckets from LOW to HIGH holds X: 1 to N, 0 below LOW, N + 1 from HIGH on (LOW > HIGH counts down); N ≤ 0 or LOW = HIGH fails (PostgreSQL's) |
 
-All but `ceil`, `floor` and `trunc` of an INTEGER give a REAL. A result that is not a
-number (`sqrt(-1)`, `mod(5, 0)`, `pow(-8, 0.5)`) is NULL; an infinite one stays (`pow(0,
--1)` is `Inf`, shown as `9.0e+999` by `quote`).
+All but `ceil`, `floor` and `trunc` of an INTEGER give a REAL. One too large is infinite
+(`exp(1000)` is `Inf`, shown as `9.0e+999` by `quote`).
 
 ```sql
-SELECT ceil(2.1), floor(-2.1), trunc(-2.7), ceil(5), log(2, 1024), sqrt(-1);
--- 3.0 | -3.0 | -2.0 | 5 | 10.0 | NULL
+SELECT ceil(2.1), floor(-2.1), trunc(-2.7), ceil(5), log(2, 1024), sqrt(16);
+-- 3.0 | -3.0 | -2.0 | 5 | 10.0 | 4.0
 ```
 
 The results are the C library's where Lua has the function. `acosh`, `asinh` and `atanh`,

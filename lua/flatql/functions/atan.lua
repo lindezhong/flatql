@@ -1,4 +1,4 @@
--- atan(X) (func.c math1Func): C's atan of X, a REAL; NULL unless X is a number, or for a NaN.
+-- atan(X) (func.c math1Func): C's atan of X, a REAL; NULL unless X is a number.
 local m = require("flatql.mathfn")
 
 return {

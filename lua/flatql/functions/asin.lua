@@ -1,4 +1,5 @@
--- asin(X) (func.c math1Func): C's asin of X, a REAL; NULL unless X is a number, or for a NaN.
+-- asin(X) (func.c math1Func): C's asin of X, a REAL; NULL unless X is a number,
+-- an error outside its domain.
 local m = require("flatql.mathfn")
 
 return {

@@ -749,7 +749,13 @@ end
 local function fold(x, f)
   -- An expression of constants is computed once (keeping its affinity and collation).
   if x.const then
-    local c = const(f(nil))
+    local ok, v = pcall(f, nil)
+    if not ok then
+      -- 1 / 0: an error of the row that asks for it, if one does (a CASE may not).
+      x.const = nil
+      return x
+    end
+    local c = const(v)
     c.aff, c.coll, c.explicit = x.aff, x.coll, x.explicit
     return c
   end
@@ -1741,8 +1747,11 @@ local function call(e, cx)
     end
   end
   local conv = d.build and returning(e.opts.returning, cx)
+  local lazy = d.lazy
   local x = {
-    f = conv and d.build(fs, e.opts, conv) or function(row)
+    f = conv and d.build(fs, e.opts, conv) or lazy and function(row)
+      return lazy(fs, n, row)
+    end or function(row)
       for i = 1, n do
         buf[i] = fs[i](row)
       end

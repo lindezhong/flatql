@@ -705,7 +705,10 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ k = kind, s = text, d, us, m }` with DATETIME_MT | DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (`datetime.lua`: days, microseconds, months as integers; `s` PostgreSQL's text) |
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
-  become REAL, division by zero is NULL, `%` of REALs truncates both sides first.
+  become REAL, `%` of REALs truncates both sides first; but division by zero is an error,
+  the standard's, as are a math function's argument outside its domain and a `CAST`'s text
+  that is no number. So a constant part that fails is not folded (planner `fold`): it fails
+  when a row asks for it; and `coalesce` computes its arguments one by one (`lazy`).
 - Values are bounded, computations exact: INTEGER stops at ±(2⁵³−1), but where an
   operation needs the integer value of something larger (`%` of `1e300`, of the text
   `'12345678901234567890'`), it takes the mathematical one (`bigint`, 24-bit limbs),
@@ -800,7 +803,7 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   statement reads `session.clock` (the `clock` option, else `date.clock`).
 - `mathfn.lua` holds what the math functions share (func.c `SQLITE_ENABLE_MATH_FUNCTIONS`:
   `ceilingFunc`, `logFunc`, `math1Func`, `math2Func`): an argument that
-  `sqlite3_value_numeric_type` makes a number, a NaN result as NULL. The C library's
+  `sqlite3_value_numeric_type` makes a number, a NaN result as an error. The C library's
   function where Lua has one; `acosh`, `asinh`, `atanh` (and `sinh`, `cosh`, `tanh` on a
   Lua 5.3 / 5.4 without `LUA_COMPAT_MATHLIB`) computed, within a few ulps. `log(B, X)`
   follows SQLite trunk (3cf93639e3: a base between 0 and 1).
@@ -1401,7 +1404,10 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   3,257 skipped, 4 tainted; at 0.5.1 (joins in parentheses, bitwise operators):
   5,939,850 passed, 0 failed, 25 skipped (23 triggers; two `1 << 63`, beyond flatql's
   integers, listed as deliberate in `scripts/slt.lua`), 4 tainted; at 0.6.0 to 0.12.0
-  (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted.
+  (triggers run): 5,939,873 passed, 0 failed, 2 skipped (the deliberate two), 4 tainted;
+  with division by zero an error, 5,934,890 passed, 0 failed, 4,985 skipped (119 queries
+  that divide by zero, where SQLite gives NULL; 4,860 `DROP VIEW`s of a view another reads
+  and four changes of a view; the two), 4 tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that
   JSONC accepts on purpose (trailing commas, comments; listed in

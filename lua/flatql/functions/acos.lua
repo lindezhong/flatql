@@ -1,4 +1,5 @@
--- acos(X) (func.c math1Func): C's acos of X, a REAL; NULL unless X is a number, or for a NaN.
+-- acos(X) (func.c math1Func): C's acos of X, a REAL; NULL unless X is a number,
+-- an error outside its domain.
 local m = require("flatql.mathfn")
 
 return {
