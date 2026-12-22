@@ -185,13 +185,13 @@ F041-04	RIGHT OUTER JOIN	yes
 F041-05	Outer joins can be nested	yes	
 F041-07	The inner table in a left or right outer join can also be used in an inner join	yes	
 F041-08	All comparison operators are supported (rather than just =)	yes	
-F051	Basic date and time	partial	see its subfeatures
+F051	Basic date and time	yes	
 F051-01	DATE data type (including support of DATE literal)	yes	
 F051-02	TIME data type (including support of TIME literal) with fractional seconds precision of at least 0	yes	
 F051-03	TIMESTAMP data type (including support of TIMESTAMP literal) with fractional seconds precision of at least 0 and 6	yes	
 F051-04	Comparison predicate on DATE, TIME, and TIMESTAMP data types	yes	
 F051-05	Explicit CAST between datetime types and character string types	yes	
-F051-06	CURRENT_DATE	partial	CURRENT_DATE is TEXT (SQLite's), not a DATE
+F051-06	CURRENT_DATE	yes	
 F051-07	LOCALTIME	yes	
 F051-08	LOCALTIMESTAMP	yes	
 F052	Intervals and datetime arithmetic	partial	no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND

@@ -1,10 +1,12 @@
--- CURRENT_TIMESTAMP (date.c, datetime('now')): the statement's time as YYYY-MM-DD HH:MM:SS, in UTC.
-local date = require("flatql.date")
+-- CURRENT_TIMESTAMP [(p)] (the standard's; PostgreSQL's): the statement's date and time as a
+-- TIMESTAMP WITH TIME ZONE, rounded to p fractional digits when p is given.
+local datetime = require("flatql.datetime")
+local T = require("flatql.types")
 
 return {
-  nargs = 0,
+  nargs = { 0, 1 },
   deterministic = false,
-  fn = function(ctx)
-    return date.current(ctx, date.datetime)
+  fn = function(ctx, p)
+    return datetime.current(ctx.now(), "timestamptz", p and T.intvalue(p))
   end,
 }

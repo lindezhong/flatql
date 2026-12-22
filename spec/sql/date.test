@@ -166,10 +166,18 @@ SELECT datetime('2024-07-15 12:00', 'localtime', 'utc') = '2024-07-15 12:00:00',
 ----
 1,1
 
+# Text in SQLite; in flatql a DATE, a TIME and a TIMESTAMP WITH TIME ZONE, as in the standard.
+skipif flatql
 query
 SELECT typeof(CURRENT_DATE), typeof(CURRENT_TIME), typeof(CURRENT_TIMESTAMP), CURRENT_DATE = date('now'), CURRENT_TIMESTAMP = datetime(), length(datetime('now', 'subsec'))
 ----
 'text','text','text',1,1,23
+
+onlyif flatql
+query
+SELECT typeof(CURRENT_DATE), typeof(CURRENT_TIME), typeof(CURRENT_TIMESTAMP), CURRENT_DATE = date('now'), CURRENT_TIMESTAMP(3) = datetime('subsec'), length(datetime('now', 'subsec'))
+----
+'date','time','timestamptz',1,1,23
 
 statement error
 SELECT current_date()
@@ -194,4 +202,72 @@ onlyif flatql
 query
 SELECT datetime('now'), CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP, datetime('subsec'), unixepoch(), unixepoch('now', 'subsec'), date(), strftime('%Y'), julianday() = julianday('now')
 ----
-'2023-11-14 22:13:20','2023-11-14','22:13:20','2023-11-14 22:13:20','2023-11-14 22:13:20.123',1700000000,1700000000.123,'2023-11-14','2023',1
+'2023-11-14 22:13:20',2023-11-14,22:13:20.123,2023-11-14 22:13:20.123+00,'2023-11-14 22:13:20.123',1700000000,1700000000.123,'2023-11-14','2023',1
+
+# With a precision (the standard's), and in the operators and functions of dates.
+onlyif flatql
+query
+SELECT CURRENT_TIME(0), CURRENT_TIMESTAMP(1), CURRENT_DATE - 1, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', date(CURRENT_TIMESTAMP), strftime('%Y', CURRENT_DATE)
+----
+22:13:20,2023-11-14 22:13:20.1+00,2023-11-13,2023-11-14 22:13:20.123,'2023-11-14','2023'
+
+# A TEXT column stores SQLite's text of them, to the second, as rows written before have it;
+# any other column the value.
+onlyif flatql
+statement ok
+create table ct (n integer, a text default current_timestamp, b varchar(20) default current_time, c text default current_date, d timestamptz default current_timestamp, e any default current_time, f date default current_date, g text default (current_timestamp(0)))
+
+onlyif flatql
+statement ok
+insert into ct (n) values (1)
+
+onlyif flatql
+statement ok
+insert into ct (n, a) select 2, x from (select current_timestamp as x)
+
+onlyif flatql
+statement ok
+insert into ct (n, a) values (3, '')
+
+onlyif flatql
+statement ok
+create trigger ctu after update of n on ct begin update ct set a = current_timestamp where n = new.n; end
+
+onlyif flatql
+statement ok
+update ct set n = 4 where n = 3
+
+onlyif flatql
+statement ok
+insert into ct (n, a) values (5, cast(current_timestamp as text))
+
+onlyif flatql
+query
+select n, a from ct
+----
+1,'2023-11-14 22:13:20'
+2,'2023-11-14 22:13:20'
+4,'2023-11-14 22:13:20'
+5,'2023-11-14 22:13:20.123+00'
+
+onlyif flatql
+query
+select b, c, d, e, typeof(e), f, g from ct where n = 1
+----
+'22:13:20','2023-11-14',2023-11-14 22:13:20.123+00,22:13:20.123,'time',2023-11-14,'2023-11-14 22:13:20+00'
+
+onlyif flatql
+query
+select count(*) from ct where a <= current_timestamp and c = current_date
+----
+4
+
+onlyif flatql
+statement ok
+create table cs as select current_timestamp as x, current_date as y
+
+onlyif flatql
+query
+select x, typeof(x), y, typeof(y) from cs
+----
+2023-11-14 22:13:20.123+00,'timestamptz',2023-11-14,'date'

@@ -281,8 +281,36 @@ end
 function M.local_now(ms, kind, p)
   local day = floor(ms / 86400000)
   local us = (ms - day * 86400000) * 1000
+  if kind == "date" then
+    return M.date(day)
+  end
   local v = kind == "time" and M.time(us) or M.timestamp(day, us)
   return p and M.round(v, p) or v
+end
+
+---CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP: the statement's time (ms since 1970) as a
+---date, a time (flatql has none with a zone: UTC's) or a timestamp with time zone, rounded to
+---p digits when p is given. Without p it keeps SQLite's text of it, to the second (stored), for
+---a TEXT column: what the column's rows from before hold (types.coerce).
+function M.current(ms, kind, p)
+  local v = M.local_now(ms, kind, p)
+  if kind == "date" then
+    return v
+  elseif kind == "timestamptz" then
+    v = M.timestamptz(v.d, v.us)
+  end
+  if not p then
+    v.stored = v.s:match("^[^.+]*")
+  end
+  return v
+end
+
+---A value without the text CURRENT_TIMESTAMP keeps (another as it is).
+function M.plain(v)
+  if v.k == "time" then
+    return M.time(v.us)
+  end
+  return M.timestamptz(v.d, v.us)
 end
 
 local INT32 = 2147483647

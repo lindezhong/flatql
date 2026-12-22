@@ -47,7 +47,7 @@ select cast('12:34:56.789' as time(1) format 'HH24:MI:SS.FF3'), typeof(cast('202
 # what is not there is the current year, month; RR the nearest century
 onlyif flatql
 query
-select cast('0315' as date format 'MMDD') = make_date(cast(extract(year from cast(current_date as date)) as integer), 3, 15)
+select cast('0315' as date format 'MMDD') = make_date(cast(extract(year from current_date) as integer), 3, 15)
 ----
 1
 

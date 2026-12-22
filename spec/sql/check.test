@@ -309,8 +309,14 @@ DROP TABLE IF EXISTS main.t
 statement ok
 create table t(a check (a > current_date))
 
+# CURRENT_DATE is a DATE in flatql: '9' is none, and not after one.
+skipif flatql
 statement ok
 insert into t values ('9')
+
+onlyif flatql
+statement ok
+insert into t values ('9999-01-01')
 
 query
 select 1

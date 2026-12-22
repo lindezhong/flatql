@@ -1209,7 +1209,7 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 ([below](#string-forms-and-similar-to)), `[NOT] LIKE_REGEX ... [FLAG f]`
 ([regular expressions](#regular-expressions)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`, `AND`, `OR`,
 `COLLATE`, `CASE`, `CAST`, row values,
-`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
+`CURRENT_DATE`, `CURRENT_TIME [(p)]`, `CURRENT_TIMESTAMP [(p)]` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), calls of the
 [functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
 ([Triggers](#triggers)). Precedence is SQLite's.
@@ -1395,17 +1395,22 @@ the session's time zone is UTC.
   `make_timestamptz`, `make_interval`; `x AT TIME ZONE zone` and `x AT LOCAL`, a zone
   being UTC, a fixed offset or an interval (`'+08'` is POSIX's, UTC−8; `INTERVAL
   '+08:00'` is UTC+8).
-- SQLite's `date()`, `time()`, `datetime()`, `julianday()`, `strftime()` and
-  `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` stay SQLite's: they give TEXT, and
-  read a date/time value as its text.
+- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (in UTC, there being no `timetz`) and
+  `CURRENT_TIMESTAMP` a `TIMESTAMPTZ`, with the clock's milliseconds unless a precision is
+  given (`CURRENT_TIMESTAMP(0)`). A `TEXT` column stores SQLite's text of them, to the second
+  (`2024-01-31 08:00:00`): a `DEFAULT CURRENT_TIMESTAMP`, an `INSERT` or an `UPDATE` writes
+  what the rows from before have. With a precision, or in any other expression
+  (`CURRENT_TIMESTAMP || ''`), the text is the value's (`2024-01-31 08:00:00.123+00`).
+- SQLite's `date()`, `time()`, `datetime()`, `julianday()` and `strftime()` stay SQLite's:
+  they give TEXT, and read a date/time value as its text.
 - A precision (`TIME(0)`, `TIMESTAMP(3)`, `INTERVAL(1)`, 0 to 6; above 6 is 6) rounds the fractional
   seconds halfway away from zero, as PostgreSQL's, in `CAST`, a typed literal and a
   column of that type: `CAST(TIME '23:59:59.9' AS TIME(0))` is `24:00:00`.
 - Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is NUMERIC,
   the literal is `UNSUPPORTED`); an infinite interval (PostgreSQL 17's) is not; time
   zones' names and abbreviations other than UTC's are not (no time zone database); `now()`
-  and the input `'now'`, `'today'` are not (`CAST(CURRENT_TIMESTAMP AS TIMESTAMPTZ)` is
-  the statement's time); SQLite's `DATETIME` stays NUMERIC.
+  and the input `'now'`, `'today'` are not (`CURRENT_TIMESTAMP` is the statement's
+  time); SQLite's `DATETIME` stays NUMERIC.
 
 ### CAST ... FORMAT
 
@@ -2420,8 +2425,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL` holds such values,
   where SQLite gives these names NUMERIC affinity. Until 0.12.0 flatql did as SQLite: a
   table whose `DATE` column holds numbers now fails to read (`does not fit its type
-  date`), and one whose column holds dates is not read by 0.11.0. SQLite's date functions
-  are as they were, and give text.
+  date`), and one whose column holds dates is not read by 0.11.0. `CURRENT_DATE`,
+  `CURRENT_TIME` and `CURRENT_TIMESTAMP` are such values too, not text; SQLite's date
+  functions give text as they did: `datetime('now')` is what `CURRENT_TIMESTAMP` is in SQLite.
 - **No SQL/XML**: `XML` is a type name like any other, so NUMERIC here as in SQLite: such a
   column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,

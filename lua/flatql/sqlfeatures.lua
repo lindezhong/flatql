@@ -340,7 +340,7 @@ local M = {
     "yes",
   },
   { "F041-08", "All comparison operators are supported (rather than just =)", "yes" },
-  { "F051", "Basic date and time", "partial", "see its subfeatures" },
+  { "F051", "Basic date and time", "yes" },
   { "F051-01", "DATE data type (including support of DATE literal)", "yes" },
   {
     "F051-02",
@@ -354,7 +354,7 @@ local M = {
   },
   { "F051-04", "Comparison predicate on DATE, TIME, and TIMESTAMP data types", "yes" },
   { "F051-05", "Explicit CAST between datetime types and character string types", "yes" },
-  { "F051-06", "CURRENT_DATE", "partial", "CURRENT_DATE is TEXT (SQLite's), not a DATE" },
+  { "F051-06", "CURRENT_DATE", "yes" },
   { "F051-07", "LOCALTIME", "yes" },
   { "F051-08", "LOCALTIMESTAMP", "yes" },
   {

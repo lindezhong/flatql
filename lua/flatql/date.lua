@@ -892,20 +892,6 @@ function M.call(ctx, out, ...)
   return out(p)
 end
 
----CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP (date.c ctimeFunc): out(p) for the
----statement's time; allowed in a CHECK constraint, unlike date('now').
----@param ctx table
----@param out fun(p: table): flatql.Value
----@return flatql.Value
-function M.current(ctx, out)
-  local p = new()
-  if set_now(ctx, p) then
-    return T.NULL
-  end
-  compute_jd(p)
-  return out(p)
-end
-
 ---julianday() (date.c:1262).
 function M.julianday(p)
   compute_jd(p)

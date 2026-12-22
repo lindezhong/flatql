@@ -1079,9 +1079,14 @@ function M.parse(sql, file)
         return e
       elseif kw == "CURRENT_DATE" or kw == "CURRENT_TIME" or kw == "CURRENT_TIMESTAMP" then
         -- A call without arguments (parse.y TK_CTIME_KW), and so its column name is the
-        -- keyword as written.
+        -- keyword as written; a time's precision (p) is one (the standard's).
         i = i + 1
-        return { kind = "call", name = kw:lower(), args = {}, line = t.line, col = t.col }
+        local args = {}
+        if kw ~= "CURRENT_DATE" and is_op("(") and peek(1).type == "integer" and is_op(")", 2) then
+          args[1] = { kind = "literal", value = tonumber(peek(1).value) }
+          i = i + 3
+        end
+        return { kind = "call", name = kw:lower(), args = args, line = t.line, col = t.col }
       end
     end
     if t.type == "id" and not t.quoted and TYPED[t.value:upper()] then

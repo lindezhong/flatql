@@ -1146,6 +1146,13 @@ end
 ---@param decl string an affinity (T.affinity)
 ---@return flatql.Value?
 function M.coerce(v, decl)
+  local t = type(v)
+  if t == "table" and rawget(v, "stored") then -- CURRENT_TIME, CURRENT_TIMESTAMP
+    if decl == "TEXT" then
+      return v.stored
+    end
+    v = dt().plain(v)
+  end
   if v == NULL or decl == "ANY" then
     return v
   end
@@ -1153,7 +1160,6 @@ function M.coerce(v, decl)
   if kind then
     return dt().coerce(v, kind)
   end
-  local t = type(v)
   local real = t == "table" and getmetatable(v) == REAL_MT
   if decl == "INTEGER" then
     if t == "number" then

@@ -1,10 +1,11 @@
--- CURRENT_DATE (date.c, date('now')): the statement's time as YYYY-MM-DD, in UTC.
-local date = require("flatql.date")
+-- CURRENT_DATE (the standard's; PostgreSQL's): the statement's day as a DATE, in the
+-- session's zone (UTC).
+local datetime = require("flatql.datetime")
 
 return {
   nargs = 0,
   deterministic = false,
   fn = function(ctx)
-    return date.current(ctx, date.date)
+    return datetime.current(ctx.now(), "date")
   end,
 }

@@ -267,12 +267,14 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 -- '+0001-01-13 00:00:00.000'
 ```
 
-- `'now'`, `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are the statement's
-  time: the same for every row and every call of one statement (SQLite reads its clock
-  again at each step). So are the standard's `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`,
-  which give a `TIME` and a `TIMESTAMP` (in UTC; p rounds the fractional seconds), a
-  column of that name coming first. The clock has milliseconds with LuaJIT, seconds otherwise; tests
-  can set it (`clock` in [`flatql.open`](lua-api.md)).
+- `'now'`, `CURRENT_DATE`, `CURRENT_TIME [(p)]` and `CURRENT_TIMESTAMP [(p)]` are the
+  statement's time: the same for every row and every call of one statement (SQLite reads its
+  clock again at each step). So are `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`, a column
+  of that name coming first. They are date/time values, as in the standard: a `DATE`, a
+  `TIME`, a `TIMESTAMPTZ`, a `TIME` and a `TIMESTAMP`, in UTC; p rounds the fractional
+  seconds. A `TEXT` column [stores SQLite's text](sql.md#dates-and-times) of the first
+  three. The clock has milliseconds with LuaJIT, seconds otherwise; tests can set it
+  (`clock` in [`flatql.open`](lua-api.md)).
 - Times are UTC; `'localtime'` and `'utc'` convert with the system's time zone (Lua's
   `os.date`).
 - SQLite 3.54 adds nothing for `'+24:00'` and writes the year -44 as `-044` in
