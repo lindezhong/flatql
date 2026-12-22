@@ -2765,12 +2765,62 @@ select json_query('["ab", "cd", 1]', '$[*] ? (@ starts with $p)' passing 'c' as 
 '["cd"]'
 
 feature T837
-# no SQL/JSON path language
-xfail flatql
 query
 select json_query('["ab", "cd"]', '$[*] ? (@ like_regex "^c")' with wrapper)
 ----
 '["cd"]'
+
+query
+select json_query('["abc", "ABD", 3, null, "babc"]', '$[*] ? (@ like_regex "^ab." flag "i")' with wrapper)
+----
+'["abc", "ABD"]'
+
+query
+select json_query('["a\nb", "a.b", "a b"]', '$[*] ? (@ like_regex "a.b")' with wrapper)
+----
+'["a.b", "a b"]'
+
+query
+select json_query('["a\nb", "c"]', '$[*] ? (@ like_regex "a.b" flag "s")' with wrapper)
+----
+'["a\nb"]'
+
+query
+select json_query('["a\nb", "b", "ab"]', '$[*] ? (@ like_regex "^b$" flag "m")' with wrapper)
+----
+'["a\nb", "b"]'
+
+query
+select json_query('["a.b", "axb"]', '$[*] ? (@ like_regex "a.b" flag "q")' with wrapper)
+----
+'["a.b"]'
+
+query
+select json_query('["x1", "y"]', '$[*] ? (!(@ like_regex "\\d$"))' with wrapper)
+----
+'["y"]'
+
+query
+select json_query('["a", 1]', '$[*] ? ((@ like_regex "a") is unknown)' with wrapper)
+----
+'[1]'
+
+statement error
+select json_query('["a"]', '$[*] ? (@ like_regex "(")')
+----
+2201B
+
+statement error
+select json_query('["a"]', '$[*] ? (@ like_regex "a" flag "z")')
+----
+42601
+
+# PostgreSQL has not the flag x: by hand
+skipif postgresql
+query
+select json_query('["ab", "a b"]', '$[*] ? (@ like_regex "a b" flag "x")' with wrapper)
+----
+'["ab"]'
 
 feature T838
 # PostgreSQL 19's JSON_TABLE has no PLAN clause: by hand

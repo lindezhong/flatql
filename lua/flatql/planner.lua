@@ -1902,6 +1902,31 @@ local function like(e, cx)
     }
     return fold(r, r.f)
   end
+  if op == "LIKE_REGEX" then
+    -- (the FLAG is in escape)
+    local regex = require("flatql.regex")
+    local last, last_flags, re -- the row's before: mostly the same
+    local r = {
+      f = function(row)
+        local s, pat = xf(row), pf(row)
+        local flags = ef and ef(row) or ""
+        if s == NULL or pat == NULL or flags == NULL then
+          return NULL
+        end
+        if pat ~= last or flags ~= last_flags then
+          re = regex.compile(text(pat), text(flags))
+          last, last_flags = pat, flags
+        end
+        local m = regex.test(re, text(s))
+        if neg then
+          m = not m
+        end
+        return m and 1 or 0
+      end,
+      const = x.const and p.const and (not esc or esc.const),
+    }
+    return fold(r, r.f)
+  end
   local match = op == "GLOB" and function(p_, s_)
     return pattern.glob(p_, s_)
   end or pattern.like

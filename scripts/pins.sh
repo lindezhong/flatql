@@ -43,6 +43,14 @@ LUALS_SHA256_MACOS_X64=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448eb
 LUALS_URL_MACOS_ARM64=https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz
 LUALS_SHA256_MACOS_ARM64=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
 
+# The Unicode Character Database, only to write lua/flatql/unicode.lua (scripts/unicode.lua, by
+# hand): the version of PostgreSQL's source tree.
+UNICODE_VERSION=17.0.0
+UNICODE_DATA_URL=https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt
+UNICODE_DATA_SHA256=2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c
+UNICODE_BLOCKS_URL=https://www.unicode.org/Public/17.0.0/ucd/Blocks.txt
+UNICODE_BLOCKS_SHA256=c0edefaf1a19771e830a82735472716af6bf3c3975f6c2a23ffbe2580fbbcb15
+
 # SQLite, only to compute the reference results of `make golden` (deps-golden): the
 # canonical source, as UPDATE / DELETE ... LIMIT needs a parser generated with it (the
 # amalgamation's is not). Its files are those of the tag version-3.54.1 of SQLite's

@@ -429,6 +429,7 @@ function M.parse(sql, file)
         return n.type == "keyword"
             and (n.value == "IN" or n.value == "BETWEEN" or LIKE_KW[n.value] == true)
           or is_word("SIMILAR", 1)
+          or is_word("LIKE_REGEX", 1)
       end
       return v == "IS"
         or v == "IN"
@@ -437,7 +438,7 @@ function M.parse(sql, file)
         or v == "NOTNULL"
         or LIKE_KW[v] == true
     end
-    return is_word("SIMILAR") and is_kw("TO", 1)
+    return (is_word("SIMILAR") and is_kw("TO", 1)) or is_word("LIKE_REGEX")
   end
 
   local function literal_number(t)
@@ -1119,6 +1120,19 @@ function M.parse(sql, file)
     syntax(t)
   end
 
+  -- Whether an expression is at the k-th token on, where a word before it may be an alias
+  -- (SELECT a like_regex FROM t).
+  local function operand(k)
+    local t = peek(k)
+    local ty = t.type
+    if ty == "op" then
+      return t.value == "("
+    elseif ty == "keyword" then
+      return t.value == "CASE" or t.value == "CAST" or t.value == "NULL"
+    end
+    return ty == "string" or ty == "id" or ty == "variable"
+  end
+
   -- x [NOT] IN ( list ) | ( select ) | [schema.]table
   local function in_list(left, negated)
     if not is_op("(") then
@@ -1275,6 +1289,30 @@ function M.parse(sql, file)
           expr = left,
           pattern = pattern,
           escape = escape,
+          negated = negated,
+        }
+      elseif
+        (t.type == "id" and not t.quoted and v:upper() == "LIKE_REGEX" and operand(1))
+        or (t.type == "keyword" and v == "NOT" and is_word("LIKE_REGEX", 1))
+      then
+        -- x [NOT] LIKE_REGEX pattern [FLAG f] (F841: regex.lua), as LIKE binds.
+        if PREC.EQ < min then
+          break
+        end
+        local negated = t.type == "keyword"
+        i = i + (negated and 2 or 1)
+        local pattern = parse_expr(PREC.EQ + 1)
+        local flag
+        if is_word("FLAG") and operand(1) then
+          i = i + 1
+          flag = parse_expr(PREC.EQ + 1)
+        end
+        left = {
+          kind = "like",
+          op = "LIKE_REGEX",
+          expr = left,
+          pattern = pattern,
+          escape = flag,
           negated = negated,
         }
       elseif t.type == "keyword" then

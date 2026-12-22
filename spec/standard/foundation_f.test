@@ -3060,6 +3060,97 @@ select a, b from t order by a
 statement ok
 commit
 
+feature F841
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select 'abcde' like_regex 'b.*d', 'abcde' like_regex '^b', 'abcde' not like_regex 'x|y'
+----
+1,0,1
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select s from (values ('Anna'), ('bob'), (null)) as t (s) where s like_regex '^a' flag 'i'
+----
+'Anna'
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select 'abab' like_regex '^(ab)\1$', '2026-12-22' like_regex '^\d{4}(-\d\d){2}$', 'k' like_regex '^[a-z-[aeiou]]$', 'e' like_regex '^[a-z-[aeiou]]$'
+----
+1,1,1,0
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select 'hello world' like_regex 'hello\ sworld' flag 'x', 'a.c' like_regex 'A.C' flag 'iq', 'abc' like_regex 'a.c' flag 'q'
+----
+1,1,0
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select u&'a\000Ab' like_regex 'a.b', u&'a\000Ab' like_regex 'a.b' flag 's', u&'a\000Ab' like_regex '^b$' flag 'm', u&'a\000Ab' like_regex '^b$'
+----
+0,1,1,0
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select u&'\00C9t\00E9' like_regex '^\p{Lu}\p{Ll}+$', u&'\03A9' like_regex '\p{IsGreek}', u&'\00C9' like_regex u&'\00E9' flag 'i'
+----
+1,1,1
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select null like_regex 'a', 'a' like_regex null, 'a' like_regex 'a' flag null
+----
+NULL,NULL,NULL
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+statement error
+select 'a' like_regex 'a('
+----
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+statement error
+select 'a' like_regex 'a' flag 'g'
+----
+
+feature F847
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+statement ok
+create table t (id int, s varchar(20), p varchar(20), f varchar(5))
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+statement ok
+insert into t values (1, 'Anna', '^a', 'i'), (2, 'bob', 'B$', ''), (3, 'c+d', '+', 'q'), (4, 'd', null, '')
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select id, s like_regex p flag f from t order by id
+----
+1,1
+2,0
+3,1
+4,NULL
+
+# PostgreSQL has no LIKE_REGEX: by hand
+skipif postgresql
+query
+select id from t where s like_regex '^' || substring(s from 1 for 1) || '.*[ad]$' order by id
+----
+1
+3
+
 feature F850
 query
 select 1 as a union select 2 order by a desc

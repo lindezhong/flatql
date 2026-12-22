@@ -457,8 +457,9 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
   UTC, the session's. `JSON_VALUE` gives SQL's text (`2024-01-02 11:34:56+00`), `JSON_QUERY`
   a string of JSON (`"2024-01-02T12:34:56+01:00"`). A template's year of two digits is one
   of 1970 to 2069. Zones have no names (PostgreSQL takes `EST`).
-- `like_regex` is not supported yet. PostgreSQL's own `.**` and string methods (`.lower()`,
-  `.btrim()`, ...) are left out.
+- `@ like_regex "^a" flag "i"`: a [regular expression](sql.md#regular-expressions), the
+  standard's; a backslash is written twice in a path (`"\\d+"`).
+- PostgreSQL's own `.**` and string methods (`.lower()`, `.btrim()`, ...) are left out.
 - SQLite's paths differ: `[#-1]` is `[last]` here, and a key with a `-` or a space needs
   quotes.
 

@@ -58,6 +58,7 @@ SQLite lacks) over text files.
 | The standard's triggers (`REFERENCING`, `FOR EACH STATEMENT` and transition tables, a single statement or `BEGIN ATOMIC`, fired in the order made) | 0.13.0 |
 | The standard's SQL/JSON constructors (`JSON_OBJECT(k VALUE v)`, `JSON_ARRAY`, `JSON_OBJECTAGG`, `JSON_ARRAYAGG`, ...) and `IS JSON` | 0.13.0 |
 | The standard's `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS` and its path language (`$.a[*] ? (@.b > 1)`) | 0.13.0 |
+| Regular expressions: `LIKE_REGEX` with Unicode classes, `like_regex` in a JSON path | 0.13.0 |
 | `SUBSTRING(s SIMILAR pattern ESCAPE c)` | 0.13.0 |
 | The simplified accessor of JSON columns: `t.doc.lines[0].qty.integer()` | 0.13.0 |
 | `JSON_TABLE`, with `NESTED PATH` and `PLAN` | 0.13.0 |

@@ -148,6 +148,7 @@ unless the [Status](#status) table says so.
 | The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
 | Statement triggers and transition tables (T212, T200, T211): `trigger.begin` fires `BEFORE` ones and enters `AFTER` ones in the statement's frame, whose rows are the tables, found through `session.ctes` | 0.13.0 | done |
 | SQL/JSON's constructors and `IS JSON` (T811-T814, T822, T830), `JSON(n)` (T802): parsejson.lua reads their syntax (`later_parsers("json")`) into calls with `opts`, their clauses, which sqljson.lua's descriptors and the aggregates `json_objectagg`, `json_arrayagg` get as `ctx.opts`; `RETURNING` a text type is a `CAST` around the call; `JSON_ARRAY(query)` a subquery with `json_arrayagg`; the lexer's `:x` taken apart after a key (`accept_colon`); `jsonvalue.parse` strict and telling a key twice | 0.13.0 | done |
+| Regular expressions (F841, F847, T837): `LIKE_REGEX` (a `like` node, its FLAG in `escape`) and a path's `like_regex` over regex.lua, unicode.lua its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | The simplified accessor (T860–T864): the parser makes `t.j.a[1].integer()` the call of `JSON_QUERY` or `JSON_VALUE` it stands for (parsejson.lua `P.accessor`), marked `accessor`; planner.lua finds its column (`find_column`: `schema.table.column` first) and checks that it is JSON; a bare `a.b.c` is tried as a member when no such column exists; a result column ending in `[1]` keeps both readings (`accessor` of the column, `subscripted`) | 0.13.0 | done |
 | `JSON_TABLE` (T821, T824, T827, T838): parsejson.lua reads it in FROM into the item's `args` (the document, `PASSING`'s values, the `DEFAULT`s) and `json_table` (columns, the plan as scans in scans and joins of them); planner.lua `json_table_def` makes its columns, `table_functions` compiles its arguments over the tables before it, as a table-valued function's; sqljson.lua `json_table` makes its rows, a column's value when a row has it | 0.13.0 | done |
@@ -215,7 +216,7 @@ flatql's own and those of the extensions the database declares.
 |---|---|---|
 | API | `init`, `cli`, `bin/flatql` | handles, options, results, errors as `flatql.Error`; the REPL |
 | SQL | `lexer`, `parser`, `planner`, `executor`, `sort` | text → AST → iterator tree → rows |
-| Values | `types`, `realm`, `pattern`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
+| Values | `types`, `realm`, `pattern`, `regex`, `unicode`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
 | Data | `databases`, `catalog`, `meta`, `storage/`, `codec/` | what a handle sees: databases, tables, columns, their files |
 | Transactions | `txn`, `commit` | changes kept in memory (`txn`); the commit protocol on disk, journal, locks, recovery (`commit`) |
 | System | `fs/` | the file system: read, write, rename, list, lock, sync |
@@ -768,6 +769,16 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   are kept (256). SUBSTRING ... SIMILAR runs the first part forwards and the last and middle
   ones backwards (of the reversed patterns): the first place all three allow is the
   shortest first part; then the middle forwards from there, to its longest.
+- `regex.lua` is the standard's regular expressions (XQuery's): a pattern is parsed to a tree
+  and compiled to an NFA whose splits are in order of preference, run with a list of threads
+  in that order (Pike's machine), each with its groups' places. So it gives what a
+  backtracking matcher would, in linear time. A pattern with a back-reference is run by
+  backtracking, with a limit of steps. A text every match begins with is looked for with
+  `string.find` first. Compiled patterns are kept (256). `LIKE_REGEX` keeps its row's before.
+- `unicode.lua` has Unicode's categories, blocks and simple case mappings as short strings,
+  decoded at first use (27 KB of source, about 2 ms and 1 MB). `scripts/unicode.lua` writes
+  them from the files pinned in `scripts/pins.sh`, by hand; no build step needs those. Only
+  regex.lua uses it: names, `NOCASE`, `LIKE`, `upper()` and `lower()` are ASCII, as SQLite's.
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),
@@ -1420,6 +1431,7 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
+  regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)
   jsonpath.lua, decimal.lua     SQL/JSON's path language; its exact decimals (0.13.0)
@@ -1455,7 +1467,7 @@ bench/                busted benchmarks; helpers.lua (measure); report.lua; outp
 scripts/              pins.sh (every pinned version and checksum); bootstrap.sh (make
                       deps); tools.lua, lint.lua, test.lua, bench.lua, golden.lua,
                       example.lua, slt.lua, md5.lua, test_wine.lua, standard_report.lua,
-                      sqlfeatures.lua
+                      sqlfeatures.lua, unicode.lua
                       (run by deps' LuaJIT)
 deps/                 git-ignored: lua/{5.1,5.4,jit}, rocks/<rt>, tools/, cache/, bench/,
                       sqlite/, postgres/, slt/, test/, example/, lua/jit-win/, wine/

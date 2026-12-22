@@ -53,7 +53,8 @@ describe("jsonpath", function()
       ['"a'] = "unterminated string at the end of a JSON path",
       ["$ ? (@.a)"] = 'syntax error at or near ")" of a JSON path',
       ["$.**"] = 'syntax error at or near "*" of a JSON path',
-      ['$ ? (@ like_regex "a")'] = "like_regex in a JSON path is not supported",
+      ["$ ? (@ like_regex $a)"] = 'syntax error at or near "$a)" of a JSON path',
+      ['$ ? (@ like_regex "a(")'] = "invalid regular expression: a ( without its )",
     }) do
       local ok, e = pcall(P.parse, path)
       assert.is_false(ok)

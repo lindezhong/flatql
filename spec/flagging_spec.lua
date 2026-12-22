@@ -79,6 +79,8 @@ describe("flagging", function()
       { "SELECT a FROM t WHERE b GLOB 'x*'", { "GLOB" } },
       { "SELECT 1", { "SELECT without FROM" } },
       { "SELECT u.j.a, u.j[0], u.j.b[1].integer() FROM (VALUES (JSON('[1]'))) AS u (j)", {} },
+      { "SELECT b FROM t WHERE b LIKE_REGEX 'x' FLAG 'i' AND b NOT LIKE_REGEX 'y'", {} },
+      { "SELECT SUBSTRING(b SIMILAR 'x#\"y#\"' ESCAPE '#') FROM t", {} },
       { "SELECT u.a [1] FROM (VALUES (1)) AS u (a)", { "[quoted] names" } },
       { "SELECT `a`, [b] FROM t", { "`quoted` names", "[quoted] names" } },
       { 'SELECT a FROM t WHERE b = "x"', { 'a "double-quoted" string' } },

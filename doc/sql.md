@@ -1202,7 +1202,8 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN [SYMMETRIC | ASYMMETRIC]`,
 `[NOT] IN (list | SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`,
 `[NOT] LIKE ... [ESCAPE c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ... [ESCAPE c]`
-([below](#string-forms-and-similar-to)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`, `AND`, `OR`,
+([below](#string-forms-and-similar-to)), `[NOT] LIKE_REGEX ... [FLAG f]`
+([regular expressions](#regular-expressions)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`, `AND`, `OR`,
 `COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), calls of the
@@ -1617,6 +1618,44 @@ SELECT substring(code SIMILAR '%-#"[0-9]+#"%' ESCAPE '#') FROM parts;
   between two escaped double quotes, `'%#"[0-9]+#"%'` with `ESCAPE '#'`. The whole of `s` must
   match, else it is `NULL`; the part before is as short, then the middle as long as it can be.
   Without the quotes it is all of `s`, with one the rest of it (PostgreSQL's).
+
+### Regular expressions
+
+```sql
+SELECT code FROM parts WHERE code LIKE_REGEX '^(AB|CD)-\d+$' FLAG 'i';
+```
+
+`x [NOT] LIKE_REGEX pattern [FLAG flags]` is true when the pattern matches a part of `x` (1 / 0,
+as `LIKE`; `NULL` when one of the three is). The pattern is any text, a column too. The same
+patterns are in a [JSON path's](functions.md#the-path-language) `like_regex`. They are the
+standard's, which are [XQuery's](https://www.w3.org/TR/xpath-functions-31/#regex-syntax):
+
+| | |
+|---|---|
+| `.` | any character but a newline |
+| `a\|b`, `(...)`, `(?:...)` | one or the other (the first that matches), a group, one that is not counted |
+| `*` `+` `?` `{n}` `{n,}` `{n,m}` | how often: as much as possible; with a `?` after it as little |
+| `^`, `$` | the text's beginning and end |
+| `[a-z_]`, `[^a-z]`, `[a-z-[aeiou]]` | one of these, none of these, these without those |
+| `\d`, `\s`, `\w` | a decimal digit, white space, a character that is not punctuation, a separator or a control; `\D`, `\S`, `\W` the others |
+| `\i`, `\c` | what an XML name begins with, what is in one; `\I`, `\C` |
+| `\p{Lu}`, `\p{IsGreek}` | a Unicode category (`L`, `Lu`, `Nd`, ...) or block; `\P{...}` the others |
+| `\n`, `\r`, `\t`; `\.`, `\(` ... | a newline, return, tab; the character itself, of `\ \| . ? * + ( ) { } $ - [ ] ^` |
+| `\1` | the text of the group 1 again |
+
+The flags, in any order: `i` letters in either case; `s` `.` matches newlines too; `m` `^` and
+`$` at every line; `x` white space in the pattern (outside brackets) is not part of it; `q` the
+pattern is plain text.
+
+- Characters are Unicode's (17.0), also for `i`, whatever the collation is; `LIKE`, `upper()`
+  and `lower()` know the case of ASCII letters only.
+- Newlines are `\n`, `\r`, `\r\n` (one for `.` and `\s`), U+0085, U+2028 and U+2029.
+- PostgreSQL's (`~`, and its `like_regex`) differ: there `_` is in `\w` and `+` is not; there
+  are `\b`, `(?=...)` and `[[:alpha:]]`, errors here, no `[a-z-[aeiou]]`, `\p{...}` or flag `x`;
+  the longest alternative matches.
+- Time grows with the text's length times the pattern's, whatever the pattern; only one with a
+  back-reference may take more, and stops with an error after 5 million steps.
+- `REGEXP` is SQLite's operator for a function an application gives it: `no such function`.
 
 ### ANY, SOME and ALL
 

@@ -9,7 +9,8 @@
 --   key (v)   anykey   anyarray   index (list of { from, to? })   filter (a)
 --   method (v: its name, args)
 --   + - * / %   (a, b)   neg pos (a)
---   and or not exists unknown   == <> < <= > >= starts (a, b)   predicates: pred = true
+--   and or not exists unknown   == <> < <= > >= starts (a, b)   regex (a, re)
+--                                                               predicates: pred = true
 -- PostgreSQL's .** and string methods (.lower(), ...) are not the standard's: not here.
 local E = require("flatql.error")
 local D = require("flatql.decimal")
@@ -17,6 +18,7 @@ local U8 = require("flatql.utf8util")
 local jsonvalue = require("flatql.jsonvalue")
 local DT = require("flatql.datetime")
 local template = require("flatql.template")
+local regex = require("flatql.regex")
 
 local byte, sub, find = string.byte, string.sub, string.find
 
@@ -462,7 +464,20 @@ local function parse(text)
       end
       return { op = "starts", a = a, b = { op = s.type, v = s.value }, pred = true }
     elseif is_word("like_regex") then
-      E.raise("UNSUPPORTED", "like_regex in a JSON path is not supported") -- T837
+      -- a like_regex "pattern" [flag "flags"]: the standard's regular expressions (regex.lua)
+      want(a, false)
+      k = k + 1
+      local function str()
+        local s = toks[k]
+        if s.type ~= "str" then
+          syntax()
+        end
+        k = k + 1
+        return s.value
+      end
+      local pattern = str()
+      local flags = accept_word("flag") and str() or ""
+      return { op = "regex", a = a, re = regex.compile(pattern, flags), pred = true }
     end
     return a
   end
@@ -627,6 +642,13 @@ local function compare(op, a, b)
   return TEST[op](jsonvalue.compare(a, b))
 end
 
+local function matches(re, a)
+  if a.t ~= "s" then
+    return UNKNOWN
+  end
+  return regex.test(re, a.v)
+end
+
 local function starts(_, a, b)
   if a.t ~= "s" or b.t ~= "s" then
     return UNKNOWN
@@ -672,13 +694,20 @@ function predicate(cx, e, v)
     end
     return res == OK
   end
-  -- A comparison or starts with (executePredicate): true for some pair of the two sides'
-  -- items; unknown when a pair is, in strict mode even if another is true.
+  -- A comparison, starts with or like_regex (executePredicate): true for some pair of the
+  -- two sides' items; unknown when a pair is, in strict mode even if another is true.
   local as, bs = { n = 0 }, { n = 0 }
-  if quiet(cx, e.a, v, true, as) == ERR or quiet(cx, e.b, v, op ~= "starts", bs) == ERR then
+  if quiet(cx, e.a, v, true, as) == ERR then
     return UNKNOWN
   end
-  local test = op == "starts" and starts or compare
+  local test = compare ---@type function
+  if op == "regex" then
+    test, op, bs = matches, e.re, { n = 1 }
+  elseif quiet(cx, e.b, v, op ~= "starts", bs) == ERR then
+    return UNKNOWN
+  elseif op == "starts" then
+    test = starts
+  end
   local yes, unknown = false, false
   for i = 1, as.n do
     for j = 1, bs.n do

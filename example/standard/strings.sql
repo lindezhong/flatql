@@ -50,3 +50,11 @@ FROM (VALUES ('25:10'), ('7:05'), ('late')) AS v (t);
 -- 25:10 | 10
 -- 7:05  | 05
 -- late  | NULL
+
+-- LIKE_REGEX: a regular expression that matches a part of the text; the flag i: either case.
+SELECT code, code LIKE_REGEX '^ab-\d+' FLAG 'i' AS ours, code LIKE_REGEX '\p{Lu}$' AS capital
+FROM (VALUES ('AB-12'), ('ab-7X'), ('xab-1')) AS v (code);
+-- code  | ours | capital
+-- AB-12 | 1    | 0
+-- ab-7X | 1    | 1
+-- xab-1 | 0    | 0

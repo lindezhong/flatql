@@ -328,13 +328,13 @@ F821	Local table references	no	no module-local tables
 F831	Full cursor update	partial	no updatable scrollable cursors (F832)
 F832	Updatable scrollable cursors	no	DECLARE SCROLL CURSOR ... FOR UPDATE is refused (as in PostgreSQL)
 F833	Updatable ordered cursors	yes	
-F841	LIKE_REGEX predicate	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F841	LIKE_REGEX predicate	yes	
 F842	OCCURRENCES_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F843	POSITION_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F844	SUBSTRING_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F845	TRANSLATE_REGEX function	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
 F846	Octet support in regular expression operators	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
-F847	Non-constant regular expressions	no	no regular expressions (LIKE_REGEX, the *_REGEX functions)
+F847	Non-constant regular expressions	yes	
 F850	Top-level ORDER BY in query expression	yes	
 F851	ORDER BY in subqueries	yes	
 F852	Top-level ORDER BY in views	yes	
@@ -568,7 +568,7 @@ T833	SQL/JSON path language: multiple subscripts	yes
 T834	SQL/JSON path language: wildcard member accessor	yes	
 T835	SQL/JSON path language: filter expressions	yes	
 T836	SQL/JSON path language: starts with predicate	yes	
-T837	SQL/JSON path language: regex_like predicate	no	no like_regex in a path (no regular expressions)
+T837	SQL/JSON path language: regex_like predicate	yes	
 T838	JSON_TABLE: PLAN DEFAULT clause	yes	
 T839	Formatted cast of datetimes to/from character strings	yes	
 T840	Hex integer literals in SQL/JSON path language	yes	

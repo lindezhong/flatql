@@ -563,9 +563,9 @@ near "format": syntax error
 
 onlyif flatql
 statement error
-select json_exists('1', '$ ? (@ like_regex "a")')
+select json_exists('1', '$ ? (@ like_regex)')
 ----
-like_regex in a JSON path is not supported
+syntax error at or near ")" of a JSON path
 
 # columns of these names
 onlyif flatql
