@@ -2753,6 +2753,11 @@ function M.parse(sql, file)
   end
 
   local function column_def(s)
+    -- PERIOD FOR p (s, e), PERIOD FOR SYSTEM_TIME (s, e) (the standard's <table period
+    -- definition>, T180, T181), which would read as a column named period.
+    if is_word("PERIOD") and is_word("FOR", 1) then
+      unsupported(peek(), "PERIOD FOR")
+    end
     local c = { notnull = false, unique = false, autoincrement = false }
     local nt
     c.name, c.quoted, nt = name(true)

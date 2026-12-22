@@ -2481,6 +2481,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
+So are the standard's period definitions (`PERIOD FOR p (s, e)`, `PERIOD FOR SYSTEM_TIME`)
+in `CREATE TABLE` and `ALTER TABLE ... ADD`; a column may be named `period`.
 `WITHIN GROUP` is taken by the [percentile
 aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
 aggregate`).
