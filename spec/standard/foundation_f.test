@@ -1178,26 +1178,38 @@ select a, b from t
 5,NULL
 
 feature F231
-# no privilege tables
-xfail flatql
-query
-select count(*) from information_schema.table_privileges where grantee = 'no_such'
-----
-0
+statement ok
+create table t (a integer, b integer)
 
-# no privilege tables
-xfail flatql
-query
-select count(*) from information_schema.column_privileges where grantee = 'no_such'
-----
-0
+statement ok
+create domain d as integer
 
-# no privilege tables
-xfail flatql
 query
-select count(*) from information_schema.usage_privileges where grantee = 'no_such'
+select grantor = current_user, grantee = current_user, privilege_type, is_grantable, with_hierarchy from information_schema.table_privileges where table_schema = current_schema and table_name = 't' and privilege_type <> 'TRUNCATE' order by privilege_type
 ----
-0
+TRUE,TRUE,'DELETE','YES','NO'
+TRUE,TRUE,'INSERT','YES','NO'
+TRUE,TRUE,'REFERENCES','YES','NO'
+TRUE,TRUE,'SELECT','YES','YES'
+TRUE,TRUE,'TRIGGER','YES','NO'
+TRUE,TRUE,'UPDATE','YES','NO'
+
+query
+select column_name, privilege_type, is_grantable from information_schema.column_privileges where table_schema = current_schema and table_name = 't' and grantee = current_user order by column_name, privilege_type
+----
+'a','INSERT','YES'
+'a','REFERENCES','YES'
+'a','SELECT','YES'
+'a','UPDATE','YES'
+'b','INSERT','YES'
+'b','REFERENCES','YES'
+'b','SELECT','YES'
+'b','UPDATE','YES'
+
+query
+select object_name, object_type, privilege_type, is_grantable from information_schema.usage_privileges where object_schema = current_schema and object_name = 'd' and grantee = current_user
+----
+'d','DOMAIN','USAGE','YES'
 
 feature F251
 statement ok
@@ -1639,24 +1651,64 @@ select current_user is not null, session_user is not null, current_user = sessio
 TRUE,TRUE,TRUE
 
 feature F341
-# no usage tables
-xfail flatql
-query
-select count(*) from information_schema.view_table_usage where table_name = 'no_such'
-----
-0
+statement ok
+create table t (a integer primary key, b integer, c integer)
 
-# no usage tables
-xfail flatql
-query
-select count(*) from information_schema.view_column_usage where table_name = 'no_such'
-----
-0
+statement ok
+create table u (x integer references t, y integer)
+
+statement ok
+create function f (i integer) returns integer language sql return i
+
+statement ok
+create function g (i integer) returns bigint language sql begin atomic select max(f(b)) from t where a > i; end
+
+statement ok
+create view v as select a, f(b) as fb from t where c > 0
+
+# a view's own tables, not those of the views it reads
+statement ok
+create view w as select v.a, u.y from v join u on u.x = v.a
 
 query
-select count(*) from information_schema.constraint_table_usage where table_name = 'no_such'
+select view_name, table_name from information_schema.view_table_usage where view_schema = current_schema order by view_name, table_name
 ----
-0
+'v','t'
+'w','u'
+'w','v'
+
+query
+select view_name, table_name, column_name from information_schema.view_column_usage where view_schema = current_schema order by view_name, table_name, column_name
+----
+'v','t','a'
+'v','t','b'
+'v','t','c'
+'w','u','x'
+'w','u','y'
+'w','v','a'
+
+query
+select u.table_name, r.routine_name from information_schema.view_routine_usage u join information_schema.routines r on r.specific_name = u.specific_name where u.table_schema = current_schema
+----
+'v','f'
+
+query
+select routine_name, table_name, column_name from information_schema.routine_column_usage where table_schema = current_schema order by column_name
+----
+'g','t','a'
+'g','t','b'
+
+query
+select table_name, column_name, constraint_name from information_schema.constraint_column_usage where table_schema = current_schema and constraint_name not like '%not_null' order by constraint_name
+----
+'t','a','t_pkey'
+'t','a','u_x_fkey'
+
+query
+select table_name, constraint_name from information_schema.constraint_table_usage where table_schema = current_schema order by constraint_name
+----
+'t','t_pkey'
+'t','u_x_fkey'
 
 feature F381
 statement ok

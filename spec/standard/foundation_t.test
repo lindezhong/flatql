@@ -1066,8 +1066,6 @@ xfail flatql
 statement ok
 revoke admin option for r_t332 from r_t332b granted by current_user restrict
 
-# no roles
-xfail flatql
 query
 select count(*) from information_schema.enabled_roles where role_name = 'no_such'
 ----

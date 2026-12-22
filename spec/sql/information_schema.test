@@ -485,3 +485,163 @@ select data_type, datetime_precision from information_schema.columns where colum
 ----
 'timestamp with time zone',2
 'timestamp with time zone',2
+
+# What views and routines use
+onlyif flatql
+statement ok
+create database s
+
+onlyif flatql
+statement ok
+use s
+
+onlyif flatql
+statement ok
+create table j1 (k int, p int)
+
+onlyif flatql
+statement ok
+create table j2 (k int, q int, g int as (q + k) stored)
+
+onlyif flatql
+statement ok
+create sequence sq
+
+onlyif flatql
+statement ok
+create function f (i int) returns int return i
+
+onlyif flatql
+statement ok
+create view v1 as with w as (select p from j1) select w.p from w union select q from j2 where k in (select k from j1)
+
+onlyif flatql
+statement ok
+create view v2 as select q from j1 join j2 using (k)
+
+onlyif flatql
+statement ok
+create view v3 as select q from j1 natural join j2
+
+onlyif flatql
+statement ok
+create view v4 as select * from v2 where f(q) > (select max(z.p) from j1 z)
+
+onlyif flatql
+query
+select view_name, table_name, column_name from information_schema.view_column_usage where view_schema = 's'
+----
+'v1','j1','k'
+'v1','j1','p'
+'v1','j2','k'
+'v1','j2','q'
+'v2','j1','k'
+'v2','j2','k'
+'v2','j2','q'
+'v3','j1','k'
+'v3','j2','k'
+'v3','j2','q'
+'v4','v2','q'
+'v4','j1','p'
+
+onlyif flatql
+statement ok
+create procedure pr (i int) begin atomic insert into j1 (k) select q from j2 where g = i; update j1 set p = f(k) where p is null; delete from j2 where q = 3; select next value for sq; end
+
+onlyif flatql
+statement ok
+create function h (i int) returns int return f(i) + (select max(k) from j1)
+
+onlyif flatql
+statement ok
+create table c (a int check (f(a) > 0))
+
+# in another database now: a body's names are of its own
+onlyif flatql
+statement ok
+use main
+
+onlyif flatql
+query
+select specific_name, table_schema, table_name, column_name from information_schema.routine_column_usage where routine_schema = 's'
+----
+'pr','s','j1','k'
+'pr','s','j1','p'
+'pr','s','j2','q'
+'pr','s','j2','g'
+'h','s','j1','k'
+
+onlyif flatql
+query
+select specific_name, table_name from information_schema.routine_table_usage where routine_schema = 's'
+----
+'pr','j1'
+'pr','j2'
+'h','j1'
+
+onlyif flatql
+query
+select specific_name, routine_name from information_schema.routine_routine_usage
+----
+'pr','f'
+'h','f'
+
+onlyif flatql
+query
+select specific_name, sequence_schema, sequence_name from information_schema.routine_sequence_usage
+----
+'pr','s','sq'
+
+onlyif flatql
+query
+select table_name, specific_name from information_schema.view_routine_usage
+----
+'v4','f'
+
+onlyif flatql
+query
+select table_name, column_name, dependent_column from information_schema.column_column_usage
+----
+'j2','k','g'
+'j2','q','g'
+
+onlyif flatql
+query
+select constraint_name, specific_name from information_schema.check_constraint_routine_usage
+----
+'c_a_check','f'
+
+# Privileges: the one user's
+onlyif flatql
+query
+select table_schema, table_name, privilege_type from information_schema.table_privileges where table_name in ('c', 'views')
+----
+'s','c','SELECT'
+'s','c','INSERT'
+'s','c','UPDATE'
+'s','c','DELETE'
+'s','c','REFERENCES'
+'s','c','TRIGGER'
+'information_schema','views','SELECT'
+
+onlyif flatql
+query
+select object_schema, object_name, object_type from information_schema.usage_privileges
+----
+'other','dd','DOMAIN'
+'main','sq_id_seq','SEQUENCE'
+'s','sq','SEQUENCE'
+
+onlyif flatql
+query
+select grantee, routine_name, privilege_type from information_schema.routine_privileges where routine_schema = 's'
+----
+'flatql','f','EXECUTE'
+'flatql','pr','EXECUTE'
+'flatql','h','EXECUTE'
+
+onlyif flatql
+query
+select (select count(*) from information_schema.applicable_roles), role_name from information_schema.enabled_roles
+----
+0,'flatql'

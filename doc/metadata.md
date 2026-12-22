@@ -327,6 +327,11 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
 | `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (`BEGIN ... END`), `action_timing` and `action_order`, its place among those of the same table, event and time, as they fire (the latest made first); the columns of `UPDATE OF` |
 | `user_defined_types` | empty: flatql has none |
+| `view_table_usage`, `view_column_usage`, `view_routine_usage` | the tables and views a view's query names, their columns it uses, the functions it calls; not what the views it reads use |
+| `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body (not of its `MERGE`s), its names looked up in its own database |
+| `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s call |
+| `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
+| `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |
 
 `created` and `last_altered` are NULL: flatql does not record when.
 
@@ -348,6 +353,7 @@ is dropped, one with a number can get another.
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.
+- `FROM t AS x (a, b)` counts as a use of all of `t`'s columns.
 - `PRAGMA database_list`, `flatql.table_list` and the command line's `.tables` do not list
   this schema. `USE information_schema` takes it.
 - Nothing can be made, written or dropped in it, and `CREATE SCHEMA information_schema`

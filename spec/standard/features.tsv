@@ -220,7 +220,7 @@ F201	CAST function	partial	an invalid cast gives a value, not an exception (CAST
 F202	TRUNCATE TABLE: identity column restart option	yes	
 F221	Explicit defaults	yes	
 F222	INSERT statement: DEFAULT VALUES clause	yes	
-F231	Privilege tables	no	no privilege tables
+F231	Privilege tables	yes	
 F251	Domain support	yes	
 F261	CASE expression	yes	
 F261-01	Simple CASE	yes	
@@ -248,7 +248,7 @@ F312	MERGE statement	yes
 F313	Enhanced MERGE statement	yes	
 F314	MERGE statement with DELETE branch	yes	
 F321	User authorization	yes	
-F341	Usage tables	no	no usage tables
+F341	Usage tables	yes	
 F361	Subprogram support	host	modules
 F381	Extended schema manipulation	yes	
 F382	Alter column data type	yes	

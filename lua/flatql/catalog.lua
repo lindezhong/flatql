@@ -1808,7 +1808,10 @@ function M.fkey_of(row)
   }
 end
 
--- The columns of a table an expression's text names, in the table's order: cids.
+---The columns of a table an expression's text names, in the table's order: cids.
+---@param def table
+---@param sql string
+---@return integer[]
 local function columns_named(def, sql)
   local ok, list = pcall(require("flatql.parser").parse, "SELECT " .. sql)
   local found, out = {}, {}
@@ -1833,6 +1836,8 @@ local function columns_named(def, sql)
   end
   return out
 end
+
+M.columns_named = columns_named
 
 ---A table's constraints, each with a name: its CONSTRAINT name, else one made as
 ---PostgreSQL makes it (ChooseConstraintName, ChooseIndexName: t_pkey, t_b_key, t_c_check,

@@ -113,6 +113,35 @@ local VIEWS = {
     character_set_name collation_catalog collation_schema collation_name
     #numeric_precision #numeric_precision_radix #numeric_scale #datetime_precision
     interval_type #interval_precision source_dtd_identifier ref_dtd_identifier]],
+  view_table_usage = [[view_catalog view_schema view_name table_catalog table_schema
+    table_name]],
+  view_column_usage = [[view_catalog view_schema view_name table_catalog table_schema
+    table_name column_name]],
+  view_routine_usage = [[table_catalog table_schema table_name specific_catalog
+    specific_schema specific_name]],
+  routine_table_usage = [[specific_catalog specific_schema specific_name routine_catalog
+    routine_schema routine_name table_catalog table_schema table_name]],
+  routine_column_usage = [[specific_catalog specific_schema specific_name routine_catalog
+    routine_schema routine_name table_catalog table_schema table_name column_name]],
+  routine_routine_usage = [[specific_catalog specific_schema specific_name routine_catalog
+    routine_schema routine_name]],
+  routine_sequence_usage = [[specific_catalog specific_schema specific_name
+    routine_catalog routine_schema routine_name sequence_catalog sequence_schema
+    sequence_name]],
+  column_column_usage = [[table_catalog table_schema table_name column_name
+    dependent_column]],
+  check_constraint_routine_usage = [[constraint_catalog constraint_schema constraint_name
+    specific_catalog specific_schema specific_name]],
+  table_privileges = [[grantor grantee table_catalog table_schema table_name
+    privilege_type is_grantable with_hierarchy]],
+  column_privileges = [[grantor grantee table_catalog table_schema table_name column_name
+    privilege_type is_grantable]],
+  usage_privileges = [[grantor grantee object_catalog object_schema object_name
+    object_type privilege_type is_grantable]],
+  routine_privileges = [[grantor grantee specific_catalog specific_schema specific_name
+    routine_catalog routine_schema routine_name privilege_type is_grantable]],
+  enabled_roles = "role_name",
+  applicable_roles = "grantee role_name is_grantable",
 }
 
 M.NAMES = {}
@@ -906,6 +935,403 @@ end
 
 -- flatql has no types of the user's but domains, which are not among these.
 function ROWS.user_defined_types() end
+
+-- What a query or a routine's statements use ----------------------------------------------
+
+-- The tables of a parsed tree, once each: before it is planned, as the planner leaves its
+-- own in it (another view's query among them).
+local function nodes_of(tree)
+  local out, seen = {}, {}
+  local function walk(node)
+    if seen[node] then
+      return
+    end
+    seen[node], out[#out + 1] = true, node
+    for _, v in pairs(node) do
+      if type(v) == "table" and getmetatable(v) == nil then
+        walk(v)
+      end
+    end
+  end
+  walk(tree)
+  return out
+end
+
+-- The tables, and their columns, plan(session) reads or writes by name, noted as ALTER
+-- TABLE ... RENAME notes them (session.renaming); not those the views it reads use. FROM
+-- t AS x (a, b) is planned as a query of all t's columns: it uses them all. In the order
+-- met: { schema, def, columns (its own), used = { [cid] = true } }.
+local function uses(cx, plan)
+  local session = { dbs = cx.dbs, realm = cx.dbs.realm }
+  local out, by_table, by_item, by_def = {}, {}, {}, {}
+  local function inner()
+    return session.views_busy and next(session.views_busy) ~= nil -- in a view it reads
+  end
+  local function entry(scope)
+    return by_item[scope.from or false] or by_def[scope.def]
+  end
+  session.renaming = {
+    table = function(f, _, tdef)
+      if inner() then
+        return
+      end
+      local ok, sc, def = pcall(cx.dbs.find, cx.dbs, f.schema, f.name)
+      if not ok then
+        return
+      end
+      local key = sc .. "\0" .. lower(def.name)
+      local e = by_table[key]
+      if not e then
+        e = { schema = sc, def = def, used = {} }
+        e.columns = columns_of(cx, { schema = sc, def = def })
+        by_table[key], out[#out + 1] = e, e
+      end
+      by_item[f], by_def[tdef] = e, e
+    end,
+    column = function(_, scope, cid)
+      local e = not inner() and not scope.trigger and entry(scope)
+      if e then
+        e.used[cid] = true
+      end
+    end,
+    star = function(_, scope)
+      local e = not inner() and entry(scope)
+      if e then
+        for cid in ipairs(e.columns) do
+          e.used[cid] = true
+        end
+      end
+    end,
+  }
+  session.no_scan = true
+  pcall(plan, session) -- a query that fails now: what it named before it did
+  return out
+end
+
+-- The columns JOIN ... USING names, of the tables that have them, and those NATURAL JOIN
+-- joins by: of two tables or more.
+local function using_columns(nodes, list)
+  local names, natural = {}, false
+  for _, node in ipairs(nodes) do
+    natural = natural or node.natural == true
+    for _, n in ipairs(type(node.using) == "table" and node.using or {}) do
+      if type(n) == "string" then
+        names[lower(n)] = true
+      end
+    end
+  end
+  local had = {}
+  for _, e in ipairs(natural and list or {}) do
+    for _, c in ipairs(e.columns) do
+      local l = lower(c.name)
+      names[l], had[l] = names[l] or had[l], true
+    end
+  end
+  for _, e in ipairs(next(names) and list or {}) do
+    for cid, c in ipairs(e.columns) do
+      e.used[cid] = e.used[cid] or names[lower(c.name)]
+    end
+  end
+  return list
+end
+
+-- The routines a tree (nodes_of) calls (home: the database its names are of), once each:
+-- routine_of's columns of them.
+local function calls(cx, nodes, home)
+  local out, had = {}, {}
+  for _, node in ipairs(nodes) do
+    if node.kind == "call" and type(node.name) == "string" then
+      local r = require("flatql.routine").find(cx.session, node.name, node.home or home)
+      if r and not had[r.row] then
+        had[r.row] = true
+        out[#out + 1] = (routine_of(r.schema, r.row))
+      end
+    end
+  end
+  return out
+end
+
+local function merged(a, b)
+  local r = {}
+  for k, v in pairs(a) do
+    r[k] = v
+  end
+  for k, v in pairs(b) do
+    r[k] = v
+  end
+  return r
+end
+
+-- fn(r, nodes, schema, list) for each view: what names it (as prefix_*), its query's
+-- nodes, its database and what it uses.
+local function each_view(cx, prefix, fn)
+  local planner = require("flatql.planner")
+  for _, rel in ipairs(relations(cx)) do
+    if rel.def.view then
+      local tree = require("flatql.parser").parse(rel.def.sql)[1].select -- its own copy
+      if rel.schema ~= "temp" then
+        planner.fix_schema(tree, rel.schema)
+      end
+      local nodes = nodes_of(tree)
+      local list = uses(cx, function(session)
+        planner.select(session, tree, function()
+          return NULL
+        end)
+      end)
+      fn({
+        [prefix .. "_catalog"] = OWNER,
+        [prefix .. "_schema"] = rel.schema,
+        [prefix .. "_name"] = rel.def.name,
+      }, nodes, rel.schema, using_columns(nodes, list))
+    end
+  end
+end
+
+-- fn(r, nodes, schema, list) for each routine: routine_of's columns, its body's nodes, its
+-- database and what its statements use, planned one by one (a MERGE's and a CALL's are
+-- not told).
+local function each_routine(cx, fn)
+  local planner = require("flatql.planner")
+  each_row(cx, "routines", function(schema, row)
+    local r = routine_of(schema, row)
+    local s = require("flatql.parser").parse(tostring(row[9]))[1] -- its own copy
+    if schema ~= "temp" then
+      planner.fix_schema(s.body, schema)
+    end
+    local names = {}
+    for k, p in ipairs(s.params) do
+      if p.name then
+        names[lower(p.name)] = k
+      end
+    end
+    local value = {
+      f = function()
+        return NULL
+      end,
+    }
+    local scope = {
+      names = names,
+      fname = lower(row[2]),
+      ref = function()
+        return value
+      end,
+    }
+    local nodes = nodes_of(s.body)
+    local list = uses(cx, function(session)
+      session.routine_body = scope
+      for _, st in ipairs(s.body) do
+        if st.kind == "return" then
+          st = { kind = "select", columns = { { expr = st.expr } } }
+        end
+        pcall(
+          require("flatql.alter").check_trigger,
+          session,
+          { name = "", columns = {}, by_name = {} },
+          { body = { st } }
+        )
+      end
+    end)
+    fn(r, nodes, schema, using_columns(nodes, list))
+  end)
+end
+
+local function table_usage(each)
+  return function(cx, emit)
+    each(cx, function(r, _, _, list)
+      for _, e in ipairs(list) do
+        r.table_catalog, r.table_schema, r.table_name = OWNER, e.schema, e.def.name
+        emit(r)
+      end
+    end)
+  end
+end
+
+local function column_usage(each)
+  return function(cx, emit)
+    each(cx, function(r, _, _, list)
+      for _, e in ipairs(list) do
+        r.table_catalog, r.table_schema, r.table_name = OWNER, e.schema, e.def.name
+        for cid, c in ipairs(e.columns) do
+          if e.used[cid] then
+            r.column_name = c.name
+            emit(r)
+          end
+        end
+      end
+    end)
+  end
+end
+
+local function views_as_view(cx, fn)
+  each_view(cx, "view", fn)
+end
+
+ROWS.view_table_usage = table_usage(views_as_view)
+ROWS.view_column_usage = column_usage(views_as_view)
+ROWS.routine_table_usage = table_usage(each_routine)
+ROWS.routine_column_usage = column_usage(each_routine)
+
+local SPECIFIC = { "specific_catalog", "specific_schema", "specific_name" }
+
+function ROWS.view_routine_usage(cx, emit)
+  each_view(cx, "table", function(r, nodes, schema)
+    for _, f in ipairs(calls(cx, nodes, schema)) do
+      emit(merged(f, r))
+    end
+  end)
+end
+
+-- (specific_* the routine that calls, routine_* the one called)
+function ROWS.routine_routine_usage(cx, emit)
+  each_routine(cx, function(r, nodes, schema)
+    for _, f in ipairs(calls(cx, nodes, schema)) do
+      for _, k in ipairs(SPECIFIC) do
+        f[k] = r[k]
+      end
+      emit(f)
+    end
+  end)
+end
+
+local SEQUENCE_CALLS = { nextval = true, currval = true, setval = true }
+
+-- The sequences NEXT VALUE FOR, nextval() and the like name in a string.
+function ROWS.routine_sequence_usage(cx, emit)
+  each_routine(cx, function(r, nodes, schema)
+    local had = {}
+    for _, node in ipairs(nodes) do
+      local arg = node.kind == "call" and node.args and node.args[1]
+      local text = arg and SEQUENCE_CALLS[lower(tostring(node.name))] and arg.value
+      local db, name = nil, nil
+      if type(text) == "string" then
+        db, name = text:match('^"?([^".]+)"?%.?"?([^".]*)"?$')
+        if name == "" then
+          db, name = nil, db
+        end
+      end
+      for _, sc in ipairs(name and (db and { db } or { "temp", schema }) or {}) do
+        each_row(cx, "sequences", function(qschema, row)
+          if qschema == lower(sc) and lower(row[2]) == lower(name) and not had[row] then
+            had[row] = true
+            emit(merged(r, {
+              sequence_catalog = OWNER,
+              sequence_schema = qschema,
+              sequence_name = row[2],
+            }))
+          end
+        end)
+      end
+    end
+  end)
+end
+
+-- column_name: a column a generated column (dependent_column) is made of.
+function ROWS.column_column_usage(cx, emit)
+  for _, rel in ipairs(relations(cx)) do
+    for _, c in ipairs(rel.view and {} or rel.def.columns) do
+      for _, cid in ipairs(c.generated and catalog.columns_named(rel.def, c.generated.sql) or {}) do
+        emit({
+          table_catalog = OWNER,
+          table_schema = rel.schema,
+          table_name = rel.def.name,
+          column_name = rel.def.columns[cid].name,
+          dependent_column = c.name,
+        })
+      end
+    end
+  end
+end
+
+function ROWS.check_constraint_routine_usage(cx, emit)
+  local function add(r, sql, schema)
+    local ok, list = pcall(require("flatql.parser").parse, "SELECT " .. sql)
+    for _, f in ipairs(ok and calls(cx, nodes_of(list[1]), schema) or {}) do
+      emit(merged(f, r))
+    end
+  end
+  each_constraint(cx, function(rel, c, r)
+    if c.kind == "c" then
+      add(r, c.check.sql, rel.schema)
+    end
+  end)
+  each_row(cx, "domain_constraints", function(schema, row)
+    if row[4] ~= "n" then
+      add({
+        constraint_catalog = OWNER,
+        constraint_schema = schema,
+        constraint_name = row[3],
+      }, tostring(row[5]), schema)
+    end
+  end)
+end
+
+-- Privileges ----------------------------------------------------------------------------
+
+-- The one user owns everything and has every privilege of it (no GRANT, no roles), but
+-- only reads the built-in databases.
+local function granted(r, privilege)
+  r.grantor, r.grantee, r.privilege_type, r.is_grantable = OWNER, OWNER, privilege, "YES"
+  return r
+end
+
+function ROWS.table_privileges(cx, emit)
+  local ALL = { "SELECT", "INSERT", "UPDATE", "DELETE", "REFERENCES", "TRIGGER" }
+  for _, rel in ipairs(relations(cx)) do
+    for _, p in ipairs(rel.system and { "SELECT" } or ALL) do
+      emit(granted({
+        table_catalog = OWNER,
+        table_schema = rel.schema,
+        table_name = rel.def.name,
+        with_hierarchy = yes(p == "SELECT"),
+      }, p))
+    end
+  end
+end
+
+function ROWS.column_privileges(cx, emit)
+  local ALL = { "SELECT", "INSERT", "UPDATE", "REFERENCES" }
+  for _, rel in ipairs(relations(cx)) do
+    for _, c in ipairs(columns_of(cx, rel)) do
+      for _, p in ipairs(rel.system and { "SELECT" } or ALL) do
+        emit(granted({
+          table_catalog = OWNER,
+          table_schema = rel.schema,
+          table_name = rel.def.name,
+          column_name = c.name,
+        }, p))
+      end
+    end
+  end
+end
+
+function ROWS.usage_privileges(cx, emit)
+  for _, kind in ipairs({ { "domains", "DOMAIN" }, { "sequences", "SEQUENCE" } }) do
+    each_row(cx, kind[1], function(schema, row)
+      if kind[1] == "sequences" and row[require("flatql.sequence").C.identity] == true then
+        return -- an identity column's, as in SEQUENCES
+      end
+      emit(granted({
+        object_catalog = OWNER,
+        object_schema = schema,
+        object_name = row[2],
+        object_type = kind[2],
+      }, "USAGE"))
+    end)
+  end
+end
+
+function ROWS.routine_privileges(cx, emit)
+  each_row(cx, "routines", function(schema, row)
+    emit(granted((routine_of(schema, row)), "EXECUTE"))
+  end)
+end
+
+-- The user is the one role there is; none is granted to it.
+function ROWS.enabled_roles(_, emit)
+  emit({ role_name = OWNER })
+end
+
+function ROWS.applicable_roles() end
 
 ---The rows of a view now. While they are made, a user's view that reads this schema (or
 ---flatql.table_list) is planned, not run: it finds no rows.
