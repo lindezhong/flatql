@@ -372,3 +372,115 @@ statement error
 drop schema se
 ----
 schema "se" does not exist
+
+# A routine's body names the tables and routines of its own database, as a view's query does,
+# whichever is current; a temp one's, the current's.
+onlyif flatql
+statement ok
+create database ra
+
+onlyif flatql
+statement ok
+create database rb
+
+onlyif flatql
+statement ok
+use rb
+
+onlyif flatql
+statement ok
+create table w (a int)
+
+onlyif flatql
+statement ok
+insert into w values (7)
+
+onlyif flatql
+statement ok
+use ra
+
+onlyif flatql
+statement ok
+create table w (a int)
+
+onlyif flatql
+statement ok
+insert into w values (100)
+
+onlyif flatql
+statement ok
+create function rb.fw () returns int return (select sum(a) from w)
+
+onlyif flatql
+statement ok
+create function rb.fd (n int default (select max(a) from w)) returns int return n + fw()
+
+onlyif flatql
+statement ok
+create view rb.vw as select fw() as x, fd() as y
+
+onlyif flatql
+query
+select * from rb.vw
+----
+7,14
+
+onlyif flatql
+statement ok
+create procedure rb.pw (n int) begin atomic insert into w values (n); end
+
+onlyif flatql
+statement ok
+create procedure rb.pw2 (n int) begin atomic call pw(n); end
+
+onlyif flatql
+statement ok
+call rb.pw2(1)
+
+onlyif flatql
+query
+select (select count(*) from ra.w), (select count(*) from rb.w)
+----
+1,2
+
+onlyif flatql
+statement error
+create function rb.fn () returns int return (select a from ra_only)
+----
+no such table: rb.ra_only
+
+onlyif flatql
+statement ok
+create function temp.ft () returns int return (select sum(a) from w)
+
+onlyif flatql
+query
+select ft()
+----
+100
+
+onlyif flatql
+statement ok
+use rb
+
+onlyif flatql
+query
+select ft(), fw()
+----
+8,8
+
+onlyif flatql
+statement ok
+drop function temp.ft
+
+onlyif flatql
+statement ok
+use main
+
+onlyif flatql
+statement ok
+drop database ra
+
+onlyif flatql
+statement ok
+drop database rb

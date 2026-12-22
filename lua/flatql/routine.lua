@@ -20,15 +20,26 @@ M.MAX_DEPTH = 1000
 -- Names a routine may not take: the built-in functions the planner knows by name.
 local SPECIAL = { iif = true, ["if"] = true, grouping = true, merge_action = true }
 
--- A routine's statement, parsed once per row.
+-- A routine's statement, parsed once per row and database name. Its body (and parameters'
+-- defaults) names the tables and routines of its database, as a view's query does (schema:
+-- the name it is found by); a temp one's, of the current database.
 local parsed = setmetatable({}, { __mode = "k" })
-local function definition(row)
-  local s = parsed[row]
-  if not s then
-    s = require("flatql.parser").parse(row[9])[1]
-    parsed[row] = s
+local function definition(row, schema)
+  local p = parsed[row]
+  if not p or p.schema ~= schema then
+    p = { s = require("flatql.parser").parse(row[9])[1], schema = schema }
+    if schema ~= "temp" then
+      local fix_schema = require("flatql.planner").fix_schema
+      fix_schema(p.s.body, schema)
+      for _, x in ipairs(p.s.params) do
+        if x.default then
+          fix_schema(x.default, schema)
+        end
+      end
+    end
+    parsed[row] = p
   end
-  return s
+  return p.s
 end
 
 local function row_in(d, sc, name)
@@ -276,7 +287,7 @@ function entry_of(session, r)
   if entry then
     return entry
   end
-  local s = definition(row)
+  local s = definition(row, r.schema)
   local nreq = 0
   for k, p in ipairs(s.params) do
     if not p.default then

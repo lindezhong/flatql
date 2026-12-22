@@ -439,6 +439,7 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   database); `session.views_busy` catches a view reading itself, and it sees no CTE of
   the query reading it. `dbs:find` gives a view's definition without a store; writing one
   fails in the executor.
+  A routine's body is put in its database the same way (`routine.definition`; not temp's).
 - A materialized view is a table to everything that reads it (its store, its file, its
   indexes); `def.matview` holds its text and `populated`. Its query is planned as a view's
   (`planner.view_query`) at CREATE and REFRESH only; REFRESH empties the store as TRUNCATE
