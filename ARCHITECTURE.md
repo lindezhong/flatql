@@ -1347,7 +1347,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   each feature on a new database. PostgreSQL is the reference where the standard
   leaves room or where it differs from it; a record it cannot run is
   `skipif postgresql`, its results written by hand after a comment saying why (it takes
-  `SET TRANSACTION` only within a transaction, it has no `CLOB`). Results are written in
+  `SET TRANSACTION` only within a transaction, it has no `CLOB`; much of SQL/XML is written
+  from the standard's public working draft, which `xml.test` names). Results are written in
   one notation for both (`spec/standardtest.lua`): values, not types, are compared (a
   number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error record checks
   that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none, feature E171).
