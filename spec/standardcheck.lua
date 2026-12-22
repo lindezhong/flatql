@@ -4,7 +4,8 @@
 -- hand.
 --
 -- Each record has an expectation. A record runs on flatql and must give what the file says
--- (PostgreSQL's results), unless an `xfail flatql` line marks it, after a comment saying
+-- (PostgreSQL's results; of an error the class of its SQLSTATE, the first two characters: the
+-- rest is often a product's own), unless an `xfail flatql` line marks it, after a comment saying
 -- what flatql lacks: then it must fail (it passing means the feature is done: remove the
 -- line, update the table). The table's status agrees with the marks:
 --
@@ -50,8 +51,16 @@ function M.run(db, r)
     local ok, err = db:exec(r.sql)
     return not ok and tostring(err) or nil
   elseif r.kind == "error" then
-    local ok = db:exec(r.sql)
-    return ok and ("no error, expected SQLSTATE " .. tostring(r.results[1])) or nil
+    local ok, err = db:exec(r.sql)
+    local want = r.results[1] or ""
+    if ok then
+      return "no error, expected SQLSTATE " .. want
+    end
+    local state = assert(err).sqlstate
+    if want ~= "" and state:sub(1, 2) ~= want:sub(1, 2) then
+      return ("SQLSTATE %s, expected %s: %s"):format(state, want, tostring(err))
+    end
+    return nil
   end
   local ok, lines = pcall(function()
     local out = {}

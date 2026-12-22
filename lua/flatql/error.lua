@@ -26,12 +26,21 @@ M.codes = {
 ---@class flatql.Error
 ---@field code string one of M.codes
 ---@field message string
+---@field sqlstate string five characters (sqlstate.lua): the standard's, or PostgreSQL's
 ---@field file string? the file (or "<sql>") the error is about
 ---@field line integer? 1-based
 ---@field col integer? 1-based
 ---@field resolve string? a constraint's conflict algorithm when it is FAIL or ROLLBACK
 local Error = {}
-Error.__index = Error
+
+function Error:__index(k)
+  if k == "sqlstate" then
+    local state = require("flatql.sqlstate").of(self.code, self.message)
+    rawset(self, k, state)
+    return state
+  end
+  return Error[k]
+end
 
 function Error:__tostring()
   local where = ""
@@ -72,6 +81,17 @@ function M.raise(code, fmt, ...)
   error(M.new(code, message), 0)
 end
 
+---Raise an error whose SQLSTATE its code and message do not tell (sqlstate.lua).
+---@param code string
+---@param sqlstate string
+---@param fmt string
+---@param ... any
+function M.raise_state(code, sqlstate, fmt, ...)
+  local e = M.new(code, select("#", ...) > 0 and fmt:format(...) or fmt)
+  e.sqlstate = sqlstate
+  error(e, 0)
+end
+
 ---Raise an error about a place in some text.
 ---@param code string
 ---@param at { file: string?, line: integer?, col: integer? }
@@ -94,7 +114,9 @@ local function finish(ok, ...)
   if ok or M.is((...)) then
     return ok, ...
   end
-  return false, M.new("ERROR", tostring((...)))
+  local e = M.new("ERROR", tostring((...)))
+  e.sqlstate = "XX000" -- PostgreSQL's internal_error
+  return false, e
 end
 
 ---Call f(...) and turn a failure into a flatql.Error: one raised by flatql is kept, any

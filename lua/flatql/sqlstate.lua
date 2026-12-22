@@ -1,0 +1,208 @@
+-- The SQLSTATE of an error (the standard's part 2, clause 24; PostgreSQL's errcodes.txt): five
+-- characters, the first two its class. flatql.Error's field sqlstate asks for it when it is
+-- read (error.lua), so raising an error costs nothing more.
+--
+-- It follows from the error's code (error.lua M.codes), and for the codes that say little from
+-- its message: the first rule whose Lua pattern the message has. The class is the standard's
+-- where it has one; the rest is often PostgreSQL's (its class 42 and 22P02 too). A new message
+-- of a kind that is not here has its code's state.
+local M = {}
+
+-- By code.
+local CODES = {
+  ERROR = "42000", -- syntax error or access rule violation
+  CONSTRAINT = "23000", -- integrity constraint violation
+  MISMATCH = "22018", -- data exception: invalid character value for cast
+  RANGE = "07001", -- dynamic SQL error: the parameters are not the statement's
+  BUSY = "55P03", -- PostgreSQL's lock_not_available
+  BUSY_SNAPSHOT = "40001", -- transaction rollback: serialization failure
+  READONLY = "25006", -- invalid transaction state: read-only SQL-transaction
+  READONLY_RECOVERY = "25006",
+  CANTOPEN = "08001", -- connection exception: unable to establish it
+  IOERR = "58030", -- PostgreSQL's io_error
+  CORRUPT = "XX001", -- PostgreSQL's data_corrupted
+  SYNTAX = "42601", -- PostgreSQL's syntax_error
+  UNSUPPORTED = "0A000", -- feature not supported
+  MISUSE = "HY000", -- the call-level interface's general error
+  TOOBIG = "54000", -- PostgreSQL's program_limit_exceeded
+}
+
+-- By message, for the codes that have several.
+local RULES = {
+  CONSTRAINT = {
+    { "^NOT NULL constraint failed", "23502" },
+    { "does not allow null values$", "23502" },
+    { "^UNIQUE constraint failed", "23505" },
+    { "^FOREIGN KEY constraint failed", "23503" },
+    { "^CHECK constraint failed", "23514" },
+    { "violates check constraint", "23514" },
+    { "violates check option", "44000" }, -- with check option violation
+  },
+  MISMATCH = {
+    { "^value too long for type", "22001" }, -- string data, right truncation
+    { "^cannot convert ", "22P02" },
+    { "^could not coerce ", "22P02" },
+    { "^cannot CAST ", "42846" },
+    { "^datatype mismatch$", "42804" },
+  },
+  ERROR = {
+    -- 22: data exceptions.
+    { "^division by zero$", "22012" },
+    { "^null value not allowed for object key$", "22004" },
+    { "parameter cannot be null$", "22004" },
+    { "^date/time field value out of range", "22008" },
+    { "^interval field value out of range", "22015" },
+    { "^interval out of range", "22008" },
+    { "^dates? .-out of range", "22008" },
+    { "^time .-out of range", "22008" },
+    { "^timestamp out of range", "22008" },
+    { "^cannot subtract infinite dates$", "22008" },
+    { "^time zone displacement out of range", "22009" },
+    { "^time zone .- not recognized$", "22023" },
+    { "^interval time zone ", "22023" },
+    { "is out of range for type ", "22003" }, -- numeric value out of range
+    { "^%a+ out of range$", "22003" },
+    { "^argument of ntile ", "22014" },
+    { "^second argument to nth_value ", "22016" },
+    { "^count must be greater than zero$", "2201G" },
+    { "^lower bound cannot equal upper bound$", "2201G" },
+    { "^lower and upper bounds ", "2201G" },
+    { "^negative substring length ", "22011" },
+    { "^ESCAPE expression must be a single character$", "22019" },
+    { "^invalid escape string$", "22025" },
+    { "more than two escape%-double%-quote separators$", "2200C" },
+    { "^invalid regular expression", "2201B" }, -- SIMILAR TO's; regex.lua says its own
+    { "^invalid replacement string", "2201V" },
+    { "^the pattern of translate_regex", "2201U" },
+    { "^a regular expression with back%-references", "54001" },
+    { " in .-%(%) must be at least ", "22023" },
+    { "^sample percentage must be ", "2202H" },
+    { "^duplicate JSON object key value", "22030" },
+    { "is not recognized: ", "22031" },
+    { "^malformed JSON$", "22032" },
+    { "^JSON .-too deep$", "54000" },
+    { "^a JSON path array subscript is out of bounds$", "22033" },
+    { "^the JSON path .- must give a single item", "22034" },
+    { "^no SQL/JSON item found", "22035" },
+    { "^the JSON path item method .- can only be applied to a numeric value$", "22036" },
+    { "^argument .- of the JSON path item method ", "22036" },
+    { "^the JSON path item method ", "22036" },
+    { "^JSON object does not contain key", "2203A" },
+    { "^the JSON path member accessor ", "2203A" },
+    { "^the JSON path wildcard array accessor ", "22039" },
+    { "^the JSON path array accessor ", "22039" },
+    { "^the JSON path .- must give a single scalar item$", "2203F" },
+    { "^key value must be scalar", "22023" },
+    { "^cannot use type .- in IS JSON", "42804" },
+    { "^invalid input syntax for type", "22P02" },
+    { "^invalid Unicode escape$", "22025" },
+    { "does not match the datetime template", "22007" },
+    { "^invalid datetime template", "22007" },
+    { "^hour .- is invalid for the 12%-hour clock$", "22007" },
+    { "by a datetime template$", "22007" },
+    { "^Inf input to ", "22003" },
+    { "^input to .- is not numeric$", "22023" },
+    { "^the fraction argument to ", "22003" },
+    { "^bad JSON path", "2203D" },
+    { "^nextval: reached ", "2200H" }, -- sequence generator limit exceeded
+    { "^setval: value ", "22003" },
+    { " value %(.-%) c", "22023" }, -- a sequence's options
+    { "^M%u%uVALUE %(", "22023" },
+    { "^INCREMENT must not be zero$", "22023" },
+    { "^CACHE %(", "22023" },
+    { "^MERGE command cannot affect row a second time$", "21000" },
+    { "takes a number of ", "22023" },
+    { "^unknown isolation level", "22023" },
+    -- 0A: not supported.
+    { " is not supported", "0A000" },
+    { " are not supported ", "0A000" },
+    { "only on automatically updatable views$", "0A000" },
+    { "^cannot %a+ column .- of view ", "0A000" },
+    { "^cannot alter type of a column used ", "0A000" },
+    -- 24, 25, 34, 3B, 3D, 3F: cursors, transactions, databases, schemas.
+    { "^cursor .- does not exist$", "34000" },
+    { "^cursor .- already exists$", "42P03" },
+    { "^cursor .- is not positioned on a row$", "24000" },
+    { "^cursor ", "55000" },
+    { "^DECLARE CURSOR can only be used in transaction blocks$", "25P01" },
+    { "^SET TRANSACTION sets the next transaction", "25001" },
+    { "^cannot start a transaction within a transaction$", "25001" },
+    { "no transaction is active$", "25P01" },
+    { "in a read%-only transaction$", "25006" },
+    { "^no such savepoint", "3B001" },
+    { "^no such database", "3D000" },
+    { "^unknown database", "3D000" },
+    { "^database .- already exists$", "42P04" },
+    { "^cannot modify .- because it is a view$", "55000" },
+    { " may not be modified$", "55000" },
+    { "^schema .- does not exist$", "3F000" },
+    { "^schema .- already exists$", "42P06" },
+    -- 2B: what depends on an object.
+    { " depends? on it", "2BP01" },
+    { " requires it", "2BP01" },
+    { "^error in .- after drop column", "2BP01" },
+    { "deferred foreign key violations are pending$", "55006" },
+    -- 42 (PostgreSQL's), and 55: objects not in the state asked for.
+    { "constraint .- is not deferrable$", "42809" },
+    { "^column .- is not a generated column$", "55000" },
+    { "^materialized view .- has not been populated$", "55000" },
+    { " is not yet defined in this session$", "55000" },
+    { "does not accept RESPECT", "42809" },
+    { "does not accept FROM FIRST", "42809" },
+    { "^only input parameters can have default values$", "42P13" },
+    { "^stack depth limit exceeded$", "54001" },
+    { "^triggers nested too deep$", "54001" },
+    { "more than one primary key$", "42P16" },
+    { "^ON COMMIT can only be used on temporary tables$", "42P16" },
+    { "^cannot insert a non%-DEFAULT value ", "428C9" },
+    { "^cannot INSERT into generated column", "428C9" },
+    { "^cannot UPDATE generated column", "428C9" },
+    { "can only be updated to DEFAULT$", "428C9" },
+    { "^no such table", "42P01" },
+    { "^no such view", "42P01" },
+    { "^relation .- does not exist", "42P01" },
+    { "^no such column", "42703" },
+    { "has no column named ", "42703" },
+    { "^column .- does not exist", "42703" },
+    { "^ambiguous column name", "42702" },
+    { "^no such function", "42883" },
+    { "^function .- does not exist$", "42883" },
+    { "^procedure .- does not exist$", "42883" },
+    { "^operator does not exist", "42883" },
+    { "^wrong number of arguments to ", "42883" },
+    { "^parameter .- is given twice$", "42883" },
+    { " has no parameter ", "42883" },
+    { "^cannot cast type ", "42846" },
+    { "^misuse of aggregate", "42803" },
+    { "^no such ", "42704" },
+    { " does not exist", "42704" },
+    { "^could not find the JSON path variable", "42704" },
+    { "^duplicate column name", "42701" },
+    { "specified more than once$", "42701" },
+    { "already exists", "42710" },
+    { "^near ", "42601" },
+    { " argument cannot follow named argument$", "42601" },
+    -- Files and extensions.
+    { "^could not connect to server", "08001" },
+    { "^could not open file", "58P01" },
+    { "^database or disk is full$", "53100" },
+    { "^extension ", "58000" },
+  },
+}
+
+---The SQLSTATE of an error of this code and message.
+---@param code string
+---@param message string
+---@return string
+function M.of(code, message)
+  for _, rule in ipairs(RULES[code] or {}) do
+    if message:find(rule[1]) then
+      return rule[2]
+    end
+  end
+  return CODES[code]
+end
+
+M.CODES, M.RULES = CODES, RULES -- for the specs
+
+return M

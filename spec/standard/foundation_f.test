@@ -488,6 +488,8 @@ xfail flatql
 statement ok
 set role none
 
+# no REVOKE: an error of another kind
+xfail flatql
 statement error
 revoke select on t from r_f035a restrict
 ----
@@ -2600,6 +2602,8 @@ xfail flatql
 statement ok
 create table u (a integer, constraint d check (a > 0) enforced)
 
+# no NOT ENFORCED: there is no table u
+xfail flatql
 statement error
 insert into u values (-1)
 ----
@@ -2640,6 +2644,8 @@ xfail flatql
 statement ok
 insert into v values (99)
 
+# no NOT ENFORCED
+xfail flatql
 statement error
 alter table v alter constraint e enforced
 ----
@@ -2655,6 +2661,8 @@ xfail flatql
 statement ok
 alter table v alter constraint e enforced
 
+# no NOT ENFORCED: there is no table v
+xfail flatql
 statement error
 insert into v values (99)
 ----
@@ -2983,6 +2991,8 @@ select current_catalog
 ----
 'flatql'
 
+# no catalog names in names: a syntax error
+xfail flatql
 statement error
 select * from nosuch.s.t
 ----

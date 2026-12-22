@@ -445,11 +445,15 @@ select xmlserialize(content xmlcomment('a < b') as varchar(50)), xmlserialize(co
 ----
 '<!--a < b-->','<!---->',TRUE
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlcomment('a--b')
 ----
 2200S
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlcomment('a-')
 ----
@@ -470,11 +474,15 @@ select xmlpi(name "php", null) is null
 ----
 TRUE
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlpi(name "xml")
 ----
 2200T
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlpi(name "php", 'a ?> b')
 ----
@@ -977,11 +985,15 @@ select xmlparse(content null preserve whitespace) is null
 ----
 TRUE
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlparse(content '<a>b' preserve whitespace)
 ----
 2200N
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlparse(content 'a & b' preserve whitespace)
 ----
@@ -1002,16 +1014,22 @@ select xmlparse(document cast(null as varchar(5)) preserve whitespace) is null
 ----
 TRUE
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlparse(document 'text' preserve whitespace)
 ----
 2200M
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlparse(document '<a>1</a><b>2</b>' preserve whitespace)
 ----
 2200M
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlparse(document '<a>b</c>' preserve whitespace)
 ----
@@ -1108,6 +1126,8 @@ select xmlserialize(document xmlparse(content '<a>b</a>' preserve whitespace) as
 ----
 '<a>b</a>',NULL
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlserialize(document xmlparse(content 'x<a>b</a>' preserve whitespace) as varchar(20))
 ----
@@ -1415,6 +1435,8 @@ xfail flatql
 statement ok
 insert into t values (1, xmlparse(content '<a>b</a>' preserve whitespace))
 
+# no SQL/XML
+xfail flatql
 statement error
 insert into t values (2, xmlparse(content 'b' preserve whitespace))
 ----
@@ -1467,6 +1489,8 @@ select id from t where xmlexists('/a/b' passing by value a)
 ----
 1
 
+# no SQL/XML
+xfail flatql
 statement error
 select xmlexists('/a[' passing by value a) from t
 ----
@@ -2383,6 +2407,8 @@ select x.b from xmltable('/a' passing by value xmlparse(document '<a><b>1</b></a
 ----
 1
 
+# no SQL/XML
+xfail flatql
 statement error
 select * from xmltable('/a/b' passing by value xmlparse(document '<a><b>x</b></a>' preserve whitespace) columns i integer path '.') as x
 ----

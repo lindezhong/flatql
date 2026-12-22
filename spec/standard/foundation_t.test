@@ -2481,6 +2481,8 @@ xfail flatql
 statement ok
 drop role r_t331
 
+# no roles: a syntax error
+xfail flatql
 statement error
 set role r_t331
 ----
@@ -4015,10 +4017,12 @@ select json_query('["a"]', '$[*] ? (@ like_regex "(")')
 ----
 2201B
 
+# by hand: 9075-2 clause 24, invalid XQuery option flag (PostgreSQL: 42601)
+skipif postgresql
 statement error
 select json_query('["a"]', '$[*] ? (@ like_regex "a" flag "z")')
 ----
-42601
+2201T
 
 # PostgreSQL has not the flag x: by hand
 skipif postgresql

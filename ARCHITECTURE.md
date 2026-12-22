@@ -1266,7 +1266,7 @@ no path                                           → its tables unavailable
 | a data type (storage, params, input, compare, key, to_text) | `types.lua` | `types/<name>/` (P3) |
 | an index type (unique, ordered, operators, lossy, build, insert, delete, lookup, cost) | `planner.lua` | `index_types/<name>/`: hash, ordered (P1, built-in), extensions (P3) |
 | a CLI output mode (header, row, footer) | `cli.lua` | `cli/modes/<name>.lua` |
-| an error (`flatql.Error`: code, message, file, line) | `init.lua` | every error a caller sees |
+| an error (`flatql.Error`: code, message, sqlstate, file, line) | `init.lua` | every error a caller sees |
 
 ## Conventions
 
@@ -1363,8 +1363,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   names: `by hand: 9075-2, 7.7`; what is newer, from the publications it names). Results
   are written in one notation for both (`spec/standardtest.lua`): values, not types, are
   compared (a number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error
-  record checks that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none,
-  feature E171).
+  record checks that flatql fails with a SQLSTATE of the class of PostgreSQL's, which is in
+  the file.
   Each record has an expectation: it passes, or, after a comment saying what flatql
   lacks and an `xfail flatql` line, it fails. `spec/standard_spec.lua` runs each
   feature's records on a new `:memory:` database (`spec/standardcheck.lua`) and fails
@@ -1444,6 +1444,7 @@ lua/flatql/
   routine.lua         SQL routines: CREATE / DROP FUNCTION, PROCEDURE; bodies, calls, CALL (0.13.0)
   cursor.lua          cursors: DECLARE, FETCH, MOVE, CLOSE, WHERE CURRENT OF (0.13.0)
   flagging.lua        F812 flagging: warnings for non-standard SQL (0.13.0)
+  sqlstate.lua        an error's SQLSTATE, by its code and message (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)
   txn.lua             the journal of undos in memory (P1)

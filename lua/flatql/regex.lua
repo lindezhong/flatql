@@ -26,7 +26,7 @@ local MAX_DEPTH = 250 -- of parentheses
 local byte, find = string.byte, string.find
 
 local function invalid(what, ...)
-  E.raise("ERROR", "invalid regular expression: " .. what, ...)
+  E.raise_state("ERROR", "2201S", "invalid regular expression: " .. what, ...)
 end
 
 -- Sets of characters ----------------------------------------------------------------------
@@ -579,7 +579,7 @@ function M.compile(pattern, flags)
   local set = {}
   for f in flags:gmatch("[^\128-\191][\128-\191]*") do
     if not FLAGS[f] then
-      E.raise("ERROR", 'invalid regular expression flag: "%s"', f)
+      E.raise_state("ERROR", "2201T", 'invalid regular expression flag: "%s"', f)
     end
     set[f] = true
   end

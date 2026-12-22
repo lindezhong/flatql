@@ -289,12 +289,7 @@ local M = {
   { "E152-02", "SET TRANSACTION statement: READ ONLY and READ WRITE clauses", "yes" },
   { "E153", "Updatable queries with subqueries", "yes" },
   { "E161", "SQL comments using leading double minus", "yes" },
-  {
-    "E171",
-    "SQLSTATE support",
-    "no",
-    "no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception",
-  },
+  { "E171", "SQLSTATE support", "partial", "1/0 and CAST('abc' AS INTEGER) raise no exception" },
   {
     "E182",
     "Host language binding",

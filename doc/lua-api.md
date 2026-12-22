@@ -186,8 +186,8 @@ for row in db:rows("SELECT slugify(title) FROM notes") do print(row[1]) end
 
 ## Errors
 
-Every error is a `flatql.Error`: a table with `code`, `message` and, when it is about some
-text, `file`, `line` and `col`; `tostring(err)` gives all of it.
+Every error is a `flatql.Error`: a table with `code`, `message`, `sqlstate` and, when it is
+about some text, `file`, `line` and `col`; `tostring(err)` gives all but the `sqlstate`.
 
 | code | when |
 |---|---|
@@ -203,3 +203,25 @@ text, `file`, `line` and `col`; `tostring(err)` gives all of it.
 | `IOERR` | a file operation failed |
 | `READONLY` | a write on a read-only handle |
 | `BUSY`, `BUSY_SNAPSHOT`, `READONLY_RECOVERY` | another process: see [Transactions and concurrency](transactions-and-concurrency.md#errors) |
+
+`sqlstate` is the standard's SQLSTATE, five characters whose first two are the class; it says
+more than `code` about an error of a statement:
+
+```lua
+local ok, err = db:exec("INSERT INTO notes (id) VALUES (1)")
+if not ok and err.sqlstate == "23505" then print("there is a note 1") end
+```
+
+| sqlstate | |
+|---|---|
+| `22...` | a value is wrong: `22012` division by zero, `22001` text too long, `22003` a number out of range, `22008` a date or time out of range, `22P02` text that is no value of the type, `22030` ... `2203F` of JSON |
+| `23...` | a constraint failed: `23502` NOT NULL, `23503` FOREIGN KEY, `23505` UNIQUE or PRIMARY KEY, `23514` CHECK; `44000` a view's `WITH CHECK OPTION` |
+| `25...`, `24000`, `34000`, `3B001` | the state of the transaction, of a cursor, a savepoint: `25006` a write in a read-only one |
+| `40001` | the transaction met another process's writes: run it again |
+| `42...` | the statement is wrong: `42601` its syntax, `42P01` no such table, `42703` no such column, `42883` no such function; `42000` anything else |
+| `0A000` | not supported |
+| `2BP01` | other objects depend on it |
+
+The class is the standard's where it has one; the other characters, and the classes the
+standard leaves to products (`42P01`, `55000`, `58030` for a file operation, `XX000` for a
+failure inside flatql), are PostgreSQL's. A `RAISE(ABORT, ...)` of a trigger is `23000`.

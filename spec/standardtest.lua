@@ -7,8 +7,8 @@
 -- NULL, numbers as printed, 'text' (quotes doubled; with a control character,
 -- unistr('...')), x'0a' for binary strings, TRUE / FALSE, and dates, times, timestamps
 -- and intervals unquoted as PostgreSQL prints them (ISO, UTC, IntervalStyle postgres). An
--- error record's result is PostgreSQL's SQLSTATE; flatql has none (feature E171), so only
--- the failure is checked.
+-- error record's result is PostgreSQL's SQLSTATE, of which the class (the first two characters)
+-- is checked.
 local M = {}
 
 ---Text in the notation above.

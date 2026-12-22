@@ -106,8 +106,9 @@ select s.x.name() from s
 ----
 'q'
 
-# a type NOT INSTANTIABLE has no constructor
+# a type NOT INSTANTIABLE has no constructor (flatql: no structured types)
 skipif postgresql
+xfail flatql
 statement error
 select new shape()
 ----
