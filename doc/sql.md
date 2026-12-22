@@ -732,7 +732,9 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   header), the rest of the file as it was. Views (of the table's database and `temp`),
   `CHECK`s and the expressions and `WHERE`s of indexes that name the column are rewritten
   where they name it, as SQLite does: `SELECT a FROM t` becomes `SELECT b FROM t`, a quoted
-  name stays quoted. A name the table already has fails (`error in table t after rename:
+  name stays quoted. So are the bodies of [functions](#functions) and procedures (a
+  parameter that the new name would hide becomes `f.x`) and `USING (a)` where every table it
+  joins is this one. A name the table already has fails (`error in table t after rename:
   duplicate column name: b`).
 - `RENAME TO name`: the data file takes the new name at the commit (`orders.json` to
   `sales.json`), as do the `PRIMARY KEY`'s and `UNIQUE`'s indexes; where SQL names the
@@ -806,7 +808,9 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   option, `RESTART` and `DROP IDENTITY`: [identity columns](#identity-columns-and-serial).
 - A view that does not work fails an `ALTER TABLE` of its database (`error in view v: no
   such column: x`), as does one the change would break (`error in view v after rename:
-  ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`.
+  ...`): with `SELECT b FROM (SELECT b FROM t)`, renaming `t.b` breaks the outer `b`. A
+  rename says so of a function too (`error in function f after rename: ...`), and of a
+  procedure's statement that worked before.
 - A view (`view v may not be altered`), a system table and a table only inferred from its
   file cannot be altered; nor can the one table of a [database of one
   file](databases.md#one-file) be renamed.
@@ -2044,9 +2048,9 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 - **DROP FUNCTION** is `RESTRICT` while a view calls it, unless `CASCADE` drops the
   views (`cannot drop function f because other objects depend on it`). The types after
   the name are taken and not needed.
-- Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. A table its
-  body reads is not followed by `ALTER TABLE ... RENAME`: the function then fails when
-  called.
+- Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. `ALTER TABLE ...
+  RENAME` rewrites it where it names the table or column. `DROP TABLE` and `DROP COLUMN` do
+  not ask it: the function then fails when called.
 - [`INFORMATION_SCHEMA`](metadata.md#information_schema)'s `ROUTINES` and `PARAMETERS`
   views show them.
 - Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages.

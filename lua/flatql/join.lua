@@ -82,7 +82,9 @@ end
 -- table on the left has), as `left = right` terms (select.c sqlite3ProcessJoin). With a
 -- RIGHT or FULL JOIN in the FROM, the left side is coalesce() of every table on the left
 -- that has the column (each but the first must have it by USING).
-local function using_terms(scopes, j, has_right)
+-- hook: ALTER TABLE ... RENAME's (session.renaming.using), told of each name USING lists:
+-- its token and the columns it joins, each { scope, cid }.
+local function using_terms(scopes, j, has_right, hook)
   local sc = scopes[j]
   local names = sc.using
   if sc.natural then
@@ -102,7 +104,7 @@ local function using_terms(scopes, j, has_right)
   end
   sc.using_set = {}
   local terms = {}
-  for _, name in ipairs(names) do
+  for n, name in ipairs(names) do
     local lname = lower(name)
     local rcid = sc.def.by_name[lname]
     local lk
@@ -116,6 +118,17 @@ local function using_terms(scopes, j, has_right)
       E.raise("ERROR", "cannot join using column %s - column not present in both tables", name)
     end
     sc.using_set[lname] = true
+    local tok = hook and not sc.natural and sc.from and sc.from.using_toks
+    if tok then
+      local joined = {}
+      for k = 1, j do
+        local cid = scopes[k].def.by_name[lname]
+        if cid then
+          joined[#joined + 1] = { scopes[k], cid }
+        end
+      end
+      hook(tok[n], joined)
+    end
     local left = { kind = "colref", src = lk, cid = scopes[lk].def.by_name[lname] }
     if has_right then
       local args = { left }
@@ -145,15 +158,16 @@ end
 ---Set up the scopes' join fields (using_set first: names resolve by it) before any
 ---expression of the SELECT is compiled.
 ---@param scopes table[]
+---@param hook fun(tok: table, joined: table[])? ALTER TABLE ... RENAME's (using_terms)
 ---@return table[][] per table, its USING terms
-function M.prepare(scopes)
+function M.prepare(scopes, hook)
   local has_right = false
   for j = 2, #scopes do
     has_right = has_right or scopes[j].right
   end
   local using = {}
   for j = 2, #scopes do
-    using[j] = using_terms(scopes, j, has_right)
+    using[j] = using_terms(scopes, j, has_right, hook)
   end
   return using
 end

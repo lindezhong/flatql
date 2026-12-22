@@ -93,6 +93,7 @@ local function params_json(params)
   end
   return "[" .. table.concat(out, ", ") .. "]"
 end
+M.params_json = params_json
 
 -- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
 -- rows dropped), CALL.
@@ -277,6 +278,35 @@ local function is_json(session, typename)
   return T.affinity(typename) == "JSON"
 end
 
+---How the planner reads a routine's parameters in its body (planner routine_param), by
+---name: read(k) gives parameter k's value.
+---@param session table
+---@param name string the routine's
+---@param params table[]
+---@param read fun(k: integer): flatql.Value
+---@return table
+function M.scope(session, name, params, read)
+  local names = {}
+  for k, p in ipairs(params) do
+    if p.name and p.mode ~= "out" then -- (an OUT one has no value to read)
+      names[lower(p.name)] = k
+    end
+  end
+  return {
+    names = names,
+    fname = lower(name),
+    ref = function(k)
+      local p = params[k]
+      return {
+        json = p and p.type and is_json(session, p.type) or nil, -- (planner accessor)
+        f = function()
+          return read(k)
+        end,
+      }
+    end,
+  }
+end
+
 -- A routine's compiled form: { s (its statement), params, nreq (how many have no
 -- default), strict, deterministic, body = { f } once compiled }. Its body is compiled
 -- here, or being compiled (a recursive call): entry.body is set when done.
@@ -306,27 +336,10 @@ function entry_of(session, r)
     home = r.schema,
   }
   entries[row] = entry
-  local names = {}
-  for k, p in ipairs(s.params) do
-    if p.name and p.mode ~= "out" then -- (an OUT one has no value to read)
-      names[lower(p.name)] = k
-    end
-  end
-  -- How the planner reads its parameters (planner routine_param): the innermost frame.
-  entry.scope = {
-    names = names,
-    fname = lower(row[2]),
-    ref = function(k)
-      local p = s.params[k]
-      return {
-        json = p and p.type and is_json(session, p.type) or nil, -- (planner accessor)
-        f = function()
-          local st = session.routine_frames
-          return st[#st][k]
-        end,
-      }
-    end,
-  }
+  entry.scope = M.scope(session, row[2], s.params, function(k)
+    local st = session.routine_frames
+    return st[#st][k] -- the innermost frame's
+  end)
   if entry.procedure then
     return entry -- its statements are planned as they run (M.run)
   end

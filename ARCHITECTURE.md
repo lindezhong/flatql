@@ -676,6 +676,9 @@ expression and partial WHERE is parsed (the parser keeps a name's tokens on its 
 `tok`, `ttok`, `ntok`) and planned while `session.renaming` hears from the planner each
 name it resolves (`lookup_name`, FROM, `t.*`); the tokens resolved to the table (or the
 column), and of that text's own tree, are replaced from the end, quoted when they were.
+Routines' bodies are such texts for a rename only (`texts_of`), planned statement by
+statement; a procedure's statement that did not plan before may still not. The hooks `using`
+(join.lua) and `param` (a parameter the new name would hide) are the rename's alone.
 Then every text is planned again, a failure failing the statement. The data moves by
 `storage.altered`: a new store over a copy of the document, edited by the format's
 `alter` hook (a key renamed in every record, a CSV header written again), the rows

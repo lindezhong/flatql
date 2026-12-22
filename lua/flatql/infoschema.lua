@@ -1109,27 +1109,11 @@ local function each_routine(cx, fn)
     if schema ~= "temp" then
       planner.fix_schema(s.body, schema)
     end
-    local names = {}
-    for k, p in ipairs(s.params) do
-      if p.name then
-        names[lower(p.name)] = k
-      end
-    end
-    local value = {
-      f = function()
-        return NULL
-      end,
-    }
-    local scope = {
-      names = names,
-      fname = lower(row[2]),
-      ref = function()
-        return value
-      end,
-    }
     local nodes = nodes_of(s.body)
     local list = uses(cx, function(session)
-      session.routine_body = scope
+      session.routine_body = require("flatql.routine").scope(session, row[2], s.params, function()
+        return NULL
+      end)
       for _, st in ipairs(s.body) do
         if st.kind == "return" then
           st = { kind = "select", columns = { { expr = st.expr } } }

@@ -42,7 +42,7 @@
 --   { kind = "create_routine", routine ("function" | "procedure"), or_replace?, schema?,
 --     name, params ({ name?, type, default?, default_sql? }), returns?, deterministic?,
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
---     atomic?, text_body?, body_sql (the body's text), routine_sql (its CREATE text) }
+--     atomic?, text_body? (AS's token), body_sql (the body's text), routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
@@ -1651,9 +1651,11 @@ function M.parse(sql, file)
         item.on = parse_expr()
       elseif accept_kw("USING") then
         expect_op("(")
-        item.using = {}
+        item.using, item.using_toks = {}, {} -- (the names' tokens: ALTER TABLE ... RENAME)
         repeat
-          item.using[#item.using + 1] = (name())
+          local n, _, tok = name()
+          item.using[#item.using + 1] = n
+          item.using_toks[#item.using_toks + 1] = tok
         until not accept_op(",")
         expect_op(")")
         if accept_kw("AS") then
@@ -4561,7 +4563,7 @@ function M.parse(sql, file)
             end
             i = i + 1
             s.body = M.parse(u.value, file)
-            s.text_body, s.body_sql = true, u.value
+            s.text_body, s.body_sql = u, u.value -- (its token: ALTER TABLE ... RENAME)
           else
             fail_at(peek(), "ERROR", "no function body specified") -- functioncmds.c
           end

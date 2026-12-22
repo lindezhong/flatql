@@ -488,3 +488,143 @@ SELECT name, "notnull", notnull_conflict FROM flatql.columns WHERE tbl_name = 'k
 'a',false,NULL
 'b',true,'replace'
 'c',true,'ignore'
+
+# A rename follows into the bodies of functions and procedures.
+onlyif flatql
+statement ok
+create table rt (id int, a int)
+
+onlyif flatql
+statement ok
+insert into rt values (1, 10), (2, 20)
+
+onlyif flatql
+statement ok
+create function rf (x int) returns int language sql return (select a from rt where id = x)
+
+onlyif flatql
+statement ok
+create function rg (n int default (select max(a) from rt)) returns int as 'select n + a - ''0'' from rt where rt.id = 1'
+
+onlyif flatql
+statement ok
+create function temp.rtemp () returns int return (select sum(a) from rt)
+
+onlyif flatql
+statement ok
+create procedure rp (n int) begin atomic insert into rt_later select a from rt; update rt set a = a + n; insert into rt (id, a) values (9, n); end
+
+onlyif flatql
+statement ok
+alter table rt rename column a to b
+
+onlyif flatql
+query
+select rf(1), rg(), rtemp()
+----
+10,30,30
+
+onlyif flatql
+query
+select sql, params from flatql.routines where name = 'rg'
+----
+'CREATE FUNCTION rg (n int default (select max(b) from rt)) returns int as ''select n + b - ''''0'''' from rt where rt.id = 1''','[{"name": "n", "type": "int", "default": "(select max(b) from rt)"}]'
+
+# A column's name that would hide a parameter: the parameter is named by its function.
+onlyif flatql
+statement ok
+alter table rt rename column b to x
+
+onlyif flatql
+query
+select rf(1), rf(2)
+----
+10,20
+
+onlyif flatql
+query
+select sql from flatql.routines where name = 'rf'
+----
+'CREATE FUNCTION rf (x int) returns int language sql return (select x from rt where id = rf.x)'
+
+onlyif flatql
+statement ok
+alter table rt rename to "r t"
+
+onlyif flatql
+query
+select rf(2), rg(), rtemp()
+----
+20,30,30
+
+# A procedure's statement whose table is not there yet stays as it is.
+onlyif flatql
+query
+select sql from flatql.routines where name = 'rp'
+----
+'CREATE PROCEDURE rp (n int) begin atomic insert into rt_later select a from rt; update "r t" set x = x + n; insert into "r t" (id, x) values (9, n); end'
+
+# What a rename would break in a function fails it, and changes nothing.
+onlyif flatql
+statement ok
+create function rh () returns int return (select max(id) from (select id from "r t") s)
+
+onlyif flatql
+statement error
+alter table "r t" rename column id to k
+----
+error in function rh after rename: no such column: id
+
+onlyif flatql
+query
+select rh(), rf(1)
+----
+2,10
+
+onlyif flatql
+statement ok
+drop function rh, rf, rg, temp.rtemp
+
+onlyif flatql
+statement ok
+drop procedure rp
+
+# USING between a table and itself: both sides are renamed.
+statement ok
+create table us (k int, p int)
+
+statement ok
+insert into us values (1, 2)
+
+statement ok
+create table uz (p int)
+
+onlyif flatql
+statement ok
+create view uv as select a.p, k from us a join us b using (k)
+
+onlyif flatql
+statement ok
+alter table us rename column k to "k k"
+
+onlyif flatql
+query
+select * from uv
+----
+2,1
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'uv'
+----
+'CREATE VIEW uv AS select a.p, "k k" from us a join us b using ("k k")'
+
+# With another table it cannot follow.
+statement ok
+create view uw as select 1 from us join uz using (p)
+
+onlyif flatql
+statement error
+alter table us rename column p to q
+----
+error in view uw after rename: cannot join using column p - column not present in both tables

@@ -53,9 +53,10 @@ end
 
 -- The SQL texts a change to a table may break, or rename in: the views and triggers of its
 -- database and temp's, its CHECKs and generated columns, the expressions and WHEREs of its
--- indexes. Each { kind, name, schema, t (system table), row, col, text }; a trigger's db
--- (the session's name of its database, nil for TEMP).
-local function texts_of(session, d, sc, tname)
+-- indexes; with routines, the functions and procedures too (a rename's: a DROP COLUMN does
+-- not ask them). Each { kind, name, schema, t (system table), row, col, text }; a trigger's
+-- and a routine's db (the session's name of its database, nil for TEMP).
+local function texts_of(session, d, sc, tname, routines)
   local out = {}
   local lt = lower(tname)
   -- Views and triggers in the order they were made, the database's then temp's (SQLite
@@ -73,6 +74,20 @@ local function texts_of(session, d, sc, tname)
           row = row,
           col = 6,
           text = tostring(row[6]),
+        }
+      end
+    end
+    for _, row in ipairs(routines and cat.rows.routines or {}) do
+      if row[1] == schema then
+        out[#out + 1] = {
+          kind = row[3],
+          name = row[2],
+          schema = schema,
+          db = schema ~= "temp" and db_name(session, d, schema) or nil,
+          t = "routines",
+          row = row,
+          col = 9,
+          text = tostring(row[9]),
         }
       end
     end
@@ -124,7 +139,7 @@ end
 
 -- A text's tree, where its tokens are in the text (an offset) and a view's column names.
 local function parse_text(x)
-  if x.kind == "trigger" then
+  if x.kind == "trigger" or x.t == "routines" then
     return parser.parse(x.text)[1], 0
   elseif x.kind == "view" then
     local sel, names = planner.view_query({ sql = x.text }, x.schema)
@@ -332,10 +347,47 @@ function M.check_trigger(session, def, s)
   end
 end
 
+-- A routine's body planned as it would run, statement by statement: done(k, ok) after
+-- each. One that does not plan fails; a procedure's fails unless done says it may (its
+-- tables need not be there before it runs).
+local function plan_routine(session, x, s, done)
+  if x.db then
+    planner.fix_schema(s.body, x.db)
+    for _, p in ipairs(s.params) do
+      if p.default then
+        planner.fix_schema(p.default, x.db)
+      end
+    end
+  end
+  local ctes, trigger, body = session.ctes, session.trigger, session.routine_body
+  session.ctes, session.trigger = nil, nil
+  session.routine_body = require("flatql.routine").scope(session, x.name, s.params, function()
+    return NULL
+  end)
+  local failure
+  for k, st in ipairs(s.body) do
+    if st.kind == "return" then
+      st = { kind = "select", columns = { { expr = st.expr } } }
+    end
+    local ok, err = pcall(plan_step, session, st)
+    local may = done and done(k, ok)
+    if not ok and not (may and s.routine == "procedure") then
+      failure = err
+      break
+    end
+  end
+  session.ctes, session.trigger, session.routine_body = ctes, trigger, body
+  if failure then
+    error(failure, 0)
+  end
+end
+
 -- Plan a text's tree as a statement would use it, over def (the table's definition now).
 local function plan_tree(session, x, def, tree, names)
   if x.kind == "trigger" then
     plan_trigger(session, x, tree)
+  elseif x.t == "routines" then
+    plan_routine(session, x, tree, x.done)
   elseif x.kind == "view" then
     local ctes, busy = session.ctes, session.views_busy
     session.ctes, session.views_busy = nil, { [x.schema .. "\0" .. lower(x.name)] = true }
@@ -368,6 +420,8 @@ local WHAT = {
   expr = "index",
   generated = "table",
   trigger = "trigger",
+  ["function"] = "function",
+  procedure = "procedure",
 }
 
 -- Whether a text plans (planned only: a materialized view not populated may be read),
@@ -403,12 +457,21 @@ function M.views_failing(session, list)
   return out
 end
 
+-- A routine's statement k, as renamed_texts' failing knows it.
+local function statement_key(x, k)
+  return x.schema .. "\0" .. lower(x.name) .. "\0" .. k
+end
+
 -- Plan every text again, after the change: the first that fails fails the statement.
 -- cascade (the session's name of the database): a view that fails is dropped instead (DROP
--- COLUMN ... CASCADE), with a notice.
-function M.check_texts(session, d, sc, def, after, cascade)
+-- COLUMN ... CASCADE), with a notice. failing (a rename's, renamed_texts): the routines are
+-- planned too, but for the procedures' statements that did not plan before.
+function M.check_texts(session, d, sc, def, after, cascade, failing)
   local gone = {}
-  for _, x in ipairs(texts_of(session, d, sc, def.name)) do
+  for _, x in ipairs(texts_of(session, d, sc, def.name, failing ~= nil)) do
+    x.done = failing and function(k)
+      return failing[statement_key(x, k)]
+    end
     local ok, err = plans(session, x, def)
     if not ok and cascade and x.kind == "view" then
       gone[#gone + 1] = { name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
@@ -429,20 +492,60 @@ local function name_text(tok, new)
   return catalog.quote_name(new)
 end
 
+-- A text with tokens replaced: toks { tok, new text }, their places offset after the text's.
+local function replaced(text, toks, offset)
+  table.sort(toks, function(a, b)
+    return a[1].pos > b[1].pos
+  end)
+  for _, t in ipairs(toks) do
+    local tok = t[1]
+    text = text:sub(1, tok.pos - 1 - offset) .. t[2] .. text:sub(tok.stop + 1 - offset)
+  end
+  return text
+end
+
+-- A routine's new values: toks replaced, those of a body given as a string (AS '...') in
+-- it, a parameter's DEFAULT in its params too.
+local function replaced_routine(x, s, toks)
+  local defaults, body, outer, inner = {}, s.text_body, {}, {}
+  for _, p in ipairs(s.params) do
+    if p.default then
+      owned(p.default, defaults)
+    end
+  end
+  local changed = false
+  for _, t in ipairs(toks) do
+    local default = defaults[t[1]]
+    changed = changed or default
+    local list = body and not default and inner or outer
+    list[#list + 1] = t
+  end
+  if #inner > 0 then
+    outer[#outer + 1] = { body, "'" .. replaced(body.value, inner, 0):gsub("'", "''") .. "'" }
+  end
+  local text = replaced(x.text, outer, 0)
+  return {
+    [x.col] = text,
+    [4] = changed and require("flatql.routine").params_json(parser.parse(text)[1].params) or nil,
+  }
+end
+
 -- The texts that change, as { [row] = { [col] = text } }: each planned with hooks that
 -- note the tokens to replace (hooks: column(e, scope, cid), table(f, def), star(c, scope),
--- each returning the token, or nil). A text that does not plan now fails the statement as
--- SQLite's renameTestSchema does ("error in view v: ...").
+-- using(joined), each returning the token, or nil; using whether its name changes). A text
+-- that does not plan now fails the statement as SQLite's renameTestSchema does ("error in
+-- view v: ..."), but for a procedure's statement: those are the second value (check_texts).
 local function renamed_texts(session, d, sc, def, new, hooks)
-  local changes = {}
-  for _, x in ipairs(texts_of(session, d, sc, def.name)) do
-    local toks, seen = {}, {}
+  local changes, failing = {}, {}
+  for _, x in ipairs(texts_of(session, d, sc, def.name, true)) do
+    local toks, seen, params = {}, {}, {}
+    local named = false -- whether the text reads the table
     local tree, offset, names = parse_text(x)
     local mine = owned(tree, {})
-    local function note(tok)
+    local function note(tok, text)
       if tok and mine[tok] and not seen[tok] then
         seen[tok] = true
-        toks[#toks + 1] = tok
+        toks[#toks + 1] = { tok, text or name_text(tok, new) }
       end
     end
     session.renaming = {
@@ -450,32 +553,58 @@ local function renamed_texts(session, d, sc, def, new, hooks)
         note(hooks.column and hooks.column(e, scope, cid))
       end,
       table = function(f, _, tdef)
+        named = named or tdef == def
         note(hooks.table and hooks.table(f, tdef))
       end,
       star = function(c, scope)
         note(hooks.star and hooks.star(c, scope))
       end,
+      using = function(tok, joined)
+        note(hooks.using and hooks.using(joined) and tok)
+      end,
+      param = function(e)
+        params[#params + 1] = e
+      end,
     }
+    local kept = 0 -- how many of toks are of statements that plan
+    x.done = function(k, ok)
+      if not ok then
+        failing[statement_key(x, k)] = true
+        for n = #toks, kept + 1, -1 do
+          toks[n] = nil
+        end
+      end
+      kept = #toks
+      return true
+    end
     local ok, err = pcall(plan_tree, session, x, def, tree, names)
+    for _, p in ipairs(ok and x.t == "routines" and tree.params or {}) do
+      if p.default then -- (one that fails now fails when used)
+        pcall(planner.compile, p.default, planner.context(session, nil, null_param))
+      end
+    end
     session.renaming = nil
     if not ok then
       E.raise("ERROR", "error in %s %s: %s", WHAT[x.kind], x.name, message(err))
     end
-    if #toks > 0 then
-      table.sort(toks, function(a, b)
-        return a.pos > b.pos
-      end)
-      local text = x.text
-      for _, tok in ipairs(toks) do
-        text = text:sub(1, tok.pos - 1 - offset)
-          .. name_text(tok, new)
-          .. text:sub(tok.stop + 1 - offset)
+    for _, e in ipairs(hooks.using and named and params or {}) do
+      -- A parameter the column's new name would hide: f.x.
+      if e.tok and not e.table and lower(e.name) == lower(new) then
+        note(e.tok, catalog.quote_name(x.name) .. "." .. name_text(e.tok, e.name))
       end
+    end
+    if #toks > 0 then
       changes[x.row] = changes[x.row] or {}
-      changes[x.row][x.col] = text
+      if x.t == "routines" then
+        for col, text in pairs(replaced_routine(x, tree, toks)) do
+          changes[x.row][col] = text
+        end
+      else
+        changes[x.row][x.col] = replaced(x.text, toks, offset)
+      end
     end
   end
-  return changes
+  return changes, failing
 end
 
 -- An action's name in PostgreSQL's refusal of it on a materialized view (tablecmds.c
@@ -559,7 +688,7 @@ end
 -- The catalog's rows changed: fn(t, row) gives a row's new values in a copy (r), with the
 -- texts edited.
 local function update_catalog(session, d, changes, fn)
-  session.journal:push(d.catalog:update(function(t, row)
+  local function edited(t, row)
     local r
     local edits = changes[row]
     if edits then
@@ -573,6 +702,10 @@ local function update_catalog(session, d, changes, fn)
       r = changed
     end
     return r
+  end
+  session.journal:push(d.catalog:update(edited))
+  session.journal:push(d.catalog:edit({ "routines" }, function(_, row)
+    return changes[row] and edited("routines", row) or nil
   end))
 end
 
@@ -603,7 +736,7 @@ local function rename_table(session, s)
   end
   local path = st and st.file and dbs:new_path(schema, new, st.ext or (def.format or ""):lower())
   local old = def.name
-  local changes = renamed_texts(session, d, sc, def, new, {
+  local changes, failing = renamed_texts(session, d, sc, def, new, {
     table = function(f, tdef)
       return tdef == def and f.ntok or nil
     end,
@@ -671,7 +804,7 @@ local function rename_table(session, s)
     end
     session.journal:push(dbs:rename_store(schema, old, new, nst))
   end
-  M.check_texts(session, d, sc, ndef, "rename")
+  M.check_texts(session, d, sc, ndef, "rename", nil, failing)
   return 0
 end
 
@@ -689,9 +822,24 @@ local function rename_column(session, s)
     E.raise("ERROR", "error in table %s after rename: duplicate column name: %s", def.name, new)
   end
   local oldname = def.columns[cid].name
-  local changes = renamed_texts(session, d, sc, def, new, {
+  local changes, failing = renamed_texts(session, d, sc, def, new, {
     column = function(e, scope, c)
       return scope.def == def and c == cid and e.tok or nil
+    end,
+    -- USING (c): every table it joins is this one, so each c is renamed (else it stays, and
+    -- the check after fails).
+    using = function(joined)
+      for _, j in ipairs(joined) do
+        local scope, c = j[1], j[2]
+        local base = scope.base
+        if base and c > #scope.from.columns then
+          scope = base -- a name AS alias (columns) leaves
+        end
+        if scope.def ~= def or c ~= cid then
+          return false
+        end
+      end
+      return true
     end,
   })
   local lt = lower(def.name)
@@ -764,7 +912,7 @@ local function rename_column(session, s)
       dbs:replace_store(schema, def.name, storage.altered(st, ndef, identity(ndef), nil, op))
     )
   end
-  M.check_texts(session, d, sc, ndef, "rename")
+  M.check_texts(session, d, sc, ndef, "rename", nil, failing)
   return 0
 end
 

@@ -530,6 +530,10 @@ local function routine_param(e, cx)
   if not k then
     return nil
   end
+  local rn = cx.session and cx.session.renaming
+  if rn and rn.param then
+    rn.param(e) -- ALTER TABLE ... RENAME: a column's new name may be a parameter's
+  end
   local c = cx
   while c do
     c.correlated = true
@@ -5078,7 +5082,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   -- the result (where.c notes the loops first), once the access paths are known.
   local eqp_at = eqp.position(session)
   local joins = #scopes > 1 and require("flatql.join")
-  local using = joins and joins.prepare(scopes)
+  local using = joins and joins.prepare(scopes, session.renaming and session.renaming.using)
   local swhere = s.where
   for _, sc in ipairs(scopes) do
     if sc.def.tvf then
