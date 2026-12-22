@@ -2103,6 +2103,55 @@ select x, y from c natural join d
 ----
 1,10
 
+feature F403
+# by hand: 9075-2, 7.7
+skipif postgresql
+statement ok
+create table s (p char(1), m integer, q integer)
+
+# by hand: 9075-2, 7.7
+skipif postgresql
+statement ok
+create table d (m integer)
+
+# by hand: 9075-2, 7.7
+skipif postgresql
+statement ok
+insert into s values ('a', 1, 10), ('b', 2, 20)
+
+# by hand: 9075-2, 7.7
+skipif postgresql
+statement ok
+insert into d values (1), (2)
+
+# by hand: 9075-2, 7.7; no partitioned joins
+skipif postgresql
+xfail flatql
+query
+select s.p, d.m, s.q from s partition by (p) right join d on s.m = d.m order by 1, 2
+----
+'a',1,10
+'a',2,NULL
+'b',1,NULL
+'b',2,20
+
+# by hand: 9075-2, 7.7; no partitioned joins
+skipif postgresql
+xfail flatql
+query
+select s.p, d.m, s.q from d left join s partition by (p) on s.m = d.m order by 1, 2
+----
+'a',1,10
+'a',2,NULL
+'b',1,NULL
+'b',2,20
+
+# by hand: 9075-2, 7.7
+skipif postgresql
+statement error
+select s.p, d.m, s.q from s partition by (p) join d on s.m = d.m
+----
+
 feature F404
 query
 select j.x from (values (1)) as a (x) join (values (1)) as b (x) using (x) as j
@@ -2394,6 +2443,115 @@ select sum(a.x + b.y) from (values (1)) as a (x), (values (2)) as b (y)
 ----
 3
 
+feature F451
+# by hand: 9075-2, 11.41, 11.42
+skipif postgresql
+statement ok
+create schema c
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+statement ok
+create character set c.u as get sql_text
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+statement ok
+create table t (a varchar(5) character set c.u)
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values ('abc')
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+'abc'
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+query
+select upper(character_set_name) from information_schema.character_sets where upper(character_set_schema) = 'C'
+----
+'U'
+
+# by hand: 9075-2, 11.41, 11.42
+skipif postgresql
+statement error
+drop character set c.u
+----
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+statement ok
+drop table t
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+statement ok
+drop character set c.u
+
+# by hand: 9075-2, 11.41, 11.42; no character set definition
+skipif postgresql
+xfail flatql
+query
+select count(*) from information_schema.character_sets where upper(character_set_schema) = 'C'
+----
+0
+
+feature F461
+# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+skipif postgresql
+xfail flatql
+query
+select _sql_text'abc'
+----
+'abc'
+
+# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+skipif postgresql
+xfail flatql
+statement ok
+create table t (a varchar(5) character set sql_text, b char(2) character set sql_text)
+
+# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values ('abc', 'de')
+
+# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+skipif postgresql
+xfail flatql
+query
+select a, b from t
+----
+'abc','de'
+
+# by hand: 9075-2, 5.3, 6.1, 10.5; no named character sets
+skipif postgresql
+xfail flatql
+query
+select cast('abc' as varchar(5) character set sql_text)
+----
+'abc'
+
+# by hand: 9075-2, 19.7; no named character sets
+skipif postgresql
+xfail flatql
+statement ok
+set names 'sql_text'
+
 feature F471
 query
 select (select max(x) from (values (1), (2)) as v (x)) + 1
@@ -2586,6 +2744,99 @@ query
 select implementation_info_id, implementation_info_name, integer_value, character_value, comments from information_schema.sql_implementation_info where 1 = 0
 ----
 
+feature F521
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement ok
+create table t (id integer, a integer)
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement ok
+create assertion c check (not exists (select * from t where a < 0))
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement ok
+insert into t values (1, 1)
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement error
+insert into t values (2, -1)
+----
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement error
+update t set a = -1
+----
+
+# by hand: 9075-11, 5.10; no assertions
+skipif postgresql
+xfail flatql
+query
+select upper(constraint_name), is_deferrable, initially_deferred from information_schema.assertions
+----
+'C','NO','NO'
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement ok
+create assertion d check ((select count(*) from t) <= 2) initially deferred
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement ok
+start transaction
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement ok
+insert into t values (2, 2), (3, 3)
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement error
+commit
+----
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+query
+select count(*) from t
+----
+1
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement error
+create assertion e check (not exists (select * from t where a = 1))
+----
+
+# by hand: 9075-2, 11.47, 11.48; no assertions
+skipif postgresql
+xfail flatql
+statement ok
+drop assertion c
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement ok
+insert into t values (2, -1)
+
+# by hand: 9075-2, 11.47, 11.48
+skipif postgresql
+statement error
+drop assertion c
+----
+
 feature F531
 statement ok
 create temporary table t (a int)
@@ -2767,6 +3018,61 @@ select a from (table t) as x
 ----
 1
 
+feature F671
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement ok
+create table t (id integer primary key)
+
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement ok
+insert into t values (1), (2)
+
+# by hand: 9075-2, 11.9; no subqueries in CHECK
+skipif postgresql
+xfail flatql
+statement ok
+create table u (a integer check (a in (select id from t)))
+
+# by hand: 9075-2, 11.9; no subqueries in CHECK
+skipif postgresql
+xfail flatql
+statement ok
+insert into u values (1)
+
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement error
+insert into u values (3)
+----
+
+# by hand: 9075-2, 11.9; no subqueries in CHECK
+skipif postgresql
+xfail flatql
+query
+select a from u
+----
+1
+
+# by hand: 9075-2, 11.9; no subqueries in CHECK
+skipif postgresql
+xfail flatql
+statement ok
+create table v (a integer, check ((select count(*) from v) <= 1))
+
+# by hand: 9075-2, 11.9; no subqueries in CHECK
+skipif postgresql
+xfail flatql
+statement ok
+insert into v values (1)
+
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement error
+insert into v values (2)
+----
+
 feature F672
 statement ok
 create table t (d date check (d <= current_date))
@@ -2840,6 +3146,110 @@ query
 select a < b from t
 ----
 TRUE
+
+feature F693
+# by hand: 9075-2, 6.4; PostgreSQL qualifies the name; no COLLATION FOR, no SET COLLATION
+skipif postgresql
+xfail flatql
+query
+select upper(collation for ('a' collate ucs_basic)) like '%UCS_BASIC%'
+----
+TRUE
+
+# by hand: 9075-2, 19.10; no COLLATION FOR, no SET COLLATION
+skipif postgresql
+xfail flatql
+statement ok
+set collation 'ucs_basic'
+
+# by hand: 9075-2, 19.10; no COLLATION FOR, no SET COLLATION
+skipif postgresql
+xfail flatql
+statement ok
+set no collation
+
+# by hand: 9075-2, 19.10
+skipif postgresql
+statement error
+set collation 'no_such_collation'
+----
+
+feature F695
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+statement ok
+create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
+
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+statement ok
+create translation tr for sql_text to sql_text from specific function fs
+
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+query
+select translate(_sql_text'abc' using tr)
+----
+'ABC'
+
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+statement ok
+create translation ts for sql_text to sql_text from tr
+
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+query
+select translate(_sql_text'abc' using ts)
+----
+'ABC'
+
+# by hand: 9075-11, 5.65; no translations
+skipif postgresql
+xfail flatql
+query
+select upper(translation_name) from information_schema.translations order by 1
+----
+'TR'
+'TS'
+
+# by hand: 9075-2, 6.30, 11.45, 11.46; no translations
+skipif postgresql
+xfail flatql
+statement ok
+drop translation ts
+
+# by hand: 9075-2, 6.30, 11.45, 11.46
+skipif postgresql
+statement error
+select translate(_sql_text'abc' using ts)
+----
+
+feature F696
+# by hand: 9075-2, 11.45; no translations
+skipif postgresql
+xfail flatql
+statement ok
+create function f (s varchar(100) character set sql_text) returns varchar(100) character set sql_text language sql specific fs deterministic return upper(s)
+
+# by hand: 9075-2, 11.45; no translations
+skipif postgresql
+xfail flatql
+statement ok
+create translation tr for sql_text to sql_text from specific function fs
+
+# by hand: 9075-11, 5.65; no translations
+skipif postgresql
+xfail flatql
+query
+select upper(translation_source_name) from information_schema.translations
+----
+'FS'
 
 feature F701
 statement ok

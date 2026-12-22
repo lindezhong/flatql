@@ -1,5 +1,171 @@
 # Foundation's features T.
 
+feature T011
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL
+skipif postgresql
+statement ok
+create function f (a integer) returns integer language sql return a + 1
+
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL; CREATED and LAST_ALTERED are NULL
+skipif postgresql
+xfail flatql
+query
+select created <= current_timestamp, last_altered >= created from information_schema.routines where lower(routine_name) = 'f'
+----
+TRUE,TRUE
+
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL
+skipif postgresql
+statement ok
+create trigger r after insert on t for each row update t set a = 1
+
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL; CREATED and LAST_ALTERED are NULL
+skipif postgresql
+xfail flatql
+query
+select created <= current_timestamp from information_schema.triggers where lower(trigger_name) = 'r'
+----
+TRUE
+
+feature T021
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (id integer, a binary(4), b varbinary(4), c binary varying(4), d binary)
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (1, x'0a0b', x'0a0b', x'', x'ff')
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select a, b, c, d from t
+----
+x'0a0b0000',x'0a0b',x'',x'ff'
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
+skipif postgresql
+statement error
+insert into t (b) values (x'0102030405')
+----
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
+skipif postgresql
+statement error
+insert into t (a) values (x'0102030405')
+----
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select cast(x'0a0b0c' as varbinary(2)), cast(x'0a' as binary(2))
+----
+x'0a0b',x'0a00'
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select octet_length(a), octet_length(b), position(x'0b' in b), b || x'0c' from t
+----
+4,2,2,x'0a0b0c'
+
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select id from t where b = x'0a0b' and a = x'0a0b0000'
+----
+1
+
+feature T022
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (b varbinary(6))
+
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (x'000a0b0c00')
+
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select substring(b from 2 for 2), trim(both x'00' from b), trim(leading x'00' from b), overlay(b placing x'ffff' from 2 for 1) from t
+----
+x'0a0b',x'0a0b0c',x'0a0b0c00',x'00ffff0b0c00'
+
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+skipif postgresql
+xfail flatql
+query
+select b like x'000a25', b like x'0a25' from t
+----
+TRUE,FALSE
+
+feature T023
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+skipif postgresql
+xfail flatql
+query
+select x'0a'
+'0b' = x'0a0b'
+----
+TRUE
+
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+skipif postgresql
+xfail flatql
+query
+select x'0a'
+'0b'
+'0c'
+----
+x'0a0b0c'
+
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+skipif postgresql
+xfail flatql
+statement error
+select x'0a' '0b'
+----
+
+feature T024
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no spaces in binary literals
+skipif postgresql
+xfail flatql
+query
+select x'0a 0b'
+----
+x'0a0b'
+
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no spaces in binary literals
+skipif postgresql
+xfail flatql
+query
+select x' 0 a 0b '
+----
+x'0a0b'
+
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
+skipif postgresql
+statement error
+select x'0a 0'
+----
+
 feature T031
 statement ok
 create table t (a boolean)
@@ -56,6 +222,250 @@ select c || d from t
 
 # PostgreSQL has no CLOB: by hand.
 
+feature T041
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table t (id integer, b blob, c clob)
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+insert into t values (1, x'0a0b', 'abc')
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+query
+select b, c from t
+----
+x'0a0b','abc'
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+query
+select octet_length(b), character_length(c), position('c' in c), c || 'd' from t
+----
+2,3,3,'abcd'
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+query
+select b is null, c is not null from t
+----
+FALSE,TRUE
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+statement ok
+create table k (b blob(1k), c clob(1m), d blob(2g))
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+statement ok
+insert into k values (x'0a', 'a', x'')
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+query
+select b, c, d from k
+----
+x'0a','a',x''
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table l (b binary large object, c character large object)
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+statement ok
+insert into l values (x'0a', 'a')
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers, a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+query
+select b, c from l
+----
+x'0a','a'
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table n (b blob(2), c clob(2))
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; lengths are not enforced
+skipif postgresql
+xfail flatql
+statement error
+insert into n (b) values (x'010203')
+----
+
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; lengths are not enforced
+skipif postgresql
+xfail flatql
+statement error
+insert into n (c) values ('abc')
+----
+
+feature T042
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table t (id integer, b blob, c clob)
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+insert into t values (1, x'0a0b', 'abc'), (2, x'0a0b', 'abd'), (3, x'0a', 'abc')
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select id from t where b = x'0a0b' order by id
+----
+1
+2
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select count(distinct b), count(distinct c) from t
+----
+2,2
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select id from t where c like 'ab%' and c <> 'abc'
+----
+2
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select id from t where b like x'0a25' and b <> x'0a' order by id
+----
+1
+2
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select cast(c as varchar(5)), substring(c from 2), cast(b as blob) from t where id = 1
+----
+'abc','bc',x'0a0b'
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+query
+select b, count(*) from t group by b order by 2
+----
+x'0a',1
+x'0a0b',2
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table l (b binary large object)
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+statement ok
+insert into l values (x'0a')
+
+# by hand: 9075-2, 6.13, 6.30, 8.2, 8.5; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+query
+select b from l where b = x'0a'
+----
+x'0a'
+
+feature T043
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+skipif postgresql
+xfail flatql
+statement ok
+create table t (b blob(1t), c clob(1T))
+
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (x'0a', 'a')
+
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+skipif postgresql
+xfail flatql
+query
+select b, c from t
+----
+x'0a','a'
+
+feature T044
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+skipif postgresql
+xfail flatql
+statement ok
+create table t (b blob(1p), c clob(1P))
+
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (x'0a', 'a')
+
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+skipif postgresql
+xfail flatql
+query
+select b, c from t
+----
+x'0a','a'
+
+feature T045
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table t (b blob)
+
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+insert into t values (x'0a')
+
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
+skipif postgresql
+query
+select b, cast(x'0b' as blob) from t
+----
+x'0a',x'0b'
+
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table l (b binary large object)
+
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+statement ok
+insert into l values (x'0a')
+
+# by hand: ISO/IEC 9075-2:2023, T045; 9075-2:2011-12, 6.1; PostgreSQL has no LOB types; a BINARY LARGE OBJECT column refuses binary strings
+skipif postgresql
+xfail flatql
+query
+select b, cast(x'0b' as binary large object) from l
+----
+x'0a',x'0b'
+
 feature T046
 skipif postgresql
 statement ok
@@ -71,6 +481,66 @@ select c, substring(c from 2 for 2) from t
 ----
 'text','ex'
 
+feature T047
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table t (b blob)
+
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+insert into t values (x'000a0b00')
+
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types
+skipif postgresql
+query
+select octet_length(b), position(x'0b' in b), position(x'0c' in b), position(x'' in b) from t
+----
+4,3,0,1
+
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types
+skipif postgresql
+query
+select substring(b from 2), substring(b from 2 for 2) from t
+----
+x'0a0b00',x'0a0b'
+
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types; no TRIM of binary strings
+skipif postgresql
+xfail flatql
+query
+select trim(both x'00' from b), trim(leading x'00' from b), trim(trailing x'00' from b), trim(b) from t
+----
+x'0a0b',x'0a0b00',x'000a0b',x'0a0b'
+
+feature T048
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+create table t (b blob)
+
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types
+skipif postgresql
+statement ok
+insert into t values (x'0a')
+
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types; || of binary strings gives TEXT
+skipif postgresql
+xfail flatql
+query
+select b || x'0b', b || x'', b || cast(null as blob) from t
+----
+x'0a0b',x'0a',NULL
+
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types; || of binary strings gives TEXT
+skipif postgresql
+xfail flatql
+query
+select x'ff' || x'00' || x'01'
+----
+x'ff0001'
+
 feature T050
 query
 select char_length(cast('héllo' as varchar(10)))
@@ -83,6 +553,108 @@ query
 select upper(cast('héllo' as varchar(10)))
 ----
 'HÉLLO'
+
+feature T051
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+statement ok
+create table t (id integer, a row(x integer, y varchar(5)))
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (1, row(1, 'a')), (2, (2, 'b'))
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select t.a.x, t.a.y from t order by id
+----
+1,'a'
+2,'b'
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select id from t where t.a.x = 2
+----
+2
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select id from t where a = row(1, 'a')
+----
+1
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select t.a.* from t order by id
+----
+1,'a'
+2,'b'
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select cast(row(1, 'a') as row(x integer, y varchar(5))).y
+----
+'a'
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+statement ok
+update t set a = row(3, 'c') where id = 1
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+skipif postgresql
+xfail flatql
+query
+select t.a.x from t where id = 1
+----
+3
+
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
+skipif postgresql
+statement error
+create table u (a row(x integer, x integer))
+----
+
+feature T053
+# by hand: 9075-2, 7.12; no row types, no names for all fields
+skipif postgresql
+xfail flatql
+statement ok
+create table t (a row(x integer, y varchar(5)))
+
+# by hand: 9075-2, 7.12; no row types, no names for all fields
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (row(1, 'a'))
+
+# by hand: 9075-2, 7.12; no row types, no names for all fields
+skipif postgresql
+xfail flatql
+query
+select p, q from (select t.a.* as (p, q) from t) as d
+----
+1,'a'
+
+# by hand: 9075-2, 7.12
+skipif postgresql
+statement error
+select t.a.* as (p) from t
+----
 
 feature T054
 query
@@ -120,6 +692,43 @@ select upper('ß'), lower('Σ')
 ----
 'SS','σ'
 
+feature T062
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+skipif postgresql
+xfail flatql
+statement ok
+create table t (a varchar(5 characters), b char(2 characters), c varchar(20 octets))
+
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values ('abcde', 'ab', 'abc')
+
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+skipif postgresql
+xfail flatql
+query
+select a, b, c from t
+----
+'abcde','ab','abc'
+
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+skipif postgresql
+xfail flatql
+query
+select character_length('abc' using characters), char_length('abc' using octets) >= 3
+----
+3,TRUE
+
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+skipif postgresql
+xfail flatql
+query
+select substring('abcd' from 2 for 2 using characters), position('c' in 'abc' using characters), overlay('abc' placing 'x' from 2 for 1 using characters)
+----
+'bc',3,'axc'
+
 feature T071
 statement ok
 create table t (a bigint)
@@ -139,6 +748,40 @@ select cast(9223372036854775807 as bigint), -9223372036854775807 - 1
 ----
 9223372036854775807,-9223372036854775808
 
+feature T076
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; no DECFLOAT: the name is binary floating point
+skipif postgresql
+xfail flatql
+query
+select cast('0.1' as decfloat) + cast('0.2' as decfloat) = cast('0.3' as decfloat)
+----
+TRUE
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (a decfloat(16), b decfloat(34))
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t values (1.5, 0.1), (2.5, 0.2)
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; no DECFLOAT: the name is binary floating point
+skipif postgresql
+xfail flatql
+query
+select sum(a) = 4, sum(b) = 0.3 from t
+----
+TRUE,TRUE
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+query
+select cast('1.0' as decfloat) = cast('1.00' as decfloat)
+----
+TRUE
+
 feature T081
 statement ok
 create table t (a varchar, b character varying)
@@ -150,6 +793,131 @@ query
 select a, b from t
 ----
 'x','y'
+
+feature T101
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
+skipif postgresql
+statement ok
+create table t (a integer not null, b integer)
+
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
+skipif postgresql
+statement ok
+create view v as select a + 1 as x, a + b as y, a as z from t
+
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view; no nullability determination
+skipif postgresql
+xfail flatql
+query
+select upper(column_name), is_nullable from information_schema.columns where lower(table_name) = 'v' order by ordinal_position
+----
+'X','NO'
+'Y','YES'
+'Z','NO'
+
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
+skipif postgresql
+statement ok
+create view w as select a as x from t union all select a from t
+
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
+skipif postgresql
+statement ok
+create view u as select a as x from t union all select b from t
+
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view; no nullability determination
+skipif postgresql
+xfail flatql
+query
+select lower(table_name), is_nullable from information_schema.columns where lower(table_name) in ('u', 'w') order by 1
+----
+'u','YES'
+'w','NO'
+
+feature T111
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create table a (id integer primary key, x integer)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create table b (id integer primary key, a_id integer not null references a (id), y integer)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into a values (1, 10), (2, 20)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into b values (1, 1, 100), (2, 1, 200)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create view v as select b.id, b.y, a.id as a_id, a.x from b join a on b.a_id = a.id
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+skipif postgresql
+xfail flatql
+statement ok
+update v set y = y + 1 where x = 10
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+skipif postgresql
+xfail flatql
+query
+select id, y from b order by id
+----
+1,101
+2,201
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement error
+update v set x = 0
+----
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create table c (id integer primary key, x integer)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into c values (3, 30)
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create view w as select id, x from a union all select id, x from c
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+skipif postgresql
+xfail flatql
+statement ok
+update w set x = x + 1 where id > 1
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+skipif postgresql
+xfail flatql
+query
+select id, x from a order by id
+----
+1,10
+2,21
+
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+skipif postgresql
+xfail flatql
+query
+select id, x from c
+----
+3,31
 
 feature T121
 query
@@ -463,6 +1231,153 @@ select a from t order by a
 ----
 1
 100
+
+feature T180
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+statement ok
+create table t (id integer, a integer, s timestamp(6) generated always as row start not null, e timestamp(6) generated always as row end not null, period for system_time (s, e)) with system versioning
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+statement ok
+insert into t (id, a) values (1, 10)
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+query
+select id, a, s < e, e > localtimestamp from t
+----
+1,10,TRUE,TRUE
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+query
+select a from t for system_time as of timestamp '1901-01-01 00:00:00'
+----
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+query
+select a from t for system_time from timestamp '1901-01-01 00:00:00' to timestamp '9000-01-01 00:00:00'
+----
+10
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+query
+select a from t for system_time between timestamp '1901-01-01 00:00:00' and timestamp '1902-01-01 00:00:00'
+----
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
+skipif postgresql
+statement error
+insert into t values (2, 20, timestamp '2001-01-01 00:00:00', timestamp '2002-01-01 00:00:00')
+----
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
+skipif postgresql
+statement error
+update t set s = timestamp '2001-01-01 00:00:00'
+----
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+statement ok
+alter table t drop system versioning cascade
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
+skipif postgresql
+statement error
+alter table t drop system versioning cascade
+----
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+skipif postgresql
+xfail flatql
+statement ok
+alter table t add system versioning
+
+feature T181
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+create table t (id integer not null, a integer, s date not null, e date not null, period for p (s, e), primary key (id, p without overlaps))
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (1, 10, date '2024-01-01', date '2024-12-31')
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
+skipif postgresql
+statement error
+insert into t values (1, 11, date '2024-06-01', date '2025-01-01')
+----
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
+skipif postgresql
+statement error
+insert into t values (2, 20, date '2024-06-01', date '2024-06-01')
+----
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+update t for portion of p from date '2024-03-01' to date '2024-04-01' set a = 11 where id = 1
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+query
+select a, s, e from t order by s
+----
+10,2024-01-01,2024-03-01
+11,2024-03-01,2024-04-01
+10,2024-04-01,2024-12-31
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+delete from t for portion of p from date '2024-02-01' to date '2024-05-01' where id = 1
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+query
+select a, s, e from t order by s
+----
+10,2024-01-01,2024-02-01
+10,2024-05-01,2024-12-31
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+create table u (id integer, s date not null, e date not null, period for q (s, e), foreign key (id, period q) references t (id, period p))
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+skipif postgresql
+xfail flatql
+statement ok
+insert into u values (1, date '2024-01-05', date '2024-01-10')
+
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
+skipif postgresql
+statement error
+insert into u values (1, date '2024-01-05', date '2024-03-10')
+----
 
 feature T191
 statement ok
@@ -1077,6 +1992,101 @@ select a from t
 ----
 1
 
+feature T272
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p () language sql modifies sql data new savepoint level savepoint s
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+skipif postgresql
+xfail flatql
+statement ok
+create procedure q () language sql modifies sql data old savepoint level savepoint s
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+start transaction
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+savepoint s
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t values (1)
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+skipif postgresql
+xfail flatql
+statement ok
+call p()
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+rollback to savepoint s
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+query
+select count(*) from t
+----
+0
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t values (1)
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+skipif postgresql
+xfail flatql
+statement ok
+call q()
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+rollback to savepoint s
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+skipif postgresql
+xfail flatql
+query
+select count(*) from t
+----
+1
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
+commit
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement error
+create function f (a integer) returns integer language sql old savepoint level return a
+----
+
+# by hand: 9075-11, 6.44; no savepoint levels
+skipif postgresql
+xfail flatql
+query
+select lower(routine_name), new_savepoint_level from information_schema.routines order by 1
+----
+'p','YES'
+'q','NO'
+
 feature T281
 statement ok
 create table t (a integer primary key, b integer)
@@ -1346,6 +2356,28 @@ select specific_name, parameter_name, character_maximum_length, numeric_precisio
 'p','b',NULL,5,2
 'p','c',NULL,32,0
 
+feature T322
+# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (a numeric(5,2), b decimal(7), c varchar(5))
+
+# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none; no such columns
+skipif postgresql
+xfail flatql
+query
+select upper(declared_data_type), declared_numeric_precision, declared_numeric_scale from information_schema.columns where lower(table_name) = 't' and lower(column_name) = 'a'
+----
+'NUMERIC',5,2
+
+# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none; no such columns
+skipif postgresql
+xfail flatql
+query
+select upper(declared_data_type), declared_numeric_precision from information_schema.columns where lower(table_name) = 't' and lower(column_name) = 'b'
+----
+'DECIMAL',7
+
 feature T324
 # PostgreSQL writes SECURITY without SQL: by hand; flatql: no SQL SECURITY
 skipif postgresql
@@ -1601,11 +2633,135 @@ select x, y from (values (1), (2)) as a (x), lateral (select x + 1) as b (y) ord
 1,2
 2,3
 
+feature T495
+# by hand: 9075-2, 7.6; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (id integer, a integer)
+
+# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+skipif postgresql
+xfail flatql
+query
+select id, a from final table (insert into t values (1, 10), (2, 20)) as n order by id
+----
+1,10
+2,20
+
+# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+skipif postgresql
+xfail flatql
+query
+select o.a from old table (update t set a = a + 1 where id = 1) as o
+----
+10
+
+# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+skipif postgresql
+xfail flatql
+query
+select a from new table (update t set a = a + 1 where id = 1) as n
+----
+12
+
+# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+skipif postgresql
+xfail flatql
+query
+select sum(a) from old table (delete from t) as o
+----
+32
+
+# by hand: 9075-2, 7.6; PostgreSQL has none
+skipif postgresql
+query
+select count(*) from t
+----
+0
+
+# by hand: 9075-2, 7.6; PostgreSQL has none
+skipif postgresql
+statement error
+select a from new table (delete from t) as n
+----
+
 feature T501
 query
 select exists (select 1, 2 union select 3, 4)
 ----
 TRUE
+
+feature T502
+# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+skipif postgresql
+xfail flatql
+query
+select period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-01-15', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-02-01', date '2024-03-01')
+----
+TRUE,FALSE
+
+# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+skipif postgresql
+xfail flatql
+query
+select period (date '2024-01-01', date '2024-02-01') equals period (date '2024-01-01', date '2024-02-01'), period (date '2024-01-01', date '2024-02-01') contains period (date '2024-01-05', date '2024-02-01'), period (date '2024-01-01', date '2024-02-01') contains date '2024-02-01'
+----
+TRUE,TRUE,FALSE
+
+# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+skipif postgresql
+xfail flatql
+query
+select period (date '2024-01-01', date '2024-02-01') precedes period (date '2024-02-01', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') succeeds period (date '2024-02-01', date '2024-03-01')
+----
+TRUE,FALSE
+
+# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+skipif postgresql
+xfail flatql
+query
+select period (date '2024-01-01', date '2024-02-01') immediately precedes period (date '2024-02-02', date '2024-03-01'), period (date '2024-02-01', date '2024-03-01') immediately succeeds period (date '2024-01-01', date '2024-02-01')
+----
+FALSE,TRUE
+
+# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+skipif postgresql
+xfail flatql
+query
+select period (date '2024-01-01', cast(null as date)) overlaps period (date '2024-01-15', date '2024-03-01')
+----
+NULL
+
+# by hand: 9075-2, 8.20; PostgreSQL has none
+skipif postgresql
+statement error
+select period (date '2024-02-01', date '2024-01-01') overlaps period (date '2024-01-15', date '2024-03-01')
+----
+
+feature T511
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p (out n integer) language sql get diagnostics n = transaction_active
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure q (out n integer) language sql get diagnostics n = transactions_committed
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure r (out n integer) language sql get diagnostics n = transactions_rolled_back
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement error
+create procedure s (out n integer) language sql get diagnostics n = no_such_item
+----
 
 feature T521
 statement ok
@@ -1929,6 +3085,47 @@ select y, nth_value(x, 1) from last over w, nth_value(x, 2) from last ignore nul
 2,4,2,NULL
 3,4,2,NULL
 4,4,2,NULL
+
+feature T619
+# by hand: 9075-2, 6.11; PostgreSQL has none
+skipif postgresql
+statement ok
+create table t (id integer, x integer)
+
+# by hand: 9075-2, 6.11; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t values (1, 10), (2, 30), (3, 20)
+
+# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+skipif postgresql
+xfail flatql
+query
+select id, sum(case when x > value_of(x at current_row) then 1 else 0 end) over (order by id rows between unbounded preceding and unbounded following) from t order by id
+----
+1,2
+2,0
+3,1
+
+# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+skipif postgresql
+xfail flatql
+query
+select id, sum(row_number(frame_row)) over (order by id rows between 1 preceding and current row), min(row_number(begin_frame)) over (order by id rows between 1 preceding and current row), max(row_number(end_partition)) over (order by id rows between 1 preceding and current row) from t order by id
+----
+1,1,1,3
+2,3,1,3
+3,5,2,3
+
+# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+skipif postgresql
+xfail flatql
+query
+select id, sum(value_of(x at current_row - 1, 0)) over (order by id rows between current row and current row), sum(value_of(x at end_frame + 1)) over (order by id rows between current row and current row) from t order by id
+----
+1,0,30
+2,10,20
+3,30,NULL
 
 feature T620
 query

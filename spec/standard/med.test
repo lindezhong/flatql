@@ -1,5 +1,42 @@
 # SQL/MED's features M.
 
+feature M001
+# by hand: 9075-9, 6.4, 6.6, 8.1; PostgreSQL has none; no datalinks
+skipif postgresql
+xfail flatql
+statement ok
+create table t (id integer, a datalink, b datalink no link control)
+
+# by hand: 9075-9, 6.4, 6.6, 8.1; PostgreSQL has none; no datalinks
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (1, dlvalue('http://host.example/a/b.txt'), dlvalue(cast(null as varchar(9))))
+
+# by hand: 9075-9, 6.4, 6.6, 8.1; PostgreSQL has none; no datalinks
+skipif postgresql
+xfail flatql
+query
+select dlurlcomplete(a), dlurlpath(a), dlurlpathonly(a) from t
+----
+'http://host.example/a/b.txt','a/b.txt','a/b.txt'
+
+# by hand: 9075-9, 6.4, 6.6, 8.1; PostgreSQL has none; no datalinks
+skipif postgresql
+xfail flatql
+query
+select dlurlscheme(a), dlurlserver(a), b is null, dlurlcomplete(b) from t
+----
+'http','host.example',TRUE,NULL
+
+# by hand: 9075-9, 6.4, 6.6, 8.1; PostgreSQL has none; no datalinks
+skipif postgresql
+xfail flatql
+query
+select dlurlscheme(dlvalue('file://host.example/c')), dlurlpathonly(dlvalue('file://host.example/c'))
+----
+'file','c'
+
 feature M004
 statement ok
 create foreign data wrapper w
@@ -15,6 +52,7 @@ drop foreign table ft
 
 # Without a handler a wrapper imports nothing: the statement is taken and fails, here and
 # in PostgreSQL. spec/med_spec.lua imports through flatql_fdw.
+
 feature M005
 statement ok
 create foreign data wrapper w
