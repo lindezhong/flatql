@@ -253,11 +253,12 @@ keys and [foreign keys](#foreign-keys) are checked, until it ends (`ROLLBACK TO`
 what it changed after the savepoint): `ALL` of them, or those named, `DEFERRED` (at
 `COMMIT`) or `IMMEDIATE` (at a statement's end; what they had put off is checked at once,
 and the statement fails while it does not hold). A name is a constraint's `CONSTRAINT`
-name, or a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`, PostgreSQL's
-`t_pkey`), of the current database and `temp` unless `db.` names one: `constraint "c" does
-not exist`, `constraint "c" is not deferrable`. Outside a transaction it does nothing but
-warn (`SET CONSTRAINTS can only be used in transaction blocks`). `PRAGMA
-defer_foreign_keys = on` defers every foreign key whatever it says.
+name, a `PRIMARY KEY`'s or `UNIQUE`'s index name (`flatql_autoindex_t_1`), or the name
+[`INFORMATION_SCHEMA`](metadata.md#information_schema) shows for one declared without
+(`t_pkey`, `t_x_fkey`), of the current database and `temp` unless `db.` names one:
+`constraint "c" does not exist`, `constraint "c" is not deferrable`. Outside a transaction
+it does nothing but warn (`SET CONSTRAINTS can only be used in transaction blocks`).
+`PRAGMA defer_foreign_keys = on` defers every foreign key whatever it says.
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
@@ -528,7 +529,7 @@ CREATE TABLE orders (
   column) rewrites the foreign keys that name it; `DROP COLUMN` drops a column's
   `REFERENCES` with it and fails for a column of a table's `FOREIGN KEY`; `ADD COLUMN ...
   REFERENCES` takes no default but `NULL` on a table with rows; `DROP CONSTRAINT name`
-  drops a named one.
+  drops one, by its name or the one made for it (`c_x_fkey`).
 - `MATCH SIMPLE` and `MATCH FULL` are taken (above), `MATCH PARTIAL` is `UNSUPPORTED`
   (as in PostgreSQL) and another name a syntax error, where SQLite ignores any; `PRAGMA
   foreign_key_list` shows `FULL` or `NONE`. `NOT DEFERRABLE` and `INITIALLY IMMEDIATE`
@@ -718,7 +719,9 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
 - `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
   foreign key while deferred violations are counted: `cannot drop foreign key fk: deferred
   foreign key violations are pending`), else the `PRIMARY KEY` or `UNIQUE` of that name
-  (one without a name goes by its index's, `flatql_autoindex_t_1`). A key that another
+  (one without a name goes by its index's, `flatql_autoindex_t_1`), else the constraint
+  without a name that [`INFORMATION_SCHEMA`](metadata.md#information_schema) shows under
+  that one (`t_pkey`, `t_c_check`, `t_x_fkey`). A key that another
   table's foreign key uses stays (`cannot drop constraint pk on table p because other
   objects depend on it`); `CASCADE` drops those foreign keys too, leaving their rows. The
   columns of a `PRIMARY KEY` dropped stay `NOT NULL`, as in PostgreSQL. A `WITHOUT ROWID`

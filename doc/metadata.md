@@ -319,6 +319,18 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `tables` | tables, the inferred ones too, and views: `table_type` is `BASE TABLE`, `VIEW`, `FOREIGN` or `LOCAL TEMPORARY` (all of `temp`'s); `is_insertable_into`. The tables of `flatql` and these views are among them; [materialized views](sql.md#materialized-views) are not, as in PostgreSQL |
 | `columns` | their columns: `ordinal_position` from 1, `column_default`, `is_nullable`, `data_type` with its lengths and precisions, `collation_name`, `domain_name`, the `identity_*` options, `is_generated`, `generation_expression`, `is_updatable` |
 | `views` | `view_definition` (the query, as written), `check_option` (`CASCADED`, `LOCAL`, `NONE`), `is_updatable` (`UPDATE` and `DELETE`), `is_insertable_into`, and `is_trigger_updatable`, ... of its `INSTEAD OF` triggers |
+| `table_constraints` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK` constraints, a `NOT NULL` being a `CHECK`: `is_deferrable`, `initially_deferred`, `nulls_distinct` |
+| `key_column_usage`, `referential_constraints`, `check_constraints` | the keys' columns; the foreign keys' parent keys (`unique_constraint_name`), `match_option`, `update_rule` and `delete_rule`; the `check_clause`, as written |
+| `constraint_table_usage`, `constraint_column_usage` | what constraints name: a key's own table, a foreign key's parent |
+| `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
+
+A constraint declared without a name has the one PostgreSQL would give it: `t_pkey`,
+`t_b_key`, `t_c_check` (`t_check` when it names no column, or several), `t_x_fkey`,
+`t_b_not_null`, with a number after it when the table has that name already (`t_b_check1`).
+`ALTER TABLE ... DROP CONSTRAINT` and `SET CONSTRAINTS` take these names, after the ones
+declared and those of indexes; a `NOT NULL` is dropped with `ALTER COLUMN ... DROP NOT
+NULL` only. They are computed from the definition, not stored: when a constraint before it
+is dropped, one with a number can get another.
 
 - `*_catalog` is `flatql` (`CURRENT_CATALOG`), `*_schema` a database's name (`main`,
   `temp`, `sales`; `CURRENT_SCHEMA`), and what is true or false is `YES` or `NO`.

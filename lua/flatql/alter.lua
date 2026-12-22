@@ -1254,13 +1254,48 @@ local function drop_key(session, s, schema, def, st, d, sc, ix)
 end
 
 -- DROP CONSTRAINT name [RESTRICT | CASCADE]: the first CHECK or foreign key of that name,
--- else the PRIMARY KEY or UNIQUE of that name, or whose index has it (one without a name).
+-- else the PRIMARY KEY or UNIQUE of that name, or whose index has it (one without a name),
+-- else the one without a name for which catalog.constraints_of makes it.
 -- A named NOT NULL's or DEFAULT's name is not recorded: "no such constraint".
 local function drop_constraint(session, s)
   local schema, def, st, d, sc = target(session, s)
-  local lt, ln = lower(def.name), lower(s.name)
+  local ln = lower(s.name)
+  local gone -- the constraint's row of flatql.constraints
+  for _, list in ipairs({ def.checks or {}, def.fkeys or {} }) do
+    for _, c in ipairs(list) do
+      if not gone and c.name and lower(c.name) == ln then
+        gone = c.row
+      end
+    end
+  end
+  if not gone then
+    for _, field in ipairs({ "constraint", "name" }) do
+      for _, ix in ipairs(def.indexes) do
+        if ix.origin ~= "c" and ix[field] and lower(ix[field]) == ln then
+          return drop_key(session, s, schema, def, st, d, sc, ix)
+        end
+      end
+    end
+    local made = catalog.made_constraint(def, s.name)
+    if not made then
+      E.raise("ERROR", "no such constraint: %s", s.name)
+    end
+    ---@cast made -nil
+    if made.kind == "n" then
+      E.raise(
+        "ERROR",
+        "constraint %s is a NOT NULL: ALTER COLUMN %s DROP NOT NULL drops it",
+        made.name,
+        def.columns[made.cids[1]].name
+      )
+    elseif made.index then
+      return drop_key(session, s, schema, def, st, d, sc, made.index)
+    end
+    local c = made.check or made.fk
+    gone = c and c.row
+  end
   for _, fk in ipairs(def.fkeys or {}) do
-    if fk.name and lower(fk.name) == ln and (session.fk_deferred or 0) > 0 then
+    if fk.row == gone and (session.fk_deferred or 0) > 0 then
       E.raise(
         "ERROR",
         "cannot drop foreign key %s: deferred foreign key violations are pending",
@@ -1268,32 +1303,10 @@ local function drop_constraint(session, s)
       )
     end
   end
-  local done = false
-  session.journal:push(d.catalog:remove_rows(function(t, row)
-    if
-      not done
-      and t == "constraints"
-      and row[1] == sc
-      and lower(row[2]) == lt
-      and type(row[3]) == "string"
-      and lower(row[3]) == ln
-    then
-      done = true
-      return false
-    end
-    return true
+  session.journal:push(d.catalog:remove_rows(function(_, row)
+    return row ~= gone
   end))
-  if done then
-    return 0
-  end
-  for _, field in ipairs({ "constraint", "name" }) do
-    for _, ix in ipairs(def.indexes) do
-      if ix.origin ~= "c" and ix[field] and lower(ix[field]) == ln then
-        return drop_key(session, s, schema, def, st, d, sc, ix)
-      end
-    end
-  end
-  E.raise("ERROR", "no such constraint: %s", s.name)
+  return 0
 end
 
 -- ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg] / DROP NOT NULL.

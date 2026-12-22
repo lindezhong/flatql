@@ -141,6 +141,7 @@ unless the [Status](#status) table says so.
 | `UNIQUE NULLS [NOT] DISTINCT` (F292), of constraints, `CREATE UNIQUE INDEX` and the `UNIQUE` predicate: `flatql.indexes.nulls_not_distinct`; index.lua `key` gives a key with a `NULL` its place in the map (lookups ask for none: `= NULL` finds no row) | 0.13.0 | done |
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA` (F021-01, -02, -03): infoschema.lua, `SCHEMATA`, `TABLES`, `COLUMNS`, `VIEWS`, made when queried; declared types under the standard's names (`put_type`), what a view takes from `viewwrite.analyze` | 0.13.0 | done |
+| `INFORMATION_SCHEMA`'s constraints and domains (F021-04, -05, -06): `catalog.constraints_of` names every constraint, those without a name as PostgreSQL does, computed and kept with the definition; `DROP CONSTRAINT`, `SET CONSTRAINTS` (`fkey.made_key`) and DROP's notice use the same names | 0.13.0 | done |
 
 ## Overview
 

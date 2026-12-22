@@ -119,6 +119,84 @@ select view_definition from information_schema.views where table_name = 'v' and 
 ----
 'select a from t where a > 0'
 
+feature F021-04
+statement ok
+create table p (a integer, b integer, c integer constraint cu unique, primary key (a, b))
+
+statement ok
+create table t (a integer primary key, b integer unique, c integer check (c > 0) not null, x integer, y integer, check (x < y), foreign key (x, y) references p, foreign key (b) references p (c) deferrable initially deferred)
+
+# a constraint without a name has one
+query
+select table_name, constraint_name, constraint_type, is_deferrable, initially_deferred, enforced from information_schema.table_constraints where table_schema = current_schema order by table_name, constraint_name
+----
+'p','cu','UNIQUE','NO','NO','YES'
+'p','p_a_not_null','CHECK','NO','NO','YES'
+'p','p_b_not_null','CHECK','NO','NO','YES'
+'p','p_pkey','PRIMARY KEY','NO','NO','YES'
+'t','t_a_not_null','CHECK','NO','NO','YES'
+'t','t_b_fkey','FOREIGN KEY','YES','YES','YES'
+'t','t_b_key','UNIQUE','NO','NO','YES'
+'t','t_c_check','CHECK','NO','NO','YES'
+'t','t_c_not_null','CHECK','NO','NO','YES'
+'t','t_check','CHECK','NO','NO','YES'
+'t','t_pkey','PRIMARY KEY','NO','NO','YES'
+'t','t_x_y_fkey','FOREIGN KEY','NO','NO','YES'
+
+query
+select constraint_name, column_name, ordinal_position, position_in_unique_constraint from information_schema.key_column_usage where table_schema = current_schema and table_name = 't' order by constraint_name, ordinal_position
+----
+'t_b_fkey','b',1,1
+'t_b_key','b',1,NULL
+'t_pkey','a',1,NULL
+'t_x_y_fkey','x',1,1
+'t_x_y_fkey','y',2,2
+
+# the name is the constraint's
+statement ok
+alter table t drop constraint t_b_key
+
+query
+select count(*) from information_schema.table_constraints where table_name = 't' and constraint_type = 'UNIQUE'
+----
+0
+
+feature F021-05
+statement ok
+create table p (a integer constraint pk primary key, b integer unique)
+
+statement ok
+create table t (a integer references p on delete cascade on update set null, b integer constraint fb references p (b) match full on delete restrict)
+
+query
+select constraint_name, unique_constraint_name, match_option, update_rule, delete_rule from information_schema.referential_constraints where constraint_schema = current_schema order by constraint_name
+----
+'fb','p_b_key','FULL','NO ACTION','RESTRICT'
+'t_a_fkey','pk','NONE','SET NULL','CASCADE'
+
+feature F021-06
+statement ok
+create table t (a integer constraint pos check (a > 0), b integer not null, check (a < b))
+
+query
+select constraint_name from information_schema.check_constraints where constraint_schema = current_schema order by constraint_name
+----
+'pos'
+'t_b_not_null'
+'t_check'
+
+query
+select check_clause from information_schema.check_constraints where constraint_schema = current_schema and constraint_name = 't_b_not_null'
+----
+'b IS NOT NULL'
+
+# the condition's text is as it was written (PostgreSQL writes it again its way)
+skipif postgresql
+query
+select check_clause from information_schema.check_constraints where constraint_name = 'pos'
+----
+'a > 0'
+
 feature F031-01
 statement ok
 create table t (a int, b varchar(10) not null)
@@ -1141,6 +1219,21 @@ select a from t
 ----
 1
 
+query
+select constraint_name, domain_name, is_deferrable from information_schema.domain_constraints where domain_schema = current_schema order by constraint_name
+----
+'pos_check','pos','NO'
+
+query
+select domain_name, data_type, numeric_precision from information_schema.domains where domain_schema = current_schema order by domain_name
+----
+'pos','integer',32
+
+query
+select domain_name, table_name, column_name from information_schema.column_domain_usage where table_schema = current_schema order by table_name, column_name
+----
+'pos','t','a'
+
 feature F261-01
 query
 select case 1 when 1 then 'a' when 2 then 'b' else 'c' end, case 3 when 1 then 'a' end
@@ -1560,8 +1653,6 @@ select count(*) from information_schema.view_column_usage where table_name = 'no
 ----
 0
 
-# no usage tables
-xfail flatql
 query
 select count(*) from information_schema.constraint_table_usage where table_name = 'no_such'
 ----

@@ -20,6 +20,7 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local catalog = require("flatql.catalog")
 local index = require("flatql.index")
 
 local NULL = T.NULL
@@ -107,6 +108,25 @@ local function parent_key(cdef, pdef, fk)
     end
   end
   mismatch()
+end
+
+---The parent a foreign key names now: its definition, the parent key's cids in the key's
+---order and its index there; nil when it has none (no such table, a mismatch).
+---@param session table
+---@param schema string the child's database
+---@param cdef table the child
+---@param fk table
+---@return table? pdef, integer[]? pcids, table? index
+function M.parent_of(session, schema, cdef, fk)
+  local ok, _, pdef = pcall(session.dbs.find, session.dbs, schema, fk.table)
+  if not ok or pdef.system then
+    return nil
+  end
+  local fits, pcids, i = pcall(parent_key, cdef, pdef, fk)
+  if not fits then
+    return nil
+  end
+  return pdef, pcids, pdef.indexes[i]
 end
 
 -- A link: one foreign key of a child table to its parent, resolved: { fk, cschema, cdef,
@@ -325,6 +345,21 @@ function M.mode(session, name, initial)
   return name and m.names[lower(name)] or m.all or initial
 end
 
+---The key in session.constraint_modes of a foreign key without a CONSTRAINT name: its
+---table's and the name made for it (catalog.constraints_of).
+---@param schema string the session's name of the database
+---@param def table
+---@param fk table
+---@return string?
+function M.made_key(schema, def, fk)
+  for _, c in ipairs(catalog.constraints_of(def)) do
+    if c.fk == fk then
+      return lower(schema .. "\0" .. def.name .. "\0" .. c.name)
+    end
+  end
+  return nil
+end
+
 local function deferred(session, l)
   local fk = l.fk
   if session.defer_fks then
@@ -332,7 +367,12 @@ local function deferred(session, l)
   elseif not fk.deferrable then
     return false
   end
-  return M.mode(session, fk.name, fk.deferred and "deferred" or "immediate") == "deferred"
+  local name = fk.name
+  local m = session.constraint_modes
+  if not name and m and m.made then
+    name = M.made_key(l.schema, l.cdef, fk) -- SET CONSTRAINTS named one without a name
+  end
+  return M.mode(session, name, fk.deferred and "deferred" or "immediate") == "deferred"
 end
 
 local function count(session, l)

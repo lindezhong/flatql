@@ -30,3 +30,19 @@ SELECT table_name, view_definition, check_option, is_updatable
 FROM information_schema.views WHERE table_schema = 'main';
 -- table_name | view_definition                              | check_option | is_updatable
 -- cheap      | SELECT id, title FROM tasks WHERE price < 10 | CASCADED     | YES
+
+-- Every constraint has a name, computed when none was declared; ALTER TABLE takes it.
+ALTER TABLE tasks ADD CHECK (price >= 0);
+SELECT constraint_name, constraint_type FROM information_schema.table_constraints
+WHERE table_name = 'tasks';
+-- constraint_name      | constraint_type
+-- tasks_id_not_null    | CHECK
+-- tasks_title_not_null | CHECK
+-- tasks_pkey           | PRIMARY KEY
+-- tasks_price_check    | CHECK
+
+ALTER TABLE tasks DROP CONSTRAINT tasks_price_check;
+SELECT constraint_name, check_clause FROM information_schema.check_constraints;
+-- constraint_name      | check_clause
+-- tasks_id_not_null    | id IS NOT NULL
+-- tasks_title_not_null | title IS NOT NULL

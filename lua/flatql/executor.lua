@@ -2823,17 +2823,8 @@ local function fk_children(d, sc, name)
   return out
 end
 
--- A foreign key's name, its own or PostgreSQL's table_column_fkey.
-local function fk_label(row)
-  local n = row[3]
-  if type(n) ~= "string" then
-    local cols = require("flatql.catalog").names_of(row[7]) or {}
-    n = tostring(row[2]) .. "_" .. table.concat(cols, "_") .. "_fkey"
-  end
-  return ("constraint %s on table %s"):format(n, tostring(row[2]))
-end
-
--- The foreign keys a DROP ... CASCADE takes with it (constraints rows) dropped.
+-- The foreign keys a DROP ... CASCADE takes with it (constraints rows) dropped; the name
+-- of the first kept for the notice (fks.label).
 local function drop_fks(session, schema, fks)
   if #fks == 0 then
     return
@@ -2842,6 +2833,12 @@ local function drop_fks(session, schema, fks)
   local gone = {}
   for _, row in ipairs(fks) do
     gone[row] = true
+  end
+  local child = d.catalog:def(fks[1][1], fks[1][2])
+  for _, c in ipairs(child and require("flatql.catalog").constraints_of(child) or {}) do
+    if c.fk and c.fk.row == fks[1] then
+      fks.label = ("constraint %s on table %s"):format(c.name, child.name)
+    end
   end
   session.journal:push(d.catalog:remove_rows(function(_, row)
     return not gone[row]
@@ -2860,8 +2857,7 @@ function M.drop_dependents(session, schema, views, fks)
   local declare = require("flatql.declare")
   if n == 1 then
     local v = views[1]
-    local label = v and ((v.matview and "materialized view " or "view ") .. v.name)
-      or fk_label(fks[1])
+    local label = v and ((v.matview and "materialized view " or "view ") .. v.name) or fks.label
     declare.notify(session, "notice", "drop cascades to %s", label)
   else
     declare.notify(session, "notice", "drop cascades to %d other objects", n)
@@ -3647,7 +3643,8 @@ end
 
 -- SET CONSTRAINTS ALL | names DEFERRED | IMMEDIATE (the standard's F721; PostgreSQL's
 -- AfterTriggerSetState): the modes of the transaction's deferrable constraints, by name (a
--- constraint's CONSTRAINT name, a PRIMARY KEY's or UNIQUE's index name) or all of them,
+-- constraint's CONSTRAINT name, a PRIMARY KEY's or UNIQUE's index name, else the name made
+-- for one without, catalog.constraints_of) or all of them,
 -- until it ends (journaled: a ROLLBACK TO restores them). Made IMMEDIATE, what they
 -- deferred is checked now. Outside a transaction it does nothing (PostgreSQL warns).
 function CONTROL.set_constraints(session, s)
@@ -3663,7 +3660,7 @@ function CONTROL.set_constraints(session, s)
   local dbs = session.dbs
   -- The foreign keys named ({ schema, table, fk = its name }), and the names set: a
   -- PRIMARY KEY's or UNIQUE's mode is kept under its index's name.
-  local found, set = {}, {}
+  local found, set, made = {}, {}, false
   for _, n in ipairs(s.names or {}) do
     local l = lower(n.name)
     local any, able = false, false
@@ -3682,7 +3679,7 @@ function CONTROL.set_constraints(session, s)
           any = true
           if row[12] == true or row[12] == false then
             able = true
-            found[#found + 1] = { schema = schema, table = row[2], fk = row[3] }
+            found[#found + 1] = { schema = schema, table = row[2], row = row }
           end
         end
       end
@@ -3695,6 +3692,24 @@ function CONTROL.set_constraints(session, s)
         end
       end
     end
+    for _, schema in ipairs(any and {} or schemas) do
+      local unit, sc = dbs:unit_of(schema)
+      for _, tname in ipairs(unit.catalog:tables(sc)) do
+        local def = unit.catalog:def(sc, tname)
+        local c = def and not def.view and require("flatql.catalog").made_constraint(def, n.name)
+        if c then
+          any = true
+          if c.fk and c.fk.deferrable then
+            able, made = true, true
+            found[#found + 1] = { schema = schema, table = def.name, row = c.fk.row }
+            set[fkey.made_key(schema, def, c.fk)] = true
+          elseif c.index and c.index.deferrable then
+            able = true
+            set[lower(c.index.name)] = true
+          end
+        end
+      end
+    end
     if not any then
       E.raise("ERROR", 'constraint "%s" does not exist', n.name)
     elseif not able then
@@ -3704,6 +3719,7 @@ function CONTROL.set_constraints(session, s)
   end
   local old = session.constraint_modes
   local new = { all = s.names and old and old.all or nil, names = {} }
+  new.made = s.names and (made or old and old.made) or nil -- a made name is among them
   if s.names then
     for k, v in pairs(old and old.names or {}) do
       new.names[k] = v
@@ -3731,7 +3747,7 @@ function CONTROL.set_constraints(session, s)
       local _, def = dbs:find(f.schema, f.table)
       local fks = def.fkeys or {}
       for i, fk in ipairs(fks) do
-        if fk.name and lower(fk.name) == lower(f.fk) then
+        if fk.row == f.row then
           for _, r in ipairs(fkey.check_rows(session, f.schema, { def }).rows) do
             if r[4] == #fks - i then
               E.raise("CONSTRAINT", "FOREIGN KEY constraint failed")

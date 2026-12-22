@@ -154,13 +154,13 @@ E153	Updatable queries with subqueries	yes
 E161	SQL comments using leading double minus	yes	
 E171	SQLSTATE support	no	no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception
 E182	Host language binding	host	the Lua API is no standard binding style (direct SQL: B021)
-F021	Basic information schema	no	no views of constraints
+F021	Basic information schema	yes	
 F021-01	COLUMNS view	yes	
 F021-02	TABLES view	yes	
 F021-03	VIEWS view	yes	
-F021-04	TABLE_CONSTRAINTS view	no	no INFORMATION_SCHEMA
-F021-05	REFERENTIAL_CONSTRAINTS view	no	no INFORMATION_SCHEMA
-F021-06	CHECK_CONSTRAINTS view	no	no INFORMATION_SCHEMA
+F021-04	TABLE_CONSTRAINTS view	yes	
+F021-05	REFERENTIAL_CONSTRAINTS view	yes	
+F021-06	CHECK_CONSTRAINTS view	yes	
 F031	Basic schema manipulation	partial	see its subfeatures
 F031-01	CREATE TABLE statement to create persistent base tables	yes	
 F031-02	CREATE VIEW statement	yes	

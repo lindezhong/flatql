@@ -41,6 +41,29 @@ local VIEWS = {
   views = [[table_catalog table_schema table_name view_definition check_option
     is_updatable is_insertable_into is_trigger_updatable is_trigger_deletable
     is_trigger_insertable_into]],
+  table_constraints = [[constraint_catalog constraint_schema constraint_name table_catalog
+    table_schema table_name constraint_type is_deferrable initially_deferred enforced
+    nulls_distinct]],
+  key_column_usage = [[constraint_catalog constraint_schema constraint_name table_catalog
+    table_schema table_name column_name #ordinal_position #position_in_unique_constraint]],
+  referential_constraints = [[constraint_catalog constraint_schema constraint_name
+    unique_constraint_catalog unique_constraint_schema unique_constraint_name match_option
+    update_rule delete_rule]],
+  check_constraints = "constraint_catalog constraint_schema constraint_name check_clause",
+  constraint_table_usage = [[table_catalog table_schema table_name constraint_catalog
+    constraint_schema constraint_name]],
+  constraint_column_usage = [[table_catalog table_schema table_name column_name
+    constraint_catalog constraint_schema constraint_name]],
+  domains = [[domain_catalog domain_schema domain_name data_type #character_maximum_length
+    #character_octet_length character_set_catalog character_set_schema character_set_name
+    collation_catalog collation_schema collation_name #numeric_precision
+    #numeric_precision_radix #numeric_scale #datetime_precision interval_type
+    #interval_precision domain_default udt_catalog udt_schema udt_name scope_catalog
+    scope_schema scope_name #maximum_cardinality dtd_identifier]],
+  domain_constraints = [[constraint_catalog constraint_schema constraint_name
+    domain_catalog domain_schema domain_name is_deferrable initially_deferred]],
+  column_domain_usage = [[domain_catalog domain_schema domain_name table_catalog
+    table_schema table_name column_name]],
 }
 
 M.NAMES = {}
@@ -340,6 +363,63 @@ local function writes_of(cx, rel)
   return rel.writes
 end
 
+-- A column's domain, or nil, and its database's name here.
+local function domain_of(rel, declared)
+  local dom = rel.unit and rel.unit.catalog:domain(rel.inner, declared)
+  if not dom then
+    return nil
+  end
+  -- (an attached database's is main in its own unit)
+  return dom, dom.schema == rel.inner and rel.schema or dom.schema
+end
+
+local function put_collation(r, coll)
+  if type(coll) == "string" and coll:upper() ~= "BINARY" then
+    r.collation_catalog, r.collation_schema, r.collation_name = OWNER, "flatql", coll
+  end
+end
+
+-- fn(rel, c) for each constraint of the user's tables (catalog.constraints_of), and what
+-- names both: the columns constraint_* and table_*.
+local function each_constraint(cx, fn)
+  for _, rel in ipairs(relations(cx)) do
+    if not rel.system and not rel.view then
+      for _, c in ipairs(catalog.constraints_of(rel.def)) do
+        fn(rel, c, {
+          constraint_catalog = OWNER,
+          constraint_schema = rel.schema,
+          constraint_name = c.name,
+          table_catalog = OWNER,
+          table_schema = rel.schema,
+          table_name = rel.def.name,
+        })
+      end
+    end
+  end
+end
+
+-- fn(schema, row) for each row of a system table about the databases' objects (domains,
+-- domain_constraints, ...), schema its database's name here.
+local function each_row(cx, name, fn)
+  for _, s in ipairs(schemas(cx)) do
+    for _, row in ipairs(not s.system and s.unit.catalog.rows[name] or {}) do
+      if row[1] == s.inner then
+        fn(s.schema, row, s)
+      end
+    end
+  end
+end
+
+-- The constraint an index is, by its name, or nil (CREATE UNIQUE INDEX's is none).
+local function name_of_index(def, ix)
+  for _, c in ipairs(catalog.constraints_of(def)) do
+    if c.index == ix then
+      return c.name
+    end
+  end
+  return nil
+end
+
 -- The rows ------------------------------------------------------------------------------
 
 local ROWS = {}
@@ -412,20 +492,14 @@ function ROWS.columns(cx, emit)
       }
       -- A view's column that is no column of a table has no declared type: its affinity's.
       local declared = c.type or rel.def.view and c.affinity ~= "ANY" and c.affinity
-      local dom = rel.unit and rel.unit.catalog:domain(rel.inner, declared)
+      local dom, dschema = domain_of(rel, declared)
       if dom then
         declared = dom.base
-        r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dom.schema, dom.name
-        if dom.schema == rel.inner then
-          r.domain_schema = rel.schema -- an attached database's, by its name here
-        end
+        r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
       put_type(r, declared)
       r.is_nullable = yes(not (c.notnull or dom and dom.notnull))
-      local coll = c.collation
-      if coll and coll:upper() ~= "BINARY" then
-        r.collation_catalog, r.collation_schema, r.collation_name = OWNER, "flatql", coll
-      end
+      put_collation(r, c.collation)
       put_identity(r, rel, c)
       emit(r)
     end
@@ -460,6 +534,174 @@ function ROWS.views(cx, emit)
       r.is_trigger_deletable = yes(on.delete)
       r.is_trigger_insertable_into = yes(on.insert)
       emit(r)
+    end
+  end
+end
+
+local KINDS = { n = "CHECK", c = "CHECK", p = "PRIMARY KEY", u = "UNIQUE", f = "FOREIGN KEY" }
+
+function ROWS.table_constraints(cx, emit)
+  each_constraint(cx, function(_, c, r)
+    r.constraint_type = KINDS[c.kind]
+    local deferrable, deferred = false, false
+    if c.fk then
+      deferrable, deferred = c.fk.deferrable, c.fk.deferred
+    elseif c.index then
+      deferrable, deferred = c.index.deferrable ~= nil, c.index.deferrable == "deferred"
+    end
+    r.is_deferrable, r.initially_deferred, r.enforced = yes(deferrable), yes(deferred), "YES"
+    r.nulls_distinct = c.kind == "u" and yes(not c.index.nulls_not_distinct)
+    emit(r)
+  end)
+end
+
+function ROWS.key_column_usage(cx, emit)
+  local fkey = require("flatql.fkey")
+  each_constraint(cx, function(rel, c, r)
+    if c.kind == "n" or c.kind == "c" then
+      return
+    end
+    local pcids, index
+    if c.fk then
+      local _
+      _, pcids, index = fkey.parent_of(cx.session, rel.schema, rel.def, c.fk)
+    end
+    for i, cid in ipairs(c.cids) do
+      local k = {}
+      for name, v in pairs(r) do
+        k[name] = v
+      end
+      k.column_name, k.ordinal_position = rel.def.columns[cid].name, i
+      for at, pcid in ipairs(index and index.cols or {}) do
+        if pcids and pcid == pcids[i] then
+          k.position_in_unique_constraint = at
+        end
+      end
+      emit(k)
+    end
+  end)
+end
+
+function ROWS.referential_constraints(cx, emit)
+  local fkey = require("flatql.fkey")
+  each_constraint(cx, function(rel, c, r)
+    if not c.fk then
+      return
+    end
+    local pdef, _, index = fkey.parent_of(cx.session, rel.schema, rel.def, c.fk)
+    local name = pdef and name_of_index(pdef, index)
+    if name then
+      r.unique_constraint_catalog, r.unique_constraint_schema = OWNER, rel.schema
+      r.unique_constraint_name = name
+    end
+    r.match_option = c.fk.match == "full" and "FULL" or "NONE"
+    r.update_rule = (c.fk.on_update or "no action"):upper()
+    r.delete_rule = (c.fk.on_delete or "no action"):upper()
+    emit(r)
+  end)
+end
+
+function ROWS.check_constraints(cx, emit)
+  each_constraint(cx, function(rel, c, r)
+    if c.kind == "n" then
+      r.check_clause = catalog.quote_name(rel.def.columns[c.cids[1]].name) .. " IS NOT NULL"
+      emit(r)
+    elseif c.kind == "c" then
+      r.check_clause = c.check.sql
+      emit(r)
+    end
+  end)
+  each_row(cx, "domain_constraints", function(schema, row)
+    emit({
+      constraint_catalog = OWNER,
+      constraint_schema = schema,
+      constraint_name = row[3],
+      check_clause = row[4] == "n" and "VALUE IS NOT NULL" or row[5],
+    })
+  end)
+end
+
+-- The tables and the columns constraints use: a key's own, a foreign key's parent's
+-- (CHECKs' tables are not in the first, as in PostgreSQL).
+local function constraint_usage(cx, fn)
+  local fkey = require("flatql.fkey")
+  each_constraint(cx, function(rel, c, r)
+    local def, cids = rel.def, c.cids
+    if c.fk then
+      local pdef, pcids = fkey.parent_of(cx.session, rel.schema, rel.def, c.fk)
+      if not pdef then
+        return
+      end
+      def, cids = pdef, pcids
+      r.table_name = pdef.name
+    end
+    fn(c, r, def, cids)
+  end)
+end
+
+function ROWS.constraint_table_usage(cx, emit)
+  constraint_usage(cx, function(c, r)
+    if c.kind ~= "n" and c.kind ~= "c" then
+      emit(r)
+    end
+  end)
+end
+
+function ROWS.constraint_column_usage(cx, emit)
+  constraint_usage(cx, function(_, r, def, cids)
+    for _, cid in ipairs(cids) do
+      r.column_name = def.columns[cid].name
+      emit(r) -- (its values are copied)
+    end
+  end)
+end
+
+function ROWS.domains(cx, emit)
+  each_row(cx, "domains", function(schema, row, s)
+    local dom = s.unit.catalog:domain(s.inner, row[2])
+    local r = {
+      domain_catalog = OWNER,
+      domain_schema = schema,
+      domain_name = row[2],
+      domain_default = row[5],
+      dtd_identifier = "1",
+    }
+    put_type(r, dom.base)
+    put_collation(r, row[4])
+    emit(r)
+  end)
+end
+
+function ROWS.domain_constraints(cx, emit)
+  each_row(cx, "domain_constraints", function(schema, row)
+    emit({
+      constraint_catalog = OWNER,
+      constraint_schema = schema,
+      constraint_name = row[3],
+      domain_catalog = OWNER,
+      domain_schema = schema,
+      domain_name = row[2],
+      is_deferrable = "NO",
+      initially_deferred = "NO",
+    })
+  end)
+end
+
+function ROWS.column_domain_usage(cx, emit)
+  for _, rel in ipairs(relations(cx)) do
+    for _, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
+      local dom, dschema = domain_of(rel, c.type)
+      if dom then
+        emit({
+          domain_catalog = OWNER,
+          domain_schema = dschema,
+          domain_name = dom.name,
+          table_catalog = OWNER,
+          table_schema = rel.schema,
+          table_name = rel.def.name,
+          column_name = c.name,
+        })
+      end
     end
   end
 end

@@ -78,6 +78,7 @@ select table_schema, table_name, table_type, is_insertable_into from information
 ----
 'flatql','domains','BASE TABLE','NO'
 'flatql','table_list','VIEW','NO'
+'information_schema','domains','VIEW','NO'
 'information_schema','views','VIEW','NO'
 
 # a view that reads this schema is in it, with its columns; one that does not plan has none
@@ -242,3 +243,165 @@ query
 select count(*), current_schema from tables where table_schema = 'main'
 ----
 3,'information_schema'
+
+# Constraints: one without a name has PostgreSQL's (t_b_key), computed, with a number when
+# the table has it; DROP CONSTRAINT and SET CONSTRAINTS take it
+onlyif flatql
+statement ok
+use main
+
+onlyif flatql
+statement ok
+create table k (a int primary key, b int unique check (b > 1) check (b > 2), c int not null, constraint k_check check (a < b), check (a <> 5 and b <> 5), constraint k_c_key unique (b, c), unique (c))
+
+onlyif flatql
+query
+select constraint_name, constraint_type, nulls_distinct from information_schema.table_constraints where table_name = 'k'
+----
+'k_a_not_null','CHECK',NULL
+'k_c_not_null','CHECK',NULL
+'k_pkey','PRIMARY KEY',NULL
+'k_b_key','UNIQUE','YES'
+'k_c_key','UNIQUE','YES'
+'k_c_key1','UNIQUE','YES'
+'k_b_check','CHECK',NULL
+'k_b_check1','CHECK',NULL
+'k_check','CHECK',NULL
+'k_check1','CHECK',NULL
+
+onlyif flatql
+query
+select constraint_name, check_clause from information_schema.check_constraints where constraint_name like 'k%'
+----
+'k_a_not_null','a IS NOT NULL'
+'k_c_not_null','c IS NOT NULL'
+'k_b_check','b > 1'
+'k_b_check1','b > 2'
+'k_check','a < b'
+'k_check1','a <> 5 and b <> 5'
+
+onlyif flatql
+statement ok
+alter table k drop constraint k_b_check
+
+# computed: the second takes its name
+onlyif flatql
+query
+select constraint_name, check_clause from information_schema.check_constraints where constraint_name like 'k_b%'
+----
+'k_b_check','b > 2'
+
+onlyif flatql
+statement ok
+alter table k drop constraint K_C_KEY1
+
+# the index's name is still one
+onlyif flatql
+statement ok
+alter table k drop constraint flatql_autoindex_k_2
+
+onlyif flatql
+statement error
+alter table k drop constraint k_c_not_null
+----
+constraint k_c_not_null is a NOT NULL: ALTER COLUMN c DROP NOT NULL drops it
+
+onlyif flatql
+query
+select constraint_name from information_schema.table_constraints where table_name = 'k'
+----
+'k_a_not_null'
+'k_c_not_null'
+'k_pkey'
+'k_c_key'
+'k_b_check'
+'k_check'
+'k_check1'
+
+onlyif flatql
+statement ok
+create table kc (a int references k deferrable, u int unique deferrable)
+
+onlyif flatql
+statement ok
+create table kz (z int references nowhere)
+
+onlyif flatql
+query
+select constraint_name, unique_constraint_name from information_schema.referential_constraints
+----
+'kc_a_fkey','k_pkey'
+'kz_z_fkey',NULL
+
+onlyif flatql
+statement error
+insert into kc (a) values (9)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints kc_a_fkey, kc_u_key deferred
+
+onlyif flatql
+statement ok
+insert into kc values (9, 1)
+
+onlyif flatql
+statement ok
+insert into k (a, b, c) values (9, 10, 1)
+
+onlyif flatql
+statement ok
+set constraints kc_a_fkey immediate
+
+onlyif flatql
+statement error
+insert into kc (a) values (8)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+begin; set constraints kz_z_fkey deferred
+----
+constraint "kz_z_fkey" is not deferrable
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+alter table kc drop constraint kc_a_fkey
+
+onlyif flatql
+statement ok
+insert into kc (a) values (7)
+
+onlyif flatql
+query
+select table_name, column_name, constraint_name from information_schema.constraint_column_usage where table_name = 'kc'
+----
+'kc','u','kc_u_key'
+
+# an attached database's
+onlyif flatql
+query
+select constraint_schema, constraint_name, check_clause from information_schema.check_constraints where constraint_schema = 'other'
+----
+'other','dd_not_null','VALUE IS NOT NULL'
+
+onlyif flatql
+query
+select domain_schema, domain_name, table_schema, table_name from information_schema.column_domain_usage
+----
+'other','dd','other','o'

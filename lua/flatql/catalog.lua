@@ -1564,6 +1564,7 @@ function Catalog:def(schema, name)
         name = row[3] ~= NULL and row[3] or nil,
         sql = tostring(row[5]),
         cid = type(row[6]) == "number" and row[6] + 1 or nil, -- a column's (1-based)
+        row = row,
       }
     elseif matches(row, schema, lname) and row[4] == "f" then
       fks[#fks + 1] = M.fkey_of(row)
@@ -1805,6 +1806,118 @@ function M.fkey_of(row)
     match = row[13] == "full" and "full" or nil,
     row = row,
   }
+end
+
+-- The columns of a table an expression's text names, in the table's order: cids.
+local function columns_named(def, sql)
+  local ok, list = pcall(require("flatql.parser").parse, "SELECT " .. sql)
+  local found, out = {}, {}
+  local function walk(node)
+    if node.kind == "column" and type(node.name) == "string" then
+      local cid = def.by_name[lower(node.name)]
+      found[cid or 0] = true
+    end
+    for _, v in pairs(node) do
+      if type(v) == "table" and getmetatable(v) == nil then
+        walk(v)
+      end
+    end
+  end
+  if ok and list[1] and list[1].columns then
+    walk(list[1].columns)
+  end
+  for cid = 1, #def.columns do
+    if found[cid] then
+      out[#out + 1] = cid
+    end
+  end
+  return out
+end
+
+---A table's constraints, each with a name: its CONSTRAINT name, else one made as
+---PostgreSQL makes it (ChooseConstraintName, ChooseIndexName: t_pkey, t_b_key, t_c_check,
+---t_x_fkey, t_b_not_null, with a number when the table has the name), computed from the
+---definition, never stored. In order: NOT NULLs, PRIMARY KEY and UNIQUE, CHECKs, FOREIGN
+---KEYs. Kept with the definition.
+---@param def table a table's definition
+---@return table[] { name, kind = "n" | "p" | "u" | "c" | "f", made? (no name written),
+---cids (its columns), index? (of def.indexes), check?, fk? }
+function M.constraints_of(def)
+  if def.constraint_list then
+    return def.constraint_list
+  end
+  local out, taken = {}, {}
+  for _, ix in ipairs(def.indexes) do
+    taken[lower(ix.constraint or ix.name)] = true
+  end
+  for _, list in ipairs({ def.checks or {}, def.fkeys or {} }) do
+    for _, c in ipairs(list) do
+      if c.name then
+        taken[lower(c.name)] = true
+      end
+    end
+  end
+  local function add(c, written, suffix)
+    if written then
+      c.name = written
+    else
+      local parts = { def.name }
+      for _, cid in ipairs(suffix == "pkey" and {} or c.cids) do
+        if suffix == "check" and #c.cids > 1 then
+          break -- of several columns: the table's
+        end
+        parts[#parts + 1] = def.columns[cid].name
+      end
+      parts[#parts + 1] = suffix
+      local base = table.concat(parts, "_")
+      local name, n = base, 0
+      while taken[lower(name)] do
+        n = n + 1
+        name = base .. n
+      end
+      taken[lower(name)] = true
+      c.name, c.made = name, true
+    end
+    out[#out + 1] = c
+  end
+  for cid, col in ipairs(def.columns) do
+    if col.notnull then
+      add({ kind = "n", cids = { cid } }, nil, "not_null")
+    end
+  end
+  for _, ix in ipairs(def.indexes) do
+    if ix.origin == "pk" then
+      add({ kind = "p", cids = ix.cols, index = ix }, ix.constraint, "pkey")
+    elseif ix.origin == "u" then
+      add({ kind = "u", cids = ix.cols, index = ix }, ix.constraint, "key")
+    end
+  end
+  for _, ck in ipairs(def.checks or {}) do
+    add({ kind = "c", cids = columns_named(def, ck.sql), check = ck }, ck.name, "check")
+  end
+  for _, fk in ipairs(def.fkeys or {}) do
+    local cids = {}
+    for _, n in ipairs(fk.names) do
+      cids[#cids + 1] = def.by_name[lower(n)]
+    end
+    add({ kind = "f", cids = cids, fk = fk }, fk.name, "fkey")
+  end
+  def.constraint_list = out
+  return out
+end
+
+---A table's constraint by the name made for it (constraints_of), or nil.
+---@param def table
+---@param name string
+---@return table?
+function M.made_constraint(def, name)
+  local ln = lower(name)
+  for _, c in ipairs(M.constraints_of(def)) do
+    if c.made and lower(c.name) == ln then
+      return c
+    end
+  end
+  return nil
 end
 
 -- A FOREIGN KEY's clause, from REFERENCES on (its CREATE TABLE text).
