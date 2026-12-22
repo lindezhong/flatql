@@ -147,6 +147,7 @@ unless the [Status](#status) table says so.
 | `INFORMATION_SCHEMA`'s `SQL_FEATURES`, `SQL_SIZING` (F501): sqlfeatures.lua, written from features.tsv by `scripts/sqlfeatures.lua` when run by hand; standard_spec fails when they differ | 0.13.0 | done |
 | The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
 | Statement triggers and transition tables (T212, T200, T211): `trigger.begin` fires `BEFORE` ones and enters `AFTER` ones in the statement's frame, whose rows are the tables, found through `session.ctes` | 0.13.0 | done |
+| SQL/JSON's constructors and `IS JSON` (T811-T814, T822, T830), `JSON(n)` (T802): parsejson.lua reads their syntax (`later_parsers("json")`) into calls with `opts`, their clauses, which sqljson.lua's descriptors and the aggregates `json_objectagg`, `json_arrayagg` get as `ctx.opts`; `RETURNING` a text type is a `CAST` around the call; `JSON_ARRAY(query)` a subquery with `json_arrayagg`; the lexer's `:x` taken apart after a key (`accept_colon`); `jsonvalue.parse` strict and telling a key twice | 0.13.0 | done |
 
 ## Overview
 
@@ -1413,6 +1414,7 @@ lua/flatql/
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
+  parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)
   stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0),
                       EXTRACT, AT TIME ZONE (0.12.0)
   mathfn.lua          what the math functions share (0.8.0)

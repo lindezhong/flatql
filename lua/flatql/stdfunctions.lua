@@ -256,4 +256,11 @@ M.cycle_has = {
   end,
 }
 
+-- SQL/JSON's (sqljson.lua), loaded at their first use.
+setmetatable(M, {
+  __index = function(_, k)
+    return require("flatql.sqljson")[k]
+  end,
+})
+
 return M

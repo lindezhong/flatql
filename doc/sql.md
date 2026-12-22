@@ -1156,11 +1156,12 @@ Literals (`42`, `0x2A`, `0o52`, `0b101010`, `1_000`, `0x_FF`, `1.5e3`, `'text'`,
 `N'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`, `UNKNOWN`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
-`IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, `ISNULL`, `NOTNULL`, `NOT NULL`, `[NOT] BETWEEN
-[SYMMETRIC | ASYMMETRIC]`, `[NOT] IN (list | SELECT ... | table)`, `[NOT] EXISTS (SELECT
-...)`, `(SELECT ...)`, `[NOT] LIKE ... [ESCAPE c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ...
-[ESCAPE c]` ([below](#string-forms-and-similar-to)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`,
-`AND`, `OR`, `COLLATE`, `CASE`, `CAST`, row values,
+`IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, [`IS [NOT] JSON`](#is-json), `ISNULL`,
+`NOTNULL`, `NOT NULL`, `[NOT] BETWEEN [SYMMETRIC | ASYMMETRIC]`,
+`[NOT] IN (list | SELECT ... | table)`, `[NOT] EXISTS (SELECT ...)`, `(SELECT ...)`,
+`[NOT] LIKE ... [ESCAPE c]`, `[NOT] GLOB`, `[NOT] SIMILAR TO ... [ESCAPE c]`
+([below](#string-forms-and-similar-to)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`, `AND`, `OR`,
+`COLLATE`, `CASE`, `CAST`, row values,
 `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` (the statement's time in UTC, see
 [dates and times](functions.md#dates-and-times)), calls of the
 [functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
@@ -1230,7 +1231,7 @@ accepted and changes nothing).
 | contains `BLOB` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
-| `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs |
+| `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
 | `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
@@ -1459,6 +1460,26 @@ SELECT place.ordinality, place.value FROM json_each('["cho", "ben"]') WITH ORDIN
   columns to the function to make fewer with ([Table-valued
   functions](#table-valued-functions)).
 - `EXPLAIN QUERY PLAN` shows a lateral subquery as `CORRELATED MATERIALIZE`.
+
+### IS JSON
+
+```sql
+x IS [NOT] JSON [VALUE | OBJECT | ARRAY | SCALAR] [{WITH | WITHOUT} UNIQUE [KEYS]]
+```
+
+Whether a text (or a blob's bytes) is JSON, of that kind, and without an object that has a
+key twice (T821, T822; PostgreSQL's). NULL gives NULL; a number or another value is an
+error.
+
+```sql
+CREATE TABLE raw (doc TEXT CHECK (doc IS JSON OBJECT WITH UNIQUE KEYS));
+SELECT '[1, 2]' IS JSON ARRAY, '[1, 2,]' IS JSON, 'x' IS NOT JSON;   -- 1 | 0 | 1
+```
+
+- The text must be JSON as RFC 8259 defines it: no comments, no trailing commas, though a
+  JSON column takes them. A value that is JSON already (such a column's) always is JSON.
+- A column named `json` on the right of `IS` is written `"json"` or `t.json`; `json(...)`
+  there is still the function.
 
 ### String forms and SIMILAR TO
 
@@ -2228,8 +2249,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals
   `'{"b":2,"a":1.0}'`. Text compared with a JSON column or a JSON function's result is
   read as JSON. In SQLite JSON is text. The [JSON functions](functions.md#json) give
-  JSON values, booleans as booleans and JSON values put in as JSON; there is no JSONB
-  (`jsonb_*` are the `json_*` functions).
+  JSON values, booleans as booleans and JSON values put in as JSON; `json_array()` leaves
+  NULLs out, as the standard's; there is no JSONB (`jsonb_*` are the `json_*` functions).
 - **Dates and times** are types ([above](#dates-and-times), PostgreSQL's): a column
   declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL` holds such values,
   where SQLite gives these names NUMERIC affinity. Until 0.12.0 flatql did as SQLite: a

@@ -131,6 +131,23 @@ function M.parse_json(s)
   return nil
 end
 
+---The n of a JSON(n) type (the standard's T802), or nil.
+---@param name string?
+---@return integer?
+function M.json_length(name)
+  local n = name and name:upper():match("^%s*JSONB?%s*%(%s*(%d+)%s*%)")
+  return n and tonumber(n) --[[@as integer?]]
+end
+
+---Raise an error when a JSON value's text is longer than n characters.
+---@param v flatql.Value
+---@param n integer
+function M.check_json_length(v, n)
+  if v ~= NULL and require("flatql.utf8util").length(v.s) > n then
+    require("flatql.error").raise("MISMATCH", "value too long for type json(%d)", n)
+  end
+end
+
 ---The SQL type of a value: "null", "integer", "real", "text", "blob", "boolean", "json",
 ---"date", "time", "timestamp", "timestamptz" or "interval" (the result of typeof(); design
 ---13.10, 13.11).
@@ -1299,6 +1316,10 @@ function M.cast(v, name)
   local j = M.coerce(v, "JSON")
   if j == nil then
     require("flatql.error").raise("ERROR", "malformed JSON")
+  end
+  local n = M.json_length(name)
+  if n then
+    M.check_json_length(j --[[@as flatql.Value]], n)
   end
   return j --[[@as flatql.Value]]
 end

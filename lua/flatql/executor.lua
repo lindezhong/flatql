@@ -157,6 +157,12 @@ local function store_value(def, cid, v, session)
     -- TIME(p), TIMESTAMP(p): its values rounded to p digits (false: no precision)
     col.precision = require("flatql.datetime").precision_of(col.type) or false
   end
+  if col.json_length == nil then
+    col.json_length = col.affinity == "JSON" and T.json_length(col.type) or false
+  end
+  if col.json_length and c ~= nil then
+    T.check_json_length(c, col.json_length)
+  end
   if col.precision and c ~= nil then
     c = require("flatql.datetime").round(c, col.precision)
   end

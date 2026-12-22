@@ -2145,6 +2145,7 @@ select j from t
 '{"a": 1}'
 
 feature T802
+
 # PostgreSQL's JSON takes no length: by hand
 skipif postgresql
 statement ok
@@ -2154,13 +2155,23 @@ skipif postgresql
 statement ok
 insert into t values ('[1, 2]')
 
-# the length of JSON(n) is not applied
 skipif postgresql
-xfail flatql
 statement error
 insert into t values ('[1, 2, 3, 4, 5, 6]')
 ----
 22001
+
+skipif postgresql
+statement error
+select cast('[1, 2, 3]' as json(4))
+----
+22001
+
+skipif postgresql
+query
+select j, cast('[1]' as json(3)) from t
+----
+'[1, 2]','[1]'
 
 feature T803
 # no JSON_VALUE
@@ -2171,39 +2182,142 @@ select json_value('{"a": 1}', '$.a')
 '1'
 
 feature T811
-# no KEY ... VALUE in JSON_OBJECT
-xfail flatql
+
 query
 select json_object('a' value 1)
 ----
 '{"a" : 1}'
 
+query
+select json_object('a' value null, 'b' value 'x', 'c' value json('[1]'), 'd' value '[2]' format json, 'e' value true)
+----
+'{"a" : null, "b" : "x", "c" : [1], "d" : [2], "e" : true}'
+
+query
+select json_object('a' value null, 'b' value 2 absent on null), json_object('a' value null null on null)
+----
+'{"b" : 2}','{"a" : null}'
+
+query
+select json_object(), json_array(), json_object('a' value 1 returning varchar(20))
+----
+'{}','[]','{"a" : 1}'
+
+query
+select json_array(1, 'x', null), json_array(1, null null on null), json_array(1, null absent on null)
+----
+'[1, "x"]','[1, null]','[1]'
+
+query
+select json_array('[1]', '[1]' format json, 2.5, false)
+----
+'["[1]", [1], 2.5, false]'
+
+query
+select json_array(select x from (values (3), (1), (2)) as v (x) order by x), json_array(select 1 where false)
+----
+'[1, 2, 3]','[]'
+
+query
+select json_array(select x from (values (1), (null)) as v (x) order by x), json_array(1, 2 returning varchar(20))
+----
+'[1]','[1, 2]'
+
+statement error
+select json_object(cast(null as varchar(1)) value 1)
+----
+22004
+
+statement error
+select json_array('x' format json)
+----
+22P02
+
 feature T812
-# no JSON_OBJECTAGG
-xfail flatql
+
 query
 select json_objectagg(k value v) from (values ('a', 1)) as t (k, v)
 ----
 '{ "a" : 1 }'
 
+query
+select g, json_objectagg(k value v absent on null) from (values (1, 'a', 1), (1, 'b', null), (2, 'c', 3)) as t (g, k, v) group by g order by g
+----
+1,'{ "a" : 1 }'
+2,'{ "c" : 3 }'
+
+query
+select json_objectagg(k value v null on null returning varchar(40)) from (values ('a', cast(null as integer))) as t (k, v)
+----
+'{ "a" : null }'
+
+query
+select json_objectagg(k value v) from (values ('a', 1)) as t (k, v) where v > 1
+----
+NULL
+
+statement error
+select json_objectagg(k value v) from (values (cast(null as varchar(1)), 1)) as t (k, v)
+----
+22004
+
 feature T813
-# no JSON_ARRAYAGG
-xfail flatql
+
 query
 select json_arrayagg(x order by x desc) from (values (1), (2)) as v (x)
 ----
 '[2, 1]'
 
+query
+select json_arrayagg(x order by y) from (values (1, 3), (null, 2), (3, 1)) as v (x, y)
+----
+'[3, 1]'
+
+query
+select json_arrayagg(x order by y null on null) from (values (1, 3), (null, 2), (3, 1)) as v (x, y)
+----
+'[3, null, 1]'
+
+query
+select json_arrayagg(x) filter (where x > 1), json_arrayagg(x) filter (where x > 9) from (values (1), (2)) as v (x)
+----
+'[2]',NULL
+
+query
+select x, json_arrayagg(x order by x) from (values (1), (2), (1)) as v (x) group by x order by x
+----
+1,'[1, 1]'
+2,'[2]'
+
 feature T814
-# no colon in JSON_OBJECT
-xfail flatql
+
 query
 select json_object('a' : 1)
 ----
 '{"a" : 1}'
 
+query
+select json_object('a':x, 'b':1.5, 'c' : 'd') from (values (7)) as v (x)
+----
+'{"a" : 7, "b" : 1.5, "c" : "d"}'
+
+query
+select json_objectagg(k : v) from (values ('a', 1)) as t (k, v)
+----
+'{ "a" : 1 }'
+
 feature T821
-# no IS JSON or JSON_EXISTS
+query
+select '{"a": 1}' is json, 'x' is not json, '[1,]' is json, '01' is json, '1' is json scalar, '[]' is json array, '{}' is json object, '1' is json value, '[]' is json object
+----
+TRUE,TRUE,FALSE,FALSE,TRUE,TRUE,TRUE,TRUE,FALSE
+
+query
+select cast(null as varchar(5)) is json, json_scalar('a'), json_scalar(1.5), json_serialize('{"a" : 1}'), json('[1]')
+----
+NULL,'"a"','1.5','{"a" : 1}','[1]'
+
+# no JSON_EXISTS
 xfail flatql
 query
 select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
@@ -2211,12 +2325,16 @@ select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
 TRUE,TRUE,TRUE
 
 feature T822
-# no SQL/JSON query functions
-xfail flatql
+
 query
 select '{"a": 1, "a": 2}' is json with unique keys, '{"a": 1, "a": 2}' is json object without unique keys
 ----
 FALSE,TRUE
+
+query
+select '[{"a": 1, "a": 2}]' is json with unique keys, '{"a": {"b": 1}, "b": {"a": 2}}' is json with unique, '{"a": 1, "a": 2}' is not json with unique keys
+----
+FALSE,TRUE,TRUE
 
 feature T823
 # no SQL/JSON query functions
@@ -2306,8 +2424,7 @@ select json_query('[1, 2]', '$[*]' with wrapper), json_query('[1]', '$[*]' with 
 '[1, 2]','1','[1]','["x"]'
 
 feature T830
-# no WITH UNIQUE KEYS
-xfail flatql
+
 query
 select json_object('a' value 1, 'b' value 2 with unique keys)
 ----
@@ -2315,6 +2432,26 @@ select json_object('a' value 1, 'b' value 2 with unique keys)
 
 statement error
 select json_object('a' value 1, 'a' value 2 with unique keys)
+----
+22030
+
+query
+select json_object('a' value 1, 'a' value 2 without unique keys)
+----
+'{"a" : 1, "a" : 2}'
+
+statement error
+select json_object('a' value null, 'a' value 1 absent on null with unique keys)
+----
+22030
+
+statement error
+select json_objectagg(k value v with unique keys) from (values ('a', 1), ('a', 2)) as t (k, v)
+----
+22030
+
+statement error
+select json('{"a": 1, "a": 2}' with unique keys)
 ----
 22030
 
@@ -2424,9 +2561,8 @@ select json_exists('31', '$ ? (@ == 0x1F)')
 TRUE
 
 feature T851
-# PostgreSQL's JSON_OBJECT takes no KEY: by hand, in its notation; flatql: no SQL/JSON query functions
+# PostgreSQL's JSON_OBJECT takes no KEY: by hand, in its notation
 skipif postgresql
-xfail flatql
 query
 select json_object(key 'a' value 1 null on null without unique keys)
 ----

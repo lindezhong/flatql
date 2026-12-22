@@ -1,5 +1,6 @@
--- json_array(X, ...) (jsonArrayFunc): a JSON array of the arguments (text as strings,
--- JSON as itself).
+-- json_array(X, ...): a JSON array of the arguments (text as strings, JSON as itself), NULL
+-- left out as the standard's JSON_ARRAY does (SQLite's puts null). With its clauses:
+-- sqljson.lua.
 local T = require("flatql.types")
 local json = require("flatql.json")
 
@@ -10,7 +11,10 @@ return {
   fn = function(_, ...)
     local out = {}
     for i = 1, select("#", ...) do
-      out[i] = json.value_text((select(i, ...)))
+      local v = (select(i, ...))
+      if v ~= T.NULL then
+        out[#out + 1] = json.value_text(v)
+      end
     end
     return T.json("[" .. table.concat(out, ",") .. "]")
   end,

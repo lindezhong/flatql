@@ -1291,7 +1291,7 @@ local function window_call(e, cx, lname, n)
     window = w,
     name = builtin and lname,
     d = d,
-    ctx = d and { types = T, name = e.name, collate = cmpfn(coll) },
+    ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts },
     args = args,
     filter = filter,
     ignore_nulls = e.ignore_nulls,
@@ -1583,7 +1583,7 @@ local function call(e, cx)
       distinct = e.distinct,
       filter = filter,
       keyfns = coll and { coll.key } or nil,
-      ctx = { types = T, name = e.name, collate = cmpfn(coll) },
+      ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts },
       buf = {},
     }
     local at = cx.agg.base + k
@@ -1625,6 +1625,7 @@ local function call(e, cx)
   end
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
+  ctx.opts = e.opts -- SQL/JSON's clauses (sqljson.lua)
   if d.connection and cx.session then
     ctx.connection = connection(cx.session)
   end
@@ -4626,6 +4627,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- this one, not this one's tables).
       local name = f.alias or ("(subquery-" .. k .. ")")
       local plan = materialized(name, M.select, session, sel, param, outer)
+      if f.one_column and #plan.names ~= 1 then
+        E.raise("ERROR", "subquery must return only one column")
+      end
       local names = column_list(f.columns, #plan.names, f.alias)
       def = subquery_def(plan, f.alias, k, names, sel.quals)
       store = { idx = {}, rows = {} }
@@ -4655,6 +4659,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           )
         end
         error(plan, 0)
+      end
+      if f.one_column and #plan.names ~= 1 then
+        E.raise("ERROR", "subquery must return only one column")
       end
       local names = column_list(f.columns, #plan.names, f.alias)
       def = subquery_def(plan, f.alias, k, names, sel.quals)

@@ -236,9 +236,9 @@ SELECT json_object(), json_object('a"b', 1, 'a', 1e999, 'c', -1e999), json_objec
 '{}','{"a\"b":1,"a":9.0e+999,"c":-9.0e+999}','{"a":{"b":1}}'
 
 query
-SELECT json_array(1, 'x', NULL, 2.5, json('{"a":1}'), '{"a":1}', 0.1, 1e300), json_array(), json_array('a"b\c', char(1, 9, 10, 127))
+SELECT json_array(1, 'x', 2.5, json('{"a":1}'), '{"a":1}', 0.1, 1e300), json_array(), json_array('a"b\c', char(1, 9, 10, 127))
 ----
-'[1,"x",null,2.5,{"a":1},"{\"a\":1}",0.1,1.0e+300]','[]','["a\"b\\c","\u0001\t\n"]'
+'[1,"x",2.5,{"a":1},"{\"a\":1}",0.1,1.0e+300]','[]','["a\"b\\c","\u0001\t\n"]'
 
 query
 SELECT json_quote('a"b'), json_quote(1), json_quote(NULL)

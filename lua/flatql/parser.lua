@@ -119,6 +119,16 @@ local FALLBACK, JOIN_KW = lexer.FALLBACK, lexer.JOIN_KW
 -- The standard's string forms (std_call): TRIM's specifications and the functions that
 -- have such forms.
 local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
+-- The functions with SQL/JSON's syntax (parsejson.lua).
+local JSON_NAMES = {
+  json = true,
+  json_array = true,
+  json_arrayagg = true,
+  json_object = true,
+  json_objectagg = true,
+  json_scalar = true,
+  json_serialize = true,
+}
 local STD_NAMES = { substring = true, trim = true, position = true, overlay = true, extract = true }
 
 -- An INTERVAL's fields in their order (interval_fields), and the words of typed literals
@@ -268,6 +278,8 @@ function M.parse(sql, file)
   local function near(t)
     if t.type == "eof" then
       return "incomplete input"
+    elseif t.type == "colon" then
+      return "unrecognized token: :"
     end
     return ('near "%s": syntax error'):format(sql:sub(t.pos, t.stop))
   end
@@ -452,6 +464,9 @@ function M.parse(sql, file)
 
   local function variable(t)
     local z = t.value
+    if t.bad then
+      fail_at(t, "SYNTAX", "unrecognized token: %s", t.bad)
+    end
     local index
     if z == "?" then
       nvar = nvar + 1
@@ -740,7 +755,17 @@ function M.parse(sql, file)
       end
     end
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
-    if accept_op("*") then
+    local made, returning
+    if JSON_NAMES[fname:lower()] then
+      made, returning = later_parsers("json").call(fname, t)
+      if made and not returning then
+        return made
+      end
+    end
+    if made then
+      node = made
+      i = i - 1 -- its ")", read below
+    elseif accept_op("*") then
       node.star = true
     else
       if accept_kw("DISTINCT") then
@@ -826,6 +851,9 @@ function M.parse(sql, file)
       end
     end
     node.line, node.col = t.line, t.col
+    if type(returning) == "string" then
+      return later_parsers("json").returned(node, returning)
+    end
     return node
   end
 
@@ -1242,7 +1270,7 @@ function M.parse(sql, file)
             expect_kw("FROM")
             distinct = true
           end
-          local right
+          local right, is_json
           if
             not distinct
             and peek().type == "id"
@@ -1252,11 +1280,14 @@ function M.parse(sql, file)
             -- x IS [NOT] UNKNOWN (F571): a boolean's unknown is NULL.
             i = i + 1
             right = { kind = "literal", value = T.NULL }
+          elseif not distinct and is_word("JSON") and not (is_op("(", 1) or is_op(".", 1)) then
+            is_json = true
           else
             right = parse_expr(PREC.EQ + 1)
           end
           if
-            not distinct
+            not is_json
+            and not distinct
             and not (right.kind == "literal" and right.value == T.NULL)
             and not (
               right.kind == "column"
@@ -1267,8 +1298,17 @@ function M.parse(sql, file)
           then
             nonstd("IS (as IS NOT DISTINCT FROM)")
           end
-          left =
-            { kind = "is", left = left, right = right, negated = negated, distinct_from = distinct }
+          if is_json then
+            left = later_parsers("json").is_json(left, negated)
+          else
+            left = {
+              kind = "is",
+              left = left,
+              right = right,
+              negated = negated,
+              distinct_from = distinct,
+            }
+          end
         elseif kw == "ISNULL" or kw == "NOTNULL" then
           i = i + 1
           left = { kind = "isnull", expr = left, negated = kw == "NOTNULL" }
@@ -2370,10 +2410,12 @@ function M.parse(sql, file)
 
   -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
   -- (parse.y typetoken).
-  function type_name(foreign)
+  -- (ends: whether the token at the cursor ends the name; foreign: a foreign table's column)
+  function type_name(ends, foreign)
     local words = {}
     while
       is_name(0, true)
+      and not (ends and ends())
       and not (is_kw("GENERATED") and (is_kw("ALWAYS", 1) or is_kw("BY", 1)))
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
@@ -2626,7 +2668,7 @@ function M.parse(sql, file)
     local nt
     c.name, c.quoted, nt = name(true)
     c.line, c.col = nt.line, nt.col
-    c.type = type_name(s.foreign)
+    c.type = type_name(nil, s.foreign)
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
     local last -- the constraint just read: a PRIMARY KEY's or UNIQUE's table, or "check"
@@ -3414,8 +3456,75 @@ function M.parse(sql, file)
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
   -- string forms', MERGE's, typed literals'.
 
-  local med_built, std_built, merge_built, typed_built, routine_built, cursor_built
+  local med_built, std_built, merge_built, typed_built, routine_built, cursor_built, json_built
+
+  -- A ":" after a key of JSON_OBJECT (T814), which the lexer may have read as a parameter's
+  -- (:x, :1, :f(x)): that token is then the ":" and the tokens of the rest.
+  local function accept_colon()
+    local t = peek()
+    if t.type == "colon" then
+      i = i + 1
+      return true
+    elseif t.type ~= "variable" or t.value:sub(1, 1) ~= ":" then
+      return false
+    end
+    local stop, n = t.stop, peek(1)
+    local drop = 1
+    if t.value:find("^:%d+$") and n.type == "float" and n.pos == stop + 1 then
+      stop, drop = n.stop, 2 -- :1.5 is :1 and .5
+    end
+    local rest = lexer.tokenize(sql:sub(t.pos + 1, stop), file)
+    for _ = 1, drop do
+      table.remove(toks, i)
+    end
+    for k, r in ipairs(rest) do
+      if r.type ~= "eof" then
+        r.pos, r.stop = r.pos + t.pos, r.stop + t.pos
+        r.line, r.col = t.line, t.col + r.col
+        table.insert(toks, i + k - 1, r)
+      end
+    end
+    return true
+  end
+
   later_parsers = function(kind)
+    if kind == "json" then
+      json_built = json_built
+        or require("flatql.parsejson").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          is_op = is_op,
+          accept_word = accept_word,
+          accept_op = accept_op,
+          accept_colon = accept_colon,
+          expect_kw = expect_kw,
+          expect_op = expect_op,
+          expect_word = expect_word,
+          syntax = syntax,
+          fail_at = fail_at,
+          parse_expr = parse_expr,
+          parse_select = parse_select,
+          query_start = query_start,
+          type_name = type_name,
+          order_terms = order_terms,
+          advance = function(n)
+            i = i + n
+          end,
+          -- The cursor and the parameters' numbering, and back to them.
+          save = function()
+            local names = {}
+            for k, v in pairs(varnames) do
+              names[k] = v
+            end
+            return { i, nvar, names }
+          end,
+          restore = function(at)
+            i, nvar, varnames = at[1], at[2], at[3]
+          end,
+        })
+      return json_built
+    end
     if kind == "typed" then
       if not typed_built then
         -- An INTERVAL's fields: YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [(p)] [TO ...]
@@ -5932,6 +6041,23 @@ local function dump_args(e)
   return table.concat(out, " ")
 end
 
+-- A call's clauses (SQL/JSON's), by name: {absent=true fmt={1=true}}.
+local function dump_opts(o)
+  local keys, out = {}, {}
+  for k in pairs(o) do
+    keys[#keys + 1] = tostring(k)
+  end
+  table.sort(keys)
+  for n, k in ipairs(keys) do
+    local v = o[k]
+    if v == nil then
+      v = o[tonumber(k)]
+    end
+    out[n] = k .. "=" .. (type(v) == "table" and dump_opts(v) or tostring(v))
+  end
+  return "{" .. table.concat(out, " ") .. "}"
+end
+
 -- A window as (window [base] (partition ...) (order-by ...) (rows|range|groups start end
 -- [exclude])).
 local function dump_window(w)
@@ -6055,7 +6181,7 @@ function dump_expr(e)
       order = order .. " (over " .. dump_window(e.over) .. ")"
     end
     return ("(%s%s%s%s)"):format(
-      e.std and (e.name .. "-std") or e.name,
+      (e.std and (e.name .. "-std") or e.name) .. (e.opts and dump_opts(e.opts) or ""),
       e.distinct and " distinct" or "",
       args ~= "" and (" " .. args) or "",
       order

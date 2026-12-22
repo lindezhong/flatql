@@ -20,10 +20,13 @@ local ESC = { [34] = '"', [92] = "\\", [47] = "/", [98] = "\b", [102] = "\f", [1
 ESC[114], ESC[116] = "\r", "\t"
 
 ---Parse a JSON(C) text (comments and trailing commas allowed) into a tree; nil and a
----message (with the byte position) when it is not JSON.
+---message (with the byte position) when it is not JSON. strict: RFC 8259's JSON only. dup: a
+---key an object has twice.
 ---@param text string
----@return table? tree, string? err
-function M.parse(text)
+---@param strict boolean?
+---@return table? tree, string? err, string? dup
+function M.parse(text, strict)
+  local dup
   local n = #text
   local function fail(i, msg)
     error({ flatql_json = true, pos = i, msg = msg }, 0)
@@ -35,7 +38,9 @@ function M.parse(text)
         i = e + 1
       end
       local c, c2 = byte(text, i, i + 1)
-      if c == 47 and c2 == 47 then
+      if strict then
+        return i
+      elseif c == 47 and c2 == 47 then
         i = find(text, "\n", i + 2, true) or (n + 1)
       elseif c == 47 and c2 == 42 then
         local _, close = find(text, "*/", i + 2, true)
@@ -117,6 +122,8 @@ function M.parse(text)
           j, v = value(skip(j + 1), depth + 1)
           if node.map[key] == nil then
             node.keys[#node.keys + 1] = key
+          else
+            dup = dup or key
           end
           node.map[key] = v
         else
@@ -129,6 +136,9 @@ function M.parse(text)
         local d = byte(text, j)
         if d == 44 then
           j = skip(j + 1)
+          if strict and byte(text, j) == close then
+            fail(j, "a value expected")
+          end
         elseif d ~= close then
           fail(j, "',' or a closing bracket expected")
         end
@@ -169,7 +179,7 @@ function M.parse(text)
     if find(text, "\0", 1, true) or not U8.valid(text) then
       fail(1, "not UTF-8 text")
     end
-    local start = sub(text, 1, 3) == "\239\187\191" and 4 or 1
+    local start = not strict and sub(text, 1, 3) == "\239\187\191" and 4 or 1
     local i = skip(start)
     if i > n then
       fail(i, "empty")
@@ -182,7 +192,7 @@ function M.parse(text)
     return tree
   end)
   if ok then
-    return a
+    return a, nil, dup
   end
   if type(a) == "table" and a.flatql_json then
     return nil, ("%s at byte %d"):format(a.msg, a.pos)

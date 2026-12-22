@@ -11,7 +11,9 @@
 --   "string"    a '...' literal; value is the text
 --   "blob"      an x'..' literal; value is the bytes
 --   "integer", "float"   value is the text without digit separators ("1_000" -> "1000")
---   "variable"  a parameter: value is "?", "?N", ":a", "@a" or "$a"
+--   "variable"  a parameter: value is "?", "?N", ":a", "@a" or "$a"; bad: the text of an
+--               unrecognized token when it is taken as one
+--   "colon"     a ":" that starts no parameter
 --   "op"        an operator or punctuation; value is its text
 --   "eof"       the end
 -- pos and stop are byte offsets in the SQL (stop inclusive); line and col are 1-based.
@@ -374,9 +376,13 @@ function M.tokenize(sql, file)
       push("variable", sub(sql, i, stop), start, stop)
     elseif c == ":" or c == "@" or c == "$" then
       local _, e = find(sql, "^" .. IDCHARS .. "+", i + 1)
-      if not e then
+      if not e and c ~= ":" then
         fail(start, "unrecognized token: %s", c)
       end
+      -- (a ":" alone, JSON_OBJECT('a' : 1)'s: the parser refuses it elsewhere)
+      local kind = e and "variable" or "colon"
+      local bad
+      e = e or i
       ---@cast e integer
       -- TCL-style suffixes of tokenize.c: name::part and name(...).
       while sub(sql, e + 1, e + 2) == "::" do
@@ -385,13 +391,18 @@ function M.tokenize(sql, file)
       end
       if sub(sql, e + 1, e + 1) == "(" then
         local close = find(sql, "[%s)]", e + 2)
-        if not close or sub(sql, close, close) ~= ")" then
+        if close and sub(sql, close, close) == ")" then
+          e = close
+        elseif c == ":" then
+          -- JSON_OBJECT('a':f(x, y)), else refused where a variable is taken
+          bad = sub(sql, start, close or n)
+        else
           fail(start, "unrecognized token: %s", sub(sql, start, close or n))
         end
-        e = close
       end
       stop = e
-      push("variable", sub(sql, i, stop), start, stop)
+      push(kind, sub(sql, i, stop), start, stop)
+      tokens[#tokens].bad = bad
     elseif find(c, IDSTART) then
       local _, e = find(sql, "^" .. IDCHARS .. "*", i)
       stop = e

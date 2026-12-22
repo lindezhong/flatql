@@ -58,3 +58,4 @@ SELECT name FROM pragma_function_list WHERE name LIKE 'json_a%' GROUP BY name;
 -- json_array
 -- json_array_insert
 -- json_array_length
+-- json_arrayagg

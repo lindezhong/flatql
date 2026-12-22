@@ -143,10 +143,33 @@ local function number(field)
   return tonumber(field)
 end
 
+-- A quoted field that is a JSON object or array, without the white space outside its strings;
+-- nil for another.
+local function json_field(field)
+  local text = field:match("^'([%[{].*[%]}])'$")
+  if not text or not require("flatql.jsonvalue").parse((text:gsub("''", "'"))) then
+    return nil
+  end
+  local out, i = {}, 1
+  while i <= #text do
+    local q = text:find('"', i, true) or (#text + 1)
+    out[#out + 1] = text:sub(i, q - 1):gsub("%s+", "")
+    local j = q + 1
+    while j <= #text and text:sub(j, j) ~= '"' do
+      j = j + (text:sub(j, j) == "\\" and 2 or 1)
+    end
+    out[#out + 1] = text:sub(q, j)
+    i = j + 1
+  end
+  return table.concat(out)
+end
+
 ---Whether flatql's line equals the expected one: field by field, the same text or the same
 ---number. A number within ±2^53 is the same whatever its spelling (PostgreSQL's NUMERIC
 ---1.50 and flatql's REAL 1.5, 1 and 1.0), and TRUE / FALSE are 1 / 0, which flatql's comparisons
 ---give as SQLite's do (the standard's are BOOLEAN): the value is checked, not its type.
+--- JSON objects and arrays are the same with other white space between their tokens:
+--- PostgreSQL's constructors write {"a" : 1}, flatql's {"a":1}.
 ---@param got string
 ---@param want string
 ---@return boolean
@@ -162,7 +185,9 @@ function M.same(got, want)
     if a[i] ~= b[i] then
       local x, y = number(a[i]), number(b[i])
       -- Beyond 2^53 a double holds no integer exactly: then only the same text is equal.
-      if not (x and y and x == y and math.abs(x) <= 2 ^ 53) then
+      local ja = not x and json_field(a[i])
+      local same = x and y and x == y and math.abs(x) <= 2 ^ 53
+      if not same and not (ja and ja == json_field(b[i])) then
         return false
       end
     end

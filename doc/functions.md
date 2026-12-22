@@ -306,7 +306,7 @@ A path starts with `$`, then `.key`, `."key"` or `[N]`, where `N` can count from
 | `json_valid(X [, F])` | 1 when X is JSON (F = 1, the default) or JSON5 (F = 2), else 0 |
 | `json_error_position(X)` | the character where X stops being JSON5, 0 when it is |
 | `json_array_length(X [, P])` | the elements of the array, 0 for another value |
-| `json_array(V, ...)`, `json_object(K, V, ...)` | an array, an object of the values |
+| `json_array(V, ...)`, `json_object(K, V, ...)` | an array of the values, NULLs left out; an object of the pairs ([the standard's forms](#the-standards-constructors) have clauses) |
 | `json_quote(V)` | V as JSON: text as a string, a number, `null` |
 | `json_set(X, P, V, ...)` | X with V at each P, there or not |
 | `json_insert(X, P, V, ...)` | X with V at each P that is not there |
@@ -327,10 +327,14 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 - `->>`, `json_extract` give JSON's `true` and `false` as booleans (SQLite: 1 and 0) and
   integers beyond ±(2⁵³−1) as REAL.
 - Booleans go into JSON as `true` and `false`.
+- `json_array(1, NULL)` is `[1]`, as the standard's `JSON_ARRAY` and PostgreSQL's give;
+  SQLite gives `[1,null]`, and so did flatql until 0.12.0. `json_array(1, NULL NULL ON
+  NULL)` and `jsonb_array(1, NULL)` keep the null.
 - There is no JSONB: `jsonb(X)`, `jsonb_array`, `jsonb_object`, `jsonb_extract`,
   `jsonb_set`, `jsonb_insert`, `jsonb_replace`, `jsonb_array_insert`, `jsonb_remove`,
   `jsonb_patch`, the aggregates `jsonb_group_array` and `jsonb_group_object`, and
-  `jsonb_each` and `jsonb_tree` are their `json_` functions, giving JSON values where
+  `jsonb_each` and `jsonb_tree` are their `json_` functions (`jsonb_array` keeps NULLs,
+  though), giving JSON values where
   SQLite gives JSONB blobs. A blob is not JSON (SQLite reads JSONB blobs, and
   `json_array(x'00')` gives `[null]` where flatql raises `JSON cannot hold BLOB values`);
   `json_valid(X, 4)` and `(X, 8)` are 0.
@@ -340,6 +344,46 @@ values go in as JSON, so a value of a JSON column does too. The differences:
 
 `json_each(X [, P])` and `json_tree(X [, P])`, in FROM, give the elements of X (below P)
 as rows: [Table-valued functions](sql.md#table-valued-functions).
+
+### The standard's constructors
+
+```sql
+JSON_OBJECT([[KEY] k VALUE v | k : v] [, ...]
+            [{NULL | ABSENT} ON NULL] [{WITH | WITHOUT} UNIQUE [KEYS]] [RETURNING type])
+JSON_ARRAY([v] [, ...] [{NULL | ABSENT} ON NULL] [RETURNING type])
+JSON_ARRAY(query [{NULL | ABSENT} ON NULL] [RETURNING type])
+JSON_OBJECTAGG([KEY] k VALUE v | k : v
+            [{NULL | ABSENT} ON NULL] [{WITH | WITHOUT} UNIQUE [KEYS]] [RETURNING type])
+JSON_ARRAYAGG(v [ORDER BY ...] [{NULL | ABSENT} ON NULL] [RETURNING type])
+JSON(text [{WITH | WITHOUT} UNIQUE [KEYS]])
+JSON_SCALAR(v)
+JSON_SERIALIZE(json [RETURNING type])
+```
+
+```sql
+SELECT JSON_OBJECT('id' : 7, 'tags' : JSON_ARRAY('a', NULL, 'b'), 'note' : NULL ABSENT ON NULL);
+-- {"id":7,"tags":["a","b"]}
+SELECT JSON_ARRAY(SELECT x FROM (VALUES (2), (1)) AS v (x) ORDER BY x);
+-- [1,2]
+```
+
+- The aggregates give an object or array of the group's rows, and NULL with no rows
+  (SQLite's `json_group_object` and `json_group_array` give `{}` and `[]`). `JSON_ARRAY`
+  of a query that gives no rows is `[]`.
+- A NULL value is `null` in an object and left out of an array, unless the clause says
+  otherwise. A NULL key is an error, as is a key that is JSON; a number, a boolean or a date
+  as a key is its text.
+- `WITH UNIQUE KEYS` makes a key given twice an error; without it both are written.
+- Text goes in as a string, `v FORMAT JSON` as the JSON it holds. A JSON value goes in as
+  JSON.
+- The result is a JSON value, written without spaces (PostgreSQL's have some). `RETURNING`
+  a text type gives text; another type is an error. The length in `VARCHAR(n)` is not
+  checked.
+- `JSON_SCALAR(v)` is one value as JSON. `JSON_SERIALIZE` gives the text of JSON as it was
+  written. `JSON(text)` without a clause is `json(text)`.
+- After a key, `:x` is a colon and the column x; elsewhere it is a parameter.
+
+Whether a text is JSON: [`IS JSON`](sql.md#is-json).
 
 ## Aggregates
 
@@ -353,6 +397,7 @@ as rows: [Table-valued functions](sql.md#table-valued-functions).
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
 | `json_group_array(X)` | a JSON array of the values, NULL as `null`; `[]` with no rows |
 | `json_group_object(K, V)` | a JSON object of the pairs, rows with a NULL key left out; `{}` with no rows |
+| `JSON_ARRAYAGG(X [ORDER BY ...])`, `JSON_OBJECTAGG(K VALUE V)` | the [standard's](#the-standards-constructors): NULLs left out of the array; NULL with no rows |
 | `median(Y)` | the middle value, or the mean of the middle two, a REAL; NULL with no values |
 | `percentile(Y, P)` | the value at P percent (0 to 100) of the values in order, a REAL |
 | `percentile_cont(Y, P)` | the same with P a fraction (0 to 1): `percentile(Y, P * 100)` |
@@ -365,7 +410,8 @@ as rows: [Table-valued functions](sql.md#table-valued-functions).
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
 order, as in SQLite 3.44 and later; without it they come in the order of the rows.
-NULLs are skipped by every aggregate but `count(*)` and `json_group_array`. `sum` adds
+NULLs are skipped by every aggregate but `count(*)`, `json_group_array`, and
+`json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
 the nearest REAL, where SQLite raises `integer overflow` past 2⁶³. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window

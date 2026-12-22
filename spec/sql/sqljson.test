@@ -1,0 +1,323 @@
+# SQL/JSON (sqljson.lua, parsejson.lua) beyond the features' records of
+# spec/standard/foundation_t.test: what flatql does where PostgreSQL does otherwise or has
+# nothing, its own errors, SQL/JSON in schemas. SQLite has none of it.
+
+# The constructors' values as SQLite's functions take them: comma forms stay SQLite's.
+onlyif flatql
+query
+select json_object('a', 1, 'b', null), json_object('value', 2)
+----
+'{"a":1,"b":null}','{"value":2}'
+
+# NULL is left out by default (the standard's); jsonb_array and json_group_array are SQLite's.
+onlyif flatql
+query
+select json_array(1, null), jsonb_array(1, null), json_array(1, null null on null)
+----
+'[1]','[1,null]','[1,null]'
+
+onlyif flatql
+query
+select json_group_array(x), json_arrayagg(x) from (values (1), (null)) as v (x)
+----
+'[1,null]','[1]'
+
+# KEY, a column named key or value
+onlyif flatql
+query
+select json_object(key 'k' value 1), json_object(key value 3, value value 4) from (select 'k' as key, 'v' as value)
+----
+'{"k":1}','{"k":3,"v":4}'
+
+# the colon and what the lexer reads as parameters
+onlyif flatql
+query
+select json_object('a':x, 'b':1, 'c':1.5, 'd':1e2, 'e':upper('q'), 'f':coalesce(null, 7), 'g':-1) from (select 5 as x)
+----
+'{"a":5,"b":1,"c":1.5,"d":100.0,"e":"Q","f":7,"g":-1}'
+
+onlyif flatql
+statement error
+select 1 : 2
+----
+unrecognized token: :
+
+onlyif flatql
+statement error
+select :f(a b)
+----
+unrecognized token: :f(a 
+
+onlyif flatql
+statement error
+select json_object('a' : )
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select json_object('a' value 1, 'b', 2)
+----
+near ",": syntax error
+
+onlyif flatql
+statement error
+select json_object('a' value 1 returning integer)
+----
+cannot cast type json to integer
+
+onlyif flatql
+statement error
+select json_object(json('[1]') value 1)
+----
+key value must be scalar, not array, composite, or json
+
+onlyif flatql
+statement error
+select json_object('a' value x'00')
+----
+JSON cannot hold BLOB values
+
+onlyif flatql
+statement error
+select json_arrayagg(distinct x) from (values (1)) as v (x)
+----
+near "distinct": syntax error
+
+onlyif flatql
+statement error
+select json_array(1 format json encoding utf16)
+----
+only the encoding UTF8 is supported
+
+onlyif flatql
+statement error
+select json_array(select 1, 2)
+----
+subquery must return only one column
+
+# RETURNING
+onlyif flatql
+query
+select typeof(json_object('a' value 1)), typeof(json_object('a' value 1 returning text)), typeof(json_array(1 returning jsonb)), typeof(json_arrayagg(x returning text)) from (values (1)) as v (x)
+----
+'json','text','json','text'
+
+# values of other types
+onlyif flatql
+query
+select json_array(date '2024-01-02', timestamp '2024-01-02 03:04:05', true, 1e300, 0.5), json_scalar(date '2024-01-02')
+----
+'["2024-01-02","2024-01-02T03:04:05",true,1.0e+300,0.5]','"2024-01-02"'
+
+onlyif flatql
+query
+select json_object(1 value 1, 2.5 value 2, true value 3, date '2024-01-02' value 4)
+----
+'{"1":1,"2.5":2,"true":3,"2024-01-02":4}'
+
+# the clauses are part of the expression: two groups' keys that differ by them differ
+onlyif flatql
+query
+select count(*) from (values (1), (null)) as v (x) group by json_array(x null on null)
+----
+1
+1
+
+onlyif flatql
+query
+select json_array(1, null) = json_array(1, null null on null)
+----
+0
+
+# as window functions, the frame's first rows taken out
+onlyif flatql
+query
+select x, json_arrayagg(x) over (order by x rows 1 preceding), json_objectagg('k' || x value x) over (order by x rows 1 preceding) from (values (1), (2), (3)) as v (x)
+----
+1,'[1]','{"k1":1}'
+2,'[1,2]','{"k1":1,"k2":2}'
+3,'[2,3]','{"k2":2,"k3":3}'
+
+onlyif flatql
+query
+select x, json_arrayagg(y null on null) over (order by x rows 1 preceding) from (values (1, 1), (2, null), (3, 3)) as v (x, y)
+----
+1,'[1]'
+2,'[1,null]'
+3,'[null,3]'
+
+onlyif flatql
+statement error
+select json_objectagg('k' value x with unique keys) over (order by x) from (values (1), (2)) as v (x)
+----
+duplicate JSON object key value: "k"
+
+onlyif flatql
+query
+select json_arrayagg(x returning text) over (order by x) || '!' from (values (1), (2)) as v (x)
+----
+'[1]!'
+'[1,2]!'
+
+onlyif flatql
+query
+select json_object('n' value count(*), 's' value sum(x)) from (values (1), (2)) as v (x)
+----
+'{"n":2,"s":3}'
+
+# IS JSON: text by RFC 8259; a JSON value is JSON, comments and all
+onlyif flatql
+query
+select '/* c */ 1' is json, cast('/* c */ [1,]' as json) is json, cast('{"a":1,"a":2}' as json) is json with unique keys
+----
+0,1,0
+
+onlyif flatql
+query
+select ' [1] ' is json array, '"a"' is json scalar, 'null' is json scalar, '' is json, 'nul' is json, '[1] x' is json
+----
+1,1,1,0,0,0
+
+onlyif flatql
+query
+select x'5b5d' is json array, null is json, null is not json
+----
+1,NULL,NULL
+
+onlyif flatql
+query
+select '[]' is json value, '{}' is not json array, not '[]' is json
+----
+1,1,0
+
+onlyif flatql
+statement error
+select 1 is json
+----
+cannot use type integer in IS JSON predicate
+
+# a column or function named json
+onlyif flatql
+query
+select 1 is "json", 2 is t.json from (select 1 as json) as t
+----
+1,0
+
+onlyif flatql
+query
+select '[1]' is json('[1]')
+----
+1
+
+# JSON(n)
+onlyif flatql
+statement ok
+create table l (id integer primary key, j json(8))
+
+onlyif flatql
+statement ok
+insert into l values (1, '[1, 2]')
+
+onlyif flatql
+statement error
+insert into l values (2, '[1, 2, 3]')
+----
+value too long for type json(8)
+
+onlyif flatql
+statement error
+update l set j = '[1, 2, 3]'
+----
+value too long for type json(8)
+
+onlyif flatql
+statement ok
+insert into l values (3, null)
+
+onlyif flatql
+query
+select id, j, typeof(j) from l
+----
+1,'[1, 2]','json'
+3,NULL,'null'
+
+onlyif flatql
+statement error
+select cast('[1, 2, 3]' as json(8))
+----
+value too long for type json(8)
+
+onlyif flatql
+query
+select cast('"éé"' as json(4))
+----
+'"éé"'
+
+# in a schema's expressions
+onlyif flatql
+statement ok
+create table s (a text, b integer check (json_array(b) is json array), g json generated always as (json_object('a' value a, 'b' value b absent on null)) stored, check (a is not json object))
+
+onlyif flatql
+statement ok
+insert into s (a, b) values ('x', 1), ('y', null)
+
+onlyif flatql
+statement error
+insert into s (a, b) values ('{}', 1)
+----
+CHECK constraint failed: a is not json object
+
+onlyif flatql
+query
+select g from s order by a
+----
+'{"a":"x","b":1}'
+'{"a":"y"}'
+
+onlyif flatql
+statement ok
+create index si on s (json_object('k' value a))
+
+onlyif flatql
+query
+select b from s where json_object('k' value a) = json('{"k":"x"}')
+----
+1
+
+onlyif flatql
+statement ok
+create view v as select json_objectagg(a value b) as o, json_array(select b from s order by b desc) as l from s
+
+onlyif flatql
+query
+select * from v
+----
+'{"x":1,"y":null}','[1]'
+
+onlyif flatql
+statement ok
+alter table s rename column b to c
+
+onlyif flatql
+query
+select * from v
+----
+'{"x":1,"y":null}','[1]'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select json_objectagg(a value c) as o, json_array(select c from s order by c desc) as l from s'
+
+onlyif flatql
+statement ok
+insert into s (a, c) values ('z', 9)
+
+onlyif flatql
+query
+select g from s where a = 'z'
+----
+'{"a":"z","b":9}'
