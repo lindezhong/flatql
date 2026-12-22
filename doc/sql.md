@@ -1804,8 +1804,9 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 - Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. A table its
   body reads is not followed by `ALTER TABLE ... RENAME`: the function then fails when
   called.
-- Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages,
-  the information schema's `ROUTINES` and `PARAMETERS` views.
+- [`INFORMATION_SCHEMA`](metadata.md#information_schema)'s `ROUTINES` and `PARAMETERS`
+  views show them.
+- Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages.
 
 **Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics
 and names (a function and a procedure do not share one), and a body of `INSERT`,

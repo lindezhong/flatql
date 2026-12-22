@@ -323,6 +323,12 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `key_column_usage`, `referential_constraints`, `check_constraints` | the keys' columns; the foreign keys' parent keys (`unique_constraint_name`), `match_option`, `update_rule` and `delete_rule`; the `check_clause`, as written |
 | `constraint_table_usage`, `constraint_column_usage` | what constraints name: a key's own table, a foreign key's parent |
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
+| `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's (a name has one routine) |
+| `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
+| `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (`BEGIN ... END`), `action_timing` and `action_order`, its place among those of the same table, event and time, as they fire (the latest made first); the columns of `UPDATE OF` |
+| `user_defined_types` | empty: flatql has none |
+
+`created` and `last_altered` are NULL: flatql does not record when.
 
 A constraint declared without a name has the one PostgreSQL would give it: `t_pkey`,
 `t_b_key`, `t_c_check` (`t_check` when it names no column, or several), `t_x_fkey`,

@@ -412,6 +412,14 @@ select next value for s, next value for s
 ----
 7,7
 
+statement ok
+create sequence sq as smallint start with 3 increment by 2 maxvalue 99 cycle
+
+query
+select data_type, numeric_precision, start_value, minimum_value, maximum_value, increment, cycle_option from information_schema.sequences where sequence_schema = current_schema and sequence_name = 'sq'
+----
+'smallint',16,'3','1','99','2','YES'
+
 feature T177
 statement ok
 create sequence s
@@ -885,6 +893,57 @@ query
 select sign_of(-2), sign_of(2)
 ----
 'neg','pos'
+
+feature T321-06
+statement ok
+create function f (a integer) returns integer language sql immutable returns null on null input return a + 1
+
+statement ok
+create function g (a integer) returns numeric(5,2) language sql return a
+
+statement ok
+create procedure p (a integer) language sql begin atomic select a; end
+
+query
+select routine_name, routine_type, data_type, routine_body, is_deterministic, is_null_call, schema_level_routine, max_dynamic_result_sets from information_schema.routines where routine_schema = current_schema order by routine_name
+----
+'f','FUNCTION','integer','SQL','YES','YES','YES',0
+'g','FUNCTION','numeric','SQL','NO','NO','YES',0
+'p','PROCEDURE',NULL,'SQL','NO',NULL,'YES',0
+
+# the body's text is as it was written (PostgreSQL has none for a body that is not a string)
+skipif postgresql
+query
+select routine_definition from information_schema.routines where routine_name = 'f'
+----
+'return a + 1'
+
+feature T321-07
+statement ok
+create function f (a integer, b varchar(5) default null) returns integer language sql return a
+
+statement ok
+create procedure p (in a integer, inout b numeric(5,2), out c integer) language sql begin atomic select 1, 2; end
+
+query
+select routine_name, ordinal_position, parameter_mode, parameter_name, p.data_type from information_schema.parameters p join information_schema.routines r on r.specific_name = p.specific_name and r.specific_schema = p.specific_schema where r.routine_schema = current_schema order by routine_name, ordinal_position
+----
+'f',1,'IN','a','integer'
+'f',2,'IN','b','character varying'
+'p',1,'IN','a','integer'
+'p',2,'INOUT','b','numeric'
+'p',3,'OUT','c','integer'
+
+# PostgreSQL leaves the lengths and precisions out
+skipif postgresql
+query
+select specific_name, parameter_name, character_maximum_length, numeric_precision, numeric_scale from information_schema.parameters order by specific_name, ordinal_position
+----
+'f','a',NULL,32,0
+'f','b',5,NULL,NULL
+'p','a',NULL,32,0
+'p','b',NULL,5,2
+'p','c',NULL,32,0
 
 feature T324
 # PostgreSQL writes SECURITY without SQL: by hand; flatql: no SQL SECURITY

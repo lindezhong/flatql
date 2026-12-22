@@ -357,7 +357,7 @@ R010	Row pattern recognition: FROM clause	no	no row pattern recognition
 R020	Row pattern recognition: WINDOW clause	no	no row pattern recognition
 R030	Row pattern recognition: full aggregate support	no	no row pattern recognition
 S011	Distinct data types	no	no distinct types (domains are the closest)
-S011-01	USER_DEFINED_TYPES view	no	no USER_DEFINED_TYPES view
+S011-01	USER_DEFINED_TYPES view	partial	the view is there, always empty: no distinct types
 S023	Basic structured types	no	no structured types
 S024	Enhanced structured types	no	no structured types
 S025	Final structured types	no	no structured types
@@ -406,7 +406,7 @@ S401	Distinct types based on array types	no	no arrays or multisets
 S402	Distinct types based on multiset types	no	no arrays or multisets
 S403	ARRAY_MAX_CARDINALITY	no	no arrays or multisets
 S404	TRIM_ARRAY	no	no arrays or multisets
-T011	Timestamp in Information Schema	no	no INFORMATION_SCHEMA
+T011	Timestamp in Information Schema	no	CREATED and LAST_ALTERED are NULL: not recorded
 T021	BINARY and VARBINARY data types	no	BINARY and VARBINARY have NUMERIC affinity: a BINARY(2) column refuses a binary string
 T022	Advanced support for BINARY and VARBINARY data types	no	no BINARY or VARBINARY
 T023	Compound binary literals	no	no compound binary literals
@@ -476,14 +476,14 @@ T281	SELECT privilege with column granularity	no	no privileges
 T285	Enhanced derived column names	yes	
 T301	Functional dependencies	yes	
 T312	OVERLAY function	yes	
-T321	Basic SQL-invoked routines	partial	no ROUTINES or PARAMETERS views (flatql.routines instead)
+T321	Basic SQL-invoked routines	yes	
 T321-01	User-defined functions with no overloading	yes	
 T321-02	User-defined stored procedures with no overloading	yes	
 T321-03	Function invocation	yes	
 T321-04	CALL statement	yes	
 T321-05	RETURN statement	yes	
-T321-06	ROUTINES view	no	flatql.routines, not INFORMATION_SCHEMA
-T321-07	PARAMETERS view	no	flatql.routines, not INFORMATION_SCHEMA
+T321-06	ROUTINES view	yes	
+T321-07	PARAMETERS view	yes	
 T322	Declared data type attributes	no	no declared data type attributes
 T323	Explicit security for external routines	no	no external routines
 T324	Explicit security for SQL routines	no	one user: no SQL SECURITY

@@ -19,8 +19,8 @@ local floor = math.floor
 M.NAME = "information_schema"
 local OWNER = "flatql" -- the catalog and the user (planner.lua SESSION_VALUES)
 
--- The views: their columns, those of cardinal numbers with a # before them (the others
--- are identifiers, character data, YES or NO).
+-- The views: their columns, those of cardinal numbers with a # before them, of times
+-- with a @ (the others are identifiers, character data, YES or NO).
 local VIEWS = {
   information_schema_catalog_name = "catalog_name",
   schemata = [[catalog_name schema_name schema_owner default_character_set_catalog
@@ -64,6 +64,55 @@ local VIEWS = {
     domain_catalog domain_schema domain_name is_deferrable initially_deferred]],
   column_domain_usage = [[domain_catalog domain_schema domain_name table_catalog
     table_schema table_name column_name]],
+  routines = [[specific_catalog specific_schema specific_name routine_catalog
+    routine_schema routine_name routine_type module_catalog module_schema module_name
+    udt_catalog udt_schema udt_name data_type #character_maximum_length
+    #character_octet_length character_set_catalog character_set_schema
+    character_set_name collation_catalog collation_schema collation_name
+    #numeric_precision #numeric_precision_radix #numeric_scale #datetime_precision
+    interval_type #interval_precision type_udt_catalog type_udt_schema type_udt_name
+    scope_catalog scope_schema scope_name #maximum_cardinality dtd_identifier
+    routine_body routine_definition external_name external_language parameter_style
+    is_deterministic sql_data_access is_null_call sql_path schema_level_routine
+    #max_dynamic_result_sets is_user_defined_cast is_implicitly_invocable security_type
+    to_sql_specific_catalog to_sql_specific_schema to_sql_specific_name as_locator
+    @created @last_altered new_savepoint_level is_udt_dependent
+    result_cast_from_data_type result_cast_as_locator #result_cast_char_max_length
+    #result_cast_char_octet_length result_cast_char_set_catalog
+    result_cast_char_set_schema result_cast_char_set_name result_cast_collation_catalog
+    result_cast_collation_schema result_cast_collation_name
+    #result_cast_numeric_precision #result_cast_numeric_precision_radix
+    #result_cast_numeric_scale #result_cast_datetime_precision result_cast_interval_type
+    #result_cast_interval_precision result_cast_type_udt_catalog
+    result_cast_type_udt_schema result_cast_type_udt_name result_cast_scope_catalog
+    result_cast_scope_schema result_cast_scope_name #result_cast_maximum_cardinality
+    result_cast_dtd_identifier]],
+  parameters = [[specific_catalog specific_schema specific_name #ordinal_position
+    parameter_mode is_result as_locator parameter_name data_type
+    #character_maximum_length #character_octet_length character_set_catalog
+    character_set_schema character_set_name collation_catalog collation_schema
+    collation_name #numeric_precision #numeric_precision_radix #numeric_scale
+    #datetime_precision interval_type #interval_precision udt_catalog udt_schema
+    udt_name scope_catalog scope_schema scope_name #maximum_cardinality dtd_identifier
+    parameter_default]],
+  sequences = [[sequence_catalog sequence_schema sequence_name data_type
+    #numeric_precision #numeric_precision_radix #numeric_scale start_value minimum_value
+    maximum_value increment cycle_option]],
+  triggers = [[trigger_catalog trigger_schema trigger_name event_manipulation
+    event_object_catalog event_object_schema event_object_table #action_order
+    action_condition action_statement action_orientation action_timing
+    action_reference_old_table action_reference_new_table action_reference_old_row
+    action_reference_new_row @created]],
+  triggered_update_columns = [[trigger_catalog trigger_schema trigger_name
+    event_object_catalog event_object_schema event_object_table event_object_column]],
+  user_defined_types = [[user_defined_type_catalog user_defined_type_schema
+    user_defined_type_name user_defined_type_category is_instantiable is_final
+    ordering_form ordering_category ordering_routine_catalog ordering_routine_schema
+    ordering_routine_name reference_type data_type #character_maximum_length
+    #character_octet_length character_set_catalog character_set_schema
+    character_set_name collation_catalog collation_schema collation_name
+    #numeric_precision #numeric_precision_radix #numeric_scale #datetime_precision
+    interval_type #interval_precision source_dtd_identifier ref_dtd_identifier]],
 }
 
 M.NAMES = {}
@@ -71,8 +120,10 @@ local defs = {}
 for name, text in pairs(VIEWS) do
   M.NAMES[#M.NAMES + 1] = name
   local columns, by_name = {}, {}
-  for mark, col in text:gmatch("(#?)([%w_]+)") do
-    local t = mark == "#" and "INTEGER" or "CHARACTER VARYING"
+  for mark, col in text:gmatch("([#@]?)([%w_]+)") do
+    local t = mark == "#" and "INTEGER"
+      or mark == "@" and "TIMESTAMP(2) WITH TIME ZONE"
+      or "CHARACTER VARYING"
     local cid = #columns + 1
     columns[cid] = { name = col, type = t, affinity = T.affinity(t), notnull = false, pk = 0 }
     by_name[col] = cid
@@ -705,6 +756,156 @@ function ROWS.column_domain_usage(cx, emit)
     end
   end
 end
+
+-- A routine's columns specific_* and routine_* (a name has one routine, so its SPECIFIC
+-- name, when it gave none, is that one), and what its CREATE text says.
+local parsed = setmetatable({}, { __mode = "k" })
+
+local function routine_of(schema, row)
+  local s = parsed[row]
+  if not s then
+    s = require("flatql.parser").parse(tostring(row[9]))[1]
+    parsed[row] = s
+  end
+  local specific = s.specific or row[2]
+  return {
+    specific_catalog = OWNER,
+    specific_schema = schema,
+    specific_name = specific,
+    routine_catalog = OWNER,
+    routine_schema = schema,
+    routine_name = row[2],
+  },
+    s
+end
+
+-- A type of a routine: a domain's is its base type's (as PostgreSQL has them).
+local function put_routine_type(r, s, declared)
+  local dom = s.unit.catalog:domain(s.inner, declared)
+  put_type(r, dom and dom.base or declared)
+end
+
+function ROWS.routines(cx, emit)
+  each_row(cx, "routines", function(schema, row, s)
+    local r, ast = routine_of(schema, row)
+    r.routine_type = tostring(row[3]):upper()
+    if row[5] ~= NULL then
+      put_routine_type(r, s, row[5])
+      r.dtd_identifier = "0"
+    end
+    r.routine_body, r.routine_definition = "SQL", ast.body_sql
+    r.is_deterministic = yes(row[6] == true)
+    r.sql_data_access = tostring(row[8]):gsub(" SQL.*$", "")
+    r.is_null_call = row[3] == "function" and yes(row[7] ~= true) or nil
+    r.schema_level_routine, r.max_dynamic_result_sets = "YES", 0
+    r.security_type = "INVOKER"
+    emit(r)
+  end)
+end
+
+function ROWS.parameters(cx, emit)
+  each_row(cx, "routines", function(schema, row, s)
+    local _, ast = routine_of(schema, row)
+    for i, p in ipairs(ast.params) do
+      local r = routine_of(schema, row)
+      r.ordinal_position, r.parameter_mode = i, (p.mode or "in"):upper()
+      r.is_result, r.as_locator = "NO", "NO"
+      r.parameter_name, r.parameter_default = p.name, p.default_sql
+      r.dtd_identifier = ("%d"):format(i)
+      put_routine_type(r, s, p.type)
+      emit(r)
+    end
+  end)
+end
+
+-- (An identity column's is in COLUMNS, not here.)
+function ROWS.sequences(cx, emit)
+  local C = require("flatql.sequence").C
+  each_row(cx, "sequences", function(schema, row)
+    if row[C.identity] == true then
+      return
+    end
+    local r = {
+      sequence_catalog = OWNER,
+      sequence_schema = schema,
+      sequence_name = row[C.name],
+      start_value = digits(row[C.start]),
+      minimum_value = digits(row[C.min]),
+      maximum_value = digits(row[C.max]),
+      increment = digits(row[C.increment]),
+      cycle_option = yes(row[C.cycle] == true),
+    }
+    put_type(r, row[C.type])
+    emit(r)
+  end)
+end
+
+-- fn(r, s, def, order) for each trigger: the columns naming it and its table, its
+-- statement, its table's definition, and its place among those of its table, event and
+-- time (as trigger.lua fires them: TEMP's first, then the latest made).
+local function each_trigger(cx, fn)
+  local places = {}
+  local list = { "temp" }
+  for _, s in ipairs(schemas(cx)) do
+    if s.schema ~= "temp" and not s.system then
+      list[#list + 1] = s.schema
+    end
+  end
+  for _, schema in ipairs(list) do
+    local unit, inner = cx.dbs:unit_of(schema)
+    local rows = unit.catalog.rows.tables
+    for k = #rows, 1, -1 do
+      local row = rows[k]
+      if row[1] == inner and row[3] == "trigger" then
+        local s = require("flatql.trigger").parse(row)
+        local where = schema
+        if schema == "temp" then
+          where = s.table_schema
+        end
+        local ok, sc, def = pcall(cx.dbs.find, cx.dbs, where, s.table)
+        if ok then
+          local key = table.concat({ sc, lower(def.name), s.event, s.timing }, "\0")
+          places[key] = (places[key] or 0) + 1
+          fn({
+            trigger_catalog = OWNER,
+            trigger_schema = schema,
+            trigger_name = row[2],
+            event_object_catalog = OWNER,
+            event_object_schema = sc,
+            event_object_table = def.name,
+          }, s, { schema = sc, def = def }, places[key])
+        end
+      end
+    end
+  end
+end
+
+function ROWS.triggers(cx, emit)
+  each_trigger(cx, function(r, s, _, order)
+    r.event_manipulation, r.action_order = s.event:upper(), order
+    r.action_condition, r.action_statement = s.when_sql, s.body_sql
+    r.action_orientation = "ROW"
+    r.action_timing = s.timing == "instead" and "INSTEAD OF" or s.timing:upper()
+    emit(r)
+  end)
+end
+
+function ROWS.triggered_update_columns(cx, emit)
+  each_trigger(cx, function(r, s, rel)
+    for _, name in ipairs(s.columns or {}) do
+      r.event_object_column = name
+      for _, c in ipairs(columns_of(cx, rel)) do
+        if lower(c.name) == lower(name) then
+          r.event_object_column = c.name
+        end
+      end
+      emit(r)
+    end
+  end)
+end
+
+-- flatql has no types of the user's but domains, which are not among these.
+function ROWS.user_defined_types() end
 
 ---The rows of a view now. While they are made, a user's view that reads this schema (or
 ---flatql.table_list) is planned, not run: it finds no rows.

@@ -30,12 +30,25 @@ select a + 1 from t
 42883
 
 feature S011-01
-# no INFORMATION_SCHEMA
-xfail flatql
+# flatql has no such types: the view is empty
 query
 select count(*) from information_schema.user_defined_types where user_defined_type_name = 'no_such'
 ----
 0
+
+# PostgreSQL has no distinct types: by hand; flatql: neither, so none is in the view
+skipif postgresql
+xfail flatql
+statement ok
+create type usd as integer final
+
+# flatql: no distinct types to list
+skipif postgresql
+xfail flatql
+query
+select user_defined_type_name, user_defined_type_category, data_type from information_schema.user_defined_types
+----
+'usd','DISTINCT','integer'
 
 feature S023
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types

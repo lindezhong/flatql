@@ -142,6 +142,7 @@ unless the [Status](#status) table says so.
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA` (F021-01, -02, -03): infoschema.lua, `SCHEMATA`, `TABLES`, `COLUMNS`, `VIEWS`, made when queried; declared types under the standard's names (`put_type`), what a view takes from `viewwrite.analyze` | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s constraints and domains (F021-04, -05, -06): `catalog.constraints_of` names every constraint, those without a name as PostgreSQL does, computed and kept with the definition; `DROP CONSTRAINT`, `SET CONSTRAINTS` (`fkey.made_key`) and DROP's notice use the same names | 0.13.0 | done |
+| `INFORMATION_SCHEMA`'s `ROUTINES`, `PARAMETERS`, `SEQUENCES`, `TRIGGERS`, `TRIGGERED_UPDATE_COLUMNS`, `USER_DEFINED_TYPES` (T321-06, -07, S011-01): from the `CREATE` texts, the parser giving a body's and a `WHEN`'s text (`body_sql`, `when_sql`) | 0.13.0 | done |
 
 ## Overview
 

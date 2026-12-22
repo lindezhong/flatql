@@ -42,7 +42,7 @@
 --   { kind = "create_routine", routine ("function" | "procedure"), or_replace?, schema?,
 --     name, params ({ name?, type, default?, default_sql? }), returns?, deterministic?,
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
---     atomic?, text_body?, routine_sql (its CREATE text) }
+--     atomic?, text_body?, body_sql (the body's text), routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
@@ -3299,8 +3299,11 @@ function M.parse(sql, file)
       expect_kw("ROW")
     end
     if accept_kw("WHEN") then
+      local at = peek()
       s.when = parse_expr()
+      s.when_sql = sql:sub(at.pos, toks[i - 1].stop)
     end
+    local begin = peek()
     expect_kw("BEGIN")
     local nv = nvar
     in_trigger = true
@@ -3331,6 +3334,7 @@ function M.parse(sql, file)
     if nvar > nv then
       fail_at(start, "ERROR", "trigger cannot use variables") -- attach.c:487
     end
+    s.body_sql = sql:sub(begin.pos, stop.stop)
     s.trigger_sql = "CREATE TRIGGER " .. sql:sub(from.pos, stop.stop)
     s.trigger_rest = sql:sub(rest.pos, stop.stop)
     s.line, s.col = start.line, start.col
@@ -4227,7 +4231,7 @@ function M.parse(sql, file)
             end
             i = i + 1
             s.body = M.parse(u.value, file)
-            s.text_body = true
+            s.text_body, s.body_sql = true, u.value
           else
             fail_at(peek(), "ERROR", "no function body specified") -- functioncmds.c
           end
@@ -4237,6 +4241,7 @@ function M.parse(sql, file)
               inputs[#inputs + 1] = k
             end
           end
+          s.body_sql = s.body_sql or sql:sub(body_at.pos, toks[i - 1].stop)
           own_params(s.body, inputs, body_at, {})
           for _, p in ipairs(s.params) do
             if p.default then

@@ -405,3 +405,83 @@ query
 select domain_schema, domain_name, table_schema, table_name from information_schema.column_domain_usage
 ----
 'other','dd','other','o'
+
+# Routines, sequences and triggers
+onlyif flatql
+statement ok
+create function f (a int, b varchar(5) default 'q') returns numeric(5,2) specific f_int deterministic return a + 1
+
+onlyif flatql
+statement ok
+create procedure p (inout a int) reads sql data as 'select a'
+
+onlyif flatql
+query
+select specific_name, routine_name, data_type, numeric_scale, routine_definition, is_deterministic, sql_data_access, is_null_call from information_schema.routines
+----
+'f_int','f','numeric',2,'return a + 1','YES','CONTAINS','NO'
+'p','p',NULL,NULL,'select a','NO','READS',NULL
+
+onlyif flatql
+query
+select specific_name, ordinal_position, parameter_mode, parameter_name, data_type, parameter_default from information_schema.parameters
+----
+'f_int',1,'IN','a','integer',NULL
+'f_int',2,'IN','b','character varying','''q'''
+'p',1,'INOUT','a','integer',NULL
+
+onlyif flatql
+statement ok
+create table sq (id serial, g int generated always as identity)
+
+onlyif flatql
+query
+select sequence_schema, sequence_name, data_type, maximum_value, cycle_option from information_schema.sequences
+----
+'main','sq_id_seq','integer','2147483647','NO'
+
+onlyif flatql
+statement ok
+create trigger t1 before insert on sq when new.id > 0 begin select 1; end
+
+onlyif flatql
+statement ok
+create trigger t2 before insert on sq begin select 2; end
+
+onlyif flatql
+statement ok
+create trigger t3 after update of G, id on sq begin select 3; end
+
+onlyif flatql
+statement ok
+create temp trigger t4 before insert on main.sq begin select 4; end
+
+# action_order is the order they fire in: TEMP's first, then the latest made
+onlyif flatql
+query
+select trigger_schema, trigger_name, event_manipulation, event_object_schema, action_order, action_condition, action_statement, action_timing from information_schema.triggers where event_object_table = 'sq' order by event_manipulation, action_order
+----
+'temp','t4','INSERT','main',1,NULL,'begin select 4; end','BEFORE'
+'main','t2','INSERT','main',2,NULL,'begin select 2; end','BEFORE'
+'main','t1','INSERT','main',3,'new.id > 0','begin select 1; end','BEFORE'
+'main','t3','UPDATE','main',1,NULL,'begin select 3; end','AFTER'
+
+onlyif flatql
+query
+select trigger_name, event_object_column from information_schema.triggered_update_columns
+----
+'t3','g'
+'t3','id'
+
+onlyif flatql
+query
+select trigger_name, event_object_table, action_timing from information_schema.triggers where event_object_table = 'tv'
+----
+'tr','tv','INSTEAD OF'
+
+onlyif flatql
+query
+select data_type, datetime_precision from information_schema.columns where column_name = 'created' and table_schema = 'information_schema'
+----
+'timestamp with time zone',2
+'timestamp with time zone',2
