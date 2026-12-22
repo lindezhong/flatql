@@ -690,3 +690,119 @@ statement error
 select cast(d as date format f) from (values ('2024-01-02', 'YYYY-MM-DD')) as v (d, f)
 ----
 near "f": syntax error
+
+# Text beside a date/time value is read as its type, whatever the value comes from; text that is
+# none equals none (beside a column, a literal or a CAST it is an error).
+onlyif flatql
+query
+select make_date(2024, 1, 1) = '2024-01-01', date '2024-01-01' + 1 = '2024-01-02', '2024-01-01' >= make_date(2024, 1, 1), max(date '2024-01-01') = '2024-01-01', coalesce(null, date '2024-01-01') = '2024-01-01', make_interval(0, 1) = '1 mon'
+----
+1,1,1,1,1,1
+
+onlyif flatql
+query
+select make_date(2024, 1, 1) is '2024-01-01', case make_date(2024, 1, 1) when '2024-01-01' then 'y' end, make_date(2024, 1, 1) between '2023-12-31' and '2024-01-01', (make_date(2024, 1, 1), 1) = ('2024-01-01', 1), make_date(2024, 1, 1) in ('2024-01-01'), nullif(make_date(2024, 1, 1), '2024-01-01'), make_date(2024, 1, 1) = 'abc'
+----
+1,'y',1,1,1,NULL,0
+
+onlyif flatql
+statement ok
+create table bt (t text, a any, d date)
+
+onlyif flatql
+statement ok
+insert into bt values ('2024-01-01', '2024-01-01', '2024-01-01'), ('2024-1-1', date '2024-01-01', '2024-01-01'), ('b', 5, null)
+
+# By scan, by hash join, and then by indexes: the same rows.
+onlyif flatql
+query
+select count(*) from bt where t = make_date(2024, 1, 1)
+----
+2
+
+onlyif flatql
+query
+select count(*) from bt where a = '2024-01-01'
+----
+2
+
+onlyif flatql
+query
+select t from bt where t >= make_date(2023, 1, 1) and t < make_date(2025, 1, 1) order by t desc
+----
+'2024-1-1'
+'2024-01-01'
+
+onlyif flatql
+query
+select count(*) from bt where t in (select max(d) from bt)
+----
+2
+
+onlyif flatql
+query
+select count(*) from bt p join bt q on p.t = make_date(extract(year from q.d), 1, 1)
+----
+4
+
+onlyif flatql
+query
+select count(*) from bt p left join bt q on q.t = make_date(extract(year from p.d), 1, 1)
+----
+5
+
+onlyif flatql
+statement ok
+create index bt1 on bt (t, d desc)
+
+onlyif flatql
+statement ok
+create index bt2 on bt (a)
+
+onlyif flatql
+statement ok
+create unique index bt3 on bt (t)
+
+onlyif flatql
+query
+select count(*) from bt where t = make_date(2024, 1, 1)
+----
+2
+
+onlyif flatql
+query
+select count(*) from bt where a = '2024-01-01'
+----
+2
+
+onlyif flatql
+query
+select t from bt where t >= make_date(2023, 1, 1) and t < make_date(2025, 1, 1) order by t desc
+----
+'2024-1-1'
+'2024-01-01'
+
+onlyif flatql
+query
+select count(*) from bt where t in (select max(d) from bt)
+----
+2
+
+onlyif flatql
+query
+select count(*) from bt p join bt q on p.t = make_date(extract(year from q.d), 1, 1)
+----
+4
+
+onlyif flatql
+query
+select count(*) from bt p left join bt q on q.t = make_date(extract(year from p.d), 1, 1)
+----
+5
+
+onlyif flatql
+query
+select t from bt indexed by bt1 where t = make_date(2024, 1, 1) order by d desc
+----
+'2024-01-01'
+'2024-1-1'

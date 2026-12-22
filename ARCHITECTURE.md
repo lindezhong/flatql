@@ -736,7 +736,9 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   `types.store` (what a column stores: `coerce`, then the type's parameters by `fit_of`:
   `TIME(p)`, `INTERVAL DAY TO SECOND(3)`), `cast` and `arith` hand these values to
   `datetime.lua`. A comparison
-  affinity per type (`date`, ..., planner `AFFINITY`) reads text beside one as its type;
+  affinity per type (`date`, ..., planner `AFFINITY`) reads text beside one as its type, and
+  `types.beside` text beside a value of no declared type (a function's); a lookup by key that
+  would miss such rows (`index.misses`, a hash join's `mixed`) compares row by row instead;
   files hold PostgreSQL's JSON text (`datetime.xsd`, from `storage.encoding`).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.

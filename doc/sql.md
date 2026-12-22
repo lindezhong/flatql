@@ -1374,8 +1374,10 @@ the session's time zone is UTC.
   number is none (`cannot cast type integer to date`), nor is one of them a number.
 - Comparisons: a `DATE`, a `TIMESTAMP` and a `TIMESTAMPTZ` are on one time line (a date is
   its midnight); text beside one reads as its type, so `day = '2024-01-31'` works, with
-  an index too; an interval's month is 30 days (`INTERVAL '1 mon' = INTERVAL '30
-  days'`). `ORDER BY`, `GROUP BY`, `DISTINCT`, `min`, `max` and indexes use that order.
+  an index too, and `make_date(2024, 1, 31) = '2024-01-31'`: text that is none is an error
+  beside a column, a literal or a `CAST`, and equals no other date/time value. An
+  interval's month is 30 days (`INTERVAL '1 mon' = INTERVAL '30 days'`). `ORDER BY`,
+  `GROUP BY`, `DISTINCT`, `min`, `max` and indexes use that order.
 - Operators (PostgreSQL's): `date ± integer` (days), `date - date` (an integer), `date +
   time`, a date, timestamp or time `±` an interval (months on the calendar: `DATE
   '2024-01-31' + INTERVAL '1 month'` is February 29), `timestamp - timestamp` (an

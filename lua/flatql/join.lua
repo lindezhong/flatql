@@ -204,6 +204,8 @@ local function index_rows(sc, terms, only_index)
             local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
             if v == NULL then
               return {}
+            elseif index.misses(ix, 1, v) then
+              return nil
             end
             return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
           end
@@ -478,6 +480,7 @@ function M.plan(cx, where, using)
               l = lx.f,
               r = compile_bare(re, cx, j),
               aff = aff,
+              cmp = coll and coll.compare or nil,
               keyfn = coll and lower(coll.name) ~= "binary" and coll.key or false,
             }
             placed = true
@@ -623,6 +626,53 @@ function M.plan(cx, where, using)
           return T.tuple_key(kbuf, nkeys, keyfns)
         end
 
+        -- Text beside a date/time value is read as its type, so the keys of two such values
+        -- differ though they may be equal: which keys hold texts (1) and date/time values (2)
+        -- of the joined table, and whether the key in kbuf meets the other kind.
+        local kinds
+        local function see(set)
+          for i = 1, nkeys do
+            local v = kbuf[i]
+            local kind = type(v) == "string" and 1 or T.is_datetime(v) and 2
+            if kind then
+              set[kind][i] = true
+            end
+          end
+        end
+        local function mixed(set)
+          for i = 1, nkeys do
+            local v = kbuf[i]
+            local t = type(v)
+            if t == "string" and set[2][i] or t == "table" and set[1][i] and T.is_datetime(v) then
+              return true
+            end
+          end
+          return false
+        end
+        -- Then the rows are compared one by one: the positions of those that match.
+        local function compared(l, rs)
+          local found = {}
+          for ri, r in ipairs(rs) do
+            local same = true
+            for _, k in ipairs(keys) do
+              local a, b = k.l(l), k.r(r)
+              if a == NULL or b == NULL then
+                same = false
+                break
+              end
+              a, b = apply(k.aff, a, b)
+              if T.compare(a, b, k.cmp) ~= 0 then
+                same = false
+                break
+              end
+            end
+            if same then
+              found[#found + 1] = ri
+            end
+          end
+          return found
+        end
+
         local lateral = sc.lateral
         local ix = not lateral and key_index(st, sc)
         local rrows, buckets
@@ -644,12 +694,13 @@ function M.plan(cx, where, using)
             and hc.n == #rrows
             and hc.writes == store.writes
           then
-            buckets = hc.buckets
+            buckets, kinds = hc.buckets, hc.kinds
           elseif nkeys > 0 then
-            buckets = {}
+            buckets, kinds = {}, { {}, {} }
             for ri, r in ipairs(rrows) do
               local k = key_of(r, "r")
               if k then
+                see(kinds)
                 local b = buckets[k]
                 if not b then
                   b = {}
@@ -665,6 +716,7 @@ function M.plan(cx, where, using)
                 n = #rrows,
                 writes = store.writes,
                 buckets = buckets,
+                kinds = kinds,
               }
             end
           end
@@ -708,6 +760,10 @@ function M.plan(cx, where, using)
             local v = (apply(keys[1].aff, keys[1].l(l), NULL))
             if v == NULL then
               found = false -- nothing equals NULL
+            elseif index.misses(ix, 1, v) then
+              for _, ri in ipairs(compared(l, sc.store.rows)) do
+                found = try(sc.store.rows[ri]) or found
+              end
             elseif ix.map and #ix.cols == 1 then
               local r = ix.map[T.tuple_key({ v }, 1, ix.keyfns)]
               if r and try(r) then
@@ -736,7 +792,7 @@ function M.plan(cx, where, using)
             local cands
             if buckets then
               local k = key_of(l, "l")
-              cands = k and buckets[k]
+              cands = k and (mixed(kinds) and compared(l, rrows) or buckets[k])
             else
               cands = all
             end

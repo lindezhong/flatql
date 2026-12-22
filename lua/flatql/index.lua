@@ -23,6 +23,8 @@ local T = require("flatql.types")
 local NULL = T.NULL
 local compare = T.compare
 
+local DATETIME = { DATE = true, TIME = true, TIMESTAMP = true, TIMESTAMPTZ = true, INTERVAL = true }
+
 local function lower(s)
   return (s:gsub("%u", string.lower))
 end
@@ -162,6 +164,36 @@ function M.key(ix, row)
     end
   end
   return T.tuple_key(vals, #ix.cols, ix.keyfns)
+end
+
+-- Which kinds of value an index's terms hold (ix.dated, ix.texts: a set of terms), for
+-- M.misses: known from a column's type, or (ix.loose: ANY, no type, an expression) seen as the
+-- rows come. Once seen, a kind stays.
+local function see(ix, row)
+  for _, n in ipairs(ix.loose) do
+    local v = value(ix, n, row)
+    local t = type(v)
+    if t == "string" then
+      ix.texts[n] = true
+    elseif t == "table" and T.is_datetime(v) then
+      ix.dated[n] = true
+    end
+  end
+end
+
+---Whether a lookup of a value in an index's term n can miss rows that a comparison finds:
+---text beside a date/time value is read as its type (types.beside), so its key is not the
+---value's.
+---@param ix table
+---@param n integer
+---@param v any
+---@return boolean
+function M.misses(ix, n, v)
+  local t = type(v)
+  if t == "string" then
+    return ix.dated[n] == true
+  end
+  return t == "table" and ix.texts[n] == true and T.is_datetime(v)
 end
 
 -- The order of an ordered index: the key's values (each by its collation, DESC reversed,
@@ -318,7 +350,13 @@ function M.build(realm, def, old, compile)
         )
       end
       local keyfns, cmps, labels, get = {}, {}, {}, nil
+      local loose, dated, texts = {}, {}, {}
       for n, cid in ipairs(d.cols) do
+        local decl = cid and def.columns[cid].affinity or "ANY"
+        if decl == "ANY" then
+          loose[#loose + 1] = n
+        end
+        dated[n], texts[n] = DATETIME[decl], decl == "TEXT" or nil
         local coll = d.colls[n]
         if coll and lower(coll) ~= "binary" then
           local c = realm:collation(coll)
@@ -353,6 +391,9 @@ function M.build(realm, def, old, compile)
         where_sql = d.where_sql,
         keyfns = keyfns,
         cmps = cmps,
+        loose = loose[1] and loose or nil,
+        dated = dated,
+        texts = texts,
         -- An index with an expression is named (insert.c sqlite3UniqueConstraint).
         label = get and ("index '" .. d.name .. "'") or table.concat(labels, ", "),
         sig = sig,
@@ -388,6 +429,9 @@ local function put(st, ix, row)
   end
   if ix.numbers then
     number(st, row)
+  end
+  if ix.loose then
+    see(ix, row)
   end
   local ctx = ix.ctx
   ctx.st = st
@@ -490,6 +534,11 @@ local function fill(st, ix)
       if M.member(ix, row) then
         rows[#rows + 1] = row
       end
+    end
+  end
+  if ix.loose then
+    for _, row in ipairs(rows) do
+      see(ix, row)
     end
   end
   local ctx = ix.ctx
@@ -638,6 +687,30 @@ function M.table_order(st, rows)
     return ord[a] < ord[b]
   end)
   return rows
+end
+
+---A table's rows in the order of an ordered index's terms after its first k, as walk gives
+---them: for a lookup that would miss rows (M.misses).
+---@param st table
+---@param ix table
+---@param k integer
+---@param backward boolean?
+---@return fun(): table?
+function M.resorted(st, ix, k, backward)
+  local rest = { cols = {}, cmps = {}, desc = {}, get = ix.get and {} }
+  for n = k + 1, #ix.cols do
+    rest.cols[n - k], rest.cmps[n - k], rest.desc[n - k] = ix.cols[n], ix.cmps[n], ix.desc[n]
+    if ix.get then
+      rest.get[n - k] = ix.get[n]
+    end
+  end
+  local rows = {}
+  for i, row in ipairs(st.rows) do
+    rows[i] = row
+    number(st, row)
+  end
+  table.sort(rows, less(rest, st))
+  return M.walk(rest, rows, 1, #rows, backward)
 end
 
 ---An iterator over list[first..last] in the index's order, or backward: then rows of

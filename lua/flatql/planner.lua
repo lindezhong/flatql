@@ -115,6 +115,9 @@ local function datetime_aff(kind, v)
 end
 
 local function apply(aff, a, b)
+  if not DATETIME_AFF[aff] and (type(a) == "table" or type(b) == "table") then
+    a, b = T.beside(a, b)
+  end
   if aff == "numeric" then
     return numeric_aff(a), numeric_aff(b)
   elseif aff == "text" then
@@ -2289,7 +2292,7 @@ function in_select(e, cx)
   local get = for_row(cx, rows_of(cx, plan))
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
-  local last_rows, set, has_null
+  local last_rows, set, has_null, texts, dated
   local lv = {}
   return {
     f = function(row)
@@ -2306,12 +2309,14 @@ function in_select(e, cx)
           return NULL
         end
         if rows ~= last_rows then
-          set, has_null = {}, false
+          set, has_null, texts, dated = {}, false, false, false
           for _, r in ipairs(rows) do
             local w = (apply(affs[1], r[1], NULL))
             if w == NULL then
               has_null = true
             else
+              texts = texts or type(w) == "string"
+              dated = dated or T.is_datetime(w)
               set[T.tuple_key({ w }, 1, keyfns)] = true
             end
           end
@@ -2319,8 +2324,9 @@ function in_select(e, cx)
         end
         if set[T.tuple_key({ v }, 1, keyfns)] then
           return yes
-        end
-        return has_null and NULL or no
+        elseif not (texts and T.is_datetime(v) or dated and type(v) == "string") then
+          return has_null and NULL or no
+        end -- else text is beside a date/time value: compared one by one
       end
       local null = false
       for _, r in ipairs(rows) do
@@ -3505,6 +3511,18 @@ local function fit_keys(f)
   return keys, range
 end
 
+-- Whether an index can miss rows of these keys (index.misses).
+local function fit_misses(ix, n, keys, range)
+  for _, k in ipairs(keys) do
+    for i = 1, n do
+      if index.misses(ix, i, k[i]) then
+        return true
+      end
+    end
+  end
+  return range ~= nil and (index.misses(ix, n + 1, range.lo) or index.misses(ix, n + 1, range.hi))
+end
+
 -- How many rows a fit gives now, about (index.count): 0 when nothing can match; nil when
 -- not known (an operator's, a type without count, a key with NULL on a hash index).
 local function fit_count(f, st)
@@ -3535,7 +3553,8 @@ end
 
 -- The rows a fit gives now: in the table's order, or (ordered: a list index whose
 -- equality terms have one value each) an iterator in the index's order, backward when
--- asked. nil when the index cannot serve these values (IS NULL on a hash index): scan.
+-- asked. nil when the index cannot serve these values (IS NULL on a hash index, a date/time
+-- value beside texts: index.misses): scan.
 ---@return (table[]|fun(): table?)?
 local function fit_rows(f, st, ordered, backward)
   local ix = f.ix
@@ -3560,12 +3579,16 @@ local function fit_rows(f, st, ordered, backward)
     local _, v = apply(t.aff, NULL, t.vals[1]({}))
     if v == NULL then
       return {}
+    elseif index.misses(ix, 1, v) then
+      return nil
     end
     return { ix.map[T.tuple_key({ v }, 1, ix.keyfns)] }
   end
   local keys, range = fit_keys(f)
   if not keys then
     return {}
+  elseif fit_misses(ix, #eqs, keys, range) then
+    return ordered and index.resorted(st, ix, #eqs, backward) or nil
   end
   if not ix.ordered then
     if #keys == 1 then -- a key: its rows, in the table's order
@@ -4826,9 +4849,11 @@ local function foreign_scans(session, cx, subs, where)
         plan = {},
         get = function()
           local given = {}
-          for i, q in ipairs(quals) do
+          for _, q in ipairs(quals) do
             local v = q.x.f(none)
-            given[i] = { column = q.column, op = q.op, value = (apply(q.aff, v, v)) }
+            if not T.is_datetime(v) then -- (texts beside one are read as its type)
+              given[#given + 1] = { column = q.column, op = q.op, value = (apply(q.aff, v, v)) }
+            end
           end
           return (med.scan(session, sc.schema, sc.def, given))
         end,

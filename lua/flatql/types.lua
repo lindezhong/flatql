@@ -72,6 +72,21 @@ function M.is_datetime(v)
   return getmetatable(v) == DT_MT
 end
 
+---Two values to compare: text beside a date/time value is read as its type, whatever the
+---value comes from (a column, a function, an operator). Text that is none stays text, which
+---equals no date/time value.
+function M.beside(a, b)
+  local ta, tb = type(a), type(b)
+  if ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
+    local ok, v = pcall(dt().parse, a.k, b)
+    return a, ok and v or b
+  elseif ta == "string" and tb == "table" and getmetatable(b) == DT_MT then
+    local ok, v = pcall(dt().parse, b.k, a)
+    return ok and v or a, b
+  end
+  return a, b
+end
+
 ---A REAL value.
 ---@param x number
 ---@return flatql.Real
