@@ -3551,6 +3551,7 @@ function M.parse(sql, file)
           "REFERENCING needs the standard's trigger body: a statement or BEGIN ATOMIC ... END"
         fail_at(std_at, "ERROR", m)
       end
+      nonstd("a trigger's BEGIN without ATOMIC")
       i = i + 1
     end
     in_trigger = in_trigger or true

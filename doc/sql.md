@@ -2166,14 +2166,14 @@ it would without. What is flagged:
 - **Definitions**: `IF [NOT] EXISTS`, `TEMP` / `TEMPORARY` (the standard's are `GLOBAL` and
   `LOCAL TEMPORARY`, which flatql takes too), `CREATE` / `DROP INDEX`, `INDEXED BY`,
   `AUTOINCREMENT`, `WITHOUT ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`,
-  `MATERIALIZED`, `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`.
+  `MATERIALIZED`, `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`, and a
+  trigger's SQLite form (`BEGIN ... END` without `ATOMIC`).
 - **Other statements**: `BEGIN` (the standard's is `START TRANSACTION`), `END`, `USE`,
   `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
   `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`.
 
-Not flagged: type names (SQLite's `TEXT`, a column without a type), a trigger's SQLite
-form (`BEGIN ... END` without `ATOMIC`, no `FOR EACH`), and what fails anyway. A keyword
-used as a name is not its keyword.
+Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
+keyword used as a name is not its keyword.
 
 ### Foreign data (SQL/MED)
 

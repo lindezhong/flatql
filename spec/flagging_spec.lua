@@ -105,6 +105,20 @@ describe("flagging", function()
       { "COMMENT ON TABLE t IS 'x'", { "COMMENT ON" } },
       { "USE main", { "USE" } },
       { "VACUUM", { "VACUUM" } },
+      {
+        "CREATE TRIGGER r AFTER INSERT ON t BEGIN UPDATE t SET b = 'z'; END",
+        { "a trigger's BEGIN without ATOMIC" },
+      },
+      {
+        "CREATE TRIGGER r1 AFTER INSERT ON t FOR EACH ROW BEGIN SELECT a FROM t LIMIT 1; END",
+        { "a trigger's BEGIN without ATOMIC", "LIMIT" },
+      },
+      {
+        "CREATE TRIGGER r2 AFTER UPDATE ON t REFERENCING NEW ROW AS n FOR EACH ROW"
+          .. " WHEN (n.a > 90) BEGIN ATOMIC DELETE FROM t WHERE a = n.a; END",
+        {},
+      },
+      { "CREATE TRIGGER r3 AFTER DELETE ON t UPDATE t SET b = 'z' WHERE a = 99", {} },
     }
     for _, c in ipairs(cases) do
       assert.same(c[2], flags(db, c[1]), c[1])
