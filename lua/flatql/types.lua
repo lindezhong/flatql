@@ -1239,7 +1239,9 @@ function M.coerce(v, decl)
     elseif decl == "INTEGER" then
       return N.integer(v)
     elseif decl == "REAL" then
-      return M.real(v.n)
+      -- not by M.real: LuaJIT, compiling it from here, gives up at the caller's loop, and after
+      -- some rows never compiles it again, nor what calls it
+      return setmetatable({ n = v.n }, REAL_MT)
     elseif decl == "NUMERIC" then
       return N.integer(v) or M.real(v.n)
     elseif decl == "BOOLEAN" then

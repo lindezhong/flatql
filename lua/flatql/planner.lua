@@ -805,12 +805,21 @@ local function fold(x, f)
 end
 
 -- A constant or parameter compared with an expression of a data type: its value as the
--- type holds it (design 16.10: '1.2.0' = v for a semver v), through the type's input.
+-- type holds it (design 16.10: '1.2.0' = v for a semver v), through the type's input. A
+-- constant decimal beside a REAL is made the REAL it compares as here, not for each row.
 ---@param x table
 ---@param other table
 ---@return table
 local function typed_const(x, other)
   local xt = other.xtype
+  if x.const and other.aff == "real" then
+    local v = x.f(nil)
+    if T.is_decimal(v) then
+      local c = const(T.real_affinity(v))
+      c.aff, c.coll, c.explicit = x.aff, x.coll, x.explicit
+      return c
+    end
+  end
   if not (xt and xt.input and (x.const or x.param) and not x.xtype) then
     return x
   end

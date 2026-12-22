@@ -722,7 +722,8 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   are made when first asked for, by the metatable's `__index`. `round`, `trunc`, `ceil`,
   `floor`, `abs`, `mod` and `width_bucket` of decimals, `EXTRACT`'s fractions and JSON's
   numbers with a point are decimals too.
-  With a REAL the arithmetic and the comparison are a REAL's. `limit_of` rounds to a
+  With a REAL the arithmetic and the comparison are a REAL's; a constant compared with a REAL
+  column is converted once, when planned (`typed_const`). `limit_of` rounds to a
   `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
