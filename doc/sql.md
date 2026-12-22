@@ -516,7 +516,8 @@ CREATE TABLE items (price REAL, qty INTEGER,
 `CREATE TABLE t AS SELECT ...` makes a table of the query's columns and rows. A column
 is named as the query names it (a repeated name gets `:1`, `:2`, as in SQLite) and has
 the declared type of the column it comes from, else its expression's affinity's
-(`NUMERIC`, `TEXT`, `JSON`; none for others), with no constraint. `WITH NO DATA` makes
+(`INTEGER`, `DECIMAL`, `TEXT`, ...; none for others, nor where the parts of a `UNION` differ
+so that no one type holds their values), with no constraint. `WITH NO DATA` makes
 the table without the rows (the query is planned, not run); `WITH DATA` is the default.
 
 `FETCH FIRST p PERCENT ROWS ONLY` (the standard's) keeps `CEILING(p × N / 100)` rows,
@@ -1257,14 +1258,15 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 - `CAST` to a number takes text that is a number, all of it but spaces around it; other
   text is an error, as in the standard (`invalid input syntax for type integer: "12abc"`).
   To `INTEGER` it cuts the fraction (`3.9` and `'3.9'` are 3), and fails beyond ±(2⁵³−1)
-  (`integer out of range`); to `NUMERIC` it gives an INTEGER when the number is one; to
+  (`integer out of range`); to `DECIMAL(p, s)` it rounds (`CAST(2.345 AS DECIMAL(5, 2))` is
+  2.35), and fails beyond the precision (`numeric field overflow`); to
   `BOOLEAN` it takes `'true'`, `'false'` (any case) and numbers (0 is false); to `TEXT` and
   `BLOB` it gives the text. JSON's `null` is `NULL`. The type name decides as in a column
-  (`CAST(x AS VARCHAR(5))` is `TEXT` of at most 5 characters; `ANY` and
-  unknown names are `NUMERIC`). A `CAST` keeps its operand's collation, but one to `CHAR(n)`
-  compares without the spaces at the end.
-- `/` and `%` by zero are an error (`division by zero`), also for REALs, and for a `%` whose
-  divisor's integer part is 0 (`5 % 0.5`); with a `NULL` operand they are `NULL`. `x /
+  (`CAST(x AS VARCHAR(5))` is `TEXT` of at most 5 characters; to `ANY` and
+  unknown names it gives an INTEGER when the text is one, else a REAL). A `CAST` keeps its
+  operand's collation, but one to `CHAR(n)` compares without the spaces at the end.
+- `/` and `%` by zero are an error (`division by zero`), also for REALs, and for a `%` of REALs
+  whose divisor's integer part is 0 (`5 % 0.5`); with a `NULL` operand they are `NULL`. `x /
   NULLIF(y, 0)` gives `NULL` instead. The same holds for [math
   functions](functions.md#math-functions) outside their domain (`sqrt(-1)`).
 - An error of a part that is not computed is none: a `CASE` computes the branch it takes,
@@ -1287,13 +1289,14 @@ accepted and changes nothing).
 | contains `CHAR`, `CLOB`, `TEXT` | TEXT | numbers, booleans to their text | blobs |
 | contains `BLOB`; `BINARY LARGE OBJECT` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
+| `DECIMAL`, `DEC`, `NUMERIC`, with `(p, s)` or without ([below](#exact-decimals)) | DECIMAL | integers, REALs, numeric text, booleans | other text, too many digits before the point |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
 | `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
 | a [domain](#domains)'s name (`posint`) | its base type's values | as its base type | what its base type or its constraints refuse |
-| any other name (`NUMERIC`, `DECIMAL(10,2)`, SQLite's `DATETIME`) | INTEGER or REAL | numeric text | other text |
+| any other name (SQLite's `DATETIME`) | INTEGER or REAL | numeric text | other text |
 
 A type's length and range are checked when a value is written:
 
@@ -1318,7 +1321,35 @@ A type's length and range are checked when a value is written:
   `UPDATE` of other columns keeps them; `PRAGMA integrity_check` lists them. `ALTER COLUMN ...
   TYPE` checks every row of its column. Foreign tables' values are not checked when read.
 
-Other names with a length (`TEXT(5)`, `TINYINT`, `DECIMAL(5, 2)`) hold what the table says.
+Other names with a length (`TEXT(5)`, `TINYINT`) hold what the table says.
+
+### Exact decimals
+
+`DECIMAL(p, s)`, `DEC` and `NUMERIC` (one type) hold decimal numbers exactly, as the
+standard's and PostgreSQL's do:
+
+```sql
+CREATE TABLE bills (id INTEGER PRIMARY KEY, amount DECIMAL(7, 2));
+INSERT INTO bills VALUES (1, '0.10'), (2, '0.20'), (3, 12.345);
+SELECT sum(amount), sum(amount) = CAST('12.65' AS DECIMAL) FROM bills;   -- 12.65, 1
+```
+
+- p is the number of digits, s those after the point: a value written is rounded to s,
+  halves away from zero, and one with more than p − s digits before the point is an error
+  (`numeric field overflow`). `DECIMAL(p)` is `DECIMAL(p, 0)`. Without parameters any number
+  is kept with the digits it has, as in PostgreSQL (the standard would make it an integer).
+- A value shows all its digits: 12.5 in a `DECIMAL(7, 2)` is `12.50`. `typeof()` is `'decimal'`.
+- With another decimal or an integer, `+`, `-`, `*` and `%` are exact, and a quotient has at
+  least 16 significant digits (PostgreSQL's rule: `CAST(1 AS DECIMAL) / 3` is
+  `0.33333333333333333333`). With a REAL the result is a REAL. A number written with a point
+  (`0.1`) is a REAL: write `CAST('0.1' AS DECIMAL)` for the exact one.
+- Comparisons go by value (1.5 equals 1.50), beside a REAL as REALs. So do `GROUP BY`,
+  `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal of more than 15
+  digits and the REAL nearest to it are two.
+- `sum`, `min`, `max` give decimals; `avg`, `round` and the other functions of numbers REALs.
+- A file has the [digits](schema-and-types.md#in-the-files), and Lua gets [text](lua-api.md#values).
+- Until 0.12.0 such a column held INTEGERs and REALs: a table made then is read as decimals
+  now. For a REAL declare the column `REAL`.
 
 A [data type from an extension](extensions.md#data-types) also orders and groups its
 values (as a collation does) and makes constants compared with them its values; a name
@@ -1441,11 +1472,11 @@ the session's time zone is UTC.
 - A precision (`TIME(0)`, `TIMESTAMP(3)`, `INTERVAL(1)`, 0 to 6; above 6 is 6) rounds the fractional
   seconds halfway away from zero, as PostgreSQL's, in `CAST`, a typed literal and a
   column of that type: `CAST(TIME '23:59:59.9' AS TIME(0))` is `24:00:00`.
-- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared is NUMERIC,
-  the literal is `UNSUPPORTED`); an infinite interval (PostgreSQL 17's) is not; time
-  zones' names and abbreviations other than UTC's are not (no time zone database); `now()`
-  and the input `'now'`, `'today'` are not (`CURRENT_TIMESTAMP` is the statement's
-  time); SQLite's `DATETIME` stays NUMERIC.
+- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared holds an
+  INTEGER or a REAL, the literal is `UNSUPPORTED`); an infinite interval (PostgreSQL 17's) is
+  not; time zones' names and abbreviations other than UTC's are not (no time zone database);
+  `now()` and the input `'now'`, `'today'` are not (`CURRENT_TIMESTAMP` is the statement's
+  time); SQLite's `DATETIME` holds an INTEGER or a REAL, as there.
 
 ### CAST ... FORMAT
 
@@ -2443,8 +2474,10 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   its last digit differently from SQLite.
 - **Types** are always enforced (above), with more type names than `STRICT` allows, and so
   are [lengths and ranges](#types), which SQLite ignores: `VARCHAR(3)` refuses `'abcd'`,
-  `SMALLINT` refuses 40000, `CHAR(4)` pads `'ab'` with spaces. For a text of any length write
-  `TEXT` or `VARCHAR`. A table made before reads as it did.
+  `SMALLINT` refuses 40000, `CHAR(4)` pads `'ab'` with spaces, `DECIMAL(5, 2)` rounds 1.234 to
+  1.23, refuses 1000 and holds [exact decimals](#exact-decimals), not REALs. For a text of
+  any length write `TEXT` or `VARCHAR`. A table made before keeps its values, a `DECIMAL`
+  column's read as decimals.
 - **Errors, not `NULL` or 0**, as in the standard: a division by zero (SQLite: `NULL`;
   write `x / NULLIF(y, 0)`), a math function outside its domain (`sqrt(-1)`, `ln(0)`:
   `NULL`; write `CASE WHEN x > 0 THEN ln(x) END`), a `CAST` of text that is no number
@@ -2474,7 +2507,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   date`), and one whose column holds dates is not read by 0.11.0. `CURRENT_DATE`,
   `CURRENT_TIME` and `CURRENT_TIMESTAMP` are such values too, not text; SQLite's date
   functions give text as they did: `datetime('now')` is what `CURRENT_TIMESTAMP` is in SQLite.
-- **No SQL/XML**: `XML` is a type name like any other, so NUMERIC here as in SQLite: such a
+- **No SQL/XML**: `XML` is a type name like any other, so for numbers, as in SQLite: such a
   column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not

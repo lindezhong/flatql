@@ -6161,6 +6161,8 @@ local function dump_value(v)
     return T.format_integer(v)
   elseif t == "real" then
     return T.format_real(v.n) .. "r"
+  elseif t == "decimal" then
+    return v.s .. "d"
   elseif t == "text" then
     return "'" .. v:gsub("'", "''") .. "'"
   elseif t == "blob" then

@@ -267,7 +267,8 @@ attached one) has its own.
 
 | | |
 |---|---|
-| integers | exact up to ±(2⁵³−1) on every Lua (Lua 5.1 and LuaJIT have only doubles); arithmetic beyond gives REAL, and such literals in files are errors |
+| integers | exact up to ±(2⁵³−1) on every Lua (Lua 5.1 and LuaJIT have only doubles); arithmetic beyond gives REAL, and such literals in files are errors but in a `DECIMAL` column |
+| decimals | exact; a `DECIMAL(p, s)` has p up to 1000 digits, a `DECIMAL` up to 131072 before the point and 16383 after it (PostgreSQL's limits). One of up to 15 digits costs about as much as a REAL, a longer one twice to four times, a division more |
 | text | UTF-8; convert other encodings (GBK, Latin-1) first |
 | memory | the tables a handle has used, about 4 to 20 times their files' size read only (yaml on LuaJIT the most), 40 to 130 times once written to, unless [`cache_size`](#memory-and-cache_size) bounds it; LuaJIT's GC64 builds (the default since 2.1 on x86-64) have no 2 GB limit |
 | durability | with the `ffi` backend a commit survives a power loss (fsync); with `lfs` and `stdlib` a process crash only |

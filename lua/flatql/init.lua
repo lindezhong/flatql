@@ -23,6 +23,23 @@ M._VERSION = require("flatql.version")
 M.NULL = NULL
 ---A REAL from a Lua number (on Lua 5.1, the only way to give 1.0 as a REAL).
 M.real = T.real
+---An exact decimal from its text ("0.10") or a Lua number, for a parameter. Raises MISUSE for
+---what is no number.
+---@param x string|number
+---@return flatql.Decimal
+function M.decimal(x)
+  local v
+  if type(x) == "string" then
+    v = T.decimal(x)
+  elseif type(x) == "number" then
+    v = T.real_to_decimal(x)
+  end
+  if not v then
+    E.raise("MISUSE", "not a decimal number: %s", tostring(x))
+  end
+  ---@cast v flatql.Decimal
+  return v
+end
 ---A BLOB from a Lua string.
 M.blob = T.blob
 
@@ -465,8 +482,8 @@ function Stmt:close()
   self.e.caches = { {} }
 end
 
----The SQL type of a value in a row from rows(): "integer", "real", "text", "blob",
----"boolean" or "null" (the Lua value alone does not tell 1 from 1.0).
+---The SQL type of a value in a row from rows(): "integer", "decimal", "real", "text",
+---"blob", "boolean" or "null" (the Lua value alone does not tell 1 from 1.0).
 ---@param row table
 ---@param col string|integer a column's name or number
 ---@return string

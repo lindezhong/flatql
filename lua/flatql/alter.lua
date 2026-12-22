@@ -1118,7 +1118,9 @@ local function add_column(session, s)
     map[cid + 1] = false
     -- A VIRTUAL generated column is not in the file: its values are computed (a STORED
     -- one is added to an empty table only).
-    local op = not (gen and not gen.stored) and { op = "add", name = c.name } or nil
+    local op = not (gen and not gen.stored)
+        and { op = "add", name = c.name, col = ndef.columns[cid + 1] }
+      or nil
     local nst = storage.altered(st, ndef, map, value, op)
     if fill then
       for _, row in ipairs(nst.rows) do

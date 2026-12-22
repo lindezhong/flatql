@@ -8,8 +8,8 @@ INSERT INTO prices VALUES ('ink', 1.0, '0.5', 7, 0, 42);
 
 SELECT item, qty, typeof(qty), price, typeof(price), amount, typeof(amount), paid, typeof(note) FROM prices;
 -- item | qty | typeof(qty) | price | typeof(price) | amount | typeof(amount) | paid  | typeof(note)
--- pen  | 3   | integer     | 2.0   | real          | 1.5    | real           | true  | text
--- ink  | 1   | integer     | 0.5   | real          | 7      | integer        | false | integer
+-- pen  | 3   | integer     | 2.0   | real          | 1.50   | decimal        | true  | text
+-- ink  | 1   | integer     | 0.5   | real          | 7.00   | decimal        | false | integer
 
 INSERT INTO prices (item, qty) VALUES ('cap', 'three');
 -- error: cannot store TEXT value in INTEGER column prices.qty
@@ -31,6 +31,21 @@ SELECT TRUE + 1, TRUE = 1, typeof(TRUE), sum(paid), max(paid) FROM prices;
 SELECT 9007199254740991 + 0, 9007199254740991 + 1, 7 / 2, 7 / 2.0, 1e300 % 7;
 -- 9007199254740991 + 0 | 9007199254740991 + 1 | 7 / 2 | 7 / 2.0 | 1e300 % 7
 -- 9007199254740991     | 9007199254740992.0   | 3     | 3.5     | 1.0
+
+-- DECIMAL is exact: rounded to its digits when written, added without error.
+
+INSERT INTO prices (item, amount) VALUES ('cap', '0.125'), ('mug', '0.07');
+
+SELECT sum(amount), sum(amount) = CAST('0.2' AS DECIMAL) FROM prices WHERE item IN ('cap', 'mug');
+-- sum(amount) | sum(amount) = CAST('0.2' AS DECIMAL)
+-- 0.20        | 1
+
+SELECT amount * 3, amount / 3, amount * 1e0 FROM prices WHERE item = 'mug';
+-- amount * 3 | amount / 3             | amount * 1e0
+-- 0.21       | 0.02333333333333333333 | 0.07
+
+INSERT INTO prices (item, amount) VALUES ('car', 123456789);
+-- error: numeric field overflow
 
 -- Comparisons convert as SQLite's do: a number column against text that is a number.
 

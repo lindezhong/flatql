@@ -120,6 +120,7 @@ time it appears, and keeps it.
 | NULL | `flatql.NULL` | `flatql.NULL` (or a missing value) |
 | INTEGER | a number | a number that is an integer (an integer subtype on Lua 5.3+) |
 | REAL | a number | a number that is not an integer (a float on 5.3+); `flatql.real(x)` |
+| DECIMAL | its text (`"1.50"`), which a number would round | `flatql.decimal("1.50")`, from text or a number |
 | TEXT | a string | a string, which must be valid UTF-8 |
 | BLOB | a string | `flatql.blob(s)` |
 | BOOLEAN | `true` / `false` | `true` / `false` |
@@ -127,8 +128,8 @@ time it appears, and keeps it.
 | DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
 
 A row's numbers do not say whether they were INTEGER or REAL:
-`flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"text"`,
-`"blob"`, `"boolean"`, `"null"`; `"json"`, `"date"`, `"time"`, `"timestamp"`,
+`flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"decimal"`,
+`"text"`, `"blob"`, `"boolean"`, `"null"`; `"json"`, `"date"`, `"time"`, `"timestamp"`,
 `"timestamptz"`, `"interval"`), by name or number.
 
 For JSON, `flatql.json_decode(text)` gives Lua tables (null as `flatql.NULL`; arrays and
@@ -136,7 +137,8 @@ objects marked so that `[]` and `{}` stay apart); `flatql.json_array(t)` and
 `flatql.json_object(t)` mark a table for a parameter (an empty table is an array).
 
 Integers are exact up to ±(2⁵³−1) on every Lua (5.1 and LuaJIT have only doubles); a
-result beyond that is a REAL, an integer parameter beyond it an error.
+result beyond that is a REAL, an integer parameter beyond it an error. A larger one is a
+`flatql.decimal`, for a `DECIMAL` column. `tonumber(v)` makes a decimal's text a number.
 
 ## Transactions
 

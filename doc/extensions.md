@@ -148,11 +148,12 @@ through to Lua's), and its `require` finds the package's `lua/<module>.lua` firs
 extension does not change `package.path`, flatql's globals or another extension's.
 
 Values are flatql's (13 in the design): NULL is `ctx.types.NULL` (also `flatql.NULL`), a
-REAL a table (`ctx.types.real(x)` makes one), text a string, an INTEGER a number.
-`ctx.types` has flatql's conversions (`totext`, `numeric`, ...). What a function returns
-is read as a parameter is ([Lua API](lua-api.md#values)): `nil` is NULL, a whole number
-an INTEGER. An error it raises fails the statement, prefixed with its name
-(`slugify: ...`).
+REAL a table (`ctx.types.real(x)` makes one), a decimal too (`ctx.types.decimal("1.50")`),
+text a string, an INTEGER a number. `ctx.types` has flatql's conversions: `totext(v)`,
+`realvalue(v)` (any value as a Lua number; a decimal's nearest), `numeric(v)` (`"int"` or
+`"real"` and the number, `"dec"` and the decimal, `"null"`), ... What a function returns
+is read as a parameter is ([Lua API](lua-api.md#values)): `nil` is NULL, a whole number an
+INTEGER. An error it raises fails the statement, prefixed with its name (`slugify: ...`).
 
 ### Functions
 
@@ -220,7 +221,7 @@ canonical and compared by the extension.
 
 ```lua
 return {
-  storage = "TEXT",              -- INTEGER, REAL, NUMERIC, TEXT, BOOLEAN, JSON or BLOB
+  storage = "TEXT",              -- INTEGER, REAL, DECIMAL, TEXT, BOOLEAN, JSON or BLOB
   params = function(args)        -- optional: decimal(10, 2) gives { 10, 2 }
     return { p = args[1], s = args[2] or 0 }  -- (an error refuses the declaration)
   end,

@@ -110,7 +110,7 @@ shows which. Without the extension the file is not a table: `no such table: note
 `VACUUM` writes a file anew in the canonical form, as if every row had been inserted into
 an empty file: JSON a record per line with the keys in the columns' order, YAML block
 style, CSV quoted only where it must be; numbers and strings spelled as flatql spells
-them (`1.50` becomes `1.5`, `"x\u0041"` becomes `"xA"`, a REAL column's `2` becomes
+them (`1.50` becomes `1.5` in a REAL column, `"x\u0041"` becomes `"xA"`, a REAL column's `2` becomes
 `2.0`); every column written, a missing key as its value (`null`, or the DEFAULT). The
 file's line ending and byte order mark stay. Comments stay too: those before
 and after the records where they were, and a record's own (above it, after a value, on

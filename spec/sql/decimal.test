@@ -1,0 +1,213 @@
+# DECIMAL, DEC and NUMERIC: exact decimals. SQLite's are integers and REALs, so every record
+# is flatql's alone; the results are PostgreSQL's but where a comment says otherwise.
+
+onlyif flatql
+statement ok
+CREATE TABLE t (id INTEGER PRIMARY KEY, a DECIMAL(5, 2), b NUMERIC, r REAL)
+
+onlyif flatql
+statement ok
+INSERT INTO t VALUES (1, '1.234', '0.1', 0.1), (2, '12.5', '123456789012345678901234567890.12', 12.5), (3, 7, -3, 7)
+
+onlyif flatql
+query
+SELECT a, b, typeof(a), a || '' FROM t
+----
+1.23,0.1,'decimal','1.23'
+12.50,123456789012345678901234567890.12,'decimal','12.50'
+7.00,-3,'decimal','7.00'
+
+# beyond the precision, rounded first
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('999.995')
+----
+numeric field overflow
+
+onlyif flatql
+statement error
+UPDATE t SET a = a * 1000
+----
+numeric field overflow
+
+onlyif flatql
+statement error
+INSERT INTO t (a) VALUES ('abc')
+----
+cannot store TEXT value in DECIMAL(5,2) column t.a
+
+# with a decimal or an integer exact, with a REAL a REAL
+onlyif flatql
+query
+SELECT a + b, a - 1, a * a, a / 4, a % 2, -a, typeof(a + r) FROM t WHERE id = 3
+----
+4.00,6.00,49.0000,1.7500000000000000,1.00,-7.00,'real'
+
+onlyif flatql
+statement error
+SELECT a / 0 FROM t
+----
+division by zero
+
+onlyif flatql
+query
+SELECT sum(a), sum(b), min(b), max(b), count(DISTINCT a), typeof(sum(a + r)) FROM t
+----
+20.73,123456789012345678901234567887.22,-3,123456789012345678901234567890.12,3,'real'
+
+# comparisons: by value; a REAL column's other side is made a REAL
+onlyif flatql
+query
+SELECT (SELECT id FROM t WHERE a = 7), (SELECT id FROM t WHERE a = '12.5'), (SELECT id FROM t WHERE r = CAST('0.1' AS DECIMAL)), (SELECT id FROM t WHERE r = CAST('0.10000000000000000001' AS DECIMAL))
+----
+3,2,1,1
+
+onlyif flatql
+query
+SELECT x.id, y.id FROM t x JOIN t y ON x.a = y.r
+----
+2,2
+3,3
+
+onlyif flatql
+query
+SELECT a, count(*) FROM (SELECT a FROM t UNION ALL SELECT 7 UNION ALL SELECT CAST('12.500' AS DECIMAL)) GROUP BY a ORDER BY a
+----
+1.23,1
+7.00,2
+12.50,2
+
+onlyif flatql
+statement ok
+CREATE TABLE u (n NUMERIC UNIQUE)
+
+onlyif flatql
+statement ok
+INSERT INTO u VALUES ('1.5'), ('9007199254740993'), ('9007199254740992')
+
+onlyif flatql
+statement error
+INSERT INTO u VALUES ('1.50')
+----
+UNIQUE constraint failed: u.n
+
+onlyif flatql
+query
+SELECT n FROM u WHERE n > '9007199254740992' OR n = 1.5 ORDER BY n
+----
+1.5
+9007199254740993
+
+# windows
+onlyif flatql
+query
+SELECT id, sum(a) OVER (ORDER BY id ROWS 1 PRECEDING), count(*) OVER (ORDER BY a RANGE 6 PRECEDING) FROM t ORDER BY id
+----
+1,1.23,1
+2,13.73,2
+3,19.50,2
+
+# CAST; to INTEGER it cuts the fraction, as a REAL's (PostgreSQL rounds)
+onlyif flatql
+query
+SELECT CAST(a AS INTEGER), CAST(a AS REAL), CAST(a AS TEXT), CAST(a AS DECIMAL(4, 1)), CAST(a AS BOOLEAN) FROM t WHERE id = 2
+----
+12,12.5,'12.50',12.5,true
+
+onlyif flatql
+statement error
+SELECT CAST(b AS INTEGER) FROM t WHERE id = 2
+----
+integer out of range
+
+onlyif flatql
+statement error
+INSERT INTO t (id) SELECT b FROM t WHERE id = 2
+----
+cannot store DECIMAL value in INTEGER column t.id
+
+onlyif flatql
+statement error
+SELECT CAST(1 AS DECIMAL(1001))
+----
+NUMERIC precision 1001 must be between 1 and 1000
+
+onlyif flatql
+query
+SELECT CAST(1250 AS DECIMAL(2, -2)), CAST('0.00123' AS DECIMAL(2, 4)), CAST('0' AS DECIMAL(2, 4))
+----
+1300,0.0012,0.0000
+
+onlyif flatql
+statement error
+SELECT CAST('0.01' AS DECIMAL(2, 4))
+----
+numeric field overflow
+
+# an unknown type's name is SQLite's NUMERIC still: a column's an INTEGER or a REAL
+onlyif flatql
+query
+SELECT typeof(CAST(a AS foo)), typeof(CAST('7' AS foo)), typeof(CAST('7.5' AS foo)) FROM t WHERE id = 2
+----
+'decimal','integer','real'
+
+onlyif flatql
+statement ok
+CREATE TABLE old (d DATETIME)
+
+onlyif flatql
+statement ok
+INSERT INTO old SELECT a FROM t
+
+onlyif flatql
+query
+SELECT d, typeof(d) FROM old
+----
+1.23,'real'
+12.5,'real'
+7,'integer'
+
+# JSON, quote(), a CHECK, a generated column, a table made of a query
+onlyif flatql
+query
+SELECT json_object('a', a, 'b', b), quote(a) FROM t WHERE id = 2
+----
+'{"a":12.50,"b":123456789012345678901234567890.12}','12.50'
+
+onlyif flatql
+statement ok
+CREATE TABLE g (p DECIMAL(6, 2) CHECK (p > 0), q INTEGER, total DECIMAL(8, 2) GENERATED ALWAYS AS (p * q) STORED)
+
+onlyif flatql
+statement ok
+INSERT INTO g (p, q) VALUES ('0.10', 3), ('19.99', 3)
+
+onlyif flatql
+query
+SELECT total, total = p + p + p FROM g
+----
+0.30,1
+59.97,1
+
+onlyif flatql
+statement ok
+CREATE TABLE made AS SELECT p, q, p * q AS pq FROM g
+
+onlyif flatql
+query
+SELECT name, type FROM pragma_table_info('made')
+----
+'p','DECIMAL'
+'q','INTEGER'
+'pq',''
+
+# a compound's column that no one type holds has none
+onlyif flatql
+statement ok
+CREATE TABLE mixed AS SELECT q AS x FROM g UNION ALL SELECT 'text'
+
+onlyif flatql
+query
+SELECT type, (SELECT count(*) FROM mixed) FROM pragma_table_info('mixed')
+----
+'',3

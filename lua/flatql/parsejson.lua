@@ -149,13 +149,7 @@ function M.new(p)
     local t = peek()
     local ty = type_name()
     local aff = T.affinity(ty)
-    local w = ty:upper():match("^%a+")
-    if
-      not (aff == "TEXT" or aff == "JSON" or aff == "BLOB" or aff == "NUMERIC")
-      or w == "NUMERIC"
-      or w == "DECIMAL"
-      or w == "DEC"
-    then
+    if not (aff == "TEXT" or aff == "JSON" or aff == "BLOB" or aff == "NUMERIC") then
       p.fail_at(t, "ERROR", "cannot cast type json to %s", ty:lower())
     end
     format_json()

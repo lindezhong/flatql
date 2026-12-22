@@ -53,6 +53,21 @@ describe("the Lua API", function()
     assert.are.equal(4, #rows[1])
   end)
 
+  it("gives a decimal as its text, and takes flatql.decimal", function()
+    assert(db:exec("CREATE TABLE d (n DECIMAL(20, 2), m NUMERIC)"))
+    assert(db:exec("INSERT INTO d VALUES (?, ?)", { flatql.decimal("1.5"), flatql.decimal(0.1) }))
+    assert(db:exec("INSERT INTO d VALUES (0.25, ?)", { flatql.decimal("9007199254740993") }))
+    local rows = all(db, "SELECT n, m FROM d WHERE n = ?", { flatql.decimal("1.500") })
+    assert.are.same({ "1.50", "0.1" }, { rows[1].n, rows[1].m })
+    assert.are.equal("decimal", flatql.typeof(rows[1], "n"))
+    assert.are.equal("9007199254740993", all(db, "SELECT max(m) AS m FROM d")[1].m)
+    for _, bad in ipairs({ "x", "", 1 / 0, true }) do
+      local ok, err = pcall(flatql.decimal, bad)
+      assert.is_false(ok)
+      assert.are.equal("MISUSE", (err --[[@as table]]).code)
+    end
+  end)
+
   it("binds parameters by number and by name (design 13.7)", function()
     assert(db:exec("INSERT INTO t VALUES (?, :name, @x)", { 7, name = "n", x = flatql.real(2) }))
     assert(db:exec("INSERT INTO t VALUES (?1, ?2, $x)", { 8, "m", x = flatql.blob("b") }))

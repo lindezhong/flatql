@@ -188,7 +188,7 @@ local function row_node(...)
       node[i] = { t = "n", v = ("%d"):format(v) }
     elseif T.is_json(v) then
       node[i] = T.json_tree(v)
-    elseif T.is_real(v) then
+    elseif T.is_real(v) or T.is_decimal(v) then
       local text = T.totext(v) --[[@as string]]
       node[i] = jv.parse(text) or { t = "s", v = text }
     else

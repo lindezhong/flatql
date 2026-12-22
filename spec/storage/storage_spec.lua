@@ -99,6 +99,53 @@ describe("storage", function()
     )
   end)
 
+  it("reads and writes decimals by their digits, an ANY column's REALs with an exponent", function()
+    local def = def_of("CREATE TABLE t (d DECIMAL(6, 2), n NUMERIC, a ANY)")
+    local text = table.concat({
+      "[",
+      '  {"d": 1.5, "n": 123456789012345678901234567890, "a": 1.50},',
+      '  {"d": 7, "n": 0.10, "a": 1.5e0},',
+      '  {"d": 1.2345, "n": 1e3, "a": 2}',
+      "]",
+      "",
+    }, "\n")
+    local st = load(text, "json", def)
+    local got = {}
+    for i, row in ipairs(st.rows) do
+      got[i] = ("%s %s %s %s"):format(
+        T.totext(row[1]),
+        T.totext(row[2]),
+        T.totext(row[3]),
+        T.typeof(row[3])
+      )
+    end
+    assert.are.same({
+      "1.50 123456789012345678901234567890 1.50 decimal",
+      "7.00 0.10 1.5 real",
+      "1.2345 1000 2 integer", -- more digits than declared stay
+    }, got)
+    assert.is_false(S.sync(st))
+    -- The same number of another scale is another value; a REAL there keeps its type.
+    st.rows[2][2] = T.decimal("0.1")
+    st.rows[3][3] = T.real(2)
+    assert.is_true(S.sync(st))
+    local out = S.text(st)
+    assert.are.equal((text:gsub("0%.10,", "0.1,"):gsub('"a": 2}', '"a": 2.0e0}')), out)
+    local again = load(out, "json", def)
+    assert.are.equal("real", T.typeof(again.rows[3][3]))
+    -- An integer too large is one of a DECIMAL column only.
+    for _, sql in ipairs({ "CREATE TABLE t (n REAL)", "CREATE TABLE t (n INTEGER)" }) do
+      assert.matches(
+        "the integer 9007199254740993 is beyond flatql's range",
+        err(function()
+          load('[{"n": 9007199254740993}]', "json", def_of(sql))
+        end),
+        1,
+        true
+      )
+    end
+  end)
+
   it("reads the same rows without a CST (load_fast), and makes one when asked", function()
     local samples = {
       {

@@ -9,7 +9,7 @@ local function value(v)
   local ty = T.typeof(v)
   if ty == "null" then
     return "null"
-  elseif ty == "integer" or ty == "boolean" then
+  elseif ty == "integer" or ty == "boolean" or ty == "decimal" then
     return T.totext(v)
   elseif ty == "real" then
     local n = v.n

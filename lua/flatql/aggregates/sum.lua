@@ -2,11 +2,13 @@
 -- isum (|isum| < 2^53), so that it does not depend on the rows' order; the result is an
 -- INTEGER when the sum is within +-(2^53-1), else the REAL nearest to it (SQLite raises
 -- "integer overflow" at 2^63; flatql turns results beyond its range into REALs, design
--- 13.2). A REAL operand switches to Kahan-Babuska-Neumaier summation and a REAL result.
--- NULL with no rows; booleans count as 1 / 0 (design 13.10). Intervals add up to an
--- interval (PostgreSQL's interval_sum, exact); another date/time value has no sum. avg and
--- total share the accumulator (acc).
+-- 13.2). Decimals add exactly too, beside the integers: the result is then a decimal, of the
+-- largest scale among the values there are. A REAL operand switches to
+-- Kahan-Babuska-Neumaier summation and a REAL result. NULL with no rows; booleans count as
+-- 1 / 0 (design 13.10). Intervals add up to an interval (PostgreSQL's interval_sum, exact);
+-- another date/time value has no sum. avg and total share the accumulator (acc).
 local T = require("flatql.types")
+local N = require("flatql.numeric")
 
 local abs, huge = math.abs, math.huge
 local MAXINT = T.MAXINT
@@ -45,6 +47,30 @@ local function exact(st)
   return nil
 end
 
+-- The exact sum as a decimal: the integers' and the decimals', at the largest scale of one.
+local function decimal(st)
+  local sum = N.add(N.mul(st.big, U), st.isum)
+  if st.dsum then
+    sum = N.add(sum, st.dsum)
+    local e = 0
+    for scale, count in pairs(st.scales) do
+      e = count > 0 and scale > e and scale or e
+    end
+    sum = N.round(sum, e)
+  end
+  return sum
+end
+
+-- A decimal added (sign 1) or taken out (-1).
+local function add_decimal(st, v, sign)
+  if not st.dsum then
+    st.dsum, st.scales = N.make(0, 0), {}
+  end
+  st.dsum = (sign > 0 and N.add or N.sub)(st.dsum, v)
+  st.scales[v.e] = (st.scales[v.e] or 0) + sign
+  st.decimals = (st.decimals or 0) + sign
+end
+
 local acc = {}
 
 function acc.init()
@@ -79,18 +105,23 @@ function acc.step(st, x)
   if kind == "null" then
     return st
   end
-  ---@cast v number
   st.cnt = st.cnt + 1
   if not st.approx then
     if kind == "int" then
       add(st, v)
       return st
+    elseif kind == "dec" then
+      add_decimal(st, v, 1)
+      return st
     end
     -- kahanBabuskaNeumaierInit with the integers' sum.
     st.approx, st.rsum, st.rerr = true, st.big * U + 0.0, 0.0
     kbn(st, st.isum + 0.0)
+    if st.dsum then
+      kbn(st, st.dsum.n)
+    end
   end
-  kbn(st, v + 0.0)
+  kbn(st, (kind == "dec" and v.n or v) + 0.0)
   return st
 end
 
@@ -107,15 +138,21 @@ function acc.inverse(st, x)
   elseif st.approx then
     return nil
   end
-  ---@cast v number
   st.cnt = st.cnt - 1
-  add(st, -v)
+  if kind == "dec" then
+    add_decimal(st, v, -1)
+  else
+    add(st, -v)
+  end
   return st
 end
 
 -- The sum as a double, the nearest to it (sumFinalize, avgFinalize, totalFinalize).
 function acc.value(st)
   if not st.approx then
+    if st.dsum then
+      return decimal(st).n
+    end
     return st.big * U + st.isum + 0.0
   end
   local e = st.rerr
@@ -141,6 +178,9 @@ return {
     elseif st.iv then
       return st.iv
     elseif not st.approx then
+      if st.decimals and st.decimals > 0 then
+        return decimal(st)
+      end
       local n = exact(st)
       if n then
         return n

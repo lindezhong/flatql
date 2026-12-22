@@ -40,7 +40,8 @@ local RULES = {
   },
   MISMATCH = {
     { "^value too long for type", "22001" }, -- string data, right truncation
-    { "^smallint out of range$", "22003" }, -- numeric value out of range
+    { "^%a+ out of range$", "22003" }, -- numeric value out of range
+    { "^numeric field overflow$", "22003" },
     { "^cannot convert ", "22P02" },
     { "^could not coerce ", "22P02" },
     { "^cannot CAST ", "42846" },
@@ -64,6 +65,9 @@ local RULES = {
     { "is out of range for type ", "22003" }, -- numeric value out of range
     { "^%a+ out of range$", "22003" },
     { "^input is out of range$", "22003" },
+    { "^value overflows numeric format$", "22003" },
+    { "^NUMERIC %a+ .- must be between ", "22023" }, -- invalid parameter value
+    { "^invalid NUMERIC type modifier$", "22023" },
     { "^cannot take square root ", "2201F" },
     { "^zero raised to a negative power ", "2201F" },
     { "^a negative number raised to ", "2201F" },

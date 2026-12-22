@@ -35,7 +35,7 @@ values:
 | The column's values (NULLs aside) | JSON / YAML | CSV |
 |---|---|---|
 | integers | INTEGER | INTEGER, when each text is the integer as flatql writes it (`7`, not `007` or `+7`) |
-| integers and decimals | REAL | REAL, the same way (`2.5`, not `1.50`) |
+| integers and numbers with a point | REAL | REAL, the same way (`2.5`, not `1.50`) |
 | `true` / `false` | BOOLEAN | BOOLEAN (`true`, `false` exactly) |
 | strings | TEXT | TEXT |
 | nested objects and arrays | JSON | (never: CSV text stays TEXT) |
@@ -50,14 +50,21 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 |---|---|---|---|
 | NULL | `null` | `null` | an empty field |
 | INTEGER, REAL | a number (a REAL that is whole is `1.0`) | the same | its text |
+| DECIMAL | a number with the digits of its scale (`1.50`) | the same | its text |
 | TEXT | a string | a string, quoted when it could read as something else | its text, quoted when needed |
 | BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
 | JSON | nested, as written | a nested block or flow collection | the JSON text |
 | BLOB | base64 text | base64 text | base64 text |
 | DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL | a string: its text | a string, quoted when needed | its text |
 
-Integers in a file must be within ±(2⁵³−1): a larger one is an error (write it as a
-decimal or as text).
+Integers in a file must be within ±(2⁵³−1): a larger one is an error, but in a `DECIMAL`
+column, or one declared `ANY` (write it with a point or as text).
+
+A [`DECIMAL`](sql.md#types) column is read from the digits in the file, never through a
+double: `0.10` is 0.10, and 30 digits are 30 digits. In a `DECIMAL(6, 2)` a `7` reads as
+`7.00` and stays `7` in the file until it is changed; a number with more digits (`1.2345`)
+is kept as it is. In a column declared `ANY`, a number with a point is a decimal and one with an
+exponent a REAL, so flatql writes a REAL there with one: `1.5e0`.
 
 ### Dates and times in the files
 

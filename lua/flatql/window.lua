@@ -51,6 +51,8 @@ local function as_int(v)
     return a --[[@as number]]
   elseif t == "boolean" then
     return a and 1 or 0
+  elseif t == "decimal" then
+    return T.coerce(a, "INTEGER") --[[@as number?]]
   elseif t == "real" then
     local n = a.n
     if n == math.floor(n) and math.abs(n) <= 2 ^ 53 then
@@ -83,7 +85,7 @@ function M.offset(v, range, which)
     local t = T.typeof(a)
     if t == "boolean" then
       return a and 1 or 0
-    elseif t == "integer" and a >= 0 or t == "real" and a.n >= 0 then
+    elseif t == "integer" and a >= 0 or (t == "real" or t == "decimal") and a.n >= 0 then
       return a
     end
     E.raise("ERROR", OFFSET_ERRORS[which].num)
@@ -100,7 +102,9 @@ end
 -- (NULL, text, a blob) stays as it is.
 local function shift(v, n, sign)
   local tv = T.typeof(v)
-  if tv ~= "integer" and tv ~= "real" and tv ~= "boolean" then
+  if tv == "decimal" or T.is_decimal(n) and (tv == "integer" or tv == "real") then
+    return T.arith(sign > 0 and "+" or "-", v, n)
+  elseif tv ~= "integer" and tv ~= "real" and tv ~= "boolean" then
     return v
   end
   local a = select(2, T.numeric(v))

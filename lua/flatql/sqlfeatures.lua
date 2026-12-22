@@ -148,7 +148,7 @@ local M = {
     "E011-03",
     "DECIMAL and NUMERIC data types",
     "partial",
-    "DECIMAL and NUMERIC are binary floating point: no precision, scale or exact arithmetic",
+    "a literal with a point (0.2) is a REAL, so arithmetic with one is not exact",
   },
   { "E011-04", "Arithmetic operators", "yes" },
   { "E011-05", "Numeric comparison", "yes" },

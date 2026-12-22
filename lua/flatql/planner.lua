@@ -25,13 +25,15 @@ local xtype = require("flatql.xtype")
 local NULL = T.NULL
 local truth, compare = T.truth, T.compare
 
--- A column's affinity in comparisons (datatype3.html, 4.2): ANY and BLOB columns convert
+-- A column's affinity in comparisons (datatype3.html, 4.2): the numeric ones act as one, but
+-- a decimal beside a REAL column is made a REAL (types.real_affinity); ANY and BLOB columns convert
 -- nothing (SQLite's BLOB affinity); BOOLEAN acts as a number (design 13.10); a JSON column
 -- reads text that is JSON as JSON (design 13.11); a date/time column reads text as its
 -- type's (PostgreSQL's unknown literal, given the column's type).
 local AFFINITY = {
-  INTEGER = "numeric",
-  REAL = "numeric",
+  INTEGER = "integer",
+  REAL = "real",
+  DECIMAL = "decimal",
   NUMERIC = "numeric",
   BOOLEAN = "numeric",
   JSON = "json",
@@ -47,6 +49,7 @@ local AFFINITY = {
 local DATETIME_AFF =
   { date = true, time = true, timestamp = true, timestamptz = true, interval = true }
 M.DATETIME_AFF = DATETIME_AFF
+local NUMERIC_AFF = { integer = true, real = true, decimal = true, numeric = true }
 M.AFFINITY = AFFINITY
 
 local function const(v)
@@ -76,8 +79,10 @@ local function compare_affinity(a, b)
     end
     return da and a or b
   end
-  if a and b then
-    if a == "numeric" or b == "numeric" then
+  if a == "real" or b == "real" then
+    return "real"
+  elseif a and b then
+    if NUMERIC_AFF[a] or NUMERIC_AFF[b] then
       return "numeric"
     elseif a == "json" or b == "json" then
       return "json"
@@ -88,11 +93,46 @@ local function compare_affinity(a, b)
 end
 M.compare_affinity = compare_affinity
 
-local numeric_aff = T.numeric_affinity
+-- The affinity of column i of a compound of these SELECTs: the first's that has one. Numeric
+-- ones that differ are "decimal" (integers and decimals) or "numeric"; mixed: whether no one
+-- type holds the column's values as they are (a SELECT without affinity, decimals with REALs).
+---@param cores table[]
+---@param i integer
+---@param n integer how many of them
+---@return string? aff, boolean mixed
+local function compound_affinity(cores, i, n)
+  local aff, seen, none = nil, {}, false
+  for k = 1, n do
+    local a = cores[k].cols[i] and cores[k].cols[i].aff
+    if a then
+      aff = aff or a
+      seen[a] = true
+    else
+      none = true
+    end
+  end
+  if not aff or not NUMERIC_AFF[aff] then
+    return aff, false
+  elseif none then
+    return next(seen, next(seen)) == nil and aff == "real" and aff or "numeric", true
+  end
+  seen[aff] = nil
+  local other = next(seen)
+  if not other then
+    return aff, false
+  end
+  seen[aff] = true
+  if seen.real or seen.numeric or not seen.decimal then
+    return "numeric", seen.decimal == true
+  end
+  return "decimal", false
+end
+
+local numeric_aff, real_aff = T.numeric_affinity, T.real_affinity
 
 local function text_aff(v)
   local t = type(v)
-  if t == "number" or t == "boolean" or T.is_real(v) then
+  if t == "number" or t == "boolean" or T.is_real(v) or T.is_decimal(v) then
     return T.totext(v)
   end
   return v
@@ -118,7 +158,9 @@ local function apply(aff, a, b)
   if not DATETIME_AFF[aff] and (type(a) == "table" or type(b) == "table") then
     a, b = T.beside(a, b)
   end
-  if aff == "numeric" then
+  if aff == "real" then
+    return real_aff(a), real_aff(b)
+  elseif NUMERIC_AFF[aff] then
     return numeric_aff(a), numeric_aff(b)
   elseif aff == "text" then
     return text_aff(a), text_aff(b)
@@ -3891,6 +3933,11 @@ local function limit_value(x)
     return v
   elseif T.is_real(v) and v.n == math.floor(v.n) then
     return v.n
+  elseif T.is_decimal(v) then
+    local n = T.coerce(v, "INTEGER")
+    if n then
+      return n --[[@as number]]
+    end
   end
   E.raise("MISMATCH", "datatype mismatch")
 end
@@ -3918,6 +3965,9 @@ end
 -- seen before made unique with ":N"; each column's affinity (none when its expression
 -- has none) and collation.
 local AFF_NAME = {
+  integer = "INTEGER",
+  real = "REAL",
+  decimal = "DECIMAL",
   numeric = "NUMERIC",
   text = "TEXT",
   json = "JSON",
@@ -6141,13 +6191,7 @@ local function compound(session, s, param, outer, rec)
             break
           end
         end
-        for j = 1, k - 1 do
-          local cm = cores[j].cols[i]
-          if cm and cm.aff then
-            m[i].aff = cm.aff
-            break
-          end
-        end
+        m[i].aff = compound_affinity(cores, i, k - 1)
       end
       rec.rec_def = subquery_def({ names = cores[1].names, cols = m }, rec.name, 1, names)
       rec.rec_store = { idx = {}, rows = {} }
@@ -6203,12 +6247,7 @@ local function compound(session, s, param, outer, rec)
         break
       end
     end
-    for _, c in ipairs(cores) do
-      if c.cols[i].aff then
-        m.aff = c.cols[i].aff
-        break
-      end
-    end
+    m.aff, m.mixed = compound_affinity(cores, i, #cores)
     meta[i] = m
     keyfns[i] = m.coll and m.coll.key or false
     sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true }
@@ -6565,8 +6604,7 @@ local function percent_plan(session, s, param, outer, rec)
     if p == NULL then
       p = 0
     end
-    local _, pv = T.numeric(p)
-    pv = pv or 0
+    local pv = T.realvalue(p)
     local n = math.ceil(math.max(0, math.min(100, pv)) * #rows / 100)
     local offset = ox and limit_value(ox) or 0
     if offset < 0 then

@@ -332,7 +332,8 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
 
 - Comparisons follow SQLite's affinity rules (`sqlite3CompareAffinity`): a column of a
   numeric type against text that is a number compares numbers, a TEXT column against a
-  number compares text; the collation is the explicit `COLLATE`, else the left column's
+  number compares text; a column of a compound has its SELECTs' affinity where they agree
+  (`compound_affinity`); the collation is the explicit `COLLATE`, else the left column's
   (BINARY when it declares none), else the right one's (`sqlite3BinaryCompareCollSeq`).
   A column of an extension's data type (`xtype.lua`) brings the type's ordering as its
   collation (`type:semver`, over the column's own; an explicit `COLLATE` still wins), and
@@ -698,6 +699,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `flatql.NULL` (a sentinel) | NULL |
 | `number` | INTEGER (always an integer, \|n\| ≤ 2⁵³−1) |
 | `{ n = x }` with REAL_MT | REAL (`1.0` included) |
+| `{ c = n, e = scale }`, or `{ b = limbs, e = scale }`, with DECIMAL_MT | DECIMAL: n × 10^−scale, \|n\| ≤ 2⁵³−1, else limbs (`numeric.lua`) |
 | `string` | TEXT (valid UTF-8 at every entry point) |
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
@@ -713,12 +715,21 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   operation needs the integer value of something larger (`%` of `1e300`, of the text
   `'12345678901234567890'`), it takes the mathematical one (`bigint`, 24-bit limbs),
   where SQLite saturates at 2⁶³−1.
+- Decimals (`numeric.lua`): exact, of any size; the small form is plain arithmetic on a
+  double's integers, about a REAL's cost, and what passes 2⁵³ goes to `decimal.lua`'s limbs
+  (SQL/JSON's), with PostgreSQL's scales for a quotient (`select_div_scale`). The text `s`
+  and the nearest double `n` are made when first asked for, by the metatable's `__index`.
+  With a REAL the arithmetic and the comparison are a REAL's. `limit_of` rounds to a
+  `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
   values end one digit apart from SQLite's, flatql's always the closer to the exact value.
   CAST, the CLI and every file format use it; `tostring` is never used.
-- `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key).
+- `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key). A
+  decimal of at most 15 digits has its nearest double's (no two such share one), a longer
+  one its own digits; beside a REAL column the other side is made a REAL first (the planner's
+  affinity `real`, `types.real_affinity`), so that a lookup finds what a comparison does.
 - JSON (`jsonvalue.lua`, design 13.11): one type, `JSONB` an alias, PostgreSQL's ideas
   on SQLite's functions. The text is kept (so files are written back as they were); SQL
   sees a tree and compares, groups and sorts as jsonb does (key order and duplicates
@@ -769,7 +780,8 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   chose another). `FILTER` is applied by the planner before `step`.
   `DISTINCT` arguments are removed by the executor, not by the aggregate.
 - `sum` adds integers exactly in any order (big × 2⁵³ + a remainder), an INTEGER within
-  ±(2⁵³−1) and the nearest REAL past it (SQLite raises `integer overflow` at 2⁶³);
+  ±(2⁵³−1) and the nearest REAL past it (SQLite raises `integer overflow` at 2⁶³), and
+  decimals beside them, of the largest scale in the frame;
   `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
   GROUP BY, DISTINCT and hash indexes hash. BINARY, NOCASE (ASCII only) and RTRIM. A CHAR(n)
@@ -1462,6 +1474,7 @@ lua/flatql/
   txn.lua             the journal of undos in memory (P1)
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
+  numeric.lua         DECIMAL: exact decimals as values, over decimal.lua (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)

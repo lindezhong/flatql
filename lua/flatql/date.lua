@@ -850,7 +850,7 @@ function M.parse(ctx, args, n)
   if T.is_datetime(v) then
     v = require("flatql.datetime").sqlite_text(v) -- a DATE, TIMESTAMP...: its text
   end
-  if t == "integer" or t == "real" then
+  if t == "integer" or t == "real" or t == "decimal" then
     set_raw_number(p, T.realvalue(v))
   elseif
     t == "null" or parse_date_or_time(ctx, T.totext(v) --[[@as string]], p)

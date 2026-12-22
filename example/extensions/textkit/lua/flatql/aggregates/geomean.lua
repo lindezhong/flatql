@@ -7,8 +7,8 @@ return {
     return { n = 0, logs = 0 }
   end,
   step = function(ctx, st, v)
-    local kind, x = ctx.types.numeric(v)
-    if kind ~= "null" and (type(v) ~= "string" or tonumber(v)) and x > 0 then
+    local x = ctx.types.realvalue(v) -- 0 for NULL
+    if (type(v) ~= "string" or tonumber(v)) and x > 0 then
       st.n, st.logs = st.n + 1, st.logs + math.log(x)
     end
     return st

@@ -14,9 +14,9 @@ onlyif flatql
 query
 SELECT id, done, typeof(done), price, typeof(price), n, typeof(n) FROM notes
 ----
-1,true,'boolean',1.5,'real',12,'integer'
-2,false,'boolean',2,'integer',3,'integer'
-3,true,'boolean',NULL,'null',100,'integer'
+1,true,'boolean',1.50,'decimal',12,'decimal'
+2,false,'boolean',2.00,'decimal',3,'decimal'
+3,true,'boolean',NULL,'null',100,'decimal'
 
 onlyif flatql
 query

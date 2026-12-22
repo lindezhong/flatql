@@ -347,6 +347,7 @@ local REQUIRED = {
 local STORAGE = {
   INTEGER = true,
   REAL = true,
+  DECIMAL = true,
   NUMERIC = true,
   TEXT = true,
   BOOLEAN = true,
@@ -456,7 +457,7 @@ function M.check_object(pkg, kind, name, d)
       E.raise("ERROR", "extension %s: type %s: " .. fmt, pkg.name, name, ...)
     end
     if type(d.storage) ~= "string" or not STORAGE[d.storage:upper()] then
-      bad("storage must be INTEGER, REAL, NUMERIC, TEXT, BOOLEAN, JSON or BLOB")
+      bad("storage must be INTEGER, REAL, DECIMAL, NUMERIC, TEXT, BOOLEAN, JSON or BLOB")
     end
     d.storage = d.storage:upper()
     for _, f in ipairs({ "params", "compare", "key", "to_text" }) do

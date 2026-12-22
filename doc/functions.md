@@ -502,7 +502,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | Aggregate | Result |
 |---|---|
 | `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
-| `sum(X)` | the sum; INTEGER when the values are and the sum fits, else REAL; of intervals, an interval; NULL with no values |
+| `sum(X)` | the sum; INTEGER when the values are and the sum fits, a decimal when decimals are among them, else REAL; of intervals, an interval; NULL with no values |
 | `total(X)` | the sum as a REAL; `0.0` with no values |
 | `avg(X)` | the average, a REAL (of intervals, an interval); NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
@@ -525,7 +525,8 @@ order, as in SQLite 3.44 and later; without it they come in the order of the row
 NULLs are skipped by every aggregate but `count(*)`, `json_group_array`, and
 `json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
-the nearest REAL, where SQLite raises `integer overflow` past 2⁶³. `FILTER (WHERE expr)`
+the nearest REAL, where SQLite raises `integer overflow` past 2⁶³; decimals are added
+exactly too, and one REAL makes the sum a REAL. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).
 

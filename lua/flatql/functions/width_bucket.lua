@@ -9,10 +9,16 @@ local floor = math.floor
 
 local EXACT = 9007199254740992
 
+-- A bound's kind and its double (a decimal's: the nearest).
+local function number(v)
+  local k, x = T.numeric(v)
+  return k, k == "dec" and x.n or x
+end
+
 local function bucket(x, lo, hi, n)
-  local kx, vx = T.numeric(x)
-  local kl, vl = T.numeric(lo)
-  local kh, vh = T.numeric(hi)
+  local kx, vx = number(x)
+  local kl, vl = number(lo)
+  local kh, vh = number(hi)
   if vl ~= vl or vh ~= vh then
     E.raise("ERROR", "lower and upper bounds cannot be NaN")
   elseif vl == math.huge or vl == -math.huge or vh == math.huge or vh == -math.huge then

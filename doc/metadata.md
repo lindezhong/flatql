@@ -354,8 +354,8 @@ is dropped, one with a number can get another.
   is `integer`, `VARCHAR(10)` is `character varying` with a `character_maximum_length` of
   10, `BLOB` is `binary large object`. A type the standard has not is as declared, and a
   column without a type is NULL. The lengths and precisions are those the declaration
-  says; flatql enforces the [lengths and `SMALLINT`'s range](sql.md#types), not the 32 bits
-  of an `INTEGER` nor a `DECIMAL`'s precision.
+  says; flatql enforces the [lengths, `SMALLINT`'s range and a `DECIMAL`'s
+  precision](sql.md#types), not the 32 bits of an `INTEGER`.
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.

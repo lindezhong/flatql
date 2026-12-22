@@ -1031,7 +1031,7 @@ end
 local function num(x)
   if type(x) == "number" then
     return x
-  elseif T.is_real(x) then
+  elseif T.is_real(x) or T.is_decimal(x) then
     return x.n
   elseif type(x) == "string" then
     local r, full = T.atof(x)

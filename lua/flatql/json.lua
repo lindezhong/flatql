@@ -1109,6 +1109,8 @@ function M.node(v)
       return { t = FLOAT, s = "-9e999" }
     end
     return { t = FLOAT, s = T.totext(v) }
+  elseif ty == "decimal" then
+    return { t = v.e == 0 and INT or FLOAT, s = v.s }
   elseif ty == "text" then
     return { t = TEXTRAW, s = v }
   elseif ty == "boolean" then
@@ -1123,8 +1125,8 @@ function M.node(v)
   return { t = NULL }
 end
 
----An SQL value as JSON text (jsonAppendSqlValue): text quoted, REAL as "%!0.17g", JSON
----as its (minified) text, NULL null. A blob is an error.
+---An SQL value as JSON text (jsonAppendSqlValue): text quoted, REAL as "%!0.17g", a
+---decimal as its digits, JSON as its (minified) text, NULL null. A blob is an error.
 ---@param v flatql.Value
 ---@return string
 function M.value_text(v)
@@ -1135,6 +1137,8 @@ function M.value_text(v)
     return T.format_integer(v --[[@as number]])
   elseif ty == "real" then
     return M.real_text(v.n)
+  elseif ty == "decimal" then
+    return v.s
   elseif ty == "text" then
     return quote(v --[[@as string]])
   elseif ty == "boolean" then

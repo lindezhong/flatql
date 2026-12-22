@@ -153,7 +153,9 @@ end
 local function store_value(def, cid, v, session, loose)
   local col = def.columns[cid]
   local c = T.store(v, col, loose)
-  if c == nil and def.inferred then
+  if c == nil and T.is_decimal(v) and v.e == 0 and col.affinity == "INTEGER" then
+    E.raise("MISMATCH", "integer out of range")
+  elseif c == nil and def.inferred then
     -- An inferred type widens instead of refusing (design 7.7): INTEGER to REAL, else to
     -- ANY (TEXT in CSV, which holds any value as text).
     local old = col.affinity
@@ -2295,9 +2297,13 @@ end)
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
 -- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
--- type of the column it is (flatql's declared types) or its affinity's; and its rows.
+-- type of the column it is (flatql's declared types) or its affinity's ("NUM", SQLite's name,
+-- for an INTEGER or a REAL; none where SELECTs of a compound mix); and its rows.
 local AS_TYPE = {
-  numeric = "NUMERIC",
+  integer = "INTEGER",
+  real = "REAL",
+  decimal = "DECIMAL",
+  numeric = "NUM",
   text = "TEXT",
   json = "JSON",
   date = "DATE",
@@ -2342,9 +2348,9 @@ local function as_select(session, s, param)
     local m, e = plan.cols[i], core[i] and core[i].expr
     local ty = m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
-      or AS_TYPE[m.aff]
+      or not m.mixed and AS_TYPE[m.aff]
     s.columns[i] =
-      { name = nm, type = ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
+      { name = nm, type = ty and ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
   end
   if mv then
     -- A materialized view's text names its columns (as its query made them, or given).
@@ -2401,8 +2407,8 @@ local function like_columns(session, s)
       source = {}
       for i, name in ipairs(plan.names) do
         local m = plan.cols[i]
-        local ty = m.type and T.affinity(m.type) or AS_TYPE[m.aff]
-        source[i] = { name = name, type = ty ~= "ANY" and ty or nil }
+        local ty = m.type and T.affinity(m.type) or not m.mixed and AS_TYPE[m.aff]
+        source[i] = { name = name, type = ty and ty ~= "ANY" and ty or nil }
       end
     end
     for _, c in ipairs(source) do

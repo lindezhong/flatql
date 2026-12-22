@@ -106,19 +106,18 @@ end
 -- Tokens to values ------------------------------------------------------------------
 
 -- A number literal of a file (design 13.8): an integer within +-(2^53-1) is an INTEGER,
--- beyond it an error; with a point, an exponent, inf or nan, a REAL.
-local function number(lit, where)
+-- beyond it a decimal, which only a DECIMAL or ANY column takes (convert); with a point it is a
+-- decimal, with an exponent, inf or nan a REAL.
+local function number(lit)
   if lit:find("^%-?%d+$") then
     local digits = lit:gsub("^%-", ""):gsub("^0+", "")
     local v = assert(tonumber(lit))
     if #digits > 16 or math.abs(v) > MAXINT then
-      where(
-        "the integer %s is beyond flatql's range (+-(2^53-1)); write it as %s.0 or text",
-        lit,
-        lit
-      )
+      return assert(T.decimal(lit))
     end
     return v + 0
+  elseif not lit:find("[eEa-zA-Z]") then
+    return T.decimal(lit) or T.real(assert(tonumber(lit)))
   elseif lit == "inf" then
     return T.real(math.huge)
   elseif lit == "-inf" then
@@ -130,7 +129,7 @@ local function number(lit, where)
 end
 
 -- The SQL value of a field's token, as the file says it (before any declared type).
-local function token_value(fmt, tok, where)
+local function token_value(fmt, tok)
   local class, payload
   if fmt.classify then
     class, payload = fmt.classify(tok)
@@ -144,7 +143,7 @@ local function token_value(fmt, tok, where)
   if class == "string" then
     return payload
   elseif class == "number" then
-    return number(payload, where)
+    return number(payload)
   elseif class == "null" then
     return NULL
   elseif class == "true" then
@@ -161,8 +160,14 @@ end
 
 -- Inference (design 7.7) ------------------------------------------------------------
 
-local KIND =
-  { integer = "INTEGER", real = "REAL", text = "TEXT", boolean = "BOOLEAN", json = "JSON" }
+local KIND = {
+  integer = "INTEGER",
+  real = "REAL",
+  decimal = "REAL", -- a number with a point, or an integer that is refused (convert)
+  text = "TEXT",
+  boolean = "BOOLEAN",
+  json = "JSON",
+}
 
 -- The narrowest type of a column of typed values (JSON, YAML): one kind, INTEGER with REAL
 -- is REAL, any other mix is ANY.
@@ -297,13 +302,22 @@ local function convert(columns, raws, fmt, opts, where)
         v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
       elseif col.generated then
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
-        v = v ~= NULL and T.coerce(v, col.affinity) or NULL
+        v = v ~= NULL and (T.coerce(v, col.affinity)) or NULL
       elseif v ~= NULL then
         local aff = col.affinity
         local c
+        if T.is_decimal(v) and v.e == 0 and aff ~= "DECIMAL" and (aff ~= "ANY" or not opts.def) then
+          where(r)(
+            "the integer %s is beyond flatql's range (+-(2^53-1)); write it as %s.0 or text",
+            v.s,
+            v.s
+          )
+        end
         if aff == "BLOB" and type(v) == "string" then
           c = base64.decode(v)
           c = c and T.blob(c)
+        elseif aff == "DECIMAL" then
+          c = T.store(v, col, true)
         else
           c = T.coerce(v, aff)
         end
@@ -349,11 +363,7 @@ local function load_values(text, fmt, opts)
   local ok, t = pcall(fmt.decode, text, {
     file = file,
     options = M.options(fmt, opts.options, true),
-    number = function(lit)
-      return number(lit, function(f, ...)
-        error(f:format(...), 0)
-      end)
-    end,
+    number = number,
     nested = function(raw, _, tree)
       if tree then
         return T.json(jsonvalue.encode(tree, true), tree)
@@ -398,10 +408,9 @@ function M.load(text, fmt, opts)
   end
   local raws = {}
   for r, rec in ipairs(doc.records) do
-    local w = where(r)
     local row = {}
     for _, f in ipairs(rec.fields) do
-      row[f.key] = token_value(fmt, f.value, w)
+      row[f.key] = token_value(fmt, f.value)
     end
     raws[r] = row
   end
@@ -448,9 +457,7 @@ function M.load_fast(text, fmt, opts)
     local t = fmt.decode(text, {
       file = opts.file,
       options = M.options(fmt, opts.options, true),
-      number = function(lit)
-        return number(lit, fail)
-      end,
+      number = number,
       nested = function(raw, _, tree)
         if tree then -- YAML: a tree; its text as JSON
           return T.json(jsonvalue.encode(tree, true), tree)
@@ -566,7 +573,9 @@ end
 -- The (kind, data) a format encodes a value with (design 8.6): null, true, false,
 -- number (its literal), string, nonfinite ("nan", "inf", "-inf"), json (JSON text) or tree
 -- (the decoded JSON, for a format that writes it in its own style).
-local function encoding(v, fmt)
+-- In a column of type ANY a REAL has an exponent (1.5e0), since a number with a point alone is a
+-- decimal.
+local function encoding(v, fmt, col)
   local t = T.typeof(v)
   if t == "null" then
     return "null"
@@ -584,7 +593,10 @@ local function encoding(v, fmt)
       end
       E.raise("MISMATCH", "%s cannot hold %s", fmt.name:upper(), T.format_real(x))
     end
-    return "number", T.format_real(x)
+    local s = T.format_real(x)
+    return "number", col and col.affinity == "ANY" and not s:find("e") and s .. "e0" or s
+  elseif t == "decimal" then
+    return "number", v.s
   elseif t == "text" then
     return "string", v
   elseif t == "blob" then
@@ -602,12 +614,16 @@ local function encoding(v, fmt)
   error("cannot encode " .. t)
 end
 
+-- Whether a value is the one the file has: 1.5 is not 1.50.
 local function same(a, b)
-  return T.typeof(a) == T.typeof(b) and T.compare(a, b) == 0
+  if T.typeof(a) ~= T.typeof(b) or T.compare(a, b) ~= 0 then
+    return false
+  end
+  return not T.is_decimal(a) or a.e == b.e
 end
 
-local function literal(store, v, old)
-  local kind, data = encoding(v, store.fmt)
+local function literal(store, col, v, old)
+  local kind, data = encoding(v, store.fmt, col)
   local text, k, d, extra = store.fmt.encode_value(store.doc, kind, data, old)
   local lit = { text = text, kind = k, data = d, extra = extra }
   if extra then
@@ -693,10 +709,10 @@ function M.sync(store, keep)
         if not col.virtual and not same(orig[cid], v) then
           local f = rec.by_name[col.name]
           if f then
-            local lit = literal(store, v, f.value)
+            local lit = literal(store, col, v, f.value)
             cst.set_value(f, lit.text, lit.kind, lit.data, lit.extra)
           elseif not (col.omit_null and v == NULL) then
-            local lit = literal(store, v)
+            local lit = literal(store, col, v)
             cst.add_field(store.fmt, doc, rec, col.name, lit.text, lit.kind, lit.data, lit.extra)
           end
           orig[cid] = v
@@ -709,7 +725,7 @@ function M.sync(store, keep)
         if col.virtual or (col.omit_null and row[cid] == NULL) then
           keys = keys == names and { unpack(names, 1, cid - 1) } or keys
         else
-          lits[#lits + 1] = literal(store, row[cid])
+          lits[#lits + 1] = literal(store, col, row[cid])
           if keys ~= names then
             keys[#keys + 1] = names[cid]
           end
@@ -801,7 +817,7 @@ function M.altered(store, def, map, value, op, file)
       )
     end
     if op.op == "add" then
-      op.literal = literal(new, value)
+      op.literal = literal(new, op.col, value)
     end
     local ok, err = pcall(fmt.alter, doc, op)
     new.altered = ok and err ~= false or nil -- written at the commit whatever the rows

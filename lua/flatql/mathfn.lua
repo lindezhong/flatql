@@ -28,13 +28,13 @@ function M.number(v)
     return "int", v
   elseif t == "boolean" then
     return "int", v and 1 or 0
-  elseif T.is_real(v) then
+  elseif T.is_real(v) or T.is_decimal(v) then
     return "real", v.n
   elseif t == "string" then
     local n = T.numeric_affinity(v)
     if type(n) == "number" then
       return "int", n
-    elseif T.is_real(n) then
+    elseif T.is_real(n) or T.is_decimal(n) then
       return "real", n.n
     end
   end

@@ -79,7 +79,7 @@ select name, type from pragma_table_info('names')
 ----
 'b','JSON'
 'l','JSON'
-'l:1','NUMERIC'
+'l:1','INTEGER'
 'o','JSON'
 'm','JSON'
 

@@ -594,7 +594,8 @@ function M.format(fmt, args, nargs)
 end
 
 ---A value as an SQL literal (func.c sqlite3QuoteValue): text in quotes ('it''s'), a blob as
----X'..', a REAL as "%!0.17g" (the fewest digits that give it back), NULL as NULL; with
+---X'..', a REAL as "%!0.17g" (the fewest digits that give it back), a decimal as its digits, NULL
+---as NULL; with
 ---escape, text with control characters as unistr('...') ("%#Q"). Booleans are TRUE /
 ---FALSE, JSON its text quoted (flatql's types, design 13.10, 13.11).
 ---@param v flatql.Value
@@ -608,6 +609,8 @@ function M.quote(v, escape)
     return T.format_integer(v --[[@as number]])
   elseif t == "real" then
     return M.format("%!0.17g", { v }, 1)
+  elseif t == "decimal" then
+    return v.s
   elseif t == "blob" then
     return "X'" .. T.hex(v.s) .. "'"
   elseif t == "boolean" then

@@ -50,7 +50,7 @@ local function value(name, y)
     return y and 1.0 or 0.0 -- booleans count as 1 / 0 (design 13.10)
   elseif y == NULL then
     return nil
-  elseif T.is_real(y) then
+  elseif T.is_real(y) or T.is_decimal(y) then
     local r = y.n
     if r == huge or r == -huge then
       E.raise("ERROR", "Inf input to %s()", name)
@@ -103,7 +103,7 @@ function acc.inverse(st, y)
     v = y + 0.0
   elseif t == "boolean" then
     v = y and 1.0 or 0.0
-  elseif T.is_real(y) and y.n ~= huge and y.n ~= -huge then
+  elseif (T.is_real(y) or T.is_decimal(y)) and y.n ~= huge and y.n ~= -huge then
     v = y.n
   else
     return st -- NULL, or what step refused
