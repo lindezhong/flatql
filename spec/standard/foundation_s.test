@@ -1,0 +1,952 @@
+# Foundation's features S (object features: user-defined types, arrays, multisets).
+
+feature S011
+# PostgreSQL has no distinct types: by hand; flatql: no distinct types
+skipif postgresql
+xfail flatql
+statement ok
+create type usd as integer final
+
+skipif postgresql
+statement ok
+create table t (a usd)
+
+skipif postgresql
+statement ok
+insert into t values (cast(5 as usd))
+
+skipif postgresql
+query
+select cast(a as integer) + 1 from t
+----
+6
+
+# a distinct type has not its source's operators; flatql: no distinct types
+skipif postgresql
+xfail flatql
+statement error
+select a + 1 from t
+----
+42883
+
+feature S011-01
+# no INFORMATION_SCHEMA
+xfail flatql
+query
+select count(*) from information_schema.user_defined_types where user_defined_type_name = 'no_such'
+----
+0
+
+feature S023
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type addr as (street varchar(20), zip integer) not final
+
+skipif postgresql
+statement ok
+create table p (a addr)
+
+# no structured types
+skipif postgresql
+xfail flatql
+statement ok
+insert into p values (new addr().street('Main').zip(5))
+
+# no structured types
+skipif postgresql
+xfail flatql
+query
+select p.a.zip(), p.a.street() from p
+----
+5,'Main'
+
+feature S024
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type shape as (name varchar(10)) not instantiable not final
+
+# no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type square under shape as (side integer default 1) not final
+
+skipif postgresql
+statement ok
+create table s (x shape)
+
+# no structured types
+skipif postgresql
+xfail flatql
+statement ok
+insert into s values (new square().name('q'))
+
+# no structured types
+skipif postgresql
+xfail flatql
+query
+select s.x.name() from s
+----
+'q'
+
+# a type NOT INSTANTIABLE has no constructor
+skipif postgresql
+statement error
+select new shape()
+----
+0A000
+
+feature S025
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type f as (a integer) final
+
+# a FINAL type has no subtypes
+skipif postgresql
+statement error
+create type g under f as (b integer) not final
+----
+42809
+
+feature S026
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type emp as (name varchar(10), boss ref (emp)) not final
+
+feature S027
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no methods
+skipif postgresql
+xfail flatql
+statement ok
+create type c as (r integer) not final method twice () returns integer specific c_twice
+
+# no methods
+skipif postgresql
+xfail flatql
+statement ok
+create specific method c_twice return self.r * 2
+
+# no methods
+skipif postgresql
+xfail flatql
+query
+select new c().r(4).twice()
+----
+8
+
+feature S028
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type o1 as (a integer) not final instantiable
+
+# no structured types
+skipif postgresql
+xfail flatql
+statement ok
+create type o2 as (a integer) instantiable not final
+
+feature S041
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final ref is system generated
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+insert into people (name) values ('Ann')
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create table pets (owner ref (person) scope people)
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+insert into pets select oid from people
+
+# no reference types
+skipif postgresql
+xfail flatql
+query
+select owner -> name from pets
+----
+'Ann'
+
+feature S043
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final ref is system generated
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+insert into people (name) values ('Ann')
+
+# no reference types
+skipif postgresql
+xfail flatql
+query
+select deref(oid).name() from people
+----
+'Ann'
+
+# no reference types
+skipif postgresql
+xfail flatql
+statement ok
+create type k as (a integer) not final ref using integer
+
+feature S051
+# no typed tables
+xfail flatql
+statement ok
+create type addr as (street varchar(20), zip integer)
+
+# no typed tables
+xfail flatql
+statement ok
+create table t of addr
+
+# no typed tables
+xfail flatql
+statement ok
+insert into t values ('Main', 5)
+
+# no typed tables
+xfail flatql
+query
+select zip from t
+----
+5
+
+feature S071
+# PostgreSQL has search_path, not SET PATH or CURRENT_PATH: by hand; flatql: no SQL paths
+skipif postgresql
+xfail flatql
+statement ok
+set path 'a, b'
+
+# no SQL paths
+skipif postgresql
+xfail flatql
+query
+select current_path is not null
+----
+TRUE
+
+feature S081
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtables
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no subtables
+skipif postgresql
+xfail flatql
+statement ok
+create type student under person as (school varchar(10)) not final
+
+# no subtables
+skipif postgresql
+xfail flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+# no subtables
+skipif postgresql
+xfail flatql
+statement ok
+create table students of student under people
+
+# no subtables
+skipif postgresql
+xfail flatql
+statement ok
+insert into students (name, school) values ('Ann', 'X')
+
+# a row of a subtable is one of its supertable; flatql: no subtables
+skipif postgresql
+xfail flatql
+query
+select name from people
+----
+'Ann'
+
+feature S090
+# no arrays
+xfail flatql
+statement ok
+create table t (x integer array[3])
+
+# no arrays
+xfail flatql
+statement ok
+insert into t values (array[1, 2, 3])
+
+# no arrays
+xfail flatql
+query
+select x[2] from t
+----
+2
+
+feature S091
+# no arrays
+xfail flatql
+statement ok
+create table t (x varchar(5) array[3])
+
+# no arrays
+xfail flatql
+statement ok
+insert into t values (array['a', 'b'])
+
+# no arrays
+xfail flatql
+query
+select x[1], cardinality(x) from t
+----
+'a',2
+
+feature S092
+# no arrays
+xfail flatql
+statement ok
+create type addr as (street varchar(20), zip integer)
+
+# no arrays
+xfail flatql
+statement ok
+create table t (x addr array[2])
+
+# no arrays
+xfail flatql
+statement ok
+insert into t values (array[cast(row('Main', 5) as addr)])
+
+# no arrays
+xfail flatql
+query
+select cardinality(x) from t
+----
+1
+
+feature S093
+# PostgreSQL has no distinct types: by hand; flatql: no arrays
+skipif postgresql
+xfail flatql
+statement ok
+create type usd as integer final
+
+# no arrays
+skipif postgresql
+xfail flatql
+statement ok
+create table t (x usd array[2])
+
+# no arrays
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (array[cast(5 as usd)])
+
+# no arrays
+skipif postgresql
+xfail flatql
+query
+select cast(x[1] as integer) from t
+----
+5
+
+feature S094
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no arrays
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no arrays
+skipif postgresql
+xfail flatql
+statement ok
+create table t (x ref (person) array[2])
+
+feature S095
+# no arrays
+xfail flatql
+query
+select cardinality(array(select v from (values (1), (2)) as t (v)))
+----
+2
+
+feature S096
+# no arrays
+xfail flatql
+statement ok
+create table t (x integer array)
+
+# no arrays
+xfail flatql
+statement ok
+insert into t values (array[1, 2, 3, 4])
+
+# no arrays
+xfail flatql
+query
+select cardinality(x) from t
+----
+4
+
+feature S097
+# no arrays
+xfail flatql
+statement ok
+create table t (x integer array)
+
+# no arrays
+xfail flatql
+statement ok
+insert into t values (array[1, 2])
+
+# no arrays
+xfail flatql
+statement ok
+update t set x[2] = 9
+
+# no arrays
+xfail flatql
+query
+select x[1], x[2] from t
+----
+1,9
+
+feature S098
+# no arrays
+xfail flatql
+query
+select cardinality(array_agg(v)), (array_agg(v order by v desc))[1] from (values (1), (2)) as t (v)
+----
+2,2
+
+feature S099
+# no arrays
+xfail flatql
+query
+select cardinality(array[1] || array[2, 3]), array[1, 2] = array[1, 2], array[1, 2] = array[2, 1]
+----
+3,TRUE,FALSE
+
+feature S111
+statement ok
+create table t (a integer)
+
+statement ok
+insert into t values (1)
+
+# no ONLY
+xfail flatql
+query
+select a from only (t)
+----
+1
+
+feature S151
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no type predicate
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no type predicate
+skipif postgresql
+xfail flatql
+statement ok
+create type student under person as (school varchar(10)) not final
+
+skipif postgresql
+statement ok
+create table t (p person)
+
+# no type predicate
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (new student().name('Ann')), (new person().name('Bob'))
+
+# no type predicate
+skipif postgresql
+xfail flatql
+query
+select t.p.name() from t where p is of (student)
+----
+'Ann'
+
+# no type predicate
+skipif postgresql
+xfail flatql
+query
+select t.p.name() from t where p is of (only person)
+----
+'Bob'
+
+feature S161
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+create type student under person as (school varchar(10)) not final
+
+skipif postgresql
+statement ok
+create table t (p person)
+
+# no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (new student().name('Ann').school('X'))
+
+# no subtypes
+skipif postgresql
+xfail flatql
+query
+select treat(p as student).school() from t
+----
+'X'
+
+feature S162
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+create type student under person as (school varchar(10)) not final
+
+# no subtypes
+skipif postgresql
+xfail flatql
+statement ok
+create table t (r ref (person))
+
+# no subtypes
+skipif postgresql
+xfail flatql
+query
+select treat(r as ref (student)) from t
+----
+
+feature S201
+# no arrays
+xfail flatql
+statement ok
+create function f (a integer array) returns integer return cardinality(a)
+
+# no arrays
+xfail flatql
+query
+select f(array[1, 2])
+----
+2
+
+feature S202
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create function f (a integer multiset) returns integer return cardinality(a)
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select f(multiset[1, 1])
+----
+2
+
+feature S203
+# no arrays
+xfail flatql
+statement ok
+create function f (a integer array, n integer) returns integer return a[n]
+
+# no arrays
+xfail flatql
+query
+select f(array[4, 5], 2)
+----
+5
+
+feature S204
+# no arrays
+xfail flatql
+statement ok
+create function f (n integer) returns integer array return array[n, n + 1]
+
+# no arrays
+xfail flatql
+query
+select cardinality(f(1))
+----
+2
+
+feature S211
+# no CREATE CAST
+xfail flatql
+statement ok
+create type num as (n integer)
+
+# no CREATE CAST
+xfail flatql
+statement ok
+create function num_int (m num) returns integer return m.n
+
+# no CREATE CAST
+xfail flatql
+statement ok
+create cast (num as integer) with function num_int (num) as assignment
+
+# no CREATE CAST
+xfail flatql
+statement ok
+drop cast (num as integer)
+
+feature S241
+# PostgreSQL's transforms are for its procedural languages: by hand; flatql: no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create type num as (n integer) final
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create function num_out (m num) returns integer return m.n()
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create function num_in (i integer) returns num return new num().n(i)
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create transform for num g (to sql with function num_in (integer), from sql with function num_out (num))
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+drop transform g for num
+
+feature S242
+# PostgreSQL's transforms are for its procedural languages: by hand; flatql: no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create type num as (n integer) final
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create function num_out (m num) returns integer return m.n()
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create function num_in (i integer) returns num return new num().n(i)
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+create transform for num g (to sql with function num_in (integer), from sql with function num_out (num))
+
+# no transforms
+skipif postgresql
+xfail flatql
+statement ok
+alter transform for num g (drop to sql)
+
+feature S251
+# PostgreSQL has no CREATE ORDERING: by hand; flatql: no user-defined orderings
+skipif postgresql
+xfail flatql
+statement ok
+create type num as (n integer) final
+
+# no user-defined orderings
+skipif postgresql
+xfail flatql
+statement ok
+create ordering for num equals only by state
+
+# no user-defined orderings
+skipif postgresql
+xfail flatql
+query
+select new num().n(1) = new num().n(1)
+----
+TRUE
+
+# EQUALS ONLY
+skipif postgresql
+statement error
+select new num().n(1) < new num().n(2)
+----
+42883
+
+feature S261
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no methods
+skipif postgresql
+xfail flatql
+statement ok
+create type num as (n integer) final
+
+# no methods
+skipif postgresql
+xfail flatql
+query
+select new num().specifictype() is not null
+----
+TRUE
+
+feature S271
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create table t (m integer multiset)
+
+# no multisets
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (multiset[1, 1, 2])
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select cardinality(m), 2 member of m, element(multiset[3]) from t
+----
+3,TRUE,3
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select x from t, unnest(m) as u (x) order by x
+----
+1
+1
+2
+
+feature S272
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create type num as (n integer) final
+
+# no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create table t (m num multiset)
+
+# no multisets
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (multiset[new num().n(1)])
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select cardinality(m) from t
+----
+1
+
+feature S274
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+# no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create table t (m ref (person) multiset)
+
+feature S275
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+query
+select cardinality(multiset[1, 1] multiset union all multiset[1]), cardinality(multiset[1, 1] multiset intersect distinct multiset[1]), cardinality(multiset[1, 2] multiset except multiset[1])
+----
+3,1,1
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select multiset[1] submultiset of multiset[1, 2], multiset[1, 1] is a set, cardinality(set(multiset[1, 1]))
+----
+TRUE,FALSE,1
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select cardinality(collect(x)), cardinality(fusion(m)), cardinality(intersection(m)) from (values (1, multiset[1, 2]), (2, multiset[2])) as v (x, m)
+----
+2,3,1
+
+feature S281
+# PostgreSQL's arrays of arrays are matrices: by hand; flatql: no collection types
+skipif postgresql
+xfail flatql
+query
+select cardinality(array[array[1, 2], array[3]]), cardinality(multiset[array[1], array[2, 3]])
+----
+2,2
+
+feature S291
+# PostgreSQL has no UNIQUE (VALUE): by hand; flatql: no UNIQUE (VALUE)
+skipif postgresql
+xfail flatql
+statement ok
+create table t (a integer, b integer, unique (value))
+
+skipif postgresql
+statement ok
+insert into t values (1, 1), (1, 2)
+
+# no UNIQUE (VALUE)
+skipif postgresql
+xfail flatql
+statement error
+insert into t values (1, 2)
+----
+23505
+
+feature S301
+# no arrays
+xfail flatql
+query
+select a, b, n from unnest(array[1, 2, 3], array['x', 'y']) with ordinality as t (a, b, n) order by n
+----
+1,'x',1
+2,'y',2
+3,NULL,3
+
+feature S401
+# PostgreSQL has no distinct types: by hand; flatql: no arrays or distinct types
+skipif postgresql
+xfail flatql
+statement ok
+create type list as integer array[3] final
+
+# no arrays or distinct types
+skipif postgresql
+xfail flatql
+query
+select cardinality(cast(cast(array[1, 2] as list) as integer array[3]))
+----
+2
+
+feature S402
+# PostgreSQL has no distinct types: by hand; flatql: no multisets or distinct types
+skipif postgresql
+xfail flatql
+statement ok
+create type bag as integer multiset final
+
+# no multisets or distinct types
+skipif postgresql
+xfail flatql
+query
+select cardinality(cast(cast(multiset[1, 1] as bag) as integer multiset))
+----
+2
+
+feature S403
+# PostgreSQL has no ARRAY_MAX_CARDINALITY and does not keep an array's bound: by hand; flatql: no arrays
+skipif postgresql
+xfail flatql
+statement ok
+create table t (x integer array[3])
+
+# no arrays
+skipif postgresql
+xfail flatql
+statement ok
+insert into t values (array[1])
+
+# no arrays
+skipif postgresql
+xfail flatql
+query
+select array_max_cardinality(x) from t
+----
+3
+
+feature S404
+# no arrays
+xfail flatql
+query
+select cardinality(trim_array(array[1, 2, 3], 1)), (trim_array(array[1, 2, 3], 1))[2]
+----
+2,2

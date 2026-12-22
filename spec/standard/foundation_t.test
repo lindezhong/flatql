@@ -38,6 +38,7 @@ select unknown is null, true and unknown, false and unknown
 TRUE,NULL,FALSE
 
 # PostgreSQL has no CLOB: by hand.
+
 feature T040
 skipif postgresql
 statement ok
@@ -54,6 +55,7 @@ select c || d from t
 'xy'
 
 # PostgreSQL has no CLOB: by hand.
+
 feature T046
 skipif postgresql
 statement ok
@@ -1330,6 +1332,24 @@ select j from t
 ----
 '{"a": 1}'
 
+feature T802
+# PostgreSQL's JSON takes no length: by hand
+skipif postgresql
+statement ok
+create table t (j json(10))
+
+skipif postgresql
+statement ok
+insert into t values ('[1, 2]')
+
+# the length of JSON(n) is not applied
+skipif postgresql
+xfail flatql
+statement error
+insert into t values ('[1, 2, 3, 4, 5, 6]')
+----
+22001
+
 feature T803
 # no JSON_VALUE
 xfail flatql
@@ -1378,6 +1398,85 @@ select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
 ----
 TRUE,TRUE,TRUE
 
+feature T822
+# no SQL/JSON query functions
+xfail flatql
+query
+select '{"a": 1, "a": 2}' is json with unique keys, '{"a": 1, "a": 2}' is json object without unique keys
+----
+FALSE,TRUE
+
+feature T823
+# no SQL/JSON query functions
+xfail flatql
+query
+select json_exists('{"a": 3}', '$.a ? (@ > $x)' passing 2 as x), json_value('[1, 2]', '$[$i]' passing 1 as i)
+----
+TRUE,'2'
+
+feature T824
+# PostgreSQL's JSON_TABLE has no PLAN clause: by hand; flatql: no JSON_TABLE
+skipif postgresql
+xfail flatql
+query
+select a, b from json_table('{"a": 1, "b": [2, 3]}', '$' as r columns (a integer path '$.a', nested path '$.b[*]' as n columns (b integer path '$')) plan (r outer n)) as t order by b
+----
+1,2
+1,3
+
+# an INNER plan drops a parent without children; flatql: no JSON_TABLE
+skipif postgresql
+xfail flatql
+query
+select a, b from json_table('{"a": 1, "b": []}', '$' as r columns (a integer path '$.a', nested path '$.b[*]' as n columns (b integer path '$')) plan (r inner n)) as t
+----
+
+feature T825
+# no SQL/JSON query functions
+xfail flatql
+query
+select json_value('{}', '$.a' default 'none' on empty), json_value('{"a": [1]}', '$.a' default 'bad' on error)
+----
+'none','bad'
+
+# no SQL/JSON query functions
+xfail flatql
+query
+select json_value('{}', '$.a' null on empty)
+----
+NULL
+
+statement error
+select json_value('{}', '$.a' error on empty)
+----
+22035
+
+feature T826
+# no SQL/JSON query functions
+xfail flatql
+query
+select json_value('{}', '$.a' returning integer default 1 + 1 on empty)
+----
+2
+
+# PostgreSQL's DEFAULT takes no column references: by hand; flatql: no SQL/JSON query functions
+skipif postgresql
+xfail flatql
+query
+select json_value('{}', '$.a' default upper(x) on empty) from (values ('q')) as v (x)
+----
+'Q'
+
+feature T827
+# no JSON_TABLE
+xfail flatql
+query
+select a, b from json_table('{"a": [1, 2], "b": [3]}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$'))) as t
+----
+1,NULL
+2,NULL
+NULL,3
+
 feature T828
 # no JSON_QUERY
 xfail flatql
@@ -1385,6 +1484,350 @@ query
 select json_query('{"a": [1]}', '$.a')
 ----
 '[1]'
+
+feature T829
+# no JSON_QUERY
+xfail flatql
+query
+select json_query('[1, 2]', '$[*]' with wrapper), json_query('[1]', '$[*]' with conditional wrapper), json_query('[[1]]', '$[0]' without wrapper), json_query('["x"]', '$[0]' with unconditional array wrapper)
+----
+'[1, 2]','1','[1]','["x"]'
+
+feature T830
+# no WITH UNIQUE KEYS
+xfail flatql
+query
+select json_object('a' value 1, 'b' value 2 with unique keys)
+----
+'{"a" : 1, "b" : 2}'
+
+statement error
+select json_object('a' value 1, 'a' value 2 with unique keys)
+----
+22030
+
+feature T831
+# no SQL/JSON path language
+xfail flatql
+query
+select json_exists('[{"a": 1}]', 'lax $.a'), json_exists('[{"a": 1}]', 'strict $.a')
+----
+TRUE,FALSE
+
+statement error
+select json_value('[{"a": 1}]', 'strict $.a' error on error)
+----
+2203A
+
+feature T832
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('[1, 2]', '$.size()'), json_value('-1.5', '$.abs()'), json_value('1.5', '$.floor()'), json_value('1.5', '$.ceiling()'), json_value('"1.5"', '$.double()'), json_value('{}', '$.type()')
+----
+'2','1.5','1','2','1.5','object'
+
+feature T833
+# no SQL/JSON path language
+xfail flatql
+query
+select json_query('[1, 2, 3, 4]', '$[0, 2 to 3]' with wrapper), json_value('[1, 2, 3]', '$[last]')
+----
+'[1, 3, 4]','3'
+
+feature T834
+# no SQL/JSON path language
+xfail flatql
+query
+select json_query('{"a": 1, "b": 2}', '$.*' with wrapper)
+----
+'[1, 2]'
+
+feature T835
+# no SQL/JSON path language
+xfail flatql
+query
+select json_query('[1, 2, 3]', '$[*] ? (@ > 1 && !(@ == 3))' with wrapper), json_exists('{"a": 1}', '$ ? (exists (@.a))')
+----
+'[2]',TRUE
+
+feature T836
+# no SQL/JSON path language
+xfail flatql
+query
+select json_query('["ab", "cd"]', '$[*] ? (@ starts with "a")' with wrapper)
+----
+'["ab"]'
+
+feature T837
+# no SQL/JSON path language
+xfail flatql
+query
+select json_query('["ab", "cd"]', '$[*] ? (@ like_regex "^c")' with wrapper)
+----
+'["cd"]'
+
+feature T838
+# PostgreSQL's JSON_TABLE has no PLAN clause: by hand; flatql: no JSON_TABLE
+skipif postgresql
+xfail flatql
+query
+select a, b from json_table('{"a": 1, "b": []}', '$' columns (a integer path '$.a', nested path '$.b[*]' columns (b integer path '$')) plan default (inner)) as t
+----
+
+# siblings crossed, not joined by UNION; flatql: no JSON_TABLE
+skipif postgresql
+xfail flatql
+query
+select a, b from json_table('{"a": [1, 2], "b": [3, 4]}', '$' columns (nested path '$.a[*]' columns (a integer path '$'), nested path '$.b[*]' columns (b integer path '$')) plan default (cross)) as t order by a, b
+----
+1,3
+1,4
+2,3
+2,4
+
+feature T839
+# PostgreSQL's CAST has no FORMAT: by hand; flatql: CAST ... FORMAT is not supported
+skipif postgresql
+xfail flatql
+query
+select cast('02.01.2024' as date format 'DD.MM.YYYY')
+----
+2024-01-02
+
+# CAST ... FORMAT is not supported
+skipif postgresql
+xfail flatql
+query
+select cast(date '2024-01-02' as varchar(10) format 'DD.MM.YYYY')
+----
+'02.01.2024'
+
+feature T840
+# no SQL/JSON path language
+xfail flatql
+query
+select json_exists('31', '$ ? (@ == 0x1F)')
+----
+TRUE
+
+feature T851
+# PostgreSQL's JSON_OBJECT takes no KEY: by hand, in its notation; flatql: no SQL/JSON query functions
+skipif postgresql
+xfail flatql
+query
+select json_object(key 'a' value 1 null on null without unique keys)
+----
+'{"a" : 1}'
+
+# no SQL/JSON query functions
+xfail flatql
+query
+select json_query('["x"]', '$[0]' without array wrapper keep quotes on scalar string)
+----
+'"x"'
+
+feature T860
+# PostgreSQL has no simplified accessor: by hand
+skipif postgresql
+statement ok
+create table t (j json)
+
+skipif postgresql
+statement ok
+insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
+
+# no simplified accessor
+skipif postgresql
+xfail flatql
+query
+select t.j."l" from t
+----
+'[4, 5]'
+
+feature T861
+# PostgreSQL has no simplified accessor: by hand
+skipif postgresql
+statement ok
+create table t (j json)
+
+skipif postgresql
+statement ok
+insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
+
+# no simplified accessor
+skipif postgresql
+xfail flatql
+query
+select t.j."A", t.j."a"."b" from t
+----
+'2','1'
+
+feature T862
+# PostgreSQL has no simplified accessor: by hand
+skipif postgresql
+statement ok
+create table t (j json)
+
+skipif postgresql
+statement ok
+insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
+
+# no simplified accessor
+skipif postgresql
+xfail flatql
+query
+select t.j."a".* from t
+----
+'1'
+
+feature T863
+# PostgreSQL has no simplified accessor: by hand
+skipif postgresql
+statement ok
+create table t (j json)
+
+skipif postgresql
+statement ok
+insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
+
+# no simplified accessor
+skipif postgresql
+xfail flatql
+query
+select t.j.'c d' from t
+----
+'3'
+
+feature T864
+# PostgreSQL has no simplified accessor: by hand
+skipif postgresql
+statement ok
+create table t (j json)
+
+skipif postgresql
+statement ok
+insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
+
+# no simplified accessor
+skipif postgresql
+xfail flatql
+query
+select t.j."a"."b", t.j."l"[1], t.j."l"[0].integer() from t
+----
+'1','5',4
+
+feature T865
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"12"', '$.bigint()')
+----
+'12'
+
+feature T866
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"true"', '$.boolean()')
+----
+'t'
+
+feature T867
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"2024-01-02"', '$.date()')
+----
+'2024-01-02'
+
+feature T868
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"1.25"', '$.decimal()')
+----
+'1.25'
+
+feature T869
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"1.256"', '$.decimal(4, 2)')
+----
+'1.26'
+
+feature T870
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"12"', '$.integer()')
+----
+'12'
+
+feature T871
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"1.5"', '$.number()')
+----
+'1.5'
+
+feature T872
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('12', '$.string()')
+----
+'12'
+
+feature T873
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"12:34:56"', '$.time()')
+----
+'12:34:56'
+
+feature T874
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"12:34:56+01:00"', '$.time_tz()')
+----
+'12:34:56+01'
+
+feature T875
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"12:34:56.789"', '$.time(1)'), json_value('"12:34:56.789+01:00"', '$.time_tz(1)')
+----
+'12:34:56.8','12:34:56.8+01'
+
+feature T876
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"2024-01-02 12:34:56"', '$.timestamp()')
+----
+'2024-01-02 12:34:56'
+
+feature T877
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"2024-01-02 12:34:56+01:00"', '$.timestamp_tz()')
+----
+'2024-01-02 11:34:56+00'
+
+feature T878
+# no SQL/JSON path language
+xfail flatql
+query
+select json_value('"2024-01-02 12:34:56.789"', '$.timestamp(1)'), json_value('"2024-01-02 12:34:56.789+01:00"', '$.timestamp_tz(1)')
+----
+'2024-01-02 12:34:56.8','2024-01-02 11:34:56.8+00'
 
 feature T879
 query
@@ -1404,3 +1847,12 @@ select j from (values (cast('2' as jsonb)), (cast('1' as jsonb))) as v (j) order
 ----
 '1'
 '2'
+
+feature T882
+# PostgreSQL has no multisets: by hand; flatql: no multisets
+skipif postgresql
+xfail flatql
+query
+select multiset[cast('{"a": 1}' as json), cast('{"a":1}' as json)] is a set
+----
+FALSE
