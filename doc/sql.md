@@ -2407,6 +2407,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   table whose `DATE` column holds numbers now fails to read (`does not fit its type
   date`), and one whose column holds dates is not read by 0.11.0. SQLite's date functions
   are as they were, and give text.
+- **No SQL/XML**: `XML` is a type name like any other, so NUMERIC here as in SQLite: such a
+  column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,
   `flatql.indexes`, `flatql.index_columns`, `flatql.constraints`, `flatql.settings`), not
   `sqlite_schema` (no `sqlite_schema` or `sqlite_master` table: `flatql.tables` has what
