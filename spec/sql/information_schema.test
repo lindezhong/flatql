@@ -1,0 +1,244 @@
+# INFORMATION_SCHEMA (the standard's; infoschema.lua): read-only views of the session's
+# databases. SQLite has none: every record is flatql's. The features' own records, with
+# PostgreSQL's results, are in spec/standard.
+
+onlyif flatql
+statement ok
+create table t (a int primary key, b varchar(10) default 'x', c float(10), d money, e, f text collate nocase, g blob, h char)
+
+# a type the standard has not is as declared, no type is NULL
+onlyif flatql
+query
+select column_name, data_type, character_maximum_length, numeric_precision, collation_name from information_schema.columns where table_name = 't' order by ordinal_position
+----
+'a','integer',NULL,32,NULL
+'b','character varying',10,NULL,NULL
+'c','real',NULL,24,NULL
+'d','money',NULL,NULL,NULL
+'e',NULL,NULL,NULL,NULL
+'f','text',NULL,NULL,'nocase'
+'g','binary large object',NULL,NULL,NULL
+'h','character',1,NULL,NULL
+
+# the names are found in any case, as every name
+onlyif flatql
+query
+select CATALOG_NAME, SCHEMA_NAME, SCHEMA_OWNER from INFORMATION_SCHEMA.SCHEMATA
+----
+'flatql','main','flatql'
+'flatql','temp','flatql'
+'flatql','flatql','flatql'
+'flatql','information_schema','flatql'
+
+onlyif flatql
+query
+select * from information_schema.information_schema_catalog_name
+----
+'flatql'
+
+# TEMP's, and an attached database's with its domains
+onlyif flatql
+statement ok
+create temp table tt (a int)
+
+onlyif flatql
+statement ok
+attach ':memory:' as other
+
+onlyif flatql
+statement ok
+create domain other.dd as char(2) not null
+
+onlyif flatql
+statement ok
+create table other.o (a dd)
+
+onlyif flatql
+query
+select table_schema, table_name, table_type from information_schema.tables where table_name in ('t', 'tt', 'o') order by table_name
+----
+'other','o','BASE TABLE'
+'main','t','BASE TABLE'
+'temp','tt','LOCAL TEMPORARY'
+
+onlyif flatql
+query
+select data_type, character_maximum_length, is_nullable, domain_schema, domain_name from information_schema.columns where table_schema = 'other'
+----
+'character',2,'NO','other','dd'
+
+# the flatql database's tables and these views are among them; not the materialized views
+onlyif flatql
+statement ok
+create materialized view mv as select 1 as a
+
+onlyif flatql
+query
+select table_schema, table_name, table_type, is_insertable_into from information_schema.tables where table_name in ('mv', 'domains', 'table_list', 'views') order by table_schema, table_name
+----
+'flatql','domains','BASE TABLE','NO'
+'flatql','table_list','VIEW','NO'
+'information_schema','views','VIEW','NO'
+
+# a view that reads this schema is in it, with its columns; one that does not plan has none
+onlyif flatql
+statement ok
+create view cv as select table_name, column_name as col from information_schema.columns
+
+onlyif flatql
+statement ok
+create view gv as select a from gone
+
+onlyif flatql
+query
+select * from cv where table_name in ('cv', 'gv')
+----
+'cv','table_name'
+'cv','col'
+
+onlyif flatql
+query
+select table_name, view_definition, is_updatable from information_schema.views where table_schema = 'main'
+----
+'cv','select table_name, column_name as col from information_schema.columns','NO'
+'gv','select a from gone','NO'
+
+onlyif flatql
+statement ok
+drop view gv
+
+onlyif flatql
+query
+select ncol from flatql.table_list where name = 'cv'
+----
+2
+
+# INSTEAD OF triggers
+onlyif flatql
+statement ok
+create view tv as select count(*) as n from t
+
+onlyif flatql
+statement ok
+create trigger tr instead of update on tv begin select 1; end
+
+onlyif flatql
+query
+select is_updatable, is_trigger_updatable, is_trigger_deletable, is_trigger_insertable_into from information_schema.views where table_name = 'tv'
+----
+'NO','YES','NO','NO'
+
+# it is a schema of its own: nothing is made in it, written or dropped
+onlyif flatql
+statement error
+create table information_schema.x (a int)
+----
+cannot create a table in the information_schema database
+
+onlyif flatql
+statement error
+create view information_schema.x as select 1
+----
+cannot create a view in the information_schema database
+
+onlyif flatql
+statement error
+create sequence information_schema.x
+----
+cannot create a sequence in the information_schema database
+
+onlyif flatql
+statement error
+create domain information_schema.x as int
+----
+cannot create a domain in the information_schema database
+
+onlyif flatql
+statement error
+create function information_schema.x() returns int return 1
+----
+cannot create a function in the information_schema database
+
+# nor in flatql
+onlyif flatql
+statement error
+create sequence flatql.x
+----
+cannot create a sequence in the flatql database
+
+onlyif flatql
+statement error
+insert into information_schema.tables (table_name) values ('x')
+----
+table information_schema.tables may not be modified
+
+onlyif flatql
+statement error
+alter table information_schema.tables add column a int
+----
+table tables may not be altered
+
+onlyif flatql
+statement error
+drop table information_schema.tables
+----
+table information_schema.tables may not be dropped
+
+onlyif flatql
+statement error
+truncate information_schema.tables
+----
+permission denied: "tables" is a system catalog
+
+onlyif flatql
+statement error
+create index information_schema.i on tables (table_name)
+----
+table tables may not be indexed
+
+onlyif flatql
+statement error
+create schema information_schema
+----
+schema "information_schema" already exists
+
+onlyif flatql
+statement error
+drop database information_schema
+----
+cannot drop database information_schema
+
+onlyif flatql
+statement error
+attach ':memory:' as information_schema
+----
+database information_schema is already in use
+
+onlyif flatql
+statement error
+vacuum information_schema
+----
+the views of information_schema are computed: they have no files
+
+onlyif flatql
+statement error
+select * from information_schema.nope
+----
+no such table: information_schema.nope
+
+# not among the databases of database_list; USE takes it
+onlyif flatql
+query
+select count(*) from flatql.database_list where name = 'information_schema'
+----
+0
+
+onlyif flatql
+statement ok
+use information_schema
+
+onlyif flatql
+query
+select count(*), current_schema from tables where table_schema = 'main'
+----
+3,'information_schema'

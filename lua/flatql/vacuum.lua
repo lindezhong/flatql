@@ -150,7 +150,7 @@ local function into(session, s, param)
     E.raise("ERROR", "VACUUM INTO copies a database: %s.%s is a table", s.schema, s.name)
   end
   local schema = s.name and dbs:need_database(s.name) or "main"
-  if schema == "temp" or schema == "flatql" then
+  if schema == "temp" or dbs:is_system(schema) then
     E.raise("ERROR", "VACUUM INTO copies a database of files: not %s", schema)
   end
   local v = planner.value(s.into, planner.context(session, nil, param))
@@ -258,7 +258,9 @@ function M.run(session, s, param)
   if dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
-  if schema == "flatql" then
+  if schema ~= "flatql" and dbs:is_system(schema) then
+    E.raise("ERROR", "the views of %s are computed: they have no files", schema)
+  elseif schema == "flatql" then
     local only = tname and lower(tname)
     if only and not catalog.system_def(only) then
       E.raise("ERROR", "table flatql.%s is computed: it has no file", tname)

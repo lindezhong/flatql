@@ -756,6 +756,7 @@ function M.create(session, s)
     schema = "temp"
   else
     schema = s.schema and dbs:need_database(s.schema) or dbs.current
+    dbs:holds(schema, "sequence")
   end
   if relation_exists(session, schema, s.name) then
     if s.if_not_exists then

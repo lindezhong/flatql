@@ -1277,7 +1277,7 @@ function M.drop_tables(session, s)
   local dbs = session.dbs
   for _, t in ipairs(s.tables) do
     local ok, schema, def = pcall(dbs.find, dbs, t.schema, t.name)
-    if not ok or schema == "flatql" then
+    if not ok or def.system then
       if not s.if_exists then
         E.raise("ERROR", 'foreign table "%s" does not exist', t.name)
       end

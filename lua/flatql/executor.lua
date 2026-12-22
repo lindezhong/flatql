@@ -1903,7 +1903,7 @@ local function truncate_statement(session, s)
     if seen[key(schema, def.name)] then
       return
     end
-    if schema == "flatql" then
+    if def.system then
       E.raise("ERROR", 'permission denied: "%s" is a system catalog', def.name)
     elseif def.view or def.matview then
       E.raise("ERROR", '"%s" is not a table', def.name)
@@ -2358,7 +2358,7 @@ local function like_columns(session, s)
   for _, like in ipairs(s.likes) do
     own_until(like.position)
     local sc, def = session.dbs:find(like.schema, like.name)
-    if not def or sc == "flatql" then
+    if not def or def.system then
       E.raise("ERROR", "no such table: %s", like.name)
     end
     local inc = like.include
@@ -2727,9 +2727,8 @@ function create_schema(session, s, what)
   else
     schema = dbs.current
   end
-  if schema == "flatql" then
-    E.raise("ERROR", "cannot create a %s in the flatql database", what)
-  elseif dbs:readonly_schema(schema) then
+  dbs:holds(schema, what)
+  if dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
   return schema
@@ -2744,7 +2743,7 @@ local function check_view_tables(session, node, schema, name, seen, what)
   seen[node] = true
   local function check(db)
     local d = db and session.dbs:database(db)
-    if d and d ~= schema and d ~= "flatql" then
+    if d and d ~= schema and not session.dbs:is_system(d) then
       E.raise("ERROR", "%s %s cannot reference objects in database %s", what, name, db)
     end
   end
@@ -3011,8 +3010,8 @@ local function run_create_trigger(session, s)
   if schema == "temp" then
     where = s.table_schema
   end
-  local tschema, def = dbs:find(where, s.table)
-  if tschema == "flatql" or schema == "flatql" then
+  local _, def = dbs:find(where, s.table)
+  if def.system or dbs:is_system(schema) then
     E.raise("ERROR", "cannot create trigger on system table")
   elseif def.matview then
     E.raise("ERROR", 'relation "%s" cannot have triggers', def.name) -- trigger.c:314
@@ -3094,7 +3093,7 @@ local function run_drop_table(session, s)
       '"%s" is not a table; use DROP FOREIGN TABLE to remove a foreign table',
       def.name
     ) -- tablecmds.c:302
-  elseif schema == "flatql" then
+  elseif def.system then
     E.raise("ERROR", "table %s.%s may not be dropped", schema, def.name)
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
@@ -3159,7 +3158,7 @@ function run_create_index(session, s)
     end
     error(schema, 0)
   end
-  if schema == "flatql" then
+  if def.system then
     E.raise("ERROR", "table %s may not be indexed", def.name)
   elseif def.view then
     E.raise("ERROR", "views may not be indexed")
@@ -3974,7 +3973,7 @@ local function integrity_check(session, s, name)
     return #errors >= max
   end
   for _, sc in ipairs(schemas) do
-    if sc ~= "flatql" then
+    if not dbs:is_system(sc) then
       local d, inner = dbs:unit_of(sc)
       local names = table_only and { table_only.def.name }
         or (d.catalog and d.catalog:tables(inner) or {})
@@ -4632,6 +4631,7 @@ function dispatch(session, s, param, cache, autocommit)
     return { changes = run_drop_database(session, s) }
   elseif k == "create_routine" then
     local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+    dbs:holds(schema, s.routine)
     if dbs:readonly_schema(schema) then
       E.raise("READONLY", "attempt to write a readonly database")
     end

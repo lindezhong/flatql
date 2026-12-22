@@ -3846,6 +3846,7 @@ function M.view_query(def, schema)
     end
     def.query, def.query_columns, def.query_schema = s.select, s.columns, schema
     def.query_check = s.check_option or false
+    def.query_sql = s.select_sql -- its text (INFORMATION_SCHEMA.VIEWS)
   end
   return def.query, def.query_columns, def.query_check or nil
 end

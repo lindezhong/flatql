@@ -1,5 +1,124 @@
 # Foundation's features F.
 
+feature F021-01
+statement ok
+create table t (a smallint primary key, b varchar(10) default 'x' not null, c numeric(5,2), d timestamp(3), e char(3), f double precision, g boolean, h bigint, i date)
+
+query
+select column_name, ordinal_position, is_nullable, data_type from information_schema.columns where table_schema = current_schema and table_name = 't' order by ordinal_position
+----
+'a',1,'NO','smallint'
+'b',2,'NO','character varying'
+'c',3,'YES','numeric'
+'d',4,'YES','timestamp without time zone'
+'e',5,'YES','character'
+'f',6,'YES','double precision'
+'g',7,'YES','boolean'
+'h',8,'YES','bigint'
+'i',9,'YES','date'
+
+query
+select column_name, character_maximum_length, numeric_precision, numeric_precision_radix, numeric_scale, datetime_precision from information_schema.columns where table_schema = current_schema and table_name = 't' order by ordinal_position
+----
+'a',NULL,16,2,0,NULL
+'b',10,NULL,NULL,NULL,NULL
+'c',NULL,5,10,2,NULL
+'d',NULL,NULL,NULL,NULL,3
+'e',3,NULL,NULL,NULL,NULL
+'f',NULL,53,2,NULL,NULL
+'g',NULL,NULL,NULL,NULL,NULL
+'h',NULL,64,2,0,NULL
+'i',NULL,NULL,NULL,NULL,0
+
+statement ok
+create domain dom as varchar(9) not null
+
+statement ok
+create table u (a dom, b integer generated always as identity (start with 5 increment by 2), c integer generated always as (b + 1) stored)
+
+query
+select column_name, data_type, character_maximum_length, is_nullable, domain_name, is_identity, identity_generation, identity_start, identity_increment, is_generated from information_schema.columns where table_schema = current_schema and table_name = 'u' order by ordinal_position
+----
+'a','character varying',9,'NO','dom','NO',NULL,NULL,NULL,'NEVER'
+'b','integer',NULL,'NO',NULL,'YES','ALWAYS','5','2','NEVER'
+'c','integer',NULL,'YES',NULL,'NO',NULL,NULL,NULL,'ALWAYS'
+
+# a view's columns are those of its query
+statement ok
+create view v (p, q) as select a, a + 1 from t
+
+query
+select column_name, is_updatable from information_schema.columns where table_schema = current_schema and table_name = 'v' order by ordinal_position
+----
+'p','YES'
+'q','NO'
+
+query
+select data_type from information_schema.columns where table_name = 'columns' and column_name in ('ordinal_position', 'is_nullable') order by 1
+----
+'character varying'
+'integer'
+
+feature F021-02
+statement ok
+create table t (a integer)
+
+statement ok
+create view v as select a from t
+
+statement ok
+create view w as select count(*) as n from t
+
+query
+select table_name, table_type, is_insertable_into, is_typed from information_schema.tables where table_schema = current_schema order by table_name
+----
+'t','BASE TABLE','YES','NO'
+'v','VIEW','YES','NO'
+'w','VIEW','NO','NO'
+
+query
+select table_type from information_schema.tables where table_name = 'tables' and table_schema = 'information_schema'
+----
+'VIEW'
+
+# no user makes objects there (PostgreSQL lets a superuser)
+skipif postgresql
+statement error
+create table information_schema.x (a integer)
+----
+
+statement error
+delete from information_schema.tables
+----
+55000
+
+feature F021-03
+statement ok
+create table t (a integer)
+
+statement ok
+create view v as select a from t where a > 0 with check option
+
+statement ok
+create view w as select a from v with local check option
+
+statement ok
+create view x as select distinct a from t
+
+query
+select table_name, check_option, is_updatable, is_insertable_into from information_schema.views where table_schema = current_schema order by table_name
+----
+'v','CASCADED','YES','YES'
+'w','LOCAL','YES','YES'
+'x','NONE','NO','NO'
+
+# the query's text is as it was written (PostgreSQL writes it again its way)
+skipif postgresql
+query
+select view_definition from information_schema.views where table_name = 'v' and table_schema = current_schema
+----
+'select a from t where a > 0'
+
 feature F031-01
 statement ok
 create table t (a int, b varchar(10) not null)

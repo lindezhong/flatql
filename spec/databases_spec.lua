@@ -114,6 +114,40 @@ for _, backend in ipairs(backends) do
       assert.are.same({}, all(db, "SELECT * FROM flatql.columns"))
     end)
 
+    it("has INFORMATION_SCHEMA after reopening, unless a directory has its name", function()
+      local infoschema = require("flatql.infoschema")
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec([[CREATE TABLE t (a INT PRIMARY KEY, b VARCHAR(5) CHECK (b <> ''));
+        CREATE VIEW v AS SELECT a FROM t; CREATE DATABASE sales;
+        CREATE TABLE sales.o (x INT GENERATED ALWAYS AS IDENTITY)]]))
+      db:close()
+      db = assert(flatql.open(dir, opts))
+      for _, name in ipairs(infoschema.NAMES) do
+        all(db, "SELECT * FROM information_schema." .. name)
+      end
+      assert.are.same(
+        {
+          "main|t|a|integer",
+          "main|t|b|character varying",
+          "main|v|a|integer",
+          "sales|o|x|integer",
+        },
+        all(
+          db,
+          [[SELECT table_schema, table_name, column_name, data_type
+            FROM information_schema.columns WHERE table_schema IN ('main', 'sales')
+            ORDER BY table_schema, table_name, ordinal_position]]
+        )
+      )
+      db:close()
+      mkdir(p("information_schema"))
+      write(p("information_schema", "keep.csv"), "a\r\n1\r\n")
+      db = assert(flatql.open(dir, opts))
+      assert.are.same({ "1" }, all(db, "SELECT a FROM information_schema.keep"))
+      fails(db, "SELECT * FROM information_schema.tables")
+      assert(db:exec("CREATE TABLE information_schema.mine (a INT)"))
+    end)
+
     it("refuses to drop a directory holding other files, when it drops it and at COMMIT", function()
       mkdir(p("logs"))
       write(p("logs", "access.csv"), "ip\r\n1.2.3.4\r\n")

@@ -106,8 +106,8 @@ local function names(cx, t, row, what)
   end
   local dbs = cx.session.dbs
   local schema = dbs:need_database(row[1])
-  if schema == "flatql" then
-    refuse(t, "the flatql database has no %s of its own to record", t)
+  if dbs:is_system(schema) then
+    refuse(t, "the %s database has no %s of its own to record", schema, t)
   elseif dbs:unit_of(schema) ~= dbs then
     refuse(t, "database %s is attached: its own flatql database records it", schema)
   end

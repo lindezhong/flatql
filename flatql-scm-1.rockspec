@@ -240,6 +240,7 @@ build = {
     ["flatql.index"] = "lua/flatql/index.lua",
     ["flatql.index_types.hash"] = "lua/flatql/index_types/hash/init.lua",
     ["flatql.index_types.ordered"] = "lua/flatql/index_types/ordered/init.lua",
+    ["flatql.infoschema"] = "lua/flatql/infoschema.lua",
     ["flatql.join"] = "lua/flatql/join.lua",
     ["flatql.json"] = "lua/flatql/json.lua",
     ["flatql.jsonvalue"] = "lua/flatql/jsonvalue.lua",

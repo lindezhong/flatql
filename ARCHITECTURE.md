@@ -140,6 +140,7 @@ unless the [Status](#status) table says so.
 | `ALTER TABLE ... ADD [CONSTRAINT n] PRIMARY KEY \| UNIQUE \| FOREIGN KEY`, `DROP CONSTRAINT` of them `[RESTRICT \| CASCADE]` (F381, F388): alter.lua `add_key` (`Catalog:add_key`, the store rebuilt), `add_foreign_key` (fkey `check_added`), `drop_key` (fkey `broken`: the foreign keys that lose their parent key); a key's `CONSTRAINT` name kept in `flatql.indexes.constraint_name` | 0.13.0 | done |
 | `UNIQUE NULLS [NOT] DISTINCT` (F292), of constraints, `CREATE UNIQUE INDEX` and the `UNIQUE` predicate: `flatql.indexes.nulls_not_distinct`; index.lua `key` gives a key with a `NULL` its place in the map (lookups ask for none: `= NULL` finds no row) | 0.13.0 | done |
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
+| `INFORMATION_SCHEMA` (F021-01, -02, -03): infoschema.lua, `SCHEMATA`, `TABLES`, `COLUMNS`, `VIEWS`, made when queried; declared types under the standard's names (`put_type`), what a view takes from `viewwrite.analyze` | 0.13.0 | done |
 
 ## Overview
 
@@ -972,7 +973,11 @@ commit like any table; a definition (`catalog:def`) is derived from them, and
 kept; a view's is, in `tables.sql`, as SQLite keeps it). The computed
 tables (`meta.lua`: `database_list`, `table_list`) have fixed definitions and rows made
 by `meta.rows` each time `databases:find` resolves them; `table_list` finds every table,
-the inferred ones by loading their stores. Both kinds are read-only stores to the
+the inferred ones by loading their stores. The standard's INFORMATION_SCHEMA
+(`infoschema.lua`) is made the same way, a second built-in database that is in no list
+of databases (`databases:is_system`; a database of that name hides it). While its rows
+or `table_list`'s are made (`dbs.listing`), a user's view that reads them is planned and
+finds no rows, so it does not call itself. Both kinds are read-only stores to the
 executor, but for an INSERT, UPDATE or DELETE on `tables`, `columns`, `indexes`,
 `index_columns` or `constraints` (`syswrite.lua`): the statement runs on a copy of the
 table's rows (`dbs.scratch`, which `databases:find` gives in their place), and what it
@@ -1394,6 +1399,7 @@ lua/flatql/
   realm.lua           functions, aggregates, collations, wrappers' modules (fdw) by name (P1)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
+  infoschema.lua      the standard's INFORMATION_SCHEMA (0.13.0)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)

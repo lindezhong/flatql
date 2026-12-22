@@ -456,7 +456,7 @@ local function target(session, s)
   if not ok then
     error(schema, 0)
   end
-  if schema == "flatql" then
+  if def.system then
     E.raise("ERROR", "table %s may not be altered", def.name)
   end
   if s.matview and not def.matview then

@@ -154,10 +154,10 @@ E153	Updatable queries with subqueries	yes
 E161	SQL comments using leading double minus	yes	
 E171	SQLSTATE support	no	no SQLSTATE (errors have SQLite's codes); 1/0 and CAST('abc' AS INTEGER) raise no exception
 E182	Host language binding	host	the Lua API is no standard binding style (direct SQL: B021)
-F021	Basic information schema	no	no INFORMATION_SCHEMA (the flatql database has the metadata)
-F021-01	COLUMNS view	no	no INFORMATION_SCHEMA
-F021-02	TABLES view	no	no INFORMATION_SCHEMA
-F021-03	VIEWS view	no	no INFORMATION_SCHEMA
+F021	Basic information schema	no	no views of constraints
+F021-01	COLUMNS view	yes	
+F021-02	TABLES view	yes	
+F021-03	VIEWS view	yes	
 F021-04	TABLE_CONSTRAINTS view	no	no INFORMATION_SCHEMA
 F021-05	REFERENTIAL_CONSTRAINTS view	no	no INFORMATION_SCHEMA
 F021-06	CHECK_CONSTRAINTS view	no	no INFORMATION_SCHEMA

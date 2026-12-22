@@ -36,7 +36,7 @@ local function relation(session, s, text)
   local dbs = session.dbs
   local schema, def = dbs:find(s.schema, s.name)
   local ot = s.objtype
-  if schema == "flatql" then
+  if def.system then
     E.raise("ERROR", 'permission denied: "%s" is a system catalog', def.name)
   elseif ot == "table" and (def.view or def.foreign or def.matview) then
     E.raise("ERROR", '"%s" is not a table', def.name)

@@ -11,6 +11,9 @@ SELECT schema, name, type_source FROM flatql.table_list;
 USE flatql;                     -- then: SELECT * FROM columns;
 ```
 
+The SQL standard's views of the same are in the schema
+[`information_schema`](#information_schema).
+
 See [example/metadata](../example/metadata/metadata.sql).
 
 ## Stored: `.flatql/`
@@ -297,6 +300,42 @@ of every database, by name.
 
 The command line's `.tables`, `.schema` and `.databases` are queries of these tables, as
 are `PRAGMA table_list` and `PRAGMA database_list`.
+
+## `INFORMATION_SCHEMA`
+
+The SQL standard's views (ISO/IEC 9075-11, feature F021), under the names other SQL
+products have them, with PostgreSQL's columns in its order. Read-only, made from the
+definitions when queried, never stored. A column flatql has nothing for is NULL.
+
+```sql
+SELECT table_name, table_type FROM information_schema.tables
+WHERE table_schema = CURRENT_SCHEMA;
+```
+
+| View | |
+|---|---|
+| `information_schema_catalog_name` | `catalog_name`: `flatql` |
+| `schemata` | the databases: a schema of the standard is one. `schema_owner` is `flatql`, as `CURRENT_USER` |
+| `tables` | tables, the inferred ones too, and views: `table_type` is `BASE TABLE`, `VIEW`, `FOREIGN` or `LOCAL TEMPORARY` (all of `temp`'s); `is_insertable_into`. The tables of `flatql` and these views are among them; [materialized views](sql.md#materialized-views) are not, as in PostgreSQL |
+| `columns` | their columns: `ordinal_position` from 1, `column_default`, `is_nullable`, `data_type` with its lengths and precisions, `collation_name`, `domain_name`, the `identity_*` options, `is_generated`, `generation_expression`, `is_updatable` |
+| `views` | `view_definition` (the query, as written), `check_option` (`CASCADED`, `LOCAL`, `NONE`), `is_updatable` (`UPDATE` and `DELETE`), `is_insertable_into`, and `is_trigger_updatable`, ... of its `INSTEAD OF` triggers |
+
+- `*_catalog` is `flatql` (`CURRENT_CATALOG`), `*_schema` a database's name (`main`,
+  `temp`, `sales`; `CURRENT_SCHEMA`), and what is true or false is `YES` or `NO`.
+- `data_type` is the standard's name of the declared type, spelled as PostgreSQL's: `INT`
+  is `integer`, `VARCHAR(10)` is `character varying` with a `character_maximum_length` of
+  10, `BLOB` is `binary large object`. A type the standard has not is as declared, and a
+  column without a type is NULL. The lengths and precisions are those the declaration
+  says (32 bits for an `INTEGER`), not limits flatql enforces.
+- A view's column that is a table's has that column's type; an expression's is known only
+  when it can be of one type alone, and is NULL otherwise. A view whose query fails now
+  has no columns.
+- `PRAGMA database_list`, `flatql.table_list` and the command line's `.tables` do not list
+  this schema. `USE information_schema` takes it.
+- Nothing can be made, written or dropped in it, and `CREATE SCHEMA information_schema`
+  fails. A directory that already has this name stays a database, and hides the views.
+
+See [example/metadata](../example/metadata/information_schema.sql).
 
 ## PRAGMAs
 

@@ -22,6 +22,7 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local index = require("flatql.index")
 local commit = require("flatql.commit")
+local infoschema = require("flatql.infoschema")
 local meta = require("flatql.meta")
 local storage = require("flatql.storage")
 local txt = require("flatql.codec.text")
@@ -933,7 +934,33 @@ function Dbs:database(name)
       return l
     end
   end
-  return nil
+  -- The standard's INFORMATION_SCHEMA, unless a database has the name.
+  return l == infoschema.NAME and l or nil
+end
+
+---Whether a database (its name as Dbs:database gives it) is built in and holds no tables
+---of the user's: flatql, and information_schema unless a database has that name.
+---@param schema string
+---@return boolean
+function Dbs:is_system(schema)
+  if schema == infoschema.NAME then
+    for _, n in ipairs(self.names) do
+      if n == schema then
+        return false
+      end
+    end
+    return true
+  end
+  return schema == "flatql"
+end
+
+---Refuse to make something (what: a table, a sequence, ...) in a built-in database.
+---@param schema string
+---@param what string
+function Dbs:holds(schema, what)
+  if self:is_system(schema) then
+    E.raise("ERROR", "cannot create a %s in the %s database", what, schema)
+  end
 end
 
 ---A database by name, raising when there is none.
@@ -1016,6 +1043,8 @@ end
 function Dbs:exists(schema, name)
   if schema == "flatql" then
     return catalog.system_def(name) ~= nil
+  elseif self:is_system(schema) then
+    return infoschema.def(name) ~= nil
   end
   local d, sc = self:unit_of(schema)
   if d ~= self then
@@ -1495,6 +1524,12 @@ function Dbs:find(schema, name)
         end
         return sc, def, { def = def, rows = self.catalog.rows[def.name], idx = {}, readonly = true }
       end
+    elseif self:is_system(sc) then
+      local def = infoschema.def(name)
+      if def then
+        local rows = infoschema.rows(self, def.name)
+        return sc, def, { def = def, rows = rows, idx = {}, readonly = true }
+      end
     else
       local d, inner = self:unit_of(sc)
       local def, st, found = lookup(d, inner, name)
@@ -1850,7 +1885,7 @@ function Dbs:drop_database(name, if_exists)
     E.raise("ERROR", "no such database: %s", name)
   end
   local key = tostring(found)
-  if RESERVED[key] then
+  if RESERVED[key] or self:is_system(key) then
     E.raise("ERROR", "cannot drop database %s", name)
   elseif self.by_attached[key] then
     E.raise("ERROR", "cannot drop database %s: it is attached (DETACH it)", name)

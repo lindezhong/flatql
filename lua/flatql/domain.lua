@@ -432,6 +432,7 @@ end
 function M.create(session, s)
   local dbs = session.dbs
   local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  dbs:holds(schema, "domain")
   local d, sc = dbs:unit_of(schema)
   if not d.catalog then
     E.raise("ERROR", "cannot create a domain in database %s", schema)

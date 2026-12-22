@@ -120,7 +120,7 @@ local function link_of(session, schema, cdef, fk)
   end
   local ok, err = pcall(function()
     local ok2, _, pdef = pcall(session.dbs.find, session.dbs, schema, fk.table)
-    if not ok2 or not pdef or pdef.schema == "flatql" then
+    if not ok2 or not pdef or pdef.system then
       l.missing = true
       E.raise("ERROR", "no such table: %s.%s", schema, fk.table)
     end
@@ -169,7 +169,7 @@ local function links(session, schema, def)
   for _, fk in ipairs(def.fkeys or {}) do
     child[#child + 1] = link_of(session, schema, def, fk)
   end
-  if not def.view and def.schema ~= "flatql" then
+  if not def.view and not def.system then
     local cat, sc = catalog_of(session.dbs, schema)
     local lname = lower(def.name)
     for _, row in ipairs(cat.rows.constraints) do
