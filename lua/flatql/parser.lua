@@ -123,7 +123,7 @@ local STD_NAMES = { substring = true, trim = true, position = true, overlay = tr
 
 -- An INTERVAL's fields in their order (interval_fields), and the words of typed literals
 -- (typed_literal).
-local FIELDS = { YEAR = 1, MONTH = 2, DAY = 3, HOUR = 4, MINUTE = 5, SECOND = 6 }
+local INTERVAL_FIELDS = { YEAR = 1, MONTH = 2, DAY = 3, HOUR = 4, MINUTE = 5, SECOND = 6 }
 local TYPED = { DATE = true, TIME = true, TIMESTAMP = true, TIMESTAMPTZ = true, INTERVAL = true }
 
 local PREC = {
@@ -3264,7 +3264,7 @@ function M.parse(sql, file)
         -- (gram.y opt_interval), or nil. { from, to? } in lower case.
         local function interval_fields()
           local t = peek()
-          if t.type ~= "id" or t.quoted or not FIELDS[t.value:upper()] then
+          if t.type ~= "id" or t.quoted or not INTERVAL_FIELDS[t.value:upper()] then
             return nil
           end
           i = i + 1
@@ -3282,13 +3282,13 @@ function M.parse(sql, file)
           local to
           if accept_kw("TO") then
             local u = peek()
-            if u.type ~= "id" or u.quoted or not FIELDS[u.value:upper()] then
+            if u.type ~= "id" or u.quoted or not INTERVAL_FIELDS[u.value:upper()] then
               syntax(u)
             end
             to = u.value:upper()
             -- the pairs gram.y takes: a larger field to a smaller one, MONTH only after YEAR
             if
-              FIELDS[to] <= FIELDS[from]
+              INTERVAL_FIELDS[to] <= INTERVAL_FIELDS[from]
               or (from == "YEAR" and to ~= "MONTH")
               or (from ~= "YEAR" and to == "MONTH")
             then
@@ -3799,6 +3799,116 @@ function M.parse(sql, file)
           return sql:sub(list[k].pos, list[#list].stop)
         end
 
+        -- The type names of several words, by their first. A table's column takes any words
+        -- (SQLite's typetoken); a routine's types only these, so that a word that is no
+        -- part of one (a characteristic misspelt) is a syntax error, as in PostgreSQL.
+        local PHRASES = {
+          BINARY = { "LARGE OBJECT", "VARYING" },
+          BIT = { "VARYING" },
+          CHAR = { "LARGE OBJECT", "VARYING" },
+          CHARACTER = { "LARGE OBJECT", "VARYING" },
+          DOUBLE = { "PRECISION" },
+          NATIONAL = {
+            "CHARACTER LARGE OBJECT",
+            "CHARACTER VARYING",
+            "CHAR VARYING",
+            "CHARACTER",
+            "CHAR",
+          },
+          NATIVE = { "CHARACTER" }, -- this, UNSIGNED BIG INT, VARYING CHARACTER: SQLite's
+          NCHAR = { "LARGE OBJECT", "VARYING" },
+          UNSIGNED = { "BIG INT" },
+          VARYING = { "CHARACTER" },
+        }
+        local ZONES = { "WITH TIME ZONE", "WITHOUT TIME ZONE" }
+        -- The end (exclusive) of the type name that starts at list[k]; the list's tokens
+        -- from there on are no part of it.
+        local function type_end(list, k)
+          local function word_at(n)
+            local t = list[n]
+            return t
+              and (t.type == "keyword" or t.type == "id" and not t.quoted)
+              and t.value:upper()
+          end
+          local function op_at(n, op)
+            local t = list[n]
+            return t and t.type == "op" and t.value == op
+          end
+          -- The first of phrases that is at list[n]: the position after it, else n.
+          local function phrase(n, phrases)
+            for _, ph in ipairs(phrases or {}) do
+              local m = n
+              for w in ph:gmatch("%S+") do
+                m = m and word_at(m) == w and m + 1 or nil
+              end
+              if m then
+                return m
+              end
+            end
+            return n
+          end
+          -- (n [, m]): the position after it, else n.
+          local function args(n)
+            if op_at(n, "(") then
+              repeat
+                n = n + 1
+                if op_at(n, "+") or op_at(n, "-") then
+                  n = n + 1
+                end
+                local t = list[n]
+                if not t or t.type == "op" then
+                  syntax(t or peek())
+                end
+                n = n + 1
+              until not op_at(n, ",")
+              if not op_at(n, ")") then
+                syntax(list[n] or peek())
+              end
+              n = n + 1
+            end
+            return n
+          end
+          local t = list[k]
+          if t.type ~= "id" and t.type ~= "keyword" then
+            syntax(t)
+          end
+          local first = word_at(k)
+          if CONSTRUCTORS[first] then
+            unsupported(t, "the type " .. first)
+          end
+          local n = k + 1
+          if op_at(n, ".") then
+            local u = list[n + 1]
+            if not u or (u.type ~= "id" and u.type ~= "keyword") then
+              syntax(u or peek())
+            end
+            return args(n + 2)
+          end
+          n = args(phrase(n, PHRASES[first]))
+          if first == "TIME" or first == "TIMESTAMP" then
+            n = phrase(n, ZONES)
+          elseif first == "INTERVAL" and INTERVAL_FIELDS[word_at(n)] then
+            local from = INTERVAL_FIELDS[word_at(n)]
+            n = args(n + 1)
+            if word_at(n) == "TO" and (INTERVAL_FIELDS[word_at(n + 1)] or 0) > from then
+              n = args(n + 2)
+            end
+          end
+          return n
+        end
+        -- The text of the type list[k] on is, whole.
+        local function type_of(list, k)
+          local t = list[type_end(list, k)]
+          if t then
+            local w = not t.quoted and t.value:upper()
+            if CONSTRUCTORS[w] then
+              unsupported(t, "the type " .. w)
+            end
+            syntax(t)
+          end
+          return text_of(list, k)
+        end
+
         -- $n in a body: the routine's nth parameter (routine_param, read per call).
         local function own_params(node, nparams, t, seen)
           if type(node) ~= "table" or seen[node] then
@@ -3854,15 +3964,19 @@ function M.parse(sql, file)
                   or (t.type == "keyword" and t.value == "DEFAULT")
               end)
               local p = {}
-              if #list > 1 and not (list[2].type == "op" and list[2].value == "(") then
-                p.name, p.type = list[1].value, text_of(list, 2)
+              if
+                #list > 1
+                and list[2].type ~= "op"
+                and (CONSTRUCTORS[list[1].value:upper()] or type_end(list, 1) <= #list)
+              then
+                p.name, p.type = list[1].value, type_of(list, 2)
                 local l = p.name:lower()
                 if names[l] then
                   fail_at(list[1], "ERROR", 'parameter name "%s" used more than once', p.name)
                 end
                 names[l] = true
               else
-                p.type = text_of(list, 1)
+                p.type = type_of(list, 1)
               end
               if accept_kw("DEFAULT") or accept_op("=") then
                 local d0 = peek()
@@ -3898,7 +4012,7 @@ function M.parse(sql, file)
             if is_word("NULL") and is_kw("ON", 1) then
               i = i - 1 -- RETURNS NULL ON NULL INPUT: a characteristic
             else
-              s.returns = text_of(
+              s.returns = type_of(
                 type_toks(function(t)
                   return word_in(t, ENDS)
                 end),

@@ -193,6 +193,58 @@ create function g (x int) returns table (a int) return x
 ----
 RETURNS TABLE is not supported
 
+# a type ends where its name does: a word after it that is no part of it is an error
+onlyif flatql
+statement error
+create function g (x int) returns int sql security invoker return x
+----
+near "sql": syntax error
+
+onlyif flatql
+statement error
+create function g (x int) returns int foo bar return x
+----
+near "foo": syntax error
+
+onlyif flatql
+statement error
+create function g (x int foo) returns int return x
+----
+near "foo": syntax error
+
+onlyif flatql
+statement error
+create function g (x int) returns numeric(5)(2) return x
+----
+near "(": syntax error
+
+onlyif flatql
+statement error
+create function g (x int) returns 5 return x
+----
+near "5": syntax error
+
+onlyif flatql
+statement error
+create function g (x int) returns int array return x
+----
+the type ARRAY is not supported
+
+# the types of several words, named and not
+onlyif flatql
+statement ok
+create function words (double precision, a character varying(5), timestamp(3) with time zone, d interval hour to minute, time integer) returns double precision return $1 + time
+
+onlyif flatql
+query
+select words(1.5, 'a', null, null, 2)
+----
+3.5
+
+onlyif flatql
+statement ok
+drop function words
+
 onlyif flatql
 statement error
 create function g (out x int) returns int return 1

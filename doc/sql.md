@@ -1744,11 +1744,16 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   is the result; or `AS 'text'`, PostgreSQL's string, its queries the same. A function
   does not write: `INSERT`, `UPDATE`, `DELETE` or `MERGE` in its body is `UNSUPPORTED`.
   The body is checked when made: its tables and columns must be there.
-- **Parameters**: `name type`, or a type alone (one word); `IN` may come first (`OUT`,
-  `INOUT` and `VARIADIC` are `UNSUPPORTED`). The body names them by name, `fn.name`
+- **Parameters**: `name type`, or a type alone; `IN` may come first (`OUT`, `INOUT` and
+  `VARIADIC` are `UNSUPPORTED`). The body names them by name, `fn.name`
   (`T325`), or `$1`, `$2`, ...; a column of the body's queries wins over a parameter of
   its name. A parameter with `DEFAULT expr` may be left out of a call, and those after it
   must have one too.
+- **Types**, of parameters and `RETURNS`, are one name (`db.name` for a domain's), or
+  one of the standard's and SQLite's of several words (`double precision`, `character
+  varying(5)`, `timestamp(3) with time zone`, `interval day to second`), with its `(n
+  [, m])`. A word after that is a syntax error, as in PostgreSQL, where a table's column
+  takes any words as SQLite does; `ARRAY` and the like are `UNSUPPORTED`.
 - **Characteristics**, in any order, each once: `LANGUAGE SQL` (another is
   `UNSUPPORTED`); `[NOT] DETERMINISTIC` (or `IMMUTABLE`, `STABLE`, `VOLATILE`; not
   deterministic unless said, as the standard has it); `CONTAINS SQL`, `READS SQL DATA`,
