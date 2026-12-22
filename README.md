@@ -147,8 +147,8 @@ Everything the recipes need is built or downloaded into `deps/` by `make deps`, 
 versions and checksums of `scripts/pins.sh`: Lua 5.1, Lua 5.4 and LuaJIT built from
 source, LuaRocks and busted for each of them, luacheck, StyLua and lua-language-server.
 Nothing is installed on the system; the bootstrap needs a C compiler, `make`, `git`,
-`curl`, `tar` and `unzip`, on Linux or macOS. `make golden` also needs `perl` (to build
-PostgreSQL). `make test-wine` also needs Wine; it builds
+`curl`, `tar` and `unzip`, on Linux or macOS. `make golden` also needs `perl` and
+`xz` (to build PostgreSQL). `make test-wine` also needs Wine; it builds
 a Windows LuaJIT with llvm-mingw (pinned, into `deps/`).
 
 ```sh

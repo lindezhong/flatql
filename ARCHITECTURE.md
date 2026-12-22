@@ -1341,10 +1341,11 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   `spec/standard/*.test` hold the tests, in `spec/sqltest.lua`'s format with a `feature`
   line before each feature's records; `make golden` fills in their results by running
   them through the PostgreSQL release pinned in `scripts/pins.sh` (`deps-golden` builds
-  it into `deps/postgres/`, after the m4, bison and flex its build needs, and makes a
-  cluster with Unicode's case mappings), in single-user mode (`postgres --single`: no
-  server, no socket), each feature on a new database. PostgreSQL is the reference where
-  the standard leaves room or where it differs from it; a record it cannot run is
+  it into `deps/postgres/`, after the m4, bison and flex its build needs and the libxml2
+  its SQL/XML needs, a static library, all pinned too, and makes a cluster with Unicode's
+  case mappings), in single-user mode (`postgres --single`: no server, no socket),
+  each feature on a new database. PostgreSQL is the reference where the standard
+  leaves room or where it differs from it; a record it cannot run is
   `skipif postgresql`, its results written by hand after a comment saying why (it takes
   `SET TRANSACTION` only within a transaction, it has no `CLOB`). Results are written in
   one notation for both (`spec/standardtest.lua`): values, not types, are compared (a

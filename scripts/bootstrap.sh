@@ -227,47 +227,55 @@ sqlite() {
   stamp sqlite "$SQLITE_VERSION+update-limit+math+percentile+soundex"
 }
 
-# One GNU-style tool (m4, bison, flex) for PostgreSQL's build: configured and installed
-# into the prefix $2 (deps/build/pgtools), which the next ones find on PATH.
-# pgtool NAME PREFIX URL SHA256
+# One GNU-style package (m4, bison, flex, libxml2) for PostgreSQL's build: configured and
+# installed into the prefix $2 (deps/build/pgtools), which the next ones find on PATH.
+# pgtool NAME PREFIX URL SHA256 [CONFIGURE OPTION...]
 pgtool() {
   say "build $1 (for postgres)"
+  name=$1 prefix=$2
   src=$(builddir "pg-$1")
-  tar -xzf "$(fetch "$3" "$4")" -C "$src" --strip-components=1
-  (cd "$src" && ./configure --prefix="$2" && make -j"$JOBS" && make install) \
-    >"$src.log" 2>&1 || fail "$1: build failed, see $src.log"
+  tar -xf "$(fetch "$3" "$4")" -C "$src" --strip-components=1
+  shift 4
+  (cd "$src" && ./configure --prefix="$prefix" "$@" && make -j"$JOBS" && make install) \
+    >"$src.log" 2>&1 || fail "$name: build failed, see $src.log"
 }
 
 # PostgreSQL for `make golden` only: the server and initdb in deps/postgres/, without
-# readline, ICU or compression libraries (none changes a query's result), and a cluster
-# made once by initdb (deps/postgres/template) that golden.lua copies for each run: UTF8,
-# the C collation (code point order), and the builtin provider's PG_UNICODE_FAST for
-# character classes and case: Unicode's full mappings (upper('straße') is 'STRASSE'), as
-# the standard's UPPER and LOWER, whatever the system's locales. It runs in single-user
-# mode (postgres --single): no server, no network.
+# readline, ICU or compression libraries (none changes a query's result), with libxml2 for
+# SQL/XML (static, part of the server), and a cluster made once by initdb
+# (deps/postgres/template) that golden.lua copies for each run: UTF8, the C collation (code
+# point order), and the builtin provider's PG_UNICODE_FAST for character classes and case:
+# Unicode's full mappings (upper('straße') is 'STRASSE'), as the standard's UPPER and
+# LOWER, whatever the system's locales. It runs in single-user mode (postgres --single): no
+# server, no network.
 postgres() {
-  stamped postgres "$POSTGRES_VERSION+unicode" && return 0
+  stamped postgres "$POSTGRES_VERSION+unicode+libxml$LIBXML2_VERSION" && return 0
   command -v perl >/dev/null 2>&1 || fail "postgres: its build needs perl"
   tools="$DEPS/build/pgtools"
   rm -rf "$tools"
   pgtool m4 "$tools" "$M4_URL" "$M4_SHA256"
   PATH="$tools/bin:$PATH" pgtool bison "$tools" "$BISON_URL" "$BISON_SHA256"
   PATH="$tools/bin:$PATH" pgtool flex "$tools" "$FLEX_URL" "$FLEX_SHA256"
+  pgtool libxml2 "$tools" "$LIBXML2_URL" "$LIBXML2_SHA256" --disable-shared --enable-static \
+    --with-pic --without-python --without-zlib --without-lzma --without-icu
   say "build postgres $POSTGRES_VERSION"
   src=$(builddir postgres)
   tar -xzf "$(fetch "$POSTGRES_URL" "$POSTGRES_SHA256")" -C "$src" --strip-components=1
   rm -rf "$DEPS/postgres"
-  (cd "$src" && PATH="$tools/bin:$PATH" && export PATH &&
+  # (Its makefiles generate headers only when MAKELEVEL says no other make runs them.)
+  (cd "$src" && PATH="$tools/bin:$PATH" && export PATH && unset MAKELEVEL MAKEFLAGS MFLAGS &&
     ./configure --prefix="$DEPS/postgres" --without-readline --without-icu \
-      --without-zlib --without-zstd --without-lz4 &&
+      --without-zlib --without-zstd --without-lz4 \
+      --with-libxml XML2_CONFIG="$tools/bin/xml2-config" &&
     make -j"$JOBS" && make install) >"$src.log" 2>&1 ||
     fail "postgres: build failed, see $src.log"
   "$DEPS/postgres/bin/initdb" -D "$DEPS/postgres/template" -U postgres -A trust \
     -E UTF8 --locale=C --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST \
     --no-sync >"$src-initdb.log" 2>&1 ||
     fail "postgres: initdb failed, see $src-initdb.log"
-  rm -rf "$src" "$tools" "$DEPS"/build/pg-m4 "$DEPS"/build/pg-bison "$DEPS"/build/pg-flex
-  stamp postgres "$POSTGRES_VERSION+unicode"
+  rm -rf "$src" "$tools" "$DEPS"/build/pg-m4 "$DEPS"/build/pg-bison "$DEPS"/build/pg-flex \
+    "$DEPS"/build/pg-libxml2
+  stamp postgres "$POSTGRES_VERSION+unicode+libxml$LIBXML2_VERSION"
 }
 
 # sqllogictest's test files (make slt): only test/ is kept, in deps/slt/test/.

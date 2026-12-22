@@ -62,7 +62,8 @@ SQLITE_SHA256=387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b
 # PostgreSQL, only to compute the reference results of the SQL standard's tests
 # (spec/standard/) in `make golden` (deps-golden), run in single-user mode: no server, no
 # socket. Its release archives no longer hold the generated parser, so building it needs
-# bison and flex, which need m4: the three are built first, into deps/build/ only.
+# bison and flex, which need m4: the three are built first, into deps/build/ only. So is
+# libxml2, a static library, without which PostgreSQL refuses SQL/XML.
 M4_VERSION=1.4.21
 M4_URL=https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.gz
 M4_SHA256=38ae59f7a30bf9c108193cc5c25fbb06014f21e230c7ede2eff614f7b7c37ed8
@@ -72,6 +73,9 @@ BISON_SHA256=06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb
 FLEX_VERSION=2.7.24
 FLEX_URL=https://github.com/westes/flex/releases/download/v2.7.24/flex-2.7.24.tar.gz
 FLEX_SHA256=d680ebfea5d955693cc0a61076962cac547403d79c041208677c4a98ffee749b
+LIBXML2_VERSION=2.15.4
+LIBXML2_URL=https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+LIBXML2_SHA256=98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
 POSTGRES_VERSION=19.0
 POSTGRES_URL=https://ftp.postgresql.org/pub/source/v19.0/postgresql-19.0.tar.gz
 POSTGRES_SHA256=763a0da85d78278db309b7fdc63dc7f980b256507a97384f074a6c78dd6d926a
