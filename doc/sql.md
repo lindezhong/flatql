@@ -16,7 +16,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
   ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
-  | UNIQUE [NULLS [NOT] DISTINCT] (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral]
+  | UNIQUE [NULLS [NOT] DISTINCT] (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) [enforcement] | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral] [enforcement]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
   [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
@@ -56,11 +56,12 @@ ALTER TABLE [db.]table RENAME TO name
 ALTER TABLE [db.]table RENAME [COLUMN] column TO name
 ALTER TABLE [db.]table ADD [COLUMN] column [type] [constraints...]
 ALTER TABLE [db.]table DROP [COLUMN] column [RESTRICT | CASCADE]
-ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr)
+ALTER TABLE [db.]table ADD [CONSTRAINT name] CHECK (expr) [enforcement]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE [NULLS [NOT] DISTINCT]
     (columns) [ON CONFLICT alg] [deferral]
 ALTER TABLE [db.]table ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ...
 ALTER TABLE [db.]table DROP CONSTRAINT name [RESTRICT | CASCADE]
+ALTER TABLE [db.]table ALTER CONSTRAINT name [NOT] ENFORCED
 ALTER TABLE [db.]table ALTER [COLUMN] column SET NOT NULL [ON CONFLICT alg] | DROP NOT NULL
 ALTER TABLE [db.]table ALTER [COLUMN] column SET DEFAULT expr | DROP DEFAULT
 ALTER TABLE [db.]table ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE c] [USING expr]
@@ -222,7 +223,8 @@ start, end: UNBOUNDED PRECEDING | n PRECEDING | CURRENT ROW | n FOLLOWING
 
 Column constraints: `PRIMARY KEY [ASC|DESC] [ON CONFLICT alg] [AUTOINCREMENT] [deferral]`, `NOT
 NULL [ON CONFLICT alg]`, `NULL`, `UNIQUE [NULLS [NOT] DISTINCT] [ON CONFLICT alg] [deferral]`,
-`CHECK (expr)`, `DEFAULT value | (expr)`, `COLLATE name`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL
+`CHECK (expr) [enforcement]`, `DEFAULT value | (expr)`, `COLLATE name`, `REFERENCES table
+[(column)] [actions] [deferral] [enforcement]`, `[GENERATED ALWAYS] AS (expr) [VIRTUAL
 | STORED]` ([generated columns](#generated-columns)), `GENERATED ALWAYS | BY DEFAULT AS IDENTITY
 [(sequence options)]` ([identity columns](#identity-columns-and-serial)), each after an optional
 `CONSTRAINT name`; the types `serial`, `bigserial`, `smallserial` are PostgreSQL's shorthand
@@ -270,6 +272,23 @@ constraint's `CONSTRAINT` name, a `PRIMARY KEY`'s or `UNIQUE`'s index name
 `constraint "c" does not exist`, `constraint "c" is not deferrable`. Outside a transaction
 it does nothing but warn (`SET CONSTRAINTS can only be used in transaction blocks`).
 `PRAGMA defer_foreign_keys = on` defers every foreign key whatever it says.
+
+An `enforcement` is `[NOT] ENFORCED` (the standard's, PostgreSQL's), after a `CHECK` or a
+foreign key: `NOT ENFORCED` writes the constraint down and never checks it, and a foreign
+key's `ON DELETE` and `ON UPDATE` do nothing. `ENFORCED` is the default.
+
+```sql
+CREATE TABLE readings (
+  sensor INTEGER REFERENCES sensors NOT ENFORCED,  -- some sensors are gone
+  value REAL CONSTRAINT sane CHECK (value < 1000) NOT ENFORCED
+);
+ALTER TABLE readings ALTER CONSTRAINT sane ENFORCED;
+```
+
+`ALTER CONSTRAINT ... ENFORCED` checks the table's rows and fails when one does not pass, as
+`ADD CONSTRAINT` does. Keys, `NOT NULL`, domains' constraints are always enforced (`UNIQUE
+constraints cannot be marked NOT ENFORCED`). `flatql.constraints.enforced` and
+`INFORMATION_SCHEMA.TABLE_CONSTRAINTS` show which are.
 
 - `ORDER BY` and `GROUP BY` take expressions, result column numbers (`ORDER BY 2`) and
   aliases; `WHERE`, `GROUP BY` and `HAVING` may use a result column's alias when no
@@ -784,6 +803,9 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   table and an `AUTOINCREMENT` column keep theirs. A named `NOT NULL` or `DEFAULT` is `no
   such constraint`: flatql does not record those names (SQLite drops the first's or
   refuses, `constraint may not be dropped`).
+- `ALTER CONSTRAINT name [NOT] ENFORCED` (the standard's, PostgreSQL's): whether a `CHECK` or
+  a foreign key is checked ([enforcement](#statements)). PostgreSQL's `ALTER CONSTRAINT ...
+  DEFERRABLE` is `UNSUPPORTED`.
 - `ALTER [COLUMN] c SET NOT NULL [ON CONFLICT alg]`: the rows may have no `NULL` there
   (`constraint failed`); `DROP NOT NULL` drops it (a `PRIMARY KEY`'s column stays NOT
   NULL).

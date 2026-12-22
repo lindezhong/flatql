@@ -444,7 +444,7 @@ local M = {
   { "F471", "Scalar subquery values", "yes" },
   { "F481", "Expanded NULL predicate", "yes" },
   { "F491", "Constraint management", "yes" },
-  { "F492", "Optional table constraint enforcement", "no", "no NOT ENFORCED" },
+  { "F492", "Optional table constraint enforcement", "yes" },
   { "F501", "Features and conformance views", "yes" },
   { "F501-01", "SQL_FEATURES view", "yes" },
   { "F501-02", "SQL_SIZING view", "yes" },

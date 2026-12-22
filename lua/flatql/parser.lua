@@ -2788,6 +2788,24 @@ function M.parse(sql, file)
     return nil, false
   end
 
+  -- [NOT] ENFORCED (the standard's <constraint enforcement>, F492; PostgreSQL's) after a
+  -- CHECK or a FOREIGN KEY c (c.enforced, nil when none follows). kind: what a constraint
+  -- that is always enforced is called, which refuses it.
+  local function enforcement(c, kind)
+    local t = peek()
+    local on = is_word("ENFORCED")
+    if not on and not (is_kw("NOT") and is_word("ENFORCED", 1)) then
+      return false
+    end
+    if kind then
+      local mark = on and "ENFORCED" or "NOT ENFORCED"
+      fail_at(t, "UNSUPPORTED", "%s constraints cannot be marked %s", kind, mark)
+    end
+    i = i + (on and 1 or 2)
+    c.enforced = on
+    return true
+  end
+
   -- A PRIMARY KEY's or UNIQUE's deferral (u.deferrable): "deferred" (INITIALLY DEFERRED:
   -- checked at COMMIT), "immediate" (checked at the statement's end), nil (NOT DEFERRABLE,
   -- the default: checked at each row). PostgreSQL's, not SQLite's (which has none).
@@ -2820,14 +2838,23 @@ function M.parse(sql, file)
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
     local last -- the constraint just read: a PRIMARY KEY's or UNIQUE's table, or "check"
+    local able -- the CHECK or FOREIGN KEY just read, [NOT] ENFORCED's
     while true do
       local t = peek()
       local prev = last
       local key_name = kname
-      last, kname = nil, nil
+      local enforceable = able
+      last, kname, able = nil, nil, nil
       if accept_kw("CONSTRAINT") then
         ccname = name(true)
         kname = ccname
+      elseif is_word("ENFORCED") or (is_kw("NOT") and is_word("ENFORCED", 1)) then
+        if enforceable then
+          enforcement(enforceable)
+        else -- parse_utilcmd.c transformConstraintAttrs
+          local mark = is_kw("NOT") and "NOT ENFORCED" or "ENFORCED"
+          fail_at(t, "SYNTAX", "misplaced %s clause", mark)
+        end
       elseif is_kw("NOT") and not is_kw("DEFERRABLE", 1) then
         i = i + 1
         expect_kw("NULL")
@@ -2886,9 +2913,9 @@ function M.parse(sql, file)
       elseif is_kw("CHECK") then
         check_constraint(s, ccname)
         s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
-        last = "check"
+        last, able = "check", s.checks[#s.checks]
       elseif is_kw("REFERENCES") then
-        references(s, { c.name }, ccname, true)
+        able = references(s, { c.name }, ccname, true)
       elseif (is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1))) and prev then
         -- right after PRIMARY KEY or UNIQUE: theirs (PostgreSQL's); a CHECK is never
         -- deferrable (PostgreSQL refuses it too)
@@ -2898,10 +2925,11 @@ function M.parse(sql, file)
         key_deferral(prev)
       elseif is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1)) then
         -- the table's latest foreign key's (build.c sqlite3DeferForeignKey)
-        local d, able = defer_clause()
+        local d, deferrable = defer_clause()
         local fks = s.foreign_keys
         if fks and fks[#fks] then
-          fks[#fks].deferred, fks[#fks].deferrable = d, able
+          fks[#fks].deferred, fks[#fks].deferrable = d, deferrable
+          able = enforceable -- [NOT] ENFORCED comes after it
         end
       elseif s.foreign and is_word("OPTIONS") then
         -- A foreign table column's OPTIONS (gram.y columnDef: after the type, PG's place;
@@ -3000,6 +3028,7 @@ function M.parse(sql, file)
     k.columns = key_columns()
     k.conflict = conflict_clause()
     key_deferral(k)
+    enforcement(k, k == s.primary_key and "PRIMARY KEY" or "UNIQUE")
     return k
   end
 
@@ -3025,12 +3054,14 @@ function M.parse(sql, file)
     expect_op(")")
     local fk = references(s, cols, cname, false)
     fk.deferred, fk.deferrable = defer_clause()
+    enforcement(fk)
     return fk
   end
 
   -- ALTER TABLE [db.]t ... (parse.y:1892, SQLite 3.54): RENAME TO, RENAME [COLUMN],
   -- ADD [COLUMN], DROP [COLUMN], ADD [CONSTRAINT name] CHECK, DROP CONSTRAINT,
-  -- the standard's ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE | FOREIGN KEY,
+  -- the standard's ADD [CONSTRAINT name] PRIMARY KEY | UNIQUE | FOREIGN KEY and ALTER
+  -- CONSTRAINT name [NOT] ENFORCED,
   -- ALTER [COLUMN] c SET / DROP NOT NULL.
   local function parse_alter_table(start, foreign, matview)
     local s = { kind = "alter_table", line = start.line, col = start.col, foreign = foreign }
@@ -3052,6 +3083,7 @@ function M.parse(sql, file)
       check_constraint(tmp, cname)
       s.action, s.check = "add_check", tmp.checks[1]
       conflict_clause() -- does nothing, as a table CHECK's
+      enforcement(s.check)
     end
     if is_word("OPTIONS") then
       -- A foreign table's OPTIONS (gram.y alter_table_cmd: alter_generic_options).
@@ -3099,6 +3131,16 @@ function M.parse(sql, file)
         s.action = "drop_column"
         s.column = name(true)
         s.cascade = drop_behavior()
+      end
+    elseif is_kw("ALTER") and is_kw("CONSTRAINT", 1) then
+      i = i + 2
+      s.action = "alter_constraint"
+      s.name = name(true)
+      if not enforcement(s) then
+        if is_kw("DEFERRABLE") or is_kw("NOT") or is_kw("INITIALLY") then
+          unsupported(peek(), "ALTER CONSTRAINT ... DEFERRABLE")
+        end
+        syntax()
       end
     elseif accept_kw("ALTER") then
       accept_kw("COLUMN")
@@ -3287,6 +3329,7 @@ function M.parse(sql, file)
           if is_kw("DEFERRABLE") then
             unsupported(peek(), "a deferrable CHECK constraint")
           end
+          enforcement(s.checks[#s.checks])
         else
           table_foreign_key(s, cname, s.likes ~= nil) -- a LIKE's are known when it is run
         end
@@ -6985,7 +7028,13 @@ function M.dump(s)
       add("(unique %s%s)", u.nulls_not_distinct and "nulls-not-distinct " or "", keys(u.columns))
     end
     for _, c in ipairs(s.checks) do
-      add("(check%s %s [%s])", c.name and (" " .. c.name) or "", dump_expr(c.expr), c.sql)
+      add(
+        "(check%s %s [%s]%s)",
+        c.name and (" " .. c.name) or "",
+        dump_expr(c.expr),
+        c.sql,
+        c.enforced == false and " not-enforced" or ""
+      )
     end
     if s.using then
       add("(using %s)", s.using)
@@ -7033,6 +7082,9 @@ function M.dump(s)
     elseif fk then
       detail = (fk.name and (" " .. fk.name) or "")
         .. (" (%s) references %s"):format(table.concat(fk.columns, " "), fk.table)
+        .. (fk.enforced == false and " not-enforced" or "")
+    elseif s.action == "alter_constraint" then
+      detail = (" %s %s"):format(s.name, s.enforced and "enforced" or "not-enforced")
     end
     detail = detail .. (s.cascade and s.action == "drop_constraint" and " cascade" or "")
     lines[1] = ("(alter-table%s%s %s %s%s%s"):format(

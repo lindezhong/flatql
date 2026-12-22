@@ -155,6 +155,7 @@ local RULES = {
     { "deferred foreign key violations are pending$", "55006" },
     -- 42 (PostgreSQL's), and 55: objects not in the state asked for.
     { "constraint .- is not deferrable$", "42809" },
+    { "^cannot alter enforceability of constraint", "42809" },
     { "^column .- is not a generated column$", "55000" },
     { "^materialized view .- has not been populated$", "55000" },
     { " is not yet defined in this session$", "55000" },

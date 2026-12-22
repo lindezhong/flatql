@@ -636,7 +636,9 @@ function ROWS.table_constraints(cx, emit)
     elseif c.index then
       deferrable, deferred = c.index.deferrable ~= nil, c.index.deferrable == "deferred"
     end
-    r.is_deferrable, r.initially_deferred, r.enforced = yes(deferrable), yes(deferred), "YES"
+    r.is_deferrable, r.initially_deferred = yes(deferrable), yes(deferred)
+    local item = c.check or c.fk
+    r.enforced = yes(not item or item.enforced)
     r.nulls_distinct = c.kind == "u" and yes(not c.index.nulls_not_distinct)
     emit(r)
   end)

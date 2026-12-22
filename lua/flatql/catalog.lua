@@ -96,6 +96,7 @@ M.SYSTEM = {
     -- DEFERRABLE INITIALLY DEFERRED: true, DEFERRABLE [INITIALLY IMMEDIATE]: false
     { "deferred", "BOOLEAN", omit = true },
     { "match", "TEXT", omit = true }, -- full (MATCH FULL); NULL: MATCH SIMPLE
+    { "enforced", "BOOLEAN", omit = true }, -- false: NOT ENFORCED; NULL: enforced
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -504,14 +505,25 @@ function M.names_of(text)
   return out
 end
 
+---The column enforced of a constraint's row: false when it is NOT ENFORCED, else NULL.
+---@param enforced boolean?
+---@return any
+function M.enforced_value(enforced)
+  if enforced == false then
+    return false
+  end
+  return NULL
+end
+
 ---The flatql.constraints row of a CHECK; cid: a column's CHECK's column (0-based).
 ---@param schema string
 ---@param tname string
 ---@param name string?
 ---@param sql string
 ---@param cid integer?
+---@param enforced boolean? false: NOT ENFORCED
 ---@return table
-function M.check_row(schema, tname, name, sql, cid)
+function M.check_row(schema, tname, name, sql, cid, enforced)
   return {
     schema,
     tname,
@@ -526,11 +538,13 @@ function M.check_row(schema, tname, name, sql, cid)
     NULL,
     NULL,
     NULL,
+    M.enforced_value(enforced),
   }
 end
 
 ---The flatql.constraints row of a FOREIGN KEY (the parser's: name, columns, table,
----ref_columns, on_delete, on_update, deferred, match); cid: a column's REFERENCES's column.
+---ref_columns, on_delete, on_update, deferred, match, enforced); cid: a column's
+---REFERENCES's column.
 ---@param schema string
 ---@param tname string
 ---@param fk table
@@ -557,6 +571,7 @@ function M.fkey_row(schema, tname, fk, cid)
     fk.on_update or NULL,
     deferred,
     fk.match or NULL,
+    M.enforced_value(fk.enforced),
   }
 end
 
@@ -772,7 +787,7 @@ function Catalog:add_table(schema, s, format)
         owner = i - 1
       end
     end
-    r.constraints[#r.constraints + 1] = M.check_row(schema, name, c.name, c.sql, owner)
+    r.constraints[#r.constraints + 1] = M.check_row(schema, name, c.name, c.sql, owner, c.enforced)
   end
   for _, fk in ipairs(s.foreign_keys or {}) do
     local cid = fk.column and cid_of(fk.columns[1]) or nil
@@ -1566,6 +1581,7 @@ function Catalog:def(schema, name)
         name = row[3] ~= NULL and row[3] or nil,
         sql = tostring(row[5]),
         cid = type(row[6]) == "number" and row[6] + 1 or nil, -- a column's (1-based)
+        enforced = row[14] ~= false,
         row = row,
       }
     elseif matches(row, schema, lname) and row[4] == "f" then
@@ -1793,7 +1809,8 @@ function M.index_sqls(def)
 end
 
 ---A FOREIGN KEY of a constraints row: { name, names (its columns'), table, ref_columns
----(names, nil: the parent's PRIMARY KEY), on_delete, on_update, deferred, match, row }.
+---(names, nil: the parent's PRIMARY KEY), on_delete, on_update, deferred, match, enforced,
+---row }.
 ---@param row table
 ---@return table
 function M.fkey_of(row)
@@ -1811,6 +1828,7 @@ function M.fkey_of(row)
     deferred = row[12] == true,
     deferrable = row[12] == true or row[12] == false,
     match = row[13] == "full" and "full" or nil,
+    enforced = row[14] ~= false,
     row = row,
   }
 end
@@ -1974,6 +1992,9 @@ local function fkey_sql(fk)
   elseif fk.deferrable then
     t[#t + 1] = "DEFERRABLE"
   end
+  if not fk.enforced then
+    t[#t + 1] = "NOT ENFORCED"
+  end
   return table.concat(t, " ")
 end
 
@@ -2113,7 +2134,7 @@ function M.create_sql(def)
         t[#t + 1] = (ck.name and ("CONSTRAINT " .. quote_name(ck.name) .. " ") or "")
           .. "CHECK ("
           .. ck.sql
-          .. ")"
+          .. (ck.enforced and ")" or ") NOT ENFORCED")
       end
     end
     for _, fk in ipairs(def.fkeys or {}) do
@@ -2132,7 +2153,7 @@ function M.create_sql(def)
       parts[#parts + 1] = (c.name and ("CONSTRAINT " .. quote_name(c.name) .. " ") or "")
         .. "CHECK ("
         .. c.sql
-        .. ")"
+        .. (c.enforced and ")" or ") NOT ENFORCED")
     end
   end
   for _, fk in ipairs(def.fkeys or {}) do

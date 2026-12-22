@@ -617,6 +617,7 @@ local AT_NAMES = {
   add_column = "ADD COLUMN",
   drop_column = "DROP COLUMN",
   add_check = "ADD CONSTRAINT",
+  alter_constraint = "ALTER CONSTRAINT",
   add_key = "ADD CONSTRAINT",
   add_foreign_key = "ADD CONSTRAINT",
   drop_constraint = "DROP CONSTRAINT",
@@ -1056,7 +1057,8 @@ local function add_column(session, s)
     },
   }
   for _, k in ipairs(s.checks) do
-    add[#add + 1] = { "constraints", catalog.check_row(sc, def.name, k.name, k.sql, cid) }
+    local row = catalog.check_row(sc, def.name, k.name, k.sql, cid, k.enforced)
+    add[#add + 1] = { "constraints", row }
   end
   for _, fk in ipairs(s.foreign_keys or {}) do
     local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
@@ -1412,9 +1414,81 @@ local function add_check(session, s)
       end
     end
   end
-  session.journal:push(
-    d.catalog:insert_rows({ { "constraints", catalog.check_row(sc, def.name, k.name, k.sql) } })
-  )
+  local row = catalog.check_row(sc, def.name, k.name, k.sql, nil, k.enforced)
+  session.journal:push(d.catalog:insert_rows({ { "constraints", row } }))
+  return 0
+end
+
+-- The CHECK or FOREIGN KEY of that name (as DROP CONSTRAINT finds it: written, else made).
+local function enforceable(def, name)
+  local ln = lower(name)
+  for _, list in ipairs({ def.checks or {}, def.fkeys or {} }) do
+    for _, c in ipairs(list) do
+      if c.name and lower(c.name) == ln then
+        return c
+      end
+    end
+  end
+  for _, c in ipairs(catalog.constraints_of(def)) do
+    if lower(c.name) == ln then
+      local item = c.check or c.fk
+      if not item then
+        E.raise(
+          "ERROR",
+          'cannot alter enforceability of constraint "%s" of relation "%s"', -- tablecmds.c
+          c.name,
+          def.name
+        )
+      end
+      return item
+    end
+  end
+  E.raise("ERROR", "no such constraint: %s", name)
+end
+
+-- ALTER CONSTRAINT name [NOT] ENFORCED (the standard's 11.25, PostgreSQL's): enforced, the
+-- rows are checked as ADD CONSTRAINT checks them.
+local function alter_constraint(session, s)
+  local schema, def, st, d, sc = target(session, s)
+  local c = enforceable(def, s.name)
+  if c.enforced == s.enforced then
+    return 0
+  end
+  if c.names and (session.fk_deferred or 0) > 0 then
+    E.raise(
+      "ERROR",
+      "cannot alter foreign key %s: deferred foreign key violations are pending",
+      s.name
+    )
+  end
+  session.journal:push(d.catalog:edit({ "constraints" }, function(_, row)
+    if row ~= c.row then
+      return nil
+    end
+    local r = copy(row)
+    r[14] = catalog.enforced_value(s.enforced)
+    return r
+  end))
+  if not s.enforced then
+    return 0
+  end
+  local ndef = assert(d.catalog:def(sc, def.name))
+  if c.names then
+    for i, fk in ipairs(def.fkeys) do
+      if fk == c then
+        require("flatql.fkey").check_added(session, schema, ndef, ndef.fkeys[i])
+      end
+    end
+    return 0
+  end
+  local check = planner.checks(session, def, { { sql = c.sql, name = c.name } })
+  if check and st then
+    for _, row in ipairs(st.rows) do
+      if check(row, true) then
+        constraint.fail({ def = def, item = c }, "constraint failed")
+      end
+    end
+  end
   return 0
 end
 
@@ -1869,6 +1943,7 @@ local ACTIONS = {
   add_column = add_column,
   drop_column = drop_column,
   add_check = add_check,
+  alter_constraint = alter_constraint,
   add_key = add_key,
   add_foreign_key = add_foreign_key,
   drop_constraint = drop_constraint,

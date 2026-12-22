@@ -1,0 +1,320 @@
+# [NOT] ENFORCED (the standard's F492, 9075-2 10.8 and 11.25; PostgreSQL 18's): a CHECK or a
+# FOREIGN KEY that is written down and not checked. SQLite does not have it.
+
+onlyif flatql
+statement ok
+create table p (id integer primary key)
+
+onlyif flatql
+statement ok
+insert into p values (1), (2)
+
+onlyif flatql
+statement ok
+create table t (
+  a int constraint pos check (a > 0) not enforced,
+  b int references p on delete cascade not enforced,
+  c int check (c < 10) enforced,
+  constraint two foreign key (c) references p deferrable initially deferred not enforced,
+  check (b > a) not enforced
+)
+
+onlyif flatql
+query
+select name, type, enforced from flatql.constraints where tbl_name = 't'
+----
+'pos','c',false
+NULL,'c',NULL
+NULL,'c',false
+NULL,'f',false
+'two','f',false
+
+onlyif flatql
+query
+select constraint_name, enforced from information_schema.table_constraints where table_name = 't' order by 1
+----
+'pos','NO'
+'t_b_fkey','NO'
+'t_c_check','YES'
+'t_check','NO'
+'two','NO'
+
+# What does not hold is taken; an ENFORCED one is checked. A key NOT ENFORCED does nothing
+# when its parent row goes.
+onlyif flatql
+statement ok
+insert into t values (-1, -2, 5), (1, 2, 1)
+
+onlyif flatql
+statement error
+insert into t values (1, 2, 11)
+----
+CHECK constraint failed: c < 10
+
+onlyif flatql
+statement ok
+delete from p where id = 2
+
+onlyif flatql
+query
+select a, b, c from t order by a
+----
+-1,-2,5
+1,2,1
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+
+onlyif flatql
+query
+pragma integrity_check
+----
+'ok'
+
+# ALTER CONSTRAINT ... ENFORCED checks the rows, a name written or made
+onlyif flatql
+statement error
+alter table t alter constraint pos enforced
+----
+constraint failed
+
+onlyif flatql
+statement ok
+update t set a = 1 where a = -1
+
+onlyif flatql
+statement ok
+alter table t alter constraint pos enforced
+
+onlyif flatql
+statement ok
+alter table t alter constraint pos enforced
+
+onlyif flatql
+statement error
+insert into t values (-1, 1, 1)
+----
+CHECK constraint failed: pos
+
+onlyif flatql
+statement error
+alter table t alter constraint t_b_fkey enforced
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update t set b = 1
+
+onlyif flatql
+statement ok
+alter table t alter constraint t_b_fkey enforced
+
+onlyif flatql
+statement error
+insert into t values (1, 9, 1)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+delete from p where id = 1
+
+onlyif flatql
+query
+select count(*) from t
+----
+0
+
+onlyif flatql
+statement ok
+alter table t alter constraint t_c_check not enforced
+
+onlyif flatql
+statement ok
+insert into t values (1, null, 100)
+
+onlyif flatql
+statement error
+alter table t alter constraint t_c_check enforced
+----
+constraint failed
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter table t alter constraint pos not enforced
+
+onlyif flatql
+statement ok
+insert into t values (-5, null, 1)
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement error
+insert into t values (-5, null, 1)
+----
+CHECK constraint failed: pos
+
+# ADD
+onlyif flatql
+statement ok
+alter table t add constraint big check (c > 1000) not enforced
+
+onlyif flatql
+statement ok
+alter table t add constraint kp foreign key (c) references p not enforced
+
+onlyif flatql
+statement error
+alter table t add constraint kq foreign key (c) references p
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+alter table t add column d int check (d > 5) not enforced references p not enforced
+
+onlyif flatql
+statement ok
+insert into t (d) values (1)
+
+onlyif flatql
+statement ok
+alter table t drop constraint big
+
+onlyif flatql
+query
+select name, type, enforced from flatql.constraints where tbl_name = 't'
+----
+'pos','c',NULL
+NULL,'c',false
+NULL,'c',false
+NULL,'f',NULL
+'two','f',false
+'kp','f',false
+NULL,'c',false
+NULL,'f',false
+
+# Its text must still be right; a key's parent may come later
+onlyif flatql
+statement error
+create table k (a int check (nope > 1) not enforced)
+----
+no such column: nope
+
+onlyif flatql
+statement ok
+create table k (a int references gone not enforced deferrable, enforced int unique)
+
+onlyif flatql
+statement ok
+insert into k values (1, 1)
+
+onlyif flatql
+statement error
+alter table k alter constraint k_a_fkey enforced
+----
+no such table: main.gone
+
+# What is always enforced (PostgreSQL's errors)
+onlyif flatql
+statement error
+create table e (a int primary key not enforced)
+----
+misplaced NOT ENFORCED clause
+
+onlyif flatql
+statement error
+create table e (a int unique enforced)
+----
+misplaced ENFORCED clause
+
+onlyif flatql
+statement error
+create table e (a int, unique (a) not enforced)
+----
+UNIQUE constraints cannot be marked NOT ENFORCED
+
+onlyif flatql
+statement error
+create table e (a int, primary key (a) deferrable enforced)
+----
+PRIMARY KEY constraints cannot be marked ENFORCED
+
+onlyif flatql
+statement error
+create table e (a int not null not enforced)
+----
+misplaced NOT ENFORCED clause
+
+onlyif flatql
+statement error
+create table e (a int not enforced)
+----
+misplaced NOT ENFORCED clause
+
+onlyif flatql
+statement error
+alter table k alter constraint k_enforced_key not enforced
+----
+cannot alter enforceability of constraint "k_enforced_key" of relation "k"
+
+onlyif flatql
+statement error
+alter table k alter constraint nope enforced
+----
+no such constraint: nope
+
+onlyif flatql
+statement error
+alter table k alter constraint k_a_fkey deferrable
+----
+ALTER CONSTRAINT ... DEFERRABLE is not supported
+
+# A key waiting for its check at COMMIT
+onlyif flatql
+statement ok
+create table w (a int constraint wk references p deferrable initially deferred)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into w values (9)
+
+onlyif flatql
+statement error
+alter table w alter constraint wk not enforced
+----
+cannot alter foreign key wk: deferred foreign key violations are pending
+
+onlyif flatql
+statement ok
+rollback
+
+# DROP TABLE: the constraint is there, enforced or not (PostgreSQL's)
+onlyif flatql
+statement error
+drop table p
+----
+cannot drop table p because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table p cascade
+
+onlyif flatql
+query
+select name from flatql.constraints where tbl_name = 'w'
+----

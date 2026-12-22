@@ -2710,93 +2710,73 @@ select b from t
 -1
 
 feature F492
-# no NOT ENFORCED
-xfail flatql
 statement ok
 create table t (id integer primary key, a integer, constraint c check (a > 0) not enforced)
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 insert into t values (1, -1)
 
-# no NOT ENFORCED
-xfail flatql
 query
 select id, a from t
 ----
 1,-1
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 create table u (a integer, constraint d check (a > 0) enforced)
 
-# no NOT ENFORCED: there is no table u
-xfail flatql
 statement error
 insert into u values (-1)
 ----
 23514
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 alter table u alter constraint d not enforced
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 insert into u values (-1)
 
-# no NOT ENFORCED
-xfail flatql
 query
 select a from u
 ----
 -1
 
-# no NOT ENFORCED
-xfail flatql
 query
 select constraint_name, enforced from information_schema.table_constraints where constraint_name in ('c', 'd') order by constraint_name
 ----
 'c','NO'
 'd','NO'
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 create table v (a integer, constraint e foreign key (a) references t (id) not enforced)
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 insert into v values (99)
 
-# no NOT ENFORCED
-xfail flatql
 statement error
 alter table v alter constraint e enforced
 ----
 23503
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 delete from v
 
-# no NOT ENFORCED
-xfail flatql
 statement ok
 alter table v alter constraint e enforced
 
-# no NOT ENFORCED: there is no table v
-xfail flatql
 statement error
 insert into v values (99)
 ----
 23503
+
+statement error
+create table w (a integer unique not enforced)
+----
+42601
+
+statement error
+create table w (a integer, unique (a) not enforced)
+----
+0A000
 
 feature F501-01
 query

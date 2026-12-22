@@ -23,6 +23,22 @@ local function write(path, text)
 end
 
 describe("foreign keys", function()
+  it("keeps NOT ENFORCED, and writes it in a table's SQL", function()
+    local sql = "CREATE TABLE c (a INTEGER CHECK (a > 0) NOT ENFORCED REFERENCES p DEFERRABLE"
+      .. " NOT ENFORCED, b INTEGER, CHECK (b > 0) NOT ENFORCED, CHECK (a > b), FOREIGN KEY (b)"
+      .. " REFERENCES p NOT ENFORCED)"
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec(sql))
+    local _, def = db.dbs:find(nil, "c")
+    local text = require("flatql.catalog").create_sql(def)
+    assert.are.equal(4, select(2, text:gsub("NOT ENFORCED", "")))
+    assert(db:exec("DROP TABLE c"))
+    assert(db:exec(text))
+    local _, again = db.dbs:find(nil, "c")
+    assert.are.equal(text, require("flatql.catalog").create_sql(again))
+    db:close()
+  end)
+
   it("are kept in flatql.constraints and checked after the database is opened again", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir))

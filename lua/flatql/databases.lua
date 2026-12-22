@@ -768,6 +768,9 @@ function M.validate(self, sql)
     elseif row[5] == NULL or not pcall(parser.parse, "SELECT " .. tostring(row[5])) then
       fail("constraints", row, "the CHECK %s of %s does not parse", tostring(row[5]), row[2])
     end
+    if row[14] ~= nil and row[14] ~= NULL and type(row[14]) ~= "boolean" then
+      fail("constraints", row, "enforced of a constraint of %s is no boolean", row[2])
+    end
     local t = tables[row[1] .. "\0" .. lower(row[2])]
     local cid = row[6]
     if cid ~= nil and cid ~= NULL and (type(cid) ~= "number" or cid < 0 or cid >= #t.cids) then

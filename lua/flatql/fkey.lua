@@ -188,7 +188,9 @@ local function links(session, schema, def)
   end
   local child, parent = {}, {}
   for _, fk in ipairs(def.fkeys or {}) do
-    child[#child + 1] = link_of(session, schema, def, fk)
+    if fk.enforced then -- (NOT ENFORCED: it has no checks and no actions)
+      child[#child + 1] = link_of(session, schema, def, fk)
+    end
   end
   if not def.view and not def.system then
     local cat, sc = catalog_of(session.dbs, schema)
@@ -198,7 +200,7 @@ local function links(session, schema, def)
         local ok, _, cdef = pcall(session.dbs.find, session.dbs, schema, row[2])
         if ok and cdef and cdef.fkeys then
           for _, fk in ipairs(cdef.fkeys) do
-            if fk.row == row then
+            if fk.row == row and fk.enforced then
               local l
               if cdef == def then
                 for _, own in ipairs(child) do
@@ -747,13 +749,15 @@ function M.check_rows(session, schema, defs)
         end
       end
     end
-    if ls[1] then
+    if next(ls) then
       local _, _, st = session.dbs:find(schema, def.name)
       for pos, row in ipairs(st.rows) do
         for i = #fks, 1, -1 do
-          local l = ls[i]
+          local l = ls[i] -- none of a key NOT ENFORCED
           local bad
-          if l.missing then
+          if not l then
+            bad = false
+          elseif l.missing then
             bad = true
             for _, cid in ipairs(l.ccids) do
               bad = bad and row[cid] ~= NULL

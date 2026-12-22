@@ -339,6 +339,13 @@
 (alter-table t add_key u unique (a) deferrable-deferred)
 (alter-table t add_foreign_key f (a) references p)
 (alter-table t drop_constraint u cascade)
+-- CREATE TABLE t (a CHECK (a > 0) NOT ENFORCED REFERENCES p ENFORCED); ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES p NOT ENFORCED; ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED; ALTER TABLE t ALTER CONSTRAINT c ENFORCED
+(create-table t
+  (column a)
+  (check (> (col a) 0) [a > 0] not-enforced))
+(alter-table t add_foreign_key (a) references p not-enforced)
+(alter-table t alter_constraint c not-enforced)
+(alter-table t alter_constraint c enforced)
 -- ALTER FOREIGN TABLE t ADD COLUMN d TEXT OPTIONS (column_name 'D'); ALTER TABLE t OPTIONS (x 'y')
 (alter-table foreign t add_column d)
 (alter-table t options (options (add x 'y')))

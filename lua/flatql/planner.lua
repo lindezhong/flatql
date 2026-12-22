@@ -3098,14 +3098,17 @@ function M.checks(session, def, checks)
   end
   local list = checks or def.checks or {}
   local fns = {}
-  for i, c in ipairs(list) do
+  for _, c in ipairs(list) do
     local e = c.expr or require("flatql.parser").parse("SELECT " .. c.sql)[1].columns[1].expr
     check_allowed(e)
     local cx = M.context(session, { def = def, schema = def.schema }, function()
       return NULL
     end)
     cx.check = true
-    fns[i] = { f = compile(e, cx).f, name = c.name or c.sql, item = c }
+    local f = compile(e, cx).f
+    if c.enforced ~= false then -- (NOT ENFORCED: only its text is checked)
+      fns[#fns + 1] = { f = f, name = c.name or c.sql, item = c }
+    end
   end
   local fn = false ---@type (fun(row: table, soft: boolean?): string?, table?)|false
   if #fns > 0 then
