@@ -9,6 +9,11 @@
 -- up to MAX_DEPTH deep ("triggers nested too deep"); without PRAGMA recursive_triggers one
 -- already firing does not fire again (vdbe.c OP_Program's p5). M.run resets what a failed
 -- statement leaves of this state (M.reset).
+--
+-- Two forms (the parser's s.std): SQLite's, a BEGIN ... END body, and the standard's, a
+-- statement or BEGIN ATOMIC ... END. The standard's fire after SQLite's, the first made
+-- first, within themselves too; an AFTER one's rows are kept in the statement's frame
+-- (session.trig_rows, M.statement) and it fires for each when the statement has written all.
 local M = {}
 
 local E = require("flatql.error")
@@ -67,11 +72,59 @@ local function copy(node)
   return out
 end
 
+---What a trigger's statements call its rows: NEW's name and OLD's, lower-cased (REFERENCING's).
+---@param s table { refs }
+---@return string new, string old
+function M.row_names(s)
+  local names = { new = "new", old = "old" }
+  for _, r in ipairs(s.refs or {}) do
+    if not r.table then
+      names[r.which] = lower(r.name)
+    end
+  end
+  return names.new, names.old
+end
+
+---Refuse what the standard's form may not say (PostgreSQL's CreateTriggerFiringOn).
+---@param s table the create_trigger statement
+function M.check_form(s)
+  if s.timing == "instead" then
+    if s.each ~= "row" then
+      E.raise("ERROR", "INSTEAD OF triggers must be FOR EACH ROW")
+    elseif s.when then
+      E.raise("ERROR", "INSTEAD OF triggers cannot have WHEN conditions")
+    elseif s.columns then
+      E.raise("ERROR", "INSTEAD OF triggers cannot have column lists")
+    end
+  end
+  if s.each == "statement" then
+    E.raise("UNSUPPORTED", "FOR EACH STATEMENT (a trigger without FOR EACH ROW) is not supported")
+  end
+  local seen = {}
+  for _, r in ipairs(s.refs or {}) do
+    local what = r.which:upper() .. (r.table and " TABLE" or " ROW")
+    if r.table then
+      E.raise("UNSUPPORTED", "REFERENCING %s is not supported", what)
+    elseif s.event == "insert" and r.which == "old" then
+      E.raise("ERROR", "%s can only be specified for a DELETE or UPDATE trigger", what)
+    elseif s.event == "delete" and r.which == "new" then
+      E.raise("ERROR", "%s can only be specified for an INSERT or UPDATE trigger", what)
+    elseif seen[what] then
+      E.raise("ERROR", "%s cannot be specified multiple times", what)
+    end
+    seen[what] = true
+  end
+  local new_name, old_name = M.row_names(s)
+  if s.event == "update" and new_name == old_name then
+    E.raise("ERROR", "OLD ROW name and NEW ROW name cannot be the same")
+  end
+end
+
 -- A trigger's program on a table (def) found by schema: { key, name, timing, event,
 -- columns (lower-cased names, UPDATE OF's) or nil, when, body, def, has_new, has_old,
--- has_ignore }. db: the database the trigger is in as the session names it, or nil for a
--- TEMP one.
-local function program(row, def, db)
+-- new_name, old_name, refs, has_ignore, std, place (the order the standard's fire in) }.
+-- db: the database the trigger is in as the session names it, or nil for a TEMP one.
+local function program(row, def, db, place)
   local s = parse(row)
   local body, when = s.body, s.when
   if db then
@@ -90,7 +143,13 @@ local function program(row, def, db)
       cols[lower(c)] = true
     end
   end
+  local new_name, old_name = M.row_names(s)
   return {
+    std = s.std,
+    refs = s.refs,
+    place = place,
+    new_name = new_name,
+    old_name = old_name,
     key = row[1] .. "\0" .. lower(row[2]),
     name = row[2],
     timing = s.timing,
@@ -106,12 +165,22 @@ local function program(row, def, db)
   }
 end
 
--- The programs of a table (schema: the name it is found by), TEMP ones first, each
--- database's latest first (SQLite puts a new trigger at the head of the table's list).
+---Whether a program of the standard's form fires before another: TEMP ones (their places
+---are negative) first, then the first made.
+---@param a table
+---@param b table
+---@return boolean
+function M.earlier(a, b)
+  return a.place < b.place
+end
+
+-- The programs of a table (schema: the name it is found by): SQLite's form, TEMP ones
+-- first, each database's latest first (SQLite puts a new trigger at the head of the table's
+-- list); then the standard's, TEMP ones first, in the order made.
 local function collect(session, schema, def)
   local dbs = session.dbs
   local lname = lower(def.name)
-  local out = {}
+  local out, std = {}, {}
   local tdef = def
   if def.view then
     tdef = planner.view_def(session, schema, def) -- NEW and OLD are rows of its query
@@ -123,7 +192,8 @@ local function collect(session, schema, def)
       if row[1] == sc and row[3] == "trigger" then
         local s = parse(row)
         if check(s) then
-          out[#out + 1] = program(row, tdef, db)
+          local list = s.std and std or out
+          list[#list + 1] = program(row, tdef, db, db and k or k - #rows - 1)
         end
       end
     end
@@ -142,6 +212,10 @@ local function collect(session, schema, def)
     scan(unit.catalog, sc, schema, function(s)
       return lower(s.table) == lname
     end)
+  end
+  table.sort(std, M.earlier)
+  for _, tr in ipairs(std) do
+    out[#out + 1] = tr
   end
   return out[1] and out or false
 end
@@ -175,6 +249,8 @@ local function checked(session, tr)
   if not tr.checked then
     require("flatql.alter").check_trigger(session, tr.def, {
       event = tr.event,
+      refs = tr.refs,
+      std = tr.std,
       when = tr.when and copy(tr.when),
       body = copy(tr.body),
     })
@@ -296,9 +372,48 @@ local function at_depth(depth, f, ...)
   return finish(coroutine.resume(co, ...))
 end
 
----Fire the triggers of a list for a row: new (INSERT, UPDATE), old (UPDATE, DELETE).
+-- Run a program for a row, a level deeper. Whether it raised IGNORE.
+local function run(session, tr, new, old, alg, unset)
+  local depth = session.trig_depth or 0
+  if depth >= M.MAX_DEPTH then
+    E.raise("ERROR", "triggers nested too deep") -- vdbe.c:7831
+  end
+  local active = session.trig_active
+  local key = tr.key
+  local trigger, frame, runs, ctes, rows =
+    session.trigger, session.trig_frame, session.runs, session.ctes, session.trig_rows
+  -- (nor a procedure's parameters: routine.lua)
+  local scope = session.routine_body
+  session.routine_body = nil
+  -- changes() and last_insert_rowid() as the firing found them, once it ends (vdbe.c
+  -- OP_Program, sqlite3VdbeFrameRestore).
+  local nch, last = session.n_changes, session.last_rowid
+  session.trigger, session.trig_frame = tr, { new = new, old = old, unset = unset }
+  session.ctes, session.trig_depth = nil, depth + 1
+  active[key] = (active[key] or 0) + 1
+  local ok, err = true, nil
+  if tr.has_ignore then
+    ok, err = at_depth(depth, pcall, body, session, tr, alg)
+  else
+    at_depth(depth, body, session, tr, alg)
+  end
+  local n = active[key] - 1
+  active[key] = n > 0 and n or nil
+  session.trigger, session.trig_frame, session.runs, session.ctes = trigger, frame, runs, ctes
+  session.trig_rows, session.routine_body = rows, scope
+  session.trig_depth = depth
+  session.n_changes, session.last_rowid = nch, last
+  if not ok and err ~= M.IGNORE then
+    error(err, 0)
+  end
+  return not ok
+end
+
+---Fire the triggers of a list for a row: new (INSERT, UPDATE), old (UPDATE, DELETE); an
+---AFTER one of the standard's form when the statement ends (M.statement).
 ---unset: a BEFORE INSERT's row without its INTEGER PRIMARY KEY yet. alg: the firing
----statement's conflict algorithm. Whether one raised IGNORE.
+---statement's conflict algorithm (SQLite's triggers' statements take it). Whether one
+---raised IGNORE.
 ---@param session table
 ---@param list table[]
 ---@param new table?
@@ -312,54 +427,89 @@ function M.fire(session, list, new, old, alg, unset)
     active = {}
     session.trig_active = active
   end
-  -- A program sees every row deleted so far gone (databases.mark_dead); its own DELETEs
-  -- settle when each of its statements ends.
+  local pending, settled = session.pending, false
+  local ignored = false
+  for _, tr in ipairs(list) do
+    if tr.std and tr.timing == "after" then
+      local rows = session.trig_rows
+      local events = rows[tr]
+      if not events then
+        events = {}
+        rows[tr], rows[#rows + 1] = events, tr
+      end
+      events[#events + 1] = { new, old }
+    elseif tr.std or session.recursive_triggers or not active[tr.key] then
+      -- A program sees every row deleted so far gone (databases.mark_dead); its own DELETEs
+      -- settle when each of its statements ends.
+      if pending and not settled then
+        databases.settle_all(session, pending)
+        session.pending, settled = nil, true
+      end
+      if run(session, tr, new, old, not tr.std and alg or nil, unset) then
+        ignored = true
+        break
+      end
+    end
+  end
+  session.pending = pending
+  return ignored
+end
+
+-- Fire the AFTER triggers of a statement's frame: each for all its rows, in the order they
+-- wrote, before the next (the first made first: "the actions of new triggers run on a
+-- database that reflects the activation of all old ones", Db2's reading of the standard).
+local function fire_rows(session, frame)
+  frame.finishing = true
+  local list = {}
+  for k, tr in ipairs(frame) do
+    list[k] = tr
+  end
+  table.sort(list, M.earlier)
   local pending = session.pending
   if pending then
     databases.settle_all(session, pending)
     session.pending = nil
   end
+  session.trig_active = session.trig_active or {}
   for _, tr in ipairs(list) do
-    local key = tr.key
-    if not (active[key] and not session.recursive_triggers) then
-      local depth = session.trig_depth or 0
-      if depth >= M.MAX_DEPTH then
-        E.raise("ERROR", "triggers nested too deep") -- vdbe.c:7831
-      end
-      local trigger, frame, runs, ctes =
-        session.trigger, session.trig_frame, session.runs, session.ctes
-      -- (nor a procedure's parameters: routine.lua)
-      local scope = session.routine_body
-      session.routine_body = nil
-      -- changes() and last_insert_rowid() as the firing found them, once it ends (vdbe.c
-      -- OP_Program, sqlite3VdbeFrameRestore).
-      local nch, last = session.n_changes, session.last_rowid
-      session.trigger, session.trig_frame = tr, { new = new, old = old, unset = unset }
-      session.ctes, session.trig_depth = nil, depth + 1
-      active[key] = (active[key] or 0) + 1
-      local ok, err = true, nil
-      if tr.has_ignore then
-        ok, err = at_depth(depth, pcall, body, session, tr, alg)
-      else
-        at_depth(depth, body, session, tr, alg)
-      end
-      local n = active[key] - 1
-      active[key] = n > 0 and n or nil
-      session.trigger, session.trig_frame, session.runs, session.ctes = trigger, frame, runs, ctes
-      session.routine_body = scope
-      session.trig_depth = depth
-      session.n_changes, session.last_rowid = nch, last
-      if not ok then
-        session.pending = pending
-        if err == M.IGNORE then
-          return true
-        end
-        error(err, 0)
-      end
+    for _, e in ipairs(frame[tr]) do
+      run(session, tr, e[1], e[2])
     end
   end
   session.pending = pending
-  return false
+end
+
+---Run a statement that writes rows, f(...), with a frame of its own, then the standard's
+---AFTER triggers its rows fired (its foreign keys' actions' rows among them).
+---@param session table
+---@param f function
+---@return table f's result
+function M.statement(session, f, ...)
+  local up = session.trig_rows
+  local frame = { up = up }
+  session.trig_rows = frame
+  local res = f(...)
+  if frame[1] then
+    fire_rows(session, frame)
+  end
+  session.trig_rows = up
+  return res
+end
+
+---A statement failed under FAIL, which keeps the rows it wrote: fire what they had still to
+---(M.run; the innermost statement's first).
+---@param session table
+function M.finish_failed(session)
+  local frame = session.trig_rows
+  M.reset(session)
+  while frame do
+    if frame[1] and not frame.finishing then
+      session.trig_rows = frame
+      fire_rows(session, frame)
+    end
+    frame = frame.up
+  end
+  session.trig_rows = nil
 end
 
 ---Run f(...) a level deeper, as a trigger's program runs (a foreign key's action: fkey.lua;
@@ -388,7 +538,7 @@ function M.reset(session)
     session.trig_depth, session.trig_active = nil, nil
     session.trigger, session.trig_frame = nil, nil
   end
-  session.moved = nil
+  session.moved, session.trig_rows = nil, nil
 end
 
 ---The row a row of the table now is: the one an UPDATE in a trigger made of it, or nil when

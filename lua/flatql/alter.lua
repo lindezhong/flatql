@@ -139,6 +139,22 @@ local function plan_step(session, st)
   if st.kind == "select" then
     planner.select(session, st, null_param)
     return
+  elseif st.ctes then -- (the standard's form: a WITH before a write)
+    planner.with_ctes(
+      session,
+      st.ctes,
+      nil,
+      plan_step,
+      session,
+      setmetatable({ ctes = false }, { __index = st })
+    )
+    return
+  elseif st.kind == "call" then
+    local cx = planner.context(session, nil, null_param)
+    for _, e in pairs(st.args) do
+      planner.compile(e, cx)
+    end
+    return
   end
   local tschema, tdef = session.dbs:find(st.schema, st.table)
   if tdef.view then
@@ -175,7 +191,9 @@ local function plan_step(session, st)
       local cx = planner.context(session, nil, null_param)
       for _, row in ipairs(st.rows or {}) do
         for _, e in ipairs(row) do
-          planner.compile(e, cx)
+          if e.kind ~= "default" then
+            planner.compile(e, cx)
+          end
         end
       end
     end
@@ -208,6 +226,27 @@ local function plan_step(session, st)
       if c.where then
         planner.compile(c.where, cx)
       end
+    end
+    return
+  end
+  if st.kind == "merge" then
+    -- Each clause's condition and values, read from the target joined with the source.
+    local src = st.source
+    local source = { schema = src.schema, name = src.name, ntok = src.ntok, stok = src.stok }
+    source.select, source.args, source.columns = src.select, src.args, src.columns
+    source.alias, source.join, source.on = src.alias, "inner", st.on
+    for _, c in ipairs(st.clauses) do
+      local cols = { { expr = c.cond or { kind = "literal", value = 1 } } }
+      for _, a in ipairs(c.set or {}) do
+        cols[#cols + 1] = a.expr.kind ~= "default" and { expr = a.expr } or nil
+      end
+      for _, e in ipairs(c.values or {}) do
+        cols[#cols + 1] = e.kind ~= "default" and { expr = e } or nil
+      end
+      local q = { kind = "select", columns = cols, from = { target, source } }
+      planner.select(session, q, null_param)
+      set_names(c.set)
+      names(c.columns or {}, c.column_toks or {})
     end
     return
   end
@@ -259,13 +298,22 @@ local function plan_trigger(session, x, s)
 end
 
 ---Plan a trigger's WHEN and statements as they would run on a table (def; a view's, its
----query's), for their errors (and ALTER TABLE's renaming hooks): s { event, when, body }.
+---query's), for their errors (and ALTER TABLE's renaming hooks): s { event, when, body,
+---refs, std }.
 ---@param session table
 ---@param def table
 ---@param s table
 function M.check_trigger(session, def, s)
   local saved, ctes = session.trigger, session.ctes
-  session.trigger = { def = def, has_new = s.event ~= "delete", has_old = s.event ~= "insert" }
+  local new_name, old_name = require("flatql.trigger").row_names(s)
+  session.trigger = {
+    def = def,
+    has_new = s.event ~= "delete",
+    has_old = s.event ~= "insert",
+    new_name = new_name,
+    old_name = old_name,
+    std = s.std,
+  }
   session.ctes = nil -- the statement's WITH is not the trigger's
   local ok, err = pcall(function()
     if s.when then

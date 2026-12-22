@@ -438,13 +438,18 @@ local function window_alias(e, aliases)
   end
 end
 
--- NEW.x and OLD.x in a trigger (resolve.c lookupName, pParse->pTriggerTab): the row the
--- trigger fires for, session.trig_frame's, read when evaluated. NEW in an INSERT or UPDATE
--- trigger, OLD in an UPDATE or DELETE one; a BEFORE INSERT's NEW of an INTEGER PRIMARY KEY
--- not given yet is -1, as SQLite's rowid there.
+-- NEW.x and OLD.x in a trigger (resolve.c lookupName, pParse->pTriggerTab), or the names
+-- REFERENCING gives them: the row the trigger fires for, session.trig_frame's, read when
+-- evaluated. NEW in an INSERT or UPDATE trigger, OLD in an UPDATE or DELETE one; a BEFORE
+-- INSERT's NEW of an INTEGER PRIMARY KEY not given yet is -1, as SQLite's rowid there (NULL
+-- in the standard's form).
 local function trigger_column(e, tg, cx)
   local which = lower(e.table)
-  if not ((which == "new" and tg.has_new) or (which == "old" and tg.has_old)) then
+  if which == tg.new_name and tg.has_new then
+    which = "new"
+  elseif which == tg.old_name and tg.has_old then
+    which = "old"
+  else
     return nil
   end
   local def = tg.def
@@ -458,7 +463,7 @@ local function trigger_column(e, tg, cx)
     rn.column(e, { def = def, trigger = true }, cid)
   end
   local col = def.columns[cid]
-  local rowid = def.rowid == cid and which == "new"
+  local rowid = def.rowid == cid and which == "new" and not tg.std
   local xt = col.xtype and not col.xtype.missing and col.xtype or nil
   return {
     f = function()
@@ -3789,7 +3794,8 @@ end
 -- reads its own database's tables), but for the names of the CTEs in force there (ctes,
 -- lower-cased). Walks the whole tree: FROM, subqueries, IN table, WITH.
 local function fix_schema(node, db, seen, ctes)
-  if node.kind == "insert" or node.kind == "update" or node.kind == "delete" then
+  local kind = node.kind
+  if kind == "insert" or kind == "update" or kind == "delete" or kind == "merge" then
     node.schema = node.schema or db -- a trigger's statement's table
   elseif node.kind == "call" then
     node.home = node.home or db -- a routine of its database's (routine.lua find)
@@ -3816,6 +3822,10 @@ local function fix_schema(node, db, seen, ctes)
         f.schema = db
       end
     end
+  end
+  local src = kind == "merge" and node.source
+  if src and src.name and not src.schema and not ctes[lower(src.name)] then
+    src.schema = db
   end
   if node.kind == "inlist" and node.table and not node.table.schema then
     if not ctes[lower(node.table.name)] then

@@ -1882,9 +1882,15 @@ local function writing(f)
     return f(session, s, param)
   end
 end
-local run_insert = writing(insert_statement)
-local run_update = writing(update_statement)
-local run_delete = writing(delete_statement)
+local function framed(f) -- with its frame of rows for the standard's AFTER triggers
+  return function(session, s, param)
+    return trigger.statement(session, f, session, s, param)
+  end
+end
+local run_insert = writing(framed(insert_statement))
+local run_update = writing(framed(update_statement))
+local run_delete = writing(framed(delete_statement))
+local run_merge
 
 local run_create_index, run_drop_index, run_reindex, system_target
 
@@ -2264,6 +2270,13 @@ function merge_statement(session, s, param, explain)
   end
   return result(w.n, ret, out)
 end
+
+run_merge = framed(function(session, s, param)
+  if s.ctes then
+    return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)
+  end
+  return merge_statement(session, s, param)
+end)
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
 -- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
@@ -2752,6 +2765,9 @@ local function check_view_tables(session, node, schema, name, seen, what)
       check(f.schema)
     end
   end
+  if node.kind == "merge" then
+    check(node.source.schema)
+  end
   if node.kind == "inlist" and node.table then
     check(node.table.schema)
   end
@@ -3018,6 +3034,9 @@ local function run_create_trigger(session, s)
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
+  if s.std then
+    trigger.check_form(s)
+  end
   local d, sc = dbs:unit_of(schema)
   if d.catalog:find_trigger(sc, s.name) then
     if s.if_not_exists then
@@ -3027,7 +3046,9 @@ local function run_create_trigger(session, s)
   end
   if schema ~= "temp" then
     for _, st in ipairs(s.body) do
-      if st.kind ~= "select" and st.schema then
+      if s.std and st.schema and session.dbs:database(st.schema) ~= schema then
+        E.raise("ERROR", "trigger %s cannot reference objects in database %s", s.name, st.schema)
+      elseif not s.std and st.kind ~= "select" and st.schema then
         E.raise(
           "ERROR",
           "qualified table names are not allowed on INSERT, UPDATE, and DELETE statements "
@@ -3117,7 +3138,7 @@ local function run_drop_table(session, s)
         for i, r in ipairs(st.rows) do
           rows[i] = r
         end
-        delete_rows(session, def, st, rows, nil, nil, nil, nil, fk)
+        trigger.statement(session, delete_rows, session, def, st, rows, nil, nil, nil, nil, fk)
       end
       drop_triggers_of(session, schema, def) -- while TEMP ones still find it
       local undo_rows = dbs:drop_store(schema, def.name)
@@ -4505,6 +4526,21 @@ trigger.exec = function(session, st)
   local k = st.kind
   if k == "select" then
     planner.select(session, st, no_param).run()
+  elseif k == "merge" then
+    counted(session, run_merge(session, st, no_param).changes)
+  elseif k == "call" then
+    require("flatql.routine").run(session, st, no_param, function(x)
+      -- The procedure sees none of the trigger's NEW and OLD.
+      local tr = session.trigger
+      session.trigger = nil
+      local res = dispatch(session, x, no_param, nil, false)
+      session.trigger = tr
+      return res
+    end)
+  elseif st.ctes then -- the standard's form: a WITH before a write
+    local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
+    local res = planner.with_ctes(session, st.ctes, nil, fn, session, st, no_param)
+    counted(session, res.changes)
   elseif k == "insert" then
     counted(session, run_insert(session, st, no_param).changes)
   elseif k == "update" then
@@ -4588,10 +4624,7 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "comment" then
     return result(require("flatql.comment").run(session, s))
   elseif k == "merge" then
-    if s.ctes then
-      return planner.with_ctes(session, s.ctes, nil, merge_statement, session, s, param)
-    end
-    return merge_statement(session, s, param)
+    return run_merge(session, s, param)
   elseif k == "insert" or k == "update" or k == "delete" then
     local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
     local function go()
@@ -4717,7 +4750,7 @@ function M.run(session, s, param, cache)
   if session.flagging then
     require("flatql.flagging").statement(session, s)
   end
-  if session.trig_depth or session.moved then
+  if session.trig_depth or session.moved or session.trig_rows then
     trigger.reset(session) -- what a statement that failed in a trigger left
   end
   if session.pinned then
@@ -4765,7 +4798,13 @@ function M.run(session, s, param, cache)
     -- Violations of immediate foreign keys left by the statement (vdbe.c OP_FkCheck),
     -- what FAIL keeps too (vdbeaux.c sqlite3VdbeHalt); outside a transaction, of deferred
     -- ones too.
-    local fok, ferr = pcall(fkey.check, session, true, autocommit)
+    local fok, ferr = true, nil
+    if session.trig_rows then
+      fok, ferr = pcall(trigger.finish_failed, session)
+    end
+    if fok then
+      fok, ferr = pcall(fkey.check, session, true, autocommit)
+    end
     if fok then
       fok, ferr = pcall(check_deferrable, session, autocommit)
     end

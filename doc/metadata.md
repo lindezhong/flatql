@@ -72,7 +72,9 @@ extension or an index is of an extension's index type (`the type of index at is 
 ordered, not trigram`). A database of 0.4.0 opens in 0.5.0 as it is. `columns.generated`
 and `generated_kind` came in 0.6.0 the same way: 0.5.1 refuses a database with a
 generated column. A trigger is a row of `tables` of type `trigger` (0.6.0): 0.5.1 refuses a
-database that has one (`the type of tr is trigger: table or view`). A foreign key's columns
+database that has one (`the type of tr is trigger: table or view`). One of the
+[standard's form](sql.md#the-standards-triggers) came in 0.13.0: an older flatql refuses a
+database with it (`the trigger tr is not CREATE TRIGGER ... END`). A foreign key's columns
 of `constraints` came in 0.6.0 too: 0.5.1 refuses a database with one (`the data has a
 column "columns" the table constraints does not declare`), and the `foreign_keys` setting
 (`unknown setting foreign_keys`); dropped again, they no longer keep 0.5.1 out. A database
@@ -326,10 +328,10 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
 | `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's (a name has one routine) |
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
-| `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (`BEGIN ... END`), `action_timing` and `action_order`, its place among those of the same table, event and time, as they fire (the latest made first); the columns of `UPDATE OF` |
+| `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (its body), `action_timing`, `action_reference_old_row` and `_new_row` (`REFERENCING`'s names) and `action_order`, its place among those of the same table, event and time, as they fire (SQLite's form first, the latest made first; then the standard's, the first made first); the columns of `UPDATE OF` |
 | `user_defined_types` | empty: flatql has none |
 | `view_table_usage`, `view_column_usage`, `view_routine_usage` | the tables and views a view's query names, their columns it uses, the functions it calls; not what the views it reads use |
-| `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body (not of its `MERGE`s), its names looked up in its own database |
+| `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body, its names looked up in its own database |
 | `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s call |
 | `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |

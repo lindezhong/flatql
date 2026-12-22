@@ -38,6 +38,10 @@ DROP MATERIALIZED VIEW [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER]
   INSERT | DELETE | UPDATE [OF columns] ON table [FOR EACH ROW] [WHEN expr]
   BEGIN statement; ... END
+CREATE [TEMP] TRIGGER [IF NOT EXISTS] [db.]name [BEFORE | AFTER | INSTEAD OF]
+  INSERT | DELETE | UPDATE [OF columns] ON table
+  [REFERENCING OLD | NEW [ROW] [AS] name ...] FOR EACH ROW [WHEN expr]
+  statement | BEGIN ATOMIC statement; ... END
 DROP TRIGGER [IF EXISTS] [db.]name
 
 CREATE [UNIQUE] INDEX [IF NOT EXISTS] [db.]name ON table [USING ordered | hash]
@@ -1030,6 +1034,9 @@ table writes: `BEFORE` the write or `AFTER` it, when its `WHEN` holds. `NEW.colu
 the row written (`INSERT`, `UPDATE`), `OLD.column` the row as it was (`UPDATE`,
 `DELETE`). `UPDATE OF a, b` fires only for an `UPDATE` that sets `a` or `b`.
 
+A trigger has one of two forms, told by its body: `BEGIN ... END` is SQLite's, described
+first; a single statement or `BEGIN ATOMIC ... END` is [the standard's](#the-standards-triggers).
+
 ```sql
 CREATE TRIGGER keep_history AFTER UPDATE OF balance ON accounts
 WHEN new.balance <> old.balance
@@ -1051,10 +1058,10 @@ END;
   under that algorithm ([Conflicts](#conflicts-and-upsert)). `RAISE` elsewhere is an
   error.
 - Triggers of a table fire in the order SQLite's do: `TEMP` ones first, then the latest
-  made first. A `BEFORE INSERT` sees `NEW` of an `INTEGER PRIMARY KEY` not given as -1; a
-  `BEFORE UPDATE` that changes its row has the statement's update keep its changes to
-  the columns the statement does not set; a row a trigger deleted is not updated or
-  deleted again.
+  made first (then the standard's form). A `BEFORE INSERT` sees `NEW` of an `INTEGER
+  PRIMARY KEY` not given as -1; a `BEFORE UPDATE` that changes its row has the statement's
+  update keep its changes to the columns the statement does not set; a row a trigger
+  deleted is not updated or deleted again.
 - A statement's `OR` algorithm (`INSERT OR REPLACE`) is its triggers' statements' too.
   An upsert's `DO UPDATE` fires `UPDATE` triggers. The rows `REPLACE` deletes fire
   `DELETE` triggers only with `PRAGMA recursive_triggers = on`; the row is then checked
@@ -1082,6 +1089,41 @@ BEGIN
   UPDATE items SET cents = round(new.price * 100) WHERE id = old.id;
 END;
 ```
+
+#### The standard's triggers
+
+```sql
+CREATE TRIGGER keep_changes AFTER UPDATE OF balance ON accounts
+REFERENCING OLD ROW AS o NEW ROW AS n
+FOR EACH ROW WHEN (n.balance <> o.balance)
+INSERT INTO history VALUES (n.id, n.balance - o.balance);
+```
+
+A trigger whose body is one statement, or `BEGIN ATOMIC statement; ... END` (ISO/IEC
+9075-2, features T213 to T216 and T218). What differs from SQLite's form:
+
+- They fire in the order they were made, the first first (PostgreSQL's fire in the order
+  of their names), `TEMP` ones before the others. Where a table has triggers of both forms,
+  SQLite's fire first.
+- An `AFTER` one fires when the statement has written all its rows (what a foreign key's
+  action wrote among them): one trigger for each of its rows, then the next trigger. It
+  sees the table as the statement left it, and as the triggers before it did. `BEFORE` and
+  `INSTEAD OF` ones fire row by row, as SQLite's.
+- `REFERENCING` names the rows; `OLD` and `NEW` are the names it does not change (the
+  standard has none without it). `OLD` is not for `INSERT`, nor `NEW` for `DELETE`. A table
+  of the body's statement with the same name or alias hides them.
+- The body has `SELECT` (its rows are not kept), `INSERT`, `UPDATE`, `DELETE`, `MERGE` and
+  `CALL`, with a `WITH` before them if need be, as a [procedure's](#functions); no
+  `RETURNING`, and no `ORDER BY` or `LIMIT` of an `UPDATE` or a `DELETE`. Its tables are its
+  own database's. `RAISE` works as in SQLite's; an `AFTER` trigger's `RAISE(IGNORE)` only
+  ends that trigger for that row.
+- One fires within itself, whatever `PRAGMA recursive_triggers` says, up to 1000 deep.
+- The firing statement's `OR` algorithm is not its statements'. A statement that fails under
+  `FAIL` keeps the rows before the failure, and they fire their `AFTER` triggers.
+- A `BEFORE INSERT` sees `NEW` of an `INTEGER PRIMARY KEY` not given as `NULL`.
+- An `INSTEAD OF` one takes neither `WHEN` nor `UPDATE OF`, as in PostgreSQL.
+- `FOR EACH STATEMENT`, which the standard has a trigger be without `FOR EACH ROW`, and the
+  transition tables (`REFERENCING NEW TABLE`) are not supported yet.
 
 ## Expressions
 

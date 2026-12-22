@@ -508,7 +508,7 @@ function M.run(session, s, param, exec)
     local row = row_in(d, sc, s.name)
     r = row and { schema = schema, d = d, sc = sc, row = row }
   else
-    r = M.find(session, s.name)
+    r = M.find(session, s.name, s.home) -- (home: the database of the trigger with the CALL)
   end
   if not r then
     E.raise("ERROR", "procedure %s does not exist", s.name)

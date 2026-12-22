@@ -505,6 +505,178 @@ insert into c values (2)
 ----
 23503
 
+feature T213
+# PostgreSQL's triggers only call a function (EXECUTE FUNCTION): those of T213 to T218 are
+# checked against the same ones written so
+skipif postgresql
+statement ok
+create table t (id int primary key, cents int)
+
+skipif postgresql
+statement ok
+create view w as select id, cents / 100 as price from t
+
+skipif postgresql
+statement ok
+create trigger wi instead of insert on w for each row insert into t values (new.id, new.price * 100)
+
+skipif postgresql
+statement ok
+create trigger wu instead of update on w referencing old row as o new row as n for each row begin atomic update t set cents = n.price * 100 where id = o.id; end
+
+skipif postgresql
+statement ok
+create trigger wd instead of delete on w referencing old as o for each row delete from t where id = o.id
+
+skipif postgresql
+statement ok
+insert into w values (1, 5), (2, 7)
+
+skipif postgresql
+statement ok
+update w set price = 9 where id = 2
+
+skipif postgresql
+statement ok
+delete from w where id = 1
+
+skipif postgresql
+query
+select id, cents from t
+----
+2,900
+
+# INSTEAD OF: a row trigger, without WHEN
+skipif postgresql
+statement error
+create trigger wx instead of insert on w for each row when (new.id > 1) insert into t values (1, 1)
+----
+
+feature T214
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger b before insert on t referencing new row as r for each row insert into log(msg) values ('insert ' || r.id || ', rows ' || (select count(*) from t))
+
+skipif postgresql
+statement ok
+insert into t values (1, 10), (2, 20)
+
+skipif postgresql
+statement ok
+create trigger u before update of v on t referencing old as o new as n for each row insert into log(msg) values (o.v || ' to ' || n.v)
+
+skipif postgresql
+statement ok
+update t set v = v + 1
+
+skipif postgresql
+statement ok
+update t set id = 5 where id = 2
+
+skipif postgresql
+statement ok
+create trigger d before delete on t referencing old as o for each row insert into log(msg) values ('delete ' || o.id)
+
+skipif postgresql
+statement ok
+delete from t where id = 5
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'insert 1, rows 0'
+'insert 2, rows 1'
+'10 to 11'
+'20 to 21'
+'delete 5'
+
+feature T215
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger a after insert on t referencing new row as r for each row insert into log(msg) values ('insert ' || r.id || ', rows ' || (select count(*) from t))
+
+skipif postgresql
+statement ok
+insert into t values (1, 10), (2, 20)
+
+skipif postgresql
+statement ok
+create trigger u after update on t referencing old as o new as n for each row begin atomic insert into log(msg) values (o.v || ' to ' || n.v); insert into log(msg) values ('sum ' || (select sum(v) from t)); end
+
+skipif postgresql
+statement ok
+update t set v = v + 1
+
+skipif postgresql
+statement ok
+create trigger d after delete on t referencing old as o for each row insert into log(msg) values ('delete ' || o.id)
+
+skipif postgresql
+statement ok
+delete from t
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'insert 1, rows 2'
+'insert 2, rows 2'
+'10 to 11'
+'sum 32'
+'20 to 21'
+'sum 32'
+'delete 1'
+'delete 2'
+
+feature T216
+skipif postgresql
+statement ok
+create table t (id int primary key, v int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger a after insert on t referencing new row as r for each row when (r.v > 10) insert into log(msg) values ('big ' || r.id)
+
+skipif postgresql
+statement ok
+create trigger b before update on t referencing old as o new as n for each row when (n.v < o.v and exists (select 1 from t where id = 1)) insert into log(msg) values ('less ' || n.id)
+
+skipif postgresql
+statement ok
+insert into t values (1, 10), (2, 20), (3, null)
+
+skipif postgresql
+statement ok
+update t set v = 15
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'big 2'
+'less 2'
+
 feature T217
 statement ok
 create table t (a integer primary key, b integer)
@@ -538,6 +710,55 @@ select a from t
 xfail flatql
 statement ok
 set role none
+
+feature T218
+# PostgreSQL fires them in the order of their names
+skipif postgresql
+statement ok
+create table t (id int)
+
+skipif postgresql
+statement ok
+create table log (n int generated always as identity, msg varchar(50))
+
+skipif postgresql
+statement ok
+create trigger c after insert on t referencing new as r for each row insert into log(msg) values ('first ' || r.id)
+
+skipif postgresql
+statement ok
+create trigger a after insert on t referencing new as r for each row insert into log(msg) values ('second ' || r.id)
+
+skipif postgresql
+statement ok
+create trigger b after insert on t referencing new as r for each row insert into log(msg) values ('third ' || r.id)
+
+skipif postgresql
+statement ok
+create trigger z before insert on t for each row insert into log(msg) values ('before, first')
+
+skipif postgresql
+statement ok
+create trigger y before insert on t for each row insert into log(msg) values ('before, second')
+
+skipif postgresql
+statement ok
+insert into t values (1), (2)
+
+skipif postgresql
+query
+select msg from log order by n
+----
+'before, first'
+'before, second'
+'before, first'
+'before, second'
+'first 1'
+'first 2'
+'second 1'
+'second 2'
+'third 1'
+'third 2'
 
 feature T231
 statement ok

@@ -145,6 +145,7 @@ unless the [Status](#status) table says so.
 | `INFORMATION_SCHEMA`'s `ROUTINES`, `PARAMETERS`, `SEQUENCES`, `TRIGGERS`, `TRIGGERED_UPDATE_COLUMNS`, `USER_DEFINED_TYPES` (T321-06, -07, S011-01): from the `CREATE` texts, the parser giving a body's and a `WHEN`'s text (`body_sql`, `when_sql`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s usage and privilege views (F341, F231), `ENABLED_ROLES`: what a view's query or a routine's body names is noted as it is planned, by ALTER TABLE ... RENAME's hooks (`session.renaming`; infoschema.lua `uses`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s `SQL_FEATURES`, `SQL_SIZING` (F501): sqlfeatures.lua, written from features.tsv by `scripts/sqlfeatures.lua` when run by hand; standard_spec fails when they differ | 0.13.0 | done |
+| The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
 
 ## Overview
 
@@ -465,6 +466,15 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   coroutine (a new Lua stack: LuaJIT's holds some 700), so 1000 levels nest on every
   interpreter. ALTER TABLE plans triggers as they would fire (`alter.plan_trigger`) to
   rename in them and to check them after a change.
+  The standard's form (`s.std`, from a body that is not a bare `BEGIN ... END`) comes last
+  in `trigger.of`'s list, by `place` (`trigger.earlier`). The write paths fire both alike:
+  `trigger.fire` runs SQLite's and the `BEFORE` ones at once, but notes an `AFTER` one's
+  rows in the statement's frame, `session.trig_rows`. `run_insert`, `run_update`,
+  `run_delete` and `run_merge` each run in a frame of their own (`trigger.statement`), so
+  a foreign key's action adds to the frame of the statement that caused it, and a
+  trigger's statement has its own; when the statement has written all, the frame's
+  triggers run in order. A statement failing under FAIL leaves its frames to
+  `trigger.finish_failed` (`M.run`).
 - Foreign keys (`fkey.lua`, fkey.c) are rows of `flatql.constraints` (type `f`), on the
   child's definition as `def.fkeys`. `fkey.plan` gives a statement the links it owes,
   resolved once per definition while `Dbs:generation` stays (the parent's unique index,

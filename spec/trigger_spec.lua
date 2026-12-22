@@ -41,6 +41,34 @@ describe("triggers", function()
     helpers.rmdir(dir)
   end)
 
+  it("of the standard's form keep their order after the database is opened again", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[CREATE TABLE t (a INTEGER); CREATE TABLE log (x TEXT);
+      CREATE TRIGGER z AFTER INSERT ON t REFERENCING NEW AS n FOR EACH ROW
+        INSERT INTO log VALUES ('z' || n.a);
+      CREATE TRIGGER a AFTER INSERT ON t FOR EACH ROW BEGIN ATOMIC
+        INSERT INTO log VALUES ('a' || new.a); END;
+      CREATE TRIGGER m AFTER INSERT ON t FOR EACH ROW INSERT INTO log VALUES ('m' || new.a)]]))
+    db:close()
+    db = assert(flatql.open(dir))
+    assert(db:exec("INSERT INTO t VALUES (1), (2)"))
+    assert.are.equal("z1|z2|a1|a2|m1|m2", all(db, "SELECT x FROM log"))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("of the standard's form fire for a table dropped while it is there", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec([[CREATE TABLE log (x INTEGER);
+      CREATE TABLE t (id INTEGER PRIMARY KEY, up INT REFERENCES t ON DELETE CASCADE);
+      CREATE TRIGGER tr AFTER DELETE ON t FOR EACH ROW
+        INSERT INTO log SELECT old.id * 10 + count(*) FROM t;
+      INSERT INTO t VALUES (1, NULL), (2, 1), (3, 2); DROP TABLE t]]))
+    assert.are.equal("30|20", all(db, "SELECT x FROM log"))
+    db:close()
+  end)
+
   it("leave nothing of a statement that failed in one", function()
     local db = assert(flatql.open(":memory:"))
     assert(db:exec("CREATE TABLE t (a); CREATE TABLE log (x)"))

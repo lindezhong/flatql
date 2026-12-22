@@ -55,6 +55,7 @@ SQLite lacks) over text files.
 | `cache_size`: a bound on the memory tables take, the least recently used let go | 3c |
 | Generated columns (`AS (expr) [STORED]`), `CREATE TABLE ... AS SELECT`, `SET (a, b) = (...)` | 0.6.0 |
 | Triggers (`BEFORE` / `AFTER`, `INSTEAD OF` on views, `WHEN`, `RAISE`) | 0.6.0 |
+| The standard's triggers (`REFERENCING`, a single statement or `BEGIN ATOMIC`, fired in the order made) | 0.13.0 |
 | Foreign keys (`ON DELETE` / `ON UPDATE` actions, deferred; checked by default) | 0.6.0 |
 | Table-valued functions (`json_each`, `json_tree`, `generate_series`, extensions') | 0.6.0 |
 | The standard's syntax SQLite lacks, with PostgreSQL's meaning: `OFFSET ... ROWS`, `FETCH FIRST ... ONLY \| WITH TIES`, `AS alias (columns)`, `x op ANY \| ALL (SELECT ...)`, `INTERSECT ALL`, `EXCEPT ALL`, `GROUP BY ROLLUP \| CUBE \| GROUPING SETS`, `grouping()` | 0.7.0 |

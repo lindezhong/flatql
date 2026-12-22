@@ -228,6 +228,9 @@ local NONSTANDARD_KEYWORDS = {
   VIRTUAL = "VIRTUAL",
 }
 local NONSTANDARD_QUOTES = { ["`"] = "`quoted` names", ["["] = "[quoted] names" }
+-- What the standard's trigger runs (as a procedure's body: routine.lua IN_PROCEDURE).
+local TRIGGERED =
+  { insert = true, update = true, delete = true, merge = true, select = true, call = true }
 -- what IS may be followed by in the standard: IS [NOT] TRUE | FALSE | UNKNOWN | JSON
 local BOOL_NAMES = { ["true"] = true, ["false"] = true, unknown = true, json = true }
 
@@ -240,7 +243,8 @@ function M.parse(sql, file)
   local toks = lexer.tokenize(sql, file)
   local i = 1
   local nvar, varnames = 0, {}
-  local in_trigger = false -- parsing a trigger's body (parse.y trigger_cmd)
+  -- parsing a trigger's body: true SQLite's (parse.y trigger_cmd), "standard" the standard's
+  local in_trigger = false ---@type boolean | "standard"
 
   local function peek(k)
     return toks[i + (k or 0)]
@@ -2267,7 +2271,8 @@ function M.parse(sql, file)
       end
       expect_word("VALUE")
     end
-    local default_values = not in_trigger and accept_kw("DEFAULT") -- parse.y trigger_cmd
+    -- (not in SQLite's triggers: parse.y trigger_cmd)
+    local default_values = in_trigger ~= true and accept_kw("DEFAULT")
     if default_values then
       expect_kw("VALUES")
       s.default_values = true
@@ -3294,9 +3299,36 @@ function M.parse(sql, file)
     end
     expect_kw("ON")
     s.table_schema, s.table, s.ttok, s.tstok = qualified()
+    local std_at -- what only the standard's form has
+    if is_word("REFERENCING") then
+      -- REFERENCING {OLD | NEW} [ROW | TABLE] [AS] name ...
+      std_at = peek()
+      i = i + 1
+      s.refs = {}
+      repeat
+        local r = { which = peek().value:lower(), line = peek().line, col = peek().col }
+        if not (accept_word("OLD") or accept_word("NEW")) then
+          syntax()
+        end
+        r.table = accept_kw("TABLE") or nil
+        if not r.table then
+          accept_kw("ROW")
+        end
+        accept_kw("AS")
+        r.name = name(true)
+        s.refs[#s.refs + 1] = r
+      until not (is_word("OLD") or is_word("NEW"))
+    end
     if accept_kw("FOR") then
       expect_kw("EACH")
-      expect_kw("ROW")
+      if is_word("STATEMENT") then
+        std_at = std_at or peek()
+        i = i + 1
+        s.each = "statement"
+      else
+        expect_kw("ROW")
+        s.each = "row"
+      end
     end
     if accept_kw("WHEN") then
       local at = peek()
@@ -3304,11 +3336,46 @@ function M.parse(sql, file)
       s.when_sql = sql:sub(at.pos, toks[i - 1].stop)
     end
     local begin = peek()
-    expect_kw("BEGIN")
     local nv = nvar
-    in_trigger = true
     s.body = {}
-    repeat
+    if not is_kw("BEGIN") or is_word("ATOMIC", 1) then
+      -- The standard's triggered statement: one, or BEGIN ATOMIC statement; ... END.
+      local many = is_kw("BEGIN")
+      s.std, s.each = true, s.each or "statement"
+      in_trigger = "standard"
+      i = i + (many and 2 or 0)
+      if many and is_kw("END") then
+        syntax()
+      end
+      repeat
+        local u = peek()
+        local st = parse_statement()
+        if not st then
+          syntax(u)
+        elseif not TRIGGERED[st.kind] then
+          local what = st.kind:gsub("_", " "):upper()
+          fail_at(u, "ERROR", "%s is not allowed in a trigger's body", what)
+        end
+        ---@cast st table
+        st.line, st.col = st.line or u.line, st.col or u.col
+        s.body[#s.body + 1] = st
+        if many then
+          expect_op(";")
+        end
+      until not many or is_kw("END")
+      i = i - (many and 0 or 1)
+    else
+      if std_at and std_at.value:upper() == "STATEMENT" then
+        syntax(std_at) -- SQLite's
+      elseif std_at then
+        local m =
+          "REFERENCING needs the standard's trigger body: a statement or BEGIN ATOMIC ... END"
+        fail_at(std_at, "ERROR", m)
+      end
+      i = i + 1
+    end
+    in_trigger = in_trigger or true
+    while not s.std do
       local u = peek()
       local st
       if is_kw("SELECT") or is_kw("VALUES") or is_kw("WITH") then
@@ -3327,7 +3394,10 @@ function M.parse(sql, file)
       st.line, st.col = u.line, u.col
       s.body[#s.body + 1] = st
       expect_op(";")
-    until is_kw("END")
+      if is_kw("END") then
+        break
+      end
+    end
     in_trigger = false
     local stop = peek()
     i = i + 1
@@ -3606,9 +3676,11 @@ function M.parse(sql, file)
             elseif match == "target" and accept_kw("INSERT") then
               local c = { action = "insert" }
               if accept_op("(") then
-                c.columns = {}
+                c.columns, c.column_toks = {}, {}
                 repeat
-                  c.columns[#c.columns + 1] = (name(true))
+                  local n, _, tok = name(true)
+                  local k = #c.columns + 1
+                  c.columns[k], c.column_toks[k] = n, tok
                 until not accept_op(",")
                 expect_op(")")
               end

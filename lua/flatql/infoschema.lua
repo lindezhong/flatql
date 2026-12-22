@@ -874,7 +874,8 @@ end
 
 -- fn(r, s, def, order) for each trigger: the columns naming it and its table, its
 -- statement, its table's definition, and its place among those of its table, event and
--- time (as trigger.lua fires them: TEMP's first, then the latest made).
+-- time (as trigger.lua fires them: SQLite's form first, the latest made first, then the
+-- standard's, the first made first; TEMP's first in each).
 local function each_trigger(cx, fn)
   local places = {}
   local list = { "temp" }
@@ -883,13 +884,13 @@ local function each_trigger(cx, fn)
       list[#list + 1] = s.schema
     end
   end
-  for _, schema in ipairs(list) do
+  local function scan(schema, std)
     local unit, inner = cx.dbs:unit_of(schema)
     local rows = unit.catalog.rows.tables
-    for k = #rows, 1, -1 do
+    for k = std and 1 or #rows, std and #rows or 1, std and 1 or -1 do
       local row = rows[k]
-      if row[1] == inner and row[3] == "trigger" then
-        local s = require("flatql.trigger").parse(row)
+      local s = row[1] == inner and row[3] == "trigger" and require("flatql.trigger").parse(row)
+      if s and (s.std or false) == std then
         local where = schema
         if schema == "temp" then
           where = s.table_schema
@@ -910,6 +911,11 @@ local function each_trigger(cx, fn)
       end
     end
   end
+  for _, std in ipairs({ false, true }) do
+    for _, schema in ipairs(list) do
+      scan(schema, std)
+    end
+  end
 end
 
 function ROWS.triggers(cx, emit)
@@ -917,6 +923,9 @@ function ROWS.triggers(cx, emit)
     r.event_manipulation, r.action_order = s.event:upper(), order
     r.action_condition, r.action_statement = s.when_sql, s.body_sql
     r.action_orientation = "ROW"
+    for _, x in ipairs(s.refs or {}) do
+      r["action_reference_" .. x.which .. "_row"] = x.name
+    end
     r.action_timing = s.timing == "instead" and "INSTEAD OF" or s.timing:upper()
     emit(r)
   end)
@@ -1091,8 +1100,7 @@ local function each_view(cx, prefix, fn)
 end
 
 -- fn(r, nodes, schema, list) for each routine: routine_of's columns, its body's nodes, its
--- database and what its statements use, planned one by one (a MERGE's and a CALL's are
--- not told).
+-- database and what its statements use, planned one by one.
 local function each_routine(cx, fn)
   local planner = require("flatql.planner")
   each_row(cx, "routines", function(schema, row)

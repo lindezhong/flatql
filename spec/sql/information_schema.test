@@ -645,3 +645,24 @@ query
 select (select count(*) from information_schema.applicable_roles), role_name from information_schema.enabled_roles
 ----
 0,'flatql'
+
+# a MERGE's tables and columns are a routine's too
+onlyif flatql
+statement ok
+create table mu_a (x int, y int)
+
+onlyif flatql
+statement ok
+create table mu_b (k int)
+
+onlyif flatql
+statement ok
+create procedure mu(n int) begin atomic merge into mu_a using mu_b on mu_a.x = mu_b.k when matched then update set y = n; end
+
+onlyif flatql
+query rowsort
+select table_name, column_name from information_schema.routine_column_usage where specific_name = 'mu'
+----
+'mu_a','x'
+'mu_a','y'
+'mu_b','k'

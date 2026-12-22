@@ -1,0 +1,749 @@
+# Triggers of the standard's form (one statement, or BEGIN ATOMIC ... END: trigger.lua): the
+# order they fire in, AFTER ones at the statement's end, REFERENCING, their bodies, what is
+# refused. SQLite has none of it. spec/standard/foundation_t.test has the features' records.
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, v int)
+
+onlyif flatql
+statement ok
+create table log (n integer primary key, msg text)
+
+# SQLite's fire first, the latest made first, after each row; then the standard's, the first
+# made first, each for all the rows once they are written
+onlyif flatql
+statement ok
+create trigger zs after insert on t begin insert into log(msg) values ('zs ' || new.id || ' of ' || (select count(*) from t)); end
+
+onlyif flatql
+statement ok
+create trigger b after insert on t for each row insert into log(msg) values ('b ' || new.id || ' of ' || (select count(*) from t))
+
+onlyif flatql
+statement ok
+create trigger ys after insert on t begin insert into log(msg) values ('ys ' || new.id); end
+
+onlyif flatql
+statement ok
+create trigger a after insert on t referencing new as n for each row when (n.v > 1) begin atomic insert into log(msg) values ('a ' || n.id); update t set v = -v where id = n.id; end
+
+onlyif flatql
+statement ok
+insert into t values (1, 1), (2, 2), (3, 3)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'ys 1'
+'zs 1 of 1'
+'ys 2'
+'zs 2 of 2'
+'ys 3'
+'zs 3 of 3'
+'b 1 of 3'
+'b 2 of 3'
+'b 3 of 3'
+'a 2'
+'a 3'
+
+onlyif flatql
+query
+select * from t
+----
+1,1
+2,-2
+3,-3
+
+onlyif flatql
+query
+select trigger_name, action_order, action_reference_new_row, action_reference_old_row, action_statement from information_schema.triggers where event_object_table = 't' order by action_order
+----
+'ys',1,NULL,NULL,'begin insert into log(msg) values (''ys '' || new.id); end'
+'zs',2,NULL,NULL,'begin insert into log(msg) values (''zs '' || new.id || '' of '' || (select count(*) from t)); end'
+'b',3,NULL,NULL,'insert into log(msg) values (''b '' || new.id || '' of '' || (select count(*) from t))'
+'a',4,'n',NULL,'begin atomic insert into log(msg) values (''a '' || n.id); update t set v = -v where id = n.id; end'
+
+onlyif flatql
+statement ok
+drop trigger zs
+
+onlyif flatql
+statement ok
+drop trigger ys
+
+onlyif flatql
+statement ok
+drop trigger a
+
+onlyif flatql
+statement ok
+drop trigger b
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+delete from t
+
+# BEFORE fires before each row; an INTEGER PRIMARY KEY not given is NULL (SQLite's form: -1)
+onlyif flatql
+statement ok
+create trigger b1 before insert on t for each row insert into log(msg) values ('b1 ' || coalesce(new.id, 'none') || ' of ' || (select count(*) from t))
+
+onlyif flatql
+statement ok
+create trigger b2 before insert on t for each row insert into log(msg) values ('b2')
+
+onlyif flatql
+statement ok
+insert into t(v) values (1), (2)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'b1 none of 0'
+'b2'
+'b1 none of 1'
+'b2'
+
+onlyif flatql
+statement ok
+drop trigger b1
+
+onlyif flatql
+statement ok
+drop trigger b2
+
+onlyif flatql
+statement ok
+delete from log
+
+# REFERENCING's names, with or without ROW and AS; OLD and NEW when it does not rename them
+onlyif flatql
+statement ok
+create trigger u1 after update of v on t referencing old row as o new row n for each row insert into log(msg) values (o.v || '->' || n.v)
+
+onlyif flatql
+statement ok
+create trigger u2 after update on t referencing new n for each row insert into log(msg) values ('u2 ' || old.v || '->' || n.v)
+
+onlyif flatql
+statement ok
+update t set v = v * 10
+
+onlyif flatql
+statement ok
+update t set id = 9 where id = 2
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'1->10'
+'2->20'
+'u2 1->10'
+'u2 2->20'
+'u2 20->20'
+
+onlyif flatql
+statement ok
+create trigger u3 after update on t referencing new as n for each row insert into log(msg) values (new.v)
+
+onlyif flatql
+statement error
+update t set v = 0
+----
+no such column: new.v
+
+onlyif flatql
+statement ok
+drop trigger u3
+
+onlyif flatql
+statement ok
+drop trigger u1
+
+onlyif flatql
+statement ok
+drop trigger u2
+
+onlyif flatql
+statement ok
+delete from log
+
+# a name of the statement's own hides the trigger's
+onlyif flatql
+statement ok
+create trigger h after delete on t referencing old as log for each row insert into log(msg) select log.msg from log where n = 1
+
+onlyif flatql
+statement ok
+insert into log values (1, 'first')
+
+onlyif flatql
+statement ok
+delete from t where id = 9
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'first'
+'first'
+
+onlyif flatql
+statement ok
+drop trigger h
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+delete from t
+
+# the bodies: CALL, WITH, MERGE, DEFAULT VALUES, a query whose rows are dropped
+onlyif flatql
+statement ok
+create procedure note(m text) begin atomic insert into log(msg) values (m); end
+
+onlyif flatql
+statement ok
+create trigger m after insert on t for each row begin atomic call note('call ' || new.id); with q as (select new.v as x) insert into log(msg) select 'with ' || x from q; merge into log using (values (new.id)) s(k) on false when not matched then insert (msg) values ('merge ' || k); insert into log default values; select new.id; end
+
+onlyif flatql
+statement ok
+insert into t values (1, 10)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'call 1'
+'with 10'
+'merge 1'
+NULL
+
+# renaming follows into them
+onlyif flatql
+statement ok
+alter table log rename column msg to message
+
+onlyif flatql
+statement ok
+alter table log rename to journal
+
+onlyif flatql
+statement ok
+alter table t rename column id to ident
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'm'
+----
+'CREATE TRIGGER m after insert on t for each row begin atomic call note(''call '' || new.ident); with q as (select new.v as x) insert into journal(message) select ''with '' || x from q; merge into journal using (values (new.ident)) s(k) on false when not matched then insert (message) values (''merge '' || k); insert into journal default values; select new.ident; end'
+
+onlyif flatql
+statement ok
+drop procedure note
+
+onlyif flatql
+statement ok
+create procedure note(m text) begin atomic insert into journal(message) values (m); end
+
+onlyif flatql
+statement ok
+insert into t values (2, 20)
+
+onlyif flatql
+query
+select message from journal order by n
+----
+'call 1'
+'with 10'
+'merge 1'
+NULL
+'call 2'
+'with 20'
+'merge 2'
+NULL
+
+onlyif flatql
+statement error
+alter table t drop column v
+----
+error in trigger m after drop column: no such column: new.v
+
+onlyif flatql
+statement ok
+drop trigger m
+
+onlyif flatql
+statement ok
+drop table journal
+
+onlyif flatql
+statement ok
+drop table t
+
+# FAIL keeps the rows before the failure, and what they fire
+onlyif flatql
+statement ok
+create table t (id int primary key, v int)
+
+onlyif flatql
+statement ok
+create table log (n integer primary key, msg text)
+
+onlyif flatql
+statement ok
+create trigger f after insert on t for each row insert into log(msg) values (new.id)
+
+onlyif flatql
+statement error
+insert or fail into t values (1, 1), (2, 2), (1, 3), (4, 4)
+----
+UNIQUE constraint failed: t.id
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'1'
+'2'
+
+# any other failure undoes them all
+onlyif flatql
+statement error
+insert into t values (5, 5), (5, 5)
+----
+UNIQUE constraint failed: t.id
+
+onlyif flatql
+query
+select count(*) from log
+----
+2
+
+onlyif flatql
+statement ok
+create trigger g after insert on t for each row when (new.v < 0) select raise(abort, 'negative')
+
+onlyif flatql
+statement error
+insert into t values (6, 6), (7, -7)
+----
+negative
+
+onlyif flatql
+query
+select count(*) from t
+----
+2
+
+# RAISE(IGNORE): BEFORE leaves the row, AFTER only ends the trigger
+onlyif flatql
+statement ok
+create trigger i before insert on t for each row when (new.v = 0) select raise(ignore)
+
+onlyif flatql
+query
+insert into t values (8, 0), (9, 1) returning id
+----
+9
+
+onlyif flatql
+statement ok
+drop trigger i
+
+# RETURNING gives the rows as the statement wrote them
+onlyif flatql
+statement ok
+create trigger r after insert on t for each row update t set v = 100 where id = new.id
+
+onlyif flatql
+query
+insert into t values (10, 1) returning id, v
+----
+10,1
+
+onlyif flatql
+query
+select v from t where id = 10
+----
+100
+
+onlyif flatql
+statement ok
+drop trigger r
+
+onlyif flatql
+statement ok
+delete from log
+
+# an upsert's rows fire what they were, MERGE's too
+onlyif flatql
+statement ok
+create trigger up after update on t for each row insert into log(msg) values ('up ' || new.id)
+
+onlyif flatql
+statement ok
+create trigger de after delete on t for each row insert into log(msg) values ('de ' || old.id)
+
+onlyif flatql
+statement ok
+insert into t values (1, 1), (20, 1) on conflict (id) do update set v = 7
+
+onlyif flatql
+statement ok
+merge into t using (values (1), (2), (30)) s(k) on t.id = s.k when matched and k = 1 then delete when matched then update set v = 8 when not matched then insert values (k, 9)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'20'
+'up 1'
+'30'
+'up 2'
+'de 1'
+
+onlyif flatql
+statement ok
+delete from log
+
+# changes() is the statement's own
+onlyif flatql
+statement ok
+update t set v = 1 where id in (20, 30)
+
+onlyif flatql
+query
+select changes()
+----
+2
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement ok
+delete from log
+
+# a foreign key's action fires them with the statement's
+onlyif flatql
+statement ok
+create table p (id int primary key)
+
+onlyif flatql
+statement ok
+create table c (p int references p on delete cascade, q int references p on delete set null)
+
+onlyif flatql
+statement ok
+create trigger c1 after delete on c referencing old as o for each row insert into log(msg) values ('c ' || o.p || ' of ' || (select count(*) from p))
+
+onlyif flatql
+statement ok
+create trigger c2 after update on c for each row insert into log(msg) values ('set ' || old.q || ' ' || coalesce(new.q, 'null'))
+
+onlyif flatql
+statement ok
+create trigger p1 after delete on p for each row insert into log(msg) values ('p ' || old.id)
+
+onlyif flatql
+statement ok
+insert into p values (1), (2), (3)
+
+onlyif flatql
+statement ok
+insert into c values (1, 1), (1, 2), (3, 2)
+
+onlyif flatql
+statement ok
+delete from p where id < 3
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'c 1 of 1'
+'c 1 of 1'
+'set 2 null'
+'p 1'
+'p 2'
+
+onlyif flatql
+statement ok
+delete from log
+
+# down two levels, the deepest first
+onlyif flatql
+statement ok
+create table tree (id int primary key, up int references tree on delete cascade)
+
+onlyif flatql
+statement ok
+create trigger tr after delete on tree for each row insert into log(msg) values ('tree ' || old.id)
+
+onlyif flatql
+statement ok
+insert into tree values (1, null), (2, 1), (3, 2)
+
+onlyif flatql
+statement ok
+delete from tree where id = 1
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'tree 3'
+'tree 2'
+'tree 1'
+
+onlyif flatql
+statement ok
+drop table tree
+
+onlyif flatql
+statement ok
+delete from log
+
+# one fires within itself, without recursive_triggers, to 1000 deep
+onlyif flatql
+statement ok
+create table r (n int)
+
+onlyif flatql
+statement ok
+create trigger r1 after insert on r for each row when (new.n < 200) insert into r values (new.n + 1)
+
+onlyif flatql
+statement ok
+insert into r values (1)
+
+onlyif flatql
+query
+select count(*) from r
+----
+200
+
+onlyif flatql
+statement ok
+create trigger r2 after insert on r for each row insert into r values (0)
+
+onlyif flatql
+statement error
+insert into r values (300)
+----
+triggers nested too deep
+
+onlyif flatql
+query
+select count(*) from r
+----
+200
+
+onlyif flatql
+statement ok
+drop table r
+
+# a savepoint, a transaction
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from p where id = 3
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'c 3 of 0'
+'p 3'
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+query
+select count(*) from log
+----
+0
+
+onlyif flatql
+statement ok
+commit
+
+# a view
+onlyif flatql
+statement ok
+create table base (id int, v int)
+
+onlyif flatql
+statement ok
+create view w as select id, v from base
+
+onlyif flatql
+statement ok
+create trigger w1 instead of insert on w for each row insert into base values (new.id, new.v * 2)
+
+onlyif flatql
+statement ok
+create trigger w2 instead of insert on w referencing new as n for each row insert into base values (n.id, 0)
+
+onlyif flatql
+statement ok
+insert into w values (1, 5), (2, 6)
+
+onlyif flatql
+query
+select * from base
+----
+1,10
+1,0
+2,12
+2,0
+
+onlyif flatql
+statement error
+create trigger w3 instead of insert on w for each row when (true) select 1
+----
+INSTEAD OF triggers cannot have WHEN conditions
+
+onlyif flatql
+statement error
+create trigger w3 instead of update of v on w for each row select 1
+----
+INSTEAD OF triggers cannot have column lists
+
+onlyif flatql
+statement error
+create trigger w3 instead of insert on w select 1
+----
+INSTEAD OF triggers must be FOR EACH ROW
+
+onlyif flatql
+statement error
+create trigger w3 before insert on w for each row select 1
+----
+cannot create BEFORE trigger on view: w
+
+# TEMP ones first
+onlyif flatql
+statement ok
+create trigger k1 after insert on base for each row insert into log(msg) values ('k1')
+
+onlyif flatql
+statement ok
+create temp trigger k2 after insert on base for each row insert into log(msg) values ('k2')
+
+onlyif flatql
+statement ok
+create temp trigger k3 after insert on base for each row insert into log(msg) values ('k3')
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+insert into base values (0, 0)
+
+onlyif flatql
+query
+select msg from log order by n
+----
+'k2'
+'k3'
+'k1'
+
+onlyif flatql
+query
+select trigger_schema, trigger_name, action_order from information_schema.triggers where event_object_table = 'base' order by action_order
+----
+'temp','k2',1
+'temp','k3',2
+'main','k1',3
+
+# refused
+onlyif flatql
+statement error
+create trigger x after insert on base for each row create table y (a)
+----
+CREATE TABLE is not allowed in a trigger's body
+
+onlyif flatql
+statement error
+create trigger x after insert on base for each row begin atomic drop table base; end
+----
+DROP TABLE is not allowed in a trigger's body
+
+onlyif flatql
+statement error
+create trigger x after insert on base for each row begin atomic end
+----
+near "end": syntax error
+
+onlyif flatql
+statement error
+create trigger x after insert on base for each row insert into log(msg) values (?)
+----
+trigger cannot use variables
+
+onlyif flatql
+statement error
+create trigger x after insert on base for each row insert into log(msg) values (1) returning n
+----
+cannot use RETURNING in a trigger
+
+onlyif flatql
+statement error
+create trigger x after insert on base referencing new as n for each row begin select 1; end
+----
+REFERENCING needs the standard's trigger body: a statement or BEGIN ATOMIC ... END
+
+onlyif flatql
+statement error
+create trigger x after insert on base referencing old as o for each row select 1
+----
+OLD ROW can only be specified for a DELETE or UPDATE trigger
+
+onlyif flatql
+statement error
+create trigger x after delete on base referencing new as n for each row select 1
+----
+NEW ROW can only be specified for an INSERT or UPDATE trigger
+
+onlyif flatql
+statement error
+create trigger x after update on base referencing new as a new as b for each row select 1
+----
+NEW ROW cannot be specified multiple times
+
+onlyif flatql
+statement error
+create trigger x after update on base referencing new as a old as a for each row select 1
+----
+OLD ROW name and NEW ROW name cannot be the same
+
+onlyif flatql
+statement error
+create trigger x after insert on base for each row insert into nowhere.log values (1)
+----
+trigger x cannot reference objects in database nowhere

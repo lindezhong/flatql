@@ -1,6 +1,7 @@
 -- Whether SQL text ends a statement (ARCHITECTURE.md#cli): SQLite's sqlite3_complete
 -- (complete.c:144), its state machine as it is, CREATE TRIGGER ... END; included; and
--- CREATE [OR REPLACE] FUNCTION | PROCEDURE ... BEGIN ATOMIC ... END; (states 8, 9). The
+-- CREATE [OR REPLACE] FUNCTION | PROCEDURE ... BEGIN ATOMIC ... END; (states 8, 9), and
+-- the standard's trigger of one statement, without BEGIN (state 10). The
 -- command line reads lines until this is true.
 local M = {}
 
@@ -11,18 +12,20 @@ local ROUTINE, BEGIN, ATOMIC = 9, 10, 11
 
 -- complete.c's trans[state][token], states 0-7 (NOTHING, START, NORMAL, EXPLAIN, CREATE,
 -- TRIGGER, SEMI, END), tokens in the order above; then flatql's: 8 a routine before its
--- body, 9 its BEGIN (ATOMIC makes the rest a body ended by END;, as a trigger's).
+-- body, 9 its BEGIN (ATOMIC makes the rest a body ended by END;, as a trigger's), 10 a
+-- trigger before its BEGIN (a semicolon there ends it: its body is one statement).
 local TRANS = {
   [0] = { 1, 0, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
   [1] = { 1, 1, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
   [2] = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 },
   [3] = { 1, 3, 3, 2, 4, 2, 2, 2, 2, 2, 2 },
-  [4] = { 1, 4, 2, 2, 2, 4, 5, 2, 8, 2, 2 },
+  [4] = { 1, 4, 2, 2, 2, 4, 10, 2, 8, 2, 2 },
   [5] = { 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
   [6] = { 6, 6, 5, 5, 5, 5, 5, 7, 5, 5, 5 },
   [7] = { 1, 7, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
   [8] = { 1, 8, 8, 8, 8, 8, 8, 8, 8, 9, 8 },
   [9] = { 1, 9, 8, 8, 8, 8, 8, 8, 8, 9, 5 },
+  [10] = { 1, 10, 10, 10, 10, 10, 10, 10, 10, 5, 10 },
 }
 
 local WORDS = {
