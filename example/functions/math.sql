@@ -3,7 +3,7 @@
 
 SELECT ceil(2.1), floor(-2.1), trunc(-2.7), ceil(5), typeof(ceil(5)), ceil('3.5');
 -- ceil(2.1) | floor(-2.1) | trunc(-2.7) | ceil(5) | typeof(ceil(5)) | ceil('3.5')
--- 3.0       | -3.0        | -2.0        | 5       | integer         | 4.0
+-- 3         | -3          | -2          | 5       | integer         | 4.0
 
 SELECT ln(1), log(1000), log10(0.01), log2(1024), log(2, 8), exp(0);
 -- ln(1) | log(1000) | log10(0.01) | log2(1024) | log(2, 8) | exp(0)
@@ -26,7 +26,7 @@ SELECT round(degrees(atan2(1, 1)), 6), round(degrees(acos(0.5)), 6), tanh(100);
 SELECT ceiling(1.5), cos(0), round(tan(pi() / 4), 12), round(asin(1) * 2 - pi(), 12),
   round(atan(1) * 4 - pi(), 12);
 -- ceiling(1.5) | cos(0) | round(tan(pi() / 4), 12) | round(asin(1) * 2 - pi(), 12) | round(atan(1) * 4 - pi(), 12)
--- 2.0          | 1.0    | 1.0                      | 0.0                           | 0.0
+-- 2            | 1.0    | 1.0                      | 0.0                           | 0.0
 
 SELECT round(sinh(1), 6), round(cosh(1), 6), round(asinh(sinh(1)), 12),
   round(acosh(cosh(2)), 12), round(atanh(tanh(0.5)), 12);

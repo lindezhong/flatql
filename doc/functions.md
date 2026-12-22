@@ -10,7 +10,7 @@ arithmetic and aggregates).
 
 | Function | Result |
 |---|---|
-| `abs(X)` | the absolute value; INTEGER for an integer, else REAL (`abs('-5')` is `5.0`) |
+| `abs(X)` | the absolute value; INTEGER for an integer, a decimal for a decimal, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
 | `char_length(X)`, `character_length(X)` | the characters of X's text, all of them (the standard's; `length` stops at a NUL) |
 | `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL; those after it are not computed |
@@ -35,7 +35,7 @@ arithmetic and aggregates).
 | `random()` | a random INTEGER between ±(2⁵³−1) |
 | `randomblob(N)` | N random bytes (at least one) |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
-| `round(X [, N])` | X rounded to N decimal places (0 to 30), a REAL; halfway away from zero |
+| `round(X [, N])` | X rounded to N decimal places, halfway away from zero: a decimal of a decimal (N below 0 rounds before the point), else a REAL (N from 0 to 30) |
 | `sign(X)` | -1, 0 or 1 for a number or text that is one; NULL otherwise |
 | `soundex(X)` | X's soundex code, SQLite's: its first ASCII letter, upper case, and three digits (`soundex('Robert')` is `'R163'`); `'?000'` without a letter |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
@@ -47,8 +47,9 @@ arithmetic and aggregates).
 | `unistr_quote(X)` | `quote(X)`, text with control characters written as `unistr('...')` |
 | `zeroblob(N)` | N zero bytes |
 
-`round` rounds the number as stored: `round(1.005, 2)` is `1.0`, because 1.005 is stored
-as 1.00499999999999989... (SQLite does the same).
+`round` rounds the number as stored: `round(1.005, 2)` is `1.01`, of a [decimal
+number](sql.md#exact-decimals), but `round(1.005e0, 2)` is `1.0`, because the REAL is stored
+as 1.00499999999999989... (SQLite, whose 1.005 is a REAL, gives `1.0` for both).
 
 `random()` and `randomblob()` use Lua's `math.random`: they are not for secrets.
 
@@ -99,23 +100,24 @@ SELECT printf('%-8s|%5.2f|%,d|%05d|%x', 'apple', 3.14159, 1234567, 42, 255);
 -- 'apple   | 3.14|1,234,567|00042|ff'
 ```
 
-Numbers are rounded from the double's exact value, halfway away from zero, to at most 16
-significant digits (20 with `!`): `printf('%.20f', 0.1)` is `0.10000000000000000000`.
-SQLite rounds its own approximation of the double and can differ in the last digits
-(`printf('%!.20f', 0.1)`: flatql `0.10000000000000000555`, SQLite
-`0.1000000000000000056`).
+Decimals are formatted from their own digits, however many. A REAL is rounded from the
+double's exact value, halfway away from zero, to at most 16 significant digits (20 with `!`):
+`printf('%.20f', 1e-1)` is `0.10000000000000000000`. SQLite rounds its own approximation of
+the double and can differ in the last digits (`printf('%!.20f', 1e-1)`: flatql
+`0.10000000000000000555`, SQLite `0.1000000000000000056`). `%d` and `%x` take integers up to
+64 bits: `printf('%d', 9007199254740993)`.
 
 ## Math functions
 
 SQLite's math functions, which its own command line has (`SQLITE_ENABLE_MATH_FUNCTIONS`).
-An argument is a number when it is an INTEGER, a REAL, a boolean (1 / 0) or text that is a
-number all of it (`' 4 '`, `'1e3'`); any other argument (NULL, `'abc'`, `'12abc'`, a blob)
+An argument is a number when it is an INTEGER, a decimal, a REAL, a boolean (1 / 0) or text
+that is a number all of it (`' 4 '`, `'1e3'`); any other argument (NULL, `'abc'`, `'12abc'`, a blob)
 makes the result NULL. A number the function is not defined for is an error, as in the
 standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives NULL instead.
 
 | Function | Result |
 |---|---|
-| `ceil(X)`, `ceiling(X)` | the smallest integer not below X: an INTEGER stays as it is, a REAL gives a REAL (`ceil(1.2)` is `2.0`) |
+| `ceil(X)`, `ceiling(X)` | the smallest integer not below X: an INTEGER stays as it is, a decimal gives one without a fraction (`ceil(1.2)` is `2`), a REAL a REAL (`ceil(1.2e0)` is `2.0`) |
 | `floor(X)` | the largest integer not above X, the same way |
 | `trunc(X)` | X without its fraction, toward zero, the same way |
 | `exp(X)` | e to the power X |
@@ -124,7 +126,7 @@ standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives N
 | `log2(X)` | the logarithm base 2; fails for X ≤ 0 |
 | `log(B, X)` | the logarithm of X base B; fails for B ≤ 0, B = 1 or X ≤ 0 |
 | `pow(X, Y)`, `power(X, Y)` | X to the power Y; fails for `pow(0, -1)` and `pow(-8, 0.5)` (0 to a negative power, a negative number to a fraction) |
-| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`); fails for Y = 0 (`division by zero`) |
+| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`), exact with a decimal beside a decimal or an INTEGER; fails for Y = 0 (`division by zero`) |
 | `sqrt(X)` | the square root; fails for X < 0 |
 | `sin(X)`, `cos(X)`, `tan(X)` | of X radians |
 | `asin(X)`, `acos(X)`, `atan(X)` | in radians; fails for X outside -1 to 1 (`asin`, `acos`: `input is out of range`) |
@@ -133,14 +135,15 @@ standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives N
 | `asinh(X)`, `acosh(X)`, `atanh(X)` | their inverses; fails for X < 1 (`acosh`), \|X\| > 1 (`atanh`) |
 | `radians(X)`, `degrees(X)` | X degrees in radians, X radians in degrees |
 | `pi()` | the REAL nearest π (`3.1415926535897931`) |
-| `width_bucket(X, LOW, HIGH, N)` | which of N equal buckets from LOW to HIGH holds X: 1 to N, 0 below LOW, N + 1 from HIGH on (LOW > HIGH counts down); N ≤ 0 or LOW = HIGH fails (PostgreSQL's) |
+| `width_bucket(X, LOW, HIGH, N)` | which of N equal buckets from LOW to HIGH holds X: 1 to N, 0 below LOW, N + 1 from HIGH on (LOW > HIGH counts down); N ≤ 0 or LOW = HIGH fails (PostgreSQL's); exact without a REAL among them |
 
-All but `ceil`, `floor` and `trunc` of an INTEGER give a REAL. One too large is infinite
+`ceil`, `floor`, `trunc` and `mod` keep a decimal a decimal, `width_bucket` gives an INTEGER;
+the others give a REAL, of a decimal too. One too large is infinite
 (`exp(1000)` is `Inf`, shown as `9.0e+999` by `quote`).
 
 ```sql
 SELECT ceil(2.1), floor(-2.1), trunc(-2.7), ceil(5), log(2, 1024), sqrt(16);
--- 3.0 | -3.0 | -2.0 | 5 | 10.0 | 4.0
+-- 3 | -3 | -2 | 5 | 10.0 | 4.0
 ```
 
 The results are the C library's where Lua has the function. `acosh`, `asinh` and `atanh`,
@@ -148,7 +151,7 @@ which no Lua has, are computed (as are `sinh`, `cosh`, `tanh` on a Lua 5.3 or 5.
 without its 5.2 compatibility), and so is `log2` on Lua 5.1 and LuaJIT: these may differ
 from SQLite's in the last digit or two. `log(B, X)` takes a base between 0 and 1
 (`log(0.5, 16)` is `-4.0`) and reads X as the other functions do, as SQLite does since
-after 3.54.1. flatql has no negative zero, so `ceil(-0.5)` is `0.0` everywhere (SQLite
+after 3.54.1. flatql has no negative zero, so `ceil(-0.5e0)` is `0.0` everywhere (SQLite
 shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 
 ## Connection functions
@@ -289,7 +292,7 @@ literal; a number is `function date_part(text, integer) does not exist`.
 
 | Function | Result |
 |---|---|
-| `EXTRACT(field FROM x)` | a field of x, exact: an INTEGER when whole, else the REAL nearest (PostgreSQL's numeric) |
+| `EXTRACT(field FROM x)` | a field of x, exact: an INTEGER when whole, else a decimal (`5.25`; PostgreSQL's numeric) |
 | `date_part('field', x)` | the same as a REAL (PostgreSQL's float8); a date is read as a timestamp |
 | `date_trunc('field', x [, zone])` | x at the start of its field: a timestamp, a timestamptz (a date's, text's too; with zone, its local time there) or an interval |
 | `age(a, b)`, `age(a)` | `a - b` in years, months, days and time, counting on the calendar; with one, from midnight today (the statement's day, UTC) |
@@ -363,7 +366,8 @@ In SQLite text values go into JSON as strings unless they come from a JSON funct
 values go in as JSON, so a value of a JSON column does too. The differences:
 
 - `->>`, `json_extract` give JSON's `true` and `false` as booleans (SQLite: 1 and 0) and
-  integers beyond ±(2⁵³−1) as REAL.
+  numbers as an SQL literal of the same digits: `1.50` is a [decimal](sql.md#exact-decimals),
+  so is an integer beyond ±(2⁵³−1), `1e2` is a REAL.
 - Booleans go into JSON as `true` and `false`.
 - `json_array(1, NULL)` is `[1]`, as the standard's `JSON_ARRAY` and PostgreSQL's give;
   SQLite gives `[1,null]`, and so did flatql until 0.12.0. `json_array(1, NULL NULL ON

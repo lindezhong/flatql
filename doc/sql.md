@@ -1354,7 +1354,9 @@ SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.
   `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal of more than 15
   digits and the REAL nearest to it are two.
 - `sum`, `min`, `max` and `avg` give decimals, `avg` of integers too (`avg` of 1 and 2 is
-  `1.5000000000000000`); `total`, `round` and the other functions of numbers REALs.
+  `1.5000000000000000`), and so do `round`, `trunc`, `ceil`, `floor`, `abs` and `mod` of
+  decimals. `total`, `median` and the other [functions of numbers](functions.md#math-functions)
+  give REALs.
 - A file has the [digits](schema-and-types.md#in-the-files), and Lua gets [text](lua-api.md#values).
 - Until 0.12.0 such a column held INTEGERs and REALs: a table made then is read as decimals
   now. For a REAL declare the column `REAL`.
@@ -2489,6 +2491,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   | `1.0 / 3 * 3` is `1.0` | `0.99999999999999999999` | `1e0 / 3 * 3` |
   | `avg(n)` of 1 and 2 is `1.5` | `1.5000000000000000` | `avg(CAST(n AS REAL))` |
   | `5.5 % 2` is `1.0` (of the integer parts) | `1.5` | `5.5e0 % 2` |
+  | `round(1.005, 2)` is `1.0` | `1.01` | `round(1.005e0, 2)` |
+  | `round(2.5)`, `ceil(2.1)` are `3.0` | `3` | `round(2.5e0)`, `ceil(2.1e0)` |
+  | `'[1.50]' ->> 0` is `1.5` | `1.50` | `CAST('[1.50]' ->> 0 AS REAL)` |
   | `typeof(0.5)` is `'real'` | `'decimal'` | `5e-1` |
 
   A column declared `REAL` still holds REALs, and `real_column * 1.2` is one. A view, a

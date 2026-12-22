@@ -102,10 +102,14 @@ function M.trunc(x)
 end
 
 ---The fn of ceil / ceiling / floor / trunc (ceilingFunc): an INTEGER stays as it is, a
----REAL is f of it, a REAL.
+---REAL is f of it, a REAL, a decimal exact(it, 0).
 ---@param f fun(x: number): number
-function M.rounding(f)
+---@param exact fun(v: flatql.Decimal, e: integer): flatql.Decimal
+function M.rounding(f, exact)
   return function(_, a)
+    if T.is_decimal(a) then
+      return exact(a, 0)
+    end
     local k, x = number(a)
     if k == "int" then
       return x

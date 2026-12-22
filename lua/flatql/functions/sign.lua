@@ -12,7 +12,9 @@ return {
       n = x
     elseif t == "boolean" then
       n = x and 1 or 0
-    elseif T.is_real(x) or T.is_decimal(x) then
+    elseif T.is_decimal(x) then
+      return T.compare(x, 0) -- not by its double, which may be 0
+    elseif T.is_real(x) then
       n = x.n
     elseif t == "string" then
       local r, full = T.atof(x)

@@ -1,7 +1,10 @@
 -- round(X [, Y]) (func.c roundFunc): X rounded to Y decimal places (0 to 30), as a REAL.
 -- SQLite rounds the exact binary value, halfway cases away from zero (round(2.5) is 3.0,
--- round(1.005, 2) is 1.0 since 1.005 is stored as 1.00499999...); so does this.
+-- round(1.005e0, 2) is 1.0 since 1.005e0 is stored as 1.00499999...); so does this. A decimal
+-- gives a decimal of Y places (round(1.005, 2) is 1.01), Y negative too (PostgreSQL's
+-- numeric_round: round(1250.0, -2) is 1300).
 local T = require("flatql.types")
+local N = require("flatql.numeric")
 
 local abs, floor, format = math.abs, math.floor, string.format
 
@@ -37,9 +40,11 @@ return {
   deterministic = true,
   returns_null_on_null = true,
   fn = function(_, x, y)
-    local n = 0
-    if y ~= nil then
-      n = T.intvalue(y)
+    local n = y ~= nil and T.intvalue(y) or 0
+    if T.is_decimal(x) then
+      ---@cast x flatql.Decimal
+      return N.round(x, n > 16383 and 16383 or (n < -131072 and -131072 or n))
+    elseif y ~= nil then
       n = n > 30 and 30 or (n < 0 and 0 or n)
     end
     local r = T.realvalue(x)

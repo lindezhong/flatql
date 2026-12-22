@@ -1228,9 +1228,9 @@ end
 local JULIAN_1970 = 2440588
 
 -- A number w + f / den, f of w's sign (|f| < den), as EXTRACT gives it (PostgreSQL's
--- numeric: an INTEGER when whole, else the REAL nearest the exact value) or date_part
--- (float8: a REAL). The digits of f / den are made exactly, by long division, so the REAL
--- is correctly rounded.
+-- numeric: an INTEGER when whole, else a decimal, exact but for a part of a day, which has 20
+-- digits after the point) or date_part (float8: a REAL). The digits of f / den are made
+-- exactly, by long division, so the REAL is correctly rounded.
 local function number_of(w, f, den, numeric)
   if f == 0 and numeric and w >= -T.MAXINT and w <= T.MAXINT then
     return w
@@ -1256,6 +1256,10 @@ local function number_of(w, f, den, numeric)
     w < 0 and -w or w,
     #digits > 0 and table.concat(digits) or "0"
   )
+  if numeric then
+    local v = assert(T.decimal(text))
+    return #digits > 20 and require("flatql.numeric").round(v, 20) or v
+  end
   return T.real((T.atof(text)))
 end
 

@@ -718,8 +718,10 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 - Decimals (`numeric.lua`): exact, of any size; the small form is plain arithmetic on a
   double's integers, about a REAL's cost, and what passes 2⁵³ goes to `decimal.lua`'s limbs
   (SQL/JSON's), with PostgreSQL's scales for a quotient (`select_div_scale`; a divisor below
-  9·10⁸ divides seven digits a step, `short_div`). The text `s`
-  and the nearest double `n` are made when first asked for, by the metatable's `__index`.
+  9·10⁸ divides seven digits a step, `short_div`). The text `s` and the nearest double `n`
+  are made when first asked for, by the metatable's `__index`. `round`, `trunc`, `ceil`,
+  `floor`, `abs`, `mod` and `width_bucket` of decimals, `EXTRACT`'s fractions and JSON's
+  numbers with a point are decimals too.
   With a REAL the arithmetic and the comparison are a REAL's. `limit_of` rounds to a
   `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
@@ -813,7 +815,8 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),
-  where SQLite rounds an 18-digit approximation (`sqlite3FpDecode`).
+  where SQLite rounds an 18-digit approximation (`sqlite3FpDecode`). A decimal gives its own
+  digits, with no limit; `%d` and `%x` of one beyond ±(2⁵³−1) work on its 64 bits (`halves`).
 - `date.lua` is SQLite's `date.c` (3.55, with its fixes after the pinned 3.54.1): a
   DateTime table with the C struct's fields, C's integer arithmetic. `'now'` is the
   statement's time: `executor.run` forgets `session.now`, the first date function of the

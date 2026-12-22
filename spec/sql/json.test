@@ -106,9 +106,22 @@ SELECT json_extract('[1,2,3]', '$[01]'), json_extract('{"a b":1, "a.b": 2, "q\"x
 2,'[1,2,3]',1
 
 query
-SELECT json_extract('{"a":1}', '$."a"'), hex(json_extract('{"a":"é\n"}', '$.a')), json_extract('{"a":12345678901234567890}', '$.a')
+SELECT json_extract('{"a":1}', '$."a"'), hex(json_extract('{"a":"é\n"}', '$.a')), json_extract('{"a":1.2345678901234567890e19}', '$.a')
 ----
 1,'C3A90A',1.2345678901234567e+19
+
+# A number of JSON is what the literal is in SQL: with a point, or beyond 2^53 - 1, a decimal
+onlyif flatql
+query
+SELECT json_extract('[1.50]', '$[0]') || '', typeof('[1.5]' ->> 0), typeof('[15e-1]' ->> 0), '[-12345678901234567890]' ->> 0, '[.5]' ->> 0, '[0.1, 0.2]' ->> 0 + '[0.1, 0.2]' ->> 1
+----
+'1.50','decimal','real',-12345678901234567890,0.5,0.3
+
+onlyif flatql
+query
+SELECT sum(value) || '', group_concat(typeof(value)), json_group_array(value) FROM json_each('[0.10, 0.2, 3]')
+----
+'3.30','decimal,decimal,integer','[0.10,0.2,3]'
 
 query
 SELECT json_extract('{"a":-9007199254740991}', '$.a'), json_extract('{"a":1.5e3}', '$.a'), json_extract('{"a":0x10}', '$.a')
@@ -443,12 +456,12 @@ SELECT typeof(json('[1]')), typeof('[1]' -> '$'), typeof('[1]' ->> '$'), typeof(
 ----
 'json','json','text','json',1,1,1
 
-# true and false are booleans (SQLite: 1 and 0); integers past 2^53 - 1 are REAL.
+# true and false are booleans (SQLite: 1 and 0); integers past 2^53 - 1 are decimals.
 onlyif flatql
 query
 SELECT '[true, false]' ->> 0, typeof('[true]' ->> 0), '[true]' ->> 0 = 1, json_extract('[12345678901234567890, 9007199254740992]', '$[0]'), typeof('[9007199254740992]' ->> 0), '[9007199254740991]' ->> 0
 ----
-true,'boolean',1,1.2345678901234567e+19,'real',9007199254740991
+true,'boolean',1,12345678901234567890,'decimal',9007199254740991
 
 # Booleans go into JSON as true / false; a JSON value as JSON.
 onlyif flatql

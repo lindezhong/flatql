@@ -43,12 +43,19 @@ local INFO = {
   ["%"] = { kind = "percent" },
 }
 
--- Decimal digits of a double (r > 0, finite) for a conversion (sqlite3FpDecode): round to
--- iRound significant digits (iRound > 0) or to -iRound digits after the point (iRound <=
--- 0), at most mx digits. Returns the digits without trailing zeros and iDP, the number of
--- digits before the point (the value is 0.digits * 10^iDP).
-local function decode(r, iRound, mx)
-  local d, e = bigint.decimal(r)
+-- Decimal digits of a double (r > 0, finite), or of dec, a decimal not 0 (then with no limit
+-- of digits), for a conversion (sqlite3FpDecode): round to iRound significant digits
+-- (iRound > 0) or to -iRound digits after the point (iRound <= 0), at most mx digits.
+-- Returns the digits without trailing zeros and iDP, the number of digits before the point
+-- (the value is 0.digits * 10^iDP).
+local function decode(r, iRound, mx, dec)
+  local d, e
+  if dec then
+    d = dec.s:gsub("[-.]", ""):gsub("^0+", "")
+    e, mx = -dec.e, #d
+  else
+    d, e = bigint.decimal(r)
+  end
   local n = #d
   local iDP = n + e
   if iRound <= 0 then
@@ -61,7 +68,7 @@ local function decode(r, iRound, mx)
     if iRound > mx then
       iRound = mx
     end
-    if iRound == 17 then
+    if iRound == 17 and not dec then
       -- "%!.17g": fewer digits when they give the double back (util.c:1487).
       iRound = T.digits17(r)
     end
@@ -157,6 +164,22 @@ local function prefix(s, n, chars)
     k = k + 1
   end
   return sub(s, 1, i - 1)
+end
+
+-- A decimal beyond the INTEGERs as an unsigned 64-bit integer's halves, its fraction cut, no
+-- greater than 2^63 - 1, or 2^63 for a negative one (then its magnitude).
+local function halves(v)
+  local neg, digits = v.s:match("^(-?)(%d+)")
+  if #digits > 19 or #digits == 19 and digits > "9223372036854775807" then
+    return neg == "-" and 2147483648 or 2147483647, neg == "-" and 0 or TWO32 - 1
+  end
+  local hi, lo = 0, 0
+  for d in digits:gmatch("%d") do
+    lo = lo * 10 + tonumber(d)
+    local carry = floor(lo / TWO32)
+    hi, lo = hi * 10 + carry, lo - carry * TWO32
+  end
+  return hi, lo
 end
 
 local HEX = "0123456789abcdef"
@@ -283,10 +306,21 @@ function M.format(fmt, args, nargs)
       if kind ~= "decimal" then
         thousand = false
       end
+      local raw = args[used + 1]
       local v = int_arg()
       local pre = ""
       local hi, lo
-      if info.signed then
+      if T.is_decimal(raw) and (v == T.MAXINT or v == -T.MAXINT) and used <= nargs then
+        hi, lo = halves(raw)
+        if v < 0 and not info.signed then -- two's complement
+          hi, lo = TWO32 - 1 - hi, TWO32 - lo
+          if lo == TWO32 then
+            hi, lo = (hi + 1) % TWO32, 0
+          end
+        elseif info.signed then
+          pre = v < 0 and "-" or sign or ""
+        end
+      elseif info.signed then
         if v < 0 then
           pre, v = "-", -v
         else
@@ -334,7 +368,11 @@ function M.format(fmt, args, nargs)
       end
       text = pre .. digits
     elseif kind == "float" or kind == "exp" or kind == "generic" then
+      local dec = used < nargs and T.is_decimal(args[used + 1]) and args[used + 1] or nil
       local r = double_arg()
+      if dec then
+        r = T.compare(dec, 0) -- its sign: the digits are its own
+      end
       if precision < 0 then
         precision = 6
       end
@@ -365,7 +403,7 @@ function M.format(fmt, args, nargs)
         elseif mag == 0 then
           d, iDP = "0", 1
         else
-          d, iDP = decode(mag, iRound, alt2 and 20 or 16)
+          d, iDP = decode(mag, iRound, alt2 and 20 or 16, dec)
         end
         local pre
         if neg then

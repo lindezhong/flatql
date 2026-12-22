@@ -989,7 +989,8 @@ end
 -- SQL values -------------------------------------------------------------------------
 
 ---A node as an SQL value (jsonReturnFromBlob): null NULL, true / false booleans (SQLite:
----1 / 0), numbers INTEGER (REAL past ±(2^53-1)) or REAL, strings TEXT; an array or
+---1 / 0), numbers as SQL's literals are (INTEGER, a decimal with a point or past ±(2^53-1),
+---a REAL with an exponent), strings TEXT; an array or
 ---object as JSON (as TEXT with as_text).
 ---@param node table
 ---@param as_text boolean?
@@ -1005,11 +1006,12 @@ function M.sql(node, as_text)
   elseif t == INT or t == INT5 then
     local v, big = convert_integer(node.s)
     if big then
-      return T.real(v)
+      return T.decimal(node.s) or T.real(v) -- (JSON5's hexadecimal)
     end
     return v + 0
   elseif t == FLOAT or t == FLOAT5 then
-    return T.real((T.atof(node.s)))
+    local s = node.s
+    return not s:find("[eE]") and T.decimal(s) or T.real((T.atof(s)))
   elseif t >= TEXT and t <= TEXTRAW then
     return text_of(node)
   end
