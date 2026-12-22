@@ -547,8 +547,6 @@ select char_length(cast('héllo' as varchar(10)))
 ----
 5
 
-# UPPER maps ASCII letters only
-xfail flatql
 query
 select upper(cast('héllo' as varchar(10)))
 ----
@@ -685,12 +683,22 @@ select 'é' > 'e', char_length('😀') = 1 or true
 ----
 TRUE,TRUE
 
-# UPPER and LOWER map ASCII letters only
-xfail flatql
 query
 select upper('ß'), lower('Σ')
 ----
 'SS','σ'
+
+query
+select lower('ΣΑΣ'), lower('ΑΣ. ΑΣΑ'), upper('ŉ')
+----
+'σας','ας. ασα','ʼN'
+
+# no NORMALIZE
+xfail flatql
+query
+select normalize(U&'e\0301', NFC) = 'é', char_length(normalize('é', NFD))
+----
+TRUE,2
 
 feature T062
 # by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units

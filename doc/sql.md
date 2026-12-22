@@ -1657,8 +1657,8 @@ pattern is plain text.
 
 - Four [functions](functions.md#functions-of-regular-expressions) count, find, take and replace
   what matches.
-- Characters are Unicode's (17.0), also for `i`, whatever the collation is; `LIKE`, `upper()`
-  and `lower()` know the case of ASCII letters only.
+- Characters are Unicode's (17.0), also for `i`, whatever the collation is; `LIKE` knows
+  the case of ASCII letters only.
 - Newlines are `\n`, `\r`, `\r\n` (one for `.` and `\s`), U+0085, U+2028 and U+2029.
 - PostgreSQL's (`~`, and its `like_regex`) differ: there `_` is in `\w` and `+` is not; there
   are `\b`, `(?=...)` and `[[:alpha:]]`, errors here, no `[a-z-[aeiou]]`, `\p{...}` or flag `x`;
@@ -2405,6 +2405,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   `'true'` (any case), and reads other text as a number (`'abc'` is `false`). `CAST(x AS
   JSON)` reads text as JSON (an error when it is not) and makes numbers and booleans
   JSON scalars. To `INTEGER` it saturates at ±(2⁵³−1).
+- **`upper()` and `lower()`** map every letter Unicode does (`upper('é')` is `É`), the
+  standard's; `NOCASE` and names still know the case of ASCII letters only.
 - **JSON** is a type (as in PostgreSQL; `JSONB` is the same): a value keeps its text as
   written, `typeof()` is `'json'`, and comparisons, `GROUP BY`, `DISTINCT`, `UNIQUE` and
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals

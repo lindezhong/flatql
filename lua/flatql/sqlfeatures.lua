@@ -176,7 +176,7 @@ local M = {
   { "E021-05", "OCTET_LENGTH function", "yes" },
   { "E021-06", "SUBSTRING function", "yes" },
   { "E021-07", "Character concatenation", "yes" },
-  { "E021-08", "UPPER and LOWER functions", "partial", "UPPER and LOWER map ASCII letters only" },
+  { "E021-08", "UPPER and LOWER functions", "yes" },
   { "E021-09", "TRIM function", "yes" },
   { "E021-10", "Implicit casting among the character string types", "yes" },
   { "E021-11", "POSITION function", "yes" },
@@ -186,7 +186,7 @@ local M = {
     "E031-01",
     "Delimited identifiers",
     "partial",
-    'delimited identifiers are not case-sensitive ("a" and "A" are one name)',
+    'delimited identifiers are not case-sensitive ("a" and "A" are one name), on purpose: a table is a file, and file systems may ignore case',
   },
   { "E031-02", "Lower case identifiers", "yes" },
   { "E031-03", "Trailing underscore", "yes" },
@@ -704,8 +704,7 @@ local M = {
   {
     "T050",
     "POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs",
-    "partial",
-    "UPPER and LOWER map ASCII only",
+    "yes",
   },
   { "T051", "Row types", "no", "no row types" },
   {
@@ -717,12 +716,7 @@ local M = {
   { "T054", "GREATEST and LEAST", "yes" },
   { "T055", "String padding functions", "yes" },
   { "T056", "Multi-character TRIM functions", "yes" },
-  {
-    "T061",
-    "UCS support",
-    "partial",
-    "text is UTF-8; UPPER and LOWER map ASCII only, no NORMALIZE",
-  },
+  { "T061", "UCS support", "partial", "text is UTF-8; no NORMALIZE" },
   { "T062", "Character length units", "no", "no length units" },
   {
     "T071",

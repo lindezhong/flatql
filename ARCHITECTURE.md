@@ -782,10 +782,12 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   backtracking matcher would, in linear time. A pattern with a back-reference is run by
   backtracking, with a limit of steps. A text every match begins with is looked for with
   `string.find` first. Compiled patterns are kept (256). `LIKE_REGEX` keeps its row's before.
-- `unicode.lua` has Unicode's categories, blocks and simple case mappings as short strings,
-  decoded at first use (27 KB of source, about 2 ms and 1 MB). `scripts/unicode.lua` writes
-  them from the files pinned in `scripts/pins.sh`, by hand; no build step needs those. Only
-  regex.lua uses it: names, `NOCASE`, `LIKE`, `upper()` and `lower()` are ASCII, as SQLite's.
+- `unicode.lua` has Unicode's categories, blocks and case mappings as short strings, decoded
+  at first use (33 KB of source, about 2 ms and 1 MB). `scripts/unicode.lua` writes
+  them from the files pinned in `scripts/pins.sh`, by hand; no build step needs those.
+  regex.lua uses it, and `upper()` and `lower()` (the full mappings, a final sigma's rule
+  included, as PostgreSQL's `pg_unicode_fast`; ASCII text does not load them): names,
+  `NOCASE` and `LIKE` are ASCII, as SQLite's.
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),

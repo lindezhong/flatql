@@ -23,7 +23,7 @@ arithmetic and aggregates).
 | `instr(X, Y)`, `POSITION(Y IN X)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
 | `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a REAL from 0.0 to 1.0) |
-| `lower(X)`, `upper(X)` | ASCII letters to lower / upper case, other characters as they are |
+| `lower(X)`, `upper(X)` | X in lower / upper case by Unicode's full mappings, of no language: `upper('straße')` is `STRASSE`, `lower('ΣΑΣ')` `σας` (SQLite maps ASCII letters only) |
 | `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`, `btrim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends (`trim`, `btrim`) |
 | `lpad(X, N [, F])`, `rpad(X, N [, F])` | X filled to N characters with F (a space without it) repeated at the left / right, or its first N characters; `''` for N ≤ 0 (PostgreSQL's) |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |

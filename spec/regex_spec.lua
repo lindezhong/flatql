@@ -231,4 +231,29 @@ describe("unicode", function()
     assert.are.equal(48, U.upper(48))
     assert.are.same({ 0x4B, 0x6B, 0x212A }, U.variants()[0x6B])
   end)
+
+  -- upper() and lower(): PostgreSQL's pg_unicode_fast gives the same.
+  it("has full case mappings", function()
+    assert.are.equal("STRASSE É ʼN FI X\0", U.to_upper("straße é ŉ ﬁ x\0"))
+    assert.are.equal("i̇ é ǆ 𞤣", U.to_lower("İ É Ǆ 𞤁"))
+    assert.are.equal("abc 1", U.to_lower("ABC 1"))
+    -- twice the same: a mapping's result has none of its own
+    for _, s in ipairs({ "ß ΐ ᾳ ﬃ ɐ ⱥ", "İ Ⱥ ẞ K Å" }) do
+      assert.are.equal(U.to_upper(s), U.to_upper(U.to_upper(s)))
+      assert.are.equal(U.to_lower(s), U.to_lower(U.to_lower(s)))
+    end
+  end)
+
+  it("ends a word with a final sigma", function()
+    assert.are.equal("σας σ ας. ασ'α α.ς", U.to_lower("ΣΑΣ Σ ΑΣ. ΑΣ'Α Α.Σ"))
+    assert.are.equal(
+      "éας\204\129 ʰσ aςʰ 1σ aς1",
+      U.to_lower("ÉΑΣ\204\129 ʰΣ aΣʰ 1Σ aΣ1")
+    )
+  end)
+
+  it("leaves bytes that are no character as they are", function()
+    assert.are.equal("É\128SS\195", U.to_upper("é\128ß\195"))
+    assert.are.equal("\195σ\255", U.to_lower("\195Σ\255"))
+  end)
 end)

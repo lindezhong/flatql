@@ -50,6 +50,10 @@ UNICODE_DATA_URL=https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt
 UNICODE_DATA_SHA256=2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c
 UNICODE_BLOCKS_URL=https://www.unicode.org/Public/17.0.0/ucd/Blocks.txt
 UNICODE_BLOCKS_SHA256=c0edefaf1a19771e830a82735472716af6bf3c3975f6c2a23ffbe2580fbbcb15
+UNICODE_SPECIAL_URL=https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt
+UNICODE_SPECIAL_SHA256=efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588
+UNICODE_DERIVED_URL=https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+UNICODE_DERIVED_SHA256=24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08
 
 # SQLite, only to compute the reference results of `make golden` (deps-golden): the
 # canonical source, as UPDATE / DELETE ... LIMIT needs a parser generated with it (the

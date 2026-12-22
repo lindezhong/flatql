@@ -195,8 +195,6 @@ select upper('abc'), lower('ABC')
 ----
 'ABC','abc'
 
-# UPPER and LOWER map ASCII letters only
-xfail flatql
 query
 select upper('é'), lower('É'), upper('straße')
 ----

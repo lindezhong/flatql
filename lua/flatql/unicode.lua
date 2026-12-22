@@ -1,5 +1,5 @@
--- Unicode's general categories, blocks and simple case mappings, for regular expressions
--- (regex.lua), which load it when they need it. scripts/unicode.lua writes the data in the
+-- Unicode's general categories, blocks and case mappings, for regular expressions (regex.lua),
+-- upper() and lower(), which load it when they need it. scripts/unicode.lua writes the data in the
 -- strings below from the Unicode Character Database, pinned in scripts/pins.sh; the code is
 -- edited here. Each table is made from its string at its first use.
 --
@@ -44,9 +44,48 @@
 -- not be used in advertising or otherwise to promote the sale, use or other
 -- dealings in these Data Files or Software without prior written
 -- authorization of the copyright holder.
+local U8 = require("flatql.utf8util")
+
 local M = {}
 
 M.VERSION = "17.0.0"
+
+-- The full case mappings that are more than one character: from=to+to (hexadecimal).
+local UPPER_SPECIAL = [[
+df=53+53 fb00=46+46 fb01=46+49 fb02=46+4c fb03=46+46+49 fb04=46+46+4c fb05=53+54 fb06=53+54
+587=535+552 fb13=544+546 fb14=544+535 fb15=544+53b fb16=54e+546 fb17=544+53d 149=2bc+4e
+390=399+308+301 3b0=3a5+308+301 1f0=4a+30c 1e96=48+331 1e97=54+308 1e98=57+30a 1e99=59+30a
+1e9a=41+2be 1f50=3a5+313 1f52=3a5+313+300 1f54=3a5+313+301 1f56=3a5+313+342 1fb6=391+342
+1fc6=397+342 1fd2=399+308+300 1fd3=399+308+301 1fd6=399+342 1fd7=399+308+342 1fe2=3a5+308+300
+1fe3=3a5+308+301 1fe4=3a1+313 1fe6=3a5+342 1fe7=3a5+308+342 1ff6=3a9+342 1f80=1f08+399
+1f81=1f09+399 1f82=1f0a+399 1f83=1f0b+399 1f84=1f0c+399 1f85=1f0d+399 1f86=1f0e+399
+1f87=1f0f+399 1f88=1f08+399 1f89=1f09+399 1f8a=1f0a+399 1f8b=1f0b+399 1f8c=1f0c+399
+1f8d=1f0d+399 1f8e=1f0e+399 1f8f=1f0f+399 1f90=1f28+399 1f91=1f29+399 1f92=1f2a+399
+1f93=1f2b+399 1f94=1f2c+399 1f95=1f2d+399 1f96=1f2e+399 1f97=1f2f+399 1f98=1f28+399
+1f99=1f29+399 1f9a=1f2a+399 1f9b=1f2b+399 1f9c=1f2c+399 1f9d=1f2d+399 1f9e=1f2e+399
+1f9f=1f2f+399 1fa0=1f68+399 1fa1=1f69+399 1fa2=1f6a+399 1fa3=1f6b+399 1fa4=1f6c+399
+1fa5=1f6d+399 1fa6=1f6e+399 1fa7=1f6f+399 1fa8=1f68+399 1fa9=1f69+399 1faa=1f6a+399
+1fab=1f6b+399 1fac=1f6c+399 1fad=1f6d+399 1fae=1f6e+399 1faf=1f6f+399 1fb3=391+399 1fbc=391+399
+1fc3=397+399 1fcc=397+399 1ff3=3a9+399 1ffc=3a9+399 1fb2=1fba+399 1fb4=386+399 1fc2=1fca+399
+1fc4=389+399 1ff2=1ffa+399 1ff4=38f+399 1fb7=391+342+399 1fc7=397+342+399 1ff7=3a9+342+399
+]]
+local LOWER_SPECIAL = [[
+130=69+307 1f88=1f80 1f89=1f81 1f8a=1f82 1f8b=1f83 1f8c=1f84 1f8d=1f85 1f8e=1f86 1f8f=1f87
+1f98=1f90 1f99=1f91 1f9a=1f92 1f9b=1f93 1f9c=1f94 1f9d=1f95 1f9e=1f96 1f9f=1f97 1fa8=1fa0
+1fa9=1fa1 1faa=1fa2 1fab=1fa3 1fac=1fa4 1fad=1fa5 1fae=1fa6 1faf=1fa7 1fbc=1fb3 1fcc=1fc3
+1ffc=1ff3
+]]
+
+-- The Cased characters besides Lu, Ll and Lt, and the Case_Ignorable ones besides Mn, Me, Cf,
+-- Lm and Sk (hexadecimal).
+local CASED = [[
+aa ba 2b0-2b8 2c0-2c1 2e0-2e4 345 37a 10fc 1d2c-1d6a 1d78 1d9b-1dbf 2071 207f 2090-209c
+2160-217f 24b6-24e9 2c7c-2c7d a69c-a69d a770 a7f1-a7f4 a7f8-a7f9 ab5c-ab5f ab69 10780
+10783-10785 10787-107b0 107b2-107ba 1e030-1e06d 1f130-1f149 1f150-1f169 1f170-1f189
+]]
+local IGNORABLE = [[
+27 2e 3a b7 387 55f 5f4 2018-2019 2024 2027 fe13 fe52 fe55 ff07 ff0e ff1a
+]]
 
 -- The categories' names, as CATEGORIES' letters A, B, ... name them.
 local NAMES = [[
@@ -438,6 +477,137 @@ function M.variants()
   end
   variants = out
   return out
+end
+
+-- A full mapping of the characters past ASCII as { [UTF-8] = UTF-8 }.
+local function full(map, special)
+  local out = {}
+  for c, to in pairs(map) do
+    if c >= 0x80 then
+      out[U8.encode(c)] = U8.encode(to)
+    end
+  end
+  for from, list in special:gmatch("(%x+)=(%S+)") do
+    out[U8.encode(tonumber(from, 16))] = list:gsub("%+?(%x+)", function(x)
+      return U8.encode(tonumber(x, 16))
+    end)
+  end
+  return out
+end
+
+-- Each character past ASCII of s by the map; bytes that are not UTF-8 stay as they are.
+local function mapped(s, map)
+  return (
+    s:gsub("[\194-\244][\128-\191][\128-\191]?[\128-\191]?", function(c)
+      local to = map[c]
+      if to then
+        return to
+      end
+      -- a shorter character with bytes after it that are no part of it
+      local b = c:byte()
+      local n = b < 0xE0 and 2 or b < 0xF0 and 3 or 4
+      return #c > n and map[c:sub(1, n)] and map[c:sub(1, n)] .. c:sub(n + 1) or nil
+    end)
+  )
+end
+
+local full_upper, full_lower
+
+---Text to upper case by Unicode's full mappings, of no language ("straße" is "STRASSE").
+---@param s string
+---@return string
+function M.to_upper(s)
+  s = U8.upper(s)
+  if not s:find("[\194-\244]") then
+    return s
+  end
+  M.upper(0)
+  full_upper = full_upper or full(upper_map, UPPER_SPECIAL)
+  return mapped(s, full_upper)
+end
+
+-- The class of a character for a final sigma: "ignorable" (Case_Ignorable, asked first),
+-- "cased", or nil.
+local classes
+local function class_of(cp)
+  if not classes then
+    classes = {}
+    for name, list in pairs({
+      cased = { CASED, "Lu", "Ll", "Lt" },
+      ignorable = { IGNORABLE, "Mn", "Me", "Cf", "Lm", "Sk" },
+    }) do
+      local ranges = {}
+      for from, to in list[1]:gmatch("(%x+)%-?(%x*)") do
+        ranges[#ranges + 1] = tonumber(from, 16)
+        ranges[#ranges + 1] = tonumber(to ~= "" and to or from, 16)
+      end
+      for k = 2, #list do
+        for _, c in
+          ipairs(M.category(list[k]) --[[@as integer[] ]])
+        do
+          ranges[#ranges + 1] = c
+        end
+      end
+      classes[name] = ranges
+    end
+  end
+  for _, name in ipairs({ "ignorable", "cased" }) do
+    local ranges = classes[name]
+    for k = 1, #ranges, 2 do
+      if cp >= ranges[k] and cp <= ranges[k + 1] then
+        return name
+      end
+    end
+  end
+  return nil
+end
+
+-- Whether the capital sigma at byte i of s ends a word (Final_Sigma): a cased character
+-- before it and none after it, those that are Case_Ignorable skipped.
+local function final_sigma(s, i)
+  local k = i - 1
+  while true do
+    while k > 0 and s:byte(k) >= 0x80 and s:byte(k) < 0xC0 do
+      k = k - 1
+    end
+    local cp = k > 0 and U8.read(s, k)
+    local class = cp and class_of(cp)
+    if class == "cased" then
+      break
+    elseif class ~= "ignorable" then
+      return false
+    end
+    k = k - 1
+  end
+  k = i + 2
+  while k <= #s do
+    local cp, after = U8.read(s, k)
+    local class = class_of(cp)
+    if class ~= "ignorable" then
+      return class ~= "cased"
+    end
+    k = after
+  end
+  return true
+end
+
+---Text to lower case by Unicode's full mappings, of no language; a capital sigma that ends a
+---word is the final one ("ΣΑΣ" is "σας").
+---@param s string
+---@return string
+function M.to_lower(s)
+  if not s:find("[\194-\244]") then
+    return U8.lower(s)
+  end
+  M.lower(0)
+  full_lower = full_lower or full(lower_map, LOWER_SPECIAL)
+  local out = s
+  if s:find("\206\163", 1, true) then
+    out = s:gsub("()\206\163", function(i)
+      return final_sigma(s, i) and "\207\130" or nil
+    end)
+  end
+  return mapped(U8.lower(out), full_lower)
 end
 
 M.MAX = MAX

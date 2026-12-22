@@ -1,6 +1,6 @@
--- lua/flatql/unicode.lua (Unicode's general categories, blocks and simple case mappings, for
--- regex.lua) written from the Unicode Character Database: run by hand when the version pinned
--- in scripts/pins.sh changes, with the directory its two files were downloaded to. A file
+-- lua/flatql/unicode.lua (Unicode's general categories, blocks and case mappings, for regex.lua,
+-- upper() and lower()) written from the Unicode Character Database: run by hand when the version
+-- pinned in scripts/pins.sh changes, with the directory its files were downloaded to. A file
 -- whose checksum is not the pinned one is refused.
 --   deps/lua/jit/bin/luajit scripts/unicode.lua DIR
 package.path = "lua/?.lua;lua/?/init.lua;./?.lua;" .. package.path
@@ -8,7 +8,7 @@ package.path = "lua/?.lua;lua/?/init.lua;./?.lua;" .. package.path
 local PATH = "lua/flatql/unicode.lua"
 local MAX = 0x10FFFF
 
-local dir = assert(arg[1], "the directory of UnicodeData.txt and Blocks.txt")
+local dir = assert(arg[1], "the directory of UnicodeData.txt, Blocks.txt, ...")
 
 local function read(path)
   local f = assert(io.open(path, "rb"))
@@ -115,6 +115,51 @@ do
   blocks[#blocks + 1] = name:gsub("%s", "") .. "=" .. from .. "-" .. to
 end
 
+-- SpecialCasing.txt: code; lower; title; upper; [conditions;] # name. Those without a condition
+-- (the only one of no language is a final sigma's: unicode.lua to_lower), as "df=53+53".
+local special = { lower = {}, upper = {} }
+for line in source("SpecialCasing.txt", "UNICODE_SPECIAL_SHA256"):gmatch("[^\n]+") do
+  local cp, l, _, u, rest = line:match("^(%x+); ([%x ]*); ([%x ]*); ([%x ]*); (.*)$")
+  if cp and rest:find("^#") then
+    for name, to in pairs({ lower = l, upper = u }) do
+      if to ~= cp then
+        local list = to:lower():gsub("%x+", function(x)
+          return ("%x"):format(tonumber(x, 16))
+        end)
+        special[name][#special[name] + 1] = ("%x="):format(tonumber(cp, 16)) .. list:gsub(" ", "+")
+      end
+    end
+  end
+end
+
+-- DerivedCoreProperties.txt: the characters of a property that are not of the categories
+-- which have it whole, as "aa 2b0-2b8".
+local derived = source("DerivedCoreProperties.txt", "UNICODE_DERIVED_SHA256")
+local function property(name, categories)
+  local set, out = {}, {}
+  for from, to, p in derived:gmatch("\n(%x+)%.*(%x*)%s*; ([%w_]+)") do
+    if p == name then
+      for c = tonumber(from, 16), tonumber(to ~= "" and to or from, 16) do
+        set[c] = true
+      end
+    end
+  end
+  local c = 0
+  while c <= MAX do
+    local whole = categories[category[c] or "Cn"]
+    assert(set[c] or not whole, name)
+    local last = c
+    if set[c] and not whole then
+      while set[last + 1] and not categories[category[last + 1] or "Cn"] do
+        last = last + 1
+      end
+      out[#out + 1] = ("%x"):format(c) .. (last > c and ("-%x"):format(last) or "")
+    end
+    c = last + 1
+  end
+  return out
+end
+
 local text = read(PATH)
 local function put(name, body)
   local open = "local " .. name .. " = [["
@@ -126,6 +171,11 @@ put("NAMES", lines(names, " "))
 put("CATEGORIES", lines(runs, ""))
 put("UPPER", lines(mapping(upper), " "))
 put("LOWER", lines(mapping(lower), " "))
+put("UPPER_SPECIAL", lines(special.upper, " "))
+put("LOWER_SPECIAL", lines(special.lower, " "))
+put("CASED", lines(property("Cased", { Lu = true, Ll = true, Lt = true }), " "))
+local ignorable = { Mn = true, Me = true, Cf = true, Lm = true, Sk = true }
+put("IGNORABLE", lines(property("Case_Ignorable", ignorable), " "))
 put("BLOCKS", lines(blocks, " "))
 text = text:gsub('M%.VERSION = "[^"]*"', 'M.VERSION = "' .. pins.UNICODE_VERSION .. '"')
 local f = assert(io.open(PATH, "wb"))

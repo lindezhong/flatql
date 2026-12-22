@@ -63,13 +63,13 @@ E021-04	CHARACTER_LENGTH function	yes
 E021-05	OCTET_LENGTH function	yes	
 E021-06	SUBSTRING function	yes	
 E021-07	Character concatenation	yes	
-E021-08	UPPER and LOWER functions	partial	UPPER and LOWER map ASCII letters only
+E021-08	UPPER and LOWER functions	yes	
 E021-09	TRIM function	yes	
 E021-10	Implicit casting among the character string types	yes	
 E021-11	POSITION function	yes	
 E021-12	Character comparison	yes	
 E031	Identifiers	partial	see its subfeatures
-E031-01	Delimited identifiers	partial	delimited identifiers are not case-sensitive ("a" and "A" are one name)
+E031-01	Delimited identifiers	partial	delimited identifiers are not case-sensitive ("a" and "A" are one name), on purpose: a table is a file, and file systems may ignore case
 E031-02	Lower case identifiers	yes	
 E031-03	Trailing underscore	yes	
 E051	Basic query specification	yes	
@@ -424,13 +424,13 @@ T046	CLOB data type	yes
 T047	POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs	partial	no TRIM of binary strings
 T048	Concatenation of BLOBs	no	binary || binary gives TEXT
 T049	BLOB locator: non-holdable	host	locators
-T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	partial	UPPER and LOWER map ASCII only
+T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	yes	
 T051	Row types	no	no row types
 T053	Explicit aliases for all-fields reference	no	no aliases for an all-fields reference
 T054	GREATEST and LEAST	yes	
 T055	String padding functions	yes	
 T056	Multi-character TRIM functions	yes	
-T061	UCS support	partial	text is UTF-8; UPPER and LOWER map ASCII only, no NORMALIZE
+T061	UCS support	partial	text is UTF-8; no NORMALIZE
 T062	Character length units	no	no length units
 T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on purpose)
 T076	DECFLOAT data type	no	no DECFLOAT (the name is taken: binary floating point)

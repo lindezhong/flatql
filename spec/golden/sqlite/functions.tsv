@@ -12,8 +12,8 @@ octet_length('中文')	integer	36
 octet_length(12)	integer	32
 octet_length(x'00')	integer	31
 octet_length(NULL)	null	""
-upper('abc ß é')	text	41424320C39F20C3A9
-lower('ABC É')	text	61626320C389
+upper('abc 1')	text	4142432031
+lower('ABC 1')	text	6162632031
 upper(x'616263')	text	414243
 upper(1.5)	text	312E35
 lower(NULL)	null	""
