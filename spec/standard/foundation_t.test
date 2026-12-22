@@ -497,6 +497,40 @@ insert into c values (2)
 ----
 23503
 
+feature T217
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_t217
+
+# no privileges
+xfail flatql
+statement ok
+grant trigger on t to r_t217
+
+# no privileges
+xfail flatql
+statement ok
+set role r_t217
+
+# no privileges
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
 feature T231
 statement ok
 create table t (a int)
@@ -633,6 +667,45 @@ query
 select a from t
 ----
 1
+
+feature T281
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_t281
+
+# no privileges
+xfail flatql
+statement ok
+grant select (a) on t to r_t281
+
+# no privileges
+xfail flatql
+statement ok
+set role r_t281
+
+query
+select a from t
+----
+1
+
+# no privileges
+xfail flatql
+statement error
+select b from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
 
 feature T285
 query
@@ -813,6 +886,27 @@ select sign_of(-2), sign_of(2)
 ----
 'neg','pos'
 
+feature T324
+# PostgreSQL writes SECURITY without SQL: by hand; flatql: no SQL SECURITY
+skipif postgresql
+xfail flatql
+statement ok
+create function f1 (n integer) returns integer language sql sql security invoker return n
+
+# no SQL SECURITY
+skipif postgresql
+xfail flatql
+statement ok
+create function f2 (n integer) returns integer language sql sql security definer return n
+
+# no SQL SECURITY
+skipif postgresql
+xfail flatql
+query
+select f1(1), f2(2)
+----
+1,2
+
 feature T325
 statement ok
 create table t (a integer)
@@ -825,6 +919,114 @@ create function cnt (a integer) returns integer return (select count(*) from t w
 
 query
 select cnt(3), cnt(9)
+----
+1,2
+
+feature T326
+# PostgreSQL has neither RETURN TABLE nor FROM TABLE (f()): by hand; flatql: no table functions in SQL
+skipif postgresql
+xfail flatql
+statement ok
+create function f (n integer) returns table (m integer) return table (select n + 1 from (values (0), (1)) as v (x))
+
+# no table functions in SQL
+skipif postgresql
+xfail flatql
+query
+select m from table (f(1)) as t
+----
+2
+2
+
+feature T331
+# no roles
+xfail flatql
+statement ok
+create role r_t331
+
+# no roles
+xfail flatql
+statement ok
+create role r_t331b
+
+# no roles
+xfail flatql
+statement ok
+grant r_t331 to r_t331b
+
+# no roles
+xfail flatql
+statement ok
+set role r_t331
+
+# no roles
+xfail flatql
+query
+select current_role
+----
+'r_t331'
+
+# no roles
+xfail flatql
+statement ok
+set role none
+
+# no roles
+xfail flatql
+statement ok
+revoke r_t331 from r_t331b restrict
+
+# no roles
+xfail flatql
+statement ok
+drop role r_t331
+
+statement error
+set role r_t331
+----
+22023
+
+feature T332
+# no roles
+xfail flatql
+statement ok
+create role r_t332 with admin current_user
+
+# no roles
+xfail flatql
+statement ok
+create role r_t332b
+
+# no roles
+xfail flatql
+statement ok
+grant r_t332 to r_t332b with admin option granted by current_user
+
+# no roles
+xfail flatql
+statement ok
+revoke admin option for r_t332 from r_t332b granted by current_user restrict
+
+# no roles
+xfail flatql
+query
+select count(*) from information_schema.enabled_roles where role_name = 'no_such'
+----
+0
+
+feature T341
+statement ok
+create function f (n integer) returns integer return 1
+
+# one routine per name in a database
+xfail flatql
+statement ok
+create function f (n varchar(5)) returns integer return 2
+
+# one routine per name in a database
+xfail flatql
+query
+select f(1), f(cast('a' as varchar(5)))
 ----
 1,2
 
@@ -899,6 +1101,40 @@ query
 select 5 between symmetric 10 and 1, 5 not between symmetric 10 and 1, 5 between asymmetric 10 and 1, null between symmetric 1 and 2
 ----
 TRUE,FALSE,FALSE,NULL
+
+feature T471
+# PostgreSQL has no DYNAMIC RESULT SETS: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no result sets
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p () language sql modifies sql data dynamic result sets 1 insert into t values (1)
+
+feature T472
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+declare c cursor for select 1 as a
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+allocate descriptor 'd'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+describe cursor c structure using sql descriptor 'd'
 
 feature T491
 query
@@ -1248,6 +1484,53 @@ query
 select a, b from t
 ----
 2,1
+
+feature T651
+# PostgreSQL's unquoted bodies take no CREATE TABLE: by hand; flatql: a routine's body takes no schema statements
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p () language sql modifies sql data create table z (a integer)
+
+# a routine's body takes no schema statements
+skipif postgresql
+xfail flatql
+statement ok
+call p()
+
+# a routine's body takes no schema statements
+skipif postgresql
+xfail flatql
+query
+select count(*) from z
+----
+0
+
+feature T652
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p () language sql modifies sql data execute immediate 'insert into t values (1)'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+call p()
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+1
 
 feature T655
 statement ok

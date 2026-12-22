@@ -1,0 +1,152 @@
+# Foundation's features B (binding styles and dynamic SQL).
+
+feature B030
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+prepare p from 'insert into t values (?)'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+execute p using 1
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+1
+
+feature B031
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+execute immediate 'insert into t values (1)'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+1
+
+feature B032
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+prepare global 'p' from 'insert into t values (1)'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+execute global 'p'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+1
+
+feature B033
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+skipif postgresql
+statement ok
+create function f (n integer) returns integer return n
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+prepare p from 'insert into t values (f(?))'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+execute p using 1
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+query
+select a from t
+----
+1
+
+feature B034
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+prepare p attributes 'scroll' from 'select a from t'
+
+feature B035
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand; flatql: no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+allocate descriptor d with max 5
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+deallocate descriptor d
+
+feature B036
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
+skipif postgresql
+statement ok
+create table t (a integer)
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+prepare p from 'insert into t values (?)'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+allocate descriptor 'd'
+
+# no dynamic SQL statements
+skipif postgresql
+xfail flatql
+statement ok
+describe input p using sql descriptor 'd'

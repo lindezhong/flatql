@@ -483,6 +483,374 @@ select x from (select 1 union select 2) as s (x) where x in (select 1 union sele
 1
 2
 
+feature E081-01
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_01
+
+# no privileges
+xfail flatql
+statement ok
+grant select on t to r_e081_01
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_01
+
+query
+select a, b from t
+----
+1,2
+
+# no privileges
+xfail flatql
+statement error
+delete from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-02
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_02
+
+# no privileges
+xfail flatql
+statement ok
+grant delete on table t to r_e081_02
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_02
+
+statement ok
+delete from t
+
+# no privileges
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-03
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_03
+
+# no privileges
+xfail flatql
+statement ok
+grant insert on t to r_e081_03
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_03
+
+statement ok
+insert into t values (2, 3)
+
+# no privileges
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-04
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_04
+
+# no privileges
+xfail flatql
+statement ok
+grant update on t to r_e081_04
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_04
+
+statement ok
+update t set b = 3
+
+# no privileges
+xfail flatql
+statement error
+delete from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-05
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_05
+
+# no privileges
+xfail flatql
+statement ok
+grant update (b) on t to r_e081_05
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_05
+
+statement ok
+update t set b = 3
+
+# no privileges
+xfail flatql
+statement error
+update t set a = 3
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-06
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_06
+
+# no privileges
+xfail flatql
+statement ok
+grant references on t to r_e081_06
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_06
+
+# no privileges
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-07
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_07
+
+# no privileges
+xfail flatql
+statement ok
+grant references (a) on t to r_e081_07
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_07
+
+# no privileges
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-08
+statement ok
+create table t (a integer)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_08
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_08b
+
+# no privileges
+xfail flatql
+statement ok
+grant select on t to r_e081_08 with grant option
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_08
+
+# no privileges
+xfail flatql
+statement ok
+grant select on t to r_e081_08b
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_08b
+
+query
+select a from t
+----
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+feature E081-09
+statement ok
+create domain dm as integer
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_09
+
+# no privileges
+xfail flatql
+statement ok
+grant usage on domain dm to r_e081_09
+
+# no privileges
+xfail flatql
+statement ok
+revoke usage on domain dm from r_e081_09 restrict
+
+feature E081-10
+statement ok
+create function fn (n integer) returns integer return n
+
+# no privileges
+xfail flatql
+statement ok
+create role r_e081_10
+
+# no privileges
+xfail flatql
+statement ok
+revoke execute on function fn (integer) from public restrict
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_10
+
+# no privileges
+xfail flatql
+statement error
+select fn(1)
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
+# no privileges
+xfail flatql
+statement ok
+grant execute on function fn (integer) to r_e081_10
+
+# no privileges
+xfail flatql
+statement ok
+set role r_e081_10
+
+query
+select fn(1)
+----
+1
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
 feature E091-01
 query
 select avg(x) from (values (1), (2), (null)) as v (x)
@@ -624,6 +992,28 @@ select x from (values (1), (2)) as v (x) order by -x
 ----
 2
 1
+
+feature E121-04
+statement ok
+start transaction
+
+statement ok
+declare c cursor for select a from (values (1), (2)) as t (a) order by a
+
+# PostgreSQL's direct SQL opens the cursor at DECLARE and has no OPEN: by hand; flatql: DECLARE opens the cursor
+skipif postgresql
+xfail flatql
+statement ok
+open c
+
+statement ok
+fetch next from c
+
+statement ok
+close c
+
+statement ok
+commit
 
 feature E121-06
 statement ok
@@ -971,6 +1361,7 @@ select count(*) from t
 
 # SET TRANSACTION sets the next transaction; in one it fails (25001). PostgreSQL takes it
 # only within the transaction, so these records' results are written by hand.
+
 feature E152-01
 skipif postgresql
 statement ok
@@ -1000,6 +1391,7 @@ rollback
 
 # The same, PostgreSQL taking it only within the transaction: by hand. A write in a
 # read-only transaction fails (25006).
+
 feature E152-02
 statement ok
 create table t (a int)

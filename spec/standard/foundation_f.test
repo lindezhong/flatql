@@ -27,6 +27,15 @@ select x from v
 ----
 2
 
+feature F031-03
+statement ok
+create table t (a integer)
+
+# no GRANT
+xfail flatql
+statement ok
+grant select, insert on table t to public
+
 feature F031-04
 statement ok
 create table t (a int)
@@ -102,6 +111,42 @@ drop view w restrict
 
 statement ok
 drop view v restrict
+
+feature F031-19
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f031_19
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f031_19
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke select on t from r_f031_19 restrict
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f031_19
+
+# no REVOKE
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
 
 feature F032
 statement ok
@@ -187,6 +232,268 @@ statement error
 select * from v
 ----
 42P01
+
+feature F034
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f034
+
+# no REVOKE
+xfail flatql
+statement ok
+grant all privileges on t to r_f034
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke insert, update on t from r_f034 cascade
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke all privileges on t from r_f034 cascade
+
+feature F035
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f035a
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f035b
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f035a with grant option
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f035a
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f035b
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+statement error
+revoke select on t from r_f035a restrict
+----
+2BP01
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke select on t from r_f035a cascade
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f035b
+
+# no REVOKE
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+feature F036
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f036a
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f036b
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f036a with grant option
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f036a
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f036b
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke select on t from r_f036b restrict
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f036b
+
+# no REVOKE
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+feature F037
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f037a
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f037b
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f037a with grant option
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f037a
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f037b
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke grant option for select on t from r_f037a cascade
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f037a
+
+query
+select a from t
+----
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f037b
+
+# no REVOKE
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+feature F038
+statement ok
+create table t (a integer)
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f038a
+
+# no REVOKE
+xfail flatql
+statement ok
+create role r_f038b
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f038a with grant option
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f038a
+
+# no REVOKE
+xfail flatql
+statement ok
+grant select on t to r_f038b
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke select on t from r_f038b restrict
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
+
+# no REVOKE
+xfail flatql
+statement ok
+revoke select on t from r_f038a restrict
+
+# no REVOKE
+xfail flatql
+statement ok
+set role r_f038a
+
+# no REVOKE
+xfail flatql
+statement error
+select a from t
+----
+42501
+
+# no REVOKE
+xfail flatql
+statement ok
+set role none
 
 feature F041-01
 query
@@ -363,6 +670,7 @@ select a from v
 1
 
 # SET TRANSACTION before the transaction (E152-01): by hand.
+
 feature F111
 skipif postgresql
 statement ok
@@ -377,6 +685,7 @@ statement ok
 commit
 
 # SET TRANSACTION before the transaction (E152-01): by hand.
+
 feature F112
 skipif postgresql
 statement ok
@@ -391,6 +700,7 @@ statement ok
 commit
 
 # SET TRANSACTION before the transaction (E152-01): by hand.
+
 feature F113
 skipif postgresql
 statement ok
@@ -405,6 +715,7 @@ statement ok
 commit
 
 # SET TRANSACTION before the transaction (E152-01): by hand.
+
 feature F114
 skipif postgresql
 statement ok
@@ -417,6 +728,41 @@ begin
 skipif postgresql
 statement ok
 commit
+
+feature F120
+# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p (out n integer) language sql get diagnostics n = number
+
+feature F121
+# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p (out s char(5)) language sql get diagnostics condition 1 s = returned_sqlstate
+
+feature F122
+# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p (out s char(5)) language sql get stacked diagnostics condition 1 s = returned_sqlstate
+
+feature F123
+# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+skipif postgresql
+xfail flatql
+statement ok
+create procedure p (out s varchar(1000)) language sql get diagnostics s = all
+
+feature F124
+# PostgreSQL has no DIAGNOSTICS SIZE: by hand; flatql: no DIAGNOSTICS SIZE
+skipif postgresql
+xfail flatql
+statement ok
+start transaction isolation level serializable, diagnostics size 5
 
 feature F131-01
 statement ok
@@ -633,6 +979,28 @@ query
 select a, b from t
 ----
 5,NULL
+
+feature F231
+# no privilege tables
+xfail flatql
+query
+select count(*) from information_schema.table_privileges where grantee = 'no_such'
+----
+0
+
+# no privilege tables
+xfail flatql
+query
+select count(*) from information_schema.column_privileges where grantee = 'no_such'
+----
+0
+
+# no privilege tables
+xfail flatql
+query
+select count(*) from information_schema.usage_privileges where grantee = 'no_such'
+----
+0
 
 feature F251
 statement ok
@@ -933,6 +1301,19 @@ select a from t order by a
 1
 30
 
+feature F311-05
+# no GRANT
+xfail flatql
+statement ok
+create schema s authorization current_user create table t (a integer) grant select on t to public
+
+# no GRANT
+xfail flatql
+query
+select count(*) from s.t
+----
+0
+
 feature F312
 statement ok
 create table t (a int primary key, b int)
@@ -985,6 +1366,28 @@ query
 select current_user is not null, session_user is not null, current_user = session_user
 ----
 TRUE,TRUE,TRUE
+
+feature F341
+# no usage tables
+xfail flatql
+query
+select count(*) from information_schema.view_table_usage where table_name = 'no_such'
+----
+0
+
+# no usage tables
+xfail flatql
+query
+select count(*) from information_schema.view_column_usage where table_name = 'no_such'
+----
+0
+
+# no usage tables
+xfail flatql
+query
+select count(*) from information_schema.constraint_table_usage where table_name = 'no_such'
+----
+0
 
 feature F381
 statement ok
@@ -1916,6 +2319,43 @@ set constraints all immediate
 statement ok
 rollback
 
+feature F731
+statement ok
+create table t (a integer primary key, b integer)
+
+statement ok
+insert into t values (1, 2)
+
+# no privileges
+xfail flatql
+statement ok
+create role r_f731
+
+# no privileges
+xfail flatql
+statement ok
+grant insert (a) on t to r_f731
+
+# no privileges
+xfail flatql
+statement ok
+set role r_f731
+
+statement ok
+insert into t (a) values (2)
+
+# no privileges
+xfail flatql
+statement error
+insert into t (a, b) values (3, 4)
+----
+42501
+
+# no privileges
+xfail flatql
+statement ok
+set role none
+
 feature F741
 statement ok
 create table p (a int, b int, primary key (a, b))
@@ -2220,6 +2660,7 @@ select x from v
 
 # Flagging gives warning events (spec/flagging_spec.lua tests them); a record can only
 # turn it on, and see a statement run as it would without. PostgreSQL has no flagging.
+
 feature F812
 skipif postgresql
 statement ok
