@@ -2476,6 +2476,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   (SQLite: an INTEGER up to 2⁶³ − 1, then a REAL, or an error for `sum()`). Operations are
   exact: `1e300 % 7` takes the exact integer value of `1e300`. The bitwise operators work on
   64-bit integers as SQLite's do (`-1 & 255` is 255, `1 << 63` wraps).
+- **`percentile_disc`** gives the standard's value: of 1, 2, 3, 4 at 0.3 it is 2, SQLite's 1
+  ([Aggregates](functions.md#aggregates)).
 - **Numbers with a point** are decimals, as in the standard and PostgreSQL, where SQLite's are
   REALs. What changes, and how to write the REAL:
 
@@ -2605,6 +2607,5 @@ flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has n
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
 So are the standard's period definitions (`PERIOD FOR p (s, e)`, `PERIOD FOR SYSTEM_TIME`)
 in `CREATE TABLE` and `ALTER TABLE ... ADD`; a column may be named `period`.
-`WITHIN GROUP` is taken by the [percentile
-aggregates](functions.md#aggregates) only, as in SQLite (`sum() is not an ordered-set
-aggregate`).
+`WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates) and
+`LISTAGG` only, as in SQLite (`sum() is not an ordered-set aggregate`).

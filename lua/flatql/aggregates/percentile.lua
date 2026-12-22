@@ -3,10 +3,12 @@
 -- neighbours: at P * (N - 1) / 100. P must be a number from 0 to 100, the same (within
 -- 0.001) on every row; a Y that is not a number (text, a blob) or is infinite is an error.
 -- NULL with no values. The family shares acc: median(Y) is P 50, percentile_cont(Y, P)
--- takes P from 0 to 1, percentile_disc(Y, P) gives the lower neighbour, one of the Ys.
+-- takes P from 0 to 1, percentile_disc(Y, P) gives one of the Ys. ctx.opts.desc: WITHIN GROUP
+-- (ORDER BY Y DESC), P counted from the largest.
 -- The state keeps the Ys, sorted once a result or a window's inverse needs them so.
 local E = require("flatql.error")
 local T = require("flatql.types")
+local N = require("flatql.numeric")
 local mathfn = require("flatql.mathfn")
 
 local NULL, huge, floor, sort = T.NULL, math.huge, math.floor, table.sort
@@ -73,7 +75,7 @@ function acc.step(st, name, y, pct, scale)
   end
   local was = st.frac
   if not was then
-    st.frac = frac
+    st.frac, st.p = frac, pct
   elseif frac - was < -0.001 or frac - was > 0.001 then -- percentSameValue's a - b
     E.raise("ERROR", "the fraction argument to %s() is not the same for all input rows", name)
   end
@@ -118,23 +120,35 @@ function acc.inverse(st, y)
   return st
 end
 
--- The result (percentCompute): NULL without values; discrete: the value at the fraction's
--- place rounded down, else the line between it and the next.
-function acc.final(st, discrete)
+-- Which of n values percentile_disc gives: the first whose CUME_DIST (its place / n) is not
+-- below P (9075-2 10.9, GR 9 b ii; SQLite takes the one before a place between two). P as it
+-- was written, since 0.07 * 100 is above 7 in doubles.
+local function place(p, n)
+  p = T.is_decimal(p) and p or T.coerce(T.numeric_affinity(p), "DECIMAL")
+  ---@cast p flatql.Decimal
+  local k = N.integer(N.ceil(N.mul(p, n)))
+  return k and k > 1 and k or 1
+end
+
+-- The result (percentCompute): NULL without values; discrete: one of the values (place), else
+-- on the line between the two around the fraction's place.
+function acc.final(ctx, st, discrete)
   local n = st.n
   if not st.any or n == 0 then
     return NULL
   end
   sorted(st)
   st.keep = true
+  local desc = ctx.opts and ctx.opts.desc
+  if discrete then
+    local k = place(st.p, n)
+    return T.real(st[desc and n + 1 - k or k])
+  end
   local ix = st.frac * (n - 1)
   local i1 = floor(ix)
-  local v1 = st[i1 + 1]
-  if discrete then
-    return T.real(v1)
-  end
+  local v1 = st[desc and n - i1 or i1 + 1]
   local i2 = (ix == i1 or i1 == n - 1) and i1 or i1 + 1
-  local v2 = st[i2 + 1]
+  local v2 = st[desc and n - i2 or i2 + 1]
   return T.real(v1 + (v2 - v1) * (ix - i1))
 end
 
@@ -148,7 +162,7 @@ return {
   inverse = function(_, st, y)
     return acc.inverse(st, y)
   end,
-  final = function(_, st)
-    return acc.final(st, false)
+  final = function(ctx, st)
+    return acc.final(ctx, st, false)
   end,
 }

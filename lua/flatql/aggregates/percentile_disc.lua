@@ -1,6 +1,6 @@
--- percentile_disc(Y, P) (func.c, SQLITE_ENABLE_PERCENTILE): the Y at the fraction P (0 to
--- 1) of the non-NULL Ys in order, the lower one between two: always one of the Ys, as a
--- REAL; the standard's percentile_disc(P) WITHIN GROUP (ORDER BY Y).
+-- percentile_disc(Y, P), the standard's percentile_disc(P) WITHIN GROUP (ORDER BY Y): the
+-- first of the non-NULL Ys in order at or past the fraction P (0 to 1) of them, as a REAL.
+-- SQLite's (SQLITE_ENABLE_PERCENTILE) takes the one before when P is between two.
 local acc = require("flatql.aggregates.percentile").acc
 
 return {
@@ -12,7 +12,7 @@ return {
   inverse = function(_, st, y)
     return acc.inverse(st, y)
   end,
-  final = function(_, st)
-    return acc.final(st, true)
+  final = function(ctx, st)
+    return acc.final(ctx, st, true)
   end,
 }

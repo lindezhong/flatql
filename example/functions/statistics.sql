@@ -5,8 +5,8 @@
 SELECT service, count(*), median(ms), percentile(ms, 90), percentile_disc(ms, 0.9)
 FROM latency GROUP BY service ORDER BY service;
 -- service | count(*) | median(ms) | percentile(ms, 90) | percentile_disc(ms, 0.9)
--- api     | 6        | 130.0      | 1240.0             | 180.0
--- web     | 6        | 350.0      | 830.0              | 410.0
+-- api     | 6        | 130.0      | 1240.0             | 2300.0
+-- web     | 6        | 350.0      | 830.0              | 1250.0
 
 -- The standard's form is the same aggregate.
 SELECT service, percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) AS p50

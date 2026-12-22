@@ -815,21 +815,26 @@ function M.parse(sql, file)
     elseif not node.star and not node.order_by and is_kw("WITHIN") then
       -- f(P) WITHIN GROUP (ORDER BY y) is f(y, P) (parse.y, SQLite's
       -- SQLITE_ENABLE_ORDERED_SET_AGGREGATES sqlite3ExprAddOrderedsetFunction), for the
-      -- aggregates that order their values themselves (SQLITE_SELFORDER1).
+      -- aggregates that order their values themselves (SQLITE_SELFORDER1). DESC (the
+      -- standard's, T612) is an option of theirs; NULLS FIRST / LAST change nothing, since
+      -- they skip NULLs.
       local w = peek()
       i = i + 1
       expect_kw("GROUP")
       expect_op("(")
       expect_kw("ORDER")
       expect_kw("BY")
-      local y = parse_expr()
+      local terms = order_terms()
       expect_op(")")
       if not ORDERED_SET[fname:lower()] then
         fail_at(w, "ERROR", "%s() is not an ordered-set aggregate", fname)
       elseif node.distinct then
         fail_at(w, "ERROR", "DISTINCT not allowed on ordered-set aggregate %s()", fname)
+      elseif #terms > 1 then
+        fail_at(w, "ERROR", "%s() takes one ORDER BY term", fname)
       end
-      table.insert(node.args, 1, y)
+      table.insert(node.args, 1, terms[1].expr)
+      node.opts = terms[1].desc and { desc = true } or nil
     end
     if accept_kw("FILTER") then
       expect_op("(")

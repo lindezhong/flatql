@@ -513,7 +513,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `median(Y)` | the middle value, or the mean of the middle two, a REAL; NULL with no values |
 | `percentile(Y, P)` | the value at P percent (0 to 100) of the values in order, a REAL |
 | `percentile_cont(Y, P)` | the same with P a fraction (0 to 1): `percentile(Y, P * 100)` |
-| `percentile_disc(Y, P)` | the value at the fraction P rounded down to one of the values, a REAL |
+| `percentile_disc(Y, P)` | the first value in order with at least the fraction P of the values up to it, a REAL |
 | `listagg(X [, Y]) WITHIN GROUP (ORDER BY ...)` | the standard's `string_agg`: the values in that order joined by Y (`''` without Y); `ON OVERFLOW ERROR` after Y is accepted (no limit to overflow), `TRUNCATE` is not |
 | `every(X)`, `bool_and(X)` | TRUE when each non-NULL X is true; NULL with none |
 | `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
@@ -534,13 +534,15 @@ function ([SQL](sql.md#window-functions)).
 (`SQLITE_ENABLE_PERCENTILE`). They put the non-NULL Ys in order and take the place
 P × (N − 1) in it (from 0): between two values, `percentile` and `percentile_cont` draw a
 straight line (`percentile(Y, 25)` of 10, 20, 30, 40, 50 is `20.0`; `median` of 1, 2, 3, 4
-is `2.5`), `percentile_disc` takes the lower one. A Y that is text or a blob is an error
-(`input to median() is not numeric`), as is an infinite one; P must be a number in its
-range and the same on every row (within 0.001: `the fraction argument to percentile() is
-not the same for all input rows`). The standard's form, `percentile_cont(0.5) WITHIN
-GROUP (ORDER BY y)`, is the same as `percentile_cont(y, 0.5)`, for these four only
-(SQLite's `SQLITE_ENABLE_ORDERED_SET_AGGREGATES`; `median() WITHIN GROUP (ORDER BY y)`
-too). They keep every value in memory.
+is `2.5`); `percentile_disc` takes one of the values, as in the standard: of 1, 2, 3, 4
+`percentile_disc(Y, 0.3)` is `2.0` (SQLite takes the lower neighbour, `1.0`). A Y that is
+text or a blob is an error (`input to median() is not numeric`), as is an infinite one; P
+must be a number in its range and the same on every row (within 0.001: `the fraction
+argument to percentile() is not the same for all input rows`). The standard's form,
+`percentile_cont(0.5) WITHIN GROUP (ORDER BY y)`, is the same as `percentile_cont(y, 0.5)`,
+for these four only (SQLite's `SQLITE_ENABLE_ORDERED_SET_AGGREGATES`; `median() WITHIN GROUP
+(ORDER BY y)` too); with `ORDER BY y DESC` P counts from the largest. They keep every value
+in memory.
 
 ```sql
 SELECT region, median(amount), percentile_cont(0.9) WITHIN GROUP (ORDER BY amount)

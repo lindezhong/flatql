@@ -2983,6 +2983,16 @@ select x, percent_rank() over (order by x), cume_dist() over (order by x), sum(x
 2,0.5,0.6666666666666666,3,1.5000000000000000
 3,1,1,5,2.5000000000000000
 
+query
+select percentile_disc(0.3) within group (order by x), percentile_disc(0.76) within group (order by x), percentile_cont(0.3) within group (order by x) from (values (1), (2), (3), (4), (null)) as v (x)
+----
+2,4,1.9
+
+query
+select percentile_disc(0.3) within group (order by x desc), percentile_cont(0.3) within group (order by x desc nulls last), percentile_disc(0.5) within group (order by x asc nulls first) from (values (1), (2), (3), (4), (null)) as v (x)
+----
+3,3.1,2
+
 feature T613
 statement ok
 create table smp (g int, x int)

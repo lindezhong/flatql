@@ -11,7 +11,7 @@ return {
   inverse = function(_, st, y)
     return acc.inverse(st, y)
   end,
-  final = function(_, st)
-    return acc.final(st, false)
+  final = function(ctx, st)
+    return acc.final(ctx, st, false)
   end,
 }
