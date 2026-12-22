@@ -1,0 +1,2378 @@
+# The SQL/JSON path language: PostgreSQL's cases (jsonb_jsonpath.sql); its results, but
+# for keyvalue()'s ids, which count the document's objects here
+
+onlyif flatql
+query
+select json_query('{"a": 12}','$' with wrapper error on error)
+----
+'[{"a":12}]'
+
+onlyif flatql
+query
+select json_query('{"a": 12}','1' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('{"a": 12}','$.a.b' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 12}','$.b' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 12}','$.a + 2' with wrapper error on error)
+----
+'[14]'
+
+onlyif flatql
+statement error
+select json_query('{"a": 12}','$.b + 2' with wrapper error on error)
+----
+left operand of the JSON path operator + is not a single numeric value
+
+onlyif flatql
+query
+select json_query('{"a": {"a": 12}}','$.a.a' with wrapper error on error)
+----
+'[12]'
+
+onlyif flatql
+query
+select json_query('{"a": {"a": 12}}','$.*.a' with wrapper error on error)
+----
+'[12]'
+
+onlyif flatql
+query
+select json_query('{"b": {"a": 12}}','$.*.a' with wrapper error on error)
+----
+'[12]'
+
+onlyif flatql
+query
+select json_query('{"b": {"a": 12}}','$.*.b' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{"b": {"a": 12}}','strict $.*.b' with wrapper error on error)
+----
+JSON object does not contain key "b"
+
+onlyif flatql
+query
+select json_exists('{"b": {"a": 12}}','strict $.*.b' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{}','$.*' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 1}','$.*' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[]','$[*]' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1]','$[*]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','$[1]' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[1]','strict $[1]' with wrapper error on error)
+----
+a JSON path array subscript is out of bounds
+
+onlyif flatql
+query
+select json_exists('[1]','strict $[1]' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[1]','lax $[10000000000000000]' with wrapper error on error)
+----
+a JSON path array subscript is out of integer range
+
+onlyif flatql
+statement error
+select json_query('[1]','strict $[10000000000000000]' with wrapper error on error)
+----
+a JSON path array subscript is out of integer range
+
+onlyif flatql
+query
+select json_exists('[1]','strict $[10000000000000000]' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1]','$[0]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','$[0.3]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','$[0.5]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','$[0.9]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','$[1.2]' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[1]','strict $[1.2]' with wrapper error on error)
+----
+a JSON path array subscript is out of bounds
+
+onlyif flatql
+query
+select json_exists('[1]','strict $[1.2]' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,5]}','$ ? (@.a[*] >  @.b[*])' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,5]}','$ ? (@.a[*] >= @.b[*])' with wrapper error on error)
+----
+'[{"a":[1,2,3],"b":[3,4,5]}]'
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,"5"]}','$ ? (@.a[*] >= @.b[*])' with wrapper error on error)
+----
+'[{"a":[1,2,3],"b":[3,4,"5"]}]'
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,"5"]}','strict $ ? (@.a[*] >= @.b[*])' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_exists('{"a": [1,2,3], "b": [3,4,"5"]}','strict $ ? (@.a[*] >= @.b[*])' unknown on error)
+----
+0
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,null]}','$ ? (@.a[*] >= @.b[*])' with wrapper error on error)
+----
+'[{"a":[1,2,3],"b":[3,4,null]}]'
+
+onlyif flatql
+query
+select json_query('1','$ ? ((@ == "1") is unknown)' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('1','$ ? ((@ == 1) is unknown)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[0 to 1] ? (@.a > 1)' with wrapper error on error)
+----
+'[{"a":2}]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}, 3]','lax $[*].a' with wrapper error on error)
+----
+'[1,2]'
+
+onlyif flatql
+statement error
+select json_query('[{"a": 1}, {"a": 2}, 3]','strict $[*].a' with wrapper error on error)
+----
+the JSON path member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[{"a": 1}, {"a": 2}, 3]','strict $[*].a' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('1','lax $.a' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('1','strict $.a' with wrapper error on error)
+----
+the JSON path member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('1','strict $.a' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('1','strict $.*' with wrapper error on error)
+----
+the JSON path wildcard member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('1','strict $.*' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[]','lax $.a' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.a' with wrapper error on error)
+----
+the JSON path member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[]','strict $.a' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{}','lax $.a' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','strict $.a' with wrapper error on error)
+----
+JSON object does not contain key "a"
+
+onlyif flatql
+query
+select json_exists('{}','strict $.a' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('1','strict $[1]' with wrapper error on error)
+----
+the JSON path array accessor can only be applied to an array
+
+onlyif flatql
+query
+select json_exists('1','strict $[1]' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('1','strict $[*]' with wrapper error on error)
+----
+the JSON path wildcard array accessor can only be applied to an array
+
+onlyif flatql
+query
+select json_exists('1','strict $[*]' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $[1]' with wrapper error on error)
+----
+a JSON path array subscript is out of bounds
+
+onlyif flatql
+query
+select json_exists('[]','strict $[1]' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $["a"]' with wrapper error on error)
+----
+a JSON path array subscript is not a single numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $["a"]' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 12, "b": {"a": 13}}','$.a' with wrapper error on error)
+----
+'[12]'
+
+onlyif flatql
+query
+select json_query('{"a": 12, "b": {"a": 13}}','$.b' with wrapper error on error)
+----
+'[{"a":13}]'
+
+onlyif flatql
+query
+select json_query('{"a": 12, "b": {"a": 13}}','$.*' with wrapper error on error)
+----
+'[12,{"a":13}]'
+
+onlyif flatql
+query
+select json_query('{"a": 12, "b": {"a": 13}}','lax $.*.a' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[*].a' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[*].*' with wrapper error on error)
+----
+'[13,14]'
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[0].a' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[1].a' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[2].a' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[0,1].a' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[0 to 10].a' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+statement error
+select json_query('[12, {"a": 13}, {"b": 14}]','lax $[0 to 10 / 0].a' with wrapper error on error)
+----
+division by zero
+
+onlyif flatql
+query
+select json_query('[12, {"a": 13}, {"b": 14}, "ccc", true]','$[2.5 - 1 to $.size() - 2]' with wrapper error on error)
+----
+'[{"a":13},{"b":14},"ccc"]'
+
+onlyif flatql
+query
+select json_query('1','lax $[0]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('1','lax $[*]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','lax $[0]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1]','lax $[*]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','lax $[*]' with wrapper error on error)
+----
+'[1,2,3]'
+
+onlyif flatql
+statement error
+select json_query('[1,2,3]','strict $[*].a' with wrapper error on error)
+----
+the JSON path member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[1,2,3]','strict $[*].a' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[]','$[last]' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[]','$[last ? (exists(last))]' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $[last]' with wrapper error on error)
+----
+a JSON path array subscript is out of bounds
+
+onlyif flatql
+query
+select json_exists('[]','strict $[last]' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1]','$[last]' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$[last]' with wrapper error on error)
+----
+'[3]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$[last - 1]' with wrapper error on error)
+----
+'[2]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$[last ? (@.type() == "number")]' with wrapper error on error)
+----
+'[3]'
+
+onlyif flatql
+statement error
+select json_query('[1,2,3]','$[last ? (@.type() == "string")]' with wrapper error on error)
+----
+a JSON path array subscript is not a single numeric value
+
+onlyif flatql
+query
+select json_query('{"a": 10}','$' with wrapper error on error)
+----
+'[{"a":10}]'
+
+onlyif flatql
+query
+select json_query('[1,"1",2,"2",null]','$[*] ? (@ == "1")' with wrapper error on error)
+----
+'["1"]'
+
+onlyif flatql
+query
+select json_query('[1, "2", null]','$[*] ? (@ != null)' with wrapper error on error)
+----
+'[1,"2"]'
+
+onlyif flatql
+query
+select json_query('[1, "2", null]','$[*] ? (@ == null)' with wrapper error on error)
+----
+'[null]'
+
+onlyif flatql
+query
+select json_query('{}','$ ? (@ == @)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[]','strict $ ? (@ == @)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_exists('[]','strict $ ? (@ == @)' unknown on error)
+----
+0
+
+onlyif flatql
+query
+select json_query('{"g": {"x": 2}}','$.g ? (exists (@.x))' with wrapper error on error)
+----
+'[{"x":2}]'
+
+onlyif flatql
+query
+select json_query('{"g": {"x": 2}}','$.g ? (exists (@.y))' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"g": {"x": 2}}','$.g ? (exists (@.x ? (@ >= 2) ))' with wrapper error on error)
+----
+'[{"x":2}]'
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','lax $.g ? (exists (@.x))' with wrapper error on error)
+----
+'[{"x":2}]'
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','lax $.g ? (exists (@.x + "3"))' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','lax $.g ? ((exists (@.x + "3")) is unknown)' with wrapper error on error)
+----
+'[{"x":2},{"y":3}]'
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','strict $.g[*] ? (exists (@.x))' with wrapper error on error)
+----
+'[{"x":2}]'
+
+onlyif flatql
+query
+select json_exists('{"g": [{"x": 2}, {"y": 3}]}','strict $.g[*] ? (exists (@.x))' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','strict $.g[*] ? ((exists (@.x)) is unknown)' with wrapper error on error)
+----
+'[{"y":3}]'
+
+onlyif flatql
+query
+select json_exists('{"g": [{"x": 2}, {"y": 3}]}','strict $.g[*] ? ((exists (@.x)) is unknown)' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','strict $.g ? (exists (@[*].x))' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_exists('{"g": [{"x": 2}, {"y": 3}]}','strict $.g ? (exists (@[*].x))' unknown on error)
+----
+0
+
+onlyif flatql
+query
+select json_query('{"g": [{"x": 2}, {"y": 3}]}','strict $.g ? ((exists (@[*].x)) is unknown)' with wrapper error on error)
+----
+'[[{"x":2},{"y":3}]]'
+
+onlyif flatql
+query
+select json_exists('{"g": [{"x": 2}, {"y": 3}]}','strict $.g ? ((exists (@[*].x)) is unknown)' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('{"a": 1, "b":1}','$ ? (@.a == @.b)' with wrapper error on error)
+----
+'[{"a":1,"b":1}]'
+
+onlyif flatql
+query
+select json_query('{"c": {"a": 1, "b":1}}','$ ? (@.a == @.b)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"c": {"a": 1, "b":1}}','$.c ? (@.a == @.b)' with wrapper error on error)
+----
+'[{"a":1,"b":1}]'
+
+onlyif flatql
+query
+select json_query('{"c": {"a": 1, "b":1}}','$.c ? ($.c.a == @.b)' with wrapper error on error)
+----
+'[{"a":1,"b":1}]'
+
+onlyif flatql
+query
+select json_query('{"c": {"a": 1, "b":1}}','$.* ? (@.a == @.b)' with wrapper error on error)
+----
+'[{"a":1,"b":1}]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$ ? (+@[*] > +2)' with wrapper error on error)
+----
+'[3]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$ ? (+@[*] > +3)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$ ? (-@[*] < -2)' with wrapper error on error)
+----
+'[3]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$ ? (-@[*] < -3)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('1','$ ? ($ > 0)' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[1,2,0,3]','$[*] ? (2 / @ > 0)' with wrapper error on error)
+----
+'[1,2,3]'
+
+onlyif flatql
+query
+select json_query('[1,2,0,3]','$[*] ? ((2 / @ > 0) is unknown)' with wrapper error on error)
+----
+'[0]'
+
+onlyif flatql
+statement error
+select json_query('0','1 / $' with wrapper error on error)
+----
+division by zero
+
+onlyif flatql
+statement error
+select json_query('0','1 / $ + 2' with wrapper error on error)
+----
+division by zero
+
+onlyif flatql
+statement error
+select json_query('0','-(3 + 1 % $)' with wrapper error on error)
+----
+division by zero
+
+onlyif flatql
+statement error
+select json_query('1','$ + "2"' with wrapper error on error)
+----
+right operand of the JSON path operator + is not a single numeric value
+
+onlyif flatql
+statement error
+select json_query('[1, 2]','3 * $' with wrapper error on error)
+----
+right operand of the JSON path operator * is not a single numeric value
+
+onlyif flatql
+statement error
+select json_query('"a"','-$' with wrapper error on error)
+----
+the operand of the unary JSON path operator - is not a numeric value
+
+onlyif flatql
+statement error
+select json_query('[1,"2",3]','+$' with wrapper error on error)
+----
+the operand of the unary JSON path operator + is not a numeric value
+
+onlyif flatql
+statement error
+select json_query('["1",2,0,3]','-$[*]' with wrapper error on error)
+----
+the operand of the unary JSON path operator - is not a numeric value
+
+onlyif flatql
+statement error
+select json_query('[1,"2",0,3]','-$[*]' with wrapper error on error)
+----
+the operand of the unary JSON path operator - is not a numeric value
+
+onlyif flatql
+statement error
+select json_query('["1",2,0,3]','strict -$[*]' with wrapper error on error)
+----
+the operand of the unary JSON path operator - is not a numeric value
+
+onlyif flatql
+query
+select json_exists('["1",2,0,3]','strict -$[*]' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[1,"2",0,3]','strict -$[*]' with wrapper error on error)
+----
+the operand of the unary JSON path operator - is not a numeric value
+
+onlyif flatql
+query
+select json_exists('[1,"2",0,3]','strict -$[*]' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": [2]}','lax $.a * 3' with wrapper error on error)
+----
+'[6]'
+
+onlyif flatql
+query
+select json_query('{"a": [2]}','lax $.a + 3' with wrapper error on error)
+----
+'[5]'
+
+onlyif flatql
+query
+select json_query('{"a": [2, 3, 4]}','lax -$.a' with wrapper error on error)
+----
+'[-2,-3,-4]'
+
+onlyif flatql
+statement error
+select json_query('{"a": [1, 2]}','lax $.a * 3' with wrapper error on error)
+----
+left operand of the JSON path operator * is not a single numeric value
+
+onlyif flatql
+query
+select json_query('{"a": [1,2,3], "b": [3,4,5]}','$.*' with wrapper error on error)
+----
+'[[1,2,3],[3,4,5]]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$.*' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1,2,3,{"b": [3,4,5]}]','lax $.*' with wrapper error on error)
+----
+'[[3,4,5]]'
+
+onlyif flatql
+statement error
+select json_query('[1,2,3,{"b": [3,4,5]}]','strict $.*' with wrapper error on error)
+----
+the JSON path wildcard member accessor can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[1,2,3,{"b": [3,4,5]}]','strict $.*' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('2','$ > 1' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('2','$ <= 1' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('2','$ == "2"' with wrapper error on error)
+----
+'[null]'
+
+onlyif flatql
+query
+select json_query('2','1' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('{}','$' with wrapper error on error)
+----
+'[{}]'
+
+onlyif flatql
+query
+select json_query('[]','$' with wrapper error on error)
+----
+'[[]]'
+
+onlyif flatql
+query
+select json_query('[1,2,3]','$[*]' with wrapper error on error)
+----
+'[1,2,3]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}, 3]','lax exists($[*].a)' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}, 3]','strict exists($[*].a)' with wrapper error on error)
+----
+'[null]'
+
+onlyif flatql
+query
+select json_exists('[{"a": 1}, {"a": 2}, 3]','strict exists($[*].a)' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('[null,1,true,"a",[],{}]','$.type()' with wrapper error on error)
+----
+'["array"]'
+
+onlyif flatql
+query
+select json_query('[null,1,true,"a",[],{}]','lax $.type()' with wrapper error on error)
+----
+'["array"]'
+
+onlyif flatql
+query
+select json_query('[null,1,true,"a",[],{}]','$[*].type()' with wrapper error on error)
+----
+'["null","number","boolean","string","array","object"]'
+
+onlyif flatql
+query
+select json_query('null','null.type()' with wrapper error on error)
+----
+'["null"]'
+
+onlyif flatql
+query
+select json_query('null','true.type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('null','(123).type()' with wrapper error on error)
+----
+'["number"]'
+
+onlyif flatql
+query
+select json_query('null','"123".type()' with wrapper error on error)
+----
+'["string"]'
+
+onlyif flatql
+query
+select json_query('{"a": 2}','($.a - 5).abs() + 10' with wrapper error on error)
+----
+'[13]'
+
+onlyif flatql
+query
+select json_query('{"a": 2.5}','-($.a * $.a).floor() % 4.3' with wrapper error on error)
+----
+'[-1.7]'
+
+onlyif flatql
+query
+select json_query('[1, 2, 3]','($[*] > 2) ? (@ == true)' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('[1, 2, 3]','($[*] > 3).type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('[1, 2, 3]','($[*].a > 3).type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('[1, 2, 3]','strict ($[*].a > 3).type()' with wrapper error on error)
+----
+'["null"]'
+
+onlyif flatql
+query
+select json_exists('[1, 2, 3]','strict ($[*].a > 3).type()' unknown on error)
+----
+1
+
+onlyif flatql
+statement error
+select json_query('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]','strict $[*].size()' with wrapper error on error)
+----
+the JSON path item method .size() can only be applied to an array
+
+onlyif flatql
+query
+select json_exists('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]','strict $[*].size()' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[1,null,true,"11",[],[1],[1,2,3],{},{"a":1,"b":2}]','lax $[*].size()' with wrapper error on error)
+----
+'[1,1,1,1,0,1,3,1,1]'
+
+onlyif flatql
+query
+select json_query('[0, 1, -2, -3.4, 5.6]','$[*].abs()' with wrapper error on error)
+----
+'[0,1,2,3.4,5.6]'
+
+onlyif flatql
+query
+select json_query('[0, 1, -2, -3.4, 5.6]','$[*].floor()' with wrapper error on error)
+----
+'[0,1,-2,-4,5]'
+
+onlyif flatql
+query
+select json_query('[0, 1, -2, -3.4, 5.6]','$[*].ceiling()' with wrapper error on error)
+----
+'[0,1,-2,-3,6]'
+
+onlyif flatql
+query
+select json_query('[0, 1, -2, -3.4, 5.6]','$[*].ceiling().abs()' with wrapper error on error)
+----
+'[0,1,2,3,6]'
+
+onlyif flatql
+query
+select json_query('[0, 1, -2, -3.4, 5.6]','$[*].ceiling().abs().type()' with wrapper error on error)
+----
+'["number","number","number","number","number"]'
+
+onlyif flatql
+statement error
+select json_query('[{},1]','$[*].keyvalue()' with wrapper error on error)
+----
+the JSON path item method .keyvalue() can only be applied to an object
+
+onlyif flatql
+query
+select json_query('{}','$.keyvalue()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 1, "b": [1, 2], "c": {"a": "bbb"}}','$.keyvalue()' with wrapper error on error)
+----
+'[{"key":"a","value":1,"id":0},{"key":"b","value":[1,2],"id":0},{"key":"c","value":{"a":"bbb"},"id":0}]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','$[*].keyvalue()' with wrapper error on error)
+----
+'[{"key":"a","value":1,"id":0},{"key":"b","value":[1,2],"id":0},{"key":"c","value":{"a":"bbb"},"id":1}]'
+
+onlyif flatql
+statement error
+select json_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','strict $.keyvalue()' with wrapper error on error)
+----
+the JSON path item method .keyvalue() can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','strict $.keyvalue()' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','lax $.keyvalue()' with wrapper error on error)
+----
+'[{"key":"a","value":1,"id":0},{"key":"b","value":[1,2],"id":0},{"key":"c","value":{"a":"bbb"},"id":1}]'
+
+onlyif flatql
+statement error
+select json_query('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','strict $.keyvalue().a' with wrapper error on error)
+----
+the JSON path item method .keyvalue() can only be applied to an object
+
+onlyif flatql
+query
+select json_exists('[{"a": 1, "b": [1, 2]}, {"c": {"a": "bbb"}}]','strict $.keyvalue().a' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('{"a": 1, "b": [1, 2]}','lax $.keyvalue()' with wrapper error on error)
+----
+'[{"key":"a","value":1,"id":0},{"key":"b","value":[1,2],"id":0}]'
+
+onlyif flatql
+query
+select json_query('{"a": 1, "b": [1, 2]}','lax $.keyvalue().key' with wrapper error on error)
+----
+'["a","b"]'
+
+onlyif flatql
+statement error
+select json_query('null','$.double()' with wrapper error on error)
+----
+the JSON path item method .double() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.double()' with wrapper error on error)
+----
+the JSON path item method .double() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.double()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.double()' with wrapper error on error)
+----
+the JSON path item method .double() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.double()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.double()' with wrapper error on error)
+----
+the JSON path item method .double() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('1.23','$.double()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+query
+select json_query('"1.23"','$.double()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.double()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('1e1000','$.double()' with wrapper error on error)
+----
+argument "1e1000" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.double()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.double()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.double()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.double()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .double() is invalid for type double precision
+
+onlyif flatql
+statement error
+select json_query('{}','$.abs()' with wrapper error on error)
+----
+the JSON path item method .abs() can only be applied to a numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.floor()' with wrapper error on error)
+----
+the JSON path item method .floor() can only be applied to a numeric value
+
+onlyif flatql
+statement error
+select json_query('"1.2"','$.ceiling()' with wrapper error on error)
+----
+the JSON path item method .ceiling() can only be applied to a numeric value
+
+onlyif flatql
+query
+select json_query('["", "a", "abc", "abcabc"]','$[*] ? (@ starts with "abc")' with wrapper error on error)
+----
+'["abc","abcabc"]'
+
+onlyif flatql
+query
+select json_query('["", "a", "abc", "abcabc"]','strict $ ? (@[*] starts with "abc")' with wrapper error on error)
+----
+'[["","a","abc","abcabc"]]'
+
+onlyif flatql
+query
+select json_exists('["", "a", "abc", "abcabc"]','strict $ ? (@[*] starts with "abc")' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('["", "a", "abd", "abdabc"]','strict $ ? (@[*] starts with "abc")' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_exists('["", "a", "abd", "abdabc"]','strict $ ? (@[*] starts with "abc")' unknown on error)
+----
+0
+
+onlyif flatql
+query
+select json_query('["abc", "abcabc", null, 1]','strict $ ? (@[*] starts with "abc")' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_exists('["abc", "abcabc", null, 1]','strict $ ? (@[*] starts with "abc")' unknown on error)
+----
+0
+
+onlyif flatql
+query
+select json_query('["abc", "abcabc", null, 1]','strict $ ? ((@[*] starts with "abc") is unknown)' with wrapper error on error)
+----
+'[["abc","abcabc",null,1]]'
+
+onlyif flatql
+query
+select json_exists('["abc", "abcabc", null, 1]','strict $ ? ((@[*] starts with "abc") is unknown)' unknown on error)
+----
+1
+
+onlyif flatql
+query
+select json_query('[[null, 1, "abc", "abcabc"]]','lax $ ? (@[*] starts with "abc")' with wrapper error on error)
+----
+'[[null,1,"abc","abcabc"]]'
+
+onlyif flatql
+query
+select json_query('[[null, 1, "abd", "abdabc"]]','lax $ ? ((@[*] starts with "abc") is unknown)' with wrapper error on error)
+----
+'[[null,1,"abd","abdabc"]]'
+
+onlyif flatql
+query
+select json_query('[null, 1, "abd", "abdabc"]','lax $[*] ? ((@ starts with "abc") is unknown)' with wrapper error on error)
+----
+'[null,1]'
+
+onlyif flatql
+statement error
+select json_query('2000-01-01 12:34:00','HH24zMI' with wrapper error on error)
+----
+syntax error at or near "HH24zMI" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('null','$.bigint()' with wrapper error on error)
+----
+the JSON path item method .bigint() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.bigint()' with wrapper error on error)
+----
+the JSON path item method .bigint() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.bigint()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.bigint()' with wrapper error on error)
+----
+the JSON path item method .bigint() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.bigint()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.bigint()' with wrapper error on error)
+----
+the JSON path item method .bigint() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('"1.23"','$.bigint()' with wrapper error on error)
+----
+argument "1.23" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.bigint()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('1e1000','$.bigint()' with wrapper error on error)
+----
+argument "1e1000" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.bigint()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.bigint()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.bigint()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.bigint()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+query
+select json_query('123','$.bigint()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('"123"','$.bigint()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('1.23','$.bigint()' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('1.83','$.bigint()' with wrapper error on error)
+----
+'[2]'
+
+onlyif flatql
+query
+select json_query('1234567890123','$.bigint()' with wrapper error on error)
+----
+'[1234567890123]'
+
+onlyif flatql
+query
+select json_query('"1234567890123"','$.bigint()' with wrapper error on error)
+----
+'[1234567890123]'
+
+onlyif flatql
+statement error
+select json_query('12345678901234567890','$.bigint()' with wrapper error on error)
+----
+argument "12345678901234567890" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+statement error
+select json_query('"12345678901234567890"','$.bigint()' with wrapper error on error)
+----
+argument "12345678901234567890" of the JSON path item method .bigint() is invalid for type bigint
+
+onlyif flatql
+query
+select json_query('"+123"','$.bigint()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('-123','$.bigint()' with wrapper error on error)
+----
+'[-123]'
+
+onlyif flatql
+query
+select json_query('"-123"','$.bigint()' with wrapper error on error)
+----
+'[-123]'
+
+onlyif flatql
+query
+select json_query('123','$.bigint() * 2' with wrapper error on error)
+----
+'[246]'
+
+onlyif flatql
+statement error
+select json_query('null','$.boolean()' with wrapper error on error)
+----
+the JSON path item method .boolean() can only be applied to a boolean, string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.boolean()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.boolean()' with wrapper error on error)
+----
+the JSON path item method .boolean() can only be applied to a boolean, string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.boolean()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.boolean()' with wrapper error on error)
+----
+the JSON path item method .boolean() can only be applied to a boolean, string or numeric value
+
+onlyif flatql
+statement error
+select json_query('1.23','$.boolean()' with wrapper error on error)
+----
+argument "1.23" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"1.23"','$.boolean()' with wrapper error on error)
+----
+argument "1.23" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.boolean()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('1e1000','$.boolean()' with wrapper error on error)
+----
+argument "1e1000" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.boolean()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.boolean()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.boolean()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.boolean()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+statement error
+select json_query('"100"','$.boolean()' with wrapper error on error)
+----
+argument "100" of the JSON path item method .boolean() is invalid for type boolean
+
+onlyif flatql
+query
+select json_query('true','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('false','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('1','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('0','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('-1','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('100','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"1"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"0"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('"true"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"false"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('"TRUE"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"FALSE"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('"yes"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"NO"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('"T"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"f"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('"y"','$.boolean()' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('"N"','$.boolean()' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('true','$.boolean().type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('123','$.boolean().type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('"Yes"','$.boolean().type()' with wrapper error on error)
+----
+'["boolean"]'
+
+onlyif flatql
+query
+select json_query('[1, "yes", false]','$[*].boolean()' with wrapper error on error)
+----
+'[true,true,false]'
+
+onlyif flatql
+statement error
+select json_query('null','$.decimal()' with wrapper error on error)
+----
+the JSON path item method .decimal() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.decimal()' with wrapper error on error)
+----
+the JSON path item method .decimal() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.decimal()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.decimal()' with wrapper error on error)
+----
+the JSON path item method .decimal() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.decimal()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.decimal()' with wrapper error on error)
+----
+the JSON path item method .decimal() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('1.23','$.decimal()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+query
+select json_query('"1.23"','$.decimal()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.decimal()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+query
+select json_query('1e1000','$.decimal()' with wrapper error on error)
+----
+'[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]'
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.decimal()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.decimal()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.decimal()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.decimal()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+query
+select json_query('123','$.decimal()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('"123"','$.decimal()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('12345678901234567890','$.decimal()' with wrapper error on error)
+----
+'[12345678901234567890]'
+
+onlyif flatql
+query
+select json_query('"12345678901234567890"','$.decimal()' with wrapper error on error)
+----
+'[12345678901234567890]'
+
+onlyif flatql
+query
+select json_query('"+12.3"','$.decimal()' with wrapper error on error)
+----
+'[12.3]'
+
+onlyif flatql
+query
+select json_query('-12.3','$.decimal()' with wrapper error on error)
+----
+'[-12.3]'
+
+onlyif flatql
+query
+select json_query('"-12.3"','$.decimal()' with wrapper error on error)
+----
+'[-12.3]'
+
+onlyif flatql
+query
+select json_query('12.3','$.decimal() * 2' with wrapper error on error)
+----
+'[24.6]'
+
+onlyif flatql
+query
+select json_query('12345.678','$.decimal(6, 1)' with wrapper error on error)
+----
+'[12345.7]'
+
+onlyif flatql
+statement error
+select json_query('12345.678','$.decimal(6, 2)' with wrapper error on error)
+----
+argument "12345.678" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+query
+select json_query('1234.5678','$.decimal(6, 2)' with wrapper error on error)
+----
+'[1234.57]'
+
+onlyif flatql
+statement error
+select json_query('12345.678','$.decimal(4, 6)' with wrapper error on error)
+----
+argument "12345.678" of the JSON path item method .decimal() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('12345.678','$.decimal(0, 6)' with wrapper error on error)
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement error
+select json_query('12345.678','$.decimal(1001, 6)' with wrapper error on error)
+----
+NUMERIC precision 1001 must be between 1 and 1000
+
+onlyif flatql
+query
+select json_query('1234.5678','$.decimal(+6, +2)' with wrapper error on error)
+----
+'[1234.57]'
+
+onlyif flatql
+query
+select json_query('1234.5678','$.decimal(+6, -2)' with wrapper error on error)
+----
+'[1200]'
+
+onlyif flatql
+statement error
+select json_query('1234.5678','$.decimal(-6, +2)' with wrapper error on error)
+----
+NUMERIC precision -6 must be between 1 and 1000
+
+onlyif flatql
+statement error
+select json_query('1234.5678','$.decimal(6, -1001)' with wrapper error on error)
+----
+NUMERIC scale -1001 must be between -1000 and 1000
+
+onlyif flatql
+statement error
+select json_query('1234.5678','$.decimal(6, 1001)' with wrapper error on error)
+----
+NUMERIC scale 1001 must be between -1000 and 1000
+
+onlyif flatql
+query
+select json_query('-1234.5678','$.decimal(+6, -2)' with wrapper error on error)
+----
+'[-1200]'
+
+onlyif flatql
+query
+select json_query('0.0123456','$.decimal(1,2)' with wrapper error on error)
+----
+'[0.01]'
+
+onlyif flatql
+query
+select json_query('0.0012345','$.decimal(2,4)' with wrapper error on error)
+----
+'[0.0012]'
+
+onlyif flatql
+query
+select json_query('-0.00123456','$.decimal(2,-4)' with wrapper error on error)
+----
+'[0]'
+
+onlyif flatql
+statement error
+select json_query('12.3','$.decimal(12345678901,1)' with wrapper error on error)
+----
+NUMERIC precision 12345678901 must be between 1 and 1000
+
+onlyif flatql
+statement error
+select json_query('12.3','$.decimal(1,12345678901)' with wrapper error on error)
+----
+NUMERIC scale 12345678901 must be between -1000 and 1000
+
+onlyif flatql
+statement error
+select json_query('1234.5678','$.decimal(0)' with wrapper error on error)
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement error
+select json_query('null','$.integer()' with wrapper error on error)
+----
+the JSON path item method .integer() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.integer()' with wrapper error on error)
+----
+the JSON path item method .integer() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.integer()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.integer()' with wrapper error on error)
+----
+the JSON path item method .integer() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.integer()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.integer()' with wrapper error on error)
+----
+the JSON path item method .integer() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('"1.23"','$.integer()' with wrapper error on error)
+----
+argument "1.23" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.integer()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('1e1000','$.integer()' with wrapper error on error)
+----
+argument "1e1000" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.integer()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.integer()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.integer()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.integer()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+query
+select json_query('123','$.integer()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('"123"','$.integer()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('1.23','$.integer()' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('1.83','$.integer()' with wrapper error on error)
+----
+'[2]'
+
+onlyif flatql
+statement error
+select json_query('12345678901','$.integer()' with wrapper error on error)
+----
+argument "12345678901" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+statement error
+select json_query('"12345678901"','$.integer()' with wrapper error on error)
+----
+argument "12345678901" of the JSON path item method .integer() is invalid for type integer
+
+onlyif flatql
+query
+select json_query('"+123"','$.integer()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('-123','$.integer()' with wrapper error on error)
+----
+'[-123]'
+
+onlyif flatql
+query
+select json_query('"-123"','$.integer()' with wrapper error on error)
+----
+'[-123]'
+
+onlyif flatql
+query
+select json_query('123','$.integer() * 2' with wrapper error on error)
+----
+'[246]'
+
+onlyif flatql
+statement error
+select json_query('null','$.number()' with wrapper error on error)
+----
+the JSON path item method .number() can only be applied to a string or numeric value
+
+onlyif flatql
+statement error
+select json_query('true','$.number()' with wrapper error on error)
+----
+the JSON path item method .number() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('[]','$.number()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.number()' with wrapper error on error)
+----
+the JSON path item method .number() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_exists('[]','strict $.number()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.number()' with wrapper error on error)
+----
+the JSON path item method .number() can only be applied to a string or numeric value
+
+onlyif flatql
+query
+select json_query('1.23','$.number()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+query
+select json_query('"1.23"','$.number()' with wrapper error on error)
+----
+'[1.23]'
+
+onlyif flatql
+statement error
+select json_query('"1.23aaa"','$.number()' with wrapper error on error)
+----
+argument "1.23aaa" of the JSON path item method .number() is invalid for type numeric
+
+onlyif flatql
+query
+select json_query('1e1000','$.number()' with wrapper error on error)
+----
+'[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]'
+
+onlyif flatql
+statement error
+select json_query('"nan"','$.number()' with wrapper error on error)
+----
+argument "nan" of the JSON path item method .number() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"NaN"','$.number()' with wrapper error on error)
+----
+argument "NaN" of the JSON path item method .number() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"inf"','$.number()' with wrapper error on error)
+----
+argument "inf" of the JSON path item method .number() is invalid for type numeric
+
+onlyif flatql
+statement error
+select json_query('"-inf"','$.number()' with wrapper error on error)
+----
+argument "-inf" of the JSON path item method .number() is invalid for type numeric
+
+onlyif flatql
+query
+select json_query('123','$.number()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('"123"','$.number()' with wrapper error on error)
+----
+'[123]'
+
+onlyif flatql
+query
+select json_query('12345678901234567890','$.number()' with wrapper error on error)
+----
+'[12345678901234567890]'
+
+onlyif flatql
+query
+select json_query('"12345678901234567890"','$.number()' with wrapper error on error)
+----
+'[12345678901234567890]'
+
+onlyif flatql
+query
+select json_query('"+12.3"','$.number()' with wrapper error on error)
+----
+'[12.3]'
+
+onlyif flatql
+query
+select json_query('-12.3','$.number()' with wrapper error on error)
+----
+'[-12.3]'
+
+onlyif flatql
+query
+select json_query('"-12.3"','$.number()' with wrapper error on error)
+----
+'[-12.3]'
+
+onlyif flatql
+query
+select json_query('12.3','$.number() * 2' with wrapper error on error)
+----
+'[24.6]'
+
+onlyif flatql
+statement error
+select json_query('null','$.string()' with wrapper error on error)
+----
+the JSON path item method .string() can only be applied to a scalar value that is not null
+
+onlyif flatql
+query
+select json_query('[]','$.string()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.string()' with wrapper error on error)
+----
+the JSON path item method .string() can only be applied to a scalar value that is not null
+
+onlyif flatql
+query
+select json_exists('[]','strict $.string()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.string()' with wrapper error on error)
+----
+the JSON path item method .string() can only be applied to a scalar value that is not null
+
+onlyif flatql
+query
+select json_query('1.23','$.string()' with wrapper error on error)
+----
+'["1.23"]'
+
+onlyif flatql
+query
+select json_query('"1.23"','$.string()' with wrapper error on error)
+----
+'["1.23"]'
+
+onlyif flatql
+query
+select json_query('"1.23aaa"','$.string()' with wrapper error on error)
+----
+'["1.23aaa"]'
+
+onlyif flatql
+query
+select json_query('1234','$.string()' with wrapper error on error)
+----
+'["1234"]'
+
+onlyif flatql
+query
+select json_query('true','$.string()' with wrapper error on error)
+----
+'["true"]'
+
+onlyif flatql
+query
+select json_query('1234','$.string().type()' with wrapper error on error)
+----
+'["string"]'
+
+onlyif flatql
+query
+select json_query('[2, true]','$.string()' with wrapper error on error)
+----
+'["2","true"]'
+
+onlyif flatql
+query
+select json_query('[1.23, "yes", false]','$[*].string()' with wrapper error on error)
+----
+'["1.23","yes","false"]'
+
+onlyif flatql
+query
+select json_query('[1.23, "yes", false]','$[*].string().type()' with wrapper error on error)
+----
+'["string","string","string"]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*]' with wrapper error on error)
+----
+'[{"a":1},{"a":2}]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*] ? (@.a > 10)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[{"a": 1}]','false' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+statement error
+select json_query('[{"a": 1}, {"a": 2}, {}]','strict $[*].a' with wrapper error on error)
+----
+JSON object does not contain key "a"
+
+onlyif flatql
+query
+select json_exists('[{"a": 1}, {"a": 2}, {}]','strict $[*].a' unknown on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a' with wrapper error on error)
+----
+'[1,2]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a ? (@ == 1)' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a ? (@ > 10)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a ? (@ > 1)' with wrapper error on error)
+----
+'[2]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*] ? (@.a > 2)' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+query
+select json_query('true','$' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('false','$' with wrapper error on error)
+----
+'[false]'
+
+onlyif flatql
+query
+select json_query('null','$' with wrapper error on error)
+----
+'[null]'
+
+onlyif flatql
+query
+select json_query('1','$' with wrapper error on error)
+----
+'[1]'
+
+onlyif flatql
+query
+select json_query('"a"','$' with wrapper error on error)
+----
+'["a"]'
+
+onlyif flatql
+query
+select json_query('[true]','$' with wrapper error on error)
+----
+'[[true]]'
+
+onlyif flatql
+query
+select json_query('[true, true]','$[*]' with wrapper error on error)
+----
+'[true,true]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a > 1' with wrapper error on error)
+----
+'[true]'
+
+onlyif flatql
+query
+select json_query('[{"a": 1}, {"a": 2}]','$[*].a > 2' with wrapper error on error)
+----
+'[false]'

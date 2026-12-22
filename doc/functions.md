@@ -293,8 +293,10 @@ JSON or JSON5 (comments, trailing commas, unquoted keys, hexadecimal, `Infinity`
 or a JSON value; anything else is `malformed JSON`. Functions that make JSON give a JSON
 value (`typeof` is `'json'`, written minified, JSON5 made JSON); SQLite gives text.
 
-A path starts with `$`, then `.key`, `."key"` or `[N]`, where `N` can count from the end
-(`[#-1]` is the last element; `[#]` is one past it, for appending).
+A path of these functions (the standard's query functions have [another
+language](#the-path-language)) starts with `$`, then `.key`, `."key"` or `[N]`, where
+`N` can count from the end (`[#-1]` is the last element; `[#]` is one past it, for
+appending).
 
 | Function / operator | Result |
 |---|---|
@@ -384,6 +386,70 @@ SELECT JSON_ARRAY(SELECT x FROM (VALUES (2), (1)) AS v (x) ORDER BY x);
 - After a key, `:x` is a colon and the column x; elsewhere it is a parameter.
 
 Whether a text is JSON: [`IS JSON`](sql.md#is-json).
+
+### The standard's query functions
+
+```sql
+JSON_VALUE(json, path [PASSING v AS name [, ...]] [RETURNING type]
+           [{NULL | ERROR | DEFAULT e} ON EMPTY] [{NULL | ERROR | DEFAULT e} ON ERROR])
+JSON_QUERY(json, path [PASSING v AS name [, ...]] [RETURNING type]
+           [WITHOUT [ARRAY] WRAPPER | WITH [CONDITIONAL | UNCONDITIONAL] [ARRAY] WRAPPER]
+           [{KEEP | OMIT} QUOTES [ON SCALAR STRING]]
+           [b ON EMPTY] [b ON ERROR])   -- b: NULL | ERROR | EMPTY [ARRAY | OBJECT] | DEFAULT e
+JSON_EXISTS(json, path [PASSING v AS name [, ...]]
+            [{TRUE | FALSE | UNKNOWN | ERROR} ON ERROR])
+```
+
+```sql
+SELECT JSON_VALUE('{"a": {"b": 5}}', '$.a.b' RETURNING INTEGER) + 1;   -- 6
+SELECT JSON_QUERY('[1, 2, 3]', '$[*] ? (@ > $min)' PASSING 1 AS "min" WITH WRAPPER);   -- [2,3]
+SELECT JSON_EXISTS('{"tags": ["x"]}', '$.tags[*] ? (@ == "x")');   -- 1
+SELECT JSON_VALUE('{}', '$.a' DEFAULT 'none' ON EMPTY);   -- none
+```
+
+- `JSON_VALUE` gives the one scalar the path finds, as text or as the `RETURNING` type:
+  `true` is `t` as text, JSON's `null` is NULL. An array, an object or several items are an
+  error.
+- `JSON_QUERY` gives JSON. Several items are an error without a wrapper; `WITH WRAPPER` puts
+  what is found in an array, `WITH CONDITIONAL WRAPPER` only when it is not one item. With
+  `RETURNING` a text type a string keeps its quotes, unless `OMIT QUOTES`.
+- `JSON_EXISTS` is 1 when the path finds something, else 0.
+- `ON EMPTY` is for a path that finds nothing, `ON ERROR` for an error: in a strict path, of
+  a method, of a text that is not JSON (PostgreSQL raises that one), of a value that is not
+  of the `RETURNING` type. Without them the result is NULL (`JSON_EXISTS`: 0). A text that is
+  not a path, and a variable `PASSING` does not name, are always errors.
+- `DEFAULT` takes any expression, a column too (PostgreSQL: no columns). It is computed only
+  when it is needed, a constant one when the statement is prepared.
+- A NULL JSON or path gives NULL, whatever the clauses.
+- A name of `PASSING` without quotes is found in any case (`$Min` for `AS min`).
+- The length in `RETURNING VARCHAR(n)` is not checked.
+
+### The path language
+
+A path is `[lax | strict]` and an expression. The path is any text: a column's too.
+
+| In a path | |
+|---|---|
+| `$`, `@`, `$name` | the document; in a filter, the item; a value of `PASSING` |
+| `.key`, `."a key"`, `.*` | a member; every member |
+| `[0]`, `[1, 3 to last]`, `[*]` | elements, from 0; every element |
+| `? (condition)` | the items for which it is true |
+| `+ - * / %` | on numbers, exact at any size: `0.1 + 0.2` is `0.3` |
+| `== != <> < <= > >=`, `&& \|\| !`, `(...) is unknown` | conditions; a comparison of a string with a number is unknown |
+| `exists (path)`, `starts with "text"` | conditions |
+| `1.5`, `0x1F`, `0o17`, `0b11`, `1_000`, `"text"`, `true`, `false`, `null` | values |
+| `.type()`, `.size()`, `.keyvalue()` | the kind of an item; an array's length; an object's members as `{"key", "value", "id"}` |
+| `.abs()`, `.floor()`, `.ceiling()` | of a number |
+| `.double()`, `.number()`, `.decimal(p, s)`, `.integer()`, `.bigint()`, `.boolean()`, `.string()` | an item converted |
+
+- `lax` (the default) takes an array as its elements where a member, a filter or a method
+  needs one item, and an item as an array of one for `[...]`; a member or element that is
+  not there is nothing. In `strict` each of these is an error.
+- Keys are compared with their case; words such as `last` and `exists` have none.
+- `like_regex` is not supported yet, and there are no date and time methods. PostgreSQL's
+  own `.**` and string methods (`.lower()`, `.btrim()`, ...) are left out.
+- SQLite's paths differ: `[#-1]` is `[last]` here, and a key with a `-` or a space needs
+  quotes.
 
 ## Aggregates
 

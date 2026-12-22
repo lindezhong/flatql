@@ -123,6 +123,9 @@ local TRIM_SPEC = { LEADING = "ltrim", TRAILING = "rtrim", BOTH = "trim" }
 local JSON_NAMES = {
   json = true,
   json_array = true,
+  json_exists = true,
+  json_query = true,
+  json_value = true,
   json_arrayagg = true,
   json_object = true,
   json_objectagg = true,
@@ -3507,6 +3510,7 @@ function M.parse(sql, file)
           parse_select = parse_select,
           query_start = query_start,
           type_name = type_name,
+          name = name,
           order_terms = order_terms,
           advance = function(n)
             i = i + n

@@ -4,7 +4,8 @@
 -- as flatql writes JSON.
 --
 -- Clauses (opts): fmt { [argument] = true } its text is JSON (FORMAT JSON), not a string;
--- absent (ABSENT ON NULL), unique (WITH UNIQUE KEYS), type (IS JSON's).
+-- absent (ABSENT ON NULL), unique (WITH UNIQUE KEYS), type (IS JSON's); the query
+-- functions': build, below. Their paths are run by jsonpath.lua.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local json = require("flatql.json")
@@ -173,6 +174,257 @@ M.is_json = {
     return yes ~= (o.negated == true) and 1 or 0
   end,
 }
+
+-- Query functions -----------------------------------------------------------------------
+
+local jsonpath = require("flatql.jsonpath")
+
+-- The document of a query function: a tree, or nil for a text that is not JSON. The last
+-- texts' trees are kept: a row's several functions read the same one.
+local texts, trees, at = {}, {}, 0
+local function document(v)
+  if T.is_json(v) then
+    return T.json_tree(v)
+  elseif type(v) == "string" or T.is_blob(v) then
+    local text = type(v) == "string" and v or v.s
+    for i = 1, 4 do
+      if texts[i] == text then
+        return trees[i]
+      end
+    end
+    local tree = jsonvalue.parse(text)
+    if tree then
+      at = at % 4 + 1
+      texts[at], trees[at] = text, tree
+    end
+    return tree
+  end
+  return T.json_tree(T.coerce(v, "JSON"))
+end
+
+-- An SQL value as an item: what PASSING gives a path (JsonItemFromDatum).
+local function item_of(v)
+  if v == NULL then
+    return { t = "z" }
+  elseif T.is_json(v) then
+    return T.json_tree(v)
+  elseif type(v) == "string" then
+    return { t = "s", v = v }
+  end
+  return jsonvalue.parse(json.value_text(v)) --[[@as table]]
+end
+
+local function cannot(what, conv)
+  E.raise("MISMATCH", "cannot convert %s to the type %s", what, conv.name)
+end
+
+-- A scalar item (or a text) as a value of the RETURNING type: read from its text.
+local function scalar(item, conv)
+  local decl = conv.decl
+  local v = jsonpath.text(item)
+  if item.t == "b" and decl ~= "BOOLEAN" then
+    v = item.v and "t" or "f" -- (PostgreSQL's boolout)
+  end
+  ---@cast v string
+  local out
+  if decl == "BOOLEAN" then
+    out = jsonpath.parse_boolean(v)
+  elseif decl == "BLOB" then
+    out = T.blob(v)
+  else
+    out = T.coerce(v, decl)
+  end
+  if out == nil then
+    cannot('"' .. v .. '"', conv)
+  end
+  return conv.finish(out)
+end
+
+-- JSON_VALUE's one item as a value.
+local function value_result(items, conv, _, column)
+  local item = items[1]
+  if items.n > 1 or item.t == "a" or item.t == "o" then
+    E.raise(
+      "ERROR",
+      "the JSON path %s must give a single scalar item",
+      column and ('of column "%s"'):format(column) or "in JSON_VALUE"
+    )
+  elseif item.t == "z" then
+    return conv.finish(NULL)
+  elseif conv.decl == "JSON" then
+    return conv.finish(T.json(jsonvalue.encode(item), item))
+  end
+  return scalar(item, conv)
+end
+
+-- JSON_QUERY's items as a value: one, or an array of them (WITH WRAPPER).
+local function query_result(items, conv, o, column)
+  local item = items[1]
+  if o.wrapper == "with" or (o.wrapper == "conditional" and items.n > 1) then
+    item = { t = "a", n = items.n }
+    for i = 1, items.n do
+      item[i] = items[i]
+    end
+  elseif items.n > 1 then
+    E.raise(
+      "ERROR",
+      "the JSON path %s must give a single item when no wrapper is requested",
+      column and ('of column "%s"'):format(column) or "in JSON_QUERY"
+    )
+  end
+  local decl = conv.decl
+  local bare = o.omit_quotes and item.t == "s"
+  if decl == "JSON" then
+    return conv.finish(bare and read_json(item.v) or T.json(jsonvalue.encode(item), item))
+  elseif decl == "TEXT" or decl == "BLOB" then
+    local text = bare and item.v or jsonvalue.encode(item)
+    return conv.finish(decl == "BLOB" and T.blob(text) or text)
+  elseif item.t == "z" then
+    return conv.finish(NULL)
+  elseif item.t == "a" or item.t == "o" then
+    cannot(item.t == "a" and "a JSON array" or "a JSON object", conv)
+  elseif item.t == "s" and not bare then
+    cannot("the JSON string " .. jsonvalue.encode(item), conv) -- (its quotes are kept)
+  end
+  return scalar(item, conv)
+end
+
+-- A value a clause gives (NULL | EMPTY ... | DEFAULT v ON ...), of the RETURNING type.
+local function given(behavior, fs, row, conv, clause)
+  local kind = behavior.kind
+  local v = NULL ---@type any
+  if kind == "default" then
+    v = fs[behavior.arg](row)
+  elseif kind == "empty" then
+    v = "[]"
+  elseif kind == "empty object" then
+    v = "{}"
+  end
+  if v == NULL then
+    return conv.finish(NULL)
+  end
+  local out
+  if conv.decl == "BLOB" and type(v) == "string" then
+    out = T.blob(v)
+  elseif conv.decl == "ANY" then
+    out = v
+  else
+    local ok, r = pcall(T.coerce, v, conv.decl)
+    out = ok and r or nil
+    if ok and r == false then
+      out = false
+    end
+  end
+  if out == nil then
+    E.raise("MISMATCH", "could not coerce the %s expression to the type %s", clause, conv.name)
+  end
+  return conv.finish(out)
+end
+
+local NULL_ON = { kind = "null" }
+
+---What a query function computes for a row (ExecEvalJsonExprPath): fs its arguments (the
+---document, the path, PASSING's values, the DEFAULTs), o its clauses (parsejson.lua): names,
+---on_empty, on_error { kind, arg? }, wrapper, omit_quotes, column (JSON_TABLE's); conv the
+---RETURNING type (planner.lua returning).
+---@param result function? the items as a value; nil for JSON_EXISTS
+local function build(result)
+  return function(fs, o, conv)
+    local names = o.names or {}
+    local on_error, on_empty = o.on_error, o.on_empty
+    -- The PASSING value a path's name is: as written, else an unquoted one in any case.
+    local function find(name)
+      for i, n in ipairs(names) do
+        if n.name == name then
+          return i
+        end
+      end
+      for i, n in ipairs(names) do
+        if not n.quoted and n.name:lower() == name:lower() then
+          return i
+        end
+      end
+      return nil
+    end
+    local checked
+    local function failed(row)
+      if not result then
+        local kind = on_error and on_error.kind or "false"
+        return kind == "true" and 1 or kind == "false" and 0 or NULL
+      end
+      return given(on_error or NULL_ON, fs, row, conv, "ON ERROR")
+    end
+    local throw = on_error ~= nil and on_error.kind == "error"
+    return function(row)
+      local doc, text = fs[1](row), fs[2](row)
+      if doc == NULL or text == NULL then
+        return result and conv.finish(NULL) or NULL
+      end
+      local path = jsonpath.parse(T.totext(text) --[[@as string]])
+      if path ~= checked then
+        for _, name in ipairs(path.vars) do
+          if not find(name) then
+            E.raise("ERROR", 'could not find the JSON path variable "%s"', name)
+          end
+        end
+        checked = path
+      end
+      local tree = document(doc)
+      if not tree then
+        if throw then
+          E.raise("ERROR", "invalid input syntax for type json")
+        end
+        return failed(row)
+      end
+      local values = {}
+      local function vars(name)
+        local i = find(name) --[[@as integer]]
+        values[i] = values[i] or item_of(fs[i + 2](row))
+        return values[i]
+      end
+      local found = jsonpath.run(path, tree, vars, throw, result ~= nil)
+      if found == nil then
+        return failed(row)
+      elseif not result then
+        return found and 1 or 0
+      end
+      ---@cast found table
+      if found.n == 0 then
+        local clause = on_empty or NULL_ON
+        if clause.kind == "error" then
+          E.raise(
+            "ERROR",
+            "no SQL/JSON item found for the path%s",
+            o.column and (' of column "%s"'):format(o.column) or ""
+          )
+        end
+        return given(clause, fs, row, conv, "ON EMPTY")
+      elseif throw then
+        return result(found, conv, o, o.column)
+      end
+      local ok, v = pcall(result, found, conv, o, o.column)
+      if ok then
+        return v
+      elseif not E.is(v) then
+        error(v, 0)
+      end
+      return failed(row)
+    end
+  end
+end
+
+local function query(name, result)
+  return { name = name, nargs = -1, deterministic = true, trusted = true, build = build(result) }
+end
+
+-- JSON_EXISTS(json, path [PASSING ...] [b ON ERROR]): 1 or 0, as flatql's predicates.
+M.json_exists = query("json_exists", nil)
+-- JSON_VALUE(json, path [PASSING ...] [RETURNING t] [b ON EMPTY] [b ON ERROR]): a scalar as
+-- text, or as t.
+M.json_value = query("json_value", value_result)
+-- JSON_QUERY(json, path [PASSING ...] [RETURNING t] [wrapper] [quotes] [b ON EMPTY]
+-- [b ON ERROR]): JSON.
+M.json_query = query("json_query", query_result)
 
 -- The aggregates' (aggregates/json_objectagg.lua, json_arrayagg.lua).
 M.key_text, M.value_text, M.duplicate = key_text, value_text, duplicate

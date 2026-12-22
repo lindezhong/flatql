@@ -225,7 +225,7 @@ end
 M.ordinal = ordinal
 
 local compile, subquery, exists, in_select, lookup_name, grouping_term, grouping_ref
-local grouping_call
+local grouping_call, returning
 local search_cycle
 local sample_where
 
@@ -1652,8 +1652,9 @@ local function call(e, cx)
       E.raise("ERROR", "non-deterministic use of %s() in %s", lower(e.name), where)
     end
   end
+  local conv = d.build and returning(e.opts.returning, cx)
   local x = {
-    f = function(row)
+    f = conv and d.build(fs, e.opts, conv) or function(row)
       for i = 1, n do
         buf[i] = fs[i](row)
       end
@@ -1663,6 +1664,9 @@ local function call(e, cx)
     aff = d.affinity, -- "json" for a function that returns JSON (design 13.11)
   }
   explicit_coll(x, args)
+  if conv then
+    x.aff, x.coll, x.xtype = conv.aff, conv.coll, conv.xtype
+  end
   local rt = d.returns and xtype.resolve(cx.realm, d.returns)
   if rt then
     -- A function that returns a data type's values (design 16.12 returns): of the type,
@@ -1682,6 +1686,55 @@ local function call(e, cx)
     x.aff, x.coll = args[1].aff, args[1].coll
   end
   return fold(x, x.f)
+end
+
+-- The type a SQL/JSON query function returns (sqljson.lua; nil: JSON_EXISTS's 1 or 0): its
+-- name, its affinity (decl, which a value is converted to without loss first) and what makes
+-- such a value one of the type (finish: a domain's constraints, a data type's input, a
+-- precision or length).
+function returning(name, cx)
+  if not name then
+    return {}
+  end
+  local dom = cx.session and cx.session.dbs and require("flatql.domain").of_cast(cx.session, name)
+  if dom then
+    local base = returning(dom.base, cx)
+    local check, session = require("flatql.domain").check, cx.session
+    return {
+      name = name,
+      decl = base.decl,
+      finish = function(v)
+        v = base.finish(v)
+        check(session, dom, v)
+        return v
+      end,
+      aff = base.aff,
+      coll = dom.collation and cx.realm:collation(dom.collation) or base.coll,
+      xtype = base.xtype,
+    }
+  end
+  local xt = xtype.resolve(cx.realm, name)
+  if xt then
+    return {
+      name = name,
+      decl = xt.affinity,
+      finish = function(v)
+        return v == NULL and NULL or xt.input(v)
+      end,
+      aff = AFFINITY[xt.affinity],
+      coll = xt.coll,
+      xtype = xt,
+    }
+  end
+  local decl = T.affinity(name)
+  return {
+    name = name,
+    decl = decl,
+    finish = function(v)
+      return (v == NULL or decl == "ANY") and v or T.cast(v, name)
+    end,
+    aff = AFFINITY[decl],
+  }
 end
 
 local function like(e, cx)

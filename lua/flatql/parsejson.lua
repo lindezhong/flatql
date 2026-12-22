@@ -275,11 +275,149 @@ function M.new(p)
   function parse.json_serialize(fname, t)
     local args = {}
     value_arg(args, {})
+    local at = peek(1)
     local ty = returning_text()
+    if ty and T.affinity(ty) == "JSON" then
+      p.fail_at(at, "ERROR", "JSON_SERIALIZE returns a character or binary string, not JSON")
+    end
     expect_op(")")
     local e = node(fname, args, "json_serialize", {}, t)
     return ty and { kind = "cast", expr = e, type = ty, line = t.line, col = t.col } or e
   end
+
+  -- What a query function says for no item or an error: { kind, arg? (DEFAULT's) }, from
+  -- kinds, before ON EMPTY or ON ERROR.
+  local function behavior(args)
+    local b
+    if is_kw("DEFAULT") then
+      advance(1)
+      args[#args + 1] = parse_expr()
+      b = { kind = "default", arg = #args }
+    elseif is_kw("NULL") then
+      advance(1)
+      b = { kind = "null" }
+    elseif accept_word("EMPTY") then
+      b = { kind = accept_word("OBJECT") and "empty object" or "empty" }
+      if b.kind == "empty" then
+        accept_word("ARRAY")
+      end
+    else
+      for _, w in ipairs({ "ERROR", "TRUE", "FALSE", "UNKNOWN" }) do
+        if is_word(w) then
+          advance(1)
+          b = { kind = w:lower() }
+          break
+        end
+      end
+    end
+    return b
+  end
+
+  local KINDS = {
+    exists = { ["true"] = true, ["false"] = true, unknown = true, error = true },
+    value = { null = true, error = true, default = true },
+    query = { null = true, error = true, default = true, empty = true, ["empty object"] = true },
+  }
+
+  -- [b ON EMPTY] [b ON ERROR] into o.
+  local function behaviors(args, o, kinds)
+    while not (o.on_error or is_op(")") or is_op(",")) do
+      local t = peek()
+      local b = behavior(args)
+      if not b then
+        p.syntax(t)
+      end
+      expect_kw("ON")
+      local on = peek()
+      local clause = accept_word("EMPTY") and "on_empty" or "on_error"
+      if clause == "on_error" then
+        expect_word("ERROR")
+      end
+      if not KINDS[kinds][b.kind] or (kinds == "exists" or o.on_empty) and clause == "on_empty" then
+        p.syntax(KINDS[kinds][b.kind] and on or t)
+      end
+      o[clause] = b
+    end
+  end
+  P.behaviors = behaviors
+
+  -- [PASSING v [FORMAT JSON] AS name, ...] into args and o.names.
+  local function passing(args, o)
+    if not accept_word("PASSING") then
+      return
+    end
+    o.names = {}
+    repeat
+      value_arg(args, o)
+      if o.fmt and o.fmt[#args] then
+        args[#args] = { kind = "cast", expr = args[#args], type = "JSON" }
+        o.fmt = nil
+      end
+      expect_kw("AS")
+      local n, quoted = p.name()
+      o.names[#o.names + 1] = { name = n, quoted = quoted and true or nil }
+    until not accept_op(",")
+  end
+  P.passing = passing
+
+  -- [WITHOUT [ARRAY] WRAPPER | WITH [CONDITIONAL | UNCONDITIONAL] [ARRAY] WRAPPER]
+  -- [{KEEP | OMIT} QUOTES [ON SCALAR STRING]] into o.
+  local function wrapper(o)
+    if is_kw("WITHOUT") then
+      advance(1)
+      accept_word("ARRAY")
+      expect_word("WRAPPER")
+    elseif is_kw("WITH") then
+      advance(1)
+      o.wrapper = accept_word("CONDITIONAL") and "conditional" or "with"
+      if o.wrapper == "with" then
+        accept_word("UNCONDITIONAL")
+      end
+      accept_word("ARRAY")
+      expect_word("WRAPPER")
+    end
+    local t = peek()
+    if is_word("KEEP") or is_word("OMIT") then
+      o.omit_quotes = is_word("OMIT") or nil
+      advance(1)
+      expect_word("QUOTES")
+      if is_kw("ON") and is_word("SCALAR", 1) then
+        advance(2)
+        expect_word("STRING")
+      end
+      if o.omit_quotes and o.wrapper then
+        p.fail_at(t, "ERROR", "OMIT QUOTES must not be specified when WITH WRAPPER is used")
+      end
+    end
+  end
+  P.wrapper = wrapper
+
+  local function query_function(kinds, returns)
+    return function(fname, t)
+      local args, o = {}, {}
+      value_arg(args, o)
+      o.fmt = nil -- (its text is JSON in any case)
+      expect_op(",")
+      args[2] = parse_expr()
+      passing(args, o)
+      o.returning = returns
+      if returns and accept_word("RETURNING") then
+        o.returning = type_name()
+        if kinds == "query" then
+          format_json()
+        end
+      end
+      if kinds == "query" then
+        wrapper(o)
+      end
+      behaviors(args, o, kinds)
+      expect_op(")")
+      return node(fname, args, "json_" .. kinds, o, t)
+    end
+  end
+  parse.json_exists = query_function("exists", nil)
+  parse.json_value = query_function("value", "TEXT")
+  parse.json_query = query_function("query", "JSON")
 
   ---A call of the function fname after its "(": its node, or nil (the cursor where it was)
   ---when it has the ordinary syntax of a call. For an aggregate also what RETURNING says (a

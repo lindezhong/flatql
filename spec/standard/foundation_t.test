@@ -2174,12 +2174,21 @@ select j, cast('[1]' as json(3)) from t
 '[1, 2]','[1]'
 
 feature T803
-# no JSON_VALUE
-xfail flatql
+
 query
 select json_value('{"a": 1}', '$.a')
 ----
 '1'
+
+query
+select json_exists('[1, 2]', '$[1]'), json_query('{"a": [1]}', '$.a')
+----
+TRUE,'[1]'
+
+query
+select '[1]' is json, json_value(cast('{"a": "x"}' as varchar(20)), '$.a')
+----
+TRUE,'x'
 
 feature T811
 
@@ -2317,12 +2326,18 @@ select cast(null as varchar(5)) is json, json_scalar('a'), json_scalar(1.5), jso
 ----
 NULL,'"a"','1.5','{"a" : 1}','[1]'
 
-# no JSON_EXISTS
-xfail flatql
 query
 select '{"a": 1}' is json, 'x' is not json, json_exists('{"a": 1}', '$.a')
 ----
 TRUE,TRUE,TRUE
+
+# no JSON_TABLE
+xfail flatql
+query
+select a from json_table('[{"a": 1}, {"a": 2}]', '$[*]' columns (a integer path '$.a')) as t
+----
+1
+2
 
 feature T822
 
@@ -2337,12 +2352,27 @@ select '[{"a": 1, "a": 2}]' is json with unique keys, '{"a": {"b": 1}, "b": {"a"
 FALSE,TRUE,TRUE
 
 feature T823
-# no SQL/JSON query functions
-xfail flatql
+
 query
 select json_exists('{"a": 3}', '$.a ? (@ > $x)' passing 2 as x), json_value('[1, 2]', '$[$i]' passing 1 as i)
 ----
 TRUE,'2'
+
+query
+select json_value('1', '$x' passing 'text' as x), json_value('1', '$x + $y' passing 1.5 as x, 2 as y), json_query('1', '$x.a' passing '{"a": [7]}' format json as x)
+----
+'text','3.5','[7]'
+
+query
+select json_exists('[1, 2, 3]', '$[*] ? (@ == $n)' passing n as n) from (values (3), (4)) as v (n)
+----
+TRUE
+FALSE
+
+statement error
+select json_value('1', '$x' passing 1 as y)
+----
+42704
 
 feature T824
 # PostgreSQL's JSON_TABLE has no PLAN clause: by hand; flatql: no JSON_TABLE
@@ -2362,15 +2392,12 @@ select a, b from json_table('{"a": 1, "b": []}', '$' as r columns (a integer pat
 ----
 
 feature T825
-# no SQL/JSON query functions
-xfail flatql
+
 query
 select json_value('{}', '$.a' default 'none' on empty), json_value('{"a": [1]}', '$.a' default 'bad' on error)
 ----
 'none','bad'
 
-# no SQL/JSON query functions
-xfail flatql
 query
 select json_value('{}', '$.a' null on empty)
 ----
@@ -2381,17 +2408,63 @@ select json_value('{}', '$.a' error on empty)
 ----
 22035
 
+statement error
+select json_value('{"a": [1]}', '$.a' error on error)
+----
+2203F
+
+query
+select json_value('{}', '$.a' error on error), json_value('[1]', '$' null on error), json_value('[1]', '$')
+----
+NULL,NULL,NULL
+
+query
+select json_query('{}', '$.a' empty array on empty), json_query('{}', '$.a' empty object on empty), json_query('[1, 2]', '$[*]' empty array on error)
+----
+'[]','{}','[]'
+
+query
+select json_exists('{}', 'strict $.a' true on error), json_exists('{}', 'strict $.a' false on error), json_exists('{}', 'strict $.a' unknown on error), json_exists('{}', 'strict $.a')
+----
+TRUE,FALSE,NULL,FALSE
+
+statement error
+select json_exists('{}', 'strict $.a' error on error)
+----
+2203A
+
+query
+select json_value('"x"', '$' returning integer default -1 on error), json_value('"x"', '$' returning integer)
+----
+-1,NULL
+
+statement error
+select json_value('"x"', '$' returning integer error on error)
+----
+22P02
+
+# PostgreSQL raises an error for a text that is not JSON; the standard's ON ERROR takes it: by
+# hand
+skipif postgresql
+query
+select json_value('{', '$.a' default 'bad' on error), json_exists('{', '$.a' true on error)
+----
+'bad',TRUE
+
 feature T826
-# no SQL/JSON query functions
-xfail flatql
+
 query
 select json_value('{}', '$.a' returning integer default 1 + 1 on empty)
 ----
 2
 
-# PostgreSQL's DEFAULT takes no column references: by hand; flatql: no SQL/JSON query functions
+query
+select json_value('[]', '$' default upper('x') || 'y' on error)
+----
+'Xy'
+
+# PostgreSQL's DEFAULT takes no column references: by hand
 skipif postgresql
-xfail flatql
 query
 select json_value('{}', '$.a' default upper(x) on empty) from (values ('q')) as v (x)
 ----
@@ -2408,20 +2481,33 @@ select a, b from json_table('{"a": [1, 2], "b": [3]}', '$' columns (nested path 
 NULL,3
 
 feature T828
-# no JSON_QUERY
-xfail flatql
+
 query
 select json_query('{"a": [1]}', '$.a')
 ----
 '[1]'
 
+query
+select json_query('{"a": "x"}', '$.a'), json_query('null', '$'), json_query('{}', '$.a'), json_query('[1, 2]', '$[*]')
+----
+'"x"','null',NULL,NULL
+
+query
+select json_query('{"a": "x"}', '$.a' returning varchar(5)), json_query('{"a": "x"}', '$.a' returning varchar(5) omit quotes), json_query('{"a": 5}', '$.a' returning integer)
+----
+'"x"','x',5
+
 feature T829
-# no JSON_QUERY
-xfail flatql
+
 query
 select json_query('[1, 2]', '$[*]' with wrapper), json_query('[1]', '$[*]' with conditional wrapper), json_query('[[1]]', '$[0]' without wrapper), json_query('["x"]', '$[0]' with unconditional array wrapper)
 ----
 '[1, 2]','1','[1]','["x"]'
+
+query
+select json_query('[1, 2]', '$[*]' with conditional array wrapper), json_query('[]', '$[*]' with wrapper), json_query('[[1]]', '$[*]' with wrapper)
+----
+'[1, 2]',NULL,'[[1]]'
 
 feature T830
 
@@ -2456,8 +2542,7 @@ select json('{"a": 1, "a": 2}' with unique keys)
 22030
 
 feature T831
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_exists('[{"a": 1}]', 'lax $.a'), json_exists('[{"a": 1}]', 'strict $.a')
 ----
@@ -2468,45 +2553,100 @@ select json_value('[{"a": 1}]', 'strict $.a' error on error)
 ----
 2203A
 
+statement error
+select json_value('{}', 'strict $.a' error on error)
+----
+2203A
+
+statement error
+select json_value('[1]', 'strict $[1]' error on error)
+----
+22033
+
+query
+select json_value('5', 'lax $[0]'), json_value('5', 'strict $[0]'), json_value('{"a": 1}', 'strict $.a'), json_query('[[1], [2]]', 'strict $[*]' with wrapper)
+----
+'5',NULL,'1','[[1], [2]]'
+
 feature T832
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('[1, 2]', '$.size()'), json_value('-1.5', '$.abs()'), json_value('1.5', '$.floor()'), json_value('1.5', '$.ceiling()'), json_value('"1.5"', '$.double()'), json_value('{}', '$.type()')
 ----
 '2','1.5','1','2','1.5','object'
 
+query
+select json_query('[1, "a", null, true, [], {}]', '$[*].type()' with wrapper), json_query('{"a": 1}', '$.keyvalue().key' with wrapper), json_query('{"a": 1}', '$.keyvalue().value' with wrapper)
+----
+'["number", "string", "null", "boolean", "array", "object"]','["a"]','[1]'
+
+query
+select json_value('-1.5', '$.floor()'), json_value('-1.5', '$.ceiling()'), json_value('7', '$.size()'), json_query('[1.5, -2.5]', '$[*].abs()' with wrapper)
+----
+'-2','-1','1','[1.5, 2.5]'
+
+statement error
+select json_value('"a"', '$.abs()' error on error)
+----
+22036
+
+statement error
+select json_value('"a"', '$.double()' error on error)
+----
+22036
+
 feature T833
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_query('[1, 2, 3, 4]', '$[0, 2 to 3]' with wrapper), json_value('[1, 2, 3]', '$[last]')
 ----
 '[1, 3, 4]','3'
 
+query
+select json_query('[1, 2, 3, 4]', '$[last - 1 to last, 0]' with wrapper), json_query('[1, 2]', '$[0, 0, 5]' with wrapper)
+----
+'[3, 4, 1]','[1, 1]'
+
 feature T834
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_query('{"a": 1, "b": 2}', '$.*' with wrapper)
 ----
 '[1, 2]'
 
+query
+select json_query('[{"a": 1}, {"b": {"c": 2}}]', '$.*' with wrapper), json_exists('{}', '$.*')
+----
+'[1, {"c": 2}]',FALSE
+
 feature T835
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_query('[1, 2, 3]', '$[*] ? (@ > 1 && !(@ == 3))' with wrapper), json_exists('{"a": 1}', '$ ? (exists (@.a))')
 ----
 '[2]',TRUE
 
+query
+select json_query('[{"p": 5, "n": "a"}, {"p": 9, "n": "b"}]', '$[*] ? (@.p < 6 || @.n == "b").n' with wrapper), json_query('[1, "1", null]', '$[*] ? ((@ > 0) is unknown)' with wrapper)
+----
+'["a", "b"]','["1"]'
+
+query
+select json_query('[1, 2, 3, 4]', '$[*] ? (@ % 2 == 0)' with wrapper), json_value('10', '($ - 4) * 3 / 2'), json_value('1', '$ + 0.1 + 0.2')
+----
+'[2, 4]','9.0000000000000000','1.3'
+
 feature T836
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_query('["ab", "cd"]', '$[*] ? (@ starts with "a")' with wrapper)
 ----
 '["ab"]'
+
+query
+select json_query('["ab", "cd", 1]', '$[*] ? (@ starts with $p)' passing 'c' as p with wrapper)
+----
+'["cd"]'
 
 feature T837
 # no SQL/JSON path language
@@ -2553,14 +2693,19 @@ select cast(date '2024-01-02' as varchar(10) format 'DD.MM.YYYY')
 '02.01.2024'
 
 feature T840
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_exists('31', '$ ? (@ == 0x1F)')
 ----
 TRUE
 
+query
+select json_value('1', '$ + 0xff'), json_value('[5, 6]', '$[0x1]')
+----
+'256','6'
+
 feature T851
+
 # PostgreSQL's JSON_OBJECT takes no KEY: by hand, in its notation
 skipif postgresql
 query
@@ -2568,12 +2713,15 @@ select json_object(key 'a' value 1 null on null without unique keys)
 ----
 '{"a" : 1}'
 
-# no SQL/JSON query functions
-xfail flatql
 query
 select json_query('["x"]', '$[0]' without array wrapper keep quotes on scalar string)
 ----
 '"x"'
+
+query
+select json_query('["x"]', '$[0]' returning varchar(5) without wrapper omit quotes on scalar string), json_exists('{}', '$.a' false on error), json_value('{}', '$.a' null on empty null on error)
+----
+'x',FALSE,NULL
 
 feature T860
 # PostgreSQL has no simplified accessor: by hand
@@ -2666,20 +2814,28 @@ select t.j."a"."b", t.j."l"[1], t.j."l"[0].integer() from t
 '1','5',4
 
 feature T865
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"12"', '$.bigint()')
 ----
 '12'
 
+query
+select json_value('12.5', '$.bigint()'), json_value('3000000000', '$.bigint()'), json_value('"12.5"', '$.bigint()')
+----
+'13','3000000000',NULL
+
 feature T866
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"true"', '$.boolean()')
 ----
 't'
+
+query
+select json_query('[1, 0, "no", "t", false]', '$[*].boolean()' with wrapper), json_value('"x"', '$.boolean()')
+----
+'[true, false, false, true, false]',NULL
 
 feature T867
 # no SQL/JSON path language
@@ -2690,44 +2846,64 @@ select json_value('"2024-01-02"', '$.date()')
 '2024-01-02'
 
 feature T868
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"1.25"', '$.decimal()')
 ----
 '1.25'
 
+query
+select json_value('1.250', '$.decimal()'), json_value('"x"', '$.decimal()')
+----
+'1.250',NULL
+
 feature T869
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"1.256"', '$.decimal(4, 2)')
 ----
 '1.26'
 
+query
+select json_value('1234.5', '$.decimal(4)'), json_value('1234.5', '$.decimal(3)'), json_value('1234', '$.decimal(4, 1)'), json_value('0.995', '$.decimal(3, 2)')
+----
+'1235',NULL,NULL,'1.00'
+
 feature T870
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"12"', '$.integer()')
 ----
 '12'
 
+query
+select json_value('12.5', '$.integer()'), json_value('3000000000', '$.integer()')
+----
+'13',NULL
+
 feature T871
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"1.5"', '$.number()')
 ----
 '1.5'
 
+query
+select json_value('"1e3"', '$.number()'), json_value('true', '$.number()')
+----
+'1000',NULL
+
 feature T872
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('12', '$.string()')
 ----
 '12'
+
+query
+select json_query('[1, true, "a"]', '$[*].string()' with wrapper), json_value('null', '$.string()')
+----
+'["1", "true", "a"]',NULL
 
 feature T873
 # no SQL/JSON path language

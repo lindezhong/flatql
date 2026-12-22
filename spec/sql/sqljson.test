@@ -321,3 +321,355 @@ query
 select g from s where a = 'z'
 ----
 '{"a":"z","b":9}'
+
+# the query functions (paths: jsonpath.test)
+onlyif flatql
+statement ok
+create table q (id integer primary key, j json, t text, n integer)
+
+onlyif flatql
+statement ok
+insert into q values (1, '{"a": 1, "tags": ["x", "y"], "o": {"b": 2.50}}', '{"a": "one"}', 0), (2, '{"a": 5, "tags": []}', 'not json', 1), (3, null, null, 2)
+
+onlyif flatql
+query
+select id, json_value(j, '$.a'), json_value(j, '$.a' returning integer) + 1, json_query(j, '$.tags'), json_exists(j, '$.o') from q order by id
+----
+1,'1',2,'["x","y"]',1
+2,'5',6,'[]',0
+3,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select id, json_value(t, '$.a'), json_exists(t, '$.a'), json_value(t, '$.a' default 'bad' on error) from q order by id
+----
+1,'one',1,'one'
+2,NULL,0,'bad'
+3,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+select json_value(t, '$.a' error on error) from q where id = 2
+----
+invalid input syntax for type json
+
+onlyif flatql
+query
+select id, json_value(j, '$.tags[$i]' passing n as i default 'none ' || id on empty) from q order by id
+----
+1,'x'
+2,'none 2'
+3,NULL
+
+onlyif flatql
+query
+select typeof(json_value(j, '$.a')), typeof(json_value(j, '$.a' returning integer)), typeof(json_query(j, '$')), typeof(json_value(j, '$.o.b' returning double precision)), typeof(json_exists(j, '$')) from q where id = 1
+----
+'text','integer','json','real','integer'
+
+# the path from a column
+onlyif flatql
+query
+select json_value(j, p) from q, (values ('$.a'), ('$.o.b')) as v (p) where id = 1 order by p
+----
+'1'
+'2.50'
+
+onlyif flatql
+statement error
+select json_value(j, 'a b') from q
+----
+syntax error at or near "a b" of a JSON path
+
+# in WHERE, GROUP BY, HAVING, aggregates, windows
+onlyif flatql
+query
+select sum(json_value(j, '$.a' returning integer)) from q
+----
+6
+
+onlyif flatql
+query
+select json_exists(j, '$.a ? (@ > 2)') as big, count(*) from q group by json_exists(j, '$.a ? (@ > 2)') order by big
+----
+NULL,1
+0,1
+1,1
+
+onlyif flatql
+query
+select json_value(json_arrayagg(id), '$[last]') from q
+----
+'3'
+
+onlyif flatql
+query
+select id from q where json_exists(j, '$.tags[*] ? (@ == $t)' passing 'y' as t)
+----
+1
+
+# DEFAULT is computed only when it is needed
+onlyif flatql
+query
+select json_value('{"a": 1}', '$.a' default json_value(x, '$' error on error) on empty) from (values ('x')) as v (x)
+----
+'1'
+
+onlyif flatql
+statement error
+select json_value('{}', '$.a' default json_value(x, '$' error on error) on empty) from (values ('x')) as v (x)
+----
+invalid input syntax for type json
+
+onlyif flatql
+query
+select json_value('{}', '$.a' default (select max(id) from q) on empty)
+----
+'3'
+
+# names in PASSING: as written, or in any case when not quoted
+onlyif flatql
+query
+select json_value('1', '$Xy' passing 1 as xY), json_value('1', '$Xy' passing 1 as xy, 2 as "Xy")
+----
+'1','2'
+
+onlyif flatql
+statement error
+select json_value('1', '$Xy' passing 1 as "xy")
+----
+could not find the JSON path variable "Xy"
+
+# PASSING's values
+onlyif flatql
+query
+select json_query('1', '$x.type()' passing null as x), json_query('1', '$x.type()' passing true as x), json_query('1', '$x.type()' passing j as x), json_query('1', '$x' passing 1.50 as x) from q where id = 1
+----
+'"null"','"boolean"','"object"','1.5'
+
+# RETURNING
+onlyif flatql
+statement ok
+create domain small as integer check (value < 10)
+
+onlyif flatql
+query
+select json_value('5', '$' returning small), json_value('50', '$' returning small), json_value('50', '$' returning small default 1 on error)
+----
+5,NULL,1
+
+onlyif flatql
+statement error
+select json_value('50', '$' returning small error on error)
+----
+value for domain small violates check constraint "small_check"
+
+onlyif flatql
+query
+select json_value('"2020-01-02"', '$' returning date), json_value('"x"', '$' returning date), json_value('1', '$' returning json), json_query('{"a": 1}', '$' returning text)
+----
+2020-01-02,NULL,'1','{"a":1}'
+
+onlyif flatql
+query
+select json_value('"2020-01-02"', '$' returning date) + interval '1' day
+----
+2020-01-03 00:00:00
+
+onlyif flatql
+query
+select json_query('"5"', '$' returning integer), json_query('"5"', '$' returning integer omit quotes), json_query('[1]', '$' returning integer)
+----
+NULL,5,NULL
+
+onlyif flatql
+statement error
+select json_query('[1]', '$' returning integer error on error)
+----
+cannot convert a JSON array to the type integer
+
+onlyif flatql
+query
+select json_value('2', '$' returning boolean), json_value('true', '$' returning boolean), json_value('true', '$' returning integer), json_value('1.5', '$' returning integer), json_value('1e2', '$' returning integer)
+----
+NULL,true,NULL,NULL,100
+
+onlyif flatql
+query
+select json_query('[1,2]', '$' returning blob), json_query('[1,2]', '$[*]' returning blob empty object on error)
+----
+x'5b312c325d',x'7b7d'
+
+# syntax
+onlyif flatql
+statement error
+select json_value('1')
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select json_value('1', '$', 2)
+----
+near ",": syntax error
+
+onlyif flatql
+statement error
+select json_value('1', '$' empty on error)
+----
+near "empty": syntax error
+
+onlyif flatql
+statement error
+select json_exists('1', '$' null on error)
+----
+near "null": syntax error
+
+onlyif flatql
+statement error
+select json_query('1', '$' true on error)
+----
+near "true": syntax error
+
+onlyif flatql
+statement error
+select json_value('1', '$' null on error null on empty)
+----
+near "null": syntax error
+
+onlyif flatql
+statement error
+select json_value('1', '$' null on empty null on empty)
+----
+near "empty": syntax error
+
+onlyif flatql
+statement error
+select json_query('1', '$' with wrapper omit quotes)
+----
+OMIT QUOTES must not be specified when WITH WRAPPER is used
+
+onlyif flatql
+statement error
+select json_value('1', '$' with wrapper)
+----
+near "with": syntax error
+
+onlyif flatql
+statement error
+select json_value('1', '$' returning integer format json)
+----
+near "format": syntax error
+
+onlyif flatql
+statement error
+select json_exists('1', '$ ? (@ like_regex "a")')
+----
+like_regex in a JSON path is not supported
+
+# columns of these names
+onlyif flatql
+query
+select json_value, "json_query" from (select 1 as json_value, 2 as json_query) as t
+----
+1,2
+
+# in a schema's expressions
+onlyif flatql
+statement ok
+create table w (t text check (json_exists(t, 'strict $.k' false on error)), k text generated always as (json_value(t, '$.k' default 'none' on error)) stored)
+
+onlyif flatql
+statement ok
+insert into w (t) values ('{"k": "b"}'), ('{"k": "a"}'), ('{"k": [1]}')
+
+onlyif flatql
+statement error
+insert into w (t) values ('{}')
+----
+CHECK constraint failed: json_exists(t, 'strict $.k' false on error)
+
+onlyif flatql
+statement error
+insert into w (t) values ('x')
+----
+CHECK constraint failed: json_exists(t, 'strict $.k' false on error)
+
+onlyif flatql
+query
+select k from w order by k
+----
+'a'
+'b'
+'none'
+
+onlyif flatql
+statement ok
+create index wi on w (json_value(t, '$.k'))
+
+onlyif flatql
+query
+explain query plan select k from w where json_value(t, '$.k') = 'a'
+----
+1,0,0,'SEARCH w USING INDEX wi (<expr>=?)'
+
+onlyif flatql
+query
+select k from w where json_value(t, '$.k') = 'a'
+----
+'a'
+
+onlyif flatql
+statement ok
+create view wv as select json_value(t, '$[$i].k' passing 0 as i returning varchar(5) default k on empty null on error) as x, json_query(t, '$.k' with conditional wrapper) as y, json_query(t, '$.z' empty object on empty) as z from w
+
+onlyif flatql
+query
+select * from wv order by x
+----
+NULL,'[1]','{}'
+'a','"a"','{}'
+'b','"b"','{}'
+
+onlyif flatql
+statement ok
+alter table w rename column t to doc
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'wv'
+----
+'CREATE VIEW wv AS select json_value(doc, ''$[$i].k'' passing 0 as i returning varchar(5) default k on empty null on error) as x, json_query(doc, ''$.k'' with conditional wrapper) as y, json_query(doc, ''$.z'' empty object on empty) as z from w'
+
+onlyif flatql
+query
+select * from wv order by x
+----
+NULL,'[1]','{}'
+'a','"a"','{}'
+'b','"b"','{}'
+
+onlyif flatql
+query
+select k from w where json_value(doc, '$.k') = 'b'
+----
+'b'
+
+onlyif flatql
+statement ok
+create table log (v text)
+
+onlyif flatql
+statement ok
+create trigger wt after insert on w begin insert into log values (json_value(new.doc, '$.k' default 'list' on error)); end
+
+onlyif flatql
+statement ok
+insert into w (doc) values ('{"k": "n"}'), ('{"k": []}')
+
+onlyif flatql
+query
+select v from log
+----
+'n'
+'list'

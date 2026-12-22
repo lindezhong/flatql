@@ -148,6 +148,7 @@ unless the [Status](#status) table says so.
 | The standard's row triggers (T213 to T216, T218): a single statement or `BEGIN ATOMIC` body, `REFERENCING`'s row names, the first made first, `AFTER` ones at the statement's end (`trigger.statement`); `alter.plan_step` plans `MERGE`, `CALL` and `WITH` for them; complete.lua's state 10 | 0.13.0 | done |
 | Statement triggers and transition tables (T212, T200, T211): `trigger.begin` fires `BEFORE` ones and enters `AFTER` ones in the statement's frame, whose rows are the tables, found through `session.ctes` | 0.13.0 | done |
 | SQL/JSON's constructors and `IS JSON` (T811-T814, T822, T830), `JSON(n)` (T802): parsejson.lua reads their syntax (`later_parsers("json")`) into calls with `opts`, their clauses, which sqljson.lua's descriptors and the aggregates `json_objectagg`, `json_arrayagg` get as `ctx.opts`; `RETURNING` a text type is a `CAST` around the call; `JSON_ARRAY(query)` a subquery with `json_arrayagg`; the lexer's `:x` taken apart after a key (`accept_colon`); `jsonvalue.parse` strict and telling a key twice | 0.13.0 | done |
+| SQL/JSON's query functions (T803, T823, T825, T826, T828, T829, T851) and path language (T831-T836, T840, T865, T866, T868-T872): jsonpath.lua parses a path (cached by its text) and runs it over jsonvalue.lua's trees, after PostgreSQL's jsonpath_exec.c; its numbers are decimal.lua's. The functions' descriptors have `build(fs, opts, conv)` in place of `x`: they get the compiled arguments, so a `DEFAULT` is computed when needed, and `RETURNING`'s conversion (planner.lua `returning`) | 0.13.0 | done |
 
 ## Overview
 
@@ -1415,6 +1416,7 @@ lua/flatql/
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)
+  jsonpath.lua, decimal.lua     SQL/JSON's path language; its exact decimals (0.13.0)
   stdfunctions.lua    functions only the standard's syntax calls: SUBSTRING FROM (0.11.0),
                       EXTRACT, AT TIME ZONE (0.12.0)
   mathfn.lua          what the math functions share (0.8.0)
