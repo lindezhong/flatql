@@ -1622,6 +1622,15 @@ end
 fkey.apply = function(session, l, rows, vals)
   local schema, def = l.schema, l.cdef
   local _, _, st = session.dbs:find(schema, def.name)
+  if st.lazy then
+    -- Read for values only until now: written, it has other rows (storage.materialize).
+    writable(session, schema, def, st)
+    local now = {}
+    for i, r in ipairs(rows) do
+      now[i] = st.was[r]
+    end
+    rows = now
+  end
   local trigs = trigger.of(session, schema, def)
   if not vals then
     local before, after = trigger.select(session, trigs, "delete", def)
@@ -3108,6 +3117,7 @@ local function run_drop_table(session, s)
       local fk = fkey.plan(session, schema, def, "delete", nil, true)
       if fk and (fk.parent[1] or (session.fk_deferred or 0) > 0) then
         local _, _, st = dbs:find(schema, def.name)
+        dbs:materialize(st) -- before its rows are taken: an action may write it
         local rows = {}
         for i, r in ipairs(st.rows) do
           rows[i] = r

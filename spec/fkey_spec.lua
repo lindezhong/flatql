@@ -52,6 +52,81 @@ describe("foreign keys", function()
     helpers.rmdir(dir)
   end)
 
+  -- A child table no statement of the session has written is read for its values only until
+  -- the action writes it (Dbs:materialize), its rows made anew.
+  it("act on child tables not written since the database was opened", function()
+    local function run(setup, stmt, queries)
+      local dir = helpers.tmpdir()
+      local db = assert(flatql.open(dir))
+      assert(db:exec(setup))
+      db:close()
+      db = assert(flatql.open(dir))
+      assert(db:exec(stmt))
+      db:close()
+      db = assert(flatql.open(dir)) -- what the files have
+      local out = {}
+      for i, q in ipairs(queries) do
+        out[i] = all(db, q)
+      end
+      db:close()
+      helpers.rmdir(dir)
+      return table.concat(out, " / ")
+    end
+    for _, c in ipairs({
+      { "CASCADE", "DELETE FROM p WHERE id = 1", "2,2 / 2,20" },
+      { "CASCADE", "UPDATE p SET id = 5 WHERE id = 1", "2,2|5,1 / 5,10|2,20|5,11" },
+      { "SET NULL", "DELETE FROM p WHERE id = 1", "2,2 / NULL,10|2,20|NULL,11" },
+      { "SET DEFAULT", "UPDATE p SET id = 5 WHERE id = 1", "2,2|5,1 / 2,10|2,20|2,11" },
+      { "CASCADE", "REPLACE INTO p VALUES (1, 9)", "1,9|2,2 / 2,20" },
+      {
+        "CASCADE",
+        "DELETE FROM p WHERE EXISTS (SELECT 1 FROM c WHERE x = id AND n = 11)",
+        "2,2 / 2,20",
+      },
+    }) do
+      local setup = ([[
+        CREATE TABLE p (id INTEGER PRIMARY KEY, v INT);
+        CREATE TABLE c (x INT DEFAULT 2 REFERENCES p ON DELETE %s ON UPDATE %s, n INT);
+        CREATE INDEX ci ON c (x);
+        INSERT INTO p VALUES (1, 1), (2, 2);
+        INSERT INTO c VALUES (1, 10), (2, 20), (1, 11)]]):format(c[1], c[1])
+      assert.are.equal(
+        c[3],
+        run(setup, c[2], { "SELECT * FROM p ORDER BY id", "SELECT * FROM c" }),
+        c[1] .. ": " .. c[2]
+      )
+    end
+    -- Down two tables, triggers firing; a table whose key names itself, dropped.
+    assert.are.equal(
+      "12 / 120 / 100|110",
+      run(
+        [[
+        CREATE TABLE a (id INTEGER PRIMARY KEY);
+        CREATE TABLE b (id INTEGER PRIMARY KEY, a INT REFERENCES a ON DELETE CASCADE);
+        CREATE TABLE c (b INT REFERENCES b ON DELETE CASCADE, n INT);
+        CREATE TABLE log (n INT);
+        CREATE TRIGGER t AFTER DELETE ON c BEGIN INSERT INTO log VALUES (old.n); END;
+        INSERT INTO a VALUES (1), (2);
+        INSERT INTO b VALUES (10, 1), (11, 1), (12, 2);
+        INSERT INTO c VALUES (10, 100), (11, 110), (12, 120)]],
+        "DELETE FROM a WHERE id = 1",
+        { "SELECT id FROM b", "SELECT n FROM c", "SELECT n FROM log" }
+      )
+    )
+    for _, action in ipairs({ "CASCADE", "SET NULL" }) do
+      assert.are.equal(
+        "0",
+        run(
+          ("CREATE TABLE t (id INTEGER PRIMARY KEY, up INT REFERENCES t ON DELETE %s);"):format(
+            action
+          ) .. "INSERT INTO t VALUES (1, NULL), (2, 1), (3, 2)",
+          "DROP TABLE t",
+          { "SELECT count(*) FROM flatql.tables" }
+        )
+      )
+    end
+  end)
+
   it("are checked by default, unless the open option or the setting says not", function()
     local db = assert(flatql.open(":memory:", { foreign_keys = false }))
     assert.are.equal("0", all(db, "PRAGMA foreign_keys"))

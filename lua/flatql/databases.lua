@@ -1030,8 +1030,8 @@ end
 -- Stores ------------------------------------------------------------------------------
 
 -- A new store's rows go through the hash indexes; a file breaking a UNIQUE constraint is
--- CORRUPT.
-local function with_indexes(self, st, def)
+-- CORRUPT, rows a statement made or kept (its: ALTER TABLE...) fail it with CONSTRAINT.
+local function with_indexes(self, st, def, its)
   st.def = def
   local realm = self.realm
   local idx, reused = index.build(realm, def, st.idx, function(text, what)
@@ -1046,7 +1046,9 @@ local function with_indexes(self, st, def)
   end
   st.check_order_of = nil
   local ok, err = pcall(index.fill, st, made)
-  if not ok then
+  if not ok and its then
+    error(err, 0)
+  elseif not ok then
     local msg = E.is(err) and (err --[[@as flatql.Error]]).message or tostring(err)
     E.raise_at("CORRUPT", { file = st.file }, "%s", msg)
   end
@@ -1363,7 +1365,7 @@ function Dbs:replace_store(sc, name, st)
   end
   local key = sc .. "\0" .. lower(name)
   local old = self.stores[key]
-  with_indexes(self, st, st.def)
+  with_indexes(self, st, st.def, true)
   st.owner, st.key = self, key
   self.stores[key] = st
   self.gen = (self.gen or 0) + 1
@@ -1433,7 +1435,7 @@ function Dbs:rename_store(schema, old, new, st)
   if opath then
     self.pending.removes[opath] = ost.source or false
   end
-  with_indexes(self, st, st.def)
+  with_indexes(self, st, st.def, true)
   st.owner, st.key = self, nkey
   self.stores[nkey] = st
   self.gen = (self.gen or 0) + 1

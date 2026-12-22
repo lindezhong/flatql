@@ -210,6 +210,26 @@ for _, backend in ipairs(backends) do
       )
     end)
 
+    it("fails on rows a UNIQUE refuses with CONSTRAINT, the file not CORRUPT", function()
+      local db = assert(flatql.open(dir, opts))
+      assert(db:exec([[
+        CREATE TABLE u (a INT, b INT, UNIQUE (a) DEFERRABLE INITIALLY DEFERRED);
+        INSERT INTO u VALUES (5, 5), (6, 5)]]))
+      local function fails(sql, message)
+        local ok, err = db:exec(sql)
+        assert.is_nil(ok)
+        assert.are.equal("CONSTRAINT", assert(err).code)
+        assert.are.equal(message, assert(err).message)
+      end
+      fails("ALTER TABLE u ADD UNIQUE (b)", "UNIQUE constraint failed: u.b")
+      -- what a deferred key let in is not checked yet
+      assert(db:exec("BEGIN; INSERT INTO u VALUES (1, 1), (1, 2)"))
+      fails("ALTER TABLE u ADD COLUMN c INT", "UNIQUE constraint failed: u.a")
+      fails("ALTER TABLE u RENAME TO w", "UNIQUE constraint failed: w.a")
+      assert(db:exec("ROLLBACK"))
+      assert.are.same({ "5|5", "6|5" }, all(db, "SELECT * FROM u"))
+    end)
+
     it("gives a table without a file none when it is renamed", function()
       local db = assert(flatql.open(dir, opts))
       assert(db:exec("CREATE TABLE e (a); ALTER TABLE e RENAME TO f"))
