@@ -1,0 +1,354 @@
+# GET DIAGNOSTICS (the standard's F120 to F123, T511; diagnostics.lua): what the last statement
+# of a procedure's body did, into its OUT and INOUT parameters. SQLite has none, PostgreSQL
+# in PL/pgSQL only: every record is flatql's.
+
+onlyif flatql
+statement ok
+create table t (a int primary key, b text); create table src (k int, v text)
+
+onlyif flatql
+statement ok
+insert into src values (1, 'x'), (2, 'y'), (3, 'z')
+
+# each statement's name, code and rows
+onlyif flatql
+statement ok
+create table seen (n integer primary key, f text, c int, r int)
+
+onlyif flatql
+statement ok
+create procedure note (f text, c int, r int) insert into seen (f, c, r) values (f, c, r)
+
+onlyif flatql
+statement ok
+create procedure each1 (inout f text default '-', inout c int default -1, inout r int default -1) begin atomic  get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); insert into t select k, v from src; get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); update t set b = b || '!' where a < 3; get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); merge into t using src on a = k when matched and k = 1 then delete when matched and k = 2 then update set b = 'm' when not matched then insert values (k, v); get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); delete from t where a = 3; get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); select * from src; get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); insert into t values (9, 'r') returning a; get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); with w as (select 9 as x) delete from t where a in (select x from w); get diagnostics f = command_function, c = command_function_code, r = row_count; call note(f, c, r); call note('c', 0, 0); get diagnostics f = command_function, c = command_function_code, r = row_count; end
+
+onlyif flatql
+query
+call each1()
+----
+'CALL',7,0
+
+onlyif flatql
+query
+select f, c, r from seen order by n
+----
+'',0,0
+'INSERT',50,3
+'UPDATE WHERE',82,2
+'MERGE',128,2
+'DELETE WHERE',19,1
+'SELECT',21,3
+'INSERT',50,1
+'DELETE WHERE',19,1
+'c',0,0
+
+# the cursor's forms
+onlyif flatql
+statement ok
+begin; declare cur cursor for select a from t; fetch next from cur
+
+onlyif flatql
+statement ok
+create procedure pos (out u text, out uc int, out d text, out dc int) begin atomic update t set b = 'c' where current of cur; get diagnostics u = command_function, uc = command_function_code; delete from t where current of cur; get diagnostics d = command_function, dc = command_function_code; end
+
+onlyif flatql
+query
+call pos(null, null, null, null)
+----
+'UPDATE CURSOR',81,'DELETE CURSOR',18
+
+onlyif flatql
+statement ok
+rollback
+
+# the conditions: success, no data (an empty query, a write of no row)
+onlyif flatql
+statement ok
+create procedure cond (x int, out st char(5), out n int, out m text, out l int, out o int) begin atomic select * from src where k > x; get diagnostics n = number; get current diagnostics condition 1 st = returned_sqlstate, cond.m = message_text, l = message_length, o = message_octet_length; end
+
+onlyif flatql
+query
+call cond(0, null, null, null, null, null)
+----
+'00000',1,'successful completion',21,21
+
+onlyif flatql
+query
+call cond(9, null, null, null, null, null)
+----
+'02000',1,'no data',7,7
+
+# an area is empty before the first statement, and GET DIAGNOSTICS leaves it as it is
+onlyif flatql
+statement ok
+create procedure none (out a int, out b text, out c text) begin atomic get diagnostics a = number; get diagnostics b = all condition; get diagnostics c = command_function; end
+
+onlyif flatql
+query
+call none(null, null, null)
+----
+0,'',''
+
+# a condition number: a number, a parameter, by its name, its place, the procedure's name
+onlyif flatql
+statement ok
+create procedure num (n int, out s text, out t text, out u text) begin atomic delete from src where k > 9; get diagnostics condition n s = returned_sqlstate; get diagnostics condition num.n t = returned_sqlstate; get diagnostics condition $1 u = returned_sqlstate; end
+
+onlyif flatql
+query
+call num(1, null, null, null)
+----
+'02000','02000','02000'
+
+onlyif flatql
+statement error
+call num(0, null, null, null)
+----
+invalid condition number
+
+onlyif flatql
+statement error
+call num(2, null, null, null)
+----
+invalid condition number
+
+onlyif flatql
+statement error
+call num(-1, null, null, null)
+----
+invalid condition number
+
+onlyif flatql
+statement error
+call num(null, null, null, null)
+----
+invalid condition number
+
+# the items about errors are empty, as no handler sees one; an item's word may name a parameter
+onlyif flatql
+statement ok
+create procedure empties (out number text, out condition text, out x text, out y text, out z int) begin atomic delete from src where k > 9; get diagnostics condition 1 number = constraint_name, condition = table_name, x = trigger_name, y = routine_name, z = parameter_ordinal_position; get diagnostics condition = more; end
+
+onlyif flatql
+query
+call empties(null, null, null, null, null)
+----
+'','N','','',0
+
+# a later statement reads an INOUT parameter; an OUT one that got no value is NULL; the last
+# statement's row is the CALL's, when it is a query
+onlyif flatql
+statement ok
+create procedure later (inout n int, out m int) begin atomic insert into src values (4, 'q'), (5, 'q'); get diagnostics n = row_count; insert into src values (100 + n, 'n'); get diagnostics n = number; end
+
+onlyif flatql
+query
+call later(7, null)
+----
+1,NULL
+
+onlyif flatql
+query
+select k from src where k > 3 order by k
+----
+4
+5
+102
+
+onlyif flatql
+statement ok
+create procedure query_last (inout n int, out m int) begin atomic delete from src where k > 3; get diagnostics n = row_count; select n * 10, n; end
+
+onlyif flatql
+query
+call query_last(0, null)
+----
+30,3
+
+# a CALL within a body has an area of its own
+onlyif flatql
+statement ok
+create procedure inner1 (out n int) begin atomic delete from src where k = 3; get diagnostics n = row_count; end
+
+onlyif flatql
+statement ok
+create procedure outer1 (inout a int, inout b text) begin atomic insert into t values (50, 'o'), (51, 'o'); get diagnostics a = row_count; call inner1(null); get diagnostics b = command_function; end
+
+onlyif flatql
+query
+call outer1(0, '')
+----
+2,'CALL'
+
+# values as the parameters have them: a text is cut, a number must fit
+onlyif flatql
+statement ok
+create domain short as varchar(3); create domain few as int check (value < 2)
+
+onlyif flatql
+statement ok
+create procedure conv (out a char(8), out b varchar(4), out c numeric(6, 2), out d real, out e short) begin atomic insert into t values (60, 'c'); get diagnostics a = row_count, b = command_function, c = row_count, d = row_count, e = command_function; end
+
+onlyif flatql
+query
+call conv(null, null, null, null, null)
+----
+'1       ','INSE',1.00,1.0,'INS'
+
+onlyif flatql
+statement ok
+create procedure toomany (out a few) begin atomic insert into t values (70, 'c'), (71, 'c'); get diagnostics a = row_count; end
+
+onlyif flatql
+statement error
+call toomany(null)
+----
+value for domain few violates check constraint "few_check"
+
+onlyif flatql
+query
+select count(*) from t where a >= 70
+----
+0
+
+onlyif flatql
+statement ok
+create procedure mist (out a int) begin atomic insert into t values (80, 'c'); get diagnostics a = command_function; end
+
+onlyif flatql
+statement error
+call mist(null)
+----
+invalid input syntax for type integer: "INSERT"
+
+# warnings (here the flagging's) come after no data, and say the routine that raised them, in
+# the CALL's area too
+onlyif flatql
+statement ok
+pragma flagging = on
+
+onlyif flatql
+statement ok
+create procedure warns (x int, inout n int, out st text, out m text, out r text) begin atomic select "abc" from t where a > x; get diagnostics n = number; get diagnostics condition n st = returned_sqlstate, m = message_text, r = specific_name; end
+
+onlyif flatql
+query
+call warns(0, null, null, null, null)
+----
+1,'01000','non-standard SQL: a "double-quoted" string','warns'
+
+onlyif flatql
+query
+call warns(1000, null, null, null, null)
+----
+2,'01000','non-standard SQL: a "double-quoted" string','warns'
+
+onlyif flatql
+statement ok
+create procedure around (out st text, out r text, out f text) begin atomic call warns(1000, null, null, null, null); get diagnostics condition 1 st = returned_sqlstate, r = routine_name; get diagnostics f = command_function; end
+
+onlyif flatql
+query
+call around(null, null, null)
+----
+'01000','warns','CALL'
+
+onlyif flatql
+statement ok
+pragma flagging = off
+
+# one body without BEGIN ATOMIC, and in ROUTINES; ALTER TABLE ... RENAME passes over it
+onlyif flatql
+statement ok
+create procedure bare (out n int) get diagnostics n = transaction_active
+
+onlyif flatql
+query
+call bare(null)
+----
+1
+
+onlyif flatql
+statement ok
+alter table src rename to source; alter table source rename column k to kk
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines where routine_name in ('bare', 'inner1') order by routine_name
+----
+'get diagnostics n = transaction_active'
+'begin atomic delete from source where kk = 3; get diagnostics n = row_count; end'
+
+onlyif flatql
+query
+call inner1(null)
+----
+0
+
+# what is refused
+onlyif flatql
+statement error
+get diagnostics n = number
+----
+GET DIAGNOSTICS can only be used in a procedure's body
+
+onlyif flatql
+statement error
+create function f () returns int begin atomic get diagnostics n = number; select 1; end
+----
+GET DIAGNOSTICS is not allowed in a function's body
+
+onlyif flatql
+statement error
+create trigger tr after insert on t for each row get diagnostics n = number
+----
+GET DIAGNOSTICS is not allowed in a trigger's body
+
+onlyif flatql
+statement error
+create procedure bad (n int) get diagnostics n = number
+----
+GET DIAGNOSTICS cannot assign to n: it is an IN parameter
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics x = number
+----
+no such parameter: x
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics other.n = number
+----
+no such parameter: other.n
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics n = all
+----
+the target of ALL must be of a character type
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics n = returned_sqlstate
+----
+near "returned_sqlstate": syntax error
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics condition 1 n = row_count
+----
+near "row_count": syntax error
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get diagnostics condition 1 + 1 n = message_length
+----
+a condition number is a number or a parameter
+
+onlyif flatql
+statement error
+create procedure bad (out n int) get stacked diagnostics n = number
+----
+GET STACKED DIAGNOSTICS is not supported: it needs a handler

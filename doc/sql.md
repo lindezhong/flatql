@@ -135,10 +135,13 @@ DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
-CREATE [OR REPLACE] PROCEDURE [db.]name ([[IN] [param] type [DEFAULT expr], ...])
+CREATE [OR REPLACE] PROCEDURE [db.]name
+  ([[IN | OUT | INOUT] [param] type [DEFAULT expr], ...])
   [characteristic ...] stmt | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP PROCEDURE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
-CALL [db.]name ([expr, ...])
+CALL [db.]name ([[param =>] expr, ...])
+GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
+  | param = ALL [STATEMENT | CONDITION [n]]                    -- in a procedure's body
 
 DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH HOLD | WITHOUT HOLD]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
@@ -2143,9 +2146,10 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 
 **Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics
 and names (a function and a procedure do not share one), and a body of `INSERT`,
-`UPDATE`, `DELETE`, `MERGE`, queries (their rows dropped) and `CALL`, which PostgreSQL
-does not take in `BEGIN ATOMIC`. A body of one statement needs no `BEGIN ATOMIC` (the
-standard's form, which PostgreSQL does not take):
+`UPDATE`, `DELETE`, `MERGE`, queries (their rows dropped), `CALL` and [`GET
+DIAGNOSTICS`](#get-diagnostics), the last two of which PostgreSQL does not take in `BEGIN
+ATOMIC`. A body of one statement needs no `BEGIN ATOMIC` (the standard's form, which
+PostgreSQL does not take):
 
 ```sql
 CREATE PROCEDURE rename_customer (cust integer, new_name text)
@@ -2172,9 +2176,10 @@ CALL close_order(7);
 - With `OUT` or `INOUT` parameters a `CALL` gives a row, as a query does: their values, in
   their order, are the first row of the body's last statement, a query or a write with
   `RETURNING` (PostgreSQL's rule; there is no `SET` of a parameter), each converted to its
-  parameter's type. The body reads an `INOUT` one, not an `OUT` one, which `$n` does not
-  count. The argument of an `OUT` parameter is needed but only holds its place: `NULL`
-  does. An `INOUT` one may have a `DEFAULT`. A `CALL` within a procedure drops the row.
+  parameter's type; or, when that is a `GET DIAGNOSTICS`, what the parameters have. The body
+  reads an `INOUT` one, not an `OUT` one, which `$n` does not count. The argument of an `OUT`
+  parameter is needed but only holds its place: `NULL` does. An `INOUT` one may have a
+  `DEFAULT`. A `CALL` within a procedure drops the row.
 
 ```sql
 CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real DEFAULT 0)
@@ -2184,6 +2189,47 @@ CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real
   END;
 CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 ```
+
+### GET DIAGNOSTICS
+
+In a procedure's body, `GET DIAGNOSTICS` (the standard's F120 to F123, T511) puts what the
+statement before it did into `OUT` and `INOUT` parameters:
+
+```sql
+CREATE PROCEDURE close_all (cust integer, OUT closed_now integer, OUT state char(5))
+  BEGIN ATOMIC
+    UPDATE orders SET closed = CURRENT_TIMESTAMP WHERE customer_id = cust AND closed IS NULL;
+    GET DIAGNOSTICS closed_now = ROW_COUNT;
+    GET DIAGNOSTICS CONDITION 1 state = RETURNED_SQLSTATE;
+  END;
+CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
+```
+
+- **The statement's items**: `ROW_COUNT`; `COMMAND_FUNCTION` and `COMMAND_FUNCTION_CODE` (the
+  standard's `INSERT` 50, `UPDATE WHERE` 82, `DELETE WHERE` 19, `UPDATE CURSOR` 81, `DELETE
+  CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7); `NUMBER`, how many conditions there are,
+  and `MORE`, `Y` when there were more than are kept (100), else `N`; `TRANSACTION_ACTIVE`,
+  1, and `TRANSACTIONS_COMMITTED` and `TRANSACTIONS_ROLLED_BACK`, 0, a body having no
+  `COMMIT`; `DYNAMIC_FUNCTION` (`''`) and `DYNAMIC_FUNCTION_CODE` (0).
+- **`ROW_COUNT`** is the rows written, as `changes()` has them; after a `MERGE` too, where the
+  standard counts the rows joined. After a query it is the rows of the query, after a `CALL` 0.
+- **A condition's items** follow `CONDITION n`: `RETURNED_SQLSTATE`, `MESSAGE_TEXT` (its
+  length in characters `MESSAGE_LENGTH`, in bytes `MESSAGE_OCTET_LENGTH`), `CONDITION_NUMBER`,
+  `CLASS_ORIGIN`, `SUBCLASS_ORIGIN`. A statement that wrote or gave no row has `02000`, no
+  data; then come its warnings, `01000` ([Flagging](#flagging)'s), whose `ROUTINE_CATALOG`,
+  `ROUTINE_SCHEMA`, `ROUTINE_NAME` and `SPECIFIC_NAME` are the procedure that raised them;
+  without either there is one, `00000`. An n (a number or a parameter) there is no condition
+  for is an error, `invalid condition number` (SQLSTATE `35000`).
+- There are no exception handlers: a statement that fails ends the procedure and undoes the
+  `CALL`. So the standard's items about errors (`CONSTRAINT_NAME`, `TABLE_NAME`, `CURSOR_NAME`,
+  `TRIGGER_NAME`, `PARAMETER_NAME`, ...) are always `''`, and `GET STACKED DIAGNOSTICS` is
+  `UNSUPPORTED`; a Lua program reads them in [the error](lua-api.md#errors).
+- **`ALL`** gives one text, `ROW_COUNT = 2;MORE = N;...`, without the empty items: of the
+  statement and its conditions, or of what is named after it.
+- A parameter gets the value in its type; a text too long for it is cut, with a warning event.
+  A later statement of the body reads an `INOUT` one. Before the body's first statement there
+  is no condition, and `NUMBER` is 0.
+- PostgreSQL has the statement in PL/pgSQL only.
 
 ### Cursors
 

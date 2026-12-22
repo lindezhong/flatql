@@ -370,7 +370,10 @@ local function plan_routine(session, x, s, done)
     if st.kind == "return" then
       st = { kind = "select", columns = { { expr = st.expr } } }
     end
-    local ok, err = pcall(plan_step, session, st)
+    local ok, err = true, nil
+    if st.kind ~= "get_diagnostics" then -- (it names parameters only)
+      ok, err = pcall(plan_step, session, st)
+    end
     local may = done and done(k, ok)
     if not ok and not (may and s.routine == "procedure") then
       failure = err

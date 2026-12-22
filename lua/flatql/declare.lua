@@ -16,6 +16,9 @@ local xtype = require("flatql.xtype")
 ---@param fmt string
 function M.notify(session, kind, fmt, ...)
   local ev = { kind = kind, message = fmt:format(...) }
+  if kind == "warning" and session.diagnostics then
+    require("flatql.diagnostics").warned(session, ev.message)
+  end
   if session.on_event then
     session.on_event(ev)
   elseif session.events_queue then

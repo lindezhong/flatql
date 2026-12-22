@@ -4733,6 +4733,8 @@ function dispatch(session, s, param, cache, autocommit)
       E.raise("READONLY", "attempt to write a readonly database")
     end
     return { changes = require("flatql.routine").create(session, s, schema) }
+  elseif k == "get_diagnostics" then
+    E.raise("ERROR", "GET DIAGNOSTICS can only be used in a procedure's body")
   elseif k == "drop_routine" then
     return { changes = require("flatql.routine").drop(session, s) }
   elseif k == "call" then
@@ -4801,7 +4803,7 @@ function M.run(session, s, param, cache)
   end
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
   -- calls an error left (routine.lua frames), and a procedure's parameters
-  session.routine_frames, session.routine_body = nil, nil
+  session.routine_frames, session.routine_body, session.diagnostics = nil, nil, nil
   local runs = session.runs -- a number, unless a statement failed in a run of its own
   session.runs = (type(runs) == "number" and runs or 0) + 1
   local k = s.kind

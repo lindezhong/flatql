@@ -4574,7 +4574,7 @@ function M.parse(sql, file)
           elseif
             s.routine == "procedure"
             and not body_at.quoted
-            and (body_at.type == "keyword" or is_word("CALL") or is_word("MERGE"))
+            and (body_at.type == "keyword" or is_word("CALL") or is_word("MERGE") or is_word("GET"))
           then
             -- <SQL procedure statement>: the body is one statement.
             local st = parse_statement()
@@ -5979,6 +5979,54 @@ function M.parse(sql, file)
       s.args, s.arg_names = arguments()
       expect_op(")")
       return s
+    elseif t.type == "id" and t.value:upper() == "GET" and not t.quoted and is_name(1) then
+      -- GET [CURRENT] DIAGNOSTICS target = item, ... | CONDITION n target = item, ... |
+      -- target = ALL [STATEMENT | CONDITION [n]] (9075-2 23.1; CURRENT is SQL/PSM's).
+      i = i + 1
+      if not accept_kw("CURRENT") and is_word("STACKED") and is_word("DIAGNOSTICS", 1) then
+        fail_at(t, "UNSUPPORTED", "GET STACKED DIAGNOSTICS is not supported: it needs a handler")
+      end
+      expect_word("DIAGNOSTICS")
+      local s = { kind = "get_diagnostics", items = {}, line = t.line, col = t.col }
+      local function number()
+        local u = peek()
+        local e = parse_expr()
+        if e.kind ~= "literal" and e.kind ~= "column" and e.kind ~= "param" then
+          fail_at(u, "ERROR", "a condition number is a number or a parameter")
+        end
+        return e
+      end
+      if is_word("CONDITION") and not is_op("=", 1) and not is_op(".", 1) then
+        i = i + 1
+        s.what, s.number = "condition", number()
+      end
+      local is_item = require("flatql.diagnostics").is_item
+      repeat
+        local x = {}
+        x.qualifier, x.target = qualified()
+        expect_op("=")
+        local u = peek()
+        if accept_kw("ALL") and not s.what and #s.items == 0 then
+          x.item = "ALL"
+          if accept_word("STATEMENT") then
+            s.what = "statement"
+          elseif accept_word("CONDITION") then
+            s.what = "condition"
+            if not is_op(";") and peek().type ~= "eof" then
+              s.number = number()
+            end
+          end
+          s.items[1] = x
+          return s
+        end
+        x.item = tostring(u.value):upper()
+        if u.type ~= "id" or u.quoted or not is_item(x.item, s.what == "condition") then
+          syntax(u)
+        end
+        i = i + 1
+        s.items[#s.items + 1] = x
+      until not accept_op(",")
+      return s
     elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
       -- TRUNCATE [TABLE] [ONLY] t [*], ... [RESTART | CONTINUE IDENTITY] [CASCADE |
       -- RESTRICT] (PostgreSQL gram.y TruncateStmt).
@@ -7128,6 +7176,13 @@ function M.dump(s)
     end
   elseif k == "call" then
     lines[1] = ("(call %s %s"):format(q(s.schema, s.name), dump_args(s))
+  elseif k == "get_diagnostics" then
+    lines[1] = "(get-diagnostics"
+      .. (s.what and (" " .. s.what) or "")
+      .. (s.number and (" " .. dump_expr(s.number)) or "")
+    for _, x in ipairs(s.items) do
+      add("(%s %s)", q(x.qualifier, x.target), x.item)
+    end
   elseif k == "drop_routine" then
     local ns = {}
     for j, x in ipairs(s.names) do

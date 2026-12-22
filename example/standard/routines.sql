@@ -34,6 +34,17 @@ CREATE PROCEDURE discount (percent REAL)
 
 CALL discount(50);
 
+-- GET DIAGNOSTICS: what the statement before it did.
+CREATE PROCEDURE drop_small (below REAL, OUT gone INTEGER, OUT what TEXT)
+  BEGIN ATOMIC
+    DELETE FROM orders WHERE total < below;
+    GET DIAGNOSTICS gone = ROW_COUNT, what = COMMAND_FUNCTION;
+  END;
+
+CALL drop_small(5, NULL, NULL);
+-- gone | what
+-- 0    | DELETE WHERE
+
 SELECT * FROM orders;
 -- id | customer | total
 -- 1  | ana      | 6.0

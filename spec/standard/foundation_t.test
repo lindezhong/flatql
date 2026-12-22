@@ -2741,21 +2741,18 @@ select period (date '2024-02-01', date '2024-01-01') overlaps period (date '2024
 ----
 
 feature T511
-# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p (out n integer) language sql get diagnostics n = transaction_active
 
-# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
 statement ok
 create procedure q (out n integer) language sql get diagnostics n = transactions_committed
 
-# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only; no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
 statement ok
 create procedure r (out n integer) language sql get diagnostics n = transactions_rolled_back
 
@@ -2764,6 +2761,27 @@ skipif postgresql
 statement error
 create procedure s (out n integer) language sql get diagnostics n = no_such_item
 ----
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call p(null)
+----
+1
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call q(null)
+----
+0
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call r(null)
+----
+0
 
 feature T521
 statement ok

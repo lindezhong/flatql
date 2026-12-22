@@ -8,6 +8,7 @@
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local diagnostics = require("flatql.diagnostics")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -96,9 +97,16 @@ end
 M.params_json = params_json
 
 -- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
--- rows dropped), CALL.
-local IN_PROCEDURE =
-  { insert = true, update = true, delete = true, merge = true, select = true, call = true }
+-- rows dropped), CALL; and GET DIAGNOSTICS.
+local IN_PROCEDURE = {
+  insert = true,
+  update = true,
+  delete = true,
+  merge = true,
+  select = true,
+  call = true,
+  get_diagnostics = true,
+}
 
 -- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
 local function outputs(params)
@@ -117,16 +125,18 @@ local function check_body(s)
     for _, st in ipairs(body) do
       if not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", st.kind:gsub("_", " "):upper())
+      elseif st.kind == "get_diagnostics" then
+        diagnostics.check(st, s.name, s.params)
       end
     end
     local last = body[#body]
-    if
-      outputs(s.params) > 0
-      and not (last and (last.kind == "select" or last.kind ~= "call" and last.returning))
-    then
+    local kind = last and last.kind
+    local gives = kind == "select" or kind == "get_diagnostics" or kind ~= "call" and last.returning
+    if outputs(s.params) > 0 and not (last and gives) then
       E.raise(
         "ERROR",
-        "a procedure with OUT or INOUT parameters ends with a query (or RETURNING) of their values"
+        "a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or "
+          .. "GET DIAGNOSTICS) of their values"
       )
     end
     if s.null_call == false then
@@ -493,11 +503,21 @@ function M.call(e, cx, r, compile)
 end
 
 -- The row a CALL gives: the OUT and INOUT parameters' values, the first row of the body's
--- last statement (res), each converted to its parameter's type.
-local function output_row(session, s, params, res)
+-- last statement (res), each converted to its parameter's type; those the parameters have
+-- (vals) when it is GET DIAGNOSTICS (res nil).
+local function output_row(session, s, params, res, vals)
   local names, row = {}, {}
-  local got = res and res.names or {}
-  local rows = res and res.rows or {}
+  if not res then
+    for k, p in ipairs(params) do
+      if p.mode then
+        names[#names + 1] = p.name or ("column" .. #names + 1)
+        row[#names] = vals[k]
+      end
+    end
+    return { changes = 0, names = names, rows = { row } }
+  end
+  local got = res.names or {}
+  local rows = res.rows or {}
   local want = outputs(params)
   if #got ~= want then
     E.raise(
@@ -550,6 +570,7 @@ function M.run(session, s, param, exec)
   if not r then
     E.raise("ERROR", "procedure %s does not exist", s.name)
   end
+  ---@cast r -nil
   local entry = entry_of(session, r)
   if not entry.procedure then
     E.raise("ERROR", "%s is not a procedure: call it in an expression", s.name)
@@ -580,14 +601,27 @@ function M.run(session, s, param, exec)
   st[depth + 1] = vals
   local scope = session.routine_body
   session.routine_body = entry.scope
-  local last
+  diagnostics.enter(session, {
+    name = entry.name,
+    specific = entry.s.specific or entry.name,
+    schema = r.schema,
+  })
+  local last ---@type table?
   for _, x in ipairs(entry.s.body) do
-    last = exec(x)
+    if x.kind == "get_diagnostics" then
+      diagnostics.get(session, x, entry.name, params, vals)
+      last = nil
+    else
+      diagnostics.begin(session)
+      last = exec(x)
+      diagnostics.done(session, x, last)
+    end
   end
+  diagnostics.leave(session)
   session.routine_body = scope
   st[depth + 1] = nil
   if outputs(params) > 0 then
-    return output_row(session, s, params, last)
+    return output_row(session, s, params, last, vals)
   end
   return { changes = 0 }
 end

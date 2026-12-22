@@ -927,32 +927,149 @@ statement ok
 commit
 
 feature F120
-# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p (out n integer) language sql get diagnostics n = number
 
-feature F121
-# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
+statement ok
+create table t (a int, b varchar(10))
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+insert into t values (1, 'a'), (2, 'b'), (3, 'c')
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure q (out n integer, out f varchar(20), out c integer, out m char(1)) language sql modifies sql data begin atomic update t set b = 'z' where a > 1; get diagnostics n = row_count, f = command_function, c = command_function_code, m = more; end
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call q(null, null, null, null)
+----
+2,'UPDATE WHERE',82,'N'
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure d (out n integer, out f varchar(20)) language sql modifies sql data begin atomic delete from t where a = 3; get diagnostics n = row_count, f = command_function; end
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call d(null, null)
+----
+1,'DELETE WHERE'
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement error
+create procedure r (n integer) language sql get diagnostics n = row_count
+----
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement error
+create procedure r (out n integer) language sql get diagnostics n = rows
+----
+
+feature F121
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
 statement ok
 create procedure p (out s char(5)) language sql get diagnostics condition 1 s = returned_sqlstate
 
-feature F122
-# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create table t (a int, b varchar(10))
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure q (x integer, out s char(5), out c varchar(20), out n integer) language sql modifies sql data begin atomic insert into t select x, 'x' from (values (1)) as v (k) where x > 0; get diagnostics condition 1 s = returned_sqlstate, c = class_origin, n = condition_number; end
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call q(1, null, null, null)
+----
+'00000','ISO 9075',1
+
+# no row: the completion condition no data
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call q(0, null, null, null)
+----
+'02000','ISO 9075',1
+
+# invalid condition number
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure r (out s char(5)) language sql modifies sql data begin atomic delete from t; get diagnostics condition 2 s = returned_sqlstate; end
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement error
+call r(null)
+----
+
+# PostgreSQL has no DIAGNOSTICS SIZE: by hand (9075-2, 17.3); flatql: no DIAGNOSTICS SIZE
 skipif postgresql
 xfail flatql
 statement ok
-create procedure p (out s char(5)) language sql get stacked diagnostics condition 1 s = returned_sqlstate
+set transaction diagnostics size 10
+
+feature F122
+# (conformance rule 3: a target of another type than the item's)
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create table t (a int)
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure p (out n varchar(10), out r decimal(5, 2), out s varchar(3)) language sql modifies sql data begin atomic insert into t values (1), (2); get diagnostics n = row_count, r = row_count, s = command_function; end
+
+# a text that is too long is cut (9.1, retrieval assignment)
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call p(null, null, null)
+----
+'2',2.00,'INS'
 
 feature F123
-# PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only: by hand; flatql: no GET DIAGNOSTICS
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p (out s varchar(1000)) language sql get diagnostics s = all
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create table t (a int)
+
+# by hand: 9075-2, 23.1; PostgreSQL has GET DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+statement ok
+create procedure q (out s varchar(1000), out c varchar(1000), out one varchar(1000)) language sql modifies sql data begin atomic insert into t values (1); get diagnostics s = all statement; get diagnostics c = all condition; get diagnostics one = all condition 1; end
+
+# by hand: 9075-2, 23.1 GR 6: the order of the items is flatql's; PostgreSQL has GET
+# DIAGNOSTICS in PL/pgSQL only
+skipif postgresql
+query
+call q(null, null, null)
+----
+'NUMBER = 1;MORE = N;COMMAND_FUNCTION = INSERT;COMMAND_FUNCTION_CODE = 50;DYNAMIC_FUNCTION_CODE = 0;ROW_COUNT = 1;TRANSACTIONS_COMMITTED = 0;TRANSACTIONS_ROLLED_BACK = 0;TRANSACTION_ACTIVE = 1','CONDITION_NUMBER = 1;CLASS_ORIGIN = ISO 9075;MESSAGE_LENGTH = 21;MESSAGE_OCTET_LENGTH = 21;MESSAGE_TEXT = successful completion;PARAMETER_ORDINAL_POSITION = 0;RETURNED_SQLSTATE = 00000;SUBCLASS_ORIGIN = ISO 9075','CLASS_ORIGIN = ISO 9075;MESSAGE_LENGTH = 21;MESSAGE_OCTET_LENGTH = 21;MESSAGE_TEXT = successful completion;PARAMETER_ORDINAL_POSITION = 0;RETURNED_SQLSTATE = 00000;SUBCLASS_ORIGIN = ISO 9075'
 
 feature F124
 # PostgreSQL has no DIAGNOSTICS SIZE: by hand; flatql: no DIAGNOSTICS SIZE
