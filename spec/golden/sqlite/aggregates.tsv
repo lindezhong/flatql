@@ -4,11 +4,11 @@ count(x)	(1), (NULL), (3)	integer	32
 count(*)	(1), (NULL), (3)	integer	33
 count(x)		integer	30
 sum(x)	(1), (2), (3)	integer	36
-sum(x)	(1), (2.5), (NULL)	real	332E35
+sum(x)	(1), (25e-1), (NULL)	real	332E35
 sum(x)	(NULL)	null	""
 sum(x)		null	""
 sum(x)	('1'), ('2.5'), ('x')	real	332E35
-sum(x)	(0.1), (0.2), (0.3)	real	302E36
+sum(x)	(1e-1), (2e-1), (3e-1)	real	302E36
 sum(x)	(1e100), (1.0), (-1e100)	real	312E30
 sum(x)	(9007199254740990), (1)	integer	39303037313939323534373430393931
 total(x)	(1), (2)	real	332E30

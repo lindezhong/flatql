@@ -380,13 +380,12 @@ select id, sum(x) over (order by id groups between 2 following and 3 following),
 7,NULL,9.0
 
 # A sum of integers is exact whatever the order of its rows: within the range, an integer;
-# beyond it a REAL in flatql (design 13.2), SQLite's INTEGER going to 2^63.
-onlyif flatql
+# beyond it a decimal in flatql, SQLite's INTEGER going to 2^63.
 query
 select sum(x) over (order by id rows between 1 preceding and current row) from (select 1 id, 9007199254740991 x union all select 2, 9007199254740991 union all select 3, -9007199254740991 union all select 4, 5) order by id
 ----
 9007199254740991
-18014398509481982.0
+18014398509481982
 0
 -9007199254740986
 

@@ -22,7 +22,7 @@ arithmetic and aggregates).
 | `iif(C, X [, C2, X2 ...] [, Y])`, `if(...)` | X for the first true C, else Y (NULL without Y); only the chosen argument is computed |
 | `instr(X, Y)`, `POSITION(Y IN X)` | the position of the first Y in X, from 1 (in bytes for two blobs); 0 if none |
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
-| `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a REAL from 0.0 to 1.0) |
+| `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a number from 0.0 to 1.0) |
 | `lower(X)`, `upper(X)` | X in lower / upper case by Unicode's full mappings, of no language: `upper('straße')` is `STRASSE`, `lower('ΣΑΣ')` `σας` (SQLite maps ASCII letters only) |
 | `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`, `btrim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends (`trim`, `btrim`) |
 | `lpad(X, N [, F])`, `rpad(X, N [, F])` | X filled to N characters with F (a space without it) repeated at the left / right, or its first N characters; `''` for N ≤ 0 (PostgreSQL's) |
@@ -40,7 +40,7 @@ arithmetic and aggregates).
 | `soundex(X)` | X's soundex code, SQLite's: its first ASCII letter, upper case, and three digits (`soundex('Robert')` is `'R163'`); `'?000'` without a letter |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
 | `SUBSTRING(X FROM Y [FOR Z])`, `SUBSTRING(X FOR Z)` | PostgreSQL's: the characters from the Y-th to the (Y+Z−1)-th that exist (a Y below 1 is not counted from the end); a negative Z fails |
-| `typeof(X)` | `'null'`, `'integer'`, `'real'`, `'text'`, `'blob'`, `'boolean'` or `'json'` |
+| `typeof(X)` | `'null'`, `'integer'`, `'decimal'`, `'real'`, `'text'`, `'blob'`, `'boolean'`, `'json'`, or a [date/time](sql.md#dates-and-times)'s: `'date'`, `'time'`, `'timestamp'`, `'timestamptz'`, `'interval'` |
 | `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
 | `unicode(X)` | the code point of X's first character |
 | `unistr(X)` | X with `\XXXX`, `\uXXXX`, `\+XXXXXX`, `\UXXXXXXXX` escapes made characters, `\\` a backslash |
@@ -502,7 +502,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | Aggregate | Result |
 |---|---|
 | `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
-| `sum(X)` | the sum; INTEGER when the values are and the sum fits, a decimal when decimals are among them, else REAL; of intervals, an interval; NULL with no values |
+| `sum(X)` | the sum; INTEGER when the values are and the sum fits, a decimal beyond that or when decimals are among them, a REAL when a REAL is; of intervals, an interval; NULL with no values |
 | `total(X)` | the sum as a REAL; `0.0` with no values |
 | `avg(X)` | the average, a REAL (of intervals, an interval); NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
@@ -525,7 +525,7 @@ order, as in SQLite 3.44 and later; without it they come in the order of the row
 NULLs are skipped by every aggregate but `count(*)`, `json_group_array`, and
 `json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
-the nearest REAL, where SQLite raises `integer overflow` past 2⁶³; decimals are added
+a decimal, where SQLite raises `integer overflow` past 2⁶³; decimals are added
 exactly too, and one REAL makes the sum a REAL. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).

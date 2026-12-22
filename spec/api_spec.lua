@@ -38,7 +38,7 @@ describe("the Lua API", function()
   end)
 
   it("gives rows by name and number, with Lua values", function()
-    assert(db:exec("INSERT INTO t VALUES (1, 'a', 1.0), (2, 'b', x'00'), (3, NULL, TRUE)"))
+    assert(db:exec("INSERT INTO t VALUES (1, 'a', 1e0), (2, 'b', x'00'), (3, NULL, TRUE)"))
     local rows = all(db, "SELECT id, name AS n, x, id FROM t ORDER BY id")
     assert.are.equal(3, #rows)
     assert.are.equal("a", rows[1].n)

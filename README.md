@@ -131,8 +131,8 @@ bin/flatql notes                            # a REPL, as sqlite3: .tables, .sche
   at 100k rows, 1-3 s, 30 MB and 0.3-0.5 s
   ([doc/performance-and-limits.md](doc/performance-and-limits.md)).
 - Integers are exact up to ±(2⁵³−1) on every Lua version (Lua 5.1 and LuaJIT have only
-  doubles); beyond that arithmetic gives REAL, and such literals in data files are errors.
-  A `DECIMAL` column holds longer numbers exactly.
+  doubles); beyond that arithmetic gives exact decimals, which a `DECIMAL` column holds and an
+  `INTEGER` one refuses.
 - Text is UTF-8; other encodings (e.g. GBK CSV files) must be converted first.
 - Without LuaJIT or LuaFileSystem, a commit survives a process crash but not a power
   loss (no fsync).

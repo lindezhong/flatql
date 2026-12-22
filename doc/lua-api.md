@@ -137,8 +137,12 @@ objects marked so that `[]` and `{}` stay apart); `flatql.json_array(t)` and
 `flatql.json_object(t)` mark a table for a parameter (an empty table is an array).
 
 Integers are exact up to ±(2⁵³−1) on every Lua (5.1 and LuaJIT have only doubles); a
-result beyond that is a REAL, an integer parameter beyond it an error. A larger one is a
-`flatql.decimal`, for a `DECIMAL` column. `tonumber(v)` makes a decimal's text a number.
+result beyond that is a DECIMAL, an integer parameter beyond it an error (give it as
+`flatql.decimal("9007199254740993")`).
+
+A number with a point in SQL is a [decimal](sql.md#exact-decimals), so `SELECT 0.5` gives the
+string `"0.5"`, and so does `price * 1.2` of a `DECIMAL` column (of a `REAL` one, a number).
+For a number, write `tonumber(v)` in Lua or `CAST(... AS REAL)` in the query.
 
 ## Transactions
 

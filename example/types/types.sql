@@ -15,7 +15,7 @@ INSERT INTO prices (item, qty) VALUES ('cap', 'three');
 -- error: cannot store TEXT value in INTEGER column prices.qty
 
 INSERT INTO prices (item, qty) VALUES ('cap', 1.5);
--- error: cannot store REAL value in INTEGER column prices.qty
+-- error: cannot store DECIMAL value in INTEGER column prices.qty
 
 INSERT INTO prices (item, paid) VALUES ('cap', 2);
 -- error: cannot store INTEGER value in BOOLEAN column prices.paid
@@ -26,18 +26,19 @@ SELECT TRUE + 1, TRUE = 1, typeof(TRUE), sum(paid), max(paid) FROM prices;
 -- TRUE + 1 | TRUE = 1 | typeof(TRUE) | sum(paid) | max(paid)
 -- 2        | 1        | boolean      | 1         | true
 
--- Integers go up to 2^53 - 1; results beyond are REAL. Arithmetic is exact.
+-- Integers go up to 2^53 - 1; results beyond are exact decimals, and so are numbers with a
+-- point. Those with an exponent are REALs.
 
-SELECT 9007199254740991 + 0, 9007199254740991 + 1, 7 / 2, 7 / 2.0, 1e300 % 7;
--- 9007199254740991 + 0 | 9007199254740991 + 1 | 7 / 2 | 7 / 2.0 | 1e300 % 7
--- 9007199254740991     | 9007199254740992.0   | 3     | 3.5     | 1.0
+SELECT 9007199254740991 + 2, 0.1 + 0.2, 7 / 2, 7 / 2.0, 7 / 2e0, 1e300 % 7;
+-- 9007199254740991 + 2 | 0.1 + 0.2 | 7 / 2 | 7 / 2.0            | 7 / 2e0 | 1e300 % 7
+-- 9007199254740993     | 0.3       | 3     | 3.5000000000000000 | 3.5     | 1.0
 
 -- DECIMAL is exact: rounded to its digits when written, added without error.
 
-INSERT INTO prices (item, amount) VALUES ('cap', '0.125'), ('mug', '0.07');
+INSERT INTO prices (item, amount) VALUES ('cap', 0.125), ('mug', 0.07);
 
-SELECT sum(amount), sum(amount) = CAST('0.2' AS DECIMAL) FROM prices WHERE item IN ('cap', 'mug');
--- sum(amount) | sum(amount) = CAST('0.2' AS DECIMAL)
+SELECT sum(amount), sum(amount) = 0.2 FROM prices WHERE item IN ('cap', 'mug');
+-- sum(amount) | sum(amount) = 0.2
 -- 0.20        | 1
 
 SELECT amount * 3, amount / 3, amount * 1e0 FROM prices WHERE item = 'mug';

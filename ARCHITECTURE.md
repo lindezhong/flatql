@@ -314,9 +314,9 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   (group-by (col a)))
 ```
 
-- Literals are already values (`types`): an integer beyond ±(2⁵³−1) is a REAL, a hex
-  literal beyond it an error; parameters are numbered as SQLite numbers them (`?`, `?N`,
-  `:a` once per name).
+- Literals are already values (`types`): with a point, or an integer beyond ±(2⁵³−1), a
+  decimal, with an exponent a REAL; a hex literal beyond the integers is an error; parameters
+  are numbered as SQLite numbers them (`?`, `?N`, `:a` once per name).
 - A double-quoted name keeps its quote: the resolver turns it into a string when no column
   has that name (SQLite's default, DQS).
 - Syntax flatql does not have (virtual tables, ...) is recognized and refused as
@@ -707,7 +707,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ k = kind, s = text, d, us, m }` with DATETIME_MT | DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (`datetime.lua`: days, microseconds, months as integers; `s` PostgreSQL's text) |
 
 - Arithmetic follows `vdbe.c` (`OP_Add` … `OP_Remainder`): integer results past 2⁵³
-  become REAL, `%` of REALs truncates both sides first; but division by zero is an error,
+  become decimals, `%` of REALs truncates both sides first; but division by zero is an error,
   the standard's, as are a math function's argument outside its domain and a `CAST`'s text
   that is no number. So a constant part that fails is not folded (planner `fold`): it fails
   when a row asks for it; and `coalesce` computes its arguments one by one (`lazy`).
@@ -780,7 +780,7 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   chose another). `FILTER` is applied by the planner before `step`.
   `DISTINCT` arguments are removed by the executor, not by the aggregate.
 - `sum` adds integers exactly in any order (big × 2⁵³ + a remainder), an INTEGER within
-  ±(2⁵³−1) and the nearest REAL past it (SQLite raises `integer overflow` at 2⁶³), and
+  ±(2⁵³−1) and a decimal past it (SQLite raises `integer overflow` at 2⁶³), and
   decimals beside them, of the largest scale in the frame;
   `round` rounds the exact binary value, halfway away from zero, as SQLite 3.54 does.
 - A collation has `compare` and `key`; `key` (equal exactly when `compare` gives 0) is what
@@ -1425,6 +1425,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   that divide by zero, where SQLite gives NULL; 4,860 `DROP VIEW`s of a view another reads
   and four changes of a view; the two), 4 tainted; with
   lengths checked, two more skipped (a text too long for its VARCHAR(16)) and two more
+  tainted; with exact decimals the same: 5,934,886 passed, 0 failed, 4,987 skipped, 6
   tainted.
 - JSONTestSuite (`make deps-test`, a pinned commit, part of `make test`): every `y_` case
   parses and serializes back byte for byte, every `n_` case is refused except six that

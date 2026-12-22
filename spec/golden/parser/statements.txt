@@ -249,7 +249,7 @@
   (column id type=INTEGER pk autoincrement)
   (column title type=TEXT not-null)
   (column done type=BOOLEAN default='false' [false])
-  (column score type=REAL default=(- 1.5r) [-1.5])
+  (column score type=REAL default=(- 1.5d) [-1.5])
   (column price type=DECIMAL(10,2) default=(+ 0 1) [(0 + 1)])
   (column tag type=VARCHAR(20) unique collate=nocase)
   (primary-key id)
@@ -473,7 +473,7 @@
   (offset 2))
 -- SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a), MEDIAN() within group (order by b + 1) FILTER (WHERE c) OVER w FROM t
 (select
-  (column (percentile_cont (col a) 0.5r))
+  (column (percentile_cont (col a) 0.5d))
   (column (MEDIAN (+ (col b) 1) (filter (col c)) (over w)))
   (from t))
 -- SELECT a FROM t ORDER BY a FETCH FIRST ROW WITH TIES OFFSET 1 ROW
@@ -598,7 +598,7 @@
 -- SELECT sum(a) OVER (w ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES), avg(a) OVER (ORDER BY a RANGE 1.5 PRECEDING) FROM t WINDOW w AS (ORDER BY a)
 (select
   (column (sum (col a) (over (window w (rows (preceding 2) current (exclude ties))))))
-  (column (avg (col a) (over (window (order-by (col a)) (range (preceding 1.5r) current)))))
+  (column (avg (col a) (over (window (order-by (col a)) (range (preceding 1.5d) current)))))
   (from t)
   (window-def w (window (order-by (col a)))))
 -- SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t

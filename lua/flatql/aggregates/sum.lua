@@ -1,9 +1,8 @@
 -- sum(X) (func.c sumStep / sumFinalize): integers add exactly, the sum kept as big * 2^53 +
 -- isum (|isum| < 2^53), so that it does not depend on the rows' order; the result is an
--- INTEGER when the sum is within +-(2^53-1), else the REAL nearest to it (SQLite raises
--- "integer overflow" at 2^63; flatql turns results beyond its range into REALs, design
--- 13.2). Decimals add exactly too, beside the integers: the result is then a decimal, of the
--- largest scale among the values there are. A REAL operand switches to
+-- INTEGER when the sum is within +-(2^53-1), else a decimal (SQLite raises "integer
+-- overflow" at 2^63). Decimals add exactly too, beside the integers: the result is then a
+-- decimal, of the largest scale among the values there are. A REAL operand switches to
 -- Kahan-Babuska-Neumaier summation and a REAL result. NULL with no rows; booleans count as
 -- 1 / 0 (design 13.10). Intervals add up to an interval (PostgreSQL's interval_sum, exact);
 -- another date/time value has no sum. avg and total share the accumulator (acc).
@@ -181,10 +180,7 @@ return {
       if st.decimals and st.decimals > 0 then
         return decimal(st)
       end
-      local n = exact(st)
-      if n then
-        return n
-      end
+      return exact(st) or decimal(st)
     end
     return T.real(acc.value(st))
   end,

@@ -1199,8 +1199,8 @@ INSERT INTO totals SELECT day, sum(amount) FROM added GROUP BY day;
 
 ## Expressions
 
-Literals (`42`, `0x2A`, `0o52`, `0b101010`, `1_000`, `0x_FF`, `1.5e3`, `'text'`,
-`N'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`, `UNKNOWN`),
+Literals (`42`, `0x2A`, `0o52`, `0b101010`, `1_000`, `0x_FF`, `1.5` ([exact](#exact-decimals)),
+`1.5e3` (a REAL), `'text'`, `N'text'`, `x'00FF'`, `NULL`, `TRUE`, `FALSE`, `UNKNOWN`),
 parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table.col`),
 `+ - * / %`, `||`, `& | ~ << >>`, `= == != <> < <= > >=`, `IS [NOT] [DISTINCT FROM]`,
 `IS [NOT] NULL | TRUE | FALSE | UNKNOWN`, [`IS [NOT] JSON`](#is-json), `ISNULL`,
@@ -1266,7 +1266,7 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   unknown names it gives an INTEGER when the text is one, else a REAL). A `CAST` keeps its
   operand's collation, but one to `CHAR(n)` compares without the spaces at the end.
 - `/` and `%` by zero are an error (`division by zero`), also for REALs, and for a `%` of REALs
-  whose divisor's integer part is 0 (`5 % 0.5`); with a `NULL` operand they are `NULL`. `x /
+  whose divisor's integer part is 0 (`5 % 5e-1`); with a `NULL` operand they are `NULL`. `x /
   NULLIF(y, 0)` gives `NULL` instead. The same holds for [math
   functions](functions.md#math-functions) outside their domain (`sqrt(-1)`).
 - An error of a part that is not computed is none: a `CASE` computes the branch it takes,
@@ -1330,8 +1330,8 @@ standard's and PostgreSQL's do:
 
 ```sql
 CREATE TABLE bills (id INTEGER PRIMARY KEY, amount DECIMAL(7, 2));
-INSERT INTO bills VALUES (1, '0.10'), (2, '0.20'), (3, 12.345);
-SELECT sum(amount), sum(amount) = CAST('12.65' AS DECIMAL) FROM bills;   -- 12.65, 1
+INSERT INTO bills VALUES (1, 0.1), (2, 0.2), (3, 12.345);
+SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.3
 ```
 
 - p is the number of digits, s those after the point: a value written is rounded to s,
@@ -1339,10 +1339,17 @@ SELECT sum(amount), sum(amount) = CAST('12.65' AS DECIMAL) FROM bills;   -- 12.6
   (`numeric field overflow`). `DECIMAL(p)` is `DECIMAL(p, 0)`. Without parameters any number
   is kept with the digits it has, as in PostgreSQL (the standard would make it an integer).
 - A value shows all its digits: 12.5 in a `DECIMAL(7, 2)` is `12.50`. `typeof()` is `'decimal'`.
-- With another decimal or an integer, `+`, `-`, `*` and `%` are exact, and a quotient has at
-  least 16 significant digits (PostgreSQL's rule: `CAST(1 AS DECIMAL) / 3` is
-  `0.33333333333333333333`). With a REAL the result is a REAL. A number written with a point
-  (`0.1`) is a REAL: write `CAST('0.1' AS DECIMAL)` for the exact one.
+- A number written with a point is a decimal (`0.1`, `1.50`), one with an exponent a REAL
+  (`1e-1`). An integer beyond ±(2⁵³−1), written so or the result of `+`, `-`, `*`, `sum()` or a
+  bitwise operator, is a decimal too: `9007199254740991 + 2` is `9007199254740993`. An
+  `INTEGER` column does not take it (`integer out of range`).
+- With another decimal or an integer, `+`, `-`, `*` and `%` are exact: the sum has the digits
+  after the point of the longer operand, the product those of both (`1.10 * 3` is `3.30`). A
+  quotient is rounded to at least 16 significant digits, zeros kept (PostgreSQL's rule:
+  `10.0 / 4` is `2.5000000000000000`, `1.0 / 3` is `0.33333333333333333333`), so multiply
+  before you divide. Two integers divide to an INTEGER (`7 / 2` is 3).
+- With a REAL the result is a REAL. For a long chain of products use REALs (`x * 1e0`): each
+  exact one has more digits than the last.
 - Comparisons go by value (1.5 equals 1.50), beside a REAL as REALs. So do `GROUP BY`,
   `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal of more than 15
   digits and the REAL nearest to it are two.
@@ -2465,10 +2472,24 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   Arithmetic, comparisons, `sum()` and `WHERE` treat them as 1 and 0; they stay
   booleans otherwise (`typeof(TRUE)` is `'boolean'`, `TRUE || ''` is `'true'`).
   Comparisons and `LIKE` still give 1 / 0, as in SQLite.
-- **Integers** go up to ±(2⁵³−1); a result beyond is a REAL (SQLite: up to 2⁶³ − 1,
-  then REAL, or an error for `sum()`). Operations are exact: `1e300 % 7` takes the exact
-  integer value of `1e300`. The bitwise operators work on 64-bit integers as SQLite's
-  do (`-1 & 255` is 255, `1 << 63` wraps), and give the REAL nearest a result beyond.
+- **Integers** go up to ±(2⁵³−1); a result beyond is an [exact decimal](#exact-decimals)
+  (SQLite: an INTEGER up to 2⁶³ − 1, then a REAL, or an error for `sum()`). Operations are
+  exact: `1e300 % 7` takes the exact integer value of `1e300`. The bitwise operators work on
+  64-bit integers as SQLite's do (`-1 & 255` is 255, `1 << 63` wraps).
+- **Numbers with a point** are decimals, as in the standard and PostgreSQL, where SQLite's are
+  REALs. What changes, and how to write the REAL:
+
+  | In SQLite | In flatql | The REAL |
+  |---|---|---|
+  | `0.1 + 0.2` is `0.30000000000000004` | `0.3` | `0.1e0 + 0.2` |
+  | `10.0 / 4` is `2.5` | `2.5000000000000000` | `10e0 / 4` |
+  | `1.0 / 3 * 3` is `1.0` | `0.99999999999999999999` | `1e0 / 3 * 3` |
+  | `5.5 % 2` is `1.0` (of the integer parts) | `1.5` | `5.5e0 % 2` |
+  | `typeof(0.5)` is `'real'` | `'decimal'` | `5e-1` |
+
+  A column declared `REAL` still holds REALs, and `real_column * 1.2` is one. A view, a
+  `CHECK`, a generated column or an index over an expression made before has the new meaning
+  when it is computed. In Lua such a result is [text](lua-api.md#values).
 - **REAL to text** uses SQLite's format (up to 17 significant digits, the fewest that
   give the number back) with correctly rounded digits; about one value in sixty prints
   its last digit differently from SQLite.

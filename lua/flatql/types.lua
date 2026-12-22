@@ -600,9 +600,9 @@ local function exact_math(op, left, right)
 end
 
 ---left op right for op in + - * / %, as SQLite's OP_Add ... OP_Remainder (vdbe.c:1963):
----integer arithmetic when both sides are integers (text that is an integer included)
----and the result fits, exact when one is a decimal and the other one or an integer, else
----floating point; NULL with a NULL operand or a NaN result; an error for a zero divisor.
+---exact between integers (text that is an integer included) and decimals, an INTEGER when both
+---are and the result fits, else a decimal; with a REAL, or other text, floating point; NULL
+---with a NULL operand or a NaN result; an error for a zero divisor.
 ---@param op "+"|"-"|"*"|"/"|"%"
 ---@param left flatql.Value
 ---@param right flatql.Value
@@ -652,7 +652,7 @@ function M.arith(op, left, right)
     return r == 0 and 0 or r
   end
   if r > MAXINT or r < -MAXINT then
-    return fp_math(op, left, right)
+    return exact_math(op, ib, ia)
   end
   return r == 0 and 0 or r
 end
@@ -714,12 +714,11 @@ local function int64(v)
   return hi, lo
 end
 
--- A 64-bit integer as a value: an INTEGER within +-MAXINT, else the REAL nearest (design
--- 13.2: SQLite gives the integer).
+-- A 64-bit integer as a value: an INTEGER within +-MAXINT, else a decimal.
 local function from64(hi, lo)
   local x = hi * TWO32 + lo
   if x > MAXINT or x < -MAXINT then
-    return M.real(x)
+    return N.add(N.mul(hi, TWO32), lo)
   end
   return x + 0
 end

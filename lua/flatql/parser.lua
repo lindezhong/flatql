@@ -451,10 +451,12 @@ function M.parse(sql, file)
     return (is_word("SIMILAR") and is_kw("TO", 1)) or is_word("LIKE_REGEX")
   end
 
+  -- A number (9075-2 5.3): with an exponent a REAL, else exact: an INTEGER, or a decimal when it
+  -- has a point or is beyond the integers.
   local function literal_number(t)
     local text = t.value
     if t.type == "float" then
-      return T.real(assert(tonumber(text)))
+      return not text:find("[eE]") and T.decimal(text) or T.real(assert(tonumber(text)))
     end
     local base = ({ ["0x"] = 16, ["0o"] = 8, ["0b"] = 2 })[text:sub(1, 2):lower()]
     if base then
@@ -467,11 +469,10 @@ function M.parse(sql, file)
       end
       return v
     end
-    -- A decimal integer beyond the range is a REAL (expr.c codeInteger, design 13.2).
     local digits = text:gsub("^0+", "")
     local v = tonumber(digits ~= "" and digits or "0")
     if #digits > 16 or v > T.MAXINT then
-      return T.real(assert(tonumber(text)))
+      return assert(T.decimal(digits))
     end
     return v
   end

@@ -125,7 +125,7 @@ round(NULL)	null	""
 round(4503599627370497.0)	real	343530333539393632373337303439372E30
 round(-0.5)	real	2D312E30
 typeof(1)	text	696E7465676572
-typeof(1.0)	text	7265616C
+typeof(1e0)	text	7265616C
 typeof('a')	text	74657874
 typeof(x'')	text	626C6F62
 typeof(NULL)	text	6E756C6C
@@ -136,7 +136,7 @@ max('a', 'B')	text	61
 max('a', 'B' COLLATE nocase)	text	42
 min(1, '1')	integer	31
 max(1, x'00')	blob	00
-min(2, 2.0)	real	322E30
+min(2, 2e0)	real	322E30
 max(2, 2.0)	integer	32
 min(2.0, 2)	integer	32
 coalesce(NULL, 2, 3)	integer	32

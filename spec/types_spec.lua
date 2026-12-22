@@ -79,14 +79,14 @@ describe("arithmetic", function()
     return show(T.arith(op, x, y))
   end
 
-  it("keeps integers integers and goes to REAL past 2^53", function()
+  it("keeps integers integers and goes to decimals past 2^53", function()
     assert.are.equal("5", a("+", 2, 3))
     assert.are.equal("2", a("/", 5, 2))
     assert.are.equal("-2", a("/", -5, 2))
     assert.are.equal("2.5r", a("/", T.real(5), 2))
     assert.are.equal("9007199254740991", a("+", T.MAXINT - 1, 1))
-    assert.are.equal("9007199254740992.0r", a("+", T.MAXINT, 1))
-    assert.are.equal("1.2089258196146292e+24r", a("*", 2 ^ 40, 2 ^ 40))
+    assert.are.equal("9007199254740992", a("+", T.MAXINT, 1))
+    assert.are.equal("1208925819614629174706176", a("*", 2 ^ 40, 2 ^ 40))
   end)
 
   it("is NULL for NULL and NaN, an error for a zero divisor", function()

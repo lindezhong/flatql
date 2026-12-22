@@ -1,6 +1,7 @@
 -- flatql.types against SQLite's own results (spec/golden/sqlite/, written by make golden).
 -- Differences accepted here, each for a reason:
---   * an INTEGER result beyond +-(2^53-1) is a REAL in flatql (design 13.2): skipped;
+--   * an INTEGER result beyond +-(2^53-1) is a decimal in flatql, of the same digits; past
+--     2^63, where SQLite's is a REAL, flatql's is exact: its nearest double must be that REAL;
 --   * the remainder of a REAL beyond that range: flatql takes its exact integer part, SQLite
 --     saturates it at 2^63-1 (design 13.4): skipped here, checked against exact values in
 --     types_spec;
@@ -79,8 +80,9 @@ end
 -- "" when v is what SQLite gave (typeof t, text r), else what differs; nil to skip.
 local function check(v, t, r)
   local ours = T.typeof(v)
-  if t == "integer" and math.abs(assert(tonumber(r))) > T.MAXINT then
-    return nil
+  if ours == "decimal" and v.e == 0 and math.abs(v.n) > T.MAXINT then
+    local same = t == "integer" and v.s == r or t == "real" and v.n == tonumber(r)
+    return same and "" or ("%s, SQLite %s"):format(v.s, r)
   end
   if ours ~= t then
     return ("typeof %s, SQLite %s (%s)"):format(ours, t, r)
@@ -131,20 +133,13 @@ describe("types against SQLite", function()
       end
       return check(v, r[4], r[5])
     end)
-    assert(skipped < 250, "too many results beyond 2^53: " .. skipped)
+    assert(skipped < 100, "too many remainders beyond 2^53: " .. skipped)
   end)
 
   it("bitwise operators (bitwise.tsv)", function()
     run("bitwise.tsv", function(r)
       local b = literal(r[3])
-      local v = r[2] == "~" and T.bitnot(b) or T.bitwise(r[2], literal(r[1]), b)
-      local n = r[4] == "integer" and assert(tonumber(r[5] .. "e0")) -- a double on 5.4 too
-      if n and math.abs(n) > T.MAXINT then
-        -- Beyond +-(2^53-1): the REAL nearest (design 13.2).
-        local ok = T.is_real(v) and v.n == n
-        return ok and "" or ("%s, SQLite %s"):format(T.totext(v), r[5])
-      end
-      return check(v, r[4], r[5])
+      return check(r[2] == "~" and T.bitnot(b) or T.bitwise(r[2], literal(r[1]), b), r[4], r[5])
     end)
   end)
 
@@ -166,7 +161,11 @@ describe("types against SQLite", function()
       if KNOWN[r[1]] then
         return nil
       end
-      return check(T.arith("+", literal(r[1]), 0), r[2], r[3])
+      local v = T.arith("+", literal(r[1]), 0)
+      if T.is_real(v) and r[2] == "integer" and math.abs(v.n) > T.MAXINT then
+        return v.n == tonumber(r[3]) and "" or T.totext(v) -- text beyond +-(2^53-1) is a REAL
+      end
+      return check(v, r[2], r[3])
     end)
   end)
 

@@ -89,11 +89,22 @@ CREATE TABLE IF NOT EXISTS t (x INT) STRICT
 statement ok
 INSERT INTO t VALUES (1, 'one'), (2, 2.0), (3, x'03'), (4, NULL)
 
+skipif flatql
 query
 SELECT a, b, typeof(b) FROM t
 ----
 1,'one','text'
 2,2.0,'real'
+3,x'03','blob'
+4,NULL,'null'
+
+# a literal with a point is a decimal
+onlyif flatql
+query
+SELECT a, b, typeof(b) FROM t
+----
+1,'one','text'
+2,2.0,'decimal'
 3,x'03','blob'
 4,NULL,'null'
 

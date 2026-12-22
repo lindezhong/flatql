@@ -445,7 +445,7 @@ onlyif flatql
 query
 select json_query('1', '$x.type()' passing null as x), json_query('1', '$x.type()' passing true as x), json_query('1', '$x.type()' passing j as x), json_query('1', '$x' passing 1.50 as x) from q where id = 1
 ----
-'"null"','"boolean"','"object"','1.5'
+'"null"','"boolean"','"object"','1.50'
 
 # RETURNING
 onlyif flatql

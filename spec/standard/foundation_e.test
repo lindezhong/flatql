@@ -66,12 +66,15 @@ select a, b from t
 ----
 1.23,2.3
 
-# 0.2 is a REAL, so the sum is one: 0.30000000000000004
-xfail flatql
 query
 select c + 0.2 = 0.3 from t
 ----
 TRUE
+
+query
+select 0.1 + 0.2, 1.10 * 3, 10.0 / 4, 1.0 / 3 * 3, 12345678901234567890.5 - 0.5
+----
+0.3,3.30,2.5000000000000000,0.99999999999999999999,12345678901234567890.0
 
 query
 select cast(0.1 as decimal(10, 2)) + cast(0.2 as decimal(10, 2)) = 0.3

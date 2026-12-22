@@ -12,7 +12,7 @@ CREATE FOREIGN TABLE chores (
   task TEXT NOT NULL,
   minutes INTEGER,
   who TEXT DEFAULT 'me',
-  hours AS (minutes / 60.0)
+  hours AS (minutes / 60e0)
 ) SERVER notes OPTIONS (rows 'dishes|15|ann;laundry|90|bob;plants|5|ann');
 
 -- Read as any table: the text '90' is an INTEGER here, as its column says.

@@ -3934,9 +3934,8 @@ local function limit_value(x)
   elseif T.is_real(v) and v.n == math.floor(v.n) then
     return v.n
   elseif T.is_decimal(v) then
-    local n = T.coerce(v, "INTEGER")
-    if n then
-      return n --[[@as number]]
+    if require("flatql.numeric").integral(v) then
+      return v.n
     end
   end
   E.raise("MISMATCH", "datatype mismatch")

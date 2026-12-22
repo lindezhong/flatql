@@ -8,9 +8,9 @@ SELECT trim('  x  '), instr('flatql', 'ql'), hex('ab'), char(102, 113), unicode(
 -- trim('  x  ') | instr('flatql', 'ql') | hex('ab') | char(102, 113) | unicode('é')
 -- x             | 5                     | 6162      | fq             | 233
 
-SELECT abs(-3), round(2.5), round(1.005, 2), round(3.14159, 3), typeof(1.0);
--- abs(-3) | round(2.5) | round(1.005, 2) | round(3.14159, 3) | typeof(1.0)
--- 3       | 3.0        | 1.0             | 3.142             | real
+SELECT abs(-3), round(2.5), round(1.005, 2), round(3.14159, 3), typeof(1.0), typeof(1e0);
+-- abs(-3) | round(2.5) | round(1.005, 2) | round(3.14159, 3) | typeof(1.0) | typeof(1e0)
+-- 3       | 3.0        | 1.0             | 3.142             | decimal     | real
 
 SELECT min(3, 1, 2), max('a', 'B'), max('a', 'B' COLLATE nocase);
 -- min(3, 1, 2) | max('a', 'B') | max('a', 'B' COLLATE nocase)

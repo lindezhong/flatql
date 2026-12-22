@@ -1062,10 +1062,18 @@ SELECT value FROM generate_series(1,9223372036854775807)
    LIMIT 3
 ----
 
+# both are exact in flatql, and differ
+skipif flatql
 query rowsort
 SELECT 9223372036854774784 = 9223372036854775000.0
 ----
 1
+
+onlyif flatql
+query
+SELECT 9223372036854774784 = 9223372036854775000.0, 9223372036854774784 = 9223372036854775000e0
+----
+0,1
 
 # beyond flatql's integers (±(2^53-1))
 skipif flatql
