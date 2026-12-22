@@ -411,6 +411,8 @@ ALTER TABLE k ADD CHECK (nosuch > 0)
 ----
 no such column: nosuch
 
+# flatql takes subqueries in CHECK (the standard's, check_subquery.test)
+skipif flatql
 statement error
 ALTER TABLE k ADD CHECK ((SELECT 1))
 ----

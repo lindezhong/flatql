@@ -139,6 +139,7 @@ unless the [Status](#status) table says so.
 | `SET CONSTRAINTS ALL \| names DEFERRED \| IMMEDIATE` (F721; PostgreSQL's AfterTriggerSetState): `session.constraint_modes`, journaled, read by fkey `mode` for foreign keys (a `DEFERRABLE [INITIALLY IMMEDIATE]` one now kept: `deferred` false) and deferrable keys (`check_deferrable`); made IMMEDIATE, what was put off is checked at once, and a check that fails undoes the change of modes | 0.13.0 | done |
 | `TABLESAMPLE BERNOULLI \| SYSTEM (p) [REPEATABLE (s)]` (T613): the table read as `(SELECT * FROM t WHERE tablesample(...))` (planner `sample_where`, the wrapper of `AS alias (columns)`), stdfunctions `tablesample` a hash of the seed and the row's values; `DISTINCT` window aggregates (T627): window.lua skips values seen in the frame | 0.13.0 | done |
 | `ALTER TABLE ... ADD [CONSTRAINT n] PRIMARY KEY \| UNIQUE \| FOREIGN KEY`, `DROP CONSTRAINT` of them `[RESTRICT \| CASCADE]` (F381, F388): alter.lua `add_key` (`Catalog:add_key`, the store rebuilt), `add_foreign_key` (fkey `check_added`), `drop_key` (fkey `broken`: the foreign keys that lose their parent key); a key's `CONSTRAINT` name kept in `flatql.indexes.constraint_name` | 0.13.0 | done |
+| Subqueries in `CHECK` (F671; assertion.lua): checked at the statement's end, of the tables it wrote (`Dbs:wrote`) and those their subqueries read | 0.13.0 | done |
 | `[NOT] ENFORCED` (F492), `ALTER TABLE ... ALTER CONSTRAINT`: `flatql.constraints.enforced`; `planner.checks` compiles a `CHECK` that is not and leaves it out, fkey.lua `links` leaves such a key out of a table's | 0.13.0 | done |
 | `UNIQUE NULLS [NOT] DISTINCT` (F292), of constraints, `CREATE UNIQUE INDEX` and the `UNIQUE` predicate: `flatql.indexes.nulls_not_distinct`; index.lua `key` gives a key with a `NULL` its place in the map (lookups ask for none: `= NULL` finds no row) | 0.13.0 | done |
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
@@ -516,6 +517,13 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   makes the names (`catalog.constraints_of`) only when the statement fails, before its
   changes are undone. A foreign key is only counted, so `session.fk_counted` keeps the keys
   whose count rose in the transaction, and `fkey.violated` finds the one with an orphan row.
+- A `CHECK` with a subquery (`assertion.lua`) is the statement's: `planner.checks` only notes
+  the row in `session.checked`, and `executor.run` calls `assertion.check` after the keys'
+  checks. `Dbs:touch` notes the stores written (`Dbs.written`). Each condition of the
+  session's databases knows the tables it reads (`M.reads` walks its tree, its views' and
+  its SQL functions'); one that reads a store written is computed over its table's rows, one
+  whose own table alone was written over the rows noted. The conditions and their plans are
+  kept for a `Dbs:generation()`.
 - `delete_rows` goes one row at a time, but a row of a table without triggers (and
   without RETURNING's subqueries) leaves only the indexes at once: it waits in `st.dead`
   (`databases.mark_dead`), its store in the statement's `session.pending`, and the first
@@ -1486,6 +1494,7 @@ lua/flatql/
   flagging.lua        F812 flagging: warnings for non-standard SQL (0.13.0)
   sqlstate.lua        an error's SQLSTATE, by its code and message (0.13.0)
   diagnostics.lua     GET DIAGNOSTICS: a CALL's diagnostics area and its items (0.13.0)
+  assertion.lua       CHECKs with a subquery, at a statement's end (0.13.0)
   constraint.lua      which constraint an error is about: its names (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)

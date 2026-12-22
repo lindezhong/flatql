@@ -10,6 +10,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local planner = require("flatql.planner")
 local databases = require("flatql.databases")
+local assertion = require("flatql.assertion")
 local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
@@ -2677,7 +2678,7 @@ local function run_create_table(session, s, param)
   -- CHECKs name the table's columns, hold no subquery or parameter; so do generated
   -- columns, without a loop.
   local ndef = assert(d.catalog:def(sc, s.name))
-  planner.checks(session, ndef, s.checks)
+  planner.checks(session, ndef, s.checks, schema)
   if ndef.has_generated then
     planner.generated(session, ndef)
   end
@@ -2695,6 +2696,7 @@ local function run_create_table(session, s, param)
         domains[#domains + 1] = cid -- its domain's constraints (domain.lua)
       end
     end
+    dbs:wrote(st) -- its CHECKs with a subquery, at the statement's end
     if checks or #domains > 0 then
       local check = require("flatql.domain").check
       for _, row in ipairs(st.rows) do
@@ -2894,9 +2896,9 @@ local function drop_fks(session, schema, fks)
   end))
 end
 
--- The views and materialized views (alter.views_planning's entries) a DROP ... CASCADE
--- takes with it dropped, with PostgreSQL's notice of them and of the foreign keys (fks,
--- dropped already). schema: the session's name of their database.
+-- The views, materialized views and CHECKs with a subquery (alter.views_planning's entries) a
+-- DROP ... CASCADE takes with it dropped, with PostgreSQL's notice of them and of the foreign
+-- keys (fks, dropped already). schema: the session's name of their database.
 function M.drop_dependents(session, schema, views, fks)
   fks = fks or {}
   local n = #views + #fks
@@ -2906,7 +2908,8 @@ function M.drop_dependents(session, schema, views, fks)
   local declare = require("flatql.declare")
   if n == 1 then
     local v = views[1]
-    local label = v and ((v.matview and "materialized view " or "view ") .. v.name) or fks.label
+    local label = v and (v.label or (v.matview and "materialized view " or "view ") .. v.name)
+      or fks.label
     declare.notify(session, "notice", "drop cascades to %s", label)
   else
     declare.notify(session, "notice", "drop cascades to %d other objects", n)
@@ -2914,7 +2917,11 @@ function M.drop_dependents(session, schema, views, fks)
   for _, v in ipairs(views) do
     local vs = v.schema == "temp" and "temp" or schema
     -- CASCADE: what depends on it fails already, so it drops alone
-    if v.matview then
+    if v.constraint then
+      session.journal:push(v.d.catalog:remove_rows(function(_, row)
+        return row ~= v.constraint
+      end))
+    elseif v.matview then
       M.drop_table_cascade(session, { schema = vs, name = v.name, matview = true, cascade = true })
     else
       M.drop_view_cascade(session, { schema = vs, name = v.name, cascade = true })
@@ -2938,7 +2945,8 @@ local function with_dependents(session, schema, def, s, what, drop)
   local alter = require("flatql.alter")
   local mine = {}
   for _, v in ipairs(alter.views_planning(session, d, sc)) do
-    if not (v.name:lower() == def.name:lower() and v.schema == sc) then
+    local own = v.name:lower() == def.name:lower() and v.schema == sc -- (its CHECKs go too)
+    if not own then
       mine[#mine + 1] = v
     end
   end
@@ -4102,6 +4110,11 @@ local function integrity_check(session, s, name)
               end
             end
           end
+          if checks and not assertion.holds(session, sc, def) then
+            if report(("CHECK constraint failed in %s"):format(def.name)) then
+              return { names = { name }, rows = errors }
+            end
+          end
         end
       end
     end
@@ -4845,6 +4858,7 @@ function M.run(session, s, param, cache)
   local mark = journal:mark()
   session.fk_stmt = nil
   session.top_writer = nil
+  assertion.reset(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
   if ok or (E.is(res) and res.resolve == "fail") then
     -- Violations of immediate foreign keys left by the statement (vdbe.c OP_FkCheck),
@@ -4859,6 +4873,9 @@ function M.run(session, s, param, cache)
     end
     if fok then
       fok, ferr = pcall(check_deferrable, session, autocommit)
+    end
+    if fok then
+      fok, ferr = pcall(assertion.check, session)
     end
     if not fok then
       ok, res = false, ferr --[[@as table]]

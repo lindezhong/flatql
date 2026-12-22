@@ -23,3 +23,19 @@ INSERT INTO readings VALUES (1, 5000);
 ALTER TABLE readings ALTER CONSTRAINT readings_sensor_fkey ENFORCED;
 INSERT INTO readings VALUES (7, 20);
 -- error: FOREIGN KEY constraint failed
+
+-- A CHECK with a subquery holds when each statement ends, whichever table it wrote.
+CREATE TABLE products (id INTEGER PRIMARY KEY, retired BOOLEAN);
+CREATE TABLE lines (
+  product INTEGER CHECK (product IN (SELECT id FROM products WHERE NOT retired)),
+  amount INTEGER,
+  CONSTRAINT stock CHECK ((SELECT sum(amount) FROM lines) <= 100)
+);
+INSERT INTO products VALUES (1, FALSE), (2, TRUE);
+INSERT INTO lines VALUES (1, 60);
+INSERT INTO lines VALUES (2, 1);
+-- error: CHECK constraint failed: product IN (SELECT id FROM products WHERE NOT retired)
+INSERT INTO lines VALUES (1, 50);
+-- error: CHECK constraint failed: stock
+UPDATE products SET retired = TRUE;
+-- error: CHECK constraint failed: product IN (SELECT id FROM products WHERE NOT retired)

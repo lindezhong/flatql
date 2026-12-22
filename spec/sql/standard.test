@@ -348,9 +348,9 @@ wrong number of arguments to function any()
 
 onlyif flatql
 statement error
-create table k(a check (a > all (select 1)))
+create table k(a, b as (a > all (select 1)))
 ----
-subqueries prohibited in CHECK constraints
+subqueries prohibited in generated columns
 
 # INTERSECT ALL and EXCEPT ALL: min(m, n) and max(m - n, 0) copies of a row (union.sql;
 # nodeSetOp.c); DISTINCT after a set operator is the operator alone.

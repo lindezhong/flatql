@@ -3147,15 +3147,13 @@ skipif postgresql
 statement ok
 insert into t values (1), (2)
 
-# by hand: 9075-2, 11.9; no subqueries in CHECK
+# by hand: 9075-2, 11.9
 skipif postgresql
-xfail flatql
 statement ok
 create table u (a integer check (a in (select id from t)))
 
-# by hand: 9075-2, 11.9; no subqueries in CHECK
+# by hand: 9075-2, 11.9
 skipif postgresql
-xfail flatql
 statement ok
 insert into u values (1)
 
@@ -3165,23 +3163,20 @@ statement error
 insert into u values (3)
 ----
 
-# by hand: 9075-2, 11.9; no subqueries in CHECK
+# by hand: 9075-2, 11.9
 skipif postgresql
-xfail flatql
 query
 select a from u
 ----
 1
 
-# by hand: 9075-2, 11.9; no subqueries in CHECK
+# by hand: 9075-2, 11.9
 skipif postgresql
-xfail flatql
 statement ok
 create table v (a integer, check ((select count(*) from v) <= 1))
 
-# by hand: 9075-2, 11.9; no subqueries in CHECK
+# by hand: 9075-2, 11.9
 skipif postgresql
-xfail flatql
 statement ok
 insert into v values (1)
 
@@ -3190,6 +3185,56 @@ skipif postgresql
 statement error
 insert into v values (2)
 ----
+
+# a write to the table the subquery reads
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement error
+delete from t where id = 1
+----
+23514
+
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement ok
+delete from t where id = 2
+
+# by hand: 9075-2, 11.9
+skipif postgresql
+statement ok
+insert into t values (5)
+
+# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+skipif postgresql
+xfail flatql
+statement ok
+create domain d as integer check (value in (select id from t))
+
+# by hand: 9075-2, 11.34
+skipif postgresql
+statement ok
+create table w (a d)
+
+# by hand: 9075-2, 11.34
+skipif postgresql
+statement ok
+insert into w values (5)
+
+# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+skipif postgresql
+xfail flatql
+statement error
+insert into w values (7)
+----
+23514
+
+# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+skipif postgresql
+xfail flatql
+statement error
+delete from t where id = 5
+----
+23514
 
 feature F672
 statement ok

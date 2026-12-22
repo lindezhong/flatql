@@ -9,6 +9,7 @@
 -- rename: ...").
 local E = require("flatql.error")
 local T = require("flatql.types")
+local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
 local constraint = require("flatql.constraint")
 local parser = require("flatql.parser")
@@ -53,10 +54,11 @@ local function db_name(session, d, sc)
 end
 
 -- The SQL texts a change to a table may break, or rename in: the views and triggers of its
--- database and temp's, its CHECKs and generated columns, the expressions and WHEREs of its
--- indexes; with routines, the functions and procedures too (a rename's: a DROP COLUMN does
--- not ask them). Each { kind, name, schema, t (system table), row, col, text }; a trigger's
--- and a routine's db (the session's name of its database, nil for TEMP).
+-- database and temp's, its CHECKs and generated columns, other tables' CHECKs with a
+-- subquery (of: that table), the expressions and WHEREs of its indexes; with routines, the
+-- functions and procedures too (a rename's: a DROP COLUMN does not ask them). Each { kind,
+-- name, schema, t (system table), row, col, text }; a trigger's and a routine's db (the
+-- session's name of its database, nil for TEMP), a CHECK's d (its unit).
 local function texts_of(session, d, sc, tname, routines)
   local out = {}
   local lt = lower(tname)
@@ -108,8 +110,34 @@ local function texts_of(session, d, sc, tname, routines)
   end
   for _, row in ipairs(d.catalog.rows.constraints) do
     if mine(row) and row[4] == "c" then
-      out[#out + 1] =
-        { kind = "check", name = tname, t = "constraints", row = row, col = 5, text = row[5] }
+      out[#out + 1] = {
+        kind = "check",
+        name = tname,
+        schema = sc,
+        d = d,
+        t = "constraints",
+        row = row,
+        col = 5,
+        text = row[5],
+      }
+    end
+  end
+  for _, u in ipairs(sc == "temp" and { d } or { d, session.dbs }) do
+    local at = u == d and sc or "temp"
+    for _, row in ipairs(assertion.check_rows(u, at)) do
+      if not (u == d and mine(row)) then
+        out[#out + 1] = {
+          kind = "check",
+          name = row[2],
+          schema = at,
+          d = u,
+          of = row[2],
+          t = "constraints",
+          row = row,
+          col = 5,
+          text = row[5],
+        }
+      end
     end
   end
   for _, row in ipairs(d.catalog.rows.indexes) do
@@ -404,7 +432,9 @@ local function plan_tree(session, x, def, tree, names)
       E.raise("ERROR", "expected %d columns for '%s' but got %d", #names, x.name, #plan.names)
     end
   elseif x.kind == "check" then
-    planner.checks(session, def, { { expr = tree, sql = x.text } })
+    local of = x.of and assert(x.d.catalog:def(x.schema, x.of)) or def
+    local schema = db_name(session, x.d, x.schema)
+    planner.checks(session, of, { { expr = tree, sql = x.text, tree = true } }, schema)
   elseif x.kind == "generated" then
     planner.index_expr(session, def, tree, "generated")
   else
@@ -438,13 +468,29 @@ local function plans(session, x, def)
   return ok, err
 end
 
+-- A text of texts_of as a DROP's dependent: a view, or a table's CHECK with its constraint's
+-- row (constraint) and its label for a notice.
+local function dependent(x)
+  local e = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
+  if x.kind == "check" then
+    e.constraint, e.d, e.matview = x.row, x.d, false
+    for _, c in ipairs(catalog.constraints_of(assert(x.d.catalog:def(x.schema, x.of)))) do
+      if c.check and c.check.row == x.row then
+        e.label = ("constraint %s on table %s"):format(c.name, x.of)
+      end
+    end
+  end
+  return e
+end
+
 ---The views and materialized views of a database's schema (sc) and temp's that plan now,
----each { name, schema (the catalog's: sc or "temp"), matview }: the ones a DROP may break.
+---and the CHECKs with a subquery there: each { name, schema (the catalog's: sc or "temp"),
+---matview, constraint, label }: the ones a DROP may break.
 function M.views_planning(session, d, sc)
   local out = {}
   for _, x in ipairs(texts_of(session, d, sc, "")) do
-    if x.kind == "view" and plans(session, x, nil) then
-      out[#out + 1] = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
+    if (x.kind == "view" or x.of) and plans(session, x, nil) then
+      out[#out + 1] = dependent(x)
     end
   end
   return out
@@ -477,8 +523,8 @@ function M.check_texts(session, d, sc, def, after, cascade, failing)
       return failing[statement_key(x, k)]
     end
     local ok, err = plans(session, x, def)
-    if not ok and cascade and x.kind == "view" then
-      gone[#gone + 1] = { name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
+    if not ok and cascade and (x.kind == "view" or x.of) then
+      gone[#gone + 1] = dependent(x)
     elseif not ok then
       E.raise("ERROR", "error in %s %s after %s: %s", WHAT[x.kind], x.name, after, message(err))
     end
@@ -1088,7 +1134,7 @@ local function add_column(session, s)
   end
   if #s.checks > 0 then
     -- Names the table's columns only (SQLite tests the table's schema after the change).
-    local ok, err = pcall(planner.checks, session, ndef, s.checks)
+    local ok, err = pcall(planner.checks, session, ndef, s.checks, schema)
     if not ok then
       E.raise("ERROR", "error in table %s after add column: %s", def.name, message(err))
     end
@@ -1402,11 +1448,12 @@ end
 -- ADD [CONSTRAINT name] CHECK (expr) (alter.c, SQLite 3.54): a table's CHECK, which the
 -- rows must pass ("constraint failed").
 local function add_check(session, s)
-  local _, def, st, d, sc = target(session, s)
+  local schema, def, st, d, sc = target(session, s)
   local k = s.check
   new_constraint(def, k.name)
-  local check = planner.checks(session, def, { k }) -- its errors: no such column...
+  local check = planner.checks(session, def, { k }, schema) -- its errors: no such column...
   if check and st then
+    session.dbs:wrote(st) -- one with a subquery is checked at the statement's end
     for _, row in ipairs(st.rows) do
       if check(row, true) then
         local adding = { cids = catalog.columns_named(def, k.sql), suffix = "check" }
@@ -1481,8 +1528,9 @@ local function alter_constraint(session, s)
     end
     return 0
   end
-  local check = planner.checks(session, def, { { sql = c.sql, name = c.name } })
+  local check = planner.checks(session, def, { { sql = c.sql, name = c.name } }, schema)
   if check and st then
+    session.dbs:wrote(st)
     for _, row in ipairs(st.rows) do
       if check(row, true) then
         constraint.fail({ def = def, item = c }, "constraint failed")

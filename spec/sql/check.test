@@ -103,6 +103,8 @@ DROP TABLE IF EXISTS temp.t
 statement ok
 DROP TABLE IF EXISTS main.t
 
+# flatql takes subqueries in CHECK (the standard's, check_subquery.test)
+skipif flatql
 statement error
 create table t(a check (a > (select 1)))
 ----
@@ -421,6 +423,8 @@ DROP TABLE IF EXISTS temp.t
 statement ok
 DROP TABLE IF EXISTS main.t
 
+# flatql takes subqueries in CHECK (the standard's, check_subquery.test)
+skipif flatql
 statement error
 create table t(a check (exists (select 1)))
 ----
@@ -438,6 +442,8 @@ DROP TABLE IF EXISTS temp.t
 statement ok
 DROP TABLE IF EXISTS main.t
 
+# flatql takes subqueries in CHECK (the standard's, check_subquery.test)
+skipif flatql
 statement error
 create table t(a check (a in t))
 ----

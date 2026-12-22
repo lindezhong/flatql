@@ -43,6 +43,8 @@ local function definition(row, schema)
   return p.s
 end
 
+M.definition = definition
+
 local function row_in(d, sc, name)
   if not d.catalog then
     return nil

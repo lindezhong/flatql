@@ -710,8 +710,11 @@ function ROWS.check_constraints(cx, emit)
   end)
 end
 
+local uses -- below: the tables a query reads
+
 -- The tables and the columns constraints use: a key's own, a foreign key's parent's
--- (CHECKs' tables are not in the first, as in PostgreSQL).
+-- (CHECKs' own tables are not in the first, as in PostgreSQL), and those a CHECK's
+-- subqueries read (each with c.kind "s").
 local function constraint_usage(cx, fn)
   local fkey = require("flatql.fkey")
   each_constraint(cx, function(rel, c, r)
@@ -725,6 +728,24 @@ local function constraint_usage(cx, fn)
       r.table_name = pdef.name
     end
     fn(c, r, def, cids)
+    local planner = require("flatql.planner")
+    if c.check and select(2, planner.parse_check(c.check.sql)) then
+      local tables = uses(cx, function(session)
+        planner.subquery_check(session, def, rel.schema, { sql = c.check.sql })
+      end)
+      for _, e in ipairs(tables) do
+        local s = {}
+        for k, v in pairs(r) do
+          s[k] = v
+        end
+        s.table_schema, s.table_name, s.column_name = e.schema, e.def.name, nil
+        local used = {}
+        for cid in ipairs(e.columns) do
+          used[#used + 1] = e.used[cid] and cid or nil
+        end
+        fn({ kind = "s" }, s, { columns = e.columns }, used)
+      end
+    end
   end)
 end
 
@@ -979,7 +1000,7 @@ end
 -- TABLE ... RENAME notes them (session.renaming); not those the views it reads use. FROM
 -- t AS x (a, b) is planned as a query of all t's columns: it uses them all. In the order
 -- met: { schema, def, columns (its own), used = { [cid] = true } }.
-local function uses(cx, plan)
+function uses(cx, plan)
   local session = { dbs = cx.dbs, realm = cx.dbs.realm }
   local out, by_table, by_item, by_def = {}, {}, {}, {}
   local function inner()

@@ -1704,6 +1704,18 @@ function Dbs:touch(st)
     d.dirty[st] = true
     d.touched = true
   end
+  self:wrote(st)
+end
+
+---A store the statement being run wrote, or whose rows it must check: assertion.lua's.
+function Dbs:wrote(st)
+  local d = st.owner or self
+  local written = d.written
+  if not written then
+    written = {}
+    d.written = written
+  end
+  written[st] = true
 end
 
 ---Whether writes to a schema are refused (a read-only handle; temp always takes them).

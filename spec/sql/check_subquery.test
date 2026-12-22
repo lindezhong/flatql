@@ -1,0 +1,681 @@
+# Subqueries in CHECK (the standard's F671, 9075-2 11.9): the constraint holds for every row of
+# the table at the end of each statement, whichever table it wrote. PostgreSQL and SQLite have
+# none.
+onlyif flatql
+statement ok
+create table p (id integer primary key, kind text)
+
+onlyif flatql
+statement ok
+insert into p values (1, 'a'), (2, 'b')
+
+onlyif flatql
+statement ok
+create table c (
+  x int check (x in (select id from p)),
+  y int,
+  constraint total check ((select sum(y) from c) <= 10)
+)
+
+onlyif flatql
+statement ok
+insert into c values (1, 4), (2, 5), (null, null)
+
+onlyif flatql
+statement error
+insert into c values (3, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement error
+insert into c values (1, 2)
+----
+CHECK constraint failed: total
+
+# As the statement leaves it: the rows of one go together, a key passing through others
+onlyif flatql
+statement ok
+insert into p values (3, 'c'), (4, 'd')
+
+onlyif flatql
+statement ok
+update c set y = 9 - y where y is not null
+
+onlyif flatql
+statement ok
+delete from p where id > 2
+
+# A write to the table the subquery reads
+onlyif flatql
+statement error
+delete from p where id = 2
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement error
+update p set id = 9 where id = 1
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement error
+truncate p
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement ok
+replace into p values (2, 'z')
+
+onlyif flatql
+query
+select id, kind from p order by id
+----
+1,'a'
+2,'z'
+
+onlyif flatql
+query
+select x, y from c
+----
+1,5
+2,4
+NULL,NULL
+
+# The statement fails, not the row: OR IGNORE does not skip it
+onlyif flatql
+statement error
+insert or ignore into c values (3, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement error
+insert or fail into c values (1, 0), (3, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+query
+select count(*) from c
+----
+3
+
+onlyif flatql
+statement error
+merge into c using (values (1), (5)) as s (v) on c.x = s.v when matched then update set y = 0 when not matched then insert values (s.v, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+# What triggers and foreign keys' actions write counts in their statement
+onlyif flatql
+statement ok
+create table log (n int check (n <= (select count(*) from p)))
+
+onlyif flatql
+statement ok
+create trigger t1 after insert on c begin insert into log select count(*) from c; end
+
+onlyif flatql
+statement error
+insert into c values (1, 0)
+----
+CHECK constraint failed: n <= (select count(*) from p)
+
+onlyif flatql
+statement ok
+insert into p values (3, 'c'), (4, 'd')
+
+onlyif flatql
+statement ok
+insert into c values (1, 0)
+
+onlyif flatql
+statement ok
+drop trigger t1
+
+onlyif flatql
+statement ok
+delete from log
+
+onlyif flatql
+statement ok
+create trigger t2 after insert on c when new.x = 5 begin update c set x = 1 where x = 5; end
+
+onlyif flatql
+statement ok
+insert into c values (5, 0)
+
+onlyif flatql
+statement error
+insert into c values (7, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement ok
+drop trigger t2
+
+onlyif flatql
+statement ok
+create table child (p int references p on delete cascade, n int check (n < (select count(*) from child)))
+
+onlyif flatql
+statement ok
+insert into child values (3, 1), (4, 0), (4, 0)
+
+onlyif flatql
+statement error
+delete from p where id = 4
+----
+CHECK constraint failed: n < (select count(*) from child)
+
+onlyif flatql
+statement ok
+create procedure two (a int) modifies sql data begin atomic insert into c values (a, 0); insert into p values (a, 'new'); end
+
+onlyif flatql
+statement ok
+call two(6)
+
+onlyif flatql
+query
+select count(*) from c where x = 6
+----
+1
+
+# In a transaction each statement is checked; ROLLBACK TO is not a write
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from c where x = 6
+
+onlyif flatql
+statement ok
+delete from p where id = 6
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+insert into c values (6, 0)
+
+onlyif flatql
+statement error
+insert into c values (66, 0)
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select count(*) from c where x = 6
+----
+2
+
+# Other forms: EXISTS, a quantified comparison, IN a table, WITH, a view, an SQL function
+onlyif flatql
+statement ok
+create table one (id int)
+
+onlyif flatql
+statement ok
+create view ids as select id from one
+
+onlyif flatql
+statement ok
+create function n () returns int reads sql data return (select count(*) from one)
+
+onlyif flatql
+statement ok
+create table f1 (a int check (exists (select 1 from one where id = a)))
+
+onlyif flatql
+statement ok
+create table f2 (a int check (a > all (select id from ids)))
+
+onlyif flatql
+statement ok
+create table f3 (a int check (a in one))
+
+onlyif flatql
+statement ok
+create table f4 (a int check (a in (with q as (select id from ids) select id from q)))
+
+onlyif flatql
+statement ok
+create table f5 (a int check ((select n()) >= a))
+
+onlyif flatql
+statement ok
+insert into one values (1), (2)
+
+onlyif flatql
+statement ok
+insert into f1 values (2)
+
+onlyif flatql
+statement ok
+insert into f2 values (3)
+
+onlyif flatql
+statement ok
+insert into f3 values (1)
+
+onlyif flatql
+statement ok
+insert into f4 values (1)
+
+onlyif flatql
+statement ok
+insert into f5 values (2)
+
+onlyif flatql
+statement error
+insert into f1 values (3)
+----
+CHECK constraint failed: exists (select 1 from one where id = a)
+
+onlyif flatql
+statement error
+insert into f2 values (2)
+----
+CHECK constraint failed: a > all (select id from ids)
+
+onlyif flatql
+statement error
+insert into f3 values (3)
+----
+CHECK constraint failed: a in one
+
+onlyif flatql
+statement error
+insert into f4 values (3)
+----
+CHECK constraint failed: a in (with q as (select id from ids) select id from q)
+
+onlyif flatql
+statement error
+insert into f5 values (3)
+----
+CHECK constraint failed: (select n()) >= a
+
+onlyif flatql
+statement error
+insert into one values (3)
+----
+CHECK constraint failed: a > all (select id from ids)
+
+onlyif flatql
+statement ok
+delete from f2
+
+onlyif flatql
+statement ok
+insert into one values (3)
+
+onlyif flatql
+statement error
+delete from one where id = 1
+----
+CHECK constraint failed: a in one
+
+onlyif flatql
+statement ok
+delete from f3
+
+onlyif flatql
+statement error
+delete from one where id = 1
+----
+CHECK constraint failed: a in (with q as (select id from ids) select id from q)
+
+onlyif flatql
+statement ok
+delete from f4
+
+onlyif flatql
+statement ok
+delete from one where id = 1
+
+onlyif flatql
+statement ok
+delete from f1
+
+onlyif flatql
+statement ok
+delete from one where id = 1
+
+onlyif flatql
+statement error
+delete from one where id = 2
+----
+CHECK constraint failed: (select n()) >= a
+
+onlyif flatql
+statement ok
+delete from f5
+
+onlyif flatql
+statement ok
+delete from one
+
+# ALTER TABLE
+onlyif flatql
+statement ok
+create table a (v int, w int)
+
+onlyif flatql
+statement ok
+insert into a values (1, 1), (50, 1)
+
+onlyif flatql
+statement error
+alter table a add constraint inp check (v in (select id from p))
+----
+CHECK constraint failed: inp
+
+onlyif flatql
+statement ok
+delete from a where v = 50
+
+onlyif flatql
+statement ok
+alter table a add constraint inp check (v in (select id from p))
+
+onlyif flatql
+statement error
+insert into a values (50, 1)
+----
+CHECK constraint failed: inp
+
+onlyif flatql
+statement ok
+alter table a alter constraint inp not enforced
+
+onlyif flatql
+statement ok
+insert into a values (50, 1)
+
+onlyif flatql
+statement error
+delete from p where id = 6
+----
+CHECK constraint failed: x in (select id from p)
+
+onlyif flatql
+statement error
+alter table a alter constraint inp enforced
+----
+CHECK constraint failed: inp
+
+onlyif flatql
+query
+pragma integrity_check
+----
+'ok'
+
+onlyif flatql
+statement ok
+delete from a where v = 50
+
+onlyif flatql
+statement ok
+alter table a alter constraint inp enforced
+
+onlyif flatql
+statement error
+alter table a add column z int default 3 check (z in (select id from p where id > 3))
+----
+CHECK constraint failed: z in (select id from p where id > 3)
+
+onlyif flatql
+statement ok
+alter table a add column z int default 3 check (z in (select id from p where id > 2))
+
+onlyif flatql
+statement error
+alter table a alter column z type text using 'x'
+----
+CHECK constraint failed: z in (select id from p where id > 2)
+
+onlyif flatql
+statement ok
+alter table p rename to parents
+
+onlyif flatql
+statement ok
+alter table parents rename column id to pid
+
+onlyif flatql
+query
+select tbl_name, name, sql from flatql.constraints where sql like '%parents%'
+----
+'c',NULL,'x in (select pid from parents)'
+'log',NULL,'n <= (select count(*) from parents)'
+'a','inp','v in (select pid from parents)'
+'a',NULL,'z in (select pid from parents where pid > 2)'
+
+onlyif flatql
+statement ok
+alter table a rename to b
+
+onlyif flatql
+statement ok
+alter table b rename column v to vv
+
+onlyif flatql
+statement error
+insert into b values (1, 1, 77)
+----
+CHECK constraint failed: z in (select pid from parents where pid > 2)
+
+# What it reads is not dropped without it
+onlyif flatql
+statement ok
+alter table parents add column extra int
+
+onlyif flatql
+statement ok
+create table e (a int constraint ex check (a in (select extra from parents)))
+
+onlyif flatql
+statement error
+alter table parents drop column extra
+----
+error in table e after drop column: no such column: extra
+
+onlyif flatql
+statement ok
+alter table parents drop column extra cascade
+
+onlyif flatql
+query
+select count(*) from flatql.constraints where tbl_name = 'e'
+----
+0
+
+onlyif flatql
+statement error
+drop view ids
+----
+cannot drop view ids because other objects depend on it
+
+onlyif flatql
+statement error
+drop function n
+----
+cannot drop function n because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function n cascade
+
+onlyif flatql
+statement error
+drop table one
+----
+cannot drop table one because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table one cascade
+
+onlyif flatql
+query
+select tbl_name from flatql.constraints where tbl_name like 'f_'
+----
+
+onlyif flatql
+statement error
+drop table parents
+----
+cannot drop table parents because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table b
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+drop table log
+
+onlyif flatql
+statement ok
+drop table child
+
+onlyif flatql
+statement ok
+drop table parents
+
+# What a CHECK's subquery may not have
+onlyif flatql
+statement error
+create table g (a int check (a in (select nope from e)))
+----
+no such column: nope
+
+onlyif flatql
+statement error
+create table g (a int check (a in (select a from nope)))
+----
+no such table: main.nope
+
+onlyif flatql
+statement error
+create table g (a int check (a in (select a from e where a = ?)))
+----
+parameters prohibited in CHECK constraints
+
+onlyif flatql
+statement ok
+create table g (a int check ((select date('now')) > '2020'))
+
+onlyif flatql
+statement error
+insert into g values (1)
+----
+non-deterministic use of date() in a CHECK constraint
+
+onlyif flatql
+statement ok
+create temp table tt (a int)
+
+onlyif flatql
+statement error
+create table h (a int check (a in (select a from temp.tt)))
+----
+a CHECK constraint cannot reference objects in database temp
+
+onlyif flatql
+statement error
+create table h (a int check (sum(a) > 1))
+----
+misuse of aggregate function sum()
+
+onlyif flatql
+statement error
+create table h (a int, b int as ((select max(a) from e)))
+----
+subqueries prohibited in generated columns
+
+onlyif flatql
+statement error
+create index hi on e (a) where a in (select a from e)
+----
+subqueries prohibited in partial index WHERE clauses
+
+# A TEMP table's may read any
+onlyif flatql
+statement ok
+create temp table tc (a int check (a in (select a from e) or a in (select a from tt)))
+
+onlyif flatql
+statement ok
+insert into tt values (1)
+
+onlyif flatql
+statement ok
+insert into e values (2)
+
+onlyif flatql
+statement ok
+insert into tc values (1), (2)
+
+onlyif flatql
+statement error
+insert into tc values (3)
+----
+CHECK constraint failed: a in (select a from e) or a in (select a from tt)
+
+onlyif flatql
+statement error
+delete from e
+----
+CHECK constraint failed: a in (select a from e) or a in (select a from tt)
+
+onlyif flatql
+statement error
+delete from tt
+----
+CHECK constraint failed: a in (select a from e) or a in (select a from tt)
+
+# INFORMATION_SCHEMA has the tables and columns the subqueries read
+onlyif flatql
+statement ok
+create table i1 (a int, b int)
+
+onlyif flatql
+statement ok
+create table i2 (c int, constraint ic check (c in (select a from i1)))
+
+onlyif flatql
+query
+select table_name, constraint_name from information_schema.constraint_table_usage where constraint_name = 'ic'
+----
+'i1','ic'
+
+onlyif flatql
+query
+select table_name, column_name from information_schema.constraint_column_usage where constraint_name = 'ic' order by 1
+----
+'i1','a'
+'i2','c'

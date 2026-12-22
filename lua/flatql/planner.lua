@@ -2915,28 +2915,29 @@ function M.default_value(session, def, cid, st)
   return col.default_x.f({})
 end
 
--- What a CHECK constraint, an index's expression or its WHERE may not hold (resolve.c
--- notValidImpl): subqueries, parameters; an index's expression, a column's table.
+-- What an index's expression or its WHERE, a generated column or a CHECK constraint may not
+-- hold (resolve.c notValidImpl): subqueries (but in a CHECK, the standard's F671), parameters;
+-- an index's expression, a column's table. Whether it holds a subquery.
 local function check_allowed(node, where)
-  where = where or "CHECK constraints"
   local k = node.kind
-  if
-    k == "subquery"
+  local sub = k == "subquery"
     or k == "exists"
     or k == "quantified"
     or (k == "inlist" and (node.select or node.table))
-  then
+    or false
+  if sub and where then
     E.raise("ERROR", "subqueries prohibited in %s", where)
   elseif k == "param" then
-    E.raise("ERROR", "parameters prohibited in %s", where)
+    E.raise("ERROR", "parameters prohibited in %s", where or "CHECK constraints")
   elseif k == "column" and node.table and where == "index expressions" then
     E.raise("ERROR", 'the "." operator prohibited in index expressions')
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      check_allowed(v, where)
+      sub = check_allowed(v, where) or sub
     end
   end
+  return sub and true or false
 end
 
 ---An index's expression or WHERE (text, or parsed) compiled over a row of its table
@@ -3084,36 +3085,120 @@ function M.generated(session, def)
   return fn or nil
 end
 
+---A CHECK's text parsed, and whether it holds a subquery; its tables then are the
+---database's (schema, not temp), as a view's.
+---@param sql string
+---@param schema string?
+---@return table e
+---@return boolean sub
+function M.parse_check(sql, schema)
+  local e = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
+  local sub = check_allowed(e)
+  if sub and schema and schema ~= "temp" then
+    M.fix_schema(e, schema)
+  end
+  return e, sub
+end
+
+-- A CHECK's subqueries read tables of its own database (schema) only: the standard's, for a
+-- TEMP one (9075-2 11.9 SR 5), and as a view's (check_view_tables).
+local function own_tables(session, node, schema)
+  local function check(t)
+    local db = t and t.schema and session.dbs:database(t.schema)
+    if db and db ~= schema then
+      E.raise("ERROR", "a CHECK constraint cannot reference objects in database %s", t.schema)
+    end
+  end
+  for _, f in ipairs(node.from or {}) do
+    check(not f.select and f)
+  end
+  check(node.kind == "inlist" and node.table)
+  for _, v in pairs(node) do
+    if type(v) == "table" and getmetatable(v) == nil then
+      own_tables(session, v, schema)
+    end
+  end
+end
+
+---A CHECK with a subquery compiled over a row of its table, planned now: its value.
+---@param session table
+---@param def table
+---@param schema string the table's database, by the session's name
+---@param c table { sql, expr? }
+---@return fun(row: table): any
+function M.subquery_check(session, def, schema, c)
+  local e = c.expr
+  if not e then
+    e = M.parse_check(c.sql, schema)
+  elseif schema ~= "temp" then
+    M.fix_schema(e, schema)
+  end
+  if schema ~= "temp" then
+    own_tables(session, e, schema)
+  end
+  local cx = M.context(session, { def = def, schema = def.schema }, function()
+    return NULL
+  end)
+  cx.check = true
+  return compile(e, cx).f
+end
+
 ---A table's CHECK constraints, compiled once per definition: a function raising
 ---`CHECK constraint failed: name` (the expression's text without a name) for a row where
 ---one is false; NULL passes (insert.c sqlite3GenerateConstraintChecks). Without CHECKs,
----nil. Also what CREATE TABLE checks of them (checks: the statement's).
+---nil. Also what CREATE TABLE checks of them (checks: the statement's). One with a
+---subquery is not checked here: the row is noted for the statement's end (assertion.lua).
 ---@param session table
 ---@param def table
 ---@param checks table[]? { expr, sql, name } (CREATE TABLE's); else def.checks
+---@param schema string? the session's name of the table's database (else def.schema)
 ---@return (fun(row: table, soft: boolean?): string?, table?)?
-function M.checks(session, def, checks)
+function M.checks(session, def, checks, schema)
   if not checks and def.check_fn ~= nil then
     return def.check_fn or nil
   end
   local list = checks or def.checks or {}
-  local fns = {}
+  local fns, later = {}, false
   for _, c in ipairs(list) do
-    local e = c.expr or require("flatql.parser").parse("SELECT " .. c.sql)[1].columns[1].expr
-    check_allowed(e)
-    local cx = M.context(session, { def = def, schema = def.schema }, function()
-      return NULL
-    end)
-    cx.check = true
-    local f = compile(e, cx).f
-    if c.enforced ~= false then -- (NOT ENFORCED: only its text is checked)
+    local e, sub
+    if c.expr then
+      local refused = def.name == "\0" and "CHECK constraints" or nil -- a domain's: not yet
+      e, sub = c.expr, check_allowed(c.expr, refused)
+    else
+      e, sub = M.parse_check(c.sql)
+    end
+    local f
+    if sub then
+      if checks then -- (planned now for what is wrong with it)
+        local named = c.tree and c or { sql = c.sql }
+        M.subquery_check(session, def, schema or def.schema, named)
+      end
+      later = later or c.enforced ~= false
+    else
+      local cx = M.context(session, { def = def, schema = def.schema }, function()
+        return NULL
+      end)
+      cx.check = true
+      f = compile(e, cx).f
+    end
+    if f and c.enforced ~= false then -- (NOT ENFORCED: only its text is checked)
       fns[#fns + 1] = { f = f, name = c.name or c.sql, item = c }
     end
   end
   local fn = false ---@type (fun(row: table, soft: boolean?): string?, table?)|false
-  if #fns > 0 then
+  if #fns > 0 or later then
+    local name = lower(def.name)
     -- soft: the name of the first that fails returned, and it (of the list), not raised.
     fn = function(row, soft)
+      if later then
+        local all = session.checked or {}
+        session.checked = all
+        local mine = all[name] or { n = 0 }
+        all[name] = mine
+        if not mine[row] then
+          mine[row], mine.n = true, mine.n + 1
+        end
+      end
       for _, c in ipairs(fns) do
         local v = c.f(row)
         if v ~= NULL and T.truth(v) == false then
@@ -4948,6 +5033,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local rlm = session.realm
   local cx = M.context(session, nil, param)
   cx.outer = outer
+  cx.check = outer and outer.check -- a CHECK's subquery: no current time either
   cx.outer_aggs = {} -- node -> its value here: a query that can have a subquery's aggregate
   at.cx = cx
   local scopes = cx.scopes
@@ -5952,6 +6038,7 @@ end
 local function values_core(session, s, param, outer)
   local cx = M.context(session, nil, param)
   cx.outer = outer
+  cx.check = outer and outer.check
   if session.eqp then
     local n = #s.values
     eqp.add(

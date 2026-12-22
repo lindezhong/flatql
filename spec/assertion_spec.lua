@@ -1,0 +1,117 @@
+-- Conditions over other tables (assertion.lua) where a script of statements cannot see them:
+-- files, databases attached, another handle, cursors, prepared statements, the error's fields.
+local flatql = require("flatql")
+local helpers = require("spec.helpers")
+
+local function write(path, text)
+  local f = assert(io.open(path, "wb"))
+  f:write(text)
+  f:close()
+end
+
+describe("a CHECK with a subquery", function()
+  local dir, db
+
+  local function run(sql)
+    assert(db:exec(sql))
+  end
+
+  local function fails(sql)
+    local ok, e = db:exec(sql)
+    assert.is_nil(ok)
+    return e.message
+  end
+
+  before_each(function()
+    dir = helpers.tmpdir()
+    db = assert(flatql.open(dir))
+    run([[
+      CREATE TABLE p (id INTEGER PRIMARY KEY);
+      CREATE TABLE c (x INTEGER CONSTRAINT known CHECK (x IN (SELECT id FROM p)));
+      INSERT INTO p VALUES (1), (2);
+      INSERT INTO c VALUES (1);
+    ]])
+  end)
+
+  after_each(function()
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("holds after the database is opened again, tables not read yet among them", function()
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.are.equal("CHECK constraint failed: known", fails("DELETE FROM p WHERE id = 1"))
+    assert.are.equal("CHECK constraint failed: known", fails("INSERT INTO c VALUES (3)"))
+    run("DELETE FROM p WHERE id = 2")
+  end)
+
+  it("says which constraint and table", function()
+    local _, e = db:exec("DELETE FROM p WHERE id = 1")
+    ---@cast e flatql.Error
+    assert.are.equal("23514", e.sqlstate)
+    assert.are.equal("known", e.constraint_name)
+    assert.are.equal("c", e.table_name)
+    assert.are.equal("main", e.schema_name)
+  end)
+
+  it("is checked over a file CREATE TABLE adopts", function()
+    write(dir .. "/a.csv", "x\n1\n7\n")
+    local sql = "CREATE TABLE a (x INTEGER CHECK (x IN (SELECT id FROM p)))"
+    assert.are.equal("CHECK constraint failed: x IN (SELECT id FROM p)", fails(sql))
+    run("INSERT INTO p VALUES (7)")
+    run(sql)
+  end)
+
+  it("reads its own database, whatever name that has in the session", function()
+    local other = assert(flatql.open(":memory:"))
+    assert(other:exec("ATTACH '" .. dir .. "' AS o; CREATE TABLE p (id INTEGER)"))
+    assert(other:exec("INSERT INTO o.c VALUES (2)"))
+    local ok, e = other:exec("INSERT INTO o.c VALUES (3)")
+    assert.is_nil(ok)
+    ---@cast e flatql.Error
+    assert.are.equal("CHECK constraint failed: known", e.message)
+    assert.is_nil(other:exec("DELETE FROM o.p WHERE id = 1"))
+    assert(other:exec("DELETE FROM p; ALTER TABLE o.p RENAME TO q; USE o"))
+    assert.is_nil(other:exec("DELETE FROM q WHERE id = 1"))
+    assert(other:exec("CREATE TABLE o.d (x INTEGER CHECK (x > ALL (SELECT x FROM c)))"))
+    assert.is_nil(other:exec("INSERT INTO o.d VALUES (2)"))
+    other:close()
+  end)
+
+  it("holds for prepared statements, run again and again", function()
+    local st = assert(db:prepare("INSERT INTO c VALUES (?)"))
+    for i = 1, 2 do
+      assert(st:exec({ i }))
+    end
+    assert.is_nil(st:exec({ 3 }))
+    run("INSERT INTO p VALUES (3)")
+    assert(st:exec({ 3 }))
+    assert.is_nil(db:exec("DELETE FROM p WHERE id = 3"))
+  end)
+
+  it("fails db:transaction's statement, not the transaction", function()
+    db:transaction(function()
+      run("INSERT INTO p VALUES (5); INSERT INTO c VALUES (5)")
+      fails("DELETE FROM p WHERE id = 5")
+      run("DELETE FROM c WHERE x = 5; DELETE FROM p WHERE id = 5")
+    end)
+  end)
+
+  it("is what PRAGMA integrity_check reports", function()
+    db:close()
+    write(dir .. "/c.json", '[{"x": 1}, {"x": 9}]')
+    db = assert(flatql.open(dir))
+    local row = db:rows("PRAGMA integrity_check")()
+    assert.are.equal("CHECK constraint failed in c", getmetatable(row).values[1])
+  end)
+
+  it("goes with VACUUM INTO", function()
+    local copy = helpers.tmpdir()
+    run("VACUUM INTO '" .. copy .. "/v'")
+    local v = assert(flatql.open(copy .. "/v"))
+    assert.is_nil(v:exec("DELETE FROM p WHERE id = 1"))
+    v:close()
+    helpers.rmdir(copy)
+  end)
+end)

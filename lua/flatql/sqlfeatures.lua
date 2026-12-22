@@ -464,7 +464,7 @@ local M = {
     "no catalog names in names, no SET CATALOG (CURRENT_CATALOG is 'flatql')",
   },
   { "F661", "Simple tables", "yes" },
-  { "F671", "Subqueries in CHECK constraints", "no", "no subqueries in CHECK" },
+  { "F671", "Subqueries in CHECK constraints", "partial", "not in a domain's CHECK" },
   { "F672", "Retrospective CHECK constraints", "yes" },
   { "F673", "Reads SQL-data routine invocations in CHECK constraints", "yes" },
   {

@@ -552,11 +552,39 @@ row first; `WITH TIES` is not supported with it.
 `CHECK (expr)`, on a column or the table, is checked for every row `INSERT` or `UPDATE`
 writes (after `NOT NULL`, before `UNIQUE`): a row for which it is false fails the statement
 with `CHECK constraint failed: name`, the constraint's name or else its text. `NULL`
-passes, as in SQLite. The expression may use the table's columns, not subqueries,
+passes, as in SQLite. The expression may use the table's columns and subqueries, not
 parameters, aggregates or the current time (`date('now')`: `non-deterministic use of
 date() in a CHECK constraint`; `CURRENT_DATE` is allowed, as in SQLite). `CREATE TABLE`
 over an existing file checks its rows too. CHECKs are rows of
 [`flatql.constraints`](metadata.md).
+
+A `CHECK` with a subquery (the standard's; SQLite and PostgreSQL have none) says something
+of other rows, or of other tables of the same database:
+
+```sql
+CREATE TABLE lines (
+  product INTEGER CHECK (product IN (SELECT id FROM products WHERE NOT retired)),
+  amount INTEGER,
+  CONSTRAINT stock CHECK ((SELECT sum(amount) FROM lines) <= 100)
+);
+```
+
+- It holds for every row of its table when a statement ends, with all the statement wrote,
+  its triggers and foreign keys' actions included. So a statement that writes a table the
+  subquery reads fails too: `UPDATE products SET retired = TRUE` while `lines` has one
+  (`CHECK constraint failed: ...`).
+- It is the statement that fails: `OR IGNORE` does not skip a row for it, `OR FAIL` keeps
+  none.
+- After a write to a table its subquery reads it is computed for all its table's rows,
+  otherwise for the rows written: give the subquery an index to look in.
+- The tables are of the `CHECK`'s own database (`a CHECK constraint cannot reference objects
+  in database temp`); a `TEMP` table's `CHECK` may read any.
+- `DROP` of a table, a view, a function or a column it reads fails (`cannot drop table p
+  because other objects depend on it`); `CASCADE` drops the constraint. Renames rewrite it.
+- Of two transactions of different processes at `read_committed`, each may write what the
+  other's `CHECK` read; the [other levels](transactions-and-concurrency.md) see it.
+- A `CHECK` calling an SQL function that reads a table, without a subquery of its own, is
+  checked for the rows written only.
 
 ### Foreign keys
 
