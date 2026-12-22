@@ -424,7 +424,8 @@ SELECT JSON_VALUE('{}', '$.a' DEFAULT 'none' ON EMPTY);   -- none
 - A name of `PASSING` without quotes is found in any case (`$Min` for `AS min`).
 - The length in `RETURNING VARCHAR(n)` is not checked.
 
-Rows of JSON: [`JSON_TABLE`](sql.md#json_table).
+Rows of JSON: [`JSON_TABLE`](sql.md#json_table). A short form for a JSON column's members:
+`t.doc.lines[0].qty.integer()`, the [simplified accessor](sql.md#the-simplified-accessor).
 
 ### The path language
 

@@ -538,7 +538,9 @@ local function routine_param(e, cx)
   return r.ref(k)
 end
 
-local function resolve_column(e, cx)
+-- What a column's name is, or nil: a column of this query, an alias, a column of an outer
+-- query, a trigger's row's, a routine's parameter.
+local function find_column(e, cx)
   local found = lookup_name(e, cx)
   if found then
     return found
@@ -602,9 +604,77 @@ local function resolve_column(e, cx)
       return x
     end
   end
-  local rp = routine_param(e, cx)
-  if rp then
-    return rp
+  return routine_param(e, cx)
+end
+
+-- The column an accessor's call (parsejson.lua accessor) reads, and its path after $: of
+-- a.b.c.d the column c of the table b in the schema a if there is one, else b of the table a.
+local function accessor_base(e, cx)
+  local base, s = e.args[1], e.accessor.schema
+  if s then
+    local full = { kind = "column", schema = base.table, table = base.name, name = s.name }
+    full.tok, full.ttok, full.stok = s.tok, base.tok, base.ttok
+    local x = find_column(full, cx)
+    if x then
+      return x, s.steps
+    end
+  end
+  return find_column(base, cx), nil
+end
+
+-- Whether a column found is JSON (a routine's parameter, with no affinity, says so).
+local function is_json(x)
+  return x ~= nil and (x.aff == "json" or x.json == true)
+end
+
+-- t.j.a[1].integer(), the simplified accessor (T860-T864): the call it stands for, over a
+-- column that is JSON.
+local function accessor(e, cx)
+  local x, steps = accessor_base(e, cx)
+  if not x then
+    E.raise("ERROR", "no such column: %s", qualified(e.args[1]))
+  end
+  ---@cast x table
+  if not is_json(x) then
+    E.raise("ERROR", "the column %s is not JSON: it has no members", qualified(e.args[1]))
+  end
+  local path = steps and { kind = "literal", value = "lax $" .. steps } or e.args[2]
+  local node = { kind = "call", name = e.name, std = e.std, opts = e.opts }
+  node.args = { { kind = "compiled", x = x }, path }
+  local r = compile(node, cx)
+  r.name = e.accessor.name or x.name
+  return r
+end
+
+-- A result column t.c [1] (parser.lua result_columns): a subscript when c is JSON, else the
+-- alias "1", as in SQLite.
+local function subscripted(c, cx)
+  local ok, x = pcall(accessor_base, c.accessor.node, cx)
+  if ok and is_json(x) then
+    return { expr = c.accessor.expr, text = c.accessor.text }
+  end
+  if cx.session and cx.session.flagging then
+    require("flatql.flagging").warn(cx.session, "[quoted] names")
+  end
+  return c
+end
+
+local function resolve_column(e, cx)
+  local found = find_column(e, cx)
+  if found then
+    return found
+  end
+  if e.schema then
+    -- a.b.c, no column c: the member c of the JSON column b of the table a.
+    local base = { kind = "column", table = e.schema, name = e.table }
+    base.tok, base.ttok = e.ttok, e.stok
+    local x = find_column(base, cx)
+    if x and is_json(x) then
+      local json = require("flatql.parsejson")
+      local r = compile(json.accessor({ kind = "compiled", x = x }, json.member(e.name)), cx)
+      r.name = e.name
+      return r
+    end
   end
   if not e.table then
     -- A double-quoted name that is no column is a string (DQS, SQLite's default).
@@ -1375,6 +1445,17 @@ local function arg_columns(node, out, seen)
   return out
 end
 
+-- lookup_name, an error as nothing found; of a.b.c also the JSON column b of the table a
+-- (resolve_column).
+local function lookup_quietly(c, cx, env)
+  local ok, x = pcall(lookup_name, c, cx, env)
+  if ok and not x and c.schema then
+    ok, x = pcall(lookup_name, { kind = "column", table = c.schema, name = c.table }, cx, env)
+    x = ok and x and x.aff == "json" and x or nil
+  end
+  return ok, x
+end
+
 -- The query an aggregate belongs to when it is not this one (resolve.c: the innermost
 -- query whose tables its arguments read, sqlite3ReferencesSrcList): an outer query's, when
 -- every column it reads is of queries outside this one. nil: this query's (it reads one of
@@ -1392,14 +1473,14 @@ local function agg_home(e, cx)
     if c.kind ~= "column" then
       return nil
     end
-    local ok, own = pcall(lookup_name, c, cx)
+    local ok, own = lookup_quietly(c, cx)
     if not ok or own or not c.table and cx.aliases and cx.aliases[lower(c.name)] then
       return nil
     end
     local level, d, found = cx.outer, 1, nil
     while level and not found do
       level.env = level.env or {}
-      local ok2, x = pcall(lookup_name, c, level, level.env)
+      local ok2, x = lookup_quietly(c, level, level.env)
       if ok2 and x then
         found = level
       else
@@ -2606,6 +2687,8 @@ function compile(e, cx)
       cid = x.cid,
       name = x.name,
     }
+  elseif k == "call" and e.accessor then
+    return accessor(e, cx)
   elseif k == "call" then
     return call(e, cx)
   end
@@ -3055,6 +3138,7 @@ function M.returning_in(cx, cols)
   cx.clause = "returning"
   local names, fs, per_row = {}, {}, false
   for _, c in ipairs(cols) do
+    c = c.accessor and subscripted(c, cx) or c
     if c.star and c.table and not cx.merge_state then
       E.raise("ERROR", 'RETURNING may not use "TABLE.*" wildcards')
     elseif c.star then
@@ -3073,7 +3157,8 @@ function M.returning_in(cx, cols)
       end
     else
       local x = compile(c.expr, cx)
-      names[#names + 1] = c.alias or (c.expr.kind == "column" and x.name) or c.text
+      local named = c.expr.kind == "column" or c.expr.accessor
+      names[#names + 1] = c.alias or (named and x.name) or c.text
       fs[#fs + 1] = x.f
       per_row = per_row or has_subquery(c.expr)
     end
@@ -4981,6 +5066,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
   for _, c in ipairs(s.columns) do
+    c = c.accessor and subscripted(c, cx) or c
     if c.star then
       if not scope then
         E.raise("ERROR", "no tables specified")
@@ -5168,7 +5254,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     else
       c.x = compile(c.ast, cx)
     end
-    names[i] = c.alias or c.name or (c.ast.kind == "column" and c.x.name) or c.text
+    local named = c.ast.kind == "column" or c.ast.accessor
+    names[i] = c.alias or c.name or (named and c.x.name) or c.text
   end
   cx.clause = "having"
   local having = s.having and compile(s.having, cx)

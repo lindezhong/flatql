@@ -860,6 +860,17 @@ function M.parse(sql, file)
     return node
   end
 
+  -- Whether [1], [0, 2 to last] or [*] is next: subscripts of the simplified accessor
+  -- (t.j.a[1]), which the lexer reads as a name in SQLite's brackets.
+  local function subscript()
+    local t = peek()
+    if t.quoted ~= "[" then
+      return false
+    end
+    local rest = t.value:gsub("%a+", { last = "0", to = "," })
+    return rest:find("[%d*]") ~= nil and not rest:find("[^%d%s,*+-]")
+  end
+
   -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
   local function prefix()
     local t = peek()
@@ -1081,8 +1092,14 @@ function M.parse(sql, file)
         end
         local n2, q2, t2 = name(true)
         if accept_op(".") then
+          if is_op("*") or (is_name(0, true) and is_op("(", 1)) then
+            i = i - 1 -- a.b.*, a.b.size(): into the JSON of the column b
+            local base = { kind = "column", table = n1, name = n2, quoted = q2 }
+            base.tok, base.ttok = t2, t1
+            return later_parsers("json").accessor(base)
+          end
           local n3, q3, t3 = name(true)
-          return {
+          local c = {
             kind = "column",
             schema = n1,
             table = n2,
@@ -1092,8 +1109,10 @@ function M.parse(sql, file)
             ttok = t2,
             stok = t1,
           }
+          return (is_op(".") or subscript()) and later_parsers("json").accessor(c) or c
         end
-        return { kind = "column", table = n1, name = n2, quoted = q2, tok = t2, ttok = t1 }
+        local c = { kind = "column", table = n1, name = n2, quoted = q2, tok = t2, ttok = t1 }
+        return subscript() and later_parsers("json").accessor(c) or c
       end
       return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col, tok = t1 }
     end
@@ -1666,14 +1685,20 @@ function M.parse(sql, file)
       else
         local from = peek()
         local e = parse_expr()
-        local text = sql:sub(from.pos, toks[i - 1].stop)
-        local alias
+        local last = toks[i - 1]
+        local text = sql:sub(from.pos, last.stop)
+        local alias, accessor
         if accept_kw("AS") then
           alias = name(true)
         elseif is_name(0, true) and not is_kw("FROM") and not limit_word() then
           alias = name(true)
+        elseif last.subscript then
+          -- t.c [1]: a subscript when c is JSON, else SQLite's alias (planner.lua).
+          accessor = { expr = e, text = text, node = last.subscript }
+          e = later_parsers("json").without(e, last.subscript)
+          alias, text = last.value, sql:sub(from.pos, toks[i - 2].stop)
         end
-        cols[#cols + 1] = { expr = e, alias = alias, text = text }
+        cols[#cols + 1] = { expr = e, alias = alias, text = text, accessor = accessor }
       end
     until not accept_op(",")
     return cols
@@ -3524,6 +3549,10 @@ function M.parse(sql, file)
           query_start = query_start,
           type_name = type_name,
           name = name,
+          subscript = subscript,
+          source = function(t)
+            return sql:sub(t.pos, t.stop)
+          end,
           order_terms = order_terms,
           advance = function(n)
             i = i + n
@@ -5999,7 +6028,7 @@ function M.parse(sql, file)
         local u = toks[k]
         local label = u.type == "op" and NONSTANDARD_OPS[u.value]
           or u.type == "keyword" and not u.named and NONSTANDARD_KEYWORDS[u.value]
-          or u.type == "id" and NONSTANDARD_QUOTES[u.quoted]
+          or u.type == "id" and not u.accessor and NONSTANDARD_QUOTES[u.quoted]
           or u.type == "variable" and u.value ~= "?" and "parameters other than ?"
         if label then
           nonstd(label)

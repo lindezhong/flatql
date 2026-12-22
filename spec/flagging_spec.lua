@@ -78,6 +78,8 @@ describe("flagging", function()
       { "SELECT a FROM t WHERE a ISNULL OR a NOTNULL", { "ISNULL", "NOTNULL" } },
       { "SELECT a FROM t WHERE b GLOB 'x*'", { "GLOB" } },
       { "SELECT 1", { "SELECT without FROM" } },
+      { "SELECT u.j.a, u.j[0], u.j.b[1].integer() FROM (VALUES (JSON('[1]'))) AS u (j)", {} },
+      { "SELECT u.a [1] FROM (VALUES (1)) AS u (a)", { "[quoted] names" } },
       { "SELECT `a`, [b] FROM t", { "`quoted` names", "[quoted] names" } },
       { 'SELECT a FROM t WHERE b = "x"', { 'a "double-quoted" string' } },
       { "SELECT a FROM t WHERE a = :x", { "parameters other than ?" } },

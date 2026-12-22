@@ -2,8 +2,60 @@
 -- parser.lua, whose helpers it gets as p: call nodes with std and opts, as sqljson.lua
 -- describes them. Made at the first use (parser.lua later_parsers).
 local T = require("flatql.types")
+local jsonpath = require("flatql.jsonpath")
+local jsonvalue = require("flatql.jsonvalue")
 
 local M = {}
+
+-- The simplified accessor (t.j.a[1].integer()) -----------------------------------------
+
+-- The type of an item method's result, as JSON_VALUE returns it; the others give JSON.
+local RESULTS = {
+  abs = "DECIMAL",
+  bigint = "BIGINT",
+  boolean = "BOOLEAN",
+  ceiling = "DECIMAL",
+  date = "DATE",
+  decimal = "DECIMAL",
+  double = "DOUBLE PRECISION",
+  floor = "DECIMAL",
+  integer = "INTEGER",
+  number = "DECIMAL",
+  size = "INTEGER",
+  string = "TEXT",
+  time = "TIME",
+  time_tz = "TEXT",
+  timestamp = "TIMESTAMP",
+  timestamp_tz = "TIMESTAMPTZ",
+  type = "TEXT",
+}
+
+---A member's step of a path: ."name", the name as written.
+---@param name string
+---@return string
+function M.member(name)
+  return "." .. jsonvalue.encode({ t = "s", v = name })
+end
+
+---The call an accessor stands for: JSON_QUERY(base, 'lax $steps' WITH CONDITIONAL WRAPPER),
+---or JSON_VALUE returning the type of the item method it ends with; NULL ON EMPTY and ON
+---ERROR.
+---@param base table the column's node
+---@param steps string the path after $
+---@param method string? the method of the last step
+---@return table node
+function M.accessor(base, steps, method)
+  local returning = RESULTS[method]
+  return {
+    kind = "call",
+    name = returning and "json_value" or "json_query",
+    std = returning and "json_value" or "json_query",
+    args = { base, { kind = "literal", value = "lax $" .. steps } },
+    opts = { returning = returning or "JSON", wrapper = not returning and "conditional" or nil },
+    distinct = false,
+    star = false,
+  }
+end
 
 -- The words that end a type's name in SQL/JSON's clauses (RETURNING text KEEP QUOTES).
 local AFTER_TYPE = {}
@@ -424,6 +476,106 @@ function M.new(p)
   parse.json_exists = query_function("exists", nil)
   parse.json_value = query_function("value", "TEXT")
   parse.json_query = query_function("query", "JSON")
+
+  -- An item method's arguments after its "(", as the path language writes them.
+  local function method_args()
+    local out = {}
+    while not is_op(")") do
+      if #out > 0 then
+        expect_op(",")
+      end
+      local sign = (accept_op("-") and "-") or (accept_op("+") and "+") or ""
+      local t = peek()
+      if t.type == "integer" then
+        out[#out + 1] = sign .. p.source(t)
+      elseif t.type == "string" and sign == "" then
+        out[#out + 1] = jsonvalue.encode({ t = "s", v = t.value })
+      else
+        p.syntax()
+      end
+      advance(1)
+    end
+    advance(1)
+    return "(" .. table.concat(out, ", ") .. ")"
+  end
+
+  ---What follows a column's name: .member, .'member', .*, [subscripts], .method(), as an
+  ---accessor's call (M.accessor). Of a.b.c the column is b of the table a, unless there is a
+  ---column c of a table b in a schema a: accessor.schema has what that one needs
+  ---(planner.lua).
+  ---@param c table the column's node, of two names or three
+  ---@return table node
+  function P.accessor(c)
+    local first, base, steps, member = peek(), c, {}, nil
+    if c.schema then
+      base = { kind = "column", table = c.schema, name = c.table, tok = c.ttok, ttok = c.stok }
+      base.quoted = c.ttok.quoted
+      steps[1], member = M.member(c.name), c.name
+    end
+    local own = #steps
+    local method, last ---@type string?, table?
+    repeat
+      local t = peek()
+      method, last = nil, nil
+      if p.subscript() then
+        t.accessor, last = true, t -- (not flagged)
+        steps[#steps + 1] = "[" .. t.value .. "]"
+        advance(1)
+      else
+        expect_op(".")
+        if accept_op("*") then
+          steps[#steps + 1] = ".*"
+        else
+          local n, quoted = p.name(true)
+          if not quoted and accept_op("(") then
+            method = n:lower()
+            steps[#steps + 1] = "." .. method .. method_args()
+          else
+            member = n
+            steps[#steps + 1] = M.member(n)
+          end
+        end
+      end
+    until not (is_op(".") or p.subscript())
+    local path = table.concat(steps)
+    local ok, err = pcall(jsonpath.parse, "lax $" .. path)
+    if not ok then
+      p.fail_at(first, "ERROR", "%s", type(err) == "table" and err.message or tostring(err))
+    end
+    local made = M.accessor(base, path, method)
+    made.line, made.col = first.line, first.col
+    made.accessor = { name = member }
+    if c.schema then
+      made.accessor.schema = { name = c.name, tok = c.tok, steps = table.concat(steps, "", 2) }
+    end
+    if last and #steps == own + 1 then
+      last.subscript = made -- t.c [1] may be an alias (parser.lua result_columns)
+      made.accessor.column = c
+    end
+    return made
+  end
+
+  ---The expression e without its last subscripts: with the column of the accessor made in
+  ---its place, the nodes around it copied.
+  function P.without(e, made)
+    if e == made then
+      return made.accessor.column
+    end
+    for k, v in pairs(e) do
+      if type(v) == "table" and v.kind then
+        local w = P.without(v, made)
+        if w ~= v then
+          local out = {}
+          for k2, v2 in pairs(e) do
+            out[k2] = v2
+          end
+          out[k] = w
+          return out
+        end
+      end
+    end
+    return e
+  end
 
   ---A call of the function fname after its "(": its node, or nil (the cursor where it was)
   ---when it has the ordinary syntax of a call. For an aggregate also what RETURNING says (a

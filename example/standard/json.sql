@@ -64,3 +64,11 @@ SELECT t.* FROM JSON_TABLE('[{"name": "ann", "tags": ["x", "y"]}, {"name": "bob"
 -- 1 | ann  | true     | x
 -- 1 | ann  | true     | y
 -- 2 | bob  | false    | NULL
+
+-- The simplified accessor: members, elements and item methods after a JSON column.
+CREATE TABLE orders (id INTEGER, doc JSON);
+INSERT INTO orders VALUES (1, '{"customer": {"name": "ann"}, "lines": [{"sku": "a", "qty": 2}]}');
+SELECT o.doc.customer.name, o.doc.lines[0].sku, o.doc.lines[0].qty.integer() * 10 AS n
+FROM orders AS o;
+-- name  | sku | n
+-- "ann" | "a" | 20

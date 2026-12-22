@@ -573,11 +573,11 @@ T838	JSON_TABLE: PLAN DEFAULT clause	yes
 T839	Formatted cast of datetimes to/from character strings	yes	
 T840	Hex integer literals in SQL/JSON path language	yes	
 T851	SQL/JSON: optional keywords for default syntax	yes	
-T860	SQL/JSON simplified accessor: column reference only	no	no simplified accessor (j.a.b)
-T861	SQL/JSON simplified accessor: case-sensitive JSON member accessor	no	no simplified accessor (j.a.b)
-T862	SQL/JSON simplified accessor: wildcard member accessor	no	no simplified accessor (j.a.b)
-T863	SQL/JSON simplified accessor: single-quoted string literal as member accessor	no	no simplified accessor (j.a.b)
-T864	SQL/JSON simplified accessor	no	no simplified accessor (j.a.b)
+T860	SQL/JSON simplified accessor: column reference only	yes	
+T861	SQL/JSON simplified accessor: case-sensitive JSON member accessor	yes	
+T862	SQL/JSON simplified accessor: wildcard member accessor	yes	
+T863	SQL/JSON simplified accessor: single-quoted string literal as member accessor	yes	
+T864	SQL/JSON simplified accessor	yes	
 T865	SQL/JSON item method: bigint()	yes	
 T866	SQL/JSON item method: boolean()	yes	
 T867	SQL/JSON item method: date()	yes	

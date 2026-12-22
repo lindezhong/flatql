@@ -1,0 +1,405 @@
+# The simplified accessor t.j.a[1].integer() (parsejson.lua P.accessor, planner.lua accessor),
+# beyond the features' records of spec/standard/foundation_t.test. Neither SQLite nor
+# PostgreSQL 19 has it.
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, j json, x text)
+
+onlyif flatql
+statement ok
+insert into t values (1, '{"a": {"b": 1, "B": 2}, "l": [4, 5, 6], "c d": 3, "o": [{"k": 1}, {"k": 2}], "d": "2024-01-02", "n": 1.5, "s": "7", "q\"r": 9, "e": null}', 'p'), (2, '{"a": {"b": 10}}', 'q'), (3, null, 'r')
+
+# members, in any depth, as written
+onlyif flatql
+query
+select id, t.j.a, t.j.a.b, t.j.a."B", t.j.'c d', t.j."q""r", t.j.e, t.j.zz from t order by id
+----
+1,'{"b":1,"B":2}','1','2','3','9','null',NULL
+2,'{"b":10}','10',NULL,NULL,NULL,NULL,NULL
+3,NULL,NULL,NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select t.j.*, t.j.a.*, t.j.o.k, t.j.o.* from t where id = 1
+----
+'[{"b":1,"B":2},[4,5,6],3,[{"k":1},{"k":2}],"2024-01-02",1.5,"7",9,null]','[1,2]','[1,2]','[1,2]'
+
+onlyif flatql
+query
+select t.j.l[0], t.j.l[last], t.j.l[1 to 2], t.j.l[*], t.j.l[0, 2], t.j.l[9], t.j.o[1].k, t.j.o[0]['k'] from t where id = 1
+----
+'4','6','[5,6]','[4,5,6]','[4,6]',NULL,'2','{"k":1}'
+
+# item methods and their types
+onlyif flatql
+query
+select t.j.l[0].integer(), typeof(t.j.l[0].integer()), t.j.s.bigint(), t.j.d.date(), typeof(t.j.d.date()), t.j.n.floor(), t.j.n.decimal(5, 2), t.j.a.b.string(), typeof(t.j.a.b.string()), t.j.l.size(), t.j.type(), t.j.a.b.boolean(), t.j.a.string() from t where id = 1
+----
+4,'integer',7,2024-01-02,'date',1,1.5,'1','text',3,'object',true,NULL
+
+onlyif flatql
+query
+select t.j.d.datetime('YYYY-MM-DD'), t.j.a.keyvalue().key from t where id = 1
+----
+'"2024-01-02"','["b","B"]'
+
+onlyif flatql
+query
+select typeof(t.j.a.b), typeof(t.j.a) from t where id = 1
+----
+'json','json'
+
+onlyif flatql
+statement error
+select t.j.a.nope() from t
+----
+syntax error at or near "()" of a JSON path
+
+onlyif flatql
+statement error
+select t.j.a.integer(1) from t
+----
+syntax error at or near "1)" of a JSON path
+
+onlyif flatql
+statement error
+select t.j.l[1 2] from t
+----
+syntax error at or near "2]" of a JSON path
+
+# the columns' names
+onlyif flatql
+statement ok
+create table names as select t.j.a.b, t.j.l[0], t.j.l[1].integer(), t.j.o.*, t.j.n as m from t
+
+onlyif flatql
+query
+select name, type from pragma_table_info('names')
+----
+'b','JSON'
+'l','JSON'
+'l:1','NUMERIC'
+'o','JSON'
+'m','JSON'
+
+# schema.table.column is first
+onlyif flatql
+query
+select main.t.x from t where id = 1
+----
+'p'
+
+onlyif flatql
+query
+select main.t.j.a.b, main.t.j.l[1], main.t.j[0].a.b from t where id = 1
+----
+'1','5','1'
+
+onlyif flatql
+statement ok
+create table main (id integer, t json)
+
+onlyif flatql
+statement ok
+insert into main values (1, '{"x": "member", "j": {"a": "m"}}')
+
+onlyif flatql
+query
+select main.t.x, main.t.j.a from main
+----
+'"member"','"m"'
+
+onlyif flatql
+query
+select main.t.x, main.t.j.a from main, t where t.id = 1
+----
+'p','{"b":1,"B":2}'
+
+# an alias in brackets, unless the column is JSON
+onlyif flatql
+query
+select t.x [1] from t where id = 1
+----
+'p'
+
+onlyif flatql
+statement ok
+create view v1 as select t.x [1], t.j [0], t.j.l [1] from t where id = 1
+
+onlyif flatql
+query
+select * from v1
+----
+'p','{"a":{"b":1,"B":2},"l":[4,5,6],"c d":3,"o":[{"k":1},{"k":2}],"d":"2024-01-02","n":1.5,"s":"7","q\"r":9,"e":null}','5'
+
+onlyif flatql
+query
+select name from pragma_table_info('v1')
+----
+'1'
+'j'
+'l'
+
+onlyif flatql
+query
+select t.id + t.id [2] from t where id = 1
+----
+2
+
+onlyif flatql
+query
+select t.j [1] from t where id = 2
+----
+NULL
+
+onlyif flatql
+query
+select 'x' || t.j.l [1] from t where id = 1
+----
+'x5'
+
+onlyif flatql
+query
+select t.j [alias] from t where id = 2
+----
+'{"a": {"b": 10}}'
+
+onlyif flatql
+query
+select t.j [1] as z from t where id = 2
+----
+NULL
+
+onlyif flatql
+statement error
+select t.x [1] as z from t
+----
+the column t.x is not JSON: it has no members
+
+# no column, a column that is not JSON, no table's name
+onlyif flatql
+statement error
+select t.x.a from t
+----
+no such column: t.x.a
+
+onlyif flatql
+statement error
+select t.x.a.b from t
+----
+the column t.x is not JSON: it has no members
+
+onlyif flatql
+statement error
+select t.y.a.b from t
+----
+no such column: t.y
+
+onlyif flatql
+statement error
+select j.a from t
+----
+no such column: j.a
+
+onlyif flatql
+statement error
+update t set j.a = 1
+----
+near ".": syntax error
+
+# WHERE, GROUP BY, ORDER BY, joins, subqueries, aggregates, CTEs
+onlyif flatql
+query
+select id from t where t.j.a.b.integer() > 1 order by t.j.a.b.integer() desc
+----
+2
+
+onlyif flatql
+query
+select t.j.a.b.integer() as b, count(*) from t group by t.j.a.b.integer() order by b
+----
+NULL,1
+1,1
+10,1
+
+onlyif flatql
+query
+select t.j.a.b, count(*) from t group by rollup (t.j.a.b) order by count(*), 1
+----
+NULL,1
+'1',1
+'10',1
+NULL,3
+
+onlyif flatql
+query
+select a.id, b.id from t a join t b on a.j.a.b.integer() * 10 = b.j.a.b.integer()
+----
+1,2
+
+onlyif flatql
+query
+select id, (select max(u.id) from t u where u.j.a.b = t.j.a.b) from t order by id
+----
+1,1
+2,2
+3,NULL
+
+onlyif flatql
+query
+select (select max(o.j.a) from t u limit 1) from t o where o.id < 2
+----
+'{"b":1,"B":2}'
+
+onlyif flatql
+query
+select max(t.j.a.b.integer()), sum(t.j.a.b.integer()) from t
+----
+10,11
+
+onlyif flatql
+query
+with c as (select json('{"p": [1, 2]}') as d) select c.d.p[1], c.d.p from c
+----
+'2','[1,2]'
+
+onlyif flatql
+query
+select s.d.p from (select json_object('p' value 1 returning json) as d) as s
+----
+'1'
+
+onlyif flatql
+query
+select u.value from t, json_each(t.j.l) as u where t.id = 1
+----
+4
+5
+6
+
+onlyif flatql
+query
+select r.x from t, json_table(t.j.l, '$[*]' columns (x integer path '$')) as r where t.id = 1
+----
+4
+5
+6
+
+onlyif flatql
+query
+select t.j.a.b.integer() + 5 from t where t.id = 1
+----
+6
+
+# NEW, OLD; a CHECK; RETURNING; a routine's parameter
+onlyif flatql
+statement ok
+create table log (v json)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t begin insert into log values (new.j.a.b), (new.j.l[0]); end
+
+onlyif flatql
+statement ok
+insert into t values (4, '{"a": {"b": 40}, "l": [41]}', 's')
+
+onlyif flatql
+query
+select * from log
+----
+'40'
+'41'
+
+onlyif flatql
+query
+update t set x = t.j.a.b.string() where id = 2 returning t.j.a.b, t.x [1], t.j [0]
+----
+'10','10','{"a":{"b":10}}'
+
+onlyif flatql
+statement ok
+create table ck (j json, check (ck.j.a.integer() > 0))
+
+onlyif flatql
+statement ok
+insert into ck values ('{"a": 1}')
+
+onlyif flatql
+statement error
+insert into ck values ('{"a": -1}')
+----
+CHECK constraint failed: ck.j.a.integer() > 0
+
+onlyif flatql
+statement ok
+create function f (p json) returns integer return f.p.a.integer() + 1
+
+onlyif flatql
+query
+select f(json('{"a": 41}'))
+----
+42
+
+onlyif flatql
+statement error
+create index ix on t (t.j.a)
+----
+the "." operator prohibited in index expressions
+
+# a domain of JSON
+onlyif flatql
+statement ok
+create domain jd as json
+
+onlyif flatql
+statement ok
+create table td (j jd)
+
+onlyif flatql
+statement ok
+insert into td values ('{"a": [7]}')
+
+onlyif flatql
+query
+select td.j.a[0].integer() from td
+----
+7
+
+# ALTER ... RENAME
+onlyif flatql
+statement ok
+create view v2 as select t.j.a.b, t.j.l, main.t.j.l[0], t.j.l[1] as z from t where id = 1
+
+onlyif flatql
+statement ok
+alter table t rename column j to doc
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v2'
+----
+'CREATE VIEW v2 AS select t.doc.a.b, t.doc.l, main.t.doc.l[0], t.doc.l[1] as z from t where id = 1'
+
+onlyif flatql
+query
+select * from v2
+----
+'1','[4,5,6]','4','5'
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v2'
+----
+'CREATE VIEW v2 AS select tt.doc.a.b, tt.doc.l, main.tt.doc.l[0], tt.doc.l[1] as z from tt where id = 1'
+
+onlyif flatql
+query
+select * from v2
+----
+'1','[4,5,6]','4','5'

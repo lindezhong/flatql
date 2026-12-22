@@ -2850,13 +2850,39 @@ skipif postgresql
 statement ok
 insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
 
-# no simplified accessor
+# by hand, as above
 skipif postgresql
-xfail flatql
 query
 select t.j."l" from t
 ----
 '[4, 5]'
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."a" from t
+----
+'{"b": 1}'
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."zz" from t
+----
+NULL
+
+# by hand, as above
+skipif postgresql
+query
+select x.j."l" from t as x where x.j."a" is not null
+----
+'[4, 5]'
+
+# by hand, as above
+skipif postgresql
+statement error
+select t.zz."a" from t
+----
 
 feature T861
 # PostgreSQL has no simplified accessor: by hand
@@ -2868,13 +2894,19 @@ skipif postgresql
 statement ok
 insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
 
-# no simplified accessor
+# by hand, as above
 skipif postgresql
-xfail flatql
 query
 select t.j."A", t.j."a"."b" from t
 ----
 '2','1'
+
+# by hand, as above
+skipif postgresql
+query
+select t.j.a.b, t.j."a"."B", t.j.A from t
+----
+'1',NULL,'2'
 
 feature T862
 # PostgreSQL has no simplified accessor: by hand
@@ -2886,13 +2918,26 @@ skipif postgresql
 statement ok
 insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
 
-# no simplified accessor
+# by hand, as above
 skipif postgresql
-xfail flatql
 query
 select t.j."a".* from t
 ----
 '1'
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."l".*, t.j."zz".* from t
+----
+NULL,NULL
+
+# by hand, as above
+skipif postgresql
+query
+select t.j.* from t
+----
+'[{"b": 1}, 2, 3, [4, 5]]'
 
 feature T863
 # PostgreSQL has no simplified accessor: by hand
@@ -2904,13 +2949,19 @@ skipif postgresql
 statement ok
 insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
 
-# no simplified accessor
+# by hand, as above
 skipif postgresql
-xfail flatql
 query
 select t.j.'c d' from t
 ----
 '3'
+
+# by hand, as above
+skipif postgresql
+query
+select t.j.'a'.'b', t.j.'A', t.j.'c  d' from t
+----
+'1','2',NULL
 
 feature T864
 # PostgreSQL has no simplified accessor: by hand
@@ -2922,13 +2973,40 @@ skipif postgresql
 statement ok
 insert into t values ('{"a": {"b": 1}, "A": 2, "c d": 3, "l": [4, 5]}')
 
-# no simplified accessor
+# by hand, as above
 skipif postgresql
-xfail flatql
 query
 select t.j."a"."b", t.j."l"[1], t.j."l"[0].integer() from t
 ----
 '1','5',4
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."l"[*], t.j."l"[last], t.j."l"[0 to 1], t.j."l"[7] from t
+----
+'[4, 5]','5','[4, 5]',NULL
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."l".size(), t.j."a"."b".string(), t.j."c d".double(), t.j."a".type() from t
+----
+2,'1',3.0,'object'
+
+# by hand, as above
+skipif postgresql
+query
+select sum(t.j."l"[1].integer()) from t where t.j."A".integer() = 2
+----
+5
+
+# by hand, as above
+skipif postgresql
+query
+select t.j."a".integer() from t
+----
+NULL
 
 feature T865
 

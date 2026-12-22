@@ -1504,6 +1504,33 @@ SELECT r.runner, b.best FROM runs AS r
   inside; `ALTER TABLE ... RENAME COLUMN` still renames a column that the list leaves its
   name.
 
+### The simplified accessor
+
+```sql
+SELECT o.doc.customer.name, o.doc.lines[0].sku, o.doc.lines.qty FROM orders o
+WHERE o.doc.total.decimal() > 100;
+```
+
+The standard's short form for what is in a JSON column, after the column's name with its
+table's: `.member`, `.'any text'`, `.*` (every member), `[0]`, `[1 to last]`, `[*]`
+(elements, from 0), `.method()`.
+
+- It is `JSON_QUERY(o.doc, 'lax $."customer"."name"' WITH CONDITIONAL WRAPPER)`: JSON; an
+  array when the path finds several items; NULL when it finds none.
+- An item method at the end gives a value of its type, as `JSON_VALUE` does, NULL when it
+  cannot: `integer()`, `bigint()`, `decimal(5, 2)`, `number()`, `double()`, `string()`,
+  `boolean()`, `date()`, `time()`, `timestamp()`, `size()`, `type()`
+  ([all of them](functions.md#the-path-language)).
+- A member's name is taken as it is written, quoted or not: `t.doc.Name` is not
+  `t.doc.name`. A keyword is quoted (`t.doc."order"`). The column is a name as elsewhere.
+- `doc.name` is the column `name` of a table `doc`: the table's name is needed. `a.b.c` is the
+  column `c` of the table `b` in the database `a` if there is one, else the member `c` of
+  `a.b`; `main.t.doc.name` works too.
+- `SELECT t.c [1]` is a subscript when `c` is JSON, else the alias `1`, as in SQLite.
+- The result column's name is that of the last member.
+- It only reads: `UPDATE ... SET` takes `json_set`. An index's expression has no table's name:
+  there it is `JSON_VALUE(doc, '$.name')`.
+
 ### LATERAL and WITH ORDINALITY
 
 ```sql
@@ -2071,9 +2098,9 @@ it would without. What is flagged:
   `->>`; `x IS y` other than `IS [NOT] NULL | TRUE | FALSE | UNKNOWN | JSON` and `IS [NOT]
   DISTINCT FROM`; `x NOT NULL`, `ISNULL`, `NOTNULL`, `GLOB`, `REGEXP`, `MATCH` (but a
   foreign key's).
-- **Names and values**: `` `quoted` `` and `[quoted]` names, a `"double-quoted"` name
-  taken as a string (when the statement is planned: a prepared query's first run), and
-  parameters but `?` (`?N`, `:a`, `@a`, `$a`).
+- **Names and values**: `` `quoted` `` and `[quoted]` names (not a JSON column's `[1]`), a
+  `"double-quoted"` name taken as a string (when the statement is planned: a prepared query's
+  first run), and parameters but `?` (`?N`, `:a`, `@a`, `$a`).
 - **Queries**: `LIMIT`, `SELECT` without `FROM`, `UPDATE ... FROM`, `RETURNING`.
 - **Calls** of built-in functions the standard does not have (`length()`, `substr()`,
   `group_concat()`, `nextval()`, ...): not those its syntax calls (`SUBSTRING(s FROM
@@ -2372,6 +2399,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **Foreign keys** are checked unless the session, the open option or the database's
   setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
   foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.
+- **`t.c [1]`** on a JSON column is [its element](#the-simplified-accessor), not `t.c` with
+  the alias `1`; and `t.c.name`, where SQLite has no such column, its member.
 - **Table-valued functions** have no `rowid`; `json_each` and `json_tree` read no JSONB
   blob, and give `true` and `false` as booleans. `json_tree`'s root row's `path` is its
   container's (SQLite 3.54.1 gives `$` unless the root is its container's first

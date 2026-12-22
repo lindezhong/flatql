@@ -256,6 +256,16 @@ local function cache(session)
   return c.entries
 end
 
+-- Whether a type is JSON, or a domain of it.
+local function is_json(session, typename)
+  local dom = require("flatql.domain").of_cast(session, typename)
+  while dom do
+    typename = dom.base
+    dom = require("flatql.domain").of_cast(session, typename)
+  end
+  return T.affinity(typename) == "JSON"
+end
+
 -- A routine's compiled form: { s (its statement), params, nreq (how many have no
 -- default), strict, deterministic, body = { f } once compiled }. Its body is compiled
 -- here, or being compiled (a recursive call): entry.body is set when done.
@@ -296,7 +306,9 @@ function entry_of(session, r)
     names = names,
     fname = lower(row[2]),
     ref = function(k)
+      local p = s.params[k]
       return {
+        json = p and p.type and is_json(session, p.type) or nil, -- (planner accessor)
         f = function()
           local st = session.routine_frames
           return st[#st][k]
