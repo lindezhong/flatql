@@ -456,12 +456,14 @@ local function fields(kind, s)
   end
   -- the time
   if rest ~= "" then
-    local h, mi, tail = rest:match("^(%d%d?):(%d%d)(.*)$")
+    local h, mi, tail = rest:match("^(%d%d?):(%d%d?)(.*)$")
     if h then
-      local sec, frac, tail2 = tail:match("^:(%d%d)%.?(%d*)(.*)$")
-      if sec then
-        tail = tail2
+      local sec, tail2 = tail:match("^:(%d%d?)(.*)$")
+      local frac, tail3 = (tail2 or tail):match("^%.(%d*)(.*)$")
+      if frac and not sec then
+        h, mi, sec = "0", h, mi -- DecodeTimeCommon: hh:mm with a fraction is mm:ss.ff
       end
+      tail = tail3 or tail2 or tail
       r.h, r.mi, r.sec, r.frac = tonumber(h), tonumber(mi), tonumber(sec) or 0, frac
       rest = tail:match("^%s*(.*)$")
     elseif not y then
@@ -740,6 +742,9 @@ function M.parse_interval(s, range)
       local ys, y, mo, k = t:match("^([+-]?)(%d+)%-(%d+)()", i)
       if sign then
         local sec, frac, k2 = t:match("^:(%d+)%.?(%d*)()", rest)
+        if not sec and t:find("^%.", rest) then
+          h, mi, sec, frac, k2 = "0", h, mi, t:match("^%.(%d*)()", rest) -- mm:ss.ff
+        end
         parts[#parts + 1] = { "time", sign, h, mi, sec, frac }
         i = k2 or rest
       elseif ys then

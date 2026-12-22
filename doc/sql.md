@@ -1348,8 +1348,9 @@ the session's time zone is UTC.
   MONTH`, `INTERVAL DAY`, `INTERVAL DAY TO SECOND(3)`, `INTERVAL(2)`. A column of it, or a
   `CAST`, reads a number without a unit as its smallest field (`'5'` into `INTERVAL DAY` is
   5 days) and cuts a value to its fields: none below the smallest is kept, those above are.
-- Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`;
-  past six digits a fraction is rounded half to even), both (separated by `T` or a space),
+- Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`,
+  `8:5`; `05:30.25` is minutes and seconds; past six digits a fraction is rounded half to
+  even), both (separated by `T` or a space),
   an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`; `epoch`, `infinity`, `-infinity`;
   for a time `allballs`. A `TIMESTAMP` ignores an offset, as PostgreSQL's; a
   `TIMESTAMPTZ` without one is in UTC. A zone's name is `time zone "Europe/Paris" not
