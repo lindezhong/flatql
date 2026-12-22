@@ -70,6 +70,28 @@ describe("pattern", function()
     assert.is_true(os.clock() - t < 5)
   end)
 
+  it("takes the middle of a SUBSTRING pattern: shortest first part, longest middle", function()
+    local cases = { -- pattern, text, result (PostgreSQL's)
+      { 'a#"%#"g', "abcdefg", "bcdef" },
+      { '%#"%#"%', "abcdefg", "abcdefg" },
+      { 'a+#"a*#"a*', "aaaa", "aaa" },
+      { '(a|ab)#"(c|bcd|b)*#"c?', "abc", "bc" },
+      { 'a#"%g', "abcdefg", "bcdefg" }, -- one separator
+      { "a%", "abc", "abc" }, -- none
+      { "b%", "abc", nil },
+      { '#"#"', "", "" },
+      { 'a#"_#"c', "a\195\177c", "\195\177" },
+    }
+    for _, c in ipairs(cases) do
+      assert.are.equal(c[3], pattern.similar_substring(c[1], c[2], 35), c[1] .. " on " .. c[2])
+    end
+    local t = os.clock()
+    local s = string.rep("a", 5000)
+    assert.are.equal(s:sub(2), pattern.similar_substring('(a|aa)+#"(a*)*#"(a|a)*', s, 35))
+    assert.is_nil(pattern.similar_substring('(a*)*#"(a|a)*#"b', s, 35))
+    assert.is_true(os.clock() - t < 5)
+  end)
+
   it("refuses bad SIMILAR TO patterns with PostgreSQL's messages", function()
     local function err(p, esc)
       local ok, e = pcall(pattern.similar, p, "x", esc)

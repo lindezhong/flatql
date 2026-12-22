@@ -863,7 +863,7 @@ local M = {
   { "T561", "Holdable locators", "host", "locators" },
   { "T571", "Array-returning external SQL-invoked functions", "no", "no external routines" },
   { "T572", "Multiset-returning external SQL-invoked functions", "no", "no external routines" },
-  { "T581", "Regular expression substring function", "no", "no SUBSTRING ... SIMILAR" },
+  { "T581", "Regular expression substring function", "yes" },
   { "T591", "UNIQUE constraints of possibly null columns", "yes" },
   { "T601", "Local cursor references", "no", "no cursors of a module's (modules are a host's)" },
   { "T611", "Elementary OLAP operations", "yes" },

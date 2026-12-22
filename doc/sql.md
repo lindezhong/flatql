@@ -1591,13 +1591,14 @@ SELECT '[1, 2]' IS JSON ARRAY, '[1, 2,]' IS JSON, 'x' IS NOT JSON;   -- 1 | 0 | 
 SELECT substring(code FROM 4 FOR 3), trim(LEADING '0' FROM serial), position('-' IN code),
   overlay(phone PLACING '****' FROM 5 FOR 4) FROM parts;
 SELECT name FROM parts WHERE code SIMILAR TO '(AB|CD)-[0-9]{3}%';
+SELECT substring(code SIMILAR '%-#"[0-9]+#"%' ESCAPE '#') FROM parts;
 ```
 
 - `SUBSTRING(s FROM a [FOR b])` (and `(s FOR b)`, `FROM` then 1) is PostgreSQL's: the
   characters from the a-th that exist up to the (a+b−1)-th, so `FROM -1 FOR 3` is the
   first character, where `substr(s, -1, 3)` counts from the end; a negative `b` is
   `negative substring length not allowed`. Text where a number goes is PostgreSQL's
-  regular-expression and `SIMILAR` forms, refused (`UNSUPPORTED`).
+  regular-expression and `SIMILAR` forms, refused (`UNSUPPORTED`): write `SIMILAR`, below.
 - `TRIM([LEADING | TRAILING | BOTH] [chars] FROM s)` is `ltrim`, `rtrim` or `trim` of `s`
   and `chars`; `TRIM(LEADING s [, chars])` too. `POSITION(a IN b)` is `instr(b, a)`.
   `OVERLAY(s PLACING r FROM a [FOR b])` is `overlay(s, r, a [, b])`
@@ -1612,7 +1613,10 @@ SELECT name FROM parts WHERE code SIMILAR TO '(AB|CD)-[0-9]{3}%';
   whatever the collation, gives 1 / 0 as `LIKE`, and runs in time linear in the text (a
   matcher of flatql's own, no backtracking). A bad pattern is PostgreSQL's error
   (`invalid regular expression: parentheses () not balanced`).
-- `SUBSTRING(s SIMILAR pattern ESCAPE c)` is not supported.
+- `SUBSTRING(s SIMILAR pattern ESCAPE c)` takes a part of `s`: the text of the pattern's part
+  between two escaped double quotes, `'%#"[0-9]+#"%'` with `ESCAPE '#'`. The whole of `s` must
+  match, else it is `NULL`; the part before is as short, then the middle as long as it can be.
+  Without the quotes it is all of `s`, with one the rest of it (PostgreSQL's).
 
 ### ANY, SOME and ALL
 

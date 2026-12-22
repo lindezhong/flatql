@@ -1747,12 +1747,55 @@ select all 1
 1
 
 feature T581
-# no SUBSTRING ... SIMILAR
-xfail flatql
 query
 select substring('abc' similar 'a#"b#"c' escape '#')
 ----
 'b'
+
+query
+select substring('abcdefg' similar '%#"b_d#"%' escape '#')
+----
+'bcd'
+
+query
+select substring('aaaa' similar 'a+#"a*#"a*' escape '#')
+----
+'aaa'
+
+query
+select substring('abcdefg' similar 'a|b#"%#"g' escape '#')
+----
+'bcdef'
+
+query
+select substring('abcdefg' similar 'xbc#"%#"' escape '#')
+----
+NULL
+
+query
+select substring('abcdefg' similar 'abc%' escape '#')
+----
+'abcdefg'
+
+query
+select substring('2026-12-22' similar '[0-9]{4}-\"[0-9]+\"-%' escape '\')
+----
+'12'
+
+query
+select substring(null similar 'a#"%#"' escape '#')
+----
+NULL
+
+statement error
+select substring('abcdefg' similar 'a#"b#"c#"%' escape '#')
+----
+2200C
+
+statement error
+select substring('abc' similar 'a#"b#"c' escape 'xx')
+----
+22025
 
 feature T591
 statement ok

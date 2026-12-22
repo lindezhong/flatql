@@ -1,0 +1,76 @@
+# SUBSTRING ... SIMILAR and the standard's regular expressions, beyond the features' records of
+# spec/standard/. SQLite has none of it.
+
+onlyif flatql
+statement ok
+create table parts (id integer primary key, code text, p text)
+
+onlyif flatql
+statement ok
+insert into parts values (1, 'AB-123-x', '%-#"[0-9]+#"%'), (2, 'CD-9', 'CD#"%#"'), (3, 'none', null)
+
+onlyif flatql
+query
+select id, substring(code similar '%-#"[0-9]+#"%' escape '#') from parts order by id
+----
+1,'123'
+2,'9'
+3,NULL
+
+onlyif flatql
+query
+select id, substring(code similar p escape '#') from parts order by id
+----
+1,'123'
+2,'-9'
+3,NULL
+
+onlyif flatql
+query
+select substring('a!"b' similar 'a!!"b' escape '!'), substring('a"b' similar 'a!"b' escape ''), substring(123 similar '1#"_#"3' escape '#')
+----
+'a!"b',NULL,'2'
+
+onlyif flatql
+query
+select similar from (select 'x' as similar) as t
+----
+'x'
+
+onlyif flatql
+statement error
+select substring('abc' similar 'a')
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select substring('abc' similar 'a(#"b#")c' escape '#')
+----
+invalid regular expression: parentheses () not balanced
+
+onlyif flatql
+statement ok
+create view v as select substring(code similar '%-#"[0-9]+#"%' escape '#') as n from parts
+
+onlyif flatql
+statement ok
+alter table parts rename column code to c
+
+onlyif flatql
+query
+select * from v
+----
+'123'
+'9'
+NULL
+
+onlyif flatql
+statement ok
+create index ix on parts (substring(c similar '%-#"[0-9]+#"%' escape '#'))
+
+onlyif flatql
+query
+select id from parts where substring(c similar '%-#"[0-9]+#"%' escape '#') = '9'
+----
+2

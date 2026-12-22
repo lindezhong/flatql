@@ -3783,8 +3783,10 @@ function M.parse(sql, file)
             -- SUBSTRING(s FROM a [FOR b]), (s FOR b [FROM a]): PostgreSQL's meaning, not
             -- substr's (stdfunctions.lua).
             local s1 = parse_expr()
-            if is_word("SIMILAR") then
-              fail_at(peek(), "UNSUPPORTED", "SUBSTRING ... SIMILAR is not supported")
+            if accept_word("SIMILAR") then
+              local p = parse_expr(PREC.EQ + 1)
+              expect_kw("ESCAPE")
+              return done("substring", { s1, p, parse_expr() }, "similar_substring")
             end
             if is_kw("FROM") or is_kw("FOR") then
               local from, len

@@ -5,6 +5,7 @@
 -- them.
 local E = require("flatql.error")
 local T = require("flatql.types")
+local U8 = require("flatql.utf8util")
 
 local substr = require("flatql.functions.substr").fn
 
@@ -36,6 +37,27 @@ M.substring = {
     end
     local stop = start + len -- the first character after
     return substr(nil, s, first, stop > first and stop - first or 0)
+  end,
+}
+
+-- SUBSTRING(s SIMILAR pattern ESCAPE c) (the standard's T581; pattern.lua similar_substring):
+-- the escape one character, or '' for none (PostgreSQL's).
+M.similar_substring = {
+  name = "substring",
+  nargs = 3,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, s, p, esc)
+    esc = T.totext(esc) --[[@as string]]
+    if U8.length(esc) > 1 then
+      E.raise("ERROR", "invalid escape string")
+    end
+    local c = esc ~= "" and U8.read(esc, 1) or false
+    local pattern, text = T.totext(p), T.totext(s)
+    ---@cast pattern string
+    ---@cast text string
+    return require("flatql.pattern").similar_substring(pattern, text, c) or T.NULL
   end,
 }
 

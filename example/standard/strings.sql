@@ -42,3 +42,11 @@ FROM (VALUES ('25:10'), ('7:05'), ('25:1'), ('x25:10')) AS v (t);
 -- 7:05   | 1
 -- 25:1   | 0
 -- x25:10 | 0
+
+-- SUBSTRING ... SIMILAR: the part of the text between the pattern's two #".
+SELECT t, SUBSTRING(t SIMILAR '%:#"[0-9]+#"' ESCAPE '#') AS seconds
+FROM (VALUES ('25:10'), ('7:05'), ('late')) AS v (t);
+-- t     | seconds
+-- 25:10 | 10
+-- 7:05  | 05
+-- late  | NULL

@@ -182,6 +182,7 @@ end
 -- any character, | * + ? {m,n} ( ) [...] as in a regular expression, . ^ $ themselves; an
 -- escaped character is itself, or the ARE's class escapes \d \s \w (and \D \S \W) and
 -- control escapes. The whole text must match. Character classes are ASCII.
+-- SUBSTRING ... SIMILAR takes the text of the pattern's part between two escaped quotes.
 
 local function re_error(msg)
   require("flatql.error").raise("ERROR", "invalid regular expression: %s", msg)
@@ -634,6 +635,21 @@ end
 
 local similar_cache, similar_count = {}, 0
 
+-- What build makes of a pattern (parsed with the escape esc), kept for the next row; kind: a
+-- letter for what it is.
+local function cached(kind, pattern, esc, build)
+  local key = kind .. pattern .. "\0" .. tostring(esc)
+  local made = similar_cache[key]
+  if not made then
+    made = build(parse_similar(codepoints(pattern), esc or nil))
+    if similar_count >= 256 then
+      similar_cache, similar_count = {}, 0
+    end
+    similar_cache[key], similar_count = made, similar_count + 1
+  end
+  return made
+end
+
 ---Whether s matches a SIMILAR TO pattern (PostgreSQL's), esc the escape character's code
 ---point (default \), false for none.
 ---@param pattern string
@@ -644,15 +660,7 @@ function M.similar(pattern, s, esc)
   if esc == nil then
     esc = 92
   end
-  local key = pattern .. "\0" .. tostring(esc)
-  local start = similar_cache[key]
-  if not start then
-    start = compile_similar(parse_similar(codepoints(pattern), esc or nil))
-    if similar_count >= 256 then
-      similar_cache, similar_count = {}, 0
-    end
-    similar_cache[key], similar_count = start, similar_count + 1
-  end
+  local start = cached("m", pattern, esc, compile_similar)
   local seen, gen = {}, 1
   local cur = {}
   add_state(cur, seen, start, gen)
@@ -679,6 +687,104 @@ function M.similar(pattern, s, esc)
     end
   end
   return false
+end
+
+-- A pattern's tree that matches the texts of node written backwards.
+local function reversed(node)
+  local op = node[1]
+  if op == "rep" then
+    return { op, reversed(node[2]), node[3], node[4] }
+  elseif op ~= "seq" and op ~= "alt" then
+    return node
+  end
+  local out = { op } ---@type any[]
+  for i = 2, #node do
+    out[i] = reversed(node[op == "seq" and #node + 2 - i or i])
+  end
+  return out
+end
+
+-- The parts of a SUBSTRING pattern as NFAs: the first and the middle one forwards, the
+-- middle and the last one backwards. Without separators all of it is the middle.
+local function compile_parts(parts)
+  local none = { "seq" }
+  local first, middle, last = parts[2], parts[3], parts[4] or none
+  if not middle then
+    first, middle = none, first
+  end
+  return {
+    first = compile_similar(first),
+    middle = compile_similar(middle),
+    middle_back = compile_similar(reversed(middle)),
+    last_back = compile_similar(reversed(last)),
+  }
+end
+
+-- Runs an NFA over the characters cps from each position of from (a set; position p is
+-- between the characters p and p + 1), forwards (step 1) or backwards (-1): the set of the
+-- positions where it matches.
+local function run(start, cps, from, step)
+  local n = #cps
+  local at, stop = 0, n
+  if step < 0 then
+    at, stop = n, 0
+  end
+  local out, seen, gen, cur = {}, {}, 1, {}
+  while true do
+    if from[at] then
+      add_state(cur, seen, start, gen)
+    end
+    for _, st in ipairs(cur) do
+      if st.op == "match" then
+        out[at] = true
+        break
+      end
+    end
+    if at == stop then
+      return out
+    end
+    local c = cps[step > 0 and at + 1 or at]
+    local nxt = {}
+    gen = gen + 1
+    for _, st in ipairs(cur) do
+      local op = st.op
+      if (op == "any") or (op == "char" and st.a == c) or (op == "test" and st.a(c)) then
+        add_state(nxt, seen, st.out, gen)
+      end
+    end
+    cur, at = nxt, at + step
+  end
+end
+
+---SUBSTRING(s SIMILAR pattern ESCAPE esc): of a pattern first#"middle#"last that matches all
+---of s, the text of middle, with the shortest first and then the longest middle (regexp.c
+---similar_escape); nil when s does not match. Four runs over s, without backtracking.
+---@param pattern string
+---@param s string
+---@param esc integer|false the escape character's code point, false for none
+---@return string?
+function M.similar_substring(pattern, s, esc)
+  local nfa = cached("s", pattern, esc, compile_parts)
+  local cps, bytes, i = {}, { [0] = 1 }, 1 -- bytes: where the character after a position is
+  while i <= #s do
+    cps[#cps + 1], i = U8.read(s, i)
+    bytes[#cps] = i
+  end
+  local n = #cps
+  local firsts = run(nfa.first, cps, { [0] = true }, 1)
+  local lasts = run(nfa.last_back, cps, { [n] = true }, -1)
+  local middles = run(nfa.middle_back, cps, lasts, -1)
+  for a = 0, n do
+    if firsts[a] and middles[a] then
+      local ends = run(nfa.middle, cps, { [a] = true }, 1)
+      for b = n, a, -1 do
+        if ends[b] and lasts[b] then
+          return s:sub(bytes[a], bytes[b] - 1)
+        end
+      end
+    end
+  end
+  return nil
 end
 
 return M
