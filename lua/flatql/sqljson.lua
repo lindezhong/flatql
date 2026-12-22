@@ -210,6 +210,8 @@ local function item_of(v)
     return T.json_tree(v)
   elseif type(v) == "string" then
     return { t = "s", v = v }
+  elseif T.is_datetime(v) and v.k ~= "interval" and v.d ~= math.huge and v.d ~= -math.huge then
+    return jsonpath.datetime_item(v)
   end
   return jsonvalue.parse(json.value_text(v)) --[[@as table]]
 end
@@ -240,9 +242,19 @@ local function scalar(item, conv)
   return conv.finish(out)
 end
 
+-- The items as JSON has them: a date or time is a string.
+local function plain(items)
+  for i = 1, items.n do
+    if items[i].t == "d" then
+      items[i] = { t = "s", v = jsonpath.datetime_json(items[i]) }
+    end
+  end
+  return items
+end
+
 -- JSON_VALUE's one item as a value.
 local function value_result(items, conv, _, column)
-  local item = items[1]
+  local item = conv.decl == "JSON" and plain(items)[1] or items[1]
   if items.n > 1 or item.t == "a" or item.t == "o" then
     E.raise(
       "ERROR",
@@ -259,7 +271,7 @@ end
 
 -- JSON_QUERY's items as a value: one, or an array of them (WITH WRAPPER).
 local function query_result(items, conv, o, column)
-  local item = items[1]
+  local item = plain(items)[1]
   if o.wrapper == "with" or (o.wrapper == "conditional" and items.n > 1) then
     item = { t = "a", n = items.n }
     for i = 1, items.n do

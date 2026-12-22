@@ -440,14 +440,22 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `1.5`, `0x1F`, `0o17`, `0b11`, `1_000`, `"text"`, `true`, `false`, `null` | values |
 | `.type()`, `.size()`, `.keyvalue()` | the kind of an item; an array's length; an object's members as `{"key", "value", "id"}` |
 | `.abs()`, `.floor()`, `.ceiling()` | of a number |
+| `.date()`, `.time(p)`, `.time_tz(p)`, `.timestamp(p)`, `.timestamp_tz(p)` | a string as a date or time, `p` digits of the seconds' fraction |
+| `.datetime()`, `.datetime("DD.MM.YYYY")` | the same, of the type the text or the [template](sql.md#cast--format) is of |
 | `.double()`, `.number()`, `.decimal(p, s)`, `.integer()`, `.bigint()`, `.boolean()`, `.string()` | an item converted |
 
 - `lax` (the default) takes an array as its elements where a member, a filter or a method
   needs one item, and an item as an array of one for `[...]`; a member or element that is
   not there is nothing. In `strict` each of these is an error.
 - Keys are compared with their case; words such as `last` and `exists` have none.
-- `like_regex` is not supported yet, and there are no date and time methods. PostgreSQL's
-  own `.**` and string methods (`.lower()`, `.btrim()`, ...) are left out.
+- Without a template a date or time is `2024-01-02`, `12:34:56.789`, or both with a space or
+  `T` between, a time with an offset (`+01`, `+05:30`) or `Z`. They compare with each other
+  and with the dates and times of `PASSING`, not with strings; a time without a zone is in
+  UTC, the session's. `JSON_VALUE` gives SQL's text (`2024-01-02 11:34:56+00`), `JSON_QUERY`
+  a string of JSON (`"2024-01-02T12:34:56+01:00"`). A template's year of two digits is one
+  of 1970 to 2069. Zones have no names (PostgreSQL takes `EST`).
+- `like_regex` is not supported yet. PostgreSQL's own `.**` and string methods (`.lower()`,
+  `.btrim()`, ...) are left out.
 - SQLite's paths differ: `[#-1]` is `[last]` here, and a key with a `-` or a space needs
   quotes.
 

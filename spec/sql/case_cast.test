@@ -183,14 +183,14 @@ SELECT x, CASE WHEN x % 2 = 0 THEN 'even' ELSE 'odd' END AS parity FROM t WHERE 
 3,'odd'
 5,'odd'
 
-# The standard's CAST ... FORMAT and type constructors flatql has not are refused, where
-# SQLite reads them as words of a type's name (an ordinary, numeric type).
+# The standard's CAST ... FORMAT, and its type constructors flatql has not, which are
+# refused, where SQLite reads them as words of a type's name (an ordinary, numeric type).
 
 onlyif flatql
-statement error
-SELECT CAST('2024-01-31' AS DATE FORMAT 'YYYY-MM-DD')
+query
+SELECT CAST('31.01.2024' AS DATE FORMAT 'DD.MM.YYYY')
 ----
-CAST ... FORMAT is not supported
+2024-01-31
 
 onlyif flatql
 statement error

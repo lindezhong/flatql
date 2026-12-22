@@ -273,6 +273,7 @@ build = {
     ["flatql.table_functions.json_tree"] = "lua/flatql/table_functions/json_tree.lua",
     ["flatql.table_functions.jsonb_each"] = "lua/flatql/table_functions/jsonb_each.lua",
     ["flatql.table_functions.jsonb_tree"] = "lua/flatql/table_functions/jsonb_tree.lua",
+    ["flatql.template"] = "lua/flatql/template.lua",
     ["flatql.trigger"] = "lua/flatql/trigger.lua",
     ["flatql.txn"] = "lua/flatql/txn.lua",
     ["flatql.types"] = "lua/flatql/types.lua",

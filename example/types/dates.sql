@@ -49,3 +49,11 @@ SELECT departs AT TIME ZONE INTERVAL '+08:00' AS beijing, departs AT TIME ZONE '
   FROM trips WHERE name = 'north';
 -- beijing             | posix
 -- 2024-01-31 08:00:00 | 2024-01-30 16:00:00
+
+-- CAST ... FORMAT, the standard's: a text read by a template, a date written by one.
+SELECT CAST('31.01.2024' AS DATE FORMAT 'DD.MM.YYYY') AS read,
+  CAST(day AS VARCHAR(10) FORMAT 'DD/MM/YY') AS written,
+  CAST(departs AS VARCHAR(20) FORMAT 'HH12:MI P.M.') AS clock FROM trips;
+-- read       | written  | clock
+-- 2024-01-31 | 31/01/24 | 12:00 A.M.
+-- 2024-01-31 | 28/02/24 | 09:15 P.M.

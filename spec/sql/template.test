@@ -1,0 +1,316 @@
+# CAST ... FORMAT (template.lua) beyond T839's records of spec/standard/foundation_t.test.
+# SQLite and PostgreSQL have none.
+
+# every element, both ways
+onlyif flatql
+query
+select cast(date '2024-12-31' as text format 'YYYY-DDD'), cast(date '2024-02-03' as text format 'YY/MM;DD'), cast(date '2024-02-03' as text format 'Y'), cast(date '0987-02-03' as text format 'YYYY'), cast(date '2005-02-03' as text format 'RR')
+----
+'2024-366','24/02;03','4','0987','05'
+
+onlyif flatql
+query
+select cast(time '00:05:06.789123' as text format 'HH:MI:SS.FF1 A.M.'), cast(time '12:00' as text format 'hh12 a.m.'), cast(time '23:59:59.999999' as text format 'SSSSS.FF9'), cast(time '24:00' as text format 'HH24:MI')
+----
+'12:05:06.7 A.M.','12 p.m.','86399.999999000','24:00'
+
+onlyif flatql
+query
+select cast(timestamptz '2024-01-02 12:00+01' as text format 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM')
+----
+'2024-01-02T11:00:00+00:00'
+
+onlyif flatql
+query
+select cast('12:00 A.M.' as time format 'HH12:MI A.M.'), cast('12 p.m.' as time format 'HH P.M.'), cast('86399.123456789' as time format 'SSSSS.FF9'), cast('07' as time format 'MI')
+----
+00:00:00,12:00:00,23:59:59.123456,00:07:00
+
+onlyif flatql
+query
+select cast('20240102030405' as timestamp format 'YYYYMMDDHH24MISS'), cast('2.1.2024' as date format 'DD.MM.YYYY'), cast('2024T1' as date format 'YYYY"T"MM'), cast('02012024 ' as date format 'DDMMYYYY')
+----
+2024-01-02 03:04:05,2024-01-02,2024-01-01,2024-01-02
+
+onlyif flatql
+query
+select cast('2024-01-02 12 -03' as timestamp with time zone format 'YYYY-MM-DD HH24 TZH'), cast('2024-01-02' as timestamp with time zone format 'YYYY-MM-DD')
+----
+2024-01-02 15:00:00+00,2024-01-02 00:00:00+00
+
+onlyif flatql
+query
+select cast('12:34:56.789' as time(1) format 'HH24:MI:SS.FF3'), typeof(cast('2024' as timestamp format 'YYYY'))
+----
+12:34:56.8,'timestamp'
+
+# what is not there is the current year, month; RR the nearest century
+onlyif flatql
+query
+select cast('0315' as date format 'MMDD') = make_date(cast(extract(year from cast(current_date as date)) as integer), 3, 15)
+----
+1
+
+onlyif flatql
+query
+select extract(year from cast('99' as date format 'RR')) in (1999, 2099), extract(year from cast('0024' as date format 'YYYY'))
+----
+1,24
+
+# errors: the text
+onlyif flatql
+statement error
+select cast('' as date format 'YYYY')
+----
+"" does not match the datetime template "YYYY": the text is too short
+
+onlyif flatql
+statement error
+select cast('2024-01' as date format 'YYYY-MM-DD')
+----
+"2024-01" does not match the datetime template "YYYY-MM-DD": the text is too short
+
+onlyif flatql
+statement error
+select cast('2024-01-02x' as date format 'YYYY-MM-DD')
+----
+"2024-01-02x" does not match the datetime template "YYYY-MM-DD": "x" is left
+
+onlyif flatql
+statement error
+select cast('2024/01/02' as date format 'YYYY-MM-DD')
+----
+"2024/01/02" does not match the datetime template "YYYY-MM-DD": "-" expected
+
+onlyif flatql
+statement error
+select cast('2024-02-30' as date format 'YYYY-MM-DD')
+----
+date/time field value out of range: "2024-02-30"
+
+onlyif flatql
+statement error
+select cast('2023-366' as date format 'YYYY-DDD')
+----
+date/time field value out of range: "2023-366"
+
+onlyif flatql
+statement error
+select cast('0000' as date format 'YYYY')
+----
+date/time field value out of range: "0000"
+
+onlyif flatql
+statement error
+select cast('13 A.M.' as time format 'HH12 A.M.')
+----
+hour "13" is invalid for the 12-hour clock
+
+onlyif flatql
+statement error
+select cast('12 am' as time format 'HH12 A.M.')
+----
+"12 am" does not match the datetime template "HH12 A.M.": no A.M. or P.M.
+
+onlyif flatql
+statement error
+select cast('24:00' as time format 'HH24:MI')
+----
+date/time field value out of range: "24:00"
+
+onlyif flatql
+statement error
+select cast('24' as date format 'YYMM')
+----
+"24" does not match the datetime template "YYMM": the text is too short
+
+# errors: the template
+onlyif flatql
+statement error
+select cast('x' as date format '')
+----
+invalid datetime template "": no element of a date or a time
+
+onlyif flatql
+statement error
+select cast('x' as date format 'YYYY YY')
+----
+invalid datetime template "YYYY YY": YY after YYYY
+
+onlyif flatql
+statement error
+select cast('x' as date format 'DDD MM')
+----
+invalid datetime template "DDD MM": DDD with MM
+
+onlyif flatql
+statement error
+select cast('x' as time format 'SSSSS MI')
+----
+invalid datetime template "SSSSS MI": SSSSS with MI
+
+onlyif flatql
+statement error
+select cast('x' as time format 'HH12')
+----
+invalid datetime template "HH12": HH12 without A.M. or P.M.
+
+onlyif flatql
+statement error
+select cast('x' as time format 'HH24 A.M.')
+----
+invalid datetime template "HH24 A.M.": A.M. without HH12
+
+onlyif flatql
+statement error
+select cast('x' as timestamptz format 'YYYY HH24 TZM')
+----
+invalid datetime template "YYYY HH24 TZM": TZM without TZH
+
+onlyif flatql
+statement error
+select cast('x' as date format 'Month')
+----
+invalid datetime template "Month": no element begins at "Month"
+
+onlyif flatql
+statement error
+select cast('x' as time format 'FF0')
+----
+invalid datetime template "FF0": no element begins at "FF0"
+
+onlyif flatql
+statement error
+select cast('x' as time format 'YYYY')
+----
+invalid datetime template "YYYY": it has elements of a date, the type time without time zone has none
+
+onlyif flatql
+statement error
+select cast('x' as timestamp format 'YYYY HH24 TZH')
+----
+invalid datetime template "YYYY HH24 TZH": it has elements of a time zone, the type timestamp without time zone has none
+
+onlyif flatql
+statement error
+select cast(date '2024-01-02' as text format 'HH24')
+----
+invalid datetime template "HH24": it has elements of a time, the type date has none
+
+# errors: the types
+onlyif flatql
+statement error
+select cast('2024' as integer format 'YYYY')
+----
+CAST ... FORMAT is to a date, a time or a character string, not integer
+
+onlyif flatql
+statement error
+select cast(5 as text format 'YYYY')
+----
+cannot cast type integer to text with a FORMAT
+
+onlyif flatql
+statement error
+select cast('2024' as text format 'YYYY')
+----
+cannot cast type text to text with a FORMAT
+
+onlyif flatql
+statement error
+select cast(date '2024-01-02' as date format 'YYYY')
+----
+cannot cast type date to date with a FORMAT
+
+onlyif flatql
+statement error
+select cast(date 'infinity' as text format 'YYYY')
+----
+an infinite date has no text by a datetime template
+
+onlyif flatql
+statement error
+select cast(date '0044-03-15 BC' as text format 'YYYY')
+----
+a year BC has no text by a datetime template
+
+# a column named format
+onlyif flatql
+query
+select format, cast(format as text) from (select 1 as format) as t
+----
+1,'1'
+
+# a domain, a generated column, an index, a view, a rename
+onlyif flatql
+statement ok
+create domain recent as date check (value > date '2000-01-01')
+
+onlyif flatql
+query
+select cast('02.01.2024' as recent format 'DD.MM.YYYY')
+----
+2024-01-02
+
+onlyif flatql
+statement error
+select cast('02.01.1999' as recent format 'DD.MM.YYYY')
+----
+value for domain recent violates check constraint "recent_check"
+
+onlyif flatql
+statement ok
+create table t (a text check (cast(a as date format 'DD/MM/YYYY') > date '2000-01-01'), d date generated always as (cast(a as date format 'DD/MM/YYYY')) stored)
+
+onlyif flatql
+statement error
+create table u (a text, d date generated always as (cast(a as date format 'DD/MM')) stored)
+----
+the template 'DD/MM' takes the current date: not in a generated column
+
+onlyif flatql
+statement error
+create table u (a text check (cast(a as date format 'YY-MM-DD') is not null))
+----
+the template 'YY-MM-DD' takes the current date: not in a CHECK constraint
+
+onlyif flatql
+statement ok
+insert into t (a) values ('03/04/2024'), ('01/02/2023')
+
+onlyif flatql
+statement error
+insert into t (a) values ('2024')
+----
+"2024" does not match the datetime template "DD/MM/YYYY": the text is too short
+
+onlyif flatql
+statement ok
+create index ti on t (cast(a as date format 'DD/MM/YYYY'))
+
+onlyif flatql
+query
+select a from t where cast(a as date format 'DD/MM/YYYY') = date '2023-02-01'
+----
+'01/02/2023'
+
+onlyif flatql
+statement ok
+create view v as select cast(d as varchar(8) format 'DD.MM.YY') as x from t
+
+onlyif flatql
+statement ok
+alter table t rename column d to day
+
+onlyif flatql
+query
+select x from v order by x
+----
+'01.02.23'
+'03.04.24'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select cast(day as varchar(8) format ''DD.MM.YY'') as x from t'

@@ -570,7 +570,7 @@ T835	SQL/JSON path language: filter expressions	yes
 T836	SQL/JSON path language: starts with predicate	yes	
 T837	SQL/JSON path language: regex_like predicate	no	no like_regex in a path (no regular expressions)
 T838	JSON_TABLE: PLAN DEFAULT clause	no	no JSON_TABLE
-T839	Formatted cast of datetimes to/from character strings	no	CAST ... FORMAT is UNSUPPORTED
+T839	Formatted cast of datetimes to/from character strings	yes	
 T840	Hex integer literals in SQL/JSON path language	yes	
 T851	SQL/JSON: optional keywords for default syntax	yes	
 T860	SQL/JSON simplified accessor: column reference only	no	no simplified accessor (j.a.b)
@@ -580,18 +580,18 @@ T863	SQL/JSON simplified accessor: single-quoted string literal as member access
 T864	SQL/JSON simplified accessor	no	no simplified accessor (j.a.b)
 T865	SQL/JSON item method: bigint()	yes	
 T866	SQL/JSON item method: boolean()	yes	
-T867	SQL/JSON item method: date()	no	no date and time methods in a path
+T867	SQL/JSON item method: date()	yes	
 T868	SQL/JSON item method: decimal()	yes	
 T869	SQL/JSON item method: decimal() with precision and scale	yes	
 T870	SQL/JSON item method: integer()	yes	
 T871	SQL/JSON item method: number()	yes	
 T872	SQL/JSON item method: string()	yes	
-T873	SQL/JSON item method: time()	no	no date and time methods in a path
-T874	SQL/JSON item method: time_tz()	no	no date and time methods in a path
-T875	SQL/JSON item method: time precision	no	no date and time methods in a path
-T876	SQL/JSON item method: timestamp()	no	no date and time methods in a path
-T877	SQL/JSON item method: timestamp_tz()	no	no date and time methods in a path
-T878	SQL/JSON item method: timestamp precision	no	no date and time methods in a path
+T873	SQL/JSON item method: time()	yes	
+T874	SQL/JSON item method: time_tz()	yes	
+T875	SQL/JSON item method: time precision	yes	
+T876	SQL/JSON item method: timestamp()	yes	
+T877	SQL/JSON item method: timestamp_tz()	yes	
+T878	SQL/JSON item method: timestamp precision	yes	
 T879	JSON in equality operations	yes	
 T880	JSON in grouping operations	yes	
 T881	JSON in ordering operations	yes	

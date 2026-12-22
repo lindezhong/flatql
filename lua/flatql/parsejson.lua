@@ -28,6 +28,12 @@ function M.new(p)
     return AFTER_TYPE[w] or (w == "WITH" and not is_word("TIME", 1)) or false
   end
 
+  -- RETURNING, if it is next: the standard's, unlike a statement's (flagging.lua).
+  local function accept_returning()
+    peek().named = is_word("RETURNING") or peek().named
+    return accept_word("RETURNING")
+  end
+
   local function type_name()
     local ty = p.type_name(type_ends)
     if not ty then
@@ -85,7 +91,7 @@ function M.new(p)
   -- [RETURNING type [FORMAT JSON]] of what makes JSON: a type for its text, or JSON; nil when
   -- not there.
   local function returning_text()
-    if not accept_word("RETURNING") then
+    if not accept_returning() then
       return nil
     end
     local t = peek()
@@ -401,7 +407,7 @@ function M.new(p)
       args[2] = parse_expr()
       passing(args, o)
       o.returning = returns
-      if returns and accept_word("RETURNING") then
+      if returns and accept_returning() then
         o.returning = type_name()
         if kinds == "query" then
           format_json()

@@ -1,5 +1,6 @@
 # The SQL/JSON path language: PostgreSQL's cases (jsonb_jsonpath.sql); its results, but
-# for keyvalue()'s ids, which count the document's objects here
+# for keyvalue()'s ids, which count the document's objects here, and the zone EST, which
+# has no name here
 
 onlyif flatql
 query
@@ -1299,9 +1300,141 @@ select json_query('[null, 1, "abd", "abdabc"]','lax $[*] ? ((@ starts with "abc"
 
 onlyif flatql
 statement error
+select json_query('null','$.datetime()' with wrapper error on error)
+----
+the JSON path item method .datetime() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.datetime()' with wrapper error on error)
+----
+the JSON path item method .datetime() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.datetime()' with wrapper error on error)
+----
+the JSON path item method .datetime() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.datetime()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.datetime()' with wrapper error on error)
+----
+the JSON path item method .datetime() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.datetime()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.datetime()' with wrapper error on error)
+----
+the JSON path item method .datetime() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.datetime()' with wrapper error on error)
+----
+datetime format is not recognized: "bogus"
+
+onlyif flatql
+statement error
+select json_query('"12:34"','$.datetime("aaa")' with wrapper error on error)
+----
+invalid datetime template "aaa": no element begins at "aaa"
+
+onlyif flatql
+statement error
+select json_query('"aaaa"','$.datetime("HH24")' with wrapper error on error)
+----
+"aaaa" does not match the datetime template "HH24": no number for HH24
+
+onlyif flatql
+query
+select json_query('"10-03-2017"','$.datetime("dd-mm-yyyy")' with wrapper error on error)
+----
+'["2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017"','$.datetime("dd-mm-yyyy").type()' with wrapper error on error)
+----
+'["date"]'
+
+onlyif flatql
+statement error
+select json_query('"10-03-2017 12:34"','$.datetime("dd-mm-yyyy")' with wrapper error on error)
+----
+"10-03-2017 12:34" does not match the datetime template "dd-mm-yyyy": " 12:34" is left
+
+onlyif flatql
+statement error
+select json_query('"10-03-2017 12:34"','$.datetime("dd-mm-yyyy").type()' with wrapper error on error)
+----
+"10-03-2017 12:34" does not match the datetime template "dd-mm-yyyy": " 12:34" is left
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34"','       $.datetime("dd-mm-yyyy HH24:MI").type()' with wrapper error on error)
+----
+'["timestamp without time zone"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34 +05:20"','$.datetime("dd-mm-yyyy HH24:MI TZH:TZM").type()' with wrapper error on error)
+----
+'["timestamp with time zone"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.datetime("HH24:MI:SS").type()' with wrapper error on error)
+----
+'["time without time zone"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56 +05:20"','$.datetime("HH24:MI:SS TZH:TZM").type()' with wrapper error on error)
+----
+'["time with time zone"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017T12:34:56"','$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")' with wrapper error on error)
+----
+'["2017-03-10T12:34:56"]'
+
+onlyif flatql
+statement error
+select json_query('"10-03-2017t12:34:56"','$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")' with wrapper error on error)
+----
+"10-03-2017t12:34:56" does not match the datetime template "dd-mm-yyyy"T"HH24:MI:SS": "T" expected
+
+onlyif flatql
+statement error
+select json_query('"10-03-2017 12:34:56"','$.datetime("dd-mm-yyyy\"T\"HH24:MI:SS")' with wrapper error on error)
+----
+"10-03-2017 12:34:56" does not match the datetime template "dd-mm-yyyy"T"HH24:MI:SS": "T" expected
+
+onlyif flatql
+statement error
 select json_query('2000-01-01 12:34:00','HH24zMI' with wrapper error on error)
 ----
 syntax error at or near "HH24zMI" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"12z34"','$.datetime("HH24zMI")' with wrapper error on error)
+----
+invalid datetime template "HH24zMI": no element begins at "zMI"
 
 onlyif flatql
 statement error
@@ -1668,6 +1801,96 @@ query
 select json_query('[1, "yes", false]','$[*].boolean()' with wrapper error on error)
 ----
 '[true,true,false]'
+
+onlyif flatql
+statement error
+select json_query('null','$.date()' with wrapper error on error)
+----
+the JSON path item method .date() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.date()' with wrapper error on error)
+----
+the JSON path item method .date() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.date()' with wrapper error on error)
+----
+the JSON path item method .date() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.date()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.date()' with wrapper error on error)
+----
+the JSON path item method .date() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.date()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.date()' with wrapper error on error)
+----
+the JSON path item method .date() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.date()' with wrapper error on error)
+----
+date format is not recognized: "bogus"
+
+onlyif flatql
+query
+select json_query('"2023-08-15"','$.date()' with wrapper error on error)
+----
+'["2023-08-15"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15"','$.date().type()' with wrapper error on error)
+----
+'["date"]'
+
+onlyif flatql
+statement error
+select json_query('"12:34:56"','$.date()' with wrapper error on error)
+----
+date format is not recognized: "12:34:56"
+
+onlyif flatql
+statement error
+select json_query('"12:34:56 +05:30"','$.date()' with wrapper error on error)
+----
+date format is not recognized: "12:34:56 +05:30"
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.date()' with wrapper error on error)
+----
+'["2023-08-15"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.date()' with wrapper error on error)
+----
+'["2023-08-15"]'
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15"','$.date(2)' with wrapper error on error)
+----
+syntax error at or near "2)" of a JSON path
 
 onlyif flatql
 statement error
@@ -2262,6 +2485,1080 @@ query
 select json_query('[1.23, "yes", false]','$[*].string().type()' with wrapper error on error)
 ----
 '["string","string","string"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +5:30"','$.timestamp().string()' with wrapper error on error)
+----
+'["2023-08-15T07:04:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.timestamp_tz().string()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56+00:00"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +5:30"','$.timestamp_tz().string()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.timestamp().string()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56 +5:30"','$.time_tz().string()' with wrapper error on error)
+----
+'["12:34:56+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.time_tz().string()' with wrapper error on error)
+----
+'["12:34:56+00:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.time().string()' with wrapper error on error)
+----
+'["12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15"','$.date().string()' with wrapper error on error)
+----
+'["2023-08-15"]'
+
+onlyif flatql
+statement error
+select json_query('null','$.time()' with wrapper error on error)
+----
+the JSON path item method .time() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.time()' with wrapper error on error)
+----
+the JSON path item method .time() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.time()' with wrapper error on error)
+----
+the JSON path item method .time() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.time()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.time()' with wrapper error on error)
+----
+the JSON path item method .time() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.time()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.time()' with wrapper error on error)
+----
+the JSON path item method .time() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.time()' with wrapper error on error)
+----
+time format is not recognized: "bogus"
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.time()' with wrapper error on error)
+----
+'["12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.time().type()' with wrapper error on error)
+----
+'["time without time zone"]'
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15"','$.time()' with wrapper error on error)
+----
+time format is not recognized: "2023-08-15"
+
+onlyif flatql
+query
+select json_query('"12:34:56 +05:30"','$.time()' with wrapper error on error)
+----
+'["12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.time()' with wrapper error on error)
+----
+'["12:34:56"]'
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789"','$.time(-1)' with wrapper error on error)
+----
+syntax error at or near "-1)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789"','$.time(2.0)' with wrapper error on error)
+----
+syntax error at or near "2.0)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789"','$.time(12345678901)' with wrapper error on error)
+----
+the precision of the JSON path item method .time() is out of range
+
+onlyif flatql
+query
+select json_query('"12:34:56.789"','$.time(0)' with wrapper error on error)
+----
+'["12:34:57"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789"','$.time(2)' with wrapper error on error)
+----
+'["12:34:56.79"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789"','$.time(5)' with wrapper error on error)
+----
+'["12:34:56.789"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789"','$.time(10)' with wrapper error on error)
+----
+'["12:34:56.789"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789012"','$.time(8)' with wrapper error on error)
+----
+'["12:34:56.789012"]'
+
+onlyif flatql
+statement error
+select json_query('null','$.time_tz()' with wrapper error on error)
+----
+the JSON path item method .time_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.time_tz()' with wrapper error on error)
+----
+the JSON path item method .time_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.time_tz()' with wrapper error on error)
+----
+the JSON path item method .time_tz() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.time_tz()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.time_tz()' with wrapper error on error)
+----
+the JSON path item method .time_tz() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.time_tz()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.time_tz()' with wrapper error on error)
+----
+the JSON path item method .time_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.time_tz()' with wrapper error on error)
+----
+time_tz format is not recognized: "bogus"
+
+onlyif flatql
+query
+select json_query('"12:34:56 +05:30"','$.time_tz()' with wrapper error on error)
+----
+'["12:34:56+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56 +05:30"','$.time_tz().type()' with wrapper error on error)
+----
+'["time with time zone"]'
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15"','$.time_tz()' with wrapper error on error)
+----
+time_tz format is not recognized: "2023-08-15"
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56"','$.time_tz()' with wrapper error on error)
+----
+time_tz format is not recognized: "2023-08-15 12:34:56"
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789 +05:30"','$.time_tz(-1)' with wrapper error on error)
+----
+syntax error at or near "-1)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789 +05:30"','$.time_tz(2.0)' with wrapper error on error)
+----
+syntax error at or near "2.0)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"12:34:56.789 +05:30"','$.time_tz(12345678901)' with wrapper error on error)
+----
+the precision of the JSON path item method .time_tz() is out of range
+
+onlyif flatql
+query
+select json_query('"12:34:56.789 +05:30"','$.time_tz(0)' with wrapper error on error)
+----
+'["12:34:57+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789 +05:30"','$.time_tz(2)' with wrapper error on error)
+----
+'["12:34:56.79+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789 +05:30"','$.time_tz(5)' with wrapper error on error)
+----
+'["12:34:56.789+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789 +05:30"','$.time_tz(10)' with wrapper error on error)
+----
+'["12:34:56.789+05:30"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56.789012 +05:30"','$.time_tz(8)' with wrapper error on error)
+----
+'["12:34:56.789012+05:30"]'
+
+onlyif flatql
+statement error
+select json_query('null','$.timestamp()' with wrapper error on error)
+----
+the JSON path item method .timestamp() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.timestamp()' with wrapper error on error)
+----
+the JSON path item method .timestamp() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.timestamp()' with wrapper error on error)
+----
+the JSON path item method .timestamp() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.timestamp()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.timestamp()' with wrapper error on error)
+----
+the JSON path item method .timestamp() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.timestamp()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.timestamp()' with wrapper error on error)
+----
+the JSON path item method .timestamp() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.timestamp()' with wrapper error on error)
+----
+timestamp format is not recognized: "bogus"
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.timestamp()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.timestamp().type()' with wrapper error on error)
+----
+'["timestamp without time zone"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15"','$.timestamp()' with wrapper error on error)
+----
+'["2023-08-15T00:00:00"]'
+
+onlyif flatql
+statement error
+select json_query('"12:34:56"','$.timestamp()' with wrapper error on error)
+----
+timestamp format is not recognized: "12:34:56"
+
+onlyif flatql
+statement error
+select json_query('"12:34:56 +05:30"','$.timestamp()' with wrapper error on error)
+----
+timestamp format is not recognized: "12:34:56 +05:30"
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(-1)' with wrapper error on error)
+----
+syntax error at or near "-1)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(2.0)' with wrapper error on error)
+----
+syntax error at or near "2.0)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(12345678901)' with wrapper error on error)
+----
+the precision of the JSON path item method .timestamp() is out of range
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(0)' with wrapper error on error)
+----
+'["2023-08-15T12:34:57"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(2)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.79"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(5)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789"','$.timestamp(10)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789012"','$.timestamp(8)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789012"]'
+
+onlyif flatql
+statement error
+select json_query('null','$.timestamp_tz()' with wrapper error on error)
+----
+the JSON path item method .timestamp_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('true','$.timestamp_tz()' with wrapper error on error)
+----
+the JSON path item method .timestamp_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('1','$.timestamp_tz()' with wrapper error on error)
+----
+the JSON path item method .timestamp_tz() can only be applied to a string
+
+onlyif flatql
+query
+select json_query('[]','$.timestamp_tz()' with wrapper error on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('[]','strict $.timestamp_tz()' with wrapper error on error)
+----
+the JSON path item method .timestamp_tz() can only be applied to a string
+
+onlyif flatql
+query
+select json_exists('[]','strict $.timestamp_tz()' unknown on error)
+----
+NULL
+
+onlyif flatql
+statement error
+select json_query('{}','$.timestamp_tz()' with wrapper error on error)
+----
+the JSON path item method .timestamp_tz() can only be applied to a string
+
+onlyif flatql
+statement error
+select json_query('"bogus"','$.timestamp_tz()' with wrapper error on error)
+----
+timestamp_tz format is not recognized: "bogus"
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.timestamp_tz()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.timestamp_tz().type()' with wrapper error on error)
+----
+'["timestamp with time zone"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15"','$.timestamp_tz()' with wrapper error on error)
+----
+'["2023-08-15T00:00:00+00:00"]'
+
+onlyif flatql
+statement error
+select json_query('"12:34:56"','$.timestamp_tz()' with wrapper error on error)
+----
+timestamp_tz format is not recognized: "12:34:56"
+
+onlyif flatql
+statement error
+select json_query('"12:34:56 +05:30"','$.timestamp_tz()' with wrapper error on error)
+----
+timestamp_tz format is not recognized: "12:34:56 +05:30"
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(-1)' with wrapper error on error)
+----
+syntax error at or near "-1)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(2.0)' with wrapper error on error)
+----
+syntax error at or near "2.0)" of a JSON path
+
+onlyif flatql
+statement error
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(12345678901)' with wrapper error on error)
+----
+the precision of the JSON path item method .timestamp_tz() is out of range
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(0)' with wrapper error on error)
+----
+'["2023-08-15T12:34:57+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(2)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.79+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(5)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789 +05:30"','$.timestamp_tz(10)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56.789012 +05:30"','$.timestamp_tz(8)' with wrapper error on error)
+----
+'["2023-08-15T12:34:56.789012+05:30"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.time()' with wrapper error on error)
+----
+'["07:04:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.time_tz()' with wrapper error on error)
+----
+'["07:04:56+00:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.time_tz()' with wrapper error on error)
+----
+'["12:34:56+00:00"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56 +05:30"','$.timestamp()' with wrapper error on error)
+----
+'["2023-08-15T07:04:56"]'
+
+onlyif flatql
+query
+select json_query('"2023-08-15 12:34:56"','$.timestamp_tz()' with wrapper error on error)
+----
+'["2023-08-15T12:34:56+00:00"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34"','$.datetime("dd-mm-yyyy HH24:MI")' with wrapper error on error)
+----
+'["2017-03-10T12:34:00"]'
+
+onlyif flatql
+statement error
+select json_query('"10-03-2017 12:34"','$.datetime("dd-mm-yyyy HH24:MI TZH")' with wrapper error on error)
+----
+"10-03-2017 12:34" does not match the datetime template "dd-mm-yyyy HH24:MI TZH": the text is too short
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34 +05"','$.datetime("dd-mm-yyyy HH24:MI TZH")' with wrapper error on error)
+----
+'["2017-03-10T12:34:00+05:00"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34 -05"','$.datetime("dd-mm-yyyy HH24:MI TZH")' with wrapper error on error)
+----
+'["2017-03-10T12:34:00-05:00"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34 +05:20"','$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")' with wrapper error on error)
+----
+'["2017-03-10T12:34:00+05:20"]'
+
+onlyif flatql
+query
+select json_query('"10-03-2017 12:34 -05:20"','$.datetime("dd-mm-yyyy HH24:MI TZH:TZM")' with wrapper error on error)
+----
+'["2017-03-10T12:34:00-05:20"]'
+
+onlyif flatql
+query
+select json_query('"12:34"','$.datetime("HH24:MI")' with wrapper error on error)
+----
+'["12:34:00"]'
+
+onlyif flatql
+statement error
+select json_query('"12:34"','$.datetime("HH24:MI TZH")' with wrapper error on error)
+----
+"12:34" does not match the datetime template "HH24:MI TZH": the text is too short
+
+onlyif flatql
+query
+select json_query('"12:34 +05"','$.datetime("HH24:MI TZH")' with wrapper error on error)
+----
+'["12:34:00+05:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34 -05"','$.datetime("HH24:MI TZH")' with wrapper error on error)
+----
+'["12:34:00-05:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34 +05:20"','$.datetime("HH24:MI TZH:TZM")' with wrapper error on error)
+----
+'["12:34:00+05:20"]'
+
+onlyif flatql
+query
+select json_query('"12:34 -05:20"','$.datetime("HH24:MI TZH:TZM")' with wrapper error on error)
+----
+'["12:34:00-05:20"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10"','$.datetime().type()' with wrapper error on error)
+----
+'["date"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56"','$.datetime().type()' with wrapper error on error)
+----
+'["timestamp without time zone"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56+3"','$.datetime().type()' with wrapper error on error)
+----
+'["timestamp with time zone"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56+3"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56+03:00"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56+3:10"','$.datetime().type()' with wrapper error on error)
+----
+'["timestamp with time zone"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56+3:10"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56+03:10"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10T12:34:56+3:10"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56+03:10"]'
+
+onlyif flatql
+statement error
+select json_query('"2017-03-10t12:34:56+3:10"','$.datetime()' with wrapper error on error)
+----
+datetime format is not recognized: "2017-03-10t12:34:56+3:10"
+
+onlyif flatql
+query
+select json_query('"2017-03-10 12:34:56.789+3:10"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56.789+03:10"]'
+
+onlyif flatql
+query
+select json_query('"2017-03-10T12:34:56.789+3:10"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56.789+03:10"]'
+
+onlyif flatql
+statement error
+select json_query('"2017-03-10t12:34:56.789+3:10"','$.datetime()' with wrapper error on error)
+----
+datetime format is not recognized: "2017-03-10t12:34:56.789+3:10"
+
+onlyif flatql
+statement error
+select json_query('"2017-03-10T12:34:56.789EST"','$.datetime()' with wrapper error on error)
+----
+datetime format is not recognized: "2017-03-10T12:34:56.789EST"
+
+onlyif flatql
+query
+select json_query('"2017-03-10T12:34:56.789Z"','$.datetime()' with wrapper error on error)
+----
+'["2017-03-10T12:34:56.789+00:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.datetime().type()' with wrapper error on error)
+----
+'["time without time zone"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56"','$.datetime()' with wrapper error on error)
+----
+'["12:34:56"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56+3"','$.datetime().type()' with wrapper error on error)
+----
+'["time with time zone"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56+3"','$.datetime()' with wrapper error on error)
+----
+'["12:34:56+03:00"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56+3:10"','$.datetime().type()' with wrapper error on error)
+----
+'["time with time zone"]'
+
+onlyif flatql
+query
+select json_query('"12:34:56+3:10"','$.datetime()' with wrapper error on error)
+----
+'["12:34:56+03:10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ == "10.03.2017".datetime("dd.mm.yyyy"))' with wrapper error on error)
+----
+'["2017-03-10","2017-03-10T00:00:00","2017-03-10T03:00:00+03:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ >= "10.03.2017".datetime("dd.mm.yyyy"))' with wrapper error on error)
+----
+'["2017-03-10","2017-03-11","2017-03-10T00:00:00","2017-03-10T12:34:56","2017-03-10T03:00:00+03:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ <  "10.03.2017".datetime("dd.mm.yyyy"))' with wrapper error on error)
+----
+'["2017-03-09","2017-03-10T01:02:03+04:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ == "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-10","2017-03-10T00:00:00","2017-03-10T03:00:00+03:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ >= "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-10","2017-03-11","2017-03-10T00:00:00","2017-03-10T12:34:56","2017-03-10T03:00:00+03:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].datetime() ? (@ <  "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-09","2017-03-10T01:02:03+04:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].date() ? (@ == "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-10","2017-03-10","2017-03-10","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].date() ? (@ >= "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-10","2017-03-11","2017-03-10","2017-03-10","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10", "2017-03-11", "2017-03-09", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]','$[*].date() ? (@ <  "2017-03-10".date())' with wrapper error on error)
+----
+'["2017-03-09","2017-03-09"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ == "12:35".datetime("HH24:MI"))' with wrapper error on error)
+----
+'["12:35:00","12:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ >= "12:35".datetime("HH24:MI"))' with wrapper error on error)
+----
+'["12:35:00","12:36:00","12:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ <  "12:35".datetime("HH24:MI"))' with wrapper error on error)
+----
+'["12:34:00","12:35:00+01:00","13:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ == "12:35:00".time())' with wrapper error on error)
+----
+'["12:35:00","12:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ >= "12:35:00".time())' with wrapper error on error)
+----
+'["12:35:00","12:36:00","12:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].datetime() ? (@ <  "12:35:00".time())' with wrapper error on error)
+----
+'["12:34:00","12:35:00+01:00","13:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].time() ? (@ == "12:35:00".time())' with wrapper error on error)
+----
+'["12:35:00","12:35:00","12:35:00","12:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].time() ? (@ >= "12:35:00".time())' with wrapper error on error)
+----
+'["12:35:00","12:36:00","12:35:00","12:35:00","13:35:00","12:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]','$[*].time() ? (@ <  "12:35:00".time())' with wrapper error on error)
+----
+'["12:34:00","11:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00.123", "12:35:00.123", "12:36:00.1123", "12:35:00.1123+00", "12:35:00.123+01", "13:35:00.123+01", "2017-03-10 12:35:00.1", "2017-03-10 12:35:00.123+01"]','$[*].time(2) ? (@ >= "12:35:00.123".time(2))' with wrapper error on error)
+----
+'["12:35:00.12","12:36:00.11","12:35:00.12","13:35:00.12"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ == "12:35 +1".datetime("HH24:MI TZH"))' with wrapper error on error)
+----
+'["12:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ >= "12:35 +1".datetime("HH24:MI TZH"))' with wrapper error on error)
+----
+'["12:35:00+01:00","12:36:00+01:00","12:35:00-02:00","11:35:00","12:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ <  "12:35 +1".datetime("HH24:MI TZH"))' with wrapper error on error)
+----
+'["12:34:00+01:00","12:35:00+02:00","10:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ == "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ >= "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:35:00+01:00","12:36:00+01:00","12:35:00-02:00","11:35:00","12:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].datetime() ? (@ <  "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:34:00+01:00","12:35:00+02:00","10:35:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].time_tz() ? (@ == "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].time_tz() ? (@ >= "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:35:00+01:00","12:36:00+01:00","12:35:00-02:00","11:35:00+00:00","12:35:00+00:00","11:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10 12:35:00 +1"]','$[*].time_tz() ? (@ <  "12:35:00 +1".time_tz())' with wrapper error on error)
+----
+'["12:34:00+01:00","12:35:00+02:00","10:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["12:34:00.123+01", "12:35:00.123+01", "12:36:00.1123+01", "12:35:00.1123+02", "12:35:00.123-02", "10:35:00.123", "11:35:00.1", "12:35:00.123", "2017-03-10 12:35:00.123 +1"]','$[*].time_tz(2) ? (@ >= "12:35:00.123 +1".time_tz(2))' with wrapper error on error)
+----
+'["12:35:00.12+01:00","12:36:00.11+01:00","12:35:00.12-02:00","12:35:00.12+00:00","11:35:00.12+00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ == "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T13:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ >= "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T12:36:00","2017-03-10T13:35:00+01:00","2017-03-10T12:35:00-01:00","2017-03-11"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ < "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))' with wrapper error on error)
+----
+'["2017-03-10T12:34:00","2017-03-10T12:35:00+01:00","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ == "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T13:35:00+01:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ >= "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T12:36:00","2017-03-10T13:35:00+01:00","2017-03-10T12:35:00-01:00","2017-03-11"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ < "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:34:00","2017-03-10T12:35:00+01:00","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].timestamp() ? (@ == "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T12:35:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].timestamp() ? (@ >= "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00","2017-03-10T12:36:00","2017-03-10T12:35:00","2017-03-10T13:35:00","2017-03-11T00:00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11"]','$[*].timestamp() ? (@ < "2017-03-10 12:35:00".timestamp())' with wrapper error on error)
+----
+'["2017-03-10T12:34:00","2017-03-10T11:35:00","2017-03-10T00:00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00.123", "2017-03-10 12:35:00.123", "2017-03-10 12:36:00.1123", "2017-03-10 12:35:00.1123+01", "2017-03-10 13:35:00.123+01", "2017-03-10 12:35:00.1-01", "2017-03-10", "2017-03-11"]','$[*].timestamp(2) ? (@ >= "2017-03-10 12:35:00.123".timestamp(2))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00.12","2017-03-10T12:36:00.11","2017-03-10T12:35:00.12","2017-03-10T13:35:00.1","2017-03-11T00:00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ == "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T11:35:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ >= "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T12:36:00+01:00","2017-03-10T12:35:00-02:00","2017-03-10T11:35:00","2017-03-10T12:35:00","2017-03-11"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]','$[*].datetime() ? (@ < "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))' with wrapper error on error)
+----
+'["2017-03-10T12:34:00+01:00","2017-03-10T12:35:00+02:00","2017-03-10T10:35:00","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ == "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T11:35:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ >= "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T12:36:00+01:00","2017-03-10T12:35:00-02:00","2017-03-10T11:35:00","2017-03-10T12:35:00","2017-03-11"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].datetime() ? (@ < "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:34:00+01:00","2017-03-10T12:35:00+02:00","2017-03-10T10:35:00","2017-03-10"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].timestamp_tz() ? (@ == "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T11:35:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].timestamp_tz() ? (@ >= "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:35:00+01:00","2017-03-10T12:36:00+01:00","2017-03-10T12:35:00-02:00","2017-03-10T11:35:00+00:00","2017-03-10T12:35:00+00:00","2017-03-11T00:00:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11"]','$[*].timestamp_tz() ? (@ < "2017-03-10 12:35:00 +1".timestamp_tz())' with wrapper error on error)
+----
+'["2017-03-10T12:34:00+01:00","2017-03-10T12:35:00+02:00","2017-03-10T10:35:00+00:00","2017-03-10T00:00:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('["2017-03-10 12:34:00.123+01", "2017-03-10 12:35:00.123+01", "2017-03-10 12:36:00.1123+01", "2017-03-10 12:35:00.1123+02", "2017-03-10 12:35:00.123-02", "2017-03-10 10:35:00.123", "2017-03-10 11:35:00.1", "2017-03-10 12:35:00.123", "2017-03-10", "2017-03-11"]','$[*].timestamp_tz(2) ? (@ >= "2017-03-10 12:35:00.123 +1".timestamp_tz(2))' with wrapper error on error)
+----
+'["2017-03-10T12:35:00.12+01:00","2017-03-10T12:36:00.11+01:00","2017-03-10T12:35:00.12-02:00","2017-03-10T12:35:00.12+00:00","2017-03-11T00:00:00+00:00"]'
+
+onlyif flatql
+query
+select json_query('"1000000-01-01"','$.datetime() > "2020-01-01 12:00:00".datetime()' with wrapper error on error)
+----
+'[true]'
 
 onlyif flatql
 query

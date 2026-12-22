@@ -1245,7 +1245,7 @@ it does not provide is an ordinary type name.
 A type's name is free, as in SQLite, but for the standard's constructors flatql has not:
 a name with the word `ARRAY`, `MULTISET`, `REF`, `ROW` or `DATALINK`, or an array's
 brackets (`INT[3]`, `INT[]`), is `UNSUPPORTED`, where SQLite makes it an ordinary type
-name; so is `CAST(x AS type FORMAT '...')`.
+name.
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
@@ -1353,6 +1353,41 @@ the session's time zone is UTC.
   abbreviations other than UTC's are not (no time zone database); `now()` and the input
   `'now'`, `'today'` are not (`CAST(CURRENT_TIMESTAMP AS TIMESTAMPTZ)` is the statement's
   time); SQLite's `DATETIME` stays NUMERIC.
+
+### CAST ... FORMAT
+
+```sql
+CAST('02.01.2024' AS DATE FORMAT 'DD.MM.YYYY')                       -- 2024-01-02
+CAST(DATE '2024-01-02' AS VARCHAR(10) FORMAT 'DD.MM.YYYY')           -- 02.01.2024
+CAST('2:05 P.M.' AS TIME FORMAT 'HH12:MI A.M.')                      -- 14:05:00
+CAST(TIMESTAMP '2024-01-02 03:04:05.25' AS TEXT FORMAT 'HH24:MI:SS.FF3')   -- 03:04:05.250
+```
+
+The standard's datetime templates read a text as a date or time, and write one as text (the
+[path language](functions.md#the-path-language)'s `datetime('...')` takes them too).
+
+| In a template | |
+|---|---|
+| `YYYY`, `YYY`, `YY`, `Y` | the year, or its last digits |
+| `RRRR`, `RR` | the year; read with two digits, of the century nearest to now |
+| `MM`, `DD`, `DDD` | month, day of the month, day of the year |
+| `HH24`; `HH12` or `HH`, with `A.M.` or `P.M.` | hour |
+| `MI`, `SS`, `SSSSS`, `FF1` to `FF9` | minute, second, second of the day, fraction of a second |
+| `TZH`, `TZM` | the time zone's hours (with a sign) and minutes |
+| `-` `.` `/` `,` `'` `;` `:` space, `"text"` | themselves (`"text"` is PostgreSQL's) |
+
+- The case of the elements is free. The template is a literal. An element cannot be there
+  twice, or with one that says the same (`DDD` with `MM`), or be of what the type has not
+  (`HH24` for a `DATE`): an error, as is a text that does not match.
+- Digits of the year that are not there are the current year's, a month that is not there the
+  current one, a day the first, a time midnight. Such a template is an error in a `CHECK`, a
+  generated column and an index.
+- Before a delimiter a number may have fewer digits (`2.1.2024`); before another number it has
+  all.
+- Fractions keep 6 digits. A `TIMESTAMP WITH TIME ZONE` is written in UTC, the session's
+  zone.
+- SQLite and PostgreSQL have no `CAST ... FORMAT` (PostgreSQL has `to_char`, `to_date` and
+  `to_timestamp`, whose templates have more elements).
 
 ### UPDATE ... FROM, ORDER BY and LIMIT
 

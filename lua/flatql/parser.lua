@@ -999,14 +999,24 @@ function M.parse(sql, file)
         local e = parse_expr()
         expect_kw("AS")
         local t0 = peek()
-        local ty = type_name()
+        local function template()
+          return is_word("FORMAT") and peek(1).type == "string"
+        end
+        local ty = type_name(template)
         if not ty then
           syntax(peek())
         end
         -- where the type's name is (a domain's renamed: domain.lua)
         local tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
+        local fmt
+        if template() then -- a datetime template (T839)
+          fmt = peek(1).value
+          i = i + 2
+        end
         expect_op(")")
-        return { kind = "cast", expr = e, type = ty, tytok = tytok, line = t.line, col = t.col }
+        local node = { kind = "cast", expr = e, type = ty, tytok = tytok, format = fmt }
+        node.line, node.col = t.line, t.col
+        return node
       elseif kw == "EXISTS" and is_op("(", 1) then
         i = i + 2
         local sub = parse_select()
@@ -2423,9 +2433,7 @@ function M.parse(sql, file)
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
       local t = peek()
-      if is_word("FORMAT") and peek(1).type == "string" then
-        unsupported(t, "CAST ... FORMAT") -- the standard's T839
-      elseif not t.quoted and CONSTRUCTORS[t.value:upper()] then
+      if not t.quoted and CONSTRUCTORS[t.value:upper()] then
         unsupported(t, "the type " .. t.value:upper())
       elseif #words > 0 and t.quoted == "[" and t.value:match("^%d*$") then
         unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
@@ -6206,7 +6214,8 @@ function dump_expr(e)
     return table.concat(parts, " ") .. ")"
   elseif k == "cast" then
     local range = e.range and (" " .. e.range.from .. (e.range.to and (" to " .. e.range.to) or ""))
-    return ("(cast %s %s%s)"):format(dump_expr(e.expr), e.type, range or "")
+    local fmt = e.format and (" format '%s'"):format((e.format:gsub("'", "''")))
+    return ("(cast %s %s%s)"):format(dump_expr(e.expr), e.type, range or fmt or "")
   end
   error("unknown expression " .. tostring(k))
 end

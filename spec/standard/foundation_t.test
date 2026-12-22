@@ -2676,21 +2676,52 @@ select a, b from json_table('{"a": [1, 2], "b": [3, 4]}', '$' columns (nested pa
 2,4
 
 feature T839
-# PostgreSQL's CAST has no FORMAT: by hand; flatql: CAST ... FORMAT is not supported
-skipif postgresql
-xfail flatql
-query
-select cast('02.01.2024' as date format 'DD.MM.YYYY')
-----
-2024-01-02
 
-# CAST ... FORMAT is not supported
+# PostgreSQL's CAST has no FORMAT: by hand
 skipif postgresql
-xfail flatql
 query
-select cast(date '2024-01-02' as varchar(10) format 'DD.MM.YYYY')
+select cast('02.01.2024' as date format 'DD.MM.YYYY'), cast(date '2024-01-02' as varchar(10) format 'DD.MM.YYYY')
 ----
-'02.01.2024'
+2024-01-02,'02.01.2024'
+
+skipif postgresql
+query
+select cast('02:05 P.M.' as time format 'HH12:MI A.M.'), cast(time '14:05:06' as varchar(13) format 'HH12:MI:SS P.M.'), cast(time '14:05' as varchar(5) format 'SSSSS')
+----
+14:05:00,'02:05:06 P.M.','50700'
+
+skipif postgresql
+query
+select cast('2024-060 13:04:05.25' as timestamp format 'YYYY-DDD HH24:MI:SS.FF2'), cast(timestamp '2024-02-29 13:04:05.25' as varchar(30) format 'YYYY/DDD;HH24:MI:SS,FF3')
+----
+2024-02-29 13:04:05.25,'2024/060;13:04:05,250'
+
+skipif postgresql
+query
+select cast('2024-01-02 12:00 +05:30' as timestamp with time zone format 'YYYY-MM-DD HH24:MI TZH:TZM')
+----
+2024-01-02 06:30:00+00
+
+skipif postgresql
+query
+select cast(date '2024-01-02' as varchar(4) format 'YYY'), cast(date '2024-01-02' as varchar(4) format 'RR'), cast(date '2024-01-02' as varchar(4) format 'RRRR'), cast(cast(null as varchar(10)) as date format 'YYYY-MM-DD')
+----
+'024','24','2024',NULL
+
+skipif postgresql
+statement error
+select cast('32.01.2024' as date format 'DD.MM.YYYY')
+----
+
+skipif postgresql
+statement error
+select cast('02/01/2024' as date format 'DD.MM.YYYY')
+----
+
+skipif postgresql
+statement error
+select cast('02.01.2024' as date format 'DD.MM.YYYY HH24')
+----
 
 feature T840
 
@@ -2838,12 +2869,31 @@ select json_query('[1, 0, "no", "t", false]', '$[*].boolean()' with wrapper), js
 '[true, false, false, true, false]',NULL
 
 feature T867
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"2024-01-02"', '$.date()')
 ----
 '2024-01-02'
+
+query
+select json_value('"2024-01-02 12:34:56"', '$.date()'), json_value('"12:34:56"', '$.date()'), json_value('1', '$.date()'), json_value('"2024-01-02"', '$.date().type()')
+----
+'2024-01-02',NULL,NULL,'date'
+
+query
+select json_query('["2024-01-02", "2024-02-01"]', '$[*].date() ? (@ > $d)' passing date '2024-01-15' as d)
+----
+'"2024-02-01"'
+
+query
+select json_value('"02.01.2024"', '$.datetime("DD.MM.YYYY")'), json_value('"2024-01-02"', '$.datetime()'), json_value('"02.01.2024"', '$.datetime()')
+----
+'2024-01-02','2024-01-02',NULL
+
+statement error
+select json_value('"2024-13-02"', '$.date()' error on error)
+----
+22031
 
 feature T868
 
@@ -2906,52 +2956,76 @@ select json_query('[1, true, "a"]', '$[*].string()' with wrapper), json_value('n
 '["1", "true", "a"]',NULL
 
 feature T873
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"12:34:56"', '$.time()')
 ----
 '12:34:56'
 
+query
+select json_value('"2024-01-02 12:34:56.5"', '$.time()'), json_value('"2024-01-02"', '$.time()'), json_value('"12:34:56"', '$.time().type()'), json_query('"12:34:56"', '$.time()')
+----
+'12:34:56.5',NULL,'time without time zone','"12:34:56"'
+
 feature T874
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"12:34:56+01:00"', '$.time_tz()')
 ----
 '12:34:56+01'
 
+query
+select json_value('"12:34:56"', '$.time_tz()'), json_value('"12:34:56-03:30"', '$.time_tz()'), json_query('"12:34:56+01"', '$.time_tz()'), json_value('"12:34:56+01"', '$.time_tz().type()')
+----
+'12:34:56+00','12:34:56-03:30','"12:34:56+01:00"','time with time zone'
+
 feature T875
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"12:34:56.789"', '$.time(1)'), json_value('"12:34:56.789+01:00"', '$.time_tz(1)')
 ----
 '12:34:56.8','12:34:56.8+01'
 
+query
+select json_value('"12:34:56.789"', '$.time(0)'), json_value('"12:34:56.789+01:00"', '$.time_tz(6)')
+----
+'12:34:57','12:34:56.789+01'
+
 feature T876
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"2024-01-02 12:34:56"', '$.timestamp()')
 ----
 '2024-01-02 12:34:56'
 
+query
+select json_value('"2024-01-02"', '$.timestamp()'), json_value('"2024-01-02T12:34:56+01:00"', '$.timestamp()'), json_value('"12:34:56"', '$.timestamp()'), json_query('"2024-01-02 12:34:56"', '$.timestamp()')
+----
+'2024-01-02 00:00:00','2024-01-02 11:34:56',NULL,'"2024-01-02T12:34:56"'
+
 feature T877
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"2024-01-02 12:34:56+01:00"', '$.timestamp_tz()')
 ----
 '2024-01-02 11:34:56+00'
 
+query
+select json_value('"2024-01-02 12:34:56"', '$.timestamp_tz()'), json_query('"2024-01-02 12:34:56+01:00"', '$.timestamp_tz()'), json_exists('"2024-01-02 12:34:56+01:00"', '$.timestamp_tz() ? (@ == "2024-01-02 11:34:56".timestamp())')
+----
+'2024-01-02 12:34:56+00','"2024-01-02T12:34:56+01:00"',TRUE
+
 feature T878
-# no SQL/JSON path language
-xfail flatql
+
 query
 select json_value('"2024-01-02 12:34:56.789"', '$.timestamp(1)'), json_value('"2024-01-02 12:34:56.789+01:00"', '$.timestamp_tz(1)')
 ----
 '2024-01-02 12:34:56.8','2024-01-02 11:34:56.8+00'
+
+query
+select json_value('"2024-12-31 23:59:59.9"', '$.timestamp(0)'), json_value('"2024-01-02 12:34:56.789"', '$.timestamp(3)')
+----
+'2025-01-01 00:00:00','2024-01-02 12:34:56.789'
 
 feature T879
 query

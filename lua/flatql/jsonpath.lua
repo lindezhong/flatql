@@ -15,6 +15,8 @@ local E = require("flatql.error")
 local D = require("flatql.decimal")
 local U8 = require("flatql.utf8util")
 local jsonvalue = require("flatql.jsonvalue")
+local DT = require("flatql.datetime")
+local template = require("flatql.template")
 
 local byte, sub, find = string.byte, string.sub, string.find
 
@@ -187,7 +189,7 @@ local COMPARE = { ["=="] = "==", ["<>"] = "<>", ["!="] = "<>", ["<"] = "<", ["<=
 COMPARE[">"], COMPARE[">="] = ">", ">="
 
 -- The item methods and their arguments: "" none, "int?" up to n whole numbers, "str?" a
--- string.
+-- string. A number: up to so many whole numbers.
 local METHODS = {
   type = "",
   size = "",
@@ -202,6 +204,12 @@ local METHODS = {
   number = "",
   string = "",
   decimal = "2",
+  datetime = "str?",
+  date = "",
+  time = "1",
+  time_tz = "1",
+  timestamp = "1",
+  timestamp_tz = "1",
 }
 M.METHODS = METHODS
 
@@ -253,10 +261,15 @@ local function parse(text)
     local item = { op = "method", v = name, args = {} }
     expect_op("(")
     local spec = METHODS[name]
-    if spec ~= "" and not is_op(")") then
+    if spec == "str?" then
+      if toks[k].type == "str" then
+        item.args[1] = toks[k].value
+        k = k + 1
+      end
+    elseif spec ~= "" and not is_op(")") then
       repeat
-        local minus = accept_op("-")
-        if not minus then
+        local minus = name == "decimal" and accept_op("-")
+        if name == "decimal" and not minus then
           accept_op("+")
         end
         local t = toks[k]
@@ -600,7 +613,10 @@ local TEST = {
 -- Two items compared (compareItems): null is only equal to null and different from the
 -- rest; other kinds, arrays and objects are not comparable.
 local function compare(op, a, b)
-  if a.t ~= b.t then
+  if a.t == "d" and b.t == "d" then
+    local c = M.compare_datetime(a, b)
+    return c == nil and UNKNOWN or TEST[op](c)
+  elseif a.t ~= b.t then
     if a.t == "z" or b.t == "z" then
       return op == "<>"
     end
@@ -934,12 +950,14 @@ function M.text(v)
     return d and D.text(d) or v.v
   elseif v.t == "b" then
     return v.v and "true" or "false"
+  elseif v.t == "d" then
+    return M.datetime_text(v)
   end
   return nil
 end
 
 function convert.string(name, v)
-  local s = M.text(v)
+  local s = v.t == "d" and M.datetime_json(v) or M.text(v)
   if not s then
     return nil,
       ("the JSON path item method .%s() can only be applied to a scalar value that is not null"):format(
@@ -950,6 +968,193 @@ function convert.string(name, v)
 end
 
 M.convert = convert
+
+-- Dates and times: items of t = "d", made by the methods and by PASSING, with a kind k (the
+-- method's name), d (days since 1970) and us (of the day), as the text has them, and the
+-- zone (seconds east) of one with a time zone. The session's zone is UTC.
+M.DATETIME = {
+  date = "date",
+  time = "time without time zone",
+  time_tz = "time with time zone",
+  timestamp = "timestamp without time zone",
+  timestamp_tz = "timestamp with time zone",
+}
+
+local function offset(zone, short)
+  local a = math.abs(zone)
+  local h, mi = math.floor(a / 3600), math.floor(a / 60) % 60
+  local s = ("%s%02d"):format(zone < 0 and "-" or "+", h)
+  return (short and mi == 0) and s or ("%s:%02d"):format(s, mi)
+end
+
+---A date or time item as SQL's text (a timestamp with a zone: in the session's).
+function M.datetime_text(v)
+  if v.k == "date" then
+    return DT.date(v.d).s
+  elseif v.k == "time" then
+    return DT.time(v.us).s
+  elseif v.k == "time_tz" then
+    return DT.time(v.us).s .. offset(v.zone, true)
+  elseif v.k == "timestamp" then
+    return DT.timestamp(v.d, v.us).s
+  end
+  return DT.timestamptz(v.d, v.us - v.zone * DT.US_SEC).s
+end
+
+---A date or time item as JSON's string holds it (T, the zone it was written with).
+function M.datetime_json(v)
+  if v.k == "timestamp" or v.k == "timestamp_tz" then
+    local s = DT.xsd(DT.timestamp(v.d, v.us))
+    return v.zone and s .. offset(v.zone) or s
+  elseif v.k == "time_tz" then
+    return DT.time(v.us).s .. offset(v.zone)
+  end
+  return M.datetime_text(v)
+end
+
+---Two of them compared (compareDatetime): a time with a time, else on one time line; nil
+---when they are not comparable.
+function M.compare_datetime(a, b)
+  local times = 0
+  for _, v in ipairs({ a, b }) do
+    times = times + ((v.k == "time" or v.k == "time_tz") and 1 or 0)
+  end
+  if times == 1 then
+    return nil
+  end
+  local az, bz = a.zone or 0, b.zone or 0
+  local x = (a.d or 0) * 86400 - az + (a.us or 0) / DT.US_SEC
+  local y = (b.d or 0) * 86400 - bz + (b.us or 0) / DT.US_SEC
+  if x == y and times == 2 then
+    x, y = bz, az -- timetz_cmp: the zone west of the other is the greater
+  end
+  return x < y and -1 or x > y and 1 or 0
+end
+
+---An SQL date or time value as an item.
+function M.datetime_item(v)
+  local k = v.k == "timestamptz" and "timestamp_tz" or v.k
+  return { t = "d", k = k, d = v.d, us = v.us, zone = k == "timestamp_tz" and 0 or nil }
+end
+
+-- A text in one of the ISO forms: yyyy-mm-dd, hh:mi:ss[.us][zone], or both with a space or
+-- a T between; the fields, or nil.
+local function iso(s)
+  local date, rest = s:match("^(%s*%d+%-%s*%d+%-%s*%d+)(.*)$")
+  local r = { d = nil, us = nil, zone = nil }
+  local ok
+  if date then
+    ok, r = pcall(template.read, template.parse("YYYY-MM-DD"), date)
+    if not ok then
+      return nil
+    elseif not find(rest, "%S") then
+      return r
+    elseif not find(rest, "^[ T]") then
+      return nil
+    end
+    s = sub(rest, 2)
+  end
+  local time, frac, zone = s:match("^(%s*%d+:%s*%d+:%s*%d+)(%.?%d*)(.-)%s*$")
+  if not time or #frac == 1 or #frac > 7 then
+    return nil
+  end
+  local clock
+  ok, clock = pcall(template.read, template.parse("HH24:MI:SS"), time)
+  if not ok then
+    return nil
+  end
+  r.us = clock.us + (frac ~= "" and tonumber((sub(frac, 2) .. "00000"):sub(1, 6)) or 0)
+  if zone ~= "" then
+    local sg, h, mi = zone:match("^ ?([+%- ])(%d%d?):(%d%d?)$")
+    if not sg then
+      sg, h = zone:match("^ ?([+%- ])(%d%d?)$")
+    end
+    if sg then
+      r.zone = (tonumber(h) * 60 + tonumber(mi or "0")) * 60
+      if tonumber(h) > 15 or tonumber(mi or "0") > 59 then
+        return nil
+      end
+      r.zone = sg == "-" and -r.zone or r.zone
+    elseif ({ utc = true, gmt = true, z = true, zulu = true, ut = true })[zone:lower()] then
+      r.zone = 0
+    else
+      return nil
+    end
+  end
+  return r
+end
+
+-- What each method takes: the kinds it reads, and the kind it gives.
+local TAKES = {
+  datetime = { date = true, time = true, time_tz = true, timestamp = true, timestamp_tz = true },
+  date = { date = true, timestamp = true, timestamp_tz = true },
+  time = { time = true, time_tz = true, timestamp = true, timestamp_tz = true },
+  time_tz = { time = true, time_tz = true, timestamp_tz = true },
+  timestamp = { date = true, timestamp = true, timestamp_tz = true },
+  timestamp_tz = { date = true, timestamp = true, timestamp_tz = true },
+}
+
+-- datetime(), date(), time()...: a string read as the kind it is of, then made the
+-- method's (executeDateTimeMethod).
+local function to_datetime(name, v, args)
+  if v.t ~= "s" then
+    return nil, ("the JSON path item method .%s() can only be applied to a string"):format(name)
+  end
+  local r, places
+  if name == "datetime" and args[1] then
+    local t = template.parse(args[1]) -- (a wrong template is always an error)
+    local ok, x = pcall(template.read, t, v.v)
+    if not ok then
+      return nil, E.is(x) and x.message or tostring(x)
+    end
+    r, places = x, t.has.fraction and t.has.fraction.n
+    if r.d and r.zone and not r.us then
+      r.us = 0
+    end
+  else
+    r, places = iso(v.v), name ~= "datetime" and tonumber(args[1]) or nil
+  end
+  local from = r and (r.d and (r.us and "timestamp" or "date") or "time")
+  if r and r.zone then
+    from = from .. "_tz"
+  end
+  if not from or not TAKES[name][from] then
+    return nil, ('%s format is not recognized: "%s"'):format(name, v.v)
+  end
+  ---@cast r table
+  local out =
+    { t = "d", k = name == "datetime" and from or name, d = r.d, us = r.us, zone = r.zone }
+  local kind = out.k
+  if kind ~= from then
+    -- in the session's zone; a zone it had not: UTC
+    if from == "timestamp_tz" then
+      local x = DT.timestamptz(r.d, r.us - r.zone * DT.US_SEC)
+      out.d, out.us, out.zone = x.d, x.us, 0
+    end
+    if kind == "date" then
+      out.us = nil
+    elseif kind == "time" or kind == "time_tz" then
+      out.d = nil
+    else
+      out.us = out.us or 0
+    end
+    out.zone = find(kind, "_tz") and (out.zone or 0) or nil
+  end
+  if out.d and (out.d < DT.DAY_MIN or out.d > (out.us and DT.TS_MAX or DT.DATE_MAX)) then
+    return nil, ('%s out of range: "%s"'):format(M.DATETIME[kind], v.v)
+  end
+  if places and places > 2147483647 then
+    return nil, ("the precision of the JSON path item method .%s() is out of range"):format(name)
+  elseif places and out.us then
+    local x =
+      DT.round(out.d and DT.timestamp(out.d, out.us) or DT.time(out.us), math.min(places, 6))
+    out.d, out.us = out.d and x.d, x.us
+  end
+  return out
+end
+for name in pairs(TAKES) do
+  convert[name] = to_datetime
+end
 
 -- An object's number for keyvalue()'s id: which of the document's (or of the object made
 -- by an earlier keyvalue()) it is, in the order of the text; each such object made has
@@ -1002,7 +1207,7 @@ end
 local function method(cx, e, v, found, unwrap)
   local name = e.v
   if name == "type" then
-    return go_on(cx, e, { t = "s", v = TYPE[v.t] }, found)
+    return go_on(cx, e, { t = "s", v = v.t == "d" and M.DATETIME[v.k] or TYPE[v.t] }, found)
   elseif name == "size" then
     if v.t ~= "a" and not cx.lax then
       return err(cx, "the JSON path item method .size() can only be applied to an array")

@@ -1688,6 +1688,46 @@ local function call(e, cx)
   return fold(x, x.f)
 end
 
+-- CAST(x AS type FORMAT 'template'): a character string read as a date or time, a date or
+-- time written as a character string (T839, template.lua).
+local function cast_format(e, x, cx)
+  local template = require("flatql.template")
+  local name, f, tpl = e.type, x.f, template.parse(e.format)
+  local decl = T.affinity(name)
+  local kind = ({ DATE = "date", TIME = "time", TIMESTAMP = "timestamp" })[decl]
+    or decl == "TIMESTAMPTZ" and "timestamptz"
+  if not kind and (decl ~= "TEXT" or xtype.resolve(cx.realm, name)) then
+    E.raise("ERROR", "CAST ... FORMAT is to a date, a time or a character string, not %s", name)
+  end
+  local r = { aff = AFFINITY[decl], const = x.const }
+  local clock
+  if kind then
+    template.check(tpl, kind)
+    if template.needs_today(tpl) or (kind ~= "time" and not tpl.dated) then
+      -- The year or the month is the current one: not the same tomorrow.
+      if cx.check or cx.index_in then
+        local where = cx.check and "a CHECK constraint" or cx.gen_where or "an index"
+        E.raise("ERROR", "the template '%s' takes the current date: not in %s", e.format, where)
+      end
+      clock, r.const = cx.session and now(cx.session), false
+    end
+  end
+  r.f = function(row)
+    local v = f(row)
+    if v == NULL then
+      return NULL
+    elseif kind and type(v) == "string" then
+      local today = clock and math.floor(clock() / 86400000) or nil
+      return T.cast(template.value(tpl, kind, v, today), name)
+    elseif not kind and T.is_datetime(v) and v.k ~= "interval" then
+      return template.text(tpl, v)
+    end
+    E.raise("ERROR", "cannot cast type %s to %s with a FORMAT", T.type_name(v), name)
+    return NULL
+  end
+  return fold(r, r.f)
+end
+
 -- The type a SQL/JSON query function returns (sqljson.lua; nil: JSON_EXISTS's 1 or 0): its
 -- name, its affinity (decl, which a value is converted to without loss first) and what makes
 -- such a value one of the type (finish: a domain's constraints, a data type's input, a
@@ -2218,7 +2258,8 @@ function compile(e, cx)
     if dom then
       -- CAST(x AS d): to its base type, then its constraints checked (domains.c domain_in;
       -- not folded: they may change).
-      local inner = compile({ kind = "cast", expr = e.expr, type = dom.base }, cx)
+      local node = { kind = "cast", expr = e.expr, type = dom.base, format = e.format }
+      local inner = compile(node, cx)
       local g, session = inner.f, cx.session
       local check = require("flatql.domain").check
       return {
@@ -2234,6 +2275,9 @@ function compile(e, cx)
     end
     local x = compile(e.expr, cx)
     local f, name = x.f, e.type
+    if e.format then
+      return cast_format(e, x, cx)
+    end
     local xt = xtype.resolve(cx.realm, name)
     if xt then
       -- CAST(x AS semver): to its storage type, then the type's input (design 16.10).
