@@ -1,9 +1,9 @@
 -- The SQL standard's report, after the specs (`make test`): flatql's features by status,
 -- which have records, where the records and spec/standard/features.tsv disagree (also a
--- failure of spec/standard_spec.lua), and the features no record tests (whose status no
--- test can see change). STANDARD_REPORT=1 adds each feature's records marked xfail and
--- why they fail, and the untested features by id. It reads, never writes: the table is
--- changed by hand.
+-- failure of spec/standard_spec.lua), and how many features have no records for a reason
+-- their notes give (no test can see their status change). STANDARD_REPORT=1 adds each
+-- feature's records marked xfail and why they fail, and those reasons. It reads, never
+-- writes: the table is changed by hand.
 --   deps/lua/jit/bin/luajit scripts/standard_report.lua
 package.path = "lua/?.lua;lua/?/init.lua;./?.lua;" .. package.path
 local check = require("spec.standardcheck")
@@ -61,39 +61,22 @@ else
   end
 end
 
--- Features with no records (but those tested through their subfeatures).
-local parents = {}
+-- Features with no records, for the reason in their notes (without one: a disagreement).
+local exempt = {}
 for _, e in ipairs(r.list) do
-  parents[e.id:match("^(.-)%-%d+$") or ""] = true
-end
-local untested = { partial = {}, no = {} }
-for _, e in ipairs(r.list) do
-  if untested[e.status] and not r.tested[e.id] and not parents[e.id] then
-    local u = untested[e.status]
-    u[#u + 1] = e.id
+  if not r.tested[e.id] and check.no_records(e) then
+    exempt[#exempt + 1] = e
   end
 end
 say(
-  "  without records (no test sees them change): %d partial, %d no%s",
-  #untested.partial,
-  #untested.no,
+  "  without records, for the reason in their notes: %d%s",
+  #exempt,
   full and "" or " (STANDARD_REPORT=1 lists them)"
 )
 
 if full then
-  for _, s in ipairs({ "partial", "no" }) do
-    if #untested[s] > 0 then
-      say("  %s without records:", s)
-      local line = "   "
-      for _, id in ipairs(untested[s]) do
-        if #line + #id + 1 > 96 then
-          say("%s", line)
-          line = "   "
-        end
-        line = line .. " " .. id
-      end
-      say("%s", line)
-    end
+  for _, e in ipairs(exempt) do
+    say("    %s [%s] %s", e.id, e.status, check.no_records(e))
   end
   say("  records marked xfail, by feature:")
   for _, e in ipairs(r.list) do

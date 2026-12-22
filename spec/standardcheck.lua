@@ -9,7 +9,8 @@
 -- line, update the table). The table's status agrees with the marks:
 --
 --   yes            no record marked xfail (and records, or subfeatures that have them)
---   partial, no    at least one record marked xfail when it has records; the others pass
+--   partial, no    at least one record marked xfail; the others pass. Without records (its
+--                  own or its subfeatures'), its note says `no records: ` and why
 --   host, network  no records
 local flatql = require("flatql")
 local sqltest = require("spec.sqltest")
@@ -195,17 +196,32 @@ function M.table_problems(list)
   return bad
 end
 
+---Why a feature has no records: what its note says after `no records: `, or nil.
+---@param e table a feature
+---@return string?
+function M.no_records(e)
+  return e.note:match("no records: (.+)$")
+end
+
+---The ids of the features that have subfeatures.
+---@param list table[]
+---@return table<string, true>
+function M.parents(list)
+  local parents = {}
+  for _, e in ipairs(list) do
+    parents[e.id:match("^(.-)%-%d+$") or ""] = true
+  end
+  return parents
+end
+
 ---Where the table's statuses and the records' marks disagree (after every file ran): a
 ---yes feature with xfail records or no records, a partial or no one whose records have
----no xfail.
+---no xfail, or that has no records and no reason for it in its note (or has both).
 ---@param list table[]
 ---@param tested table
 ---@return string[] problems
 function M.status_problems(list, tested)
-  local bad, parents = {}, {}
-  for _, e in ipairs(list) do
-    parents[e.id:match("^(.-)%-%d+$") or ""] = true
-  end
+  local bad, parents = {}, M.parents(list)
   for _, e in ipairs(list) do
     local t = tested[e.id]
     if e.status == "yes" then
@@ -214,11 +230,21 @@ function M.status_problems(list, tested)
       elseif not t and not parents[e.id] then
         bad[#bad + 1] = e.id .. " is yes and has no records" -- through subfeatures' only
       end
-    elseif (e.status == "partial" or e.status == "no") and t and t.xfails == 0 then
-      bad[#bad + 1] = (
-        "%s is %s and none of its %d records is marked xfail: mark the"
-        .. " failing ones, or mark it yes in %s by hand"
-      ):format(e.id, e.status, t.records, M.FEATURES)
+    elseif e.status == "partial" or e.status == "no" then
+      if t and t.xfails == 0 then
+        bad[#bad + 1] = (
+          "%s is %s and none of its %d records is marked xfail: mark the"
+          .. " failing ones, or mark it yes in %s by hand"
+        ):format(e.id, e.status, t.records, M.FEATURES)
+      end
+      if t and M.no_records(e) then
+        bad[#bad + 1] = ("%s has %d records and a note with `no records:`"):format(e.id, t.records)
+      elseif not t and not parents[e.id] and not M.no_records(e) then
+        bad[#bad + 1] = (
+          "%s is %s and has no records: write some, or say why not in its note"
+          .. " (`no records: ...`)"
+        ):format(e.id, e.status)
+      end
     end
   end
   return bad

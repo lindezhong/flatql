@@ -1350,24 +1350,27 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   `skipif postgresql`, its results written by hand after a comment saying why (it takes
   `SET TRANSACTION` only within a transaction, it has no `CLOB`; these come
   from the standard's public working drafts of 2011-12, whose part and subclause the comment
-  names: `by hand: 9075-2, 7.7`). Results are written in
-  one notation for both (`spec/standardtest.lua`): values, not types, are compared (a
-  number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error record checks
-  that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none, feature E171).
+  names: `by hand: 9075-2, 7.7`; what is newer, from the publications it names). Results
+  are written in one notation for both (`spec/standardtest.lua`): values, not types, are
+  compared (a number whatever its spelling within ±2⁵³, `TRUE` as 1), and an error
+  record checks that flatql fails, PostgreSQL's SQLSTATE in the file (flatql has none,
+  feature E171).
   Each record has an expectation: it passes, or, after a comment saying what flatql
   lacks and an `xfail flatql` line, it fails. `spec/standard_spec.lua` runs each
   feature's records on a new `:memory:` database (`spec/standardcheck.lua`) and fails
   when a record does otherwise (an unmarked one failing: a regression, even in a
   `partial` feature; a marked one passing: done, remove the mark) and when the table
   disagrees with the marks: a `yes` feature has no `xfail` record and has records
-  (through its subfeatures' if it has any); a `partial` or `no` one with records has an
-  `xfail` one; `host` and `network` ones have none; a feature is `yes` exactly when all
-  its subfeatures are. Nothing changes the table but a hand: the tests only report.
+  (through its subfeatures' if it has any); a `partial` or `no` one has an
+  `xfail` one, or no records and a note that ends with `no records: ` and the reason
+  (nothing SQL can show without what the implementation defines); `host` and `network`
+  ones have none; a feature is `yes` exactly when all its subfeatures are. Nothing
+  changes the table but a hand: the tests only report.
   `lua/flatql/sqlfeatures.lua` is the table for `INFORMATION_SCHEMA.SQL_FEATURES`: after
   changing the table run `scripts/sqlfeatures.lua`, or standard_spec fails.
   After the specs `make test` prints a report (`scripts/standard_report.lua`): the
-  features by status, the disagreements, and those without records, whose change no
-  test can see (`STANDARD_REPORT=1`: by id, with each `xfail` record and why it fails).
+  features by status, the disagreements, and how many have no records for a reason
+  (`STANDARD_REPORT=1`: these reasons, and each `xfail` record and why it fails).
 - Examples: `spec/examples_spec.lua` runs every `example/**/*.sql` and compares each
   statement's result with the comments under it (`spec/exampletest.lua`), then checks
   that no file under `example/` changed; `UPDATE_GOLDEN=1` writes the comments.

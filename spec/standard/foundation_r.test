@@ -1,0 +1,164 @@
+# Foundation's features R: row pattern recognition.
+
+feature R010
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+create table ticker (symbol varchar(5), tradeday date, price integer)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into ticker values ('XYZ', date '2009-06-08', 50), ('XYZ', date '2009-06-09', 60), ('XYZ', date '2009-06-10', 49), ('XYZ', date '2009-06-11', 40), ('XYZ', date '2009-06-12', 35), ('XYZ', date '2009-06-13', 45), ('XYZ', date '2009-06-14', 45), ('ABC', date '2009-06-08', 7), ('ABC', date '2009-06-09', 8)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select m.symbol, m.matchno, m.startp, m.bottomp, m.endp, m.avgp from ticker match_recognize (partition by symbol order by tradeday measures match_number() as matchno, a.price as startp, last(b.price) as bottomp, last(c.price) as endp, cast(avg(u.price) as numeric(5,1)) as avgp one row per match after match skip past last row pattern (a b+ c+) subset u = (a, b, c) define b as b.price < prev(b.price), c as c.price > prev(c.price)) as m
+----
+'XYZ',1,60,35,45,45.8
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select tradeday, price, cl, r, f from ticker match_recognize (partition by symbol order by tradeday measures classifier() as cl, running count(*) as r, final count(*) as f all rows per match after match skip past last row pattern (a b+ c+) define b as b.price < prev(b.price), c as c.price > prev(c.price)) as m order by tradeday
+----
+2009-06-09,60,'A',1,5
+2009-06-10,49,'B',2,5
+2009-06-11,40,'B',3,5
+2009-06-12,35,'B',4,5
+2009-06-13,45,'C',5,5
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select a, b from ticker match_recognize (partition by symbol order by tradeday measures a.price as a, b.price as b one row per match after match skip past last row pattern (a b) define b as b.price < prev(b.price)) as m order by a
+----
+40,35
+60,49
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select a, b from ticker match_recognize (partition by symbol order by tradeday measures a.price as a, b.price as b one row per match after match skip to next row pattern (a b) define b as b.price < prev(b.price)) as m order by a
+----
+40,35
+49,40
+60,49
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select a, b from ticker match_recognize (partition by symbol order by tradeday measures a.price as a, last(b.price) as b one row per match after match skip past last row pattern (a b+?) define b as b.price < prev(b.price)) as m order by a
+----
+40,35
+60,49
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select n from ticker match_recognize (partition by symbol order by tradeday measures count(*) as n one row per match after match skip past last row pattern (a (b | c){3}) define b as b.price < prev(b.price), c as c.price > prev(c.price)) as m
+----
+4
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select tradeday from ticker match_recognize (partition by symbol order by tradeday measures match_number() as n all rows per match after match skip past last row pattern (a {- b+ -} c+) define b as b.price < prev(b.price), c as c.price > prev(c.price)) as m order by tradeday
+----
+2009-06-09
+2009-06-13
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select count(*), count(n) from ticker match_recognize (partition by symbol order by tradeday measures match_number() as n all rows per match with unmatched rows after match skip past last row pattern (a b+ c+) define b as b.price < prev(b.price), c as c.price > prev(c.price)) as m
+----
+9,5
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement error
+select n from ticker match_recognize (partition by symbol order by tradeday measures count(*) as n one row per match after match skip past last row pattern (a b) define z as z.price > 0) as m
+----
+
+feature R020
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+create table ticker (symbol varchar(5), tradeday date, price integer)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into ticker values ('XYZ', date '2009-06-08', 50), ('XYZ', date '2009-06-09', 60), ('XYZ', date '2009-06-10', 49), ('XYZ', date '2009-06-11', 40), ('XYZ', date '2009-06-12', 35), ('XYZ', date '2009-06-13', 45), ('XYZ', date '2009-06-14', 45), ('ABC', date '2009-06-08', 7), ('ABC', date '2009-06-09', 8)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select tradeday, low over w, count(*) over w, first_value(price) over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between current row and unbounded following after match skip past last row pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
+----
+2009-06-08,NULL,0,NULL
+2009-06-09,35,4,60
+2009-06-10,NULL,0,NULL
+2009-06-11,NULL,0,NULL
+2009-06-12,NULL,0,NULL
+2009-06-13,NULL,0,NULL
+2009-06-14,NULL,0,NULL
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select tradeday, low over w, count(*) over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between current row and unbounded following after match skip to next row initial pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
+----
+2009-06-08,NULL,0
+2009-06-09,35,4
+2009-06-10,35,3
+2009-06-11,35,2
+2009-06-12,NULL,0
+2009-06-13,NULL,0
+2009-06-14,NULL,0
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement error
+select tradeday, low over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between unbounded preceding and unbounded following after match skip past last row pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
+----
+
+feature R030
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+create table ticker (symbol varchar(5), tradeday date, price integer)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into ticker values ('XYZ', date '2009-06-08', 50), ('XYZ', date '2009-06-09', 60), ('XYZ', date '2009-06-10', 49), ('XYZ', date '2009-06-11', 40), ('XYZ', date '2009-06-12', 35), ('XYZ', date '2009-06-13', 45), ('XYZ', date '2009-06-14', 45), ('ABC', date '2009-06-08', 7), ('ABC', date '2009-06-09', 8)
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select n, d, s from ticker match_recognize (partition by symbol order by tradeday measures count(*) as n, count(distinct x.price) as d, sum(x.price) filter (where x.price > 45) as s one row per match after match skip past last row pattern (x{7}) define x as x.price > 0) as m
+----
+7,6,159
+
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+skipif postgresql
+xfail flatql
+query
+select a, v from ticker match_recognize (partition by symbol order by tradeday measures a.price as a, var_pop(u.price) as v one row per match after match skip past last row pattern (a b) subset u = (a, b) define b as b.price < prev(b.price)) as m order by a
+----
+40,6.25
+60,30.25
