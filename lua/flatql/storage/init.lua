@@ -647,7 +647,11 @@ function M.write_missing(store, cid)
     if rec and rec.by_name and not rec.by_name[name] then
       local orig = store.orig[rec]
       -- Unlike the value, so that sync writes it.
-      orig[cid] = row[cid] == NULL and false or NULL
+      if row[cid] == NULL then
+        orig[cid] = false
+      else
+        orig[cid] = NULL
+      end
     end
   end
 end

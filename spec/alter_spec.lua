@@ -203,6 +203,17 @@ for _, backend in ipairs(backends) do
       local other = assert(flatql.open(dir, opts))
       assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM j"))
       assert.are.same({ "1|old", "2|x" }, all(other, "SELECT * FROM y"))
+      -- A NULL too: a column added without a DEFAULT, given one.
+      assert(db:exec("CREATE TABLE n (id INTEGER); INSERT INTO n VALUES (1)"))
+      assert(db:exec("CREATE TABLE m (id INTEGER) USING yaml; INSERT INTO m VALUES (1)"))
+      for _, t in ipairs({ "n", "m" }) do
+        assert(db:exec("ALTER TABLE " .. t .. " ADD COLUMN e INTEGER"))
+        assert(db:exec("ALTER TABLE " .. t .. " ALTER COLUMN e SET DEFAULT 7"))
+      end
+      assert.are.equal('[\n  {"id": 1, "e": null}\n]\n', read(p("n.json")))
+      other = assert(flatql.open(dir, opts))
+      assert.are.same({ "1|NULL" }, all(other, "SELECT * FROM n"))
+      assert.are.same({ "1|NULL" }, all(other, "SELECT * FROM m"))
       assert(db:exec("ALTER TABLE j ALTER COLUMN id TYPE REAL USING id * 1.5"))
       assert.are.equal(
         '[\n  {"id": 1.5, "s": "old"},\n  {"id": 3.0, "s": "x"}\n]\n',
