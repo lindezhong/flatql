@@ -4993,7 +4993,11 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "get_diagnostics" then
     E.raise("ERROR", "GET DIAGNOSTICS can only be used in a procedure's body")
   elseif k == "drop_routine" then
-    return { changes = require("flatql.routine").drop(session, s) }
+    return {
+      changes = require("flatql.routine").drop(session, s, function(st)
+        dispatch(session, st, param, nil, autocommit)
+      end),
+    }
   elseif k == "call" then
     local null = function()
       return T.NULL

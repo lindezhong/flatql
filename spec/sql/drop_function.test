@@ -1,0 +1,315 @@
+# DROP FUNCTION and what calls it: RESTRICT refuses, CASCADE drops it (9075-2 11.62)
+onlyif flatql
+statement ok
+create function f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create table t (a integer check (f(a) > 0))
+
+onlyif flatql
+statement error
+drop function f
+----
+cannot drop function f because other objects depend on it
+
+onlyif flatql
+statement error
+insert into t values (-5)
+----
+CHECK constraint failed: f(a) > 0
+
+onlyif flatql
+statement ok
+drop function f cascade
+
+onlyif flatql
+statement ok
+insert into t values (-5)
+
+onlyif flatql
+query
+select * from t
+----
+-5
+
+onlyif flatql
+statement ok
+create function f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create table u (a integer, g integer generated always as (f(a)) stored, d integer default (f(1)))
+
+onlyif flatql
+statement ok
+create index ui on u (f(a))
+
+onlyif flatql
+statement ok
+create index uw on u (a) where f(a) > 1
+
+onlyif flatql
+statement ok
+insert into u (a) values (1)
+
+onlyif flatql
+statement error
+drop function f restrict
+----
+cannot drop function f because other objects depend on it
+
+onlyif flatql
+statement ok
+drop index ui
+
+onlyif flatql
+statement ok
+drop index uw
+
+onlyif flatql
+statement ok
+drop function f cascade
+
+onlyif flatql
+query
+select * from u
+----
+1,2
+
+onlyif flatql
+statement ok
+insert into u (a) values (2)
+
+onlyif flatql
+query
+select name from flatql.columns where tbl_name = 'u'
+----
+'a'
+'d'
+
+onlyif flatql
+query
+select * from u
+----
+1,2
+2,NULL
+
+# other routines (a parameter's DEFAULT too), triggers, views, domains, assertions
+onlyif flatql
+statement ok
+create function f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create function g (x integer default f(3)) returns integer return x
+
+onlyif flatql
+statement error
+drop function f
+----
+cannot drop function f because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function f, g
+
+onlyif flatql
+statement ok
+create function f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create function g (x integer) returns integer deterministic return f(x)
+
+onlyif flatql
+statement ok
+create view v as select g(a) as b from t
+
+onlyif flatql
+statement ok
+create view w as select b from v
+
+onlyif flatql
+statement ok
+create procedure p () insert into t values (f(1))
+
+onlyif flatql
+statement ok
+create procedure q () call p()
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t when f(new.a) > 100 begin delete from t; end
+
+onlyif flatql
+statement ok
+create domain dm as integer check (f(value) > 0)
+
+onlyif flatql
+statement ok
+create domain dd as integer default (f(1))
+
+onlyif flatql
+statement ok
+create assertion a1 check (f(1) = 2)
+
+onlyif flatql
+statement ok
+create function tf (n integer) returns table (m integer) return table (select f(n))
+
+onlyif flatql
+statement ok
+create view x as select m from tf(1)
+
+onlyif flatql
+statement error
+drop function f
+----
+cannot drop function f because other objects depend on it
+
+onlyif flatql
+statement error
+drop procedure p
+----
+cannot drop procedure p because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function f cascade
+
+onlyif flatql
+query
+select type, name from flatql.tables where name in ('v', 'w', 'x', 'tr')
+----
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+
+onlyif flatql
+statement ok
+create table z (a dm)
+
+onlyif flatql
+statement ok
+insert into z values (-5)
+
+onlyif flatql
+statement ok
+drop table z
+
+onlyif flatql
+statement ok
+drop domain dm
+
+onlyif flatql
+statement ok
+drop domain dd
+
+onlyif flatql
+statement error
+drop assertion a1
+----
+assertion "a1" does not exist
+
+# a function that calls itself, two that call each other
+onlyif flatql
+statement ok
+create function r (n integer) returns integer return case when n < 1 then 0 else r(n - 1) end
+
+onlyif flatql
+statement ok
+drop function r
+
+onlyif flatql
+statement ok
+create function r1 (n integer) returns integer return n
+
+onlyif flatql
+statement ok
+create function r2 (n integer) returns integer return r1(n)
+
+onlyif flatql
+statement ok
+create or replace function r1 (n integer) returns integer return case when n < 1 then 0 else r2(n - 1) end
+
+onlyif flatql
+statement error
+drop function r1
+----
+cannot drop function r1 because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function r1, r2
+
+onlyif flatql
+statement ok
+create function r1 (n integer) returns integer return n
+
+onlyif flatql
+statement ok
+create function r2 (n integer) returns integer return r1(n)
+
+onlyif flatql
+statement ok
+create or replace function r1 (n integer) returns integer return case when n < 1 then 0 else r2(n - 1) end
+
+onlyif flatql
+statement ok
+drop function r1 cascade
+
+onlyif flatql
+statement error
+drop function r2
+----
+function r2 does not exist
+
+# a word of its name is no call; another database's function of the name neither
+onlyif flatql
+statement ok
+create function f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create table n (f integer default 5, check (f > 0))
+
+onlyif flatql
+statement ok
+create database b
+
+onlyif flatql
+statement ok
+create function b.f (x integer) returns integer deterministic return x + 2
+
+onlyif flatql
+statement ok
+create table b.t (a integer default (f(1)))
+
+onlyif flatql
+statement ok
+drop function f
+
+onlyif flatql
+statement error
+drop function b.f
+----
+cannot drop function f because other objects depend on it
+
+onlyif flatql
+statement ok
+drop database b
+
+onlyif flatql
+statement ok
+drop table n
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement ok
+drop table u

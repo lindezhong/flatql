@@ -205,6 +205,10 @@ select a, twice(id) from base where id = 5
 
 onlyif flatql
 statement ok
+drop procedure more
+
+onlyif flatql
+statement ok
 create procedure less () begin atomic drop trigger tr; drop procedure add_base; drop function twice; drop assertion few; drop domain pos; drop sequence sq; truncate copied; end
 
 onlyif flatql
@@ -320,7 +324,7 @@ drop function si, sd, sn
 
 onlyif flatql
 statement ok
-drop procedure build, wreck, half, copy_from, late, bad, more, less, again, note
+drop procedure build, wreck, half, copy_from, late, bad, less, again, note
 
 onlyif flatql
 statement ok

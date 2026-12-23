@@ -53,6 +53,7 @@ build = {
     ["flatql.assertion"] = "lua/flatql/assertion.lua",
     ["flatql.backup"] = "lua/flatql/backup.lua",
     ["flatql.bigint"] = "lua/flatql/bigint.lua",
+    ["flatql.callers"] = "lua/flatql/callers.lua",
     ["flatql.catalog"] = "lua/flatql/catalog.lua",
     ["flatql.cli"] = "lua/flatql/cli.lua",
     ["flatql.cli.modes.csv"] = "lua/flatql/cli/modes/csv.lua",

@@ -298,48 +298,73 @@ function M.create(session, s, schema)
   return 0
 end
 
----DROP FUNCTION (parser drop_routine): RESTRICT unless CASCADE while a view calls it.
+-- The routine a DROP names: M.find's, or nil.
+local function dropped(session, s, x)
+  local dbs = session.dbs
+  local found
+  if x.schema then
+    local schema = dbs:need_database(x.schema)
+    local d, sc = dbs:unit_of(schema)
+    local row = row_in(d, sc, x.name)
+    found = row and { schema = schema, d = d, sc = sc, row = row }
+  else
+    found = M.find(session, x.name)
+  end
+  if not found then
+    if not s.if_exists then
+      E.raise("ERROR", "%s %s does not exist", s.routine, x.name)
+    end
+    local declare = require("flatql.declare")
+    declare.notify(session, "notice", "%s %s() does not exist, skipping", s.routine, x.name)
+    return nil
+  elseif found.row[3] ~= s.routine then
+    E.raise("ERROR", "%s is not a %s", x.name, s.routine)
+  elseif dbs:readonly_schema(found.schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  return found
+end
+
+---DROP FUNCTION (parser drop_routine): RESTRICT while something calls it (callers.lua) that
+---is not dropped with it; CASCADE drops that too, by run(statement) (the executor's).
 ---@param session table
 ---@param s table
-function M.drop(session, s)
-  local dbs = session.dbs
-  local declare = require("flatql.declare")
+---@param run fun(s: table)
+function M.drop(session, s, run)
+  local callers = require("flatql.callers")
+  local outer = session.dropping
+  local dropping = setmetatable({}, { __index = outer })
+  local list = {}
   for _, x in ipairs(s.names) do
-    local schema = x.schema and dbs:need_database(x.schema) or nil
-    local found
-    if schema then
-      local d, sc = dbs:unit_of(schema)
-      local row = row_in(d, sc, x.name)
-      found = row and { schema = schema, d = d, sc = sc, row = row }
-    else
-      found = M.find(session, x.name)
+    local found = dropped(session, s, x)
+    if found and not dropping[found.row] then
+      dropping[found.row] = true
+      list[#list + 1] = found
     end
-    if not found then
-      if not s.if_exists then
-        E.raise("ERROR", "%s %s does not exist", s.routine, x.name)
-      end
-      declare.notify(session, "notice", "%s %s() does not exist, skipping", s.routine, x.name)
-    else
+  end
+  session.dropping = dropping
+  local ok, err = pcall(function()
+    for _, found in ipairs(list) do
       local row = found.row
-      if row[3] ~= s.routine then
-        E.raise("ERROR", "%s is not a %s", x.name, s.routine)
-      elseif dbs:readonly_schema(found.schema) then
-        E.raise("READONLY", "attempt to write a readonly database")
+      local deps = callers.of(session, row)
+      if #deps > 0 and not s.cascade then
+        E.raise("ERROR", "cannot drop %s %s because other objects depend on it", s.routine, row[2])
+      elseif #deps > 0 then
+        local what = #deps == 1 and deps[1].label or #deps .. " other objects"
+        require("flatql.declare").notify(session, "notice", "drop cascades to %s", what)
+        callers.drop(session, row, run)
       end
-      local alter = require("flatql.alter")
-      local views = alter.views_planning(session, found.d, found.sc)
       session.journal:push(found.d.catalog:edit({ "routines" }, function(_, r)
         if r == row then
           return false
         end
         return nil
       end))
-      local failing = alter.views_failing(session, views)
-      if #failing > 0 and not s.cascade then
-        E.raise("ERROR", "cannot drop %s %s because other objects depend on it", s.routine, x.name)
-      end
-      require("flatql.executor").drop_dependents(session, found.schema, failing, {})
     end
+  end)
+  session.dropping = outer
+  if not ok then
+    error(err, 0)
   end
   return 0
 end

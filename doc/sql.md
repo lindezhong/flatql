@@ -2338,9 +2338,12 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 - **What a body names** without a database, tables and functions, is its own database's,
   whichever is current: after `CREATE FUNCTION db.f`, `f` reads `db`'s tables, as a view
   does. A table of temp is `temp.t`. A routine of temp reads the current database's.
-- **DROP FUNCTION** is `RESTRICT` while a view calls it, unless `CASCADE` drops the
-  views (`cannot drop function f because other objects depend on it`). The types after
-  the name are taken and not needed.
+- **DROP FUNCTION** and `DROP PROCEDURE` are `RESTRICT` while something calls the routine and is
+  not dropped with it (`cannot drop function f because other objects depend on it`): a view, a
+  trigger, another routine's body or a parameter's `DEFAULT`, a table's `CHECK`, `DEFAULT`,
+  generated column or index, a domain, an assertion. `CASCADE` drops those, of a table the
+  constraint, the `DEFAULT`, the column or the index. The types after the name are taken and not
+  needed.
 - Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. `ALTER TABLE ...
   RENAME` rewrites it where it names the table or column. `DROP TABLE` and `DROP COLUMN` do
   not ask it: the function then fails when called.

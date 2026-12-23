@@ -250,12 +250,14 @@ select sql from flatql.tables where name = 'm'
 'CREATE TRIGGER m after insert on t for each row begin atomic call note(''call '' || new.ident); with q as (select new.v as x) insert into journal(message) select ''with '' || x from q; merge into journal using (values (new.ident)) s(k) on false when not matched then insert (message) values (''merge '' || k); insert into journal default values; select new.ident; end'
 
 onlyif flatql
-statement ok
+statement error
 drop procedure note
+----
+cannot drop procedure note because other objects depend on it
 
 onlyif flatql
 statement ok
-create procedure note(m text) begin atomic insert into journal(message) values (m); end
+create or replace procedure note(m text) begin atomic insert into journal(message) values (m); end
 
 onlyif flatql
 statement ok

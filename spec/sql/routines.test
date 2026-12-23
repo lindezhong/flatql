@@ -590,7 +590,7 @@ no function body specified
 
 onlyif flatql
 statement ok
-drop procedure add1; drop procedure del1; drop procedure up1; drop procedure merge1; drop procedure sum1; drop procedure call1; drop procedure ret1; drop table uno
+drop procedure call1; drop procedure add1; drop procedure del1; drop procedure up1; drop procedure merge1; drop procedure sum1; drop procedure ret1; drop table uno
 
 onlyif flatql
 statement error
@@ -605,14 +605,20 @@ drop function put
 put is not a function
 
 onlyif flatql
-statement ok
+statement error
 drop procedure put
+----
+cannot drop procedure put because other objects depend on it
+
+onlyif flatql
+statement ok
+drop procedure put cascade
 
 onlyif flatql
 statement error
 call bump(1)
 ----
-procedure put does not exist
+procedure bump does not exist
 
 onlyif flatql
 statement ok
