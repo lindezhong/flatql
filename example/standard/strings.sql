@@ -66,3 +66,9 @@ FROM (VALUES ('12km in 58m'), ('5km')) AS v (t);
 -- numbers | second | km | t
 -- 2       | 9      | 12 | 12 km in 58 m
 -- 1       | 0      | 5  | 5 km
+
+-- A long string in parts, one to a line.
+SELECT 'Every runner starts '
+       'at the bridge.' AS notice;
+-- notice
+-- Every runner starts at the bridge.

@@ -1422,13 +1422,25 @@ select 'abc'
 ----
 'abc'
 
-# 'abc' 'def' is a value and its alias (SQLite's, on purpose)
-xfail flatql
 query
 select 'abc'
   'def' = 'abcdef'
 ----
 TRUE
+
+# a comment may be in the separator, which has a line break
+query
+select 'abc' -- comment
+  'def'
+  'ghi'
+----
+'abcdefghi'
+
+query
+select 'it''s'
+'''' , 'x'
+----
+'it''s''','x'
 
 feature F281
 query

@@ -230,7 +230,7 @@ F261-03	NULLIF	yes
 F261-04	COALESCE	yes	
 F262	Extended CASE expression	yes	
 F263	Comma-separated predicates in simple CASE expression	yes	
-F271	Compound character literals	no	kept as SQLite reads it, on purpose: 'abc' 'def' is a value and its alias
+F271	Compound character literals	yes	'abc' 'def' on one line is a value and its alias, as SQLite reads it
 F281	LIKE enhancements	yes	
 F291	UNIQUE predicate	yes	
 F292	UNIQUE null treatment	yes	
@@ -410,8 +410,8 @@ S404	TRIM_ARRAY	no	no arrays or multisets
 T011	Timestamp in Information Schema	no	CREATED and LAST_ALTERED are NULL: not recorded
 T021	BINARY and VARBINARY data types	no	BINARY and VARBINARY have NUMERIC affinity: a BINARY(2) column refuses a binary string
 T022	Advanced support for BINARY and VARBINARY data types	no	no BINARY or VARBINARY (see T021)
-T023	Compound binary literals	no	no compound binary literals
-T024	Spaces in binary literals	no	no spaces in binary literals
+T023	Compound binary literals	yes	
+T024	Spaces in binary literals	yes	
 T031	BOOLEAN data type	yes	
 T039	CLOB locator: non-holdable	host	locators
 T040	Concatenation of CLOBs	yes	

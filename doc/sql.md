@@ -1324,6 +1324,11 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   the standard's, as in PostgreSQL; SQLite has none of them, and ends a comment at its
   first `*/`. In `U&'d\0061t'` a `\` and 4 hex digits, or `\+` and 6, is that character
   (`\\` a `\`); `UESCAPE '!'` after it makes `!` the escape.
+- A string may be written in parts, each on a line of its own, comments between them allowed
+  (the standard's, PostgreSQL's): `'abc'`, a line break and `'def'` are `'abcdef'`, and
+  `x'0a'` and `'0b'` so are `x'0a0b'`. On one line, `SELECT 'a' 'b'` names the column `b`, as
+  SQLite reads it on any lines, and `x'0a' '0b'` is a syntax error. `x'0a 0b'` may have
+  spaces (the standard's).
 - `NULL` is unknown: comparisons with it are `NULL`, `AND` / `OR` are three-valued, `IS`
   compares `NULL` as a value.
 - A simple `CASE`'s `WHEN` takes a list, each an expression (`x = it`) or a predicate's
@@ -2665,6 +2670,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   makes numbers and booleans JSON scalars.
 - **`upper()` and `lower()`** map every letter Unicode does (`upper('é')` is `É`), the
   standard's; `NOCASE` and names still know the case of ASCII letters only.
+- **Strings on lines of their own**, `'abc'` and below it `'def'`, are one string, as in the
+  standard; in SQLite the second is an alias ([literals](#expressions)).
 - **`LIKE`** is case-sensitive, as in the standard: `'ABC' LIKE 'abc'` is 0, whatever the
   collation. For SQLite's, which ignores the case of ASCII letters, write `lower(x) LIKE
   'abc%'`; views, triggers and `CHECK`s made before mean the new `LIKE` too.

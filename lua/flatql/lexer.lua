@@ -241,6 +241,61 @@ function M.tokenize(sql, file)
     end
   end
 
+  -- The end of the bracketed comment at p, nested ones in it (the standard's T351;
+  -- PostgreSQL's scan.l; SQLite's ends at the first */); an unterminated one runs to the
+  -- end (tokenize.c).
+  local function comment_end(p)
+    local depth, j = 1, p + 2
+    while true do
+      local o = find(sql, "/*", j, true)
+      local e = find(sql, "*/", j, true)
+      if not e then
+        return n
+      elseif o and o < e then
+        depth, j = depth + 1, o + 2
+      else
+        depth, j = depth - 1, e + 2
+        if depth == 0 then
+          return e + 1
+        end
+      end
+    end
+  end
+
+  -- What follows a literal that ends at p, past spaces and comments: the position of a '
+  -- (nil for anything else) and whether a line ends before it, which makes the '...' there
+  -- the literal's next part (the standard's F271, T023: 9075-2 5.3, its <separator>).
+  local function next_part(p)
+    local j = p + 1
+    while true do
+      local e = find(sql, "[^ \t\n\f\r\v]", j)
+      if e and sub(sql, e, e + 1) == "--" then
+        j = find(sql, "\n", e, true) or n + 1
+      elseif e and sub(sql, e, e + 1) == "/*" then
+        j = comment_end(e) + 1
+      else
+        if not e or sub(sql, e, e) ~= "'" then
+          return nil, false
+        end
+        return e, find(sub(sql, p + 1, e - 1), "\n", 1, true) ~= nil
+      end
+    end
+  end
+
+  -- The text of the string whose first part's quote is at q0, all its parts, and its end.
+  local function string_parts(q0)
+    local text, stop = quoted("'", q0)
+    while true do
+      local q, joined = next_part(stop)
+      if not q or not joined then
+        return text, stop
+      end
+      local more
+      more, stop = quoted("'", q)
+      text = text .. more
+    end
+  end
+
   while i <= n do
     local c = sub(sql, i, i)
     local start = i
@@ -251,31 +306,14 @@ function M.tokenize(sql, file)
     elseif c == "-" and sub(sql, i + 1, i + 1) == "-" then
       stop = (find(sql, "\n", i, true) or (n + 1)) - 1
     elseif c == "/" and sub(sql, i + 1, i + 1) == "*" then
-      -- A bracketed comment, nested ones in it (the standard's T351; PostgreSQL's scan.l;
-      -- SQLite's ends at the first */); an unterminated one runs to the end (tokenize.c).
-      local depth, j = 1, i + 2
-      stop = n
-      while true do
-        local o = find(sql, "/*", j, true)
-        local e = find(sql, "*/", j, true)
-        if not e then
-          break
-        elseif o and o < e then
-          depth, j = depth + 1, o + 2
-        else
-          depth, j = depth - 1, e + 2
-          if depth == 0 then
-            stop = e + 1
-            break
-          end
-        end
-      end
+      stop = comment_end(i)
     elseif c == "'" or c == '"' or c == "`" then
       local text
-      text, stop = quoted(c, i)
       if c == "'" then
+        text, stop = string_parts(i)
         push("string", text, start, stop)
       else
+        text, stop = quoted(c, i)
         push("id", text, start, stop, c)
       end
     elseif (c == "u" or c == "U") and find(sql, "^&['\"]", i + 1) then
@@ -284,7 +322,11 @@ function M.tokenize(sql, file)
       -- cc is c.
       local q = sub(sql, i + 2, i + 2)
       local text
-      text, stop = quoted(q, i + 2)
+      if q == "'" then
+        text, stop = string_parts(i + 2)
+      else
+        text, stop = quoted(q, i + 2)
+      end
       local esc = "\\"
       local _, ue, ec = find(sql, "^%s+[uU][eE][sS][cC][aA][pP][eE]%s*'([^'])'", stop + 1)
       if ue then
@@ -304,7 +346,7 @@ function M.tokenize(sql, file)
     elseif (c == "n" or c == "N") and sub(sql, i + 1, i + 1) == "'" then
       -- N'...': a national character string (the standard's F421), a string.
       local text
-      text, stop = quoted("'", i + 1)
+      text, stop = string_parts(i + 1)
       push("string", text, start, stop)
     elseif c == "[" then
       local q = find(sql, "]", i + 1, true)
@@ -314,17 +356,28 @@ function M.tokenize(sql, file)
       push("id", sub(sql, i + 1, q - 1), start, q, "[")
       stop = q
     elseif (c == "x" or c == "X") and sub(sql, i + 1, i + 1) == "'" then
-      local q = find(sql, "'", i + 2, true)
-      local hex = q and sub(sql, i + 2, q - 1)
-      if not hex or find(hex, "%X") or #hex % 2 == 1 then
-        fail(start, "unrecognized token: %s", sub(sql, start, (q or n)))
+      -- Spaces may be between the digits (T024).
+      local parts, open = {}, i + 1 ---@type string[], integer?
+      while open do
+        local q = find(sql, "'", open + 1, true)
+        local hex = q and sub(sql, open + 1, q - 1):gsub(" ", "")
+        if not hex or find(hex, "%X") or #hex % 2 == 1 then
+          fail(start, "unrecognized token: %s", sub(sql, start, (q or n)))
+        end
+        ---@cast q integer
+        ---@cast hex string
+        parts[#parts + 1] = hex:gsub("%x%x", function(h)
+          return char(tonumber(h, 16))
+        end)
+        stop = q
+        local joined
+        open, joined = next_part(q)
+        if open and not joined then -- (no alias either, as 'b' is in SELECT 'a' 'b')
+          local _, e = quoted("'", open)
+          fail(open, 'near "%s": syntax error', sub(sql, open, e))
+        end
       end
-      ---@cast q integer
-      ---@cast hex string
-      push("blob", (hex:gsub("%x%x", function(h)
-        return char(tonumber(h, 16))
-      end)), start, q)
-      stop = q
+      push("blob", table.concat(parts), start, stop)
     elseif find(c, "%d") or (c == "." and find(sub(sql, i + 1, i + 1), "%d")) then
       local t = "integer"
       local j = i

@@ -912,3 +912,44 @@ statement error
 select 'a' similar to 'a#"b#"c#"d' escape '#'
 ----
 SQL regular expression may not contain more than two escape-double-quote separators
+
+# Literals in parts, a line break between them (F271, T023); on one line the second string is
+# an alias, as in SQLite, and an error after a binary string
+onlyif flatql
+query
+select 'a' 'b', 'a' /* one line */ 'b', 'c'
+'d' 'e'
+----
+'a','a','cd'
+
+onlyif flatql
+statement error
+select x'0a' '0b'
+----
+near "'0b'": syntax error
+
+onlyif flatql
+statement error
+select x'0a' /* one line */ '0b'
+----
+near "'0b'": syntax error
+
+onlyif flatql
+query
+select x' 0 a 0b ', x'  ', U&'\0061'
+'\0062', N'a'
+'b', x'0a' alias
+----
+x'0a0b',x'','ab','ab',x'0a'
+
+onlyif flatql
+statement error
+select x'0a 0'
+----
+unrecognized token: x'0a 0'
+
+onlyif flatql
+statement error
+select x'0a' 'zz
+----
+unrecognized token: 'zz

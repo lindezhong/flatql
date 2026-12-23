@@ -117,18 +117,16 @@ select b like x'000a25', b like x'0a25' from t
 TRUE,FALSE
 
 feature T023
-# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
 skipif postgresql
-xfail flatql
 query
 select x'0a'
 '0b' = x'0a0b'
 ----
 TRUE
 
-# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
 skipif postgresql
-xfail flatql
 query
 select x'0a'
 '0b'
@@ -136,25 +134,38 @@ select x'0a'
 ----
 x'0a0b0c'
 
-# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no compound binary literals
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
 skipif postgresql
-xfail flatql
 statement error
 select x'0a' '0b'
 ----
 
-feature T024
-# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no spaces in binary literals
+# by hand: 9075-2, 5.2, 5.3: the separator may hold comments; T024 in each part
 skipif postgresql
-xfail flatql
+query
+select x'0a' -- comment
+  '' /* another */
+  '0 b'
+----
+x'0a0b'
+
+# by hand: 9075-2, 5.3: each part has pairs of digits
+skipif postgresql
+statement error
+select x'0a'
+'0'
+----
+
+feature T024
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
+skipif postgresql
 query
 select x'0a 0b'
 ----
 x'0a0b'
 
-# by hand: 9075-2, 5.3; PostgreSQL reads a bit string; no spaces in binary literals
+# by hand: 9075-2, 5.3; PostgreSQL reads a bit string
 skipif postgresql
-xfail flatql
 query
 select x' 0 a 0b '
 ----
