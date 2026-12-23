@@ -10,6 +10,7 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local cursor = require("flatql.cursor")
 local diagnostics = require("flatql.diagnostics")
+local overload = require("flatql.overload")
 local sqlpath = require("flatql.sqlpath")
 
 local NULL = T.NULL
@@ -47,40 +48,147 @@ end
 
 M.definition = definition
 
-local function row_in(d, sc, name)
-  if not d.catalog then
-    return nil
+-- The routines of a name in a database: each { schema, d, sc, row }.
+local function all_in(session, at, name)
+  local ok, d, sc = pcall(session.dbs.unit_of, session.dbs, at)
+  local out = {}
+  if not ok or not d.catalog then
+    return out
   end
   local ln = lower(name)
   for _, row in ipairs(d.catalog.rows.routines) do
     if row[1] == sc and lower(tostring(row[2])) == ln then
-      return row
+      out[#out + 1] = { schema = at, d = d, sc = sc, row = row }
     end
   end
-  return nil
+  return out
 end
 
----A routine by name: in a database (schema), or along a path (sqlpath.lua): the one of the
----names a database's objects keep (home: a view's, a routine's), else the session's.
----{ schema, d, sc, row }, or nil.
+-- The databases a name is looked up in: one (schema), or a path (sqlpath.lua): the one of
+-- the names a database's objects keep (home: a view's, a routine's), else the session's.
+local function path_of(session, home, schema)
+  local dbs = session.dbs
+  return schema and { dbs:database(schema) or schema }
+    or home and sqlpath.of(dbs, home)
+    or sqlpath.current(session)
+end
+
+---The first routine of a name: in a database (schema), or along a path (path_of), of any
+---parameters. { schema, d, sc, row }, or nil.
 ---@param session table
 ---@param name string
 ---@param home string?
 ---@param schema string?
 ---@return table?
 function M.find(session, name, home, schema)
-  local dbs = session.dbs
-  local path = schema and { dbs:database(schema) or schema }
-    or home and sqlpath.of(dbs, home)
-    or sqlpath.current(session)
-  for _, at in ipairs(path) do
-    local ok, d, sc = pcall(dbs.unit_of, dbs, at)
-    local row = ok and row_in(d, sc, name)
-    if row then
-      return { schema = at, d = d, sc = sc, row = row }
+  for _, at in ipairs(path_of(session, home, schema)) do
+    local r = all_in(session, at, name)[1]
+    if r then
+      return r
     end
   end
   return nil
+end
+
+local signatures = setmetatable({}, { __mode = "k" })
+-- A routine's parameters' types (overload.lua signature).
+local function signature(session, r)
+  local sig = signatures[r.row]
+  if not sig then
+    sig = overload.signature(session, r, definition(r.row, r.schema).params)
+    signatures[r.row] = sig
+  end
+  return sig
+end
+
+---The routines a call may be of (9075-2 10.4 SR 9, 10): those of its name along the path that
+---its arguments fit in number, each { r, params, types, at }; one whose types an earlier
+---one has is hidden by it. Second, all of its name and kind.
+---@param session table
+---@param e table { name, schema?, args, arg_names? }
+---@param home string?
+---@param kind string function or procedure
+---@return table[] fitting
+---@return table[] all
+function M.fitting(session, e, home, kind)
+  local all, others = {}, {}
+  for _, at in ipairs(path_of(session, home, e.schema)) do
+    for _, r in ipairs(all_in(session, at, e.name)) do
+      local list = r.row[3] == kind and all or others
+      list[#list + 1] = r
+    end
+  end
+  local out, seen = {}, {}
+  if #all == 0 then
+    return out, others
+  end
+  for _, r in ipairs(all) do
+    local params = definition(r.row, r.schema).params
+    local at = overload.places(params, e)
+    if at then
+      local c = { r = r, params = params, at = at }
+      if #all > 1 then
+        c.types = signature(session, r)
+        local key = table.concat(c.types, "\0")
+        if not seen[key] then
+          out[#out + 1] = c
+        end
+        seen[key] = true
+      else
+        out[1] = c
+      end
+    end
+  end
+  return out, all
+end
+
+---The routine a call is of, or nil when none has its name; the call to compile: with several
+---that fit, its arguments are compiled to tell their types (overload.lua). An argument's
+---number that fits none is refused as the only one's call would be.
+---@param cx table
+---@param e table
+---@param home string?
+---@param kind string
+---@param compile function the planner's
+---@return table? r
+---@return table e
+function M.choose(cx, e, home, kind, compile)
+  local session = cx.session
+  local list, all = M.fitting(session, e, home, kind)
+  local r = #list == 1 and list[1].r or #all == 1 and all[1] or nil
+  if not r and (#all == 0 or all[1].row[3] ~= kind) then
+    r = all[1]
+    return r, e
+  elseif r then
+    overload.note(e, r)
+    return r, e
+  end
+  local xs, types = {}, {}
+  for k, a in ipairs(e.args or {}) do
+    xs[k] = { kind = "compiled", x = compile(a, cx) }
+    types[k] = overload.type_of(a, cx)
+  end
+  local found
+  if #list > 0 then
+    found = overload.pick(list, types, #xs)
+  end
+  if not found then
+    overload.fail(found, kind, e.name, types, e)
+  end
+  ---@cast found table
+  overload.note(e, found.r)
+  return found.r, setmetatable({ args = xs }, { __index = e })
+end
+
+---The specific name of a routine (9075-2 11.60 SR 6): the one it was given, or made for it.
+---@param row table of flatql.routines
+---@return string
+function M.specific(row)
+  if row[12] ~= nil and row[12] ~= NULL then
+    return row[12]
+  end
+  -- (one made before flatql.routines had the column says it in its text)
+  return lower(row[9]):find("specific", 1, true) and definition(row, "temp").specific or row[2]
 end
 
 -- params as flatql.routines keeps them: a JSON array.
@@ -259,6 +367,31 @@ end
 
 local entry_of -- below
 
+-- The specific name of a new routine: its own, the one it replaces', its name, or that and a
+-- number. A database has one routine of each.
+local function specific_name(d, sc, s, old)
+  local taken = {}
+  for _, row in ipairs(d.catalog.rows.routines) do
+    if row[1] == sc and row ~= old then
+      taken[lower(M.specific(row))] = true
+    end
+  end
+  if s.specific then
+    if taken[lower(s.specific)] then
+      E.raise("ERROR", "specific name %s already exists", s.specific)
+    end
+    return s.specific
+  elseif old then
+    return M.specific(old)
+  end
+  local name, n = s.name, 1
+  while taken[lower(name)] do
+    n = n + 1
+    name = s.name .. "_" .. n
+  end
+  return name
+end
+
 ---CREATE [OR REPLACE] FUNCTION (parser create_routine) in schema.
 ---@param session table
 ---@param s table
@@ -284,12 +417,26 @@ function M.create(session, s, schema)
   }
   local now = catalog.now(session)
   row[10], row[11] = now, now
-  local old = row_in(d, sc, s.name)
-  if old and not s.or_replace then
-    E.raise("ERROR", "%s %s already exists", old[3], s.name)
-  elseif old and old[3] ~= s.routine then
-    E.raise("ERROR", "cannot change routine kind: %s is a %s", s.name, old[3])
+  local new = { schema = schema, d = d, sc = sc, row = row }
+  local types = signature(session, new)
+  local shown = s.name .. overload.shown(types, #types)
+  local old
+  for _, r in ipairs(all_in(session, schema, s.name)) do
+    local t = signature(session, r)
+    if table.concat(t, "\0") == table.concat(types, "\0") then
+      old = r.row
+    end
   end
+  if old and not s.or_replace then
+    local what = old[3] == "function" and "function %s already exists"
+      or "procedure %s already exists"
+    E.raise("ERROR", what, shown)
+  elseif old and old[3] ~= s.routine then
+    E.raise("ERROR", "cannot change routine kind: %s is a %s", shown, old[3])
+  end
+  row[12] = specific_name(d, sc, s, old)
+  local callers = not old and require("flatql.callers")
+  local before = callers and callers.calls(session, s.name)
   if old then
     row[10] = old[10]
     session.journal:push(d.catalog:edit({ "routines" }, function(_, r)
@@ -300,26 +447,93 @@ function M.create(session, s, schema)
   end
   -- Its body compiles (its tables and columns are there), as PostgreSQL's validator; it
   -- may call itself, made above.
-  entry_of(session, { schema = schema, d = d, sc = sc, row = row })
+  entry_of(session, new)
+  if callers and before then
+    -- What calls a routine calls the one it was made with (9075-2 10.4: found once).
+    local x, was = callers.changed(before, callers.calls(session, s.name))
+    if x and was then
+      E.raise(
+        "ERROR",
+        "cannot create %s %s because other objects depend on %s: CAST the arguments in %s first",
+        s.routine,
+        shown,
+        s.name .. overload.shown(signature(session, was), #signature(session, was)),
+        x.label
+      )
+    end
+  end
   return 0
 end
 
--- The routine a DROP names: M.find's, or nil.
+---The routine a <specific routine designator> names (9075-2 10.6): x { schema?, name, types?
+---(their texts), specific? (the name is a specific name) } of a kind (function, procedure or
+---routine). Without a database: the current one's, then temp's. Nil without one, and what
+---it was looked for as.
+---@param session table
+---@param x table
+---@param kind string
+---@return table? r
+---@return string shown
+function M.designated(session, x, kind)
+  local dbs = session.dbs
+  local at = x.schema and dbs:need_database(x.schema)
+  local list = {}
+  for _, a in ipairs(at and { at } or { dbs.current, "temp" }) do
+    local _, d, sc = pcall(dbs.unit_of, dbs, a)
+    for _, row in ipairs(x.specific and d.catalog and d.catalog.rows.routines or {}) do
+      if row[1] == sc and lower(M.specific(row)) == lower(x.name) then
+        list[1] = { schema = a, d = d, sc = sc, row = row }
+      end
+    end
+    list = x.specific and list or all_in(session, a, x.name)
+    if #list > 0 then
+      break
+    end
+  end
+  local mine = {}
+  for _, r in ipairs(list) do
+    mine[#mine + 1] = (kind == "routine" or r.row[3] == kind) and r or nil
+  end
+  if #list > 0 and #mine == 0 then
+    E.raise("ERROR", "%s is not a %s", x.name, kind)
+  end
+  local shown = x.name
+  if x.types then
+    local r1 = mine[1] or {}
+    local types = {}
+    for k, t in ipairs(x.types) do
+      types[k] = overload.parameter(session, t, r1.d, r1.sc)
+    end
+    shown = shown .. overload.shown(types, #types)
+    local key, full, inputs = table.concat(types, "\0"), {}, {}
+    for _, r in ipairs(mine) do
+      local sig, ins = signature(session, r), {}
+      for k, p in ipairs(definition(r.row, r.schema).params) do
+        ins[#ins + 1] = p.mode ~= "out" and sig[k] or nil
+      end
+      full[#full + 1] = table.concat(sig, "\0") == key and r or nil
+      inputs[#inputs + 1] = table.concat(ins, "\0") == key and r or nil
+    end
+    mine = #full > 0 and full or inputs -- (OUT parameters may be left out, as in PostgreSQL)
+  end
+  if #mine > 1 then
+    E.raise("ERROR", "%s name %s is not unique: give its parameters' types", kind, x.name)
+  end
+  return mine[1], shown
+end
+
+-- The routine a DROP names, or nil.
 local function dropped(session, s, x)
   local dbs = session.dbs
-  -- (Without a database: the current one's, 9075-2 10.6, then temp's.)
-  local at = x.schema and dbs:need_database(x.schema)
-  local found = M.find(session, x.name, nil, at or dbs.current)
-    or not at and M.find(session, x.name, nil, "temp")
+  local found, shown = M.designated(session, x, s.routine)
   if not found then
     if not s.if_exists then
-      E.raise("ERROR", "%s %s does not exist", s.routine, x.name)
+      E.raise("ERROR", "%s %s does not exist", s.routine, shown)
     end
     local declare = require("flatql.declare")
-    declare.notify(session, "notice", "%s %s() does not exist, skipping", s.routine, x.name)
+    shown = x.types and shown or shown .. "()"
+    declare.notify(session, "notice", "%s %s does not exist, skipping", s.routine, shown)
     return nil
-  elseif found.row[3] ~= s.routine then
-    E.raise("ERROR", "%s is not a %s", x.name, s.routine)
   elseif dbs:readonly_schema(found.schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
@@ -349,7 +563,7 @@ function M.drop(session, s, run)
       local row = found.row
       local deps = callers.of(session, row)
       if #deps > 0 and not s.cascade then
-        E.raise("ERROR", "cannot drop %s %s because other objects depend on it", s.routine, row[2])
+        E.raise("ERROR", "cannot drop %s %s because other objects depend on it", row[3], row[2])
       elseif #deps > 0 then
         local what = #deps == 1 and deps[1].label or #deps .. " other objects"
         require("flatql.declare").notify(session, "notice", "drop cascades to %s", what)
@@ -428,6 +642,7 @@ function M.scope(session, name, params, read)
       local p = params[k]
       return {
         json = p and p.type and is_json(session, p.type) or nil, -- (planner accessor)
+        type = p and p.type or nil,
         f = function()
           return read(k)
         end,
@@ -824,14 +1039,9 @@ local function fetch_into(session, st, name, params, vals)
   return res
 end
 
--- The procedure a CALL or an ALLOCATE names.
-local function procedure(session, sname, name, home)
-  local r = M.find(session, name, home, sname and session.dbs:need_database(sname))
-  if not r then
-    E.raise("ERROR", "procedure %s does not exist", name)
-  end
-  ---@cast r -nil
-  return r
+-- What the result sets of a procedure are kept by.
+local function sets_key(schema, row)
+  return schema .. "." .. lower(M.specific(row))
 end
 
 ---ALLOCATE name CURSOR FOR PROCEDURE p (parser allocate_cursor): the result sets of p's last
@@ -840,11 +1050,23 @@ end
 ---@param s table
 ---@return table result
 function M.allocate(session, s)
-  local r = procedure(session, s.schema, s.procedure)
-  if r.row[3] ~= "procedure" then
-    E.raise("ERROR", "%s is not a procedure", s.procedure)
+  local x = { schema = s.schema, name = s.procedure, types = s.types, specific = s.specific }
+  local r, shown
+  if s.schema or s.specific then
+    r, shown = M.designated(session, x, "procedure")
+  else -- (found along the path)
+    for _, at in ipairs(sqlpath.current(session)) do
+      x.schema = at
+      if session.dbs:database(at) and not r then
+        r, shown = M.designated(session, x, "procedure")
+      end
+    end
   end
-  return cursor.allocate(session, s, r.schema .. "." .. lower(r.row[2]))
+  if not r then
+    E.raise("ERROR", "procedure %s does not exist", shown or s.procedure)
+  end
+  ---@cast r -nil
+  return cursor.allocate(session, s, sets_key(r.schema, r.row))
 end
 
 ---CALL (parser call): the procedure's statements run in order with its arguments, each by
@@ -856,14 +1078,23 @@ end
 ---@param exec fun(st: table): table
 ---@return table result
 function M.run(session, s, param, exec)
-  local r = procedure(session, s.schema, s.name, s.home) -- (home: of the trigger with the CALL)
+  local planner = require("flatql.planner")
+  if s.schema then
+    session.dbs:need_database(s.schema)
+  end
+  -- (home: of the trigger with the CALL)
+  local r, node =
+    M.choose(planner.context(session, nil, param), s, s.home, "procedure", planner.compile)
+  if not r then
+    E.raise("ERROR", "procedure %s does not exist", s.name)
+  end
+  ---@cast r -nil
   local entry = entry_of(session, r)
   if not entry.procedure then
     E.raise("ERROR", "%s is not a procedure: call it in an expression", s.name)
   end
-  local params, args = entry.params, matched(entry, s)
+  local params, args = entry.params, matched(entry, node)
   -- Its arguments, computed where the CALL is (a procedure's: its parameters readable).
-  local planner = require("flatql.planner")
   local vals = {}
   for k, p in ipairs(params) do
     local cx = planner.context(session, nil, args[k] and param or function()
@@ -889,12 +1120,12 @@ function M.run(session, s, param, exec)
   session.routine_body = entry.scope
   diagnostics.enter(session, {
     name = entry.name,
-    specific = entry.s.specific or entry.name,
+    specific = M.specific(r.row),
     schema = r.schema,
   })
   local last ---@type table?
   local cursors = session.body_cursors
-  local key, kept = r.schema .. "." .. lower(entry.name), not session.trigger
+  local key, kept = sets_key(r.schema, r.row), not session.trigger
   if kept then
     cursor.called(session, key)
   end

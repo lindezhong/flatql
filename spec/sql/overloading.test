@@ -1,0 +1,682 @@
+# Overloaded routines (the standard's T341): told apart by their parameters' types
+onlyif flatql
+statement ok
+create function f (n integer) returns varchar(20) return 'integer'
+
+onlyif flatql
+statement ok
+create function f (n numeric) returns varchar(20) return 'numeric'
+
+onlyif flatql
+statement ok
+create function f (n varchar(20)) returns varchar(20) return 'varchar'
+
+onlyif flatql
+statement ok
+create function f (n date) returns varchar(20) return 'date'
+
+onlyif flatql
+statement ok
+create function f (n boolean) returns varchar(20) return 'boolean'
+
+# the same types: lengths, precisions and names do not count
+onlyif flatql
+statement error
+create function f (k varchar(9)) returns varchar(20) return 'x'
+----
+function f(character varying) already exists
+
+onlyif flatql
+statement error
+create procedure f (n integer) values (1)
+----
+function f(integer) already exists
+
+# 9075-2 9.7: a type goes to those after it in its precedence list
+onlyif flatql
+query
+select f(1), f(1.5), f('a'), f(date '2026-01-01'), f(1 = 1), f(9999999999), f(cast(1 as smallint))
+----
+'integer','numeric','varchar','date','boolean','numeric','integer'
+
+onlyif flatql
+statement error
+select f(1e0)
+----
+function f(double precision) does not exist
+
+onlyif flatql
+statement error
+select f(time '10:00:00')
+----
+function f(time) does not exist
+
+# a parameter marker and NULL decide nothing
+onlyif flatql
+statement error
+select f(null)
+----
+function f(unknown) is not unique: CAST its arguments
+
+onlyif flatql
+query
+select f(cast(null as date))
+----
+'date'
+
+# columns, and what queries make of them
+onlyif flatql
+statement ok
+create table t (a integer, b text, c numeric(5,2), d date, e boolean, g bigint, h varchar(3), u)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'x', 2.5, date '2026-02-02', true, 5, 'yy', 7)
+
+onlyif flatql
+query
+select f(a), f(b), f(c), f(d), f(e), f(g), f(h), f(a + c), f(b || a), f(-a), f(d + 1), f(a in (1)), f(a is null) from t
+----
+'integer','varchar','numeric','date','boolean','numeric','varchar','numeric','varchar','integer','date','boolean','boolean'
+
+onlyif flatql
+statement error
+select f(u) from t
+----
+function f(unknown) is not unique: CAST its arguments
+
+onlyif flatql
+query
+select f(x), f(y), f(z), f(w) from (select a + 1 as x, b || 'q' as y, count(*) as z, max(d) as w from t group by a, b) q
+----
+'integer','varchar','numeric','date'
+
+onlyif flatql
+query
+select f(x) from (select 1 as x union all select 2.5) q
+----
+'numeric'
+'numeric'
+
+onlyif flatql
+query
+select f(x) from (values (1), (2)) q (x)
+----
+'integer'
+'integer'
+
+onlyif flatql
+query
+with w (x) as (select d from t) select f(x), f((select max(c) from t)), f(case when a = 1 then a else c end), f(coalesce(a, g)) from w, t
+----
+'date','numeric','numeric','numeric'
+
+onlyif flatql
+query
+select f(sum(a)), f(avg(a)), f(count(*)), f(min(b)), f(upper(max(b))), f(length('abc')) from t
+----
+'numeric','numeric','numeric','varchar','varchar','integer'
+
+onlyif flatql
+query
+select f(f(a)), f(row_number() over (order by a)) from t
+----
+'varchar','numeric'
+
+onlyif flatql
+query
+select a from t where f(a) = 'integer' group by a having f(max(a)) = 'integer' order by f(a)
+----
+1
+
+# DROP names one by its types, or by its specific name
+onlyif flatql
+statement error
+drop function f
+----
+function name f is not unique: give its parameters' types
+
+onlyif flatql
+statement error
+drop function f (timestamp)
+----
+function f(timestamp) does not exist
+
+onlyif flatql
+statement ok
+drop function f (n numeric(4,1))
+
+onlyif flatql
+statement error
+drop procedure f (integer)
+----
+f is not a procedure
+
+onlyif flatql
+query
+select specific_name, routine_name from information_schema.routines order by 1
+----
+'f','f'
+'f_3','f'
+'f_4','f'
+'f_5','f'
+
+onlyif flatql
+statement ok
+create function f (n smallint) returns varchar(20) specific f_small return 'smallint'
+
+onlyif flatql
+statement error
+create function f (n bigint) returns varchar(20) specific f_small return 'bigint'
+----
+specific name f_small already exists
+
+onlyif flatql
+statement ok
+create function f (n bigint) returns varchar(20) return 'bigint'
+
+onlyif flatql
+query
+select f(a), f(cast(1 as smallint)), f(9999999999) from t
+----
+'integer','smallint','bigint'
+
+onlyif flatql
+statement ok
+drop specific function f_small
+
+onlyif flatql
+statement error
+drop specific routine f_small
+----
+routine f_small does not exist
+
+onlyif flatql
+statement ok
+drop specific function if exists f_small
+
+onlyif flatql
+statement error
+drop specific procedure f_2
+----
+f_2 is not a procedure
+
+onlyif flatql
+query
+select name, specific from flatql.routines
+----
+'f','f'
+'f','f_3'
+'f','f_4'
+'f','f_5'
+'f','f_2'
+
+# OR REPLACE replaces the one of its types and keeps its specific name
+onlyif flatql
+statement ok
+create or replace function f (m date) returns varchar(20) return 'a date'
+
+onlyif flatql
+query
+select f(date '2026-01-01'), f(1)
+----
+'a date','integer'
+
+onlyif flatql
+query
+select specific, params from flatql.routines where name = 'f' and params like '%date%'
+----
+'f_4','[{"name": "m", "type": "date"}]'
+
+onlyif flatql
+statement ok
+drop routine f (integer), f (varchar), f (date), f (boolean), f (bigint)
+
+onlyif flatql
+statement error
+drop routine f
+----
+routine f does not exist
+
+# numbers, names and defaults of arguments; of those left the one with the fewest parameters
+onlyif flatql
+statement ok
+create function g (a integer, b integer default 5) returns varchar(20) return 'two'
+
+onlyif flatql
+statement ok
+create function g (a integer, b integer default 5, c integer default 6) returns varchar(20) return 'three'
+
+onlyif flatql
+statement ok
+create function g (a varchar(3), c integer) returns varchar(20) return 'text'
+
+onlyif flatql
+query
+select g(1), g(1, 2, 3), g('a', 1), g(a => 1), g(c => 1, a => 'x'), g(1, c => 3)
+----
+'two','three','text','two','text','three'
+
+onlyif flatql
+statement error
+select g()
+----
+function g() does not exist
+
+onlyif flatql
+statement error
+select g(1, 'a')
+----
+function g(integer, character) does not exist
+
+onlyif flatql
+statement error
+select g(a => 1, d => 2)
+----
+function g(a => integer, d => integer) does not exist
+
+onlyif flatql
+statement ok
+drop routine g (integer, integer), g (integer, integer, integer)
+
+# one that is left takes any argument CAST does
+onlyif flatql
+query
+select g(5, '7')
+----
+'text'
+
+# table functions
+onlyif flatql
+statement ok
+create function r (n integer) returns table (x integer) return table (select n)
+
+onlyif flatql
+statement ok
+create function r (n varchar(5)) returns table (x varchar(5), y integer) return table (select n, 2)
+
+onlyif flatql
+query
+select * from r(1)
+----
+1
+
+onlyif flatql
+query
+select * from table (r('a')) as z
+----
+'a',2
+
+onlyif flatql
+query
+select a, b, z.* from t, r(t.b) as z
+----
+1,'x','x',2
+
+onlyif flatql
+query
+select a, b, z.* from t, r(t.a) as z
+----
+1,'x',1
+
+onlyif flatql
+statement error
+select * from r(null)
+----
+function r(unknown) is not unique: CAST its arguments
+
+# procedures, by types too as PostgreSQL's (the standard's differ in the number of parameters)
+onlyif flatql
+statement ok
+create procedure p (n integer) insert into t (a) values (n)
+
+onlyif flatql
+statement ok
+create procedure p (n varchar(5)) insert into t (b) values (n)
+
+onlyif flatql
+statement ok
+create procedure p (n integer, out m integer) begin atomic select n + 1; end
+
+onlyif flatql
+statement ok
+call p(5)
+
+onlyif flatql
+statement ok
+call p('z')
+
+onlyif flatql
+query
+call p(5, null)
+----
+6
+
+onlyif flatql
+statement error
+call p(null)
+----
+procedure p(unknown) is not unique: CAST its arguments
+
+onlyif flatql
+statement error
+call p(date '2026-01-01')
+----
+procedure p(date) does not exist
+
+onlyif flatql
+query
+select a, b from t
+----
+1,'x'
+5,NULL
+NULL,'z'
+
+onlyif flatql
+statement ok
+drop procedure p (integer, out integer)
+
+onlyif flatql
+statement ok
+drop procedure p (integer), p (varchar)
+
+# result sets are each procedure's own
+onlyif flatql
+statement ok
+create procedure q (n integer) dynamic result sets 1 begin atomic declare c cursor with return for select n; open c; end
+
+onlyif flatql
+statement ok
+create procedure q (n varchar(5)) dynamic result sets 1 begin atomic declare c cursor with return for select n || '!'; open c; end
+
+onlyif flatql
+statement ok
+call q(4)
+
+onlyif flatql
+statement ok
+call q('w')
+
+onlyif flatql
+statement ok
+allocate a cursor for procedure q (integer)
+
+onlyif flatql
+statement ok
+allocate b cursor for procedure specific procedure q_2
+
+onlyif flatql
+query
+fetch a
+----
+4
+
+onlyif flatql
+query
+fetch b
+----
+'w!'
+
+onlyif flatql
+statement error
+allocate d cursor for procedure q
+----
+procedure name q is not unique: give its parameters' types
+
+onlyif flatql
+statement error
+allocate d cursor for procedure specific procedure q_9
+----
+procedure q_9 does not exist
+
+# recursion, and calls of each other
+onlyif flatql
+statement ok
+create function rec (n integer) returns integer return case when n > 0 then rec(n - 1) + 1 else 0 end
+
+onlyif flatql
+statement ok
+create function rec (n varchar(5)) returns integer return rec(7)
+
+onlyif flatql
+query
+select rec(3), rec('a')
+----
+3,7
+
+onlyif flatql
+statement error
+drop function rec (integer)
+----
+cannot drop function rec because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function rec (integer), rec (varchar)
+
+# 9075-2 10.4: what an object calls is found once; a new routine may not take its call
+onlyif flatql
+statement ok
+create function h (n numeric) returns varchar(20) deterministic return 'numeric'
+
+onlyif flatql
+statement ok
+create view v as select h(a) as x from t
+
+onlyif flatql
+statement ok
+create function h (n varchar(5)) returns varchar(20) deterministic return 'varchar'
+
+onlyif flatql
+statement error
+create function h (n integer) returns varchar(20) deterministic return 'integer'
+----
+cannot create function h(integer) because other objects depend on h(numeric): CAST the arguments in view v first
+
+onlyif flatql
+statement ok
+drop function h (varchar)
+
+onlyif flatql
+statement error
+drop function h (numeric)
+----
+cannot drop function h because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+create table c (a integer check (h(a) <> 'q'))
+
+onlyif flatql
+statement error
+create function h (n integer) returns varchar(20) deterministic return 'integer'
+----
+cannot create function h(integer) because other objects depend on h(numeric): CAST the arguments in constraint c_a_check on table c first
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+create index i on t (h(a))
+
+onlyif flatql
+statement error
+create function h (n integer) returns varchar(20) deterministic return 'integer'
+----
+cannot create function h(integer) because other objects depend on h(numeric): CAST the arguments in index i first
+
+onlyif flatql
+statement ok
+drop index i
+
+onlyif flatql
+statement ok
+create view v as select h(cast(a as numeric)) as x, h(a) as y from t where a = 1
+
+onlyif flatql
+statement error
+create function h (n integer) returns varchar(20) deterministic return 'integer'
+----
+cannot create function h(integer) because other objects depend on h(numeric): CAST the arguments in view v first
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+create view v as select h(cast(a as numeric)) as x from t where a = 1
+
+onlyif flatql
+statement ok
+create function h (n integer) returns varchar(20) deterministic return 'integer'
+
+onlyif flatql
+query
+select x, h(1) from v
+----
+'numeric','integer'
+
+onlyif flatql
+statement ok
+create view w as select h(a) as x from t where a = 1
+
+onlyif flatql
+statement error
+drop function h (integer)
+----
+cannot drop function h because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function h (integer) cascade
+
+onlyif flatql
+query
+select name from flatql.tables where type = 'view'
+----
+'v'
+
+onlyif flatql
+statement ok
+create index i on t (h(cast(a as numeric)))
+
+onlyif flatql
+statement ok
+drop function h (numeric) cascade
+
+onlyif flatql
+query
+select name from flatql.indexes
+----
+
+# along a path the types come first, then the first database
+onlyif flatql
+statement ok
+create schema s1 create function k (n integer) returns varchar(20) return 's1 integer'
+
+onlyif flatql
+statement ok
+create schema s2 create function k (n integer) returns varchar(20) return 's2 integer' create function k (n varchar(5)) returns varchar(20) return 's2 varchar'
+
+onlyif flatql
+statement ok
+set path 's1, s2'
+
+onlyif flatql
+query
+select k(1), k('a'), s2.k(1), k(null)
+----
+'s1 integer','s2 varchar','s2 integer','s1 integer'
+
+onlyif flatql
+statement error
+create view main.kv as select k(1) as x
+----
+function k is not unique: write its database, s2.k
+
+onlyif flatql
+statement ok
+create view main.kv as select s1.k(1) as x, s2.k('a') as y
+
+onlyif flatql
+query
+select * from main.kv
+----
+'s1 integer','s2 varchar'
+
+# domains count as their base types
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+statement ok
+create domain small as integer check (value < 100)
+
+onlyif flatql
+statement ok
+create function dm (n small) returns varchar(20) return 'small'
+
+onlyif flatql
+statement error
+create function dm (n integer) returns varchar(20) return 'integer'
+----
+function dm(integer) already exists
+
+onlyif flatql
+statement ok
+create function dm (n text) returns varchar(20) return 'text'
+
+onlyif flatql
+query
+select dm(cast(5 as small)), dm(5), dm('a')
+----
+'small','small','text'
+
+onlyif flatql
+statement error
+select dm(500)
+----
+value for domain small violates check constraint "small_check"
+
+# the other types
+onlyif flatql
+statement ok
+create function m (n json) returns varchar(20) return 'json'
+
+onlyif flatql
+statement ok
+create function m (n interval year) returns varchar(20) return 'year'
+
+onlyif flatql
+statement ok
+create function m (n interval day) returns varchar(20) return 'day'
+
+onlyif flatql
+statement ok
+create function m (n binary varying(5)) returns varchar(20) return 'binary'
+
+onlyif flatql
+statement ok
+create function m (n double precision) returns varchar(20) return 'double'
+
+onlyif flatql
+statement ok
+create function m (n real) returns varchar(20) return 'real'
+
+onlyif flatql
+statement ok
+create function m (n timestamp) returns varchar(20) return 'timestamp'
+
+onlyif flatql
+query
+select m(json_array(1)), m(interval '1' year * 2), m(cast(interval '1' day as interval day)), m(x'00' || x'01'), m(1), m(sqrt(4)), m(date '2026-01-01'), m(current_timestamp)
+----
+'json','year','day','binary','real','double','timestamp','timestamp'

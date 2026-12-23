@@ -81,6 +81,8 @@ describe("flagging", function()
         .. " RETURN TABLE (SELECT a FROM t WHERE a > n)",
       "SELECT m FROM TABLE (tf(1)) AS x",
       "SET PATH 'main'",
+      "DROP SPECIFIC FUNCTION f1",
+      "DROP ROUTINE f (integer)",
       "SELECT CURRENT_PATH FROM (VALUES (1)) AS t (a)",
       "SELECT main.tf2(1) FROM (VALUES (1)) AS t (a)",
       "DECLARE m SENSITIVE CURSOR FOR SELECT a FROM t",

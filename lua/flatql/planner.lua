@@ -20,6 +20,7 @@ local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
+local overload = require("flatql.overload")
 local xtype = require("flatql.xtype")
 
 local NULL = T.NULL
@@ -370,6 +371,7 @@ local function colref(scope, cid, cx, env)
     src = scope.index,
     name = col.name,
     type = col.type, -- its declared type (a view's columns show it: select.c:2040)
+    meta = col.meta, -- (overload.lua type_of)
     column = true,
     outer = env ~= nil or nil, -- an outer query's column
   }
@@ -1700,9 +1702,10 @@ local function call(e, cx)
   local session = cx.session
   if not e.std and session and session.dbs then
     -- A routine of CREATE FUNCTION (routine.lua)
-    local r = require("flatql.routine").find(session, e.name, e.home or cx.home, e.schema)
+    local routine = require("flatql.routine")
+    local r, node = routine.choose(cx, e, e.home or cx.home, "function", compile)
     if r then
-      return require("flatql.routine").call(e, cx, r, compile)
+      return routine.call(node, cx, r, compile)
     end
   end
   if e.schema then
@@ -2232,6 +2235,7 @@ function subquery(e, cx)
   if #plan.names ~= 1 then
     E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
   end
+  overload.note_columns(e, plan.last)
   local get = for_row(cx, rows_of(cx, plan, 1))
   return {
     f = function(row)
@@ -3365,10 +3369,19 @@ local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true,
 PLACE.tok, PLACE.ttok, PLACE.stok, PLACE.ntok = true, true, true, true
 PLACE.home, PLACE.bound = true, true
 
--- The database of the function of CREATE FUNCTION a call names, or nil.
-local function called_in(session, e)
-  local r = session.dbs and require("flatql.routine").find(session, e.name, e.home, e.schema)
-  return r and r.schema
+-- Whether two calls of one name have the same functions of CREATE FUNCTION to be of.
+local function same_functions(session, a, b)
+  if not session.dbs then
+    return true
+  end
+  local fitting = require("flatql.routine").fitting
+  local x, y = fitting(session, a, a.home, "function"), fitting(session, b, b.home, "function")
+  for k = 1, math.max(#x, #y) do
+    if not (x[k] and y[k]) or x[k].r.row ~= y[k].r.row then
+      return false
+    end
+  end
+  return true
 end
 
 ---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
@@ -3393,7 +3406,7 @@ function M.same_expr(a, b, session)
   if a.kind == "column" and b.kind == "column" then
     return lower(a.name) == lower(b.name)
   elseif session and a.kind == "call" and b.kind == "call" then
-    if called_in(session, a) ~= called_in(session, b) then
+    if lower(a.name) ~= lower(b.name) or not same_functions(session, a, b) then
       return false
     end
   end
@@ -4266,6 +4279,7 @@ local function subquery_def(plan, alias, k, names, quals)
       affinity = AFF_NAME[m.aff],
       collation = m.coll and m.coll.name or nil,
       qual = quals and quals[i] or nil, -- false: a USING column of them, no table
+      meta = m,
     }
     by_name[lower(nm)] = by_name[lower(nm)] or i
   end
@@ -4866,8 +4880,11 @@ local function routine_def(f, cx)
     return nil
   end
   local routine = require("flatql.routine")
-  local r = routine.find(session, f.name, f.home, f.schema)
-  if not r or not f.schema and session.realm:table_function(f.name) then
+  if not f.schema and session.realm:table_function(f.name) then
+    return nil
+  end
+  local r = routine.choose(cx, f, f.home, "function", compile)
+  if not r then
     return nil
   end
   local columns, open = routine.table_function(session, r, f)
@@ -6280,6 +6297,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local meta, alias_index = {}, {}
   for i, c in ipairs(cols) do
     meta[i] = column_meta(c.x)
+    meta[i].ast, meta[i].cx, meta[i].of = c.ast, cx, c.x.meta
   end
   for name, a in pairs(aliases) do
     alias_index[name] = a.index
@@ -6406,6 +6424,9 @@ local function values_core(session, s, param, outer)
     names[i] = "column" .. i
     aliases["column" .. i] = i
     meta[i] = selects[1] and selects[1].cols[i] or column_meta(compile(e, cx))
+    if not selects[1] then
+      meta[i].rows, meta[i].at, meta[i].cx = s.values, i, cx
+    end
   end
   local n = #names
   return {
@@ -6670,7 +6691,11 @@ local function compound(session, s, param, outer, rec)
     correlated = correlated or c.correlated or false
   end
   for i = 1, n do
-    local m = { column = nil }
+    local m = { column = nil, parts = {} }
+    for k, c in ipairs(cores) do
+      local cm = c.cols[i]
+      m.parts[k] = cm
+    end
     for _, c in ipairs(cores) do
       local cm = c.cols[i]
       if cm.coll or cm.column or cm.explicit then

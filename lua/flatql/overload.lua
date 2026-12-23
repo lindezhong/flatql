@@ -1,0 +1,548 @@
+-- Overloaded routines (the standard's T341; 9075-2 9.6, 9.7, 10.4): which of the routines of
+-- one name a call is of. Those its number of arguments fits are told apart by the arguments'
+-- types, along each one's type precedence list; a parameter marker and NULL decide nothing.
+-- With one that fits, its arguments are converted, whatever their types (the standard
+-- refuses those not in the list). Expressions have no declared types elsewhere in flatql:
+-- M.type_of finds them, of expressions that are compiled already.
+local E = require("flatql.error")
+local T = require("flatql.types")
+
+local NULL = T.NULL
+local lower = string.lower
+local M = {}
+
+-- Type designators -----------------------------------------------------------------------
+
+-- The names of the types that have several; TEXT is a CLOB that goes to the shorter ones too.
+local SAME = {
+  INT = "INTEGER",
+  INT4 = "INTEGER",
+  INT2 = "SMALLINT",
+  TINYINT = "SMALLINT",
+  INT8 = "BIGINT",
+  NUMERIC = "DECIMAL",
+  DEC = "DECIMAL",
+  FLOAT4 = "REAL",
+  FLOAT8 = "DOUBLE",
+  ["DOUBLE PRECISION"] = "DOUBLE",
+  ["CHAR VARYING"] = "VARCHAR",
+  ["CHAR LARGE OBJECT"] = "CLOB",
+  ["BINARY VARYING"] = "VARBINARY",
+  ["BINARY LARGE OBJECT"] = "BLOB",
+  BOOL = "BOOLEAN",
+  JSONB = "JSON",
+}
+-- The numeric types, each with precedence over those after it (9.7 SR 9).
+local NUMBERS = { "SMALLINT", "INTEGER", "BIGINT", "DECIMAL", "REAL", "DOUBLE" }
+-- The other types' precedence lists.
+local LISTS = {
+  CHAR = { "CHAR", "VARCHAR", "CLOB" },
+  VARCHAR = { "VARCHAR", "CLOB" },
+  TEXT = { "CLOB", "VARCHAR", "CHAR" },
+  BINARY = { "BINARY", "VARBINARY", "BLOB" },
+  VARBINARY = { "VARBINARY", "BLOB" },
+  DATE = { "DATE", "TIMESTAMP", "TIMESTAMPTZ" }, -- (F054)
+  TIMESTAMP = { "TIMESTAMP", "TIMESTAMPTZ" },
+  TIMESTAMPTZ = { "TIMESTAMPTZ", "TIMESTAMP" },
+  ["INTERVAL YEAR"] = { "INTERVAL YEAR", "INTERVAL" },
+  ["INTERVAL DAY"] = { "INTERVAL DAY", "INTERVAL" },
+  INTERVAL = { "INTERVAL", "INTERVAL DAY", "INTERVAL YEAR" },
+}
+local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, TIME = true, ANY = true }
+local NUMBER = {} -- a numeric type's place
+for k, t in ipairs(NUMBERS) do
+  local list = {}
+  for j = k, #NUMBERS do
+    list[#list + 1] = NUMBERS[j]
+  end
+  LISTS[t], NUMBER[t] = list, k
+end
+local RANK = {}
+for t, list in pairs(LISTS) do
+  RANK[t] = {}
+  for k, to in ipairs(list) do
+    RANK[t][to] = k
+  end
+end
+
+-- What messages call them (PostgreSQL's names).
+local SHOWN = {
+  DECIMAL = "numeric",
+  DOUBLE = "double precision",
+  CHAR = "character",
+  VARCHAR = "character varying",
+  CLOB = "text",
+  TIMESTAMPTZ = "timestamp with time zone",
+}
+
+-- The type of an expression known by its affinity only.
+local BY_AFFINITY = {
+  integer = "INTEGER",
+  real = "DOUBLE",
+  decimal = "DECIMAL",
+  text = "TEXT",
+  json = "JSON",
+  date = "DATE",
+  time = "TIME",
+  timestamp = "TIMESTAMP",
+  timestamptz = "TIMESTAMPTZ",
+  interval = "INTERVAL",
+}
+
+---The designator of a type (its length and precision do not count), a domain's its base
+---type's; nil for a name that is no type's of flatql.
+---@param session table
+---@param name string? as declared
+---@param d table? the unit a domain is looked for in first
+---@param sc string?
+---@return string?
+local function designator(session, name, d, sc)
+  if type(name) ~= "string" or name == "" then
+    return nil
+  end
+  local dom = d and d.catalog and d.catalog:domain(sc, name)
+    or require("flatql.domain").of_cast(session, name)
+  if dom then
+    return designator(session, dom.base, d, sc)
+  end
+  if require("flatql.xtype").resolve(session.realm, name) then
+    return (name:upper():gsub("%s*%b()", ""))
+  end
+  local u = name:upper():gsub("%s+", " ")
+  local kind = T.datetime_type(name)
+  if kind == "INTERVAL" then
+    local from = u:match("^INTERVAL (%a+)")
+    return not from and "INTERVAL"
+      or (from == "YEAR" or from == "MONTH") and "INTERVAL YEAR"
+      or "INTERVAL DAY"
+  elseif kind then
+    return kind
+  end
+  local precision = tonumber(u:match("%(%s*(%d+)"))
+  u = u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
+  u = u:gsub("^NATIONAL ", ""):gsub("^NCLOB$", "CLOB"):gsub("^NCHAR", "CHAR")
+  u = u:gsub("^CHARACTER", "CHAR")
+  if u == "FLOAT" then
+    return precision and precision <= 24 and "REAL" or "DOUBLE"
+  end
+  u = SAME[u] or u
+  return (LISTS[u] or KNOWN[u]) and u or nil
+end
+
+---A routine's parameters' type designators.
+---@param session table
+---@param r table routine.find's
+---@param params table[]
+---@return string[]
+function M.signature(session, r, params)
+  local out = {}
+  for k, p in ipairs(params) do
+    out[k] = M.parameter(session, p.type, r.d, r.sc)
+  end
+  return out
+end
+
+---The designator of a parameter's type.
+---@param session table
+---@param name string
+---@param d table?
+---@param sc string?
+---@return string
+function M.parameter(session, name, d, sc)
+  local t = designator(session, name, d, sc)
+  return t == "TEXT" and "CLOB" or t or (name:upper():gsub("%s*%b()", ""))
+end
+
+---How messages write a list of types: (integer, text); unknown where there is none.
+---@param types table [k] = designator
+---@param n integer
+---@param names table? the arguments' names
+---@return string
+function M.shown(types, n, names)
+  local out = {}
+  for k = 1, n do
+    local t = types[k]
+    out[k] = (names and names[k] and names[k] .. " => " or "")
+      .. (t and (SHOWN[t] or lower(t)) or "unknown")
+  end
+  return "(" .. table.concat(out, ", ") .. ")"
+end
+
+-- The types of expressions ---------------------------------------------------------------
+
+-- What calls and queries were planned as, by their nodes: a routine (routine.find's), a
+-- subquery's columns.
+local CHOSEN = setmetatable({}, { __mode = "k" })
+local COLUMNS = setmetatable({}, { __mode = "k" })
+
+---@param node table a call, or a FROM's function
+---@param r table
+function M.note(node, r)
+  CHOSEN[node] = r
+end
+
+---@param node table a call planned before
+---@return table? r
+function M.noted(node)
+  return CHOSEN[node]
+end
+
+---@param node table a subquery
+---@param cols table[] its plan's
+function M.note_columns(node, cols)
+  COLUMNS[node] = cols
+end
+
+-- The types functions give; "=" the type of their arguments, "c" the first one's, of varying
+-- length.
+local GIVES = {}
+for t, names in pairs({
+  INTEGER = [[length char_length character_length octet_length unicode instr position
+    width_bucket ntile json_array_length json_error_position json_valid]],
+  BIGINT = [[count row_number rank dense_rank random changes total_changes last_insert_rowid
+    nextval currval lastval setval unixepoch]],
+  DECIMAL = "date_part extract",
+  DOUBLE = [[acos acosh asin asinh atan atan2 atanh cos cosh degrees exp ln log log10 log2 pi pow
+    power radians sin sinh sqrt tan tanh total julianday percent_rank cume_dist median
+    percentile percentile_cont]],
+  VARCHAR = [[char concat concat_ws format printf hex quote soundex strftime typeof unistr
+    unistr_quote date time datetime timediff group_concat string_agg listagg json_type
+    json_pretty col_description obj_description sqlite_version merge_action]],
+  BLOB = "randomblob unhex zeroblob",
+  BOOLEAN = "glob like every some any bool_and bool_or",
+  DATE = "current_date make_date",
+  TIME = "current_time localtime make_time",
+  TIMESTAMP = "localtimestamp make_timestamp",
+  TIMESTAMPTZ = "current_timestamp make_timestamptz",
+  INTERVAL = "age make_interval justify_days justify_hours justify_interval",
+  ["="] = [[abs ceil ceiling floor round sign trunc mod coalesce ifnull nullif greatest least
+    likely unlikely likelihood min max any_value first_value last_value nth_value lead lag
+    percentile_disc date_trunc]],
+  c = "lower upper substr substring trim ltrim rtrim btrim replace lpad rpad overlay",
+}) do
+  for name in names:gmatch("%S+") do
+    GIVES[name] = t
+  end
+end
+-- How many arguments count for "=" (the rest are places, digits, fields).
+local FIRST = { round = 1, trunc = 1, likelihood = 1, nth_value = 1, nullif = 1 }
+
+local COMPARES = {
+  ["="] = true,
+  ["=="] = true,
+  ["<>"] = true,
+  ["!="] = true,
+  ["<"] = true,
+  ["<="] = true,
+  [">"] = true,
+  [">="] = true,
+  AND = true,
+  OR = true,
+}
+local TRUTH = {
+  is = true,
+  isnull = true,
+  between = true,
+  inlist = true,
+  like = true,
+  exists = true,
+  quantified = true,
+}
+
+-- The type of a value.
+local function of_value(v)
+  if v == nil or v == NULL then
+    return nil
+  elseif type(v) == "number" then
+    return math.abs(v) <= 2147483647 and "INTEGER" or "BIGINT"
+  elseif type(v) == "string" then
+    return "CHAR"
+  elseif type(v) == "boolean" then
+    return "BOOLEAN"
+  elseif T.is_blob(v) then
+    return "BINARY"
+  elseif T.is_datetime(v) then
+    return v.k == "interval" and "INTERVAL" or v.k:upper()
+  end
+  return BY_AFFINITY[T.typeof(v)]
+end
+
+-- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
+local function common(types, n)
+  local t
+  for k = 1, n do
+    local u = types[k]
+    if u and t and u ~= t then
+      if NUMBER[u] and NUMBER[t] then
+        t = NUMBER[u] > NUMBER[t] and u or t
+      elseif RANK[t] and RANK[t][u == "TEXT" and "CLOB" or u] then
+        t = u
+      elseif not (RANK[u] and RANK[u][t == "TEXT" and "CLOB" or t]) then
+        return nil
+      end
+    else
+      t = u or t
+    end
+  end
+  return t
+end
+
+local type_of -- below
+
+-- The type of a column of a query: a SELECT's expression, a compound's SELECTs' columns.
+local function of_column(session, m)
+  local t = designator(session, m.type)
+  if t then
+    return t
+  elseif m.of then
+    return of_column(session, m.of)
+  elseif m.rows then
+    local types = {}
+    for k, row in ipairs(m.rows) do
+      types[k] = type_of(row[m.at], m.cx)
+    end
+    return common(types, #m.rows) or BY_AFFINITY[m.aff]
+  elseif m.parts then
+    local types = {}
+    for k, p in ipairs(m.parts) do
+      types[k] = of_column(session, p)
+    end
+    return common(types, #m.parts) or BY_AFFINITY[m.aff]
+  end
+  return m.ast and type_of(m.ast, m.cx) or BY_AFFINITY[m.aff]
+end
+
+local function of_binary(e, cx)
+  local op = e.op
+  if COMPARES[op] then
+    return "BOOLEAN"
+  elseif op == "->" then
+    return "JSON"
+  elseif op == "->>" then
+    return "VARCHAR"
+  end
+  local a, b = type_of(e.left, cx), type_of(e.right, cx)
+  if op == "||" then
+    local binary = RANK.BINARY
+    return a and b and binary[a] and binary[b] and "VARBINARY" or "VARCHAR"
+  elseif a and b and NUMBER[a] and NUMBER[b] then
+    local wide = math.max(NUMBER[a], NUMBER[b])
+    return wide >= NUMBER.REAL and "DOUBLE" or NUMBERS[math.max(wide, NUMBER.INTEGER)]
+  end
+  local ia, ib = a and a:find("^INTERVAL"), b and b:find("^INTERVAL")
+  if op == "*" or op == "/" then
+    return ia and a or ib and b or nil
+  elseif a == "DATE" and b == "DATE" then
+    return "INTEGER"
+  elseif a == "DATE" and b and NUMBER[b] or b == "DATE" and a and NUMBER[a] then
+    return "DATE"
+  elseif ia and ib then
+    return a == b and a or "INTERVAL"
+  elseif ia or ib then
+    local t = ia and b or a
+    return t == "DATE" and "TIMESTAMP" or t
+  elseif a and a == b and op == "-" then
+    return "INTERVAL"
+  end
+  return nil
+end
+
+local function of_call(e, cx)
+  local r = CHOSEN[e]
+  if r then
+    return designator(cx.session, r.row[5], r.d, r.sc)
+  end
+  local name, args = lower(e.name), e.args or {}
+  local d = cx.realm and cx.realm:descriptor("functions", name)
+  if d and d.returns then
+    return designator(cx.session, d.returns)
+  end
+  if e.opts and e.opts.returning then
+    local to = e.opts.returning
+    return designator(cx.session, type(to) == "table" and to.type or to)
+  elseif name:find("^json") and not GIVES[name] then
+    return "JSON"
+  elseif name == "iif" or name == "if" then
+    local types, n = {}, 0
+    for k = 2, #args do
+      if k % 2 == 0 or k == #args then
+        n = n + 1
+        types[n] = type_of(args[k], cx)
+      end
+    end
+    return common(types, n)
+  end
+  local t = GIVES[name]
+  local first = args[1] and type_of(args[1], cx)
+  if t == "c" then
+    return first and RANK.BINARY[first] and "VARBINARY" or "VARCHAR"
+  elseif t == "=" then
+    local types, n = { first }, FIRST[name] or #args
+    for k = 2, n do
+      types[k] = type_of(args[k], cx)
+    end
+    return common(types, n)
+  elseif name == "sum" or name == "avg" then
+    if first and NUMBER[first] then
+      return NUMBER[first] >= NUMBER.REAL and "DOUBLE"
+        or (name == "avg" or first == "DECIMAL") and "DECIMAL"
+        or "BIGINT"
+    end
+    return first and first:find("^INTERVAL") and first or nil
+  end
+  return t
+end
+
+---The declared type of an expression, its designator; nil when it has none (a parameter
+---marker, NULL) or none is known. The expression is compiled already.
+---@param e table
+---@param cx table
+---@return string?
+function type_of(e, cx)
+  local session, k = cx.session, e.kind
+  if k == "literal" then
+    return of_value(e.value)
+  elseif k == "cast" then
+    return designator(session, e.type)
+  elseif k == "column" or k == "colref" or k == "routine_param" then
+    local renaming = session.renaming
+    session.renaming = nil -- (its tokens are noted once)
+    local ok, x = pcall(require("flatql.planner").compile, e, cx)
+    session.renaming = renaming
+    if not ok then
+      return nil
+    end
+    return designator(session, x.type)
+      or x.meta and of_column(session, x.meta)
+      or x.const and of_value(x.value)
+      or BY_AFFINITY[x.aff]
+  elseif k == "binary" then
+    return of_binary(e, cx)
+  elseif k == "unary" then
+    return e.op:upper() == "NOT" and "BOOLEAN" or type_of(e.expr, cx)
+  elseif TRUTH[k] then
+    return "BOOLEAN"
+  elseif k == "collate" then
+    return type_of(e.expr, cx)
+  elseif k == "case" then
+    local types, n = {}, #e.whens
+    for i, w in ipairs(e.whens) do
+      types[i] = type_of(w["then"], cx)
+    end
+    if e["else"] then
+      n = n + 1
+      types[n] = type_of(e["else"], cx)
+    end
+    return common(types, n)
+  elseif k == "call" then
+    return of_call(e, cx)
+  elseif k == "subquery" then
+    local cols = COLUMNS[e]
+    return cols and cols[1] and of_column(session, cols[1]) or nil
+  end
+  return nil
+end
+M.type_of = type_of
+
+-- Choosing -------------------------------------------------------------------------------
+
+---The parameter each argument of a call is for, or nil when they do not fit the parameters:
+---too many, a name that is none's, one without a value or a default.
+---@param params table[]
+---@param e table { args, arg_names? }
+---@return integer[]?
+function M.places(params, e)
+  local args, names, at, given = e.args or {}, e.arg_names or {}, {}, {}
+  for k in ipairs(args) do
+    local p = not names[k] and k or nil
+    for j, x in ipairs(names[k] and params or {}) do
+      p = x.name and lower(x.name) == lower(names[k]) and j or p
+    end
+    if not p or p > #params or given[p] then
+      return nil
+    end
+    at[k], given[p] = p, true
+  end
+  for j, x in ipairs(params) do
+    if not given[j] and not x.default then
+      return nil
+    end
+  end
+  return at
+end
+
+---The one of several routines that fit a call's arguments in number (9075-2 9.6 SR 6, 10.4 SR
+---10; a procedure's too, as PostgreSQL's): list { r, params, types, at }..., in the path's
+---order; types the arguments'. Nil without one, and false when several are left.
+---@param list table[]
+---@param types table [k] = designator or nil
+---@param n integer how many arguments
+---@return table|false|nil
+function M.pick(list, types, n)
+  local left = {}
+  local function to(c, k)
+    local p = c.params[c.at[k]]
+    return p.mode ~= "out" and c.types[c.at[k]] or nil
+  end
+  local function rank(k, t)
+    if t == "ANY" then
+      return 100
+    end
+    local ranks = RANK[types[k]]
+    return ranks and ranks[t] or t == types[k] and 1 or nil
+  end
+  for _, c in ipairs(list) do
+    local ok = true
+    for k = 1, n do
+      ok = ok and (not types[k] or not to(c, k) or rank(k, to(c, k)) ~= nil)
+    end
+    left[#left + 1] = ok and c or nil
+  end
+  for k = 1, n do
+    local best
+    for _, c in ipairs(types[k] and left or {}) do
+      local x = to(c, k) and rank(k, to(c, k))
+      best = x and (not best or x < best) and x or best
+    end
+    local kept = {}
+    for _, c in ipairs(left) do
+      if not best or not to(c, k) or rank(k, to(c, k)) == best then
+        kept[#kept + 1] = c
+      end
+    end
+    left = kept
+  end
+  -- Those of the first database of the path that has one; of the same types for the
+  -- arguments given, the one with the fewest parameters.
+  local first = left[1]
+  for _, c in ipairs(left) do
+    if c.r.schema == left[1].r.schema and c ~= first then
+      for k = 1, n do
+        if to(c, k) ~= to(first, k) then
+          return false
+        end
+      end
+      if #c.params == #first.params then
+        return false
+      end
+      first = #c.params < #first.params and c or first
+    end
+  end
+  return first
+end
+
+---No routine, or several, for the arguments of a call.
+---@param found false|nil
+---@param what string
+---@param name string
+---@param types table
+---@param e table
+function M.fail(found, what, name, types, e)
+  local shown = name .. M.shown(types, #(e.args or {}), e.arg_names)
+  if found == nil then
+    E.raise("ERROR", "%s %s does not exist", what, shown)
+  end
+  E.raise("ERROR", "%s %s is not unique: CAST its arguments", what, shown)
+end
+
+return M

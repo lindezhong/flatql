@@ -9,38 +9,90 @@ local NULL = T.NULL
 local lower = string.lower
 local M = {}
 
--- Whether a parsed text calls the routine of a row (of flatql.routines); home: the database
--- the names in it are of, nil for a temporary object's.
-local function names(session, tree, home, row)
-  local find = require("flatql.routine").find
+-- What a node of a parsed text calls, as routine.fitting takes it, and its kind; nil when it
+-- calls nothing.
+---@return table? e
+---@return string kind
+local function call_of(node)
+  if node.kind == "call" and type(node.name) == "string" and not node.std then
+    return node, node.syntax == "CALL" and "procedure" or "function"
+  elseif node.args and type(node.name) == "string" and node.kind == nil then -- (FROM's)
+    return node, "function"
+  end
+  return nil, "function"
+end
+
+-- Whether a call may be of several routines.
+local function several(session, node, home)
+  local e, kind = call_of(node)
+  return e ~= nil and #require("flatql.routine").fitting(session, e, e.home or home, kind) > 1
+end
+
+---The routines a node of a parsed text calls, routine.find's each: one, but a call of
+---several overloaded ones that has not been planned (overload.lua noted) may be of any.
+---@param session table
+---@param node table
+---@param home string? the database the names in the text are of
+---@return table[]
+function M.called(session, node, home)
+  local routine = require("flatql.routine")
+  if node.kind == "allocate_cursor" then
+    local x = { schema = node.schema or home, name = node.procedure }
+    x.types, x.specific = node.types, node.specific
+    local ok, r = pcall(routine.designated, session, x, "procedure")
+    return { ok and r or nil }
+  end
+  local e, kind = call_of(node)
+  if not e then
+    return {}
+  end
+  local list, all = routine.fitting(session, e, e.home or home, kind)
+  if #list == 0 then
+    return { all[1] } -- (its number of arguments is wrong)
+  end
+  local noted = #list > 1 and require("flatql.overload").noted(e)
+  local out = {}
+  for k, c in ipairs(list) do
+    if not noted or noted.row == c.r.row then
+      out[k > 1 and #out + 1 or 1] = c.r
+    end
+  end
+  return out
+end
+
+-- fn(node) for each node of a parsed text.
+local function each_node(tree, fn)
   local seen = {}
   local function walk(node)
     if seen[node] then
-      return false
+      return
     end
     seen[node] = true
-    local name = node.kind == "call" and node.name
-      or node.kind == "allocate_cursor" and node.procedure
-    if type(name) == "string" and not node.std then
-      local r = find(session, name, node.home or home, node.schema)
-      if r and r.row == row then
-        return true
-      end
-    end
-    for _, f in ipairs(type(node.from) == "table" and node.from or {}) do
-      local r = f.args and f.name and find(session, f.name, f.home or home, f.schema)
-      if r and r.row == row then
-        return true
-      end
-    end
+    fn(node)
     for _, v in pairs(node) do
-      if type(v) == "table" and getmetatable(v) == nil and walk(v) then
-        return true
+      if type(v) == "table" and getmetatable(v) == nil then
+        walk(v)
       end
     end
-    return false
   end
-  return walk(tree)
+  walk(tree)
+end
+
+-- The parsed text of an object (texts), planned when a call in it may be of several routines
+-- (so that called knows which); whether that failed. Nil when it does not parse.
+local function parsed(session, x, schema)
+  local ok, s = pcall(require("flatql.parser").parse, x.whole and x.text or "SELECT " .. x.text)
+  if not ok then
+    return nil
+  end
+  local home, unsure = schema ~= "temp" and schema or nil, false
+  each_node(s[1], function(node)
+    unsure = unsure or several(session, node, home)
+  end)
+  if not unsure then
+    return s[1], true
+  end
+  return s[1], require("flatql.alter").plan_object(session, x, s[1])
 end
 
 -- Every text of a unit that may call one, in the order CASCADE drops them: { text, whole (a
@@ -49,7 +101,7 @@ local function texts(d)
   local out = {}
   local cat = d.catalog
   local rows = cat.rows
-  local function add(text, row, label, drop, whole)
+  local function add(text, row, label, drop, kind, whole)
     if text ~= nil and text ~= NULL then
       out[#out + 1] = {
         text = tostring(text),
@@ -58,6 +110,8 @@ local function texts(d)
         label = label,
         drop = drop,
         whole = whole,
+        d = d,
+        kind = kind,
       }
     end
   end
@@ -66,30 +120,33 @@ local function texts(d)
     if kind == "view" or kind == "matview" then
       local what = kind == "view" and "view " or "materialized view "
       local drop = { kind = "drop_" .. kind, name = row[2], names = { { name = row[2] } } }
-      add(row[6], row, what .. row[2], drop, true)
+      add(row[6], row, what .. row[2], drop, "view", true)
     elseif kind == "trigger" then
-      add(row[6], row, "trigger " .. row[2], { kind = "drop_trigger", name = row[2] }, true)
+      local drop = { kind = "drop_trigger", name = row[2] }
+      add(row[6], row, "trigger " .. row[2], drop, "trigger", true)
     end
   end
   for _, row in ipairs(rows.routines) do
-    local drop = { kind = "drop_routine", routine = row[3], names = { { name = row[2] } } }
-    add(row[9], row, row[3] .. " " .. row[2] .. "()", drop, true)
+    local name = require("flatql.routine").specific(row)
+    local drop = { kind = "drop_routine", routine = row[3] }
+    drop.names = { { name = name, specific = true } }
+    add(row[9], row, row[3] .. " " .. row[2] .. "()", drop, "routine", true)
   end
   for _, row in ipairs(rows.assertions) do
-    add(row[3], row, "assertion " .. row[2], { rows = "assertions" })
+    add(row[3], row, "assertion " .. row[2], { rows = "assertions" }, "assertion")
   end
   local seen = {}
-  local function index(row, name, text)
+  local function index(row, name, text, kind)
     if text ~= nil and text ~= NULL and not seen[row[1] .. "\0" .. lower(name)] then
-      add(text, row, "index " .. name, { kind = "drop_index", name = name })
+      add(text, row, "index " .. name, { kind = "drop_index", name = name }, kind)
       return out[#out]
     end
   end
   for _, row in ipairs(rows.indexes) do
-    index(row, row[4], row[9])
+    index(row, row[4], row[9], "where")
   end
   for _, row in ipairs(rows.index_columns) do
-    index(row, row[3], row[9])
+    index(row, row[3], row[9], "expr")
   end
   local catalog = require("flatql.catalog")
   for _, row in ipairs(rows.constraints) do
@@ -100,7 +157,8 @@ local function texts(d)
           row[5],
           row,
           ("constraint %s on table %s"):format(c.name, def.name),
-          { kind = "alter_table", action = "drop_constraint", table = def.name, name = c.name }
+          { kind = "alter_table", action = "drop_constraint", table = def.name, name = c.name },
+          "check"
         )
       end
     end
@@ -109,46 +167,106 @@ local function texts(d)
     local of = (" %s of table %s"):format(row[4], row[2])
     local alter = { kind = "alter_table", table = row[2], column = row[4] }
     alter.action = "drop_default"
-    add(row[7], row, "default value for column" .. of, alter)
+    add(row[7], row, "default value for column" .. of, alter, "default")
     alter = { kind = "alter_table", action = "drop_column", table = row[2], column = row[4] }
-    add(row[13], row, "column" .. of, alter)
+    add(row[13], row, "column" .. of, alter, "generated")
   end
   for _, row in ipairs(rows.domain_constraints) do
-    add(row[5], row, "constraint " .. tostring(row[3]), { rows = "domain_constraints" })
+    add(row[5], row, "constraint " .. tostring(row[3]), { rows = "domain_constraints" }, "domain")
   end
   for _, row in ipairs(rows.domains) do
     local alter = { kind = "alter_domain", action = "drop_default", name = row[2] }
-    add(row[5], row, "default value for type " .. row[2], alter)
+    add(row[5], row, "default value for type " .. row[2], alter, "default")
   end
   return out
 end
 
----What calls a routine, but for those being dropped (session.dropping, a set of rows): each
----{ unit, schema (the session's name), row, label, drop } for M.drop.
----@param session table
----@param row table its row of flatql.routines
----@return table[]
-function M.of(session, row)
-  local parse = require("flatql.parser").parse
+-- fn(x, tree, planned) for each object whose text has a routine's name: x of texts, with its
+-- unit and schema (the session's name); its parsed text.
+local function each_object(session, name, fn)
   local dbs = session.dbs
-  local out, units = {}, { dbs }
+  local units = { dbs }
   for _, a in ipairs(dbs.attached) do
     units[#units + 1] = a.dbs ~= dbs and a.dbs.catalog and a.dbs or nil
   end
-  local word = lower(tostring(row[2]))
+  local word = lower(tostring(name))
   for _, d in ipairs(units) do
     for _, x in ipairs(texts(d)) do
-      if not (session.dropping or {})[x.row] and lower(x.text):find(word, 1, true) then
-        local ok, s = pcall(parse, x.whole and x.text or "SELECT " .. x.text)
-        local schema = dbs:name_of(d, x.schema)
-        if ok and names(session, s[1], schema ~= "temp" and schema or nil, row) then
-          x.unit, x.schema = d, schema
-          out[#out + 1] = x
+      if lower(x.text):find(word, 1, true) and not (session.dropping or {})[x.row] then
+        x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
+        local tree, planned = parsed(session, x, x.schema)
+        if tree then
+          fn(x, tree, planned)
         end
       end
     end
   end
+end
+
+---What calls a routine, but for those being dropped (session.dropping, a set of rows): each
+---{ unit, schema (the session's name), row, label, drop } for M.drop. A call that may be of
+---several, in a text that does not plan, is of each.
+---@param session table
+---@param row table its row of flatql.routines
+---@return table[]
+function M.of(session, row)
+  local out = {}
+  each_object(session, row[2], function(x, tree)
+    local home, found = x.schema ~= "temp" and x.schema or nil, false
+    each_node(tree, function(node)
+      for _, r in ipairs(M.called(session, node, home)) do
+        found = found or r.row == row
+      end
+    end)
+    out[#out + 1] = found and x or nil
+  end)
   return out
+end
+
+---The calls of a name in every object (M.changed): { x, at = { [place in its text] = the
+---routine called } }, those whose routine is known.
+---@param session table
+---@param name string
+---@return table[]
+function M.calls(session, name)
+  local out = {}
+  each_object(session, name, function(x, tree, planned)
+    local at, home = {}, x.schema ~= "temp" and x.schema or nil
+    each_node(tree, function(node)
+      local tok = node.tok or node.ntok
+      if tok and type(node.name) == "string" and lower(node.name) == lower(name) then
+        local list = M.called(session, node, home)
+        at[tok.pos] = #list == 1 and list[1] or planned and false or nil
+      end
+    end)
+    if next(at) then
+      out[#out + 1] = { x = x, at = at }
+    end
+  end)
+  return out
+end
+
+---The first object that calls another routine of a name than before (or none any longer),
+---and the one it called.
+---@param before table[] M.calls'
+---@param after table[]
+---@return table? x
+---@return table? r
+function M.changed(before, after)
+  local now = {}
+  for _, o in ipairs(after) do
+    now[o.x.row] = now[o.x.row] or {}
+    now[o.x.row][o.x.label] = o.at
+  end
+  for _, o in ipairs(before) do
+    local at = (now[o.x.row] or {})[o.x.label] or {}
+    for pos, r in pairs(o.at) do
+      if r and not (at[pos] and at[pos].row == r.row) then
+        return o.x, r
+      end
+    end
+  end
+  return nil
 end
 
 ---Drop them (CASCADE), each as its own statement would, by run(statement): what depends on

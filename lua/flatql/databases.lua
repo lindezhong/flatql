@@ -696,7 +696,8 @@ function M.validate(self, sql)
     end
     assertions[key] = true
   end
-  -- Routines: a name of their database's no other routine has, a kind, a CREATE text, times.
+  -- Routines: a name and types no other routine of their database has, nor its specific name,
+  -- a kind, a CREATE text, times.
   local routines = {}
   for _, row in ipairs(r.routines) do
     if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[9]) ~= "string" then
@@ -706,11 +707,23 @@ function M.validate(self, sql)
     elseif not (is_time(row[10]) and is_time(row[11])) then
       fail("routines", row, "the created and altered of %s are times, or NULL", row[2])
     end
-    local key = row[1] .. "\0" .. catalog.lower(row[2])
-    if routines[key] then
-      fail("routines", row, "routine %s is there twice", row[2])
+    local key = { row[1], catalog.lower(row[2]) }
+    for t in tostring(row[4]):gmatch('"type": "([^"]*)"') do
+      key[#key + 1] = t:lower()
     end
-    routines[key] = true
+    local keys = { table.concat(key, "\0") }
+    if row[12] ~= nil and row[12] ~= NULL then
+      if type(row[12]) ~= "string" then
+        fail("routines", row, "the specific name of %s is a text", row[2])
+      end
+      keys[2] = "\0" .. row[1] .. "\0" .. catalog.lower(row[12])
+    end
+    for _, k in ipairs(keys) do
+      if routines[k] then
+        fail("routines", row, "routine %s is there twice", row[2])
+      end
+      routines[k] = true
+    end
   end
   -- Comments: of an object that has a name (a table's own: objname NULL), of a table; a
   -- server's, a wrapper's without schema or table. One of an object there is not is kept

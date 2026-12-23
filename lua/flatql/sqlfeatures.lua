@@ -718,12 +718,7 @@ local M = {
   { "T326", "Table functions", "yes" },
   { "T331", "Basic roles", "no", "no roles" },
   { "T332", "Extended roles", "no", "no roles" },
-  {
-    "T341",
-    "Overloading of SQL-invoked functions and SQL-invoked procedures",
-    "no",
-    "one routine per name in a database",
-  },
+  { "T341", "Overloading of SQL-invoked functions and SQL-invoked procedures", "yes" },
   { "T351", "Bracketed comments", "yes" },
   { "T431", "Extended grouping capabilities", "yes" },
   { "T432", "Nested and concatenated GROUPING SETS", "yes" },

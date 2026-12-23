@@ -231,6 +231,8 @@ M.SYSTEM = {
     -- before 0.13.0)
     { "created", "TEXT", omit = true },
     { "altered", "TEXT", omit = true },
+    -- Its specific name: unique in its database (NULL: before 0.13.0's overloading)
+    { "specific", "TEXT", omit = true },
   },
 }
 

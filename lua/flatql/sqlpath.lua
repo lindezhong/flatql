@@ -143,7 +143,7 @@ function M.bind(session, s)
     s = require("flatql.parser").parse(s.sql)[1] -- (its tokens' places in its own text)
   end
   s.bound = true
-  local dbs, find = session.dbs, require("flatql.routine").find
+  local dbs, fitting = session.dbs, require("flatql.routine").fitting
   local home = not (s.temp or s.temporary) and (s.schema and dbs:database(s.schema) or dbs.current)
     or "temp"
   if s.kind == "create_trigger" and not s.schema and s.table_schema then
@@ -152,16 +152,44 @@ function M.bind(session, s)
   local own = home ~= "temp" and home or nil
   local unit = own and dbs:unit_of(own)
   local toks, seen = {}, {}
-  local function call(name, schema, tok)
-    local r = find(session, name, nil, schema)
+  -- The routines a call may be of; without one its arguments fit, the first of its name.
+  local function may_be(node, at)
+    local kind = node.syntax == "CALL" and "procedure" or "function"
+    local list, all = fitting(session, node, at, kind)
+    local out = {}
+    for k, c in ipairs(list) do
+      out[k] = c.r
+    end
+    out[1] = out[1] or all[1]
+    return out
+  end
+  local function call(node, tok)
+    local name, schema = node.name, node.schema
+    local list = may_be(node, nil)
+    local r = list[1]
+    for _, x in ipairs(schema and {} or list) do
+      if x.schema ~= r.schema and session.path then
+        E.raise(
+          "ERROR",
+          "function %s is not unique: write its database, %s.%s",
+          name,
+          x.schema,
+          name
+        )
+      end
+    end
     if r and unit and r.d ~= unit then
       local what = s.kind:gsub("^%l+_", "") .. " " .. tostring(s.name or s.table)
       E.raise("ERROR", "%s cannot reference objects in database %s", what, r.schema)
     elseif schema or not session.path then
       return
     end
-    local mine = find(session, name, own)
-    if r and tok and not (mine and mine.row == r.row and own) then
+    local theirs = may_be(node, own)
+    local mine, same = theirs[1], #theirs == #list
+    for k, x in ipairs(theirs) do
+      same = same and list[k] ~= nil and list[k].row == x.row
+    end
+    if r and tok and not (mine and same and own) then
       toks[#toks + 1] = { tok, require("flatql.catalog").quote_name(r.schema) .. "." }
     elseif not r and mine and not (s.kind == "create_routine" and lower(s.name) == lower(name)) then
       E.raise("ERROR", "no such function: %s", name)
@@ -173,11 +201,11 @@ function M.bind(session, s)
     end
     seen[node] = true
     if node.kind == "call" and type(node.name) == "string" and not node.std then
-      call(node.name, node.schema, node.tok)
+      call(node, node.tok)
     end
     for _, f in ipairs(type(node.from) == "table" and node.from or {}) do
       if f.args and f.name then
-        call(f.name, f.schema, f.ntok)
+        call(f, f.ntok)
       end
     end
     for _, v in pairs(node) do

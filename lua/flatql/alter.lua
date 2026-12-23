@@ -471,6 +471,53 @@ local function plan_text(session, x, def)
   plan_tree(session, x, def, tree, names)
 end
 
+---Plan the text of an object that calls routines (callers.lua texts), over its tree, so that
+---its calls are told apart (overload.lua noted): whether it plans; a procedure's statements
+---that do not are passed by.
+---@param session table
+---@param x table { kind, d, sc, schema (the session's name), row, text }
+---@param tree table its text parsed, an expression's as a SELECT of it
+---@return boolean
+function M.plan_object(session, x, tree)
+  local row, db = x.row, x.schema ~= "temp" and x.schema or nil
+  local o = { kind = x.kind, name = row[2], schema = x.sc, d = x.d, db = db, row = row }
+  o.text = x.text
+  local def = (x.kind == "check" or x.kind == "where" or x.kind == "expr" or x.kind == "generated")
+    and x.d.catalog:def(x.sc, row[2])
+  local no_scan, renaming = session.no_scan, session.renaming
+  session.no_scan, session.renaming = true, nil
+  local ok = pcall(function()
+    if x.kind == "view" then
+      if db then
+        planner.fix_schema(tree.select, db)
+      end
+      plan_tree(session, o, nil, tree.select)
+    elseif x.kind == "routine" then
+      local all = true
+      o.t, o.done =
+        "routines", function(_, planned)
+          all = all and planned
+          return true
+        end
+      plan_tree(session, o, nil, tree)
+      assert(all)
+    elseif x.kind == "trigger" then
+      plan_tree(session, o, nil, tree)
+    elseif x.kind == "default" then
+      local e = tree.columns[1].expr
+      if db then
+        planner.fix_schema(e, db)
+      end
+      planner.compile(e, planner.context(session, nil, null_param))
+    else
+      o.of = x.kind == "check" and row[2] or nil
+      plan_tree(session, o, def, tree.columns[1].expr)
+    end
+  end)
+  session.no_scan, session.renaming = no_scan, renaming
+  return ok
+end
+
 local WHAT = {
   view = "view",
   check = "table",
@@ -539,7 +586,7 @@ end
 
 -- A routine's statement k, as renamed_texts' failing knows it.
 local function statement_key(x, k)
-  return x.schema .. "\0" .. lower(x.name) .. "\0" .. k
+  return x.schema .. "\0" .. lower(require("flatql.routine").specific(x.row)) .. "\0" .. k
 end
 
 -- Plan every text again, after the change: the first that fails fails the statement.

@@ -258,6 +258,7 @@ build = {
     ["flatql.matview"] = "lua/flatql/matview.lua",
     ["flatql.med"] = "lua/flatql/med.lua",
     ["flatql.meta"] = "lua/flatql/meta.lua",
+    ["flatql.overload"] = "lua/flatql/overload.lua",
     ["flatql.parsejson"] = "lua/flatql/parsejson.lua",
     ["flatql.nullable"] = "lua/flatql/nullable.lua",
     ["flatql.numeric"] = "lua/flatql/numeric.lua",

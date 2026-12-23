@@ -907,8 +907,7 @@ function ROWS.column_domain_usage(cx, emit)
   end
 end
 
--- A routine's columns specific_* and routine_* (a name has one routine, so its SPECIFIC
--- name, when it gave none, is that one), and what its CREATE text says.
+-- A routine's columns specific_* and routine_*, and what its CREATE text says.
 local parsed = setmetatable({}, { __mode = "k" })
 
 local function routine_of(schema, row)
@@ -917,7 +916,7 @@ local function routine_of(schema, row)
     s = require("flatql.parser").parse(tostring(row[9]))[1]
     parsed[row] = s
   end
-  local specific = s.specific or row[2]
+  local specific = require("flatql.routine").specific(row)
   return {
     specific_catalog = OWNER,
     specific_schema = schema,
@@ -1182,10 +1181,8 @@ end
 local function calls(cx, nodes, home)
   local out, had = {}, {}
   for _, node in ipairs(nodes) do
-    if node.kind == "call" and type(node.name) == "string" then
-      local r =
-        require("flatql.routine").find(cx.session, node.name, node.home or home, node.schema)
-      if r and not had[r.row] then
+    for _, r in ipairs(require("flatql.callers").called(cx.session, node, home)) do
+      if not had[r.row] then
         had[r.row] = true
         out[#out + 1] = (routine_of(r.schema, r.row))
       end

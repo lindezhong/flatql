@@ -2624,17 +2624,143 @@ feature T341
 statement ok
 create function f (n integer) returns integer return 1
 
-# one routine per name in a database
-xfail flatql
 statement ok
 create function f (n varchar(5)) returns integer return 2
 
-# one routine per name in a database
-xfail flatql
 query
 select f(1), f(cast('a' as varchar(5)))
 ----
 1,2
+
+statement ok
+create function f (n numeric(8, 2)) returns integer return 3
+
+statement ok
+create function f (n double precision) returns integer return 4
+
+statement ok
+create function f (n date) returns integer return 5
+
+# 9075-2 9.7 SR 9: an exact numeric type before an approximate one, by its precision
+query
+select f(1), f(cast(1 as numeric(5, 1))), f(cast(1 as real)), f(date '2026-01-01')
+----
+1,3,4,5
+
+# by hand: 9075-2 9.7 SR 9: INTEGER precedes; PostgreSQL prefers double precision
+skipif postgresql
+query
+select f(cast(1 as smallint))
+----
+1
+
+statement error
+select f(true)
+----
+42883
+
+# 9075-2 11.60 SR 20: the same types
+statement error
+create function f (m integer) returns integer return 6
+----
+42723
+
+statement ok
+create table t (a integer, b varchar(5), c numeric(8, 2))
+
+statement ok
+insert into t values (1, 'x', 2.5)
+
+query
+select f(a), f(b), f(c), f(a + c), f((select max(b) from t)) from t
+----
+1,2,3,3,2
+
+statement ok
+create view v as select f(a) as x from t
+
+# 9075-2 11.62 SR 4: the view calls it
+statement error
+drop function f (integer) restrict
+----
+2BP01
+
+statement ok
+drop function f (varchar(5))
+
+# 9075-2 10.6 SR 5: without types there is one of the name
+statement error
+drop function f
+----
+42725
+
+# by its number of parameters
+statement ok
+create function g (a integer) returns integer return 1
+
+statement ok
+create function g (a integer, b integer) returns integer return 2
+
+query
+select g(5), g(5, 6)
+----
+1,2
+
+statement ok
+create procedure p (m integer) language sql begin atomic insert into t (a) values (m); end
+
+statement ok
+create procedure p (m integer, n varchar(5)) language sql begin atomic insert into t (a, b) values (m, n); end
+
+statement ok
+call p(7)
+
+statement ok
+call p(8, 'z')
+
+query rowsort
+select a, b from t
+----
+1,'x'
+7,NULL
+8,'z'
+
+statement ok
+drop procedure p (integer)
+
+statement error
+call p(7)
+----
+42883
+
+# by hand: 9075-2 10.6: PostgreSQL has no specific names
+skipif postgresql
+statement ok
+create function h (a integer) returns integer specific h_int return 1
+
+# by hand: 9075-2 10.6
+skipif postgresql
+statement ok
+create function h (a date) returns integer specific h_date return 2
+
+# by hand: 9075-2 10.6
+skipif postgresql
+statement ok
+drop specific function h_int
+
+# by hand: 9075-2 10.4 SR 10: h (date) alone is left
+skipif postgresql
+query
+select h(date '2026-01-01')
+----
+2
+
+# by hand: 9075-2 11.60 SR 6: a specific name is one routine's
+skipif postgresql
+statement error
+create function k (a date) returns integer specific h_date return 2
+----
+42710
 
 feature T351
 query

@@ -139,7 +139,9 @@ DROP ASSERTION [db.]name [CASCADE | RESTRICT]
 CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type | TABLE (column type, ...) [characteristic ...]
   RETURN expr | RETURN TABLE (query) | BEGIN ATOMIC stmt; ... END | AS 'text'
-DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
+DROP FUNCTION | ROUTINE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
+DROP SPECIFIC FUNCTION | PROCEDURE | ROUTINE [IF EXISTS] [db.]specific_name, ...
+  [CASCADE | RESTRICT]
 CREATE [OR REPLACE] PROCEDURE [db.]name
   ([[IN | OUT | INOUT] [param] type [DEFAULT expr], ...])
   [characteristic ...] stmt | BEGIN ATOMIC stmt; ... END | AS 'text'
@@ -156,7 +158,7 @@ FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
   | FORWARD [n | ALL] | BACKWARD [n | ALL]] [FROM | IN] name
   [INTO param, ...]                                            -- in a procedure's body
 CLOSE name | ALL
-ALLOCATE name [CURSOR] FOR PROCEDURE [db.]procedure
+ALLOCATE name [CURSOR] FOR PROCEDURE [db.]procedure [(types)]
 UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
 USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
@@ -2330,9 +2332,9 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   as `CAST` does (domains too). It may call itself, to 1000 calls deep (`stack depth
   limit exceeded`). A function not `DETERMINISTIC` is refused in an index's expressions,
   as `random()` is.
-- **Names**: a database has one routine of a name (no overloading): `function f already
-  exists` unless `OR REPLACE`. A built-in function's name is refused (`abs is a
-  built-in function`). A call names a function of the current database, or of temp
+- **Names**: a database may have several routines of a name, [told apart](#overloading) by
+  their parameters' types. A built-in function's name is refused (`abs is a built-in
+  function`). A call names a function of the current database, or of temp
   ([SQL paths](#sql-paths) change that), or of the one it says: `db.f(x)`, `CALL db.p()`; one in
   a view's query, of the view's database; one in a table's `CHECK`, `DEFAULT`, generated column
   or index, of the table's, whichever is current. A function that reads the table cannot be of
@@ -2344,8 +2346,8 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   not dropped with it (`cannot drop function f because other objects depend on it`): a view, a
   trigger, another routine's body or a parameter's `DEFAULT`, a table's `CHECK`, `DEFAULT`,
   generated column or index, a domain, an assertion. `CASCADE` drops those, of a table the
-  constraint, the `DEFAULT`, the column or the index. The types after the name are taken and not
-  needed.
+  constraint, the `DEFAULT`, the column or the index. The types after the name say which one, when
+  [there are several](#overloading).
 - Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. `ALTER TABLE ...
   RENAME` rewrites it where it names the table or column. `DROP TABLE` and `DROP COLUMN` do
   not ask it: the function then fails when called.
@@ -2406,7 +2408,8 @@ CALL close_order(7);
   procedure a trigger calls.
 - A function is not called with `CALL` (`f is not a procedure: call it in an
   expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
-  `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.
+  `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only, `DROP ROUTINE`
+  either.
 - `CALL` takes [named arguments](#functions) too: `CALL close_order(note => 'paid',
   order_id => 7)`.
 - With `OUT` or `INOUT` parameters a `CALL` gives a row, as a query does: their values, in
@@ -2426,6 +2429,49 @@ CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real
   END;
 CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 ```
+
+### Overloading
+
+Functions, and procedures, of one name that differ in their parameters' types or number (the
+standard's T341; PostgreSQL's rules differ where noted):
+
+```sql
+CREATE FUNCTION show (n integer) RETURNS varchar(20) RETURN 'number ' || n;
+CREATE FUNCTION show (d date) RETURNS varchar(20) RETURN 'day ' || d;
+SELECT show(5), show(DATE '2026-03-01');   -- number 5 | day 2026-03-01
+DROP FUNCTION show (date);
+```
+
+- **The same types** are `function show(integer) already exists` (`42723`), a function's and a
+  procedure's too; lengths, precisions and the parameters' names do not count, and a domain is
+  its base type. `CREATE OR REPLACE` replaces the one of the same types only.
+- **A call** is of those its number of arguments fits, names and defaults counted. When that is
+  one, it converts its arguments as `CAST` does, whatever they are: laxer than the standard and
+  PostgreSQL, which refuse `show('5')`. When they are several, each argument's type must be in
+  the type precedence list of the standard, and the nearest wins, the first argument first
+  (PostgreSQL prefers `double precision` to a nearer one):
+  `smallint`, `integer`, `bigint`, `numeric`, `real`, `double precision`; `character`,
+  `character varying`, `text`; `binary`, `binary varying`, `blob`; `date`, `timestamp`,
+  `timestamp with time zone`; the others are for themselves. `numeric` never goes to an
+  `integer`, nor text to a `date`: `function show(character) does not exist` (`42883`). A
+  `text` argument goes to the shorter character types too.
+- `NULL`, a parameter marker (`?`) and a column without a type decide nothing. When several
+  are left, the one with the fewest parameters is called if it differs in its defaults only,
+  else `function show(unknown) is not unique: CAST its arguments` (`42725`).
+- **The type of an argument** is a column's as declared, a `CAST`'s, a literal's (`'a'` is
+  `character`, `1.5` `numeric`, `1e0` `double precision`), a comparison's `boolean`, `count()`'s
+  `bigint`, and so on through expressions and subqueries.
+- **DROP** and `ALLOCATE ... FOR PROCEDURE` take the types, and need them when there are several
+  (`function name show is not unique: give its parameters' types`). `DROP SPECIFIC FUNCTION
+  name` takes the specific name: the one of `SPECIFIC name`, else the routine's name, or that
+  and a number (`show_2`) when another has it. It is one routine's of its database
+  (`specific name show_2 already exists`), and is in `flatql.routines` and `ROUTINES`.
+- **What an object calls** is found when it is made and stays so, as in the standard: a new
+  routine that a view, a trigger, a routine or a table's expression would call instead of the
+  one it does is refused (`cannot create function show(integer) because other objects depend on
+  show(numeric): CAST the arguments in view v first`).
+- Along an [SQL path](#sql-paths) the types come first, then the order of the databases. A kept
+  call that could be of the routines of several databases of the path must name its database.
 
 ### SQL paths
 

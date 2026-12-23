@@ -44,7 +44,8 @@
 --     ({ name, type }; then returns is its text), deterministic?,
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
 --     atomic?, text_body? (AS's token), body_sql (the body's text), routine_sql (its CREATE text) }
---   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
+--   { kind = "drop_routine", routine, names ({ schema?, name, types?,
+--     specific? }), specific?, if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
 --     with_return?, insensitive?, sensitive?, for_update?, for_update_of? (names), read_only? }
@@ -5092,43 +5093,58 @@ function M.parse(sql, file)
           return s
         end
 
-        -- DROP FUNCTION | PROCEDURE [IF EXISTS] name [(types)], ... [CASCADE | RESTRICT]:
-        -- the types are not needed (a name has one routine).
+        -- [(types)] after a routine's name (9075-2 10.6): their texts, each with its
+        -- parameter's name and mode or not, as PostgreSQL takes them; nil without them.
+        local function signature()
+          if not accept_op("(") then
+            return nil
+          end
+          local types = {}
+          if not is_op(")") then
+            repeat
+              if accept_kw("IN") then
+                accept_word("OUT")
+              elseif not accept_word("OUT") then
+                accept_word("INOUT")
+              end
+              local list = type_toks(function()
+                return false
+              end)
+              local named = #list > 1
+                and list[2].type ~= "op"
+                and (CONSTRUCTORS[list[1].value:upper()] or type_end(list, 1) <= #list)
+              types[#types + 1] = type_of(list, named and 2 or 1)
+            until not accept_op(",")
+          end
+          expect_op(")")
+          return types
+        end
+
+        -- DROP {FUNCTION | PROCEDURE | ROUTINE} [IF EXISTS] name [(types)], ... [CASCADE |
+        -- RESTRICT], DROP SPECIFIC {...} specific name, ...
         local function drop()
           expect_kw("DROP")
           local s = { kind = "drop_routine", names = {} }
-          if accept_word("FUNCTION") then
-            s.routine = "function"
-          else
-            expect_word("PROCEDURE")
-            s.routine = "procedure"
-          end
+          s.specific = accept_word("SPECIFIC") or nil
+          s.routine = (word() or ""):lower()
           if accept_kw("IF") then
             expect_kw("EXISTS")
             s.if_exists = true
           end
           repeat
             local schema, n = qualified()
-            if accept_op("(") then
-              if not is_op(")") then
-                type_toks(function()
-                  return false
-                end)
-                while accept_op(",") do
-                  type_toks(function()
-                    return false
-                  end)
-                end
-              end
-              expect_op(")")
-            end
-            s.names[#s.names + 1] = { schema = schema, name = n }
+            s.names[#s.names + 1] = {
+              schema = schema,
+              name = n,
+              specific = s.specific,
+              types = not s.specific and signature() or nil,
+            }
           until not accept_op(",")
           s.cascade = drop_behavior()
           return s
         end
 
-        routine_built = { create = create, drop = drop }
+        routine_built = { create = create, drop = drop, signature = signature }
       end
       return routine_built
     end
@@ -6350,7 +6366,21 @@ function M.parse(sql, file)
         until not accept_op(",")
         s.cascade = drop_behavior()
         return s
-      elseif kw == "DROP" and (is_word("FUNCTION", 1) or is_word("PROCEDURE", 1)) then
+      elseif
+        kw == "DROP"
+        and (
+          is_word("FUNCTION", 1)
+          or is_word("PROCEDURE", 1)
+          or is_word("ROUTINE", 1)
+          or is_word("SPECIFIC", 1)
+        )
+      then
+        if
+          is_word("SPECIFIC", 1)
+          and not (is_word("FUNCTION", 2) or is_word("PROCEDURE", 2) or is_word("ROUTINE", 2))
+        then
+          syntax(peek(2))
+        end
         return later_parsers("routine").drop()
       elseif kw == "DROP" then
         return parse_drop()
@@ -6488,6 +6518,7 @@ function M.parse(sql, file)
         i = i + 1
       end
       s.schema, s.procedure = qualified()
+      s.types = not s.specific and later_parsers("routine").signature() or nil
       return s
     elseif is_word("OPEN") and t.type == "id" and is_name(1) then
       i = i + 1
@@ -6502,7 +6533,7 @@ function M.parse(sql, file)
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
       -- CALL name ([[name =>] expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
-      local s = { kind = "call", line = t.line, col = t.col }
+      local s = { kind = "call", syntax = "CALL", line = t.line, col = t.col }
       s.schema, s.name, s.tok = qualified()
       expect_op("(")
       s.args, s.arg_names = arguments()
@@ -7757,9 +7788,10 @@ function M.dump(s)
   elseif k == "drop_routine" then
     local ns = {}
     for j, x in ipairs(s.names) do
-      ns[j] = q(x.schema, x.name)
+      ns[j] = q(x.schema, x.name) .. (x.types and "(" .. table.concat(x.types, ", ") .. ")" or "")
     end
-    lines[1] = ("(drop-%s%s%s %s"):format(
+    lines[1] = ("(drop-%s%s%s%s %s"):format(
+      s.specific and "specific-" or "",
       s.routine,
       s.if_exists and " if-exists" or "",
       s.cascade and " cascade" or "",

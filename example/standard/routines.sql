@@ -87,3 +87,13 @@ SET PATH 'main, lib';
 SELECT twice(5) AS by_path, CURRENT_PATH AS path FROM (VALUES (1)) AS one (n);
 -- by_path | path
 -- 10      | "flatql"."main","flatql"."lib"
+
+-- Functions of one name, told apart by the types of their arguments.
+SET PATH 'main';
+CREATE FUNCTION kind (n INTEGER) RETURNS TEXT RETURN 'a number';
+CREATE FUNCTION kind (d DATE) RETURNS TEXT RETURN 'a day';
+
+SELECT kind(1) AS one, kind(DATE '2026-03-01') AS other FROM (VALUES (1)) AS t (n);
+-- one      | other
+-- a number | a day
+DROP FUNCTION kind (DATE);

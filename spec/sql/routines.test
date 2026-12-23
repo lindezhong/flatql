@@ -149,12 +149,12 @@ select plus(1, 2, 3)
 ----
 wrong number of arguments to function plus()
 
-# CREATE OR REPLACE; one routine per name; not a built-in's name
+# CREATE OR REPLACE; one routine per name and types; not a built-in's name
 onlyif flatql
 statement error
 create function add1 (x int) returns int return x
 ----
-function add1 already exists
+function add1(integer) already exists
 
 onlyif flatql
 statement ok
@@ -830,7 +830,11 @@ no such column: x
 # each value converted to its parameter's type; the first row; RETURNING
 onlyif flatql
 statement ok
-create or replace procedure nr (out x text, out date) begin atomic select 1, '2024-01-31' union all select 2, null; end
+drop procedure nr
+
+onlyif flatql
+statement ok
+create procedure nr (out x text, out date) begin atomic select 1, '2024-01-31' union all select 2, null; end
 
 onlyif flatql
 query
@@ -840,7 +844,11 @@ call nr(null, null)
 
 onlyif flatql
 statement ok
-create or replace procedure nr (a int, out s int) begin atomic update n set b = b + 1 where n.a = nr.a returning a + b; end
+drop procedure nr
+
+onlyif flatql
+statement ok
+create procedure nr (a int, out s int) begin atomic update n set b = b + 1 where n.a = nr.a returning a + b; end
 
 onlyif flatql
 query
