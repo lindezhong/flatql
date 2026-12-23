@@ -404,7 +404,7 @@ local M = {
   { "F391", "Long identifiers", "yes" },
   { "F392", "Unicode escapes in identifiers", "yes" },
   { "F393", "Unicode escapes in literals", "yes" },
-  { "F394", "Optional normal form specification", "no", "no NORMALIZE, no IS NORMALIZED" },
+  { "F394", "Optional normal form specification", "yes" },
   { "F401", "Extended joined table", "yes" },
   { "F402", "Named column joins for LOBs, arrays, and multisets", "yes" },
   { "F403", "Partitioned join tables", "yes" },
@@ -626,7 +626,7 @@ local M = {
   { "T054", "GREATEST and LEAST", "yes" },
   { "T055", "String padding functions", "yes" },
   { "T056", "Multi-character TRIM functions", "yes" },
-  { "T061", "UCS support", "partial", "text is UTF-8; no NORMALIZE" },
+  { "T061", "UCS support", "yes" },
   { "T062", "Character length units", "yes" },
   {
     "T071",

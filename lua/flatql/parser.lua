@@ -153,6 +153,7 @@ local STD_NAMES = {
   extract = true,
   char_length = true,
   character_length = true,
+  normalize = true,
   row_number = true,
   value_of = true,
 }
@@ -404,6 +405,21 @@ function M.parse(sql, file)
   local function is_word(w, k)
     local t = peek(k)
     return ((t.type == "id" and not t.quoted) or t.type == "keyword") and t.value:upper() == w
+  end
+
+  -- After IS: [NFC | NFD | NFKC | NFKD] NORMALIZED read, the form; nil, nothing read, for other
+  -- words (a column may be named nfc, or "normalized").
+  local function normal_form()
+    if is_word("NORMALIZED") then
+      i = i + 1
+      return "nfc"
+    end
+    local t = peek()
+    local form = t.type == "id" and is_word("NORMALIZED", 1) and t.value:lower()
+    if form and require("flatql.normalize").FORMS[form] then
+      i = i + 2
+      return form
+    end
   end
 
   local function word()
@@ -1568,7 +1584,10 @@ function M.parse(sql, file)
             distinct = true
           end
           local right, is_json, is_set
-          if
+          local normal = not distinct and not peek().quoted and normal_form()
+          if normal then
+            is_set = true -- (no operand after it)
+          elseif
             not distinct
             and peek().type == "id"
             and not peek().quoted
@@ -1598,7 +1617,19 @@ function M.parse(sql, file)
           then
             nonstd("IS (as IS NOT DISTINCT FROM)")
           end
-          if is_json then
+          if normal then
+            -- x IS [NOT] [form] NORMALIZED (T061; stdfunctions.lua)
+            left = {
+              kind = "call",
+              name = "is_normalized",
+              args = { left, { kind = "literal", value = normal } },
+              distinct = false,
+              star = false,
+              std = "is_normalized",
+              syntax = true,
+            }
+            left = negated and { kind = "unary", op = "NOT", expr = left } or left
+          elseif is_json then
             left = later_parsers("json").is_json(left, negated)
           elseif is_set then
             left = { kind = "multiset", op = "isset", args = { left }, negated = negated }
@@ -4450,6 +4481,26 @@ function M.parse(sql, file)
             local x = parse_expr()
             if is_kw("USING") then
               return done(octets() and "octet_length" or l, { x })
+            end
+          elseif l == "normalize" then
+            -- NORMALIZE(x, form [, length]) (F394): the form a word; an ordinary call without.
+            local x = parse_expr()
+            if accept_op(",") then
+              local w = peek()
+              local form = word():lower()
+              if not require("flatql.normalize").FORMS[form] then
+                syntax(w)
+              end
+              local args = { x, { kind = "literal", value = form } }
+              if accept_op(",") then
+                w = peek()
+                args[3] = { kind = "literal", value = tonumber(w.value) }
+                if w.type ~= "integer" or args[3].value < 1 then
+                  syntax(w)
+                end
+                i = i + 1
+              end
+              return done(l, args, l)
             end
           elseif l == "trim" then
             -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,

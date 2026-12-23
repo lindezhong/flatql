@@ -164,6 +164,7 @@ unless the [Status](#status) table says so.
 | SQL/JSON's constructors and `IS JSON` (T811-T814, T822, T830), `JSON(n)` (T802): parsejson.lua reads their syntax (`later_parsers("json")`) into calls with `opts`, their clauses, which sqljson.lua's descriptors and the aggregates `json_objectagg`, `json_arrayagg` get as `ctx.opts`; `RETURNING` a text type is a `CAST` around the call; `JSON_ARRAY(query)` a subquery with `json_arrayagg`; the lexer's `:x` taken apart after a key (`accept_colon`); `jsonvalue.parse` strict and telling a key twice | 0.13.0 | done |
 | `OCCURRENCES_REGEX`, `POSITION_REGEX`, `SUBSTRING_REGEX`, `TRANSLATE_REGEX` (F842–F846): the parser's `REGEX_NAMES`; calls with `std` whose `opts` say which argument is each clause's (stdfunctions.lua) | 0.13.0 | done |
 | Regular expressions (F841, F847, T837): `LIKE_REGEX` (a `like` node, its FLAG in `escape`) and a path's `like_regex` over regex.lua, unicode.lua its data | 0.13.0 | done |
+| `NORMALIZE`, `IS NORMALIZED` (T061, F394): parser.lua `normal_form`, calls with `std`; normalize.lua is UAX #15's algorithm and its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | Arrays (S090, S091, S093, S095-S099, S201, S203, S204, S301, S401, S403, S404): `ARRAY[...]`, `x[i]`, `\|\|`, `CARDINALITY`, `ARRAY_MAX_CARDINALITY`, `TRIM_ARRAY`, casts, columns: array.lua, planner.lua `array`, `element`; `SET x[i] = v` is `SET x =` an `assign_element` node over the old value (parser.lua `set_list`); a file has a JSON array (storage `encoding`); `ARRAY(SELECT ...)` is a `subquery` node with `array`; `UNNEST` is a table function without a descriptor (planner.lua `unnest_def`); an array of a distinct type is for `Catalog:domain` a type with `element` and a `key`, for overload.lua the designator `key ARRAY`; what takes an array or a multiset asks `overload.collection` for the source of a distinct type over one | 0.13.0 | done |
 | Multisets (S202, S271, S275, S281, S402, T882): the value is an array's with MULTISET_MT, its text, casts and storing array.lua's (a file has the same JSON array), what compares and combines them multiset.lua's; `MULTISET[...]` is an `array` node with `multiset`, `MULTISET(SELECT ...)` a `subquery` node with `array = "multiset"`, `COLLECT` is array_agg's (aggregates/collect.lua), the operators and predicates are `multiset` nodes (`op`, `args`) that parsemultiset.lua reads and sqlmultiset.lua compiles; `T.collection_type` and `overload.element_type` give the elements' type and which of the two kinds it is | 0.13.0 | done |
@@ -233,7 +234,7 @@ flatql's own and those of the extensions the database declares.
 |---|---|---|
 | API | `init`, `cli`, `bin/flatql` | handles, options, results, errors as `flatql.Error`; the REPL |
 | SQL | `lexer`, `parser`, `planner`, `executor`, `sort` | text → AST → iterator tree → rows |
-| Values | `types`, `realm`, `pattern`, `regex`, `unicode`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
+| Values | `types`, `realm`, `pattern`, `regex`, `unicode`, `normalize`, `utf8util` | the runtime representation of values, comparison, arithmetic, built-in functions |
 | Data | `databases`, `catalog`, `meta`, `storage/`, `codec/` | what a handle sees: databases, tables, columns, their files |
 | Transactions | `txn`, `commit` | changes kept in memory (`txn`); the commit protocol on disk, journal, locks, recovery (`commit`) |
 | System | `fs/` | the file system: read, write, rename, list, lock, sync |
@@ -879,6 +880,9 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   regex.lua uses it, and `upper()` and `lower()` (the full mappings, a final sigma's rule
   included, as PostgreSQL's `pg_unicode_fast`; ASCII text does not load them): names
   and `NOCASE` are ASCII, as SQLite's.
+- `normalize.lua` has the decompositions, combining classes and composition exclusions the same
+  way (46 KB of source, about 6 ms and 1 MB at first use), written by the same script. Text
+  without a character from U+0300 on is in NFC and does not load them. Hangul is computed.
 - `printf.lua` is SQLite's `sqlite3_str_vappendf` as SQL calls it (`printf`, `format`,
   `quote`). Its floating-point digits come from the double's exact decimal value
   (`bigint.decimal`), rounded halfway away from zero to at most 16 digits (20 with `!`),
@@ -1564,6 +1568,7 @@ lua/flatql/
   multiset.lua, parsemultiset.lua, sqlmultiset.lua  multisets: values, syntax, operators (0.13.0)
   decfloat.lua        DECFLOAT: decimal floating point, over decimal.lua's limbs (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
+  normalize.lua       Unicode's normal forms: NORMALIZE, IS NORMALIZED (0.13.0)
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)
   jsonpath.lua, decimal.lua     SQL/JSON's path language; its exact decimals (0.13.0)

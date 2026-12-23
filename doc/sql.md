@@ -1469,6 +1469,10 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   compares text. Values of different kinds order as `NULL` < numbers < text < blobs.
 - Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
   `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration.
+- `x IS [NOT] [NFC | NFD | NFKC | NFKD] NORMALIZED` is whether a text is in that normal form of
+  Unicode (`NFC` when none is written), and `NORMALIZE(x, NFC)` brings it there. An `é` of one
+  character and one of an `e` and an accent look the same but are not equal: a
+  `CHECK (name IS NORMALIZED)` keeps the second out.
 - `"name"` is a column, or a string when no column has that name (SQLite's default);
   `'text'` is always a string. `TRUE` and `FALSE` are booleans, and `UNKNOWN` the
   boolean `NULL`, unless a column has that name.

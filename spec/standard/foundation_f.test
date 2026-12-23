@@ -2150,36 +2150,26 @@ select U&'x' uescape '+'
 42601
 
 feature F394
-# no NORMALIZE, no IS NORMALIZED
-xfail flatql
 query
 select normalize(u&'e\0301') = u&'\00E9', character_length(normalize(u&'\00E9', nfd))
 ----
 TRUE,2
 
-# no NORMALIZE, no IS NORMALIZED
-xfail flatql
 query
 select normalize(u&'\FB01', nfkc), normalize(u&'\FB01', nfc) = u&'\FB01', character_length(normalize(u&'\00E9', nfkd))
 ----
 'fi',TRUE,2
 
-# no NORMALIZE, no IS NORMALIZED
-xfail flatql
 query
 select u&'e\0301' is nfd normalized, u&'e\0301' is nfc normalized, u&'e\0301' is normalized, u&'\00E9' is not nfd normalized
 ----
 TRUE,FALSE,FALSE,TRUE
 
-# no NORMALIZE, no IS NORMALIZED
-xfail flatql
 query
 select u&'\FB01' is nfkc normalized, u&'\FB01' is nfkd normalized, 'a' is nfkd normalized
 ----
 FALSE,FALSE,TRUE
 
-# no NORMALIZE, no IS NORMALIZED
-xfail flatql
 query
 select normalize(cast(null as varchar(5)), nfc), cast(null as varchar(5)) is nfc normalized
 ----
@@ -2189,6 +2179,20 @@ statement error
 select normalize('a', nfx)
 ----
 42601
+
+# by hand: 9075-2, 6.30, SR 15 and GR 5; PostgreSQL has no length there
+skipif postgresql
+query
+select normalize('abc', nfc, 3)
+----
+'abc'
+
+# by hand: 9075-2, 6.30, GR 5; PostgreSQL has no length there
+skipif postgresql
+statement error
+select normalize('abc', nfc, 2)
+----
+22001
 
 feature F401
 query rowsort

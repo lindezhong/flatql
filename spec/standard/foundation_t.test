@@ -674,12 +674,26 @@ select lower('ΣΑΣ'), lower('ΑΣ. ΑΣΑ'), upper('ŉ')
 ----
 'σας','ας. ασα','ʼN'
 
-# no NORMALIZE
-xfail flatql
 query
 select normalize(U&'e\0301', NFC) = 'é', char_length(normalize('é', NFD))
 ----
 TRUE,2
+
+query
+select U&'e\0301' is normalized, 'é' is normalized, 'é' is not normalized, cast(null as varchar(5)) is normalized
+----
+FALSE,TRUE,FALSE,NULL
+
+# a mark of a lower class goes before one of a higher; a Hangul syllable is composed
+query
+select normalize(U&'a\0301\0323') = U&'\1EA1\0301', normalize(U&'\1112\1161\11AB') = '한', char_length(normalize('한', NFD))
+----
+TRUE,TRUE,3
+
+statement error
+select normalize(1)
+----
+42883
 
 feature T062
 # by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none

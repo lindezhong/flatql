@@ -116,6 +116,7 @@ M.BUILTIN = {
     "min",
     "mod",
     "nextval",
+    "normalize",
     "nullif",
     "obj_description",
     "octet_length",

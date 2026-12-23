@@ -262,7 +262,7 @@ F388	ALTER TABLE statement: ADD/DROP CONSTRAINT clause	yes
 F391	Long identifiers	yes	
 F392	Unicode escapes in identifiers	yes	
 F393	Unicode escapes in literals	yes	
-F394	Optional normal form specification	no	no NORMALIZE, no IS NORMALIZED
+F394	Optional normal form specification	yes	
 F401	Extended joined table	yes	
 F402	Named column joins for LOBs, arrays, and multisets	yes	
 F403	Partitioned join tables	yes	
@@ -430,7 +430,7 @@ T053	Explicit aliases for all-fields reference	no	no aliases for an all-fields r
 T054	GREATEST and LEAST	yes	
 T055	String padding functions	yes	
 T056	Multi-character TRIM functions	yes	
-T061	UCS support	partial	text is UTF-8; no NORMALIZE
+T061	UCS support	yes	
 T062	Character length units	yes	
 T071	BIGINT data type	partial	BIGINT holds integers within ±(2^53−1) only (on purpose)
 T076	DECFLOAT data type	yes	no public draft has its text: after Db2's and Firebird's manuals; no NaN and no infinity

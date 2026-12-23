@@ -31,6 +31,7 @@ arithmetic and aggregates).
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
 | `greatest(X, ...)`, `least(X, ...)` | the largest / smallest argument that is not NULL; NULL when all are (the standard's and PostgreSQL's) |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
+| `normalize(X)`, `NORMALIZE(X, F [, N])` | a text in a normal form of Unicode: F is `NFC` (composed; also without F), `NFD` (decomposed), `NFKC` or `NFKD` (compatibility characters replaced too: `NORMALIZE('ﬁ', NFKC)` is `fi`); a result of more than N characters fails, and so does an X that is no text. `X IS [NOT] [F] NORMALIZED` tests for it |
 | `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
 | `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE`, `ARRAY[1, 2]`, `MULTISET[1, 2]` |

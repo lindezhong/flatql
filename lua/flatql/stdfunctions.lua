@@ -105,6 +105,43 @@ M.overlay_octets = {
   end,
 }
 
+-- NORMALIZE and IS NORMALIZED are of texts only, as PostgreSQL's.
+local function normal_form(name, x, form)
+  if type(x) ~= "string" then
+    E.raise("ERROR", "function %s(%s) does not exist", name, T.type_name(x))
+  end
+  return require("flatql.normalize").normalize(x, form)
+end
+
+-- NORMALIZE(s, form [, length]) (the standard's F394; 9075-2 6.30): the text in the form, at
+-- most so many characters.
+M.normalize = {
+  name = "normalize",
+  nargs = { 2, 3 },
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, x, form, length)
+    local s = normal_form("normalize", x, form)
+    if length and U8.length(s) > length then
+      E.raise("MISMATCH", "value too long for type character varying(%d)", length)
+    end
+    return s
+  end,
+}
+
+-- x IS [form] NORMALIZED (T061; 9075-2 8.12).
+M.is_normalized = {
+  name = "is_normalized",
+  nargs = 2,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, x, form)
+    return normal_form("is_normalized", x, form) == x
+  end,
+}
+
 -- SUBSTRING(s SIMILAR pattern ESCAPE c) (the standard's T581; pattern.lua similar_substring):
 -- the escape one character, or '' for none (PostgreSQL's).
 M.similar_substring = {

@@ -43,8 +43,8 @@ LUALS_SHA256_MACOS_X64=6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448eb
 LUALS_URL_MACOS_ARM64=https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz
 LUALS_SHA256_MACOS_ARM64=79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f
 
-# The Unicode Character Database, only to write lua/flatql/unicode.lua (scripts/unicode.lua, by
-# hand): the version of PostgreSQL's source tree.
+# The Unicode Character Database, only to write lua/flatql/unicode.lua and normalize.lua
+# (scripts/unicode.lua, by hand): the version of PostgreSQL's source tree.
 UNICODE_VERSION=17.0.0
 UNICODE_DATA_URL=https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt
 UNICODE_DATA_SHA256=2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c
@@ -54,6 +54,8 @@ UNICODE_SPECIAL_URL=https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt
 UNICODE_SPECIAL_SHA256=efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588
 UNICODE_DERIVED_URL=https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
 UNICODE_DERIVED_SHA256=24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08
+UNICODE_EXCLUSIONS_URL=https://www.unicode.org/Public/17.0.0/ucd/CompositionExclusions.txt
+UNICODE_EXCLUSIONS_SHA256=2f239196ef3b5b61db5cc476e9bd80f534d15aa1b74e1be1dea5d042a344c85f
 
 # SQLite, only to compute the reference results of `make golden` (deps-golden): the
 # canonical source, as UPDATE / DELETE ... LIMIT needs a parser generated with it (the
