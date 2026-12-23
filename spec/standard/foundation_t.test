@@ -2454,25 +2454,33 @@ select upper(declared_data_type), declared_numeric_precision from information_sc
 'DECIMAL',7
 
 feature T324
-# PostgreSQL writes SECURITY without SQL: by hand; flatql: no SQL SECURITY
+# PostgreSQL writes SECURITY without SQL: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function f1 (n integer) returns integer language sql sql security invoker return n
 
-# no SQL SECURITY
 skipif postgresql
-xfail flatql
 statement ok
 create function f2 (n integer) returns integer language sql sql security definer return n
 
-# no SQL SECURITY
 skipif postgresql
-xfail flatql
 query
 select f1(1), f2(2)
 ----
 1,2
+
+skipif postgresql
+statement ok
+create function f3 (n integer) returns integer language sql return n
+
+# by hand: 9075-2 11.60 SR 19 b: DEFINER is implicit; 9075-11 6.44
+skipif postgresql
+query
+select lower(routine_name), security_type from information_schema.routines order by 1
+----
+'f1','INVOKER'
+'f2','DEFINER'
+'f3','DEFINER'
 
 feature T325
 statement ok
@@ -3464,25 +3472,34 @@ select a, b from t
 2,1
 
 feature T651
-# PostgreSQL's unquoted bodies take no CREATE TABLE: by hand; flatql: a routine's body takes no schema statements
+# PostgreSQL's unquoted bodies take no CREATE TABLE: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p () language sql modifies sql data create table z (a integer)
 
-# a routine's body takes no schema statements
 skipif postgresql
-xfail flatql
 statement ok
 call p()
 
-# a routine's body takes no schema statements
 skipif postgresql
-xfail flatql
 query
 select count(*) from z
 ----
 0
+
+skipif postgresql
+statement ok
+create procedure q () language sql modifies sql data begin atomic alter table z add column b integer; create view v as select a, b from z; insert into z values (1, 2); end
+
+skipif postgresql
+statement ok
+call q()
+
+skipif postgresql
+query
+select a, b from v
+----
+1,2
 
 feature T652
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand

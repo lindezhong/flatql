@@ -117,6 +117,34 @@ local IN_PROCEDURE = {
   savepoint = true,
   release = true,
   rollback_to = true,
+  truncate = true,
+}
+
+-- The schema statements it may have (T651; not CREATE and DROP SCHEMA).
+local SCHEMA_STATEMENTS = {
+  create_table = true,
+  alter_table = true,
+  drop_table = true,
+  create_view = true,
+  drop_view = true,
+  create_matview = true,
+  refresh_matview = true,
+  drop_matview = true,
+  create_index = true,
+  drop_index = true,
+  create_trigger = true,
+  drop_trigger = true,
+  create_sequence = true,
+  alter_sequence = true,
+  drop_sequence = true,
+  create_domain = true,
+  alter_domain = true,
+  drop_domain = true,
+  create_assertion = true,
+  drop_assertion = true,
+  create_routine = true,
+  drop_routine = true,
+  comment = true,
 }
 
 -- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
@@ -141,6 +169,24 @@ local function assigns(st)
   return st.kind == "get_diagnostics" or st.kind == "fetch" and st.into ~= nil
 end
 
+-- Whether a statement of a body reads the routine's parameters by $n (a routine it creates
+-- has its own).
+local function reads_params(node, seen)
+  if type(node) ~= "table" or seen[node] or node.kind == "create_routine" then
+    return false
+  end
+  seen[node] = true
+  if node.kind == "routine_param" then
+    return true
+  end
+  for _, v in pairs(node) do
+    if reads_params(v, seen) then
+      return true
+    end
+  end
+  return false
+end
+
 -- What a function's body may have: queries and RETURN, the last giving the result. A
 -- procedure's last statement gives its OUT and INOUT parameters' values (PostgreSQL's),
 -- unless it gives no row and some statement assigned to them.
@@ -150,8 +196,13 @@ local function check_body(s)
     local assigned = false
     for _, st in ipairs(body) do
       assigned = assigned or assigns(st)
-      if not IN_PROCEDURE[st.kind] then
-        E.raise("ERROR", "%s is not allowed in a procedure's body", st.kind:gsub("_", " "):upper())
+      local what = st.kind:gsub("_", " "):upper()
+      if SCHEMA_STATEMENTS[st.kind] then
+        if not st.as_select and reads_params(st, {}) then
+          E.raise("ERROR", "%s in a procedure's body cannot use its parameters", what)
+        end
+      elseif not IN_PROCEDURE[st.kind] then
+        E.raise("ERROR", "%s is not allowed in a procedure's body", what)
       elseif st.kind == "get_diagnostics" then
         diagnostics.check(st, s.name, s.params)
       end
@@ -582,6 +633,37 @@ local function output_row(session, s, params, res, vals)
   return { changes = 0, names = names, rows = { row } }
 end
 
+-- A copy of a statement, for a schema statement to work on (it runs at each CALL).
+local function copy(node, made)
+  if type(node) ~= "table" then
+    return node
+  elseif made[node] then
+    return made[node]
+  end
+  local new = setmetatable({}, getmetatable(node))
+  made[node] = new
+  for k, v in pairs(node) do
+    new[k] = copy(v, made)
+  end
+  return new
+end
+
+-- A schema statement of a body: what it makes sees none of the procedure's parameters, but
+-- the query of a CREATE TABLE AS does.
+local function run_schema(session, st, exec)
+  if (session.trig_depth or 0) > 0 then
+    local what = st.kind:gsub("_", " "):upper()
+    E.raise("ERROR", "%s cannot be used in a procedure called by a trigger", what)
+  end
+  local scope = session.routine_body
+  if not st.as_select then
+    session.routine_body = nil
+  end
+  local res = exec(copy(st, {}))
+  session.routine_body = scope
+  return res
+end
+
 -- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
 local function fetch_into(session, st, name, params, vals)
   local res = cursor.fetch(session, st)
@@ -700,6 +782,8 @@ function M.run(session, s, param, exec)
       local res
       if x.into then
         res = fetch_into(session, x, entry.name, params, vals)
+      elseif SCHEMA_STATEMENTS[x.kind] then
+        res = run_schema(session, x, exec)
       else
         res = exec(x)
       end

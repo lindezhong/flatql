@@ -13,7 +13,8 @@ local ROUTINE, BEGIN, ATOMIC = 9, 10, 11
 -- complete.c's trans[state][token], states 0-7 (NOTHING, START, NORMAL, EXPLAIN, CREATE,
 -- TRIGGER, SEMI, END), tokens in the order above; then flatql's: 8 a routine before its
 -- body, 9 its BEGIN (ATOMIC makes the rest a body ended by END;, as a trigger's), 10 a
--- trigger before its BEGIN (a semicolon there ends it: its body is one statement).
+-- trigger before its BEGIN (a semicolon there ends it: its body is one statement; a routine's
+-- body may be a CREATE TRIGGER).
 local TRANS = {
   [0] = { 1, 0, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
   [1] = { 1, 1, 2, 3, 4, 2, 2, 2, 2, 2, 2 },
@@ -23,7 +24,7 @@ local TRANS = {
   [5] = { 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
   [6] = { 6, 6, 5, 5, 5, 5, 5, 7, 5, 5, 5 },
   [7] = { 1, 7, 5, 5, 5, 5, 5, 5, 5, 5, 5 },
-  [8] = { 1, 8, 8, 8, 8, 8, 8, 8, 8, 9, 8 },
+  [8] = { 1, 8, 8, 8, 8, 8, 10, 8, 8, 9, 8 },
   [9] = { 1, 9, 8, 8, 8, 8, 8, 8, 8, 9, 5 },
   [10] = { 1, 10, 10, 10, 10, 10, 10, 10, 10, 5, 10 },
 }
@@ -63,6 +64,7 @@ end
 ---@return boolean
 function M.complete(sql)
   local state, i, n = 0, 1, #sql
+  local routine, depth = false, 0 -- in a routine's body, the bodies within it (T651)
   while i <= n do
     local c = byte(sql, i)
     local token
@@ -99,7 +101,17 @@ function M.complete(sql)
     else
       token = OTHER
     end
+    if state == 9 and token == ATOMIC then
+      routine = true
+    elseif state == 5 and token == BEGIN and routine then
+      depth = depth + 1
+    end
     state = TRANS[state][token]
+    if state == 1 and depth > 0 then
+      state, depth = 6, depth - 1 -- END; of one within
+    elseif state == 1 then
+      routine = false
+    end
     i = i + 1
   end
   return state == 1

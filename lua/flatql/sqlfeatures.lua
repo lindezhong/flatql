@@ -713,7 +713,7 @@ local M = {
     "host",
     "external routines in a host language",
   },
-  { "T324", "Explicit security for SQL routines", "no", "one user: no SQL SECURITY" },
+  { "T324", "Explicit security for SQL routines", "yes" },
   { "T325", "Qualified SQL parameter references", "yes" },
   { "T326", "Table functions", "no", "no table functions in SQL (extensions' are Lua)" },
   { "T331", "Basic roles", "no", "no roles" },
@@ -779,12 +779,7 @@ local M = {
   { "T627", "Window framed COUNT DISTINCT", "yes" },
   { "T631", "IN predicate with one list element", "yes" },
   { "T641", "Multiple column assignment", "yes" },
-  {
-    "T651",
-    "SQL-schema statements in SQL routines",
-    "no",
-    "a routine's body takes no schema statements (CREATE TABLE is not allowed)",
-  },
+  { "T651", "SQL-schema statements in SQL routines", "yes" },
   {
     "T652",
     "SQL-dynamic statements in SQL routines",

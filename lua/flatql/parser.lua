@@ -4566,6 +4566,7 @@ function M.parse(sql, file)
           DYNAMIC = true,
           NEW = true,
           OLD = true,
+          SQL = true,
           SPECIFIC = true,
           BEGIN = true,
           AS = true,
@@ -4900,6 +4901,14 @@ function M.parse(sql, file)
               expect_word("INPUT")
               once(u, "null_call")
               s.null_call = false
+            elseif is_word("SQL") and is_word("SECURITY", 1) then
+              i = i + 2
+              local w = word()
+              if w ~= "INVOKER" and w ~= "DEFINER" then
+                syntax(peek(-1))
+              end
+              once(u, "security")
+              s.security = w
             elseif (is_word("NEW") or is_word("OLD")) and is_kw("SAVEPOINT", 1) then
               i = i + 2
               expect_word("LEVEL")
@@ -4979,7 +4988,15 @@ function M.parse(sql, file)
           elseif
             s.routine == "procedure"
             and not body_at.quoted
-            and (body_at.type == "keyword" or is_word("CALL") or is_word("MERGE") or is_word("GET"))
+            and (
+              body_at.type == "keyword"
+              or is_word("CALL")
+              or is_word("MERGE")
+              or is_word("GET")
+              or is_word("TRUNCATE")
+              or is_word("COMMENT")
+              or is_word("REFRESH")
+            )
           then
             -- <SQL procedure statement>: the body is one statement.
             local st = parse_statement()

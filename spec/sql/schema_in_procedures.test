@@ -1,0 +1,335 @@
+# Schema statements in procedures (the standard's T651)
+onlyif flatql
+statement ok
+create table base (id integer primary key, a text)
+
+onlyif flatql
+statement ok
+insert into base values (1, 'x'), (2, 'y')
+
+onlyif flatql
+statement ok
+create procedure build () begin atomic create table made (id integer primary key, n integer default 7 check (n > 0), b text generated always as (n || '!') stored); create index made_n on made (n); insert into made (id) values (1); alter table made add column c text default 'c'; insert into made (id, n) values (2, 3); create view made_v as select id, b, c from made; comment on table made is 'made by build'; end
+
+onlyif flatql
+statement ok
+call build()
+
+onlyif flatql
+query
+select * from made_v order by id
+----
+1,'7!','c'
+2,'3!','c'
+
+onlyif flatql
+query
+select name, type, sql from flatql.tables where name like 'made%' order by name
+----
+'made','table',NULL
+'made_v','view','CREATE VIEW made_v AS select id, b, c from made'
+
+onlyif flatql
+query
+select * from flatql.comments
+----
+'main','made','table',NULL,'made by build'
+
+onlyif flatql
+statement error
+insert into made values (3, -1, 'z')
+----
+CHECK constraint failed: n > 0
+
+onlyif flatql
+statement error
+call build()
+----
+table made already exists
+
+onlyif flatql
+statement ok
+create procedure wreck () begin atomic drop view made_v; drop table made; end
+
+onlyif flatql
+statement ok
+call wreck()
+
+onlyif flatql
+statement error
+call wreck()
+----
+no such view: made_v
+
+onlyif flatql
+statement ok
+call build()
+
+onlyif flatql
+query
+select count(*) from made
+----
+2
+
+# a CALL that fails undoes them
+onlyif flatql
+statement ok
+create procedure half () begin atomic drop view made_v; alter table made rename column n to m; create table more (a integer); insert into more values (1); insert into base values (1, 'again'); end
+
+onlyif flatql
+statement error
+call half()
+----
+UNIQUE constraint failed: base.id
+
+onlyif flatql
+query
+select id, n from made order by id
+----
+1,7
+2,3
+
+onlyif flatql
+statement error
+select * from more
+----
+no such table: more
+
+onlyif flatql
+statement ok
+call wreck()
+
+# in a transaction too
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call build()
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement error
+select * from made
+----
+no such table: made
+
+# parameters are for queries, not for what is made
+onlyif flatql
+statement ok
+create procedure copy_from (first_id integer) begin atomic drop table if exists copied; create table copied as select * from base where id >= first_id; end
+
+onlyif flatql
+statement ok
+call copy_from(2)
+
+onlyif flatql
+statement ok
+call copy_from(1)
+
+onlyif flatql
+query
+select * from copied order by id
+----
+1,'x'
+2,'y'
+
+onlyif flatql
+statement error
+create procedure bad (n integer) create table z (a integer default $1)
+----
+near "$1": syntax error
+
+onlyif flatql
+statement ok
+create procedure late (n integer) create table z (a integer check (a > n))
+
+onlyif flatql
+statement error
+call late(1)
+----
+no such column: n
+
+onlyif flatql
+statement error
+create procedure bad (integer) create view z as select $1
+----
+parameters are not allowed in views
+
+onlyif flatql
+statement ok
+create procedure bad (integer) begin atomic create table z as select $1 as a; insert into z values ($1 + 1); end
+
+onlyif flatql
+statement ok
+call bad(3)
+
+onlyif flatql
+query
+select a from z
+----
+3
+4
+
+# other objects
+onlyif flatql
+statement ok
+create procedure more (k integer) begin atomic create sequence sq start with 5; create domain pos as integer check (value > 0); create assertion few check ((select count(*) from base) < 9); create function twice (integer) returns integer return $1 * 2; create procedure add_base (n integer, t text) insert into base values (n, t); create trigger tr after insert on base for each row update base set a = a || '+' where id = new.id; insert into base values (twice(k), next value for sq); call add_base(k, 'called'); end
+
+onlyif flatql
+statement ok
+call more(4)
+
+onlyif flatql
+query
+select * from base order by id
+----
+1,'x'
+2,'y'
+4,'called+'
+8,'5+'
+
+onlyif flatql
+statement ok
+call add_base(5, 'z')
+
+onlyif flatql
+query
+select a, twice(id) from base where id = 5
+----
+'z+',10
+
+onlyif flatql
+statement ok
+create procedure less () begin atomic drop trigger tr; drop procedure add_base; drop function twice; drop assertion few; drop domain pos; drop sequence sq; truncate copied; end
+
+onlyif flatql
+statement ok
+call less()
+
+onlyif flatql
+query
+select count(*) from copied
+----
+0
+
+onlyif flatql
+statement error
+select twice(1)
+----
+no such function: twice
+
+onlyif flatql
+statement ok
+create procedure again () truncate table copied
+
+onlyif flatql
+statement ok
+create procedure note () comment on table base is 'noted'
+
+onlyif flatql
+statement ok
+call note()
+
+onlyif flatql
+query
+select * from flatql.comments
+----
+'main','base','table',NULL,'noted'
+
+# not CREATE SCHEMA, nor what is not a statement of a routine
+onlyif flatql
+statement error
+create procedure p () create schema s
+----
+CREATE SCHEMA is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure p () vacuum
+----
+VACUUM is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure p () pragma user_version = 1
+----
+PRAGMA is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create function f () returns integer begin atomic create table q (a integer); select 1; end
+----
+CREATE TABLE is not allowed in a function's body
+
+# a procedure a trigger calls makes nothing
+onlyif flatql
+statement ok
+create trigger tr after insert on base for each row call wreck()
+
+onlyif flatql
+statement error
+insert into base values (20, 'q')
+----
+DROP VIEW cannot be used in a procedure called by a trigger
+
+onlyif flatql
+statement ok
+drop trigger tr
+
+# SQL SECURITY (T324) is recorded
+onlyif flatql
+statement ok
+create function si (n integer) returns integer sql security invoker return n
+
+onlyif flatql
+statement ok
+create function sd (n integer) returns integer language sql sql security definer deterministic return n
+
+onlyif flatql
+statement ok
+create function sn (n integer) returns integer return n
+
+onlyif flatql
+query
+select si(1), sd(2), sn(3)
+----
+1,2,3
+
+onlyif flatql
+query
+select routine_name, security_type from information_schema.routines where routine_name like 's_' order by 1
+----
+'sd','DEFINER'
+'si','INVOKER'
+'sn','DEFINER'
+
+onlyif flatql
+statement error
+create function sx () returns integer sql security nobody return 1
+----
+near "nobody": syntax error
+
+onlyif flatql
+statement ok
+drop function si, sd, sn
+
+onlyif flatql
+statement ok
+drop procedure build, wreck, half, copy_from, late, bad, more, less, again, note
+
+onlyif flatql
+statement ok
+drop table copied
+
+onlyif flatql
+statement ok
+drop table base
+
+onlyif flatql
+statement ok
+drop table z

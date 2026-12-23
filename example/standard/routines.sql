@@ -49,3 +49,16 @@ SELECT * FROM orders;
 -- id | customer | total
 -- 1  | ana      | 6.0
 -- 2  | ben      | 30.0
+
+-- A procedure may make tables, and use them.
+CREATE PROCEDURE month_report (least REAL)
+  BEGIN ATOMIC
+    DROP TABLE IF EXISTS report;
+    CREATE TABLE report AS SELECT customer, total FROM orders WHERE total >= least;
+    ALTER TABLE report ADD COLUMN checked BOOLEAN DEFAULT FALSE;
+  END;
+
+CALL month_report(20);
+SELECT * FROM report;
+-- customer | total | checked
+-- ben      | 30.0  | false

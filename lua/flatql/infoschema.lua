@@ -948,7 +948,7 @@ function ROWS.routines(cx, emit)
     r.is_null_call = row[3] == "function" and yes(row[7] ~= true) or nil
     r.schema_level_routine, r.max_dynamic_result_sets = "YES", ast.result_sets or 0
     r.new_savepoint_level = row[3] == "procedure" and yes(ast.savepoint_level == "new") or nil
-    r.security_type = "INVOKER"
+    r.security_type = ast.security or "DEFINER"
     r.created, r.last_altered = recorded(row[10]), recorded(row[11])
     emit(r)
   end)

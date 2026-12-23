@@ -2341,14 +2341,16 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   not ask it: the function then fails when called.
 - [`INFORMATION_SCHEMA`](metadata.md#information_schema)'s `ROUTINES` and `PARAMETERS`
   views show them.
-- Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages.
+- `SQL SECURITY INVOKER | DEFINER` (the standard's T324) is recorded, for `ROUTINES`: `DEFINER`
+  without it (PostgreSQL's default is `INVOKER`). flatql has no users, and both run alike.
+- Not taken: `RETURNS TABLE` / `SETOF`, routines of other languages.
 
 **Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics and
 names (a function and a procedure do not share one), and a body of `INSERT`, `UPDATE`,
-`DELETE`, `MERGE`, queries (their rows dropped), `CALL`, [`GET DIAGNOSTICS`](#get-diagnostics)
-and [cursors](#cursors), the last three of which PostgreSQL does not take in `BEGIN ATOMIC`. A
-body of one statement needs no `BEGIN ATOMIC` (the standard's form, which PostgreSQL does not
-take):
+`DELETE`, `MERGE`, `TRUNCATE`, queries (their rows dropped), `CALL`, [`GET
+DIAGNOSTICS`](#get-diagnostics) and [cursors](#cursors), the last three of which PostgreSQL
+does not take in `BEGIN ATOMIC`. A body of one statement needs no `BEGIN ATOMIC` (the
+standard's form, which PostgreSQL does not take):
 
 ```sql
 CREATE PROCEDURE rename_customer (cust integer, new_name text)
@@ -2368,6 +2370,11 @@ CALL close_order(7);
   `ROLLBACK` in the body (`COMMIT is not allowed in a procedure's body`), but savepoints
   ([below](#savepoints-in-procedures)). Its statements are planned when they run, so a
   table they name need not be there before.
+- **Schema statements** (the standard's T651; not in PostgreSQL's `BEGIN ATOMIC`): `CREATE`,
+  `ALTER` and `DROP` of anything but a schema, `REFRESH MATERIALIZED VIEW` and `COMMENT ON`, as
+  outside a procedure; a `CALL` that fails undoes them. What they make cannot name the
+  procedure's parameters, but the query of a `CREATE TABLE ... AS` reads them. Not in a
+  procedure a trigger calls.
 - A function is not called with `CALL` (`f is not a procedure: call it in an
   expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
   `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.

@@ -193,13 +193,6 @@ create function g (x int) returns table (a int) return x
 ----
 RETURNS TABLE is not supported
 
-# a type ends where its name does: a word after it that is no part of it is an error
-onlyif flatql
-statement error
-create function g (x int) returns int sql security invoker return x
-----
-near "sql": syntax error
-
 onlyif flatql
 statement error
 create function g (x int) returns int foo bar return x
@@ -588,12 +581,6 @@ statement error
 create procedure bad () commit
 ----
 COMMIT is not allowed in a procedure's body
-
-onlyif flatql
-statement error
-create procedure bad () create table x (a int)
-----
-CREATE TABLE is not allowed in a procedure's body
 
 onlyif flatql
 statement error
