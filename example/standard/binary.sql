@@ -18,3 +18,9 @@ SELECT octet_length(
 SELECT x'89504e470d0a1a0a00000d' LIKE x'89504e470d0a1a0a' || x'25' AS png;
 -- png
 -- 1
+
+-- BINARY(n) fills a shorter value with zero bytes, VARBINARY(n) keeps it as it is.
+SELECT CAST(x'0a' AS BINARY(4)) AS fixed, CAST(x'0a' AS VARBINARY(4)) AS varying,
+  CAST(x'0a0b0c' AS VARBINARY(2)) AS cut;
+-- fixed       | varying | cut
+-- x'0A000000' | x'0A'   | x'0A0B'

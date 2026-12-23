@@ -120,3 +120,286 @@ statement error
 insert into bt values (x'61' || x'62')
 ----
 cannot store BLOB value in text column bt.a
+
+# BINARY(n) and VARBINARY(n) (T021, T022)
+onlyif flatql
+statement ok
+create table bin (id integer primary key, a binary(4), b varbinary(4), c binary varying (4), d binary, e varbinary, f blob(2))
+
+onlyif flatql
+statement ok
+insert into bin values (1, x'0a0b', x'0a0b', x'', x'ff', zeroblob(100), x'01')
+
+onlyif flatql
+query
+select a, b, c, d, length(e), f, typeof(a) from bin
+----
+x'0a0b0000',x'0a0b',x'',x'ff',100,x'01','blob'
+
+# more X'00' at the end than fit are cut, other octets are an error
+onlyif flatql
+statement ok
+insert into bin values (2, x'0a0b0c0d0000', x'0a0b0c0d0000', x'0000000000', x'0000', x'', x'010000')
+
+onlyif flatql
+query
+select id, a, b, c, d, f from bin where id = 2
+----
+2,x'0a0b0c0d',x'0a0b0c0d',x'00000000',x'00',x'0100'
+
+onlyif flatql
+statement error
+insert into bin (a) values (x'0102030405')
+----
+value too long for type binary(4)
+
+onlyif flatql
+statement error
+insert into bin (b) values (x'0102030405')
+----
+value too long for type binary varying(4)
+
+onlyif flatql
+statement error
+insert into bin (c) values (x'000000000001')
+----
+value too long for type binary varying(4)
+
+onlyif flatql
+statement error
+insert into bin (d) values (x'0102')
+----
+value too long for type binary(1)
+
+onlyif flatql
+statement error
+insert into bin (f) values (x'010002')
+----
+value too long for type blob(2)
+
+onlyif flatql
+statement error
+update bin set a = x'0102030405' where id = 1
+----
+value too long for type binary(4)
+
+onlyif flatql
+statement error
+insert into bin (a) values ('ab')
+----
+cannot store TEXT value in binary(4) column bin.a
+
+onlyif flatql
+statement error
+insert into bin (a) values (12)
+----
+cannot store INTEGER value in binary(4) column bin.a
+
+# the X'00's are part of the value
+onlyif flatql
+query
+select id from bin where a = x'0a0b0000'
+----
+1
+
+onlyif flatql
+query
+select id from bin where a = x'0a0b'
+----
+
+onlyif flatql
+query
+select cast(x'0a0b0c' as varbinary(2)), cast(x'0a' as binary(2)), cast(x'0a0b' as binary), cast(x'0a0b0c' as binary varying(2)), cast('ab' as binary(3)), cast(x'0a' as varbinary)
+----
+x'0a0b',x'0a00',x'0a',x'0a0b',x'616200',x'0a'
+
+onlyif flatql
+query
+select cast(null as binary(2)), typeof(cast(x'0a' as varbinary(2)))
+----
+NULL,'blob'
+
+onlyif flatql
+statement error
+select cast(12345 as binary(2))
+----
+value too long for type binary(2)
+
+onlyif flatql
+statement ok
+create table bk (k binary(2) primary key, v varbinary(8) unique default x'0b')
+
+onlyif flatql
+statement ok
+insert into bk (k) values (x'01')
+
+onlyif flatql
+statement error
+insert into bk values (x'0100', x'0c')
+----
+UNIQUE constraint failed: bk.k
+
+onlyif flatql
+statement error
+insert into bk values (x'02', x'0b')
+----
+UNIQUE constraint failed: bk.v
+
+onlyif flatql
+statement ok
+insert into bk values (x'02', x'0c') on conflict do nothing
+
+onlyif flatql
+query
+select k, v from bk where k > x'01' order by k desc
+----
+x'0200',x'0c'
+x'0100',x'0b'
+
+onlyif flatql
+statement ok
+create index bk_v on bk (v || x'00')
+
+onlyif flatql
+query
+select k from bk where k in (x'0100', x'0300')
+----
+x'0100'
+
+onlyif flatql
+query
+select a from bin where id = 1 union select b from bin where id = 1 order by 1
+----
+x'0a0b'
+x'0a0b0000'
+
+onlyif flatql
+query
+select a || b, trim(a), a like x'0a25', substring(a from 2 for 1) from bin where id = 1
+----
+x'0a0b00000a0b',x'0a0b',1,x'0b'
+
+# changing a type checks every row
+onlyif flatql
+statement ok
+alter table bk alter column v type varbinary(1)
+
+onlyif flatql
+statement ok
+alter table bk alter column v type binary(3)
+
+onlyif flatql
+query
+select k, v from bk order by k
+----
+x'0100',x'0b0000'
+x'0200',x'0c0000'
+
+onlyif flatql
+statement ok
+alter table bk alter column k type binary(1)
+
+onlyif flatql
+query
+select k from bk order by k
+----
+x'01'
+x'02'
+
+onlyif flatql
+statement ok
+create domain hash as binary(4) check (value <> x'00000000')
+
+onlyif flatql
+query
+select cast(x'01' as hash)
+----
+x'01000000'
+
+onlyif flatql
+statement ok
+create table bd (h hash)
+
+onlyif flatql
+statement error
+insert into bd values (x'')
+----
+value for domain hash violates check constraint "hash_check"
+
+onlyif flatql
+statement ok
+insert into bd values (x'01')
+
+onlyif flatql
+query
+select h from bd
+----
+x'01000000'
+
+onlyif flatql
+statement ok
+create function bf (x binary(3)) returns varbinary(5) return x || x'ff'
+
+onlyif flatql
+query
+select bf(x'01')
+----
+x'010000ff'
+
+onlyif flatql
+statement ok
+create function bg (x binary varying(3)) returns binary varying(2) return x || x'ff'
+
+onlyif flatql
+statement error
+select bg(x'0102')
+----
+value too long for type binary varying(2)
+
+onlyif flatql
+statement error
+select bg(x'01020304')
+----
+value too long for type binary varying(3)
+
+onlyif flatql
+query
+select column_name, data_type, character_maximum_length, character_octet_length from information_schema.columns where table_name = 'bin' order by ordinal_position
+----
+'id','integer',NULL,NULL
+'a','binary',4,4
+'b','binary varying',4,4
+'c','binary varying',4,4
+'d','binary',1,1
+'e','binary varying',NULL,NULL
+'f','binary large object',2,2
+
+onlyif flatql
+statement error
+create table bx (a binary(1k))
+----
+unrecognized token: 1k
+
+onlyif flatql
+statement error
+create table bx (a varbinary(4 octets))
+----
+near "octets": syntax error
+
+onlyif flatql
+statement ok
+create table bs as select a, b from bin
+
+onlyif flatql
+statement ok
+create table bc (a binary(2), check (a > x'0a'))
+
+onlyif flatql
+statement ok
+insert into bc values (x'0a')
+
+onlyif flatql
+statement error
+insert into bc values (x'09')
+----
+CHECK constraint failed: a > x'0a'

@@ -1157,12 +1157,22 @@ local KINDS = {
 }
 M.DATETIME_KINDS = KINDS
 
+-- The binary string types (upper case) and the names errors give them; BINARY's length is
+-- fixed (1 when it is not written), the others' a limit.
+local BINARY = {
+  ["BINARY"] = "binary",
+  ["BINARY VARYING"] = "binary varying",
+  ["VARBINARY"] = "binary varying",
+  ["BINARY LARGE OBJECT"] = "blob",
+  ["BLOB"] = "blob",
+}
+
 ---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL, JSON, ANY and
 ---PostgreSQL's date/time types (DATE, TIME, TIMESTAMP [WITH TIME ZONE], TIMESTAMPTZ,
 ---INTERVAL) by name, then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER;
----CHAR, CLOB, TEXT -> TEXT; BLOB -> BLOB; REAL, FLOA, DOUB -> REAL; the standard's DECIMAL, DEC
----and NUMERIC -> DECIMAL, exact; any other name (DATETIME, ...) -> NUMERIC; no type -> ANY
----(SQLite's BLOB affinity: no conversion).
+---CHAR, CLOB, TEXT -> TEXT; BLOB, and the standard's BINARY and VARBINARY -> BLOB; REAL,
+---FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact; any other
+---name (DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no conversion).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
 ---@return string
 function M.affinity(name)
@@ -1183,7 +1193,7 @@ function M.affinity(name)
     return "INTEGER"
   elseif find(u, "CHAR", 1, true) or find(u, "CLOB", 1, true) or find(u, "TEXT", 1, true) then
     return "TEXT"
-  elseif find(u, "BLOB", 1, true) or u == "BINARY LARGE OBJECT" then
+  elseif find(u, "BLOB", 1, true) or BINARY[u:gsub("%s+", " ")] then
     return "BLOB"
   elseif find(u, "REAL", 1, true) or find(u, "FLOA", 1, true) or find(u, "DOUB", 1, true) then
     return "REAL"
@@ -1408,7 +1418,6 @@ local VARYING = {
 }
 -- The letters after a large object's length: K is 1024, each next one 1024 times more.
 local MULTIPLIERS = { K = 1, M = 2, G = 3, T = 4, P = 5 }
-local BINARY = { ["BLOB"] = true, ["BINARY LARGE OBJECT"] = true }
 local SMALL = { SMALLINT = true, INT2 = true }
 
 ---What may stand after the number of a type's length: a large object's multiplier (K, M, G, T,
@@ -1462,10 +1471,10 @@ local limits = {} -- name -> what limit_of gives
 -- function(v, cast, loose), or false when it has none. A character string of CHAR(n) is
 -- padded with spaces to n characters (bytes, with OCTETS). A longer one loses the spaces
 -- after its first n, and is an error when they are not all spaces; a CAST cuts it to n. A
--- binary string longer than
--- BLOB(n), an integer beyond SMALLINT's range and a JSON text longer than JSON(n) are errors,
--- but a CAST cuts the binary string. A DECIMAL(p, s) is rounded to s digits after the point;
--- more than p - s before it are an error. loose: no error, and nothing cut (what a file holds).
+-- binary string is treated so by BINARY(n), VARBINARY(n) and BLOB(n), with X'00' for the
+-- space. An integer beyond SMALLINT's range and a JSON text longer than JSON(n) are errors.
+-- A DECIMAL(p, s) is rounded to s digits after the point; more than p - s before it are an
+-- error. loose: no error, and nothing cut (what a file holds).
 function limit_of(name)
   local limit = limits[name] ---@type any
   if limit ~= nil then
@@ -1550,14 +1559,22 @@ function limit_of(name)
       end
       return r
     end
-  elseif BINARY[base] and n and n > 0 then
-    limit = function(v, cast, loose)
-      if #v.s <= n or loose then
-        return v
-      elseif cast then
-        return M.blob(sub(v.s, 1, n))
+  elseif BINARY[base] then
+    local fixed = base == "BINARY"
+    n = n or fixed and not args and 1 or nil
+    if n and n > 0 then
+      limit = function(v, cast, loose)
+        local s = v.s
+        local len = #s
+        if len <= n then
+          return fixed and len < n and M.blob(s .. rep("\0", n - len)) or v
+        elseif loose then
+          return v
+        elseif not cast and find(s, "[^%z]", n + 1) then
+          E.raise("MISMATCH", "value too long for type %s(%d)", BINARY[base], n)
+        end
+        return M.blob(sub(s, 1, n))
       end
-      E.raise("MISMATCH", "value too long for type blob(%d)", n)
     end
   elseif SMALL[base] then
     limit = function(v, _, loose)
@@ -1607,6 +1624,8 @@ function M.misfit(v, col)
       return e.message
     elseif getmetatable(v) == DEC_MT and N.compare(e, v) ~= 0 then
       return ("more than %d digits after the point"):format(e.e)
+    elseif getmetatable(v) == BLOB_MT and #e.s ~= #v.s then
+      return ("value of %d bytes, not %d, for type %s"):format(#v.s, #e.s, name:lower())
     end
   end
   return nil

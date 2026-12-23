@@ -38,15 +38,13 @@ skipif postgresql
 statement ok
 create table t (id integer, a binary(4), b varbinary(4), c binary varying(4), d binary)
 
-# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, x'0a0b', x'0a0b', x'', x'ff')
 
-# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a, b, c, d from t
 ----
@@ -64,25 +62,22 @@ statement error
 insert into t (a) values (x'0102030405')
 ----
 
-# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select cast(x'0a0b0c' as varbinary(2)), cast(x'0a' as binary(2))
 ----
 x'0a0b',x'0a00'
 
-# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select octet_length(a), octet_length(b), position(x'0b' in b), b || x'0c' from t
 ----
 4,2,2,x'0a0b0c'
 
-# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 5.3, 6.1, 6.13, 9.2; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id from t where b = x'0a0b' and a = x'0a0b0000'
 ----
@@ -94,23 +89,20 @@ skipif postgresql
 statement ok
 create table t (b varbinary(6))
 
-# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (x'000a0b0c00')
 
-# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select substring(b from 2 for 2), trim(both x'00' from b), trim(leading x'00' from b), overlay(b placing x'ffff' from 2 for 1) from t
 ----
 x'0a0b',x'0a0b0c',x'0a0b0c00',x'00ffff0b0c00'
 
-# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none; no BINARY or VARBINARY
+# by hand: 9075-2, 6.30, 8.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select b like x'000a25', b like x'0a25' from t
 ----

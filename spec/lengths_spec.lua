@@ -81,3 +81,64 @@ describe("lengths and ranges", function()
     assert.same({ "1" }, all(db, "SELECT count(*) FROM t WHERE b = 'x'"))
   end)
 end)
+
+describe("BINARY and VARBINARY", function()
+  local dir, db
+  before_each(function()
+    dir = helpers.tmpdir()
+    db = assert(flatql.open(dir))
+  end)
+  after_each(function()
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  for _, format in ipairs({ "json", "jsonc", "yaml", "csv" }) do
+    it("are base64 in " .. format, function()
+      assert(db:exec(([[
+        CREATE TABLE t (id INTEGER PRIMARY KEY, a BINARY(4), b VARBINARY(4)) USING %s;
+        INSERT INTO t VALUES (1, x'0a0b', x'0a0b'), (2, x'00ff00ff', x''), (3, NULL, NULL);
+      ]]):format(format)))
+      local before = all(db, "SELECT id, hex(a), hex(b), typeof(a) FROM t ORDER BY id")
+      assert.same({ "1|0A0B0000|0A0B|blob", "2|00FF00FF||blob", "3|||null" }, before)
+      db:close()
+      local f = assert(io.open(dir .. "/t." .. format, "rb"))
+      local text = f:read("*a")
+      f:close()
+      assert.is_truthy(text:find("CgsAAA==", 1, true))
+      db = assert(flatql.open(dir))
+      assert.same(before, all(db, "SELECT id, hex(a), hex(b), typeof(a) FROM t ORDER BY id"))
+      assert.same({ "ok" }, all(db, "PRAGMA integrity_check"))
+      local err = fails(db, "INSERT INTO t (a) VALUES (x'0102030405')")
+      assert.equal("22001", err.sqlstate)
+    end)
+  end
+
+  it("read what a file holds, which integrity_check lists", function()
+    assert(db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a BINARY(4), b VARBINARY(1))"))
+    assert(db:exec("INSERT INTO t VALUES (1, x'0a0b0c0d', x'0a')"))
+    db:close()
+    local f = assert(io.open(dir .. "/t.json", "wb"))
+    f:write('[\n  {"id": 1, "a": "Cgs=", "b": "Cgs="}\n]\n')
+    f:close()
+    db = assert(flatql.open(dir))
+    assert.same({ "0A0B|0A0B" }, all(db, "SELECT hex(a), hex(b) FROM t"))
+    assert.same({
+      "value of 2 bytes, not 4, for type binary(4) in t.a",
+      "value too long for type binary varying(1) in t.b",
+    }, all(db, "PRAGMA integrity_check"))
+    assert(db:exec("UPDATE t SET a = a, b = x'01'"))
+    assert.same({ "ok" }, all(db, "PRAGMA integrity_check"))
+  end)
+
+  it("refuse the numbers of a file from before", function()
+    assert(db:exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a BINARY(4))"))
+    assert(db:exec("INSERT INTO t VALUES (1, x'01')"))
+    db:close()
+    local f = assert(io.open(dir .. "/t.json", "wb"))
+    f:write('[\n  {"id": 1, "a": 12}\n]\n')
+    f:close()
+    db = assert(flatql.open(dir))
+    fails(db, "SELECT a FROM t")
+  end)
+end)

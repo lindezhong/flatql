@@ -1383,7 +1383,7 @@ accepted and changes nothing).
 |---|---|---|---|
 | contains `INT` | INTEGER | `'12'`, `3.0`, booleans | `'abc'`, `1.5`, blobs |
 | contains `CHAR`, `CLOB`, `TEXT` | TEXT | numbers, booleans to their text | blobs |
-| contains `BLOB`; `BINARY LARGE OBJECT` | BLOB | — | anything else |
+| contains `BLOB`; `BINARY`, `VARBINARY`, `BINARY VARYING`, `BINARY LARGE OBJECT` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `DECIMAL`, `DEC`, `NUMERIC`, with `(p, s)` or without ([below](#exact-decimals)) | DECIMAL | integers, REALs, numeric text, booleans | other text, too many digits before the point |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
@@ -1398,8 +1398,12 @@ A type's length and range are checked when a value is written:
 
 - `VARCHAR(n)` and `CLOB(n)` (`CHARACTER VARYING`, `NVARCHAR`, `CHARACTER LARGE OBJECT`, ...)
   hold n characters. A longer text is an error (`value too long for type character
-  varying(3)`), unless it only has spaces too many, which are cut. `BLOB(n)` holds n bytes,
-  `JSON(n)` n characters.
+  varying(3)`), unless it only has spaces too many, which are cut. `JSON(n)` holds n
+  characters.
+- `VARBINARY(n)` (`BINARY VARYING`) and `BLOB(n)` hold n bytes; of a longer blob only zero
+  bytes at its end are cut. `BINARY(n)` (`BINARY` is `BINARY(1)`) fills a shorter one with zero
+  bytes, which count in comparisons, unlike `CHAR(n)`'s spaces: `x'0a'` stored in a `BINARY(2)`
+  equals `x'0a00'`, not `x'0a'`.
 - `VARCHAR(20 OCTETS)`, `CHAR(5 OCTETS)`, `CLOB(100 OCTETS)` count bytes of UTF-8;
   `CHARACTERS`, the default, may be written too. A `CAST` that cuts keeps whole characters.
 - The length of a `BLOB` or `CLOB` may have a multiplier: `BLOB(16K)`, `CLOB(2M OCTETS)`; K is
@@ -1411,13 +1415,14 @@ A type's length and range are checked when a value is written:
   another collation.
 - `SMALLINT` (`INT2`) holds −32768 to 32767 (`smallint out of range`); the other integer types
   hold any [integer](#where-flatql-differs-from-sqlite).
-- A `CAST` cuts a text or a blob to its length without an error, and pads for `CHAR(n)`. The
+- A `CAST` cuts a text or a blob to its length without an error, and pads for `CHAR(n)` and
+  `BINARY(n)`. The
   text of a number, a date or a boolean is not cut but an error, as in the standard
   (`CAST(12345 AS VARCHAR(2))`; PostgreSQL gives `'12'`), and so is a number beyond
   `SMALLINT`.
 - The arguments and results of functions and procedures, and domains, are checked as columns.
 - Only what is written is checked. A file's values are read as they are (longer ones, and
-  `CHAR(n)`'s without their spaces), and an
+  `CHAR(n)`'s and `BINARY(n)`'s without what fills them), and an
   `UPDATE` of other columns keeps them; `PRAGMA integrity_check` lists them. `ALTER COLUMN ...
   TYPE` checks every row of its column. Foreign tables' values are not checked when read.
 
@@ -2679,6 +2684,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **`LIKE`** is case-sensitive, as in the standard: `'ABC' LIKE 'abc'` is 0, whatever the
   collation. For SQLite's, which ignores the case of ASCII letters, write `lower(x) LIKE
   'abc%'`; views, triggers and `CHECK`s made before mean the new `LIKE` too.
+- **`BINARY` and `VARBINARY`** columns hold blobs, as in the standard; to SQLite, and to
+  flatql until 0.12.0, these names mean NUMERIC. A table whose `BINARY` column holds numbers
+  now fails to read: declare the column `NUMERIC` in the database's `columns.json` first.
 - **Two blobs** give a blob with `||`, and `trim()` of a blob is a blob without the zero bytes
   at its ends; `LIKE` of two blobs compares bytes, `_` being one. All are the standard's; in
   SQLite they are of texts, and give a `TEXT`. A blob and a text are still a text together.
