@@ -383,3 +383,96 @@ query
 SELECT count(*) FROM dt
 ----
 0
+
+# What SET CONSTRAINTS ... IMMEDIATE found gone may come back with ROLLBACK TO: checked again
+onlyif flatql
+statement ok
+create table sv (a int, constraint sva unique (a) deferrable initially deferred)
+
+onlyif flatql
+statement ok
+insert into sv values (1)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into sv values (1)
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from sv
+
+onlyif flatql
+statement ok
+set constraints all immediate
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+set constraints all immediate
+----
+UNIQUE constraint failed: sv.a
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: sv.a
+
+onlyif flatql
+query
+select count(*) from sv
+----
+1
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into sv values (1)
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from sv
+
+onlyif flatql
+statement ok
+set constraints sva immediate
+
+onlyif flatql
+statement ok
+insert into sv values (2)
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+delete from sv
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select count(*) from sv
+----
+0

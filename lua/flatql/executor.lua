@@ -384,8 +384,17 @@ end
 -- The deferrable UNIQUE indexes of the stores written since the last check (writer's
 -- session.uq_pending): the immediate ones' at a statement's end, all at COMMIT or when
 -- the statement is the transaction (all). A store that keeps no deferred index is done.
-local function check_deferrable(session, all)
-  local pending = session.uq_pending
+-- session.uq_later keeps the stores that had a deferred one until the transaction ends: a
+-- ROLLBACK TO may bring back what SET CONSTRAINTS (again) found gone.
+local function check_deferrable(session, all, again)
+  local pending, later = session.uq_pending, session.uq_later
+  if later and (all or again) then
+    pending = pending or {}
+    session.uq_pending = pending
+    for st in pairs(later) do
+      pending[st] = true
+    end
+  end
   if not pending then
     return
   end
@@ -399,7 +408,10 @@ local function check_deferrable(session, all)
         keep = true
       end
     end
-    if not keep then
+    if keep then
+      session.uq_later = session.uq_later or {}
+      session.uq_later[st] = true
+    else
       pending[st] = nil
     end
   end
@@ -3608,7 +3620,8 @@ local function finish(session, keep)
     end
     journal:release(tx.mark)
   else
-    session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
+    session.fk_deferred, session.defer_fks = nil, nil
+    session.uq_pending, session.uq_later = nil, nil
     session.constraint_modes, session.fk_counted = nil, nil
     journal:rollback(tx.mark)
     med.aborted(session)
@@ -3813,7 +3826,7 @@ function CONTROL.set_constraints(session, s)
   -- What the constraints made immediate deferred: their keys now (as at COMMIT).
   -- One that does not hold fails the statement, which leaves the modes as they were.
   local ok, err = pcall(function()
-    check_deferrable(session, false)
+    check_deferrable(session, false, true)
     if (session.fk_deferred or 0) > 0 and not session.defer_fks then
       if not s.names then
         constraint.fail({ fkey = "any" }, "FOREIGN KEY constraint failed")
@@ -4933,7 +4946,8 @@ function M.run(session, s, param, cache)
   end
   if autocommit then
     dbs:finish()
-    session.fk_deferred, session.fk_counted, session.uq_pending = nil, nil, nil
+    session.fk_deferred, session.fk_counted = nil, nil
+    session.uq_pending, session.uq_later = nil, nil
     if k ~= "pragma" then
       session.defer_fks = nil -- until a transaction ends (vdbeaux.c sqlite3VdbeHalt)
     end
@@ -4964,8 +4978,8 @@ function M.commit(session, mark)
   if ok then
     ok, err = pcall(check_deferrable, session, true)
   end
-  session.fk_deferred, session.defer_fks, session.uq_pending = nil, nil, nil
-  session.constraint_modes = nil
+  session.fk_deferred, session.defer_fks, session.constraint_modes = nil, nil, nil
+  session.uq_pending, session.uq_later = nil, nil
   if ok then
     ok, err = pcall(med.pre_commit, session)
   end
