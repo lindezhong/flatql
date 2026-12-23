@@ -2058,6 +2058,27 @@ local function identity_column(session, s)
   return 0
 end
 
+-- The indexes of a column of the collation it had by default (was) are of its new one's (now): a
+-- PRIMARY KEY's, a UNIQUE's and others, but those with another COLLATE (tablecmds.c
+-- RememberIndexForRebuilding: an index's text has no COLLATE that is its column's).
+local function follow_collation(session, d, sc, def, cid, was, now)
+  local cat = d.catalog
+  local order, own = cat:order(sc, was)
+  local lt = lower(def.name)
+  session.journal:push(cat:edit({ "index_columns" }, function(_, row)
+    if row[1] ~= sc or lower(row[2]) ~= lt or row[5] ~= cid - 1 or type(row[8]) ~= "string" then
+      return nil
+    end
+    local o, r = cat:order(sc, row[8])
+    if lower(o) ~= lower(order) or r ~= own then
+      return nil
+    end
+    local new = copy(row)
+    new[8] = now
+    return new
+  end))
+end
+
 -- ALTER [COLUMN] c [SET DATA] TYPE t [COLLATE c] [USING e] (tablecmds.c
 -- ATPrepAlterColumnType, ATExecAlterColumnType): every row's value converted to the new
 -- type (USING's, computed from the row as it was), without loss as a write converts; the
@@ -2091,7 +2112,11 @@ local function set_type(session, s)
       vals[i] = f(row)
     end
   end
+  local was, now
   update_column(session, d, sc, def, cid, function(r)
+    local had = r[9] ~= NULL and r[9] or nil
+    was = d.catalog:default_collation(sc, col.type, had)
+    now = d.catalog:default_collation(sc, s.type, s.collate or had)
     r[5] = s.type
     r[12] = d.catalog:type_owner(s.type) or NULL
     if s.collate then
@@ -2099,6 +2124,7 @@ local function set_type(session, s)
     end
     return r
   end)
+  follow_collation(session, d, sc, def, cid, was, now)
   local ndef = assert(d.catalog:def(sc, def.name))
   local ncol = ndef.columns[cid]
   if ncol.default_sql then

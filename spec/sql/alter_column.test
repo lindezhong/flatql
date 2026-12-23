@@ -265,3 +265,113 @@ query
 select id from ac where u = '1'
 ----
 1
+
+# The indexes of a column whose collation changes are of the new one, but those of another COLLATE
+# (9075-2 11.19 GR 1, 11.7; tablecmds.c RememberIndexForRebuilding)
+onlyif flatql
+statement ok
+create table cu (x text collate nocase unique, y text)
+
+onlyif flatql
+statement ok
+create index cui on cu (y, x collate nocase)
+
+onlyif flatql
+statement ok
+create index cuj on cu (x collate rtrim)
+
+onlyif flatql
+statement ok
+insert into cu values ('a', 'q')
+
+onlyif flatql
+statement ok
+alter table cu alter x type text collate binary
+
+onlyif flatql
+statement ok
+insert into cu values ('A', 'q')
+
+onlyif flatql
+query
+select index_name, coll from flatql.index_columns where tbl_name = 'cu' and cid = 0 order by 1
+----
+'cui','binary'
+'cuj','rtrim'
+'flatql_autoindex_cu_1','binary'
+
+onlyif flatql
+statement error
+alter table cu alter x type text collate nocase
+----
+UNIQUE constraint failed: cu.x
+
+onlyif flatql
+query
+select x, 'A' = x from cu order by x collate binary
+----
+'A',1
+'a',0
+
+onlyif flatql
+statement ok
+insert into cu values ('b', 'r'), ('B', 'r')
+
+onlyif flatql
+statement ok
+delete from cu where x collate binary = 'A'
+
+onlyif flatql
+statement error
+alter table cu alter x type text collate nocase
+----
+UNIQUE constraint failed: cu.x
+
+onlyif flatql
+statement ok
+insert into cu values ('A', 'q')
+
+onlyif flatql
+statement ok
+create domain cud as text collate rtrim
+
+onlyif flatql
+statement ok
+create table cv (x text primary key)
+
+onlyif flatql
+statement ok
+create table cw (x text references cv)
+
+onlyif flatql
+statement ok
+insert into cv values ('a')
+
+onlyif flatql
+statement ok
+alter table cv alter x type cud
+
+onlyif flatql
+statement error
+insert into cv values ('a ')
+----
+UNIQUE constraint failed: cv.x
+
+onlyif flatql
+statement ok
+insert into cw values ('a')
+
+onlyif flatql
+statement ok
+create index cvi on cv (x)
+
+onlyif flatql
+statement ok
+alter table cv alter x type integer using 1
+
+onlyif flatql
+query
+select index_name, coll from flatql.index_columns where tbl_name = 'cv' order by 1
+----
+'cvi','BINARY'
+'flatql_autoindex_cv_1','BINARY'
