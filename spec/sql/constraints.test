@@ -592,3 +592,153 @@ select constraint_name, is_deferrable, initially_deferred from information_schem
 'ic_a_fkey','NO','NO'
 'ic_b_not_null','NO','NO'
 'ic_pkey','YES','NO'
+
+# A table whose deferred key has duplicates is not dropped (PostgreSQL's pending events)
+onlyif flatql
+statement ok
+create table orders (id int)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into orders values (100)
+
+onlyif flatql
+statement ok
+create table staging (code int, unique (code) deferrable initially deferred)
+
+onlyif flatql
+statement ok
+insert into staging values (7), (7)
+
+onlyif flatql
+statement ok
+insert into orders select distinct code from staging
+
+onlyif flatql
+statement error
+drop table staging
+----
+cannot drop table staging because it has deferred UNIQUE violations
+
+onlyif flatql
+statement error
+drop table if exists staging cascade
+----
+cannot drop table staging because it has deferred UNIQUE violations
+
+onlyif flatql
+statement ok
+truncate staging
+
+onlyif flatql
+statement ok
+drop table staging
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select * from orders order by id
+----
+7
+100
+
+onlyif flatql
+statement ok
+create table dropk (a int, constraint dropk_u unique (a) deferrable)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints dropk_u deferred
+
+onlyif flatql
+statement ok
+insert into dropk values (1), (1)
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from dropk
+
+onlyif flatql
+statement ok
+set constraints all immediate
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+drop table dropk
+----
+cannot drop table dropk because it has deferred UNIQUE violations
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+drop table dropk
+
+onlyif flatql
+statement ok
+create schema dsc
+
+onlyif flatql
+statement ok
+create table dsc.dropk (a int unique initially deferred)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into dsc.dropk values (1), (1)
+
+onlyif flatql
+statement error
+drop schema dsc cascade
+----
+cannot drop table dropk because it has deferred UNIQUE violations
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+drop schema dsc cascade
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+create temp table dtt (a int unique initially deferred) on commit drop
+
+onlyif flatql
+statement ok
+insert into dtt values (1), (1)
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: dtt.a

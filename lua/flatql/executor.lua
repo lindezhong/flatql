@@ -420,6 +420,30 @@ local function check_deferrable(session, all, again)
   end
 end
 
+-- A table (name; or every one of a database) whose deferred keys have duplicates now is not
+-- dropped: its rows may have been copied elsewhere (PostgreSQL's CheckTableNotInUse, which
+-- refuses one whose duplicates are gone too).
+local function refuse_pending(session, schema, name)
+  local d, sc = session.dbs:unit_of(schema)
+  local prefix = sc .. "\0"
+  for _, list in ipairs({ session.uq_pending or {}, session.uq_later or {} }) do
+    for st in pairs(list) do
+      local key = prefix .. st.def.name:lower()
+      if d.stores[key] == st and (not name or st.def.name:lower() == name:lower()) then
+        for _, ix in ipairs(st.idx) do
+          if ix.deferrable and not pcall(index.check_unique, st, ix) then
+            E.raise(
+              "ERROR",
+              "cannot drop table %s because it has deferred UNIQUE violations",
+              st.def.name
+            )
+          end
+        end
+      end
+    end
+  end
+end
+
 -- Fire a list of triggers for a row of a statement writing w (trigger.fire). Whether one
 -- raised IGNORE.
 local function fire(w, list, new, old, unset)
@@ -3174,6 +3198,9 @@ local function run_drop_table(session, s)
   elseif dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
   end
+  if not s.at_commit then -- (ON COMMIT DROP's: COMMIT checks the keys)
+    refuse_pending(session, schema, def.name)
+  end
   local d, sc = dbs:unit_of(schema)
   if d.unit.kind == "file" and sc == "main" then
     E.raise("ERROR", "the one table of a database of one file cannot be dropped")
@@ -3456,6 +3483,10 @@ end
 
 local function run_drop_database(session, s)
   writable_unit(session)
+  local found = session.dbs:database(s.name)
+  if found then
+    refuse_pending(session, found)
+  end
   local undo = session.dbs:drop_database(s.name, s.if_exists)
   if undo then
     session.journal:push(undo)
@@ -4672,6 +4703,7 @@ local function on_commit_actions(session)
         list[key] = nil
       end
       for _, st in ipairs(parser.parse(sql)) do
+        st.at_commit = true
         dispatch(session, st, no_param, nil, false)
       end
     end

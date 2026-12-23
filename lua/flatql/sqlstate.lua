@@ -154,6 +154,7 @@ local RULES = {
     { " requires it", "2BP01" },
     { "^error in .- after drop column", "2BP01" },
     { "deferred foreign key violations are pending$", "55006" },
+    { "has deferred UNIQUE violations$", "55006" },
     -- 42 (PostgreSQL's), and 55: objects not in the state asked for.
     { "constraint .- is not deferrable$", "42809" },
     { "^cannot alter enforceability of constraint", "42809" },

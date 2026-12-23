@@ -260,6 +260,9 @@ key, as flatql does elsewhere in a column's constraints):
 - `DEFERRABLE INITIALLY DEFERRED`: at `COMMIT`, which fails with `UNIQUE constraint
   failed: t.a` while two rows share a key, undoing the transaction and ending it (as for
   deferred [foreign keys](#foreign-keys)); outside a transaction, at the statement's end.
+  `DROP TABLE` (and `DROP SCHEMA`, `DROP DATABASE`) of a table with such duplicates is
+  refused: `cannot drop table t because it has deferred UNIQUE violations`. PostgreSQL
+  refuses it after they are mended too.
 
 A deferrable key is no arbiter of `ON CONFLICT` and no foreign key's parent key (`foreign
 key mismatch`), as PostgreSQL refuses both; `REPLACE` does not resolve it. `DEFERRABLE` on
