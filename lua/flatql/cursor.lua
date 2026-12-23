@@ -1,6 +1,12 @@
 -- Cursors (the standard's E121; PostgreSQL's direct SQL, portalcmds.c and pquery.c):
 -- DECLARE computes a query's rows, FETCH and MOVE go through them, CLOSE ends the cursor,
--- and UPDATE / DELETE ... WHERE CURRENT OF write the table row the cursor is on.
+-- and UPDATE / DELETE ... WHERE CURRENT OF write the table row the cursor is on. The
+-- standard's OPEN (E121-04) computes the rows again, when it runs; a cursor closed keeps its
+-- declaration, for another OPEN, until a DECLARE of its name.
+--
+-- A procedure's body (routine.lua) has cursors of its own, session.body_cursors: { list, up =
+-- those of the CALL around it }, which end with it; a name it does not declare is one around
+-- it (PostgreSQL's portals are seen everywhere).
 --
 -- A cursor's rows are computed when it is declared (an insensitive cursor: what is written
 -- after does not change them). The position follows PostgreSQL's portal: before the first
@@ -22,26 +28,100 @@ local M = {}
 
 local ALL = math.huge
 
+-- The cursors, by name, of the body running, else of the session.
+local function cursors(session)
+  local body = session.body_cursors
+  if body then
+    return body.list
+  end
+  local cs = session.cursors or {}
+  session.cursors = cs
+  return cs
+end
+
+-- The open cursor of a name: of the body running, or else around it.
 local function get(session, name)
-  local c = session.cursors and session.cursors[name]
-  if not c then
+  local body = session.body_cursors
+  while body and not body.list[name] do
+    body = body.up
+  end
+  local list = body and body.list or session.cursors
+  local c = list and list[name]
+  if not c or not c.rows then
     E.raise("ERROR", 'cursor "%s" does not exist', name)
   end
   return c
 end
 
----DECLARE name ... CURSOR FOR query.
+-- A cursor closes; its declaration stays.
+local function close(c)
+  c.rows, c.base, c.held = nil, nil, nil
+end
+
+-- Its rows are computed, and it is before the first.
+local function open(session, c)
+  local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
+  local dbs = session.dbs
+  local current = dbs.current
+  dbs.current = c.current -- the database its names were written in
+  local ok, plan, rows = pcall(function()
+    local plan = require("flatql.planner").select(session, c.select, c.param)
+    if c.for_update and not plan.cursor then
+      E.raise(
+        "ERROR",
+        "FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions"
+          .. " or set operators"
+      )
+    end
+    return plan, plan.run()
+  end)
+  dbs.current = current
+  if not ok then
+    error(plan, 0)
+  end
+  c.names, c.rows, c.base = plan.names, rows, plan.cursor
+  c.cur = 0 -- the row read last (0: before the first, #rows + 1: after the last)
+  c.at_start, c.at_end, c.pos = true, false, 0
+  c.fetched, c.opened = nil, nil
+  c.held = not in_tx or nil -- committed already (autocommit)
+  c.savepoints = #session.savepoints
+end
+
+-- The parameters of a DECLARE as they are now, for an OPEN later: a statement's param.
+local function kept_params(sel, param)
+  local vals, seen = {}, {}
+  local function walk(node)
+    if seen[node] then
+      return
+    end
+    seen[node] = true
+    if node.kind == "param" then
+      vals[node.index] = param(node)
+      return
+    end
+    for _, v in pairs(node) do
+      if type(v) == "table" and getmetatable(v) == nil then
+        walk(v)
+      end
+    end
+  end
+  walk(sel)
+  return function(e)
+    return vals[e.index]
+  end
+end
+
+---DECLARE name ... CURSOR FOR query: declared, and opened (PostgreSQL's).
 ---@param session table
 ---@param s table the declare_cursor statement
 ---@param param fun(e: table): flatql.Value
 ---@return table result (no rows)
 function M.declare(session, s, param)
-  local cs = session.cursors or {}
-  session.cursors = cs
-  if cs[s.name] then
+  local cs = cursors(session)
+  if cs[s.name] and cs[s.name].rows then
     E.raise("ERROR", 'cursor "%s" already exists', s.name)
   end
-  local in_tx = session.journal.depth > 0
+  local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
   if not s.hold and not in_tx then
     E.raise("ERROR", "DECLARE CURSOR can only be used in transaction blocks")
   end
@@ -55,31 +135,39 @@ function M.declare(session, s, param)
     sel[k] = v
   end
   sel.cursor = true
-  local plan = require("flatql.planner").select(session, sel, param)
-  if s.for_update and not plan.cursor then
-    E.raise(
-      "ERROR",
-      "FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions"
-        .. " or set operators"
-    )
-  end
-  cs[s.name] = {
+  local c = {
     name = s.name,
-    names = plan.names,
-    rows = plan.run(),
-    cur = 0, -- the row read last (0: before the first, #rows + 1: after the last)
-    at_start = true,
-    at_end = false,
-    pos = 0,
+    select = sel,
+    param = kept_params(sel, param),
+    current = session.dbs.current,
     -- Without SCROLL or NO SCROLL, PostgreSQL scrolls a plan that can go backward, and
     -- not one with FOR UPDATE: here every query can.
     no_scroll = s.scroll == false or (s.scroll == nil and s.for_update) or nil,
     hold = s.hold,
-    held = not in_tx or nil, -- committed already (autocommit)
-    savepoints = #session.savepoints,
+    for_update = s.for_update,
     read_only = s.read_only,
-    base = plan.cursor,
   }
+  open(session, c)
+  cs[s.name] = c
+  return {}
+end
+
+---OPEN name: the declared cursor's rows are those of now. One DECLARE opened is opened again
+---while nothing has been fetched from it.
+---@param session table
+---@param s table the open_cursor statement
+---@return table result
+function M.open(session, s)
+  local c = cursors(session)[s.name]
+  if not c then
+    E.raise("ERROR", 'cursor "%s" does not exist', s.name)
+  elseif c.rows and (c.opened or c.fetched) then
+    E.raise("ERROR", 'cursor "%s" is already open', s.name)
+  elseif not c.hold and session.journal.depth == 0 and not session.body_cursors then
+    E.raise("ERROR", "OPEN can only be used in transaction blocks")
+  end
+  open(session, c)
+  c.opened = true
   return {}
 end
 
@@ -233,6 +321,7 @@ end
 ---@return table result
 function M.fetch(session, s)
   local c = get(session, s.name)
+  c.fetched = true
   if s.move then
     fetch(c, s.dir, s.count, nil)
     return {}
@@ -248,10 +337,11 @@ end
 ---@return table result
 function M.close(session, s)
   if s.name then
-    get(session, s.name)
-    session.cursors[s.name] = nil
+    close(get(session, s.name))
   else
-    session.cursors = nil
+    for _, c in pairs(cursors(session)) do
+      close(c)
+    end
   end
   return {}
 end
@@ -314,13 +404,13 @@ function M.ended(session, kept)
   if not cs then
     return
   end
-  for name, c in pairs(cs) do
-    if c.held then
+  for _, c in pairs(cs) do
+    if c.held or not c.rows then
       c.savepoints = 0
     elseif c.hold and kept then
       c.held, c.base, c.savepoints = true, nil, 0
     else
-      cs[name] = nil
+      close(c)
     end
   end
 end
@@ -343,9 +433,9 @@ function M.rolled_back_to(session, i)
   if not cs then
     return
   end
-  for name, c in pairs(cs) do
-    if not c.held and c.savepoints >= i then
-      cs[name] = nil
+  for _, c in pairs(cs) do
+    if c.rows and not c.held and c.savepoints >= i then
+      close(c)
     end
   end
 end

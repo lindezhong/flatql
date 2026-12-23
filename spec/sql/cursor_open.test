@@ -1,0 +1,474 @@
+# OPEN (the standard's E121-04), cursors in a procedure's body, FETCH ... INTO
+onlyif flatql
+statement ok
+create table ot (id integer primary key, a int)
+
+onlyif flatql
+statement ok
+insert into ot values (1, 10), (2, 20)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select count(*) from ot
+
+onlyif flatql
+statement ok
+insert into ot values (3, 30)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement error
+open c
+----
+cursor "c" is already open
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+insert into ot values (4, 40)
+
+onlyif flatql
+statement error
+open c
+----
+cursor "c" is already open
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+close c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+statement error
+open c
+----
+cursor "c" is already open
+
+onlyif flatql
+statement ok
+close c
+
+# without a FETCH, OPEN computes the rows again: they are those of the OPEN
+onlyif flatql
+statement ok
+declare c cursor for select count(*) from ot
+
+onlyif flatql
+statement ok
+delete from ot where id = 4
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+close all
+
+# its place, and WHERE CURRENT OF
+onlyif flatql
+statement ok
+declare d scroll cursor for select id, a from ot order by id
+
+onlyif flatql
+statement ok
+fetch last from d
+
+onlyif flatql
+statement ok
+close d
+
+onlyif flatql
+statement ok
+open d
+
+onlyif flatql
+statement ok
+fetch next from d
+
+onlyif flatql
+statement ok
+update ot set a = 11 where current of d
+
+onlyif flatql
+statement error
+declare d cursor for select 1
+----
+cursor "d" already exists
+
+onlyif flatql
+statement ok
+close d
+
+onlyif flatql
+statement ok
+declare d cursor for select 2
+
+onlyif flatql
+statement ok
+fetch d
+
+onlyif flatql
+statement error
+open nosuch
+----
+cursor "nosuch" does not exist
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+close d
+
+onlyif flatql
+statement ok
+open d
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+fetch d
+----
+cursor "d" does not exist
+
+onlyif flatql
+statement ok
+open d
+
+onlyif flatql
+statement ok
+fetch d
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+open d
+----
+OPEN can only be used in transaction blocks
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+open d
+
+onlyif flatql
+statement ok
+fetch d
+
+onlyif flatql
+statement ok
+rollback
+
+# a held one outside a transaction
+onlyif flatql
+statement ok
+declare h cursor with hold for select a from ot order by a
+
+onlyif flatql
+statement ok
+fetch h
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+update ot set a = 12 where id = 1
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+statement ok
+fetch h
+
+onlyif flatql
+statement ok
+close h
+
+# a body's cursors are its own
+onlyif flatql
+statement ok
+create procedure op1 (out n int, out total int) begin atomic declare c cursor for select count(*), sum(a) from ot; insert into ot values (9, 100); open c; fetch from c into n, total; close c; end
+
+onlyif flatql
+statement ok
+call op1(null, null)
+
+onlyif flatql
+statement ok
+create procedure op2 (inout n int) begin atomic declare c scroll cursor for select id from ot where id > n order by id; fetch last from c into n; fetch next from c into n; end
+
+onlyif flatql
+statement ok
+call op2(1)
+
+onlyif flatql
+statement ok
+call op2(9)
+
+onlyif flatql
+statement ok
+create procedure op3 () begin atomic declare c cursor for select id from ot order by id; fetch next from c; update ot set a = a + 1 where current of c; fetch next from c; delete from ot where current of c; end
+
+onlyif flatql
+statement ok
+call op3()
+
+onlyif flatql
+query
+select * from ot
+----
+1,13
+3,30
+9,100
+
+# a row updated twice through a body's cursor is still its own
+onlyif flatql
+statement ok
+create procedure op9 () begin atomic declare c cursor for select id from ot order by id; fetch c; update ot set a = 1 where current of c; update ot set a = a + 1 where current of c; end
+
+onlyif flatql
+statement ok
+call op9()
+
+onlyif flatql
+query
+select * from ot
+----
+1,2
+3,30
+9,100
+
+onlyif flatql
+statement ok
+drop procedure op9
+
+onlyif flatql
+statement ok
+create procedure op4 (out state char(5), out r int) begin atomic declare c cursor for select 1 where false; fetch c into r; get diagnostics condition 1 state = returned_sqlstate; end
+
+onlyif flatql
+statement ok
+call op4(null, null)
+
+onlyif flatql
+statement ok
+create procedure op5 (out a int) begin atomic declare c cursor for select id, a from ot; fetch c; end
+
+onlyif flatql
+statement error
+call op5(null)
+----
+procedure op5 gives 2 values for its 1 OUT and INOUT parameters
+
+onlyif flatql
+statement ok
+create procedure op6 (out a int) begin atomic declare c cursor for select id, a from ot; fetch c into a; end
+
+onlyif flatql
+statement error
+call op6(null)
+----
+FETCH ... INTO has 1 targets for 2 columns
+
+onlyif flatql
+statement error
+create procedure op7 (a int) begin atomic declare c cursor for select id from ot; fetch c into a; end
+----
+FETCH cannot assign to a: it is an IN parameter
+
+onlyif flatql
+statement error
+create procedure op7 (out a int) begin atomic declare c cursor for select id from ot; fetch c into b; end
+----
+no such parameter: b
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select 'outer'
+
+onlyif flatql
+statement error
+call op1(null, null)
+----
+UNIQUE constraint failed: ot.id
+
+onlyif flatql
+statement ok
+call op3()
+
+onlyif flatql
+statement ok
+fetch c
+
+onlyif flatql
+statement error
+fetch c into x
+----
+FETCH ... INTO can only be used in a procedure's body
+
+onlyif flatql
+statement ok
+create procedure op8 () begin atomic fetch from c; end
+
+onlyif flatql
+statement ok
+call op8()
+
+onlyif flatql
+statement ok
+fetch c
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement ok
+declare c cursor for select 1
+
+onlyif flatql
+statement ok
+call op8()
+
+onlyif flatql
+statement ok
+fetch c
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+call op8()
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+rollback
+
+# a WITH HOLD cursor closed before the COMMIT may be opened after it
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare h cursor with hold for select 5
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+fetch h
+----
+cursor "h" does not exist
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+statement ok
+fetch h
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement error
+declare c cursor for select 1
+----
+DECLARE CURSOR can only be used in transaction blocks
+
+onlyif flatql
+statement ok
+drop procedure op1
+
+onlyif flatql
+statement ok
+drop procedure op2
+
+onlyif flatql
+statement ok
+drop procedure op3
+
+onlyif flatql
+statement ok
+drop procedure op4
+
+onlyif flatql
+statement ok
+drop procedure op5
+
+onlyif flatql
+statement ok
+drop procedure op6
+
+onlyif flatql
+statement ok
+drop table ot

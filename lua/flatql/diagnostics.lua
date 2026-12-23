@@ -54,7 +54,11 @@ local COMMANDS = {
   merge = { "MERGE", 128 },
   select = { "SELECT", 21 },
   call = { "CALL", 7 },
+  open_cursor = { "OPEN", 53 },
+  fetch = { "FETCH", 45 },
+  close_cursor = { "CLOSE CURSOR", 9 },
 }
+local WRITES = { insert = true, update = true, delete = true, merge = true }
 local POSITIONED = { update = { "UPDATE CURSOR", 81 }, delete = { "DELETE CURSOR", 18 } }
 
 ---A CALL begins: its area, empty.
@@ -98,10 +102,11 @@ function M.done(session, st, res)
   local k = st.kind
   local positioned = st.where and st.where.kind == "current_of"
   area.command = positioned and POSITIONED[k] or COMMANDS[k]
-  area.rows = k == "select" and #(res.rows or {}) or k ~= "call" and res.changes or 0
+  local reads = k == "select" or k == "fetch"
+  area.rows = reads and #(res.rows or {}) or k ~= "call" and res.changes or 0
   -- The first condition is the SQLSTATE's: "no data" goes before a warning (4.30.2).
   local all = {}
-  if area.rows == 0 and k ~= "call" then
+  if area.rows == 0 and (reads or WRITES[k]) then
     all[1] = { state = "02000", message = "no data" }
   end
   for _, c in ipairs(area.warnings) do
@@ -180,15 +185,15 @@ local function all_text(area, what, n)
   return table.concat(out, ";")
 end
 
--- The parameter a target names: its number.
-local function target(name, params, x)
+-- The parameter a target names (what: the statement assigning to it): its number.
+local function target(name, params, x, what)
   if x.qualifier and lower(x.qualifier) ~= lower(name) then
     E.raise("ERROR", "no such parameter: %s.%s", x.qualifier, x.target)
   end
   for k, p in ipairs(params) do
     if p.name and lower(p.name) == lower(x.target) then
       if not p.mode then
-        E.raise("ERROR", "GET DIAGNOSTICS cannot assign to %s: it is an IN parameter", p.name)
+        E.raise("ERROR", "%s cannot assign to %s: it is an IN parameter", what, p.name)
       end
       return k
     end
@@ -196,20 +201,22 @@ local function target(name, params, x)
   E.raise("ERROR", "no such parameter: %s", x.target)
 end
 
+M.target = target
+
 ---Check a statement's targets (CREATE PROCEDURE).
 ---@param st table parser get_diagnostics
 ---@param name string the procedure's
 ---@param params table[]
 function M.check(st, name, params)
   for _, x in ipairs(st.items) do
-    local p = params[target(name, params, x)]
+    local p = params[target(name, params, x, "GET DIAGNOSTICS")]
     if x.item == "ALL" and T.affinity(p.type) ~= "TEXT" then
       E.raise("ERROR", "the target of ALL must be of a character type")
     end
   end
 end
 
--- An item's value as a parameter has it (9.1, retrieval assignment): a text too long is cut,
+-- A value as a parameter has it (9.1, retrieval assignment): a text too long is cut,
 -- with a warning; another value that does not fit is an error.
 local function assigned(session, p, v)
   local planner = require("flatql.planner")
@@ -231,6 +238,8 @@ local function assigned(session, p, v)
   end
   return out
 end
+
+M.assigned = assigned
 
 ---Run GET DIAGNOSTICS in the innermost CALL.
 ---@param session table
@@ -259,7 +268,7 @@ function M.get(session, st, name, params, vals)
     local v = x.item == "ALL" and all_text(area, st.what, st.number and (n or 0))
       or values[x.item]
       or ""
-    local k = target(name, params, x)
+    local k = target(name, params, x, "GET DIAGNOSTICS")
     got[i] = { k, assigned(session, params[k], v) }
   end
   for _, g in ipairs(got) do

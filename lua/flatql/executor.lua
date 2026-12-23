@@ -719,7 +719,7 @@ local function update_row(w, old, new, alg)
   if session.trig_depth then
     trigger.moved(session, old, new)
   end
-  if session.cursors then
+  if session.cursors or session.body_cursors then
     cursor.moved(session, old, new)
   end
   session.dbs:touch(st)
@@ -4848,11 +4848,16 @@ function dispatch(session, s, param, cache, autocommit)
     end
     return { names = plan.names, rows = plan.run() }
   elseif k == "declare_cursor" then
-    return require("flatql.cursor").declare(session, s, param)
+    return cursor.declare(session, s, param)
+  elseif k == "open_cursor" then
+    return cursor.open(session, s)
   elseif k == "fetch" then
-    return require("flatql.cursor").fetch(session, s)
+    if s.into then
+      E.raise("ERROR", "FETCH ... INTO can only be used in a procedure's body")
+    end
+    return cursor.fetch(session, s)
   elseif k == "close_cursor" then
-    return require("flatql.cursor").close(session, s)
+    return cursor.close(session, s)
   elseif k == "truncate" then
     return truncate_statement(session, s)
   elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
@@ -5006,6 +5011,7 @@ function M.run(session, s, param, cache)
   -- A subquery that reads no outer row is computed once per statement (planner rows_of).
   -- calls an error left (routine.lua frames), and a procedure's parameters
   session.routine_frames, session.routine_body, session.diagnostics = nil, nil, nil
+  session.body_cursors = nil
   local runs = session.runs -- a number, unless a statement failed in a run of its own
   session.runs = (type(runs) == "number" and runs or 0) + 1
   local k = s.kind

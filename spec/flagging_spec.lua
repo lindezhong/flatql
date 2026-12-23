@@ -62,6 +62,14 @@ describe("flagging", function()
       "SELECT x.b, y.a FROM t AS x PARTITION BY (b) RIGHT JOIN t AS y ON x.a = y.a",
       "CREATE TABLE d (a int, b int, UNIQUE (VALUE), FOREIGN KEY (a, b) REFERENCES e (a, b)"
         .. " MATCH PARTIAL)",
+      "START TRANSACTION",
+      "DECLARE k CURSOR FOR SELECT a FROM t",
+      "OPEN k",
+      "FETCH NEXT FROM k",
+      "CLOSE k",
+      "COMMIT",
+      "CREATE PROCEDURE p (OUT n integer) BEGIN ATOMIC DECLARE k CURSOR FOR SELECT a FROM t;"
+        .. " OPEN k; FETCH k INTO n; CLOSE k; END",
     }) do
       assert.same({}, flags(db, sql), sql)
     end

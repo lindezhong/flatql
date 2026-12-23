@@ -48,7 +48,8 @@
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
 --     for_update?, read_only? }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
---     "relative"), count (a number; math.huge for ALL) }
+--     "relative"), count (a number; math.huge for ALL), into? ({ qualifier?, target }) }
+--   { kind = "open_cursor", name }
 --   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
 --   { kind = "set_session", what = "catalog" | "schema" | "names", value = expr }
@@ -4461,8 +4462,8 @@ function M.parse(sql, file)
           return s
         end
 
-        -- FETCH | MOVE [direction] [FROM | IN] name (PostgreSQL's; the standard's
-        -- <fetch statement> without INTO): NEXT, PRIOR, FIRST, LAST, ABSOLUTE n, RELATIVE n,
+        -- FETCH | MOVE [direction] [FROM | IN] name [INTO p, ...] (PostgreSQL's, INTO the
+        -- standard's): NEXT, PRIOR, FIRST, LAST, ABSOLUTE n, RELATIVE n,
         -- n, ALL, FORWARD [n | ALL], BACKWARD [n | ALL].
         local function fetch()
           local start = peek()
@@ -4523,6 +4524,15 @@ function M.parse(sql, file)
             accept_kw("IN")
           end
           s.name = name():lower()
+          if not s.move and accept_kw("INTO") then
+            -- a procedure's OUT and INOUT parameters (the standard's <fetch target list>)
+            s.into = {}
+            repeat
+              local x = {}
+              x.qualifier, x.target = qualified()
+              s.into[#s.into + 1] = x
+            until not accept_op(",")
+          end
           return s
         end
 
@@ -6338,6 +6348,9 @@ function M.parse(sql, file)
       return later_parsers("cursor").declare()
     elseif (is_word("FETCH") or is_word("MOVE")) and t.type == "id" and not is_op("(", 1) then
       return later_parsers("cursor").fetch()
+    elseif is_word("OPEN") and t.type == "id" and is_name(1) then
+      i = i + 1
+      return { kind = "open_cursor", name = name():lower() }
     elseif is_word("CLOSE") and t.type == "id" and (is_name(1) or is_kw("ALL", 1)) then
       i = i + 1
       if accept_kw("ALL") then
@@ -7620,6 +7633,11 @@ function M.dump(s)
   elseif k == "fetch" then
     local n = s.count == math.huge and "all" or tostring(s.count)
     lines[1] = ("(%s %s %s %s"):format(s.move and "move" or "fetch", s.dir, n, s.name)
+    for _, x in ipairs(s.into or {}) do
+      add("(into %s)", q(x.qualifier, x.target))
+    end
+  elseif k == "open_cursor" then
+    lines[1] = "(open " .. s.name
   elseif k == "close_cursor" then
     lines[1] = ("(close %s"):format(s.name or "all")
   end

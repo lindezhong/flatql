@@ -1027,17 +1027,36 @@ start transaction
 statement ok
 declare c cursor for select a from (values (1), (2)) as t (a) order by a
 
-# PostgreSQL's direct SQL opens the cursor at DECLARE and has no OPEN: by hand; flatql: DECLARE opens the cursor
+# by hand: 9075-2 15.1; PostgreSQL's direct SQL opens the cursor at DECLARE and has no OPEN
 skipif postgresql
-xfail flatql
 statement ok
 open c
 
-statement ok
+query
 fetch next from c
+----
+1
+
+# by hand: 9075-2 15.1 GR 3: the cursor is open
+skipif postgresql
+statement error
+open c
+----
+24000
 
 statement ok
 close c
+
+# by hand: 9075-2 15.4 GR 4: the closed cursor is opened again, before its first row
+skipif postgresql
+statement ok
+open c
+
+skipif postgresql
+query
+fetch next from c
+----
+1
 
 statement ok
 commit

@@ -149,8 +149,10 @@ GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
 
 DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH HOLD | WITHOUT HOLD]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
+OPEN name
 FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
   | FORWARD [n | ALL] | BACKWARD [n | ALL]] [FROM | IN] name
+  [INTO param, ...]                                            -- in a procedure's body
 CLOSE name | ALL
 UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
@@ -2339,12 +2341,12 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   views show them.
 - Not taken: `RETURNS TABLE` / `SETOF`, `SQL SECURITY`, routines of other languages.
 
-**Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics
-and names (a function and a procedure do not share one), and a body of `INSERT`,
-`UPDATE`, `DELETE`, `MERGE`, queries (their rows dropped), `CALL` and [`GET
-DIAGNOSTICS`](#get-diagnostics), the last two of which PostgreSQL does not take in `BEGIN
-ATOMIC`. A body of one statement needs no `BEGIN ATOMIC` (the standard's form, which
-PostgreSQL does not take):
+**Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics and
+names (a function and a procedure do not share one), and a body of `INSERT`, `UPDATE`,
+`DELETE`, `MERGE`, queries (their rows dropped), `CALL`, [`GET DIAGNOSTICS`](#get-diagnostics)
+and [cursors](#cursors), the last three of which PostgreSQL does not take in `BEGIN ATOMIC`. A
+body of one statement needs no `BEGIN ATOMIC` (the standard's form, which PostgreSQL does not
+take):
 
 ```sql
 CREATE PROCEDURE rename_customer (cust integer, new_name text)
@@ -2371,10 +2373,11 @@ CALL close_order(7);
 - With `OUT` or `INOUT` parameters a `CALL` gives a row, as a query does: their values, in
   their order, are the first row of the body's last statement, a query or a write with
   `RETURNING` (PostgreSQL's rule; there is no `SET` of a parameter), each converted to its
-  parameter's type; or, when that is a `GET DIAGNOSTICS`, what the parameters have. The body
-  reads an `INOUT` one, not an `OUT` one, which `$n` does not count. The argument of an `OUT`
-  parameter is needed but only holds its place: `NULL` does. An `INOUT` one may have a
-  `DEFAULT`. A `CALL` within a procedure drops the row.
+  parameter's type; or, when that gives no rows and the body assigns to parameters (`GET
+  DIAGNOSTICS`, `FETCH ... INTO`), what the parameters have. The body reads an `INOUT` one,
+  not an `OUT` one, which `$n` does not count. The argument of an `OUT` parameter is needed
+  but only holds its place: `NULL` does. An `INOUT` one may have a `DEFAULT`. A `CALL` within
+  a procedure drops the row.
 
 ```sql
 CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real DEFAULT 0)
@@ -2402,13 +2405,15 @@ CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
 
 - **The statement's items**: `ROW_COUNT`; `COMMAND_FUNCTION` and `COMMAND_FUNCTION_CODE` (the
   standard's `INSERT` 50, `UPDATE WHERE` 82, `DELETE WHERE` 19, `UPDATE CURSOR` 81, `DELETE
-  CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7); `NUMBER`, how many conditions there are,
+  CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7, `OPEN` 53, `FETCH` 45, `CLOSE CURSOR` 9);
+  `NUMBER`, how many conditions there are,
   and `MORE`, `Y` when there were more than are kept (100, or the transaction's [`DIAGNOSTICS
   SIZE`](transactions-and-concurrency.md#transactions)), else `N`; `TRANSACTION_ACTIVE`,
   1, and `TRANSACTIONS_COMMITTED` and `TRANSACTIONS_ROLLED_BACK`, 0, a body having no
   `COMMIT`; `DYNAMIC_FUNCTION` (`''`) and `DYNAMIC_FUNCTION_CODE` (0).
 - **`ROW_COUNT`** is the rows written, as `changes()` has them; after a `MERGE` too, where the
-  standard counts the rows joined. After a query it is the rows of the query, after a `CALL` 0.
+  standard counts the rows joined. After a query or a `FETCH` it is the rows given, after a
+  `CALL` 0.
 - **A condition's items** follow `CONDITION n`: `RETURNED_SQLSTATE`, `MESSAGE_TEXT` (its
   length in characters `MESSAGE_LENGTH`, in bytes `MESSAGE_OCTET_LENGTH`), `CONDITION_NUMBER`,
   `CLASS_ORIGIN`, `SUBCLASS_ORIGIN`. A statement that wrote or gave no row has `02000`, no
@@ -2443,10 +2448,14 @@ COMMIT;
 ```
 
 - **DECLARE** computes the rows then (an insensitive cursor: writes after it do not change
-  them; `SENSITIVE` is `UNSUPPORTED`) and opens it: there is no `OPEN`. Its name is the
-  session's, until `CLOSE` or the end of its transaction. Outside a transaction only a
-  `WITH HOLD` cursor is declared (`DECLARE CURSOR can only be used in transaction
-  blocks`).
+  them; `SENSITIVE` is `UNSUPPORTED`) and opens it, as PostgreSQL's does. It is open until
+  `CLOSE` or the end of its transaction. Outside a transaction only a `WITH HOLD` cursor is
+  declared (`DECLARE CURSOR can only be used in transaction blocks`).
+- **OPEN** (the standard's, whose `DECLARE` opens nothing; PostgreSQL has it in PL/pgSQL only)
+  computes the rows again, as they are then, with the parameters `DECLARE` had. It may follow
+  the `DECLARE` or a `CLOSE`; after a `FETCH` or an `OPEN` it is an error, `cursor "c" is
+  already open`. A closed cursor keeps its declaration in the session, for `OPEN` or until
+  another `DECLARE` of its name; to `FETCH` and `CLOSE` it `does not exist`.
 - **FETCH** gives rows as a query does (`db:rows`, `stmt:rows`, the command line); `MOVE`
   moves the same way and gives none. The directions and counts are PostgreSQL's: `n` and
   `ALL` are forward, a negative count goes the other way, `ABSOLUTE -1` is the last row,
@@ -2468,7 +2477,22 @@ COMMIT;
   one `FOR READ ONLY` does not (the standard's: `cursor "c" is declared FOR READ ONLY`).
   `FOR UPDATE` refuses a query a cursor cannot write through, and `SCROLL` or `WITH HOLD`
   with it (PostgreSQL's). It locks nothing more: a transaction holds the files.
-- Not taken: `OPEN`, `FETCH ... INTO` (they need host variables), `WITH RETURN`.
+- **In a procedure's body** a cursor is the `CALL`'s own: it ends with it, and hides one of
+  that name around it, which the body sees otherwise. `FETCH ... INTO` puts the row's values
+  into `OUT` and `INOUT` parameters (elsewhere there is nothing to put them into: an error);
+  without a row they keep what they have, and `GET DIAGNOSTICS` gives `02000`.
+- Not taken: `WITH RETURN`.
+
+```sql
+CREATE PROCEDURE next_due (INOUT order_id integer, OUT due_on date)
+  BEGIN ATOMIC
+    DECLARE late CURSOR FOR SELECT id, due FROM orders WHERE id > order_id ORDER BY id;
+    OPEN late;
+    FETCH NEXT FROM late INTO order_id, due_on;
+    CLOSE late;
+  END;
+CALL next_due(7, NULL);   -- order_id | due_on: 9 | 2026-03-01
+```
 
 ### Flagging
 

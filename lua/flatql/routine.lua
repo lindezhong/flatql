@@ -99,7 +99,7 @@ end
 M.params_json = params_json
 
 -- What a procedure's body may run (PostgreSQL's BEGIN ATOMIC): writes, queries (their
--- rows dropped), CALL; and GET DIAGNOSTICS.
+-- rows dropped), CALL; and GET DIAGNOSTICS and cursors (its own: cursor.lua).
 local IN_PROCEDURE = {
   insert = true,
   update = true,
@@ -108,6 +108,10 @@ local IN_PROCEDURE = {
   select = true,
   call = true,
   get_diagnostics = true,
+  declare_cursor = true,
+  open_cursor = true,
+  fetch = true,
+  close_cursor = true,
 }
 
 -- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
@@ -119,22 +123,39 @@ local function outputs(params)
   return n
 end
 
+-- Whether a statement gives rows, as a query does.
+local function gives_rows(st)
+  local kind = st.kind
+  return kind == "select"
+    or kind == "fetch" and not st.into and not st.move
+    or kind ~= "call" and st.returning ~= nil
+end
+
+-- Whether a statement assigns to the procedure's parameters itself.
+local function assigns(st)
+  return st.kind == "get_diagnostics" or st.kind == "fetch" and st.into ~= nil
+end
+
 -- What a function's body may have: queries and RETURN, the last giving the result. A
--- procedure's last statement gives its OUT and INOUT parameters' values (PostgreSQL's).
+-- procedure's last statement gives its OUT and INOUT parameters' values (PostgreSQL's),
+-- unless it gives no row and some statement assigned to them.
 local function check_body(s)
   local body = s.body
   if s.routine == "procedure" then
+    local assigned = false
     for _, st in ipairs(body) do
+      assigned = assigned or assigns(st)
       if not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", st.kind:gsub("_", " "):upper())
       elseif st.kind == "get_diagnostics" then
         diagnostics.check(st, s.name, s.params)
       end
+      for _, x in ipairs(st.into or {}) do
+        diagnostics.target(s.name, s.params, x, "FETCH")
+      end
     end
     local last = body[#body]
-    local kind = last and last.kind
-    local gives = kind == "select" or kind == "get_diagnostics" or kind ~= "call" and last.returning
-    if outputs(s.params) > 0 and not (last and gives) then
+    if outputs(s.params) > 0 and not (last and (assigned or gives_rows(last))) then
       E.raise(
         "ERROR",
         "a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or "
@@ -509,7 +530,7 @@ end
 
 -- The row a CALL gives: the OUT and INOUT parameters' values, the first row of the body's
 -- last statement (res), each converted to its parameter's type; those the parameters have
--- (vals) when it is GET DIAGNOSTICS (res nil).
+-- (vals) when it gives none (res nil).
 local function output_row(session, s, params, res, vals)
   local names, row = {}, {}
   if not res then
@@ -551,6 +572,26 @@ local function output_row(session, s, params, res, vals)
     end
   end
   return { changes = 0, names = names, rows = { row } }
+end
+
+-- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
+local function fetch_into(session, st, name, params, vals)
+  local res = require("flatql.cursor").fetch(session, st)
+  local n = #res.names
+  if n ~= #st.into then
+    E.raise("ERROR", "FETCH ... INTO has %d targets for %d columns", #st.into, n)
+  elseif #res.rows > 1 then
+    E.raise("ERROR", "FETCH ... INTO takes one row")
+  end
+  local row, got = res.rows[1], {}
+  for i, x in ipairs(row and st.into or {}) do
+    local k = diagnostics.target(name, params, x, "FETCH")
+    got[i] = { k, diagnostics.assigned(session, params[k], row[i]) }
+  end
+  for _, g in ipairs(got) do
+    vals[g[1]] = g[2]
+  end
+  return res
 end
 
 ---CALL (parser call): the procedure's statements run in order with its arguments, each by
@@ -612,6 +653,8 @@ function M.run(session, s, param, exec)
     schema = r.schema,
   })
   local last ---@type table?
+  local cursors = session.body_cursors
+  session.body_cursors = { list = {}, up = cursors }
   local runs = session.runs
   for _, x in ipairs(entry.s.body) do
     session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
@@ -620,11 +663,18 @@ function M.run(session, s, param, exec)
       last = nil
     else
       diagnostics.begin(session)
-      last = exec(x)
-      diagnostics.done(session, x, last)
+      local res
+      if x.into then
+        res = fetch_into(session, x, entry.name, params, vals)
+      else
+        res = exec(x)
+      end
+      last = gives_rows(x) and res or nil
+      diagnostics.done(session, x, res)
     end
   end
   diagnostics.leave(session)
+  session.body_cursors = cursors
   session.routine_body, session.runs = scope, runs
   st[depth + 1] = nil
   if outputs(params) > 0 then
