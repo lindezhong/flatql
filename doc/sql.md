@@ -1035,7 +1035,7 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   two rows without a `NULL` are equal, `UNIQUE NULLS NOT DISTINCT (SELECT ...)` 1 unless
   any two are, `NULL`s equal. `x IN (SELECT ...)` is 1 when a row equals `x`,
   `NULL` when none does but one compared `NULL` (or `x` is `NULL`), else 0; it compares
-  as `x = y` (affinity, then `x`'s collation, else the subquery column's).
+  as `x = y` ([affinity and collation](#expressions)).
 - `x > ALL (SELECT ...)`, `x = ANY (SELECT ...)`: the standard's quantified comparisons,
   [ANY, SOME and ALL](#any-some-and-all).
 - A subquery in `FROM` is a table: its columns are the result names (`:1`, `:2`
@@ -1062,8 +1062,9 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
 ### Compound queries
 
 `UNION ALL` appends the rows; `UNION`, `INTERSECT` and `EXCEPT` remove equal rows and
-give the rest sorted (as SQLite's temporary index does), each column compared with the
-collation of the first `SELECT` that has one. Every `SELECT` has the same number of
+give the rest sorted (as SQLite's temporary index does), each column compared with its
+`SELECT`s' [collation](functions.md#collations); two declared ones that differ are an error, for
+`UNION ALL` only when something compares the column. Every `SELECT` has the same number of
 columns; the names are the first one's. `ORDER BY` and `LIMIT` come last and apply to
 the whole; `ORDER BY` names a result column by number, alias or expression. Of equal
 rows with different values (`1` and `1.0`; `'A'` and `'a'` under `NOCASE`), each side
@@ -1468,7 +1469,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   a number compares numbers (`qty = '3'`), a `TEXT` column compared with a number
   compares text. Values of different kinds order as `NULL` < numbers < text < blobs.
 - Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
-  `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration.
+  `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration, whichever side
+  it is on; two sides with different ones are [an error](functions.md#collations).
 - `x IS [NOT] [NFC | NFD | NFKC | NFKD] NORMALIZED` is whether a text is in that normal form of
   Unicode (`NFC` when none is written), and `NORMALIZE(x, NFC)` brings it there. An `é` of one
   character and one of an `e` and an accent look the same but are not equal: a
@@ -3340,6 +3342,11 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **`CAST`** to `BOOLEAN` gives `false` for 0 and `'false'`, `true` for other numbers and
   `'true'` (any case). `CAST(x AS JSON)` reads text as JSON (an error when it is not) and
   makes numbers and booleans JSON scalars.
+- **Collations**: the two sides of a comparison have the same rights, as in the standard and
+  PostgreSQL. With `a TEXT COLLATE NOCASE, b TEXT`, `b = a` ignores case as `a = b` does (SQLite
+  takes the left side's collation, `BINARY` there), and columns or `COLLATE`s of two different
+  collations are [an error](functions.md#collations). Views, triggers and `CHECK`s made before
+  mean this too.
 - **`upper()` and `lower()`** map every letter Unicode does (`upper('é')` is `É`), the
   standard's; `NOCASE` and names still know the case of ASCII letters only.
 - **Strings on lines of their own**, `'abc'` and below it `'def'`, are one string, as in the

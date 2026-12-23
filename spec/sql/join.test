@@ -436,9 +436,19 @@ select p.name, r.k from p join r on p.name = r.name
 'Cy','3'
 'bob',2
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query rowsort
 select p.name, r.k from p join r on r.name = p.name
 ----
+
+onlyif flatql
+query rowsort
+select p.name, r.k from p join r on r.name = p.name
+----
+'Ann',1
+'Cy','3'
+'bob',2
 
 query rowsort
 select p.name, r.k from p join r on r.name = p.name collate binary
@@ -502,6 +512,8 @@ select q.tag, p.name from q right join p on q.pid = p.id
 'z','bob'
 NULL,'Cy'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query rowsort
 select p.name, r.name from p full join r on r.name = p.name
 ----
@@ -511,6 +523,14 @@ select p.name, r.name from p full join r on r.name = p.name
 NULL,'BOB'
 NULL,'ann'
 NULL,'cy'
+
+onlyif flatql
+query rowsort
+select p.name, r.name from p full join r on r.name = p.name
+----
+'Ann','ann'
+'Cy','cy'
+'bob','BOB'
 
 query rowsort
 select q.tag, p.id from q join p on p.id = q.pid + 0
@@ -545,10 +565,22 @@ select p.name, q.tag from p join q on p.id in (1, 2) and q.v = p.n
 'Ann','x'
 'bob','z'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query rowsort
 select p.name, r.k from p join r on r.name = p.name
 ----
 
+onlyif flatql
+query rowsort
+select p.name, r.k from p join r on r.name = p.name
+----
+'Ann',1
+'Cy','3'
+'bob',2
+
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query rowsort
 select p.name, r.name from p full join r on r.name = p.name
 ----
@@ -559,6 +591,16 @@ NULL,'BOB'
 NULL,'ann'
 NULL,'cy'
 
+onlyif flatql
+query rowsort
+select p.name, r.name from p full join r on r.name = p.name
+----
+'Ann','ann'
+'Cy','cy'
+'bob','BOB'
+
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query rowsort
 select max(r.name, p.name) from p, r
 ----
@@ -567,6 +609,20 @@ select max(r.name, p.name) from p, r
 'ann'
 'ann'
 'bob'
+'bob'
+'cy'
+'cy'
+'cy'
+
+onlyif flatql
+query rowsort
+select max(r.name, p.name) from p, r
+----
+'BOB'
+'BOB'
+'Cy'
+'Cy'
+'ann'
 'bob'
 'cy'
 'cy'
@@ -599,40 +655,80 @@ select max(p.name, 'ANN' collate binary) from p
 'Cy'
 'bob'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select count(*) from p, r where r.name = p.name
 ----
 0
+
+onlyif flatql
+query
+select count(*) from p, r where r.name = p.name
+----
+3
 
 query
 select count(*) from p, r where p.name = r.name
 ----
 3
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select count(*) from p, r where +r.name = p.name
 ----
 0
 
+onlyif flatql
+query
+select count(*) from p, r where +r.name = p.name
+----
+3
+
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select count(*) from p, r where cast(r.name as text) = p.name
 ----
 0
+
+onlyif flatql
+query
+select count(*) from p, r where cast(r.name as text) = p.name
+----
+3
 
 query
 select count(*) from p, r where r.name || '' = p.name
 ----
 3
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select count(*) from p, r where r.name in (p.name)
 ----
 0
 
+onlyif flatql
+query
+select count(*) from p, r where r.name in (p.name)
+----
+3
+
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select count(*) from p, r where r.name between p.name and p.name
 ----
 0
+
+onlyif flatql
+query
+select count(*) from p, r where r.name between p.name and p.name
+----
+3
 
 query rowsort
 select instr(r.name, 'b') from r

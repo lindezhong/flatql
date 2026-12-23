@@ -221,6 +221,8 @@ local RULES = {
     { "^cannot cast type ", "42846" },
     { "^cannot subscript type ", "42804" },
     { "^cannot determine type of empty ", "42P18" },
+    { "^collation mismatch between ", "42P21" },
+    { "^could not determine which collation ", "42P22" },
     { "^null value in array target", "2200E" },
     { "^cannot set an array element to DEFAULT", "0A000" },
     { "^array element error", "2202E" },

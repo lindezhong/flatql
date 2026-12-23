@@ -21,6 +21,7 @@ local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
 local distinct = require("flatql.distinct")
+local collations = require("flatql.collation")
 local overload = require("flatql.overload")
 local xtype = require("flatql.xtype")
 
@@ -202,21 +203,15 @@ local function apply(aff, a, b)
 end
 M.apply_affinity = apply
 
--- sqlite3BinaryCompareCollSeq (expr.c): an explicit COLLATE on the left, then on the right,
--- then the left column's, then the right one's.
--- A column has a collation even when it declares none (BINARY, nil here): it wins over
--- the right side's (expr.c sqlite3ExprCollSeq).
-local function collation(l, r)
-  if l.explicit then
-    return l.coll
-  elseif r.explicit then
-    return r.coll
-  elseif l.coll or l.column and not (r.coll and r.coll.pad) then
-    return l.coll
-  end
-  return r.coll -- CHAR(n)'s own too, beside a column of another character type
-end
+-- The collation two sides are compared with (collation.lua).
+local collation = collations.of
 M.collation = collation
+
+-- The collation of x IN (list): what x and all of the list have together.
+local function list_collation(x, list)
+  local coll, explicit = collations.merge(list)
+  return collation(x, { coll = coll, explicit = explicit })
+end
 
 local function cmpfn(coll)
   return coll and coll.compare or nil
@@ -393,7 +388,9 @@ local function colref(scope, cid, cx, env)
     f = f,
     aff = AFFINITY[col.affinity],
     -- A data type that orders its values does so over the column's collation (16.10).
-    coll = xt and xt.coll or (col.collation and scope.realm:collation(col.collation)) or nil,
+    coll = xt and xt.coll or col.undetermined or (col.collation and scope.realm:collation(
+      col.collation
+    )) or nil,
     xtype = xt,
     cid = cid,
     src = scope.index,
@@ -553,7 +550,9 @@ local function trigger_column(e, tg, cx)
       return v
     end,
     aff = AFFINITY[col.affinity],
-    coll = xt and xt.coll or (col.collation and cx.realm:collation(col.collation)) or nil,
+    coll = xt and xt.coll or col.undetermined or (col.collation and cx.realm:collation(
+      col.collation
+    )) or nil,
     xtype = xt,
     name = col.name,
     type = col.type,
@@ -1567,14 +1566,12 @@ local function first_of_row(f, cx)
   end or f
 end
 
--- A call's result keeps the collation of its first argument with COLLATE in it
--- (sqlite3ExprCollSeq: EP_Collate, which goes up the tree).
+-- A call's result keeps the collation COLLATE gave one of its arguments (sqlite3ExprCollSeq:
+-- EP_Collate, which goes up the tree).
 local function explicit_coll(x, args)
-  for _, a in ipairs(args) do
-    if a.explicit then
-      x.coll, x.explicit = a.coll, true
-      return x
-    end
+  local coll, explicit = collations.merge(args)
+  if explicit then
+    x.coll, x.explicit = coll, true
   end
   return x
 end
@@ -2274,16 +2271,12 @@ local function call(e, cx)
     E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
   end
   local args, fs, allconst = {}, {}, true
-  -- The first argument with a collation (a column has BINARY at least; expr.c:5846).
-  local coll, found = nil, false
   for i = 1, n do
     local a = compile(e.args[i], cx)
     args[i], fs[i] = a, a.f
     allconst = allconst and a.const
-    if not found and (a.coll or a.column or a.explicit) then
-      coll, found = a.coll, true
-    end
   end
+  local coll = collations.merge(args) -- max(), nullif() ... compare with it
   local ctx =
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
   ctx.opts = e.opts -- SQL/JSON's clauses (sqljson.lua)
@@ -2652,15 +2645,15 @@ local function inlist(e, cx)
     return r
   end
   local x = compile(e.expr, cx)
-  local list = {}
+  local list, ys = {}, {}
   local allconst = x.const
   for i, a in ipairs(e.list) do
     local y = typed_const(compile(a, cx), x)
-    list[i] = y.f
+    list[i], ys[i] = y.f, y
     allconst = allconst and y.const
   end
-  -- The left side's affinity and collation (expr.c exprINAffinity, sqlite3ExprCodeIN).
-  local aff, coll = x.aff, cmpfn(x.coll)
+  -- The left side's affinity (expr.c exprINAffinity).
+  local aff, coll = x.aff, cmpfn(list_collation(x, ys))
   local xf, neg, n = x.f, e.negated, #list
   local r = {
     f = function(row)
@@ -2852,9 +2845,8 @@ local function quantified(e, cx)
         return cur[j]
       end,
       aff = m.aff,
-      coll = m.coll,
+      coll = m.coll, -- (a query's column: no explicit one)
       column = m.column,
-      explicit = m.explicit,
     }
   end
   local x
@@ -2911,7 +2903,7 @@ function in_select(e, cx)
   for i = 1, n do
     local m = plan.last[i]
     affs[i] = compare_affinity(lhs[i].aff, m.aff)
-    local coll = collation(lhs[i], m)
+    local coll = collation(lhs[i], { coll = m.coll }) -- (a query's column: no explicit one)
     cmps[i] = cmpfn(coll)
     keyfns[i] = coll and coll.key or false
     lfs[i] = lhs[i].f
@@ -4266,14 +4258,16 @@ local function index_terms(where, cx)
     then
       local x, free = side(e.expr)
       if not free then
-        local vals, all = {}, true
+        local vals, ys, all = {}, {}, true
         for i, a in ipairs(e.list) do
           local y, yfree = side(a)
           all = all and yfree
-          vals[i] = typed_const(y, x).f
+          ys[i] = typed_const(y, x)
+          vals[i] = ys[i].f
         end
         if all then
-          add(x, e.expr, "in", vals, x.coll, x.aff) -- the left side's (expr.c exprINAffinity)
+          -- the left side's affinity (expr.c exprINAffinity)
+          add(x, e.expr, "in", vals, list_collation(x, ys), x.aff)
         end
       end
     end
@@ -4926,7 +4920,8 @@ local function subquery_def(plan, alias, k, names, quals)
       name = nm,
       type = m.type,
       affinity = AFF_NAME[m.aff],
-      collation = m.coll and m.coll.name or nil,
+      collation = m.coll and not m.coll.conflict and m.coll.name or nil,
+      undetermined = m.coll and m.coll.conflict and m.coll or nil, -- (collation.lua)
       qual = quals and quals[i] or nil, -- false: a USING column of them, no table
       meta = m,
     }
@@ -7389,13 +7384,9 @@ local function compound(session, s, param, outer, rec)
       for i = 1, n1 do
         m[i] = { parts = {} }
         for j = 1, k - 1 do
-          local cm = cores[j].cols[i]
-          m[i].parts[j] = cm
-          if cm and (cm.coll or cm.column or cm.explicit) then
-            m[i].coll = cm.coll
-            break
-          end
+          m[i].parts[j] = cores[j].cols[i]
         end
+        m[i].coll = collations.merge(m[i].parts)
         m[i].aff = compound_affinity(cores, i, k - 1)
       end
       rec.rec_def = subquery_def({ names = cores[1].names, cols = m }, rec.name, 1, names)
@@ -7437,15 +7428,17 @@ local function compound(session, s, param, outer, rec)
     end
   end
 
+  local compared = false
   for k = 2, #cores do
     if ops[k] ~= "union all" then
+      compared = true
       for _, c in ipairs(cores) do
         groupable_columns(session, c.cols, n, ops[k]:upper())
       end
     end
   end
 
-  -- Each column's collation and affinity: the first SELECT's that has one.
+  -- Each column's collation and affinity.
   local meta, keyfns, sorted = {}, {}, {}
   local correlated = false
   for _, c in ipairs(cores) do
@@ -7457,13 +7450,7 @@ local function compound(session, s, param, outer, rec)
       local cm = c.cols[i]
       m.parts[k] = cm
     end
-    for _, c in ipairs(cores) do
-      local cm = c.cols[i]
-      if cm.coll or cm.column or cm.explicit then
-        m.coll, m.column = cm.coll, true
-        break
-      end
-    end
+    m.coll = collations.merge(m.parts, compared)
     if distinct.any(session) then
       local types = {}
       for k, cm in ipairs(m.parts) do

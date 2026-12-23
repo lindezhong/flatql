@@ -267,6 +267,8 @@ select name from p union select name from r order by 1
 'BOB'
 'cy'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select name from r union select name from p order by 1
 ----
@@ -277,6 +279,16 @@ select name from r union select name from p order by 1
 'bob'
 'cy'
 
+onlyif flatql
+query
+select name from r union select name from p order by 1
+----
+'Ann'
+'bob'
+'Cy'
+
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select name from r union select name from p
 ----
@@ -287,6 +299,14 @@ select name from r union select name from p
 'bob'
 'cy'
 
+onlyif flatql
+query
+select name from r union select name from p
+----
+'Ann'
+'bob'
+'Cy'
+
 query
 select name from p intersect select name from r
 ----
@@ -294,12 +314,19 @@ select name from p intersect select name from r
 'bob'
 'Cy'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select name from r except select name from p
 ----
 'BOB'
 'ann'
 'cy'
+
+onlyif flatql
+query
+select name from r except select name from p
+----
 
 query
 select name collate nocase from r except select name from p

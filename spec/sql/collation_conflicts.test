@@ -1,0 +1,251 @@
+# Which collation compares two texts (the standard's 9075-2 9.15, as PostgreSQL reads it):
+# one of COLLATE, else a declared one, on either side; two that differ are an error. SQLite takes
+# the left side's.
+onlyif flatql
+statement ok
+create table t (a text collate nocase, b text, c text collate rtrim, d char(3), e text collate binary)
+
+onlyif flatql
+statement ok
+insert into t values ('A', 'a', 'a ', 'a', 'a')
+
+onlyif flatql
+query
+select a = b, b = a, a <> b, b < a, a is b, b is distinct from a, d = b, b = d, a = d, d = a from t
+----
+1,1,0,0,1,0,1,1,0,0
+
+onlyif flatql
+statement error
+select a = c from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select a < e from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select a is c from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select a collate nocase = b collate binary from t
+----
+collation mismatch between explicit collations "nocase" and "binary"
+
+onlyif flatql
+query
+select a collate rtrim = c, a = c collate binary, a = c collate nocase, 'A' collate nocase = 'a' collate nocase from t
+----
+0,0,0,1
+
+onlyif flatql
+query
+select b in (a), a in (b), b in ('x', 'A' collate nocase), (b, 1) in (values (a, 1)), (b, 1) = (a, 1) from t
+----
+1,1,1,1,1
+
+onlyif flatql
+statement error
+select a in ('x', c) from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select (a, 1) = (c, 1) from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select b between a and a, b between c and c from t
+----
+1,1
+
+onlyif flatql
+query
+select b between a and c from t
+----
+1
+
+onlyif flatql
+query
+select case b when a then 1 end, case a when b then 1 end from t
+----
+1,1
+
+onlyif flatql
+statement error
+select case a when c then 1 end from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select b in (select a from t), b = any (select a from t), b >= all (select a from t), b not in (select a from t) from t
+----
+1,1,1,0
+
+onlyif flatql
+statement error
+select a in (select c from t) from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select a = any (select c collate nocase from t) from t
+----
+0
+
+onlyif flatql
+query
+select nullif(b, a), nullif(a, b), max(b, a), max(a, b), greatest(b, a) from t
+----
+NULL,NULL,'a','A','a'
+
+onlyif flatql
+statement error
+select max(a, c) from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select coalesce(a, c), a || c from t
+----
+'A','Aa '
+
+onlyif flatql
+statement error
+select max('a' collate nocase, 'b' collate rtrim)
+----
+collation mismatch between explicit collations "nocase" and "rtrim"
+
+onlyif flatql
+query
+select b from t union select a from t
+----
+'A'
+
+onlyif flatql
+statement error
+select a from t except select c from t
+----
+collation mismatch between implicit collations "nocase" and "rtrim"
+
+onlyif flatql
+query
+select a from t union all select c from t
+----
+'A'
+'a '
+
+onlyif flatql
+statement error
+select a from t union all select c from t order by 1
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select a from t union all select c from t order by 1 collate binary
+----
+'A'
+'a '
+
+onlyif flatql
+query
+select x = 'a' collate nocase from (select a as x from t union all select c from t)
+----
+1
+0
+
+onlyif flatql
+statement error
+select x = 'a' from (select a as x from t union all select c from t)
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select x from (select a as x from t union all select c from t) group by x
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+select count(*) from t join (select b as a from t) as u using (a)
+----
+1
+
+onlyif flatql
+statement error
+select count(*) from t natural join (select c as a from t) as u
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+query
+with recursive r (x) as (select b from t union select a from t, r) select x from r
+----
+'a'
+
+onlyif flatql
+statement ok
+create index ia on t (a)
+
+onlyif flatql
+query
+explain query plan select * from t where b = 'x' and 'a' = a
+----
+1,0,0,'SEARCH t USING INDEX ia (a=?)'
+
+onlyif flatql
+query
+explain query plan select * from t where a = 'a' collate binary
+----
+1,0,0,'SCAN t'
+
+onlyif flatql
+query
+select count(*) from t join t as u on t.b = u.a
+----
+1
+
+onlyif flatql
+statement ok
+create table n (i integer collate nocase, j integer collate rtrim)
+
+onlyif flatql
+statement ok
+insert into n values (1, 1)
+
+onlyif flatql
+query
+select i = j collate rtrim, i collate nocase = j from n
+----
+1,1
+
+onlyif flatql
+statement ok
+create view v as select a, c from t
+
+onlyif flatql
+query
+select a = b from (select v.a, t.b from v, t)
+----
+1
+
+onlyif flatql
+statement error
+select a = c from v
+----
+could not determine which collation to use for string comparison

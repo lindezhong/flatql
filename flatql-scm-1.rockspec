@@ -76,6 +76,7 @@ build = {
     ["flatql.collations.rtrim"] = "lua/flatql/collations/rtrim.lua",
     ["flatql.comment"] = "lua/flatql/comment.lua",
     ["flatql.constraint"] = "lua/flatql/constraint.lua",
+    ["flatql.collation"] = "lua/flatql/collation.lua",
     ["flatql.commit"] = "lua/flatql/commit.lua",
     ["flatql.compileoptions"] = "lua/flatql/compileoptions.lua",
     ["flatql.complete"] = "lua/flatql/complete.lua",

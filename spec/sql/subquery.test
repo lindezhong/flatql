@@ -235,9 +235,19 @@ select p.name from p where p.name in (select name from r) order by 1
 'bob'
 'Cy'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select r.name from r where r.name in (select name from p) order by 1
 ----
+
+onlyif flatql
+query
+select r.name from r where r.name in (select name from p) order by 1
+----
+'BOB'
+'ann'
+'cy'
 
 query
 select p.name from p where p.name in (select 'ANN') order by 1
@@ -297,9 +307,19 @@ select (select count(*) from q where q.pid = p.id) from p order by 1
 1
 2
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 select name from p where exists (select 1 from r where r.name = p.name) order by 1
 ----
+
+onlyif flatql
+query
+select name from p where exists (select 1 from r where r.name = p.name) order by 1
+----
+'Ann'
+'bob'
+'Cy'
 
 query
 select name from p where exists (select 1 from r where p.name = r.name) order by 1

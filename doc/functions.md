@@ -646,3 +646,23 @@ window function value_of()`.
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`
 (trailing spaces ignored), in `COLLATE` and in column declarations. A `CHAR(n)` column that
 declares none compares as `RTRIM` does.
+
+Which one compares two texts does not depend on which is on the left (the standard's rule, read as
+PostgreSQL does): one written with `COLLATE`, else the one a column declares, else `CHAR(n)`'s, else
+`BINARY`. Two of the same kind that differ are an error, until a `COLLATE` says which:
+
+```sql
+CREATE TABLE names (a TEXT COLLATE NOCASE, b TEXT, c TEXT COLLATE RTRIM);
+INSERT INTO names VALUES ('Ann', 'ann', 'Ann ');
+SELECT a = b, b = a FROM names;             -- 1 | 1
+SELECT a = c FROM names;
+-- error: could not determine which collation to use for string comparison
+SELECT a = c COLLATE RTRIM FROM names;      -- 1
+SELECT 'a' COLLATE NOCASE = 'A' COLLATE BINARY;
+-- error: collation mismatch between explicit collations "nocase" and "binary"
+```
+
+The same goes for `IN`, `BETWEEN`, `CASE x WHEN`, `USING`, `max(a, b)`, `nullif(a, b)` and the
+columns of `UNION`. A column that declares `COLLATE BINARY` declares one; a column of a subquery or
+a view, and a `CAST`, have their column's. Another expression (`a || 'x'`) has none but that of a
+`COLLATE` in it.

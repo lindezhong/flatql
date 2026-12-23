@@ -562,6 +562,8 @@ SELECT a COLLATE nocase FROM tst UNION ALL SELECT b FROM tst ORDER BY 1
 'c'
 'C'
 
+# SQLite compares by the left side's collation, a column that declares none BINARY's too.
+skipif flatql
 query
 SELECT a FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
 ----
@@ -571,6 +573,17 @@ SELECT a FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
 'a'
 'b'
 'c'
+
+onlyif flatql
+query
+SELECT a FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1
+----
+'a'
+'A'
+'b'
+'B'
+'c'
+'C'
 
 query
 SELECT a||'' FROM tst UNION ALL SELECT b COLLATE nocase FROM tst ORDER BY 1

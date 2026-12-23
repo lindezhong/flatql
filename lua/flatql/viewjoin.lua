@@ -48,6 +48,12 @@ local function kind_of(col)
   return col.affinity == "TEXT" and not t:find("^char") and "text" or t
 end
 
+-- What a comparison of two columns uses (collation.lua): a declared one before CHAR(n)'s.
+local function shared_collation(a, b)
+  local l, r = a.collation, b.collation
+  return lower(l and l ~= "type:char" and l or r or l or "binary")
+end
+
 local function collation_of(col)
   return lower(col.collation or "binary")
 end
@@ -165,7 +171,7 @@ local function equalities(sel, cx)
       if e.kind == "binary" and (e.op == "=" or e.op == "==") then
         local l, r = place(e.left, cx), place(e.right, cx)
         if l and r then
-          local coll = collation_of(col(l)) -- (the left operand's: planner.collation)
+          local coll = shared_collation(col(l), col(r))
           add(l, r, coll, at)
           add(r, l, coll, at)
         elseif l or r then
@@ -188,7 +194,7 @@ local function equalities(sel, cx)
         local cid = scopes[m].def.by_name[name]
         if cid then
           local l, r = { k = m, cid = cid }, { k = k, cid = sc.def.by_name[name] }
-          local coll = collation_of(col(l))
+          local coll = shared_collation(col(l), col(r))
           local at = (sc.left or sc.right) and k or nil
           add(l, r, coll, at)
           add(r, l, coll, at)
