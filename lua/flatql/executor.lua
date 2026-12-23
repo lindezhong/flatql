@@ -1403,7 +1403,9 @@ local function picked_plan(session, s, def, st, schema, param)
   local pos = { kind = "colref", src = #from, cid = n + 1 }
   local cols = { { expr = pos } }
   for i, a in ipairs(s.from and s.set or {}) do
-    cols[i + 1] = { expr = a.expr }
+    -- (a column's DEFAULT is computed for each row it is written in: update_statement)
+    local default = a.expr.kind == "column_default"
+    cols[i + 1] = { expr = default and { kind = "literal", value = NULL } or a.expr }
   end
   local q = {
     kind = "select",
@@ -1464,7 +1466,7 @@ local function picked(session, s, def, st, schema, param)
 end
 
 -- An UPDATE's row changed by its SET (w.sets), each reading the row as it was; with FROM,
--- the values picked computed (w.vals).
+-- the values picked computed (w.vals), but for a DEFAULT.
 local function update_values(w, old)
   if w.gone and w.gone[old] then
     return
@@ -1486,7 +1488,7 @@ local function update_values(w, old)
     w.set_row.memo = {}
   end
   for i, a in ipairs(sets) do
-    if v then
+    if v and not a.default then
       new[a.cid] = v[i + 1]
     else
       new[a.cid] = a.x.f(old)
@@ -1581,9 +1583,10 @@ local function update_statement(session, s, param)
       end
     end
   end
-  if not s.from then
-    cx.clause = "set"
-    for i, a in ipairs(s.set) do
+  cx.clause = "set"
+  for i, a in ipairs(s.set) do
+    sets[i].default = a.expr.kind == "column_default"
+    if not s.from or sets[i].default then
       sets[i].x = set_value(session, def, sets[i].cid, a.expr, cx)
     end
   end
@@ -1591,7 +1594,7 @@ local function update_statement(session, s, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
   w.gives_old = s.delta == "old"
-  w.set_row = not s.from and cx.next_row or nil
+  w.set_row = cx.next_row
   w.capture = s.capture
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.gen = def.has_generated and planner.generated(session, def) or nil

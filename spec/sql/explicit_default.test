@@ -80,3 +80,52 @@ select * from du order by k
 1,42
 2,42
 3,42
+
+# SET c = DEFAULT with FROM: the column's default, computed for each row written
+onlyif flatql
+statement ok
+create sequence upd_s
+
+onlyif flatql
+statement ok
+create table upd_d (id integer primary key, y integer default 5, z integer, n integer default (nextval('upd_s')))
+
+onlyif flatql
+statement ok
+insert into upd_d values (1, 100, 1, 0), (2, 200, 2, 0), (3, 300, 3, 0)
+
+onlyif flatql
+statement ok
+update upd_d set y = default, z = z + q.k, n = default from (values (1, 10), (3, 30)) as q (i, k) where upd_d.id = q.i
+
+onlyif flatql
+query
+select * from upd_d
+----
+1,5,11,1
+2,200,2,0
+3,5,33,2
+
+onlyif flatql
+statement ok
+update upd_d set z = default from (values (2)) as q (i) where upd_d.id = q.i returning *
+
+onlyif flatql
+statement ok
+update upd_d set (y, z) = (default, q.i) from (values (2)) as q (i) where upd_d.id = q.i
+
+onlyif flatql
+query
+select * from upd_d
+----
+1,5,11,1
+2,5,2,0
+3,5,33,2
+
+onlyif flatql
+statement ok
+drop table upd_d
+
+onlyif flatql
+statement ok
+drop sequence upd_s
