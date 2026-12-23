@@ -245,7 +245,9 @@ its rows (`DELETE ROWS`; outside a transaction each statement commits), or drop 
 (`DROP`); on another table it is an error (`ON COMMIT can only be used on temporary
 tables`).
 
-A `deferral` is `[NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE]`. After a `PRIMARY KEY`
+A `deferral` is `[NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE]`, or the standard's other
+order, `INITIALLY DEFERRED | IMMEDIATE [[NOT] DEFERRABLE]`; `INITIALLY DEFERRED` alone says
+`DEFERRABLE`, and `INITIALLY DEFERRED NOT DEFERRABLE` is an error. After a `PRIMARY KEY`
 or `UNIQUE` it is theirs, as in PostgreSQL (SQLite gives it to the table's latest foreign
 key, as flatql does elsewhere in a column's constraints):
 

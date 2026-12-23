@@ -2765,27 +2765,49 @@ function M.parse(sql, file)
     return fk
   end
 
-  -- [NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE] (parse.y defer_subclause): whether
-  -- a foreign key is deferred (nil when none follows), and whether it is deferrable.
+  -- INITIALLY DEFERRED | IMMEDIATE, when it is next: whether DEFERRED; nil without one.
+  local function check_time()
+    if not accept_kw("INITIALLY") then
+      return nil
+    elseif accept_kw("DEFERRED") then
+      return true
+    end
+    expect_kw("IMMEDIATE")
+    return false
+  end
+
+  local function is_deferral()
+    return is_kw("DEFERRABLE")
+      or (is_kw("NOT") and is_kw("DEFERRABLE", 1))
+      or (is_kw("INITIALLY") and (is_kw("DEFERRED", 1) or is_kw("IMMEDIATE", 1)))
+  end
+
+  -- [NOT] DEFERRABLE and INITIALLY DEFERRED | IMMEDIATE, either first or alone (the
+  -- standard's <constraint characteristics>, 9075-2 10.8; parse.y defer_subclause has the
+  -- first order only): whether a constraint is deferred (nil when none follows), and
+  -- whether it is deferrable, as INITIALLY DEFERRED alone says. NOT DEFERRABLE INITIALLY
+  -- DEFERRED is not deferrable (SQLite's; the other way round is refused, as PostgreSQL
+  -- and the standard do).
   local function defer_clause()
+    local t = peek()
+    local late = check_time()
+    local first = late ~= nil
     if is_kw("NOT") and is_kw("DEFERRABLE", 1) then
+      if late then
+        fail_at(t, "SYNTAX", "constraint declared INITIALLY DEFERRED must be DEFERRABLE")
+      end
       i = i + 2
-      if accept_kw("INITIALLY") then
-        if not accept_kw("DEFERRED") then
-          expect_kw("IMMEDIATE")
-        end
+      if not first then
+        check_time()
       end
       return false, false
     elseif accept_kw("DEFERRABLE") then
-      if accept_kw("INITIALLY") then
-        if accept_kw("DEFERRED") then
-          return true, true
-        end
-        expect_kw("IMMEDIATE")
+      if not first then
+        late = check_time()
       end
-      return false, true
+      return late or false, true
     end
-    return nil, false
+    return late, late or false
   end
 
   -- [NOT] ENFORCED (the standard's <constraint enforcement>, F492; PostgreSQL's) after a
@@ -2916,15 +2938,19 @@ function M.parse(sql, file)
         last, able = "check", s.checks[#s.checks]
       elseif is_kw("REFERENCES") then
         able = references(s, { c.name }, ccname, true)
-      elseif (is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1))) and prev then
+      elseif is_deferral() and prev then
         -- right after PRIMARY KEY or UNIQUE: theirs (PostgreSQL's); a CHECK is never
         -- deferrable (PostgreSQL refuses it too)
         if prev == "check" then
           unsupported(t, "a deferrable CHECK constraint")
         end
         key_deferral(prev)
-      elseif is_kw("DEFERRABLE") or (is_kw("NOT") and is_kw("DEFERRABLE", 1)) then
-        -- the table's latest foreign key's (build.c sqlite3DeferForeignKey)
+      elseif is_deferral() then
+        -- the table's latest foreign key's (build.c sqlite3DeferForeignKey); INITIALLY, not
+        -- SQLite's, only right after it (parse_utilcmd.c transformConstraintAttrs)
+        if is_kw("INITIALLY") and not (enforceable and enforceable.deferred == nil) then
+          fail_at(t, "SYNTAX", "misplaced INITIALLY %s clause", peek(1).value:upper())
+        end
         local d, deferrable = defer_clause()
         local fks = s.foreign_keys
         if fks and fks[#fks] then
@@ -3326,7 +3352,7 @@ function M.parse(sql, file)
           -- parse.y tcons: a table CHECK takes ON CONFLICT, which does nothing (a CHECK
           -- that fails is resolved by the statement's algorithm).
           conflict_clause()
-          if is_kw("DEFERRABLE") then
+          if is_deferral() then
             unsupported(peek(), "a deferrable CHECK constraint")
           end
           enforcement(s.checks[#s.checks])

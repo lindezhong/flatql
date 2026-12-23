@@ -3638,6 +3638,40 @@ set constraints all immediate
 statement ok
 rollback
 
+# 9075-2 10.8: the check time first, or alone
+statement ok
+create table ini (a int references p initially deferred, b int unique initially immediate not deferrable, unique (a) initially deferred deferrable)
+
+statement ok
+begin
+
+statement ok
+insert into ini values (99, 1), (99, 2)
+
+statement error
+insert into ini values (98, 1)
+----
+23505
+
+statement ok
+rollback
+
+statement ok
+begin
+
+statement ok
+insert into ini values (99, 1)
+
+statement error
+commit
+----
+23503
+
+statement error
+create table inj (a int references p initially deferred not deferrable)
+----
+42601
+
 feature F731
 statement ok
 create table t (a integer primary key, b integer)

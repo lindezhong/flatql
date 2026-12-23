@@ -476,3 +476,119 @@ query
 select count(*) from sv
 ----
 0
+
+# INITIALLY may come first, or alone (9075-2 10.8): INITIALLY DEFERRED says DEFERRABLE
+onlyif flatql
+statement ok
+create table ip (id int primary key)
+
+onlyif flatql
+statement ok
+create table ia (a int references ip initially deferred, b int unique initially deferred deferrable)
+
+onlyif flatql
+statement ok
+create table ib (a int, b int, c int unique initially immediate not deferrable, unique (b) initially deferred, foreign key (a) references ip initially deferred deferrable)
+
+onlyif flatql
+statement ok
+create table ic (a int references ip initially immediate, b int primary key initially immediate deferrable)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into ia values (1, 1), (1, 1)
+
+onlyif flatql
+statement ok
+insert into ib values (1, 1, 1), (1, 1, 2)
+
+onlyif flatql
+statement error
+insert into ib values (1, 1, 1)
+----
+UNIQUE constraint failed: ib.c
+
+onlyif flatql
+statement ok
+update ia set a = 1
+
+onlyif flatql
+statement ok
+update ib set b = c
+
+onlyif flatql
+statement ok
+insert into ip values (1)
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: ia.b
+
+onlyif flatql
+statement error
+insert into ic values (2, 2)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into ic values (1, 1), (1, 2)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update ic set b = 3 - b
+
+onlyif flatql
+statement error
+create table id (a int references ip initially deferred not deferrable)
+----
+constraint declared INITIALLY DEFERRED must be DEFERRABLE
+
+onlyif flatql
+statement error
+create table id (a int unique initially deferred initially deferred)
+----
+misplaced INITIALLY DEFERRED clause
+
+onlyif flatql
+statement error
+create table id (a int references ip initially deferred initially deferred)
+----
+misplaced INITIALLY DEFERRED clause
+
+onlyif flatql
+statement error
+create table id (a int check (a > 0) initially deferred)
+----
+a deferrable CHECK constraint is not supported
+
+onlyif flatql
+statement error
+create table id (a int, check (a > 0) initially deferred)
+----
+a deferrable CHECK constraint is not supported
+
+onlyif flatql
+statement ok
+create table id (a int references ip on delete cascade initially deferred not enforced)
+
+onlyif flatql
+query
+select constraint_name, is_deferrable, initially_deferred from information_schema.table_constraints where table_name in ('ia', 'ib', 'ic') order by table_name, constraint_name
+----
+'ia_a_fkey','YES','YES'
+'ia_b_key','YES','YES'
+'ib_a_fkey','YES','YES'
+'ib_b_key','YES','YES'
+'ib_c_key','NO','NO'
+'ic_a_fkey','NO','NO'
+'ic_b_not_null','NO','NO'
+'ic_pkey','YES','NO'
