@@ -106,7 +106,11 @@ function M.distinct(t)
 end
 
 local function key_of(dom)
-  DISTINCT[dom.key] = dom
+  local d = dom
+  while d.element do -- (an array type's: Catalog.array_of)
+    d = d.element
+  end
+  DISTINCT[d.key] = d
   return dom.key
 end
 
@@ -137,7 +141,7 @@ local function designator(session, name, d, sc, home)
   end
   local dom = d and d.catalog and d.catalog:domain(sc, name)
     or require("flatql.domain").of_cast(session, name, home)
-  if dom and dom.distinct then
+  if dom and dom.key then
     return key_of(dom)
   elseif dom then
     return designator(session, dom.base, d, sc)
@@ -356,6 +360,40 @@ function M.element_type(t)
   return t and t:match("^(.*) ARRAY$") or nil
 end
 local element_type = M.element_type
+
+---The distinct type of a designator, or of the elements of an array's at any depth; nil when
+---there is none.
+---@param t string?
+---@return table?
+function M.distinct_in(t)
+  while element_type(t) do
+    t = element_type(t)
+  end
+  return M.distinct(t)
+end
+
+---What Catalog:domain gives for a designator with a distinct type in it.
+---@param t string
+---@return table?
+function M.typed(t)
+  local of = element_type(t)
+  local dom = of and M.typed(of)
+  return dom and require("flatql.catalog").array_of(dom, dom.name .. " ARRAY") or M.distinct(t)
+end
+
+---The type whose values those of a type are: a distinct type's source type, of an array's
+---elements too.
+---@param session table
+---@param t string?
+---@return string?
+function M.plain(session, t)
+  local of = element_type(t)
+  if of then
+    return M.plain(session, of) .. " ARRAY"
+  end
+  local dom = M.distinct(t)
+  return dom and designator(session, dom.base) or t
+end
 
 -- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
 local common

@@ -449,6 +449,24 @@ end
 
 local serials = 0
 
+---The type of arrays of a distinct type's values (usd ARRAY[3]), as Catalog:domain gives a type:
+---its base an array of the source type's, element the distinct type, or another of these.
+---@param dom table
+---@param typename string
+---@return table
+function M.array_of(dom, typename)
+  local _, max = T.array_type(typename)
+  return {
+    schema = dom.schema,
+    name = typename,
+    base = dom.base .. " ARRAY" .. (max and ("[%d]"):format(max) or ""),
+    notnull = false,
+    checks = {},
+    element = dom,
+    key = dom.key .. " ARRAY",
+  }
+end
+
 ---What a domain a declared type names is (domain.lua): { schema, name, base (the type
 ---that is no domain), collation?, default? (its DEFAULT's text), notnull (one of its chain
 ---is NOT NULL), checks ({ name, sql, schema } of the chain: a base domain's first, each domain's
@@ -461,7 +479,9 @@ local serials = 0
 function Catalog:domain(schema, typename)
   local row, distinct = self:domain_row(schema, typename)
   if not row then
-    return nil
+    local of = type(typename) == "string" and self.rows.types[1] and T.array_type(typename)
+    local dom = of and self:domain(schema, of)
+    return dom and dom.key and M.array_of(dom, typename) or nil
   end
   local key = row[1] .. "\1" .. lower(tostring(row[2]))
   local info = self.defs[key]

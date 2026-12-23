@@ -1732,8 +1732,24 @@ type, numbered from 1.
 - SQLite's `[name]` is still a name: `SELECT x [1]` is `x` under the name `1` unless `x` is an
   array.
 
-A domain, a distinct type or a routine's parameter cannot be an array yet, nor can an element be of
-a domain's, a distinct type's or an extension's type (`UNSUPPORTED`).
+```sql
+CREATE FUNCTION middle (x INTEGER ARRAY) RETURNS INTEGER RETURN x[(CARDINALITY(x) + 1) / 2];
+SELECT middle(ARRAY[4, 7, 9]);
+-- 7
+CREATE TYPE celsius AS DECIMAL(4, 1);
+CREATE TABLE weeks (n INTEGER, highs celsius ARRAY[7]);
+INSERT INTO weeks VALUES (1, ARRAY[4, 5.5]);
+SELECT highs, highs[2] = celsius(5.5) FROM weeks;
+-- [4.0,5.5] | 1
+```
+
+Routines have parameters and results that are arrays, and are [overloaded](#overloading) by the
+elements' type; `FETCH ... INTO p[i]` sets one element of a parameter. A [domain](#domains) may be
+of an array type: its `CHECK`s hold when an element is assigned too. A
+[distinct type](#distinct-types) may be made of an array type (`CREATE TYPE list AS INTEGER
+ARRAY[3]`): its values are no arrays until they are cast to it. An array of a distinct type's
+values is compared, joined and stored as they are: with its own type only. The elements cannot be
+of a domain or of an extension's type (`UNSUPPORTED`).
 
 ### Dates and times
 
@@ -2541,9 +2557,9 @@ type with constraints; a distinct type has no constraints, and is not its source
   type usd because other objects depend on it`, `2BP01`); `CASCADE` drops that: columns (not
   a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and
   `CHECK`s. `DROP SCHEMA` does the same for what other databases have of its types.
-- The source is a built-in type: not a domain, nor a distinct type. `FINAL` may be written, as
-  every one is; there are no structured types (`CREATE TYPE point AS (x integer, ...)`,
-  `0A000`), no `ALTER TYPE` and no `COMMENT ON TYPE`.
+- The source is a built-in type or an [array](#arrays) of one: not a domain, nor a distinct
+  type. `FINAL` may be written, as every one is; there are no structured types (`CREATE TYPE
+  point AS (x integer, ...)`, `0A000`), no `ALTER TYPE` and no `COMMENT ON TYPE`.
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 

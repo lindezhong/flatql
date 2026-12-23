@@ -1,16 +1,16 @@
 -- The json output mode (sqlite3 -json): an array of one object per row, a row per line;
--- nothing for no rows. Numbers and booleans as JSON's, JSON values as they are, BLOBs in
--- base64 (as flatql writes them to files).
+-- nothing for no rows. Numbers and booleans as JSON's, JSON values as they are, arrays as
+-- JSON's, BLOBs in base64 (as flatql writes them to files).
 local T = require("flatql.types")
 local J = require("flatql.jsonvalue")
 local base64 = require("flatql.storage.base64")
 
-local function value(v)
+local function value(v) ---@return string
   local ty = T.typeof(v)
   if ty == "null" then
     return "null"
   elseif ty == "integer" or ty == "boolean" or ty == "decimal" or ty == "decfloat" then
-    return T.totext(v)
+    return T.totext(v) --[[@as string]]
   elseif ty == "real" then
     local n = v.n
     if n ~= n then
@@ -23,6 +23,12 @@ local function value(v)
     return v.s
   elseif ty == "blob" then
     return J.quote(base64.encode(v.s))
+  elseif ty == "array" then
+    local t = {}
+    for i = 1, v.n do
+      t[i] = value(v[i])
+    end
+    return "[" .. table.concat(t, ",") .. "]"
   elseif T.is_datetime(v) then
     return J.quote(require("flatql.datetime").xsd(v)) -- as PostgreSQL's to_json
   end

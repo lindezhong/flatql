@@ -540,21 +540,18 @@ skipif postgresql
 statement ok
 create type usd as integer final
 
-# no arrays
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create table t (x usd array[2])
 
-# no arrays
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (array[cast(5 as usd)])
 
-# no arrays
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 query
 select cast(x[1] as integer) from t
 ----
@@ -815,13 +812,9 @@ select treat(r as ref (student)) from t
 ----
 
 feature S201
-# no arrays
-xfail flatql
 statement ok
 create function f (a integer array) returns integer return cardinality(a)
 
-# no arrays
-xfail flatql
 query
 select f(array[1, 2])
 ----
@@ -843,26 +836,18 @@ select f(multiset[1, 1])
 2
 
 feature S203
-# no arrays
-xfail flatql
 statement ok
 create function f (a integer array, n integer) returns integer return a[n]
 
-# no arrays
-xfail flatql
 query
 select f(array[4, 5], 2)
 ----
 5
 
 feature S204
-# no arrays
-xfail flatql
 statement ok
 create function f (n integer) returns integer array return array[n, n + 1]
 
-# no arrays
-xfail flatql
 query
 select cardinality(f(1))
 ----
@@ -1091,11 +1076,18 @@ select cardinality(collect(x)), cardinality(fusion(m)), cardinality(intersection
 2,3,1
 
 feature S281
-# PostgreSQL's arrays of arrays are matrices: by hand; flatql: no collection types
+# PostgreSQL's arrays of arrays are matrices: by hand; flatql: no multisets
 skipif postgresql
 xfail flatql
 query
 select cardinality(array[array[1, 2], array[3]]), cardinality(multiset[array[1], array[2, 3]])
+----
+2,2
+
+# PostgreSQL's arrays of arrays are matrices: by hand
+skipif postgresql
+query
+select cardinality(array[array[1, 2], array[3]]), array[array[1, 2], array[3]][1][2]
 ----
 2,2
 
@@ -1148,15 +1140,13 @@ select id, x from s, unnest(a) as u (x) order by id, x
 2,7
 
 feature S401
-# PostgreSQL has no distinct types: by hand; flatql: no arrays or distinct types
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type list as integer array[3] final
 
-# no arrays or distinct types
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 query
 select cardinality(cast(cast(array[1, 2] as list) as integer array[3]))
 ----

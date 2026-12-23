@@ -113,6 +113,14 @@ local VIEWS = {
     action_condition action_statement action_orientation action_timing
     action_reference_old_table action_reference_new_table action_reference_old_row
     action_reference_new_row @created]],
+  element_types = [[object_catalog object_schema object_name object_type
+    collection_type_identifier data_type #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    udt_catalog udt_schema udt_name scope_catalog scope_schema scope_name
+    #maximum_cardinality dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   triggered_update_columns = [[trigger_catalog trigger_schema trigger_name
     event_object_catalog event_object_schema event_object_table event_object_column]],
   user_defined_types = [[user_defined_type_catalog user_defined_type_schema
@@ -291,8 +299,11 @@ local function put_type(r, declared)
   local base = u:gsub("%s*%b()%s*", " "):gsub("^ ", ""):gsub(" $", "")
   if base == "ANY" then
     return
-  elseif base:find("%]$") or base:find(" ARRAY$") then
-    r.data_type = "ARRAY"
+  end
+  local of, max = T.array_type(declared)
+  if of then
+    r.data_type, r.declared_data_type = "ARRAY", "ARRAY"
+    r.maximum_cardinality = max or require("flatql.array").MAX
     return
   end
   local length, octets = require("flatql.types").length_of(u:match("%((.-)%)"))
@@ -443,6 +454,14 @@ local function columns_of(cx, rel)
     local ok, d = pcall(require("flatql.planner").view_def, cx.session, rel.schema, rel.def)
     rel.columns = ok and d.columns or {}
     rel.plan = ok and d.plan or nil
+    -- An array an expression makes: its type, for its elements'.
+    local overload, distinct = require("flatql.overload"), require("flatql.distinct")
+    for _, c in ipairs(rel.columns) do
+      local t = not c.type and c.meta and overload.of_column(cx.session, c.meta)
+      if t and overload.element_type(t) then
+        c.type = distinct.declared(cx.session, t, rel.schema) or overload.plain(cx.session, t)
+      end
+    end
   end
   return rel.columns
 end
@@ -651,7 +670,7 @@ function ROWS.columns(cx, emit)
       if dom and dom.distinct then
         put_distinct(r, dschema, dom)
         declared = nil
-      elseif dom then
+      elseif dom and not dom.element then
         declared = dom.base
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
@@ -919,7 +938,7 @@ function ROWS.column_domain_usage(cx, emit)
   for _, rel in ipairs(relations(cx)) do
     for _, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
       local dom, dschema = domain_of(rel, c.type)
-      if dom and not dom.distinct then
+      if dom and not dom.key then
         emit({
           domain_catalog = OWNER,
           domain_schema = dschema,
@@ -1128,6 +1147,66 @@ function ROWS.user_defined_types(cx, emit)
     }
     put_type(r, dom.base)
     emit(r)
+  end)
+end
+
+-- A row for the elements of each array type, those of arrays of arrays too: declared the type
+-- of an object, id its DTD_IDENTIFIER; the elements' is a and it (PostgreSQL's), so an
+-- element's elements have aa and it. unit, inner, schema: the object's database.
+local function put_elements(cx, emit, about, declared, id, s, schema)
+  local dom = s.unit and s.unit.catalog:domain(s.inner, declared)
+    or require("flatql.domain").of_cast(cx.session, declared, schema)
+  if dom and not dom.element then
+    declared = not dom.distinct and dom.base or nil
+  end
+  local of = declared and T.array_type(declared)
+  while of do
+    local r = {
+      collection_type_identifier = id,
+      dtd_identifier = "a" .. id,
+      object_catalog = OWNER,
+      object_schema = about.schema,
+      object_name = about.name,
+      object_type = about.type,
+    }
+    local el = s.unit and s.unit.catalog:domain(s.inner, of)
+      or require("flatql.domain").of_cast(cx.session, of, schema)
+    if el and el.distinct then
+      put_distinct(r, require("flatql.distinct").home(cx.session, el), el)
+    else
+      put_type(r, of)
+    end
+    emit(r)
+    id, of = "a" .. id, T.array_type(of)
+  end
+end
+
+function ROWS.element_types(cx, emit)
+  for _, rel in ipairs(relations(cx)) do
+    for i, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
+      if type(c.type) == "string" then
+        local about = { schema = rel.schema, name = rel.def.name, type = "TABLE" }
+        put_elements(cx, emit, about, c.type, ("%d"):format(i), rel, rel.schema)
+      end
+    end
+  end
+  each_row(cx, "domains", function(schema, row, s)
+    local about = { schema = schema, name = row[2], type = "DOMAIN" }
+    put_elements(cx, emit, about, row[2], "1", s, schema)
+  end)
+  each_row(cx, "types", function(schema, row, s)
+    local about = { schema = schema, name = row[2], type = "USER-DEFINED TYPE" }
+    put_elements(cx, emit, about, row[3], "1", s, schema)
+  end)
+  each_row(cx, "routines", function(schema, row, s)
+    local r, ast = routine_of(schema, row)
+    local about = { schema = schema, name = r.specific_name, type = "ROUTINE" }
+    if row[5] ~= NULL and not ast.returns_table then
+      put_elements(cx, emit, about, row[5], "0", s, schema)
+    end
+    for i, p in ipairs(ast.params) do
+      put_elements(cx, emit, about, p.type, ("%d"):format(i), s, schema)
+    end
   end)
 end
 

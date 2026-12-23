@@ -165,6 +165,11 @@ describe("cli", function()
     cases[#cases + 1] = { args = { "-header", "-separator", ", ", "-nullvalue", "-", dir, q } }
     cases[#cases + 1] = { args = { "-csv", "-header", dir, "SELECT * FROM prices" } }
     cases[#cases + 1] = { args = { "-table", dir, "SELECT * FROM notes WHERE id > 5" } }
+    local arrays = "SELECT ARRAY[1, NULL] AS a, ARRAY['x y', 'q\"'] AS b, ARRAY[ARRAY[1.5]] AS c,"
+      .. " ARRAY[DATE '2024-01-31'] AS d, ARRAY[X'00FF'] AS e"
+    for _, m in ipairs({ "csv", "json", "table", "yaml" }) do
+      cases[#cases + 1] = { args = { "-" .. m, dir, arrays } }
+    end
     transcript("modes", cases)
   end)
 

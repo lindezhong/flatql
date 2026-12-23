@@ -114,7 +114,7 @@ end
 
 -- Two types that an operator compares: a distinct type only with itself.
 local function compared(op, a, b)
-  if a and b and a ~= b and (overload.distinct(a) or overload.distinct(b)) then
+  if a and b and a ~= b and (overload.distinct_in(a) or overload.distinct_in(b)) then
     no_operator(op, a, b)
   end
 end
@@ -124,7 +124,7 @@ local function matched(what, types, n)
   local t
   for k = 1, n do
     local u = types[k]
-    if u and t and u ~= t and (overload.distinct(u) or overload.distinct(t)) then
+    if u and t and u ~= t and (overload.distinct_in(u) or overload.distinct_in(t)) then
       local a, b = overload.name(t), overload.name(u)
       E.raise("ERROR", "%s types %s and %s cannot be matched", what, a, b)
     end
@@ -205,6 +205,7 @@ local TAKES = {
   greatest = true,
   least = true,
   any_value = true,
+  array_agg = true,
   first_value = true,
   last_value = true,
   nth_value = { true },
@@ -229,7 +230,33 @@ CHECK["binary"] = function(e, cx)
     local a, b = overload.type_of(e.left, cx), overload.type_of(e.right, cx)
     if overload.distinct(a) or overload.distinct(b) then
       no_operator(op, a or "unknown", b)
+    elseif op == "||" then
+      compared(op, a, b)
     end
+  end
+end
+
+CHECK["array"] = function(e, cx)
+  local types, n = {}, #e.list
+  for i, x in ipairs(e.list) do
+    types[i] = overload.type_of(x, cx)
+  end
+  matched("ARRAY", types, n)
+end
+
+-- SET x[i] = v: of a distinct type's elements, one of its own or of its source type.
+CHECK["assign_element"] = function(e, cx)
+  local session = cx.session
+  local from = overload.type_of(e.expr, cx)
+  local to = overload.element_type(overload.type_of(e.of, cx))
+  if overload.distinct_in(from) and from ~= to and to ~= overload.plain(session, from) then
+    E.raise(
+      "ERROR",
+      'column "%s" is of type %s but expression is of type %s',
+      e.of.name,
+      overload.name(overload.type_of(e.of, cx)),
+      overload.name(from)
+    )
   end
 end
 
@@ -299,23 +326,30 @@ CHECK["case"] = function(e, cx)
   matched("CASE", types, n)
 end
 
+-- Whether a value of type from is cast to the type to: a distinct type's to its source type and
+-- from what makes one; arrays as their elements are (9075-2 6.13 SR 6).
+local function castable(session, from, to, assign)
+  local a, b = overload.element_type(from), overload.element_type(to)
+  if a and b then
+    return castable(session, a, b, assign)
+  end
+  local dom, other = overload.distinct(to), overload.distinct(from)
+  if dom then
+    return not (other and from ~= to) and (assign or makes(session, from, dom))
+  elseif other then
+    return (to == "TEXT" and "CLOB" or to) == source_of(session, other)
+  end
+  return from == nil or not (overload.distinct_in(from) or overload.distinct_in(to)) or not a
+end
+
 CHECK["cast"] = function(e, cx)
   if e.within then
     return -- (a domain's to its base type)
   end
   local session = cx.session
   local from = overload.type_of(e.expr, cx)
-  local dom = require("flatql.domain").of_cast(session, e.type, e.home or cx.home)
-  local ok = true
-  if dom and dom.distinct then
-    local other = overload.distinct(from)
-    ok = not (other and from ~= dom.key) and (e.assign or makes(session, from, dom))
-  elseif overload.distinct(from) then
-    local to = overload.designator(session, e.type, nil, nil, e.home or cx.home)
-    to = to == "TEXT" and "CLOB" or to
-    ok = to == source_of(session, overload.distinct(from))
-  end
-  if not ok then
+  local to = overload.designator(session, e.type, nil, nil, e.home or cx.home)
+  if not castable(session, from, to, e.assign) then
     E.raise("ERROR", "cannot cast type %s to %s", overload.name(from), e.type)
   end
 end
@@ -461,6 +495,20 @@ end
 ---@param col table
 ---@param t string? its designator
 function M.assign(session, col, t)
+  if overload.element_type(t) and overload.distinct_in(t) and col.type then
+    local want = col.domain and col.domain.key
+      or overload.designator(session, col.domain and col.domain.base or col.type)
+    if want ~= t and want ~= overload.plain(session, t) then
+      E.raise(
+        "ERROR",
+        'column "%s" is of type %s but expression is of type %s',
+        col.name,
+        col.type,
+        overload.name(t)
+      )
+    end
+    return
+  end
   local from = overload.distinct(t)
   local to = col.domain and col.domain.distinct and col.domain
   if not from or to and to.key == t or not col.type then
@@ -483,8 +531,8 @@ end
 ---@param b table the parent's
 ---@return boolean
 function M.comparable(a, b)
-  local x = a.domain and a.domain.distinct and a.domain.key
-  local y = b.domain and b.domain.distinct and b.domain.key
+  local x = a.domain and a.domain.key
+  local y = b.domain and b.domain.key
   return (x or nil) == (y or nil)
 end
 
@@ -493,6 +541,9 @@ end
 ---@param dom table
 ---@return string
 function M.home(session, dom)
+  while dom.element do
+    dom = dom.element
+  end
   for _, u in ipairs(M.units(session)) do
     local found = u.catalog:domain(dom.schema, dom.name)
     if found and found.key == dom.key then
@@ -509,6 +560,11 @@ end
 ---@param schema string the column's database
 ---@return string?
 function M.declared(session, t, schema)
+  local of = overload.element_type(t)
+  if of then
+    local name = overload.distinct_in(of) and M.declared(session, of, schema)
+    return name and name .. " ARRAY" or nil
+  end
   local dom = overload.distinct(t)
   local d, sc = session.dbs:unit_of(schema)
   if dom and d.catalog then

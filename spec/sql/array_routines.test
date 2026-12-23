@@ -1,0 +1,446 @@
+# Arrays as routines' parameters and results (the standard's S201, S203, S204).
+onlyif flatql
+statement ok
+create function f (a integer array) returns integer return cardinality(a)
+
+onlyif flatql
+query
+select f(array[1, 2]), f(null), f(array[])
+----
+2,NULL,0
+
+onlyif flatql
+statement ok
+create function g (a integer array, n integer) returns integer return a[n]
+
+onlyif flatql
+query
+select g(array[4, 5], 2), g(a => array[7], n => 1)
+----
+5,7
+
+onlyif flatql
+statement ok
+create function h (n integer) returns integer array return array[n, n + 1]
+
+onlyif flatql
+query
+select h(1), cardinality(h(1)), h(5)[2], array_max_cardinality(h(1))
+----
+[1,2],2,6,134217727
+
+onlyif flatql
+statement ok
+create function h3 (n integer) returns integer array[2] language sql deterministic return array[n, n, n]
+
+onlyif flatql
+statement error
+select h3(1)
+----
+array data, right truncation: 3 elements for type integer[2]
+
+onlyif flatql
+statement ok
+create function j (int[], text[3] default array['a']) returns text[] return $2 || cast($1 as text[])
+
+onlyif flatql
+query
+select j(array[1]), j(array[1], array['x', 'y'])
+----
+["a","1"],["x","y","1"]
+
+# Arrays of a distinct type (S093): compared and joined with their own type only.
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2) final
+
+onlyif flatql
+statement ok
+create table t (id integer, x usd array[2])
+
+onlyif flatql
+statement ok
+insert into t values (1, array[cast(5 as usd)]), (2, array[1.5, 2]), (3, null)
+
+onlyif flatql
+query
+select x, x[1], cast(x[1] as decimal(10, 2)) from t where id = 1
+----
+[5.00],5.00,5.00
+
+onlyif flatql
+statement error
+select x[1] + 1 from t
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select x[1] = cast(5 as usd) from t where id = 1
+----
+1
+
+onlyif flatql
+statement error
+select x[1] = 5 from t
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+statement error
+select x = array[5] from t
+----
+operator does not exist: usd[] = integer[]
+
+onlyif flatql
+query
+select x = array[usd(5)] from t order by id
+----
+1
+0
+NULL
+
+onlyif flatql
+statement ok
+update t set x[2] = usd(7) where id = 1
+
+onlyif flatql
+statement ok
+update t set x[2] = 8.255 where id = 1
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,[5.00,8.26]
+2,[1.50,2.00]
+3,NULL
+
+onlyif flatql
+statement ok
+create type eur as decimal(10, 2) final
+
+onlyif flatql
+statement error
+update t set x[2] = eur(7) where id = 1
+----
+column "x" is of type usd[] but expression is of type eur
+
+onlyif flatql
+statement error
+insert into t values (4, array[eur(1)])
+----
+column "x" is of type usd array[2] but expression is of type eur[]
+
+onlyif flatql
+statement error
+select array[eur(1), usd(1)]
+----
+ARRAY types eur and usd cannot be matched
+
+onlyif flatql
+statement error
+select array[eur(1)] || array[usd(1)]
+----
+operator does not exist: eur[] || usd[]
+
+onlyif flatql
+statement error
+select array[eur(1), 5]
+----
+ARRAY types eur and integer cannot be matched
+
+onlyif flatql
+query
+select cast(x as decimal(10, 2) array) from t order by id
+----
+[5.00,8.26]
+[1.50,2.00]
+NULL
+
+onlyif flatql
+statement error
+select cast(array[1, 2] as usd array), cast(array[eur(1)] as usd array)
+----
+cannot cast type eur[] to usd array
+
+onlyif flatql
+query
+select cast(array[1, 2] as usd array)[2]
+----
+2.00
+
+onlyif flatql
+query
+select array_agg(y), array(select usd(3)) from t, unnest(x) as u (y)
+----
+[5.00,8.26,1.50,2.00],[3.00]
+
+onlyif flatql
+statement error
+select y + 1 from t, unnest(x) as u (y)
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select y from t, unnest(x) as u (y) order by y
+----
+1.50
+2.00
+5.00
+8.26
+
+onlyif flatql
+statement ok
+create table t2 as select x, x[1] as f, array[usd(4)] as g from t
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+# A distinct type over an array (S401).
+onlyif flatql
+statement ok
+create type list as integer array[3] final
+
+onlyif flatql
+query
+select cardinality(cast(cast(array[1, 2] as list) as integer array[3])), list(array[1])
+----
+2,[1]
+
+onlyif flatql
+statement error
+select cardinality(cast(array[1] as list))
+----
+function cardinality(list) does not exist
+
+onlyif flatql
+statement error
+select cast(array[1] as list)[1]
+----
+cannot subscript type list: it is no array
+
+onlyif flatql
+statement error
+select cast(array[1, 2, 3, 4] as list)
+----
+array data, right truncation: 4 elements for type integer[3]
+
+onlyif flatql
+statement ok
+create table tl (l list, m list array)
+
+onlyif flatql
+statement ok
+insert into tl values (array[1, 2], array[list(array[3])])
+
+onlyif flatql
+query
+select l, m, m[1], cast(m[1] as integer array)[1] from tl
+----
+[1,2],[[3]],[3],3
+
+# Domains over arrays, checked when an element is assigned too.
+onlyif flatql
+statement ok
+create domain pos as integer array[4] check (value[1] > 0) default array[1]
+
+onlyif flatql
+statement ok
+create table td (id integer, d pos)
+
+onlyif flatql
+statement ok
+insert into td (id) values (1)
+
+onlyif flatql
+statement error
+insert into td values (2, array[0])
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into td values (2, array[2, 3])
+
+onlyif flatql
+statement error
+update td set d[1] = -1
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+update td set d[2] = 9
+
+onlyif flatql
+query
+select id, d, d[1], cardinality(d) from td order by id
+----
+1,[1,9],1,2
+2,[2,9],2,2
+
+onlyif flatql
+statement error
+select cast(array[-1] as pos)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+query
+select cast('[5,6]' as pos)[2]
+----
+6
+
+onlyif flatql
+statement error
+create domain pa as pos array
+----
+an array of the type pos is not supported
+
+onlyif flatql
+statement error
+create table tq (x pos array)
+----
+an array of the type pos is not supported
+
+# Overloads by the elements' type.
+onlyif flatql
+statement ok
+create function ov (a integer array) returns text return 'i'
+
+onlyif flatql
+statement ok
+create function ov (a text array) returns text return 't'
+
+onlyif flatql
+statement error
+select ov(array[1]), ov(array['a']), ov(array[1.5])
+----
+function ov(numeric[]) does not exist
+
+onlyif flatql
+statement ok
+create function fu (a usd array) returns usd array return a
+
+onlyif flatql
+statement error
+select fu(array[usd(1)]), fu(array[1])
+----
+function fu(integer[]) does not exist
+
+onlyif flatql
+query
+select fu(array[usd(2)])[1] = usd(2)
+----
+1
+
+onlyif flatql
+statement ok
+create function fa (a array) returns integer return 1
+
+onlyif flatql
+statement ok
+drop function f (integer array)
+
+# An array in JSON is a JSON array; as a literal, ARRAY[...].
+onlyif flatql
+query
+select json_array(array[1, null]), json_object('a': array[array[1], array[2, 3]]), json_arrayagg(array[1]), json_quote(array['a'])
+----
+'[[1,null]]','{"a":[[1],[2,3]]}','[[1]]','["a"]'
+
+onlyif flatql
+query
+select quote(array[1, null]), quote(array['a b', null])
+----
+'ARRAY[1, NULL]','ARRAY[''a b'', NULL]'
+
+onlyif flatql
+query
+select quote(array[array[1], array[2, 3]]), quote(array[x'00']), quote(array[true, null]), quote(array['x''y'])
+----
+'ARRAY[ARRAY[1], ARRAY[2, 3]]','ARRAY[X''00'']','ARRAY[TRUE, NULL]','ARRAY[''x''''y'']'
+
+# FETCH INTO an element of a parameter (S097).
+onlyif flatql
+statement ok
+create procedure p (inout a integer array[3], in k integer) modifies sql data begin atomic declare c cursor for select 7; open c; fetch c into a[k]; end
+
+onlyif flatql
+query
+call p(array[1], 3)
+----
+[1,null,7]
+
+onlyif flatql
+statement error
+call p(array[1], 4)
+----
+array element error: no element 4 in type integer[3]
+
+onlyif flatql
+statement error
+call p(null, 1)
+----
+null value in array target "a"
+
+onlyif flatql
+statement ok
+create procedure p2 (inout a integer) begin atomic declare c cursor for select 7; open c; fetch c into a[1]; end
+
+onlyif flatql
+statement error
+call p2(1)
+----
+cannot subscript type integer: it is no array
+
+# A trigger that makes one.
+onlyif flatql
+statement ok
+create table src (id integer)
+
+onlyif flatql
+statement ok
+create table dst (x usd array)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on src referencing new row as n for each row insert into dst values (array[n.id, null])
+
+onlyif flatql
+statement ok
+insert into src values (3)
+
+onlyif flatql
+query
+select x, x[1] = usd(3) from dst
+----
+[3.00,null],1
+
+# Keys of arrays of a distinct type.
+onlyif flatql
+statement ok
+create table pk (x usd array primary key)
+
+onlyif flatql
+statement ok
+create table fk (x usd array references pk (x))
+
+onlyif flatql
+statement ok
+insert into pk values (array[1, 2])
+
+onlyif flatql
+statement ok
+insert into fk values (array[1, 2])
+
+onlyif flatql
+statement error
+insert into fk values (array[1])
+----
+FOREIGN KEY constraint failed

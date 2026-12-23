@@ -101,11 +101,19 @@ local function near(sc, s)
   return s == sc or (sc == "main" and s == "temp")
 end
 
--- The rows of flatql.columns declared with the domain's row.
+-- The type of the elements of an array type, at any depth; another type itself.
+local function innermost(typename)
+  while type(typename) == "string" and T.array_type(typename) do
+    typename = T.array_type(typename)
+  end
+  return typename
+end
+
+-- The rows of flatql.columns declared with the domain's row, or as arrays of the type's.
 local function column_users(d, row)
   local cat, out = d.catalog, {}
   for _, c in ipairs(cat.rows.columns) do
-    if cat:domain_row(c[1], c[5]) == row then
+    if cat:domain_row(c[1], innermost(c[5])) == row then
       out[#out + 1] = c
     end
   end
@@ -116,7 +124,7 @@ end
 local function domain_users(d, row)
   local cat, out = d.catalog, {}
   for _, r in ipairs(cat.rows.domains) do
-    if r ~= row and cat:domain_row(r[D.schema], r[D.type]) == row then
+    if r ~= row and cat:domain_row(r[D.schema], innermost(r[D.type])) == row then
       out[#out + 1] = r
     end
   end
@@ -414,7 +422,7 @@ function M.uses(session, x, calls, word)
     callers.each_node(tree, function(node)
       for at, name in pairs(NAMES) do
         if not found and node[at] and type(node[name]) == "string" then
-          found = M.of_cast(session, node[name], node.home or home) == dom
+          found = M.of_cast(session, innermost(node[name]), node.home or home) == dom
         end
       end
       found = found or calls ~= nil and calls(node, home)
@@ -454,6 +462,11 @@ end
 function M.of_cast(session, typename, home)
   if type(typename) ~= "string" then
     return nil
+  end
+  local array_of = T.array_type(typename)
+  if array_of then
+    local dom = M.of_cast(session, array_of, home)
+    return dom and dom.key and catalog.array_of(dom, typename) or nil
   end
   local u = session.default_unit
   if u and u.d.catalog then
@@ -511,7 +524,8 @@ function M.declared(session, typename, schema)
   local of = typename
   while T.array_type(of) do
     of = T.array_type(of)
-    if M.of_cast(session, of) or require("flatql.xtype").resolve(session.realm, of) then
+    local dom = M.of_cast(session, of)
+    if dom and not dom.key or require("flatql.xtype").resolve(session.realm, of) then
       E.raise("UNSUPPORTED", "an array of the type %s is not supported", of)
     end
   end

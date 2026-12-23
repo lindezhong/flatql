@@ -1,0 +1,87 @@
+# Arrays in INFORMATION_SCHEMA: ELEMENT_TYPES has the type of an array's elements (9075-11 5.30).
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2) final
+
+onlyif flatql
+statement ok
+create type list as integer array[3] final
+
+onlyif flatql
+statement ok
+create domain pos as integer array[4] check (value[1] > 0)
+
+onlyif flatql
+statement ok
+create table t (id integer, a varchar(5) array[3], m integer array array)
+
+onlyif flatql
+statement ok
+create table u (x usd array[2], d pos, l list, ll list array)
+
+onlyif flatql
+statement ok
+create function f (a usd array, n integer) returns integer array[2] return array[n]
+
+onlyif flatql
+statement ok
+create view w as select a, m[1] as e, array[1.5] as z from t
+
+onlyif flatql
+query
+select table_name, column_name, data_type, maximum_cardinality, dtd_identifier, udt_name, domain_name from information_schema.columns where table_schema = 'main' order by table_name, ordinal_position
+----
+'t','id','integer',NULL,'1',NULL,NULL
+'t','a','ARRAY',3,'2',NULL,NULL
+'t','m','ARRAY',134217727,'3',NULL,NULL
+'u','x','ARRAY',2,'1',NULL,NULL
+'u','d','ARRAY',4,'2',NULL,'pos'
+'u','l','USER-DEFINED',NULL,'3','list',NULL
+'u','ll','ARRAY',134217727,'4',NULL,NULL
+'w','a','ARRAY',3,'1',NULL,NULL
+'w','e','ARRAY',134217727,'2',NULL,NULL
+'w','z','ARRAY',134217727,'3',NULL,NULL
+
+onlyif flatql
+query
+select object_name, object_type, collection_type_identifier, dtd_identifier, data_type, character_maximum_length, numeric_precision, maximum_cardinality, udt_name from information_schema.element_types order by object_name, collection_type_identifier
+----
+'f','ROUTINE','0','a0','integer',NULL,32,NULL,NULL
+'f','ROUTINE','1','a1','USER-DEFINED',NULL,NULL,NULL,'usd'
+'list','USER-DEFINED TYPE','1','a1','integer',NULL,32,NULL,NULL
+'pos','DOMAIN','1','a1','integer',NULL,32,NULL,NULL
+'t','TABLE','2','a2','character varying',5,NULL,NULL,NULL
+'t','TABLE','3','a3','ARRAY',NULL,NULL,134217727,NULL
+'t','TABLE','a3','aa3','integer',NULL,32,NULL,NULL
+'u','TABLE','1','a1','USER-DEFINED',NULL,NULL,NULL,'usd'
+'u','TABLE','2','a2','integer',NULL,32,NULL,NULL
+'u','TABLE','4','a4','USER-DEFINED',NULL,NULL,NULL,'list'
+'w','TABLE','1','a1','character varying',5,NULL,NULL,NULL
+'w','TABLE','2','a2','integer',NULL,32,NULL,NULL
+'w','TABLE','3','a3','numeric',NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select parameter_name, data_type, maximum_cardinality from information_schema.parameters order by ordinal_position
+----
+'a','ARRAY',134217727
+'n','integer',NULL
+
+onlyif flatql
+query
+select data_type, maximum_cardinality from information_schema.routines
+----
+'ARRAY',2
+
+onlyif flatql
+query
+select domain_name, data_type, maximum_cardinality from information_schema.domains
+----
+'pos','ARRAY',4
+
+onlyif flatql
+query
+select user_defined_type_name, data_type from information_schema.user_defined_types order by 1
+----
+'list','ARRAY'
+'usd','numeric'

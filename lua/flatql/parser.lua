@@ -296,6 +296,19 @@ local TRIGGERED =
 -- what IS may be followed by in the standard: IS [NOT] TRUE | FALSE | UNKNOWN | JSON
 local BOOL_NAMES = { ["true"] = true, ["false"] = true, unknown = true, json = true }
 
+-- What may have a subscript: x[1] is an element of an array, or x with the alias "1".
+M.SUBSCRIPTED = {
+  column = true,
+  call = true,
+  cast = true,
+  case = true,
+  param = true,
+  routine_param = true,
+  subquery = true,
+  array = true,
+  element = true,
+}
+
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -977,23 +990,11 @@ function M.parse(sql, file)
     return peek().type == "eof" and {} or expr_list("]")
   end
 
-  -- What may have a subscript: x[1] is an element of an array, or x with the alias "1".
-  local SUBSCRIPTED = {
-    column = true,
-    call = true,
-    cast = true,
-    case = true,
-    param = true,
-    routine_param = true,
-    subquery = true,
-    array = true,
-    element = true,
-  }
-
   -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
   local function primary()
     local t = peek()
-    if is_word("ARRAY") and not t.quoted and peek(1).quoted == "[" then
+    local array = t.type == "id" and #t.value == 5 and not t.quoted and t.value:upper() == "ARRAY"
+    if array and peek(1).quoted == "[" then
       -- ARRAY[x, ...] (the standard's S091, 9075-2 6.38)
       local b = peek(1)
       local list = bracketed(b, array_elements)
@@ -1002,7 +1003,7 @@ function M.parse(sql, file)
         i = i + 2
         return { kind = "array", list = list, line = t.line, col = t.col }
       end
-    elseif is_word("ARRAY") and not t.quoted and is_op("(", 1) and paren_query(1) then
+    elseif array and is_op("(", 1) and paren_query(1) then
       -- ARRAY(SELECT ...) (the standard's S095)
       i = i + 1
       local e = primary()
@@ -1286,7 +1287,7 @@ function M.parse(sql, file)
   -- (planner.lua subscripted).
   local function prefix()
     local e = primary()
-    while peek().quoted == "[" and SUBSCRIPTED[e.kind] do
+    while peek().quoted == "[" and M.SUBSCRIPTED[e.kind] do
       local t = peek()
       local index = bracketed(t, parse_expr)
       if not index then
@@ -4751,6 +4752,12 @@ function M.parse(sql, file)
             repeat
               local x = {}
               x.qualifier, x.target = qualified()
+              local b = peek()
+              if b.quoted == "[" then -- p[i] (S097)
+                local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", file)
+                x.index, b.accessor = q[1].columns[1].expr, true
+                i = i + 1
+              end
               s.into[#s.into + 1] = x
             until not accept_op(",")
           end
@@ -4843,7 +4850,7 @@ function M.parse(sql, file)
         local ZONES = { "WITH TIME ZONE", "WITHOUT TIME ZONE" }
         -- The end (exclusive) of the type name that starts at list[k]; the list's tokens
         -- from there on are no part of it.
-        local function type_end(list, k)
+        local function base_end(list, k)
           local function word_at(n)
             local t = list[n]
             return t
@@ -4923,6 +4930,27 @@ function M.parse(sql, file)
           end
           return n
         end
+        -- The end of the type name at list[k], with what makes it an array's.
+        local function type_end(list, k)
+          local n = base_end(list, k)
+          while true do
+            local t = list[n]
+            local marked = t and not t.quoted and t.type ~= "op" and t.value:upper() == "ARRAY"
+            local b = marked and list[n + 1] or t
+            if
+              b
+              and b.quoted == "["
+              and b.value:match(marked and "^%s*%d+%s*$" or "^%s*%d*%s*$")
+            then
+              b.accessor = true -- (not flagged)
+              n = n + (marked and 2 or 1)
+            elseif marked then
+              n = n + 1
+            else
+              return n
+            end
+          end
+        end
         -- The text of the type list[k] on is, whole, and where it is (domain.lua).
         local function type_of(list, k)
           local t = list[type_end(list, k)]
@@ -4936,8 +4964,12 @@ function M.parse(sql, file)
           local first = list[k]
           local text = first.quoted and k == #list and first.value or text_of(list, k)
           local dot = list[k + 1]
-          if dot and dot.type == "op" and dot.value == "." and k + 2 == #list then
-            text = first.value .. "." .. list[k + 2].value -- (a domain's, of a database)
+          if dot and dot.type == "op" and dot.value == "." then
+            -- (a domain's, of a database)
+            text = first.value
+              .. "."
+              .. list[k + 2].value
+              .. sql:sub(list[k + 2].stop + 1, list[#list].stop)
           end
           return text, { pos = first.pos, stop = list[#list].stop, quoted = first.quoted }
         end
@@ -5593,9 +5625,6 @@ function M.parse(sql, file)
           or is_kw("CAST")
           or is_kw("NOT")
       end)
-      if require("flatql.types").array_type(s.type) then
-        unsupported(t, "an array type here")
-      end
       if not s.type then
         syntax(t)
       end
@@ -5680,9 +5709,6 @@ function M.parse(sql, file)
         s.type = type_name()
         if not s.type then
           syntax(tt)
-        end
-        if require("flatql.types").array_type(s.type) then
-          unsupported(tt, "an array type here")
         end
         local null_defined, notnull
         while true do

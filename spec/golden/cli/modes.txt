@@ -67,3 +67,27 @@ pear,
 
 $ flatql -table <dir> 'SELECT * FROM notes WHERE id > 5'
 [status 0]
+
+$ flatql -csv <dir> 'SELECT ARRAY[1, NULL] AS a, ARRAY['x y', 'q"'] AS b, ARRAY[ARRAY[1.5]] AS c, ARRAY[DATE '2024-01-31'] AS d, ARRAY[X'00FF'] AS e'
+"[1,null]","[""x y"",""q\""""]",[[1.5]],"[""2024-01-31""]","[""AP8=""]"
+[status 0]
+
+$ flatql -json <dir> 'SELECT ARRAY[1, NULL] AS a, ARRAY['x y', 'q"'] AS b, ARRAY[ARRAY[1.5]] AS c, ARRAY[DATE '2024-01-31'] AS d, ARRAY[X'00FF'] AS e'
+[{"a":[1,null],"b":["x y","q\""],"c":[[1.5]],"d":["2024-01-31"],"e":["AP8="]}]
+[status 0]
+
+$ flatql -table <dir> 'SELECT ARRAY[1, NULL] AS a, ARRAY['x y', 'q"'] AS b, ARRAY[ARRAY[1.5]] AS c, ARRAY[DATE '2024-01-31'] AS d, ARRAY[X'00FF'] AS e'
++----------+---------------+---------+----------------+----------+
+| a        | b             | c       | d              | e        |
++----------+---------------+---------+----------------+----------+
+| [1,null] | ["x y","q\""] | [[1.5]] | ["2024-01-31"] | ["AP8="] |
++----------+---------------+---------+----------------+----------+
+[status 0]
+
+$ flatql -yaml <dir> 'SELECT ARRAY[1, NULL] AS a, ARRAY['x y', 'q"'] AS b, ARRAY[ARRAY[1.5]] AS c, ARRAY[DATE '2024-01-31'] AS d, ARRAY[X'00FF'] AS e'
+- a: [1, null]
+  b: ["x y", "q\""]
+  c: [[1.5]]
+  d: ["2024-01-31"]
+  e: [!!binary AP8=]
+[status 0]

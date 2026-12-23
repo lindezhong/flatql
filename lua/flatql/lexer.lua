@@ -181,6 +181,45 @@ local function unicode_escapes(text, esc, bad)
   return table.concat(out)
 end
 
+-- The end of the brackets opened at p when it is not the first ]: what is in them has
+-- brackets, strings or quoted names of its own (a[b[1]], ARRAY['x]']), as an array's may; nil
+-- else. SQLite's [name] ends at the first ], so only one written directly after what may be an
+-- array, or after ARRAY, is looked at. prev: the token before; n: where the text ends.
+local function brackets_end(sql, p, first, prev, n)
+  if
+    not find(sub(sql, p + 1, first - 1), "['\"%[]")
+    or not prev
+    or not (
+      prev.type == "id" and (prev.stop == p - 1 or prev.value:upper() == "ARRAY")
+      or prev.type == "op" and prev.value == ")" and prev.stop == p - 1
+    )
+  then
+    return nil
+  end
+  local depth, j = 1, p + 1
+  while true do
+    local q = find(sql, "['\"%[%]]", j)
+    if not q or q > n then
+      return nil
+    end
+    local c = sub(sql, q, q)
+    if c == "[" then
+      depth = depth + 1
+    elseif c == "]" then
+      depth = depth - 1
+      if depth == 0 then
+        return q
+      end
+    else
+      q = find(sql, c, q + 1, true) -- (a doubled quote: two strings)
+      if not q then
+        return nil
+      end
+    end
+    j = q + 1
+  end
+end
+
 ---The tokens of a SQL text.
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -305,46 +344,6 @@ function M.tokenize(sql, file, within)
     end
   end
 
-  -- The end of the brackets opened at p when it is not the first ]: what is in them has
-  -- brackets, strings or quoted names of its own (a[b[1]], ARRAY['x]']), as an array's may; nil
-  -- else. SQLite's [name] ends at the first ], so only one written directly after what may be an
-  -- array, or after ARRAY, is looked at.
-  local function brackets_end(p, first)
-    local prev = tokens[#tokens]
-    if
-      not find(sub(sql, p + 1, first - 1), "['\"%[]")
-      or not prev
-      or not (
-        prev.type == "id" and (prev.stop == p - 1 or prev.value:upper() == "ARRAY")
-        or prev.type == "op" and prev.value == ")" and prev.stop == p - 1
-      )
-    then
-      return nil
-    end
-    local depth, j = 1, p + 1
-    while true do
-      local q = find(sql, "['\"%[%]]", j)
-      if not q or q > n then
-        return nil
-      end
-      local c = sub(sql, q, q)
-      if c == "[" then
-        depth = depth + 1
-      elseif c == "]" then
-        depth = depth - 1
-        if depth == 0 then
-          return q
-        end
-      else
-        q = find(sql, c, q + 1, true) -- (a doubled quote: two strings)
-        if not q then
-          return nil
-        end
-      end
-      j = q + 1
-    end
-  end
-
   while i <= n do
     local c = sub(sql, i, i)
     local start = i
@@ -402,7 +401,7 @@ function M.tokenize(sql, file, within)
       if not q then
         fail(start, "unrecognized token: %s", sub(sql, start, start + 20))
       end
-      q = brackets_end(i, q) or q
+      q = brackets_end(sql, i, q, tokens[#tokens], n) or q
       push("id", sub(sql, i + 1, q - 1), start, q, "[")
       stop = q
     elseif (c == "x" or c == "X") and sub(sql, i + 1, i + 1) == "'" then

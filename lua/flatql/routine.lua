@@ -176,7 +176,7 @@ local function strict(session, r, e, params, types)
   local sig, at = signature(session, r), assert(overload.places(params, e))
   for k in ipairs(e.args or {}) do
     local to = params[at[k]].mode ~= "out" and sig[at[k]] or nil
-    local any = overload.distinct(types[k]) or overload.distinct(to)
+    local any = overload.distinct_in(types[k]) or overload.distinct_in(to)
     if any and types[k] and to and types[k] ~= to and to ~= "ANY" then
       return false
     end
@@ -694,7 +694,7 @@ function M.scope(session, name, params, read)
       return {
         json = p and p.type and is_json(session, p.type, p.home) or nil, -- (planner accessor)
         type = p and p.type or nil,
-        distinct = dom and dom.distinct and dom or nil,
+        distinct = dom and dom.key and dom or nil,
         f = function()
           return read(k)
         end,
@@ -1076,6 +1076,40 @@ local function run_schema(session, st, exec)
   return res
 end
 
+-- The subscript of a target p[i] of FETCH ... INTO.
+local function index_of(session, e)
+  local planner = require("flatql.planner")
+  local v = planner
+    .compile(
+      e,
+      planner.context(session, nil, function()
+        return NULL
+      end)
+    )
+    .f(nil)
+  local n = v ~= NULL and T.coerce(v, "INTEGER") or nil
+  if v ~= NULL and not n then
+    E.raise("ERROR", "an array's subscript must be an integer, not type %s", T.type_name(v))
+  end
+  return n or NULL
+end
+
+-- An array parameter's value with v as its at-th element.
+local function put_element(session, p, array, at, v)
+  local dom = require("flatql.domain").of_cast(session, p.type, p.home)
+  local typename = dom and dom.base or p.type
+  if not T.array_type(typename) or dom and dom.distinct then
+    E.raise("ERROR", "cannot subscript type %s: it is no array", p.type:lower())
+  elseif array == NULL then
+    E.raise("ERROR", 'null value in array target "%s"', p.name)
+  end
+  local out = require("flatql.array").assign(array, at, v, typename)
+  if dom then
+    require("flatql.domain").check(session, dom, out)
+  end
+  return out
+end
+
 -- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
 local function fetch_into(session, st, name, params, vals)
   local res = cursor.fetch(session, st)
@@ -1088,10 +1122,18 @@ local function fetch_into(session, st, name, params, vals)
   local row, got = res.rows[1], {}
   for i, x in ipairs(row and st.into or {}) do
     local k = diagnostics.target(name, params, x, "FETCH")
-    got[i] = { k, diagnostics.assigned(session, params[k], row[i]) }
+    if x.index then
+      got[i] = { k, index_of(session, x.index), row[i] }
+    else
+      got[i] = { k, nil, diagnostics.assigned(session, params[k], row[i]) }
+    end
   end
   for _, g in ipairs(got) do
-    vals[g[1]] = g[2]
+    local k, at, v = g[1], g[2], g[3]
+    if at then -- (the standard's <target array element specification>)
+      v = put_element(session, params[k], vals[k], at, v)
+    end
+    vals[k] = v
   end
   return res
 end

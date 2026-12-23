@@ -394,7 +394,7 @@ local function colref(scope, cid, cx, env)
     name = col.name,
     type = col.type, -- its declared type (a view's columns show it: select.c:2040)
     meta = col.meta, -- (overload.lua type_of)
-    distinct = col.domain and col.domain.distinct and col.domain or nil,
+    distinct = col.domain and col.domain.key and col.domain or nil,
     column = true,
     outer = env ~= nil or nil, -- an outer query's column
   }
@@ -767,7 +767,7 @@ local function subscripted(c, cx)
       compile(base, cx)
     end
     ok, x = pcall(overload.type_of, base, cx)
-    ok = ok and overload.element_type(x) ~= nil
+    ok = ok and overload.element_type(overload.plain(cx.session, x)) ~= nil
   else
     ok, x = pcall(accessor_base, node, cx)
     ok = ok and (is_json(x) or x ~= nil and x.aff == "array" and node.accessor.element ~= nil)
@@ -980,7 +980,7 @@ local function element(e, cx)
   local x, ix = compile(e.expr, cx), compile(e.index, cx)
   local t = overload.type_of(e.expr, cx)
   local of = overload.element_type(t)
-  if t and not of and x.aff ~= "array" then
+  if t and not of and (x.aff ~= "array" or overload.distinct(t)) then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t))
   end
   local ti = overload.type_of(e.index, cx)
@@ -1004,7 +1004,7 @@ local function element(e, cx)
       return get(v --[[@as table]], n --[[@as integer]])
     end,
     const = x.const and ix.const,
-    aff = of and AFFINITY[T.affinity(of)],
+    aff = of and AFFINITY[T.affinity(overload.plain(cx.session, of))],
   }
   return fold(r, r.f)
 end
@@ -1016,7 +1016,7 @@ local function assign_element(e, cx)
   if not overload.element_type(t) then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t) or "unknown")
   end
-  local name = arr.type or t
+  local name = arr.distinct and arr.distinct.base or arr.type or t
   local ix, x = compile(e.index, cx), compile(e.expr, cx)
   local ti = overload.type_of(e.index, cx)
   if ti and not (ti == "INTEGER" or ti == "BIGINT" or ti == "SMALLINT") then
@@ -1091,7 +1091,7 @@ local function array(e, cx)
     local x = compile(a, cx)
     fs[i], allconst = x.f, allconst and x.const
   end
-  local of = overload.array_elements(e.list, cx)
+  local of = overload.plain(cx.session, overload.array_elements(e.list, cx))
   local convert = of and element_cast(of)
   local r = {
     f = function(row)
@@ -1723,7 +1723,7 @@ local function window_call(e, cx, lname, n)
   local k = #fns + 1
   local ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
   if ctx and d.collects then
-    array_collected(ctx, overload.type_of(e.args[1], cx))
+    array_collected(ctx, overload.plain(cx.session, overload.type_of(e.args[1], cx)))
   end
   fns[k] = {
     window = w,
@@ -2123,7 +2123,7 @@ local function call(e, cx)
     end
     local ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
     if d.collects then
-      array_collected(ctx, overload.type_of(e.args[1], cx))
+      array_collected(ctx, overload.plain(cx.session, overload.type_of(e.args[1], cx)))
     end
     slots[k] = {
       d = d,
@@ -2593,7 +2593,7 @@ end
 -- its order; an empty array without any.
 local function array_query(e, cx, plan)
   local arrays = require("flatql.array")
-  local of = overload.element_type(overload.type_of(e, cx))
+  local of = overload.plain(cx.session, overload.element_type(overload.type_of(e, cx)))
   local convert = of and element_cast(of)
   local get = for_row(cx, rows_of(cx, plan))
   return {
@@ -2917,7 +2917,7 @@ local function compile_node(e, cx)
         aff = inner.aff,
         coll = dom.collation and cx.realm:collation(dom.collation) or inner.coll,
         xtype = inner.xtype,
-        distinct = dom.distinct and dom or nil,
+        distinct = dom.key and dom or nil,
       }
     end
     if e.expr.kind == "array" then
@@ -5461,16 +5461,18 @@ local function unnest_def(f, cx)
     local x = compile(a, cx)
     local t = overload.type_of(a, cx)
     local of = overload.element_type(t)
-    if not of and x.aff ~= "array" then
+    if not of and (x.aff ~= "array" or overload.distinct(t)) then
       if t then
         E.raise("ERROR", "function unnest(%s) does not exist", overload.name(t))
       end
       E.raise("ERROR", "could not determine the type of argument %d of unnest: CAST it", i)
     end
+    local plain = overload.plain(cx.session, of)
     columns[i] = {
       name = #f.args == 1 and f.alias or "unnest",
-      type = of,
-      affinity = of and T.affinity(of) or "ANY",
+      type = plain,
+      affinity = plain and T.affinity(plain) or "ANY",
+      domain = of and plain ~= of and overload.typed(of) or nil,
     }
   end
   cx.used = saved

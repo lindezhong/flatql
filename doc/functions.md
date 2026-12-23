@@ -33,7 +33,7 @@ arithmetic and aggregates).
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
-| `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE` |
+| `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE`, `ARRAY[1, 2]` |
 | `random()` | a random INTEGER between ±(2⁵³−1) |
 | `randomblob(N)` | N random bytes (at least one) |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |

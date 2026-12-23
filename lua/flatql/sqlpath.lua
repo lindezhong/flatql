@@ -212,7 +212,7 @@ function M.bind(session, s)
     for at, field in pairs(domain.NAMES) do
       local name = node[at] and node[field]
       local dom = type(name) == "string" and domain.of_cast(session, name)
-      if dom and dom.distinct and not name:find(".", 1, true) then
+      if dom and dom.key and not name:find(".", 1, true) then
         local mine
         if own and node.kind == nil and s.kind ~= "create_routine" then
           local d, sc = dbs:unit_of(own)
