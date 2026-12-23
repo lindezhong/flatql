@@ -569,6 +569,7 @@ function M.create(session, s)
   elseif not overload.designator(session, s.type) then
     E.raise("ERROR", 'type "%s" does not exist', s.type)
   end
+  domain.declared(session, s.type, schema)
   local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL }
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))

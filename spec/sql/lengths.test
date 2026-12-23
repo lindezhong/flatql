@@ -202,3 +202,91 @@ query
 SELECT JSON_VALUE('{"a": "abcdef"}', '$.a' RETURNING VARCHAR(3)), JSON_VALUE('{"a": "abc"}', '$.a' RETURNING VARCHAR(3))
 ----
 NULL,'abc'
+
+# A type's length or precision that is none is an error where it is declared (9075-2 6.1), not
+# when a value is written.
+onlyif flatql
+statement error
+create table bad (x decimal(0))
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement error
+create table bad (x decimal(5, 2000))
+----
+NUMERIC scale 2000 must be between -1000 and 1000
+
+onlyif flatql
+statement error
+create table bad (x numeric(5, 3, 1))
+----
+invalid NUMERIC type modifier
+
+onlyif flatql
+statement error
+create table bad (x decfloat(20))
+----
+DECFLOAT precision must be 16 or 34
+
+onlyif flatql
+statement error
+create table bad (x char(0))
+----
+length for type char must be at least 1
+
+onlyif flatql
+statement error
+create table bad (x varchar(0 octets))
+----
+length for type varchar must be at least 1
+
+onlyif flatql
+statement error
+create table bad (x binary varying(0))
+----
+length for type binary varying must be at least 1
+
+onlyif flatql
+statement error
+create table bad (x float(0))
+----
+precision for type float must be at least 1 bit
+
+onlyif flatql
+statement error
+create table bad (x float(54))
+----
+precision for type float must be less than 54 bits
+
+onlyif flatql
+statement error
+create domain bad as numeric(0)
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement error
+create type bad as numeric(0) final
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement ok
+create table good (a decimal(5, -2), b float(53), c char(1), d varchar(5), e integer(5), f text(0))
+
+onlyif flatql
+statement error
+alter table good add column g numeric(0)
+----
+NUMERIC precision 0 must be between 1 and 1000
+
+onlyif flatql
+statement error
+alter table good alter column a type char(0)
+----
+length for type char must be at least 1
+
+onlyif flatql
+statement ok
+alter table good alter column a type decimal(7, 1)

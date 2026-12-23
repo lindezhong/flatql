@@ -1853,6 +1853,33 @@ function limit_of(name)
   return limit
 end
 
+---An error when a declared type's length or precision is none it can have: a length of 0,
+---FLOAT(0) or beyond a double's 53 bits, DECIMAL(0), DECFLOAT(20).
+---@param name string
+function M.check_parameters(name)
+  local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
+  if not base then
+    return
+  end
+  local E = require("flatql.error")
+  if FIXED[base] or VARYING[base] or BINARY[base] then
+    if M.length_of(args) == 0 then
+      E.raise("ERROR", "length for type %s must be at least 1", base:lower())
+    end
+  elseif base == "FLOAT" then
+    local bits = tonumber(args)
+    if bits and bits < 1 then
+      E.raise("ERROR", "precision for type float must be at least 1 bit")
+    elseif bits and bits > 53 then
+      E.raise("ERROR", "precision for type float must be less than 54 bits")
+    end
+  elseif M.affinity(name) == "DECFLOAT" then
+    precision_of(name)
+  else
+    limit_of(name)
+  end
+end
+
 ---Whether a type is CHAR(n), whose values compare without their trailing spaces.
 ---@param name string?
 ---@return boolean

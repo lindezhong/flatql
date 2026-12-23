@@ -1121,7 +1121,7 @@ local function add_column(session, s)
   local dbs = session.dbs
   local schema, def, st, d, sc = target(session, s)
   local c = s.def
-  require("flatql.domain").known(session, c.type, schema)
+  require("flatql.domain").declared(session, c.type, schema)
   -- A SERIAL or identity column: its sequence, made with it; the rows there take its
   -- values (PostgreSQL's ATExecAddColumn fills them from it).
   local serial = c.type and require("flatql.sequence").SERIALS[c.type:lower()]
@@ -2051,7 +2051,7 @@ end
 local function set_type(session, s)
   local schema, def, st, d, sc = target(session, s)
   local cid, col = column_of(def, s)
-  require("flatql.domain").known(session, s.type, schema)
+  require("flatql.domain").declared(session, s.type, schema)
   if s.using and col.generated then
     E.raise("ERROR", "cannot specify USING when altering type of generated column")
   elseif s.using and def.foreign then

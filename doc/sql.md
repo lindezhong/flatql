@@ -1537,6 +1537,9 @@ A type's length and range are checked when a value is written:
   another collation.
 - `SMALLINT` (`INT2`) holds −32768 to 32767 (`smallint out of range`); the other integer types
   hold any [integer](#where-flatql-differs-from-sqlite).
+- A length of 0, a precision out of range (`DECIMAL(0)`, `FLOAT(54)`) or a `DECFLOAT(20)` is an
+  error where a column, a domain or a distinct type is declared (`22023`). A table made before
+  0.13.0 with one still opens.
 - A `CAST` cuts a text or a blob to its length without an error, and pads for `CHAR(n)` and
   `BINARY(n)`. The
   text of a number, a date or a boolean is not cut but an error, as in the standard

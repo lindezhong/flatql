@@ -502,6 +502,20 @@ function M.known(session, typename, schema)
   end
 end
 
+---The type a column, a domain or a distinct type is declared with: known, and its length or
+---precision one the type has (9075-2 6.1).
+---@param session table
+---@param typename string?
+---@param schema string? as known's
+function M.declared(session, typename, schema)
+  M.known(session, typename, schema)
+  if
+    type(typename) == "string" and not require("flatql.xtype").resolve(session.realm, typename)
+  then
+    T.check_parameters(typename)
+  end
+end
+
 -- A DEFAULT's text, as a column's is kept: in parentheses unless a value; nil for NULL
 -- (typecmds.c: a NULL constant is no default). Compiled first: constant, as a column's.
 local function default_text(session, name, e, sql)
@@ -602,7 +616,7 @@ function M.create(session, s)
   if taken(session, schema, d, sc, s.name) then
     E.raise("ERROR", 'type "%s" already exists', s.name)
   end
-  M.known(session, s.type, schema)
+  M.declared(session, s.type, schema)
   if require("flatql.sequence").SERIALS[lower(s.type)] then
     E.raise("ERROR", 'type "%s" does not exist', s.type) -- PostgreSQL's serial is no type
   end
