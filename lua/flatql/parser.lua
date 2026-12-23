@@ -46,7 +46,7 @@
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
---     insensitive?, for_update?, for_update_of? (names), read_only? }
+--     insensitive?, sensitive?, for_update?, for_update_of? (names), read_only? }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
 --     "relative"), count (a number; math.huge for ALL), into? ({ qualifier?, target }) }
 --   { kind = "open_cursor", name }
@@ -4393,7 +4393,8 @@ function M.parse(sql, file)
           return peek(k).type == "eof" or is_op(";", k)
         end
 
-        -- DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH | WITHOUT HOLD]
+        -- DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
+        -- [WITH | WITHOUT HOLD]
         -- [WITHOUT RETURN] FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]] (the
         -- standard's <declare cursor>; PostgreSQL's, its options in any order).
         local function declare()
@@ -4413,19 +4414,18 @@ function M.parse(sql, file)
                 fail_at(u, "ERROR", "cannot specify both SCROLL and NO SCROLL")
               end
               s.scroll = w == "SCROLL"
-            elseif w == "INSENSITIVE" or w == "ASENSITIVE" then
+            elseif w == "INSENSITIVE" or w == "ASENSITIVE" or w == "SENSITIVE" then
               if sens and sens ~= w then
-                fail_at(u, "ERROR", "cannot specify both INSENSITIVE and ASENSITIVE")
+                fail_at(u, "ERROR", "cannot specify both %s and %s", sens, w)
               end
               sens = w
-            elseif w == "SENSITIVE" then
-              unsupported(u, "SENSITIVE (a cursor's rows are computed at DECLARE)")
             else
               syntax(u)
             end
           end
           i = i + 1
           s.insensitive = sens == "INSENSITIVE" or nil
+          s.sensitive = sens == "SENSITIVE" or nil
           while not is_kw("FOR") do
             if accept_kw("WITH") then
               if is_word("RETURN") then
@@ -7624,8 +7624,9 @@ function M.dump(s)
       table.concat(ns, " ")
     )
   elseif k == "declare_cursor" then
-    lines[1] = ("(declare-cursor %s%s%s%s%s %s"):format(
+    lines[1] = ("(declare-cursor %s%s%s%s%s%s %s"):format(
       s.name,
+      s.sensitive and " sensitive" or s.insensitive and " insensitive" or "",
       s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "",
       s.hold and " hold" or "",
       s.for_update_of and " for-update-of(" .. table.concat(s.for_update_of, " ") .. ")"

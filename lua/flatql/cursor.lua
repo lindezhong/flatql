@@ -12,8 +12,12 @@
 -- those of the CALL around it }, which end with it; a name it does not declare is one around
 -- it (PostgreSQL's portals are seen everywhere).
 --
--- A cursor's rows are computed when it is declared (an insensitive cursor: what is written
--- after does not change them). The position follows PostgreSQL's portal: before the first
+-- A SENSITIVE cursor (T231) of one table shows every change: when something was written since
+-- its rows were computed, they are computed again before it is used, and it finds its place
+-- by the table row it was on (refresh).
+--
+-- The rows of others are computed when they are declared (insensitive cursors: what is
+-- written after does not change them). The position follows PostgreSQL's portal: before the first
 -- row (at_start), on row cur, or after the last (at_end), with pos the count PostgreSQL
 -- keeps, so that FETCH, MOVE and a NO SCROLL cursor's refusals are PostgreSQL's.
 --
@@ -78,19 +82,19 @@ local function updatable(of, base)
   return set
 end
 
--- Its rows are computed, and it is before the first.
-local function open(session, c)
-  local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
+-- Its query, planned and run.
+local function compute(session, c)
   local dbs = session.dbs
   local current = dbs.current
   dbs.current = c.current -- the database its names were written in
   local ok, plan, rows = pcall(function()
     local plan = require("flatql.planner").select(session, c.select, c.param)
-    if c.for_update and not plan.cursor then
+    if (c.for_update or c.sensitive) and not plan.cursor then
       E.raise(
         "ERROR",
-        "FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions"
-          .. " or set operators"
+        "%s without grouping, DISTINCT, window functions or set operators",
+        c.for_update and "FOR UPDATE needs a query of one table"
+          or "SENSITIVE needs a query of one table"
       )
     end
     return plan, plan.run()
@@ -99,6 +103,14 @@ local function open(session, c)
   if not ok then
     error(plan, 0)
   end
+  c.seen = dbs.changes
+  return plan, rows
+end
+
+-- Its rows are computed, and it is before the first.
+local function open(session, c)
+  local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
+  local plan, rows = compute(session, c)
   if c.of then
     c.columns = updatable(c.of, plan.cursor)
   end
@@ -170,6 +182,7 @@ function M.declare(session, s, param)
     hold = s.hold,
     for_update = s.for_update,
     of = s.for_update_of,
+    sensitive = s.sensitive,
     read_only = s.read_only,
   }
   open(session, c)
@@ -212,11 +225,53 @@ local function base_row(session, c, row)
   return target
 end
 
+-- The rows of a sensitive cursor, if something was written: it is on the row it was on, or
+-- when that is gone before the next one that is left.
+local function refresh(session, c)
+  if not c.sensitive or c.held or c.seen == session.dbs.changes then
+    return
+  end
+  if c.at_start and c.at_end then
+    c.at_start, c.at_end = c.cur == 0, c.cur > 0
+  end
+  local old, first = {}, c.between and c.cur + 1 or c.cur
+  if not c.at_start and not c.at_end then
+    for k = first, #c.rows do
+      old[#old + 1] = base_row(session, c, c.rows[k])
+    end
+  end
+  local plan, rows = compute(session, c)
+  c.names, c.rows, c.base = plan.names, rows, plan.cursor
+  if c.at_start then
+    return
+  elseif not c.at_end then
+    local place = {}
+    for k, row in ipairs(rows) do
+      place[plan.cursor.bases[row]] = k
+    end
+    for k, target in ipairs(old) do
+      local at = place[target]
+      if at then
+        local gone = k > 1 or c.between
+        c.between = gone and at > 1 or nil
+        c.at_start = gone and at == 1 or false
+        c.cur = gone and at - 1 or at
+        c.pos = c.cur
+        return
+      end
+    end
+  end
+  c.cur, c.pos, c.at_end, c.between = #rows + 1, #rows, true, nil
+end
+
 -- pquery.c PortalRunSelect: count rows (ALL: all) one way, the rows into out when given;
 -- the number read.
 local function run(c, forward, count, out)
   local rows = c.rows
   local n = 0
+  if #rows == 0 and count > 0 then
+    c.cur = forward and 1 or 0 -- at both ends; the one it is at when rows come (refresh)
+  end
   if forward then
     if c.at_end or count <= 0 then
       return 0
@@ -362,6 +417,7 @@ end
 function M.fetch(session, s)
   local c = get(session, s.name)
   c.fetched = true
+  refresh(session, c)
   if s.move then
     fetch(c, s.dir, s.count, nil)
     return {}
@@ -398,6 +454,7 @@ end
 ---@return table compiled
 function M.current_of(cx, e)
   local c = get(cx.session, e.name)
+  refresh(cx.session, c)
   local sc = cx.scopes[1]
   local tname = sc and sc.def.name or "?"
   if c.held then
@@ -457,7 +514,7 @@ function M.write(session, s, go)
   end
   local row = c.rows[c.cur]
   local res = go()
-  if c.for_update and not c.no_scroll and res.changes > 0 then
+  if c.for_update and not c.no_scroll and not c.sensitive and res.changes > 0 then
     if s.kind == "delete" then
       leave(session, c)
     else
@@ -469,7 +526,7 @@ function M.write(session, s, go)
 end
 
 ---A row of a table was updated (executor update_row): a cursor on the old one is on the
----new one, until the change is undone.
+---new one, until the change is undone: then one on the new one is on the old one.
 ---@param session table
 ---@param old table
 ---@param new table
@@ -481,7 +538,7 @@ function M.moved(session, old, new)
   end
   m[old] = new
   session.journal:push(function()
-    m[old] = nil
+    m[old], m[new] = nil, old
   end)
 end
 
@@ -524,6 +581,7 @@ function M.rolled_back_to(session, i)
     return
   end
   for _, c in pairs(cs) do
+    c.seen = nil
     if c.rows and not c.held and c.savepoints >= i then
       close(c)
     end

@@ -48,3 +48,15 @@ FETCH RELATIVE 0 FROM names;
 -- id | name
 -- 3  | buy rye bread
 COMMIT;
+
+-- SENSITIVE: what is written while it is open is seen.
+START TRANSACTION;
+DECLARE live SENSITIVE CURSOR FOR SELECT name FROM tasks ORDER BY name;
+FETCH NEXT FROM live;
+-- name
+-- buy rye bread
+INSERT INTO tasks (name) VALUES ('call ben');
+FETCH NEXT FROM live;
+-- name
+-- call ana
+COMMIT;

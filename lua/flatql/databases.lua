@@ -1757,6 +1757,7 @@ end
 
 ---A store of a file changed: it is written at the commit.
 function Dbs:touch(st)
+  self.changes = (self.changes or 0) + 1 -- what a sensitive cursor checks (cursor.lua)
   st.writes = (st.writes or 0) + 1 -- what a join's cached hash checks (join.lua)
   if st.file then
     local d = st.owner or self

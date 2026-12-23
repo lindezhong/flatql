@@ -682,12 +682,7 @@ local M = {
   { "T216", "Ability to require true search condition before trigger is invoked", "yes" },
   { "T217", "TRIGGER privilege", "no", "no privileges" },
   { "T218", "Multiple triggers for the same event executed in the order created", "yes" },
-  {
-    "T231",
-    "Sensitive cursors",
-    "no",
-    "no SENSITIVE cursors: a cursor's rows are computed at DECLARE",
-  },
+  { "T231", "Sensitive cursors", "yes" },
   { "T241", "START TRANSACTION statement", "yes" },
   {
     "T251",

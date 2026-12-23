@@ -1,0 +1,271 @@
+# Sensitive cursors (the standard's T231): every change is seen through one
+onlyif flatql
+statement ok
+create table st (id integer primary key, a int)
+
+onlyif flatql
+statement ok
+insert into st values (1, 10), (2, 20), (3, 30), (4, 40)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c sensitive scroll cursor for select id, a from st where a > 0 order by a
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+insert into st values (5, 15), (6, 5)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+fetch absolute 3 from c
+
+onlyif flatql
+statement ok
+update st set a = 45 where id = 5
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+# a row that went is one the cursor is after no more: it is before the next
+onlyif flatql
+statement ok
+fetch absolute 3 from c
+
+onlyif flatql
+statement ok
+delete from st where id in (2, 3)
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement error
+delete from st where current of c
+----
+cursor "c" is not positioned on a row
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+delete from st
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+fetch all from c
+
+onlyif flatql
+statement ok
+insert into st values (9, 900)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+# a row the query's WHERE no longer takes
+onlyif flatql
+statement ok
+update st set a = -1 where current of c
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+update st set a = 1 where current of c
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement ok
+delete from st where id = 6
+
+onlyif flatql
+statement ok
+insert into st values (6, 5)
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+close c
+
+# with FOR UPDATE, and forward only
+onlyif flatql
+statement ok
+declare c sensitive no scroll cursor for select id from st order by id for update
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+delete from st where current of c
+
+onlyif flatql
+statement ok
+insert into st values (2, 2)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+delete from st where id = 4
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement error
+fetch prior from c
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement ok
+truncate st
+
+onlyif flatql
+statement error
+declare c sensitive cursor for select count(*) from st
+----
+SENSITIVE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement error
+declare c sensitive cursor for select * from st as x, st as y
+----
+SENSITIVE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement error
+declare c sensitive cursor for select 1
+----
+SENSITIVE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement error
+declare c sensitive insensitive cursor for select id from st
+----
+cannot specify both SENSITIVE and INSENSITIVE
+
+onlyif flatql
+statement ok
+declare c sensitive cursor with hold for select id from st
+
+onlyif flatql
+statement ok
+insert into st values (7, 7)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+insert into st values (8, 8)
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+statement ok
+fetch all from c
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement ok
+drop table st

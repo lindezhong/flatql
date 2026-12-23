@@ -147,7 +147,8 @@ CALL [db.]name ([[param =>] expr, ...])
 GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
   | param = ALL [STATEMENT | CONDITION [n]]                    -- in a procedure's body
 
-DECLARE name [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH HOLD | WITHOUT HOLD]
+DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
+  [WITH HOLD | WITHOUT HOLD]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
 OPEN name
 FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
@@ -2447,9 +2448,9 @@ CLOSE late;
 COMMIT;
 ```
 
-- **DECLARE** computes the rows then (an insensitive cursor: writes after it do not change
-  them; `SENSITIVE` is `UNSUPPORTED`) and opens it, as PostgreSQL's does. It is open until
-  `CLOSE` or the end of its transaction. Outside a transaction only a `WITH HOLD` cursor is
+- **DECLARE** computes the rows then (writes after it do not change them, unless the cursor is
+  `SENSITIVE`) and opens it, as PostgreSQL's does. It is open until `CLOSE` or the end of its
+  transaction. Outside a transaction only a `WITH HOLD` cursor is
   declared (`DECLARE CURSOR can only be used in transaction blocks`).
 - **OPEN** (the standard's, whose `DECLARE` opens nothing; PostgreSQL has it in PL/pgSQL only)
   computes the rows again, as they are then, with the parameters `DECLARE` had. It may follow
@@ -2482,6 +2483,11 @@ COMMIT;
 - **SCROLL ... FOR UPDATE** (the standard's F831 and F832; PostgreSQL refuses it) goes every way
   and shows what is written through it: a row updated has its new values when it is fetched
   again, in its old place; one deleted is gone, and the cursor is before the next row, on none.
+- **SENSITIVE** (the standard's T231; PostgreSQL has none) shows every change of its transaction,
+  its order included: when something was written since the last use, the query runs again. The
+  cursor stays on its table row, wherever that is now; when the row is gone, it is before the
+  next one left. The query reads one table, as for `WHERE CURRENT OF` (`SENSITIVE needs a query
+  of one table ...`, SQLSTATE `36001`). `WITH HOLD`, it shows no more changes after the `COMMIT`.
 - **In a procedure's body** a cursor is the `CALL`'s own: it ends with it, and hides one of
   that name around it, which the body sees otherwise. `FETCH ... INTO` puts the row's values
   into `OUT` and `INOUT` parameters (elsewhere there is nothing to put them into: an error);

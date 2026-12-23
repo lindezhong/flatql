@@ -136,6 +136,7 @@ local RULES = {
     { "^cursor .- already exists$", "42P03" },
     { "^cursor .- is not positioned on a row$", "24000" },
     { "^cursor .- is already open$", "24000" },
+    { "^SENSITIVE needs a query of one table", "36001" }, -- request rejected
     { "^cursor .- is not FOR UPDATE OF column ", "42000" },
     { "^DECLARE INSENSITIVE CURSOR ", "42P11" },
     { "^cursor ", "55000" },

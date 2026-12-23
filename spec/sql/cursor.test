@@ -246,7 +246,7 @@ onlyif flatql
 statement error
 declare y sensitive cursor for select 1
 ----
-SENSITIVE (a cursor's rows are computed at DECLARE) is not supported
+SENSITIVE needs a query of one table without grouping, DISTINCT, window functions or set operators
 
 onlyif flatql
 statement error
