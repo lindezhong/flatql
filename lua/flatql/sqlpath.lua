@@ -139,7 +139,7 @@ function M.bind(session, s)
   if not KEEPS[s.kind] or s.bound or not session.dbs then
     return s
   end
-  if session.path then
+  if session.path and s.sql then -- (none: a statement CASCADE makes, which has no calls)
     s = require("flatql.parser").parse(s.sql)[1] -- (its tokens' places in its own text)
   end
   s.bound = true

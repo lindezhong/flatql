@@ -337,3 +337,42 @@ statement error
 drop schema s
 ----
 cannot drop schema s because other objects depend on it
+
+# CASCADE with a path of the session: the statements it makes have no text of their own
+onlyif flatql
+statement ok
+create database cb
+
+onlyif flatql
+statement ok
+create function cb.cf (n integer) returns integer return n
+
+onlyif flatql
+statement ok
+set path 'cb, main'
+
+onlyif flatql
+statement ok
+create table cb.ct (x integer, y integer default (cf(1)))
+
+onlyif flatql
+statement ok
+drop function cb.cf cascade
+
+onlyif flatql
+statement ok
+insert into cb.ct (x) values (5)
+
+onlyif flatql
+query
+select * from cb.ct
+----
+5,NULL
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+statement ok
+drop schema cb cascade
