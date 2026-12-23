@@ -1159,7 +1159,7 @@ select data_type, udt_name from information_schema.parameters where specific_nam
 
 onlyif flatql
 query
-select object_name, object_type from information_schema.usage_privileges
+select object_name, object_type from information_schema.usage_privileges where object_schema <> 'flatql'
 ----
 'usd','USER-DEFINED TYPE'
 'len','USER-DEFINED TYPE'

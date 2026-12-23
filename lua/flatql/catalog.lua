@@ -190,6 +190,15 @@ M.SYSTEM = {
     { "sql", "TEXT" },
     { "validated", "BOOLEAN" },
   },
+  -- Collations made by CREATE COLLATION (collation.lua): source the built-in one or the
+  -- extension's whose order they have (of a collation made from another, that one's), pad
+  -- whether spaces at the end make no difference; NULL: as the source has it.
+  collations = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "source", "TEXT" },
+    { "pad", "BOOLEAN" },
+  },
   -- Distinct types (the standard's S011, CREATE TYPE; distinct.lua): the type whose values
   -- they have, as written; the names of the functions that convert to and from it, NULL when
   -- not given: the type's own name, and its source type's (9075-2 9.9).
@@ -276,6 +285,7 @@ M.SYSTEM_NAMES = {
   "routines",
   "assertions",
   "types",
+  "collations",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -405,6 +415,58 @@ local function matches(row, schema, lname)
   return row[1] == schema and lower(row[2]) == lname
 end
 
+local function collation_in(self, schema, lname)
+  for _, row in ipairs(self.rows.collations) do
+    if row[1] == schema and lower(tostring(row[2])) == lname then
+      return row
+    end
+  end
+  return nil
+end
+
+---The row of flatql.collations a name written in an object of schema is of: found as a type's
+---(domain_row); nil for another collation.
+---@param schema string
+---@param name string
+---@return table?
+function Catalog:collation_row(schema, name)
+  if not self.rows.collations[1] then
+    return nil
+  end
+  local lname = lower(name)
+  local at, bare = M.type_parts(lname)
+  return collation_in(self, schema, lname)
+    or schema == "temp" and collation_in(self, "main", lname)
+    or at and collation_in(self, at, bare)
+    or nil
+end
+
+---The order a collation's name means in an object of schema, as Realm:collation knows it; for one
+---of flatql.collations its row too.
+---@param schema string
+---@param name string
+---@return string
+---@return table?
+function Catalog:order(schema, name)
+  local row = self:collation_row(schema, name)
+  return row and M.order_of(row) or name, row
+end
+
+-- The collations whose order is that of the bytes.
+local BYTES = { binary = true, c = true, ucs_basic = true, rtrim = true }
+
+---@param row table of flatql.collations
+---@return string
+function M.order_of(row)
+  local source, pad = lower(tostring(row[3])), row[4]
+  if pad == true then
+    return BYTES[source] and "rtrim" or "pad:" .. source
+  elseif pad == false and source == "rtrim" then
+    return "binary"
+  end
+  return source
+end
+
 local function domain_in(self, schema, lname)
   for _, t in ipairs({ "domains", "types" }) do
     for _, row in ipairs(self.rows[t]) do
@@ -512,11 +574,14 @@ function Catalog:domain(schema, typename)
   info = {
     schema = row[1],
     name = row[2],
-    collation = row[4] ~= NULL and row[4] or nil,
     default = row[5] ~= NULL and row[5] or nil,
     notnull = false,
     checks = {},
   }
+  if row[4] ~= NULL and row[4] then
+    info.collation, info.coll_row = self:order(row[1], tostring(row[4]))
+    info.coll_name = tostring(row[4])
+  end
   local chain, seen = {}, {}
   local r = row ---@type table?
   while r and not seen[r] do
@@ -1476,7 +1541,7 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
-  local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
+  local names = { "domains", "domain_constraints", "routines", "assertions", "types", "collations" }
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end
@@ -1753,12 +1818,22 @@ function Catalog:def(schema, name)
         columns[cid].identity = row[16]
       end
       local col = columns[cid]
+      if col.collation then
+        -- collation: the order its name means; coll_name: the name, coll_row: a user's own
+        col.coll_name = tostring(col.collation)
+        col.collation, col.coll_row = self:order(schema, col.coll_name)
+      end
       local dom = self:domain(schema, col.type)
       if dom then
         -- A domain's column (domain.lua): its base type's values, its collation unless
         -- the column has one, its DEFAULT unless the column has one (planner.default_value).
         col.domain, col.affinity = dom, T.affinity(dom.base)
-        col.collation = col.collation or dom.collation
+        if not col.collation then
+          col.collation, col.coll_name, col.coll_row = dom.collation, dom.coll_name, dom.coll_row
+          if dom.coll_row and dom.schema ~= schema then
+            col.coll_name = dom.coll_row[1] .. "." .. dom.coll_row[2]
+          end
+        end
       end
       if not col.collation and T.padded(dom and dom.base or col.type) then
         col.collation = "type:char" -- compared without the spaces that pad it (realm.lua)
@@ -1790,6 +1865,8 @@ function Catalog:def(schema, name)
         entire = row[14] == true or nil,
         cols = {},
         colls = {},
+        coll_names = {}, -- as written
+        coll_rows = {},
         desc = {},
         exprs = {},
       }
@@ -1800,6 +1877,10 @@ function Catalog:def(schema, name)
       if matches(row, schema, lname) and row[3] == ix.name then
         local n = row[4] + 1
         ix.cols[n], ix.desc[n], ix.colls[n] = row[5] + 1, row[7] == true, row[8]
+        if type(row[8]) == "string" then
+          ix.coll_names[n] = row[8]
+          ix.colls[n], ix.coll_rows[n] = self:order(schema, row[8])
+        end
         if row[9] ~= NULL then
           ix.cols[n], ix.exprs[n] = false, tostring(row[9]) -- an expression
         elseif columns[ix.cols[n]] and columns[ix.cols[n]].collation == "type:char" then
@@ -1892,6 +1973,15 @@ local function options_sql(list)
   return "OPTIONS (" .. table.concat(out, ", ") .. ")"
 end
 
+-- A collation's name as COLLATE takes it: with its database's before it, perhaps.
+local function quote_collation(name)
+  local at, bare = M.type_parts(name)
+  if at and bare then
+    return quote_name(at) .. "." .. quote_name(bare)
+  end
+  return quote_name(name)
+end
+
 -- An index's columns as written: name [COLLATE c] [DESC], ... (COLLATE when not the
 -- column's).
 local function key_terms(def, ix)
@@ -1905,8 +1995,10 @@ local function key_terms(def, ix)
       t = quote_name(col.name)
       local coll = ix.colls[n]
       -- A data type's own ordering (type:semver) is the column's: not written.
-      if coll and lower(coll) ~= lower(col.collation or "binary") and not coll:find(":") then
-        t = t .. " COLLATE " .. ix.colls[n]
+      local own = ix.coll_rows and ix.coll_rows[n] -- (a user's own of the same order is another)
+      local other = coll and lower(coll) ~= lower(col.collation or "binary") or own ~= col.coll_row
+      if coll and other and not coll:find("^type:") then
+        t = t .. " COLLATE " .. quote_collation(ix.coll_names[n] or ix.colls[n])
       end
     end
     if ix.desc[n] then
@@ -2197,7 +2289,9 @@ function M.create_sql(def)
     local one = #ix.cols == 1
     local c = one and def.columns[ix.cols[1]]
     local coll = one and ix.colls[1]
-    local same_coll = c and lower(coll or "binary") == lower(c.collation or "binary")
+    local same_coll = c
+      and lower(coll or "binary") == lower(c.collation or "binary")
+      and (ix.coll_rows and ix.coll_rows[1]) == c.coll_row
     -- CREATE INDEX's indexes are statements of their own (index_sqls).
     local onconf = ix.on_conflict and (" ON CONFLICT " .. ix.on_conflict:upper()) or ""
     if ix.deferrable then
@@ -2258,7 +2352,7 @@ function M.create_sql(def)
       t[#t + 1] = "DEFAULT " .. c.default_sql
     end
     if c.collation and c.collation ~= "type:char" then
-      t[#t + 1] = "COLLATE " .. c.collation
+      t[#t + 1] = "COLLATE " .. quote_collation(c.coll_name or c.collation)
     end
     if c.generated then
       t[#t + 1] = "AS (" .. c.generated.sql .. ")" .. (c.generated.stored and " STORED" or "")

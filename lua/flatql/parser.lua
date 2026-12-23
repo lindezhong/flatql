@@ -99,6 +99,9 @@
 --   { kind = "create_type", schema?, name, type (its source), final?, to_distinct?,
 --     to_source? } (a distinct type: distinct.lua)
 --   { kind = "drop_type", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_collation", schema?, name, if_not_exists?, charset?, source ("c",
+--     "db.c"), pad? (PAD SPACE: true, NO PAD: false) }
+--   { kind = "drop_collation", if_exists, names ({ schema?, name }), cascade }
 --   { kind = "create_assertion", schema?, name, expr, check (its text), deferred?,
 --     deferrable? }
 --   { kind = "drop_assertion", schema?, name, cascade }
@@ -491,7 +494,10 @@ function M.parse(sql, file)
 
   -- [catalog.][schema.]name; then the name's token and the schema's (where ALTER TABLE ...
   -- RENAME finds them).
-  local function qualified()
+  -- one: in one text, "c" or "db.c", as a collation's is kept (catalog.lua type_parts).
+  ---@param one boolean?
+  ---@return any, any, any, any
+  local function qualified(one)
     local a, _, ta = name(true)
     if accept_op(".") then
       local b, _, tb = name(true)
@@ -499,9 +505,18 @@ function M.parse(sql, file)
         i = i + 1
         in_catalog(a, ta)
         local c, _, tc = name(true)
+        if one then
+          return b .. "." .. c, tb
+        end
         return b, c, tc, tb
       end
+      if one then
+        return a .. "." .. b, ta
+      end
       return a, b, tb, ta
+    end
+    if one then
+      return a, ta
     end
     return nil, a, ta, nil
   end
@@ -1580,7 +1595,8 @@ function M.parse(sql, file)
             break
           end
           i = i + 1
-          left = { kind = "collate", expr = left, collation = (name(true)) }
+          left = { kind = "collate", expr = left }
+          left.collation, left.ctok = qualified(true)
         elseif PREC.EQ < min then
           break
         elseif kw == "IS" then
@@ -3091,7 +3107,7 @@ function M.parse(sql, file)
     repeat
       local c = { name = (name(true)) }
       if accept_kw("COLLATE") then
-        c.collate = name(true)
+        c.collate = (qualified(true))
       end
       if accept_kw("ASC") then
         c.desc = false
@@ -3437,7 +3453,7 @@ function M.parse(sql, file)
         end
         c.default, c.default_sql = default_value()
       elseif accept_kw("COLLATE") then
-        c.collate = name(true)
+        c.collate = (qualified(true))
       elseif is_kw("CHECK") then
         check_constraint(s, ccname)
         s.checks[#s.checks].column = c -- dropped with it (ALTER TABLE ... DROP COLUMN)
@@ -3694,7 +3710,7 @@ function M.parse(sql, file)
           syntax()
         end
         if accept_kw("COLLATE") then
-          s.collate = name(true)
+          s.collate = (qualified(true))
         end
         if accept_kw("USING") then
           local from = peek()
@@ -5852,7 +5868,7 @@ function M.parse(sql, file)
             if s.collate then
               fail_at(at, "ERROR", "multiple COLLATE clauses not allowed")
             end
-            s.collate = name(true)
+            s.collate = (qualified(true))
           elseif
             is_kw("DEFERRABLE")
             or is_kw("INITIALLY")
@@ -6012,6 +6028,37 @@ function M.parse(sql, file)
       return s
     end
 
+    -- [IF NOT EXISTS] [db.]c [FOR charset] FROM [db.]source [NO PAD | PAD SPACE] (9075-2 11.43),
+    -- after CREATE COLLATION; FOR may be left out, as PostgreSQL does.
+    local function parse_collation()
+      local s = { kind = "create_collation" }
+      if is_word("IF") then
+        nonstd("CREATE COLLATION IF NOT EXISTS")
+        i = i + 1
+        expect_kw("NOT")
+        expect_kw("EXISTS")
+        s.if_not_exists = true
+      end
+      s.schema, s.name = qualified()
+      if accept_kw("FOR") then
+        s.charset = (name(true))
+      elseif is_op("(") then
+        unsupported(peek(), "CREATE COLLATION with options")
+      else
+        nonstd("CREATE COLLATION without FOR")
+      end
+      expect_kw("FROM")
+      s.source = (qualified(true))
+      if is_word("NO") and is_word("PAD", 1) then
+        i = i + 2
+        s.pad = false
+      elseif is_word("PAD") and is_word("SPACE", 1) then
+        i = i + 2
+        s.pad = true
+      end
+      return s
+    end
+
     local function parse_create_med(start, temp)
       -- after CREATE [TEMP]
       if accept_word("SEQUENCE") then
@@ -6023,6 +6070,8 @@ function M.parse(sql, file)
         return parse_domain("create")
       elseif not temp and accept_word("TYPE") then
         return parse_type()
+      elseif not temp and accept_word("COLLATION") then
+        return parse_collation()
       elseif not temp and accept_word("ASSERTION") then
         return parse_assertion("create")
       elseif temp then
@@ -6169,6 +6218,11 @@ function M.parse(sql, file)
         -- DROP TYPE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT]
         local s = parse_domain("drop")
         s.kind = "drop_type"
+        return s
+      elseif accept_word("COLLATION") then
+        -- DROP COLLATION [IF EXISTS] [db.]c, ... [CASCADE | RESTRICT] (11.44)
+        local s = parse_domain("drop")
+        s.kind = "drop_collation"
         return s
       elseif accept_word("ASSERTION") then
         return parse_assertion("drop")
@@ -6779,12 +6833,13 @@ function M.parse(sql, file)
             and ek ~= "create_trigger"
             and ek ~= "create_routine"
             and ek ~= "create_type"
+            and ek ~= "create_collation"
           then
             fail_at(
               u,
               "SYNTAX",
               "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
-                .. "PROCEDURE, TYPE"
+                .. "PROCEDURE, TYPE, COLLATION"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -7779,12 +7834,23 @@ MED_DUMP.drop_domain = function(s)
   for n, t in ipairs(s.names) do
     names[n] = q(t.schema, t.name)
   end
-  return med_head(s.kind == "drop_type" and "drop-type" or "drop-domain", s, "if_exists")
+  return med_head((s.kind:gsub("_", "-")), s, "if_exists")
     .. " "
     .. table.concat(names, " ")
     .. (s.cascade and " cascade" or "")
 end
 MED_DUMP.drop_type = MED_DUMP.drop_domain
+MED_DUMP.drop_collation = MED_DUMP.drop_domain
+MED_DUMP.create_collation = function(s)
+  local pad = s.pad ~= nil and (s.pad and " pad-space" or " no-pad") or ""
+  return med_head("create-collation", s, "if_not_exists")
+    .. (" %s%s from=%s%s"):format(
+      q(s.schema, s.name),
+      s.charset and " for=" .. s.charset or "",
+      s.source,
+      pad
+    )
+end
 MED_DUMP.create_assertion = function(s)
   return ("(create-assertion %s %s [%s]%s"):format(
     q(s.schema, s.name),

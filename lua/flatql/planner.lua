@@ -388,9 +388,7 @@ local function colref(scope, cid, cx, env)
     f = f,
     aff = AFFINITY[col.affinity],
     -- A data type that orders its values does so over the column's collation (16.10).
-    coll = xt and xt.coll or col.undetermined or (col.collation and scope.realm:collation(
-      col.collation
-    )) or nil,
+    coll = xt and xt.coll or col.undetermined or collations.of_column(scope.realm, col),
     xtype = xt,
     cid = cid,
     src = scope.index,
@@ -550,9 +548,7 @@ local function trigger_column(e, tg, cx)
       return v
     end,
     aff = AFFINITY[col.affinity],
-    coll = xt and xt.coll or col.undetermined or (col.collation and cx.realm:collation(
-      col.collation
-    )) or nil,
+    coll = xt and xt.coll or col.undetermined or collations.of_column(cx.realm, col),
     xtype = xt,
     name = col.name,
     type = col.type,
@@ -2146,7 +2142,7 @@ local function call(e, cx)
     if x.xtype or t and T.affinity(t) ~= "TEXT" then
       E.raise("ERROR", "collations are not supported by type %s", x.xtype or overload.name(t))
     end
-    return const(collations.name(x))
+    return const(collations.name(session, x))
   end
   if not e.std and session and session.dbs then
     local converted = distinct.any(session) and distinct.convert(e, cx, compile)
@@ -2419,7 +2415,7 @@ function returning(name, cx, home)
         return v
       end,
       aff = base.aff,
-      coll = dom.collation and cx.realm:collation(dom.collation) or base.coll,
+      coll = collations.of_column(cx.realm, dom) or base.coll,
       xtype = base.xtype,
     }
   end
@@ -3025,7 +3021,7 @@ local function compile_node(e, cx)
           return v
         end,
         aff = inner.aff,
-        coll = dom.collation and cx.realm:collation(dom.collation) or inner.coll,
+        coll = collations.of_column(cx.realm, dom) or inner.coll,
         xtype = inner.xtype,
         distinct = dom.key and dom or nil,
       }
@@ -3369,7 +3365,7 @@ local function compile_node(e, cx)
     return {
       f = x.f,
       aff = x.aff,
-      coll = cx.realm:collation(e.collation),
+      coll = collations.resolve(cx.session, e.collation, e.home or cx.home),
       explicit = true,
       const = x.const,
       value = x.value,
@@ -4932,6 +4928,7 @@ local function subquery_def(plan, alias, k, names, quals)
       type = m.type,
       affinity = AFF_NAME[m.aff],
       collation = m.coll and not m.coll.conflict and m.coll.name or nil,
+      coll_row = m.coll and m.coll.row, -- a user's own (collation.lua)
       undetermined = m.coll and m.coll.conflict and m.coll or nil, -- (collation.lua)
       qual = quals and quals[i] or nil, -- false: a USING column of them, no table
       meta = m,
@@ -5013,6 +5010,7 @@ local function column_meta(x)
     column = x.column,
     type = x.type,
     explicit = x.explicit,
+    own_coll = x.own_coll,
     cid = x.cid,
     src = x.src,
     distinct = x.distinct,
@@ -5026,7 +5024,7 @@ local function fix_schema(node, db, seen, ctes)
   local kind = node.kind
   if kind == "insert" or kind == "update" or kind == "delete" or kind == "merge" then
     node.schema = node.schema or db -- a trigger's statement's table
-  elseif kind == "call" or kind == "cast" then
+  elseif kind == "call" or kind == "cast" or kind == "collate" then
     node.home = node.home or db -- a routine or a domain of its database's (routine.lua find)
   end
   seen = seen or {}
@@ -6573,7 +6571,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       local x = cols[t.col].x
       local coll = x.coll
       if e.kind == "collate" then
-        coll = rlm:collation(e.collation)
+        coll = collations.resolve(session, e.collation, e.home)
       end
       t.cmp = cmpfn(coll)
       by = { x = x, ast = cols[t.col].ast, coll = coll }
@@ -7330,7 +7328,6 @@ local function compound(session, s, param, outer, rec)
       return plan_select(session, corresponding(session, s, param, outer), param, outer)
     end
   end
-  local rlm = session.realm
   local cores, ops, selects = {}, {}, { s }
   for k, c in ipairs(s.compound or {}) do
     selects[k + 1] = c.select
@@ -7518,7 +7515,7 @@ local function compound(session, s, param, outer, rec)
     groupable_columns(session, { meta[col] }, 1, "ORDER BY")
     local coll = meta[col].coll
     if e.kind == "collate" then
-      coll = rlm:collation(e.collation)
+      coll = collations.resolve(session, e.collation, e.home)
     end
     local desc = o.desc == true
     local nulls_first = not desc

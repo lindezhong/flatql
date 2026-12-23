@@ -1,0 +1,556 @@
+# CREATE COLLATION and DROP COLLATION (the standard's F690; 9075-2 11.43, 11.44): an existing order,
+# with or without the spaces at the end. Dropped, the columns that have it are of the default
+# collation again; what else names it refuses, or goes with CASCADE.
+
+onlyif flatql
+statement ok
+create collation ci for sql_text from nocase
+
+onlyif flatql
+statement ok
+create collation cip for utf8 from ci pad space
+
+onlyif flatql
+statement ok
+create collation raw from rtrim no pad
+
+onlyif flatql
+statement ok
+create collation padded from ucs_basic pad space
+
+onlyif flatql
+statement ok
+create collation if not exists ci from rtrim
+
+onlyif flatql
+statement error
+create collation ci from nocase
+----
+collation "ci" already exists
+
+onlyif flatql
+statement error
+create collation nocase from binary
+----
+collation "nocase" already exists
+
+onlyif flatql
+statement error
+create collation x from nope
+----
+no such collation sequence: nope
+
+onlyif flatql
+statement error
+create collation x for latin1 from nocase
+----
+invalid character set name: "latin1"
+
+onlyif flatql
+statement error
+create collation x (locale = 'en')
+----
+CREATE COLLATION with options is not supported
+
+onlyif flatql
+statement error
+create collation x from "type:char"
+----
+no such collation sequence: type:char
+
+onlyif flatql
+statement error
+create collation nodb.x from nocase
+----
+unknown database nodb
+
+onlyif flatql
+query
+select * from flatql.collations
+----
+'main','ci','nocase',NULL
+'main','cip','nocase',true
+'main','raw','rtrim',false
+'main','padded','ucs_basic',true
+
+onlyif flatql
+statement ok
+create table t (a text collate ci unique, b text collate cip, c text collate main.raw, d text collate padded)
+
+onlyif flatql
+statement ok
+insert into t values ('A', 'b  ', 'x ', 'p '), ('b', 'B', 'x', 'P')
+
+onlyif flatql
+statement error
+insert into t (a) values ('a')
+----
+UNIQUE constraint failed: t.a
+
+onlyif flatql
+query
+select a, a = 'a', b = 'B', c = 'x', d = 'p' from t order by a desc
+----
+'b',0,1,1,0
+'A',1,1,0,1
+
+onlyif flatql
+query
+select b, count(*) from t group by b
+----
+'b  ',2
+
+onlyif flatql
+query
+select collation for (a), collation for (b), collation for (a collate nocase) from t limit 1
+----
+'main.ci','main.cip','nocase'
+
+onlyif flatql
+statement error
+select a = b from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement error
+select a collate ci = b collate cip from t
+----
+collation mismatch between explicit collations "ci" and "cip"
+
+onlyif flatql
+query
+select a collate ci = b collate nocase from t
+----
+0
+1
+
+onlyif flatql
+statement ok
+create index i on t (b)
+
+onlyif flatql
+statement ok
+insert into t (a) values ('A') on conflict (a collate ci) do nothing
+
+onlyif flatql
+statement ok
+create table t2 as select a, b, a || '' as c from t
+
+onlyif flatql
+statement ok
+create table t3 (like t)
+
+onlyif flatql
+statement ok
+create temp table t4 (a text collate cip unique)
+
+onlyif flatql
+statement error
+insert into t4 values ('a'), ('A ')
+----
+UNIQUE constraint failed: t4.a
+
+onlyif flatql
+query
+select table_name, column_name, collation_schema, collation_name from information_schema.columns where table_name in ('t', 't2', 't3') order by 1, 2
+----
+'t','a','main','ci'
+'t','b','main','cip'
+'t','c','main','raw'
+'t','d','main','padded'
+'t2','a','main','ci'
+'t2','b','main','cip'
+'t2','c',NULL,NULL
+'t3','a','main','ci'
+'t3','b','main','cip'
+'t3','c','main','raw'
+'t3','d','main','padded'
+
+onlyif flatql
+query
+select collation_schema, collation_name, pad_attribute from information_schema.collations order by 1, 2
+----
+'flatql','C','NO PAD'
+'flatql','binary','NO PAD'
+'flatql','nocase','NO PAD'
+'flatql','rtrim','PAD SPACE'
+'flatql','ucs_basic','NO PAD'
+'main','ci','NO PAD'
+'main','cip','PAD SPACE'
+'main','padded','PAD SPACE'
+'main','raw','NO PAD'
+
+onlyif flatql
+query
+select character_set_name, character_repertoire, default_collate_name from information_schema.character_sets
+----
+'UTF8','UCS','binary'
+
+onlyif flatql
+query
+select count(*) from information_schema.collation_character_set_applicability
+----
+9
+
+onlyif flatql
+statement ok
+create domain d as text collate ci check (value <> 'NO' collate ci)
+
+onlyif flatql
+statement ok
+create table u (x d)
+
+onlyif flatql
+statement ok
+create unique index ux on u (x)
+
+onlyif flatql
+statement ok
+insert into u values ('a')
+
+onlyif flatql
+statement error
+insert into u values ('A')
+----
+UNIQUE constraint failed: u.x
+
+onlyif flatql
+statement ok
+create view v as select b collate cip as x from t
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t begin select 'a' collate cip; end
+
+onlyif flatql
+statement ok
+create function f(x text) returns integer return x collate cip = 'A'
+
+onlyif flatql
+query
+select f('a '), f('b')
+----
+1,0
+
+onlyif flatql
+statement ok
+create table g (a text, k integer generated always as (a = 'X' collate cip) stored, check (a <> 'y' collate cip))
+
+onlyif flatql
+statement ok
+create assertion s check (not exists (select 1 from t where a = 'no' collate cip))
+
+onlyif flatql
+statement ok
+create index ie on t (lower(a) collate cip) where b collate cip = 'q'
+
+onlyif flatql
+statement error
+drop collation cip
+----
+cannot drop collation cip because other objects depend on it
+
+onlyif flatql
+statement ok
+drop collation cip cascade
+
+onlyif flatql
+statement error
+select * from v
+----
+no such table: v
+
+onlyif flatql
+statement error
+select f('a')
+----
+no such function: f
+
+onlyif flatql
+statement ok
+insert into g (a) values ('Y')
+
+onlyif flatql
+query
+select column_name from information_schema.columns where table_name = 'g'
+----
+'a'
+
+onlyif flatql
+query
+select b, b = 'B' from t
+----
+'b  ',0
+'B',1
+
+onlyif flatql
+query
+select collation for (b) from t limit 1
+----
+'binary'
+
+onlyif flatql
+statement error
+drop collation nocase
+----
+cannot drop collation nocase because it is built in
+
+onlyif flatql
+statement error
+drop collation nope
+----
+collation "nope" does not exist
+
+onlyif flatql
+statement ok
+drop collation if exists nope
+
+onlyif flatql
+statement error
+drop collation ci
+----
+cannot drop collation ci because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain d drop constraint d_check
+
+onlyif flatql
+statement ok
+drop collation ci
+
+onlyif flatql
+statement ok
+insert into t (a) values ('a')
+
+onlyif flatql
+statement ok
+insert into u values ('A')
+
+onlyif flatql
+query
+select x, collation for (x) from u
+----
+'a','binary'
+'A','binary'
+
+onlyif flatql
+statement ok
+set collation 'main.raw'
+
+onlyif flatql
+query
+select 'a ' = 'a'
+----
+0
+
+onlyif flatql
+statement ok
+drop collation raw, padded
+
+onlyif flatql
+statement error
+select 'a' = 'a ' collate raw
+----
+no such collation sequence: raw
+
+onlyif flatql
+query
+select * from flatql.collations
+----
+
+onlyif flatql
+statement ok
+create schema s2
+
+onlyif flatql
+statement ok
+create collation s2.low from nocase
+
+onlyif flatql
+statement ok
+create table s2.t (a text collate low, check (a <> 'z' collate low))
+
+onlyif flatql
+statement error
+insert into s2.t values ('Z')
+----
+CHECK constraint failed: a <> 'z' collate low
+
+onlyif flatql
+statement ok
+insert into s2.t values ('q')
+
+onlyif flatql
+statement error
+create table w (a text collate low)
+----
+no such collation sequence: low
+
+onlyif flatql
+statement ok
+create table w (a text collate s2.low unique)
+
+onlyif flatql
+statement ok
+insert into w values ('q')
+
+onlyif flatql
+statement error
+insert into w values ('Q')
+----
+UNIQUE constraint failed: w.a
+
+onlyif flatql
+statement ok
+create view s2.v as select a from t where a = 'Q' collate low
+
+onlyif flatql
+query
+select * from s2.v
+----
+'q'
+
+onlyif flatql
+statement ok
+set path 's2, main'
+
+onlyif flatql
+statement ok
+create view main.pv as select 'a' collate low = 'A' as x
+
+onlyif flatql
+statement ok
+create table main.pt (a text collate low)
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+query
+select x from pv
+----
+1
+
+onlyif flatql
+query
+select collation for (a) from (select a from pt union all select 'x')
+----
+'s2.low'
+
+onlyif flatql
+statement error
+drop schema s2
+----
+cannot drop schema s2 because other objects depend on it
+
+onlyif flatql
+statement ok
+drop schema s2 cascade
+
+onlyif flatql
+statement ok
+insert into w values ('Q')
+
+onlyif flatql
+query
+select count(*) from flatql.collations
+----
+0
+
+onlyif flatql
+statement ok
+create collation "x y" from nocase
+
+onlyif flatql
+statement ok
+create table xy (a text collate "x y")
+
+onlyif flatql
+statement ok
+insert into xy values ('a')
+
+onlyif flatql
+query
+select collation for (a) from xy
+----
+'main."x y"'
+
+onlyif flatql
+statement ok
+set collation 'main."x y"'
+
+onlyif flatql
+query
+select 'a' = 'A'
+----
+1
+
+onlyif flatql
+statement ok
+set no collation
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+drop collation "x y"
+
+onlyif flatql
+query
+select a = 'A' from xy
+----
+0
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select a = 'A' from xy
+----
+1
+
+onlyif flatql
+statement ok
+alter table xy alter column a type text collate nocase
+
+onlyif flatql
+statement ok
+drop collation "x y"
+
+onlyif flatql
+query
+select a = 'A' from xy
+----
+1
+
+# A column's COLLATE and an index's as written, of the same order or not
+onlyif flatql
+statement ok
+create schema s3
+
+onlyif flatql
+statement ok
+create collation one from nocase
+
+onlyif flatql
+statement ok
+create collation s3.two from one pad space
+
+onlyif flatql
+statement ok
+create domain s3.dt as text collate two
+
+onlyif flatql
+statement ok
+create table sh (a text collate one, b text collate s3.two, c text collate nocase, d s3.dt, unique (c collate one))
+
+onlyif flatql
+statement ok
+create index sh1 on sh (c collate one, a, b collate nocase, c collate s3.two)

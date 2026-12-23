@@ -680,3 +680,35 @@ The same goes for `IN`, `BETWEEN`, `CASE x WHEN`, `USING`, `max(a, b)`, `nullif(
 columns of `UNION`. A column that declares `COLLATE BINARY` declares one; a column of a subquery or
 a view, and a `CAST`, have their column's. Another expression (`a || 'x'`) has none but that of a
 `COLLATE` in it.
+
+### Your own collations
+
+`CREATE COLLATION` makes one of a database, from another: its order, with the spaces at the end
+ignored (`PAD SPACE`), or not (`NO PAD`); without either, as the other has it. It is the
+standard's: `FOR utf8` or `FOR sql_text` names the character set, of which there is one, and may
+be left out, as in PostgreSQL. An order of another kind comes from an
+[extension](extensions.md#collations).
+
+```sql
+CREATE COLLATION label FROM nocase PAD SPACE;
+CREATE TABLE parts (code TEXT COLLATE label UNIQUE);
+INSERT INTO parts VALUES ('Bolt');
+INSERT INTO parts VALUES ('BOLT ');
+-- error: UNIQUE constraint failed: parts.code
+SELECT code, COLLATION FOR (code) FROM parts WHERE code = 'bolt  ';  -- Bolt | main.label
+```
+
+- Its name is looked for as a [distinct type](sql.md#distinct-types)'s is: in the database of the
+  object that names it, or along the [SQL path](sql.md#sql-paths) when one is set; `db.name` says
+  which. A column may have one of any database of its directory, not of an attached one. A
+  built-in name cannot be taken.
+- It keeps the order itself: the collation it is made from may be dropped.
+- `DROP COLLATION` gives the columns, domains and indexes that have it the default one again,
+  `BINARY`, as the standard says; no `UNIQUE` can fail by that, since `BINARY` takes no two
+  different texts for equal. A view, a trigger, a routine or an expression (`CHECK`, a generated
+  column, an index's) that names it refuses the drop, and goes with it under `CASCADE`. `DROP
+  SCHEMA` does the same for those of its database. (PostgreSQL refuses for a column too, and its
+  `CASCADE` drops the column.)
+- `CREATE TABLE ... AS` and `LIKE` give the new columns the collations of the old.
+- They are kept in [`flatql.collations`](metadata.md#stored-flatql);
+  `INFORMATION_SCHEMA.COLLATIONS` shows them with the built-in ones.

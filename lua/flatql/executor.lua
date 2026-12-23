@@ -11,6 +11,7 @@ local T = require("flatql.types")
 local planner = require("flatql.planner")
 local databases = require("flatql.databases")
 local assertion = require("flatql.assertion")
+local collation = require("flatql.collation")
 local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
 local index = require("flatql.index")
@@ -860,7 +861,7 @@ local function plan_upsert(session, s, def, schema, st, param)
       for i, t in ipairs(c.target) do
         local e, coll = t.expr, nil
         if e.kind == "collate" then
-          e, coll = e.expr, e.collation
+          e, coll = e.expr, collation.resolve(session, e.collation, e.home).name
         end
         local x = planner.compile(e, tcx)
         terms[i] = { cid = x.column and x.cid or nil, coll = coll and coll:lower(), expr = e }
@@ -2546,8 +2547,13 @@ local function as_select(session, s, param)
       local t = overload.of_column(session, m)
       ty = distinct.declared(session, t, s.temp and "temp" or s.schema or session.dbs.current) or ty
     end
-    s.columns[i] =
-      { name = nm, type = ty and ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
+    s.columns[i] = {
+      name = nm,
+      type = ty and ty ~= "ANY" and ty or nil,
+      notnull = false,
+      autoincrement = false,
+      collate = collation.kept(session, m, s.temp and "temp" or s.schema or session.dbs.current),
+    }
   end
   if mv then
     -- A materialized view's text names its columns (as its query made them, or given).
@@ -2627,7 +2633,8 @@ local function like_columns(session, s)
         and c.collation ~= "type:char"
         and not (c.domain and c.collation == c.domain.collation)
       then
-        n.collate = c.collation
+        n.collate =
+          collation.declared(session, c, s.temp and "temp" or s.schema or session.dbs.current)
       end
       if inc.defaults and c.default_sql and not c.identity then
         n.default_sql = c.default_sql
@@ -2839,7 +2846,7 @@ local function run_create_table(session, s, param)
   for _, c in ipairs(s.columns) do
     require("flatql.domain").declared(session, c.type, schema)
     if c.collate then
-      session.realm:collation(c.collate)
+      c.collate = collation.check(session, c.collate, schema)
     end
     if c.default then
       local cx = planner.context(session, nil, function()
@@ -2852,14 +2859,14 @@ local function run_create_table(session, s, param)
   for _, u in ipairs(s.primary_key and { s.primary_key } or {}) do
     for _, k in ipairs(u.columns) do
       if k.collate then
-        session.realm:collation(k.collate)
+        k.collate = collation.check(session, k.collate, schema)
       end
     end
   end
   for _, u in ipairs(s.unique) do
     for _, k in ipairs(u.columns) do
       if k.collate then
-        session.realm:collation(k.collate)
+        k.collate = collation.check(session, k.collate, schema)
       end
     end
   end
@@ -3500,13 +3507,13 @@ function run_create_index(session, s)
       end
       local col = def.columns[cid]
       local typed = col.xtype and col.xtype.coll and col.xtype.coll.name -- design 16.10
-      local coll = t.collate or typed or T.own_collation(col)
-      session.realm:collation(coll) -- no such collation sequence
+      local coll = t.collate or typed or collation.own(session, col, schema)
+      coll = collation.check(session, coll, schema) -- no such collation sequence
       terms[n] = { cid = cid - 1, name = col.name, desc = t.desc == true, coll = coll }
     else
       planner.index_expr(session, def, e, "expr") -- for its errors
       local coll = t.collate or "BINARY"
-      session.realm:collation(coll)
+      coll = collation.check(session, coll, schema)
       -- Its text with its COLLATE, as written (index_xinfo: cid -2, no name).
       terms[n] = { cid = -2, desc = t.desc == true, coll = coll, expr = t.sql }
     end
@@ -3531,9 +3538,12 @@ function run_create_index(session, s)
       },
     },
   }
+  local function order(name)
+    return (d.catalog:order(sc, name))
+  end
   for n, t in ipairs(terms) do
     local pix = probe.indexes[1]
-    pix.cols[n], pix.colls[n], pix.desc[n] = t.cid >= 0 and t.cid + 1, t.coll, t.desc
+    pix.cols[n], pix.colls[n], pix.desc[n] = t.cid >= 0 and t.cid + 1, order(t.coll), t.desc
     pix.exprs[n] = t.expr
   end
   local built = index.build(session.realm, probe, nil, function(text, what)
@@ -3605,7 +3615,8 @@ function run_reindex(session, s)
     return 0
   end
   local dbs = session.dbs
-  if not s.schema and pcall(session.realm.collation, session.realm, s.name) then
+  local named = s.schema and s.schema .. "." .. s.name or s.name
+  if pcall(collation.resolve, session, named) then
     return 0
   end
   for _, schema in ipairs(index_schemas(session, s.schema)) do
@@ -4125,7 +4136,6 @@ end
 -- SET COLLATION (19.10): collation.lua.
 local SESSION_NAMES =
   { catalog = "catalog", schema = "schema", names = "character set", collation = "collation" }
-local CHARSETS = { UTF8 = true, SQL_TEXT = true }
 local function run_set_session(session, s, param)
   if s.what == "time zone" then
     -- (9075-2 19.4): LOCAL, no value: the zone it began with, UTC
@@ -4139,12 +4149,10 @@ local function run_set_session(session, s, param)
     return { changes = 0 }
   end
   for _, name in ipairs(s.charsets or {}) do
-    if not CHARSETS[name:upper()] then
-      E.raise("ERROR", 'invalid character set name: "%s"', name)
-    end
+    collation.charset(name)
   end
   if s.what == "collation" and not s.value then
-    require("flatql.collation").set(session, nil) -- SET NO COLLATION
+    collation.set(session, nil) -- SET NO COLLATION
     return { changes = 0 }
   end
   local v = planner.value(s.value, planner.context(session, nil, param))
@@ -4165,9 +4173,9 @@ local function run_set_session(session, s, param)
   elseif s.what == "catalog" and text:gsub('^"(.*)"$', "%1"):lower() ~= "flatql" then
     E.raise("ERROR", 'invalid catalog name: "%s"', text)
   elseif s.what == "collation" then
-    require("flatql.collation").set(session, text)
-  elseif s.what == "names" and not CHARSETS[text:upper()] then
-    E.raise("ERROR", 'invalid character set name: "%s"', text)
+    collation.set(session, text)
+  elseif s.what == "names" then
+    collation.charset(text)
   end
   return { changes = 0 }
 end
@@ -4826,6 +4834,8 @@ local WRITES = {
   drop_domain = true,
   create_type = true,
   drop_type = true,
+  create_collation = true,
+  drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
   create_matview = true,
@@ -5104,6 +5114,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(assertion[k:match("^(%a+)_")](session, s))
   elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
     return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
+  elseif k == "create_collation" then
+    return result(collation.create(session, s))
+  elseif k == "drop_collation" then
+    return result(collation.drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
   elseif k == "create_type" then
     return result(distinct.create(session, s))
   elseif k == "drop_type" then
@@ -5421,7 +5437,7 @@ function M.run(session, s, param, cache)
   local before = T.east
   T.east = session.east or 0
   if session.collation or s.session_coll then
-    require("flatql.collation").mark(session, s)
+    collation.mark(session, s)
   end
   local ok, res = pcall(run_statement, session, s, param, cache)
   if ok and (T.east ~= 0 or before ~= 0) then

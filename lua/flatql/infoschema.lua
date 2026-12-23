@@ -10,6 +10,7 @@ local M = {}
 
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local collations = require("flatql.collation")
 local meta = require("flatql.meta")
 local sqlpath = require("flatql.sqlpath")
 
@@ -58,6 +59,12 @@ local VIEWS = {
     constraint_catalog constraint_schema constraint_name]],
   assertions = [[constraint_catalog constraint_schema constraint_name is_deferrable
     initially_deferred]],
+  character_sets = [[character_set_catalog character_set_schema character_set_name
+    character_repertoire form_of_use default_collate_catalog default_collate_schema
+    default_collate_name]],
+  collations = "collation_catalog collation_schema collation_name pad_attribute",
+  collation_character_set_applicability = [[collation_catalog collation_schema collation_name
+    character_set_catalog character_set_schema character_set_name]],
   domains = [[domain_catalog domain_schema domain_name data_type #character_maximum_length
     #character_octet_length character_set_catalog character_set_schema character_set_name
     collation_catalog collation_schema collation_name #numeric_precision
@@ -541,8 +548,13 @@ local function domain_of(rel, declared)
   return dom, dom.schema == rel.inner and rel.schema or dom.schema
 end
 
-local function put_collation(r, coll)
-  if type(coll) == "string" and coll:upper() ~= "BINARY" and coll ~= "type:char" then
+-- of: { coll_name (as written), coll_row (a user's own) }, a column or a domain (catalog.lua).
+local function put_collation(cx, r, of)
+  local coll, row = of.coll_name or of.collation, of.coll_row
+  if row then
+    r.collation_catalog = OWNER
+    r.collation_schema, r.collation_name = collations.home(cx.session, row), row[2]
+  elseif type(coll) == "string" and coll:upper() ~= "BINARY" and not coll:find("^type:") then
     r.collation_catalog, r.collation_schema, r.collation_name = OWNER, "flatql", coll
   end
 end
@@ -676,7 +688,7 @@ function ROWS.columns(cx, emit)
       end
       put_type(r, declared)
       r.is_nullable = yes(not (c.notnull or dom and dom.notnull or never_null(rel, i)))
-      put_collation(r, c.collation)
+      put_collation(cx, r, c)
       put_identity(r, rel, c)
       emit(r)
     end
@@ -903,6 +915,56 @@ function ROWS.constraint_column_usage(cx, emit)
   end)
 end
 
+-- One character set, Unicode's (SET NAMES); the built-in collations and the extensions' are in
+-- the schema flatql, as the columns of them say.
+function ROWS.character_sets(_, emit)
+  emit({
+    character_set_catalog = OWNER,
+    character_set_schema = "flatql",
+    character_set_name = "UTF8",
+    character_repertoire = "UCS",
+    form_of_use = "UTF8",
+    default_collate_catalog = OWNER,
+    default_collate_schema = "flatql",
+    default_collate_name = "binary",
+  })
+end
+
+-- fn(schema, name, whether of PAD SPACE)
+local function each_collation(cx, fn)
+  local realm = cx.dbs.realm
+  for _, name in ipairs(realm:names("collations")) do
+    fn("flatql", realm:collation(name).name, name == "rtrim")
+  end
+  each_row(cx, "collations", function(schema, row)
+    fn(schema, row[2], collations.pads(row))
+  end)
+end
+
+function ROWS.collations(cx, emit)
+  each_collation(cx, function(schema, name, pad)
+    emit({
+      collation_catalog = OWNER,
+      collation_schema = schema,
+      collation_name = name,
+      pad_attribute = pad and "PAD SPACE" or "NO PAD",
+    })
+  end)
+end
+
+function ROWS.collation_character_set_applicability(cx, emit)
+  each_collation(cx, function(schema, name)
+    emit({
+      collation_catalog = OWNER,
+      collation_schema = schema,
+      collation_name = name,
+      character_set_catalog = OWNER,
+      character_set_schema = "flatql",
+      character_set_name = "UTF8",
+    })
+  end)
+end
+
 function ROWS.domains(cx, emit)
   each_row(cx, "domains", function(schema, row, s)
     local dom = s.unit.catalog:domain(s.inner, row[2])
@@ -914,7 +976,7 @@ function ROWS.domains(cx, emit)
       dtd_identifier = "1",
     }
     put_type(r, dom.base)
-    put_collation(r, row[4])
+    put_collation(cx, r, dom)
     emit(r)
   end)
 end
@@ -1583,6 +1645,18 @@ function ROWS.usage_privileges(cx, emit)
       }, "USAGE"))
     end)
   end
+  local function usage(schema, name, kind)
+    emit(granted({
+      object_catalog = OWNER,
+      object_schema = schema,
+      object_name = name,
+      object_type = kind,
+    }, "USAGE"))
+  end
+  each_collation(cx, function(schema, name)
+    usage(schema, name, "COLLATION")
+  end)
+  usage("flatql", "UTF8", "CHARACTER SET")
 end
 
 function ROWS.routine_privileges(cx, emit)

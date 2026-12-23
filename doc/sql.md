@@ -133,6 +133,9 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
+DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
+
 CREATE ASSERTION [db.]name CHECK (condition) [deferral]
 DROP ASSERTION [db.]name [CASCADE | RESTRICT]
 
@@ -1472,7 +1475,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 - Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
   `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration, whichever side
   it is on; two sides with different ones are [an error](functions.md#collations). `SET COLLATION`
-  sets one for all of a session's comparisons.
+  sets one for all of a session's comparisons, and `CREATE COLLATION` makes
+  [your own](functions.md#your-own-collations).
 - `x IS [NOT] [NFC | NFD | NFKC | NFKD] NORMALIZED` is whether a text is in that normal form of
   Unicode (`NFC` when none is written), and `NORMALIZE(x, NFC)` brings it there. An `é` of one
   character and one of an `e` and an accent look the same but are not equal: a

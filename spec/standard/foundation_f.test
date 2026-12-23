@@ -2821,9 +2821,8 @@ xfail flatql
 statement ok
 drop character set c.u
 
-# by hand: 9075-2, 11.41, 11.42; no character set definition
+# by hand: 9075-2, 11.41, 11.42
 skipif postgresql
-xfail flatql
 query
 select count(*) from information_schema.character_sets where upper(character_set_schema) = 'C'
 ----
@@ -3497,11 +3496,92 @@ select 'a' collate ucs_basic < 'b'
 ----
 TRUE
 
-# by hand: 9075-2, 11.43; no CREATE COLLATION
+# by hand: 9075-2, 11.43
 skipif postgresql
-xfail flatql
 statement ok
-create collation c1 for sql_text from ucs_basic
+create collation c0 for sql_text from ucs_basic
+
+statement ok
+create collation c1 from ucs_basic
+
+# by hand: 9075-2, 11.43 (FOR; PAD SPACE)
+skipif postgresql
+statement ok
+create collation c2 for sql_text from ucs_basic pad space
+
+query
+select 'a' collate c1 < 'b', 'a' collate c1 = 'a '
+----
+TRUE,FALSE
+
+# by hand: 9075-2, 8.2 GR 3 b: PAD SPACE
+skipif postgresql
+query
+select 'a' collate c2 = 'a '
+----
+TRUE
+
+statement error
+create collation c1 from ucs_basic
+----
+42710
+
+statement ok
+create table ct (a varchar(5) collate c1)
+
+query
+select collation_name from information_schema.columns where table_name = 'ct'
+----
+'c1'
+
+# by hand: 9075-11, 5.15
+skipif postgresql
+query rowsort
+select collation_name, pad_attribute from information_schema.collations
+where collation_name in ('c1', 'c2')
+----
+'c1','NO PAD'
+'c2','PAD SPACE'
+
+query
+select count(*) from information_schema.collation_character_set_applicability
+where collation_name = 'c1'
+----
+1
+
+statement ok
+create view cv as select a from ct where a = 'x' collate c1
+
+statement error
+drop collation c1 restrict
+----
+2BP01
+
+# by hand: 9075-2, 11.44 GR 2: the column is of the default collation again
+skipif postgresql
+statement ok
+drop collation c1 cascade
+
+# by hand: 9075-2, 11.44 GR 2
+skipif postgresql
+query
+select count(*) from information_schema.columns where table_name = 'ct'
+----
+1
+
+# by hand: 9075-2, 11.44
+skipif postgresql
+query
+select count(*) from information_schema.tables where table_name = 'cv'
+----
+0
+
+# by hand: 9075-2, 11.44
+skipif postgresql
+statement error
+select 'a' collate c1 = 'b'
+----
+42704
 
 feature F692
 statement ok

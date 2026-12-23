@@ -183,6 +183,17 @@
   (column a type=db.len))
 (select
   (column (cast (col x) db.len)))
+-- CREATE COLLATION c FOR sql_text FROM nocase; CREATE COLLATION IF NOT EXISTS db.c FROM db.b PAD SPACE; CREATE COLLATION c FROM rtrim NO PAD; DROP COLLATION c; DROP COLLATION IF EXISTS c, db.c CASCADE; SELECT a COLLATE db.c FROM t; CREATE TABLE t (a text COLLATE db.c)
+(create-collation c for=sql_text from=nocase)
+(create-collation if-not-exists db.c from=db.b pad-space)
+(create-collation c from=rtrim no-pad)
+(drop-collation c)
+(drop-collation if-exists c db.c cascade)
+(select
+  (column (collate (col a) db.c))
+  (from t))
+(create-table t
+  (column a type=text collate=db.c))
 -- CREATE ASSERTION a CHECK (EXISTS (SELECT 1 FROM t)); CREATE ASSERTION db.b CHECK (1 = 1) INITIALLY DEFERRED; CREATE ASSERTION c CHECK (1 = 1) INITIALLY IMMEDIATE DEFERRABLE; DROP ASSERTION db.b CASCADE; DROP ASSERTION c RESTRICT
 (create-assertion a (exists (select (column 1) (from t))) [EXISTS (SELECT 1 FROM t)])
 (create-assertion db.b (= 1 1) [1 = 1] deferred)

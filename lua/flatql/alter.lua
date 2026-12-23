@@ -11,6 +11,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
+local collation = require("flatql.collation")
 local constraint = require("flatql.constraint")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
@@ -1186,7 +1187,7 @@ local function add_column(session, s)
     E.raise("ERROR", "Cannot add a UNIQUE column")
   end
   if c.collate then
-    session.realm:collation(c.collate)
+    c.collate = collation.check(session, c.collate, schema)
   end
   if c.default then
     local cx = planner.context(session, nil, null_param)
@@ -1528,8 +1529,10 @@ local function add_key(session, s)
     if pk and col.generated then
       E.raise("ERROR", "generated columns cannot be part of the PRIMARY KEY")
     end
-    local coll = c.collate or d.catalog:type_collation(col.type) or T.own_collation(col)
-    session.realm:collation(coll) -- no such collation sequence
+    local coll = c.collate
+      or d.catalog:type_collation(col.type)
+      or collation.own(session, col, schema)
+    coll = collation.check(session, coll, schema) -- no such collation sequence
     terms[n] = { cid = cid - 1, name = col.name, desc = c.desc == true, coll = coll }
     cids[n] = cid
   end
@@ -2069,7 +2072,7 @@ local function set_type(session, s)
     E.raise("ERROR", "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY")
   end
   if s.collate then
-    session.realm:collation(s.collate)
+    s.collate = collation.check(session, s.collate, schema)
   end
   type_dependents(session, d, sc, def, cid)
   if col.identity then

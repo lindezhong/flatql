@@ -266,7 +266,7 @@ local function def_refs(def, ext)
   end
   for _, c in ipairs(def.columns) do
     if c.collation and c.collation ~= "type:char" then
-      r.collations[c.collation:lower()] = true
+      r.collations[(c.collation:lower():gsub("^pad:", ""))] = true
     end
     local t = c.type and xtype.parse(c.type)
     if t then
@@ -281,8 +281,8 @@ local function def_refs(def, ext)
   end
   for _, ix in ipairs(def.indexes or {}) do
     for _, coll in pairs(ix.colls) do
-      if type(coll) == "string" and not coll:find(":") then -- type:semver: the column's type
-        r.collations[coll:lower()] = true
+      if type(coll) == "string" and not coll:find("^type:") then -- type:semver: the column's type
+        r.collations[(coll:lower():gsub("^pad:", ""))] = true
       end
     end
     if ix.type then
@@ -326,6 +326,13 @@ local function dependents(d, name)
             .. tname
         end
       end
+    end
+  end
+  for _, row in ipairs(d.catalog.rows.collations) do
+    local r = new_refs()
+    r.collations[tostring(row[3]):lower()] = true
+    if owners(realm, r)[1] == name then
+      out[#out + 1] = "collation " .. (row[1] == "main" and "" or (row[1] .. ".")) .. row[2]
     end
   end
   return out
@@ -422,6 +429,16 @@ function M.table_created(session, d, sc, s, format)
     return
   end
   adopt(session, d, table_refs(s, format), "CREATE TABLE " .. s.name)
+end
+
+---After a CREATE COLLATION: that of its source.
+function M.collation_created(session, d, sc, source, name)
+  if sc == "temp" then
+    return
+  end
+  local r = new_refs()
+  r.collations[source] = true
+  adopt(session, d, r, "CREATE COLLATION " .. name)
 end
 
 ---After a CREATE VIEW: likewise, for the functions and collations its query names.

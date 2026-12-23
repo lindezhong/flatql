@@ -693,6 +693,20 @@ function M.validate(self, sql)
     end
     domains[key] = {}
   end
+  -- Collations: a name of their database's no other has, a source.
+  local collations = {}
+  for _, row in ipairs(r.collations) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("collations", row, "a collation needs its schema, name and source")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if collations[key] then
+      fail("collations", row, "collation %s is there twice", row[2])
+    elseif row[4] ~= nil and row[4] ~= NULL and type(row[4]) ~= "boolean" then
+      fail("collations", row, "the pad of %s is NULL, true or false", row[2])
+    end
+    collations[key] = true
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do
@@ -1931,8 +1945,8 @@ end
 M.strangers = strangers
 
 ---What a database holds, as PostgreSQL names it ("table t", "view v", ...): its tables
----(declared or files), views, materialized views, sequences, domains and assertions. DROP
----SCHEMA's dependents.
+---(declared or files), views, materialized views, sequences, domains, collations and assertions.
+---DROP SCHEMA's dependents.
 ---@param name string
 ---@return string[]
 function Dbs:database_objects(name)
@@ -1971,6 +1985,11 @@ function Dbs:database_objects(name)
       if row[1] == key then
         out[#out + 1] = ("type %s.%s"):format(key, tostring(row[2]))
       end
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.collations) do
+    if row[1] == key then
+      out[#out + 1] = ("collation %s.%s"):format(key, tostring(row[2]))
     end
   end
   for _, row in ipairs(self.catalog.rows.assertions) do

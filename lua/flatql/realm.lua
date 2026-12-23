@@ -661,6 +661,10 @@ function Realm:collation(name)
   if name == "type:char" then
     return CHAR
   end
+  local of = name:match("^pad:(.+)$")
+  if of then
+    return require("flatql.collation").padded(self:collation(of))
+  end
   local tname = xtype.collation_type(name)
   if tname then
     local d = self:type(tname)

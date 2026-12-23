@@ -457,7 +457,7 @@ local M = {
   { "F671", "Subqueries in CHECK constraints", "yes" },
   { "F672", "Retrospective CHECK constraints", "yes" },
   { "F673", "Reads SQL-data routine invocations in CHECK constraints", "yes" },
-  { "F690", "Collation support", "partial", "no CREATE COLLATION" },
+  { "F690", "Collation support", "yes" },
   { "F692", "Extended collation support", "yes" },
   { "F693", "SQL-session and client module collations", "yes" },
   { "F695", "Translation support", "no", "no translations" },

@@ -166,6 +166,7 @@ unless the [Status](#status) table says so.
 | Regular expressions (F841, F847, T837): `LIKE_REGEX` (a `like` node, its FLAG in `escape`) and a path's `like_regex` over regex.lua, unicode.lua its data | 0.13.0 | done |
 | Collations of the two sides of a comparison, conflicts an error (9075-2 9.15): collation.lua, as PostgreSQL's parse_collate.c | 0.13.0 | done |
 | `UCS_BASIC`, `COLLATION FOR`, `SET COLLATION` (F692, F693): collation.lua `mark` gives a direct statement's nodes the session's collation (`session_coll`), planner.lua `compile` their operands | 0.13.0 | done |
+| `CREATE` / `DROP COLLATION` (F690), `flatql.collations`: `Catalog:order` turns a name into its order (`nocase`, `pad:nocase`) when a definition is read, so indexes and comparisons know orders only, and the row stays beside it for its name; collation.lua finds, makes and releases them | 0.13.0 | done |
 | `NORMALIZE`, `IS NORMALIZED` (T061, F394): parser.lua `normal_form`, calls with `std`; normalize.lua is UAX #15's algorithm and its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | Arrays (S090, S091, S093, S095-S099, S201, S203, S204, S301, S401, S403, S404): `ARRAY[...]`, `x[i]`, `\|\|`, `CARDINALITY`, `ARRAY_MAX_CARDINALITY`, `TRIM_ARRAY`, casts, columns: array.lua, planner.lua `array`, `element`; `SET x[i] = v` is `SET x =` an `assign_element` node over the old value (parser.lua `set_list`); a file has a JSON array (storage `encoding`); `ARRAY(SELECT ...)` is a `subquery` node with `array`; `UNNEST` is a table function without a descriptor (planner.lua `unnest_def`); an array of a distinct type is for `Catalog:domain` a type with `element` and a `key`, for overload.lua the designator `key ARRAY`; what takes an array or a multiset asks `overload.collection` for the source of a distinct type over one | 0.13.0 | done |
@@ -862,7 +863,9 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   GROUP BY, DISTINCT and hash indexes hash. BINARY (UCS_BASIC and "C" are others of its order),
   NOCASE (ASCII only) and RTRIM. A CHAR(n) column without one gets `type:char` when the catalog
   reads it: RTRIM's, but no index row or CREATE text has it, and it wins over a VARCHAR column's
-  BINARY.
+  BINARY. One of CREATE COLLATION's is another's order, `pad:` before it when it is of PAD
+  SPACE (`collation.padded`); a column's and an index's definition has the order (`collation`,
+  `colls`), the name as written (`coll_name`, `coll_names`) and its row (`coll_row`, `coll_rows`).
 - Lengths and ranges are `types.lua`'s `limit_of`, cached by type name: `store` (a written
   value: an error), `cast` (cut) and loose (a file's or a foreign table's value: as it is).
 - `pattern.lua` is SQLite's `patternCompare` for LIKE (case-sensitive, `ESCAPE`) and
@@ -1584,7 +1587,7 @@ lua/flatql/
   compileoptions.lua  the SQLite build options flatql reports it behaves as (0.9.0)
   version.lua         the version: flatql._VERSION, sqlite_version() (0.8.0)
   realm.lua           functions, aggregates, collations, wrappers' modules (fdw) by name (P1)
-  collation.lua       which collation compares two operands; SET COLLATION (0.13.0)
+  collation.lua       which collation compares two operands; SET, CREATE and DROP COLLATION (0.13.0)
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   infoschema.lua, sqlfeatures.lua   the standard's INFORMATION_SCHEMA (0.13.0)

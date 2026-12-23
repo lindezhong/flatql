@@ -2115,7 +2115,7 @@ end
 ---@param col table
 ---@return string
 function M.own_collation(col)
-  return col.collation ~= "type:char" and col.collation or "BINARY"
+  return col.collation ~= "type:char" and (col.coll_name or col.collation) or "BINARY"
 end
 
 ---Why a value a file holds is none of its column's type (PRAGMA integrity_check), or nil.

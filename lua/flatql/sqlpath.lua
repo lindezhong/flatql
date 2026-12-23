@@ -141,6 +141,7 @@ function M.bind(session, s)
   end
   local distinct = require("flatql.distinct")
   local typed = distinct.any(session)
+  local collated = session.path and require("flatql.collation").any(session)
   if s.sql and (session.path or typed) then -- (none: a statement CASCADE makes)
     s = require("flatql.parser").parse(s.sql)[1] -- (its tokens' places in its own text)
   end
@@ -234,6 +235,12 @@ function M.bind(session, s)
     seen[node] = true
     if typed then
       types(node)
+    end
+    if collated and own and node.kind == "collate" and node.ctok then
+      local at = require("flatql.collation").bound(session, node.collation, own)
+      if at then
+        toks[#toks + 1] = { node.ctok, require("flatql.catalog").quote_name(at) .. "." }
+      end
     end
     if node.kind == "call" and type(node.name) == "string" and not node.std then
       call(node, node.tok)

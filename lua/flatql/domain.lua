@@ -12,6 +12,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
+local collation = require("flatql.collation")
 local constraint = require("flatql.constraint")
 local declare = require("flatql.declare")
 local parser = require("flatql.parser")
@@ -306,12 +307,12 @@ end
 M.taken = taken
 
 -- The definition VALUE is a column of, in a domain's CHECKs.
-local function value_def(sc, base, collation, types)
+local function value_def(sc, base, coll, types)
   local col = {
     name = "VALUE",
     type = base,
     affinity = T.affinity(base),
-    collation = collation,
+    collation = coll,
     notnull = false,
     pk = 0,
   }
@@ -649,9 +650,9 @@ function M.create(session, s)
   end
   local coll = s.collate
   if coll then
-    session.realm:collation(coll) -- no such collation sequence
+    coll = collation.check(session, coll, schema) -- no such collation sequence
   else
-    coll = base and base.collation
+    coll = base and base.coll_name and collation.declared(session, base, schema)
   end
   local dflt
   if s.default then

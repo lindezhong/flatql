@@ -198,6 +198,24 @@ describe("CREATE EXTENSION", function()
     assert.are.equal("no such function: slugify", fails(db, "SELECT slugify('x')").message)
   end)
 
+  it("declares the extension a CREATE COLLATION is made from, and keeps it", function()
+    local db = open()
+    assert(db:exec("LOAD strkit; CREATE COLLATION nat FROM natural PAD SPACE"))
+    assert.are.same(
+      { "strkit" },
+      all(db, "SELECT extname FROM flatql.extensions WHERE extname = 'strkit'")
+    )
+    assert(
+      db:exec("CREATE TABLE w (s TEXT COLLATE nat UNIQUE); INSERT INTO w VALUES ('a10'), ('a9')")
+    )
+    assert.are.same({ "a9", "a10" }, all(db, "SELECT s FROM w ORDER BY s"))
+    assert.are.same({ "1" }, all(db, "SELECT count(*) FROM w WHERE s = 'a9 '"))
+    assert(db:exec("DROP TABLE w"))
+    assert.matches("collation nat", fails(db, "DROP EXTENSION strkit").message)
+    assert(db:exec("DROP COLLATION nat; DROP EXTENSION strkit"))
+    db:close()
+  end)
+
   it("declares the LOADed extensions a table or a view uses, in the same transaction", function()
     local db = open()
     assert(db:exec("LOAD strkit"))

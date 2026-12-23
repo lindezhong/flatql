@@ -62,8 +62,9 @@ declares the extensions it `requires` too (without it they must be declared alre
 transaction: `ROLLBACK` undoes them.
 
 `DROP EXTENSION` is refused while something uses the extension: a table in its format,
-a column or key with its collation, a DEFAULT, CHECK or view calling its functions, or
-another declared extension that `requires` it. Drop those first (there is no `CASCADE`).
+a column or key with its collation, a `CREATE COLLATION` made from it, a DEFAULT, CHECK or
+view calling its functions, or another declared extension that `requires` it. Drop those
+first (there is no `CASCADE`).
 
 A table or view that uses a `LOAD`ed extension declares it, in the same transaction:
 data that needs an extension says so in its database. flatql tells you with a notice

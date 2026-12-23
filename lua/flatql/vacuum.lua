@@ -110,16 +110,38 @@ local function canonical(dbs, def, st)
   return storage.text(e), def.name .. "." .. ext
 end
 
+-- Where a row has a collation's name.
+local COLLATION_AT = { columns = 9, domains = 4, index_columns = 8 }
+
+-- A collation's name in the copy, where every one is main's: another database's is copied too
+-- (borrowed, by its name), unless the database has its own of that name.
+local function copied_collation(d, sc, name, borrowed)
+  local row = d.catalog:collation_row(sc, name)
+  if not row then
+    return name
+  end
+  local key = catalog.lower(tostring(row[2]))
+  if row[1] ~= sc then
+    local own = d.catalog:collation_row(sc, key)
+    if own and own ~= row or borrowed[key] and borrowed[key] ~= row then
+      E.raise("ERROR", "the copy would have two collations named %s", row[2])
+    end
+    borrowed[key] = row
+  end
+  return tostring(row[2])
+end
+
 -- The rows of the system tables for a copy of one database: its own, as main's; the
 -- unit's settings and extensions.
 local function metadata_rows(d, sc)
-  local out = {}
+  local out, borrowed = {}, {}
   local per_table = { tables = true, columns = true, indexes = true, index_columns = true }
   per_table.constraints = true
   per_table.comments = true -- a server's (no schema) stays: servers are not copied
   per_table.sequences = true
   per_table.domains, per_table.domain_constraints = true, true
   per_table.routines, per_table.assertions, per_table.types = true, true, true
+  per_table.collations = true
   for _, t in ipairs(catalog.SYSTEM_NAMES) do
     local rows = {}
     for _, row in ipairs(d.catalog.rows[t]) do
@@ -133,6 +155,10 @@ local function metadata_rows(d, sc)
             r[i] = NULL
           end
           r[1] = "main"
+          local at = COLLATION_AT[t]
+          if at and type(r[at]) == "string" then
+            r[at] = copied_collation(d, sc, r[at], borrowed)
+          end
           rows[#rows + 1] = r
         end
       elseif t == "settings" or t == "extensions" then
@@ -140,6 +166,9 @@ local function metadata_rows(d, sc)
       end
     end
     out[t] = rows
+  end
+  for _, row in pairs(borrowed) do
+    out.collations[#out.collations + 1] = { "main", row[2], row[3], row[4] }
   end
   return out
 end
