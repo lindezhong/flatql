@@ -288,6 +288,27 @@ values (usd(1)), (2)
 ----
 VALUES types usd and integer cannot be matched
 
+# (VALUES alone, in a database with a distinct type)
+onlyif flatql
+query
+values (7)
+----
+7
+
+onlyif flatql
+query
+select * from (values (7), (8)) as t (a)
+----
+7
+8
+
+onlyif flatql
+query
+values (usd(1)), (null)
+----
+1.00
+NULL
+
 onlyif flatql
 statement ok
 create view pv as select price as c, usd(1) as d from p

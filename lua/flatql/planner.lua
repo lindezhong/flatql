@@ -7327,7 +7327,7 @@ local function compound(session, s, param, outer, rec)
       for k, cm in ipairs(m.parts) do
         types[k] = overload.of_column(session, cm)
       end
-      distinct.matched(ops[2]:upper(), types, #cores)
+      distinct.matched((ops[2] or "values"):upper(), types, #cores)
     end
     m.aff, m.mixed = compound_affinity(cores, i, #cores)
     meta[i] = m
