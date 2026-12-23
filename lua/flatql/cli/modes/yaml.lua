@@ -23,7 +23,7 @@ local function value(v, flow)
   elseif T.is_datetime(v) then
     local s = require("flatql.datetime").xsd(v)
     return flow and Y.dquote(s) or text(s)
-  elseif ty == "array" then
+  elseif ty == "array" or ty == "multiset" then
     local t = {}
     for i = 1, v.n do
       t[i] = value(v[i], true)

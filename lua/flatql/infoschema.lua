@@ -300,10 +300,10 @@ local function put_type(r, declared)
   if base == "ANY" then
     return
   end
-  local of, max = T.array_type(declared)
+  local of, max, kind = T.collection_type(declared)
   if of then
-    r.data_type, r.declared_data_type = "ARRAY", "ARRAY"
-    r.maximum_cardinality = max or require("flatql.array").MAX
+    r.data_type, r.declared_data_type = kind, kind
+    r.maximum_cardinality = kind == "ARRAY" and (max or require("flatql.array").MAX) or nil
     return
   end
   local length, octets = require("flatql.types").length_of(u:match("%((.-)%)"))
@@ -1150,8 +1150,8 @@ function ROWS.user_defined_types(cx, emit)
   end)
 end
 
--- A row for the elements of each array type, those of arrays of arrays too: declared the type
--- of an object, id its DTD_IDENTIFIER; the elements' is a and it (PostgreSQL's), so an
+-- A row for the elements of each array or multiset type, those of arrays of arrays too: declared
+-- the type of an object, id its DTD_IDENTIFIER; the elements' is a and it (PostgreSQL's), so an
 -- element's elements have aa and it. unit, inner, schema: the object's database.
 local function put_elements(cx, emit, about, declared, id, s, schema)
   local dom = s.unit and s.unit.catalog:domain(s.inner, declared)
@@ -1159,7 +1159,7 @@ local function put_elements(cx, emit, about, declared, id, s, schema)
   if dom and not dom.element then
     declared = not dom.distinct and dom.base or nil
   end
-  local of = declared and T.array_type(declared)
+  local of = declared and T.collection_type(declared)
   while of do
     local r = {
       collection_type_identifier = id,
@@ -1177,7 +1177,7 @@ local function put_elements(cx, emit, about, declared, id, s, schema)
       put_type(r, of)
     end
     emit(r)
-    id, of = "a" .. id, T.array_type(of)
+    id, of = "a" .. id, T.collection_type(of)
   end
 end
 

@@ -1635,8 +1635,9 @@ values (as a collation does) and makes constants compared with them its values; 
 it does not provide is an ordinary type name.
 
 A type's name is free, as in SQLite, but for the standard's constructors flatql has not:
-a name with the word `MULTISET`, `REF`, `ROW` or `DATALINK` is `UNSUPPORTED`, where SQLite
-makes it an ordinary type name. `ARRAY` and brackets (`INT[3]`) make an [array type](#arrays).
+a name with the word `REF`, `ROW` or `DATALINK` is `UNSUPPORTED`, where SQLite makes it an
+ordinary type name. `ARRAY` and brackets (`INT[3]`) make an [array type](#arrays), `MULTISET` a
+[multiset type](#multisets).
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
@@ -1750,6 +1751,53 @@ of an array type: its `CHECK`s hold when an element is assigned too. A
 ARRAY[3]`): its values are no arrays until they are cast to it. An array of a distinct type's
 values is compared, joined and stored as they are: with its own type only. The elements cannot be
 of a domain or of an extension's type (`UNSUPPORTED`).
+
+### Multisets
+
+```sql
+SELECT MULTISET[1, 2, 2] = MULTISET[2, 1, 2], MULTISET[1, 1] = MULTISET[1];
+-- 1 | 0
+SELECT 2 MEMBER OF MULTISET[1, 2], MULTISET[2, 2] SUBMULTISET OF MULTISET[1, 2];
+-- 1 | 0
+SELECT MULTISET[1, 2, 2] MULTISET UNION MULTISET[2, 3],
+  MULTISET[1, 2, 2] MULTISET INTERSECT MULTISET[2, 3],
+  MULTISET[1, 2, 2] MULTISET EXCEPT MULTISET[2, 3];
+-- [1,2,2,2,3] | [2] | [1,2]
+SELECT SET(MULTISET[1, 2, 2]), MULTISET[1, 2, 2] IS A SET, ELEMENT(MULTISET[7]);
+-- [1,2] | 0 | 7
+```
+
+The standard's multisets (`S202`, parts of `S271` and `S275`; PostgreSQL and SQLite have none): an
+array's elements without an order, each as often as it was put in. So far they are values of
+expressions, parameters and results of [routines](#routines); a column of the type is
+`UNSUPPORTED`.
+
+- **The type** is `T MULTISET`, without a maximum. T may be an array or a multiset type too.
+- **`MULTISET[x, ...]`** has elements of the type the values have in common, as `ARRAY[...]` has;
+  `MULTISET[]` needs a `CAST` around it. The elements are shown in the order they came in.
+- **`=`** is true when both have the same values, each equally often. When only a NULL element
+  could make the difference it is unknown: `MULTISET[1, NULL] = MULTISET[1, 2]` is NULL, and
+  `= MULTISET[2, 3]` false. `IS NOT DISTINCT FROM` takes NULL elements as equal.
+- **`x [NOT] MEMBER [OF] m`** is `x = ` one of the elements, as `IN` is: unknown when `x` or an
+  element that could be it is NULL. Nothing is a member of an empty multiset, not even NULL.
+- **`a [NOT] SUBMULTISET [OF] b`**: b has every value of a at least as often. An empty a is in any
+  b, NULL too.
+- **`m IS [NOT] A SET`** says whether no value is there twice, **`SET(m)`** leaves the duplicates
+  out; both take NULLs as duplicates of each other.
+- **`a MULTISET UNION | INTERSECT | EXCEPT [ALL | DISTINCT] b`**: a value has as many places as in
+  both together, in the one that has fewer, or in a beyond those in b; at most one with
+  `DISTINCT`. `ALL` is meant when neither is written, unlike a query's `UNION`. `INTERSECT` binds
+  tighter. NULL when a or b is.
+- **`ELEMENT(m)`** is the only element, NULL when there is none; more are an error (`21000`), as in
+  the standard. **`CARDINALITY(m)`** counts the elements, NULLs too.
+- **No order**: `<`, `BETWEEN` and the like are errors (`42804`), and so are `m[1]`, `||`,
+  `TRIM_ARRAY` and `ARRAY_MAX_CARDINALITY`, which are for arrays. An array and a multiset are not
+  compared either: `CAST` makes one of the other, `CAST(m AS INTEGER ARRAY)`.
+- Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
+  compare them is an error, as in the standard (9075-2 9.13).
+- Text is JSON, read and written as an [array's](#arrays); `typeof()` is `'multiset'`.
+- `multiset`, `member` and the other words are still names: `SELECT x multiset` is an alias, before
+  `UNION SELECT` too.
 
 ### Dates and times
 
@@ -2730,7 +2778,7 @@ DROP FUNCTION show (date);
   `timestamp with time zone`; the others are for themselves. `numeric` never goes to an
   `integer`, nor text to a `date`: `function show(character) does not exist` (`42883`). A
   `text` argument goes to the shorter character types too. An [array](#arrays) goes where its
-  elements would: an `integer[]` to a `bigint[]` before a `numeric[]`.
+  elements would: an `integer[]` to a `bigint[]` before a `numeric[]`; a multiset the same.
 - `NULL`, a parameter marker (`?`) and a column without a type decide nothing. When several
   are left, the one with the fewest parameters is called if it differs in its defaults only,
   else `function show(unknown) is not unique: CAST its arguments` (`42725`).

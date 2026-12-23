@@ -661,12 +661,12 @@ function M.quote(v, escape)
     return "X'" .. T.hex(v.s) .. "'"
   elseif t == "boolean" then
     return v and "TRUE" or "FALSE"
-  elseif t == "array" then
+  elseif t == "array" or t == "multiset" then
     local out = {}
     for i = 1, v.n do
       out[i] = M.quote(v[i], escape)
     end
-    return "ARRAY[" .. table.concat(out, ", ") .. "]"
+    return t:upper() .. "[" .. table.concat(out, ", ") .. "]"
   end
   return M.format(escape and "%#Q" or "%Q", { T.totext(v) }, 1)
 end

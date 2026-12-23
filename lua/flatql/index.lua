@@ -26,6 +26,7 @@ local compare = T.compare
 
 local DATETIME = {
   ARRAY = true,
+  MULTISET = true,
   DATE = true,
   TIME = true,
   TIMETZ = true,

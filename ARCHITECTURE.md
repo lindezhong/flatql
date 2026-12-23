@@ -166,6 +166,7 @@ unless the [Status](#status) table says so.
 | Regular expressions (F841, F847, T837): `LIKE_REGEX` (a `like` node, its FLAG in `escape`) and a path's `like_regex` over regex.lua, unicode.lua its data | 0.13.0 | done |
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | Arrays (S090, S091, S093, S095-S099, S201, S203, S204, S301, S401, S403, S404): `ARRAY[...]`, `x[i]`, `\|\|`, `CARDINALITY`, `ARRAY_MAX_CARDINALITY`, `TRIM_ARRAY`, casts, columns: array.lua, planner.lua `array`, `element`; `SET x[i] = v` is `SET x =` an `assign_element` node over the old value (parser.lua `set_list`); a file has a JSON array (storage `encoding`); `ARRAY(SELECT ...)` is a `subquery` node with `array`; `UNNEST` is a table function without a descriptor (planner.lua `unnest_def`); an array of a distinct type is for `Catalog:domain` a type with `element` and a `key`, for overload.lua the designator `key ARRAY` | 0.13.0 | done |
+| Multisets (S202, T882, parts of S271, S275, S281): the value is an array's with MULTISET_MT, its text, casts and storing array.lua's, what compares and combines them multiset.lua's; `MULTISET[...]` is an `array` node with `multiset`, the operators and predicates are `multiset` nodes (`op`, `args`) that parsemultiset.lua reads and sqlmultiset.lua compiles; `T.collection_type` and `overload.element_type` give the elements' type and which of the two kinds it is | 0.13.0 | in part |
 | The simplified accessor (T860–T864): the parser makes `t.j.a[1].integer()` the call of `JSON_QUERY` or `JSON_VALUE` it stands for (parsejson.lua `P.accessor`), marked `accessor`; planner.lua finds its column (`find_column`: `schema.table.column` first) and checks that it is JSON; a bare `a.b.c` is tried as a member when no such column exists; a result column ending in `[1]` keeps both readings (`accessor` of the column, `subscripted`) | 0.13.0 | done |
 | `JSON_TABLE` (T821, T824, T827, T838): parsejson.lua reads it in FROM into the item's `args` (the document, `PASSING`'s values, the `DEFAULT`s) and `json_table` (columns, the plan as scans in scans and joins of them); planner.lua `json_table_def` makes its columns, `table_functions` compiles its arguments over the tables before it, as a table-valued function's; sqljson.lua `json_table` makes its rows, a column's value when a row has it | 0.13.0 | done |
 | Datetime templates, `CAST(x AS type FORMAT '...')` (T839), and a path's date and time methods (T867, T873-T878): template.lua reads and writes by a template (cached by its text), after PostgreSQL's formatting.c in its standard mode; planner.lua `cast_format`, not constant when the template takes the current date | 0.13.0 | done |
@@ -735,6 +736,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ c = n, e = scale }`, or `{ b = limbs, e = scale }`, with DECIMAL_MT | DECIMAL: n × 10^−scale, \|n\| ≤ 2⁵³−1, else limbs (`numeric.lua`) |
 | `{ c = n, x = exponent, p = 16 or 34 }`, or `{ a = limbs, neg, x, p }`, with DECFLOAT_MT | DECFLOAT(p): n × 10^x (`decfloat.lua`) |
 | `{ n = cardinality, [1..n], t = type name, hole }` with ARRAY_MT | an array (`array.lua`); `hole`: it has a NULL element |
+| the same with MULTISET_MT | a multiset (`multiset.lua`) |
 | `string` | TEXT (valid UTF-8 at every entry point) |
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
@@ -772,6 +774,11 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   `UNIQUE`, but equals nothing (`T.equals_none`): `=` looked up by key leaves it out. `[...]` is
   one token, SQLite's name; where a subscript or `ARRAY`'s list may stand the parser reads what
   is in it (`bracketed`), and `subscripted` decides between an element and an alias.
+- Multisets (`multiset.lua`): elements are matched by their keys, in linear time (dates and times
+  also as they compare); a multiset's key is its elements' keys sorted, so that a hash join finds
+  the equal ones. A NULL element is a partner for anything left without one: `=` is then unknown.
+  `T.compare` gives 0 for the same ones and else no order: what needs one refuses them (planner
+  `no_order`).
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
@@ -1551,6 +1558,7 @@ lua/flatql/
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   numeric.lua         DECIMAL: exact decimals as values, over decimal.lua (0.13.0)
   array.lua           arrays: text, comparison, casts, operations (0.13.0)
+  multiset.lua, parsemultiset.lua, sqlmultiset.lua  multisets: values, syntax, operators (0.13.0)
   decfloat.lua        DECFLOAT: decimal floating point, over decimal.lua's limbs (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)

@@ -103,8 +103,8 @@ end
 
 -- The type of the elements of an array type, at any depth; another type itself.
 local function innermost(typename)
-  while type(typename) == "string" and T.array_type(typename) do
-    typename = T.array_type(typename)
+  while type(typename) == "string" and T.collection_type(typename) do
+    typename = T.collection_type(typename)
   end
   return typename
 end
@@ -463,10 +463,10 @@ function M.of_cast(session, typename, home)
   if type(typename) ~= "string" then
     return nil
   end
-  local array_of = T.array_type(typename)
-  if array_of then
-    local dom = M.of_cast(session, array_of, home)
-    return dom and dom.key and catalog.array_of(dom, typename) or nil
+  local element = T.collection_type(typename)
+  if element then
+    local dom = M.of_cast(session, element, home)
+    return dom and dom.key and catalog.collection_of(dom, typename) or nil
   end
   local u = session.default_unit
   if u and u.d.catalog then
@@ -522,8 +522,12 @@ end
 ---@param schema string? as known's
 function M.declared(session, typename, schema)
   local of = typename
-  while T.array_type(of) do
-    of = T.array_type(of)
+  while T.collection_type(of) do
+    local inner, _, kind = T.collection_type(of)
+    if kind == "MULTISET" then
+      E.raise("UNSUPPORTED", "a column or a routine of the type MULTISET is not supported yet")
+    end
+    of = inner
     local dom = M.of_cast(session, of)
     if dom and not dom.key or require("flatql.xtype").resolve(session.realm, of) then
       E.raise("UNSUPPORTED", "an array of the type %s is not supported", of)

@@ -285,7 +285,7 @@ onlyif flatql
 statement error
 CREATE TABLE tc_multiset (a INTEGER MULTISET)
 ----
-the type MULTISET is not supported
+a column or a routine of the type MULTISET is not supported yet
 
 onlyif flatql
 statement error

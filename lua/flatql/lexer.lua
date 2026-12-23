@@ -181,16 +181,19 @@ local function unicode_escapes(text, esc, bad)
   return table.concat(out)
 end
 
+-- The words before the brackets of a constructor.
+local BRACKETED = { ARRAY = true, MULTISET = true }
+
 -- The end of the brackets opened at p when it is not the first ]: what is in them has
 -- brackets, strings or quoted names of its own (a[b[1]], ARRAY['x]']), as an array's may; nil
 -- else. SQLite's [name] ends at the first ], so only one written directly after what may be an
--- array, or after ARRAY, is looked at. prev: the token before; n: where the text ends.
+-- array, or after ARRAY or MULTISET, is looked at. prev: the token before; n: where the text ends.
 local function brackets_end(sql, p, first, prev, n)
   if
     not find(sub(sql, p + 1, first - 1), "['\"%[]")
     or not prev
     or not (
-      prev.type == "id" and (prev.stop == p - 1 or prev.value:upper() == "ARRAY")
+      prev.type == "id" and (prev.stop == p - 1 or BRACKETED[prev.value:upper()])
       or prev.type == "op" and prev.value == ")" and prev.stop == p - 1
     )
   then

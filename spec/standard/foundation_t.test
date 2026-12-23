@@ -5072,9 +5072,8 @@ select j from (values (cast('2' as jsonb)), (cast('1' as jsonb))) as v (j) order
 '2'
 
 feature T882
-# PostgreSQL has no multisets: by hand; flatql: no multisets
+# PostgreSQL has no multisets: by hand
 skipif postgresql
-xfail flatql
 query
 select multiset[cast('{"a": 1}' as json), cast('{"a":1}' as json)] is a set
 ----

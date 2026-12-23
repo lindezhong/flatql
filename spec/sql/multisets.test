@@ -1,0 +1,312 @@
+# Multisets (the standard's S271, S275; 9075-2 4.10): values, operators and predicates. PostgreSQL
+# and SQLite have none.
+onlyif flatql
+query
+select multiset[1, 1, 2], multiset [3], multiset['x', null], multiset[1, 2.5], typeof(multiset[1]), quote(multiset['it''s', null])
+----
+[1,1,2],[3],["x",null],[1,2.5],'multiset','MULTISET[''it''''s'', NULL]'
+
+# = and IS DISTINCT FROM do not see the order; a NULL that could be the partner makes = unknown (8.2).
+onlyif flatql
+query
+select multiset[1,2]=multiset[2,1], multiset[1,1]=multiset[1,2], multiset[1,null]=multiset[1,2], multiset[1,null]=multiset[2,3], multiset[1,null] is not distinct from multiset[null,1], multiset[1]<>multiset[2]
+----
+1,0,NULL,0,1,1
+
+# MEMBER [OF] (8.16): of an empty multiset nothing is, not even NULL.
+onlyif flatql
+query
+select 1 member of multiset[1,2], 3 member multiset[1,2], 3 member of multiset[1,null], null member of multiset[1], null member of cast(multiset[] as integer multiset), 3 not member of multiset[1], '1' member of multiset[1]
+----
+1,0,NULL,NULL,0,1,1
+
+# SUBMULTISET [OF] (8.17).
+onlyif flatql
+query
+select multiset[1] submultiset of multiset[1,2], multiset[1,1] submultiset multiset[1,2], multiset[1,null] submultiset of multiset[1,2], multiset[3] submultiset of multiset[1,null], multiset[3,4] not submultiset of multiset[1,null]
+----
+1,0,NULL,NULL,1
+
+# IS A SET (8.18), SET() (6.40).
+onlyif flatql
+query
+select multiset[1,1] is a set, multiset[1,null] is a set, multiset[null,null] is not a set, set(multiset[1,1,null,null,2])
+----
+0,1,1,[1,null,2]
+
+# The operators (6.39): ALL unless DISTINCT is said; INTERSECT binds tighter.
+onlyif flatql
+query
+select multiset[1,1,2] multiset union multiset[1], multiset[1,1,2] multiset union distinct multiset[1,3], multiset[1,1,2] multiset intersect multiset[1,1,3], multiset[1,1,2] multiset intersect distinct multiset[1,1,3], multiset[1,1,2] multiset except multiset[1,4], multiset[1,1,2,2] multiset except distinct multiset[1]
+----
+[1,1,2,1],[1,2,3],[1,1],[1],[1,2],[2]
+
+onlyif flatql
+query
+select multiset[1,2,3] multiset except multiset[3] multiset union all multiset[9] multiset intersect all multiset[9,9]
+----
+[1,2,9]
+
+# ELEMENT (6.25).
+onlyif flatql
+query
+select element(multiset[3]), element(cast(null as integer multiset)), element(cast(multiset[] as integer multiset)), element(multiset[3]) = '3'
+----
+3,NULL,NULL,1
+
+onlyif flatql
+statement error
+select element(multiset[1,2])
+----
+ELEMENT() of a multiset of 2 elements: it must have one
+
+onlyif flatql
+query
+select cardinality(multiset[1,null]), cast(multiset[1,2.5] as integer array), cast(array[1,2] as varchar(3) multiset), cast('[1,2]' as integer multiset), cast(multiset[1] as text), cast(multiset[1] as json)
+----
+2,[1,2],["1","2"],[1,2],'[1]','[1]'
+
+# No order, and for arrays only.
+onlyif flatql
+statement error
+select multiset[1] < multiset[2]
+----
+< cannot be used with a multiset
+
+onlyif flatql
+statement error
+select multiset[1] between multiset[1] and multiset[2]
+----
+BETWEEN cannot be used with a multiset
+
+onlyif flatql
+statement error
+select multiset[1] = array[1]
+----
+an array cannot be compared with a multiset
+
+onlyif flatql
+statement error
+select (multiset[1],1) < (multiset[2],1)
+----
+< cannot be used with a multiset
+
+onlyif flatql
+query
+select (multiset[1],1) = (multiset[1],1)
+----
+1
+
+onlyif flatql
+statement error
+select multiset[1][1]
+----
+cannot subscript type integer multiset: it is no array
+
+onlyif flatql
+statement error
+select multiset[1] || multiset[2]
+----
+|| joins an array to an array, not to type integer multiset
+
+onlyif flatql
+statement error
+select trim_array(multiset[1],1)
+----
+function trim_array(integer multiset, integer) does not exist
+
+onlyif flatql
+statement error
+select array_max_cardinality(multiset[1])
+----
+function array_max_cardinality(integer multiset) does not exist
+
+onlyif flatql
+statement error
+select multiset[array[1]] = multiset[array[1]]
+----
+the elements of type integer[] multiset cannot be compared: they are collections
+
+# Elements that are collections are not compared (9.13), but kept.
+onlyif flatql
+statement error
+select set(multiset[array[1]])
+----
+the elements of type integer[] multiset cannot be compared: they are collections
+
+onlyif flatql
+query
+select cardinality(multiset[array[1]] multiset union multiset[array[1]])
+----
+2
+
+onlyif flatql
+query
+select array[multiset[1,2]] = array[multiset[2,1]], array[multiset[1]][1]
+----
+1,[1]
+
+onlyif flatql
+statement error
+select multiset[]
+----
+cannot determine type of empty multiset
+
+# Types.
+onlyif flatql
+statement error
+select multiset[1, date '2020-01-01']
+----
+MULTISET types integer and date cannot be matched
+
+onlyif flatql
+statement error
+select multiset[1] multiset union multiset['a']
+----
+MULTISET UNION types integer and text cannot be matched
+
+onlyif flatql
+query
+select multiset[1] multiset union multiset[2.5]
+----
+[1,2.5]
+
+onlyif flatql
+statement error
+select 1 member of array[1]
+----
+MEMBER OF takes a multiset, not type integer[]
+
+onlyif flatql
+statement error
+select set(1)
+----
+SET() takes a multiset, not type integer
+
+# In other expressions.
+onlyif flatql
+query
+select multiset[1] in (multiset[2], multiset[1]), multiset[1] in (select multiset[1] union all select multiset[2])
+----
+1,1
+
+onlyif flatql
+query
+select case multiset[2,1] when multiset[1,2] then 'y' end, coalesce(null, multiset[1]), nullif(multiset[1,2], multiset[2,1])
+----
+'y',[1],NULL
+
+onlyif flatql
+query
+select multiset[1,2] = '[2,1]', multiset[date '2020-01-01'] = multiset[timestamp '2020-01-01 00:00'], multiset[date '2020-01-01'] = multiset['2020-01-01']
+----
+1,1,1
+
+# The words are still names.
+onlyif flatql
+query
+select 1 multiset union select 2
+----
+1
+2
+
+onlyif flatql
+query
+select 1 multiset union (select 2)
+----
+1
+2
+
+onlyif flatql
+query
+select x multiset, x member, x submultiset from (select 1 as x) as q
+----
+1,1,1
+
+onlyif flatql
+query
+select member, multiset, "set" from (select 1 as member, 2 as multiset, 3 as "set") as q
+----
+1,2,3
+
+onlyif flatql
+query
+select x is a from (select 1 as x, 1 as a) as q
+----
+1
+
+onlyif flatql
+statement error
+select cast(1 as integer multiset)
+----
+cannot cast type integer to integer multiset
+
+onlyif flatql
+statement error
+select cast(multiset[1] as integer)
+----
+cannot cast type integer multiset to integer
+
+onlyif flatql
+statement error
+select multiset[1] + 1
+----
+cannot cast type integer multiset to numeric
+
+onlyif flatql
+statement error
+select cast(1 as integer multiset[3])
+----
+near "[3]": syntax error
+
+onlyif flatql
+query
+select multiset[cast('{"a": 1}' as json), cast('{"a":1}' as json)] is a set
+----
+0
+
+onlyif flatql
+query
+select cast(multiset[multiset[1], multiset[2,3]] as varchar(5) multiset multiset)
+----
+[["1"],["2","3"]]
+
+onlyif flatql
+query
+select multiset[1,2] multiset union null, null member of null
+----
+NULL,NULL
+
+onlyif flatql
+statement ok
+create function element(a integer) returns integer return a + 1
+
+onlyif flatql
+query
+select element(4), element(multiset[7])
+----
+5,7
+
+onlyif flatql
+query
+select element(4) + 1
+----
+6
+
+onlyif flatql
+statement error
+select multiset[1] || 'x'
+----
+|| joins an array to an array, not to type integer multiset
+
+onlyif flatql
+statement error
+select cast(multiset[1] as integer multiset array)
+----
+cannot cast type integer to integer multiset
+
+onlyif flatql
+query
+select json_array(multiset[1,2]), json_quote(multiset[1])
+----
+'[[1,2]]','[1]'

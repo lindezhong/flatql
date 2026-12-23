@@ -107,7 +107,7 @@ end
 
 local function key_of(dom)
   local d = dom
-  while d.element do -- (an array type's: Catalog.array_of)
+  while d.element do -- (a collection type's: Catalog.collection_of)
     d = d.element
   end
   DISTINCT[d.key] = d
@@ -120,9 +120,9 @@ M.key = key_of
 ---@param t string?
 ---@return string
 function M.name(t)
-  local of = M.element_type(t)
+  local of, kind = M.element_type(t)
   if of then
-    return M.name(of) .. "[]"
+    return M.name(of) .. (kind == "MULTISET" and " multiset" or "[]")
   end
   return t and (DISTINCT[t] and DISTINCT[t].name or SHOWN[t] or lower(t)) or "unknown"
 end
@@ -146,9 +146,9 @@ local function designator(session, name, d, sc, home)
   elseif dom then
     return designator(session, dom.base, d, sc)
   end
-  local of = T.array_type(name)
+  local of, _, collection = T.collection_type(name)
   if of then
-    return (designator(session, of, d, sc, home) or of:upper()) .. " ARRAY"
+    return (designator(session, of, d, sc, home) or of:upper()) .. " " .. collection
   end
   if require("flatql.xtype").resolve(session.realm, name) then
     return (name:upper():gsub("%s*%b()", ""))
@@ -339,8 +339,8 @@ local function of_value(v)
     return "BINARY"
   elseif T.is_datetime(v) then
     return v.k == "interval" and "INTERVAL" or v.k:upper()
-  elseif T.is_array(v) then
-    return v.t and v.t .. " ARRAY"
+  elseif T.is_collection(v) then
+    return v.t and v.t .. " " .. T.typeof(v):upper()
   end
   return BY_AFFINITY[T.typeof(v)]
 end
@@ -353,15 +353,21 @@ function M.value_type(v)
   return t == "CHAR" and "TEXT" or t == "BINARY" and "BLOB" or t
 end
 
----The type of the elements of an array type's designator (INTEGER ARRAY); nil for another's.
+---The type of the elements of an array or multiset type's designator (INTEGER ARRAY) and which of
+---the two it is, "ARRAY" or "MULTISET"; nil for another's.
 ---@param t string?
----@return string?
+---@return string? of, string? kind
 function M.element_type(t)
-  return t and t:match("^(.*) ARRAY$") or nil
+  if t and t:sub(-6) == " ARRAY" then
+    return t:sub(1, -7), "ARRAY"
+  elseif t and t:sub(-9) == " MULTISET" then
+    return t:sub(1, -10), "MULTISET"
+  end
+  return nil
 end
 local element_type = M.element_type
 
----The distinct type of a designator, or of the elements of an array's at any depth; nil when
+---The distinct type of a designator, or of the elements of a collection's at any depth; nil when
 ---there is none.
 ---@param t string?
 ---@return table?
@@ -376,20 +382,21 @@ end
 ---@param t string
 ---@return table?
 function M.typed(t)
-  local of = element_type(t)
+  local of, kind = element_type(t)
   local dom = of and M.typed(of)
-  return dom and require("flatql.catalog").array_of(dom, dom.name .. " ARRAY") or M.distinct(t)
+  return dom and require("flatql.catalog").collection_of(dom, dom.name .. " " .. kind)
+    or M.distinct(t)
 end
 
----The type whose values those of a type are: a distinct type's source type, of an array's
+---The type whose values those of a type are: a distinct type's source type, of a collection's
 ---elements too.
 ---@param session table
 ---@param t string?
 ---@return string?
 function M.plain(session, t)
-  local of = element_type(t)
+  local of, kind = element_type(t)
   if of then
-    return M.plain(session, of) .. " ARRAY"
+    return M.plain(session, of) .. " " .. kind
   end
   local dom = M.distinct(t)
   return dom and designator(session, dom.base) or t
@@ -405,11 +412,13 @@ function common(types, n)
       if NUMBER[u] and NUMBER[t] then
         t = NUMBER[u] > NUMBER[t] and u or t
       elseif element_type(u) and element_type(t) then
-        t = common({ element_type(t), element_type(u) }, 2)
+        local a, kind = element_type(t)
+        local b, other = element_type(u)
+        t = kind == other and common({ a, b }, 2) or nil
         if not t then
           return nil
         end
-        t = t .. " ARRAY"
+        t = t .. " " .. kind
       elseif RANK[t] and RANK[t][u == "TEXT" and "CLOB" or u] then
         t = u
       elseif not (RANK[u] and RANK[u][t == "TEXT" and "CLOB" or t]) then
@@ -573,10 +582,12 @@ function type_of(e, cx)
   elseif k == "collate" then
     return type_of(e.expr, cx)
   elseif k == "array" then
-    local of = M.array_elements(e.list, cx)
-    return of and of .. " ARRAY"
+    local of = M.array_elements(e.list, cx, e.multiset)
+    return of and of .. (e.multiset and " MULTISET" or " ARRAY")
   elseif k == "element" then
-    return element_type(type_of(e.expr, cx))
+    return (element_type(type_of(e.expr, cx)))
+  elseif k == "multiset" then
+    return require("flatql.sqlmultiset").type_of(e, cx)
   elseif k == "assign_element" then
     return type_of(e.of, cx)
   elseif k == "case" then
@@ -590,7 +601,9 @@ function type_of(e, cx)
     end
     return common(types, n)
   elseif k == "call" then
-    if e.accessor and e.accessor.is_element then
+    if e.multiset then
+      return type_of(e.multiset, cx) -- (ELEMENT(m): planner.lua call)
+    elseif e.accessor and e.accessor.is_element then
       return type_of(e.accessor.element, cx) -- (planner.lua accessor)
     end
     return of_call(e, cx)
@@ -602,13 +615,16 @@ function type_of(e, cx)
   return nil
 end
 M.type_of = type_of
+M.common = common
 
----The type of the elements of ARRAY[list] (9075-2 6.38 SR 2), nil when none says it (NULLs,
----parameter markers). A string literal is of the others' type (PostgreSQL's unknown).
+---The type of the elements of ARRAY[list] or MULTISET[list] (9075-2 6.38 SR 2, 6.41 SR 3), nil
+---when none says it (NULLs, parameter markers). A string literal is of the others' type
+---(PostgreSQL's unknown).
 ---@param list table[]
 ---@param cx table
+---@param multiset boolean?
 ---@return string?
-function M.array_elements(list, cx)
+function M.array_elements(list, cx, multiset)
   local types, n, literal = {}, 0, false
   for _, e in ipairs(list) do
     if e.kind == "literal" and type(e.value) == "string" then
@@ -630,7 +646,8 @@ function M.array_elements(list, cx)
       if not common({ types[1], types[k] }, 2) then
         E.raise(
           "ERROR",
-          "ARRAY types %s and %s cannot be matched",
+          "%s types %s and %s cannot be matched",
+          multiset and "MULTISET" or "ARRAY",
           M.name(types[1]),
           M.name(types[k])
         )
@@ -642,7 +659,7 @@ end
 
 -- The maximum cardinality of a column of a query.
 local function column_cardinality(m)
-  local _, max = T.array_type(m.type)
+  local _, max = T.collection_type(m.type)
   if m.type then
     return max
   elseif m.of then
@@ -662,7 +679,7 @@ function M.max_cardinality(e, cx)
     return e.list and #e.list
   elseif k == "cast" then
     local dom = require("flatql.domain").of_cast(cx.session, e.type, e.home or cx.home)
-    return (select(2, T.array_type(dom and dom.base or e.type)))
+    return (select(2, T.collection_type(dom and dom.base or e.type)))
   elseif k == "binary" and e.op == "||" then
     local a, b = M.max_cardinality(e.left, cx), M.max_cardinality(e.right, cx)
     return a and b and a + b
@@ -676,7 +693,7 @@ function M.max_cardinality(e, cx)
     return nil
   elseif k == "column" or k == "colref" or k == "routine_param" then
     local x = require("flatql.planner").compile(e, cx)
-    local _, max = T.array_type(x.distinct and x.distinct.base or x.type)
+    local _, max = T.collection_type(x.distinct and x.distinct.base or x.type)
     return max or not x.type and x.meta and column_cardinality(x.meta) or nil
   elseif k == "subquery" and not e.array then
     local cols = COLUMNS[e]
@@ -713,13 +730,14 @@ function M.places(params, e)
 end
 
 -- The place of the type t in the type precedence list of from (9075-2 9.7), nil when it is not in
--- it; an array's is that of its elements (SR 16).
+-- it; an array's or a multiset's is that of its elements (SR 16).
 local function precedence(from, t)
   if t == "ANY" then
     return 100
   end
-  local a, b = element_type(from), element_type(t)
-  if a and b then
+  local a, kind = element_type(from)
+  local b, other = element_type(t)
+  if a and kind == other then
     return precedence(a, b)
   end
   local ranks = RANK[from]

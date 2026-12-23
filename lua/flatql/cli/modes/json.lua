@@ -23,7 +23,7 @@ local function value(v) ---@return string
     return v.s
   elseif ty == "blob" then
     return J.quote(base64.encode(v.s))
-  elseif ty == "array" then
+  elseif ty == "array" or ty == "multiset" then
     local t = {}
     for i = 1, v.n do
       t[i] = value(v[i])

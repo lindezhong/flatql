@@ -8,6 +8,9 @@
 -- is never changed: an operation makes another. Its field s, made when asked for, is its text,
 -- a JSON array ([1,null,"a b"]), as in the files. Elements may be arrays of any lengths, unlike
 -- PostgreSQL's matrices. types.lua calls this module for the values it finds to be arrays.
+--
+-- A multiset (multiset.lua) is the same with the metatable types.MULTISET_MT: its text, its
+-- conversions and its storing are here too.
 local M = {}
 
 local E = require("flatql.error")
@@ -15,18 +18,20 @@ local T = require("flatql.types")
 local jsonvalue = require("flatql.jsonvalue")
 
 local NULL, MT = T.NULL, T.ARRAY_MT
+local MT_OF = { ARRAY = MT, MULTISET = T.MULTISET_MT }
 local concat = table.concat
 
 ---The most elements an array has whose type names no maximum cardinality (PostgreSQL's
 ---MaxArraySize).
 M.MAX = 134217727
 
----An array of the first n of these items.
+---An array, or the collection mt says, of the first n of these items.
 ---@param items table
 ---@param n integer
 ---@param t string? the elements' type
+---@param mt table? types.MULTISET_MT
 ---@return table
-function M.new(items, n, t)
+function M.new(items, n, t, mt)
   if n > M.MAX then
     E.raise("ERROR", "array data, right truncation: %d elements, at most %d", n, M.MAX)
   end
@@ -34,12 +39,12 @@ function M.new(items, n, t)
   for i = 1, n do
     local x = items[i]
     v[i] = x
-    if x == NULL or type(x) == "table" and getmetatable(x) == MT and x.hole then
+    if x == NULL or type(x) == "table" and T.equals_none(x) then
       hole = true
     end
   end
   v.hole = hole
-  return setmetatable(v, MT)
+  return setmetatable(v, mt or MT)
 end
 
 -- Text ---------------------------------------------------------------------------------
@@ -66,7 +71,7 @@ function M.text(v)
     local x = v[i]
     if T.is_blob(x) then
       out[i] = jsonvalue.quote(require("flatql.storage.base64").encode(x.s))
-    elseif T.is_array(x) then
+    elseif T.is_collection(x) then
       out[i] = M.text(x)
     else
       out[i] = json.value_text(x)
@@ -80,8 +85,9 @@ local from_json -- below
 ---The array a JSON text is, its elements of the type t.
 ---@param s string
 ---@param t string
+---@param mt table? as M.new's
 ---@return table
-function M.parse(s, t)
+function M.parse(s, t, mt)
   local tree = jsonvalue.parse(s, true)
   if not tree or tree.t ~= "a" then
     E.raise("ERROR", 'malformed array literal: "%s"', s)
@@ -91,7 +97,7 @@ function M.parse(s, t)
   for i = 1, n do
     out[i] = out[i] == NULL and NULL or T.cast(out[i], t, true)
   end
-  return M.new(out, n, t)
+  return M.new(out, n, t, mt)
 end
 
 -- Comparison ---------------------------------------------------------------------------
@@ -136,12 +142,7 @@ function M.unknown(a, b)
       unknown = true
     else
       x, y = T.beside(x, y)
-      if
-        type(x) == "table"
-        and getmetatable(x) == MT
-        and type(y) == "table"
-        and M.unknown(x, y)
-      then
+      if type(x) == "table" and T.unknown(x, y) then
         unknown = true
       elseif T.compare(x, y) ~= 0 then
         return false
@@ -164,7 +165,8 @@ end
 -- number with all its digits.
 -- file: a file's, where a blob is base64 as in a column of its own (storage).
 function from_json(node, of, file)
-  local aff, inner = T.affinity(of), T.array_type(of)
+  local aff = T.affinity(of)
+  local inner, _, kind = T.collection_type(of)
   local out = {}
   for i = 1, node.n or #node do
     local x = node[i]
@@ -172,7 +174,8 @@ function from_json(node, of, file)
     if t == "z" then
       out[i] = NULL
     elseif t == "a" and inner then
-      out[i] = M.new(from_json(x, inner, file))
+      local items, n = from_json(x, inner, file)
+      out[i] = M.new(items, n, nil, MT_OF[kind])
     elseif aff == "JSON" then
       out[i] = T.json(jsonvalue.encode(x, true), x)
     elseif t == "s" and file and aff == "BLOB" then
@@ -192,10 +195,14 @@ function from_json(node, of, file)
   return out, node.n or #node
 end
 
--- What an array of the type of is made from: an array, a JSON array; else nil.
-local function elements(v, of, file)
+-- What a collection with elements of the type of is made from: another (stored: only as kind, or a
+-- Lua list, 9075-2 4.10.4), a JSON array; else nil.
+local function elements(v, of, file, stored)
   if type(v) == "table" then
-    if getmetatable(v) == MT then
+    if T.is_collection(v) then
+      if stored and getmetatable(v) ~= MT_OF[stored] and not v.given then
+        return nil
+      end
       return v, v.n
     elseif T.is_json(v) then
       local tree = T.json_tree(v)
@@ -207,23 +214,24 @@ local function elements(v, of, file)
   return nil
 end
 
----A value as an array of the type name (CAST; 9075-2 6.13 GR 5): each element cast, too many an
----error.
+---A value as an array or a multiset of the type name (CAST; 9075-2 6.13 GR 5, 6): each element
+---cast, too many an error.
 ---@param v any
 ---@param name string
 ---@param assign boolean? as T.cast's
 ---@return table
 function M.cast(v, name, assign)
-  local of, max = T.array_type(name)
+  local of, max, kind = T.collection_type(name)
   ---@cast of string
+  local mt = MT_OF[kind]
   local from, n
   if type(v) == "string" then
-    from = M.parse(v, of)
+    from = M.parse(v, of, mt)
     n = from.n
   else
-    from, n = elements(v, of)
+    from, n = elements(v, of, nil, assign and kind or nil)
     if not from then
-      E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), T.array_name(name))
+      E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), T.collection_name(name))
     end
     ---@cast from table
     ---@cast n integer
@@ -231,10 +239,15 @@ function M.cast(v, name, assign)
     for i = 1, n do
       out[i] = from[i] == NULL and NULL or T.cast(from[i], of, assign)
     end
-    from = M.new(out, n, of)
+    from = M.new(out, n, of, mt)
   end
   if max and n > max then
-    E.raise("ERROR", "array data, right truncation: %d elements for type %s", n, T.array_name(name))
+    E.raise(
+      "ERROR",
+      "array data, right truncation: %d elements for type %s",
+      n,
+      T.collection_name(name)
+    )
   end
   return from
 end
@@ -247,7 +260,7 @@ end
 ---@param loose boolean?
 ---@return table?
 function M.store(v, name, loose)
-  local of, max = T.array_type(name)
+  local of, max, kind = T.collection_type(name)
   ---@cast of string
   local from, n
   if type(v) == "string" then
@@ -257,7 +270,7 @@ function M.store(v, name, loose)
     end
     from, n = x, x.n
   else
-    from, n = elements(v, of, loose)
+    from, n = elements(v, of, loose, kind)
     if not from then
       return nil
     end
@@ -270,7 +283,7 @@ function M.store(v, name, loose)
           "ERROR",
           "array data, right truncation: %d elements for type %s",
           n,
-          T.array_name(name)
+          T.collection_name(name)
         )
       end
     end
@@ -285,7 +298,7 @@ function M.store(v, name, loose)
     end
     out[i] = x
   end
-  return M.new(out, n, of)
+  return M.new(out, n, of, MT_OF[kind])
 end
 
 ---An array as a JSON array's text (PostgreSQL's to_json).
@@ -344,7 +357,9 @@ function M.of_lua(v, depth)
   for i = 1, n do
     out[i] = T.fromlua(out[i])
   end
-  return M.new(out, n)
+  local list = M.new(out, n)
+  list.given = true -- (stored as a multiset too)
+  return list
 end
 
 -- Operations ---------------------------------------------------------------------------
@@ -373,12 +388,12 @@ end
 ---@param name string
 ---@return table
 function M.assign(v, i, x, name)
-  local of, max = T.array_type(name)
+  local of, max = T.collection_type(name)
   ---@cast of string
   local limit = max or M.MAX
   if i == NULL or i < 1 or i > limit then
     local at = i == NULL and "NULL" or T.format_integer(i)
-    E.raise("ERROR", "array element error: no element %s in type %s", at, T.array_name(name))
+    E.raise("ERROR", "array element error: no element %s in type %s", at, T.collection_name(name))
   end
   local y = T.store(x, { type = of, affinity = T.affinity(of) })
   if y == nil then

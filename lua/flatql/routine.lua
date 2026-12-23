@@ -1098,7 +1098,7 @@ end
 local function put_element(session, p, array, at, v)
   local dom = require("flatql.domain").of_cast(session, p.type, p.home)
   local typename = dom and dom.base or p.type
-  if not T.array_type(typename) or dom and dom.distinct then
+  if not T.collection_type(typename) or dom and dom.distinct then
     E.raise("ERROR", "cannot subscript type %s: it is no array", p.type:lower())
   elseif array == NULL then
     E.raise("ERROR", 'null value in array target "%s"', p.name)

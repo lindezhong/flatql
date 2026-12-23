@@ -12,7 +12,7 @@ arithmetic and aggregates).
 |---|---|
 | `abs(X)` | the absolute value; INTEGER for an integer, a decimal for a decimal, a DECFLOAT for one, else REAL (`abs('-5')` is `5.0`) |
 | `array_max_cardinality(A)` | the most elements the declared type of an [array](sql.md#arrays) allows |
-| `cardinality(A)` | how many elements an array has |
+| `cardinality(A)` | how many elements an array or a [multiset](sql.md#multisets) has |
 | `char(X, ...)` | the text of these Unicode code points |
 | `char_length(X)`, `character_length(X)` | the characters of X's text, all of them (the standard's; `length` stops at a NUL) |
 | `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL; those after it are not computed |
@@ -33,7 +33,7 @@ arithmetic and aggregates).
 | `nullif(X, Y)` | X, or NULL when X equals Y |
 | `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
-| `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE`, `ARRAY[1, 2]` |
+| `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE`, `ARRAY[1, 2]`, `MULTISET[1, 2]` |
 | `random()` | a random INTEGER between ±(2⁵³−1) |
 | `randomblob(N)` | N random bytes (at least one) |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
@@ -43,7 +43,7 @@ arithmetic and aggregates).
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
 | `SUBSTRING(X FROM Y [FOR Z])`, `SUBSTRING(X FOR Z)` | PostgreSQL's: the characters from the Y-th to the (Y+Z−1)-th that exist (a Y below 1 is not counted from the end); a negative Z fails |
 | `trim_array(A, N)` | an array without its last N elements |
-| `typeof(X)` | `'null'`, `'integer'`, `'decimal'`, `'real'`, `'decfloat'`, `'text'`, `'blob'`, `'boolean'`, `'json'`, `'array'`, or a [date/time](sql.md#dates-and-times)'s: `'date'`, `'time'`, `'timetz'`, `'timestamp'`, `'timestamptz'`, `'interval'` |
+| `typeof(X)` | `'null'`, `'integer'`, `'decimal'`, `'real'`, `'decfloat'`, `'text'`, `'blob'`, `'boolean'`, `'json'`, `'array'`, `'multiset'`, or a [date/time](sql.md#dates-and-times)'s: `'date'`, `'time'`, `'timetz'`, `'timestamp'`, `'timestamptz'`, `'interval'` |
 | `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
 | `unicode(X)` | the code point of X's first character |
 | `unistr(X)` | X with `\XXXX`, `\uXXXX`, `\+XXXXXX`, `\UXXXXXXXX` escapes made characters, `\\` a backslash |

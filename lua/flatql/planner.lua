@@ -51,6 +51,7 @@ local AFFINITY = {
   TIMESTAMPTZ = "timestamptz",
   INTERVAL = "interval",
   ARRAY = "array",
+  MULTISET = "multiset",
 }
 local DATETIME_AFF = {
   date = true,
@@ -83,7 +84,12 @@ local COMPARISON =
 
 local function compare_affinity(a, b)
   if a == "array" or b == "array" then
+    if a == "multiset" or b == "multiset" then
+      E.raise("ERROR", "an array cannot be compared with a multiset")
+    end
     return "array" -- text beside one is read as its type (types.beside)
+  elseif a == "multiset" or b == "multiset" then
+    return "multiset"
   end
   local da, db = DATETIME_AFF[a], DATETIME_AFF[b]
   if da or db then
@@ -924,12 +930,20 @@ local function typed_const(x, other)
 end
 M.typed_const = typed_const
 
+-- Multisets have no order (9075-2 9.14 SR 3): an error for what needs one.
+local function no_order(op)
+  E.raise("ERROR", "%s cannot be used with a multiset", op)
+end
+
 local function comparison(op, l, r)
   l, r = typed_const(l, r), typed_const(r, l)
   local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
   local lf, rf = l.f, r.f
   local test
   local equality = op == "=" or op == "!="
+  if aff == "multiset" and not equality then
+    no_order(op)
+  end
   if op == "=" then
     test = function(c)
       return c == 0
@@ -962,8 +976,12 @@ local function comparison(op, l, r)
         return NULL
       end
       a, b = apply(aff, a, b)
-      if equality and type(a) == "table" and T.unknown(a, b) then
-        return NULL -- arrays with NULL elements
+      if type(a) == "table" then
+        if equality and T.unknown(a, b) then
+          return NULL -- arrays, multisets with NULL elements
+        elseif not equality and T.is_multiset(a) then
+          no_order(op)
+        end
       end
       return test(compare(a, b, coll)) and 1 or 0
     end,
@@ -971,6 +989,7 @@ local function comparison(op, l, r)
   }
   return fold(x, x.f)
 end
+M.comparison = comparison
 
 -- Arrays ------------------------------------------------------------------------------
 
@@ -979,8 +998,8 @@ end
 local function element(e, cx)
   local x, ix = compile(e.expr, cx), compile(e.index, cx)
   local t = overload.type_of(e.expr, cx)
-  local of = overload.element_type(t)
-  if t and not of and (x.aff ~= "array" or overload.distinct(t)) then
+  local of, kind = overload.element_type(t)
+  if t and kind ~= "ARRAY" and (x.aff ~= "array" or overload.distinct(t)) then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t))
   end
   local ti = overload.type_of(e.index, cx)
@@ -1013,7 +1032,7 @@ end
 local function assign_element(e, cx)
   local arr = compile(e.of, cx)
   local t = overload.type_of(e.of, cx)
-  if not overload.element_type(t) then
+  if select(2, overload.element_type(t)) ~= "ARRAY" then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t) or "unknown")
   end
   local name = arr.distinct and arr.distinct.base or arr.type or t
@@ -1059,7 +1078,7 @@ local function element_cast(of)
   local aff = T.affinity(of)
   local kind = KIND[aff] or T.DATETIME_KINDS[aff]
   return function(v)
-    if v == NULL or kind and T.typeof(v) == kind or aff == "ARRAY" and v.t == of then
+    if v == NULL or kind and T.typeof(v) == kind then
       return v
     end
     return T.cast(v, of, true)
@@ -1073,17 +1092,18 @@ local function array_order(cx, x)
   end
 end
 
--- ARRAY[x, ...] (9075-2 6.38): its elements of the type they have in common. ARRAY[] has the
--- type of what it is assigned to or cast to, and none elsewhere.
+-- ARRAY[x, ...] (9075-2 6.38), MULTISET[x, ...] (6.41): its elements of the type they have in
+-- common. ARRAY[] has the type of what it is assigned to or cast to, and none elsewhere.
 local function array(e, cx)
   local arrays = require("flatql.array")
   local n = #e.list
+  local aff, mt = e.multiset and "multiset" or "array", e.multiset and T.MULTISET_MT or nil
   if n == 0 then
     if not e.assigned then
-      E.raise("ERROR", "cannot determine type of empty array")
+      E.raise("ERROR", "cannot determine type of empty %s", aff)
     end
-    local x = const(arrays.new({}, 0))
-    x.aff = "array"
+    local x = const(arrays.new({}, 0, nil, mt))
+    x.aff = aff
     return x
   end
   local fs, allconst = {}, true
@@ -1091,7 +1111,7 @@ local function array(e, cx)
     local x = compile(a, cx)
     fs[i], allconst = x.f, allconst and x.const
   end
-  local of = overload.plain(cx.session, overload.array_elements(e.list, cx))
+  local of = overload.plain(cx.session, overload.array_elements(e.list, cx, e.multiset))
   local convert = of and element_cast(of)
   local r = {
     f = function(row)
@@ -1114,13 +1134,15 @@ local function array(e, cx)
           items[i] = to(items[i])
         end
       end
-      return arrays.new(items, n, t)
+      return arrays.new(items, n, t, mt)
     end,
     const = allconst,
-    aff = "array",
+    aff = aff,
   }
   return fold(r, r.f)
 end
+
+local COLLECTION = { array = true, multiset = true }
 
 -- What ARRAY_AGG (d.collects) of values of the type of makes its arrays with.
 local function array_collected(ctx, of)
@@ -1310,6 +1332,7 @@ local function vector_compare(op, ls, rs)
   local lf, rf, affs, colls = {}, {}, {}, {}
   local allconst = true
   local equality = op == "=" or op == "!="
+  local ordering = not equality and op ~= "is" and op ~= "is not"
   for i = 1, n do
     lf[i], rf[i] = ls[i].f, rs[i].f
     affs[i] = compare_affinity(ls[i].aff, rs[i].aff)
@@ -1323,8 +1346,12 @@ local function vector_compare(op, ls, rs)
       return nil, a == b
     end
     a, b = apply(affs[i], a, b)
-    if equality and type(a) == "table" and T.unknown(a, b) then
-      return nil, false
+    if type(a) == "table" then
+      if equality and T.unknown(a, b) then
+        return nil, false
+      elseif ordering and T.is_multiset(a) then
+        no_order(op)
+      end
     end
     return compare(a, b, colls[i])
   end
@@ -1980,6 +2007,24 @@ local function nested_window(e, cx)
   }, { x })
 end
 
+-- Whether element(x) is the standard's ELEMENT (S271, 9075-2 6.25), not a function of that name
+-- somebody made: with a multiset it always is.
+local function is_element(e, cx)
+  local session, a = cx.session, e.args[1]
+  if e.schema or e.distinct then
+    return false
+  end
+  compile(a, cx)
+  if select(2, overload.element_type(overload.type_of(a, cx))) == "MULTISET" then
+    return true
+  end
+  local made = cx.realm:has_function("element")
+    or session
+      and session.dbs
+      and require("flatql.routine").find(session, "element", e.home or cx.home)
+  return not made
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
@@ -2011,11 +2056,15 @@ local function call(e, cx)
     -- (the standard's S403, 9075-2 6.28: of the declared type, the array not computed)
     local x = compile(e.args[1], cx)
     local t = overload.type_of(e.args[1], cx)
-    if not overload.element_type(t) and x.aff ~= "array" then
+    if select(2, overload.element_type(t)) ~= "ARRAY" and x.aff ~= "array" then
       E.raise("ERROR", "function %s(%s) does not exist", e.name, overload.name(t))
     end
     local max = overload.max_cardinality(e.args[1], cx) or require("flatql.array").MAX
     return const(max)
+  end
+  if lname == "element" and n == 1 and not e.star and is_element(e, cx) then
+    e.multiset = { kind = "multiset", op = "element", args = e.args }
+    return compile(e.multiset, cx)
   end
   if lname == "grouping" and cx.gsets and not e.star then
     return grouping_call(e, cx)
@@ -2832,7 +2881,7 @@ function in_select(e, cx)
               has_null = true
             else
               texts = texts or type(w) == "string"
-              dated = dated or T.is_datetime(w) or T.is_array(w)
+              dated = dated or T.reads_text(w)
               holes = holes or T.equals_none(w)
               local zone = T.zone_kind(w)
               if zone then
@@ -2845,7 +2894,7 @@ function in_select(e, cx)
         end
         -- (nor are the same keys equal then)
         if not (holes or T.equals_none(v) or dated and T.meets_other(v, zones)) then
-          local textual = T.is_datetime(v) or T.is_array(v)
+          local textual = T.reads_text(v)
           if set[T.tuple_key({ v }, 1, keyfns)] then
             return yes
           elseif not (texts and textual or dated and type(v) == "string") then
@@ -3053,7 +3102,7 @@ local function compile_node(e, cx)
     local l, r = compile(e.left, cx), compile(e.right, cx)
     if op == "AND" or op == "OR" then
       return logical(op, l, r)
-    elseif op == "||" and (l.aff == "array" or r.aff == "array") then
+    elseif op == "||" and (COLLECTION[l.aff] or COLLECTION[r.aff]) then
       return array_concat(l, r, overload.type_of(e, cx))
     elseif op == "||" then
       -- Two binary strings give one (the standard's; SQLite's || is always TEXT).
@@ -3067,7 +3116,7 @@ local function compile_node(e, cx)
             return NULL
           elseif is_blob(a) and is_blob(b) then
             return T.blob(a.s .. b.s)
-          elseif T.is_array(a) or T.is_array(b) then
+          elseif T.is_collection(a) or T.is_collection(b) then
             local joined = array_concat(const(a), const(b), overload.type_of(e, cx))
             local f = joined.f ---@type fun(row: any): any
             return f(row)
@@ -3217,6 +3266,9 @@ local function compile_node(e, cx)
       return compile(both, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
+    if x.aff == "multiset" then
+      no_order("BETWEEN")
+    end
     array_order(cx, x)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
     local v = {
@@ -3267,6 +3319,8 @@ local function compile_node(e, cx)
     return array(e, cx)
   elseif k == "element" then
     return element(e, cx)
+  elseif k == "multiset" then
+    return require("flatql.sqlmultiset").compile(e, cx, fold, element_cast)
   elseif k == "assign_element" then
     return assign_element(e, cx)
   elseif k == "call" and e.accessor then
@@ -4785,6 +4839,7 @@ local AFF_NAME = {
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",
   array = "ARRAY",
+  multiset = "MULTISET",
 }
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.

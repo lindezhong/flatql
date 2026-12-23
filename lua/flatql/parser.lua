@@ -309,6 +309,9 @@ M.SUBSCRIPTED = {
   element = true,
 }
 
+-- The words an operator or a predicate of multisets starts with (parsemultiset.lua), or after NOT.
+M.MULTISET_WORDS = { MULTISET = true, MEMBER = true, SUBMULTISET = true }
+
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -990,6 +993,8 @@ function M.parse(sql, file)
     return peek().type == "eof" and {} or expr_list("]")
   end
 
+  local multiset_parsers -- parsemultiset.lua's functions, made at the first use (below)
+
   -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
   local function primary()
     local t = peek()
@@ -1012,6 +1017,11 @@ function M.parse(sql, file)
       end
       e.array, e.line, e.col = true, t.line, t.col
       return e
+    elseif t.type == "keyword" and t.value == "SET" or t.type == "id" and is_word("MULTISET") then
+      local e = multiset_parsers().primary()
+      if e then
+        return e
+      end
     end
     if is_word("NEXT") and is_word("VALUE", 1) and is_kw("FOR", 2) then
       -- NEXT VALUE FOR [db.]s (the standard's T176): nextval('[db.]s').
@@ -1313,6 +1323,29 @@ function M.parse(sql, file)
     return ty == "string" or ty == "id" or ty == "variable"
   end
 
+  local multiset_built
+  function multiset_parsers()
+    multiset_built = multiset_built
+      or require("flatql.parsemultiset").new({
+        peek = peek,
+        is_kw = is_kw,
+        is_word = is_word,
+        is_op = is_op,
+        expect_op = expect_op,
+        parse_expr = parse_expr,
+        bracketed = bracketed,
+        array_elements = array_elements,
+        operand = operand,
+        query_start = query_start,
+        paren_query = paren_query,
+        PREC = PREC,
+        advance = function(n)
+          i = i + n
+        end,
+      })
+    return multiset_built
+  end
+
   -- x [NOT] IN ( list ) | ( select ) | [schema.]table
   local function in_list(left, negated)
     if not is_op("(") then
@@ -1495,6 +1528,17 @@ function M.parse(sql, file)
           escape = flag,
           negated = negated,
         }
+      elseif
+        t.type == "id" and not t.quoted and M.MULTISET_WORDS[v:upper()]
+        or t.type == "keyword"
+          and v == "NOT"
+          and (is_word("MEMBER", 1) or is_word("SUBMULTISET", 1))
+      then
+        local e = multiset_parsers().infix(left, min)
+        if not e then
+          break
+        end
+        left = e
       elseif t.type == "keyword" then
         local kw = v
         if kw == "OR" or kw == "AND" then
@@ -1520,7 +1564,7 @@ function M.parse(sql, file)
             expect_kw("FROM")
             distinct = true
           end
-          local right, is_json
+          local right, is_json, is_set
           if
             not distinct
             and peek().type == "id"
@@ -1532,11 +1576,14 @@ function M.parse(sql, file)
             right = { kind = "literal", value = T.NULL }
           elseif not distinct and is_word("JSON") and not (is_op("(", 1) or is_op(".", 1)) then
             is_json = true
+          elseif not distinct and is_word("A") and is_kw("SET", 1) then
+            i = i + 2 -- (S271: multiset.lua)
+            is_set = true
           else
             right = parse_expr(PREC.EQ + 1)
           end
           if
-            not is_json
+            not (is_json or is_set)
             and not distinct
             and not (right.kind == "literal" and right.value == T.NULL)
             and not (
@@ -1550,6 +1597,8 @@ function M.parse(sql, file)
           end
           if is_json then
             left = later_parsers("json").is_json(left, negated)
+          elseif is_set then
+            left = { kind = "multiset", op = "isset", args = { left }, negated = negated }
           else
             left = {
               kind = "is",
@@ -2837,11 +2886,18 @@ function M.parse(sql, file)
   local CONSTRUCTORS = { ARRAY = true, MULTISET = true, REF = true, ROW = true, DATALINK = true }
 
   -- What makes a type's name an array type's (9075-2 6.1 <array type>; PostgreSQL's int[3] and
-  -- int[]), as many as there are: how each is written, "" without any. The type name itself is
-  -- before the cursor.
+  -- int[]) or a multiset type's, as many as there are: how each is written, "" without any. The
+  -- type name itself is before the cursor.
   local function array_suffix()
     local text = ""
     while true do
+      while is_word("MULTISET") do
+        text = text .. " " .. peek().value
+        i = i + 1
+        if peek().quoted == "[" then
+          syntax()
+        end
+      end
       local mark = is_word("ARRAY") and not peek().quoted and " " .. peek().value or ""
       local b = peek(mark ~= "" and 1 or 0)
       local bound = b.quoted == "[" and b.value:match("^%s*(%d*)%s*$")
@@ -2914,7 +2970,14 @@ function M.parse(sql, file)
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
       local t = peek()
-      if #words > 0 and (t.quoted == "[" and t.value:match("^%s*%d*%s*$") or is_word("ARRAY")) then
+      if
+        #words > 0
+        and (
+          t.quoted == "[" and t.value:match("^%s*%d*%s*$")
+          or is_word("ARRAY")
+          or is_word("MULTISET")
+        )
+      then
         break -- int[3]: SQLite's [...] is a name (array_suffix)
       elseif not t.quoted and CONSTRUCTORS[t.value:upper()] then
         unsupported(t, "the type " .. t.value:upper())
@@ -3029,7 +3092,7 @@ function M.parse(sql, file)
         syntax(from)
       end
       e = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
-    elseif is_word("ARRAY") and not peek().quoted and peek(1).quoted == "[" then
+    elseif (is_word("ARRAY") or is_word("MULTISET")) and peek(1).quoted == "[" then
       e = prefix()
       e.assigned = true
     elseif (is_word("LOCALTIME") or is_word("LOCALTIMESTAMP")) and not peek().quoted then
@@ -4935,7 +4998,8 @@ function M.parse(sql, file)
           local n = base_end(list, k)
           while true do
             local t = list[n]
-            local marked = t and not t.quoted and t.type ~= "op" and t.value:upper() == "ARRAY"
+            local mark = t and not t.quoted and t.type ~= "op" and t.value:upper()
+            local marked = mark == "ARRAY"
             local b = marked and list[n + 1] or t
             if
               b
@@ -4944,7 +5008,7 @@ function M.parse(sql, file)
             then
               b.accessor = true -- (not flagged)
               n = n + (marked and 2 or 1)
-            elseif marked then
+            elseif marked or mark == "MULTISET" then
               n = n + 1
             else
               return n

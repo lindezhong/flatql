@@ -2474,11 +2474,11 @@ end)
 -- The type of a query's column that is an array, else nil: the declared one, bound and all.
 local function array_type_of(session, m, cast)
   local name = m.type or cast
-  if name and T.array_type(name) then
+  if name and T.collection_type(name) then
     return name
   end
   local t = m.aff == "array" and overload.of_column(session, m)
-  return t and T.array_type(t) and t or nil
+  return t and T.collection_type(t) and t or nil
 end
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's

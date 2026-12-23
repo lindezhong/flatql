@@ -51,6 +51,8 @@ describe("flagging", function()
       "VALUES (1, 'a')",
       "SELECT a[1], u.a[1], cardinality(a), a || ARRAY[2] FROM (VALUES (ARRAY[1])) AS u (a)",
       "SELECT CAST(ARRAY[] AS integer ARRAY[3]) = ARRAY[1], trim_array(ARRAY[1, 2], 1) FROM t",
+      "SELECT element(MULTISET[a]), a MEMBER OF MULTISET[1], SET(MULTISET[a]) IS A SET FROM t",
+      "SELECT MULTISET[a] MULTISET UNION DISTINCT CAST(MULTISET[] AS integer MULTISET) FROM t",
       "START TRANSACTION",
       "UPDATE t SET b = 'z' WHERE a = 1",
       "COMMIT",

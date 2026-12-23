@@ -213,9 +213,9 @@ near "5": syntax error
 
 onlyif flatql
 statement error
-create function g (x int) returns int multiset return x
+create function g (x int) returns int ref return x
 ----
-the type MULTISET is not supported
+the type REF is not supported
 
 # the types of several words, named and not
 onlyif flatql

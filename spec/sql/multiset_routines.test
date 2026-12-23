@@ -1,0 +1,127 @@
+# Multisets as parameters and results (the standard's S202).
+onlyif flatql
+statement ok
+create function kind (a integer array) returns text return 'array'
+
+onlyif flatql
+statement ok
+create function kind (a integer multiset) returns text return 'multiset'
+
+onlyif flatql
+statement ok
+create function kind (a varchar(5) multiset) returns text return 'texts'
+
+onlyif flatql
+statement ok
+create function kind (a integer) returns text return 'integer'
+
+onlyif flatql
+query
+select kind(array[1]), kind(multiset[1]), kind(multiset['a']), kind(1)
+----
+'array','multiset','texts','integer'
+
+onlyif flatql
+statement error
+select kind(multiset[date '2020-01-01'])
+----
+function kind(date multiset) does not exist
+
+onlyif flatql
+statement ok
+create function twice (a integer multiset) returns integer multiset return a multiset union a
+
+onlyif flatql
+query
+select twice(multiset[1, 2]), cardinality(twice(twice(multiset[1])))
+----
+[1,2,1,2],4
+
+onlyif flatql
+statement error
+select twice(array[1])
+----
+cannot cast type integer[] to integer multiset
+
+onlyif flatql
+query
+select twice(cast(null as integer multiset))
+----
+NULL
+
+onlyif flatql
+query
+select twice('[1,2]')
+----
+[1,2,1,2]
+
+onlyif flatql
+statement ok
+create function none () returns integer multiset return multiset[]
+
+onlyif flatql
+query
+select none(), cardinality(none())
+----
+[],0
+
+onlyif flatql
+statement ok
+create function few (a varchar(2) multiset) returns text return cast(a as text)
+
+onlyif flatql
+statement error
+select few(multiset['abc'])
+----
+value too long for type character varying(2)
+
+onlyif flatql
+statement ok
+create function bad () returns integer multiset return array[1]
+
+onlyif flatql
+statement error
+select bad()
+----
+cannot cast type integer[] to integer multiset
+
+onlyif flatql
+statement ok
+drop function kind (integer multiset)
+
+onlyif flatql
+statement error
+select kind(multiset[1])
+----
+function kind(integer multiset) does not exist
+
+onlyif flatql
+statement error
+create function m1 (a integer multiset) returns integer return a[1]
+----
+cannot subscript type integer multiset: it is no array
+
+onlyif flatql
+query
+select routine_name, data_type, maximum_cardinality from information_schema.routines order by routine_name, specific_name
+----
+'bad','MULTISET',NULL
+'few','text',NULL
+'kind','text',NULL
+'kind','text',NULL
+'kind','text',NULL
+'none','MULTISET',NULL
+'twice','MULTISET',NULL
+
+onlyif flatql
+query
+select dtd_identifier, data_type, maximum_cardinality from information_schema.parameters where specific_name = 'twice'
+----
+'1','MULTISET',NULL
+
+onlyif flatql
+query
+select collection_type_identifier, data_type, dtd_identifier from information_schema.element_types where object_name = 'twice' order by 1
+----
+'0','integer','a0'
+'1','integer','a1'

@@ -449,21 +449,21 @@ end
 
 local serials = 0
 
----The type of arrays of a distinct type's values (usd ARRAY[3]), as Catalog:domain gives a type:
----its base an array of the source type's, element the distinct type, or another of these.
+---The type of arrays or multisets of a distinct type's values (usd ARRAY[3]), as Catalog:domain
+---gives a type: its base one of the source type's, element the distinct type, or another of these.
 ---@param dom table
 ---@param typename string
 ---@return table
-function M.array_of(dom, typename)
-  local _, max = T.array_type(typename)
+function M.collection_of(dom, typename)
+  local _, max, kind = T.collection_type(typename)
   return {
     schema = dom.schema,
     name = typename,
-    base = dom.base .. " ARRAY" .. (max and ("[%d]"):format(max) or ""),
+    base = dom.base .. " " .. kind .. (max and ("[%d]"):format(max) or ""),
     notnull = false,
     checks = {},
     element = dom,
-    key = dom.key .. " ARRAY",
+    key = dom.key .. " " .. kind,
   }
 end
 
@@ -479,9 +479,9 @@ end
 function Catalog:domain(schema, typename)
   local row, distinct = self:domain_row(schema, typename)
   if not row then
-    local of = type(typename) == "string" and self.rows.types[1] and T.array_type(typename)
+    local of = type(typename) == "string" and self.rows.types[1] and T.collection_type(typename)
     local dom = of and self:domain(schema, of)
-    return dom and dom.key and M.array_of(dom, typename) or nil
+    return dom and dom.key and M.collection_of(dom, typename) or nil
   end
   local key = row[1] .. "\1" .. lower(tostring(row[2]))
   local info = self.defs[key]

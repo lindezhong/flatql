@@ -241,7 +241,7 @@ CHECK["array"] = function(e, cx)
   for i, x in ipairs(e.list) do
     types[i] = overload.type_of(x, cx)
   end
-  matched("ARRAY", types, n)
+  matched(e.multiset and "MULTISET" or "ARRAY", types, n)
 end
 
 -- SET x[i] = v: of a distinct type's elements, one of its own or of its source type.
@@ -327,7 +327,7 @@ CHECK["case"] = function(e, cx)
 end
 
 -- Whether a value of type from is cast to the type to: a distinct type's to its source type and
--- from what makes one; arrays as their elements are (9075-2 6.13 SR 6).
+-- from what makes one; arrays and multisets as their elements are (9075-2 6.13 SR 6).
 local function castable(session, from, to, assign)
   local a, b = overload.element_type(from), overload.element_type(to)
   if a and b then
@@ -560,10 +560,10 @@ end
 ---@param schema string the column's database
 ---@return string?
 function M.declared(session, t, schema)
-  local of = overload.element_type(t)
+  local of, kind = overload.element_type(t)
   if of then
     local name = overload.distinct_in(of) and M.declared(session, of, schema)
-    return name and name .. " ARRAY" or nil
+    return name and name .. " " .. kind or nil
   end
   local dom = overload.distinct(t)
   local d, sc = session.dbs:unit_of(schema)
