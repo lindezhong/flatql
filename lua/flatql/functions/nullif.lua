@@ -8,7 +8,7 @@ return {
   fn = function(ctx, x, y)
     if x ~= T.NULL and y ~= T.NULL then
       local a, b = T.beside(x, y)
-      if T.compare(a, b, ctx.collate) == 0 then
+      if T.compare(a, b, ctx.collate) == 0 and not (T.is_multiset(a) and T.unknown(a, b)) then
         return T.NULL
       end
     end

@@ -264,7 +264,7 @@ F392	Unicode escapes in identifiers	yes
 F393	Unicode escapes in literals	yes	
 F394	Optional normal form specification	no	no NORMALIZE, no IS NORMALIZED
 F401	Extended joined table	yes	
-F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings and arrays join by USING and NATURAL; no multisets
+F402	Named column joins for LOBs, arrays, and multisets	yes	
 F403	Partitioned join tables	yes	
 F404	Range variable for common column names	yes	
 F405	NATURAL JOIN	yes	
@@ -396,15 +396,15 @@ S241	Transform functions	no	no transforms
 S242	Alter transform statement	no	no transforms
 S251	User-defined orderings	no	no user-defined orderings
 S261	Specific type method	no	no methods
-S271	Basic multiset support	partial	no columns, no COLLECT, UNNEST or MULTISET(query) yet
+S271	Basic multiset support	partial	no COLLECT, UNNEST or MULTISET(query) yet
 S272	Multisets of user-defined types	no	no multisets
 S274	Multisets of reference types	no	no multisets
 S275	Advanced multiset support	partial	no FUSION and INTERSECTION yet
-S281	Nested collection types	partial	no columns of multisets yet
+S281	Nested collection types	yes	
 S291	Unique constraint on entire row	yes	
 S301	Enhanced UNNEST	yes	
 S401	Distinct types based on array types	yes	
-S402	Distinct types based on multiset types	no	no arrays or multisets
+S402	Distinct types based on multiset types	partial	an operand of a distinct type needs a CAST
 S403	ARRAY_MAX_CARDINALITY	yes	
 S404	TRIM_ARRAY	yes	
 T011	Timestamp in Information Schema	yes	

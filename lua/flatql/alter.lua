@@ -1581,6 +1581,7 @@ local function add_foreign_key(session, s)
     if not def.by_name[lower(n)] then
       E.raise("ERROR", 'unknown column "%s" in foreign key definition', n)
     end
+    T.groupable(def.columns[def.by_name[lower(n)]], "FOREIGN KEY")
   end
   session.journal:push(
     d.catalog:insert_rows({ { "constraints", catalog.fkey_row(sc, def.name, fk) } })

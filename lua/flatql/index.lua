@@ -332,6 +332,19 @@ local function operators(d)
 end
 M.operators = operators
 
+local CLAUSE = { pk = "PRIMARY KEY", u = "UNIQUE" }
+
+---An error when a column of an index (def.indexes' d) has a type without a grouping: a multiset's.
+---@param def table
+---@param d table
+function M.groupable(def, d)
+  for _, cid in ipairs(T.multisets and d.cols or {}) do
+    if cid then
+      T.groupable(def.columns[cid], CLAUSE[d.origin] or "an index")
+    end
+  end
+end
+
 ---The indexes of a definition (def.indexes, in its order), empty. Those of old (a store's
 ---indexes before its definition was derived again) that are the same are kept, with what
 ---they hold: reused[ix] = true for those. compile(text, "expr" | "where") makes a row
@@ -366,6 +379,7 @@ function M.build(realm, def, old, compile)
           realm:unavailable_hint()
         )
       end
+      M.groupable(def, d)
       local keyfns, cmps, labels, get = {}, {}, {}, nil
       local loose, dated, texts, zones = {}, {}, {}, {}
       for n, cid in ipairs(d.cols) do

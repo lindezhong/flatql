@@ -2260,25 +2260,39 @@ select x, y from c natural join d
 ----
 1,10
 
-# PostgreSQL has no multisets; flatql: no multisets
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 statement ok
 create table e (k integer multiset, x integer)
 
-# no multisets
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 statement ok
 insert into e values (multiset[1, 2], 1)
 
-# no multisets
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 query
 select a.x from e as a join (values (multiset[2, 1])) as b (k) using (k)
 ----
 1
+
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
+skipif postgresql
+statement ok
+create table g (k integer multiset, y integer)
+
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
+skipif postgresql
+statement ok
+insert into g values (multiset[2, 1], 10), (multiset[1, 2, 2], 20), (null, 30)
+
+# by hand: 9075-2, 7.7, 9.13; PostgreSQL has no multisets
+skipif postgresql
+query
+select x, y from e natural join g
+----
+1,10
 
 feature F403
 # by hand: 9075-2, 7.7

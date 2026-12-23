@@ -265,6 +265,17 @@ local function row_node(...)
       node[i] = { t = "n", v = ("%d"):format(v) }
     elseif T.is_json(v) then
       node[i] = T.json_tree(v)
+    elseif T.is_multiset(v) then
+      -- its elements in the order of their texts: equal multisets are the same in CYCLE's path
+      local list, texts = { t = "a", n = v.n }, {}
+      for k = 1, v.n do
+        list[k] = row_node(v[k])[1]
+        texts[list[k]] = jv.encode(list[k])
+      end
+      table.sort(list, function(a, b)
+        return texts[a] < texts[b]
+      end)
+      node[i] = list
     elseif T.is_boxed(v) then
       local text = T.totext(v) --[[@as string]]
       node[i] = jv.parse(text) or { t = "s", v = text }
@@ -273,6 +284,16 @@ local function row_node(...)
     end
   end
   return node
+end
+
+-- SEARCH orders rows, which a multiset does not have.
+local function ordered(...)
+  for i = 1, T.multisets and select("#", ...) or 0 do
+    if T.is_multiset((select(i, ...))) then
+      T.no_multiset("SEARCH")
+    end
+  end
+  return row_node(...)
 end
 
 local function json_of(tree)
@@ -287,7 +308,7 @@ M.search_depth = {
   deterministic = true,
   trusted = true,
   fn = function(_, prev, ...)
-    local cell = { t = "a", n = 2, row_node(...), { t = "z" } }
+    local cell = { t = "a", n = 2, ordered(...), { t = "z" } }
     if prev == T.NULL then
       return json_of(cell)
     end
@@ -308,7 +329,7 @@ M.search_breadth = {
   deterministic = true,
   trusted = true,
   fn = function(_, prev, ...)
-    local node = row_node(...)
+    local node = ordered(...)
     local depth = prev == T.NULL and 0 or tonumber(T.json_tree(prev)[1].v) + 1
     table.insert(node, 1, { t = "n", v = ("%d"):format(depth) })
     node.n = node.n + 1

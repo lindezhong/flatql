@@ -930,11 +930,6 @@ local function typed_const(x, other)
 end
 M.typed_const = typed_const
 
--- Multisets have no order (9075-2 9.14 SR 3): an error for what needs one.
-local function no_order(op)
-  E.raise("ERROR", "%s cannot be used with a multiset", op)
-end
-
 local function comparison(op, l, r)
   l, r = typed_const(l, r), typed_const(r, l)
   local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
@@ -942,7 +937,7 @@ local function comparison(op, l, r)
   local test
   local equality = op == "=" or op == "!="
   if aff == "multiset" and not equality then
-    no_order(op)
+    T.no_multiset(op)
   end
   if op == "=" then
     test = function(c)
@@ -980,7 +975,7 @@ local function comparison(op, l, r)
         if equality and T.unknown(a, b) then
           return NULL -- arrays, multisets with NULL elements
         elseif not equality and T.is_multiset(a) then
-          no_order(op)
+          T.no_multiset(op)
         end
       end
       return test(compare(a, b, coll)) and 1 or 0
@@ -1085,6 +1080,27 @@ local function element_cast(of)
   end
 end
 
+-- Values that are ordered or grouped by what: no multisets, nor arrays of them (9075-2 9.12 SR 3,
+-- 9.14 SR 3). x: the expression e compiled.
+local function groupable(e, x, cx, what)
+  if T.multisets then
+    local t = overload.plain(cx.session, overload.type_of(e, cx))
+    if x.aff == "multiset" or t and (t .. " "):find(" MULTISET ", 1, true) then
+      T.no_multiset(what)
+    end
+  end
+end
+
+-- The same for the columns of a query (its plan's cols).
+local function groupable_columns(session, cols, n, what)
+  for i = 1, T.multisets and n or 0 do
+    local t = cols[i] and overload.plain(session, overload.of_column(session, cols[i]))
+    if cols[i] and cols[i].aff == "multiset" or t and (t .. " "):find(" MULTISET ", 1, true) then
+      T.no_multiset(what)
+    end
+  end
+end
+
 -- Ordering an array (PostgreSQL's; the standard has no order of them: 9075-2 9.14 SR 3).
 local function array_order(cx, x)
   if x.aff == "array" and cx.session and cx.session.flagging then
@@ -1097,6 +1113,7 @@ end
 local function array(e, cx)
   local arrays = require("flatql.array")
   local n = #e.list
+  T.multisets = T.multisets or e.multiset == true
   local aff, mt = e.multiset and "multiset" or "array", e.multiset and T.MULTISET_MT or nil
   if n == 0 then
     if not e.assigned then
@@ -1350,7 +1367,7 @@ local function vector_compare(op, ls, rs)
       if equality and T.unknown(a, b) then
         return nil, false
       elseif ordering and T.is_multiset(a) then
-        no_order(op)
+        T.no_multiset(op)
       end
     end
     return compare(a, b, colls[i])
@@ -1651,11 +1668,13 @@ local function compile_window(spec, cx)
   local pfs, pterms = {}, {}
   for i, p in ipairs(spec.partition or {}) do
     local x = compile(p, cx)
+    groupable(p, x, cx, "PARTITION BY")
     pfs[i], pterms[i] = x.f, { cmp = cmpfn(x.coll), nulls_first = true }
   end
   local ofs, oterms = {}, {}
   for i, o in ipairs(order) do
     local x = compile(o.expr, cx)
+    groupable(o.expr, x, cx, "ORDER BY")
     local desc = o.desc == true
     local nulls_first = not desc
     if o.nulls then
@@ -1737,6 +1756,9 @@ local function window_call(e, cx, lname, n)
     args[i] = xs[i].f
   end
   cx.nested = nil
+  if xs[1] and (e.distinct or lname == "min" or lname == "max") then
+    groupable(e.args[1], xs[1], cx, e.distinct and "DISTINCT" or e.name .. "()")
+  end
   local coll = xs[1] and xs[1].coll
   local filter = e.filter and compile(e.filter, cx).f
   cx.in_window = false
@@ -2158,6 +2180,7 @@ local function call(e, cx)
       order = {}
       for i, o in ipairs(e.order_by) do
         local ox = compile(o.expr, cx)
+        groupable(o.expr, ox, cx, "ORDER BY")
         local desc = o.desc == true
         local nulls_first = not desc
         if o.nulls then
@@ -2167,8 +2190,14 @@ local function call(e, cx)
       end
       cx.in_agg = false
     end
-    if lower(e.name) == "min" or lower(e.name) == "max" then
+    local least = lower(e.name) == "min" or lower(e.name) == "max"
+    if least then
       array_order(cx, args[1] or {})
+    end
+    if args[1] and (least or e.distinct) then
+      groupable(e.args[1], args[1], cx, e.distinct and "DISTINCT" or e.name .. "()")
+    elseif lower(e.name) == "percentile_disc" then
+      groupable(e.args[1], args[1], cx, "ORDER BY")
     end
     local ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
     if d.collects then
@@ -2727,6 +2756,7 @@ function exists(e, cx)
     local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
     local get = for_row(cx, rows_of(cx, plan))
     local n = #plan.names
+    groupable_columns(cx.session, plan.last, n, "UNIQUE")
     local keyfns = {}
     for i = 1, n do
       local m = plan.last[i]
@@ -3267,7 +3297,7 @@ local function compile_node(e, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
     if x.aff == "multiset" then
-      no_order("BETWEEN")
+      T.no_multiset("BETWEEN")
     end
     array_order(cx, x)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
@@ -3579,6 +3609,9 @@ function M.index_expr(session, def, e, what)
   cx.gen_where = what == "generated" and "a generated column" or nil
   reads_no_own(session, def, e, where)
   local x = T.in_utc(compile, e, cx)
+  if what == "expr" then
+    groupable(e, x, cx, "an index")
+  end
   local f = x.f
   x.f = function(row) -- (the same whatever the session's zone)
     return (T.in_utc(f, row))
@@ -6428,6 +6461,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         ast, col = aliases[lower(g.name)].ast, aliases[lower(g.name)].index
       end
       groups[i] = compile(ast, cx)
+      groupable(ast, groups[i], cx, "GROUP BY")
       local gs = cx.gsets
       gs.asts[i], gs.xs[i] = ast, groups[i]
       if col and not gs.col_term[col] then
@@ -6455,6 +6489,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     end
     local named = c.ast.kind == "column" or c.ast.accessor
     names[i] = c.alias or c.name or (named and c.x.name) or c.text
+    if s.distinct then
+      groupable(c.ast, c.x, cx, "DISTINCT")
+    end
   end
   cx.clause = "having"
   local having = s.having and compile(s.having, cx)
@@ -6500,6 +6537,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       by = { x = x, ast = e, coll = x.coll }
     end
     array_order(cx, by.x)
+    groupable(by.ast, by.x, cx, "ORDER BY")
     by.desc, by.nulls = t.desc, o.nulls
     terms[i] = t
     keys[i] = t
@@ -7360,6 +7398,14 @@ local function compound(session, s, param, outer, rec)
     end
   end
 
+  for k = 2, #cores do
+    if ops[k] ~= "union all" then
+      for _, c in ipairs(cores) do
+        groupable_columns(session, c.cols, n, ops[k]:upper())
+      end
+    end
+  end
+
   -- Each column's collation and affinity: the first SELECT's that has one.
   local meta, keyfns, sorted = {}, {}, {}
   local correlated = false
@@ -7430,6 +7476,7 @@ local function compound(session, s, param, outer, rec)
     if not col then
       E.raise("ERROR", "%s ORDER BY term does not match any column in the result set", ordinal(i))
     end
+    groupable_columns(session, { meta[col] }, 1, "ORDER BY")
     local coll = meta[col].coll
     if e.kind == "collate" then
       coll = rlm:collation(e.collation)

@@ -1767,14 +1767,25 @@ SELECT SET(MULTISET[1, 2, 2]), MULTISET[1, 2, 2] IS A SET, ELEMENT(MULTISET[7]);
 -- [1,2] | 0 | 7
 ```
 
-The standard's multisets (`S202`, parts of `S271` and `S275`; PostgreSQL and SQLite have none): an
-array's elements without an order, each as often as it was put in. So far they are values of
-expressions, parameters and results of [routines](#routines); a column of the type is
-`UNSUPPORTED`.
+```sql
+CREATE TABLE baskets (id INTEGER PRIMARY KEY, fruit VARCHAR(9) MULTISET DEFAULT MULTISET[]);
+INSERT INTO baskets VALUES (1, MULTISET['fig', 'kiwi', 'fig']), (2, MULTISET['kiwi', 'fig', 'fig']);
+UPDATE baskets SET fruit = fruit MULTISET EXCEPT MULTISET['fig'] WHERE id = 2;
+SELECT id, fruit FROM baskets WHERE fruit = MULTISET['fig', 'kiwi'];
+-- 2 | ["kiwi","fig"]
+SELECT id FROM baskets ORDER BY fruit; -- error: ORDER BY cannot be used with a multiset
+```
+
+The standard's multisets (`S202`, `S281`, parts of `S271` and `S275`; PostgreSQL and SQLite have
+none): an array's elements without an order, each as often as it was put in.
 
 - **The type** is `T MULTISET`, without a maximum. T may be an array or a multiset type too.
 - **`MULTISET[x, ...]`** has elements of the type the values have in common, as `ARRAY[...]` has;
-  `MULTISET[]` needs a `CAST` around it. The elements are shown in the order they came in.
+  `MULTISET[]` needs a `CAST` around it, except as a column's value or `DEFAULT`. The elements are
+  shown in the order they came in.
+- **Columns** are JSON arrays in the files, the elements in the order they came in. A multiset is
+  stored in a column of a multiset type, element by element converted as an array's; an array
+  only by a `CAST`. `ALTER COLUMN ... TYPE` from the one to the other takes `USING CAST(...)`.
 - **`=`** is true when both have the same values, each equally often. When only a NULL element
   could make the difference it is unknown: `MULTISET[1, NULL] = MULTISET[1, 2]` is NULL, and
   `= MULTISET[2, 3]` false. `IS NOT DISTINCT FROM` takes NULL elements as equal.
@@ -1793,6 +1804,10 @@ expressions, parameters and results of [routines](#routines); a column of the ty
 - **No order**: `<`, `BETWEEN` and the like are errors (`42804`), and so are `m[1]`, `||`,
   `TRIM_ARRAY` and `ARRAY_MAX_CARDINALITY`, which are for arrays. An array and a multiset are not
   compared either: `CAST` makes one of the other, `CAST(m AS INTEGER ARRAY)`.
+- **No grouping** (9075-2 9.12): `ORDER BY`, `GROUP BY`, `DISTINCT`, `PARTITION BY`, `min`, `max`,
+  `UNION`, `INTERSECT` and `EXCEPT` of queries (but not `UNION ALL`), `UNIQUE`, `PRIMARY KEY`,
+  `FOREIGN KEY`, an index and `SEARCH` are errors for a multiset and for an array with multisets
+  in it. `=`, `IN`, `IS DISTINCT FROM`, `USING`, `NATURAL` and `CYCLE` take them.
 - Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
   compare them is an error, as in the standard (9075-2 9.13).
 - Text is JSON, read and written as an [array's](#arrays); `typeof()` is `'multiset'`.

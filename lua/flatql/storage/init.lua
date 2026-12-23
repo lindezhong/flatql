@@ -309,8 +309,8 @@ local function convert_rows(columns, raws, fmt, opts, where)
         v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
       elseif col.generated then
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
-        local of_array = col.affinity == "ARRAY"
-        v = v ~= NULL and (of_array and T.store(v, col, true) or T.coerce(v, col.affinity)) or NULL
+        local listed = col.affinity == "ARRAY" or col.affinity == "MULTISET"
+        v = v ~= NULL and (listed and T.store(v, col, true) or T.coerce(v, col.affinity)) or NULL
       elseif v ~= NULL then
         local aff = col.affinity
         local c
@@ -328,7 +328,7 @@ local function convert_rows(columns, raws, fmt, opts, where)
           c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
-        elseif aff == "ARRAY" then
+        elseif aff == "ARRAY" or aff == "MULTISET" then
           -- a JSON array; in CSV its text
           if type(v) == "string" and (opts.infer or fmt.infer) == "text" then
             v = T.coerce(v, "JSON") or v
@@ -598,8 +598,8 @@ end
 -- number (its literal), string, nonfinite ("nan", "inf", "-inf"), json (JSON text) or tree
 -- (the decoded JSON, for a format that writes it in its own style).
 -- In a column of type ANY a REAL has an exponent (1.5e0), since a number with a point alone is a
--- decimal; a DECFLOAT there is written as the decimal it is read back as. An array is the JSON
--- array (a tree) of what a column of its elements' type has.
+-- decimal; a DECFLOAT there is written as the decimal it is read back as. An array or a multiset
+-- is the JSON array (a tree) of what a column of its elements' type has.
 local function encoding(v, fmt, col) ---@return string, any
   local t = T.typeof(v)
   if t == "null" then
@@ -628,7 +628,7 @@ local function encoding(v, fmt, col) ---@return string, any
     return "string", v
   elseif t == "blob" then
     return "string", base64.encode(v.s)
-  elseif t == "array" then
+  elseif t == "array" or t == "multiset" then
     ---@cast v table
     local tree = { t = "a", n = v.n }
     local of = { affinity = v.t and T.affinity(v.t) }
@@ -660,9 +660,14 @@ local function encoding(v, fmt, col) ---@return string, any
   error("cannot encode " .. t)
 end
 
--- Whether a value is the one the file has: 1.5 is not 1.50, nor 1E+2 100.
+-- Whether a value is the one the file has: 1.5 is not 1.50, nor 1E+2 100. A multiset is with its
+-- elements in the order the file has them.
 local function same(a, b)
-  if T.typeof(a) ~= T.typeof(b) or T.compare(a, b) ~= 0 then
+  if T.typeof(a) ~= T.typeof(b) then
+    return false
+  elseif T.is_multiset(a) then
+    return T.totext(a) == T.totext(b)
+  elseif T.compare(a, b) ~= 0 then
     return false
   end
   return not (T.is_decimal(a) or T.is_decfloat(a) or T.is_array(a)) or a.s == b.s

@@ -1,0 +1,591 @@
+# Multiset columns (the standard's S271, S281, F402): what they take, joins, constraints, ALTER
+# TABLE, and what is refused: a multiset has no order and no grouping (9075-2 9.12, 9.14).
+onlyif flatql
+statement ok
+create table t (id integer primary key, m integer multiset, d decimal(5, 1) multiset default multiset[1], n varchar(3) multiset not null default multiset[])
+
+onlyif flatql
+statement ok
+insert into t (id, m) values (1, multiset[1, '2', 2.0]), (2, null), (3, multiset[]), (4, '[2,2,1]')
+
+onlyif flatql
+statement ok
+insert into t values (5, multiset[1, null], multiset[1.25], multiset['abc'])
+
+onlyif flatql
+query
+select * from t
+----
+1,[1,2,2],[1.0],[]
+2,NULL,[1.0],[]
+3,[],[1.0],[]
+4,[2,2,1],[1.0],[]
+5,[1,null],[1.3],["abc"]
+
+onlyif flatql
+statement error
+insert into t (id, m) values (6, array[1])
+----
+cannot store ARRAY value in integer multiset column t.m
+
+onlyif flatql
+statement error
+insert into t (id, m) values (6, 7)
+----
+cannot store INTEGER value in integer multiset column t.m
+
+onlyif flatql
+statement error
+insert into t (id, m) values (6, multiset['x'])
+----
+cannot store MULTISET value in integer multiset column t.m
+
+onlyif flatql
+statement error
+insert into t (id, n) values (6, multiset['abcd'])
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement error
+insert into t (id, n) values (6, null)
+----
+NOT NULL constraint failed: t.n
+
+onlyif flatql
+statement ok
+insert into t (id, m) values (6, cast(array[1] as integer multiset))
+
+onlyif flatql
+statement ok
+update t set m = m multiset union multiset[9] where 2 member of m
+
+onlyif flatql
+statement ok
+update t set m = multiset[] where id = 6
+
+onlyif flatql
+statement error
+update t set m[1] = 3
+----
+cannot subscript type integer multiset: it is no array
+
+onlyif flatql
+query
+select id, m, cardinality(m) from t order by id
+----
+1,[1,2,2,9],4
+2,NULL,NULL
+3,[],0
+4,[2,2,1,9],4
+5,[1,null],2
+6,[],0
+
+onlyif flatql
+query
+select a.id, b.id from t as a join t as b using (m) order by 1, 2
+----
+1,1
+1,4
+3,3
+3,6
+4,1
+4,4
+6,3
+6,6
+
+onlyif flatql
+query
+select a.id, b.id from t as a, t as b where a.m = b.m and a.id < b.id
+----
+1,4
+3,6
+
+onlyif flatql
+query
+select id from t where m = multiset[9, 1, 2, 2] order by id
+----
+1
+4
+
+onlyif flatql
+query
+select id from t where m in (select m from t where id = 1) order by id
+----
+1
+4
+
+onlyif flatql
+query
+select count(*) from t as a natural join t as b
+----
+4
+
+onlyif flatql
+statement error
+select m from t order by m
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select id from t order by 1, m
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select m, count(*) from t group by m
+----
+GROUP BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select distinct m from t
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+select count(distinct m) from t
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+select min(m) from t
+----
+min() cannot be used with a multiset
+
+onlyif flatql
+statement error
+select max(m, m) from t
+----
+max() cannot be used with a multiset
+
+onlyif flatql
+statement error
+select greatest(m, m) from t
+----
+GREATEST cannot be used with a multiset
+
+onlyif flatql
+statement error
+select rank() over (order by m) from t
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select rank() over (partition by m) from t
+----
+PARTITION BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select count(*) over (partition by id order by m) from t
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select max(m) over () from t
+----
+max() cannot be used with a multiset
+
+onlyif flatql
+statement error
+select array_agg(id order by m) from t
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select m from t union select m from t
+----
+UNION cannot be used with a multiset
+
+onlyif flatql
+statement error
+select m from t intersect all select m from t
+----
+INTERSECT ALL cannot be used with a multiset
+
+onlyif flatql
+query
+select count(*) from (select m from t union all select m from t) as q
+----
+12
+
+onlyif flatql
+statement error
+select m from t union all select m from t order by m
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select unique (select m from t)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement error
+select case when id > 0 then m end from t order by 1
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select coalesce(m, m) from t group by 1
+----
+GROUP BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select id from t order by array[m]
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select distinct array[m] from t
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+with recursive r (n) as (values (multiset[1]) union select n from r) select * from r
+----
+UNION cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset primary key)
+----
+PRIMARY KEY cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset unique)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset, a integer, unique (a, m))
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset array unique)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset references t (id))
+----
+FOREIGN KEY cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table p (m integer multiset, foreign key (m) references t (id))
+----
+FOREIGN KEY cannot be used with a multiset
+
+onlyif flatql
+statement error
+create index i on t (m)
+----
+an index cannot be used with a multiset
+
+onlyif flatql
+statement error
+create index i on t (set(m))
+----
+an index cannot be used with a multiset
+
+onlyif flatql
+statement ok
+create index i on t (cardinality(m))
+
+onlyif flatql
+statement error
+alter table t add constraint u unique (m)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement error
+alter table t add constraint f foreign key (m) references t (id)
+----
+FOREIGN KEY cannot be used with a multiset
+
+onlyif flatql
+statement ok
+create table c as select id, m, m multiset union m as mm, multiset['a'] as x, multiset[array[1]] as y from t
+
+onlyif flatql
+query
+select * from c where id = 1
+----
+1,[1,2,2,9],[1,2,2,9,1,2,2,9],["a"],[[1]]
+
+onlyif flatql
+statement ok
+create table l (like t)
+
+onlyif flatql
+statement error
+alter table c alter column m type varchar(5) array
+----
+cannot store MULTISET value in varchar(5) array column c.m
+
+onlyif flatql
+query
+select m from c where id = 1
+----
+[1,2,2,9]
+
+onlyif flatql
+statement ok
+alter table c alter column m type decimal(4,1) multiset
+
+onlyif flatql
+query
+select m from c where id = 1
+----
+[1.0,2.0,2.0,9.0]
+
+onlyif flatql
+statement ok
+alter table c alter column m type text
+
+onlyif flatql
+statement ok
+alter table c alter column m type integer multiset
+
+onlyif flatql
+query
+select m from c where id = 1
+----
+[1,2,2,9]
+
+onlyif flatql
+statement ok
+create table u (a integer unique)
+
+onlyif flatql
+statement error
+alter table u alter column a type integer multiset using multiset[a]
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement ok
+alter table c add column z integer multiset default multiset[7, 7]
+
+onlyif flatql
+query
+select z from c where id = 1
+----
+[7,7]
+
+onlyif flatql
+statement ok
+create table k (m integer multiset check (m is a set), g integer generated always as (cardinality(m)) stored)
+
+onlyif flatql
+statement ok
+insert into k (m) values (multiset[1, 2])
+
+onlyif flatql
+statement error
+insert into k (m) values (multiset[1, 1])
+----
+CHECK constraint failed: m is a set
+
+onlyif flatql
+query
+select * from k
+----
+[1,2],2
+
+onlyif flatql
+statement ok
+create table a (x text, y json, z integer, w)
+
+onlyif flatql
+statement ok
+insert into a (x, y) values (multiset[1, 2], multiset[1, 2])
+
+onlyif flatql
+query
+select x, y, typeof(x), typeof(y) from a
+----
+'[1,2]','[1,2]','text','json'
+
+onlyif flatql
+statement error
+insert into a (z) values (multiset[1])
+----
+cannot store MULTISET value in integer column a.z
+
+onlyif flatql
+statement error
+insert into a (w) values (multiset[1])
+----
+cannot store MULTISET value in ANY column a.w
+
+onlyif flatql
+query
+select nullif(multiset[1, null], multiset[1, null]), nullif(multiset[1, 2], multiset[2, 1])
+----
+[1,null],NULL
+
+onlyif flatql
+statement ok
+merge into t using (values (1, multiset[4])) as v (id, m) on t.id = v.id when matched then update set m = v.m
+
+onlyif flatql
+query
+select m from t where id = 1
+----
+[4]
+
+onlyif flatql
+statement ok
+delete from t where m = multiset[4]
+
+onlyif flatql
+query
+select count(*) from t
+----
+5
+
+# WITHIN GROUP, a view, SEARCH and CYCLE
+onlyif flatql
+statement error
+select percentile_disc(0.5) within group (order by m) from t
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select m from t group by grouping sets ((m), ())
+----
+GROUP BY cannot be used with a multiset
+
+onlyif flatql
+statement ok
+create view v as select m, id from t
+
+onlyif flatql
+statement error
+select * from v order by m
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select distinct * from v
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+query
+select id from v where m = multiset[2, 1, 9, 2] or id = 3
+----
+3
+4
+
+onlyif flatql
+statement error
+with recursive r (n, m) as (values (1, multiset[1]) union all select n + 1, m from r where n < 3) search breadth first by m set s select * from r
+----
+SEARCH cannot be used with a multiset
+
+onlyif flatql
+query
+with recursive r (n, m) as (values (1, multiset[1, 2, null]) union all select n + 1, multiset[null, 2, 1] from r where n < 5) cycle m set c to 1 default 0 using p select n, m, c from r
+----
+1,[1,2,null],0
+2,[null,2,1],1
+
+# conversions by ALTER TABLE
+onlyif flatql
+statement ok
+create table w (x integer multiset, y integer array)
+
+onlyif flatql
+statement ok
+insert into w values (multiset[1, 2], array[3])
+
+onlyif flatql
+statement error
+alter table w alter column x type integer array
+----
+cannot store MULTISET value in integer array column w.x
+
+onlyif flatql
+statement ok
+alter table w alter column x type integer array using cast(x as integer array)
+
+onlyif flatql
+statement ok
+alter table w alter column y type varchar(3) multiset using cast(y as varchar(3) multiset)
+
+onlyif flatql
+query
+select x, x[2], y, typeof(y) from w
+----
+[1,2],2,["3"],'multiset'
+
+# a domain
+onlyif flatql
+statement ok
+create domain bag as integer multiset check (cardinality(value) < 3)
+
+onlyif flatql
+statement ok
+create table db (b bag, id integer)
+
+onlyif flatql
+statement ok
+insert into db values (multiset[1, 2], 1)
+
+onlyif flatql
+statement error
+insert into db values (multiset[1, 2, 3], 1)
+----
+value for domain bag violates check constraint "bag_check"
+
+onlyif flatql
+query
+select b, typeof(b) from db where b = multiset[2, 1]
+----
+[1,2],'multiset'
+
+onlyif flatql
+statement error
+select b from db order by b
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table du (b bag unique)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement ok
+create table dn (m integer multiset default array[1])
+
+onlyif flatql
+statement error
+insert into dn default values
+----
+cannot store ARRAY value in integer multiset column dn.m

@@ -78,9 +78,8 @@ select cardinality(multiset[xmlparse(content '<a>1</a>' preserve whitespace), xm
 ----
 2
 
-# by hand: 9075-14, 6.1; no SQL/XML
+# by hand: 9075-14, 6.1 (a type's name that is unknown is taken, as in SQLite)
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a xml multiset)
 

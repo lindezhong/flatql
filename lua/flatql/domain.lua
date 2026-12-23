@@ -524,13 +524,11 @@ function M.declared(session, typename, schema)
   local of = typename
   while T.collection_type(of) do
     local inner, _, kind = T.collection_type(of)
-    if kind == "MULTISET" then
-      E.raise("UNSUPPORTED", "a column or a routine of the type MULTISET is not supported yet")
-    end
     of = inner
     local dom = M.of_cast(session, of)
     if dom and not dom.key or require("flatql.xtype").resolve(session.realm, of) then
-      E.raise("UNSUPPORTED", "an array of the type %s is not supported", of)
+      local what = kind == "ARRAY" and "an array" or "a multiset"
+      E.raise("UNSUPPORTED", "%s of the type %s is not supported", what, of)
     end
   end
   M.known(session, typename, schema)

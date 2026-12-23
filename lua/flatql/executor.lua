@@ -206,10 +206,13 @@ local function store_value(def, cid, v, session, loose)
     c = x
   end
   if c == nil then
-    E.raise(
+    local kind = T.typeof(v):upper()
+    local of = T.is_collection(v) and T.affinity(col.type)
+    E.raise_state(
       "MISMATCH",
+      (of == "ARRAY" or of == "MULTISET") and of ~= kind and "42804" or "22018",
       "cannot store %s value in %s column %s.%s",
-      T.typeof(v):upper(),
+      kind,
       col.type or col.affinity,
       def.name,
       col.name
@@ -2471,13 +2474,14 @@ run_merge = framed(function(session, s, param)
   return merge_statement(session, s, param)
 end)
 
--- The type of a query's column that is an array, else nil: the declared one, bound and all.
-local function array_type_of(session, m, cast)
+-- The type of a query's column that is an array or a multiset, else nil: the declared one, bound
+-- and all.
+local function collection_type_of(session, m, cast)
   local name = m.type or cast
   if name and T.collection_type(name) then
     return name
   end
-  local t = m.aff == "array" and overload.of_column(session, m)
+  local t = (m.aff == "array" or m.aff == "multiset") and overload.of_column(session, m)
   return t and T.collection_type(t) and t or nil
 end
 
@@ -2534,7 +2538,7 @@ local function as_select(session, s, param)
     end
     seen[nm:lower()] = true
     local m, e = plan.cols[i], core[i] and core[i].expr
-    local ty = array_type_of(session, m, e and e.kind == "cast" and e.type)
+    local ty = collection_type_of(session, m, e and e.kind == "cast" and e.type)
       or m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or not m.mixed and AS_TYPE[m.aff]
@@ -2600,7 +2604,7 @@ local function like_columns(session, s)
       source = {}
       for i, name in ipairs(plan.names) do
         local m = plan.cols[i]
-        local ty = array_type_of(session, m)
+        local ty = collection_type_of(session, m)
           or m.type and T.affinity(m.type)
           or not m.mixed and AS_TYPE[m.aff]
         if distinct.any(session) then
@@ -2877,6 +2881,14 @@ local function run_create_table(session, s, param)
   planner.checks(session, ndef, s.checks, schema)
   if ndef.has_generated then
     planner.generated(session, ndef)
+  end
+  for _, ix in ipairs(T.multisets and ndef.indexes or {}) do
+    index.groupable(ndef, ix)
+  end
+  for _, fk in ipairs(T.multisets and s.foreign_keys or {}) do
+    for _, name in ipairs(fk.columns) do
+      T.groupable(ndef.columns[ndef.by_name[name:lower()]] or {}, "FOREIGN KEY")
+    end
   end
   require("flatql.declare").table_created(session, d, sc, s, format)
   if file then

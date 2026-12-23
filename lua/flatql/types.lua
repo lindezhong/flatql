@@ -1466,6 +1466,9 @@ local KINDS = {
 }
 M.DATETIME_KINDS = KINDS
 
+-- Whether a multiset was named or made: only then are expressions checked for one in a wrong place.
+M.multisets = false
+
 -- name -> { its elements' type, its maximum cardinality or false, its kind } or false
 local collection_names = {}
 
@@ -1489,6 +1492,7 @@ function M.collection_type(name)
     elseif not max then
       before = name:match("^%s*(.-)%s+[mM][uU][lL][tT][iI][sS][eE][tT]%s*$")
       known = before and before ~= "" and { before, false, "MULTISET" } or false
+      M.multisets = M.multisets or known ~= false
     end
     collection_names[name] = known
   end
@@ -1496,6 +1500,27 @@ function M.collection_type(name)
     return known[1], known[2] or nil, known[3]
   end
   return nil
+end
+
+---An error: a multiset where an order or a grouping of values is needed (9075-2 9.12 SR 3, 9.14 SR
+---3).
+---@param what string the clause or the operator
+function M.no_multiset(what)
+  require("flatql.error").raise("ERROR", "%s cannot be used with a multiset", what)
+end
+
+---That error for a column whose type is a multiset's, or an array's with multisets in it.
+---@param col table { type, domain }
+---@param what string
+function M.groupable(col, what)
+  local name = M.multisets and (col.domain and col.domain.base or col.type) or nil ---@type string?
+  while name do
+    local of, _, kind = M.collection_type(name)
+    if kind == "MULTISET" then
+      M.no_multiset(what)
+    end
+    name = of or nil
+  end
 end
 
 ---What messages call an array type (PostgreSQL's integer[]), with its maximum cardinality, or a

@@ -283,12 +283,6 @@ SELECT CAST('31.01.2024' AS DATE FORMAT 'DD.MM.YYYY')
 
 onlyif flatql
 statement error
-CREATE TABLE tc_multiset (a INTEGER MULTISET)
-----
-a column or a routine of the type MULTISET is not supported yet
-
-onlyif flatql
-statement error
 CREATE TABLE tc_ref (a REF(t))
 ----
 the type REF is not supported

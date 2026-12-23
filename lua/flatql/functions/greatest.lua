@@ -13,6 +13,9 @@ function M.pick(sign)
       local v = select(i, ...)
       if v ~= T.NULL then
         local a, b = T.alike(v, best)
+        if T.is_multiset(b) then
+          T.no_multiset(sign > 0 and "GREATEST" or "LEAST")
+        end
         if best == T.NULL or T.compare(a, b, ctx.collate) * sign > 0 then
           best = v
         end

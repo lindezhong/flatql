@@ -12,6 +12,9 @@ return {
     for i = 2, select("#", ...) do
       local v = select(i, ...)
       local a, b = T.alike(best, v)
+      if T.is_multiset(a) then
+        T.no_multiset("min()")
+      end
       if T.compare(a, b, ctx.collate) >= 0 then
         best = v
       end

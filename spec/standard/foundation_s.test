@@ -1016,25 +1016,99 @@ select cardinality(cast(multiset[1, 2] as integer array)), element(cast(array[2.
 ----
 2,2.5
 
-# PostgreSQL has no multisets: by hand; flatql: no columns of multisets
+# by hand: 9075-2, 6.1; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 statement ok
 create table t (m integer multiset)
 
-# no columns of multisets
+# by hand: 9075-2, 9.2; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (multiset[1, 1, 2])
 
-# no columns of multisets
+# by hand: 9075-2, 9.2; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 query
 select cardinality(m), 2 member of m, element(multiset[3]) from t
 ----
 3,TRUE,3
+
+# by hand: 9075-2, 9.2: an array is not assigned to a multiset
+skipif postgresql
+statement error
+insert into t values (array[1])
+----
+42804
+
+# by hand: 9075-2, 9.14 SR 3: no order
+skipif postgresql
+statement error
+select m from t order by m
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+select count(*) from t group by m
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+select distinct m from t
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+select count(distinct m) from t
+----
+42804
+
+# by hand: 9075-2, 9.14 SR 3: no order
+skipif postgresql
+statement error
+select max(m) from t
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+select count(*) over (partition by m) from t
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+select m from t union select m from t
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+create table u (m integer multiset unique)
+----
+42804
+
+# by hand: 9075-2, 9.12 SR 3: no grouping
+skipif postgresql
+statement error
+create table u (m integer multiset primary key)
+----
+42804
+
+# by hand: 9075-2, 7.13: UNION ALL compares nothing
+skipif postgresql
+query
+select count(*) from (select m from t union all select m from t) as q
+----
+2
 
 # no columns of multisets
 skipif postgresql
@@ -1053,9 +1127,8 @@ xfail flatql
 statement ok
 create type num as (n integer) final
 
-# no multisets
+# by hand (a type's name that is unknown is taken, as in SQLite)
 skipif postgresql
-xfail flatql
 statement ok
 create table t (m num multiset)
 
@@ -1158,11 +1231,29 @@ select cardinality(array[array[1, 2], array[3]]), array[array[1, 2], array[3]][1
 ----
 2,2
 
-# PostgreSQL has no multisets: by hand; flatql: no columns of multisets
+# by hand: 9075-2, 6.1; PostgreSQL has no multisets
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a integer multiset array[3], b integer array multiset)
+
+# by hand: 9075-2, 6.1; PostgreSQL has no multisets
+skipif postgresql
+statement ok
+insert into t values (array[multiset[1, 1], multiset[2]], multiset[array[3], array[3, 4]])
+
+# by hand: 9075-2, 6.1; PostgreSQL has no multisets
+skipif postgresql
+query
+select cardinality(a), cardinality(a[1]), element(a[2]), cardinality(b) from t
+----
+2,2,2,2
+
+# by hand: 9075-2, 9.13 SR 5; PostgreSQL has no multisets
+skipif postgresql
+statement error
+select count(*) from t where b = b
+----
+42804
 
 feature S291
 # PostgreSQL has no UNIQUE (VALUE): by hand
@@ -1226,19 +1317,25 @@ select cardinality(cast(cast(array[1, 2] as list) as integer array[3]))
 2
 
 feature S402
-# PostgreSQL has no distinct types: by hand; flatql: no multisets or distinct types
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type bag as integer multiset final
 
-# no multisets or distinct types
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 query
 select cardinality(cast(cast(multiset[1, 1] as bag) as integer multiset))
 ----
 2
+
+# by hand: 9075-2, 6.39 SR 1: an operand may be of a distinct type; flatql: only after a CAST
+skipif postgresql
+xfail flatql
+query
+select cardinality(cast(multiset[1, 1] as bag) multiset union multiset[2])
+----
+3
 
 feature S403
 # PostgreSQL has no ARRAY_MAX_CARDINALITY and does not keep an array's bound: by hand
