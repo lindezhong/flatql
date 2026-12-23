@@ -218,6 +218,9 @@ local TAKES = {
 }
 TAKES["if"] = TAKES.iif
 
+-- The functions of arrays and multisets take a distinct type over one as it is.
+local COLLECTIONS = { cardinality = true, trim_array = true, array_max_cardinality = true }
+
 local CHECK = {}
 
 CHECK["binary"] = function(e, cx)
@@ -229,6 +232,9 @@ CHECK["binary"] = function(e, cx)
     compare_all(op, e.left, e.right, cx)
   else
     local a, b = overload.type_of(e.left, cx), overload.type_of(e.right, cx)
+    if op == "||" then
+      a, b = overload.collection(cx.session, a), overload.collection(cx.session, b)
+    end
     if overload.distinct(a) or overload.distinct(b) then
       no_operator(op, a or "unknown", b)
     elseif op == "||" then
@@ -249,7 +255,7 @@ end
 CHECK["assign_element"] = function(e, cx)
   local session = cx.session
   local from = overload.type_of(e.expr, cx)
-  local to = overload.element_type(overload.type_of(e.of, cx))
+  local to = overload.element_type(overload.collection(session, overload.type_of(e.of, cx)))
   if overload.distinct_in(from) and from ~= to and to ~= overload.plain(session, from) then
     E.raise(
       "ERROR",
@@ -366,6 +372,9 @@ CHECK["call"] = function(e, cx)
   local types, any = {}, false
   for k, a in ipairs(args) do
     types[k] = overload.type_of(a, cx)
+    if COLLECTIONS[lower(e.name)] then
+      types[k] = overload.collection(cx.session, types[k])
+    end
     any = any or overload.distinct(types[k]) ~= nil
   end
   if not any then

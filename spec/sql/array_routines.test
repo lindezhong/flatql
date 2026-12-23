@@ -213,16 +213,10 @@ select cardinality(cast(cast(array[1, 2] as list) as integer array[3])), list(ar
 2,[1]
 
 onlyif flatql
-statement error
-select cardinality(cast(array[1] as list))
+query
+select cardinality(cast(array[1] as list)), cast(array[1] as list)[1]
 ----
-function cardinality(list) does not exist
-
-onlyif flatql
-statement error
-select cast(array[1] as list)[1]
-----
-cannot subscript type list: it is no array
+1,1
 
 onlyif flatql
 statement error
@@ -501,3 +495,130 @@ statement error
 select near(null)
 ----
 function near(unknown) is not unique: CAST its arguments
+
+# A distinct type over an array is an array to what takes one (9075-2 6.36 SR 2), not to =.
+onlyif flatql
+statement ok
+create type lst as integer array[3] final
+
+onlyif flatql
+query
+select cast(array[1,2] as lst)[1], (cast(array[1, 2] as lst))[2]
+----
+1,2
+
+onlyif flatql
+query
+select cast(array[1,2] as lst) || array[3], array[0] || cast(array[1] as lst), typeof(cast(array[1] as lst) || array[2])
+----
+[1,2,3],[0,1],'array'
+
+onlyif flatql
+query
+select cardinality(cast(array[1,2] as lst)), array_max_cardinality(cast(array[1,2] as lst)), trim_array(cast(array[1,2] as lst), 1)
+----
+2,3,[1]
+
+onlyif flatql
+query
+select * from unnest(cast(array[1,2] as lst)) with ordinality as u (x, n)
+----
+1,1
+2,2
+
+onlyif flatql
+statement ok
+create table lt (a lst)
+
+onlyif flatql
+statement ok
+insert into lt values (array[1,2])
+
+onlyif flatql
+query
+select a[1], a[1] + 1, a || a, a || array[9] from lt
+----
+1,2,[1,2,1,2],[1,2,9]
+
+onlyif flatql
+query
+select a[1] || 'x' from lt
+----
+'1x'
+
+onlyif flatql
+statement ok
+update lt set a[3] = 5
+
+onlyif flatql
+statement error
+update lt set a[4] = 5
+----
+array element error: no element 4 in type integer[3]
+
+onlyif flatql
+statement error
+update lt set a = a || array[1]
+----
+array data, right truncation: 4 elements for type integer[3]
+
+onlyif flatql
+statement ok
+update lt set a = trim_array(a, 2) || array[7]
+
+onlyif flatql
+query
+select a, x from lt, unnest(a) as u (x)
+----
+[1,7],1
+[1,7],7
+
+onlyif flatql
+statement error
+select a = array[1, 7] from lt
+----
+operator does not exist: lst = integer[]
+
+onlyif flatql
+query
+select a || array[1] = array[1, 7, 1], a || array['x'] from lt
+----
+1,[1,7,"x"]
+
+onlyif flatql
+query
+select a = cast(array[1, 7] as lst) from lt
+----
+1
+
+onlyif flatql
+statement error
+select a || 1 from lt
+----
+|| joins an array to an array, not to type integer
+
+onlyif flatql
+statement error
+select upper(a) from lt
+----
+function upper(lst) does not exist
+
+onlyif flatql
+statement ok
+create function first(a integer array) returns integer return a[1]
+
+onlyif flatql
+statement error
+select first(a) from lt
+----
+function first(lst) does not exist
+
+onlyif flatql
+statement ok
+create view lv as select a[1] as x, a || array[1] as y from lt
+
+onlyif flatql
+query
+select * from lv
+----
+1,[1,7,1]

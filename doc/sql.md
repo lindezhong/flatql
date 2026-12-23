@@ -1748,9 +1748,10 @@ Routines have parameters and results that are arrays, and are [overloaded](#over
 elements' type; `FETCH ... INTO p[i]` sets one element of a parameter. A [domain](#domains) may be
 of an array type: its `CHECK`s hold when an element is assigned too. A
 [distinct type](#distinct-types) may be made of an array type (`CREATE TYPE list AS INTEGER
-ARRAY[3]`): its values are no arrays until they are cast to it. An array of a distinct type's
-values is compared, joined and stored as they are: with its own type only. The elements cannot be
-of a domain or of an extension's type (`UNSUPPORTED`).
+ARRAY[3]`): `x[i]`, `SET x[i] = v`, `||`, `UNNEST` and the functions above take its values as
+arrays, and `||` gives an array (9075-2 6.36); it is compared with its own type only. An array of a
+distinct type's values is compared, joined and stored as they are: with its own type only. The
+elements cannot be of a domain or of an extension's type (`UNSUPPORTED`).
 
 ### Multisets
 
@@ -2621,7 +2622,8 @@ type with constraints; a distinct type has no constraints, and is not its source
   `count`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
   `lag`, `lead`, `first_value`, `last_value`, `nth_value` and `percentile_disc` take them and
   give the type; every other operator and built-in function refuses them (`function sum(usd)
-  does not exist`, `42883`): `sum(decimal(price))`. `typeof` is that of the source's value.
+  does not exist`, `42883`): `sum(decimal(price))`; but one over an [array](#arrays) is an array
+  to what takes one. `typeof` is that of the source's value.
 - **Written to a column** of the type, a value of another type is converted, as to the source
   type; a value of a distinct type goes to a column of its own or of its source type only
   (`42804`). A foreign key between columns of different ones is a mismatch.

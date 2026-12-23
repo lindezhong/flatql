@@ -992,7 +992,7 @@ M.comparison = comparison
 -- index that is none's is an error.
 local function element(e, cx)
   local x, ix = compile(e.expr, cx), compile(e.index, cx)
-  local t = overload.type_of(e.expr, cx)
+  local t = overload.collection(cx.session, overload.type_of(e.expr, cx))
   local of, kind = overload.element_type(t)
   if t and kind ~= "ARRAY" and (x.aff ~= "array" or overload.distinct(t)) then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t))
@@ -1026,7 +1026,7 @@ end
 -- SET a[i] = x (the standard's S097, 9075-2 14.15): the array a with x as its i-th element.
 local function assign_element(e, cx)
   local arr = compile(e.of, cx)
-  local t = overload.type_of(e.of, cx)
+  local t = overload.collection(cx.session, overload.type_of(e.of, cx))
   if select(2, overload.element_type(t)) ~= "ARRAY" then
     E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t) or "unknown")
   end
@@ -2108,7 +2108,7 @@ local function call(e, cx)
   if lname == "array_max_cardinality" and n == 1 and not e.star then
     -- (the standard's S403, 9075-2 6.28: of the declared type, the array not computed)
     local x = compile(e.args[1], cx)
-    local t = overload.type_of(e.args[1], cx)
+    local t = overload.collection(cx.session, overload.type_of(e.args[1], cx))
     if select(2, overload.element_type(t)) ~= "ARRAY" and x.aff ~= "array" then
       E.raise("ERROR", "function %s(%s) does not exist", e.name, overload.name(t))
     end
@@ -5578,7 +5578,7 @@ local function unnest_def(f, cx)
   cx.used = {}
   for i, a in ipairs(f.args) do
     local x = compile(a, cx)
-    local t = overload.type_of(a, cx)
+    local t = overload.collection(cx.session, overload.type_of(a, cx))
     local of, kind = overload.element_type(t)
     if (kind == "MULTISET" or x.aff == "multiset") and (f.ordinality or #f.args > 1) then
       E.raise(

@@ -1384,6 +1384,35 @@ select cardinality(cast(cast(array[1, 2] as list) as integer array[3]))
 ----
 2
 
+# by hand: 9075-2, 6.36 SR 2: a distinct type whose source type is an array is an operand
+skipif postgresql
+statement ok
+create table t (a list)
+
+# by hand: 9075-2, 6.36 SR 2: a distinct type whose source type is an array is an operand
+skipif postgresql
+statement ok
+insert into t values (array[1, 2])
+
+# by hand: 9075-2, 6.36 SR 2: a distinct type whose source type is an array is an operand
+skipif postgresql
+statement ok
+update t set a[3] = 5
+
+# by hand: 9075-2, 6.36 SR 2: a distinct type whose source type is an array is an operand
+skipif postgresql
+query
+select a[3], cardinality(a), cardinality(a || array[9]), cardinality(trim_array(a, 1)) from t
+----
+5,3,4,2
+
+# by hand: 9075-2, 6.36 SR 2: a distinct type whose source type is an array is an operand
+skipif postgresql
+query
+select sum(u.x) from t, unnest(a) as u (x)
+----
+8
+
 feature S402
 # PostgreSQL has no distinct types: by hand
 skipif postgresql

@@ -402,6 +402,17 @@ function M.plain(session, t)
   return dom and designator(session, dom.base) or t
 end
 
+---The type a value is an array or a multiset of: for a distinct type whose source type is one, that
+---(9075-2 4.10.1, 6.36 SR 2, 6.39 SR 1), else t.
+---@param session table
+---@param t string?
+---@return string?
+function M.collection(session, t)
+  local dom = M.distinct(t)
+  local source = dom and designator(session, dom.base)
+  return source and element_type(source) and source or t
+end
+
 -- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
 local common
 function common(types, n)
@@ -468,6 +479,9 @@ local function of_binary(e, cx)
     return "VARCHAR"
   end
   local a, b = type_of(e.left, cx), type_of(e.right, cx)
+  if op == "||" then
+    a, b = M.collection(cx.session, a), M.collection(cx.session, b)
+  end
   if op == "||" and (element_type(a) or element_type(b)) then
     return common({ a, b }, 2)
   elseif op == "||" then
@@ -589,7 +603,7 @@ function type_of(e, cx)
     local of = M.array_elements(e.list, cx, e.multiset)
     return of and of .. (e.multiset and " MULTISET" or " ARRAY")
   elseif k == "element" then
-    return (element_type(type_of(e.expr, cx)))
+    return (element_type(M.collection(session, type_of(e.expr, cx))))
   elseif k == "multiset" then
     return require("flatql.sqlmultiset").type_of(e, cx)
   elseif k == "assign_element" then
