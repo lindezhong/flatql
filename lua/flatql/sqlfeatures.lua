@@ -656,7 +656,7 @@ local M = {
   },
   { "T076", "DECFLOAT data type", "no", "no DECFLOAT (the name is taken: binary floating point)" },
   { "T081", "Optional string types maximum length", "yes" },
-  { "T101", "Enhanced nullability determination", "no", "no nullability determination" },
+  { "T101", "Enhanced nullability determination", "yes" },
   {
     "T111",
     "Updatable joins, unions, and columns",

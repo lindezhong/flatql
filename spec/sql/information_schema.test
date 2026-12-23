@@ -772,3 +772,196 @@ drop sequence iss
 onlyif flatql
 statement ok
 drop domain isd
+
+# Whether a view's column can be NULL (T101)
+onlyif flatql
+statement ok
+create domain nnd as integer not null
+
+onlyif flatql
+statement ok
+create table nna (id integer primary key, n integer not null, m integer, r real not null, s text not null, d nnd, j json not null)
+
+onlyif flatql
+statement ok
+create table nnb (id integer primary key, n integer not null, t text)
+
+onlyif flatql
+statement ok
+create view nnv1 as select id, n, m, n + 1 as p, n + m as q, r * 2 as r2, r, s || 'x' as s2, s || m as s3, d, -n as neg, n / 2 as half, 1 as one, null as nul, n > 3 as gt, m is null as isn, n in (1, 2) as i1, n in (1, m) as i2, n between 1 and m as bt from nna
+
+onlyif flatql
+query
+select column_name, is_nullable from information_schema.columns where table_name = 'nnv1' order by ordinal_position
+----
+'id','NO'
+'n','NO'
+'m','YES'
+'p','NO'
+'q','YES'
+'r2','YES'
+'r','NO'
+'s2','NO'
+'s3','YES'
+'d','NO'
+'neg','NO'
+'half','NO'
+'one','NO'
+'nul','YES'
+'gt','NO'
+'isn','NO'
+'i1','NO'
+'i2','YES'
+'bt','YES'
+
+onlyif flatql
+statement ok
+create view nnv2 as select coalesce(m, 0) as c1, coalesce(m, null) as c2, case when m = 1 then n else 2 end as k1, case when m = 1 then n end as k2, cast(n as text) as t, cast(s as json) as j, (select 1) as sq, exists (select 1) as ex, upper(s) as u, j ->> 'a' as ja, row_number() over () as rn, sum(n) over () as sm, count(m) over () as cn, true as b, current_user as cu from nna
+
+onlyif flatql
+query
+select column_name, is_nullable from information_schema.columns where table_name = 'nnv2' order by ordinal_position
+----
+'c1','NO'
+'c2','YES'
+'k1','NO'
+'k2','YES'
+'t','NO'
+'j','YES'
+'sq','YES'
+'ex','NO'
+'u','YES'
+'ja','YES'
+'rn','NO'
+'sm','YES'
+'cn','NO'
+'b','NO'
+'cu','NO'
+
+# outer joins, and through a view, a CTE, a subquery
+onlyif flatql
+statement ok
+create view nnv3 as select a.n as an, b.n as bn from nna a left join nnb b on a.id = b.id
+
+onlyif flatql
+statement ok
+create view nnv4 as select a.n as an, b.n as bn from nna a right join nnb b on a.id = b.id
+
+onlyif flatql
+statement ok
+create view nnv5 as select a.n as an, b.n as bn, id from nna a full join nnb b using (id)
+
+onlyif flatql
+statement ok
+create view nnv6 as select a.n as an, b.n as bn, c.n as cn from nna a join nnb b on a.id = b.id right join nnb c on c.id = a.id
+
+onlyif flatql
+statement ok
+create view nnv7 as with w as (select n, m from nna) select v.p, v.q, w.n, w.m, x.* from nnv1 v, w, (select n as xn, m as xm from nna) x
+
+onlyif flatql
+statement ok
+create view nnv8 as select * from nna natural join (nnb b left join (select n as z from nna) c on c.z = b.n)
+
+onlyif flatql
+query
+select table_name, column_name, is_nullable from information_schema.columns where table_name in ('nnv3', 'nnv4', 'nnv5', 'nnv6', 'nnv7') order by 1, ordinal_position
+----
+'nnv3','an','NO'
+'nnv3','bn','YES'
+'nnv4','an','YES'
+'nnv4','bn','NO'
+'nnv5','an','YES'
+'nnv5','bn','YES'
+'nnv5','id','NO'
+'nnv6','an','YES'
+'nnv6','bn','YES'
+'nnv6','cn','NO'
+'nnv7','p','NO'
+'nnv7','q','YES'
+'nnv7','n','NO'
+'nnv7','m','YES'
+'nnv7','xn','NO'
+'nnv7','xm','YES'
+
+onlyif flatql
+query
+select column_name, is_nullable from information_schema.columns where table_name = 'nnv8' and column_name in ('id', 'n', 'z', 't') order by 1
+----
+'id','NO'
+'n','NO'
+'t','YES'
+'z','YES'
+
+# groups: an aggregate over no row is NULL, but a count
+onlyif flatql
+statement ok
+create view nng1 as select n, m, count(*) as c, sum(n) as s from nna group by n, m
+
+onlyif flatql
+statement ok
+create view nng2 as select n, count(*) as c from nna
+
+onlyif flatql
+statement ok
+create view nng3 as select n, id, count(*) as c from nna group by rollup (n, id)
+
+onlyif flatql
+query
+select table_name, column_name, is_nullable from information_schema.columns where table_name like 'nng_' order by 1, ordinal_position
+----
+'nng1','n','NO'
+'nng1','m','YES'
+'nng1','c','NO'
+'nng1','s','YES'
+'nng2','n','YES'
+'nng2','c','NO'
+'nng3','n','YES'
+'nng3','id','YES'
+'nng3','c','NO'
+
+# set operators, VALUES, a recursive query
+onlyif flatql
+statement ok
+create view nns1 as select n, m, n as x from nna union all select n, n, m from nna
+
+onlyif flatql
+statement ok
+create view nns2 as select n, m, n as x from nna intersect select n, n, m from nna
+
+onlyif flatql
+statement ok
+create view nns3 as select n, m, n as x from nna except select n, n, m from nna
+
+onlyif flatql
+statement ok
+create view nns4 (a, b) as values (1, 2), (3, null)
+
+onlyif flatql
+statement ok
+create view nns5 as with recursive c(i) as (select 1 union all select i + 1 from c where i < 3) select i from c
+
+onlyif flatql
+query
+select table_name, column_name, is_nullable from information_schema.columns where table_name like 'nns_' order by 1, ordinal_position
+----
+'nns1','n','NO'
+'nns1','m','YES'
+'nns1','x','YES'
+'nns2','n','NO'
+'nns2','m','NO'
+'nns2','x','NO'
+'nns3','n','NO'
+'nns3','m','YES'
+'nns3','x','NO'
+'nns4','a','NO'
+'nns4','b','YES'
+'nns5','i','YES'
+
+onlyif flatql
+statement ok
+drop view nnv7
+
+onlyif flatql
+statement ok
+drop view nnv1

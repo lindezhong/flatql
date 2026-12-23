@@ -452,12 +452,14 @@ function lookup_name(e, cx, env)
       fj[#fj + 1] = { kind = "colref", scope = msc, cid = mcid, env = env }
       local x = compile({ kind = "call", name = "coalesce", args = fj, defer = true }, cx)
       x.name = msc.def.columns[mcid].name
+      x.using = fj -- (nullable.lua)
       return x
     end
     E.raise("ERROR", "ambiguous column name: %s", qualified(e))
   end
   return nil
 end
+M.lookup_name = lookup_name
 
 -- Whether an expression has a window function (outside its subqueries).
 local function has_window(e)
@@ -4189,7 +4191,13 @@ local function subquery_def(plan, alias, k, names, quals)
     by_name[lower(nm)] = by_name[lower(nm)] or i
   end
   local name = alias or ("(subquery-%d)"):format(k)
-  return { name = name, columns = columns, by_name = by_name, nested = quals ~= nil or nil }
+  return {
+    name = name,
+    columns = columns,
+    by_name = by_name,
+    nested = quals ~= nil or nil,
+    plan = plan, -- (nullable.lua)
+  }
 end
 
 M.subquery_def = subquery_def
@@ -6094,6 +6102,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     exprs = exprs,
     aliases = alias_index,
     agg = is_agg,
+    grouped = s.group_by and #s.group_by > 0 and not s.grouping_sets, -- (nullable.lua)
     win = nwin > 0,
     cursor = cursor,
   }
@@ -6196,6 +6205,7 @@ local function values_core(session, s, param, outer)
     correlated = cx.correlated,
     cx = cx,
     exprs = s.values[1],
+    rows = s.values,
     aliases = aliases,
   }
 end
@@ -6717,6 +6727,8 @@ local function compound(session, s, param, outer, rec)
       cols = meta,
       last = cores[#cores].cols,
       correlated = correlated,
+      cores = cores,
+      recursive = true,
     }
   end
 
@@ -6770,6 +6782,8 @@ local function compound(session, s, param, outer, rec)
     cols = meta,
     last = cores[#cores].cols,
     correlated = correlated,
+    cores = cores,
+    ops = ops,
   }
 end
 

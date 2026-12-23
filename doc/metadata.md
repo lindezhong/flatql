@@ -368,6 +368,12 @@ is dropped, one with a number can get another.
   `DEC(7)` is `decimal`, where `data_type` is `numeric`; `FLOAT(10)` is `float`, where it is
   `real`. `declared_numeric_precision` and `declared_numeric_scale` are a number's as written,
   NULL when they were not: 7 and NULL.
+- A view's column is `is_nullable` `NO` when its query says that it is never NULL (the
+  standard's T101; PostgreSQL has `YES` for each): a `NOT NULL` column but of a table an outer
+  join may leave out, a literal, `COUNT`, a row number, `COALESCE` with one such, `CASE` with
+  `ELSE`, and operators, comparisons and casts of such. Of a `UNION` in each query, of an
+  `INTERSECT` in one, of an `EXCEPT` in the first. What cannot be told is `YES`: another
+  function's result, a subquery's, a sum, an arithmetic of REALs (∞ − ∞ is NULL).
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.

@@ -436,8 +436,14 @@ local function columns_of(cx, rel)
   if rel.columns == nil then
     local ok, d = pcall(require("flatql.planner").view_def, cx.session, rel.schema, rel.def)
     rel.columns = ok and d.columns or {}
+    rel.plan = ok and d.plan or nil
   end
   return rel.columns
+end
+
+-- Whether a view's column i is known never to be NULL (T101).
+local function never_null(rel, i)
+  return rel.plan ~= nil and require("flatql.nullable").never(rel.plan, i)
 end
 
 -- What statements a relation takes without INSTEAD OF triggers (PostgreSQL's
@@ -617,7 +623,7 @@ function ROWS.columns(cx, emit)
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
       put_type(r, declared)
-      r.is_nullable = yes(not (c.notnull or dom and dom.notnull))
+      r.is_nullable = yes(not (c.notnull or dom and dom.notnull or never_null(rel, i)))
       put_collation(r, c.collation)
       put_identity(r, rel, c)
       emit(r)

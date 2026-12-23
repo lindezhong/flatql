@@ -148,7 +148,7 @@ unless the [Status](#status) table says so.
 | `[NOT] ENFORCED` (F492), `ALTER TABLE ... ALTER CONSTRAINT`: `flatql.constraints.enforced`; `planner.checks` compiles a `CHECK` that is not and leaves it out, fkey.lua `links` leaves such a key out of a table's | 0.13.0 | done |
 | `UNIQUE NULLS [NOT] DISTINCT` (F292), of constraints, `CREATE UNIQUE INDEX` and the `UNIQUE` predicate: `flatql.indexes.nulls_not_distinct`; index.lua `key` gives a key with a `NULL` its place in the map (lookups ask for none: `= NULL` finds no row) | 0.13.0 | done |
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
-| `INFORMATION_SCHEMA` (F021-01, -02, -03): infoschema.lua, `SCHEMATA`, `TABLES`, `COLUMNS`, `VIEWS`, made when queried; declared types under the standard's names (`put_type`), what a view takes from `viewwrite.analyze` | 0.13.0 | done |
+| `INFORMATION_SCHEMA` (F021-01, -02, -03): infoschema.lua, `SCHEMATA`, `TABLES`, `COLUMNS`, `VIEWS`, made when queried; declared types under the standard's names (`put_type`), what a view takes from `viewwrite.analyze`, which of its columns are never NULL (T101) from `nullable.lua`, over the plan `subquery_def` keeps | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s constraints and domains (F021-04, -05, -06): `catalog.constraints_of` names every constraint, those without a name as PostgreSQL does, computed and kept with the definition; `DROP CONSTRAINT`, `SET CONSTRAINTS` (`fkey.made_key`) and DROP's notice use the same names | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s `ROUTINES`, `PARAMETERS`, `SEQUENCES`, `TRIGGERS`, `TRIGGERED_UPDATE_COLUMNS`, `USER_DEFINED_TYPES` (T321-06, -07, S011-01): from the `CREATE` texts, the parser giving a body's and a `WHEN`'s text (`body_sql`, `when_sql`) | 0.13.0 | done |
 | `INFORMATION_SCHEMA`'s usage and privilege views (F341, F231), `ENABLED_ROLES`: what a view's query or a routine's body names is noted as it is planned, by ALTER TABLE ... RENAME's hooks (`session.renaming`; infoschema.lua `uses`) | 0.13.0 | done |
@@ -1526,6 +1526,7 @@ lua/flatql/
   xtype.lua           extensions' data types on columns: input, ordering, params (P3c)
   databases.lua, catalog.lua, meta.lua (computed tables)        data (P1)
   infoschema.lua, sqlfeatures.lua   the standard's INFORMATION_SCHEMA (0.13.0)
+  nullable.lua        whether a query's column can be NULL (0.13.0)
   extension.lua, declare.lua, versions.lua, upgrade.lua, backup.lua   extensions (P2)
   fs/        init, ffi_posix, ffi_windows, lfs, stdlib, lockfile (P1)
   codec/     cst, text (UTF-8, error places), json, csv, yaml     (P1)

@@ -812,9 +812,8 @@ skipif postgresql
 statement ok
 create view v as select a + 1 as x, a + b as y, a as z from t
 
-# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view; no nullability determination
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
 skipif postgresql
-xfail flatql
 query
 select upper(column_name), is_nullable from information_schema.columns where lower(table_name) = 'v' order by ordinal_position
 ----
@@ -832,9 +831,8 @@ skipif postgresql
 statement ok
 create view u as select a as x from t union all select b from t
 
-# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view; no nullability determination
+# by hand: 9075-2, 7.12, 7.13; 9075-11, 6.21; PostgreSQL: YES for every view
 skipif postgresql
-xfail flatql
 query
 select lower(table_name), is_nullable from information_schema.columns where lower(table_name) in ('u', 'w') order by 1
 ----
