@@ -269,12 +269,12 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'foreign_servers','table',5
 'index_columns','table',9
 'indexes','table',13
-'routines','table',9
+'routines','table',11
 'sequence_list','virtual',11
 'sequences','table',14
 'settings','table',2
 'table_list','virtual',8
-'tables','table',10
+'tables','table',11
 'user_mappings','table',3
 
 onlyif flatql

@@ -6,9 +6,8 @@ skipif postgresql
 statement ok
 create function f (a integer) returns integer language sql return a + 1
 
-# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL; CREATED and LAST_ALTERED are NULL
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL
 skipif postgresql
-xfail flatql
 query
 select created <= current_timestamp, last_altered >= created from information_schema.routines where lower(routine_name) = 'f'
 ----
@@ -24,9 +23,8 @@ skipif postgresql
 statement ok
 create trigger r after insert on t for each row update t set a = 1
 
-# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL; CREATED and LAST_ALTERED are NULL
+# by hand: 9075-11, 5.53, 5.72; PostgreSQL has NULL
 skipif postgresql
-xfail flatql
 query
 select created <= current_timestamp from information_schema.triggers where lower(trigger_name) = 'r'
 ----

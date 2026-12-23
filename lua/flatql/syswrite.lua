@@ -230,6 +230,8 @@ function TABLES.update(cx, old, new, diff)
     refuse("tables", "the schema of %s cannot be changed", old[2])
   elseif diff[3] then
     refuse("tables", "the type of %s cannot be changed", old[2])
+  elseif diff[11] then
+    refuse("tables", "the created of %s cannot be changed", old[2])
   end
   if old[3] == "view" then
     no_format(new)

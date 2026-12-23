@@ -319,6 +319,12 @@ local function declared_in(self, metadir)
   end
 end
 
+-- What a created or altered may be: a time (catalog.now), or none.
+local function is_time(v)
+  return v == NULL
+    or type(v) == "string" and pcall(require("flatql.datetime").parse, "timestamptz", v)
+end
+
 -- A constraint's ON CONFLICT as recorded: NULL (none) or an algorithm.
 local ALGORITHMS = "NULL, rollback, abort, fail, ignore or replace"
 local function conflict_ok(v)
@@ -392,6 +398,9 @@ function M.validate(self, sql)
         row[2],
         tostring(row[3])
       )
+    end
+    if not is_time(row[11]) then
+      fail("tables", row, "the created of %s is a time, or NULL", row[2])
     end
     local key = row[1] .. "\0" .. lower(row[2])
     local seen = row[3] == "trigger" and trigger_names or tables -- names of their own
@@ -687,13 +696,15 @@ function M.validate(self, sql)
     end
     assertions[key] = true
   end
-  -- Routines: a name of their database's no other routine has, a kind, a CREATE text.
+  -- Routines: a name of their database's no other routine has, a kind, a CREATE text, times.
   local routines = {}
   for _, row in ipairs(r.routines) do
     if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[9]) ~= "string" then
       fail("routines", row, "a routine needs its schema, name and sql")
     elseif row[3] ~= "function" and row[3] ~= "procedure" then
       fail("routines", row, "routine %s is a function or a procedure", row[2])
+    elseif not (is_time(row[10]) and is_time(row[11])) then
+      fail("routines", row, "the created and altered of %s are times, or NULL", row[2])
     end
     local key = row[1] .. "\0" .. catalog.lower(row[2])
     if routines[key] then

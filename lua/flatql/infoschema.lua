@@ -899,6 +899,11 @@ local function put_routine_type(r, s, declared)
   put_type(r, dom and dom.base or declared)
 end
 
+-- A time the system tables record (catalog.now); nil when they have none.
+local function recorded(text)
+  return text ~= NULL and require("flatql.datetime").parse("timestamptz", text .. "+00") or nil
+end
+
 function ROWS.routines(cx, emit)
   each_row(cx, "routines", function(schema, row, s)
     local r, ast = routine_of(schema, row)
@@ -913,6 +918,7 @@ function ROWS.routines(cx, emit)
     r.is_null_call = row[3] == "function" and yes(row[7] ~= true) or nil
     r.schema_level_routine, r.max_dynamic_result_sets = "YES", 0
     r.security_type = "INVOKER"
+    r.created, r.last_altered = recorded(row[10]), recorded(row[11])
     emit(r)
   end)
 end
@@ -988,6 +994,7 @@ local function each_trigger(cx, fn)
             event_object_catalog = OWNER,
             event_object_schema = sc,
             event_object_table = def.name,
+            created = recorded(row[11]),
           }, s, { schema = sc, def = def }, places[key])
         end
       end

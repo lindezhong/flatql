@@ -28,6 +28,8 @@ M.SYSTEM = {
     { "ftoptions", "TEXT", omit = true }, -- its OPTIONS, a JSON object (NULL: none)
     -- A materialized view's: false until REFRESH fills it (WITH NO DATA)
     { "populated", "BOOLEAN", omit = true },
+    -- When a trigger was made (UTC; NULL: before 0.13.0, and for all else)
+    { "created", "TEXT", omit = true },
   },
   columns = {
     { "schema", "TEXT" },
@@ -222,8 +224,23 @@ M.SYSTEM = {
     { "null_call", "BOOLEAN" },
     { "data_access", "TEXT" },
     { "sql", "TEXT" },
+    -- When it was made, and last replaced or its text rewritten by a RENAME (UTC; NULL:
+    -- before 0.13.0)
+    { "created", "TEXT", omit = true },
+    { "altered", "TEXT", omit = true },
   },
 }
+
+---The time now as the system tables record it: UTC, to the hundredth of a second (the
+---standard's TIMESTAMP(2) of CREATED), not later than it is.
+---@param session table
+---@return string
+function M.now(session)
+  local ms = (session.clock or require("flatql.date").clock)()
+  local text = os.date("!%Y-%m-%d %H:%M:%S", math.floor(ms / 1000))
+  return ("%s.%02d"):format(text, math.floor(ms % 1000 / 10))
+end
+
 M.SYSTEM_NAMES = {
   "tables",
   "columns",
@@ -669,6 +686,7 @@ function Catalog:add_table(schema, s, format)
       s.server,
       med.encode(med.apply({}, s.options)),
       NULL,
+      NULL,
     }
   else
     local mv = s.matview
@@ -687,6 +705,7 @@ function Catalog:add_table(schema, s, format)
       NULL,
       NULL,
       populated,
+      NULL,
     }
   end
   for i, c in ipairs(s.columns) do
@@ -991,7 +1010,8 @@ function Catalog:add_view(schema, s)
     s.select_sql,
     s.check_option and (" WITH %s CHECK OPTION"):format(s.check_option:upper()) or ""
   )
-  r.tables[#r.tables + 1] = { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL }
+  r.tables[#r.tables + 1] =
+    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL }
   return undo
 end
 
@@ -999,13 +1019,14 @@ end
 ---the undo.
 ---@param schema string
 ---@param s table the create_trigger statement
+---@param created string when (M.now)
 ---@return fun() undo
-function Catalog:add_trigger(schema, s)
+function Catalog:add_trigger(schema, s, created)
   local undo = self:snapshot()
   self:drop_comments(schema, "trigger", lower(s.name))
   local r = self.rows
   r.tables[#r.tables + 1] =
-    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL }
+    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL, created }
   return undo
 end
 

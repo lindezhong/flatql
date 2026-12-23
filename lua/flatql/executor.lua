@@ -3141,7 +3141,7 @@ local function run_create_trigger(session, s)
     end
     check_view_tables(session, s, schema, s.name, {}, "trigger")
   end
-  session.journal:push(d.catalog:add_trigger(sc, s))
+  session.journal:push(d.catalog:add_trigger(sc, s, require("flatql.catalog").now(session)))
   return 0
 end
 

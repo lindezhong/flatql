@@ -787,7 +787,11 @@ local function update_catalog(session, d, changes, fn)
   session.journal:push(d.catalog:update(edited))
   session.journal:push(
     d.catalog:edit({ "routines", "domain_constraints", "assertions" }, function(t, row)
-      return changes[row] and edited(t, row) or nil
+      local r = changes[row] and edited(t, row) or nil
+      if r and t == "routines" then
+        r[11] = catalog.now(session)
+      end
+      return r
     end)
   )
 end

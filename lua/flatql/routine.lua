@@ -190,6 +190,8 @@ function M.create(session, s, schema)
     s.data_access or (s.routine == "procedure" and "MODIFIES SQL DATA" or "CONTAINS SQL"),
     s.routine_sql,
   }
+  local now = catalog.now(session)
+  row[10], row[11] = now, now
   local old = row_in(d, sc, s.name)
   if old and not s.or_replace then
     E.raise("ERROR", "%s %s already exists", old[3], s.name)
@@ -197,6 +199,7 @@ function M.create(session, s, schema)
     E.raise("ERROR", "cannot change routine kind: %s is a %s", s.name, old[3])
   end
   if old then
+    row[10] = old[10]
     session.journal:push(d.catalog:edit({ "routines" }, function(_, r)
       return r == old and row or nil
     end))

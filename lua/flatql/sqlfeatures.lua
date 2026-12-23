@@ -619,12 +619,7 @@ local M = {
   { "S402", "Distinct types based on multiset types", "no", "no arrays or multisets" },
   { "S403", "ARRAY_MAX_CARDINALITY", "no", "no arrays or multisets" },
   { "S404", "TRIM_ARRAY", "no", "no arrays or multisets" },
-  {
-    "T011",
-    "Timestamp in Information Schema",
-    "no",
-    "CREATED and LAST_ALTERED are NULL: not recorded",
-  },
+  { "T011", "Timestamp in Information Schema", "yes" },
   { "T021", "BINARY and VARBINARY data types", "yes" },
   { "T022", "Advanced support for BINARY and VARBINARY data types", "yes" },
   { "T023", "Compound binary literals", "yes" },
