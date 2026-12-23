@@ -1009,6 +1009,40 @@ local function element(e, cx)
   return fold(r, r.f)
 end
 
+-- SET a[i] = x (the standard's S097, 9075-2 14.15): the array a with x as its i-th element.
+local function assign_element(e, cx)
+  local arr = compile(e.of, cx)
+  local t = overload.type_of(e.of, cx)
+  if not overload.element_type(t) then
+    E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t) or "unknown")
+  end
+  local name = arr.type or t
+  local ix, x = compile(e.index, cx), compile(e.expr, cx)
+  local ti = overload.type_of(e.index, cx)
+  if ti and not (ti == "INTEGER" or ti == "BIGINT" or ti == "SMALLINT") then
+    E.raise("ERROR", "an array's subscript must be an integer, not type %s", overload.name(ti))
+  end
+  local f, g, h = arr.f, ix.f, x.f
+  local put = require("flatql.array").assign
+  return {
+    f = function(row)
+      local v = f(row)
+      if v == NULL then
+        E.raise("ERROR", 'null value in array target "%s"', e.of.name)
+      end
+      local i, n = g(row), nil
+      if i ~= NULL then
+        n = T.coerce(i, "INTEGER")
+        if not n then
+          E.raise("ERROR", "an array's subscript must be an integer, not type %s", T.type_name(i))
+        end
+      end
+      return put(v --[[@as table]], n or NULL, h(row), name --[[@as string]])
+    end,
+    aff = "array",
+  }
+end
+
 -- What makes the elements of an array values of its type: a function of a value, or nil when
 -- they are so already.
 local KIND = {
@@ -3196,6 +3230,8 @@ local function compile_node(e, cx)
     return array(e, cx)
   elseif k == "element" then
     return element(e, cx)
+  elseif k == "assign_element" then
+    return assign_element(e, cx)
   elseif k == "call" and e.accessor then
     return accessor(e, cx)
   elseif k == "call" then
@@ -3378,6 +3414,7 @@ function M.default_value(session, def, cid, st, mem)
       return NULL
     end)
     cx.default_of, cx.home = col.name, M.home_of(session, def)
+    e.assigned = true
     col.default_x = compile(e, cx)
     col.default_next = cx.next_row
   end

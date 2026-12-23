@@ -46,8 +46,6 @@ select xmlserialize(content cast(a as xml) as varchar(50)) from t where id = 1
 '<a>b</a>'
 
 feature X011
-# no SQL/XML
-xfail flatql
 statement ok
 create table t (id integer, a xml array[3])
 

@@ -609,7 +609,9 @@ local function recheck(cx, m)
     if col.default_sql then
       local cx2 = planner.context(session, nil, null_param)
       cx2.default_of, cx2.home = col.name, planner.home_of(session, def)
-      planner.compile(parse_default(col.default_sql, col.name), cx2) -- constant
+      local e = parse_default(col.default_sql, col.name)
+      e.assigned = true -- (ARRAY[] is of the column's type)
+      planner.compile(e, cx2) -- constant
     end
   end
   for _, ix in ipairs(def.indexes) do

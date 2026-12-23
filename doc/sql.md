@@ -1126,8 +1126,8 @@ SELECT * FROM chain;
   breadth first (`ORDER BY s`), and `CYCLE columns SET m [TO v DEFAULT d] USING p` a column
   `m`, `d` (`FALSE`) for a row and `v` (`TRUE`) for one whose columns were seen on its
   path, which is not followed further, and `p`, that path. The query must be one `UNION
-  [ALL]` of two `SELECT`s, the second without `*`. flatql has no arrays: `s` and `p` are
-  JSON values, `p` an array of the rows' columns (`[[1],[2]]`), `s` `[depth, columns]`
+  [ALL]` of two `SELECT`s, the second without `*`. `s` and `p` are JSON values where
+  PostgreSQL's are arrays: `p` an array of the rows' columns (`[[1],[2]]`), `s` `[depth, columns]`
   breadth first, and depth first a nested pair per row (`[[1],[[2],null]]`) that orders as
   PostgreSQL's array does.
 
@@ -1668,9 +1668,16 @@ SELECT CAST('{1,2}' AS INTEGER ARRAY), CAST(ARRAY[1.5, 2] AS INTEGER ARRAY[5]);
 -- {1,2} | {1,2}
 SELECT TRIM_ARRAY(ARRAY['a', 'b', 'c'], 1), ARRAY[ARRAY[1, 2], ARRAY[3]][1][2];
 -- {a,b} | 2
+
+CREATE TABLE plan (day INTEGER PRIMARY KEY, stops VARCHAR(10) ARRAY[4], km DECIMAL(5, 1) ARRAY);
+INSERT INTO plan VALUES (1, ARRAY['Bonn', 'Koblenz'], ARRAY[0, 62.5]), (2, NULL, ARRAY[]);
+UPDATE plan SET stops[2] = 'Mainz', km[3] = 91 WHERE day = 1;
+SELECT stops, km, km[3] FROM plan WHERE day = 1;
+-- {Bonn,Mainz} | {0.0,62.5,91.0} | 91.0
 ```
 
-The standard's arrays (`S091`, `S099`, `S403`, `S404`): elements of one type, numbered from 1.
+The standard's arrays (`S090`, `S091`, `S096`, `S097`, `S099`, `S403`, `S404`): elements
+of one type, numbered from 1.
 
 - **The type** is `T ARRAY` or `T ARRAY[n]`, of `n` elements at most; PostgreSQL's `T[]` and
   `T[n]` are the same. T may be an array type too, and such arrays need not be of one length, as
@@ -1686,6 +1693,16 @@ The standard's arrays (`S091`, `S099`, `S403`, `S404`): elements of one type, nu
   leaves out the last `n` (`2202E` when there are not so many).
 - **`a || b`** joins two arrays, and is NULL when one is NULL, as in the standard (PostgreSQL takes
   a NULL array as an empty one, and joins an element too).
+- **A column** stores each element as a column of its type would (`'3'` in an `INTEGER ARRAY` is 3,
+  a text too long for a `VARCHAR(5) ARRAY` an error). More elements than `T ARRAY[n]` has are an
+  error (`2202F`) unless the ones beyond are NULL, which are left out. `ARRAY[]` may stand alone in
+  `VALUES`, `SET` and `DEFAULT`. An array can be a key, be indexed and joined by. In a `TEXT`
+  column it is its text, in a `JSON` one a JSON array; one without a type takes none. In a file it
+  is a [JSON array](schema-and-types.md#in-the-files).
+- **`SET x[i] = v`** changes one element, in `UPDATE`, `MERGE` and `ON CONFLICT DO UPDATE`; those
+  between the last and `i` are NULL. It is an error when `i` is NULL, below 1 or beyond the type's
+  `n` (`2202E`), or when `x` is NULL (`2200E`; PostgreSQL makes an array of it). A column may be
+  assigned once: `SET x[1] = 1, x[2] = 2` is an error, as in the standard.
 - **`=`** is true for the same elements in the same order, false when two elements or the lengths
   differ, and else, with a NULL element, unknown, as for rows (PostgreSQL's is true).
   `IS NOT DISTINCT FROM`, `DISTINCT`, `GROUP BY` and `UNION` take NULL elements as equal.
@@ -1699,7 +1716,8 @@ The standard's arrays (`S091`, `S099`, `S403`, `S404`): elements of one type, nu
 - SQLite's `[name]` is still a name: `SELECT x [1]` is `x` under the name `1` unless `x` is an
   array.
 
-A column, a domain or a routine's parameter cannot be an array yet (`UNSUPPORTED`).
+A domain, a distinct type or a routine's parameter cannot be an array yet, nor can an element be of
+a domain's, a distinct type's or an extension's type (`UNSUPPORTED`).
 
 ### Dates and times
 
@@ -3267,6 +3285,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **Foreign keys** are checked unless the session, the open option or the database's
   setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
   foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.
+- **A column assigned twice** in one `SET` (`SET a = 1, a = 2`) is an error, as in the standard and
+  PostgreSQL (`42601`); SQLite takes the last value.
 - **`t.c [1]`** on a JSON column is [its element](#the-simplified-accessor), not `t.c` with
   the alias `1`; and `t.c.name`, where SQLite has no such column, its member. `x [1]` is an
   element too when `x` is an [array](#arrays), and `ARRAY [1]` an array, not a column's alias.

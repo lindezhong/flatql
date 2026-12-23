@@ -508,6 +508,13 @@ end
 ---@param typename string?
 ---@param schema string? as known's
 function M.declared(session, typename, schema)
+  local of = typename
+  while T.array_type(of) do
+    of = T.array_type(of)
+    if M.of_cast(session, of) or require("flatql.xtype").resolve(session.realm, of) then
+      E.raise("UNSUPPORTED", "an array of the type %s is not supported", of)
+    end
+  end
   M.known(session, typename, schema)
   if
     type(typename) == "string" and not require("flatql.xtype").resolve(session.realm, typename)

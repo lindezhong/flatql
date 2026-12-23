@@ -309,7 +309,8 @@ local function convert_rows(columns, raws, fmt, opts, where)
         v = opts.default and opts.default(def, cid) or NULL -- a missing key (design 7.6)
       elseif col.generated then
         -- STORED: what the file has, computed again by opts.fill (the expression wins).
-        v = v ~= NULL and (T.coerce(v, col.affinity)) or NULL
+        local of_array = col.affinity == "ARRAY"
+        v = v ~= NULL and (of_array and T.store(v, col, true) or T.coerce(v, col.affinity)) or NULL
       elseif v ~= NULL then
         local aff = col.affinity
         local c
@@ -327,6 +328,12 @@ local function convert_rows(columns, raws, fmt, opts, where)
           c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
+        elseif aff == "ARRAY" then
+          -- a JSON array; in CSV its text
+          if type(v) == "string" and (opts.infer or fmt.infer) == "text" then
+            v = T.coerce(v, "JSON") or v
+          end
+          c = T.is_json(v) and T.store(v, col, true) or nil
         else
           c = T.coerce(v, aff)
           if T.is_real(c) then
@@ -591,8 +598,9 @@ end
 -- number (its literal), string, nonfinite ("nan", "inf", "-inf"), json (JSON text) or tree
 -- (the decoded JSON, for a format that writes it in its own style).
 -- In a column of type ANY a REAL has an exponent (1.5e0), since a number with a point alone is a
--- decimal; a DECFLOAT there is written as the decimal it is read back as.
-local function encoding(v, fmt, col)
+-- decimal; a DECFLOAT there is written as the decimal it is read back as. An array is the JSON
+-- array (a tree) of what a column of its elements' type has.
+local function encoding(v, fmt, col) ---@return string, any
   local t = T.typeof(v)
   if t == "null" then
     return "null"
@@ -620,6 +628,25 @@ local function encoding(v, fmt, col)
     return "string", v
   elseif t == "blob" then
     return "string", base64.encode(v.s)
+  elseif t == "array" then
+    ---@cast v table
+    local tree = { t = "a", n = v.n }
+    local of = { affinity = v.t and T.affinity(v.t) }
+    for i = 1, v.n do
+      local kind, data = encoding(v[i], fmt, of)
+      if kind == "tree" then
+        tree[i] = data
+      elseif kind == "json" then
+        tree[i] = T.json_tree(v[i])
+      elseif kind == "null" then
+        tree[i] = { t = "z" }
+      elseif kind == "true" or kind == "false" then
+        tree[i] = { t = "b", v = kind == "true" }
+      else -- (an infinity is text here in every format)
+        tree[i] = { t = kind == "number" and "n" or "s", v = data }
+      end
+    end
+    return "tree", tree
   elseif t == "json" then
     -- JSON keeps its text (design 13.11); a format may write the tree in its own style.
     if fmt.nested == "tree" then
@@ -638,7 +665,7 @@ local function same(a, b)
   if T.typeof(a) ~= T.typeof(b) or T.compare(a, b) ~= 0 then
     return false
   end
-  return not (T.is_decimal(a) or T.is_decfloat(a)) or a.s == b.s
+  return not (T.is_decimal(a) or T.is_decfloat(a) or T.is_array(a)) or a.s == b.s
 end
 
 local function literal(store, col, v, old)

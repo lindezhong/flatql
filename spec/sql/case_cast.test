@@ -283,12 +283,6 @@ SELECT CAST('31.01.2024' AS DATE FORMAT 'DD.MM.YYYY')
 
 onlyif flatql
 statement error
-CREATE TABLE tc_array (a INTEGER ARRAY[3])
-----
-an array type here is not supported
-
-onlyif flatql
-statement error
 CREATE TABLE tc_multiset (a INTEGER MULTISET)
 ----
 the type MULTISET is not supported
@@ -298,12 +292,6 @@ statement error
 CREATE TABLE tc_ref (a REF(t))
 ----
 the type REF is not supported
-
-onlyif flatql
-statement error
-CREATE TABLE tc_brackets (a INT[3])
-----
-an array type here is not supported
 
 # The standard's period definitions (T180, T181): not a column named period.
 onlyif flatql

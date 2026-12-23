@@ -56,6 +56,7 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 | BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
 | JSON | nested, as written | a nested block or flow collection | the JSON text |
 | BLOB | base64 text | base64 text | base64 text |
+| an [array](sql.md#arrays) | an array of its elements, each as in this table | a nested block or flow collection | the JSON array's text |
 | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | a string: its text | a string, quoted when needed | its text |
 
 Integers in a file must be within ±(2⁵³−1): a larger one is an error, but in a `DECIMAL`

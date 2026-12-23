@@ -1989,6 +1989,18 @@ end
 ---FLOAT(0) or beyond a double's 53 bits, DECIMAL(0), DECFLOAT(20).
 ---@param name string
 function M.check_parameters(name)
+  local of, max = M.array_type(name)
+  if of then
+    if max and (max < 1 or max > arrays().MAX) then
+      require("flatql.error").raise(
+        "ERROR",
+        "maximum cardinality of type %s must be between 1 and %d",
+        M.array_name(name),
+        arrays().MAX
+      )
+    end
+    return M.check_parameters(of)
+  end
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
   if not base then
     return
@@ -2034,7 +2046,12 @@ end
 ---@return string?
 function M.misfit(v, col)
   local name = col.domain and col.domain.base or col.type
-  local limit = v ~= NULL and name and limit_of(name)
+  local limit = v ~= NULL and name and limit_of(name) ---@type function|false|nil
+  if v ~= NULL and name and M.array_type(name) then
+    limit = function(x)
+      return arrays().store(x, name)
+    end
+  end
   if limit then
     local ok, e = pcall(limit, v)
     if not ok then
@@ -2349,7 +2366,12 @@ function M.fromlua(v)
     if M.is_boxed(v) or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == ARRAY_MT then
       return v
     end
-    -- Any other table is JSON (design 13.7, 13.11).
+    -- Any other table is JSON (design 13.7, 13.11), but a list with a value JSON has not (a BLOB,
+    -- a decimal, an infinity), which is an array.
+    local list = arrays().of_lua(v)
+    if list then
+      return list
+    end
     local text, err = jsonvalue.from_lua(v, NULL)
     if not text then
       require("flatql.error").raise("MISUSE", "a table parameter is not JSON: %s", tostring(err))

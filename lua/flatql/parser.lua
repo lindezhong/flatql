@@ -2554,18 +2554,39 @@ function M.parse(sql, file)
   end
 
   -- SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ... (UPDATE and an
-  -- upsert's DO UPDATE).
-  local function set_list()
+  -- upsert's DO UPDATE); a column may be column[i], an element of an array (the standard's S097,
+  -- 9075-2 14.15): the column with that element assigned. target: the table's name in the
+  -- statement.
+  local function set_list(target)
     local set = {}
+    -- A column assigned: its name, token and subscript.
+    local function column()
+      local n, _, tok = name(true)
+      local t = peek()
+      local index = t.quoted == "[" and bracketed(t, parse_expr) or nil
+      if index then
+        t.accessor = true -- (not flagged)
+        i = i + 1
+      end
+      return { column = n, tok = tok, index = index }
+    end
+    local function assign(c, e)
+      if c.index and e.kind == "default" then
+        fail_at(e.line and e or c.tok, "ERROR", "cannot set an array element to DEFAULT")
+      elseif c.index then
+        local of = { kind = "column", table = target, name = c.column }
+        e = { kind = "assign_element", of = of, index = c.index, expr = e }
+        e.line, e.col = c.tok.line, c.tok.col
+      end
+      set[#set + 1] = { column = c.column, expr = e, tok = c.tok }
+    end
     repeat
       if accept_op("(") then
         -- (a, b) = (x, y) | (SELECT ...): a column each (expr.c:2235
         -- sqlite3ExprListAppendVector); a subquery's size is checked when planned.
-        local columns, ctoks = {}, {}
+        local columns = {}
         repeat
-          local n, _, tok = name(true)
-          local k = #columns + 1
-          columns[k], ctoks[k] = n, tok
+          columns[#columns + 1] = column()
         until not accept_op(",")
         expect_op(")")
         expect_op("=")
@@ -2595,16 +2616,18 @@ function M.parse(sql, file)
         if e.kind ~= "subquery" and n ~= #columns then
           fail_at(t, "ERROR", "%d columns assigned %d values", #columns, n)
         end
-        for k, column in ipairs(columns) do
-          local x = e.kind == "vector" and e.list[k]
-            or e.kind ~= "subquery" and e
-            or { kind = "select_column", sub = e, index = k, size = #columns }
-          set[#set + 1] = { column = column, expr = x, tok = ctoks[k] }
+        for k, c in ipairs(columns) do
+          assign(
+            c,
+            e.kind == "vector" and e.list[k]
+              or e.kind ~= "subquery" and e
+              or { kind = "select_column", sub = e, index = k, size = #columns }
+          )
         end
       else
-        local column, _, tok = name(true)
+        local c = column()
         expect_op("=")
-        set[#set + 1] = { column = column, expr = value_or_default(), tok = tok }
+        assign(c, value_or_default())
       end
     until not accept_op(",")
     return set
@@ -2612,7 +2635,7 @@ function M.parse(sql, file)
 
   -- parse.y upsert: ON CONFLICT [(target) [WHERE e]] DO NOTHING | DO UPDATE SET ... [WHERE
   -- e], ...; a clause without a target ends the list.
-  local function upsert_clauses()
+  local function upsert_clauses(target)
     local list = {}
     while is_kw("ON") do
       local t = peek()
@@ -2630,7 +2653,7 @@ function M.parse(sql, file)
       if not accept_kw("NOTHING") then
         expect_kw("UPDATE")
         expect_kw("SET")
-        c.set = set_list()
+        c.set = set_list(target)
         if accept_kw("WHERE") then
           c.where = parse_expr()
         end
@@ -2737,7 +2760,7 @@ function M.parse(sql, file)
       syntax()
     end
     if is_kw("ON") and not default_values then -- parse.y: no upsert after DEFAULT VALUES
-      s.upsert = upsert_clauses()
+      s.upsert = upsert_clauses(s.alias or s.table)
     end
     returning_clause(s)
     return s
@@ -2764,7 +2787,7 @@ function M.parse(sql, file)
     end
     trigger_indexed(s)
     expect_kw("SET")
-    s.set = set_list()
+    s.set = set_list(s.alias or s.table)
     if accept_kw("FROM") then
       nonstd("UPDATE ... FROM")
       s.from = from_list(true)
@@ -2996,7 +3019,6 @@ function M.parse(sql, file)
         syntax(from)
       end
       e = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
-      e.assigned = true
     elseif is_word("ARRAY") and not peek().quoted and peek(1).quoted == "[" then
       e = prefix()
       e.assigned = true
@@ -3225,9 +3247,6 @@ function M.parse(sql, file)
     c.line, c.col = nt.line, nt.col
     local t0 = peek()
     c.type = type_name(nil, s.foreign)
-    if T.array_type(c.type) then
-      unsupported(t0, "an array type here")
-    end
     c.tytok = c.type and { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted } or nil
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
@@ -3555,9 +3574,6 @@ function M.parse(sql, file)
         s.action = "set_type"
         local t0 = peek()
         s.type = type_name()
-        if T.array_type(s.type) then
-          unsupported(t0, "an array type here")
-        end
         s.tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
         if not s.type then
           syntax()
@@ -3666,6 +3682,7 @@ function M.parse(sql, file)
           -- DEFAULT takes no more).
           local from = peek()
           s.action, s.default = "set_default", parse_expr()
+          s.default.assigned = true
           s.default_sql = sql:sub(from.pos, toks[i - 1].stop)
         elseif accept_word("DATA") then
           if not is_word("TYPE") then
@@ -4477,6 +4494,7 @@ function M.parse(sql, file)
         -- function or a subquery; each WHEN clause MATCHED, NOT MATCHED BY SOURCE or NOT
         -- MATCHED [BY TARGET], [AND cond], and its action.
         local function parse_merge()
+          local s = { kind = "merge" }
           local function action(match)
             local t = peek()
             if accept_kw("DO") then
@@ -4486,7 +4504,7 @@ function M.parse(sql, file)
               return { action = "nothing" }
             elseif match ~= "target" and accept_kw("UPDATE") then
               expect_kw("SET")
-              return { action = "update", set = set_list() }
+              return { action = "update", set = set_list(s.alias or s.table) }
             elseif match ~= "target" and accept_kw("DELETE") then
               return { action = "delete" }
             elseif match == "target" and accept_kw("INSERT") then
@@ -4515,7 +4533,6 @@ function M.parse(sql, file)
           end
           i = i + 1 -- MERGE
           expect_kw("INTO")
-          local s = { kind = "merge" }
           s.schema, s.table, s.ttok, s.stok = qualified()
           if accept_kw("AS") or (is_name(0, true) and not is_kw("USING")) then
             s.alias = name(true)
@@ -7216,6 +7233,8 @@ function dump_expr(e)
     return "(array" .. (#e.list > 0 and " " or "") .. dump_list(e.list) .. ")"
   elseif k == "element" then
     return ("(element %s %s)"):format(dump_expr(e.expr), dump_expr(e.index))
+  elseif k == "assign_element" then
+    return ("(assign-element %s %s)"):format(dump_expr(e.index), dump_expr(e.expr))
   elseif k == "call" then
     local args = e.star and "*" or dump_args(e)
     local order = ""

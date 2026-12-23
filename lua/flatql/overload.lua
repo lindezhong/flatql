@@ -537,6 +537,8 @@ function type_of(e, cx)
     return of and of .. " ARRAY"
   elseif k == "element" then
     return element_type(type_of(e.expr, cx))
+  elseif k == "assign_element" then
+    return type_of(e.of, cx)
   elseif k == "case" then
     local types, n = {}, #e.whens
     for i, w in ipairs(e.whens) do

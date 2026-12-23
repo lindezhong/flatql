@@ -1102,11 +1102,19 @@ local function med_options(d, def, c)
 end
 
 -- Whether a DEFAULT is written as it is (a value), else in parentheses (domain.lua too).
-local function plain_default(e)
+local plain_default
+function plain_default(e)
   if e.kind == "literal" then
     return not (e.bare and CURRENT[lower(tostring(e.value))])
   elseif e.kind == "unary" and (e.op == "-" or e.op == "+") then
     return e.expr.kind == "literal"
+  elseif e.kind == "array" then
+    for _, x in ipairs(e.list) do
+      if not plain_default(x) then
+        return false
+      end
+    end
+    return true
   elseif e.kind == "column" and not e.table and not e.quoted then
     local l = lower(e.name)
     return l == "true" or l == "false"
@@ -2091,7 +2099,9 @@ local function set_type(session, s)
     -- tablecmds.c: "default for column ... cannot be cast automatically"
     local cx = planner.context(session, nil, null_param)
     cx.home = planner.home_of(session, ndef)
-    local v = planner.compile(parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr, cx)
+    local e = parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr
+    e.assigned = true
+    local v = planner.compile(e, cx)
     local ok = pcall(require("flatql.executor").store_value, ndef, cid, v.f({}))
     if not ok then
       E.raise(

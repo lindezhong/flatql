@@ -41,6 +41,27 @@ describe("arrays in Lua", function()
     db:close()
   end)
 
+  it("are stored in an array column, with values JSON has not", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(
+      db:exec("CREATE TABLE t (i int ARRAY, b blob ARRAY, r real ARRAY, d decimal(9, 2) ARRAY)")
+    )
+    assert(db:exec("INSERT INTO t VALUES (?, ?, ?, ?)", {
+      { 1, NULL },
+      { flatql.blob("\0\255"), NULL },
+      { 1, 2.5, 1 / 0 },
+      { flatql.decimal("1.50"), 2 },
+    }))
+    assert.same(
+      { "{1,NULL}", '{"\\\\x00ff",NULL}', "{1.0,2.5,Inf}", "{1.50,2.00}" },
+      (one(db, "SELECT CAST(i AS text), CAST(b AS text), CAST(r AS text), CAST(d AS text) FROM t"))
+    )
+    local ok, e = db:exec("INSERT INTO t (i) VALUES (?)", { { a = 1 } })
+    assert.is_nil(ok)
+    assert.equal("22018", assert(e).sqlstate)
+    db:close()
+  end)
+
   it("take their type from their first value when all are parameters", function()
     local db = assert(flatql.open(":memory:"))
     local v = one(db, "SELECT CAST(ARRAY[?, ?, ?] AS text)", { NULL, 2, "3" })

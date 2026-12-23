@@ -72,6 +72,7 @@ local RULES = {
     { "^NUMERIC %a+ .- must be between ", "22023" }, -- invalid parameter value
     { "^DECFLOAT precision must be 16 or 34$", "22023" },
     { "^length for type .- must be at least 1$", "22023" },
+    { "^maximum cardinality of type ", "22023" },
     { "^precision for type float must be ", "22023" },
     { "^invalid NUMERIC type modifier$", "22023" },
     { "^cannot take square root ", "2201F" },
@@ -220,6 +221,8 @@ local RULES = {
     { "^cannot cast type ", "42846" },
     { "^cannot subscript type ", "42804" },
     { "^cannot determine type of empty array", "42P18" },
+    { "^null value in array target", "2200E" },
+    { "^cannot set an array element to DEFAULT", "0A000" },
     { "^array element error", "2202E" },
     { "^array data, right truncation", "2202F" },
     { "^malformed array literal", "22P02" },
@@ -234,6 +237,7 @@ local RULES = {
     { "^procedure .- already exists$", "42723" },
     { "already exists", "42710" },
     { "^near ", "42601" },
+    { "^multiple assignments to same column", "42601" },
     { " argument cannot follow named argument$", "42601" },
     -- Files and extensions.
     { "^could not connect to server", "08001" },

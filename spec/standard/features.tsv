@@ -264,7 +264,7 @@ F392	Unicode escapes in identifiers	yes
 F393	Unicode escapes in literals	yes	
 F394	Optional normal form specification	no	no NORMALIZE, no IS NORMALIZED
 F401	Extended joined table	yes	
-F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets
+F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings and arrays join by USING and NATURAL; no multisets
 F403	Partitioned join tables	yes	
 F404	Range variable for common column names	yes	
 F405	NATURAL JOIN	yes	
@@ -370,14 +370,14 @@ S043	Enhanced reference types	no	no reference types
 S051	Create table of type	no	no typed tables
 S071	SQL paths in function and type name resolution	yes	
 S081	Subtables	no	no subtables
-S090	Minimal array support	no	no arrays
-S091	Basic array support	no	no arrays
-S092	Arrays of user-defined types	no	no arrays
+S090	Minimal array support	yes	
+S091	Basic array support	yes	
+S092	Arrays of user-defined types	no	no structured types
 S093	Arrays of distinct types	no	no arrays
-S094	Arrays of reference types	no	no arrays
+S094	Arrays of reference types	no	no reference types
 S095	Array constructors by query	no	no arrays
-S096	Optional array bounds	no	no arrays
-S097	Array element assignment	no	no arrays
+S096	Optional array bounds	yes	
+S097	Array element assignment	yes	
 S098	ARRAY_AGG	no	no arrays
 S099	Array expressions	yes	
 S111	ONLY in query expressions	no	no ONLY
@@ -405,7 +405,7 @@ S291	Unique constraint on entire row	yes
 S301	Enhanced UNNEST	no	no arrays
 S401	Distinct types based on array types	no	no arrays or multisets
 S402	Distinct types based on multiset types	no	no arrays or multisets
-S403	ARRAY_MAX_CARDINALITY	no	no arrays or multisets
+S403	ARRAY_MAX_CARDINALITY	yes	
 S404	TRIM_ARRAY	yes	
 T011	Timestamp in Information Schema	yes	
 T021	BINARY and VARBINARY data types	yes	

@@ -245,7 +245,8 @@ end
 
 -- A JSON array's elements as SQL values that a cast to, or a column of, the type of can take: a
 -- number with all its digits.
-local function from_json(node, of)
+-- file: a file's, where a blob is base64 as in a column of its own (storage).
+local function from_json(node, of, file)
   local aff = T.affinity(of)
   local out = {}
   for i = 1, node.n or #node do
@@ -255,6 +256,9 @@ local function from_json(node, of)
       out[i] = NULL
     elseif aff == "JSON" then
       out[i] = T.json(jsonvalue.encode(x, true), x)
+    elseif t == "s" and file and aff == "BLOB" then
+      local b = require("flatql.storage.base64").decode(x.v)
+      out[i] = b and T.blob(b) or x.v
     elseif t == "b" or t == "s" then
       out[i] = x.v
     elseif t == "n" then
@@ -270,14 +274,14 @@ local function from_json(node, of)
 end
 
 -- What an array of the type of is made from: an array, a JSON array; else nil.
-local function elements(v, of)
+local function elements(v, of, file)
   if type(v) == "table" then
     if getmetatable(v) == MT then
       return v, v.n
     elseif T.is_json(v) then
       local tree = T.json_tree(v)
       if tree.t == "a" then
-        return from_json(tree, of)
+        return from_json(tree, of, file)
       end
     end
   end
@@ -334,7 +338,7 @@ function M.store(v, name, loose)
     end
     from, n = x, x.n
   else
-    from, n = elements(v, of)
+    from, n = elements(v, of, loose)
     if not from then
       return nil
     end
@@ -388,6 +392,42 @@ function M.tolua(v)
   return setmetatable(out, jsonvalue.ARRAY_MT)
 end
 
+---A Lua list as an array when it, or a list in it, has a value that is none of JSON (types.lua
+---fromlua); nil for any other table.
+---@param v table
+---@param depth integer?
+---@return table?
+function M.of_lua(v, depth)
+  local n = #v
+  if n == 0 or getmetatable(v) == jsonvalue.OBJECT_MT or (depth or 1) > 100 then
+    return nil
+  end
+  local own = false
+  local out = {}
+  for i = 1, n do
+    local x = v[i]
+    if type(x) == "table" and x ~= NULL then
+      local inner = getmetatable(x)
+      if not inner or inner == jsonvalue.ARRAY_MT then
+        local list = M.of_lua(x, (depth or 1) + 1)
+        own, x = own or list ~= nil, list or x
+      else
+        own = own or inner ~= jsonvalue.OBJECT_MT
+      end
+    elseif x == math.huge or x == -math.huge then
+      own = true
+    end
+    out[i] = x
+  end
+  if not own then
+    return nil
+  end
+  for i = 1, n do
+    out[i] = T.fromlua(out[i])
+  end
+  return M.new(out, n)
+end
+
 -- Operations ---------------------------------------------------------------------------
 
 ---The i-th element (9075-2 6.24).
@@ -404,6 +444,33 @@ function M.element(v, i)
     )
   end
   return v[i]
+end
+
+---v with x, as the element type stores it, as its i-th element (SET a[i] = x; 9075-2 14.15 GR 2):
+---NULLs between when it is beyond the last, an error beyond what the type name allows.
+---@param v table
+---@param i any
+---@param x any
+---@param name string
+---@return table
+function M.assign(v, i, x, name)
+  local of, max = T.array_type(name)
+  ---@cast of string
+  local limit = max or M.MAX
+  if i == NULL or i < 1 or i > limit then
+    local at = i == NULL and "NULL" or T.format_integer(i)
+    E.raise("ERROR", "array element error: no element %s in type %s", at, T.array_name(name))
+  end
+  local y = T.store(x, { type = of, affinity = T.affinity(of) })
+  if y == nil then
+    E.raise("MISMATCH", "cannot store %s value in %s element", T.typeof(x):upper(), of)
+  end
+  local out = {}
+  for k = 1, math.max(v.n, i) do
+    out[k] = v[k] == nil and NULL or v[k]
+  end
+  out[i] = y
+  return M.new(out, #out, of)
 end
 
 ---a followed by b (9075-2 6.36).

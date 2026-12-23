@@ -124,7 +124,15 @@ end
 -- computed for each row it is written in; a generated column's dropped (it is computed
 -- anyway, PostgreSQL's). A view's columns have none: NULL.
 local function set_defaults(set, def, st)
-  local out
+  local out, seen = nil, {}
+  for _, a in ipairs(set) do
+    -- 9075-2 14.15 SR 8 (SQLite takes the last)
+    local name = a.column:lower()
+    if seen[name] then
+      E.raise("ERROR", 'multiple assignments to same column "%s"', a.column)
+    end
+    seen[name] = true
+  end
   for i, a in ipairs(set) do
     if a.expr.kind == "default" then
       if not out then
@@ -2463,6 +2471,16 @@ run_merge = framed(function(session, s, param)
   return merge_statement(session, s, param)
 end)
 
+-- The type of a query's column that is an array, else nil: the declared one, bound and all.
+local function array_type_of(session, m, cast)
+  local name = m.type or cast
+  if name and T.array_type(name) then
+    return name
+  end
+  local t = m.aff == "array" and overload.of_column(session, m)
+  return t and T.array_type(t) and t or nil
+end
+
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
 -- columns, named as the query names them (a repeated name gets :1, :2, ...), each of the
 -- type of the column it is (flatql's declared types) or its affinity's ("NUM", SQLite's name,
@@ -2516,7 +2534,8 @@ local function as_select(session, s, param)
     end
     seen[nm:lower()] = true
     local m, e = plan.cols[i], core[i] and core[i].expr
-    local ty = m.type and T.affinity(m.type)
+    local ty = array_type_of(session, m, e and e.kind == "cast" and e.type)
+      or m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or not m.mixed and AS_TYPE[m.aff]
     if distinct.any(session) then
@@ -2581,7 +2600,9 @@ local function like_columns(session, s)
       source = {}
       for i, name in ipairs(plan.names) do
         local m = plan.cols[i]
-        local ty = m.type and T.affinity(m.type) or not m.mixed and AS_TYPE[m.aff]
+        local ty = array_type_of(session, m)
+          or m.type and T.affinity(m.type)
+          or not m.mixed and AS_TYPE[m.aff]
         if distinct.any(session) then
           local t = overload.of_column(session, m)
           ty = distinct.declared(session, t, s.schema or session.dbs.current) or ty

@@ -2198,42 +2198,28 @@ select * from (values (1)) as a (x) natural join (values (1)) as b (x) cross joi
 NULL,NULL,3
 
 feature F402
-# no arrays
-xfail flatql
 statement ok
 create table a (k integer array, x integer)
 
-# no arrays
-xfail flatql
 statement ok
 create table b (k integer array, y integer)
 
-# no arrays
-xfail flatql
 statement ok
 insert into a values (array[1, 2], 1), (array[3], 2)
 
-# no arrays
-xfail flatql
 statement ok
 insert into b values (array[1, 2], 10), (array[1], 20)
 
-# no arrays
-xfail flatql
 query
 select x, y from a join b using (k)
 ----
 1,10
 
-# no arrays
-xfail flatql
 query
 select x, y from a natural join b
 ----
 1,10
 
-# no arrays
-xfail flatql
 query
 select x, y from a natural left join b order by x
 ----
@@ -2273,6 +2259,26 @@ query
 select x, y from c natural join d
 ----
 1,10
+
+# PostgreSQL has no multisets; flatql: no multisets
+skipif postgresql
+xfail flatql
+statement ok
+create table e (k integer multiset, x integer)
+
+# no multisets
+skipif postgresql
+xfail flatql
+statement ok
+insert into e values (multiset[1, 2], 1)
+
+# no multisets
+skipif postgresql
+xfail flatql
+query
+select a.x from e as a join (values (multiset[2, 1])) as b (k) using (k)
+----
+1
 
 feature F403
 # by hand: 9075-2, 7.7
