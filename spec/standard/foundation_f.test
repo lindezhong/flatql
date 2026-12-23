@@ -1648,6 +1648,21 @@ select * from s2.t
 statement ok
 drop schema s cascade
 
+# 9075-2 11.2 SR 4: a schema with an SQL-invoked routine only
+statement ok
+create schema s3
+
+statement ok
+create function s3.f (n integer) returns integer language sql return 1
+
+statement error
+drop schema s3 restrict
+----
+2BP01
+
+statement ok
+drop schema s3 cascade
+
 feature F311-02
 statement ok
 create table t (a int)

@@ -484,3 +484,56 @@ drop database ra
 onlyif flatql
 statement ok
 drop database rb
+
+# DROP SCHEMA of one that holds only a routine
+onlyif flatql
+statement ok
+create schema rs create function f (n integer) returns integer return 1
+
+onlyif flatql
+statement error
+drop schema rs
+----
+cannot drop schema rs because other objects depend on it
+
+onlyif flatql
+statement error
+drop schema rs restrict
+----
+cannot drop schema rs because other objects depend on it
+
+onlyif flatql
+statement ok
+create procedure rs.p () begin atomic select 1; end
+
+onlyif flatql
+statement ok
+drop function rs.f
+
+onlyif flatql
+statement error
+drop schema rs
+----
+cannot drop schema rs because other objects depend on it
+
+onlyif flatql
+statement ok
+drop procedure rs.p
+
+onlyif flatql
+statement ok
+drop schema rs
+
+onlyif flatql
+statement ok
+create schema rs create function f (n integer) returns integer return 1
+
+onlyif flatql
+statement ok
+drop schema rs cascade
+
+onlyif flatql
+statement error
+select rs.f(1)
+----
+no such function: rs.f

@@ -1965,6 +1965,11 @@ function Dbs:database_objects(name)
       out[#out + 1] = ("assertion %s.%s"):format(key, tostring(row[2]))
     end
   end
+  for _, row in ipairs(self.catalog.rows.routines) do
+    if row[1] == key then
+      out[#out + 1] = ("%s %s.%s"):format(row[3], key, tostring(row[2]))
+    end
+  end
   return out
 end
 
