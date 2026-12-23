@@ -823,3 +823,246 @@ value for domain pos violates check constraint "pos_check"
 onlyif flatql
 statement ok
 drop domain pos
+
+# What a routine and JSON's RETURNING name: DROP DOMAIN is refused, RENAME TO changes it
+onlyif flatql
+statement ok
+create domain rdom as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create domain jd as text
+
+onlyif flatql
+statement ok
+create function rd1 (n rdom) returns integer return n
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement error
+drop domain rdom cascade
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function rd1
+
+onlyif flatql
+statement ok
+create function rd2 (n integer) returns rdom return n
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function rd2
+
+onlyif flatql
+statement ok
+create function rd3 (n integer) returns table (x integer, y rdom) return table (select n, n)
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function rd3
+
+onlyif flatql
+statement ok
+create function rd4 (n integer) returns integer return cast(n as rdom)
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function rd4
+
+onlyif flatql
+statement ok
+create procedure rd5 (n integer default (cast(5 as rdom))) begin atomic select n; end
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop procedure rd5
+
+onlyif flatql
+statement ok
+create view rd6 as select json_value('{"a": 1}', '$.a' returning rdom) as x
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view rd6
+
+onlyif flatql
+statement ok
+create view rd7 as select * from json_table('[1]', '$[*]' columns (b rdom path '$')) as jt
+
+onlyif flatql
+statement error
+drop domain rdom
+----
+cannot drop type rdom because other objects depend on it
+
+onlyif flatql
+statement ok
+create function rd1 (n rdom, m integer default (cast(1 as rdom))) returns rdom return cast(n + m as rdom)
+
+onlyif flatql
+statement ok
+create function rd2 (n rdom) returns table (x rdom) as 'select cast(''7'' as rdom) + n'
+
+onlyif flatql
+statement ok
+create view rd6 as select json_value('{"a": 1}', '$.a' returning rdom) as x
+
+onlyif flatql
+statement ok
+create view rd8 as select json_array(1 returning text) as a, json_object('a' value 1 returning jd) as b
+
+onlyif flatql
+statement ok
+alter domain rdom rename to "R Dom"
+
+onlyif flatql
+query
+select sql, params, returns from flatql.routines where name in ('rd1', 'rd2')
+----
+'CREATE FUNCTION rd1 (n "R Dom", m integer default (cast(1 as "R Dom"))) returns "R Dom" return cast(n + m as "R Dom")','[{"name": "n", "type": "R Dom"}, {"name": "m", "type": "integer", "default": "(cast(1 as \"R Dom\"))"}]','R Dom'
+'CREATE FUNCTION rd2 (n "R Dom") returns table (x "R Dom") as ''select cast(''''7'''' as "R Dom") + n''','[{"name": "n", "type": "R Dom"}]','table (x "R Dom")'
+
+onlyif flatql
+query
+select sql from flatql.tables where name in ('rd6', 'rd7') order by name
+----
+'CREATE VIEW rd6 AS select json_value(''{"a": 1}'', ''$.a'' returning "R Dom") as x'
+'CREATE VIEW rd7 AS select * from json_table(''[1]'', ''$[*]'' columns (b "R Dom" path ''$'')) as jt'
+
+onlyif flatql
+query
+select rd1(3), x.x, rd6.x, rd7.b from rd2(2) as x, rd6, rd7
+----
+4,9,1,1
+
+onlyif flatql
+statement error
+select rd1(-3)
+----
+value for domain R Dom violates check constraint "rdom_check"
+
+onlyif flatql
+statement error
+select rd1(3, -5)
+----
+value for domain R Dom violates check constraint "rdom_check"
+
+onlyif flatql
+statement error
+drop domain "R Dom"
+----
+cannot drop type R Dom because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view rd6
+
+onlyif flatql
+statement ok
+drop view rd7
+
+onlyif flatql
+statement error
+drop domain jd
+----
+cannot drop type jd because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain jd rename to je
+
+onlyif flatql
+query
+select * from rd8
+----
+'[1]','{"a":1}'
+
+onlyif flatql
+statement ok
+drop view rd8
+
+onlyif flatql
+statement ok
+drop domain je
+
+onlyif flatql
+statement ok
+drop function rd1
+
+onlyif flatql
+statement ok
+drop function rd2
+
+onlyif flatql
+statement ok
+drop domain "R Dom"
+
+onlyif flatql
+statement ok
+create domain jd as text
+
+onlyif flatql
+statement ok
+create view rd9 as select json_objectagg('a' value 1 returning jd) as a, json_arrayagg(1 returning jd) as b
+
+onlyif flatql
+statement error
+drop domain jd
+----
+cannot drop type jd because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain jd rename to je
+
+onlyif flatql
+query
+select * from rd9
+----
+'{"a":1}','[1]'
+
+onlyif flatql
+statement ok
+drop view rd9
+
+onlyif flatql
+statement ok
+drop domain je

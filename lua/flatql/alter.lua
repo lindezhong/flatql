@@ -636,6 +636,7 @@ end
 -- it, a parameter's DEFAULT in its params too.
 local function replaced_routine(x, s, toks)
   local defaults, body, outer, inner = {}, s.text_body, {}, {}
+  local within = body and owned(s.body, {}) or {}
   for _, p in ipairs(s.params) do
     if p.default then
       owned(p.default, defaults)
@@ -645,7 +646,7 @@ local function replaced_routine(x, s, toks)
   for _, t in ipairs(toks) do
     local default = defaults[t[1]]
     changed = changed or default
-    local list = body and not default and inner or outer
+    local list = within[t[1]] and inner or outer
     list[#list + 1] = t
   end
   if #inner > 0 then
@@ -655,6 +656,22 @@ local function replaced_routine(x, s, toks)
   return {
     [x.col] = text,
     [4] = changed and require("flatql.routine").params_json(parser.parse(text)[1].params) or nil,
+  }
+end
+
+---A routine's new values, { [column of flatql.routines] = value }, with the names of types in
+---its text replaced (domain.lua): toks { token, new text }.
+---@param text string its CREATE
+---@param s table that parsed
+---@param toks table[]
+---@return table
+function M.retyped_routine(text, s, toks)
+  local new = replaced_routine({ text = text, col = 9 }, s, toks)[9]
+  local made = parser.parse(new)[1]
+  return {
+    [4] = require("flatql.routine").params_json(made.params),
+    [5] = made.returns or NULL,
+    [9] = new,
   }
 end
 

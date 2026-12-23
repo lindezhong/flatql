@@ -6,7 +6,8 @@
 --
 -- Unlike PostgreSQL, which names a type by its oid, flatql's texts name it: a column's type
 -- in flatql.columns, a domain's base in flatql.domains, a CAST in a view, a trigger, a
--- CHECK or a DEFAULT. RENAME TO changes them all; DROP is refused while a text CASTs to it.
+-- CHECK, a DEFAULT or a routine, a routine's parameters. RENAME TO changes them all; DROP is
+-- refused while a text names it.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local assertion = require("flatql.assertion")
@@ -135,7 +136,7 @@ local function chain(d, row)
   return out
 end
 
--- The SQL texts of a database (and TEMP's for main's) that may CAST to a type: { t, row,
+-- The SQL texts of a database (and TEMP's for main's) that may name a type: { t, row,
 -- col, text, full (a whole statement, else an expression), label }.
 local function texts(d, sc)
   local cat, out = d.catalog, {}
@@ -175,11 +176,18 @@ local function texts(d, sc)
   for _, r in ipairs(cat.rows.assertions) do
     add("assertions", r, 3, false, "assertion " .. r[2])
   end
+  for _, r in ipairs(cat.rows.routines) do
+    add("routines", r, 9, true, r[3] .. " " .. r[2] .. "()")
+  end
   return out
 end
 
--- The places in a text where a CAST names the type (lname): { pos, stop, quoted } in the
--- text, the last first.
+-- What names a type in a parsed text, by where it does: a CAST, a routine's parameter or
+-- column, JSON_TABLE's column; JSON's RETURNING; a function's RETURNS.
+local NAMES = { tytok = "type", returning_tok = "returning", returns_tok = "returns" }
+
+-- The places in a text that name the type (lname): { pos, stop, quoted } in the text, the
+-- last first, each with its token (tok); second, the text parsed.
 local function casts_in(x, lname)
   local ok, tree = pcall(function()
     if x.full then
@@ -194,9 +202,13 @@ local function casts_in(x, lname)
   local found, seen = {}, {}
   local function walk(node)
     seen[node] = true
-    if node.kind == "cast" and node.tytok and lower(node.type) == lname then
-      local tok = node.tytok
-      found[#found + 1] = { pos = tok.pos - offset, stop = tok.stop - offset, quoted = tok.quoted }
+    for at, name in pairs(NAMES) do
+      local tok = node[at]
+      if tok and type(node[name]) == "string" and lower(node[name]) == lname then
+        local place = { pos = tok.pos - offset, stop = tok.stop - offset, quoted = tok.quoted }
+        place.tok = tok
+        found[#found + 1] = place
+      end
     end
     for _, v in pairs(node) do
       if type(v) == "table" and getmetatable(v) == nil and not seen[v] then
@@ -208,17 +220,17 @@ local function casts_in(x, lname)
   table.sort(found, function(a, b)
     return a.pos > b.pos
   end)
-  return found
+  return found, tree
 end
 
--- The texts that CAST to any of the domains' rows: { x, toks }.
+-- The texts that name any of the domains' rows: { x, toks }.
 local function cast_users(d, sc, rows)
   local out = {}
   for _, x in ipairs(texts(d, sc)) do
     for _, row in ipairs(rows) do
-      local toks = casts_in(x, lower(tostring(row[D.name])))
+      local toks, tree = casts_in(x, lower(tostring(row[D.name])))
       if #toks > 0 then
-        out[#out + 1] = { x = x, toks = toks, row = row }
+        out[#out + 1] = { x = x, toks = toks, row = row, tree = tree }
       end
     end
   end
@@ -368,7 +380,7 @@ end
 ---@param home string? the session's name of a database
 ---@return table?
 function M.of_cast(session, typename, home)
-  if type(typename) ~= "string" or typename:find("[%s(]") then
+  if type(typename) ~= "string" then
     return nil
   end
   local u = session.default_unit
@@ -716,19 +728,24 @@ local function rename(session, x, new)
   for _, r in ipairs(domain_users(d, sc, row)) do
     domains[r] = true
   end
-  -- The CASTs to it, as { [row] = { [col] = text } }.
+  -- The texts that name it, as { [row] = { [col] = text } }.
   local edits = {}
   for _, u in ipairs(cast_users(d, sc, { row })) do
-    local text = u.x.text
-    for _, tok in ipairs(u.toks) do
+    local text, places = u.x.text, {}
+    for k, tok in ipairs(u.toks) do
       local name = tok.quoted and ('"' .. new:gsub('"', '""') .. '"') or catalog.quote_name(new)
       text = text:sub(1, tok.pos - 1) .. name .. text:sub(tok.stop + 1)
+      places[k] = { tok.tok, name }
     end
     edits[u.x.row] = edits[u.x.row] or {}
-    edits[u.x.row][u.x.col] = text
+    if u.x.t == "routines" then
+      edits[u.x.row] = require("flatql.alter").retyped_routine(u.x.text, u.tree, places)
+    else
+      edits[u.x.row][u.x.col] = text
+    end
   end
   local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
-  for _, t in ipairs({ "domains", "domain_constraints", "comments", "assertions" }) do
+  for _, t in ipairs({ "domains", "domain_constraints", "comments", "assertions", "routines" }) do
     names[#names + 1] = t
   end
   session.journal:push(d.catalog:edit(names, function(t, r)
@@ -857,7 +874,7 @@ function M.alter(session, s)
 end
 
 -- DROP of one domain: the columns and the domains that use it, with CASCADE (dependency.c
--- reportDependentObjects' notices); a text that CASTs to one of them keeps it.
+-- reportDependentObjects' notices); a text that names one of them keeps it.
 local function drop_one(session, x, cascade)
   local d, sc = x.d, x.sc
   local rows = chain(d, x.row)

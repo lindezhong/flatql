@@ -814,9 +814,9 @@ function M.parse(sql, file)
     end
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
     node.tok = t
-    local made, returning
+    local made, returning, tytok
     if JSON_NAMES[fname:lower()] then
-      made, returning = later_parsers("json").call(fname, t)
+      made, returning, tytok = later_parsers("json").call(fname, t)
       if made and not returning then
         return made
       end
@@ -916,7 +916,7 @@ function M.parse(sql, file)
     end
     node.line, node.col = t.line, t.col
     if type(returning) == "string" then
-      return later_parsers("json").returned(node, returning)
+      return later_parsers("json").returned(node, returning, tytok)
     end
     return node
   end
@@ -4731,7 +4731,7 @@ function M.parse(sql, file)
           end
           return n
         end
-        -- The text of the type list[k] on is, whole.
+        -- The text of the type list[k] on is, whole, and where it is (domain.lua).
         local function type_of(list, k)
           local t = list[type_end(list, k)]
           if t then
@@ -4741,7 +4741,9 @@ function M.parse(sql, file)
             end
             syntax(t)
           end
-          return text_of(list, k)
+          local first = list[k]
+          return first.quoted and k == #list and first.value or text_of(list, k),
+            { pos = first.pos, stop = list[#list].stop, quoted = first.quoted }
         end
 
         -- $n in a body: the routine's nth parameter (routine_param, read per call) but its
@@ -4828,14 +4830,15 @@ function M.parse(sql, file)
                 and list[2].type ~= "op"
                 and (CONSTRUCTORS[list[1].value:upper()] or type_end(list, 1) <= #list)
               then
-                p.name, p.type = list[1].value, type_of(list, 2)
+                p.name = list[1].value
+                p.type, p.tytok = type_of(list, 2)
                 local l = p.name:lower()
                 if names[l] then
                   fail_at(list[1], "ERROR", 'parameter name "%s" used more than once', p.name)
                 end
                 names[l] = true
               else
-                p.type = type_of(list, 1)
+                p.type, p.tytok = type_of(list, 1)
               end
               if mode == "out" and seen_default then
                 fail_at(
@@ -4890,7 +4893,7 @@ function M.parse(sql, file)
                     end
                   end
                 end
-                c.type = type_of(
+                c.type, c.tytok = type_of(
                   type_toks(function()
                     return false
                   end),
@@ -4906,7 +4909,7 @@ function M.parse(sql, file)
             elseif is_word("NULL") and is_kw("ON", 1) then
               i = i - 1 -- RETURNS NULL ON NULL INPUT: a characteristic
             else
-              s.returns = type_of(
+              s.returns, s.returns_tok = type_of(
                 type_toks(function(t)
                   return word_in(t, ENDS)
                 end),
@@ -5113,7 +5116,7 @@ function M.parse(sql, file)
               local named = #list > 1
                 and list[2].type ~= "op"
                 and (CONSTRUCTORS[list[1].value:upper()] or type_end(list, 1) <= #list)
-              types[#types + 1] = type_of(list, named and 2 or 1)
+              types[#types + 1] = (type_of(list, named and 2 or 1))
             until not accept_op(",")
           end
           expect_op(")")

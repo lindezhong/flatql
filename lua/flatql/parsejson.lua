@@ -86,12 +86,14 @@ function M.new(p)
     return accept_word("RETURNING")
   end
 
+  -- A type's name, and where it is (domain.lua: a domain's).
   local function type_name()
+    local first = peek()
     local ty = p.type_name(type_ends)
     if not ty then
       p.syntax()
     end
-    return ty
+    return ty, { pos = first.pos, stop = peek(-1).stop, quoted = first.quoted }
   end
 
   -- [FORMAT JSON [ENCODING UTF8]]: whether it is there.
@@ -147,13 +149,13 @@ function M.new(p)
       return nil
     end
     local t = peek()
-    local ty = type_name()
+    local ty, tytok = type_name()
     local aff = T.affinity(ty)
     if not (aff == "TEXT" or aff == "JSON" or aff == "BLOB" or aff == "NUMERIC") then
       p.fail_at(t, "ERROR", "cannot cast type json to %s", ty:lower())
     end
     format_json()
-    return ty
+    return ty, tytok
   end
 
   local function node(fname, args, std, o, t)
@@ -172,11 +174,13 @@ function M.new(p)
   end
 
   -- The node, of the type RETURNING says.
-  local function returned(e, ty)
+  local function returned(e, ty, tytok)
     if not ty or T.affinity(ty) == "JSON" then
       return e
     end
-    return { kind = "cast", expr = e, type = ty, assign = true, line = e.line, col = e.col }
+    local c = { kind = "cast", expr = e, type = ty, tytok = tytok, assign = true }
+    c.line, c.col = e.line, e.col
+    return c
   end
 
   -- [KEY] k VALUE v | k : v; false (nothing read for good) when it is neither.
@@ -220,9 +224,9 @@ function M.new(p)
     end
     o.absent = null_clause() or nil
     o.unique = unique_clause() or nil
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
-    return returned(node(fname, args, "json_object", o, t), ty)
+    return returned(node(fname, args, "json_object", o, t), ty, tytok)
   end
 
   -- JSON_ARRAY(v, ... clauses | query clauses).
@@ -238,7 +242,7 @@ function M.new(p)
       if null_clause() == false then
         o.absent = nil
       end
-      local ty = returning_text()
+      local ty, tytok = returning_text()
       expect_op(")")
       local agg = node(
         "json_arrayagg",
@@ -251,7 +255,7 @@ function M.new(p)
       sub.from = { { select = select, alias = "q", columns = { "a" }, one_column = true } }
       local empty = { kind = "cast", expr = { kind = "literal", value = "[]" }, type = "JSON" }
       local whole = { { kind = "subquery", select = sub, line = t.line, col = t.col }, empty }
-      return returned(node("coalesce", whole, nil, nil, t), ty)
+      return returned(node("coalesce", whole, nil, nil, t), ty, tytok)
     end
     local args, o = {}, {}
     if not is_op(")") and not is_word("RETURNING") then
@@ -260,13 +264,13 @@ function M.new(p)
       until not accept_op(",")
     end
     local absent = null_clause()
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
     if absent == nil and not o.fmt then
-      return returned(node(fname, args, nil, nil, t), ty)
+      return returned(node(fname, args, nil, nil, t), ty, tytok)
     end
     o.absent = absent ~= false or nil
-    return returned(node(fname, args, "json_array", o, t), ty)
+    return returned(node(fname, args, "json_array", o, t), ty, tytok)
   end
 
   function parse.json_objectagg(fname, t)
@@ -276,9 +280,9 @@ function M.new(p)
     end
     o.absent = null_clause() or nil
     o.unique = unique_clause() or nil
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
-    return node(fname, args, nil, o, t), ty or true
+    return node(fname, args, nil, o, t), ty or true, tytok
   end
 
   function parse.json_arrayagg(fname, t)
@@ -291,11 +295,11 @@ function M.new(p)
       order = p.order_terms()
     end
     o.absent = null_clause() ~= false or nil
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
     local e = node(fname, args, nil, o, t)
     e.order_by = order
-    return e, ty or true
+    return e, ty or true, tytok
   end
 
   -- JSON(x [FORMAT JSON] [WITH | WITHOUT UNIQUE KEYS] [RETURNING JSON]), or nil for json(x).
@@ -312,29 +316,29 @@ function M.new(p)
       return nil
     end
     o.unique, o.fmt = unique or nil, nil
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
-    return returned(node(fname, args, "json", o, t), ty)
+    return returned(node(fname, args, "json", o, t), ty, tytok)
   end
 
   function parse.json_scalar(fname, t)
     local args = { parse_expr() }
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     expect_op(")")
-    return returned(node(fname, args, "json_scalar", {}, t), ty)
+    return returned(node(fname, args, "json_scalar", {}, t), ty, tytok)
   end
 
   function parse.json_serialize(fname, t)
     local args = {}
     value_arg(args, {})
     local at = peek(1)
-    local ty = returning_text()
+    local ty, tytok = returning_text()
     if ty and T.affinity(ty) == "JSON" then
       p.fail_at(at, "ERROR", "JSON_SERIALIZE returns a character or binary string, not JSON")
     end
     expect_op(")")
     local e = node(fname, args, "json_serialize", {}, t)
-    return ty and returned(e, ty) or e
+    return ty and returned(e, ty, tytok) or e
   end
 
   -- What a query function says for no item or an error: { kind, arg? (DEFAULT's) }, from
@@ -454,7 +458,7 @@ function M.new(p)
       passing(args, o)
       o.returning = returns
       if returns and accept_returning() then
-        o.returning = type_name()
+        o.returning, o.returning_tok = type_name()
         if kinds == "query" then
           format_json()
         end
@@ -706,7 +710,8 @@ function M.new(p)
         return
       end
       local o = { names = s.names, column = c.name }
-      c.opts, c.type = o, type_name()
+      c.opts = o
+      c.type, c.tytok = type_name()
       if is_kw("EXISTS") then
         advance(1)
         c.exists = true

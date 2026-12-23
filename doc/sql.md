@@ -2275,13 +2275,13 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   NULL` checks them too (`... contains null values`). `SET DEFAULT` and `DROP DEFAULT`
   change the rows inserted later: a JSON or YAML record without the key, which read as the
   old `DEFAULT`, gets the key with that value.
-- `RENAME TO` renames it where it is named: the columns' types, the domains over it, and a
-  `CAST` to it in a view, a trigger, a `CHECK`, a `DEFAULT` or an index (PostgreSQL names
-  a type by its oid).
+- `RENAME TO` renames it where it is named: the columns' types, the domains over it, a `CAST`
+  to it or a `RETURNING` in a view, a trigger, a routine, a `CHECK`, a `DEFAULT` or an index,
+  and the types of a routine's parameters and result (PostgreSQL names a type by its oid).
 - `DROP DOMAIN` is refused while a column or a domain uses it (`cannot drop type posint
   because other objects depend on it`); `CASCADE` drops those columns, as `ALTER TABLE ...
   DROP COLUMN` does (not a table's last), and those domains. A view, a trigger, a
-  `CHECK`, a `DEFAULT` or an index that `CAST`s to it keeps it, `CASCADE` or not.
+  routine, a `CHECK`, a `DEFAULT` or an index that names it keeps it, `CASCADE` or not.
 - `ALTER COLUMN ... TYPE posint` and `ADD COLUMN ... posint` check the rows there. An
   identity column cannot be of a domain (`identity column type must be smallint,
   integer, or bigint`, as in PostgreSQL).
