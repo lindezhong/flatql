@@ -1244,7 +1244,7 @@ local function add_column(session, s)
   end
   for _, ix in ipairs(def.indexes) do
     if ix.entire then -- UNIQUE (VALUE) has the column too
-      local coll = c.collate or d.catalog:type_collation(c.type) or "BINARY"
+      local coll = d.catalog:default_collation(sc, c.type, c.collate)
       local term = { sc, def.name, ix.name, #ix.cols, cid, c.name, false, coll, NULL }
       add[#add + 1] = { "index_columns", term }
     end

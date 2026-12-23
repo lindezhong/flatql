@@ -2556,7 +2556,8 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
 `DEFAULT`, a collation and constraints.
 
 - A column declared with a domain's name stores its base type's values and takes its
-  collation and its `DEFAULT` unless it has its own. Every value written to it passes the
+  collation, which a `UNIQUE` and a `PRIMARY KEY` on it have too, and its `DEFAULT`, unless it
+  has its own. Every value written to it passes the
   domain's constraints: `NOT NULL` (`domain tag does not allow null values`), then its
   `CHECK`s of `VALUE`, by name (`value for domain posint violates check constraint
   "posint_check"`; a `CHECK` that gives NULL passes). `CAST(x AS posint)` checks them too.

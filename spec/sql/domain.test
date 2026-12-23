@@ -1388,3 +1388,95 @@ cannot drop schema qb because other objects depend on it
 onlyif flatql
 statement ok
 drop schema qb cascade
+
+# A PRIMARY KEY and a UNIQUE on a column of a domain are of the domain's collation (9075-2 11.7, 8.11;
+# parse_type.c GetColumnDefCollation), so that a foreign key finds them
+onlyif flatql
+statement ok
+create domain dnc as text collate nocase
+
+onlyif flatql
+statement ok
+create table du (x dnc unique)
+
+onlyif flatql
+statement ok
+insert into du values ('a')
+
+onlyif flatql
+statement error
+insert into du values ('A')
+----
+UNIQUE constraint failed: du.x
+
+onlyif flatql
+statement ok
+insert into du values ('A') on conflict (x) do update set x = 'b'
+
+onlyif flatql
+query
+select x from du
+----
+'b'
+
+onlyif flatql
+statement ok
+create table dk (x dnc primary key, n int)
+
+onlyif flatql
+statement ok
+insert into dk values ('a', 1)
+
+onlyif flatql
+statement error
+insert into dk values ('A', 2)
+----
+UNIQUE constraint failed: dk.x
+
+onlyif flatql
+statement ok
+create table dr (x dnc references dk)
+
+onlyif flatql
+statement ok
+insert into dr values ('A')
+
+onlyif flatql
+statement error
+insert into dr values ('z')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+create table dv (n int, unique (value))
+
+onlyif flatql
+statement ok
+alter table dv add column x dnc
+
+onlyif flatql
+statement ok
+insert into dv values (1, 'a')
+
+onlyif flatql
+statement error
+insert into dv values (1, 'A')
+----
+UNIQUE constraint failed: dv.n, dv.x
+
+onlyif flatql
+statement ok
+create table db (x dnc, unique (x collate binary))
+
+onlyif flatql
+statement ok
+insert into db values ('a'), ('A')
+
+onlyif flatql
+statement ok
+create table dc (x dnc collate binary unique)
+
+onlyif flatql
+statement ok
+insert into dc values ('a'), ('A')

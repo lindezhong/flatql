@@ -441,6 +441,25 @@ function Catalog:collation_row(schema, name)
     or nil
 end
 
+---The collation a PRIMARY KEY's, a UNIQUE's or an index's column is of when it is given none: its
+---data type's own order, else the column's own (coll), else its domain's (parse_type.c
+---GetColumnDefCollation).
+---@param schema string
+---@param typename string?
+---@param coll string?
+---@return string
+function Catalog:default_collation(schema, typename, coll)
+  local own = self:type_collation(typename) or coll
+  local dom = not own and self:domain(schema, typename)
+  if dom and dom.collation then
+    own = dom.coll_name
+    if dom.coll_row and self:collation_row(schema, own) ~= dom.coll_row then
+      own = dom.coll_row[1] .. "." .. dom.coll_row[2]
+    end
+  end
+  return own or "BINARY"
+end
+
 ---The order a collation's name means in an object of schema, as Realm:collation knows it; for one
 ---of flatql.collations its row too.
 ---@param schema string
@@ -884,7 +903,7 @@ function Catalog:add_table(schema, s, format)
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
       local col = s.columns[cid + 1]
-      local coll = k.collate or self:type_collation(col.type) or col.collate or "BINARY"
+      local coll = k.collate or self:default_collation(schema, col.type, col.collate)
       terms[n] = { cid = cid, coll = coll, desc = k.desc == true }
       parts[n] = cid .. " " .. lower(coll)
     end
@@ -1830,7 +1849,7 @@ function Catalog:def(schema, name)
         col.domain, col.affinity = dom, T.affinity(dom.base)
         if not col.collation then
           col.collation, col.coll_name, col.coll_row = dom.collation, dom.coll_name, dom.coll_row
-          if dom.coll_row and dom.schema ~= schema then
+          if dom.coll_row and self:collation_row(schema, dom.coll_name) ~= dom.coll_row then
             col.coll_name = dom.coll_row[1] .. "." .. dom.coll_row[2]
           end
         end
