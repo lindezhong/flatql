@@ -809,7 +809,7 @@ end
 -- A statement's result: its changes, and with RETURNING its rows.
 local function result(n, ret, out)
   if ret then
-    return { changes = n, names = ret.names, rows = out }
+    return { changes = n, names = ret.names, rows = out, last = ret.last }
   end
   return { changes = n }
 end
@@ -1179,7 +1179,11 @@ function instead_of(session, s, param, schema, vdef)
         targets[i] = i
       end
     end
-    for _, vals in ipairs(insert_sources(session, s, param, vdef.name, #targets, n)) do
+    local typed = distinct.any(session) and {} or nil
+    for i, cid in ipairs(typed and targets or {}) do
+      typed[i] = distinct.column(session, cdef.columns[cid])
+    end
+    for _, vals in ipairs(insert_sources(session, s, param, vdef.name, #targets, n, typed)) do
       local new = {}
       for i = 1, n do
         new[i] = NULL
@@ -1222,7 +1226,12 @@ function instead_of(session, s, param, schema, vdef)
     limit = s.limit,
     offset = s.offset,
   }
-  for _, r in ipairs(planner.select(session, q, param).run()) do
+  local plan = planner.select(session, q, param)
+  for i, cid in ipairs(k == "update" and distinct.any(session) and cids or {}) do
+    local t = overload.of_column(session, plan.last[n + i])
+    distinct.assign(session, distinct.column(session, cdef.columns[cid]), t)
+  end
+  for _, r in ipairs(plan.run()) do
     local old = {}
     for i = 1, n do
       old[i] = r[i]
@@ -2886,6 +2895,7 @@ local function run_create_table(session, s, param)
   -- columns, without a loop.
   local ndef = assert(d.catalog:def(sc, s.name))
   planner.checks(session, ndef, s.checks, schema)
+  planner.check_defaults(session, ndef)
   if ndef.has_generated then
     planner.generated(session, ndef)
   end
@@ -5094,7 +5104,7 @@ function dispatch(session, s, param, cache, autocommit)
         cache.plan, cache.gen = plan, dbs:generation()
       end
     end
-    return { names = plan.names, rows = plan.run() }
+    return { names = plan.names, rows = plan.run(), last = plan.last }
   elseif k == "declare_cursor" then
     return cursor.declare(session, s, param)
   elseif k == "allocate_cursor" then

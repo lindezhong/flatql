@@ -2752,6 +2752,7 @@ local function select_column(e, cx)
     if #plan.names ~= e.size then
       E.raise("ERROR", "%d columns assigned %d values", e.size, #plan.names)
     end
+    overload.note_columns(e.sub, plan.last)
     local get = for_row(cx, rows_of(cx, plan, 1))
     local session = cx.session
     local last, at, values
@@ -3575,7 +3576,11 @@ function M.default_value(session, def, cid, st, mem)
     end)
     cx.default_of, cx.home = col.name, M.home_of(session, def)
     e.assigned = true
-    col.default_x = compile(e, cx)
+    local x = compile(e, cx)
+    if distinct.any(session) then
+      distinct.assign(session, col, overload.type_of(e, cx))
+    end
+    col.default_x = x
     col.default_next = cx.next_row
   end
   if col.default_next then
@@ -3598,6 +3603,29 @@ function M.default_value(session, def, cid, st, mem)
     return v
   end
   return col.default_x.f({})
+end
+
+---CREATE TABLE's DEFAULTs are of types their columns take; one that does not compile yet is left
+---to the first row it is for.
+---@param session table
+---@param def table
+function M.check_defaults(session, def)
+  if not distinct.any(session) then
+    return
+  end
+  local cx = M.context(session, nil, function()
+    return NULL
+  end)
+  cx.home = M.home_of(session, def)
+  for _, col in ipairs(def.columns) do
+    if col.default_sql and not col.identity then
+      local e = require("flatql.parser").parse("SELECT " .. col.default_sql)[1].columns[1].expr
+      cx.default_of, e.assigned = col.name, true
+      if pcall(compile, e, cx) then
+        distinct.assign(session, col, overload.type_of(e, cx))
+      end
+    end
+  end
 end
 
 -- What an index's expression or its WHERE, a generated column or a CHECK constraint may not
@@ -3710,12 +3738,14 @@ end
 ---@param def table
 ---@param e table
 ---@return table compiled { f, ... }
+---@return string? t its type (overload.lua)
 function M.transform_expr(session, def, e)
   check_allowed(e, "transform expressions")
   local cx = M.context(session, { def = def, schema = def.schema }, function()
     return NULL
   end)
-  return compile(e, cx)
+  local x = compile(e, cx)
+  return x, distinct.any(session) and overload.type_of(e, cx) or nil
 end
 
 -- The columns a parsed expression names (unqualified or of any table: an expression of a
@@ -3786,6 +3816,9 @@ function M.generated(session, def)
     local cx = table_context(session, def)
     cx.index_in, cx.gen_where = "generated columns", "a generated column"
     fns[k] = compile(exprs[cid], cx).f
+    if distinct.any(session) then
+      distinct.assign(session, def.columns[cid], overload.type_of(exprs[cid], cx))
+    end
   end
   local fn = false ---@type (fun(row: table, loose: boolean?))|false
   if #order > 0 then
@@ -4093,6 +4126,7 @@ function M.returning_in(cx, cols)
   local session = cx.session
   cx.clause = "returning"
   local names, fs, per_row = {}, {}, false
+  local last = {} -- as a query's plan has (overload.of_column)
   for _, c in ipairs(cols) do
     c = subscripted(c, cx)
     if c.star and c.table and not cx.merge_state then
@@ -4103,8 +4137,10 @@ function M.returning_in(cx, cols)
         if not c.table or scope_matches(sc, c.schema, c.table) then
           any = true
           for cid, col in ipairs(sc.def.columns) do
-            local x = compile({ kind = "colref", src = k, cid = cid }, cx)
+            local ref = { kind = "colref", src = k, cid = cid }
+            local x = compile(ref, cx)
             names[#names + 1], fs[#fs + 1] = col.name, x.f
+            last[#fs] = { ast = ref, cx = cx }
           end
         end
       end
@@ -4116,6 +4152,7 @@ function M.returning_in(cx, cols)
       local named = c.expr.kind == "column" or c.expr.accessor
       names[#names + 1] = c.alias or (named and x.name) or c.text
       fs[#fs + 1] = x.f
+      last[#fs] = { ast = c.expr, cx = cx }
       per_row = per_row or has_subquery(c.expr)
     end
   end
@@ -4140,7 +4177,7 @@ function M.returning_in(cx, cols)
       return vals
     end
   end
-  return { names = names, values = values, per_row = per_row }
+  return { names = names, values = values, per_row = per_row, last = last }
 end
 
 -- Access through indexes --------------------------------------------------------------

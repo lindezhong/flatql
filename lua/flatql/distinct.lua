@@ -537,40 +537,66 @@ end
 
 -- Storing -------------------------------------------------------------------------------
 
+-- Values have no type of their own (a usd is a decimal), so that every place that stores one
+-- calls assign when it is planned: a column's value in any statement, its DEFAULT, a generated
+-- column's expression, what goes to a routine's parameter or result (pass; a CAST with assign).
+-- spec/distinct_store_spec.lua has them all.
+
+---The type of a table's column.
+---@param session table
+---@param col table
+---@return string?
+function M.of_column(session, col)
+  local dom = col.domain
+  return dom and dom.key or overload.designator(session, dom and dom.base or col.type)
+end
+
 ---A value of type t stored in a column: a distinct type's in one of its own or of its source
 ---type; any other in any (9075-2 9.2, 4.7.5).
 ---@param session table
 ---@param col table
 ---@param t string? its designator
 function M.assign(session, col, t)
-  if overload.element_type(t) and overload.distinct_in(t) and col.type then
-    local want = col.domain and col.domain.key
-      or overload.designator(session, col.domain and col.domain.base or col.type)
-    if want ~= t and want ~= overload.plain(session, t) then
-      E.raise(
-        "ERROR",
-        'column "%s" is of type %s but expression is of type %s',
-        col.name,
-        col.type,
-        overload.name(t)
-      )
-    end
+  if not overload.distinct_in(t) or not col.type then
     return
   end
-  local from = overload.distinct(t)
-  local to = col.domain and col.domain.distinct and col.domain
-  if not from or to and to.key == t or not col.type then
-    return
+  local function same(x)
+    return x and x:gsub("^TEXT%f[%A]", "CLOB") or nil
   end
-  local target = not to and overload.designator(session, col.domain and col.domain.base or col.type)
-  if to or (target == "TEXT" and "CLOB" or target) ~= source_of(session, from) then
+  local want = M.of_column(session, col)
+  if want ~= t and same(want) ~= same(overload.plain(session, t)) then
     E.raise(
       "ERROR",
       'column "%s" is of type %s but expression is of type %s',
       col.name,
       col.type,
-      from.name
+      overload.name(t)
     )
+  end
+end
+
+---A view's column as assign takes it: of the type of its query's.
+---@param session table
+---@param col table
+---@return table
+function M.column(session, col)
+  local t = col.meta and overload.of_column(session, col.meta)
+  if not overload.distinct_in(t) then
+    return col
+  end
+  return { name = col.name, type = overload.name(t), domain = { key = t, distinct = true } }
+end
+
+---Values of a query's columns that go to a routine's parameter or result: assign.
+---@param session table
+---@param p table { name, type }
+---@param home string? the session's name of the routine's database
+---@param m table? the query's column (its plan's last)
+function M.pass(session, p, home, m)
+  if m and M.any(session) then
+    local dom = require("flatql.domain").of_cast(session, p.type, home)
+    local col = { name = p.name or "", type = p.type, domain = dom }
+    M.assign(session, col, overload.of_column(session, m))
   end
 end
 

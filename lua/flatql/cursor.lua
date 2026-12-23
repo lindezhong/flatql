@@ -131,7 +131,7 @@ local function open(session, c)
     c.columns = updatable(c.of, plan.cursor)
   end
   c.names, c.rows, c.base = plan.names, rows, plan.cursor
-  c.changed, c.between = nil, nil
+  c.changed, c.between, c.last = nil, nil, plan.last
   session.cursors_opened = (session.cursors_opened or 0) + 1
   c.opening = session.cursors_opened -- the order of result sets
   c.cur = 0 -- the row read last (0: before the first, #rows + 1: after the last)
@@ -456,7 +456,7 @@ function M.fetch(session, s)
   local out = {}
   fetch(c, s.dir, s.count, out)
   as_now(session, c, out)
-  return { names = c.names, rows = out }
+  return { names = c.names, rows = out, last = c.last }
 end
 
 -- A received cursor has the next result set of its sequence.
@@ -465,7 +465,7 @@ local function receive(c)
   c.names, c.rows, c.no_scroll = set.names, set.rows, set.no_scroll
   c.cur, c.pos, c.at_start, c.at_end, c.between =
     set.cur, set.pos, set.at_start, set.at_end, set.between
-  c.hold, c.held, c.savepoints = set.hold, set.held, set.savepoints
+  c.hold, c.held, c.savepoints, c.last = set.hold, set.held, set.savepoints, set.last
 end
 
 -- The result sets of the procedures called by the body running, else by the session.
@@ -506,7 +506,7 @@ function M.returned(session, max)
   for i = 1, math.min(max, #open_ones) do
     local c = open_ones[i]
     refresh(session, c)
-    local set = { names = c.names, rows = {}, hold = c.hold }
+    local set = { names = c.names, rows = {}, hold = c.hold, last = c.last }
     if c.scroll then -- all its rows, and its place
       set.cur, set.pos, set.between = c.cur, c.pos, c.between
       set.at_start, set.at_end = c.at_start, c.at_end

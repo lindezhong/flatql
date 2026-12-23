@@ -629,6 +629,9 @@ function type_of(e, cx)
     local cols = COLUMNS[e]
     local t = cols and cols[1] and of_column(session, cols[1]) or nil
     return t and e.array and t .. (e.array == "multiset" and " MULTISET" or " ARRAY") or t
+  elseif k == "select_column" then
+    local cols = COLUMNS[e.sub]
+    return cols and cols[e.index] and of_column(session, cols[e.index])
   end
   return nil
 end

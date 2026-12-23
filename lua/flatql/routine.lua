@@ -738,6 +738,7 @@ local function table_body(session, entry, st, root)
   end)
   local casts = {}
   for i, c in ipairs(list) do
+    distinct.pass(session, c, entry.home, plan.last[i])
     local value = { kind = "routine_param", n = 1 }
     casts[i] = planner.compile(converted(entry.home, value, c.type), cx).f
   end
@@ -1043,6 +1044,7 @@ local function output_row(session, s, params, res, vals)
     if p.mode then
       local n = #names + 1
       names[n] = p.name or ("column" .. n)
+      distinct.pass(session, p, p.home, (res.last or {})[n])
       local value = { kind = "literal", value = first[n] }
       row[n] = planner.compile(converted(p.home, value, p.type), cx).f(nil)
     end
@@ -1129,6 +1131,9 @@ local function fetch_into(session, st, name, params, vals)
   local row, got = res.rows[1], {}
   for i, x in ipairs(row and st.into or {}) do
     local k = diagnostics.target(name, params, x, "FETCH")
+    local p = params[k]
+    local to = x.index and { name = p.name, type = T.collection_type(p.type) or p.type } or p
+    distinct.pass(session, to, p.home, (res.last or {})[i])
     if x.index then
       got[i] = { k, index_of(session, x.index), row[i] }
     else

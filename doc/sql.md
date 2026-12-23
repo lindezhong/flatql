@@ -2653,7 +2653,11 @@ type with constraints; a distinct type has no constraints, and is not its source
   [multiset](#multisets) is one to what takes one. `typeof` is that of the source's value.
 - **Written to a column** of the type, a value of another type is converted, as to the source
   type; a value of a distinct type goes to a column of its own or of its source type only
-  (`42804`). A foreign key between columns of different ones is a mismatch.
+  (`42804`). So does one a `DEFAULT` or a generated column gives, which `CREATE TABLE` checks,
+  one written to a view, and one that goes to a column of `RETURNS TABLE`, an `OUT` parameter
+  or the target of `FETCH ... INTO`; and `ALTER COLUMN price TYPE eur` needs a `USING` that
+  makes an `eur` of a `usd`: `USING to_eur(decimal(price))`. A foreign key between columns of
+  different ones is a mismatch.
 - **Functions and procedures** have parameters and results of them, and are
   [overloaded](#overloading) by them. Such a parameter takes the type's values only, also
   when the function is the only one: `function with_tax(integer) does not exist`.

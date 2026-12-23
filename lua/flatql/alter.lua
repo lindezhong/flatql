@@ -12,6 +12,8 @@ local T = require("flatql.types")
 local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
 local collation = require("flatql.collation")
+local distinct = require("flatql.distinct")
+local overload = require("flatql.overload")
 local constraint = require("flatql.constraint")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
@@ -1864,6 +1866,9 @@ local function column_default(session, s)
     local cx = planner.context(session, nil, null_param)
     cx.default_of, cx.home = col.name, planner.home_of(session, def)
     planner.compile(s.default, cx) -- constant, as CREATE TABLE's
+    if distinct.any(session) then
+      distinct.assign(session, col, overload.type_of(s.default, cx))
+    end
     -- In parentheses unless a value: CREATE TABLE's DEFAULT takes no more (.schema).
     text = plain_default(s.default) and s.default_sql or ("(" .. s.default_sql .. ")")
   end
@@ -2105,7 +2110,13 @@ local function set_type(session, s)
     local ty = seqmod.type_of(s.type, true)
     seqmod.change(session, assert(seqmod.identity_of(d, sc, def.name, col.name)), { as = ty })
   end
-  local f = s.using and planner.transform_expr(session, def, s.using).f
+  local x, t
+  if s.using then
+    x, t = planner.transform_expr(session, def, s.using)
+  elseif not col.generated then
+    t = distinct.any(session) and distinct.of_column(session, col) or nil
+  end
+  local f = x and x.f
   local vals = {}
   if f and st then
     for i, row in ipairs(st.rows) do
@@ -2125,6 +2136,10 @@ local function set_type(session, s)
   follow_collation(session, d, sc, def, cid, was, now)
   local ndef = assert(d.catalog:def(sc, def.name))
   local ncol = ndef.columns[cid]
+  distinct.assign(session, ncol, t)
+  if col.generated then
+    planner.generated(session, ndef)
+  end
   if ncol.default_sql then
     -- tablecmds.c: "default for column ... cannot be cast automatically"
     local cx = planner.context(session, nil, null_param)
@@ -2132,6 +2147,9 @@ local function set_type(session, s)
     local e = parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr
     e.assigned = true
     local v = planner.compile(e, cx)
+    if distinct.any(session) then
+      distinct.assign(session, ncol, overload.type_of(e, cx))
+    end
     local ok = pcall(require("flatql.executor").store_value, ndef, cid, v.f({}))
     if not ok then
       E.raise(
