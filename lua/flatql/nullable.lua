@@ -24,13 +24,16 @@ local function base_known(sc, cid)
   return col.notnull or col.domain ~= nil and col.domain.notnull or false
 end
 
--- Whether an outer join gives the table k rows of NULLs.
-local function extended(cx, k)
-  if cx.scopes[k].left then
+-- Whether an outer join gives the table k rows of NULLs in its column cid: not the join
+-- that column partitions it in.
+local function extended(cx, k, cid)
+  local parted = cx.scopes[k].parted
+  local keeps = parted and parted[cid]
+  if cx.scopes[k].left and not keeps then
     return true
   end
   for m = k + 1, #cx.scopes do
-    if cx.scopes[m].right then
+    if cx.scopes[m].right and not (keeps and k == 1 and m == 2) then
       return true
     end
   end
@@ -69,7 +72,7 @@ local function column(e, cx, plan)
     return true
   end
   local sc = cx.scopes[x.src]
-  return sc and x.cid and not extended(cx, x.src) and base_known(sc, x.cid) or false
+  return sc and x.cid and not extended(cx, x.src, x.cid) and base_known(sc, x.cid) or false
 end
 
 -- Exact values, whose arithmetic is a value or an error: a REAL's may be infinite, and

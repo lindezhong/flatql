@@ -1594,9 +1594,56 @@ function M.parse(sql, file)
     return is_word("FETCH") and (is_kw("FIRST", 1) or is_word("NEXT", 1))
   end
 
+  -- t PARTITION BY (columns), before or after an outer join (the standard's F403, 9075-2
+  -- 7.7): before one it is the first of its joins (those up to a comma), which are then one
+  -- term when others come before them (nest: an UPDATE's target does).
+  local function partitioned(list, nest)
+    local out, first = {}, 1
+    for k, item in ipairs(list) do
+      local starts = item.join == nil or item.join == ","
+      local nx = list[k + 1]
+      if starts then
+        first = k
+      end
+      local kind = item.join
+      if starts then
+        kind = nx and nx.join
+      end
+      local p = item.partition
+      if p and not (kind == "full" or kind == (starts and "right" or "left")) then
+        fail_at(
+          p.tok,
+          "SYNTAX",
+          starts and "a table with PARTITION BY before a join needs a RIGHT or FULL JOIN"
+            or "a table with PARTITION BY after a join needs a LEFT or FULL JOIN"
+        )
+      end
+      if list[first].partition and (nest or first > 1) then
+        if starts then
+          out[#out + 1] = {
+            join = item.join,
+            select = {
+              kind = "select",
+              distinct = false,
+              columns = { { star = true } },
+              from = {},
+              nested = true,
+            },
+          }
+          item.join = nil
+        end
+        local from = out[#out].select.from
+        from[#from + 1] = item
+      else
+        out[#out + 1] = item
+      end
+    end
+    return out
+  end
+
   -- FROM's list of tables (parse.y seltablist): table [AS alias], then joinop table
-  -- [AS alias] [ON expr | USING (names)] ...
-  local function from_list()
+  -- [AS alias] [ON expr | USING (names)] ... nest: see partitioned.
+  local function from_list(nest)
     local list = {}
     local join, natural, jt = nil, false, nil
     while true do
@@ -1643,6 +1690,9 @@ function M.parse(sql, file)
       local function sample_next()
         return is_word("TABLESAMPLE") and is_name(1) and is_op("(", 2)
       end
+      local function partition_next()
+        return is_kw("PARTITION") and is_kw("BY", 1) and is_op("(", 2)
+      end
       if accept_kw("AS") then
         alias = name(true)
       elseif
@@ -1650,6 +1700,7 @@ function M.parse(sql, file)
         and not JOIN_KW[peek().value]
         and not limit_word()
         and not sample_next()
+        and not partition_next()
       then
         alias = name(true)
       end
@@ -1692,6 +1743,7 @@ function M.parse(sql, file)
         item.join, item.natural = join, nil
         item.alias = alias or item.alias
         item.columns = columns or item.columns
+        item.partition = nil -- (its own needs a join, in the parentheses)
       elseif inner then
         -- Joins in parentheses: the first term of FROM without an alias or a constraint is
         -- those terms (parse.y:778); else a subquery SELECT * of them whose columns keep
@@ -1705,6 +1757,19 @@ function M.parse(sql, file)
         }
       end
       indexed(item)
+      if partition_next() then
+        item.partition = { tok = peek() }
+        i = i + 3
+        repeat
+          local ct = peek()
+          local e = parse_expr()
+          if e.kind ~= "column" then
+            fail_at(ct, "SYNTAX", "PARTITION BY of a joined table takes its columns")
+          end
+          item.partition[#item.partition + 1] = e
+        until not accept_op(",")
+        expect_op(")")
+      end
       local t = peek()
       if accept_kw("ON") then
         item.on = parse_expr()
@@ -1744,7 +1809,12 @@ function M.parse(sql, file)
           fail_at(jt, "ERROR", "a NATURAL join may not have an ON or USING clause")
         end
       end
-      if inner and #inner > 1 and #list == 0 and not (alias or item.on or item.using) then
+      if
+        inner
+        and #inner > 1
+        and #list == 0
+        and not (alias or item.on or item.using or item.partition)
+      then
         for _, it in ipairs(inner) do
           list[#list + 1] = it
         end
@@ -1775,6 +1845,11 @@ function M.parse(sql, file)
         end
         join, natural = kind, nat == true
       else
+        for _, it in ipairs(list) do
+          if it.partition then
+            return partitioned(list, nest)
+          end
+        end
         return list
       end
     end
@@ -2548,7 +2623,7 @@ function M.parse(sql, file)
     s.set = set_list()
     if accept_kw("FROM") then
       nonstd("UPDATE ... FROM")
-      s.from = from_list()
+      s.from = from_list(true)
     end
     if accept_kw("WHERE") then
       s.where = current_of() or parse_expr()
@@ -6728,6 +6803,13 @@ local function dump_from(s, add)
     end
     if f.columns then
       parts[#parts + 1] = "(columns " .. table.concat(f.columns, " ") .. ")"
+    end
+    if f.partition then
+      local names = {}
+      for k, e in ipairs(f.partition) do
+        names[k] = dump_expr(e)
+      end
+      parts[#parts + 1] = "(partition-by " .. table.concat(names, " ") .. ")"
     end
     if f.on then
       parts[#parts + 1] = "(on " .. dump_expr(f.on) .. ")"

@@ -265,7 +265,7 @@ F393	Unicode escapes in literals	yes
 F394	Optional normal form specification	no	no NORMALIZE, no IS NORMALIZED
 F401	Extended joined table	yes	
 F402	Named column joins for LOBs, arrays, and multisets	partial	binary strings join by USING and NATURAL; no arrays or multisets
-F403	Partitioned join tables	no	no partitioned joins
+F403	Partitioned join tables	yes	
 F404	Range variable for common column names	yes	
 F405	NATURAL JOIN	yes	
 F406	FULL OUTER JOIN	yes	

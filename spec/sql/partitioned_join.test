@@ -1,0 +1,463 @@
+# t PARTITION BY (columns) beside an outer join (the standard's F403; 9075-2 7.7): each
+# partition is joined, a row without a match in it comes with its columns' values.
+onlyif flatql
+statement ok
+create table pjs (p text, m integer, q integer, r text collate nocase)
+
+onlyif flatql
+statement ok
+create table pjd (m integer, n text)
+
+onlyif flatql
+statement ok
+insert into pjs values ('a', 1, 10, 'x'), ('a', 3, 30, 'X'), ('b', 2, 20, 'y'), (null, 1, 5, 'y'), (null, 2, 6, null)
+
+onlyif flatql
+statement ok
+insert into pjd values (1, 'jan'), (2, 'feb'), (3, 'mar')
+
+onlyif flatql
+query
+select s.p, d.n, s.q from pjs s partition by (p) right join pjd d on s.m = d.m order by s.p, d.m
+----
+NULL,'jan',5
+NULL,'feb',6
+NULL,'mar',NULL
+'a','jan',10
+'a','feb',NULL
+'a','mar',30
+'b','jan',NULL
+'b','feb',20
+'b','mar',NULL
+
+onlyif flatql
+query
+select s.p, d.n, s.q from pjd d left join pjs s partition by (p) on s.m = d.m order by s.p, d.m
+----
+NULL,'jan',5
+NULL,'feb',6
+NULL,'mar',NULL
+'a','jan',10
+'a','feb',NULL
+'a','mar',30
+'b','jan',NULL
+'b','feb',20
+'b','mar',NULL
+
+onlyif flatql
+query
+select s.p, d.n, sum(s.q) over (partition by s.p order by d.m) from pjd d left join pjs s partition by (s.p) using (m) order by s.p, d.m
+----
+NULL,'jan',5
+NULL,'feb',11
+NULL,'mar',11
+'a','jan',10
+'a','feb',10
+'a','mar',40
+'b','jan',NULL
+'b','feb',20
+'b','mar',20
+
+onlyif flatql
+query
+select m, r, q from pjs partition by (r) natural right join pjd order by r, m
+----
+1,NULL,NULL
+2,NULL,6
+3,NULL,NULL
+1,'x',10
+2,'x',NULL
+3,'X',30
+1,'y',5
+2,'y',20
+3,'y',NULL
+
+onlyif flatql
+query
+select * from pjs as s partition by (p, r) full join pjd d on s.m = d.m and d.n <> 'feb' order by s.p, s.r, d.m, s.q
+----
+NULL,2,6,NULL,NULL,NULL
+NULL,NULL,NULL,NULL,1,'jan'
+NULL,NULL,NULL,NULL,2,'feb'
+NULL,NULL,NULL,NULL,3,'mar'
+NULL,1,5,'y',1,'jan'
+NULL,NULL,NULL,'y',2,'feb'
+NULL,NULL,NULL,'y',3,'mar'
+'a',1,10,'x',1,'jan'
+'a',NULL,NULL,'x',2,'feb'
+'a',3,30,'X',3,'mar'
+'b',2,20,'y',NULL,NULL
+'b',NULL,NULL,'y',1,'jan'
+'b',NULL,NULL,'y',2,'feb'
+'b',NULL,NULL,'y',3,'mar'
+
+onlyif flatql
+query
+select d.n, s.p, s.q from pjd d full join pjs s partition by (p) on s.m = d.m and s.q > 5 order by d.m, s.p, s.q
+----
+NULL,NULL,5
+'jan',NULL,NULL
+'jan','a',10
+'jan','b',NULL
+'feb',NULL,6
+'feb','a',NULL
+'feb','b',20
+'mar',NULL,NULL
+'mar','a',30
+'mar','b',NULL
+
+# both tables partitioned; conditions of one table only
+onlyif flatql
+query
+select a.p, a.m, b.p, b.m from pjs a partition by (p) full join pjs b partition by (p) on a.m = b.m and a.q > 20 order by 1, 2, 3, 4
+----
+NULL,NULL,NULL,1
+NULL,NULL,NULL,2
+NULL,NULL,'a',1
+NULL,NULL,'a',3
+NULL,NULL,'b',2
+NULL,1,NULL,NULL
+NULL,1,'a',NULL
+NULL,1,'b',NULL
+NULL,2,NULL,NULL
+NULL,2,'a',NULL
+NULL,2,'b',NULL
+'a',NULL,NULL,1
+'a',NULL,NULL,2
+'a',NULL,'a',1
+'a',NULL,'b',2
+'a',1,NULL,NULL
+'a',1,'a',NULL
+'a',1,'b',NULL
+'a',3,NULL,NULL
+'a',3,'a',3
+'a',3,'b',NULL
+'b',NULL,NULL,1
+'b',NULL,NULL,2
+'b',NULL,'a',1
+'b',NULL,'a',3
+'b',NULL,'b',2
+'b',2,NULL,NULL
+'b',2,'a',NULL
+'b',2,'b',NULL
+
+onlyif flatql
+query
+select s.p, d.n, s.q from pjd d left join pjs s partition by (p) on s.m = d.m and s.q > 5 and d.m < 3 where d.m <> 3 and s.p is not null order by s.p, d.m
+----
+'a','jan',10
+'a','feb',NULL
+'b','jan',NULL
+'b','feb',20
+
+onlyif flatql
+query
+select s.p, d.n, s.q from pjs s partition by (p) right join pjd d on s.m = d.m where s.q is null order by s.p, d.m
+----
+NULL,'mar',NULL
+'a','feb',NULL
+'b','jan',NULL
+'b','mar',NULL
+
+# further joins, a list of tables, a subquery, a CTE, a view
+onlyif flatql
+query
+select s.p, d.n, s.q, e.n from pjs s partition by (p) right join pjd d on s.m = d.m join pjd e on e.m = d.m + 1 order by s.p, d.m
+----
+NULL,'jan',5,'feb'
+NULL,'feb',6,'mar'
+'a','jan',10,'feb'
+'a','feb',NULL,'mar'
+'b','jan',NULL,'feb'
+'b','feb',20,'mar'
+
+onlyif flatql
+query
+select x.column1, s.p, d.m, s.q from (values (1), (2)) x, pjs s partition by (p) right join pjd d on s.m = d.m where s.p = 'b' order by 1, 2, 3
+----
+1,'b',1,NULL
+1,'b',2,20
+1,'b',3,NULL
+2,'b',1,NULL
+2,'b',2,20
+2,'b',3,NULL
+
+onlyif flatql
+query
+select t.p, d.m, t.q from (select p, m, sum(q) as q from pjs where p is not null group by p, m) t partition by (p) right join pjd d on t.m = d.m order by 1, 2
+----
+'a',1,10
+'a',2,NULL
+'a',3,30
+'b',1,NULL
+'b',2,20
+'b',3,NULL
+
+onlyif flatql
+query
+with t as (select * from pjs where p = 'a') select t.p, d.m from pjd d left join t partition by (p) on t.m = d.m order by 2
+----
+'a',1
+'a',2
+'a',3
+
+onlyif flatql
+statement ok
+create view pjv as select s.p, d.m, s.q from pjs s partition by (p) right join pjd d on s.m = d.m
+
+onlyif flatql
+query
+select count(*), count(p), count(q) from pjv
+----
+9,6,5
+
+onlyif flatql
+statement ok
+alter table pjs rename column p to pp
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'pjv'
+----
+'CREATE VIEW pjv AS select s.pp, d.m, s.q from pjs s partition by (pp) right join pjd d on s.m = d.m'
+
+onlyif flatql
+statement ok
+alter table pjs rename to pjt
+
+onlyif flatql
+statement error
+select count(*), count(p), count(q) from pjv
+----
+no such column: p
+
+onlyif flatql
+statement error
+alter table pjt drop column pp
+----
+error in view pjv after drop column: no such column: pp
+
+onlyif flatql
+statement ok
+drop view pjv
+
+onlyif flatql
+statement ok
+alter table pjt rename column pp to p
+
+onlyif flatql
+statement ok
+alter table pjt rename to pjs
+
+# joins in parentheses are partitioned as one table
+onlyif flatql
+query
+select a.p, b.n, c.m from (pjs a join pjd b on a.m = b.m) partition by (a.p, b.n) right join pjd c on c.m = a.q / 10 where a.p = 'a' order by 1, 2, 3
+----
+'a','jan',1
+'a','jan',2
+'a','jan',3
+'a','mar',1
+'a','mar',2
+'a','mar',3
+
+# no rows: no partitions; a table of no rows has none to add
+onlyif flatql
+query
+select count(*) from (select * from pjs where false) s partition by (p) right join pjd d on s.m = d.m
+----
+0
+
+onlyif flatql
+query
+select count(*) from pjd d left join (select * from pjs where false) s partition by (p) on s.m = d.m
+----
+0
+
+onlyif flatql
+query
+select count(*) from (select * from pjs where false) s partition by (p) full join pjd d on s.m = d.m
+----
+0
+
+onlyif flatql
+query
+select count(*) from pjs s partition by (p) right join (select * from pjd where false) d on s.m = d.m
+----
+0
+
+onlyif flatql
+query
+select count(*) from pjs s partition by (p) full join (select * from pjd where false) d on s.m = d.m
+----
+5
+
+# an UPDATE's FROM
+onlyif flatql
+statement ok
+create table pju (p text, m integer, q integer)
+
+onlyif flatql
+statement ok
+insert into pju values ('a', 1, 0), ('a', 2, 0), ('b', 1, 0)
+
+onlyif flatql
+statement ok
+update pju set q = coalesce(x.q, -1) from pjs x partition by (p) right join pjd d on x.m = d.m where pju.p = x.p and pju.m = d.m
+
+onlyif flatql
+query
+select * from pju
+----
+'a',1,10
+'a',2,-1
+'b',1,-1
+
+onlyif flatql
+statement ok
+drop table pju
+
+onlyif flatql
+statement ok
+explain query plan select s.p, d.n, s.q from pjs s partition by (p) right join pjd d on s.m = d.m
+
+onlyif flatql
+statement ok
+explain query plan select s.p, d.n, s.q from pjd d left join pjs s partition by (p, r) on s.m = d.m
+
+# what it may not be
+onlyif flatql
+statement error
+select 1 from pjs partition by (p)
+----
+a table with PARTITION BY before a join needs a RIGHT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (p) join pjd d on s.m = d.m
+----
+a table with PARTITION BY before a join needs a RIGHT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (p) left join pjd d on s.m = d.m
+----
+a table with PARTITION BY before a join needs a RIGHT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjd d right join pjs s partition by (p) on s.m = d.m
+----
+a table with PARTITION BY after a join needs a LEFT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjd d cross join pjs s partition by (p)
+----
+a table with PARTITION BY after a join needs a LEFT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (p), pjd d
+----
+a table with PARTITION BY before a join needs a RIGHT or FULL JOIN
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (d.m) right join pjd d on s.m = d.m
+----
+no such column: d.m
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (nope) right join pjd d on s.m = d.m
+----
+no such column: nope
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (m) right join pjd d using (m)
+----
+column m joins the tables: it cannot partition one
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by (m + 1) right join pjd d on s.m = d.m
+----
+PARTITION BY of a joined table takes its columns
+
+onlyif flatql
+statement error
+select 1 from pjs s partition by () right join pjd d on s.m = d.m
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select 1 from pjd d left join lateral (select d.m as x) l partition by (x) on true
+----
+a table that reads the tables before it cannot be partitioned
+
+# partition is a name still
+onlyif flatql
+query
+select partition.m from pjd partition order by 1
+----
+1
+2
+3
+
+onlyif flatql
+query
+select "partition".m from pjd as partition join pjs by on by.m = partition.m order by 1
+----
+1
+1
+2
+2
+3
+
+# is_nullable: a partitioning column is NULL only where the table has NULLs
+onlyif flatql
+statement ok
+create table pjn (p integer not null, q integer not null)
+
+onlyif flatql
+statement ok
+create view pjw as select n.p, n.q, d.m from pjn n partition by (p) right join pjd d on n.q = d.m
+
+onlyif flatql
+statement ok
+create view pjx as select n.p, n.q, d.m, e.m as em from pjn n partition by (p) right join pjd d on n.q = d.m full join pjd e on e.m = d.m
+
+onlyif flatql
+query
+select table_name, column_name, is_nullable from information_schema.columns where table_name in ('pjw', 'pjx') order by table_name, ordinal_position
+----
+'pjw','p','NO'
+'pjw','q','YES'
+'pjw','m','YES'
+'pjx','p','YES'
+'pjx','q','YES'
+'pjx','m','YES'
+'pjx','em','YES'
+
+onlyif flatql
+statement ok
+drop view pjw
+
+onlyif flatql
+statement ok
+drop view pjx
+
+onlyif flatql
+statement ok
+drop table pjn
+
+onlyif flatql
+statement ok
+drop table pjs
+
+onlyif flatql
+statement ok
+drop table pjd

@@ -15,6 +15,9 @@
 -- An INNER JOIN's ON (and USING) is WHERE, as in SQLite, unless the FROM has a RIGHT or
 -- FULL JOIN; a WHERE term is moved before a join only when no RIGHT or FULL JOIN follows
 -- (it would decide which rows of the right table have no match).
+--
+-- A table with PARTITION BY (9075-2 7.7 GR 4; the standard's F403) is joined partition by
+-- partition: a row of the other table without a match in one comes with its columns' values.
 local M = {}
 
 local E = require("flatql.error")
@@ -170,6 +173,63 @@ function M.prepare(scopes, hook)
     using[j] = using_terms(scopes, j, has_right, hook)
   end
   return using
+end
+
+---Resolve PARTITION BY's columns (sc.partition: cids, sc.parted: { [cid] = true }), of the
+---table itself and none that a USING or NATURAL joins (9075-2 7.7 SR 8, 9 c).
+---@param cx table
+function M.partitions(cx)
+  for j, sc in ipairs(cx.scopes) do
+    local list = sc.from and sc.from.partition
+    if list then
+      local other = cx.scopes[j == 1 and 2 or j]
+      local own = setmetatable({ scopes = { sc } }, { __index = cx })
+      local cids, parted = {}, {}
+      sc.partition, sc.parted = cids, parted
+      for i, e in ipairs(list) do
+        local x = planner.lookup_name(e, own)
+        if not x then
+          local name = (e.table and e.table .. "." or "") .. e.name
+          E.raise("ERROR", "no such column: %s", name)
+        end
+        ---@cast x table
+        if other.using_set and other.using_set[lower(sc.def.columns[x.cid].name)] then
+          E.raise("ERROR", "column %s joins the tables: it cannot partition one", e.name)
+        end
+        cids[i], parted[x.cid] = x.cid, true
+      end
+      if j > 1 and sc.lateral then
+        E.raise("ERROR", "a table that reads the tables before it cannot be partitioned")
+      end
+    end
+  end
+end
+
+-- The partitions of a table's rows: the number of each row's, and a row of each. Without
+-- PARTITION BY it is one, even of no rows.
+local function partitions_of(sc, rows, off)
+  if not sc.partition then
+    return nil, { {} }
+  end
+  local keyfns, of, some, seen = {}, {}, {}, {}
+  local n = #sc.partition
+  for i, cid in ipairs(sc.partition) do
+    local coll = sc.def.columns[cid].collation
+    keyfns[i] = coll and lower(coll) ~= "binary" and sc.realm:collation(coll).key or nil
+  end
+  for ri, r in ipairs(rows) do
+    local vals = {}
+    for i, cid in ipairs(sc.partition) do
+      vals[i] = r[off + cid]
+    end
+    local key = T.tuple_key(vals, n, keyfns)
+    if not seen[key] then
+      some[#some + 1] = r
+      seen[key] = #some
+    end
+    of[ri] = seen[key]
+  end
+  return of, some
 end
 
 -- The rows of table j that a term `column = constant` finds by a UNIQUE index, or nil
@@ -460,7 +520,7 @@ function M.plan(cx, where, using)
       local st, j = steps[p], order[p]
       local sc = scopes[j]
       st.keys, st.pre, st.rest = {}, {}, {}
-      local prefilter = p == 1 or not sc.right
+      local prefilter = p == 1 or not (sc.right or sc.partition)
       for _, t in ipairs(sc.lateral and st.match or {}) do
         st.rest[#st.rest + 1] = t.x.f -- its rows differ for each row: checked joined
       end
@@ -529,7 +589,7 @@ function M.plan(cx, where, using)
 
     -- A UNIQUE index that gives the matches of the single key, when there is one.
     local function key_index(st, sc)
-      if sc.right or sc.not_indexed or #st.keys ~= 1 or #st.pre > 0 then
+      if sc.right or sc.partition or sc.not_indexed or #st.keys ~= 1 or #st.pre > 0 then
         return nil
       end
       local k = st.keys[1]
@@ -722,6 +782,17 @@ function M.plan(cx, where, using)
           end
         end
         local matched = sc.right and not lateral and {} or nil
+        -- The partitions of the rows before (of the first table) and of this table's.
+        local first = scopes[order[1]]
+        local lsc = p == 2 and first.partition and first or nil
+        local lof, lparts = nil, nil
+        if lsc then
+          lof, lparts = partitions_of(lsc, rows, lsc.offset)
+        end
+        local rof, rparts = nil, nil
+        if sc.partition then
+          rof, rparts = partitions_of(sc, rrows, 0)
+        end
         local all = {}
         if not ix and not buckets and not lateral then
           for ri = 1, #rrows do
@@ -747,8 +818,9 @@ function M.plan(cx, where, using)
           emit(copy())
           return true
         end
-        for _, l in ipairs(rows) do
+        for li, l in ipairs(rows) do
           local found = false
+          local met = rof and {} -- the partitions with a match
           for i = 1, width do
             scratch[i] = l[i]
           end
@@ -799,13 +871,29 @@ function M.plan(cx, where, using)
             for _, ri in ipairs(cands or {}) do
               if try(rrows[ri]) then
                 found = true
-                if matched then
+                if met and rof then
+                  met[rof[ri]] = true
+                end
+                if matched and lof then
+                  matched[ri] = matched[ri] or {}
+                  matched[ri][lof[li]] = true
+                elseif matched then
                   matched[ri] = true
                 end
               end
             end
           end
-          if not found and sc.left then
+          if met and rparts and sc.left then
+            for g, some in ipairs(rparts) do
+              if not met[g] then
+                for i = 1, ncol do
+                  scratch[off + i] = sc.parted[i] and some[i] or NULL
+                end
+                emit(copy())
+              end
+            end
+          end
+          if not found and sc.left and not met then
             for i = 1, ncol do
               scratch[off + i] = NULL
             end
@@ -813,16 +901,24 @@ function M.plan(cx, where, using)
           end
         end
         if matched then
-          for ri, r in ipairs(rrows) do
-            if not matched[ri] then
-              -- The tables before are NULL (those after are filled in later).
-              for i = 1, width do
-                scratch[i] = NULL
+          local loff = lsc and lsc.offset or 0
+          for g, some in ipairs(lparts or { {} }) do
+            for ri, r in ipairs(rrows) do
+              local m = matched[ri]
+              if not m or lof and not m[g] then
+                -- The tables before are NULL (those after are filled in later), but a
+                -- partition's columns.
+                for i = 1, width do
+                  scratch[i] = NULL
+                end
+                for _, cid in ipairs(lsc and lsc.partition or {}) do
+                  scratch[loff + cid] = some[loff + cid]
+                end
+                for i = 1, ncol do
+                  scratch[off + i] = r[i]
+                end
+                emit(copy())
               end
-              for i = 1, ncol do
-                scratch[off + i] = r[i]
-              end
-              emit(copy())
             end
           end
         end

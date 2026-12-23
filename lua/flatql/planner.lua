@@ -5353,6 +5353,9 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local eqp_at = eqp.position(session)
   local joins = #scopes > 1 and require("flatql.join")
   local using = joins and joins.prepare(scopes, session.renaming and session.renaming.using)
+  if joins then
+    joins.partitions(cx)
+  end
   local swhere = s.where
   for _, sc in ipairs(scopes) do
     if sc.def.tvf then
@@ -5685,6 +5688,13 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           detail = M.access_detail(name, sc.def, { fits = { { ix = step.ix, eqs = { true } } } })
         elseif step.auto then
           detail = "SEARCH " .. name .. " USING AUTOMATIC INDEX (" .. step.auto .. ")"
+        end
+        if sc.partition then
+          local by = {}
+          for i, cid in ipairs(sc.partition) do
+            by[i] = sc.def.columns[cid].name
+          end
+          detail = detail .. " PARTITION BY (" .. table.concat(by, ", ") .. ")"
         end
         put(detail .. (sc.left and " LEFT-JOIN" or ""), sc.from)
       end

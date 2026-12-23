@@ -417,7 +417,7 @@ local M = {
     "partial",
     "binary strings join by USING and NATURAL; no arrays or multisets",
   },
-  { "F403", "Partitioned join tables", "no", "no partitioned joins" },
+  { "F403", "Partitioned join tables", "yes" },
   { "F404", "Range variable for common column names", "yes" },
   { "F405", "NATURAL JOIN", "yes" },
   { "F406", "FULL OUTER JOIN", "yes" },

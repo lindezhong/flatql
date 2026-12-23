@@ -145,6 +145,7 @@ describe("parser", function()
         "ATTACH DATABASE '/data/a' AS a; ATTACH ? AS \"b c\"; DETACH a; DETACH DATABASE b",
         "SELECT * FROM a, b ON a.x = b.x JOIN c USING (x, y) CROSS JOIN d AS dd",
         "SELECT * FROM a AS x LEFT JOIN b y ON x.k = y.k NATURAL RIGHT OUTER JOIN c",
+        "SELECT * FROM z, a AS x PARTITION BY (x.p, q) FULL JOIN b PARTITION BY (r) ON x.k = b.k LEFT JOIN c PARTITION BY (d) USING (e)",
         "SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)",
         "SELECT (SELECT max(x) FROM u WHERE u.k = t.k), EXISTS (SELECT 1), NOT EXISTS (SELECT 2)",
         "SELECT * FROM t WHERE a IN (SELECT b FROM u) AND (a, b) NOT IN v AND c IN main.w",

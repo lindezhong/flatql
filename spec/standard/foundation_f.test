@@ -2280,9 +2280,8 @@ skipif postgresql
 statement ok
 insert into d values (1), (2)
 
-# by hand: 9075-2, 7.7; no partitioned joins
+# by hand: 9075-2, 7.7
 skipif postgresql
-xfail flatql
 query
 select s.p, d.m, s.q from s partition by (p) right join d on s.m = d.m order by 1, 2
 ----
@@ -2291,9 +2290,8 @@ select s.p, d.m, s.q from s partition by (p) right join d on s.m = d.m order by 
 'b',1,NULL
 'b',2,20
 
-# by hand: 9075-2, 7.7; no partitioned joins
+# by hand: 9075-2, 7.7
 skipif postgresql
-xfail flatql
 query
 select s.p, d.m, s.q from d left join s partition by (p) on s.m = d.m order by 1, 2
 ----
@@ -2307,6 +2305,56 @@ skipif postgresql
 statement error
 select s.p, d.m, s.q from s partition by (p) join d on s.m = d.m
 ----
+
+# by hand: 9075-2, 7.7 SR 8 d: the second operand's needs LEFT or FULL
+skipif postgresql
+statement error
+select s.p, d.m, s.q from d right join s partition by (p) on s.m = d.m
+----
+
+# by hand: 9075-2, 7.7 SR 9 c: a join column is no partitioning column
+skipif postgresql
+statement error
+select p, q from s partition by (m) right join d using (m)
+----
+
+skipif postgresql
+statement ok
+insert into s values ('b', 3, 30)
+
+# by hand: 9075-2, 7.7 GR 4: FULL, the rows of s without a match too
+skipif postgresql
+query rowsort
+select s.p, d.m, s.q from s partition by (p) full join d on s.m = d.m
+----
+'a',1,10
+'a',2,NULL
+'b',1,NULL
+'b',2,20
+'b',NULL,30
+
+# by hand: 9075-2, 7.7 GR 4: two partitioning columns
+skipif postgresql
+query rowsort
+select s.p, s.q, d.m from d left join s partition by (p, q) on s.m = d.m
+----
+'a',10,1
+'a',10,2
+'b',20,1
+'b',20,2
+'b',30,1
+'b',30,2
+
+skipif postgresql
+statement ok
+delete from s
+
+# by hand: 9075-2, 7.7 GR 4 b: of an empty table there are no partitions
+skipif postgresql
+query
+select count(*) from s partition by (p) right join d on s.m = d.m
+----
+0
 
 feature F404
 query

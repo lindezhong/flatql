@@ -206,7 +206,8 @@ SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE
 
 PRAGMA [db.]name [= value | (value)]
 
-tables:  table [join table [ON expr | USING (columns)]]...
+tables:  table [parts] [join table [parts] [ON expr | USING (columns)]]...
+parts:   PARTITION BY (columns)    -- beside an outer join
 table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
@@ -327,6 +328,27 @@ plain `x` is the left table's (the right one's for `RIGHT JOIN`, `coalesce()` of
 for `FULL JOIN`). A name in two tables must be qualified (`ambiguous column name`).
 `USING (x) AS j` (the standard's) names the joined columns: `j.x` is that plain `x`, and
 `j` has only the `USING` columns.
+
+`t PARTITION BY (columns)` beside an outer join (the standard's F403; PostgreSQL has none)
+joins each partition of `t`, its rows with the same values of those columns, on its own: a
+row of the other table without a match in a partition comes once for it, with the
+partition's values in those columns and `NULL` in `t`'s others. So a sparse table gets the
+missing rows of each group:
+
+```sql
+SELECT s.shop, m.month, s.amount
+  FROM sales s PARTITION BY (shop) RIGHT JOIN months m ON s.month = m.month;
+```
+
+- `t PARTITION BY (...)` stands after the alias, before a `RIGHT` or `FULL JOIN`, as the
+  first of its joins, or after a `LEFT` or `FULL JOIN`; another join is an error (`a table
+  with PARTITION BY before a join needs a RIGHT or FULL JOIN`). `FULL JOIN` takes it on
+  both sides.
+- The columns are the table's own, not joined by `USING` or `NATURAL`. `NULL`s are one
+  partition.
+- A partitioned table without rows has no partitions: the rows of the other table do not
+  come at all.
+- `partition` is still an alias (`FROM t partition`).
 
 Joins in parentheses are SQLite's: first in FROM, without an alias, `ON` or `USING`, they
 are the same joins without the parentheses; elsewhere they are one table, joined as a
@@ -794,6 +816,7 @@ QUERY PLAN
 | `SEARCH t USING INDEX i (a=? AND b>?)` | the rows `i` gives for its terms (`=`, then a range: `>` for a lower bound, `<` for an upper one); `INTEGER PRIMARY KEY (rowid=?)` for the rowid |
 | `SEARCH t USING INDEX i (a=?) OR INDEX j (b=?)` | indexes that fit alike: the one counting the fewest rows is read, when the query runs |
 | `SEARCH u USING AUTOMATIC INDEX (x=?)` | a join's table hashed by its keys |
+| `... PARTITION BY (c)` | a table [joined partition by partition](#joins) |
 | `... LEFT-JOIN` | the right side of a `LEFT JOIN` |
 | `SCAN f VIRTUAL TABLE` | a [table-valued function](#table-valued-functions) |
 | `SCAN t FOREIGN TABLE (...)` | a [foreign table](#foreign-tables): its wrapper's scan, with what the wrapper says of it |

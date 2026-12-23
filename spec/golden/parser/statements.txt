@@ -435,6 +435,11 @@
   (from a as x)
   (join left b as y (on (= (col x.k) (col y.k))))
   (join right natural c))
+-- SELECT * FROM z, a AS x PARTITION BY (x.p, q) FULL JOIN b PARTITION BY (r) ON x.k = b.k LEFT JOIN c PARTITION BY (d) USING (e)
+(select
+  (*)
+  (from z)
+  (join comma (select (*) (from a as x (partition-by (col x.p) (col q))) (join full b (partition-by (col r)) (on (= (col x.k) (col b.k)))) (join left c (partition-by (col d)) (using e)))))
 -- SELECT * FROM a FULL JOIN b, c INNER JOIN d ON 1 LEFT OUTER JOIN e USING (k)
 (select
   (*)
