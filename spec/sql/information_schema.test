@@ -666,3 +666,109 @@ select table_name, column_name from information_schema.routine_column_usage wher
 'mu_a','x'
 'mu_a','y'
 'mu_b','k'
+
+# The types as declared (T322)
+onlyif flatql
+statement ok
+create domain isd as dec(9)
+
+onlyif flatql
+statement ok
+create table isdt (a dec(5, 2), b numeric, c int, d float(10), e float, f varchar(5), g isd, h blob, i double, j smallint, k, l interval day(3), m decimal(4))
+
+onlyif flatql
+query
+select column_name, data_type, numeric_precision, numeric_scale, declared_data_type, declared_numeric_precision, declared_numeric_scale from information_schema.columns where table_name = 'isdt' order by ordinal_position
+----
+'a','numeric',5,2,'decimal',5,2
+'b','numeric',NULL,NULL,'numeric',NULL,NULL
+'c','integer',32,0,'integer',NULL,NULL
+'d','real',24,NULL,'float',10,NULL
+'e','double precision',53,NULL,'float',NULL,NULL
+'f','character varying',NULL,NULL,'character varying',NULL,NULL
+'g','numeric',9,0,'decimal',9,NULL
+'h','binary large object',NULL,NULL,'binary large object',NULL,NULL
+'i','double precision',53,NULL,'double precision',NULL,NULL
+'j','smallint',16,0,'smallint',NULL,NULL
+'k',NULL,NULL,NULL,NULL,NULL,NULL
+'l','interval',NULL,NULL,'interval',NULL,NULL
+'m','numeric',4,0,'decimal',4,NULL
+
+onlyif flatql
+query
+select domain_name, declared_data_type, declared_numeric_precision, declared_numeric_scale from information_schema.domains where domain_name = 'isd'
+----
+'isd','decimal',9,NULL
+
+onlyif flatql
+statement ok
+create function isf (x decimal(3, 1), y isd) returns dec(6) return x
+
+onlyif flatql
+query
+select declared_data_type, declared_numeric_precision, result_cast_from_declared_data_type from information_schema.routines where routine_name = 'isf'
+----
+'decimal',6,NULL
+
+onlyif flatql
+query
+select parameter_name, data_type, declared_data_type, declared_numeric_precision, declared_numeric_scale from information_schema.parameters where specific_name = 'isf' order by ordinal_position
+----
+'x','numeric','decimal',3,1
+'y','numeric','decimal',9,NULL
+
+onlyif flatql
+statement ok
+create sequence iss as smallint
+
+onlyif flatql
+query
+select data_type, declared_data_type, declared_numeric_precision from information_schema.sequences where sequence_name = 'iss'
+----
+'smallint','smallint',NULL
+
+# the standard's parts, and what is asked of an implementation (F502, F869)
+onlyif flatql
+query
+select part, name, is_supported from information_schema.sql_parts where part in ('2', '11')
+----
+'2','Foundation (SQL/Foundation)','NO'
+'11','Information and Definition Schema (SQL/Schemata)','NO'
+
+onlyif flatql
+query
+select implementation_info_id, implementation_info_name, integer_value, character_value from information_schema.sql_implementation_info where implementation_info_name <> 'DBMS VERSION' order by 1
+----
+2,'DATA SOURCE NAME',NULL,''
+13,'SERVER NAME',NULL,''
+17,'DBMS NAME',NULL,'flatql'
+23,'CURSOR COMMIT BEHAVIOR',1,NULL
+26,'DEFAULT TRANSACTION ISOLATION',4,NULL
+28,'IDENTIFIER CASE',4,NULL
+46,'TRANSACTION CAPABLE',2,NULL
+85,'NULL COLLATION',1,NULL
+94,'SPECIAL CHARACTERS',NULL,'$'
+10003,'CATALOG NAME',NULL,'Y'
+10004,'COLLATING SEQUENCE',NULL,'binary'
+
+onlyif flatql
+query
+select character_value = sqlite_version() from information_schema.sql_implementation_info where implementation_info_id = 18
+----
+1
+
+onlyif flatql
+statement ok
+drop table isdt
+
+onlyif flatql
+statement ok
+drop function isf
+
+onlyif flatql
+statement ok
+drop sequence iss
+
+onlyif flatql
+statement ok
+drop domain isd

@@ -37,7 +37,8 @@ local VIEWS = {
     udt_name scope_catalog scope_schema scope_name #maximum_cardinality dtd_identifier
     is_self_referencing is_identity identity_generation identity_start
     identity_increment identity_maximum identity_minimum identity_cycle is_generated
-    generation_expression is_updatable]],
+    generation_expression is_updatable declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   views = [[table_catalog table_schema table_name view_definition check_option
     is_updatable is_insertable_into is_trigger_updatable is_trigger_deletable
     is_trigger_insertable_into]],
@@ -61,7 +62,8 @@ local VIEWS = {
     collation_catalog collation_schema collation_name #numeric_precision
     #numeric_precision_radix #numeric_scale #datetime_precision interval_type
     #interval_precision domain_default udt_catalog udt_schema udt_name scope_catalog
-    scope_schema scope_name #maximum_cardinality dtd_identifier]],
+    scope_schema scope_name #maximum_cardinality dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   domain_constraints = [[constraint_catalog constraint_schema constraint_name
     domain_catalog domain_schema domain_name is_deferrable initially_deferred]],
   column_domain_usage = [[domain_catalog domain_schema domain_name table_catalog
@@ -88,7 +90,10 @@ local VIEWS = {
     #result_cast_interval_precision result_cast_type_udt_catalog
     result_cast_type_udt_schema result_cast_type_udt_name result_cast_scope_catalog
     result_cast_scope_schema result_cast_scope_name #result_cast_maximum_cardinality
-    result_cast_dtd_identifier]],
+    result_cast_dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale
+    result_cast_from_declared_data_type #result_cast_declared_numeric_precision
+    #result_cast_declared_numeric_scale]],
   parameters = [[specific_catalog specific_schema specific_name #ordinal_position
     parameter_mode is_result as_locator parameter_name data_type
     #character_maximum_length #character_octet_length character_set_catalog
@@ -96,10 +101,12 @@ local VIEWS = {
     collation_name #numeric_precision #numeric_precision_radix #numeric_scale
     #datetime_precision interval_type #interval_precision udt_catalog udt_schema
     udt_name scope_catalog scope_schema scope_name #maximum_cardinality dtd_identifier
-    parameter_default]],
+    parameter_default declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   sequences = [[sequence_catalog sequence_schema sequence_name data_type
     #numeric_precision #numeric_precision_radix #numeric_scale start_value minimum_value
-    maximum_value increment cycle_option]],
+    maximum_value increment cycle_option declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   triggers = [[trigger_catalog trigger_schema trigger_name event_manipulation
     event_object_catalog event_object_schema event_object_table #action_order
     action_condition action_statement action_orientation action_timing
@@ -114,7 +121,9 @@ local VIEWS = {
     #character_octet_length character_set_catalog character_set_schema
     character_set_name collation_catalog collation_schema collation_name
     #numeric_precision #numeric_precision_radix #numeric_scale #datetime_precision
-    interval_type #interval_precision source_dtd_identifier ref_dtd_identifier]],
+    interval_type #interval_precision source_dtd_identifier ref_dtd_identifier
+    declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   view_table_usage = [[view_catalog view_schema view_name table_catalog table_schema
     table_name]],
   view_column_usage = [[view_catalog view_schema view_name table_catalog table_schema
@@ -146,6 +155,9 @@ local VIEWS = {
   applicable_roles = "grantee role_name is_grantable",
   sql_features = [[feature_id feature_name sub_feature_id sub_feature_name is_supported
     is_verified_by comments]],
+  sql_implementation_info = [[#implementation_info_id implementation_info_name
+    #integer_value character_value comments]],
+  sql_parts = "part name is_supported is_verified_by comments",
   sql_sizing = "#sizing_id sizing_name #supported_value comments",
 }
 
@@ -260,6 +272,8 @@ local TYPES = {
   ["TIMESTAMP WITH TIME ZONE"] = { "timestamp with time zone", time = 6 },
   INTERVAL = { "interval", time = 6 },
 }
+-- The names whose type's is another (DEC and INT are said in full, 9075-2 4.4.1).
+local DECLARED = { DECIMAL = "decimal", DEC = "decimal", FLOAT = "float" }
 
 -- Put what a declared type is in a row's data type columns (COLUMNS, DOMAINS, ROUTINES,
 -- PARAMETERS have the same). A type the standard has not is given as declared; none
@@ -297,6 +311,11 @@ local function put_type(r, declared)
     return
   end
   r.data_type = t[1]
+  -- The type by the name it was declared with (T322), a number's precision and scale as said.
+  r.declared_data_type = DECLARED[base] or t[1]
+  if t.bits or t.decimal then
+    r.declared_numeric_precision, r.declared_numeric_scale = n, scale
+  end
   if t.bits then
     r.numeric_precision, r.numeric_precision_radix, r.numeric_scale = t.bits, 2, t.scale
   elseif t.decimal then
@@ -1477,6 +1496,57 @@ local SIZING = {
   { 25004, "MAXIMUM SESSION USER LENGTH" },
   { 25005, "MAXIMUM SYSTEM USER LENGTH" },
 }
+
+-- The parts of ISO/IEC 9075: none is flatql's whole.
+local PARTS = {
+  { "1", "Framework (SQL/Framework)" },
+  { "2", "Foundation (SQL/Foundation)", "SQL_FEATURES lists the features" },
+  { "3", "Call-Level Interface (SQL/CLI)", "the Lua API instead" },
+  { "4", "Persistent Stored Modules (SQL/PSM)", "functions and procedures without control flow" },
+  { "9", "Management of External Data (SQL/MED)", "as PostgreSQL has it" },
+  { "10", "Object Language Bindings (SQL/OLB)" },
+  { "11", "Information and Definition Schema (SQL/Schemata)", "INFORMATION_SCHEMA" },
+  { "13", "Routines and Types Using the Java Programming Language (SQL/JRT)" },
+  { "14", "XML-Related Specifications (SQL/XML)" },
+  { "15", "Multi-Dimensional Arrays (SQL/MDA)" },
+  { "16", "Property Graph Queries (SQL/PGQ)" },
+}
+
+function ROWS.sql_parts(_, emit)
+  for _, x in ipairs(PARTS) do
+    emit({ part = x[1], name = x[2], is_supported = "NO", comments = x[3] })
+  end
+end
+
+-- What the standard's SQL/CLI asks of an implementation (GetInfo), by its codes: an integer
+-- or a text.
+local INFO = {
+  { 2, "DATA SOURCE NAME", "" },
+  { 13, "SERVER NAME", "" },
+  { 17, "DBMS NAME", "flatql" },
+  { 18, "DBMS VERSION", require("flatql.version") },
+  { 23, "CURSOR COMMIT BEHAVIOR", 1, "closed, but those WITH HOLD; prepared statements stay" },
+  { 26, "DEFAULT TRANSACTION ISOLATION", 4, "REPEATABLE READ; user-settable" },
+  { 28, "IDENTIFIER CASE", 4, "stored in mixed case - case insensitive (ASCII letters)" },
+  { 46, "TRANSACTION CAPABLE", 2, "both DML and DDL" },
+  { 85, "NULL COLLATION", 1, "nulls lower than non-nulls" },
+  { 94, "SPECIAL CHARACTERS", "$", "all non-ASCII characters allowed" },
+  { 10003, "CATALOG NAME", "Y" },
+  { 10004, "COLLATING SEQUENCE", "binary", "a column's own with COLLATE" },
+}
+
+function ROWS.sql_implementation_info(_, emit)
+  for _, x in ipairs(INFO) do
+    local number = type(x[3]) == "number"
+    emit({
+      implementation_info_id = x[1],
+      implementation_info_name = x[2],
+      integer_value = number and x[3] or nil,
+      character_value = not number and x[3] or nil,
+      comments = x[4],
+    })
+  end
+end
 
 function ROWS.sql_sizing(_, emit)
   for _, x in ipairs(SIZING) do

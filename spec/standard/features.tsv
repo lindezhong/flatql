@@ -291,7 +291,7 @@ F492	Optional table constraint enforcement	yes
 F501	Features and conformance views	yes	
 F501-01	SQL_FEATURES view	yes	
 F501-02	SQL_SIZING view	yes	
-F502	Enhanced documentation tables	no	no SQL_PARTS, no SQL_IMPLEMENTATION_INFO
+F502	Enhanced documentation tables	yes	
 F521	Assertions	yes	
 F531	Temporary tables	yes	
 F555	Enhanced seconds precision	yes	
@@ -353,7 +353,7 @@ F865	Dynamic offset row count in OFFSET	yes
 F866	FETCH FIRST clause: PERCENT option	yes	
 F867	FETCH FIRST clause: WITH TIES option	yes	
 F868	ORDER BY in grouped table	yes	
-F869	SQL implementation info population	no	no SQL_IMPLEMENTATION_INFO
+F869	SQL implementation info population	yes	
 R010	Row pattern recognition: FROM clause	no	no row pattern recognition
 R020	Row pattern recognition: WINDOW clause	no	no row pattern recognition
 R030	Row pattern recognition: full aggregate support	no	no row pattern recognition
@@ -485,7 +485,7 @@ T321-04	CALL statement	yes
 T321-05	RETURN statement	yes	
 T321-06	ROUTINES view	yes	
 T321-07	PARAMETERS view	yes	
-T322	Declared data type attributes	no	no declared data type attributes
+T322	Declared data type attributes	yes	
 T323	Explicit security for external routines	host	external routines in a host language
 T324	Explicit security for SQL routines	no	one user: no SQL SECURITY
 T325	Qualified SQL parameter references	yes	

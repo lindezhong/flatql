@@ -338,6 +338,8 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |
 | `sql_features` | the standard's features, and whether flatql has them (`is_supported`): one it has in part is `NO`, `comments` saying what is missing. The list the test suite checks, [features.tsv](../spec/standard/features.tsv) |
+| `sql_parts` | the standard's parts: none is flatql's whole, so each is `NO` |
+| `sql_implementation_info` | what the standard asks of an implementation, in `integer_value` (its codes) or `character_value`: `DBMS NAME` and `DBMS VERSION`, `IDENTIFIER CASE` 4 (kept as written, compared without case), `NULL COLLATION` 1 (NULLs lowest), `DEFAULT TRANSACTION ISOLATION` 4 (`REPEATABLE READ`) |
 | `sql_sizing` | the standard's limits: `supported_value` 0 is no limit of flatql's own, NULL one that has no meaning here |
 
 `created` and `last_altered` are when a routine was made, and when `CREATE OR REPLACE` or the
@@ -362,6 +364,10 @@ is dropped, one with a number can get another.
   column without a type is NULL. The lengths and precisions are those the declaration
   says; flatql enforces the [lengths, `SMALLINT`'s range and a `DECIMAL`'s
   precision](sql.md#types), not the 32 bits of an `INTEGER`.
+- `declared_data_type` is the type by the name it was declared with, `INT` and `DEC` in full:
+  `DEC(7)` is `decimal`, where `data_type` is `numeric`; `FLOAT(10)` is `float`, where it is
+  `real`. `declared_numeric_precision` and `declared_numeric_scale` are a number's as written,
+  NULL when they were not: 7 and NULL.
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.

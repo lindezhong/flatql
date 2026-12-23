@@ -2386,17 +2386,15 @@ skipif postgresql
 statement ok
 create table t (a numeric(5,2), b decimal(7), c varchar(5))
 
-# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none; no such columns
+# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select upper(declared_data_type), declared_numeric_precision, declared_numeric_scale from information_schema.columns where lower(table_name) = 't' and lower(column_name) = 'a'
 ----
 'NUMERIC',5,2
 
-# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none; no such columns
+# by hand: 9075-11, 5.21, 6.22; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select upper(declared_data_type), declared_numeric_precision from information_schema.columns where lower(table_name) = 't' and lower(column_name) = 'b'
 ----

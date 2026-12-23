@@ -2865,22 +2865,16 @@ select supported_value from information_schema.sql_sizing where sizing_name = 'M
 0
 
 feature F502
-# no such views
-xfail flatql
 query
 select count(*) > 0 from information_schema.sql_parts
 ----
 TRUE
 
-# no such views
-xfail flatql
 query
 select count(*) from information_schema.sql_parts where is_supported not in ('YES', 'NO')
 ----
 0
 
-# no such views
-xfail flatql
 query
 select implementation_info_id, implementation_info_name, integer_value, character_value, comments from information_schema.sql_implementation_info where 1 = 0
 ----
@@ -4403,22 +4397,16 @@ select x from (values (1), (2), (2)) as v (x) group by x order by count(*) desc
 1
 
 feature F869
-# no SQL_IMPLEMENTATION_INFO
-xfail flatql
 query
 select count(*) from information_schema.sql_implementation_info where implementation_info_name in ('DBMS NAME', 'DBMS VERSION') and character_value is not null
 ----
 2
 
-# no SQL_IMPLEMENTATION_INFO
-xfail flatql
 query
 select integer_value between 1 and 4, character_value from information_schema.sql_implementation_info where implementation_info_name = 'IDENTIFIER CASE'
 ----
 TRUE,NULL
 
-# no SQL_IMPLEMENTATION_INFO
-xfail flatql
 query
 select count(*) from information_schema.sql_implementation_info where integer_value is not null and character_value is not null
 ----
