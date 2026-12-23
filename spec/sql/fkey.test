@@ -883,3 +883,77 @@ select id, u from scc order by id nulls last
 7,7
 8,8
 NULL,NULL
+
+# ON DELETE's action is not ON UPDATE's: without one, the key of a parent row with children
+# stays (NO ACTION)
+onlyif flatql
+statement ok
+create table uap (id int primary key, n int)
+
+onlyif flatql
+statement ok
+create table uac (x int references uap on delete cascade)
+
+onlyif flatql
+statement ok
+create table uan (x int references uap on delete set null)
+
+onlyif flatql
+statement ok
+insert into uap values (1, 0), (2, 0), (3, 0)
+
+onlyif flatql
+statement ok
+insert into uac values (1)
+
+onlyif flatql
+statement ok
+insert into uan values (2)
+
+onlyif flatql
+statement error
+update uap set id = 4 where id = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+update uap set id = 4 where id = 2
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update uap set id = 4 where id = 3
+
+onlyif flatql
+statement ok
+update uap set n = 1
+
+onlyif flatql
+query
+select (select x from uac), (select x from uan)
+----
+1,2
+
+onlyif flatql
+statement ok
+delete from uap
+
+onlyif flatql
+query
+select (select count(*) from uac), (select count(*) from uan where x is null)
+----
+0,1
+
+onlyif flatql
+statement ok
+drop table uac
+
+onlyif flatql
+statement ok
+drop table uan
+
+onlyif flatql
+statement ok
+drop table uap

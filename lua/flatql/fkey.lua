@@ -561,7 +561,10 @@ M.DEFAULT = setmetatable({}, {
 function M.actions(fp, old, new)
   local session = fp.session
   for _, l in ipairs(fp.parent) do
-    local action = new and l.fk.on_update or l.fk.on_delete
+    local action = l.fk.on_delete
+    if new then
+      action = l.fk.on_update -- none: NO ACTION
+    end
     if action and not (new and same_key(l, old, new)) then
       if action == "restrict" then
         if not session.defer_fks and children(l, old, nil)[1] then
