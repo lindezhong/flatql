@@ -2780,6 +2780,10 @@ function M.parse(sql, file)
         unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
       end
       words[#words + 1] = (name(true))
+      if #words == 1 and is_op(".") and is_name(1, true) then -- a domain's, of a database
+        i = i + 1
+        return words[1] .. "." .. name(true)
+      end
       if #words == 1 and not t.quoted and t.value:upper() == "INTERVAL" then
         local fields = interval_fields()
         if fields ~= "" then
@@ -4742,8 +4746,12 @@ function M.parse(sql, file)
             syntax(t)
           end
           local first = list[k]
-          return first.quoted and k == #list and first.value or text_of(list, k),
-            { pos = first.pos, stop = list[#list].stop, quoted = first.quoted }
+          local text = first.quoted and k == #list and first.value or text_of(list, k)
+          local dot = list[k + 1]
+          if dot and dot.type == "op" and dot.value == "." and k + 2 == #list then
+            text = first.value .. "." .. list[k + 2].value -- (a domain's, of a database)
+          end
+          return text, { pos = first.pos, stop = list[#list].stop, quoted = first.quoted }
         end
 
         -- $n in a body: the routine's nth parameter (routine_param, read per call) but its

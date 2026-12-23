@@ -93,17 +93,17 @@ local function writable(session, schema)
   end
 end
 
--- The schemas whose objects a domain of sc may be named by: its own, and TEMP's for
--- main's (Catalog:domain_row).
+-- The schemas whose objects may name a domain of sc without its database: its own, and
+-- TEMP's for main's (Catalog:domain_row).
 local function near(sc, s)
   return s == sc or (sc == "main" and s == "temp")
 end
 
 -- The rows of flatql.columns declared with the domain's row.
-local function column_users(d, sc, row)
+local function column_users(d, row)
   local cat, out = d.catalog, {}
   for _, c in ipairs(cat.rows.columns) do
-    if near(sc, c[1]) and cat:domain_row(c[1], c[5]) == row then
+    if cat:domain_row(c[1], c[5]) == row then
       out[#out + 1] = c
     end
   end
@@ -111,10 +111,10 @@ local function column_users(d, sc, row)
 end
 
 -- The domains over the domain's row.
-local function domain_users(d, sc, row)
+local function domain_users(d, row)
   local cat, out = d.catalog, {}
   for _, r in ipairs(cat.rows.domains) do
-    if r ~= row and near(sc, r[D.schema]) and cat:domain_row(r[D.schema], r[D.type]) == row then
+    if r ~= row and cat:domain_row(r[D.schema], r[D.type]) == row then
       out[#out + 1] = r
     end
   end
@@ -126,7 +126,7 @@ local function chain(d, row)
   local out, seen = { row }, { [row] = true }
   local k = 1
   while out[k] do
-    for _, r in ipairs(domain_users(d, out[k][D.schema], out[k])) do
+    for _, r in ipairs(domain_users(d, out[k])) do
       if not seen[r] then
         seen[r], out[#out + 1] = true, r
       end
@@ -136,14 +136,16 @@ local function chain(d, row)
   return out
 end
 
--- The SQL texts of a database (and TEMP's for main's) that may name a type: { t, row,
--- col, text, full (a whole statement, else an expression), label }.
+-- The SQL texts that may name a type of a database: { t, row, col, text, full (a whole
+-- statement, else an expression), label, near (whether without the database's name) }.
 local function texts(d, sc)
   local cat, out = d.catalog, {}
   local function add(t, row, col, full, label)
     local v = row[col]
-    if type(v) == "string" and near(sc, row[1]) then
-      out[#out + 1] = { t = t, row = row, col = col, text = v, full = full, label = label }
+    if type(v) == "string" then
+      local x = { t = t, row = row, col = col, text = v, full = full, label = label }
+      x.near = near(sc, row[1])
+      out[#out + 1] = x
     end
   end
   for _, r in ipairs(cat.rows.tables) do
@@ -186,9 +188,13 @@ end
 -- column, JSON_TABLE's column; JSON's RETURNING; a function's RETURNS.
 local NAMES = { tytok = "type", returning_tok = "returning", returns_tok = "returns" }
 
--- The places in a text that name the type (lname): { pos, stop, quoted } in the text, the
--- last first, each with its token (tok); second, the text parsed.
-local function casts_in(x, lname)
+-- The places in a text that name the type (lname, of the database sc): { pos, stop, quoted }
+-- in the text, the last first, each with its token (tok), and whether it has the database's
+-- name (at, as written); second, the text parsed.
+local function casts_in(x, sc, lname)
+  if not lower(x.text):find(lname, 1, true) then
+    return {}
+  end
   local ok, tree = pcall(function()
     if x.full then
       return parser.parse(x.text)[1]
@@ -204,9 +210,11 @@ local function casts_in(x, lname)
     seen[node] = true
     for at, name in pairs(NAMES) do
       local tok = node[at]
-      if tok and type(node[name]) == "string" and lower(node[name]) == lname then
+      local typename = tok and type(node[name]) == "string" and lower(node[name])
+      local far = typename == lower(sc) .. "." .. lname
+      if typename and (far or typename == lname and x.near) then
         local place = { pos = tok.pos - offset, stop = tok.stop - offset, quoted = tok.quoted }
-        place.tok = tok
+        place.tok, place.at = tok, far and node[name]:sub(1, #sc) or nil
         found[#found + 1] = place
       end
     end
@@ -228,7 +236,7 @@ local function cast_users(d, sc, rows)
   local out = {}
   for _, x in ipairs(texts(d, sc)) do
     for _, row in ipairs(rows) do
-      local toks, tree = casts_in(x, lower(tostring(row[D.name])))
+      local toks, tree = casts_in(x, row[D.schema], lower(tostring(row[D.name])))
       if #toks > 0 then
         out[#out + 1] = { x = x, toks = toks, row = row, tree = tree }
       end
@@ -372,6 +380,43 @@ function M.check(session, dom, v)
   end
 end
 
+---What names a domain, in any database: texts, then the columns and domains of it, which a
+---CHECK of theirs may name too. Each { unit, row, schema, label, drop }, for callers.drop.
+---@param session table
+---@param x table { d, sc, row }
+---@return table[]
+function M.uses(session, x)
+  local callers, dbs = require("flatql.callers"), session.dbs
+  local d, out, seen = x.d, {}, {}
+  local dom = d.catalog:domain(x.sc, tostring(x.row[D.name]))
+  callers.each_object(session, tostring(x.row[D.name]), function(o, tree)
+    local home, found = o.schema ~= "temp" and o.schema or nil, false
+    callers.each_node(tree, function(node)
+      for at, name in pairs(NAMES) do
+        if not found and node[at] and type(node[name]) == "string" then
+          found = M.of_cast(session, node[name], node.home or home) == dom
+        end
+      end
+    end)
+    if found and not seen[o.row] then
+      seen[o.row], out[#out + 1] = true, o
+    end
+  end)
+  local function add(row, label, drop)
+    local schema = dbs:name_of(d, row[1])
+    out[#out + 1] = { unit = d, row = row, schema = schema, label = label, drop = drop }
+  end
+  for _, c in ipairs(column_users(d, x.row)) do
+    local drop = { kind = "alter_table", action = "drop_column", table = c[2], column = c[4] }
+    add(c, "column " .. c[4] .. " of table " .. c[2], drop)
+  end
+  for _, r in ipairs(domain_users(d, x.row)) do
+    local drop = { kind = "drop_domain", names = { { name = r[D.name] } } }
+    add(r, "type " .. r[D.name], drop)
+  end
+  return out
+end
+
 ---The domain CAST(x AS name) converts to, or nil: of the database of a DEFAULT being
 ---computed (planner.default_value), or the object's with the CAST (home), then TEMP's; in a
 ---statement's own CAST TEMP's, then the current database's.
@@ -391,16 +436,36 @@ function M.of_cast(session, typename, home)
     end
   end
   local dbs = session.dbs
-  for _, sch in ipairs(home and { home, "temp" } or { "temp", dbs.current }) do
+  local function of(sch, name)
     local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
-    if ok and d.catalog then
-      local dom = d.catalog:domain(sc, typename)
-      if dom then
-        return dom
-      end
+    return ok and d.catalog and d.catalog:domain(sc, name) or nil
+  end
+  for _, sch in ipairs(home and { home, "temp" } or { "temp", dbs.current }) do
+    local dom = of(sch, typename)
+    if dom then
+      return dom
     end
   end
-  return nil
+  local at, name = catalog.type_parts(typename)
+  return at and of(dbs:database(at) or at, name) or nil
+end
+
+---A type's name with a database's names a domain there, or it is an error: other types have
+---none.
+---@param session table
+---@param typename string?
+---@param schema string? the database of the column declared with it: only its unit's
+function M.known(session, typename, schema)
+  if type(typename) ~= "string" or not catalog.type_parts(typename) then
+    return
+  elseif not M.of_cast(session, typename) then
+    E.raise("ERROR", 'type "%s" does not exist', typename)
+  elseif schema then
+    local d, sc = session.dbs:unit_of(schema)
+    if d.catalog and not d.catalog:domain(sc, typename) then
+      E.raise("ERROR", 'type "%s" is of another database', typename)
+    end
+  end
 end
 
 -- A DEFAULT's text, as a column's is kept: in parentheses unless a value; nil for NULL
@@ -503,6 +568,7 @@ function M.create(session, s)
   if taken(session, schema, d, sc, s.name) then
     E.raise("ERROR", 'type "%s" already exists', s.name)
   end
+  M.known(session, s.type, schema)
   if require("flatql.sequence").SERIALS[lower(s.type)] then
     E.raise("ERROR", 'type "%s" does not exist', s.type) -- PostgreSQL's serial is no type
   end
@@ -550,7 +616,7 @@ end
 local function stores(session, x, rows, read)
   local by, out = {}, {}
   for _, row in ipairs(rows) do
-    for _, c in ipairs(column_users(x.d, x.sc, row)) do
+    for _, c in ipairs(column_users(x.d, row)) do
       local schema = table_schema(session, x, c)
       local key = schema .. "\0" .. lower(c[2])
       local t = by[key]
@@ -722,10 +788,15 @@ local function rename(session, x, new)
   end
   local old = lower(tostring(row[D.name]))
   local columns, domains = {}, {}
-  for _, c in ipairs(column_users(d, sc, row)) do
+  -- Its new name as a type's was written: with its database's, or not.
+  local function renamed(typename)
+    local at = lower(typename) ~= old and catalog.type_parts(typename)
+    return at and at .. "." .. new or new
+  end
+  for _, c in ipairs(column_users(d, row)) do
     columns[c] = true
   end
-  for _, r in ipairs(domain_users(d, sc, row)) do
+  for _, r in ipairs(domain_users(d, row)) do
     domains[r] = true
   end
   -- The texts that name it, as { [row] = { [col] = text } }.
@@ -733,7 +804,9 @@ local function rename(session, x, new)
   for _, u in ipairs(cast_users(d, sc, { row })) do
     local text, places = u.x.text, {}
     for k, tok in ipairs(u.toks) do
-      local name = tok.quoted and ('"' .. new:gsub('"', '""') .. '"') or catalog.quote_name(new)
+      local quoted = tok.quoted and not tok.at
+      local name = quoted and ('"' .. new:gsub('"', '""') .. '"') or catalog.quote_name(new)
+      name = tok.at and catalog.quote_name(tok.at) .. "." .. name or name
       text = text:sub(1, tok.pos - 1) .. name .. text:sub(tok.stop + 1)
       places[k] = { tok.tok, name }
     end
@@ -763,11 +836,11 @@ local function rename(session, x, new)
       copy()[col] = text
     end
     if t == "columns" and columns[r] then
-      copy()[5] = new
+      copy()[5] = renamed(r[5])
     elseif t == "domains" and r == row then
       copy()[D.name] = new
     elseif t == "domains" and domains[r] then
-      copy()[D.type] = new
+      copy()[D.type] = renamed(r[D.type])
     elseif
       t == "domain_constraints"
       and r[K.schema] == sc
@@ -883,7 +956,7 @@ local function drop_one(session, x, cascade)
     if row ~= x.row then
       deps[#deps + 1] = { label = "type " .. tostring(row[D.name]) }
     end
-    for _, c in ipairs(column_users(d, sc, row)) do
+    for _, c in ipairs(column_users(d, row)) do
       deps[#deps + 1] = { label = "column " .. c[4] .. " of table " .. c[2], column = c }
     end
   end

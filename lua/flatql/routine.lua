@@ -405,6 +405,11 @@ function M.create(session, s, schema)
     E.raise("ERROR", "%s is a built-in function", s.name)
   end
   check_body(s)
+  local known = require("flatql.domain").known
+  for _, p in ipairs(s.params) do
+    known(session, p.type)
+  end
+  known(session, s.returns)
   local row = {
     sc,
     s.name,

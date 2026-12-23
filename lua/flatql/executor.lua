@@ -2746,6 +2746,7 @@ local function run_create_table(session, s, param)
   end
   -- Collations exist, DEFAULTs are constant.
   for _, c in ipairs(s.columns) do
+    require("flatql.domain").known(session, c.type, schema)
     if c.collate then
       session.realm:collation(c.collate)
     end

@@ -2269,6 +2269,11 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   table TEMP's (`CREATE DOMAIN temp.d`), then main's. A statement's `CAST` takes TEMP's,
   then the current database's; one in a view, a routine or a trigger, and the types of a
   routine's parameters and result, those of the object's database, whichever is current.
+  Another database's is named with it, wherever a type is: `CAST(5 AS shop.posint)`,
+  `CREATE TABLE t (n shop.posint)` (not an attached file's in main's tables: `type
+  "o.posint" is of another database`). No other type has a database: `type "shop.integer"
+  does not exist`. `DROP SCHEMA` is refused while another schema's object names one of its
+  domains; `CASCADE` drops that object.
 - `ALTER DOMAIN ... ADD` a constraint checks the rows of every column of the domain and of
   the domains over it (`column "qty" of table "stock" contains values that violate the
   new constraint`), unless `NOT VALID`: `VALIDATE CONSTRAINT` checks them later. `SET NOT

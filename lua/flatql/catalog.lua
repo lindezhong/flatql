@@ -403,8 +403,17 @@ local function domain_in(self, schema, lname)
   return nil
 end
 
----The row of flatql.domains a declared type names for an object of schema (domain.lua):
----a domain of its database, of TEMP's then main's for TEMP's; nil for another type.
+---A type's name with its database's, "db.name", in two; nil without one.
+---@param typename string
+---@return string? schema
+---@return string? name
+function M.type_parts(typename)
+  return typename:match("^([^.(]+)%.([^.]+)$")
+end
+
+---The row of flatql.domains a declared type names for an object of schema (domain.lua): a
+---domain of its database, of TEMP's then main's for TEMP's, or of the database it names; nil
+---for another type.
 ---@param schema string
 ---@param typename any
 ---@return table?
@@ -413,8 +422,10 @@ function Catalog:domain_row(schema, typename)
     return nil
   end
   local lname = lower(typename)
+  local at, name = M.type_parts(lname)
   return domain_in(self, schema, lname)
     or (schema == "temp" and domain_in(self, "main", lname))
+    or (at and domain_in(self, at, name))
     or nil
 end
 

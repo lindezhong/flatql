@@ -1066,3 +1066,325 @@ drop view rd9
 onlyif flatql
 statement ok
 drop domain je
+
+# A domain's name with its database's, "db.name"
+onlyif flatql
+statement ok
+create database qa
+
+onlyif flatql
+statement ok
+create domain qa.qpos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create function qf (n qa.qpos) returns integer return n
+
+onlyif flatql
+query
+select qf(3)
+----
+3
+
+onlyif flatql
+statement error
+select qf(-3)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+create function qr (n integer) returns qa.qpos return n
+
+onlyif flatql
+statement error
+select qr(-3)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+create function qt (n integer) returns table (x qa.qpos) return table (select n)
+
+onlyif flatql
+statement error
+select * from qt(-3)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+query
+select cast(4 as qa.qpos), cast(5 as "qa"."qpos")
+----
+4,5
+
+onlyif flatql
+statement error
+select cast(-4 as qa.qpos)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement error
+select json_value('{"a": -1}', '$.a' returning qa.qpos error on error)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+create table qx (a qa.qpos, b integer)
+
+onlyif flatql
+statement ok
+insert into qx values (1, 2)
+
+onlyif flatql
+statement error
+insert into qx values (-1, 2)
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+alter table qx add column c qa.qpos
+
+onlyif flatql
+statement ok
+alter table qx alter column b type qa.qpos
+
+onlyif flatql
+statement error
+update qx set b = 0
+----
+value for domain qpos violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+create domain qover as qa.qpos check (value < 10)
+
+onlyif flatql
+statement error
+select cast(-1 as qover)
+----
+value for domain qover violates check constraint "qpos_check"
+
+onlyif flatql
+statement ok
+create view qv as select cast(a as qa.qpos) as v, cast(b as "qa".qpos) as w from qx
+
+onlyif flatql
+statement error
+drop domain qa.qpos
+----
+cannot drop type qpos because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain qa.qpos rename to "q Pos"
+
+onlyif flatql
+query
+select params, returns, sql from flatql.routines where name in ('qf', 'qr', 'qt')
+----
+'[{"name": "n", "type": "qa.q Pos"}]','integer','CREATE FUNCTION qf (n qa."q Pos") returns integer return n'
+'[{"name": "n", "type": "integer"}]','qa.q Pos','CREATE FUNCTION qr (n integer) returns qa."q Pos" return n'
+'[{"name": "n", "type": "integer"}]','table (x qa."q Pos")','CREATE FUNCTION qt (n integer) returns table (x qa."q Pos") return table (select n)'
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'qx' order by cid
+----
+'qa.q Pos'
+'qa.q Pos'
+'qa.q Pos'
+
+onlyif flatql
+query
+select type from flatql.domains where name = 'qover'
+----
+'qa.q Pos'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'qv'
+----
+'CREATE VIEW qv AS select cast(a as qa."q Pos") as v, cast(b as qa."q Pos") as w from qx'
+
+onlyif flatql
+statement error
+select qf(-3)
+----
+value for domain q Pos violates check constraint "qpos_check"
+
+onlyif flatql
+statement error
+select cast(-1 as qover)
+----
+value for domain qover violates check constraint "qpos_check"
+
+onlyif flatql
+statement error
+insert into qx values (-1, 2, 3)
+----
+value for domain q Pos violates check constraint "qpos_check"
+
+onlyif flatql
+query
+select * from qv
+----
+1,2
+
+onlyif flatql
+statement ok
+alter domain qa."q Pos" rename to qpos
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'qx' order by cid
+----
+'qa.qpos'
+'qa.qpos'
+'qa.qpos'
+
+# A name that is none's is an error: other types have no database
+onlyif flatql
+statement error
+create table qy (a qa.nosuch)
+----
+type "qa.nosuch" does not exist
+
+onlyif flatql
+statement error
+create table qy (a nosuch.qpos)
+----
+type "nosuch.qpos" does not exist
+
+onlyif flatql
+statement error
+select cast(1 as qa.integer)
+----
+type "qa.integer" does not exist
+
+onlyif flatql
+statement error
+create function qg (n qa.nosuch) returns integer return n
+----
+type "qa.nosuch" does not exist
+
+onlyif flatql
+statement error
+alter table qx add column d qa.nosuch
+----
+type "qa.nosuch" does not exist
+
+onlyif flatql
+statement error
+create domain qz as qa.nosuch
+----
+type "qa.nosuch" does not exist
+
+onlyif flatql
+statement ok
+drop view qv
+
+onlyif flatql
+statement ok
+drop function qf
+
+onlyif flatql
+statement ok
+drop function qr
+
+onlyif flatql
+statement ok
+drop function qt
+
+onlyif flatql
+statement error
+drop domain qa.qpos
+----
+cannot drop type qpos because other objects depend on it
+
+onlyif flatql
+statement error
+drop domain qa.qpos cascade
+----
+cannot drop column "c": no other columns exist
+
+onlyif flatql
+query
+select * from qx
+----
+1,2,NULL
+
+onlyif flatql
+statement ok
+create database qb
+
+onlyif flatql
+statement ok
+create table qb.t (a qa.qpos, b integer default (cast(1 as qa.qpos)), c integer)
+
+onlyif flatql
+statement ok
+create function qb.f (n qa.qpos) returns integer return n
+
+onlyif flatql
+statement ok
+create domain qb.over as qa.qpos
+
+onlyif flatql
+statement ok
+create view qb.v as select cast(1 as over) as x
+
+onlyif flatql
+statement error
+drop schema qa
+----
+cannot drop schema qa because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table qx
+
+onlyif flatql
+statement error
+drop schema qa cascade
+----
+cannot drop type over because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view qb.v
+
+onlyif flatql
+statement ok
+drop schema qa cascade
+
+onlyif flatql
+query
+select schema, name from flatql.domains where schema in ('qa', 'qb')
+----
+
+onlyif flatql
+query
+select name, type from flatql.columns where schema = 'qb'
+----
+'b','integer'
+'c','integer'
+
+onlyif flatql
+query
+select count(*) from flatql.routines where schema = 'qb'
+----
+0
+
+onlyif flatql
+statement error
+drop schema qb
+----
+cannot drop schema qb because other objects depend on it
+
+onlyif flatql
+statement ok
+drop schema qb cascade

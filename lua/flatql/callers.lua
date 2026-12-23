@@ -78,6 +78,8 @@ local function each_node(tree, fn)
   walk(tree)
 end
 
+M.each_node = each_node
+
 -- The parsed text of an object (texts), planned when a call in it may be of several routines
 -- (so that called knows which); whether that failed. Nil when it does not parse.
 local function parsed(session, x, schema)
@@ -203,6 +205,8 @@ local function each_object(session, name, fn)
   end
 end
 
+M.each_object = each_object
+
 ---What calls a routine, but for those being dropped (session.dropping, a set of rows): each
 ---{ unit, schema (the session's name), row, label, drop } for M.drop. A call that may be of
 ---several, in a text that does not plan, is of each.
@@ -301,7 +305,8 @@ function M.drop(session, first, run)
   end
 end
 
----DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines.
+---DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines, and name
+---of its domains.
 ---Refused, or with cascade dropped.
 ---@param session table
 ---@param schema string
@@ -314,7 +319,7 @@ function M.drop_schema(session, schema, cascade, run)
   end
   local outer = session.dropping
   session.dropping = setmetatable({}, { __index = outer })
-  -- The first object of another database that calls one of its routines.
+  -- The first object of another database that calls one of its routines or names a domain.
   local function first()
     for _, row in ipairs(d.catalog.rows.routines) do
       if row[1] == sc then
@@ -322,6 +327,14 @@ function M.drop_schema(session, schema, cascade, run)
           if x.schema ~= schema then
             return x
           end
+        end
+      end
+    end
+    for _, row in ipairs(d.catalog.rows.domains) do
+      local of = { d = d, sc = sc, row = row }
+      for _, x in ipairs(row[1] == sc and require("flatql.domain").uses(session, of) or {}) do
+        if x.schema ~= schema then
+          return x
         end
       end
     end

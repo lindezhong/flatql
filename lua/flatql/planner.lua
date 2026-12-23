@@ -2528,6 +2528,9 @@ function compile(e, cx)
     if e.format then
       return cast_format(e, x, cx)
     end
+    if cx.session and cx.session.dbs then
+      require("flatql.domain").known(cx.session, name)
+    end
     local xt = xtype.resolve(cx.realm, name)
     if xt then
       -- CAST(x AS semver): to its storage type, then the type's input (design 16.10).
