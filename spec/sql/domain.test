@@ -623,3 +623,203 @@ create temp table tt2 (a code)
 onlyif flatql
 statement ok
 insert into tt2 values (null)
+
+# A domain an object names is one of its database's, whichever is current
+onlyif flatql
+statement ok
+create database a
+
+onlyif flatql
+statement ok
+create domain a.pos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create view a.v as select cast(5 as pos) as x
+
+onlyif flatql
+query
+select * from a.v
+----
+5
+
+onlyif flatql
+statement ok
+create view a.bad as select cast(-5 as pos) as x
+
+onlyif flatql
+statement error
+select * from a.bad
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create function a.f (n pos) returns integer return n + 1
+
+onlyif flatql
+query
+select a.f(3)
+----
+4
+
+onlyif flatql
+statement error
+select a.f(-3)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create function a.g (n integer) returns pos return n
+
+onlyif flatql
+statement error
+select a.g(-3)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create function a.inner_cast (n integer) returns integer return cast(n as pos)
+
+onlyif flatql
+statement error
+select a.inner_cast(-3)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create function a.rows_of (n integer) returns table (x pos) return table (select n)
+
+onlyif flatql
+statement error
+select * from a.rows_of(-3)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create procedure a.p (n pos) begin atomic select n; end
+
+onlyif flatql
+statement error
+call a.p(-1)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create procedure a.q (n integer, out m pos) begin atomic select n; end
+
+onlyif flatql
+query
+call a.q(2, null)
+----
+2
+
+onlyif flatql
+statement error
+call a.q(-2, null)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create table a.t (x integer, y pos)
+
+onlyif flatql
+statement ok
+create trigger a.tr after insert on a.t for each row begin select cast(new.x as pos); end
+
+onlyif flatql
+statement error
+insert into a.t values (-1, 1)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into a.t values (1, 1)
+
+onlyif flatql
+statement ok
+create table a.c (x integer check (cast(x as pos) < 10), y integer default (cast(3 as pos)), z integer generated always as (cast(x as pos)) stored)
+
+onlyif flatql
+statement error
+insert into a.c (x) values (0)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into a.c (x) values (4)
+
+onlyif flatql
+query
+select * from a.c
+----
+4,3,4
+
+onlyif flatql
+statement ok
+create domain a.small as integer check (cast(value as pos) < 100)
+
+onlyif flatql
+query
+select * from a.t where y = 1
+----
+1,1
+
+onlyif flatql
+statement error
+insert into a.t (x, y) select 5, a.g(0)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create table a.s (x small)
+
+onlyif flatql
+statement error
+insert into a.s values (-4)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into a.s values (4)
+
+onlyif flatql
+statement ok
+create view a.j as select json_value('{"a": -1}', '$.a' returning pos error on error) as x, jt.b from json_table('[1]', '$[*]' columns (b pos path '$')) as jt
+
+onlyif flatql
+statement error
+select * from a.j
+----
+value for domain pos violates check constraint "pos_check"
+
+# one of the name in the current database is another
+onlyif flatql
+statement ok
+create domain pos as integer check (value < 0)
+
+onlyif flatql
+query
+select a.f(3), cast(-1 as pos)
+----
+4,-1
+
+onlyif flatql
+statement error
+select a.f(-3)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+drop domain pos

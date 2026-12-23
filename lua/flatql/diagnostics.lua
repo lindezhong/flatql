@@ -231,7 +231,7 @@ local function assigned(session, p, v)
   end)
   local function cast(assign)
     local e = { kind = "cast", expr = { kind = "literal", value = v }, type = p.type }
-    e.assign = assign
+    e.assign, e.home = assign, p.home
     return planner.compile(e, cx).f(nil)
   end
   if type(v) ~= "string" then

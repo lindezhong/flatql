@@ -1851,7 +1851,7 @@ local function call(e, cx)
       E.raise("ERROR", "non-deterministic use of %s() in %s", lower(e.name), where)
     end
   end
-  local conv = d.build and returning(e.opts.returning, cx)
+  local conv = d.build and returning(e.opts.returning, cx, e.home)
   local lazy = d.lazy
   local x = {
     f = conv and d.build(fs, e.opts, conv) or lazy and function(row)
@@ -1934,13 +1934,16 @@ end
 -- name, its affinity (decl, which a value is converted to without loss first) and what makes
 -- such a value one of the type (finish: a domain's constraints, a data type's input, a
 -- precision or length).
-function returning(name, cx)
+function returning(name, cx, home)
   if not name then
     return {}
   end
-  local dom = cx.session and cx.session.dbs and require("flatql.domain").of_cast(cx.session, name)
+  home = home or cx.home
+  local dom = cx.session
+    and cx.session.dbs
+    and require("flatql.domain").of_cast(cx.session, name, home)
   if dom then
-    local base = returning(dom.base, cx)
+    local base = returning(dom.base, cx, home)
     local check, session = require("flatql.domain").check, cx.session
     return {
       name = name,
@@ -2500,7 +2503,7 @@ function compile(e, cx)
   elseif k == "cast" then
     local dom = cx.session
       and cx.session.dbs
-      and require("flatql.domain").of_cast(cx.session, e.type)
+      and require("flatql.domain").of_cast(cx.session, e.type, e.home or cx.home)
     if dom then
       -- CAST(x AS d): to its base type, then its constraints checked (domains.c domain_in;
       -- not folded: they may change).
@@ -3323,6 +3326,7 @@ function M.checks(session, def, checks, schema)
     else
       local cx = table_context(session, def)
       cx.check = "a CHECK constraint"
+      cx.home = cx.home or c.schema ~= "temp" and c.schema or nil -- (a domain's)
       f = compile(e, cx).f
     end
     if f and c.enforced ~= false then -- (NOT ENFORCED: only its text is checked)
@@ -4370,8 +4374,8 @@ local function fix_schema(node, db, seen, ctes)
   local kind = node.kind
   if kind == "insert" or kind == "update" or kind == "delete" or kind == "merge" then
     node.schema = node.schema or db -- a trigger's statement's table
-  elseif node.kind == "call" then
-    node.home = node.home or db -- a routine of its database's (routine.lua find)
+  elseif kind == "call" or kind == "cast" then
+    node.home = node.home or db -- a routine or a domain of its database's (routine.lua find)
   end
   seen = seen or {}
   if seen[node] then
@@ -4858,7 +4862,7 @@ end
 local function typed_def(f, list, cx)
   local columns, by_name, convs = {}, {}, {}
   for i, c in ipairs(list) do
-    local conv = returning(c.type, cx)
+    local conv = returning(c.type, cx, f.home)
     convs[i] = conv
     columns[i] = {
       name = c.name,

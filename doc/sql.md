@@ -2266,8 +2266,9 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   one of flatql's types (`integer`, `text`, `date`...: a type is not qualified), not a type
   a column there already declares (the column would become one of the domain):
   `type "posint" already exists`. A table takes the domains of its database; a TEMP
-  table TEMP's (`CREATE DOMAIN temp.d`), then main's. `CAST` takes TEMP's, then the
-  current database's.
+  table TEMP's (`CREATE DOMAIN temp.d`), then main's. A statement's `CAST` takes TEMP's,
+  then the current database's; one in a view, a routine or a trigger, and the types of a
+  routine's parameters and result, those of the object's database, whichever is current.
 - `ALTER DOMAIN ... ADD` a constraint checks the rows of every column of the domain and of
   the domains over it (`column "qty" of table "stock" contains values that violate the
   new constraint`), unless `NOT VALID`: `VALIDATE CONSTRAINT` checks them later. `SET NOT

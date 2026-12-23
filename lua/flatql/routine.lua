@@ -36,6 +36,7 @@ local function definition(row, schema)
       local fix_schema = require("flatql.planner").fix_schema
       fix_schema(p.s.body, schema)
       for _, x in ipairs(p.s.params) do
+        x.home = schema
         if x.default then
           fix_schema(x.default, schema)
         end
@@ -612,12 +613,9 @@ local function cache(session)
 end
 
 -- Whether a type is JSON, or a domain of it.
-local function is_json(session, typename)
-  local dom = require("flatql.domain").of_cast(session, typename)
-  while dom do
-    typename = dom.base
-    dom = require("flatql.domain").of_cast(session, typename)
-  end
+local function is_json(session, typename, home)
+  local dom = require("flatql.domain").of_cast(session, typename, home)
+  typename = dom and dom.base or typename
   return T.affinity(typename) == "JSON"
 end
 
@@ -641,7 +639,7 @@ function M.scope(session, name, params, read)
     ref = function(k)
       local p = params[k]
       return {
-        json = p and p.type and is_json(session, p.type) or nil, -- (planner accessor)
+        json = p and p.type and is_json(session, p.type, p.home) or nil, -- (planner accessor)
         type = p and p.type or nil,
         f = function()
           return read(k)
@@ -649,6 +647,12 @@ function M.scope(session, name, params, read)
       }
     end,
   }
+end
+
+-- A value converted to a type a routine names (a parameter's, its result's): a domain is one
+-- of the routine's database (home; nil: temp's).
+local function converted(home, e, typename)
+  return { kind = "cast", expr = e, type = typename, assign = true, home = home }
 end
 
 -- The last query of a function that returns a table: its rows, each value converted to its
@@ -674,7 +678,7 @@ local function table_body(session, entry, st, root)
   local casts = {}
   for i, c in ipairs(list) do
     local value = { kind = "routine_param", n = 1 }
-    casts[i] = planner.compile({ kind = "cast", expr = value, type = c.type, assign = true }, cx).f
+    casts[i] = planner.compile(converted(entry.home, value, c.type), cx).f
   end
   return function()
     local out = {}
@@ -716,7 +720,7 @@ function entry_of(session, r)
     deterministic = row[6] == true,
     returns = s.returns,
     procedure = row[3] == "procedure",
-    home = r.schema,
+    home = r.schema ~= "temp" and r.schema or nil,
   }
   entries[row] = entry
   entry.scope = M.scope(session, row[2], s.params, function(k)
@@ -751,7 +755,7 @@ function entry_of(session, r)
         e = { kind = "subquery", select = st, line = st.line, col = st.col }
       end
       if k == #s.body then
-        e = { kind = "cast", expr = e, type = s.returns, assign = true }
+        e = converted(entry.home, e, s.returns)
       end
       steps[k] = planner.compile(e, root).f
     end
@@ -826,12 +830,12 @@ local function arguments(entry, e, cx, compile)
   local fs = {}
   for k, p in ipairs(entry.params) do
     if args[k] then
-      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type, assign = true }, cx).f
+      fs[k] = compile(converted(p.home, args[k], p.type), cx).f
     else
       local dcx = require("flatql.planner").context(cx.session, nil, function()
         return NULL
       end)
-      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type, assign = true }, dcx).f
+      fs[k] = compile(converted(p.home, p.default, p.type), dcx).f
     end
   end
   return fs
@@ -931,7 +935,7 @@ function M.call(e, cx, r, compile)
   local fs = arguments(entry, e, cx, compile)
   -- What the result is (affinity, collation, data type): a NULL cast to its type.
   local shape =
-    compile({ kind = "cast", expr = { kind = "literal", value = NULL }, type = entry.returns }, cx)
+    compile(converted(entry.home, { kind = "literal", value = NULL }, entry.returns), cx)
   return {
     f = invoker(session, entry, fs, NULL),
     aff = shape.aff,
@@ -979,8 +983,7 @@ local function output_row(session, s, params, res, vals)
       local n = #names + 1
       names[n] = p.name or ("column" .. n)
       local value = { kind = "literal", value = first[n] }
-      row[n] =
-        planner.compile({ kind = "cast", expr = value, type = p.type, assign = true }, cx).f(nil)
+      row[n] = planner.compile(converted(p.home, value, p.type), cx).f(nil)
     end
   end
   return { changes = 0, names = names, rows = { row } }
@@ -1100,7 +1103,7 @@ function M.run(session, s, param, exec)
     local cx = planner.context(session, nil, args[k] and param or function()
       return NULL
     end)
-    local e = { kind = "cast", expr = args[k] or p.default, type = p.type, assign = true }
+    local e = converted(p.home, args[k] or p.default, p.type)
     local f = planner.compile(e, cx).f
     if p.mode == "out" then
       vals[k] = NULL -- its argument only holds its place: not computed (PostgreSQL's)

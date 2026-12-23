@@ -361,11 +361,13 @@ function M.check(session, dom, v)
 end
 
 ---The domain CAST(x AS name) converts to, or nil: of the database of a DEFAULT being
----computed (planner.default_value), else TEMP's, then the current database's.
+---computed (planner.default_value), or the object's with the CAST (home), then TEMP's; in a
+---statement's own CAST TEMP's, then the current database's.
 ---@param session table
 ---@param typename any
+---@param home string? the session's name of a database
 ---@return table?
-function M.of_cast(session, typename)
+function M.of_cast(session, typename, home)
   if type(typename) ~= "string" or typename:find("[%s(]") then
     return nil
   end
@@ -377,7 +379,7 @@ function M.of_cast(session, typename)
     end
   end
   local dbs = session.dbs
-  for _, sch in ipairs({ "temp", dbs.current }) do
+  for _, sch in ipairs(home and { home, "temp" } or { "temp", dbs.current }) do
     local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
     if ok and d.catalog then
       local dom = d.catalog:domain(sc, typename)

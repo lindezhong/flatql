@@ -403,6 +403,7 @@ local function plan_routine(session, x, s, done)
   if x.db then
     planner.fix_schema(s.body, x.db)
     for _, p in ipairs(s.params) do
+      p.home = x.db
       if p.default then
         planner.fix_schema(p.default, x.db)
       end
