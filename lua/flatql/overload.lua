@@ -487,6 +487,8 @@ local function of_call(e, cx)
       types[k] = type_of(args[k], cx)
     end
     return common(types, n)
+  elseif name == "array_agg" then
+    return first and first .. " ARRAY"
   elseif name == "sum" or name == "avg" then
     if first and NUMBER[first] then
       return first == "DECFLOAT" and first
@@ -556,7 +558,8 @@ function type_of(e, cx)
     return of_call(e, cx)
   elseif k == "subquery" then
     local cols = COLUMNS[e]
-    return cols and cols[1] and of_column(session, cols[1]) or nil
+    local t = cols and cols[1] and of_column(session, cols[1]) or nil
+    return t and e.array and t .. " ARRAY" or t
   end
   return nil
 end
@@ -637,7 +640,7 @@ function M.max_cardinality(e, cx)
     local x = require("flatql.planner").compile(e, cx)
     local _, max = T.array_type(x.distinct and x.distinct.base or x.type)
     return max or not x.type and x.meta and column_cardinality(x.meta) or nil
-  elseif k == "subquery" then
+  elseif k == "subquery" and not e.array then
     local cols = COLUMNS[e]
     return cols and cols[1] and column_cardinality(cols[1]) or nil
   end

@@ -75,6 +75,7 @@ SQLite lacks) over text files.
 | sequences: `CREATE` / `ALTER` / `DROP SEQUENCE`, `nextval`, `currval`, `setval`, `lastval` (PostgreSQL's: outside transactions) | 0.12.0 |
 | domains: `CREATE` / `ALTER` / `DROP DOMAIN`, `NOT NULL` and `CHECK (VALUE ...)` checked on writes and `CAST` | 0.12.0 |
 | `DECFLOAT(16)`, `DECFLOAT(34)`: decimal floating point | 0.13.0 |
+| arrays: `INTEGER ARRAY[10]` columns (JSON arrays in the file), `ARRAY[1, 2]`, `x[1]`, `SET x[1] = 5`, `ARRAY(SELECT ...)`, `ARRAY_AGG`, `UNNEST ... WITH ORDINALITY` | 0.13.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |

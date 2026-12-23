@@ -545,6 +545,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `every(X)`, `bool_and(X)` | TRUE when each non-NULL X is true; NULL with none |
 | `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
 | `any_value(X)` | one of the non-NULL values (the first); NULL with none |
+| `array_agg(X)` | an [array](sql.md#arrays) of the values, NULLs too, in the order of its `ORDER BY`; NULL with no rows |
 
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that

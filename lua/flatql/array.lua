@@ -44,6 +44,19 @@ end
 
 -- Text ---------------------------------------------------------------------------------
 
+---The name of the type of the first value of a list that is not NULL, or nil.
+---@param items any[]
+---@param n integer
+---@return string?
+function M.type_of(items, n)
+  for i = 1, n do
+    if items[i] ~= NULL then
+      return require("flatql.overload").value_type(items[i])
+    end
+  end
+  return nil
+end
+
 ---The text of an array: a JSON array, a blob in it in base64 as in a file.
 ---@param v table
 ---@return string

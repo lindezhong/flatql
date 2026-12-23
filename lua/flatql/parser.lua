@@ -1002,6 +1002,15 @@ function M.parse(sql, file)
         i = i + 2
         return { kind = "array", list = list, line = t.line, col = t.col }
       end
+    elseif is_word("ARRAY") and not t.quoted and is_op("(", 1) and paren_query(1) then
+      -- ARRAY(SELECT ...) (the standard's S095)
+      i = i + 1
+      local e = primary()
+      if e.kind ~= "subquery" then
+        syntax(t)
+      end
+      e.array, e.line, e.col = true, t.line, t.col
+      return e
     end
     if is_word("NEXT") and is_word("VALUE", 1) and is_kw("FOR", 2) then
       -- NEXT VALUE FOR [db.]s (the standard's T176): nextval('[db.]s').
@@ -7205,7 +7214,7 @@ function dump_expr(e)
     end
     return ("(%sin %s %s)"):format(e.negated and "not-" or "", dump_expr(e.expr), rhs)
   elseif k == "subquery" then
-    return M.dump_inline(e.select)
+    return (e.array and "array" or "") .. M.dump_inline(e.select)
   elseif k == "exists" then
     return "("
       .. (e.unique and "unique " or "exists ")

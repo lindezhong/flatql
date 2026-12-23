@@ -1122,6 +1122,11 @@ local function array(e, cx)
   return fold(r, r.f)
 end
 
+-- What ARRAY_AGG (d.collects) of values of the type of makes its arrays with.
+local function array_collected(ctx, of)
+  ctx.of, ctx.convert = of, of and element_cast(of)
+end
+
 -- a || b of arrays (9075-2 6.36).
 local function array_concat(l, r, t)
   local lf, rf = l.f, r.f
@@ -1226,7 +1231,7 @@ end
 -- A row value: (a, b, ...), or a subquery of more than one column (expr.c
 -- sqlite3ExprIsVector).
 local function is_row(e, cx)
-  return e.kind == "vector" or e.kind == "subquery" and #sub_plan(e, cx).names > 1
+  return e.kind == "vector" or e.kind == "subquery" and not e.array and #sub_plan(e, cx).names > 1
 end
 M.is_row = is_row
 
@@ -1716,11 +1721,15 @@ local function window_call(e, cx, lname, n)
   end
   local fns = W.fns
   local k = #fns + 1
+  local ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
+  if ctx and d.collects then
+    array_collected(ctx, overload.type_of(e.args[1], cx))
+  end
   fns[k] = {
     window = w,
     name = builtin and lname,
     d = d,
-    ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts },
+    ctx = ctx,
     args = args,
     filter = filter,
     ignore_nulls = e.ignore_nulls,
@@ -2112,6 +2121,10 @@ local function call(e, cx)
     if lower(e.name) == "min" or lower(e.name) == "max" then
       array_order(cx, args[1] or {})
     end
+    local ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
+    if d.collects then
+      array_collected(ctx, overload.type_of(e.args[1], cx))
+    end
     slots[k] = {
       d = d,
       ast = e.args[1],
@@ -2121,7 +2134,7 @@ local function call(e, cx)
       distinct = e.distinct,
       filter = filter,
       keyfns = coll and { coll.key } or nil,
-      ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts },
+      ctx = ctx,
       buf = {},
     }
     local at = cx.agg.base + k
@@ -2576,6 +2589,27 @@ end
 
 -- Subqueries -------------------------------------------------------------------------
 
+-- ARRAY(SELECT x ...) (the standard's S095, 9075-2 6.38): the rows of a query of one column, in
+-- its order; an empty array without any.
+local function array_query(e, cx, plan)
+  local arrays = require("flatql.array")
+  local of = overload.element_type(overload.type_of(e, cx))
+  local convert = of and element_cast(of)
+  local get = for_row(cx, rows_of(cx, plan))
+  return {
+    f = function(row)
+      local rows = get(row)
+      local items, n = {}, #rows
+      for i = 1, n do
+        local v = rows[i][1]
+        items[i] = convert and convert(v) or v
+      end
+      return arrays.new(items, n, of or arrays.type_of(items, n))
+    end,
+    aff = "array",
+  }
+end
+
 -- (SELECT ...): its first row's value, NULL without rows; the affinity of its column
 -- (expr.c sqlite3ExprAffinity, TK_SELECT), no collation.
 function subquery(e, cx)
@@ -2584,6 +2618,9 @@ function subquery(e, cx)
     E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
   end
   overload.note_columns(e, plan.last)
+  if e.array then
+    return array_query(e, cx, plan)
+  end
   local get = for_row(cx, rows_of(cx, plan, 1))
   return {
     f = function(row)
@@ -5409,6 +5446,79 @@ local function tvf_def(d, f)
   return { name = f.name, columns = columns, by_name = by_name, tvf = d, ordinality = f.ordinality }
 end
 
+-- UNNEST(a, b, ...) (the standard's S091, S301; 9075-2 7.6): a column for each array, the
+-- shorter ones filled with NULLs, with WITH ORDINALITY the elements' numbers after them; NULL is
+-- an array of none. The columns' names are PostgreSQL's: the alias of a single one, else
+-- "unnest".
+local function unnest_def(f, cx)
+  if f.schema or not f.args or lower(f.name) ~= "unnest" then
+    return nil
+  end
+  local columns, by_name = {}, {}
+  local saved = cx.used
+  cx.used = {}
+  for i, a in ipairs(f.args) do
+    local x = compile(a, cx)
+    local t = overload.type_of(a, cx)
+    local of = overload.element_type(t)
+    if not of and x.aff ~= "array" then
+      if t then
+        E.raise("ERROR", "function unnest(%s) does not exist", overload.name(t))
+      end
+      E.raise("ERROR", "could not determine the type of argument %d of unnest: CAST it", i)
+    end
+    columns[i] = {
+      name = #f.args == 1 and f.alias or "unnest",
+      type = of,
+      affinity = of and T.affinity(of) or "ANY",
+    }
+  end
+  cx.used = saved
+  if not columns[1] then
+    E.raise("ERROR", "function unnest() does not exist")
+  end
+  if f.ordinality then
+    columns[#columns + 1] = { name = "ordinality", affinity = "INTEGER", type = "INTEGER" }
+  end
+  for i, c in ipairs(columns) do
+    by_name[lower(c.name)] = by_name[lower(c.name)] or i
+  end
+  local n, ordinality = #f.args, f.ordinality
+  local d = { name = f.name, columns = {}, params = {}, convs = {} }
+  function d.unnest(fs)
+    return function(row)
+      local arrays, count = {}, 0
+      for i = 1, n do
+        local v = fs[i](row)
+        if v ~= NULL then
+          if not T.is_array(v) then
+            E.raise("ERROR", "function unnest(%s) does not exist", T.type_name(v))
+          end
+          arrays[i], count = v, math.max(count, v.n)
+        end
+      end
+      local rows = {}
+      for k = 1, count do
+        local r = {}
+        for i = 1, n do
+          local v = arrays[i]
+          if v and k <= v.n then
+            r[i] = v[k]
+          else
+            r[i] = NULL
+          end
+        end
+        if ordinality then
+          r[n + 1] = k
+        end
+        rows[k] = r
+      end
+      return rows
+    end
+  end
+  return { name = f.name, columns = columns, by_name = by_name, tvf = d }
+end
+
 -- The ANDed terms of an expression.
 local function and_terms(e, out)
   if e.kind == "binary" and e.op == "AND" then
@@ -5525,7 +5635,8 @@ local function table_functions(cx, subs, where)
       end
       local deps = cx.used
       cx.used, cx.scopes = saved, scopes
-      local all = d.open and d.open(fs)
+      local all = d.unnest and d.unnest(fs)
+        or d.open and d.open(fs)
         or require("flatql.sqljson").json_table(sc.from.json_table, fs, d.convs)
       local open_gate = d.open and gate(cx, terms)
       if open_gate then
@@ -5955,7 +6066,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         def = renamed(def, f.columns, f.alias)
       end
     elseif f.args or table_function(session, f) then
-      def, store = routine_def(f, cx), { idx = {}, rows = {} }
+      def, store = unnest_def(f, cx) or routine_def(f, cx), { idx = {}, rows = {} }
       if not def then
         def = tvf_def(table_function(session, f), f)
         M.positional(f)

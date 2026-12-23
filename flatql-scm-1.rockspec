@@ -26,6 +26,7 @@ build = {
     ["flatql"] = "lua/flatql/init.lua",
     ["flatql.aggregates.any"] = "lua/flatql/aggregates/any.lua",
     ["flatql.aggregates.any_value"] = "lua/flatql/aggregates/any_value.lua",
+    ["flatql.aggregates.array_agg"] = "lua/flatql/aggregates/array_agg.lua",
     ["flatql.aggregates.avg"] = "lua/flatql/aggregates/avg.lua",
     ["flatql.aggregates.bool_and"] = "lua/flatql/aggregates/bool_and.lua",
     ["flatql.aggregates.bool_or"] = "lua/flatql/aggregates/bool_or.lua",

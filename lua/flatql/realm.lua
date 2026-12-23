@@ -168,6 +168,7 @@ M.BUILTIN = {
   aggregates = {
     "any",
     "any_value",
+    "array_agg",
     "avg",
     "bool_and",
     "bool_or",

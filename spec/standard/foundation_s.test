@@ -574,12 +574,15 @@ statement ok
 create table t (x ref (person) array[2])
 
 feature S095
-# no arrays
-xfail flatql
 query
 select cardinality(array(select v from (values (1), (2)) as t (v)))
 ----
 2
+
+query
+select array(select v from (values (3), (1), (2)) as t (v) order by v desc) = array[3, 2, 1], cardinality(array(select v from (values (1)) as t (v) where v > 1))
+----
+TRUE,0
 
 feature S096
 statement ok
@@ -665,12 +668,21 @@ update t set x[1] = 1, x[2] = 2
 42601
 
 feature S098
-# no arrays
-xfail flatql
 query
 select cardinality(array_agg(v)), (array_agg(v order by v desc))[1] from (values (1), (2)) as t (v)
 ----
 2,2
+
+query
+select array_agg(v order by v desc nulls last) is not distinct from array[2, 1, 1, null], array_agg(distinct v order by v nulls last) is not distinct from array[1, 2, null], array_agg(v) filter (where v > 5) from (values (1), (null), (2), (1)) as t (v)
+----
+TRUE,TRUE,NULL
+
+query
+select v, array_agg(v) over (order by v) = array[1, 2] from (values (2), (1)) as t (v) order by v
+----
+1,FALSE
+2,TRUE
 
 feature S099
 query
@@ -1104,14 +1116,36 @@ insert into t values (1, 2)
 23505
 
 feature S301
-# no arrays
-xfail flatql
 query
 select a, b, n from unnest(array[1, 2, 3], array['x', 'y']) with ordinality as t (a, b, n) order by n
 ----
 1,'x',1
 2,'y',2
 3,NULL,3
+
+query
+select x, n from unnest(array[7, null]) with ordinality as t (x, n) order by n
+----
+7,1
+NULL,2
+
+query
+select count(*) from unnest(cast(null as integer array)) as t (x)
+----
+0
+
+statement ok
+create table s (id integer, a integer array)
+
+statement ok
+insert into s values (1, array[5, 6]), (2, array[7]), (3, null)
+
+query
+select id, x from s, unnest(a) as u (x) order by id, x
+----
+1,5
+1,6
+2,7
 
 feature S401
 # PostgreSQL has no distinct types: by hand; flatql: no arrays or distinct types

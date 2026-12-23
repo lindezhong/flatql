@@ -20,7 +20,7 @@ for name in
   rtrim btrim lpad rpad overlay normalize translate
   like_regex occurrences_regex position_regex substring_regex translate_regex
   coalesce nullif
-  cardinality array_max_cardinality trim_array
+  cardinality array_max_cardinality trim_array array_agg
   current_date current_time current_timestamp localtime localtimestamp extract
   count sum avg min max every any some stddev_pop stddev_samp var_pop var_samp covar_pop
   covar_samp corr regr_slope regr_intercept regr_count regr_r2 regr_avgx regr_avgy

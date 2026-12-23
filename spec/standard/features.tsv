@@ -375,10 +375,10 @@ S091	Basic array support	yes
 S092	Arrays of user-defined types	no	no structured types
 S093	Arrays of distinct types	no	no arrays
 S094	Arrays of reference types	no	no reference types
-S095	Array constructors by query	no	no arrays
+S095	Array constructors by query	yes	
 S096	Optional array bounds	yes	
 S097	Array element assignment	yes	
-S098	ARRAY_AGG	no	no arrays
+S098	ARRAY_AGG	yes	
 S099	Array expressions	yes	
 S111	ONLY in query expressions	no	no ONLY
 S151	Type predicate	no	no type predicate
@@ -402,7 +402,7 @@ S274	Multisets of reference types	no	no multisets
 S275	Advanced multiset support	no	no multisets
 S281	Nested collection types	no	no collection types
 S291	Unique constraint on entire row	yes	
-S301	Enhanced UNNEST	no	no arrays
+S301	Enhanced UNNEST	yes	
 S401	Distinct types based on array types	no	no arrays or multisets
 S402	Distinct types based on multiset types	no	no arrays or multisets
 S403	ARRAY_MAX_CARDINALITY	yes	

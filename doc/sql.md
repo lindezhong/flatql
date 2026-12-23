@@ -411,6 +411,8 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
   it makes: `FROM generate_series(1) WHERE value < 10` ends.
 - `x IN f(args)` is `x IN (SELECT * FROM f(args))`. A function's name is not a table's
   (`'t' is not a function`); a table of that name is found first.
+- `UNNEST(array, ...) [WITH ORDINALITY]` gives a row for each element of an
+  [array](#arrays).
 - A database may have table functions of its own: `CREATE FUNCTION ... RETURNS TABLE`
   ([Functions](#functions)).
 - `pragma_<name>(arg, schema)` is the `PRAGMA` of that name that gives rows, as in SQLite:
@@ -1674,10 +1676,15 @@ INSERT INTO plan VALUES (1, ARRAY['Bonn', 'Koblenz'], ARRAY[0, 62.5]), (2, NULL,
 UPDATE plan SET stops[2] = 'Mainz', km[3] = 91 WHERE day = 1;
 SELECT stops, km, km[3] FROM plan WHERE day = 1;
 -- ["Bonn","Mainz"] | [0.0,62.5,91.0] | 91.0
+SELECT day, stop, n FROM plan, UNNEST(stops) WITH ORDINALITY AS s (stop, n) ORDER BY n DESC;
+-- 1 | Mainz | 2
+-- 1 | Bonn  | 1
+SELECT ARRAY(SELECT day FROM plan ORDER BY day DESC), ARRAY_AGG(day ORDER BY day) FROM plan;
+-- [2,1] | [1,2]
 ```
 
-The standard's arrays (`S090`, `S091`, `S096`, `S097`, `S099`, `S403`, `S404`): elements
-of one type, numbered from 1.
+The standard's arrays (`S090`, `S091`, `S095` to `S099`, `S301`, `S403`, `S404`): elements of one
+type, numbered from 1.
 
 - **The type** is `T ARRAY` or `T ARRAY[n]`, of `n` elements at most; PostgreSQL's `T[]` and
   `T[n]` are the same. T may be an array type too, and such arrays need not be of one length, as
@@ -1688,6 +1695,14 @@ of one type, numbered from 1.
 - **`x[i]`** is the i-th element, of any expression that gives an array; NULL when the array or
   `i` is. An `i` below 1 or beyond the last element is an error, as in the standard (`2202E`;
   PostgreSQL gives NULL).
+- **`ARRAY(SELECT ...)`** has the rows of a query of one column, in its `ORDER BY`'s order; without
+  rows it is empty. **`ARRAY_AGG(x [ORDER BY ...])`** collects a group's values, NULLs too, with
+  `DISTINCT`, `FILTER` and `OVER` like any aggregate; without rows it is NULL.
+- **`UNNEST(a [, b, ...]) [WITH ORDINALITY] [AS t (x, ...)]`** in `FROM` has a row for each element:
+  a column for each array, NULLs where one is shorter, then the element's number. A NULL array has
+  no elements. The arrays may be of the tables before it: `FROM t, UNNEST(t.a) AS u (x)`. Without
+  names, the column of a single array is called as the alias, else `unnest`, as in PostgreSQL; an
+  array of arrays gives its arrays (PostgreSQL the elements in them). It is not for the select list.
 - **`CARDINALITY(x)`** counts the elements, NULLs too; **`ARRAY_MAX_CARDINALITY(x)`** is the most
   the declared type allows (134217727 without `[n]`, PostgreSQL's limit); **`TRIM_ARRAY(x, n)`**
   leaves out the last `n` (`2202E` when there are not so many).

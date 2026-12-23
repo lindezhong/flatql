@@ -1,0 +1,436 @@
+# ARRAY(SELECT ...): the rows of a query of one column (the standard's S095).
+onlyif flatql
+statement ok
+create table t (g integer, v integer, s varchar(5), a integer array)
+
+onlyif flatql
+statement ok
+insert into t values (1, 3, 'c', array[3, 1]), (1, 1, 'a', array[null, 5]), (2, null, 'b', null), (2, 2, null, array[])
+
+onlyif flatql
+query
+select array(select v from t order by v desc nulls last), array(select s from t order by g, v nulls first), array(select v from t where v > 9)
+----
+[3,2,1,null],["a","c","b",null],[]
+
+onlyif flatql
+query
+select array(select v from t order by v nulls first fetch first 2 rows only)[2], cardinality(array(values (1), (2), (null))) from (values (1)) as x (y)
+----
+1,3
+
+onlyif flatql
+query
+select g, array(select b.v from t as b where b.g = a.g order by b.v) from (select distinct g from t) as a order by g
+----
+1,[1,3]
+2,[null,2]
+
+onlyif flatql
+query
+select array(select array[v] from t where g = 1 order by v), array(select a from t where g = 1 order by v)[1][2]
+----
+[[1],[3]],[null,5]
+
+onlyif flatql
+query
+select array((select 1) union (select 2.5) order by 1), array((select 7)), typeof(array(select 1))
+----
+[1,2.5],[7],'array'
+
+onlyif flatql
+statement error
+select array(select v, s from t)
+----
+sub-select returns 2 columns - expected 1
+
+onlyif flatql
+query
+select v from t where v = any (select v from t) and array[v] = array(select 2)
+----
+2
+
+onlyif flatql
+query
+select array(select 1) = array[1], array(select 1) || array(select 2), array(select null)
+----
+1,[1,2],[null]
+
+onlyif flatql
+statement error
+select array(select v from t)[9]
+----
+array element error: no element 9 in an array of 4
+
+onlyif flatql
+statement ok
+insert into t (g, a) values (3, array(select v from t where v is not null order by v))
+
+onlyif flatql
+query
+select a, array_max_cardinality(array(select v from t)) from t where g = 3
+----
+[1,2,3],134217727
+
+onlyif flatql
+statement ok
+delete from t where g = 3
+
+# ARRAY_AGG (S098): NULLs too, NULL without rows.
+onlyif flatql
+query
+select array_agg(v order by v), array_agg(s order by s desc), array_agg(v) filter (where v > 9), array_agg(distinct g order by g) from t
+----
+[null,1,2,3],["c","b","a",null],NULL,[1,2]
+
+onlyif flatql
+query
+select g, array_agg(v order by v desc), array_agg(s order by v)[1], cardinality(array_agg(v)) from t group by g order by g
+----
+1,[3,1],'a',2
+2,[2,null],'b',2
+
+onlyif flatql
+query
+select array_agg(v) from t where v > 9
+----
+NULL
+
+onlyif flatql
+query
+select array_agg(a order by v) from t where a is not null
+----
+[[null,5],[],[3,1]]
+
+onlyif flatql
+query
+select v, array_agg(v) over (order by v), array_agg(v) over (order by v rows between 1 preceding and current row), array_agg(s) over (partition by g order by v) from t where v is not null order by v
+----
+1,[1],[1],["a"]
+2,[1,2],[1,2],[null]
+3,[1,2,3],[2,3],["a","c"]
+
+onlyif flatql
+query
+select array_agg(x) from (values (1), (2.5), (null)) as y (x)
+----
+[1,2.5,null]
+
+onlyif flatql
+query
+select array_agg(x) || array[9], typeof(array_agg(x)) from (values (1)) as y (x)
+----
+[1,9],'array'
+
+onlyif flatql
+statement error
+select array_agg(*) from t
+----
+wrong number of arguments to function array_agg()
+
+onlyif flatql
+statement error
+select array_agg(v, s) from t
+----
+wrong number of arguments to function array_agg()
+
+onlyif flatql
+query
+select g from t group by g having array_agg(v order by v) = array[1, 3]
+----
+1
+
+onlyif flatql
+query
+select array_agg(v order by v)[2] from t
+----
+1
+
+onlyif flatql
+statement ok
+create table agg as select g, array_agg(s order by s) as l from t group by g
+
+onlyif flatql
+statement ok
+insert into agg (g, l) values (9, array['toolongtext'])
+
+onlyif flatql
+query
+select * from agg order by g
+----
+1,["a","c"]
+2,[null,"b"]
+9,["toolongtext"]
+
+# UNNEST (S091, S301): a row for each element, the shorter arrays filled with NULLs.
+onlyif flatql
+query
+select * from unnest(array[3, null, 1])
+----
+3
+NULL
+1
+
+onlyif flatql
+query
+select x from unnest(array['b', 'a']) as u (x) order by x
+----
+'a'
+'b'
+
+onlyif flatql
+query
+select * from unnest(array[3, 4]) with ordinality as u (x, n)
+----
+3,1
+4,2
+
+onlyif flatql
+query
+select * from unnest(array[1, 2, 3], array['a']) with ordinality as u (x, y, n)
+----
+1,'a',1
+2,NULL,2
+3,NULL,3
+
+onlyif flatql
+query
+select u from unnest(array[7, 8]) as u
+----
+7
+8
+
+onlyif flatql
+query
+select unnest from unnest(array[7])
+----
+7
+
+onlyif flatql
+statement error
+select * from unnest(cast(null as integer array)), unnest(array[1])
+----
+ambiguous column name: unnest.unnest
+
+onlyif flatql
+query
+select * from unnest(cast(null as integer array), array[1, 2]) as u (x, y)
+----
+NULL,1
+NULL,2
+
+onlyif flatql
+query
+select * from unnest(cast(array[] as integer array)) as u (x)
+----
+
+onlyif flatql
+query
+select x + 1, typeof(y) from unnest(array[1], array[true]) as u (x, y)
+----
+2,'boolean'
+
+onlyif flatql
+query
+select x, x[1] from unnest(array[array[1, 2], array[3]]) as u (x)
+----
+[1,2],1
+[3],3
+
+# Its arguments see the tables before it.
+onlyif flatql
+query
+select t.v, u.x, u.n from t, unnest(t.a) with ordinality as u (x, n) order by t.v, u.n
+----
+1,NULL,1
+1,5,2
+3,3,1
+3,1,2
+
+onlyif flatql
+query
+select t.v, u.x from t left join unnest(t.a) as u (x) on true order by t.v, u.x
+----
+NULL,NULL
+1,NULL
+1,5
+2,NULL
+3,1
+3,3
+
+onlyif flatql
+query
+select t.v, u.x from t cross join lateral unnest(t.a) as u (x) where u.x = 5
+----
+1,5
+
+onlyif flatql
+query
+select t.v, u.x from t join unnest(t.a) as u (x) on u.x = t.v order by 1
+----
+3,3
+
+onlyif flatql
+query
+select u.x, count(*) from t, unnest(a) as u (x) group by u.x order by u.x
+----
+NULL,1
+1,1
+3,1
+5,1
+
+onlyif flatql
+query
+select x from unnest(array(select v from t order by v)) as u (x) where x > 1 order by x
+----
+2
+3
+
+onlyif flatql
+query
+select g from t where exists (select 1 from unnest(t.a) as u (x) where u.x = 1)
+----
+1
+
+onlyif flatql
+query
+select 5 in (select x from unnest(array[4, 5]) as u (x)), (select max(x) from unnest(array[4, 5]) as u (x))
+----
+1,5
+
+onlyif flatql
+query
+select array(select x from unnest(t.a) as u (x) order by x nulls first), array_agg(v) over () from t where v = 1
+----
+[null,5],[1]
+
+onlyif flatql
+statement error
+select * from unnest(a), t
+----
+no such column: a
+
+onlyif flatql
+statement error
+select * from unnest(1)
+----
+function unnest(integer) does not exist
+
+onlyif flatql
+statement error
+select * from unnest(null)
+----
+could not determine the type of argument 1 of unnest: CAST it
+
+onlyif flatql
+statement error
+select * from unnest()
+----
+function unnest() does not exist
+
+onlyif flatql
+statement error
+select * from unnest(array[1]) as u (x, y)
+----
+table "u" has 1 columns available but 2 columns specified
+
+onlyif flatql
+statement error
+select unnest(array[1])
+----
+no such function: unnest
+
+onlyif flatql
+statement ok
+create view v as select g, x from t, unnest(t.a) as u (x)
+
+onlyif flatql
+query
+select * from v order by g, x
+----
+1,NULL
+1,1
+1,3
+1,5
+
+onlyif flatql
+statement ok
+create table made as select x, y from unnest(array[1.50], array[date '2024-01-31']) as u (x, y)
+
+onlyif flatql
+query
+select x, y, typeof(x), typeof(y) from made
+----
+1.50,2024-01-31,'decimal','date'
+
+onlyif flatql
+statement error
+insert into made (x) values ('q')
+----
+cannot store TEXT value in DECIMAL column made.x
+
+onlyif flatql
+query
+with recursive r (n, a) as (values (1, array[1]) union all select n + 1, a || array[n + 1] from r where n < 3) select * from r
+----
+1,[1]
+2,[1,2]
+3,[1,2,3]
+
+onlyif flatql
+statement ok
+alter table t rename column a to aa
+
+onlyif flatql
+query
+select sql from (select view_definition as sql from information_schema.views where table_name = 'v')
+----
+'select g, x from t, unnest(t.aa) as u (x)'
+
+onlyif flatql
+query
+select * from v where x = 5
+----
+1,5
+
+onlyif flatql
+query
+select * from unnest(array[1], array[2])
+----
+1,2
+
+onlyif flatql
+query
+select * from unnest(array[1, 2]) as a (x) join unnest(array[2, 3]) as b (x) using (x)
+----
+2
+
+onlyif flatql
+query
+select * from unnest(array[1, 2]) as a (x) full join unnest(array[2, 3]) as b (y) on a.x = b.y order by x nulls last
+----
+1,NULL
+2,2
+NULL,3
+
+onlyif flatql
+query
+select * from (values (array[1, 2])) as t (a), unnest(a) as u (x), unnest(array[x, 10]) as w (y) order by x, y
+----
+[1,2],1,1
+[1,2],1,10
+[1,2],2,2
+[1,2],2,10
+
+onlyif flatql
+query
+select * from table (unnest(array[1, 2])) as u (x)
+----
+1
+2
+
+onlyif flatql
+query
+select x from unnest(array[1, 2, 3]) as u (x) order by x desc limit 1
+----
+3
