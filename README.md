@@ -79,7 +79,7 @@ SQLite lacks) over text files.
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |
 | materialized views: `CREATE MATERIALIZED VIEW ... [WITH [NO] DATA]`, `REFRESH` (in the transaction), indexes on them; their rows a data file of the database | 0.12.0 |
-| dates and times: `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as PostgreSQL's types (exact, no time zone database), `SET TIME ZONE` with an offset, literals, `CAST`, operators, `EXTRACT`, `date_trunc`, `age`, `make_*`, `justify_*`, `AT TIME ZONE` (offsets); files hold their ISO text | 0.12.0 |
+| dates and times: `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as PostgreSQL's types (exact, no time zone database), `SET TIME ZONE` with an offset, literals, `CAST`, operators, `EXTRACT`, `date_trunc`, `age`, `make_*`, `justify_*`, `AT TIME ZONE` (offsets); files hold their ISO text | 0.12.0 |
 | identity columns (`GENERATED ALWAYS` / `BY DEFAULT AS IDENTITY`, `OVERRIDING`, `ALTER COLUMN ... IDENTITY`), `SERIAL`, `TRUNCATE ... RESTART IDENTITY` of them | 0.12.0 |
 | `ALTER COLUMN SET / DROP DEFAULT`, `ALTER COLUMN TYPE ... USING` | 0.12.0 |
 

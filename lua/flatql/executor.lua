@@ -2476,6 +2476,7 @@ local AS_TYPE = {
   json = "JSON",
   date = "DATE",
   time = "TIME",
+  timetz = "TIMETZ",
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",
@@ -5340,7 +5341,7 @@ local function show(res)
   for i, row in ipairs(type(res) == "table" and res.rows or {}) do
     local copy
     for j = 1, #row do
-      if T.zoned(row[j]) then
+      if T.zone_kind(row[j]) == "point" then
         if not copy then
           copy = {}
           for k = 1, #row do

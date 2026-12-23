@@ -60,8 +60,8 @@ M.JSON_MT = {
 -- executor.lua M.run sets it, 0 outside a statement).
 M.east = 0
 
--- DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (datetime.lua): { k = kind, s = text, ... }. A
--- TIMESTAMPTZ's s is made when asked for, in the session's zone.
+-- DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL (datetime.lua): { k = kind, s = text, ...
+-- }. A TIMESTAMPTZ's s is made when asked for, in the session's zone.
 M.DATETIME_MT = {
   __index = function(v, k)
     if k == "s" then
@@ -105,35 +105,72 @@ function M.in_utc(fn, ...)
   return a, b
 end
 
----Whether a value is a point in time (true: a TIMESTAMPTZ) or a local date or time (false: a
----DATE, a TIMESTAMP): beside each other they compare in the session's zone. Nil: neither.
-function M.zoned(v)
-  if getmetatable(v) == DT_MT and v.d and v.k ~= "interval" then
-    return v.k == "timestamptz"
-  end
-  return nil
+-- The kinds with a time zone and those without, by whether values of the two are equal when their
+-- keys are (as a date's and a timestamp's are): a DATE's or a TIMESTAMP's beside a TIMESTAMPTZ's
+-- are when the session is in UTC, a TIME's beside a TIMETZ's never.
+local ZONES = {
+  timestamptz = "point",
+  timestamp = "local",
+  date = "local",
+  timetz = "timetz",
+  time = "time",
+}
+local OTHER = { point = "local", ["local"] = "point", timetz = "time", time = "timetz" }
+
+---What a date/time value is beside one with or without a time zone (OTHER), or nil.
+---@param v any
+---@return string?
+function M.zone_kind(v)
+  return getmetatable(v) == DT_MT and ZONES[v.k] or nil
 end
 
----Whether a value is a date, time, timestamp, timestamptz or interval.
+---The zone_kind of a column's affinity.
+function M.zone_kind_of(decl)
+  return ZONES[decl:lower()]
+end
+
+---Whether a value may equal one of another key among values of these kinds (a set of
+---zone_kind's): compared in the session's zone (M.alike).
+---@param v any
+---@param set table<string, boolean>
+---@return boolean
+function M.meets_other(v, set)
+  local kind = M.zone_kind(v)
+  local other = OTHER[kind]
+  return other ~= nil and set[other] == true and (M.east ~= 0 or other == "time" or kind == "time")
+end
+
+---Two date/time values as they compare: of one with a time zone and one without, a TIMESTAMPTZ is
+---read as its local time in the session's zone, a TIME as a TIMETZ of it; others as they are.
+function M.alike(a, b)
+  local za, zb = M.zone_kind(a), M.zone_kind(b)
+  if za == zb or not za or OTHER[za] ~= zb then
+    return a, b
+  elseif za == "time" then
+    return dt().cast(a, "timetz"), b
+  elseif zb == "time" then
+    return a, dt().cast(b, "timetz")
+  elseif M.east == 0 then
+    return a, b
+  elseif za == "point" then
+    return dt().cast(a, "timestamp"), b
+  end
+  return a, dt().cast(b, "timestamp")
+end
+
+---Whether a value is a date, time, timetz, timestamp, timestamptz or interval.
 function M.is_datetime(v)
   return getmetatable(v) == DT_MT
 end
 
 ---Two values to compare: text beside a date/time value is read as its type, whatever the
 ---value comes from (a column, a function, an operator). Text that is none stays text, which
----equals no date/time value. A TIMESTAMPTZ beside a DATE or a TIMESTAMP is read as its local time
----in the session's zone.
+---equals no date/time value. Two date/time values: M.alike.
 function M.beside(a, b)
-  if M.east ~= 0 then
-    local za, zb = M.zoned(a), M.zoned(b)
-    if za and zb == false then
-      return dt().cast(a, "timestamp"), b
-    elseif zb and za == false then
-      return a, dt().cast(b, "timestamp")
-    end
-  end
   local ta, tb = type(a), type(b)
-  if ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
+  if ta == "table" and tb == "table" then
+    return M.alike(a, b)
+  elseif ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
     local ok, v = pcall(dt().parse, a.k, b)
     return a, ok and v or b
   elseif ta == "string" and tb == "table" and getmetatable(b) == DT_MT then
@@ -214,8 +251,8 @@ function M.parse_json(s)
 end
 
 ---The SQL type of a value: "null", "integer", "decimal", "real", "text", "blob", "boolean", "json",
----"date", "time", "timestamp", "timestamptz" or "interval" (the result of typeof(); design
----13.10, 13.11).
+---"date", "time", "timetz", "timestamp", "timestamptz" or "interval" (the result of typeof();
+---design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -255,6 +292,7 @@ local PG_NAMES = {
   json = "json",
   date = "date",
   time = "time without time zone",
+  timetz = "time with time zone",
   timestamp = "timestamp without time zone",
   timestamptz = "timestamp with time zone",
   interval = "interval",
@@ -1157,6 +1195,8 @@ local DATETIME_TYPES = {
   DATE = "DATE",
   TIME = "TIME",
   ["TIME WITHOUT TIME ZONE"] = "TIME",
+  TIMETZ = "TIMETZ",
+  ["TIME WITH TIME ZONE"] = "TIMETZ",
   TIMESTAMP = "TIMESTAMP",
   ["TIMESTAMP WITHOUT TIME ZONE"] = "TIMESTAMP",
   TIMESTAMPTZ = "TIMESTAMPTZ",
@@ -1201,6 +1241,7 @@ end
 local KINDS = {
   DATE = "date",
   TIME = "time",
+  TIMETZ = "timetz",
   TIMESTAMP = "timestamp",
   TIMESTAMPTZ = "timestamptz",
   INTERVAL = "interval",
@@ -1218,7 +1259,7 @@ local BINARY = {
 }
 
 ---The flatql type of a declared type name (design 7.7): BOOLEAN / BOOL, JSON, ANY and
----PostgreSQL's date/time types (DATE, TIME, TIMESTAMP [WITH TIME ZONE], TIMESTAMPTZ,
+---PostgreSQL's date/time types (DATE, TIME and TIMESTAMP [WITH TIME ZONE], TIMETZ, TIMESTAMPTZ,
 ---INTERVAL) by name, then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER;
 ---CHAR, CLOB, TEXT -> TEXT; BLOB, and the standard's BINARY and VARBINARY -> BLOB; REAL,
 ---FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact; any other
@@ -1273,7 +1314,7 @@ end
 ---design 7.7 and 13.10 for BOOLEAN): the converted value, or nil when it cannot be.
 ---NULL converts to NULL (NOT NULL is checked elsewhere).
 ---A date/time type takes text it reads as one, a value of it, a date as a timestamp, a
----timestamp with or without a zone as the other (datetime.coerce).
+---time or a timestamp with or without a zone as the other (datetime.coerce).
 ---@param v flatql.Value
 ---@param decl string an affinity (T.affinity)
 ---@return flatql.Value?

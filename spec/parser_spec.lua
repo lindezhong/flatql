@@ -367,10 +367,6 @@ describe("parser", function()
     assert.are.equal('SYNTAX 1:13 near "DOMAIN": syntax error', err("CREATE TEMP DOMAIN d int"))
     assert.are.equal('SYNTAX 1:29 near "DAY": syntax error', err("SELECT INTERVAL '1' HOUR TO DAY"))
     assert.are.equal(
-      "UNSUPPORTED 1:8 time with time zone is not supported",
-      err("SELECT TIME WITH TIME ZONE '08:00'")
-    )
-    assert.are.equal(
       'SYNTAX 1:28 near "MONTH": syntax error',
       err("SELECT INTERVAL '1' DAY TO MONTH")
     )

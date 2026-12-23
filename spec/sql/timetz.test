@@ -1,0 +1,392 @@
+# TIME WITH TIME ZONE (F411; PostgreSQL's timetz, date.c): a time of day and its own offset.
+# Expected results are PostgreSQL's, run there, but for flatql's own: FORMAT, a difference in the
+# fields of an interval, what a column refuses.
+onlyif flatql
+statement ok
+set time zone interval '+02:00' hour to minute
+
+onlyif flatql
+query
+select timetz '10:00', time with time zone '10:00:00.1234567-03:30:15', timetz '24:00:00+05', timetz 'allballs', timetz '2020-01-01 10:00+05', timetz '10:00 UTC'
+----
+10:00:00+02,10:00:00.123457-03:30:15,24:00:00+05,00:00:00+00,10:00:00+05,10:00:00+00
+
+onlyif flatql
+query
+select typeof(timetz '10:00'), typeof(time '10:00')
+----
+'timetz','time'
+
+onlyif flatql
+query
+select time(0) with time zone '23:59:59.6+05', cast(timetz '10:00:00.55-05:30' as time(1) with time zone)
+----
+24:00:00+05,10:00:00.6-05:30
+
+onlyif flatql
+statement error
+select timetz 'epoch'
+----
+invalid input syntax for type time with time zone: "epoch"
+
+onlyif flatql
+statement error
+select timetz '10:00+16'
+----
+time zone displacement out of range: "10:00+16"
+
+onlyif flatql
+statement error
+select timetz '25:00+05'
+----
+date/time field value out of range: "25:00+05"
+
+onlyif flatql
+statement error
+select timetz '10:00 Europe/Paris'
+----
+time zone "Europe/Paris" not recognized
+
+onlyif flatql
+statement error
+select timetz '2020-01-01'
+----
+invalid input syntax for type time with time zone: "2020-01-01"
+
+# Compared in UTC; of two that are the same time there, the one farther west is the greater. A
+# TIME is one in the session's zone.
+onlyif flatql
+query
+select timetz '10:00+05' = timetz '05:00+00', timetz '10:00+05' < timetz '05:00+00', timetz '10:00+05' < timetz '06:00+00'
+----
+0,1,1
+
+onlyif flatql
+query
+select time '10:00' = timetz '10:00+02', time '10:00' < timetz '10:00+01', timetz '10:00+05' > time '10:00', timetz '10:00+02' = '10:00'
+----
+1,1,0,1
+
+onlyif flatql
+query
+select timetz '10:00+05' in ('10:00+05', '11:00+05'), timetz '10:00+02' in (select time '10:00'), time '10:00' in (select timetz '10:00+00')
+----
+1,1,0
+
+# Casts.
+onlyif flatql
+query
+select cast(timetz '10:00-05:30' as time), cast(time '10:00' as timetz), cast(timestamptz '2020-01-01 10:00+05' as timetz), cast(timestamptz 'infinity' as timetz), cast(timetz '10:00:00.55-05' as text)
+----
+10:00:00,10:00:00+02,07:00:00+02,NULL,'10:00:00.55-05'
+
+onlyif flatql
+statement error
+select cast(timetz '10:00-05:30' as interval)
+----
+cannot cast type time with time zone to interval
+
+onlyif flatql
+statement error
+select cast(timetz '10:00-05:30' as timestamptz)
+----
+cannot cast type time with time zone to timestamp with time zone
+
+onlyif flatql
+statement error
+select cast(timestamp '2020-01-01 10:00' as timetz)
+----
+cannot cast type timestamp without time zone to time with time zone
+
+onlyif flatql
+statement error
+select cast(10 as timetz)
+----
+cannot cast type integer to time with time zone
+
+# Arithmetic keeps the offset.
+onlyif flatql
+query
+select timetz '10:00+05' + interval '1 day 15 hours', interval '15 hours' + timetz '10:00+05', timetz '10:00+05' - interval '11 hours', timetz '10:00+05' - '1 hour', timetz '10:00+05' + time '10:00', timetz '10:00+02' - time '09:00'
+----
+01:00:00+05,01:00:00+05,23:00:00+05,09:00:00+05,20:00:00+05,01:00:00+02
+
+onlyif flatql
+query
+select date '2020-01-01' + timetz '10:00+05', timetz '01:00+05' + date '2020-01-01'
+----
+2020-01-01 07:00:00+02,2019-12-31 22:00:00+02
+
+onlyif flatql
+statement error
+select timetz '10:00+02' - timetz '09:00+02'
+----
+operator does not exist: time with time zone - time with time zone
+
+onlyif flatql
+statement error
+select timetz '10:00+05' + 1
+----
+operator does not exist: time with time zone + integer
+
+onlyif flatql
+statement error
+select timestamp '2020-01-01 10:00' + timetz '10:00+05'
+----
+operator does not exist: timestamp without time zone + time with time zone
+
+onlyif flatql
+statement error
+select - timetz '10:00+05'
+----
+operator does not exist: - time with time zone
+
+onlyif flatql
+statement error
+select sum(timetz '10:00+05')
+----
+function sum(time with time zone) does not exist
+
+# 9075-2 6.33: (a - b) and an interval's fields, in UTC.
+onlyif flatql
+query
+select (timetz '10:00+02' - timetz '09:00+03') hour to minute
+----
+02:00:00
+
+onlyif flatql
+query
+select extract(hour from timetz '10:00:01.5-05:30'), extract(second from timetz '10:00:01.5-05:30'), extract(timezone from timetz '10:00-05:30'), extract(timezone_hour from timetz '10:00-05:30'), extract(timezone_minute from timetz '10:00-05:30'), extract(epoch from timetz '02:00+05'), extract(epoch from timetz '02:00:00.5+05')
+----
+10,1.5,-19800,-5,-30,-10800,-10799.5
+
+onlyif flatql
+statement error
+select extract(day from timetz '10:00-05:30')
+----
+unit "day" not supported for type time with time zone
+
+onlyif flatql
+statement error
+select extract(timezone from time '10:00')
+----
+unit "timezone" not supported for type time without time zone
+
+onlyif flatql
+query
+select date_part('timezone_hour', timetz '10:00-05:30')
+----
+-5.0
+
+onlyif flatql
+statement error
+select date_trunc('hour', timetz '10:00-05:30')
+----
+function date_trunc(unknown, time with time zone) does not exist
+
+onlyif flatql
+query
+select timetz '10:00+05' at time zone 'UTC', timetz '10:00+05' at time zone '+08', timetz '01:00+05' at time zone interval '-05:30', timetz '24:00+05' at time zone interval '+05:00', timetz '10:00+05' at local
+----
+05:00:00+00,21:00:00-08,14:30:00-05:30,00:00:00+05,07:00:00+02
+
+onlyif flatql
+query
+select time '10:00' at time zone 'UTC', time '10:00' at local
+----
+08:00:00+00,10:00:00+02
+
+onlyif flatql
+query
+select (timetz '10:00+05', timetz '11:00+05') overlaps (timetz '05:30+00', timetz '07:00+00')
+----
+1
+
+onlyif flatql
+query
+select json_array(timetz '10:00:00.55-05', timetz '10:00+05:30'), json_query('["10:00:00+05:30"]', '$[0].time_tz()')
+----
+'["10:00:00.55-05","10:00:00+05:30"]','"10:00:00+05:30"'
+
+onlyif flatql
+query
+select json_exists('{"a":"10:00:00+05:30"}', '$ ? (@.a.time_tz() == $x)' passing timetz '10:00+05:30' as x)
+----
+1
+
+onlyif flatql
+query
+select cast('10:05 -03:30' as timetz format 'HH24:MI TZH:TZM'), cast('10:05' as timetz format 'HH24:MI'), cast(timetz '10:05-03:30' as varchar(20) format 'HH12:MI P.M. TZH:TZM')
+----
+10:05:00-03:30,10:05:00+02,'10:05 A.M. -03:30'
+
+onlyif flatql
+query
+select time('10:00+05'), time(timetz '10:00+05')
+----
+NULL,'05:00:00'
+
+# Columns.
+onlyif flatql
+statement ok
+create table a (id int primary key, t timetz, p time(1) with time zone, u time)
+
+onlyif flatql
+statement ok
+insert into a values (1, '10:00+05', '10:00:00.55', timetz '10:00+05'), (2, timetz '05:00+00', time '10:00', '10:00'), (3, '10:00+05', null, '05:00'), (4, '04:00+00', null, null)
+
+onlyif flatql
+query
+select t, p, u from a order by id
+----
+10:00:00+05,10:00:00.6+02,10:00:00
+05:00:00+00,10:00:00+02,10:00:00
+10:00:00+05,NULL,05:00:00
+04:00:00+00,NULL,NULL
+
+onlyif flatql
+query
+select id from a order by t, id
+----
+4
+1
+3
+2
+
+onlyif flatql
+query
+select t, count(*) from a group by t order by t
+----
+04:00:00+00,1
+10:00:00+05,2
+05:00:00+00,1
+
+onlyif flatql
+query
+select min(t), max(t), count(distinct t) from a
+----
+04:00:00+00,05:00:00+00,3
+
+onlyif flatql
+statement ok
+create index a_t on a (t)
+
+onlyif flatql
+statement ok
+create index a_u on a (u)
+
+onlyif flatql
+query
+select id from a where t = timetz '10:00+05' order by id
+----
+1
+3
+
+onlyif flatql
+query
+select id from a where t = '05:00+00'
+----
+2
+
+onlyif flatql
+query
+select id from a where t > timetz '10:00+05' order by id
+----
+2
+
+onlyif flatql
+query
+select x.id, y.id from a x join a y on x.t = y.t where x.id < y.id
+----
+1,3
+
+onlyif flatql
+query
+select id from a where u = timetz '05:00+02'
+----
+3
+
+onlyif flatql
+query
+select x.id, y.id from a x join a y on x.u = y.p
+----
+1,2
+2,2
+
+onlyif flatql
+statement ok
+set time zone local
+
+onlyif flatql
+query
+select x.id, y.id from a x join a y on x.u = y.t
+----
+3,2
+
+onlyif flatql
+statement error
+insert into a (id, t) values (5, timestamptz '2020-01-01 10:00Z')
+----
+cannot store TIMESTAMPTZ value in timetz column a.t
+
+onlyif flatql
+statement error
+insert into a (id, t) values (5, 10)
+----
+cannot store INTEGER value in timetz column a.t
+
+onlyif flatql
+statement error
+insert into a (id, t) values (5, 'x')
+----
+cannot store TEXT value in timetz column a.t
+
+onlyif flatql
+statement ok
+create unique index a_t1 on a (id, t)
+
+onlyif flatql
+statement ok
+alter table a alter column u type timetz
+
+onlyif flatql
+query
+select u from a order by id
+----
+10:00:00+00
+10:00:00+00
+05:00:00+00
+NULL
+
+onlyif flatql
+statement ok
+create domain dt as time with time zone check (value < timetz '12:00+00')
+
+onlyif flatql
+statement error
+select cast(cast('10:00+01' as dt) as text), cast('10:00-03' as dt)
+----
+value for domain dt violates check constraint "dt_check"
+
+onlyif flatql
+query
+select data_type, datetime_precision from information_schema.columns where table_name = 'a' order by ordinal_position
+----
+'integer',NULL
+'time with time zone',6
+'time with time zone',1
+'time with time zone',6
+
+onlyif flatql
+statement ok
+create function f (x time with time zone) returns time with time zone return x + interval '1' hour
+
+onlyif flatql
+statement ok
+create function f (x time) returns text return 'time'
+
+onlyif flatql
+query
+select f(timetz '10:00+05'), f(time '10:00')
+----
+11:00:00+05,'time'

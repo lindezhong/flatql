@@ -688,8 +688,8 @@ function M.plan(cx, where, using)
 
         -- Text beside a date/time value is read as its type, so the keys of two such values
         -- differ though they may be equal: which keys hold texts (1) and date/time values (2)
-        -- of the joined table, and whether the key in kbuf meets the other kind. So do a
-        -- TIMESTAMPTZ (3) and a DATE or TIMESTAMP (4), in another session's zone than UTC.
+        -- of the joined table, and whether the key in kbuf meets the other kind. So do values
+        -- with a time zone and without (T.meets_other; zones: which ones hold each key).
         local kinds
         local function see(set)
           for i = 1, nkeys do
@@ -697,9 +697,10 @@ function M.plan(cx, where, using)
             local kind = type(v) == "string" and 1 or T.is_datetime(v) and 2
             if kind then
               set[kind][i] = true
-              local zoned = T.zoned(v)
-              if zoned ~= nil then
-                set[zoned and 3 or 4][i] = true
+              local zone = T.zone_kind(v)
+              if zone then
+                set.zones[i] = set.zones[i] or {}
+                set.zones[i][zone] = true
               end
             end
           end
@@ -710,11 +711,8 @@ function M.plan(cx, where, using)
             local t = type(v)
             if t == "string" and set[2][i] or t == "table" and set[1][i] and T.is_datetime(v) then
               return true
-            elseif t == "table" and T.east ~= 0 then
-              local zoned = T.zoned(v)
-              if zoned and set[4][i] or zoned == false and set[3][i] then
-                return true
-              end
+            elseif t == "table" and set.zones[i] and T.meets_other(v, set.zones[i]) then
+              return true
             end
           end
           return false
@@ -766,7 +764,7 @@ function M.plan(cx, where, using)
           then
             buckets, kinds = hc.buckets, hc.kinds
           elseif nkeys > 0 then
-            buckets, kinds = {}, { {}, {}, {}, {} }
+            buckets, kinds = {}, { {}, {}, zones = {} }
             for ri, r in ipairs(rrows) do
               local k = key_of(r, "r")
               if k then

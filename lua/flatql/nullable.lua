@@ -82,6 +82,7 @@ local EXACT = {
   decimal = true,
   date = true,
   time = true,
+  timetz = true,
   timestamp = true,
   timestamptz = true,
   interval = true,

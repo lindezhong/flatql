@@ -539,10 +539,10 @@ select timestamp '2024-01-01' at time zone interval '1 day'
 interval time zone "1 day" must not include months or days
 
 onlyif flatql
-statement error
-select time '08:00' at time zone 'UTC'
+query
+select time '08:00' at time zone interval '+01:00'
 ----
-time with time zone is not supported
+09:00:00+01
 
 # A precision rounds the fractional seconds, halfway away from zero (PostgreSQL's
 # AdjustTimeForTypmod): in CAST, typed literals and columns.

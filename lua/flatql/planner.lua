@@ -44,12 +44,19 @@ local AFFINITY = {
   ANY = "blob",
   DATE = "date",
   TIME = "time",
+  TIMETZ = "timetz",
   TIMESTAMP = "timestamp",
   TIMESTAMPTZ = "timestamptz",
   INTERVAL = "interval",
 }
-local DATETIME_AFF =
-  { date = true, time = true, timestamp = true, timestamptz = true, interval = true }
+local DATETIME_AFF = {
+  date = true,
+  time = true,
+  timetz = true,
+  timestamp = true,
+  timestamptz = true,
+  interval = true,
+}
 M.DATETIME_AFF = DATETIME_AFF
 local NUMERIC_AFF = { integer = true, real = true, decimal = true, numeric = true }
 M.AFFINITY = AFFINITY
@@ -170,9 +177,7 @@ local function apply(aff, a, b)
     return json_aff(a), json_aff(b)
   elseif DATETIME_AFF[aff] then
     a, b = datetime_aff(aff, a), datetime_aff(aff, b)
-    if T.east ~= 0 then
-      return T.beside(a, b)
-    end
+    return T.alike(a, b)
   end
   return a, b
 end
@@ -1994,8 +1999,7 @@ local function cast_format(e, x, cx)
   local template = require("flatql.template")
   local name, f, tpl = e.type, x.f, template.parse(e.format)
   local decl = T.affinity(name)
-  local kind = ({ DATE = "date", TIME = "time", TIMESTAMP = "timestamp" })[decl]
-    or decl == "TIMESTAMPTZ" and "timestamptz"
+  local kind = decl ~= "INTERVAL" and T.DATETIME_KINDS[decl]
   if not kind and (decl ~= "TEXT" or xtype.resolve(cx.realm, name)) then
     E.raise("ERROR", "CAST ... FORMAT is to a date, a time or a character string, not %s", name)
   end
@@ -2003,7 +2007,10 @@ local function cast_format(e, x, cx)
   local clock
   if kind then
     template.check(tpl, kind)
-    if template.needs_today(tpl) or (kind ~= "time" and not tpl.dated) then
+    if
+      template.needs_today(tpl)
+      or (not kind:find("^time") or kind:find("^timestamp")) and not tpl.dated
+    then
       -- The year or the month is the current one: not the same tomorrow.
       if cx.check or cx.index_in then
         local where = cx.check or cx.gen_where or "an index"
@@ -2549,16 +2556,16 @@ function in_select(e, cx)
             else
               texts = texts or type(w) == "string"
               dated = dated or T.is_datetime(w)
-              if dated and T.zoned(w) ~= nil then
-                zones[T.zoned(w)] = true
+              local zone = T.zone_kind(w)
+              if zone then
+                zones[zone] = true
               end
               set[T.tuple_key({ w }, 1, keyfns)] = true
             end
           end
           last_rows = rows
         end
-        local other = T.east ~= 0 and dated and T.zoned(v) ~= nil and zones[not T.zoned(v)]
-        if not other then -- (a TIMESTAMPTZ and a TIMESTAMP of one key are not equal then)
+        if not (dated and T.meets_other(v, zones)) then -- (nor are the same keys equal then)
           if set[T.tuple_key({ v }, 1, keyfns)] then
             return yes
           elseif not (texts and T.is_datetime(v) or dated and type(v) == "string") then
@@ -3223,7 +3230,8 @@ function M.index_expr(session, def, e, what)
 end
 
 -- Whether an expression may depend on the session's zone, which an index's does not: one with a
--- TIMESTAMPTZ, a column of any type, a function of times, of JSON's paths, or of the user's.
+-- TIMESTAMPTZ or a TIMETZ, a column of any type, a function of times, of JSON's paths, or of the
+-- user's.
 local ZONE_FUNCTIONS = {}
 for name in
   ([[timezone date_trunc date_part extract age overlaps make_timestamptz json_value json_query
@@ -3238,13 +3246,19 @@ local function zone_bound(e, def, rlm)
   local k = e.kind
   if k == "cast" then
     local aff = T.affinity(e.type)
-    if aff == "TIMESTAMPTZ" or aff == "JSON" or e.format or xtype.resolve(rlm, e.type) then
+    if
+      aff == "TIMESTAMPTZ"
+      or aff == "TIMETZ"
+      or aff == "JSON"
+      or e.format
+      or xtype.resolve(rlm, e.type)
+    then
       return true
     end
   elseif k == "column" then
     local cid = def.by_name[lower(e.name)]
     local aff = cid and def.columns[cid].affinity
-    if aff == "TIMESTAMPTZ" or aff == "ANY" then
+    if aff == "TIMESTAMPTZ" or aff == "TIMETZ" or aff == "ANY" then
       return true
     end
   elseif k == "call" then
@@ -4456,6 +4470,7 @@ local AFF_NAME = {
   blob = "BLOB",
   date = "DATE",
   time = "TIME",
+  timetz = "TIMETZ",
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",

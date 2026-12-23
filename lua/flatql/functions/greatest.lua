@@ -11,8 +11,11 @@ function M.pick(sign)
     local best = T.NULL
     for i = 1, select("#", ...) do
       local v = select(i, ...)
-      if v ~= T.NULL and (best == T.NULL or T.compare(v, best, ctx.collate) * sign > 0) then
-        best = v
+      if v ~= T.NULL then
+        local a, b = T.alike(v, best)
+        if best == T.NULL or T.compare(a, b, ctx.collate) * sign > 0 then
+          best = v
+        end
       end
     end
     return best

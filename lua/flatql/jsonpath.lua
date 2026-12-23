@@ -1063,8 +1063,8 @@ end
 
 ---An SQL date or time value as an item.
 function M.datetime_item(v)
-  local k = v.k == "timestamptz" and "timestamp_tz" or v.k
-  return { t = "d", k = k, d = v.d, us = v.us, zone = k == "timestamp_tz" and 0 or nil }
+  local k = v.k:gsub("tz$", "_tz")
+  return { t = "d", k = k, d = v.d, us = v.us, zone = v.zone or k == "timestamp_tz" and 0 or nil }
 end
 
 -- A text in one of the ISO forms: yyyy-mm-dd, hh:mi:ss[.us][zone], or both with a space or

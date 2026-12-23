@@ -1,10 +1,11 @@
 -- Dates and times as values (PostgreSQL's date.c, timestamp.c, datetime.c, with no time
--- zone database): DATE, TIME, TIMESTAMP, TIMESTAMPTZ and INTERVAL. A value is a table of
+-- zone database): DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ and INTERVAL. A value is a table of
 -- T.DATETIME_MT with its kind (k), its text as PostgreSQL gives it (s: DateStyle ISO,
 -- IntervalStyle postgres; a timestamptz's in the session's time zone, T.east seconds east of
 -- UTC, made when it is asked for) and its exact fields:
 --   date          d (days since 1970-01-01, proleptic Gregorian; +-math.huge: infinity)
 --   time          us (microseconds of the day, 0 to 86400000000)
+--   timetz        us (as a time's, its local time) and zone (its seconds east of UTC)
 --   timestamp     d, us (the day and the microseconds of it)
 --   timestamptz   d, us, in UTC
 --   interval      m (months), d (days), us (microseconds), each of its own sign
@@ -133,6 +134,8 @@ local function text_of(v, xsd, east)
   local k = v.k
   if k == "time" then
     return time_text(v.us)
+  elseif k == "timetz" then
+    return time_text(v.us) .. offset_text(v.zone, xsd)
   elseif k == "interval" then
     return M.interval_text(v.m, v.d, v.us)
   elseif v.d == huge or v.d == -huge then
@@ -234,8 +237,12 @@ function M.shown(v)
   return setmetatable(c, DT_MT)
 end
 
----The text a value has in JSON (PostgreSQL's to_json): a timestamptz's in the session's zone.
+---The text a value has in JSON (PostgreSQL's to_json): a timestamptz's in the session's zone, a
+---timetz's its own text.
 function M.json_text(v)
+  if v.k == "timetz" then
+    return v.s
+  end
   return text_of(v, true, T.east)
 end
 
@@ -272,6 +279,16 @@ function M.timestamptz(d, us)
   return stamp("timestamptz", d, us)
 end
 
+---A time of day (microseconds) at an offset (seconds east of UTC).
+function M.timetz(us, zone)
+  return make({ k = "timetz", us = us, zone = zone })
+end
+
+-- A timetz's microseconds since midnight in UTC, those before it negative.
+local function utc_us(v)
+  return v.us - v.zone * US_SEC
+end
+
 ---The fractional seconds precision of a TIME(p), TIMESTAMP(p) or TIMESTAMPTZ(p) type's
 ---name (above 6: 6, as PostgreSQL warns), or nil.
 ---@param name string?
@@ -281,7 +298,7 @@ function M.precision_of(name)
     return nil
   end
   local w, p = name:upper():match("^%s*(TIME%a*)%s*%(%s*(%d+)%s*%)")
-  if w ~= "TIME" and w ~= "TIMESTAMP" and w ~= "TIMESTAMPTZ" then
+  if w ~= "TIME" and w ~= "TIMETZ" and w ~= "TIMESTAMP" and w ~= "TIMESTAMPTZ" then
     return nil
   end
   local n = tonumber(p) --[[@as integer]]
@@ -324,7 +341,7 @@ function M.round(v, p)
     return v
   end
   local k = v.k
-  if k ~= "time" and k ~= "timestamp" and k ~= "timestamptz" then
+  if k ~= "time" and k ~= "timetz" and k ~= "timestamp" and k ~= "timestamptz" then
     return v
   end
   local scale = 10 ^ (6 - p)
@@ -333,6 +350,8 @@ function M.round(v, p)
     return v
   elseif k == "time" then
     return M.time(us)
+  elseif k == "timetz" then
+    return M.timetz(us, v.zone)
   end
   return stamp(k, v.d, us)
 end
@@ -394,9 +413,9 @@ end
 
 -- The classes values compare within: date, timestamp and timestamptz on one time line
 -- (PostgreSQL's date_cmp_timestamp, timestamp_cmp_timestamptz; in another session's zone than
--- UTC, types.beside makes the two alike first);
--- time; interval.
-local CLASS = { date = 5, timestamp = 5, timestamptz = 5, time = 6, interval = 7 }
+-- UTC, types.alike makes the two so first); time; timetz (types.alike makes a time one);
+-- interval.
+local CLASS = { date = 5, timestamp = 5, timestamptz = 5, time = 6, timetz = 6.5, interval = 7 }
 M.CLASS = CLASS
 
 -- An interval as days and microseconds of a day (interval_cmp_value: a month is 30 days).
@@ -411,6 +430,9 @@ function M.compare(a, b)
   local x1, y1, x2, y2
   if a.k == "time" then
     x1, y1, x2, y2 = a.us, 0, b.us, 0
+  elseif a.k == "timetz" then
+    -- timetz_cmp: by UTC; of two the same time the one farther west is the greater
+    x1, y1, x2, y2 = utc_us(a), -a.zone, utc_us(b), -b.zone
   elseif a.k == "interval" then
     x1, y1 = span(a)
     x2, y2 = span(b)
@@ -429,6 +451,8 @@ end
 function M.key(v)
   if v.k == "time" then
     return "\255T" .. format("%.17g", v.us)
+  elseif v.k == "timetz" then
+    return "\255z" .. format("%.17g:%.17g", v.us, v.zone)
   elseif v.k == "interval" then
     local d, us = span(v)
     return "\255i" .. format("%.17g:%.17g", d, us)
@@ -441,6 +465,7 @@ end
 local NAMES = {
   date = "date",
   time = "time without time zone",
+  timetz = "time with time zone",
   timestamp = "timestamp without time zone",
   timestamptz = "timestamp with time zone",
   interval = "interval",
@@ -608,7 +633,7 @@ local function us_of(r, s)
   return h * US_HOUR + mi * US_MIN + sec * US_SEC + frac
 end
 
----A value of a kind from its text (date_in, time_in, timestamp_in, timestamptz_in,
+---A value of a kind from its text (date_in, time_in, timetz_in, timestamp_in, timestamptz_in,
 ---interval_in); raises PostgreSQL's errors.
 ---@param kind string
 ---@param s string
@@ -621,11 +646,11 @@ function M.parse(kind, s, range)
   local r = fields(kind, s)
   local sp = r.special
   if sp then
-    if kind == "time" then
+    if kind == "time" or kind == "timetz" then
       if sp ~= "allballs" then
         bad(kind, s)
       end
-      return M.time(0)
+      return kind == "time" and M.time(0) or M.timetz(0, 0)
     elseif sp == "allballs" then
       bad(kind, s)
     end
@@ -635,11 +660,12 @@ function M.parse(kind, s, range)
     end
     return stamp(kind, d, 0)
   end
-  if kind == "time" then
+  if kind == "time" or kind == "timetz" then
     if r.h == nil then
       bad(kind, s)
     end
-    return M.time(us_of(r, s))
+    local us = us_of(r, s)
+    return kind == "time" and M.time(us) or M.timetz(us, r.zone or T.east)
   end
   if r.y == nil then
     bad(kind, s)
@@ -954,7 +980,8 @@ end
 
 ---A value converted to another kind as CAST does (PostgreSQL's casts between them): text
 ---is read; date <-> timestamp(tz) <-> time, time <-> interval; else "cannot cast type x to
----y". An infinite timestamp's time is NULL.
+---y". An infinite timestamp's time is NULL. A time becomes a timetz in the session's zone; a
+---timetz's time is that of its own zone.
 ---@param v any
 ---@param kind string
 ---@return table
@@ -965,6 +992,12 @@ function M.cast(v, kind)
   local from = getmetatable(v) == DT_MT and v.k or T.typeof(v)
   if from == kind then
     return v
+  end
+  if kind == "timetz" and (from == "time" or from == "timestamptz") then
+    local x = M.cast(v, "time")
+    return x == T.NULL and x or M.timetz(x.us, T.east)
+  elseif from == "timetz" and kind == "time" then
+    return M.time(v.us)
   end
   if from == "timestamptz" and T.east ~= 0 then
     -- its local time in the session's zone
@@ -999,8 +1032,8 @@ function M.cast(v, kind)
 end
 
 ---A value of a kind from a value a column of it is given (STRICT: without loss), or nil:
----its kind; text it reads as; a date as a timestamp; a timestamp as one with a zone and
----back.
+---its kind; text it reads as; a date as a timestamp; a time or a timestamp as one with a zone
+---and back.
 function M.coerce(v, kind)
   if type(v) == "string" then
     local ok, x = pcall(M.parse, kind, v)
@@ -1015,6 +1048,8 @@ function M.coerce(v, kind)
     (from == "date" and (kind == "timestamp" or kind == "timestamptz"))
     or (from == "timestamp" and kind == "timestamptz")
     or (from == "timestamptz" and kind == "timestamp")
+    or (from == "time" and kind == "timetz")
+    or (from == "timetz" and kind == "time")
   then
     return M.cast(v, kind)
   end
@@ -1059,9 +1094,11 @@ local function plus_interval(v, iv, sign)
   return stamp(v.k, d + carry, us - carry * US_DAY)
 end
 
--- A time plus microseconds, in the day (time_pl_interval: around midnight).
+-- A time plus microseconds, in the day (time_pl_interval, timetz_pl_interval: around midnight,
+-- in the same zone).
 local function time_plus(v, us)
-  return M.time((v.us + us) % US_DAY)
+  us = (v.us + us) % US_DAY
+  return v.k == "time" and M.time(us) or M.timetz(us, v.zone)
 end
 
 -- Days and microseconds of one sign (interval_justify_hours on a difference).
@@ -1150,8 +1187,9 @@ local function resolve(op, known, text)
 end
 
 ---a op b where either is a date/time value (PostgreSQL's operators of date.c and
----timestamp.c): date +- integer, date - date (an integer), date + time, a point in time
----+- interval, timestamp - timestamp (an interval, its hours justified), time - time,
+---timestamp.c): date +- integer, date - date (an integer), date + time, date + timetz (a
+---timestamptz), a point in time +- interval, timestamp - timestamp (an interval, its hours
+---justified), time - time, timetz +- time (as an interval),
 ---interval +- interval, interval * / number. A date beside a timestamp is one; a timestamp
 ---beside a timestamptz is one in the session's zone.
 function M.arith(op, a, b)
@@ -1176,12 +1214,17 @@ function M.arith(op, a, b)
       elseif kb == "date" and ka == "timestamp" then
         b, kb = stamp(ka, b.d, 0), ka
       end
+      if ka == "timetz" and kb == "time" then
+        return time_plus(a, sign * b.us) -- (a time is an interval there)
+      elseif ka == "time" and kb == "timetz" and op == "+" then
+        return time_plus(b, a.us)
+      end
       if kb == "interval" then
         if ka == "interval" then
           return add_intervals(a, b, sign)
         elseif ka == "date" then
           return plus_interval(stamp("timestamp", a.d, 0), b, sign)
-        elseif ka == "time" then
+        elseif ka == "time" or ka == "timetz" then
           return time_plus(a, sign * b.us)
         end
         return plus_interval(a, b, sign)
@@ -1191,6 +1234,10 @@ function M.arith(op, a, b)
         return stamp("timestamp", a.d, b.us)
       elseif op == "+" and ka == "time" and kb == "date" then
         return stamp("timestamp", b.d, a.us)
+      elseif op == "+" and ka == "date" and kb == "timetz" then
+        return stamp("timestamptz", a.d, utc_us(b)) -- (datetimetz_timestamptz)
+      elseif op == "+" and ka == "timetz" and kb == "date" then
+        return stamp("timestamptz", b.d, utc_us(a))
       elseif op == "-" and ka == kb then
         if ka == "date" then
           if not (finite(a.d) and finite(b.d)) then
@@ -1243,14 +1290,25 @@ function M.arith(op, a, b)
 end
 
 ---(a - b) and an interval qualifier (9075-2 6.33): the difference of two datetimes in the
----fields of a type; in years or months, those between the two dates' years or months.
+---fields of a type; in years or months, those between the two dates' years or months. Two
+---times with a time zone are subtracted in UTC (PostgreSQL has no such difference).
 ---@param a any
 ---@param b any
 ---@param name string INTERVAL and its fields
 ---@return table
 function M.difference(a, b, name)
   local range = M.qualifier_of(name) --[[@as table]]
-  local v = T.arith("-", a, b)
+  local v
+  if
+    getmetatable(a) == DT_MT
+    and a.k == "timetz"
+    and getmetatable(b) == DT_MT
+    and b.k == "timetz"
+  then
+    v = M.interval(0, 0, utc_us(a) - utc_us(b))
+  else
+    v = T.arith("-", a, b)
+  end
   if type(v) == "number" and (getmetatable(a) == DT_MT or getmetatable(b) == DT_MT) then
     v = M.interval(0, v, 0) -- two dates
   end
@@ -1317,6 +1375,7 @@ end
 local PG_TYPE = {
   date = "date",
   time = "time without time zone",
+  timetz = "time with time zone",
   timestamp = "timestamp without time zone",
   timestamptz = "timestamp with time zone",
   interval = "interval",
@@ -1454,8 +1513,8 @@ local function stamp_part(f, d, us, numeric)
   return nil
 end
 
--- The session's offset as EXTRACT gives it: all its seconds, its hours or its minutes, of its
--- sign (timestamptz_part_common).
+-- An offset (the session's, a timetz's) as EXTRACT gives it: all its seconds, its hours or its
+-- minutes, of its sign (timestamptz_part_common).
 local function zone_part(f, east, numeric)
   local n = east
   if f == "timezone_hour" then
@@ -1561,13 +1620,17 @@ function M.part(name, v, numeric)
   end
   if f == nil then
     unit_error(low, k, "recognized")
-  elseif k == "interval" or k == "time" then
+  elseif k == "interval" or k == "time" or k == "timetz" then
     if f == false then
       unit_error(low, k, "recognized") -- only epoch of the reserved words
     elseif k == "interval" then
       return interval_part(f, v, numeric, low)
     elseif f == "epoch" then
-      return number_of(floor(v.us / US_SEC), v.us % US_SEC, US_SEC, numeric)
+      local us = k == "timetz" and utc_us(v) or v.us
+      local w = cdiv(us, US_SEC)
+      return number_of(w, us - w * US_SEC, US_SEC, numeric)
+    elseif k == "timetz" and f:find("^timezone") then
+      return zone_part(f, v.zone, numeric)
     elseif not TIME_FIELDS[f] then
       unit_error(low, k, "supported")
     end
@@ -1656,8 +1719,8 @@ function M.trunc(name, v, zone)
   end
   local f, low = field_of(name)
   local k = v.k
-  if k == "time" then
-    E.raise("ERROR", "function date_trunc(unknown, time without time zone) does not exist")
+  if k == "time" or k == "timetz" then
+    E.raise("ERROR", "function date_trunc(unknown, %s) does not exist", PG_TYPE[k])
   end
   -- DecodeUnits alone: a unit of deltatktbl; timezone ones are not supported
   if not f or not (TRUNC_FIELDS[f] or f:find("^timezone")) or low:sub(1, 10) == "mm" then
@@ -1969,7 +2032,8 @@ end
 
 ---x AT TIME ZONE zone (timestamp_zone, timestamptz_zone): a timestamp's local time in the
 ---zone to a timestamptz, a timestamptz to the zone's local time (a timestamp); a date or
----text is a timestamptz. AT LOCAL (zone nil): the session's zone.
+---text is a timestamptz; a timetz (a time is one in the session's zone) to the same time in the
+---zone. AT LOCAL (zone nil): the session's zone.
 function M.at_zone(v, zone)
   v = point(v, "timezone(text, %s)")
   local east = zone == nil and T.east or M.zone_east(zone)
@@ -1986,8 +2050,9 @@ function M.at_zone(v, zone)
       return stamp("timestamp", v.d, 0)
     end
     return stamp("timestamp", v.d, v.us + east * US_SEC)
-  elseif v.k == "time" then
-    E.raise("UNSUPPORTED", "time with time zone is not supported")
+  elseif v.k == "time" or v.k == "timetz" then
+    v = M.cast(v, "timetz")
+    return M.timetz((utc_us(v) + east * US_SEC) % US_DAY, east)
   end
   E.raise("ERROR", "function timezone(text, %s) does not exist", T.type_name(v))
 end
@@ -1996,6 +2061,8 @@ end
 function M.sqlite_text(v)
   if v.k == "timestamptz" then
     return (text_of(v, false):gsub("%+00$", "+00:00"))
+  elseif v.k == "timetz" then
+    return text_of(v, true)
   end
   return v.s
 end

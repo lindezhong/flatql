@@ -280,11 +280,12 @@ end
 local PARTS = {
   date = { dated = true },
   time = { timed = true },
+  timetz = { timed = true, zoned = true },
   timestamp = { dated = true, timed = true },
   timestamptz = { dated = true, timed = true, zoned = true },
 }
 
----Raise unless a template's elements are all of a kind of value ("date", "time",
+---Raise unless a template's elements are all of a kind of value ("date", "time", "timetz",
 ---"timestamp" or "timestamptz").
 function M.check(t, kind)
   for _, w in ipairs({ { "dated", "a date" }, { "timed", "a time" }, { "zoned", "a time zone" } }) do
@@ -301,6 +302,8 @@ function M.value(t, kind, text, today)
     return DT.date(r.d)
   elseif kind == "time" then
     return DT.time(r.us)
+  elseif kind == "timetz" then
+    return DT.timetz(r.us, r.zone or T.east)
   end
   local d = r.d or today
   local zone = kind == "timestamptz" and (r.zone or T.east) or 0
@@ -315,6 +318,8 @@ function M.text(t, v)
   if v.k == "timestamptz" then
     east = T.east
     v = DT.cast(v, "timestamp")
+  elseif v.k == "timetz" then
+    east = v.zone
   end
   local y, m, d
   if t.dated then

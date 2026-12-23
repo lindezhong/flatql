@@ -11,7 +11,8 @@ return {
     local best = ...
     for i = 2, select("#", ...) do
       local v = select(i, ...)
-      if T.compare(best, v, ctx.collate) < 0 then
+      local a, b = T.alike(best, v)
+      if T.compare(a, b, ctx.collate) < 0 then
         best = v
       end
     end

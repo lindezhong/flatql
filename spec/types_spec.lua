@@ -230,7 +230,8 @@ describe("declared types", function()
     assert.are.equal("TIMESTAMPTZ", T.affinity("timestamp(3) with time zone"))
     assert.are.equal("TIME", T.affinity("TIME WITHOUT TIME ZONE"))
     assert.are.equal("NUMERIC", T.affinity("DATETIME")) -- SQLite's, not PostgreSQL's
-    assert.are.equal("NUMERIC", T.affinity("timetz")) -- no time with a zone
+    assert.are.equal("TIMETZ", T.affinity("timetz"))
+    assert.are.equal("TIMETZ", T.affinity("time(3) with time zone"))
     assert.are.equal("DECIMAL", T.affinity("NUMERIC"))
     assert.are.equal("INTEGER", T.affinity("POINT")) -- SQLite's rule 1, as is
   end)

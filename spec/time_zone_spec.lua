@@ -136,4 +136,46 @@ describe("the session's time zone", function()
     assert.are.equal(texts[1], texts[2])
     assert.are.equal(texts[1], texts[3])
   end)
+
+  it("is no part of a TIME WITH TIME ZONE in a file", function()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      SET TIME ZONE 3;
+      CREATE TABLE t (id INT PRIMARY KEY, t TIME WITH TIME ZONE);
+      INSERT INTO t VALUES (1, '10:00:00.5+05:30'), (2, '10:00'), (3, NULL)
+    ]]))
+    db:close()
+    local text = read(dir .. "/t.json")
+    assert.is_truthy(text:find('"10:00:00.5+05:30"', 1, true))
+    assert.is_truthy(text:find('"10:00:00+03:00"', 1, true))
+    db = assert(flatql.open(dir))
+    assert.same(
+      { "10:00:00.5+05:30|timetz", "10:00:00+03|timetz", "NULL|null" },
+      all(db:rows("SELECT t, typeof(t) FROM t ORDER BY id"))
+    )
+    -- a time without an offset in a file is in UTC, whoever reads it
+    db:close()
+    local f = assert(io.open(dir .. "/t.json", "wb"))
+    f:write('[{"id": 1, "t": "10:00"}]')
+    f:close()
+    db = assert(flatql.open(dir))
+    assert(db:exec("SET TIME ZONE 3"))
+    assert.same({ "10:00:00+00" }, all(db:rows("SELECT t FROM t")))
+    db:close()
+  end)
+
+  -- 0.12.0 took TIMETZ for a type it did not know, NUMERIC.
+  it("says what an old TIMETZ column holds", function()
+    local db = assert(flatql.open(dir))
+    assert(db:exec("CREATE TABLE t (id INT, t TIMETZ); INSERT INTO t VALUES (1, NULL)"))
+    db:close()
+    local f = assert(io.open(dir .. "/t.json", "wb"))
+    f:write('[{"id": 1, "t": 5}]')
+    f:close()
+    db = assert(flatql.open(dir))
+    local ok, err = db:exec("SELECT * FROM t")
+    assert.is_falsy(ok)
+    assert.is_truthy(tostring(err):find("INTEGER value 5 does not fit its type", 1, true))
+    db:close()
+  end)
 end)

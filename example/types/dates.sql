@@ -1,5 +1,6 @@
--- Dates and times: PostgreSQL's DATE, TIME, TIMESTAMP, TIMESTAMPTZ and INTERVAL, exact,
--- shown in UTC until SET TIME ZONE says another offset (there is no time zone database).
+-- Dates and times: PostgreSQL's DATE, TIME [WITH TIME ZONE], TIMESTAMP, TIMESTAMPTZ and
+-- INTERVAL, exact, shown in UTC until SET TIME ZONE says another offset (there is no time zone
+-- database).
 
 CREATE TABLE trips (name TEXT, day DATE, departs TIMESTAMPTZ, duration INTERVAL);
 INSERT INTO trips VALUES ('north', '2024-01-31', '2024-01-31 08:00+08', '2 hours 30 minutes');
@@ -56,6 +57,10 @@ SELECT name, departs, CAST(departs AS DATE) AS local_day FROM trips;
 -- name  | departs                | local_day
 -- north | 2024-01-31 09:00:00+09 | 2024-01-31
 -- south | 2024-02-29 06:15:00+09 | 2024-02-29
+SELECT TIME WITH TIME ZONE '23:00+05:30' + INTERVAL '2' HOUR AS later,
+  TIME WITH TIME ZONE '10:00+05:30' AT LOCAL AS here;
+-- later          | here
+-- 01:00:00+05:30 | 13:30:00+09
 SET TIME ZONE LOCAL;
 
 -- CAST ... FORMAT, the standard's: a text read by a template, a date written by one.

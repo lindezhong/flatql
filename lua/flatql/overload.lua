@@ -44,11 +44,13 @@ local LISTS = {
   DATE = { "DATE", "TIMESTAMP", "TIMESTAMPTZ" }, -- (F054)
   TIMESTAMP = { "TIMESTAMP", "TIMESTAMPTZ" },
   TIMESTAMPTZ = { "TIMESTAMPTZ", "TIMESTAMP" },
+  TIME = { "TIME", "TIMETZ" },
+  TIMETZ = { "TIMETZ", "TIME" },
   ["INTERVAL YEAR"] = { "INTERVAL YEAR", "INTERVAL" },
   ["INTERVAL DAY"] = { "INTERVAL DAY", "INTERVAL" },
   INTERVAL = { "INTERVAL", "INTERVAL DAY", "INTERVAL YEAR" },
 }
-local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, TIME = true, ANY = true }
+local KNOWN = { CLOB = true, BLOB = true, BOOLEAN = true, JSON = true, ANY = true }
 local NUMBER = {} -- a numeric type's place
 for k, t in ipairs(NUMBERS) do
   local list = {}
@@ -73,6 +75,7 @@ local SHOWN = {
   VARCHAR = "character varying",
   CLOB = "text",
   TIMESTAMPTZ = "timestamp with time zone",
+  TIMETZ = "time with time zone",
 }
 
 -- The type of an expression known by its affinity only.
@@ -84,6 +87,7 @@ local BY_AFFINITY = {
   json = "JSON",
   date = "DATE",
   time = "TIME",
+  timetz = "TIMETZ",
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",

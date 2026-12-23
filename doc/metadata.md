@@ -116,7 +116,11 @@ one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no lo
 0.12.0 out. `routines` came in 0.13.0 as `comments` did: 0.12.0 opens such a database
 without its functions and procedures, leaving the file as it is (a view calling one fails there: `no
 such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them. So
-did `types`: 0.12.0 takes a column of a distinct type for one of a type it does not know.
+did `types`: 0.12.0 takes a column of a distinct type for one of a type it does not know. A
+column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from 0.13.0 on, where 0.12.0
+gave it NUMERIC affinity, as the other date and time types before 0.12.0: neither reads a table
+in which the other wrote a value of its own (`column t: INTEGER value 5 does not fit its type
+timetz`).
 
 ### `flatql.settings`
 

@@ -1509,7 +1509,7 @@ accepted and changes nothing).
 | `DECIMAL`, `DEC`, `NUMERIC`, with `(p, s)` or without ([below](#exact-decimals)) | DECIMAL | integers, REALs, numeric text, booleans | other text, too many digits before the point |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
-| `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
+| `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
 | `ANY` or none | anything, as it is | — | — |
 | a data type of an enabled extension (`semver`, `decimal(10, 2)`) | its storage type | as its storage type, then its `input` | what its `input` refuses |
 | a [domain](#domains)'s name (`posint`) | its base type's values | as its base type | what its base type or its constraints refuse |
@@ -1635,6 +1635,7 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
 |---|---|---|
 | `DATE` | a day, 4713 BC to 5874897 AD | `2024-01-31`, `0044-03-15 BC` |
 | `TIME [WITHOUT TIME ZONE]` | a time of day, to the microsecond (`24:00:00` too) | `08:05:00.5` |
+| `TIMETZ`, `TIME WITH TIME ZONE` | a time of day and its offset from UTC | `08:05:00.5+05:30` |
 | `TIMESTAMP [WITHOUT TIME ZONE]` | a day and a time, 4713 BC to 294276 AD | `2024-01-31 08:00:00` |
 | `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | a point in time, kept in UTC | `2024-01-31 08:00:00+00` |
 | `INTERVAL` | months, days and microseconds, each of its own sign | `1 year 2 mons -3 days +04:05:06.5` |
@@ -1642,10 +1643,10 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
 - A value is of its own type (`typeof()` gives `date`, `time`, `timestamp`,
   `timestamptz`, `interval`); its text is PostgreSQL's (`DateStyle` ISO, `IntervalStyle`
   postgres). The Lua API gives it as that text and takes text, which the column reads.
-- Literals: `DATE '2024-01-31'`, `TIME '08:00'`, `TIMESTAMP '...'`, `TIMESTAMP WITH TIME
-  ZONE '...'`, `TIMESTAMPTZ '...'`, `INTERVAL '1 day'`, `INTERVAL '3' DAY`, `INTERVAL '1
-  day 2:03:04' DAY TO HOUR` (no field below `HOUR` kept; `MINUTE TO SECOND` reads `1:30`
-  as minutes and seconds). `CAST` reads text the same way.
+- Literals: `DATE '2024-01-31'`, `TIME '08:00'`, `TIMESTAMP '...'`, `TIMESTAMP WITH TIME ZONE
+  '...'`, `TIMESTAMPTZ '...'`, `TIME WITH TIME ZONE '08:00+05:30'`, `INTERVAL '1 day'`,
+  `INTERVAL '3' DAY`, `INTERVAL '1 day 2:03:04' DAY TO HOUR` (no field below `HOUR` kept;
+  `MINUTE TO SECOND` reads `1:30` as minutes and seconds). `CAST` reads text the same way.
 - `INTERVAL` takes its fields and the digits of its seconds as a type too: `INTERVAL YEAR TO
   MONTH`, `INTERVAL DAY`, `INTERVAL DAY TO SECOND(3)`, `INTERVAL(2)`. A column of it, or a
   `CAST`, reads a number without a unit as its smallest field (`'5'` into `INTERVAL DAY` is
@@ -1664,14 +1665,13 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
   interval, but a single word that ends a select list's item is an alias: `SELECT (x) DAY`
   names the column, `SELECT (a - b) DAY` is a difference in days (an error for numbers; write
   `AS day` for the name).
-- Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`,
-  `8:5`; `05:30.25` is minutes and seconds; past six digits a fraction is rounded half to
-  even), both (separated by `T` or a space),
-  an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`; `epoch`, `infinity`, `-infinity`;
-  for a time `allballs`. A `TIMESTAMP` ignores an offset, as PostgreSQL's; a
-  `TIMESTAMPTZ` without one is in the session's zone. A zone's name is `time zone "Europe/Paris" not
-  recognized`; text that is none is `invalid input syntax for type date: "x"`, a field out
-  of range `date/time field value out of range: "2024-02-30"`.
+- Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`, `8:5`;
+  `05:30.25` is minutes and seconds; past six digits a fraction is rounded half to even), both
+  (separated by `T` or a space), an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`;
+  `epoch`, `infinity`, `-infinity`; for a time `allballs`. A `TIMESTAMP` ignores an offset, as
+  PostgreSQL's; a `TIMESTAMPTZ` or a `TIMETZ` without one is in the session's zone. A zone's
+  name is `time zone "Europe/Paris" not recognized`; text that is none is `invalid input syntax
+  for type date: "x"`, a field out of range `date/time field value out of range: "2024-02-30"`.
 - Intervals read numbers with units (`1 year 2 mons`, `1.5 hours`, `3d`: microseconds to
   millennia, PostgreSQL's names), a time (`-01:30:00`), SQL's years-months (`1-2`, 1 year
   2 months), `@` first and `ago` last, or ISO 8601's `P1Y2M3DT4H5M6S`. A number without
@@ -1712,7 +1712,7 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
   `make_timestamptz`, `make_interval`; `x AT TIME ZONE zone` and `x AT LOCAL`, a zone
   being UTC, a fixed offset or an interval (`'+08'` is POSIX's, UTC−8; `INTERVAL
   '+08:00'` is UTC+8).
-- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (there being no `timetz`) and
+- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (without its zone) and
   `CURRENT_TIMESTAMP` a `TIMESTAMPTZ`, with the clock's milliseconds unless a precision is
   given (`CURRENT_TIMESTAMP(0)`). A `TEXT` column stores SQLite's text of them, to the second
   (`2024-01-31 08:00:00`): a `DEFAULT CURRENT_TIMESTAMP`, an `INSERT` or an `UPDATE` writes
@@ -1723,11 +1723,10 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
 - A precision (`TIME(0)`, `TIMESTAMP(3)`, `INTERVAL(1)`, 0 to 6; above 6 is 6) rounds the fractional
   seconds halfway away from zero, as PostgreSQL's, in `CAST`, a typed literal and a
   column of that type: `CAST(TIME '23:59:59.9' AS TIME(0))` is `24:00:00`.
-- Not taken: `TIME WITH TIME ZONE` (`timetz`) is no type (a column so declared holds an
-  INTEGER or a REAL, the literal is `UNSUPPORTED`); an infinite interval (PostgreSQL 17's) is
-  not; time zones' names and abbreviations other than UTC's are not (no time zone database);
-  `now()` and the input `'now'`, `'today'` are not (`CURRENT_TIMESTAMP` is the statement's
-  time); SQLite's `DATETIME` holds an INTEGER or a REAL, as there.
+- Not taken: an infinite interval (PostgreSQL 17's) is not; time zones' names and abbreviations
+  other than UTC's are not (no time zone database); `now()` and the input `'now'`, `'today'` are
+  not (`CURRENT_TIMESTAMP` is the statement's time); SQLite's `DATETIME` holds an INTEGER or a
+  REAL, as there.
 
 ### The session's time zone
 
@@ -1750,6 +1749,13 @@ as `AT TIME ZONE` takes it (`'UTC'`; `'+08:00'` is POSIX's, UTC−8). There are 
   fields (`EXTRACT`, `date_trunc`, `age`, `CAST ... FORMAT`), its date and time in a `CAST`,
   what day it is when months or days are added, and what a `DATE` or a `TIMESTAMP` beside it
   means.
+- A `TIME WITH TIME ZONE` (`TIMETZ`) does keep its offset, and every operation keeps it: `TIMETZ
+  '23:00+05' + INTERVAL '3' HOUR` is `02:00:00+05`. Two of them compare by their time in UTC, then,
+  as PostgreSQL's, by the offset, the one farther west being the greater: `TIMETZ '10:00+05' =
+  TIMETZ '05:00+00'` is false (true in the standard). A `TIME` beside one, or `CAST` to one, is in
+  the session's zone; `CAST` to `TIME` takes the offset away. A date plus a `TIMETZ` is a
+  `TIMESTAMPTZ`; the difference of two is taken only with an interval's fields, `(a - b) HOUR TO
+  MINUTE`; `x AT TIME ZONE zone` is the same time at that zone's offset.
 - `x AT TIME ZONE zone` is PostgreSQL's: it gives a `TIMESTAMP` for a `TIMESTAMPTZ` and the other
   way round; in the standard the result has a time zone always.
 - `CURRENT_DATE`, `CURRENT_TIME`, `LOCALTIME` and `LOCALTIMESTAMP` are in it, and so are a
@@ -3129,7 +3135,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   JSON values, booleans as booleans and JSON values put in as JSON; `json_array()` leaves
   NULLs out, as the standard's; there is no JSONB (`jsonb_*` are the `json_*` functions).
 - **Dates and times** are types ([above](#dates-and-times), PostgreSQL's): a column
-  declared `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL` holds such values,
+  declared `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ` or `INTERVAL` holds such values,
   where SQLite gives these names NUMERIC affinity. Until 0.12.0 flatql did as SQLite: a
   table whose `DATE` column holds numbers now fails to read (`does not fit its type
   date`), and one whose column holds dates is not read by 0.11.0. `CURRENT_DATE`,

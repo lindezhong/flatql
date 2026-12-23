@@ -125,7 +125,7 @@ time it appears, and keeps it.
 | BLOB | a string | `flatql.blob(s)` |
 | BOOLEAN | `true` / `false` | `true` / `false` |
 | JSON | its text (a string) | a table (encoded as JSON) |
-| DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
+| DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
 
 A row's numbers do not say whether they were INTEGER or REAL:
 `flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"decimal"`,

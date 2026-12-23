@@ -421,7 +421,7 @@ local M = {
     "F411",
     "Time zone specification",
     "partial",
-    "fixed offsets only, as PostgreSQL's: a TIMESTAMP WITH TIME ZONE keeps no offset of its own, AT TIME ZONE changes the type; no TIME WITH TIME ZONE",
+    "fixed offsets only, as PostgreSQL's: a TIMESTAMP WITH TIME ZONE keeps no offset of its own, AT TIME ZONE changes the type; CURRENT_TIME has no time zone",
   },
   { "F421", "National character", "yes" },
   { "F431", "Read-only scrollable cursors", "yes" },

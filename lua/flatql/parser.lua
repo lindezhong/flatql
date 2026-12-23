@@ -178,7 +178,14 @@ REGEX_NAMES[" markers"] = {
 -- An INTERVAL's fields in their order (interval_fields), and the words of typed literals
 -- (typed_literal).
 local INTERVAL_FIELDS = { YEAR = 1, MONTH = 2, DAY = 3, HOUR = 4, MINUTE = 5, SECOND = 6 }
-local TYPED = { DATE = true, TIME = true, TIMESTAMP = true, TIMESTAMPTZ = true, INTERVAL = true }
+local TYPED = {
+  DATE = true,
+  TIME = true,
+  TIMETZ = true,
+  TIMESTAMP = true,
+  TIMESTAMPTZ = true,
+  INTERVAL = true,
+}
 
 local PREC = {
   OR = 1,
@@ -4023,9 +4030,9 @@ function M.parse(sql, file)
     if kind == "typed" then
       if not typed_built then
         -- A typed literal: DATE '...', TIME [(p)] [WITH[OUT] TIME ZONE] '...', TIMESTAMP ...,
-        -- TIMESTAMPTZ '...', INTERVAL [(p)] '...' [fields] (gram.y AexprConst: ConstDatetime
-        -- Sconst, ConstInterval Sconst opt_interval): a CAST of the text, or nil when the
-        -- tokens are not one.
+        -- TIMETZ '...', TIMESTAMPTZ '...', INTERVAL [(p)] '...' [fields] (gram.y AexprConst:
+        -- ConstDatetime Sconst, ConstInterval Sconst opt_interval): a CAST of the text, or nil
+        -- when the tokens are not one.
         local function typed_literal()
           local t = peek()
           if t.type ~= "id" or t.quoted or not TYPED[t.value:upper()] then
@@ -4034,7 +4041,7 @@ function M.parse(sql, file)
           local tyword = t.value:upper()
           local k = 1
           local text = tyword
-          if tyword ~= "DATE" and tyword ~= "TIMESTAMPTZ" and is_op("(", 1) then
+          if tyword ~= "DATE" and not tyword:find("TZ$") and is_op("(", 1) then
             local p = peek(2)
             if p.type ~= "integer" or not is_op(")", 3) then
               return nil
@@ -4051,9 +4058,6 @@ function M.parse(sql, file)
           end
           if peek(k).type ~= "string" then
             return nil
-          end
-          if tyword == "TIME" and text:find("WITH TIME ZONE", 1, true) then
-            unsupported(t, "time with time zone") -- PostgreSQL's timetz
           end
           local str = peek(k)
           i = i + k + 1
