@@ -2661,34 +2661,30 @@ skipif postgresql
 statement ok
 create table t (id integer, a integer)
 
-# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+# by hand: 9075-2, 7.6; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, a from final table (insert into t values (1, 10), (2, 20)) as n order by id
 ----
 1,10
 2,20
 
-# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+# by hand: 9075-2, 7.6; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select o.a from old table (update t set a = a + 1 where id = 1) as o
 ----
 10
 
-# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+# by hand: 9075-2, 7.6; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a from new table (update t set a = a + 1 where id = 1) as n
 ----
 12
 
-# by hand: 9075-2, 7.6; PostgreSQL has none; no data change delta tables
+# by hand: 9075-2, 7.6; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select sum(a) from old table (delete from t) as o
 ----
@@ -2706,6 +2702,47 @@ skipif postgresql
 statement error
 select a from new table (delete from t) as n
 ----
+
+# by hand: 9075-2, 7.6 SR 15 a i: an INSERT has no old rows
+skipif postgresql
+statement error
+select a from old table (insert into t values (3, 30)) as o
+----
+
+skipif postgresql
+statement ok
+insert into t values (1, 1), (2, 2)
+
+# by hand: 9075-2, 7.6 GR 3 b iii: a MERGE's rows, updated and inserted
+skipif postgresql
+query
+select id, a from new table (merge into t using (values (1, 5), (3, 30)) as s (id, a) on t.id = s.id when matched then update set a = s.a when not matched then insert values (s.id, s.a)) as n order by id
+----
+1,5
+3,30
+
+# by hand: 9075-2, 15.17 GR 15: a trigger that changes FINAL TABLE's table again
+skipif postgresql
+statement ok
+create trigger g after insert on t referencing new as n for each row when (n.a < 0) update t set a = 0 where id = n.id
+
+skipif postgresql
+statement error
+select a from final table (insert into t values (4, -1)) as n
+----
+27000
+
+skipif postgresql
+query
+select a from new table (insert into t values (4, -1)) as n
+----
+-1
+
+skipif postgresql
+query
+select a from t where id = 4
+----
+0
 
 feature T501
 query

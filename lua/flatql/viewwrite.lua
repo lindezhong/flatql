@@ -381,6 +381,7 @@ function M.rewrite(session, s, param, schema, vdef)
     n.from = s.from and user_side(s.from)
     n.order_by = s.order_by and user_side(s.order_by)
   end
+  n.delta = s.delta
   if returning then
     n.returning = user_side(returning, info.base.name)
   end

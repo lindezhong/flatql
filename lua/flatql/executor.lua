@@ -459,9 +459,21 @@ end
 -- OP_CursorLock; SQLITE_CONSTRAINT_PINNED, "constraint failed"): a statement of theirs
 -- that writes it fails. Unlocked when the statement fails (M.run).
 local function pinned(w)
-  local p = w.st.pinned
+  local st = w.st
+  local p = st.pinned
   if p and p ~= w then
     E.raise("CONSTRAINT", "constraint failed")
+  elseif st.final then
+    require("flatql.delta").check(w.session, st)
+  end
+end
+
+-- A statement's table when it is FINAL TABLE's: nothing else may write it until it ends
+-- (delta.lua; pinned).
+local function final_table(session, s, st)
+  if s.delta == "final" then
+    st.final = session.trig_depth or 0
+    session.final = st
   end
 end
 
@@ -748,12 +760,13 @@ local function each_row(w, items, fn, ret, out)
   return w.n
 end
 
--- A row changed: counted, and given to RETURNING.
-local function changed(w, row)
+-- A row changed (old: what it was): counted, and given to RETURNING (the old one to OLD
+-- TABLE).
+local function changed(w, row, old)
   w.n = w.n + 1
   local ret = w.ret
   if ret then
-    w.out[#w.out + 1] = ret.values(row)
+    w.out[#w.out + 1] = ret.values(w.gives_old and old or row)
   end
 end
 
@@ -1098,6 +1111,9 @@ function instead_of(session, s, param, schema, vdef)
       param
     )
   end
+  if s.delta == "final" then
+    E.raise("ERROR", "FINAL TABLE of the view %s, which INSTEAD OF triggers write", vdef.name)
+  end
   if k == "update" then
     s = with_set(s, set_defaults(s.set, vdef, nil))
   end
@@ -1114,7 +1130,7 @@ function instead_of(session, s, param, schema, vdef)
   end
   local function fired(new, old)
     if not trigger.fire(session, list, new, old, s.alg) and ret then
-      out[#out + 1] = ret.values(new or old)
+      out[#out + 1] = ret.values(s.delta ~= "old" and new or old)
     end
   end
   if k == "insert" then
@@ -1230,6 +1246,7 @@ local function insert_statement(session, s, param)
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  final_table(session, s, st)
   if def.foreign then
     med.writable(session, schema, def, "insert")
     st.med_schema = schema
@@ -1472,7 +1489,7 @@ local function update_values(w, old)
     if w.view_checks then
       w.view_checks(new) -- WITH CHECK OPTION (ExecUpdate: after the constraints)
     end
-    changed(w, new)
+    changed(w, new, row_now)
     if w.ta then
       fire(w, w.ta, new, old)
     end
@@ -1499,6 +1516,7 @@ local function update_statement(session, s, param)
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  final_table(session, s, st)
   if def.foreign then
     med.writable(session, schema, def, "update")
     st.med_schema = schema
@@ -1547,6 +1565,7 @@ local function update_statement(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
+  w.gives_old = s.delta == "old"
   w.set_row = not s.from and cx.next_row or nil
   w.capture = s.capture
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
@@ -1790,9 +1809,14 @@ end
 -- EXPLAIN QUERY PLAN statement: the lines its planning notes (eqp.lua), the statement not
 -- run. An INSERT's are its SELECT's; a statement planned no other way has none.
 local function run_explain(session, s, param)
-  local st = s.stmt
-  local k = st.kind
-  local function plan()
+  local function plan(st)
+    local k = st.kind
+    if k == "select" or k == "insert" then
+      st = require("flatql.delta").prepare(session, st, function(c)
+        plan(c)
+        return { changes = 0 }
+      end) or st
+    end
     if k == "select" then
       planner.select(session, st, param)
     elseif k == "insert" then
@@ -1805,13 +1829,14 @@ local function run_explain(session, s, param)
       merge_statement(session, st, param, true)
     end
   end
+  local st = s.stmt
   local q = eqp.new()
   session.eqp = q
   local ok, err = pcall(function()
-    if st.ctes and k ~= "select" then
-      return planner.with_ctes(session, st.ctes, nil, plan)
+    if st.ctes and st.kind ~= "select" then
+      return planner.with_ctes(session, st.ctes, nil, plan, st)
     end
-    return plan()
+    return plan(st)
   end)
   session.eqp = nil
   if not ok then
@@ -1826,6 +1851,7 @@ local function delete_statement(session, s, param)
     return instead_of(session, s, param, schema, def)
   end
   writable(session, schema, def, st)
+  final_table(session, s, st)
   if def.foreign then
     med.writable(session, schema, def, "delete")
     st.med_schema = schema
@@ -1884,9 +1910,7 @@ local function delete_statement(session, s, param)
   if before or after or fk or st.foreign or began then
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
-  if st.pinned then
-    E.raise("CONSTRAINT", "constraint failed") -- pinned(): a DELETE without triggers
-  end
+  pinned({ session = session, st = st }) -- a DELETE without triggers
   if session.trig_depth then
     for _, row in ipairs(removed) do
       trigger.moved(session, row, nil)
@@ -2101,6 +2125,7 @@ function merge_statement(session, s, param, explain)
   end
   if not explain then
     writable(session, schema, def, st)
+    final_table(session, s, st)
   end
   -- The source: SELECT * of it, read before anything is written.
   local src = s.source
@@ -2274,7 +2299,9 @@ function merge_statement(session, s, param, explain)
   -- RETURNING: the row written (deleted) and the pair's source row, merge_action().
   local state = { action = NULL }
   local ret, out, both
-  if s.returning then
+  if s.delta then -- the target's columns, of the old rows or the new
+    ret, out = planner.returning(session, s.returning, def, schema, st, param), {}
+  elseif s.returning then
     cx.merge_state = state
     local r = planner.returning_in(cx, s.returning)
     out = {}
@@ -2339,6 +2366,11 @@ function merge_statement(session, s, param, explain)
       w.tb, w.ta, w.fk, w.gen = cl.tb, cl.ta, cl.fk, gen
       w.sets, w.vals, w.updating, w.moving, w.set_cids = nil, nil, nil, nil, nil
       w.rdb, w.rda = nil, nil
+      local gives = ret
+      if s.delta and a == (s.delta == "old" and "insert" or "delete") then
+        gives = nil
+      end
+      w.ret, w.out, w.gives_old = gives, out, s.delta == "old"
       if trigs and a ~= "delete" then
         replace_triggers(session, w, trigs, def)
       end
@@ -2362,8 +2394,7 @@ function merge_statement(session, s, param, explain)
         w.moving, w.set_cids = cl.moving, cl.cids
         update_values(w, cur)
       else
-        local d = delete_loop(session, def, st, { cur }, cl.tb, cl.ta, ret, out, cl.fk, false)
-        w.ret, w.out = ret, out
+        local d = delete_loop(session, def, st, { cur }, cl.tb, cl.ta, gives, out, cl.fk, false)
         w.n = w.n + d.changes
       end
     end
@@ -2875,7 +2906,9 @@ local function check_view_tables(session, node, schema, name, seen, what)
     end
   end
   for _, f in ipairs(node.from or {}) do
-    if not f.select then
+    if f.delta then
+      planner.refuse_delta(f)
+    elseif not f.select then
       check(f.schema)
     end
   end
@@ -4781,6 +4814,17 @@ end
 
 function dispatch(session, s, param, cache, autocommit)
   local k = s.kind
+  if k == "select" or k == "insert" and s.select then
+    -- FINAL | NEW | OLD TABLE (a change) in its FROM: the change first
+    local now, changes = require("flatql.delta").prepare(session, s, function(change)
+      return dispatch(session, change, param, nil, autocommit)
+    end)
+    if now then
+      local res = dispatch(session, now, param, nil, autocommit)
+      counted(session, changes)
+      return res
+    end
+  end
   local dbs = session.dbs
   local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
   if session.read_only and WRITES[k] and not temp_target(session, s) then

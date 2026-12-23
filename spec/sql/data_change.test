@@ -1,0 +1,613 @@
+# FINAL | NEW | OLD TABLE (a change) in FROM (the standard's T495; 9075-2 7.6): the change
+# runs once, before the query, which reads the rows it wrote
+onlyif flatql
+statement ok
+create table dct (id integer primary key, a integer, d integer as (a * 2), e text default 'x')
+
+onlyif flatql
+statement ok
+create table dcl (id integer, a integer, what text)
+
+onlyif flatql
+query
+select id, a, d, e from final table (insert into dct (a) values (10), (20)) as n order by id desc
+----
+2,20,40,'x'
+1,10,20,'x'
+
+onlyif flatql
+query
+select changes(), total_changes() > 0
+----
+2,1
+
+onlyif flatql
+query
+select * from new table (insert into dct (id, a) select id + 10, a + 1 from dct)
+----
+11,11,22,'x'
+12,21,42,'x'
+
+onlyif flatql
+query
+select n.x, y from final table (update dct set a = a + 1 where id < 3) n (x, y) where y > 11
+----
+2,21
+
+onlyif flatql
+query
+select * from dct
+----
+1,11,22,'x'
+2,21,42,'x'
+11,11,22,'x'
+12,21,42,'x'
+
+onlyif flatql
+query
+select id, a from old table (update dct set a = a * 2 where id > 10) order by a desc
+----
+12,21
+11,11
+
+onlyif flatql
+query
+select sum(a), count(*) from old table (delete from dct where id = 11) as o
+----
+22,1
+
+onlyif flatql
+query
+select dct.id, (select count(*) from dct) from new table (update dct set e = 'y' where id = 12)
+----
+12,3
+
+# the query sees the tables as changed; GROUP BY, ORDER BY, LIMIT, a subquery, WITH
+onlyif flatql
+query
+select max(id), (select max(id) from dct) from final table (insert into dct (a) values (5))
+----
+13,13
+
+onlyif flatql
+query
+select * from (select id, a from old table (delete from dct where id = 13)) as o where a = 5
+----
+13,5
+
+onlyif flatql
+query
+with gone as (select * from old table (delete from dct where id = 12)), n (c) as (select count(*) from dct) select gone.id, gone.a, n.c, t.id from gone, n left join dct t on true order by t.id
+----
+12,42,2,1
+12,42,2,2
+
+onlyif flatql
+query
+with src as (select 7 as a union all select 8), ins as (select id from new table (insert into dct (a) select a from src)) select count(*), (select count(*) from ins), min(id) from ins
+----
+2,2,3
+
+onlyif flatql
+query
+with x as (select id from new table (insert into dct (a) values (99))) select 1
+----
+1
+
+onlyif flatql
+query
+select count(*) from dct where a = 99
+----
+1
+
+# an INSERT of the rows changed
+onlyif flatql
+statement ok
+insert into dcl select id, a, 'was' from old table (update dct set a = 0 where a = 99)
+
+onlyif flatql
+query
+select changes()
+----
+1
+
+onlyif flatql
+query
+select * from dcl
+----
+5,99,'was'
+
+onlyif flatql
+statement ok
+insert into dct (a) select a + 1000 from final table (insert into dct (a) values (1))
+
+onlyif flatql
+query
+select a from dct where a % 1000 = 1 order by a
+----
+1
+1001
+
+onlyif flatql
+statement ok
+insert into dcl with g as (select * from old table (delete from dct where a >= 1000)) select id, a, 'gone' from g
+
+onlyif flatql
+query
+select a, what from dcl
+----
+99,'was'
+1001,'gone'
+
+# ON CONFLICT, REPLACE, FROM, LIMIT
+onlyif flatql
+query
+select id, a from new table (insert into dct (id, a) values (1, 1), (50, 50) on conflict (id) do update set a = excluded.a + 1)
+----
+1,2
+50,50
+
+onlyif flatql
+query
+select id, a from new table (insert into dct (id, a) values (50, 5) on conflict do nothing)
+----
+
+onlyif flatql
+query
+select id, a from final table (replace into dct (id, a) values (50, 6))
+----
+50,6
+
+onlyif flatql
+query
+select o.id, o.a from old table (update dct set a = l.a from dcl l where l.id = dct.id and l.what = 'was') o
+----
+5,0
+
+# MERGE: its new rows are those inserted and updated, its old ones those updated and deleted
+onlyif flatql
+statement ok
+create table dcm (k integer primary key, v integer)
+
+onlyif flatql
+statement ok
+insert into dcm values (1, 10), (2, 20), (3, 30)
+
+onlyif flatql
+query
+select k, v from new table (merge into dcm using (values (1, 5), (4, 40), (2, 0)) as s (k, v) on dcm.k = s.k when matched and s.v = 0 then delete when matched then update set v = dcm.v + s.v when not matched then insert values (s.k, s.v)) order by k
+----
+1,15
+4,40
+
+onlyif flatql
+query
+select k, v from old table (merge into dcm t using (values (1, 6), (5, 50), (3, 0)) as dcm (k, v) on t.k = dcm.k when matched and dcm.v = 0 then delete when matched then update set v = dcm.v when not matched then insert values (dcm.k, dcm.v)) order by k
+----
+1,15
+3,30
+
+onlyif flatql
+query
+select * from dcm
+----
+1,6
+4,40
+5,50
+
+# triggers: a BEFORE one's rows; FINAL TABLE fails when one changes the table again (27000)
+onlyif flatql
+statement ok
+create table dcg (id integer primary key, a integer)
+
+onlyif flatql
+statement ok
+create trigger dcg1 after insert on dcg when new.a < 0 begin update dcg set a = 0 where id = new.id; end
+
+onlyif flatql
+statement ok
+create trigger dcg2 after insert on dcg when new.a = 7 begin insert into dcl values (new.id, new.a, 'trigger'); end
+
+onlyif flatql
+query
+select a from final table (insert into dcg (a) values (7))
+----
+7
+
+onlyif flatql
+query
+select what from dcl where a = 7
+----
+'trigger'
+
+onlyif flatql
+query
+select a from new table (insert into dcg (a) values (-1))
+----
+-1
+
+onlyif flatql
+query
+select a from dcg order by id
+----
+7
+0
+
+onlyif flatql
+statement error
+select a from final table (insert into dcg (a) values (3), (-1))
+----
+FINAL TABLE of dcg: a trigger or a foreign key's action changed the table again
+
+onlyif flatql
+query
+select a from dcg order by id
+----
+7
+0
+
+onlyif flatql
+statement ok
+insert into dcg (a) values (-5)
+
+# a foreign key's action on the table itself
+onlyif flatql
+statement ok
+create table dcs (id integer primary key, up integer references dcs on delete cascade on update cascade)
+
+onlyif flatql
+statement ok
+insert into dcs values (1, null), (2, 1), (3, 2)
+
+onlyif flatql
+statement error
+select * from final table (update dcs set id = 10 where id = 1)
+----
+FINAL TABLE of dcs: a trigger or a foreign key's action changed the table again
+
+onlyif flatql
+query
+select id from new table (update dcs set id = 10 where id = 1)
+----
+10
+
+onlyif flatql
+query
+select * from old table (delete from dcs where id = 10)
+----
+10,NULL
+
+onlyif flatql
+query
+select * from dcs
+----
+
+# views
+onlyif flatql
+statement ok
+create view dcv as select id, a from dcg where a > 5 with check option
+
+onlyif flatql
+query
+select * from final table (insert into dcv values (60, 60))
+----
+60,60
+
+onlyif flatql
+statement error
+select * from final table (insert into dcv values (61, 1))
+----
+new row violates check option for view "dcv"
+
+onlyif flatql
+query
+select * from old table (update dcv set a = a + 1 where id = 60)
+----
+60,60
+
+onlyif flatql
+statement ok
+create view dcw as select id, a + 1 as b from dcg
+
+onlyif flatql
+statement ok
+create trigger dcw1 instead of insert on dcw begin insert into dcg values (new.id, new.b - 1); end
+
+onlyif flatql
+statement ok
+create trigger dcw2 instead of update on dcw begin update dcg set a = new.b - 1 where id = old.id; end
+
+onlyif flatql
+query
+select * from new table (insert into dcw values (70, 8))
+----
+70,8
+
+onlyif flatql
+query
+select * from old table (update dcw set b = 9 where id = 70)
+----
+70,8
+
+onlyif flatql
+query
+select a from dcg where id = 70
+----
+8
+
+onlyif flatql
+statement error
+select * from final table (insert into dcw values (71, 8))
+----
+FINAL TABLE of the view dcw, which INSTEAD OF triggers write
+
+# a query that fails undoes the change
+onlyif flatql
+statement error
+select a / 0, cast('x' as date) from final table (insert into dcg (id, a) values (80, 1))
+----
+division by zero
+
+onlyif flatql
+statement error
+select nope from new table (insert into dcg (id, a) values (80, 1))
+----
+no such column: nope
+
+onlyif flatql
+query
+select count(*) from dcg where id = 80
+----
+0
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+query
+select a from new table (insert into dcg (id, a) values (80, 1))
+----
+1
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+query
+select count(*) from dcg where id = 80
+----
+0
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+select a from new table (insert into dcg (id, a) values (80, 1))
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+explain query plan select * from old table (update dcg set a = 1 where id = 1) as o order by a
+
+onlyif flatql
+query
+select a from dcg where id = 1
+----
+7
+
+# several, each of a query of WITH, run in its order; a procedure's statement
+onlyif flatql
+query
+with x as (select * from new table (insert into dcg values (90, 1))), y as (select * from new table (insert into dcg select id + 1, a + 1 from x)) select x.id, y.id, y.a from x, y
+----
+90,91,2
+
+onlyif flatql
+query
+select changes()
+----
+1
+
+onlyif flatql
+statement ok
+create procedure dcp() begin atomic insert into dcl select id, a, 'gone' from old table (delete from dcg where id >= 90); end
+
+onlyif flatql
+statement ok
+call dcp()
+
+onlyif flatql
+query
+select id, what from dcl where id >= 90 order by id
+----
+90,'gone'
+91,'gone'
+
+onlyif flatql
+statement ok
+drop procedure dcp
+
+# where it may not be
+onlyif flatql
+statement error
+select * from new table (delete from dcg) as n
+----
+NEW TABLE of DELETE has no rows
+
+onlyif flatql
+statement error
+select * from old table (insert into dcg values (1, 1)) as n
+----
+OLD TABLE of INSERT has no rows
+
+onlyif flatql
+statement error
+select * from final table (merge into dcm using dcg on k = id when matched then delete) as n
+----
+FINAL TABLE of MERGE has no rows
+
+onlyif flatql
+statement error
+select * from new table (insert into dcg values (90, 1) returning a) as n
+----
+the change in NEW TABLE has no RETURNING
+
+onlyif flatql
+statement error
+select * from new table (select 1) as n
+----
+near "new": syntax error
+
+onlyif flatql
+statement error
+select * from new table (insert into dcg values (90, 1)) as n, dcm
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+select * from new table (insert into dcg values (90, 1)) as n where exists (select 1 from old table (delete from dcg))
+----
+OLD TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+select * from dcm left join new table (insert into dcg values (90, 1)) as n on true
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+select (select a from new table (insert into dcg values (90, 1)))
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+select 1 where exists (select a from new table (insert into dcg values (90, 1)))
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+select a from new table (insert into dcg values (90, 1)) union all select 1
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+create view dcz as select * from new table (insert into dcg values (90, 1)) as n
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+create table dcy as select * from new table (insert into dcg values (90, 1)) as n
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+create function dcf() returns integer return (select a from new table (insert into dcg values (90, 1)))
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement error
+create trigger dcg3 after delete on dcg begin insert into dcl select id, a, '' from new table (insert into dcg values (90, 1)); end
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+declare c cursor for select * from new table (insert into dcg values (90, 1)) as n
+----
+NEW TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not in a view, a function, a trigger, a cursor or an expression's subquery
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select count(*) from dcg where id >= 90
+----
+0
+
+# the words are names still
+onlyif flatql
+statement ok
+create table new (final integer)
+
+onlyif flatql
+statement ok
+insert into new values (1)
+
+onlyif flatql
+query
+select new.final, old.final from new, new old
+----
+1,1
+
+onlyif flatql
+query
+select final.* from new final
+----
+1
+
+onlyif flatql
+statement ok
+drop table new
+
+onlyif flatql
+statement ok
+drop view dcv
+
+onlyif flatql
+statement ok
+drop view dcw
+
+onlyif flatql
+statement ok
+drop table dct
+
+onlyif flatql
+statement ok
+drop table dcl
+
+onlyif flatql
+statement ok
+drop table dcm
+
+onlyif flatql
+statement ok
+drop table dcs
+
+onlyif flatql
+statement ok
+drop table dcg

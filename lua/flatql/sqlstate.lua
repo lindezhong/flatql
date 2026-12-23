@@ -152,6 +152,7 @@ local RULES = {
     { "^invalid schema name", "3F000" },
     { "^invalid character set name", "2C000" },
     { "were given different values$", "27000" }, -- triggered data change violation
+    { "^FINAL TABLE of .- changed the table again$", "27000" },
     { "^schema .- does not exist$", "3F000" },
     { "^schema .- already exists$", "42P06" },
     -- 2B: what depends on an object.

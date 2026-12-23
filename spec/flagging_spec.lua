@@ -58,6 +58,10 @@ describe("flagging", function()
       "SELECT plus1(a) FROM t",
       "MERGE INTO t USING (VALUES (3, 'w')) AS s (a, b) ON t.a = s.a"
         .. " WHEN NOT MATCHED THEN INSERT VALUES (s.a, s.b)",
+      "SELECT n.a FROM FINAL TABLE (UPDATE t SET b = 'q' WHERE a = 1) AS n",
+      "SELECT x.b, y.a FROM t AS x PARTITION BY (b) RIGHT JOIN t AS y ON x.a = y.a",
+      "CREATE TABLE d (a int, b int, UNIQUE (VALUE), FOREIGN KEY (a, b) REFERENCES e (a, b)"
+        .. " MATCH PARTIAL)",
     }) do
       assert.same({}, flags(db, sql), sql)
     end

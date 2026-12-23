@@ -212,6 +212,7 @@ table:   [db.]name [[AS] alias] | [LATERAL] (SELECT ...) [[AS] alias]
          | [LATERAL] (VALUES ...) [[AS] alias] | (tables) [[AS] alias]
          | [LATERAL] f(args) [WITH ORDINALITY] [[AS] alias]
          | [LATERAL] JSON_TABLE(...) [[AS] alias]
+         | FINAL | NEW | OLD TABLE (INSERT | UPDATE | DELETE | MERGE ...) [[AS] alias]
          -- each alias may name the columns too: [AS] alias (columns)
 join:    , | [NATURAL] [INNER | CROSS | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN
 group:   expr | () | ROLLUP (unit, ...) | CUBE (unit, ...) | GROUPING SETS (group | unit, ...)
@@ -1155,6 +1156,33 @@ DELETE FROM notes WHERE done RETURNING id, title;
   `UPDATE ... RETURNING (SELECT sum(n) FROM t)` gives a running value, as in SQLite.
 - Errors as SQLite's: `misuse of aggregate function count()`, `misuse of window function
   f()`, `RETURNING may not use "TABLE.*" wildcards`.
+
+### A change in FROM
+
+```sql
+SELECT id, total FROM FINAL TABLE (INSERT INTO orders (total) VALUES (30), (12)) AS n;
+INSERT INTO archive SELECT * FROM OLD TABLE (DELETE FROM orders WHERE total < 20) AS o;
+```
+
+`NEW TABLE`, `FINAL TABLE` and `OLD TABLE` of an `INSERT`, `UPDATE`, `DELETE` or `MERGE` (the
+standard's T495; PostgreSQL has none) are the rows it changed, with the target's columns:
+the new rows, as `RETURNING` gives them, or the old ones, as they were. `INSERT` has no old
+rows and `DELETE` no new ones (`OLD TABLE of INSERT has no rows`); a `MERGE`'s new rows are
+those it inserted and updated, its old ones those it updated and deleted.
+
+- The change runs once, whatever the query reads of it, before the query, which sees every
+  table as changed. They are one statement: an error of the query undoes the change.
+  `changes()` is then the change's count.
+- `FINAL TABLE` promises that the rows are the table's when the change ends: the statement
+  fails (27000) when a trigger or a foreign key's action writes the table again (`FINAL
+  TABLE of t: a trigger or a foreign key's action changed the table again`), and so does one
+  of a view with an `INSTEAD OF` trigger. `NEW TABLE` does not check.
+- It stands alone in a `FROM`, without joins, of the statement's own query (a `SELECT`, or
+  the one an `INSERT` reads), of a subquery that is alone there, or of a query of its `WITH`
+  clause: several there run in their order, and are joined by name (`WITH gone AS (SELECT *
+  FROM OLD TABLE (...)) SELECT ... FROM gone JOIN ...`). A view, a function, a trigger, a
+  cursor and an expression's subquery take none, nor do the sides of a `UNION`.
+- The change is written without `WITH` and `RETURNING`; it sees the `WITH` clauses around it.
 
 ### Conflicts and UPSERT
 

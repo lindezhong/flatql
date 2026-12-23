@@ -4298,7 +4298,7 @@ local function fix_schema(node, db, seen, ctes)
   ctes = ctes or {}
   if node.from then
     for _, f in ipairs(node.from) do
-      if not f.select and not f.schema and not ctes[lower(f.name)] then
+      if f.name and not f.schema and not ctes[lower(f.name)] then
         f.schema = db
       end
     end
@@ -4428,6 +4428,17 @@ local function find_cte(session, name)
 end
 M.find_cte = find_cte
 M.has_agg = has_agg
+
+---A data change delta table that delta.lua has not run.
+---@param f table FROM's item
+function M.refuse_delta(f)
+  E.raise(
+    "UNSUPPORTED",
+    "%s TABLE (...) stands alone in the FROM of a statement's query or of its WITH clause's, not "
+      .. "in a view, a function, a trigger, a cursor or an expression's subquery",
+    f.delta.delta:upper()
+  )
+end
 
 -- TABLESAMPLE's WHERE over a table's rows (def): stdfunctions tablesample of the percent,
 -- whether REPEATABLE gave a seed, the seed, and the row's columns. BERNOULLI and SYSTEM
@@ -5229,6 +5240,11 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       -- The target of an UPDATE ... FROM, or of an UPDATE / DELETE ... LIMIT (the
       -- executor's SELECT, update.c updateFromSelect): never a CTE.
       schema, def, store = f.given.schema, f.given.def, f.given.store
+      if f.columns then
+        def = renamed(def, f.columns, f.alias) -- (a data change delta table's: delta.lua)
+      end
+    elseif f.delta then
+      M.refuse_delta(f)
     elseif f.json_table then
       def, store = json_table_def(f, cx), { idx = {}, rows = {} }
       if f.columns then

@@ -435,6 +435,13 @@
   (from a as x)
   (join left b as y (on (= (col x.k) (col y.k))))
   (join right natural c))
+-- SELECT * FROM FINAL TABLE (INSERT INTO t (a) VALUES (1)) AS n (x); SELECT 1 FROM OLD TABLE (DELETE FROM t WHERE a = 1)
+(select
+  (*)
+  (from (final-table (insert t (columns a) (values 1))) as n (columns x)))
+(select
+  (column 1)
+  (from (old-table (delete t (where (= (col a) 1))))))
 -- SELECT * FROM z, a AS x PARTITION BY (x.p, q) FULL JOIN b PARTITION BY (r) ON x.k = b.k LEFT JOIN c PARTITION BY (d) USING (e)
 (select
   (*)

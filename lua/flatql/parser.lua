@@ -1649,6 +1649,7 @@ function M.parse(sql, file)
     while true do
       local schema, tname, sub, ntok, stok, inner, args, ordinality
       local json_table -- the standard's: what parsejson.lua reads
+      local delta -- FINAL | NEW | OLD TABLE (a change): delta.lua
       -- LATERAL (subquery) and LATERAL f(args) (PostgreSQL gram.y table_ref; SQL:1999):
       -- a word, so that a table named lateral stays one.
       local lateral = is_word("LATERAL")
@@ -1668,6 +1669,35 @@ function M.parse(sql, file)
         else
           inner = from_list() -- (seltablist), parse.y:777
         end
+        expect_op(")")
+      elseif
+        is_kw("TABLE", 1)
+        and is_op("(", 2)
+        and (is_word("FINAL") or is_word("NEW") or is_word("OLD"))
+      then
+        local rt, option = peek(), peek().value:lower()
+        i = i + 3
+        local change = parse_statement(true) or {}
+        local kind = change.kind
+        if
+          change.ctes
+          or not (kind == "insert" or kind == "update" or kind == "delete" or kind == "merge")
+        then
+          syntax(rt)
+        elseif change.returning then
+          fail_at(rt, "SYNTAX", "the change in %s TABLE has no RETURNING", option:upper())
+        end
+        local gives = { new = kind == "insert" or kind == "update" }
+        gives.old = kind == "delete" or kind == "update"
+        for _, c in ipairs(kind == "merge" and change.clauses or {}) do
+          gives.new = gives.new or c.action == "insert" or c.action == "update"
+          gives.old = gives.old or c.action == "delete" or c.action == "update"
+        end
+        if not gives[option == "old" and "old" or "new"] then
+          fail_at(rt, "SYNTAX", "%s TABLE of %s has no rows", option:upper(), kind:upper())
+        end
+        change.delta = option
+        delta = change
         expect_op(")")
       elseif is_word("JSON_TABLE") and is_op("(", 1) then
         tname, ntok = peek().value, peek()
@@ -1737,6 +1767,7 @@ function M.parse(sql, file)
         end
       end
       item.lateral, item.ordinality, item.json_table = lateral or nil, ordinality, json_table
+      item.delta = delta
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]
@@ -6794,7 +6825,11 @@ local function dump_from(s, add)
     if f.lateral then
       parts[#parts + 1] = "lateral"
     end
-    parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    if f.delta then
+      parts[#parts + 1] = ("(%s-table %s)"):format(f.delta.delta, M.dump_inline(f.delta))
+    else
+      parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    end
     if f.ordinality then
       parts[#parts + 1] = "with-ordinality"
     end
