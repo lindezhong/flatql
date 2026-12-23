@@ -62,3 +62,17 @@ CALL month_report(20);
 SELECT * FROM report;
 -- customer | total | checked
 -- ben      | 30.0  | false
+
+-- A function that returns a table, called in FROM, for each row of the table before it.
+CREATE FUNCTION orders_over (least REAL) RETURNS TABLE (who TEXT, total REAL)
+  RETURN TABLE (SELECT customer, total FROM orders WHERE total > least);
+
+SELECT * FROM TABLE (orders_over(10)) AS o;
+-- who | total
+-- ben | 30.0
+SELECT level, count(o.who) AS orders FROM (VALUES (1), (10), (50)) AS l (level)
+LEFT JOIN orders_over(level) AS o ON TRUE GROUP BY level ORDER BY level;
+-- level | orders
+-- 1     | 2
+-- 10    | 1
+-- 50    | 0

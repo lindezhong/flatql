@@ -189,12 +189,6 @@ LANGUAGE plpgsql is not supported
 
 onlyif flatql
 statement error
-create function g (x int) returns table (a int) return x
-----
-RETURNS TABLE is not supported
-
-onlyif flatql
-statement error
 create function g (x int) returns int foo bar return x
 ----
 near "foo": syntax error

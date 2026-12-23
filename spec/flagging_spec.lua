@@ -76,6 +76,9 @@ describe("flagging", function()
       "CREATE PROCEDURE y () SQL SECURITY INVOKER BEGIN ATOMIC CREATE TABLE made (a integer);"
         .. " INSERT INTO made VALUES (1); DROP TABLE made; END",
       "CALL y()",
+      "CREATE FUNCTION tf (n integer) RETURNS TABLE (m integer)"
+        .. " RETURN TABLE (SELECT a FROM t WHERE a > n)",
+      "SELECT m FROM TABLE (tf(1)) AS x",
       "DECLARE m SENSITIVE CURSOR FOR SELECT a FROM t",
       "DECLARE k SCROLL CURSOR FOR SELECT a, b FROM t ORDER BY a FOR UPDATE OF b",
       "COMMIT",

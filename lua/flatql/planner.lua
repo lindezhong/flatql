@@ -4298,7 +4298,9 @@ local function fix_schema(node, db, seen, ctes)
   ctes = ctes or {}
   if node.from then
     for _, f in ipairs(node.from) do
-      if f.name and not f.schema and not ctes[lower(f.name)] then
+      if f.args then
+        f.home = f.home or db -- a function of its database's, as a call's
+      elseif f.name and not f.schema and not ctes[lower(f.name)] then
         f.schema = db
       end
     end
@@ -4760,9 +4762,9 @@ local function table_function(session, f)
 end
 
 -- JSON_TABLE's def: its columns, of the types COLUMNS gives them.
-local function json_table_def(f, cx)
+local function typed_def(f, list, cx)
   local columns, by_name, convs = {}, {}, {}
-  for i, c in ipairs(f.json_table.columns) do
+  for i, c in ipairs(list) do
     local conv = returning(c.type, cx)
     convs[i] = conv
     columns[i] = {
@@ -4776,6 +4778,26 @@ local function json_table_def(f, cx)
   end
   local d = { name = f.name, columns = {}, params = {}, convs = convs }
   return { name = f.name, columns = columns, by_name = by_name, tvf = d }
+end
+
+-- The def of a function of the database's that returns a table (routine.lua), or nil.
+local function routine_def(f, cx)
+  local session = cx.session
+  if not f.args or f.schema then
+    return nil
+  end
+  local routine = require("flatql.routine")
+  local r = routine.find(session, f.name, f.home)
+  if not r or session.realm:table_function(f.name) then
+    return nil
+  end
+  local columns, open = routine.table_function(session, r, f)
+  if f.ordinality then
+    columns[#columns + 1] = { name = "ordinality", type = "INTEGER" }
+  end
+  local def = typed_def(f, columns, cx)
+  def.tvf.open = open
+  return def
 end
 
 -- A table-valued function's def: its columns, then its parameters as hidden columns.
@@ -4808,6 +4830,45 @@ local function and_terms(e, out)
 end
 
 local FLIP = { ["="] = "=", ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<=" }
+
+-- Whether an expression calls nothing and has no query.
+local function plain(e)
+  if e.kind == "call" or e.kind == "raise" or e.select or e.over then
+    return false
+  end
+  for _, v in pairs(e) do
+    if type(v) == "table" and getmetatable(v) == nil and not plain(v) then
+      return false
+    end
+  end
+  return true
+end
+
+-- The terms of WHERE that read no table of the FROM, as one test of a row, or nil. A
+-- function of the database's is not called when one fails: what ends a recursive one.
+local function gate(cx, terms)
+  local tests = {}
+  for _, t in ipairs(terms) do
+    if plain(t) then
+      local saved = cx.used
+      cx.used = {}
+      local ok, x = pcall(compile, t, cx)
+      if ok and not next(cx.used) then
+        tests[#tests + 1] = x.f
+      end
+      cx.used = saved
+    end
+  end
+  return tests[1]
+    and function(row)
+      for _, f in ipairs(tests) do
+        if not truth(f(row)) then
+          return false
+        end
+      end
+      return true
+    end
+end
 
 -- The table-valued functions of a SELECT's FROM: their arguments (as written, then
 -- `hidden = expr` terms of WHERE, which WHERE no longer checks: whereexpr.c
@@ -4856,7 +4917,7 @@ local function table_functions(cx, subs, where)
   for k, sc in ipairs(scopes) do
     local d = sc.def.tvf
     if d and d.convs then
-      -- JSON_TABLE: nothing of WHERE narrows it.
+      -- JSON_TABLE, a function returning a table: nothing of WHERE narrows them.
       local fs, saved = {}, cx.used
       -- Its arguments see the tables before it only, not its own columns.
       local before = {}
@@ -4864,12 +4925,24 @@ local function table_functions(cx, subs, where)
         before[m] = scopes[m]
       end
       cx.used, cx.scopes = {}, before
-      for i, a in ipairs(sc.from.args) do
-        fs[i] = compile(a, cx).f
+      if d.open then
+        fs = require("flatql.routine").arguments(sc.from, cx, compile)
+      else
+        for i, a in ipairs(sc.from.args) do
+          fs[i] = compile(a, cx).f
+        end
       end
       local deps = cx.used
       cx.used, cx.scopes = saved, scopes
-      local all = require("flatql.sqljson").json_table(sc.from.json_table, fs, d.convs)
+      local all = d.open and d.open(fs)
+        or require("flatql.sqljson").json_table(sc.from.json_table, fs, d.convs)
+      local open_gate = d.open and gate(cx, terms)
+      if open_gate then
+        local called = all
+        all = function(row)
+          return open_gate(row) and called(row) or {}
+        end
+      end
       rows_from(sc, deps, all, function(row)
         local rows, i = all(row), 0
         return function()
@@ -5285,12 +5358,16 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     elseif f.delta then
       M.refuse_delta(f)
     elseif f.json_table then
-      def, store = json_table_def(f, cx), { idx = {}, rows = {} }
+      def, store = typed_def(f, f.json_table.columns, cx), { idx = {}, rows = {} }
       if f.columns then
         def = renamed(def, f.columns, f.alias)
       end
     elseif f.args or table_function(session, f) then
-      def, store = tvf_def(table_function(session, f), f), { idx = {}, rows = {} }
+      def, store = routine_def(f, cx), { idx = {}, rows = {} }
+      if not def then
+        def = tvf_def(table_function(session, f), f)
+        M.positional(f)
+      end
       if f.columns then
         def = renamed(def, f.columns, f.alias)
       end

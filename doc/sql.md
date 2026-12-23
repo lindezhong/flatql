@@ -137,7 +137,8 @@ CREATE ASSERTION [db.]name CHECK (condition) [deferral]
 DROP ASSERTION [db.]name [CASCADE | RESTRICT]
 
 CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
-  RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
+  RETURNS type | TABLE (column type, ...) [characteristic ...]
+  RETURN expr | RETURN TABLE (query) | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
 CREATE [OR REPLACE] PROCEDURE [db.]name
   ([[IN | OUT | INOUT] [param] type [DEFAULT expr], ...])
@@ -406,6 +407,8 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
   it makes: `FROM generate_series(1) WHERE value < 10` ends.
 - `x IN f(args)` is `x IN (SELECT * FROM f(args))`. A function's name is not a table's
   (`'t' is not a function`); a table of that name is found first.
+- A database may have table functions of its own: `CREATE FUNCTION ... RETURNS TABLE`
+  ([Functions](#functions)).
 - `pragma_<name>(arg, schema)` is the `PRAGMA` of that name that gives rows, as in SQLite:
   its columns, then `arg` (a table's or an index's name, when the PRAGMA takes one) and
   `schema` (a database), hidden. `SELECT name FROM pragma_table_info('t') WHERE pk = 0`;
@@ -2343,7 +2346,26 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   views show them.
 - `SQL SECURITY INVOKER | DEFINER` (the standard's T324) is recorded, for `ROUTINES`: `DEFINER`
   without it (PostgreSQL's default is `INVOKER`). flatql has no users, and both run alike.
-- Not taken: `RETURNS TABLE` / `SETOF`, routines of other languages.
+- Not taken: `RETURNS SETOF`, routines of other languages.
+
+**Table functions** (the standard's T326) return rows, and are called in a `FROM`:
+
+```sql
+CREATE FUNCTION orders_of (cust integer) RETURNS TABLE (id integer, due date)
+  RETURN TABLE (SELECT id, due FROM orders WHERE customer_id = cust);
+SELECT o.id FROM TABLE (orders_of(3)) AS o ORDER BY o.due;   -- the standard's
+SELECT c.name, o.id FROM customers AS c, orders_of(c.id) AS o;   -- PostgreSQL's
+```
+
+- The body is `RETURN TABLE (query)`, or, as in PostgreSQL, ends with a query. Its columns are
+  taken in their order, each value converted to its column's type (PostgreSQL asks for the same
+  types); another number of them is an error at `CREATE`.
+- The arguments may use the tables before it in the `FROM`, as a `LATERAL` query does;
+  `WITH ORDINALITY` numbers the rows. In an expression it is an error (`f returns a table: use
+  it in FROM`), and a function of one value is one in a `FROM`.
+- With `RETURNS NULL ON NULL INPUT` and a `NULL` argument there are no rows. One that calls
+  itself ends by a condition on its parameters in `WHERE`: when a term of `WHERE` that reads no
+  table fails, the function is not called.
 
 **Procedures** (`CREATE PROCEDURE`, `CALL`) have the same parameters, characteristics and
 names (a function and a procedure do not share one), and a body of `INSERT`, `UPDATE`,

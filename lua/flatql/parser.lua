@@ -40,7 +40,8 @@
 --     select_sql (its text), check_option? ("cascaded" | "local") }
 --   { kind = "drop_view", schema?, name, if_exists, cascade? }
 --   { kind = "create_routine", routine ("function" | "procedure"), or_replace?, schema?,
---     name, params ({ name?, type, default?, default_sql? }), returns?, deterministic?,
+--     name, params ({ name?, type, default?, default_sql? }), returns?, returns_table?
+--     ({ name, type }; then returns is its text), deterministic?,
 --     null_call?, data_access?, specific?, body (statements; { kind = "return", expr }),
 --     atomic?, text_body? (AS's token), body_sql (the body's text), routine_sql (its CREATE text) }
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
@@ -1651,6 +1652,7 @@ function M.parse(sql, file)
     while true do
       local schema, tname, sub, ntok, stok, inner, args, ordinality
       local json_table -- the standard's: what parsejson.lua reads
+      local arg_names -- a table function's (routine.lua)
       local delta -- FINAL | NEW | OLD TABLE (a change): delta.lua
       -- LATERAL (subquery) and LATERAL f(args) (PostgreSQL gram.y table_ref; SQL:1999):
       -- a word, so that a table named lateral stays one.
@@ -1701,6 +1703,14 @@ function M.parse(sql, file)
         change.delta = option
         delta = change
         expect_op(")")
+      elseif is_kw("TABLE") and is_op("(", 1) then
+        -- TABLE (f(args)) (the standard's <table function derived table>)
+        i = i + 2
+        schema, tname, ntok, stok = qualified()
+        expect_op("(")
+        args, arg_names = arguments()
+        expect_op(")")
+        expect_op(")")
       elseif is_word("JSON_TABLE") and is_op("(", 1) then
         tname, ntok = peek().value, peek()
         i = i + 2
@@ -1709,7 +1719,7 @@ function M.parse(sql, file)
         schema, tname, ntok, stok = qualified()
         if accept_op("(") then
           -- A table-valued function (parse.y seltablist's nm dbnm LP exprlist RP).
-          args = is_op(")") and {} or expr_list(")")
+          args, arg_names = arguments()
           expect_op(")")
           -- WITH ORDINALITY: a last column numbering its rows (gram.y opt_ordinality).
           if is_kw("WITH") and is_word("ORDINALITY", 1) then
@@ -1769,6 +1779,7 @@ function M.parse(sql, file)
         end
       end
       item.lateral, item.ordinality, item.json_table = lateral or nil, ordinality, json_table
+      item.arg_names = arg_names
       item.delta = delta
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
@@ -4744,6 +4755,18 @@ function M.parse(sql, file)
           end
         end
 
+        -- After RETURN: an expression, or TABLE (query), a table function's rows.
+        local function returned(t)
+          if is_kw("TABLE") and is_op("(", 1) and query_start(2) then
+            i = i + 2
+            local q = parse_select()
+            expect_op(")")
+            q.return_table, q.line, q.col = true, t.line, t.col
+            return q
+          end
+          return { kind = "return", expr = parse_expr(), line = t.line, col = t.col }
+        end
+
         -- CREATE [OR REPLACE] FUNCTION | PROCEDURE name ([[IN | OUT | INOUT] [name] type
         -- [DEFAULT expr], ...]) [RETURNS type] [characteristic ...] body (the standard's
         -- <SQL-invoked routine>, PostgreSQL's CREATE FUNCTION). The body: RETURN expr,
@@ -4838,10 +4861,37 @@ function M.parse(sql, file)
             i = i + 1
             if s.routine == "procedure" then
               fail_at(u, "ERROR", "procedures cannot have a RETURNS clause") -- PostgreSQL's
-            elseif is_word("TABLE") or is_word("SETOF") then
-              unsupported(peek(), "RETURNS " .. peek().value:upper())
+            elseif is_word("SETOF") then
+              unsupported(peek(), "RETURNS SETOF")
+            elseif accept_kw("TABLE") then
+              -- RETURNS TABLE (column type, ...) (the standard's T326)
+              local from_tok = peek(-1)
+              expect_op("(")
+              s.returns_table = {}
+              repeat
+                local ct = peek()
+                local c = { name = name(true) }
+                for _, n in ipairs({ s.params, s.returns_table }) do
+                  for _, p in ipairs(n) do
+                    if p.name and p.name:lower() == c.name:lower() then
+                      fail_at(ct, "ERROR", 'parameter name "%s" used more than once', c.name)
+                    end
+                  end
+                end
+                c.type = type_of(
+                  type_toks(function()
+                    return false
+                  end),
+                  1
+                )
+                s.returns_table[#s.returns_table + 1] = c
+              until not accept_op(",")
+              expect_op(")")
+              s.returns = sql:sub(from_tok.pos, toks[i - 1].stop)
             end
-            if is_word("NULL") and is_kw("ON", 1) then
+            if s.returns_table then
+              what = u -- (read above)
+            elseif is_word("NULL") and is_kw("ON", 1) then
               i = i - 1 -- RETURNS NULL ON NULL INPUT: a characteristic
             else
               s.returns = type_of(
@@ -4956,7 +5006,7 @@ function M.parse(sql, file)
             if s.routine == "procedure" then
               fail_at(body_at, "ERROR", "RETURN is not allowed in a procedure")
             end
-            s.body = { { kind = "return", expr = parse_expr(), line = body_at.line } }
+            s.body = { returned(body_at) }
           elseif is_kw("BEGIN") and is_word("ATOMIC", 1) then
             i = i + 2
             s.body, s.atomic = {}, true
@@ -4964,7 +5014,7 @@ function M.parse(sql, file)
               local u = peek()
               local st
               if accept_word("RETURN") then
-                st = { kind = "return", expr = parse_expr() }
+                st = returned(u)
               else
                 st = parse_statement()
                 if not st then

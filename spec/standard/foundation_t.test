@@ -2498,20 +2498,51 @@ select cnt(3), cnt(9)
 1,2
 
 feature T326
-# PostgreSQL has neither RETURN TABLE nor FROM TABLE (f()): by hand; flatql: no table functions in SQL
+# PostgreSQL has neither RETURN TABLE nor FROM TABLE (f()): by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function f (n integer) returns table (m integer) return table (select n + 1 from (values (0), (1)) as v (x))
 
-# no table functions in SQL
 skipif postgresql
-xfail flatql
 query
 select m from table (f(1)) as t
 ----
 2
 2
+
+skipif postgresql
+statement ok
+create table u (a integer, b varchar(5))
+
+skipif postgresql
+statement ok
+insert into u values (1, 'x'), (2, 'y'), (3, 'z')
+
+skipif postgresql
+statement ok
+create function g (lo integer) returns table (n integer, s varchar(5)) language sql reads sql data return table (select a, b from u where a >= lo)
+
+skipif postgresql
+query rowsort
+select t.x, t.y from table (g(2)) as t (x, y)
+----
+2,'y'
+3,'z'
+
+skipif postgresql
+query rowsort
+select u.a, t.n from u, table (g(u.a)) as t where t.n > 2
+----
+1,3
+2,3
+3,3
+
+# by hand: 9075-2 11.60 SR 4: the result is a multiset of rows; 9075-11 6.44
+skipif postgresql
+query
+select data_type from information_schema.routines where lower(routine_name) = 'g'
+----
+'MULTISET'
 
 feature T331
 # no roles

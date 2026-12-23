@@ -938,7 +938,10 @@ function ROWS.routines(cx, emit)
   each_row(cx, "routines", function(schema, row, s)
     local r, ast = routine_of(schema, row)
     r.routine_type = tostring(row[3]):upper()
-    if row[5] ~= NULL then
+    if ast.returns_table then
+      r.data_type = "MULTISET" -- of rows (9075-2 11.60 SR 4)
+      r.dtd_identifier = "0"
+    elseif row[5] ~= NULL then
       put_routine_type(r, s, row[5])
       r.dtd_identifier = "0"
     end

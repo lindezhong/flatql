@@ -228,7 +228,13 @@ local function check_body(s)
   end
   for k, st in ipairs(body) do
     local kind = st.kind
-    if kind == "return" then
+    if st.return_table and not s.returns_table then
+      E.raise("ERROR", "RETURN TABLE is for a function that RETURNS TABLE")
+    elseif st.return_table and k ~= #body then
+      E.raise("ERROR", "RETURN must be the last statement of a function's body")
+    elseif kind == "return" and s.returns_table then
+      E.raise("ERROR", "a function that returns a table ends with RETURN TABLE (query), or a query")
+    elseif kind == "return" then
       if k ~= #body then
         E.raise("ERROR", "RETURN must be the last statement of a function's body")
       end
@@ -402,6 +408,45 @@ function M.scope(session, name, params, read)
   }
 end
 
+-- The last query of a function that returns a table: its rows, each value converted to its
+-- column's type.
+local function table_body(session, entry, st, root)
+  local planner = require("flatql.planner")
+  local list = entry.s.returns_table
+  local plan = planner.select(session, st, root.param, root)
+  if #plan.names ~= #list then
+    E.raise(
+      "ERROR",
+      "return type mismatch in function %s: its query gives %d columns, not %d",
+      entry.name,
+      #plan.names,
+      #list
+    )
+  end
+  local cell
+  local cx = planner.context(session, nil, root.param)
+  cx.routine = M.scope(session, entry.name, { {} }, function()
+    return cell
+  end)
+  local casts = {}
+  for i, c in ipairs(list) do
+    local value = { kind = "routine_param", n = 1 }
+    casts[i] = planner.compile({ kind = "cast", expr = value, type = c.type, assign = true }, cx).f
+  end
+  return function()
+    local out = {}
+    for k, row in ipairs(plan.run()) do
+      local to = {}
+      for i, f in ipairs(casts) do
+        cell = row[i]
+        to[i] = f(nil)
+      end
+      out[k] = to
+    end
+    return out
+  end
+end
+
 -- A routine's compiled form: { s (its statement), params, nreq (how many have no
 -- default), strict, deterministic, body = { f } once compiled }. Its body is compiled
 -- here, or being compiled (a recursive call): entry.body is set when done.
@@ -453,6 +498,10 @@ function entry_of(session, r)
     local steps = {}
     for k, st in ipairs(s.body) do
       local e
+      if k == #s.body and s.returns_table then
+        steps[k] = table_body(session, entry, st, root)
+        break
+      end
       if st.kind == "return" then
         e = st.expr
       else
@@ -524,6 +573,95 @@ local function matched(entry, e)
   return args
 end
 
+-- A function's arguments for a call (e: args, arg_names?), each a function of the row,
+-- converted to their parameters' types; the defaults of those left out.
+local function arguments(entry, e, cx, compile)
+  local args = matched(entry, e)
+  if cx.index_in and not entry.deterministic then
+    E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
+  end
+  local fs = {}
+  for k, p in ipairs(entry.params) do
+    if args[k] then
+      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type, assign = true }, cx).f
+    else
+      local dcx = require("flatql.planner").context(cx.session, nil, function()
+        return NULL
+      end)
+      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type, assign = true }, dcx).f
+    end
+  end
+  return fs
+end
+
+-- The function of a row that calls a routine: none is what RETURNS NULL ON NULL INPUT gives.
+local function invoker(session, entry, fs, none)
+  local np, strict, max = #entry.params, entry.strict, M.MAX_DEPTH
+  return function(row)
+    local vals = {}
+    for k = 1, np do
+      local v = fs[k](row)
+      if strict and v == NULL then
+        return none
+      end
+      vals[k] = v
+    end
+    local st = frames(session)
+    local depth = #st
+    if depth >= max then
+      E.raise("ERROR", "stack depth limit exceeded")
+    end
+    st[depth + 1] = vals
+    local v = entry.body()
+    st[depth + 1] = nil
+    return v
+  end
+end
+
+---A function in a FROM (T326; planner routine_def): its columns, and open(fs), which gives
+---its rows for a row of FROM; fs are M.arguments'.
+---@param session table
+---@param r table M.find's
+---@param f table the FROM's item
+---@return table[] columns { name, type }
+---@return function open
+function M.table_function(session, r, f)
+  local entry = entry_of(session, r)
+  local list = entry.s.returns_table
+  if not list then
+    local how = entry.procedure and "is a procedure: run it with CALL" or "does not return a table"
+    E.raise("ERROR", "%s %s", f.name, how)
+  end
+  f.routine = entry
+  local columns = {}
+  for i, c in ipairs(list) do
+    columns[i] = { name = c.name, type = c.type }
+  end
+  return columns,
+    function(fs)
+      local rows = invoker(session, entry, fs, {})
+      if not f.ordinality then
+        return rows
+      end
+      return function(row)
+        local out = rows(row)
+        for i, x in ipairs(out) do
+          x[#list + 1] = i
+        end
+        return out
+      end
+    end
+end
+
+---A FROM item's arguments (M.table_function's).
+---@param f table
+---@param cx table
+---@param compile function
+---@return function[]
+function M.arguments(f, cx, compile)
+  return arguments(f.routine, f, cx, compile)
+end
+
 ---A call of a function in an expression (planner call): its arguments compiled in cx,
 ---converted to the parameters' types; missing ones their defaults; its result converted
 ---to the type it returns.
@@ -541,46 +679,15 @@ function M.call(e, cx, r, compile)
   elseif e.star or e.distinct or e.filter or e.order_by or e.over then
     E.raise("ERROR", "%s is not an aggregate or window function", name)
   end
-  local args, params = matched(entry, e), entry.params
-  if cx.index_in and not entry.deterministic then
-    E.raise("ERROR", "non-deterministic functions prohibited in %s", cx.index_in)
+  if entry.s.returns_table then
+    E.raise("ERROR", "%s returns a table: use it in FROM", name)
   end
-  local planner = require("flatql.planner")
-  local fs = {}
-  for k, p in ipairs(params) do
-    if args[k] then
-      fs[k] = compile({ kind = "cast", expr = args[k], type = p.type, assign = true }, cx).f
-    else
-      local dcx = planner.context(session, nil, function()
-        return NULL
-      end)
-      fs[k] = compile({ kind = "cast", expr = p.default, type = p.type, assign = true }, dcx).f
-    end
-  end
+  local fs = arguments(entry, e, cx, compile)
   -- What the result is (affinity, collation, data type): a NULL cast to its type.
   local shape =
     compile({ kind = "cast", expr = { kind = "literal", value = NULL }, type = entry.returns }, cx)
-  local np, strict, max = #params, entry.strict, M.MAX_DEPTH
   return {
-    f = function(row)
-      local vals = {}
-      for k = 1, np do
-        local v = fs[k](row)
-        if strict and v == NULL then
-          return NULL -- RETURNS NULL ON NULL INPUT
-        end
-        vals[k] = v
-      end
-      local st = frames(session)
-      local depth = #st
-      if depth >= max then
-        E.raise("ERROR", "stack depth limit exceeded")
-      end
-      st[depth + 1] = vals
-      local v = entry.body()
-      st[depth + 1] = nil
-      return v
-    end,
+    f = invoker(session, entry, fs, NULL),
     aff = shape.aff,
     coll = shape.coll,
     xtype = shape.xtype,

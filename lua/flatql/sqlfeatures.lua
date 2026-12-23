@@ -715,7 +715,7 @@ local M = {
   },
   { "T324", "Explicit security for SQL routines", "yes" },
   { "T325", "Qualified SQL parameter references", "yes" },
-  { "T326", "Table functions", "no", "no table functions in SQL (extensions' are Lua)" },
+  { "T326", "Table functions", "yes" },
   { "T331", "Basic roles", "no", "no roles" },
   { "T332", "Extended roles", "no", "no roles" },
   {
