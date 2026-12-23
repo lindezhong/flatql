@@ -28,6 +28,8 @@ local DELIBERATE = {
   ["evidence/slt_lang_createview.test:80"] = true,
   ["evidence/slt_lang_createview.test:90"] = true,
   ["evidence/slt_lang_createview.test:102"] = true,
+  -- A column assigned twice in one SET: an error (9075-2 14.15 SR 8, PostgreSQL).
+  ["evidence/slt_lang_update.test:88"] = true,
   -- 'insert or replace' is too long for its VARCHAR(16) column; SQLite checks no lengths.
   ["evidence/slt_lang_replace.test:38"] = true,
   ["evidence/slt_lang_replace.test:58"] = true,
