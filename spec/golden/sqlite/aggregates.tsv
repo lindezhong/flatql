@@ -41,6 +41,3 @@ percentile(x, 100)	(5), (-5), (0)	real	352E30
 percentile(x, 33.3)	(1), (2), (3), (4)	real	312E39393839393939393939393939393939
 percentile(x, '50')	(1), (2)	real	312E35
 percentile_cont(x, 0.1)	(1), (2), (3), (4), (5), (6)	real	312E35
-percentile_disc(x, 0.1)	(1), (2), (3), (4), (5), (6)	real	312E30
-percentile_disc(x, 0.5)	(1), (2), (3), (4)	real	322E30
-percentile_disc(x, 1)	(1.5), (2.5)	real	322E35

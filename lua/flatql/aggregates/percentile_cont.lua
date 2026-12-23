@@ -12,6 +12,6 @@ return {
     return acc.inverse(st, y)
   end,
   final = function(ctx, st)
-    return acc.final(ctx, st, false)
+    return acc.final(ctx, st)
   end,
 }

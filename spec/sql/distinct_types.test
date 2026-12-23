@@ -1554,7 +1554,7 @@ onlyif flatql
 query
 select percentile_disc(0.5) within group (order by x) from tq
 ----
-3.0
+3
 
 onlyif flatql
 statement error

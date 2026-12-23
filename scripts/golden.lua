@@ -850,9 +850,6 @@ local function functions()
     { "percentile(x, 33.3)", "(1), (2), (3), (4)" },
     { "percentile(x, '50')", "(1), (2)" },
     { "percentile_cont(x, 0.1)", "(1), (2), (3), (4), (5), (6)" },
-    { "percentile_disc(x, 0.1)", "(1), (2), (3), (4), (5), (6)" },
-    { "percentile_disc(x, 0.5)", "(1), (2), (3), (4)" },
-    { "percentile_disc(x, 1)", "(1.5), (2.5)" },
   }
   stmts, rows = {}, {}
   for _, c in ipairs(aggs) do

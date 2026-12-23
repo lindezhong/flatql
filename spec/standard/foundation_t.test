@@ -3357,6 +3357,12 @@ select percentile_disc(0.3) within group (order by x desc), percentile_cont(0.3)
 ----
 3,3.1,2
 
+# one of the values, of their type
+query
+select percentile_disc(0.5) within group (order by x), percentile_disc(0.5) within group (order by y), percentile_disc(0.5) within group (order by z desc) from (values (12345678901234567.90, 'b', date '2026-03-01'), (12345678901234567.89, 'a', date '2026-01-02')) as v (x, y, z)
+----
+12345678901234567.89,'a',2026-03-01
+
 feature T613
 statement ok
 create table smp (g int, x int)

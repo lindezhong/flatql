@@ -860,11 +860,12 @@ realm.call(d, ctx, args, n)    returns_null_on_null → NULL without calling fn
   follows SQLite trunk (3cf93639e3: a base between 0 and 1).
 - `aggregates/percentile.lua` is func.c's percentile family (`SQLITE_ENABLE_PERCENTILE`):
   its `acc` keeps the Ys as doubles, sorted when a result or an `inverse` needs them, then
-  kept so (a binary search for each row); `median`, `percentile_cont`, `percentile_disc`
+  kept so (a binary search for each row); `median` and `percentile_cont`
   are descriptors over it. The parser turns `f(P) WITHIN GROUP (ORDER BY y)` into
   `f(y, P)` for these four (`SQLITE_ENABLE_ORDERED_SET_AGGREGATES`, `SQLITE_SELFORDER1`),
-  `DESC` as `ctx.opts.desc`. `percentile_disc` is the standard's (the first value whose
-  `CUME_DIST` is not below P, computed with P as a decimal), not SQLite's lower neighbour.
+  `DESC` as `ctx.opts.desc`. `aggregates/percentile_disc.lua` is the standard's (the first
+  value whose `CUME_DIST` is not below P, computed with P as a decimal), not SQLite's lower
+  neighbour: it keeps the Ys as they are, in `T.compare`'s order, and gives one of them.
 - `changes()`, `total_changes()`, `last_insert_rowid()` read the session's `n_changes`,
   `n_total`, `last_rowid` (`ctx.connection`, given to a descriptor with `connection`;
   `db:changes()` ...). `executor.lua`'s `counted` sets them when an `INSERT`, `UPDATE` or

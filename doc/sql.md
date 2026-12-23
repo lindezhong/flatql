@@ -2986,7 +2986,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   (SQLite: an INTEGER up to 2⁶³ − 1, then a REAL, or an error for `sum()`). Operations are
   exact: `1e300 % 7` takes the exact integer value of `1e300`. The bitwise operators work on
   64-bit integers as SQLite's do (`-1 & 255` is 255, `1 << 63` wraps).
-- **`percentile_disc`** gives the standard's value: of 1, 2, 3, 4 at 0.3 it is 2, SQLite's 1
+- **`percentile_disc`** gives the standard's value: of 1, 2, 3, 4 at 0.3 it is 2, SQLite's
+  1.0; it is one of its argument's values, texts and dates too
   ([Aggregates](functions.md#aggregates)).
 - **Numbers with a point** are decimals, as in the standard and PostgreSQL, where SQLite's are
   REALs. What changes, and how to write the REAL:

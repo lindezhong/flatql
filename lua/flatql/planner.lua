@@ -1802,8 +1802,10 @@ local function call(e, cx)
       end,
       aff = d.affinity,
     }, args)
-    local xt = n == 1 and args[1].xtype
-    if xt and (lower(e.name) == "min" or lower(e.name) == "max") then
+    local fname = lower(e.name)
+    local xt = (n == 1 and (fname == "min" or fname == "max") or fname == "percentile_disc")
+      and args[1].xtype
+    if xt then
       -- One of its argument's values: of its data type (design 16.10).
       x.xtype, x.aff = xt, args[1].aff
       if not x.explicit then

@@ -34,9 +34,9 @@ SELECT median(y) FILTER (WHERE g = 1), median(DISTINCT y) FILTER (WHERE g = 1), 
 2.0,2.5,10
 
 query
-SELECT median(x), percentile_disc(x, 0.5), percentile_cont(x, 0.5) FROM (SELECT 3 AS x UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 9007199254740991)
+SELECT median(x), percentile_cont(x, 0.5) FROM (SELECT 3 AS x UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 9007199254740991)
 ----
-2.5,2.0,2.5
+2.5,2.5
 
 # window functions: frames that slide, by an inverse
 query
@@ -155,7 +155,7 @@ onlyif flatql
 query
 SELECT percentile_disc(0.3) WITHIN GROUP (ORDER BY x DESC), percentile_disc(0.5) WITHIN GROUP (ORDER BY x DESC NULLS LAST), percentile_cont(0.3) WITHIN GROUP (ORDER BY x DESC), percentile_cont(0.3) WITHIN GROUP (ORDER BY x ASC NULLS FIRST), median() WITHIN GROUP (ORDER BY x DESC) FROM (SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT NULL UNION ALL SELECT 3 UNION ALL SELECT 4)
 ----
-3.0,3.0,3.1,1.9,2.5
+3,3,3.1,1.9,2.5
 
 # percentile_disc(y, P) is the first value whose CUME_DIST is not below P, as in the standard
 # (SQLite's: the value before a place between two, 1.0,2.0,3.0,3.0)
@@ -163,14 +163,14 @@ onlyif flatql
 query
 SELECT percentile_disc(x, 0.3), percentile_disc(x, 0.5), percentile_disc(x, 0.75), percentile_disc(x, 0.76), percentile_disc(x, 0), percentile_disc(x, 1) FROM (SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)
 ----
-2.0,2.0,3.0,4.0,1.0,4.0
+2,2,3,4,1,4
 
 # P counts as written: 0.07 of 100 values is 7, though 0.07 * 100 is above 7 in doubles
 onlyif flatql
 query
 WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100) SELECT percentile_disc(x, 0.07), percentile_disc(x, 7e-2), percentile_disc(x, 0.071) FROM c
 ----
-7.0,7.0,8.0
+7,7,8
 
 onlyif flatql
 statement error
@@ -189,3 +189,66 @@ statement error
 SELECT percentile_disc(DISTINCT 0.5) WITHIN GROUP (ORDER BY y) FROM v
 ----
 DISTINCT not allowed on ordered-set aggregate percentile_disc()
+
+# percentile_disc(y, P) is one of the ys as it is, of any type that is ordered (9075-2 10.9: MIN
+# of them, with DESC MAX; SQLite: a number as a REAL, else an error)
+onlyif flatql
+query
+SELECT percentile_disc(x, 0.5), typeof(percentile_disc(x, 0.5)) FROM (SELECT 3 AS x UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 9007199254740991)
+----
+2,'integer'
+
+onlyif flatql
+query
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (12345678901234567.90), (12345678901234567.89)) AS v (x)
+----
+12345678901234567.89
+
+onlyif flatql
+query
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x), percentile_disc(0.6) WITHIN GROUP (ORDER BY x DESC) FROM (VALUES ('b'), ('a'), (NULL), ('c')) AS v (x)
+----
+'b','b'
+
+onlyif flatql
+query
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x COLLATE nocase) FROM (VALUES ('a'), ('B'), ('C')) AS v (x)
+----
+'B'
+
+onlyif flatql
+query
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x COLLATE binary) FROM (VALUES ('a'), ('B'), ('C')) AS v (x)
+----
+'C'
+
+onlyif flatql
+query
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x) AS d, percentile_disc(0.5) WITHIN GROUP (ORDER BY x) = DATE '2026-01-02' AS same FROM (VALUES (DATE '2026-03-01'), (DATE '2026-01-02')) AS v (x)
+----
+2026-01-02,1
+
+onlyif flatql
+query
+SELECT percentile_disc(1) WITHIN GROUP (ORDER BY x) FROM (VALUES (1e999), (2)) AS v (x)
+----
+Inf
+
+onlyif flatql
+query
+SELECT percentile_disc(x, 0.5) OVER (ORDER BY x ROWS 1 PRECEDING), percentile_disc(x, 1) OVER (ORDER BY x ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) FROM (VALUES ('b'), ('a'), (NULL), ('c')) AS v (x) ORDER BY x
+----
+NULL,'b'
+'a','c'
+'a','c'
+'b',NULL
+
+onlyif flatql
+query
+SELECT percentile_disc(x, 0.5) OVER (ORDER BY i ROWS 1 PRECEDING) FROM (VALUES (1, 3), (2, 3.0), (3, 3.00), (4, 1), (5, 3.000)) AS v (i, x) ORDER BY i
+----
+3
+3
+3.0
+1
+1
