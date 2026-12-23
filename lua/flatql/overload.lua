@@ -712,6 +712,20 @@ function M.places(params, e)
   return at
 end
 
+-- The place of the type t in the type precedence list of from (9075-2 9.7), nil when it is not in
+-- it; an array's is that of its elements (SR 16).
+local function precedence(from, t)
+  if t == "ANY" then
+    return 100
+  end
+  local a, b = element_type(from), element_type(t)
+  if a and b then
+    return precedence(a, b)
+  end
+  local ranks = RANK[from]
+  return ranks and ranks[t] or t == from and 1 or nil
+end
+
 ---The one of several routines that fit a call's arguments in number (9075-2 9.6 SR 6, 10.4 SR
 ---10; a procedure's too, as PostgreSQL's): list { r, params, types, at }..., in the path's
 ---order; types the arguments'. Nil without one, and false when several are left.
@@ -726,11 +740,7 @@ function M.pick(list, types, n)
     return p.mode ~= "out" and c.types[c.at[k]] or nil
   end
   local function rank(k, t)
-    if t == "ANY" then
-      return 100
-    end
-    local ranks = RANK[types[k]]
-    return ranks and ranks[t] or t == types[k] and 1 or nil
+    return precedence(types[k], t)
   end
   for _, c in ipairs(list) do
     local ok = true

@@ -444,3 +444,60 @@ statement error
 insert into fk values (array[1])
 ----
 FOREIGN KEY constraint failed
+
+# Several functions of one name: an array goes where its elements would (9075-2 9.7 SR 16).
+onlyif flatql
+statement ok
+create function near (a bigint array) returns text return 'bigint'
+
+onlyif flatql
+statement ok
+create function near (a decimal(9, 2) array) returns text return 'numeric'
+
+onlyif flatql
+statement ok
+create function near (a varchar(5) array) returns text return 'text'
+
+onlyif flatql
+statement ok
+create function near (a integer) returns text return 'one'
+
+onlyif flatql
+query
+select near(array[1]), near(array[1.5]), near(array['a']), near(array[cast('a' as char(3))]), near(1)
+----
+'bigint','numeric','text','text','one'
+
+onlyif flatql
+statement error
+select near(array[1e0])
+----
+function near(double precision[]) does not exist
+
+onlyif flatql
+statement error
+select near(array[date '2024-01-31'])
+----
+function near(date[]) does not exist
+
+onlyif flatql
+statement error
+select near(array[array[1]])
+----
+function near(integer[][]) does not exist
+
+onlyif flatql
+statement ok
+create function near (a decimal(9, 2) array array) returns text return 'nested'
+
+onlyif flatql
+query
+select near(array[array[1]])
+----
+'nested'
+
+onlyif flatql
+statement error
+select near(null)
+----
+function near(unknown) is not unique: CAST its arguments

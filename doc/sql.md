@@ -2729,7 +2729,8 @@ DROP FUNCTION show (date);
   `character varying`, `text`; `binary`, `binary varying`, `blob`; `date`, `timestamp`,
   `timestamp with time zone`; the others are for themselves. `numeric` never goes to an
   `integer`, nor text to a `date`: `function show(character) does not exist` (`42883`). A
-  `text` argument goes to the shorter character types too.
+  `text` argument goes to the shorter character types too. An [array](#arrays) goes where its
+  elements would: an `integer[]` to a `bigint[]` before a `numeric[]`.
 - `NULL`, a parameter marker (`?`) and a column without a type decide nothing. When several
   are left, the one with the fewest parameters is called if it differs in its defaults only,
   else `function show(unknown) is not unique: CAST its arguments` (`42725`).

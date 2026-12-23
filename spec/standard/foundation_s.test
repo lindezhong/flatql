@@ -844,6 +844,17 @@ select f(array[4, 5], 2)
 ----
 5
 
+statement ok
+create function g (a bigint array) returns integer return cardinality(a)
+
+statement ok
+create function g (a varchar(5)) returns integer return 0
+
+query
+select g(array[4, 5])
+----
+2
+
 feature S204
 statement ok
 create function f (n integer) returns integer array return array[n, n + 1]
