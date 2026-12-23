@@ -94,7 +94,7 @@ TABLE [db.]name                   -- SELECT * FROM name: a query, a compound's o
                                    -- WITH, ORDER BY, LIMIT, OFFSET, FETCH
 
 [WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
-  SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ...
+  SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ...   -- (a) = 5 too
   [FROM tables] [WHERE ...] [RETURNING columns]
   [ORDER BY ...] [LIMIT n [OFFSET m]]
 

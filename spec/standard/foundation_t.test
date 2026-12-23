@@ -3793,6 +3793,27 @@ select a, b from t
 ----
 2,1
 
+# by hand: 9075-2, 14.15 and 7.1, a row of one value may be the value alone; PostgreSQL wants ROW(...)
+skipif postgresql
+statement ok
+update t set (a) = (5), (b) = a + 6
+
+skipif postgresql
+query
+select a, b from t
+----
+5,8
+
+skipif postgresql
+statement ok
+update t set (b) = default
+
+skipif postgresql
+query
+select a, b from t
+----
+5,NULL
+
 feature T651
 # PostgreSQL's unquoted bodies take no CREATE TABLE: by hand
 skipif postgresql

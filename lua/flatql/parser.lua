@@ -2589,13 +2589,15 @@ function M.parse(sql, file)
             i = from
           end
         end
-        e = e or parse_expr()
+        -- (a) = x: a row of one value may be the value alone (9075-2 7.1)
+        e = e or #columns == 1 and value_or_default() or parse_expr()
         local n = e.kind == "vector" and #e.list or 1
         if e.kind ~= "subquery" and n ~= #columns then
           fail_at(t, "ERROR", "%d columns assigned %d values", #columns, n)
         end
         for k, column in ipairs(columns) do
           local x = e.kind == "vector" and e.list[k]
+            or e.kind ~= "subquery" and e
             or { kind = "select_column", sub = e, index = k, size = #columns }
           set[#set + 1] = { column = column, expr = x, tok = ctoks[k] }
         end
