@@ -48,7 +48,8 @@
 --     specific? }), specific?, if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
---     with_return?, insensitive?, sensitive?, for_update?, for_update_of? (names), read_only? }
+--     with_return?, insensitive?, sensitive?, for_update?, for_update_of? (names), read_only?,
+--     for_update_toks? (their tokens) }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
 --     "relative"), count (a number; math.huge for ALL), into? ({ qualifier?, target }) }
 --   { kind = "open_cursor", name }
@@ -4816,8 +4817,9 @@ function M.parse(sql, file)
             elseif accept_kw("UPDATE") then
               s.for_update = true
               if accept_kw("OF") then
-                s.for_update_of = {}
+                s.for_update_of, s.for_update_toks = {}, {}
                 repeat
+                  s.for_update_toks[#s.for_update_toks + 1] = peek()
                   s.for_update_of[#s.for_update_of + 1] = name()
                 until not accept_op(",")
               end

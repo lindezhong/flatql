@@ -224,7 +224,15 @@ local function plan_step(session, st)
     end
     return
   end
-  local tschema, tdef = session.dbs:find(st.schema, st.table)
+  local of = st -- what names the table
+  if st.kind == "declare_cursor" then
+    planner.select(session, st.select, null_param)
+    of = st.for_update_of and (st.select.from or {})[1]
+    if not of or not of.name then
+      return
+    end
+  end
+  local tschema, tdef = session.dbs:find(of.schema, of.table or of.name)
   if tdef.view then
     tdef = planner.view_def(session, tschema, tdef) -- an INSTEAD OF trigger's target
   end
@@ -246,6 +254,10 @@ local function plan_step(session, st)
       list[k], toks[k] = a.column, a.tok
     end
     names(list, toks)
+  end
+  if st.kind == "declare_cursor" then
+    names(st.for_update_of, st.for_update_toks)
+    return
   end
   local target = { name = st.table, schema = st.schema, alias = st.alias, ntok = st.ttok }
   if st.kind == "insert" then
@@ -331,9 +343,13 @@ local function plan_step(session, st)
   end
   target.join = st.from and "," or nil
   from[#from + 1] = target
+  local where = st.where
+  if where and where.kind == "current_of" then
+    where = nil -- its cursor is open when the statement runs only; it names no column
+  end
   planner.select(
     session,
-    { kind = "select", columns = cols, from = from, where = st.where },
+    { kind = "select", columns = cols, from = from, where = where },
     null_param
   )
   set_names(st.set)

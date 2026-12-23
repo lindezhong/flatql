@@ -591,6 +591,65 @@ onlyif flatql
 statement ok
 drop procedure rp
 
+# So does it into a cursor's query, its FOR UPDATE OF and what is WHERE CURRENT OF it.
+onlyif flatql
+statement ok
+create table cu (id integer primary key, p integer, e integer)
+
+onlyif flatql
+statement ok
+insert into cu values (1, 5, 6), (2, 7, 8)
+
+onlyif flatql
+statement ok
+create procedure cur () begin atomic declare c cursor for select cu.p from cu where e > 0 for update of p, e; open c; fetch c; update cu set p = e + 1 where current of c; fetch c; delete from cu where current of c; end
+
+onlyif flatql
+statement ok
+create procedure cuo (out x int) begin atomic declare c cursor for select p from cu; open c; fetch c into x; end
+
+onlyif flatql
+statement ok
+alter table cu rename column p to price
+
+onlyif flatql
+statement ok
+alter table cu rename column e to "e 2"
+
+onlyif flatql
+statement ok
+alter table cu rename to cw
+
+onlyif flatql
+query
+select sql from flatql.routines where name = 'cur'
+----
+'CREATE PROCEDURE cur () begin atomic declare c cursor for select cw.price from cw where "e 2" > 0 for update of price, "e 2"; open c; fetch c; update cw set price = "e 2" + 1 where current of c; fetch c; delete from cw where current of c; end'
+
+onlyif flatql
+query
+call cuo(null)
+----
+5
+
+onlyif flatql
+statement ok
+call cur()
+
+onlyif flatql
+query
+select * from cw
+----
+1,7,6
+
+onlyif flatql
+statement ok
+drop procedure cur, cuo
+
+onlyif flatql
+statement ok
+drop table cw
+
 # USING between a table and itself: both sides are renamed.
 statement ok
 create table us (k int, p int)

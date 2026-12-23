@@ -2778,8 +2778,8 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   constraint, the `DEFAULT`, the column or the index. The types after the name say which one, when
   [there are several](#overloading).
 - Recorded in [`flatql.routines`](metadata.md), its `sql` the `CREATE` text. `ALTER TABLE ...
-  RENAME` rewrites it where it names the table or column. `DROP TABLE` and `DROP COLUMN` do
-  not ask it: the function then fails when called.
+  RENAME` rewrites it where it names the table or column, in a procedure's cursors too. `DROP
+  TABLE` and `DROP COLUMN` do not ask it: the function then fails when called.
 - [`INFORMATION_SCHEMA`](metadata.md#information_schema)'s `ROUTINES` and `PARAMETERS`
   views show them.
 - `SQL SECURITY INVOKER | DEFINER` (the standard's T324) is recorded, for `ROUTINES`: `DEFINER`
