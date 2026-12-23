@@ -202,11 +202,12 @@ local function parse_text(x)
 end
 
 -- A trigger's statement planned as it would run (an UPDATE's or a DELETE's expressions as
--- a SELECT over its table and FROM), noting its table's and columns' names (renaming).
+-- a SELECT over its table and FROM), noting its table's and columns' names (renaming). Gives a
+-- SELECT's plan, or a cursor's query's.
 local function plan_step(session, st)
+  local typed = distinct.any(session)
   if st.kind == "select" then
-    planner.select(session, st, null_param)
-    return
+    return planner.select(session, st, null_param)
   elseif st.ctes then -- (the standard's form: a WITH before a write)
     planner.with_ctes(
       session,
@@ -224,12 +225,12 @@ local function plan_step(session, st)
     end
     return
   end
-  local of = st -- what names the table
+  local of, query = st, nil -- what names the table; a cursor's plan
   if st.kind == "declare_cursor" then
-    planner.select(session, st.select, null_param)
+    query = planner.select(session, st.select, null_param)
     of = st.for_update_of and (st.select.from or {})[1]
     if not of or not of.name then
-      return
+      return query
     end
   end
   local tschema, tdef = session.dbs:find(of.schema, of.table or of.name)
@@ -257,7 +258,20 @@ local function plan_step(session, st)
   end
   if st.kind == "declare_cursor" then
     names(st.for_update_of, st.for_update_toks)
-    return
+    return query
+  end
+  -- A value of a column (its name, or its place), as it is stored: the cast that converts it is
+  -- noted by its expression (usercast.lua); one that cannot be fails when the statement runs.
+  local places = {} -- an INSERT's without a list
+  for cid, col in ipairs(typed and tdef.columns or {}) do
+    places[#places + 1] = not col.generated and cid or nil
+  end
+  local function stored(column, node, t)
+    local cid = type(column) == "string" and tdef.by_name[lower(column)] or places[column]
+    local col = tdef.columns[cid]
+    if typed and col then
+      pcall(distinct.assign, session, distinct.column(session, col), t, node)
+    end
   end
   local target = { name = st.table, schema = st.schema, alias = st.alias, ntok = st.ttok }
   if st.kind == "insert" then
@@ -266,13 +280,17 @@ local function plan_step(session, st)
     end
     names(st.columns or {}, st.column_toks or {})
     if st.select then
-      planner.select(session, st.select, null_param)
+      local plan = planner.select(session, st.select, null_param)
+      for i, m in ipairs(typed and plan.last or {}) do
+        stored((st.columns or {})[i] or i, st.select, overload.of_column(session, m))
+      end
     else
       local cx = planner.context(session, nil, null_param)
       for _, row in ipairs(st.rows or {}) do
-        for _, e in ipairs(row) do
+        for i, e in ipairs(row) do
           if e.kind ~= "default" then
             planner.compile(e, cx)
+            stored((st.columns or {})[i] or i, e, typed and overload.type_of(e, cx) or nil)
           end
         end
       end
@@ -302,6 +320,7 @@ local function plan_step(session, st)
       cx.clause = "set"
       for _, a in ipairs(c.set or {}) do
         planner.compile(a.expr, cx)
+        stored(a.column, a.expr, typed and overload.type_of(a.expr, cx) or nil)
       end
       if c.where then
         planner.compile(c.where, cx)
@@ -317,14 +336,24 @@ local function plan_step(session, st)
     source.alias, source.join, source.on = src.alias, "inner", st.on
     for _, c in ipairs(st.clauses) do
       local cols = { { expr = c.cond or { kind = "literal", value = 1 } } }
-      for _, a in ipairs(c.set or {}) do
-        cols[#cols + 1] = a.expr.kind ~= "default" and { expr = a.expr } or nil
+      local to = {} -- the column each is for
+      local function add(e, column)
+        if e.kind ~= "default" then
+          cols[#cols + 1] = { expr = e }
+          to[#cols] = column
+        end
       end
-      for _, e in ipairs(c.values or {}) do
-        cols[#cols + 1] = e.kind ~= "default" and { expr = e } or nil
+      for _, a in ipairs(c.set or {}) do
+        add(a.expr, a.column)
+      end
+      for i, e in ipairs(c.values or {}) do
+        add(e, (c.columns or {})[i] or i)
       end
       local q = { kind = "select", columns = cols, from = { target, source } }
-      planner.select(session, q, null_param)
+      local plan = planner.select(session, q, null_param)
+      for i, column in pairs(typed and to or {}) do
+        stored(column, cols[i].expr, overload.of_column(session, plan.last[i]))
+      end
       set_names(c.set)
       names(c.columns or {}, c.column_toks or {})
     end
@@ -347,11 +376,14 @@ local function plan_step(session, st)
   if where and where.kind == "current_of" then
     where = nil -- its cursor is open when the statement runs only; it names no column
   end
-  planner.select(
+  local plan = planner.select(
     session,
     { kind = "select", columns = cols, from = from, where = where },
     null_param
   )
+  for i, a in ipairs(typed and st.set or {}) do
+    stored(a.column, a.expr, overload.of_column(session, plan.last[i]))
+  end
   set_names(st.set)
 end
 
@@ -416,6 +448,50 @@ function M.check_trigger(session, def, s)
   end
 end
 
+-- What a routine's statement gives to its result or its parameters, as it is stored: the casts
+-- that convert it are noted by the statement (usercast.lua). cursors: the plans of the body's.
+local function note_results(session, x, s, k, plan, cursors)
+  local st = s.body[k]
+  local function pass(p, m)
+    pcall(distinct.pass, session, p, x.db, m, st)
+  end
+  if st.kind == "declare_cursor" then
+    cursors[st.name] = plan
+  elseif st.kind == "fetch" and st.into and cursors[st.name] then
+    for i, to in ipairs(st.into) do
+      for _, p in ipairs(s.params) do
+        if p.name and to.target and lower(p.name) == lower(to.target) then
+          local of = to.index and T.collection_type(p.type)
+          pass({ type = of or p.type }, cursors[st.name].last[i])
+        end
+      end
+    end
+  end
+  if st.returning and st.table and k == #s.body then
+    local ok, schema, def = pcall(session.dbs.find, session.dbs, st.schema, st.table)
+    if ok then
+      ok, plan = pcall(planner.returning, session, st.returning, def, schema, nil, null_param)
+      plan = ok and plan or nil
+    end
+  end
+  if k < #s.body or not plan then
+    return
+  elseif s.returns_table then
+    for i, c in ipairs(s.returns_table) do
+      pass(c, plan.last[i])
+    end
+  elseif s.routine == "function" then
+    pass({ type = s.returns }, plan.last[1])
+  end
+  local n = 0
+  for _, p in ipairs(s.routine == "procedure" and s.params or {}) do
+    n = n + (p.mode and 1 or 0)
+    if p.mode then
+      pass(p, plan.last[n])
+    end
+  end
+end
+
 -- A routine's body planned as it would run, statement by statement: done(k, ok) after
 -- each. One that does not plan fails; a procedure's fails unless done says it may (its
 -- tables need not be there before it runs).
@@ -435,6 +511,15 @@ local function plan_routine(session, x, s, done)
     return NULL
   end)
   local failure
+  local typed, cursors = distinct.any(session) and not session.renaming, {}
+  for _, p in ipairs(typed and s.params or {}) do
+    if p.default then
+      local cx = planner.context(session, nil, null_param)
+      if pcall(planner.compile, p.default, cx) then
+        pcall(distinct.pass, session, p, x.db, { ast = p.default, cx = cx }, p.default)
+      end
+    end
+  end
   for k, st in ipairs(s.body) do
     if st.kind == "return" then
       st = { kind = "select", columns = { { expr = st.expr } } }
@@ -442,6 +527,9 @@ local function plan_routine(session, x, s, done)
     local ok, err = true, nil
     if st.kind ~= "get_diagnostics" then -- (it names parameters only)
       ok, err = pcall(plan_step, session, st)
+      if typed then
+        note_results(session, x, s, k, ok and err or nil, cursors)
+      end
     end
     local may = done and done(k, ok)
     if not ok and not (may and s.routine == "procedure") then
@@ -483,6 +571,10 @@ local function plan_tree(session, x, def, tree, names)
     planner.assertion(session, db_name(session, x.d, x.schema), tree)
   elseif x.kind == "generated" then
     planner.index_expr(session, def, tree, "generated")
+    if distinct.any(session) and x.row and not session.renaming then
+      local _, t = planner.transform_expr(session, def, tree)
+      distinct.assign(session, def.columns[x.row[3] + 1], t, tree)
+    end
   else
     planner.index_expr(session, def, tree, x.kind --[[@as "expr"|"where"]])
   end
@@ -530,7 +622,16 @@ function M.plan_object(session, x, tree)
       if db then
         planner.fix_schema(e, db)
       end
-      planner.compile(e, planner.context(session, nil, null_param))
+      local cx = planner.context(session, nil, null_param)
+      planner.compile(e, cx)
+      if distinct.any(session) then
+        local col = { name = "", type = row[3] } -- a domain's
+        if x.drop.kind == "alter_table" then
+          local of = assert(x.d.catalog:def(x.sc, row[2]))
+          col = of.columns[of.by_name[lower(row[4])]]
+        end
+        distinct.assign(session, col, overload.type_of(e, cx), e)
+      end
     else
       o.of = x.kind == "check" and row[2] or nil
       plan_tree(session, o, def, tree.columns[1].expr)
@@ -2152,7 +2253,15 @@ local function set_type(session, s)
   follow_collation(session, d, sc, def, cid, was, now)
   local ndef = assert(d.catalog:def(sc, def.name))
   local ncol = ndef.columns[cid]
-  distinct.assign(session, ncol, t)
+  local conv = distinct.assign(session, ncol, t)
+  if conv and st then
+    for i, row in ipairs(st.rows) do
+      if not f then
+        vals[i] = row[cid]
+      end
+      vals[i] = conv(vals[i])
+    end
+  end
   if col.generated then
     planner.generated(session, ndef)
   end
@@ -2163,10 +2272,10 @@ local function set_type(session, s)
     local e = parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr
     e.assigned = true
     local v = planner.compile(e, cx)
-    if distinct.any(session) then
-      distinct.assign(session, ncol, overload.type_of(e, cx))
-    end
-    local ok = pcall(require("flatql.executor").store_value, ndef, cid, v.f({}))
+    local by = distinct.any(session) and distinct.assign(session, ncol, overload.type_of(e, cx))
+      or nil
+    local value = distinct.put(by, v.f({}))
+    local ok = pcall(require("flatql.executor").store_value, ndef, cid, value)
     if not ok then
       E.raise(
         "ERROR",
@@ -2177,7 +2286,7 @@ local function set_type(session, s)
     end
   end
   if st and not def.foreign then
-    require("flatql.syswrite").rebuild(session, schema, def.name, cid, f and function(nst)
+    require("flatql.syswrite").rebuild(session, schema, def.name, cid, (f or conv) and function(nst)
       for i, row in ipairs(nst.rows) do
         row[cid] = vals[i]
       end

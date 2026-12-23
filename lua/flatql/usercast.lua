@@ -1,12 +1,13 @@
 -- User-defined casts (the standard's S211; 9075-2 4.11, 6.13, 11.63, 11.64): CREATE CAST (usd
 -- AS integer) WITH FUNCTION usd_int (usd) lets a function convert the values of one type to
--- another, one of the two a distinct type (distinct.lua), where CAST is written.
+-- another, one of the two a distinct type (distinct.lua), where CAST is written and, AS
+-- ASSIGNMENT, where a value is stored (stored; distinct.lua assign).
 --
 -- A cast is a row of flatql.casts in its types' database, known by the designators of its types
 -- (overload.lua). A distinct type comes with two, to and from its source type (11.51), which
 -- have no row until DROP CAST: then one without a function. Of several casts to a type, the one
 -- converts whose source type is the first in the type precedence list of the value's (6.13 SR
--- 11). Which one a CAST used is noted by its node: what depends on a cast is found by planning
+-- 11). Which ones a node converted by is noted (note): what depends on a cast is found by planning
 -- the objects' texts.
 local E = require("flatql.error")
 local T = require("flatql.types")
@@ -72,7 +73,7 @@ function M.pick(session, from, to, assign)
   local best, rank, own = nil, math.huge, {}
   each(session, function(x)
     own[M.key(x.from, x.to)] = x
-    if x.row[C.routine] ~= NULL and x.to == to and not assign then
+    if x.row[C.routine] ~= NULL and x.to == to and (not assign or x.row[C.assignment] == true) then
       local p = overload.precedence(from, x.from)
       if p and p < rank then
         best, rank = { key = M.key(x.from, to), row = x.row, d = x.d }, p
@@ -101,12 +102,13 @@ end
 
 -- Compiling -----------------------------------------------------------------------------
 
-local USED = setmetatable({}, { __mode = "k" }) -- the key of the cast a node converts by
+local USED = setmetatable({}, { __mode = "k" }) -- the keys of the casts a node converts by
 
 ---@param node table
 ---@param key string
 function M.note(node, key)
-  USED[node] = key
+  USED[node] = USED[node] or {}
+  USED[node][key] = true
 end
 
 local function specific(d, sc, name)
@@ -157,6 +159,55 @@ local function mapped(fn)
     end
     return require("flatql.array").new(out, v.n, nil, getmetatable(v))
   end
+end
+
+---The cast that converts a value of type t for a place of type want, and in how many collections
+---one inside the other its values are; nil when the value is stored as it is, false when it
+---cannot be.
+---@param session table
+---@param t string
+---@param want string?
+---@return table|false|nil cast
+---@return integer depth
+function M.stored(session, t, want)
+  local mine, depth = overload.distinct_in(t), 0
+  local from, to = t, want
+  while from ~= to and to do
+    local a, kind = overload.element_type(from)
+    local b, other = overload.element_type(to)
+    if not a or not b then
+      break
+    elseif kind ~= other and mine then
+      return false, depth
+    end
+    from, to, depth = a, b, depth + 1
+  end
+  if from == to then
+    return nil, depth
+  elseif not to or not (overload.distinct(from) or overload.distinct(to)) then
+    if mine then
+      return false, depth
+    end
+    return nil, depth -- no distinct type's
+  end
+  return M.pick(session, from, to, true) or false, depth
+end
+
+---What a cast makes of a value that is stored.
+---@param session table
+---@param cast table pick's, with a function
+---@param depth integer stored's
+---@return fun(v: any): any
+function M.converter(session, cast, depth)
+  local planner = require("flatql.planner")
+  local cx = planner.context(session, nil, function()
+    return NULL
+  end)
+  local fn = calls(cx, cast, planner.compile)
+  for _ = 1, depth do
+    fn = mapped(fn)
+  end
+  return fn
 end
 
 ---CAST(x AS t) by a cast function, compiled; nil when none is its.
@@ -235,8 +286,7 @@ local function each_object(session, fn)
   callers.each_object(session, "", function(x, tree, planned)
     local keys = {}
     callers.each_node(tree, function(node)
-      local key = USED[node]
-      if key then
+      for key in pairs(USED[node] or {}) do
         keys[key] = (keys[key] or 0) + 1
       end
     end)

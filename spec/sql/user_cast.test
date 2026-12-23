@@ -590,3 +590,116 @@ select source, target, routine, assignment from flatql.casts
 ----
 'integer','code','text_code',false
 'smallint','code','small_code',false
+
+# AS ASSIGNMENT: a value that is stored is converted (9075-2 4.11), before the checks of it.
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create function usd_int (x usd) returns integer deterministic return floor(decimal(x))
+
+onlyif flatql
+statement ok
+create cast (usd as integer) with function usd_int (usd)
+
+onlyif flatql
+statement ok
+create domain tiny as integer check (value < 10)
+
+onlyif flatql
+statement ok
+create table st (i integer not null check (i < 100), s tiny, a integer array)
+
+onlyif flatql
+statement error
+insert into st (i) values (usd(5.7))
+----
+column "i" is of type integer but expression is of type usd
+
+onlyif flatql
+statement ok
+drop cast (usd as integer)
+
+onlyif flatql
+statement ok
+create cast (usd as integer) with function usd_int (usd) as assignment
+
+onlyif flatql
+statement ok
+insert into st values (usd(5.7), usd(9.9), array[usd(1.5), null])
+
+onlyif flatql
+statement error
+insert into st (i) values (usd(100.2))
+----
+CHECK constraint failed: i < 100
+
+onlyif flatql
+statement error
+insert into st (i) values (usd(null))
+----
+NOT NULL constraint failed: st.i
+
+onlyif flatql
+statement error
+insert into st (i, s) values (1, usd(10.5))
+----
+value for domain tiny violates check constraint "tiny_check"
+
+onlyif flatql
+statement ok
+insert into st (i) select usd(7.5) union all select usd(8.5)
+
+onlyif flatql
+query
+select * from st
+----
+5,9,[1,null]
+7,NULL,NULL
+8,NULL,NULL
+
+onlyif flatql
+statement ok
+create function stf () returns integer return usd(3.9)
+
+onlyif flatql
+query
+select stf()
+----
+3
+
+onlyif flatql
+statement error
+drop cast (usd as integer)
+----
+cannot drop cast from type usd to type integer because other objects depend on it
+
+onlyif flatql
+statement ok
+drop cast (usd as integer) cascade
+
+onlyif flatql
+statement error
+select stf()
+----
+no such function: stf
+
+onlyif flatql
+statement error
+update st set i = usd(1)
+----
+column "i" is of type integer but expression is of type usd
+
+onlyif flatql
+statement ok
+drop table st
+
+onlyif flatql
+statement ok
+drop domain tiny
+
+onlyif flatql
+statement ok
+drop type usd cascade

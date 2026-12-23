@@ -930,11 +930,15 @@ skipif postgresql
 statement ok
 create table t (i integer, l len)
 
-# not at assignments
 skipif postgresql
-xfail flatql
 statement ok
 insert into t (i) values (cast(5.7 as usd))
+
+skipif postgresql
+query
+select i from t
+----
+5
 
 # by hand: 9075-2 11.64 SR 7 b, GR 2: what uses a cast
 skipif postgresql

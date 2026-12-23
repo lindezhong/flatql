@@ -1034,6 +1034,12 @@ local function assign_element(e, cx)
   end
   local f, g, h = arr.f, ix.f, x.f
   local put = require("flatql.array").assign
+  local conv = distinct.any(cx.session) and distinct.element(e, cx)
+  if conv then
+    h = function(row)
+      return conv(x.f(row))
+    end
+  end
   return {
     f = function(row)
       local v = f(row)
@@ -3577,10 +3583,14 @@ function M.default_value(session, def, cid, st, mem)
     cx.default_of, cx.home = col.name, M.home_of(session, def)
     e.assigned = true
     local x = compile(e, cx)
-    if distinct.any(session) then
-      distinct.assign(session, col, overload.type_of(e, cx))
-    end
-    col.default_x = x
+    local conv = distinct.any(session) and distinct.assign(session, col, overload.type_of(e, cx))
+    col.default_x = conv
+        and {
+          f = function(row)
+            return conv(x.f(row))
+          end,
+        }
+      or x
     col.default_next = cx.next_row
   end
   if col.default_next then
@@ -3817,7 +3827,11 @@ function M.generated(session, def)
     cx.index_in, cx.gen_where = "generated columns", "a generated column"
     fns[k] = compile(exprs[cid], cx).f
     if distinct.any(session) then
-      distinct.assign(session, def.columns[cid], overload.type_of(exprs[cid], cx))
+      local t, f = overload.type_of(exprs[cid], cx), fns[k]
+      local conv = distinct.assign(session, def.columns[cid], t)
+      fns[k] = conv and function(row)
+        return conv(f(row))
+      end or f
     end
   end
   local fn = false ---@type (fun(row: table, loose: boolean?))|false

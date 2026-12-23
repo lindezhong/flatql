@@ -58,7 +58,14 @@ end
 local function set_value(session, def, cid, e, cx)
   local x = planner.compile(e, cx)
   if distinct.any(session) then
-    distinct.assign(session, def.columns[cid], overload.type_of(e, cx))
+    local conv, f = distinct.assign(session, def.columns[cid], overload.type_of(e, cx)), x.f
+    if conv then
+      return {
+        f = function(row)
+          return conv(f(row))
+        end,
+      }
+    end
   end
   return x
 end
@@ -1066,6 +1073,22 @@ local function insert_values(w, vals)
   end
 end
 
+-- Rows with some of their values converted by casts (distinct.lua assign): convs[place].
+local function converted(rows, convs)
+  if not next(convs) then
+    return rows
+  end
+  local out = {}
+  for k, row in ipairs(rows) do
+    local to = {}
+    for i, v in ipairs(row) do
+      to[i] = distinct.put(convs[i], v)
+    end
+    out[k] = to
+  end
+  return out
+end
+
 -- The rows of an INSERT: its VALUES or its SELECT, each as many values as targets (n
 -- columns when it names none); and the memories of its VALUES rows with a NEXT VALUE FOR,
 -- which their DEFAULTs share (planner's next_row).
@@ -1091,7 +1114,8 @@ local function insert_sources(session, s, param, name, ntargets, ncols, typed)
       for i, e in ipairs(exprs) do
         vals[i] = e.kind == "default" and DEFAULT or planner.value(e, cx)
         if typed and typed[i] and e.kind ~= "default" then
-          distinct.assign(session, typed[i], overload.type_of(e, cx))
+          local conv = distinct.assign(session, typed[i], overload.type_of(e, cx))
+          vals[i] = distinct.put(conv, vals[i])
         end
       end
       if next(cx.next_row.memo) then
@@ -1106,10 +1130,11 @@ local function insert_sources(session, s, param, name, ntargets, ncols, typed)
   if #plan.names ~= ntargets then
     count_error(#plan.names)
   end
+  local convs = {}
   for i, m in ipairs(typed and plan.last or {}) do
-    distinct.assign(session, typed[i], overload.of_column(session, m))
+    convs[i] = distinct.assign(session, typed[i], overload.of_column(session, m))
   end
-  return plan.run()
+  return converted(plan.run(), convs)
 end
 
 -- An INSERT, UPDATE or DELETE of a view: its INSTEAD OF triggers fire for each row (an
@@ -1227,11 +1252,12 @@ function instead_of(session, s, param, schema, vdef)
     offset = s.offset,
   }
   local plan = planner.select(session, q, param)
+  local convs = {}
   for i, cid in ipairs(k == "update" and distinct.any(session) and cids or {}) do
     local t = overload.of_column(session, plan.last[n + i])
-    distinct.assign(session, distinct.column(session, cdef.columns[cid]), t)
+    convs[n + i] = distinct.assign(session, distinct.column(session, cdef.columns[cid]), t)
   end
-  for _, r in ipairs(plan.run()) do
+  for _, r in ipairs(converted(plan.run(), convs)) do
     local old = {}
     for i = 1, n do
       old[i] = r[i]
@@ -1440,9 +1466,10 @@ local function picked_plan(session, s, def, st, schema, param)
     offset = s.offset,
   }
   local plan = planner.select(session, q, param)
+  local convs = {}
   for i, a in ipairs(distinct.any(session) and s.from and s.set or {}) do
     local col = def.columns[def.by_name[a.column:lower()]]
-    distinct.assign(session, col, overload.of_column(session, plan.last[i + 1]))
+    convs[i + 1] = distinct.assign(session, col, overload.of_column(session, plan.last[i + 1]))
   end
   for _, o in ipairs(not s.from and s.order_by or {}) do
     -- Not an aggregate query: the ORDER BY's aggregate has no value (expr.c:5454).
@@ -1464,14 +1491,14 @@ local function picked_plan(session, s, def, st, schema, param)
       E.raise("ERROR", "target object/alias may not appear in FROM clause: %s", s.alias or def.name)
     end
   end
-  return plan
+  return plan, convs
 end
 
 local function picked(session, s, def, st, schema, param)
-  local plan = picked_plan(session, s, def, st, schema, param)
+  local plan, convs = picked_plan(session, s, def, st, schema, param)
   local rowid = def.rowid
   local by_pos = {}
-  for _, r in ipairs(plan.run()) do
+  for _, r in ipairs(converted(plan.run(), convs)) do
     by_pos[r[1]] = r
   end
   local olds, vals = {}, s.from and {} or nil

@@ -284,22 +284,6 @@ CHECK["multiset"] = function(e, cx)
   end
 end
 
--- SET x[i] = v: of a distinct type's elements, one of its own or of its source type.
-CHECK["assign_element"] = function(e, cx)
-  local session = cx.session
-  local from = overload.type_of(e.expr, cx)
-  local to = overload.element_type(overload.collection(session, overload.type_of(e.of, cx)))
-  if overload.distinct_in(from) and from ~= to and to ~= overload.plain(session, from) then
-    E.raise(
-      "ERROR",
-      'column "%s" is of type %s but expression is of type %s',
-      e.of.name,
-      overload.name(overload.type_of(e.of, cx)),
-      overload.name(from)
-    )
-  end
-end
-
 CHECK["unary"] = function(e, cx)
   if e.op:upper() == "NOT" then
     condition(e.expr, cx, "NOT")
@@ -551,28 +535,65 @@ function M.of_column(session, col)
   return dom and dom.key or overload.designator(session, dom and dom.base or col.type)
 end
 
+-- What a value of type t is converted by for the column name (of type), whose values are want's.
+local function into(session, name, type, want, t, node)
+  local usercast = require("flatql.usercast")
+  local cast, depth = usercast.stored(session, t, want)
+  if cast then
+    if node then
+      usercast.note(node, cast.key)
+    end
+    return cast.row and usercast.converter(session, cast, depth) or nil
+  elseif cast == nil then
+    return nil
+  end
+  E.raise(
+    "ERROR",
+    'column "%s" is of type %s but expression is of type %s',
+    name,
+    type,
+    overload.name(t)
+  )
+end
+
 ---A value of type t stored in a column: a distinct type's in one of its own or of its source
----type; any other in any (9075-2 9.2, 4.7.5).
+---type; any other in any (9075-2 9.2, 4.7.5); else by a cast AS ASSIGNMENT (4.11). What that
+---one makes of the value is given, nil when it is stored as it is.
 ---@param session table
 ---@param col table
 ---@param t string? its designator
-function M.assign(session, col, t)
-  if not overload.distinct_in(t) or not col.type then
-    return
+---@param node table? the value's expression, which the cast is noted by (usercast.lua)
+---@return (fun(v: any): any)?
+function M.assign(session, col, t, node)
+  if not t or not col.type then
+    return nil
   end
-  local function same(x)
-    return x and x:gsub("^TEXT%f[%A]", "CLOB") or nil
+  return into(session, col.name, col.type, M.of_column(session, col), t, node)
+end
+
+---What SET x[i] = v stores of a v (assign), its type an element's.
+---@param e table the parser's assign_element
+---@param cx table
+---@return (fun(v: any): any)?
+function M.element(e, cx)
+  local session = cx.session
+  local array, t = overload.type_of(e.of, cx), overload.type_of(e.expr, cx)
+  if not t then
+    return nil
   end
-  local want = M.of_column(session, col)
-  if want ~= t and same(want) ~= same(overload.plain(session, t)) then
-    E.raise(
-      "ERROR",
-      'column "%s" is of type %s but expression is of type %s',
-      col.name,
-      col.type,
-      overload.name(t)
-    )
+  local want = overload.element_type(overload.collection(session, array))
+  return into(session, e.of.name, overload.name(array), want, t, e.expr)
+end
+
+---A value converted by what assign gave.
+---@param conv (fun(v: any): any)?
+---@param v any
+---@return any
+function M.put(conv, v)
+  if conv then
+    return conv(v) -- (which may be false)
   end
+  return v
 end
 
 ---A view's column as assign takes it: of the type of its query's.
@@ -592,12 +613,15 @@ end
 ---@param p table { name, type }
 ---@param home string? the session's name of the routine's database
 ---@param m table? the query's column (its plan's last)
-function M.pass(session, p, home, m)
+---@param node table?
+---@return (fun(v: any): any)?
+function M.pass(session, p, home, m, node)
   if m and M.any(session) then
     local dom = require("flatql.domain").of_cast(session, p.type, home)
     local col = { name = p.name or "", type = p.type, domain = dom }
-    M.assign(session, col, overload.of_column(session, m))
+    return M.assign(session, col, overload.of_column(session, m), node)
   end
+  return nil
 end
 
 ---The columns of two tables a foreign key compares are of one type.

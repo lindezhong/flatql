@@ -2682,13 +2682,17 @@ type with constraints; a distinct type has no constraints, and is not its source
 ```sql
 CREATE FUNCTION usd_int (x usd) RETURNS integer
   DETERMINISTIC RETURN floor(decimal(x));
-CREATE CAST (usd AS integer) WITH FUNCTION usd_int (usd);
+CREATE CAST (usd AS integer) WITH FUNCTION usd_int (usd) AS ASSIGNMENT;
 SELECT item, CAST(price AS integer) FROM prices;      -- tea | 5, pot | 20
+CREATE TABLE whole (price integer);
+INSERT INTO whole SELECT price FROM prices;           -- 5, 20
+DROP TABLE whole;
 DROP CAST (usd AS integer);
 ```
 
 The standard's S211: a function converts from or to a [distinct type](#distinct-types) where
-`CAST` is written. PostgreSQL has the statements for its own kinds of types, SQLite none.
+`CAST` is written and, `AS ASSIGNMENT`, where a value is stored. PostgreSQL has the statements
+for its own kinds of types, SQLite none.
 
 - **The types**: one of the two, or both, is a distinct type; neither is a domain, an array or a
   multiset (`42P17`). Their lengths do not count: `decimal` and `decimal(10, 2)` are one. The
@@ -2712,7 +2716,11 @@ The standard's S211: a function converts from or to a [distinct type](#distinct-
   an index, a generated column, a `CHECK`, a `DEFAULT` or an assertion does (`2BP01`), or with
   `CASCADE` drops that; `DROP FUNCTION` and `DROP TYPE` are the same to a cast. A cast that would go
   before the one such an object uses is refused.
-- `AS ASSIGNMENT` is kept, but values are not converted by a cast when they are stored yet.
+- **`AS ASSIGNMENT`**: the cast converts a value that is stored, too: by `INSERT`, `UPDATE` and
+  `MERGE`, a `DEFAULT`, a generated column, `ALTER COLUMN ... TYPE`, into a view, and as a
+  routine's result, `OUT` parameter, parameter's `DEFAULT` or target of `FETCH ... INTO`. `NOT
+  NULL`, `CHECK`s and keys are of the converted value. A cast without it does not: a `usd` is no
+  `integer` then (`42804`), and a `5` stored as a `usd` is converted by the type's own.
 - `WITHOUT FUNCTION`, `WITH INOUT` and `AS IMPLICIT`, PostgreSQL's, are `UNSUPPORTED`. The function
   of a cast is not called for an argument of a routine or an operator.
 - They are kept in [`flatql.casts`](metadata.md#stored-flatql).

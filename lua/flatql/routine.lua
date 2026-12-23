@@ -736,9 +736,9 @@ local function table_body(session, entry, st, root)
   cx.routine = M.scope(session, entry.name, { {} }, function()
     return cell
   end)
-  local casts = {}
+  local casts, convs = {}, {}
   for i, c in ipairs(list) do
-    distinct.pass(session, c, entry.home, plan.last[i])
+    convs[i] = distinct.pass(session, c, entry.home, plan.last[i])
     local value = { kind = "routine_param", n = 1 }
     casts[i] = planner.compile(converted(entry.home, value, c.type), cx).f
   end
@@ -747,7 +747,7 @@ local function table_body(session, entry, st, root)
     for k, row in ipairs(plan.run()) do
       local to = {}
       for i, f in ipairs(casts) do
-        cell = row[i]
+        cell = distinct.put(convs[i], row[i])
         to[i] = f(nil)
       end
       out[k] = to
@@ -1044,8 +1044,8 @@ local function output_row(session, s, params, res, vals)
     if p.mode then
       local n = #names + 1
       names[n] = p.name or ("column" .. n)
-      distinct.pass(session, p, p.home, (res.last or {})[n])
-      local value = { kind = "literal", value = first[n] }
+      local conv = distinct.pass(session, p, p.home, (res.last or {})[n])
+      local value = { kind = "literal", value = distinct.put(conv, first[n]) }
       row[n] = planner.compile(converted(p.home, value, p.type), cx).f(nil)
     end
   end
@@ -1133,11 +1133,12 @@ local function fetch_into(session, st, name, params, vals)
     local k = diagnostics.target(name, params, x, "FETCH")
     local p = params[k]
     local to = x.index and { name = p.name, type = T.collection_type(p.type) or p.type } or p
-    distinct.pass(session, to, p.home, (res.last or {})[i])
+    local conv = distinct.pass(session, to, p.home, (res.last or {})[i])
+    local v = distinct.put(conv, row[i])
     if x.index then
-      got[i] = { k, index_of(session, x.index), row[i] }
+      got[i] = { k, index_of(session, x.index), v }
     else
-      got[i] = { k, nil, diagnostics.assigned(session, params[k], row[i]) }
+      got[i] = { k, nil, diagnostics.assigned(session, p, v) }
     end
   end
   for _, g in ipairs(got) do

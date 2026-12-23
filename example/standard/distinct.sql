@@ -49,6 +49,19 @@ SELECT item, CAST(price AS integer) AS price FROM prices;
 -- pot  | 20
 DROP CAST (usd AS integer);
 
+-- AS ASSIGNMENT: where a value is stored too.
+CREATE TABLE rounded (item text, price integer);
+INSERT INTO rounded SELECT item, price FROM prices;
+-- error: column "price" is of type integer but expression is of type usd
+CREATE CAST (usd AS integer) WITH FUNCTION whole (usd) AS ASSIGNMENT;
+INSERT INTO rounded SELECT item, price FROM prices;
+SELECT * FROM rounded;
+-- item | price
+-- tea  | 5
+-- pot  | 20
+DROP TABLE rounded;
+DROP CAST (usd AS integer);
+
 SELECT user_defined_type_name, data_type, ordering_routine_name
   FROM INFORMATION_SCHEMA.USER_DEFINED_TYPES ORDER BY 1;
 -- user_defined_type_name | data_type | ordering_routine_name
