@@ -608,7 +608,7 @@ local M = {
   { "S274", "Multisets of reference types", "no", "no multisets" },
   { "S275", "Advanced multiset support", "no", "no multisets" },
   { "S281", "Nested collection types", "no", "no collection types" },
-  { "S291", "Unique constraint on entire row", "no", "no UNIQUE (VALUE)" },
+  { "S291", "Unique constraint on entire row", "yes" },
   { "S301", "Enhanced UNNEST", "no", "no arrays" },
   { "S401", "Distinct types based on array types", "no", "no arrays or multisets" },
   { "S402", "Distinct types based on multiset types", "no", "no arrays or multisets" },

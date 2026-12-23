@@ -1149,6 +1149,13 @@ local function add_column(session, s)
     end
     add[#add + 1] = { "constraints", catalog.fkey_row(sc, def.name, fk, cid) }
   end
+  for _, ix in ipairs(def.indexes) do
+    if ix.entire then -- UNIQUE (VALUE) has the column too
+      local coll = c.collate or d.catalog:type_collation(c.type) or "BINARY"
+      local term = { sc, def.name, ix.name, #ix.cols, cid, c.name, false, coll, NULL }
+      add[#add + 1] = { "index_columns", term }
+    end
+  end
   session.journal:push(d.catalog:insert_rows(add))
   local seqrow = seqname
     and require("flatql.sequence").make(
@@ -1259,7 +1266,7 @@ local function drop_column(session, s)
   end
   -- What names it by number: an index's term, a table UNIQUE of several columns.
   for _, ix in ipairs(def.indexes) do
-    for _, k in ipairs(ix.cols) do
+    for _, k in ipairs(ix.entire and {} or ix.cols) do
       if k == cid then
         E.raise(
           "ERROR",
@@ -1291,6 +1298,10 @@ local function drop_column(session, s)
     end
   end
   local lt, c0 = lower(def.name), cid - 1
+  local entire = {}
+  for _, ix in ipairs(def.indexes) do
+    entire[ix.name] = ix.entire
+  end
   local function mine(row)
     return row[1] == sc and lower(row[2]) == lt
   end
@@ -1301,6 +1312,8 @@ local function drop_column(session, s)
       return row[3] ~= c0
     elseif t == "constraints" then
       return row[6] ~= c0
+    elseif t == "index_columns" then
+      return row[5] ~= c0 -- UNIQUE (VALUE)'s
     elseif t == "comments" then
       return not (row[3] == "column" and lower(tostring(row[4])) == lower(col.name))
     end
@@ -1318,6 +1331,9 @@ local function drop_column(session, s)
     if at and type(row[at]) == "number" and row[at] > c0 then
       local r = copy(row)
       r[at] = row[at] - 1
+      if t == "index_columns" and entire[row[3]] then
+        r[4] = row[4] - 1 -- its place in the key too: the columns' order
+      end
       return r
     end
   end))
@@ -1393,7 +1409,7 @@ end
 -- no NULL.
 local function add_key(session, s)
   local schema, def, st, d, sc = target(session, s)
-  local k = s.key
+  local k = catalog.entire_key(s.key, def.columns)
   local pk = k.origin == "pk"
   no_foreign_table(def, pk and "primary key" or "unique")
   if pk and def.pk then
@@ -1455,6 +1471,7 @@ local function add_key(session, s)
     deferrable = k.deferrable,
     name = k.name,
     nulls = k.nulls_not_distinct,
+    entire = k.entire,
   }))
   rebuild(session, d, sc, schema, def, st)
   return 0

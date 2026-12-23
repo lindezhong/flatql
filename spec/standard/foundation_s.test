@@ -878,9 +878,8 @@ select cardinality(array[array[1, 2], array[3]]), cardinality(multiset[array[1],
 2,2
 
 feature S291
-# PostgreSQL has no UNIQUE (VALUE): by hand; flatql: no UNIQUE (VALUE)
+# PostgreSQL has no UNIQUE (VALUE): by hand
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a integer, b integer, unique (value))
 
@@ -888,9 +887,7 @@ skipif postgresql
 statement ok
 insert into t values (1, 1), (1, 2)
 
-# no UNIQUE (VALUE)
 skipif postgresql
-xfail flatql
 statement error
 insert into t values (1, 2)
 ----

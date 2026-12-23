@@ -3163,7 +3163,13 @@ function M.parse(sql, file)
       s.unique[#s.unique + 1] = k
       k.nulls_not_distinct = null_treatment()
     end
+    local v = peek(1)
     k.columns = key_columns()
+    if k ~= s.primary_key and v.type == "id" and not v.quoted and v.value:upper() == "VALUE" then
+      -- UNIQUE (VALUE): the entire row, unless a column is named so (catalog.entire_key)
+      local c = k.columns[1]
+      k.value = #k.columns == 1 and not c.collate and c.desc == nil or nil
+    end
     k.conflict = conflict_clause()
     key_deferral(k)
     enforcement(k, k == s.primary_key and "PRIMARY KEY" or "UNIQUE")

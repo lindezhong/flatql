@@ -51,3 +51,9 @@ INSERT INTO products VALUES (3, FALSE);
 INSERT INTO lines VALUES (3, 5);
 COMMIT;
 DROP ASSERTION sold;
+
+-- UNIQUE (VALUE): no row twice, whatever columns the table has.
+CREATE TABLE visits (day DATE, room TEXT, UNIQUE (VALUE));
+INSERT INTO visits VALUES (DATE '2026-01-05', 'A'), (DATE '2026-01-05', 'B');
+INSERT INTO visits VALUES (DATE '2026-01-05', 'A');
+-- error: UNIQUE constraint failed: visits.day, visits.room

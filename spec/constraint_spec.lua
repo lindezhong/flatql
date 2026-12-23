@@ -1,5 +1,6 @@
 -- The fields of a constraint's error (constraint.lua): which constraint, of which table.
 local flatql = require("flatql")
+local helpers = require("spec.helpers")
 
 local db
 
@@ -130,6 +131,26 @@ describe("a constraint's error", function()
       "t_a_fkey main t - -",
       fields("ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES p")
     )
+  end)
+
+  it("keeps UNIQUE (VALUE) one of the entire row", function()
+    local dir = helpers.tmpdir()
+    local h = assert(flatql.open(dir))
+    assert(
+      h:exec("CREATE TABLE r (a INTEGER, b TEXT, UNIQUE (VALUE)); INSERT INTO r VALUES (1, 'x')")
+    )
+    h:close()
+    h = assert(flatql.open(dir))
+    assert.are.equal("r_value_key main r - -", fields("INSERT INTO r VALUES (1, 'x')", h))
+    assert(
+      h:exec("ALTER TABLE r ADD c INTEGER; UPDATE r SET c = 1; INSERT INTO r VALUES (1, 'x', 2)")
+    )
+    h:close()
+    h = assert(flatql.open(dir))
+    assert.are.equal("r_value_key main r - -", fields("INSERT INTO r VALUES (1, 'x', 2)", h))
+    local sql = require("flatql.catalog").create_sql(select(2, h.dbs:find("main", "r")))
+    assert.is_truthy(sql:find("UNIQUE (VALUE)", 1, true))
+    h:close()
   end)
 
   it("has none of these fields when it is no table's constraint", function()

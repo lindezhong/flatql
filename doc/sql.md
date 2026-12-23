@@ -16,7 +16,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
   ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
-  | UNIQUE [NULLS [NOT] DISTINCT] (columns) [ON CONFLICT alg] [deferral] | CHECK (expr) [enforcement] | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral] [enforcement]
+  | UNIQUE [NULLS [NOT] DISTINCT] (columns | VALUE) [ON CONFLICT alg] [deferral] | CHECK (expr) [enforcement] | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral] [enforcement]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
   [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
@@ -241,6 +241,11 @@ one (SQLite's index of the first), taking the `ON CONFLICT` of either (both:
 `UNIQUE NULLS NOT DISTINCT` (the standard's, PostgreSQL's) takes `NULL`s as equal: of the
 rows with a key `(1, NULL)` there may be one. `NULLS DISTINCT` is the default, as in
 SQLite: a key with a `NULL` is never another's. `a = NULL` is true of no row either way.
+
+`UNIQUE (VALUE)` (the standard's S291; PostgreSQL has none) is a key of the entire row: no two
+rows have the same values in every column, those `ADD COLUMN` adds included, and a
+`DROP COLUMN` checks the rows that are left. In a table with a column named `value` it is
+that column's key, as `UNIQUE ("value")` is always.
 
 `GLOBAL TEMPORARY` and `LOCAL TEMPORARY` (the standard's) are `TEMP`, as in PostgreSQL: the
 table is the session's. A `TEMP` table's `ON COMMIT` (the standard's, and PostgreSQL's

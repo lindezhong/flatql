@@ -742,3 +742,234 @@ statement error
 commit
 ----
 UNIQUE constraint failed: dtt.a
+
+# UNIQUE (VALUE): no two rows with the same values (S291)
+onlyif flatql
+statement ok
+create table urt (a integer, b text, unique (value))
+
+onlyif flatql
+statement ok
+insert into urt values (1, 'x'), (1, 'y'), (2, 'x'), (null, 'x'), (null, 'x')
+
+onlyif flatql
+statement error
+insert into urt values (1, 'x')
+----
+UNIQUE constraint failed: urt.a, urt.b
+
+onlyif flatql
+statement ok
+insert into urt values (1, 'X')
+
+onlyif flatql
+statement ok
+insert or ignore into urt values (1, 'y'), (3, 'z')
+
+onlyif flatql
+statement ok
+insert into urt values (3, 'z') on conflict (a, b) do nothing
+
+onlyif flatql
+query
+select count(*) from urt
+----
+7
+
+onlyif flatql
+query
+select constraint_name, constraint_type from information_schema.table_constraints where table_name = 'urt'
+----
+'urt_value_key','UNIQUE'
+
+onlyif flatql
+query
+select column_name, ordinal_position from information_schema.key_column_usage where table_name = 'urt' order by 2
+----
+'a',1
+'b',2
+
+onlyif flatql
+query
+select name, "unique", origin, entire_row from flatql.indexes where tbl_name = 'urt'
+----
+'flatql_autoindex_urt_1',true,'u',true
+
+# a column added is in the key, one dropped is not, and the rows must still differ
+onlyif flatql
+statement ok
+alter table urt add column c integer default 0
+
+onlyif flatql
+statement ok
+insert into urt values (1, 'x', 1)
+
+onlyif flatql
+statement error
+insert into urt values (1, 'x', 0)
+----
+UNIQUE constraint failed: urt.a, urt.b, urt.c
+
+onlyif flatql
+statement error
+alter table urt drop column c
+----
+UNIQUE constraint failed: urt.a, urt.b
+
+onlyif flatql
+statement ok
+delete from urt where c = 1
+
+onlyif flatql
+statement ok
+alter table urt drop column c
+
+onlyif flatql
+statement error
+insert into urt values (3, 'z')
+----
+UNIQUE constraint failed: urt.a, urt.b
+
+onlyif flatql
+query
+select column_name, ordinal_position from information_schema.key_column_usage where table_name = 'urt' order by 2
+----
+'a',1
+'b',2
+
+onlyif flatql
+statement error
+alter table urt drop column a
+----
+UNIQUE constraint failed: urt.b
+
+onlyif flatql
+statement ok
+delete from urt
+
+onlyif flatql
+statement ok
+alter table urt drop column a
+
+onlyif flatql
+statement ok
+alter table urt rename column b to bb
+
+onlyif flatql
+statement ok
+alter table urt add column z integer
+
+onlyif flatql
+statement ok
+alter table urt drop column bb
+
+onlyif flatql
+statement ok
+insert into urt values (1), (2)
+
+onlyif flatql
+statement error
+insert into urt values (2)
+----
+UNIQUE constraint failed: urt.z
+
+onlyif flatql
+statement ok
+alter table urt drop constraint urt_value_key
+
+onlyif flatql
+statement ok
+insert into urt values (2)
+
+onlyif flatql
+statement error
+alter table urt add constraint uall unique (value)
+----
+UNIQUE constraint failed: urt.z
+
+onlyif flatql
+statement ok
+delete from urt
+
+onlyif flatql
+statement ok
+alter table urt add constraint uall unique (value)
+
+onlyif flatql
+statement ok
+alter table urt drop constraint uall
+
+onlyif flatql
+statement ok
+alter table urt add constraint uall unique nulls not distinct (value)
+
+onlyif flatql
+statement ok
+insert into urt values (null)
+
+onlyif flatql
+statement error
+insert into urt values (null)
+----
+UNIQUE constraint failed: urt.z
+
+# a column named value keeps its meaning; so does a quoted name
+onlyif flatql
+statement ok
+create table urv (value integer, b integer, unique (value))
+
+onlyif flatql
+statement ok
+insert into urv values (1, 1)
+
+onlyif flatql
+statement error
+insert into urv values (1, 2)
+----
+UNIQUE constraint failed: urv.value
+
+onlyif flatql
+statement error
+create table urq (a integer, unique ("value"))
+----
+no such column: value
+
+onlyif flatql
+statement error
+create table urp (a integer, primary key (value))
+----
+no such column: value
+
+# beside another key of the same columns
+onlyif flatql
+statement ok
+create table urd (a integer, b integer, c integer as (a + b), unique (a, b), unique (value))
+
+onlyif flatql
+query
+select constraint_name from information_schema.table_constraints where table_name = 'urd' order by 1
+----
+'urd_a_b_key'
+'urd_value_key'
+
+onlyif flatql
+statement ok
+insert into urd values (1, 2)
+
+onlyif flatql
+statement error
+insert into urd values (1, 2)
+----
+UNIQUE constraint failed: urd.a, urd.b, urd.c
+
+onlyif flatql
+statement ok
+drop table urt
+
+onlyif flatql
+statement ok
+drop table urv
+
+onlyif flatql
+statement ok
+drop table urd

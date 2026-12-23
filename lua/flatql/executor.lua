@@ -2659,6 +2659,11 @@ local function run_create_table(session, s, param)
   end
   local seqs
   s, seqs = serial_columns(session, schema, s)
+  local unique = {}
+  for i, u in ipairs(s.unique) do
+    unique[i] = require("flatql.catalog").entire_key(u, s.columns)
+  end
+  s = setmetatable({ unique = unique }, { __index = s })
   -- A file of that name not yet recorded is adopted: the declaration then checks its data
   -- (design 7.5); else the table's format is USING's, or the handle's (json by default).
   local file = not s.foreign and dbs:data_file(schema, s.name)

@@ -69,6 +69,8 @@ M.SYSTEM = {
     { "constraint_name", "TEXT", omit = true }, -- its CONSTRAINT name (NULL: none)
     -- PostgreSQL's pg_index.indnullsnotdistinct: a UNIQUE's NULLs equal (else NULL)
     { "nulls_not_distinct", "BOOLEAN", omit = true },
+    -- UNIQUE (VALUE): its columns are the table's, those added later too (else NULL)
+    { "entire_row", "BOOLEAN", omit = true },
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -736,7 +738,7 @@ function Catalog:add_table(schema, s, format)
     and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
   local seq = 0
   local made = {} -- { key = columns and collations, row }
-  local function index(origin, cols, conflict, deferrable, cname, nulls)
+  local function index(origin, cols, conflict, deferrable, cname, nulls, entire)
     local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
@@ -745,7 +747,7 @@ function Catalog:add_table(schema, s, format)
       terms[n] = { cid = cid, coll = coll, desc = k.desc == true }
       parts[n] = cid .. " " .. lower(coll)
     end
-    local key = table.concat(parts, ",") .. (nulls and " nulls" or "")
+    local key = table.concat(parts, ",") .. (nulls and " nulls" or "") .. (entire and " row" or "")
     -- A constraint of the same columns, collations and NULLs as one before makes no index of its
     -- own: the one before takes its ON CONFLICT, if it has none (build.c:4491).
     for _, m in ipairs(made) do
@@ -787,6 +789,7 @@ function Catalog:add_table(schema, s, format)
       deferrable or NULL,
       cname or NULL,
       nulls or NULL,
+      entire or NULL,
     }
     r.indexes[#r.indexes + 1] = row
     if not (origin == "pk" and ipk) then
@@ -806,7 +809,7 @@ function Catalog:add_table(schema, s, format)
     index("pk", k.columns, k.conflict, k.deferrable, k.name)
   end
   for _, u in ipairs(s.unique) do
-    index("u", u.columns, u.conflict, u.deferrable, u.name, u.nulls_not_distinct)
+    index("u", u.columns, u.conflict, u.deferrable, u.name, u.nulls_not_distinct, u.entire)
   end
   for _, c in ipairs(s.checks or {}) do
     local owner = NULL ---@type any
@@ -822,6 +825,30 @@ function Catalog:add_table(schema, s, format)
     r.constraints[#r.constraints + 1] = M.fkey_row(schema, name, fk, cid)
   end
   return undo
+end
+
+---A key of a table's: for UNIQUE (VALUE) (9075-2 11.7, the standard's S291) one of every
+---column, unless a column has that name.
+---@param key table { columns, value? }
+---@param columns table[] the table's, { name }
+---@return table
+function M.entire_key(key, columns)
+  if not key.value then
+    return key
+  end
+  local cols = {}
+  for i, c in ipairs(columns) do
+    if lower(c.name) == "value" then
+      return key
+    end
+    cols[i] = { name = c.name }
+  end
+  local out = {}
+  for k, v in pairs(key) do
+    out[k] = v
+  end
+  out.columns, out.entire = cols, true
+  return out
 end
 
 ---The index of that name in a schema, or nil: { table = its table's name, name, origin }.
@@ -874,6 +901,7 @@ function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql, nu
     NULL,
     NULL,
     nulls or NULL,
+    NULL,
   }
   for n, t in ipairs(terms) do
     r.index_columns[#r.index_columns + 1] =
@@ -886,7 +914,7 @@ end
 ---index, under the first flatql_autoindex_ name free, a PRIMARY KEY's before the table's
 ---others (as CREATE TABLE records it: a definition's first index is its key's), and the
 ---columns' place in the key. key: { origin = "pk" | "u", terms = { { cid (0-based), name,
----desc, coll } }, conflict, deferrable, name, nulls }; returns the undo.
+---desc, coll } }, conflict, deferrable, name, nulls, entire }; returns the undo.
 ---@param schema string
 ---@param tbl string the table's name as recorded
 ---@param key table
@@ -930,6 +958,7 @@ function Catalog:add_key(schema, tbl, key)
     key.deferrable or NULL,
     key.name or NULL,
     key.nulls or NULL,
+    key.entire or NULL,
   })
   refill(r.indexes, kept)
   local place = {}
@@ -1681,6 +1710,7 @@ function Catalog:def(schema, name)
         deferrable = (row[11] == "immediate" or row[11] == "deferred") and row[11] or nil,
         constraint = row[12] ~= nil and row[12] ~= NULL and tostring(row[12]) or nil,
         nulls_not_distinct = row[13] == true or nil,
+        entire = row[14] == true or nil,
         cols = {},
         colls = {},
         desc = {},
@@ -1953,7 +1983,9 @@ function M.constraints_of(def)
     if written then
       c.name = written
     else
-      c.name, c.made = made_name(def, c.cids, suffix, taken), true
+      local entire = c.index and c.index.entire -- t_value_key, whatever columns come
+      c.name = made_name(def, entire and {} or c.cids, entire and "value_key" or suffix, taken)
+      c.made = true
       taken[lower(c.name)] = true
     end
     out[#out + 1] = c
@@ -2104,6 +2136,7 @@ function M.create_sql(def)
       and same_coll
       and not named
       and not ix.nulls_not_distinct
+      and not ix.entire
       and not inline[ix.cols[1]]
     then
       inline[ix.cols[1]] =
@@ -2116,7 +2149,7 @@ function M.create_sql(def)
         .. (ix.origin == "pk" and "PRIMARY KEY (" or "UNIQUE ")
         .. (ix.nulls_not_distinct and "NULLS NOT DISTINCT " or "")
         .. (ix.origin == "pk" and "" or "(")
-        .. key_terms(def, ix)
+        .. (ix.entire and not def.by_name.value and "VALUE" or key_terms(def, ix))
         .. ")"
         .. onconf
     end
