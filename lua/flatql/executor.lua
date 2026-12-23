@@ -4086,9 +4086,20 @@ function CONTROL.set_constraints(session, s)
 end
 
 -- SET CATALOG, SET SCHEMA, SET NAMES (9075-2 19.5 to 19.7): one catalog, flatql, and one
--- character set, Unicode's, named UTF8 or SQL_TEXT.
+-- character set, Unicode's, named UTF8 or SQL_TEXT. SET TIME ZONE (19.4), SET PATH.
 local SESSION_NAMES = { catalog = "catalog", schema = "schema", names = "character set" }
 local function run_set_session(session, s, param)
+  if s.what == "time zone" then
+    -- (9075-2 19.4): LOCAL, no value: the zone it began with, UTC
+    session.east = s.value
+        and require("flatql.datetime").session_east(
+          planner.value(s.value, planner.context(session, nil, param))
+        )
+      or 0
+    T.east = session.east
+    session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
+    return { changes = 0 }
+  end
   local v = planner.value(s.value, planner.context(session, nil, param))
   local text = type(v) == "string" and v:match("^%s*(.-)%s*$")
   if not text and s.what == "path" then
@@ -5176,20 +5187,8 @@ function dispatch(session, s, param, cache, autocommit)
   error("unknown statement " .. tostring(k))
 end
 
----Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
----{...}, rows = { {values}... } }; any other statement { changes = n }, an INSERT, UPDATE
----or DELETE with RETURNING both (its rows given once every change is done). A failure undoes
----the statement and raises. Outside a transaction (BEGIN, SAVEPOINT, db:transaction) a
----statement is one, committed when it ends.
----cache: a table of the statement's own where a SELECT keeps its plan, used again while
----nothing it depends on changed (Dbs:generation); param must then read the values of
----each run (a prepared statement's).
----@param session table { dbs, realm, journal, savepoints }
----@param s table a parsed statement
----@param param fun(e: table): flatql.Value the value of a parameter
----@param cache table?
----@return table
-function M.run(session, s, param, cache)
+-- A statement run (M.run) in the session's time zone.
+local function run_statement(session, s, param, cache)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
   if session.flagging then
@@ -5331,6 +5330,54 @@ function M.run(session, s, param, cache)
   end
   if session.dbs.realm.notices[1] then
     require("flatql.declare").flush(session)
+  end
+  return res
+end
+
+-- A result's rows as the caller sees them: their TIMESTAMPTZ values with the text of the zone the
+-- statement ran in (the rows may be a table's own: copied).
+local function show(res)
+  for i, row in ipairs(type(res) == "table" and res.rows or {}) do
+    local copy
+    for j = 1, #row do
+      if T.zoned(row[j]) then
+        if not copy then
+          copy = {}
+          for k = 1, #row do
+            copy[k] = row[k]
+          end
+        end
+        copy[j] = require("flatql.datetime").shown(row[j])
+      end
+    end
+    res.rows[i] = copy or row
+  end
+  return res
+end
+
+---Run one statement. A SELECT (and a PRAGMA that gives a value) returns { names =
+---{...}, rows = { {values}... } }; any other statement { changes = n }, an INSERT, UPDATE
+---or DELETE with RETURNING both (its rows given once every change is done). A failure undoes
+---the statement and raises. Outside a transaction (BEGIN, SAVEPOINT, db:transaction) a
+---statement is one, committed when it ends.
+---cache: a table of the statement's own where a SELECT keeps its plan, used again while
+---nothing it depends on changed (Dbs:generation); param must then read the values of
+---each run (a prepared statement's).
+---@param session table { dbs, realm, journal, savepoints }
+---@param s table a parsed statement
+---@param param fun(e: table): flatql.Value the value of a parameter
+---@param cache table?
+---@return table
+function M.run(session, s, param, cache)
+  local before = T.east
+  T.east = session.east or 0
+  local ok, res = pcall(run_statement, session, s, param, cache)
+  if ok and (T.east ~= 0 or before ~= 0) then
+    show(res)
+  end
+  T.east = before
+  if not ok then
+    error(res, 0)
   end
   return res
 end

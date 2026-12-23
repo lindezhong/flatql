@@ -162,6 +162,7 @@ ALLOCATE name [CURSOR] FOR PROCEDURE [db.]procedure [(types)]
 UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
 USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
+SET TIME ZONE interval | LOCAL | DEFAULT | hours | 'zone'
 SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
@@ -1627,8 +1628,8 @@ SELECT at, at + length, day - DATE '2024-01-01' FROM events WHERE day > '2024-01
 -- 2024-01-31 00:00:00+00 | 2024-01-31 01:30:00+00 | 30
 ```
 
-PostgreSQL's types (`date.c`, `timestamp.c`, `datetime.c`), with no time zone database:
-the session's time zone is UTC.
+PostgreSQL's types (`date.c`, `timestamp.c`, `datetime.c`), with no time zone database: the
+session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it is set.
 
 | Type | Holds | Its text |
 |---|---|---|
@@ -1668,7 +1669,7 @@ the session's time zone is UTC.
   even), both (separated by `T` or a space),
   an offset (`Z`, `UTC`, `+08`, `+08:00`, `-0330`), `BC`; `epoch`, `infinity`, `-infinity`;
   for a time `allballs`. A `TIMESTAMP` ignores an offset, as PostgreSQL's; a
-  `TIMESTAMPTZ` without one is in UTC. A zone's name is `time zone "Europe/Paris" not
+  `TIMESTAMPTZ` without one is in the session's zone. A zone's name is `time zone "Europe/Paris" not
   recognized`; text that is none is `invalid input syntax for type date: "x"`, a field out
   of range `date/time field value out of range: "2024-02-30"`.
 - Intervals read numbers with units (`1 year 2 mons`, `1.5 hours`, `3d`: microseconds to
@@ -1683,10 +1684,10 @@ the session's time zone is UTC.
   `TIMESTAMP` into a `DATE`) is refused (`cannot store TEXT value in date column t.d`). A
   file holds the text PostgreSQL's JSON gives (`2024-01-31T08:00:00`, `...+00:00`): see
   [Schema and types](schema-and-types.md#dates-and-times-in-the-files).
-- `CAST` converts text, and between the kinds as PostgreSQL: a date to a timestamp, a
-  timestamp to a date or a time, a timestamp to `TIMESTAMPTZ` and back (in UTC), a time to
-  an interval and back; to `TEXT` its text, to `JSON` a string of the file's text. A
-  number is none (`cannot cast type integer to date`), nor is one of them a number.
+- `CAST` converts text, and between the kinds as PostgreSQL: a date to a timestamp, a timestamp
+  to a date or a time, a timestamp to `TIMESTAMPTZ` and back (in the session's zone), a time to
+  an interval and back; to `TEXT` its text, to `JSON` a string of the file's text. A number is
+  none (`cannot cast type integer to date`), nor is one of them a number.
 - Comparisons: a `DATE`, a `TIMESTAMP` and a `TIMESTAMPTZ` are on one time line (a date is
   its midnight); text beside one reads as its type, so `day = '2024-01-31'` works, with
   an index too, and `make_date(2024, 1, 31) = '2024-01-31'`: text that is none is an error
@@ -1710,7 +1711,7 @@ the session's time zone is UTC.
   `make_timestamptz`, `make_interval`; `x AT TIME ZONE zone` and `x AT LOCAL`, a zone
   being UTC, a fixed offset or an interval (`'+08'` is POSIX's, UTC−8; `INTERVAL
   '+08:00'` is UTC+8).
-- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (in UTC, there being no `timetz`) and
+- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (there being no `timetz`) and
   `CURRENT_TIMESTAMP` a `TIMESTAMPTZ`, with the clock's milliseconds unless a precision is
   given (`CURRENT_TIMESTAMP(0)`). A `TEXT` column stores SQLite's text of them, to the second
   (`2024-01-31 08:00:00`): a `DEFAULT CURRENT_TIMESTAMP`, an `INSERT` or an `UPDATE` writes
@@ -1726,6 +1727,40 @@ the session's time zone is UTC.
   not; time zones' names and abbreviations other than UTC's are not (no time zone database);
   `now()` and the input `'now'`, `'today'` are not (`CURRENT_TIMESTAMP` is the statement's
   time); SQLite's `DATETIME` holds an INTEGER or a REAL, as there.
+
+### The session's time zone
+
+```sql
+SET TIME ZONE INTERVAL '+05:30' HOUR TO MINUTE;
+SELECT TIMESTAMPTZ '2024-01-31 20:00', CAST(TIMESTAMPTZ '2024-01-31 20:00Z' AS DATE);
+-- 2024-01-31 20:00:00+05:30 | 2024-02-01
+SET TIME ZONE LOCAL;
+SELECT TIMESTAMPTZ '2024-01-31 20:00+05:30';         -- 2024-01-31 14:30:00+00
+```
+
+`SET TIME ZONE` (the standard's F411) gives the session an offset, at most 14 hours from UTC
+(else `time zone displacement out of range`, `22009`); `LOCAL` is the one it began with, UTC.
+PostgreSQL's other forms are taken too: `DEFAULT`, a number of hours (`5.5`, `'+08'`), and a text
+as `AT TIME ZONE` takes it (`'UTC'`; `'+08:00'` is POSIX's, UTC−8). There are no names
+(`'Europe/Paris'`), so no daylight saving time.
+
+- A `TIMESTAMPTZ` is a point in time and keeps no offset of its own, as PostgreSQL's (the
+  standard's would keep the one it was written with). The session's zone decides its text, its
+  fields (`EXTRACT`, `date_trunc`, `age`, `CAST ... FORMAT`), its date and time in a `CAST`,
+  what day it is when months or days are added, and what a `DATE` or a `TIMESTAMP` beside it
+  means.
+- `x AT TIME ZONE zone` is PostgreSQL's: it gives a `TIMESTAMP` for a `TIMESTAMPTZ` and the other
+  way round; in the standard the result has a time zone always.
+- `CURRENT_DATE`, `CURRENT_TIME`, `LOCALTIME` and `LOCALTIMESTAMP` are in it, and so are a
+  `CHECK` and a `DEFAULT`. A row given to a program or shown keeps the zone of the statement
+  that made it.
+- It is the session's alone: another one of the same directory is not changed, and
+  `ROLLBACK` does not undo it (nor `SET PATH`).
+- Files do not depend on it: they hold a `TIMESTAMPTZ` in UTC. A generated column, an index's
+  expression and its `WHERE` are always computed in UTC (PostgreSQL refuses those that depend on
+  the zone), and a query in another zone does not use such an index. The text of a `TIMESTAMPTZ`
+  stored in a `TEXT` column is the session's.
+- SQLite's `date()`, `datetime()` and the like stay in UTC.
 
 ### CAST ... FORMAT
 
@@ -2804,7 +2839,8 @@ it would without. What is flagged:
   trigger's SQLite form (`BEGIN ... END` without `ATOMIC`).
 - **Other statements**: `BEGIN` (the standard's is `START TRANSACTION`), `END`, `USE`,
   `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
-  `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`.
+  `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`, `SET TIME ZONE` with `DEFAULT`, a number
+  or a text.
 
 Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
 keyword used as a name is not its keyword.

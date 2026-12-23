@@ -1,5 +1,5 @@
 -- LOCALTIME [(p)] (the standard's; PostgreSQL's): the statement's time of day as a TIME, in
--- the session's zone (UTC), rounded to p fractional digits when p is given.
+-- the session's zone, rounded to p fractional digits when p is given.
 local datetime = require("flatql.datetime")
 local T = require("flatql.types")
 

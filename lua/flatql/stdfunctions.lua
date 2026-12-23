@@ -167,7 +167,7 @@ M.timezone = {
 -- an interval is its start plus it; each pair ordered; NULL where the standard's
 -- (s1 > s2 AND (s1 < e2 OR e1 < e2)) OR ... is unknown.
 local function lt(a, b)
-  return T.compare(a, b) < 0
+  return T.compare(T.beside(a, b)) < 0
 end
 M.overlaps = {
   name = "overlaps",

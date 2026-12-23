@@ -370,6 +370,10 @@
   (create-table z (column a type=int))
   (rollback-to a)
   (release a))
+-- SET TIME ZONE INTERVAL '+02:00' HOUR TO MINUTE; SET TIME ZONE LOCAL; SET TIME ZONE -3
+(set-time-zone (cast '+02:00' INTERVAL HOUR TO MINUTE))
+(set-time-zone local)
+(set-time-zone (- 3))
 -- SET PATH 'a, b'; CREATE SCHEMA s PATH a, flatql.b CREATE FUNCTION f () RETURNS int RETURN g(); SELECT a.f(1, x => 2), flatql.a.f(), c.d.size() FROM a.g(1)
 (set-path 'a, b')
 (create-schema s

@@ -169,7 +169,10 @@ local function apply(aff, a, b)
   elseif aff == "json" then
     return json_aff(a), json_aff(b)
   elseif DATETIME_AFF[aff] then
-    return datetime_aff(aff, a), datetime_aff(aff, b)
+    a, b = datetime_aff(aff, a), datetime_aff(aff, b)
+    if T.east ~= 0 then
+      return T.beside(a, b)
+    end
   end
   return a, b
 end
@@ -2014,7 +2017,7 @@ local function cast_format(e, x, cx)
     if v == NULL then
       return NULL
     elseif kind and type(v) == "string" then
-      local today = clock and math.floor(clock() / 86400000) or nil
+      local today = clock and math.floor((clock() + T.east * 1000) / 86400000) or nil
       return T.cast(template.value(tpl, kind, v, today), name)
     elseif not kind and T.is_datetime(v) and v.k ~= "interval" then
       return T.cast(template.text(tpl, v), name, true) -- (too long: an error, not cut)
@@ -2521,7 +2524,7 @@ function in_select(e, cx)
   local get = for_row(cx, rows_of(cx, plan))
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
-  local last_rows, set, has_null, texts, dated
+  local last_rows, set, has_null, texts, dated, zones
   local lv = {}
   return {
     f = function(row)
@@ -2538,7 +2541,7 @@ function in_select(e, cx)
           return NULL
         end
         if rows ~= last_rows then
-          set, has_null, texts, dated = {}, false, false, false
+          set, has_null, texts, dated, zones = {}, false, false, false, {}
           for _, r in ipairs(rows) do
             local w = (apply(affs[1], r[1], NULL))
             if w == NULL then
@@ -2546,16 +2549,22 @@ function in_select(e, cx)
             else
               texts = texts or type(w) == "string"
               dated = dated or T.is_datetime(w)
+              if dated and T.zoned(w) ~= nil then
+                zones[T.zoned(w)] = true
+              end
               set[T.tuple_key({ w }, 1, keyfns)] = true
             end
           end
           last_rows = rows
         end
-        if set[T.tuple_key({ v }, 1, keyfns)] then
-          return yes
-        elseif not (texts and T.is_datetime(v) or dated and type(v) == "string") then
-          return has_null and NULL or no
-        end -- else text is beside a date/time value: compared one by one
+        local other = T.east ~= 0 and dated and T.zoned(v) ~= nil and zones[not T.zoned(v)]
+        if not other then -- (a TIMESTAMPTZ and a TIMESTAMP of one key are not equal then)
+          if set[T.tuple_key({ v }, 1, keyfns)] then
+            return yes
+          elseif not (texts and T.is_datetime(v) or dated and type(v) == "string") then
+            return has_null and NULL or no
+          end
+        end -- else text is beside a date/time value, or other zones: compared one by one
       end
       local null = false
       for _, r in ipairs(rows) do
@@ -3126,7 +3135,8 @@ function M.default_value(session, def, cid, st, mem)
   if not sql then
     return NULL
   end
-  if not col.default_x then
+  if not col.default_x or col.default_east ~= T.east then -- (constants of the session's zone)
+    col.default_east = T.east
     local e = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
     local cx = M.context(session, nil, function()
       return NULL
@@ -3204,7 +3214,51 @@ function M.index_expr(session, def, e, what)
   cx.index_in = where
   cx.gen_where = what == "generated" and "a generated column" or nil
   reads_no_own(session, def, e, where)
-  return compile(e, cx)
+  local x = T.in_utc(compile, e, cx)
+  local f = x.f
+  x.f = function(row) -- (the same whatever the session's zone)
+    return (T.in_utc(f, row))
+  end
+  return x
+end
+
+-- Whether an expression may depend on the session's zone, which an index's does not: one with a
+-- TIMESTAMPTZ, a column of any type, a function of times, of JSON's paths, or of the user's.
+local ZONE_FUNCTIONS = {}
+for name in
+  ([[timezone date_trunc date_part extract age overlaps make_timestamptz json_value json_query
+    json_exists json_object json_array json_quote json_scalar to_json cast_format]]):gmatch("%S+")
+do
+  ZONE_FUNCTIONS[name] = true
+end
+local function zone_bound(e, def, rlm)
+  if type(e) ~= "table" or getmetatable(e) ~= nil then
+    return false
+  end
+  local k = e.kind
+  if k == "cast" then
+    local aff = T.affinity(e.type)
+    if aff == "TIMESTAMPTZ" or aff == "JSON" or e.format or xtype.resolve(rlm, e.type) then
+      return true
+    end
+  elseif k == "column" then
+    local cid = def.by_name[lower(e.name)]
+    local aff = cid and def.columns[cid].affinity
+    if aff == "TIMESTAMPTZ" or aff == "ANY" then
+      return true
+    end
+  elseif k == "call" then
+    local name = lower(e.name)
+    if ZONE_FUNCTIONS[name] or not e.std and not rlm:has_function(name) then
+      return true
+    end
+  end
+  for _, v in pairs(e) do
+    if zone_bound(v, def, rlm) then
+      return true
+    end
+  end
+  return false
 end
 
 ---ALTER COLUMN ... TYPE's USING (PostgreSQL's transform expression) compiled over a row of
@@ -3250,6 +3304,8 @@ end
 function M.generated(session, def)
   if def.gen_fn ~= nil then
     return def.gen_fn or nil
+  elseif T.east ~= 0 then
+    return (T.in_utc(M.generated, session, def))
   end
   local parser = require("flatql.parser")
   local exprs, order, state = {}, {}, {}
@@ -3316,7 +3372,7 @@ function M.generated(session, def)
     fn = function(row, loose)
       for k = 1, n do
         local cid = order[k]
-        local v = fns[k](row)
+        local v = T.in_utc(fns[k], row) -- (whatever the session's zone)
         row[cid] = stored(cid, v, loose or v == row[cid]) -- (an UPDATE keeps what a file has)
       end
     end
@@ -3412,7 +3468,7 @@ end
 ---@param schema string? the session's name of the table's database (else def.schema)
 ---@return (fun(row: table, soft: boolean?): string?, table?)?
 function M.checks(session, def, checks, schema)
-  if not checks and def.check_fn ~= nil then
+  if not checks and def.check_fn ~= nil and def.check_east == T.east then
     return def.check_fn or nil
   end
   local list = checks or def.checks or {}
@@ -3471,7 +3527,7 @@ function M.checks(session, def, checks, schema)
     end
   end
   if not checks then
-    def.check_fn = fn
+    def.check_fn, def.check_east = fn, T.east
   end
   return fn or nil
 end
@@ -3835,6 +3891,29 @@ local function implied(ix, where_terms, cx, def)
   return true
 end
 
+-- Whether a query's own expressions may be another value than an index's: they are computed in
+-- the session's zone, an index's in UTC.
+local function other_zone(ix, cx, def)
+  if T.east == 0 or not (ix.get or ix.where_sql) then
+    return false
+  end
+  local bound = ix.zone_bound
+  if bound == nil then
+    bound = false
+    local parser = require("flatql.parser")
+    local texts = { ix.where_sql }
+    for n = 1, #ix.cols do
+      texts[#texts + 1] = ix.exprs and ix.exprs[n] or nil
+    end
+    for _, sql in ipairs(texts) do
+      local e = type(sql) == "string" and parser.parse("SELECT " .. sql)[1].columns[1].expr or sql
+      bound = bound or zone_bound(e, def, cx.session.realm)
+    end
+    ix.zone_bound = bound
+  end
+  return bound
+end
+
 local EQ_RANK = { eq = 1, is = 2, ["in"] = 3 }
 local COMPARING =
   { eq = true, is = true, ["in"] = true, lt = true, le = true, gt = true, ge = true }
@@ -4163,13 +4242,19 @@ function M.access_plan(where, cx, store, opts)
     return nil
   end
   local wterms = where and conjuncts(where) or {}
-  if forced and not implied(forced, wterms, cx, store.def) then
+  if
+    forced and (not implied(forced, wterms, cx, store.def) or other_zone(forced, cx, store.def))
+  then
     E.raise("ERROR", "no query solution") -- where.c: a partial index the WHERE may miss
   end
   local terms = where and index_terms(where, cx) or {}
   local best, tied
   for _, ix in ipairs(store.idx) do
-    if (not forced or ix == forced) and implied(ix, wterms, cx, store.def) then
+    if
+      (not forced or ix == forced)
+      and implied(ix, wterms, cx, store.def)
+      and not other_zone(ix, cx, store.def)
+    then
       local f = fit(ix, terms, cx, store.def)
       if f and (not best or f.score > best.score) then
         best, tied = f, { f }
@@ -4215,7 +4300,11 @@ function M.access_plan(where, cx, store, opts)
       end
     else
       for _, ix in ipairs(store.idx) do
-        if (not forced or ix == forced) and implied(ix, wterms, cx, store.def) then
+        if
+          (not forced or ix == forced)
+          and implied(ix, wterms, cx, store.def)
+          and not other_zone(ix, cx, store.def)
+        then
           local d = order_fit(ix, 0)
           if d then
             by, backward = { ix = ix, eqs = {} }, d == "backward"

@@ -350,7 +350,11 @@ end
 -- A domain's CHECKs compiled, kept with it.
 local function checks_of(session, dom)
   local fn = dom.check_fn
-  if not fn or (dom.check_gen and dom.check_gen ~= session.dbs:generation()) then
+  if
+    not fn
+    or dom.check_east ~= T.east
+    or (dom.check_gen and dom.check_gen ~= session.dbs:generation())
+  then
     local dbs, schema = session.dbs, dom.schema
     if dbs.catalog:domain(schema, dom.name) ~= dom then
       for _, a in ipairs(dbs.attached) do
@@ -369,6 +373,7 @@ local function checks_of(session, dom)
     local def = value_def(dom.schema, dom.base, dom.collation)
     fn, sub = compile_checks(session, def, list)
     dom.check_fn, dom.check_gen = fn, sub and session.dbs:generation() or nil
+    dom.check_east = T.east
   end
   return fn
 end

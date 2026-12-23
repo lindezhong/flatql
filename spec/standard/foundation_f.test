@@ -2420,10 +2420,50 @@ select timestamp '2020-01-01 10:00:00' at time zone interval '+03:00' hour to mi
 ----
 2020-01-01 07:00:00+00
 
-# no SET TIME ZONE
-xfail flatql
 statement ok
 set time zone interval '+02:00' hour to minute
+
+# (9075-2 19.4) text without a displacement is in the session's zone
+query
+select timestamp with time zone '2020-01-01 10:00:00', timestamp with time zone '2020-01-01 10:00:00+05:00'
+----
+2020-01-01 10:00:00+02,2020-01-01 07:00:00+02
+
+query
+select timestamp with time zone '2020-01-01 23:00:00+00:00' at local, cast(timestamp with time zone '2020-01-01 23:00:00+00:00' as date)
+----
+2020-01-02 01:00:00,2020-01-02
+
+query
+select cast(timestamp '2020-01-01 10:00:00' as timestamp with time zone), timestamp '2020-01-01 10:00:00' = timestamp with time zone '2020-01-01 08:00:00+00:00'
+----
+2020-01-01 10:00:00+02,TRUE
+
+# by hand: 9075-2 6.28 GR 5: the value's own displacement; PostgreSQL, and flatql on purpose,
+# keep none: the session's
+skipif postgresql
+xfail flatql
+query
+select extract(timezone_hour from timestamp with time zone '2020-01-01 10:00:00+05:00')
+----
+5
+
+# no TIME WITH TIME ZONE
+xfail flatql
+query
+select time with time zone '10:00:00+05:00'
+----
+10:00:00+05
+
+# by hand: 9075-2 19.4 GR 1: within 14 hours; PostgreSQL's limit is another
+skipif postgresql
+statement error
+set time zone interval '+14:01' hour to minute
+----
+22009
+
+statement ok
+set time zone local
 
 feature F421
 statement ok

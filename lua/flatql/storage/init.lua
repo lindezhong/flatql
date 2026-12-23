@@ -282,7 +282,7 @@ end
 
 -- The definition (declared, or inferred from the raw values) and the rows by column
 -- number, converted to the columns' types; where(r) reports an error at record r.
-local function convert(columns, raws, fmt, opts, where)
+local function convert_rows(columns, raws, fmt, opts, where)
   local def = opts.def
   check_columns(columns, def, opts.file)
   if not def then
@@ -358,6 +358,11 @@ local function fill(opts, def, rows)
   if opts.fill and def and def.has_generated then
     opts.fill(def, rows)
   end
+end
+
+-- In UTC: what a file's text is does not depend on the session's zone.
+local function convert(columns, raws, fmt, opts, where)
+  return T.in_utc(convert_rows, columns, raws, fmt, opts, where)
 end
 
 -- A table of a format without a CST (rewrite, readonly): its values, by decode. An error

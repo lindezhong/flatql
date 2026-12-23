@@ -1,5 +1,5 @@
 -- CURRENT_DATE (the standard's; PostgreSQL's): the statement's day as a DATE, in the
--- session's zone (UTC).
+-- session's zone.
 local datetime = require("flatql.datetime")
 
 return {

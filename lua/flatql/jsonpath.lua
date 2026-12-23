@@ -17,6 +17,7 @@ local D = require("flatql.decimal")
 local U8 = require("flatql.utf8util")
 local jsonvalue = require("flatql.jsonvalue")
 local DT = require("flatql.datetime")
+local T = require("flatql.types")
 local template = require("flatql.template")
 local regex = require("flatql.regex")
 
@@ -1000,7 +1001,7 @@ M.convert = convert
 
 -- Dates and times: items of t = "d", made by the methods and by PASSING, with a kind k (the
 -- method's name), d (days since 1970) and us (of the day), as the text has them, and the
--- zone (seconds east) of one with a time zone. The session's zone is UTC.
+-- zone (seconds east) of one with a time zone.
 M.DATETIME = {
   date = "date",
   time = "time without time zone",
@@ -1051,7 +1052,7 @@ function M.compare_datetime(a, b)
   if times == 1 then
     return nil
   end
-  local az, bz = a.zone or 0, b.zone or 0
+  local az, bz = a.zone or T.east, b.zone or T.east -- (without one: in the session's)
   local x = (a.d or 0) * 86400 - az + (a.us or 0) / DT.US_SEC
   local y = (b.d or 0) * 86400 - bz + (b.us or 0) / DT.US_SEC
   if x == y and times == 2 then
@@ -1155,10 +1156,10 @@ local function to_datetime(name, v, args)
     { t = "d", k = name == "datetime" and from or name, d = r.d, us = r.us, zone = r.zone }
   local kind = out.k
   if kind ~= from then
-    -- in the session's zone; a zone it had not: UTC
+    -- in the session's zone; so is one that had none
     if from == "timestamp_tz" then
-      local x = DT.timestamptz(r.d, r.us - r.zone * DT.US_SEC)
-      out.d, out.us, out.zone = x.d, x.us, 0
+      local x = DT.timestamp(r.d, r.us - (r.zone - T.east) * DT.US_SEC)
+      out.d, out.us, out.zone = x.d, x.us, T.east
     end
     if kind == "date" then
       out.us = nil
@@ -1167,7 +1168,7 @@ local function to_datetime(name, v, args)
     else
       out.us = out.us or 0
     end
-    out.zone = find(kind, "_tz") and (out.zone or 0) or nil
+    out.zone = find(kind, "_tz") and (out.zone or T.east) or nil
   end
   if out.d and (out.d < DT.DAY_MIN or out.d > (out.us and DT.TS_MAX or DT.DATE_MAX)) then
     return nil, ('%s out of range: "%s"'):format(M.DATETIME[kind], v.v)

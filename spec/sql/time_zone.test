@@ -1,0 +1,332 @@
+# The session's time zone (9075-2 19.4 SET TIME ZONE, F411; PostgreSQL's forms too). Expected
+# results are PostgreSQL's, run there, but for what it has not: the limit of 14 hours, FORMAT,
+# indexes and generated columns in UTC.
+onlyif flatql
+statement ok
+set time zone interval '+05:30' hour to minute
+
+onlyif flatql
+statement ok
+create table a (id int primary key, z timestamptz, l timestamp, d date)
+
+# Text without an offset is in the session's zone.
+onlyif flatql
+statement ok
+insert into a values (1, '2024-01-31 23:00', '2024-01-31 23:00', '2024-01-31'), (2, '2024-02-29 20:00+00', '2024-02-29 20:00', '2024-02-29')
+
+onlyif flatql
+query
+select z, l, d, z = l, z > d, l = d from a order by id
+----
+2024-01-31 23:00:00+05:30,2024-01-31 23:00:00,2024-01-31,1,1,0
+2024-03-01 01:30:00+05:30,2024-02-29 20:00:00,2024-02-29,0,1,0
+
+onlyif flatql
+query
+select cast(z as date), cast(z as time), cast(z as timestamp), cast(z as text) from a order by id
+----
+2024-01-31,23:00:00,2024-01-31 23:00:00,'2024-01-31 23:00:00+05:30'
+2024-03-01,01:30:00,2024-03-01 01:30:00,'2024-03-01 01:30:00+05:30'
+
+onlyif flatql
+query
+select cast(l as timestamptz), cast(d as timestamptz) from a order by id
+----
+2024-01-31 23:00:00+05:30,2024-01-31 00:00:00+05:30
+2024-02-29 20:00:00+05:30,2024-02-29 00:00:00+05:30
+
+# Months and days are of the local calendar.
+onlyif flatql
+query
+select z + interval '1 month', z - interval '1 day', z - l, z - timestamptz '2023-01-01 00:00' from a order by id
+----
+2024-02-29 23:00:00+05:30,2024-01-30 23:00:00+05:30,00:00:00,395 days 23:00:00
+2024-04-01 01:30:00+05:30,2024-02-29 01:30:00+05:30,05:30:00,425 days 01:30:00
+
+onlyif flatql
+query
+select extract(day from z), extract(hour from z), extract(timezone from z), extract(timezone_hour from z), extract(timezone_minute from z), extract(epoch from z) from a order by id
+----
+31,23,19800,5,30,1706722200
+1,1,19800,5,30,1709236800
+
+onlyif flatql
+query
+select date_trunc('day', z), date_trunc('month', z), date_trunc('day', z, 'UTC') from a order by id
+----
+2024-01-31 00:00:00+05:30,2024-01-01 00:00:00+05:30,2024-01-31 05:30:00+05:30
+2024-03-01 00:00:00+05:30,2024-03-01 00:00:00+05:30,2024-02-29 05:30:00+05:30
+
+onlyif flatql
+query
+select age(z, timestamptz '2020-02-29 12:00'), z at local, z at time zone 'UTC', l at time zone 'UTC', l at local from a order by id
+----
+3 years 11 mons 2 days 11:00:00,2024-01-31 23:00:00,2024-01-31 17:30:00,2024-02-01 04:30:00+05:30,2024-01-31 23:00:00+05:30
+4 years 13:30:00,2024-03-01 01:30:00,2024-02-29 20:00:00,2024-03-01 01:30:00+05:30,2024-02-29 20:00:00+05:30
+
+onlyif flatql
+query
+select make_timestamptz(2024, 1, 2, 3, 4, 5), make_timestamptz(2024, 1, 2, 3, 4, 5, 'UTC')
+----
+2024-01-02 03:04:05+05:30,2024-01-02 08:34:05+05:30
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00-03:30', timestamptz 'infinity'
+----
+2024-01-01 09:00:00+05:30,infinity
+
+# In UTC z of row 2 and l of row 2 have the same fields, but they are other times.
+onlyif flatql
+query
+select id from a where z in (select l from a)
+----
+1
+
+onlyif flatql
+query
+select x.id, y.id from a x join a y on x.z = y.l
+----
+1,1
+
+onlyif flatql
+statement ok
+create index a_z on a (z)
+
+onlyif flatql
+statement ok
+create index a_l on a (l)
+
+onlyif flatql
+query
+select id from a where z = timestamp '2024-01-31 23:00'
+----
+1
+
+onlyif flatql
+query
+select id from a where z = timestamp '2024-02-29 20:00'
+----
+
+onlyif flatql
+query
+select id from a where z > timestamp '2024-03-01 01:29'
+----
+2
+
+onlyif flatql
+query
+select id from a where l = timestamptz '2024-01-31 17:30Z'
+----
+1
+
+onlyif flatql
+query
+select x.id, y.id from a x join a y on x.z = y.l
+----
+1,1
+
+onlyif flatql
+query
+select (timestamptz '2024-01-01 00:00', timestamptz '2024-01-02 00:00') overlaps (timestamp '2024-01-01 12:00', timestamp '2024-01-03')
+----
+1
+
+onlyif flatql
+query
+select current_date = cast(current_timestamp as date), localtimestamp(0) = cast(current_timestamp(0) as timestamp)
+----
+1,1
+
+onlyif flatql
+query
+select json_query('["2024-01-01 10:00:00"]', '$[0].timestamp_tz()'), json_query('["2024-01-01 10:00:00+00"]', '$[0].timestamp()'), json_query('["10:00:00"]', '$[0].time_tz()')
+----
+'"2024-01-01T10:00:00+05:30"','"2024-01-01T15:30:00"','"10:00:00+05:30"'
+
+onlyif flatql
+query
+select json_array(timestamptz '2024-01-01 00:00Z')
+----
+'["2024-01-01T05:30:00+05:30"]'
+
+# The templates of CAST ... FORMAT.
+onlyif flatql
+query
+select cast(timestamptz '2024-01-01 00:00Z' as varchar(40) format 'YYYY-MM-DD HH24:MI TZH:TZM')
+----
+'2024-01-01 05:30 +05:30'
+
+onlyif flatql
+query
+select cast('2024-01-01 00:00' as timestamptz format 'YYYY-MM-DD HH24:MI')
+----
+2024-01-01 00:00:00+05:30
+
+# SQLite's functions stay in UTC.
+onlyif flatql
+query
+select datetime(timestamptz '2024-01-01 00:00')
+----
+'2023-12-31 18:30:00'
+
+onlyif flatql
+statement ok
+set time zone interval '-03:30' hour to minute
+
+onlyif flatql
+query
+select z, extract(timezone_hour from z), extract(timezone_minute from z), cast(z as date) from a order by id
+----
+2024-01-31 14:00:00-03:30,-3,-30,2024-01-31
+2024-02-29 16:30:00-03:30,-3,-30,2024-02-29
+
+# PostgreSQL's: hours, a text (hours, or as AT TIME ZONE reads it: '+08:00' with POSIX's sign),
+# DEFAULT.
+onlyif flatql
+statement ok
+set time zone 5.5
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2024-01-01 05:30:00+05:30
+
+onlyif flatql
+statement ok
+set time zone '+08'
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2024-01-01 08:00:00+08
+
+onlyif flatql
+statement ok
+set time zone '+08:00'
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2023-12-31 16:00:00-08
+
+onlyif flatql
+statement ok
+set time zone default
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2024-01-01 00:00:00+00
+
+onlyif flatql
+statement ok
+set time zone interval '-14:00' hour to minute
+
+# An error leaves the zone as it was.
+onlyif flatql
+statement error
+set time zone interval '14:01' hour to minute
+----
+time zone displacement out of range: "14:01:00"
+
+onlyif flatql
+statement error
+set time zone 15
+----
+time zone displacement out of range: "15"
+
+onlyif flatql
+statement error
+set time zone null
+----
+time zone displacement out of range: "NULL"
+
+onlyif flatql
+statement error
+set time zone interval '1' day
+----
+interval time zone "1 day" must not include months or days
+
+onlyif flatql
+statement error
+set time zone 'Europe/Paris'
+----
+time zone "Europe/Paris" not recognized
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2023-12-31 10:00:00-14
+
+onlyif flatql
+statement ok
+set time zone local
+
+onlyif flatql
+query
+select timestamptz '2024-01-01 00:00Z'
+----
+2024-01-01 00:00:00+00
+
+# A generated column and an index's expression are computed in UTC, a CHECK and a DEFAULT in the
+# session's zone.
+onlyif flatql
+statement ok
+set time zone interval '+09:00' hour to minute
+
+onlyif flatql
+statement ok
+create table g (z timestamptz default '2024-01-01 00:00', day date generated always as (cast(z as date)) stored, check (cast(z as time) < time '12:00'))
+
+onlyif flatql
+statement ok
+insert into g default values
+
+onlyif flatql
+statement error
+insert into g (z) values ('2024-01-02 13:00')
+----
+CHECK constraint failed: cast(z as time) < time '12:00'
+
+onlyif flatql
+query
+select z, day, cast(z as date) from g
+----
+2024-01-01 00:00:00+09,2023-12-31,2024-01-01
+
+onlyif flatql
+statement ok
+create index g_day on g (cast(z as date))
+
+onlyif flatql
+query
+select z from g where cast(z as date) = date '2024-01-01'
+----
+2024-01-01 00:00:00+09
+
+onlyif flatql
+statement ok
+set time zone local
+
+onlyif flatql
+statement ok
+insert into g default values
+
+onlyif flatql
+query
+select z, day from g order by z
+----
+2023-12-31 15:00:00+00,2023-12-31
+2024-01-01 00:00:00+00,2024-01-01
+
+onlyif flatql
+query
+select z from g where cast(z as date) = date '2023-12-31'
+----
+2023-12-31 15:00:00+00

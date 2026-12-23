@@ -102,7 +102,7 @@ unless the [Status](#status) table says so.
 | Identity columns and SERIAL (PostgreSQL's parse_utilcmd.c, rewriteHandler.c, tablecmds.c): `columns.identity`; the column's sequence (`seqidentity`) made by `executor.serial_columns` / `alter.add_column`, its value from `planner.default_value` given the store; `alter.identity_column`; TRUNCATE ... RESTART IDENTITY through `sequence.restart_owned` | 0.12.0 | done |
 | Domains (`domain.lua`, PostgreSQL's typecmds.c, domains.c): `flatql.domains` and `domain_constraints`; `Catalog:domain` resolves a column's declared type (its base type's affinity, collation, DEFAULT); `domain.check` from `executor.store_value` and CAST; RENAME TO edits the texts that name it (a CAST's `tytok`) | 0.12.0 | done |
 | Materialized views (`matview.lua`, PostgreSQL's createas.c, matview.c): a table (`def.matview`) made by `CREATE TABLE ... AS`'s path, `tables.type` `matview` with its text and `populated`; `executor.writable` refuses writes but REFRESH's (`refill_matview`: rows replaced in the journal); the planner refuses one not populated unless only planning (`session.no_scan`, EQP, renaming); its query is one of ALTER's texts as a view's | 0.12.0 | done |
-| Dates and times, values and operators (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as types of their own, typed literals, CAST, comparisons, operators, sum / avg of intervals, files as PostgreSQL's JSON text; EXTRACT and date_part, date_trunc, age, make_*, justify_*, AT TIME ZONE / AT LOCAL (fixed offsets; `stdfunctions` extract and timezone), `(a - b) DAY TO SECOND` (`interval_difference`) | 0.12.0 | done |
+| Dates and times, values and operators (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as types of their own, typed literals, CAST, comparisons, operators, sum / avg of intervals, files as PostgreSQL's JSON text; EXTRACT and date_part, date_trunc, age, make_*, justify_*, AT TIME ZONE / AT LOCAL (fixed offsets; `stdfunctions` extract and timezone), SET TIME ZONE (`types.east`; 0.13.0), `(a - b) DAY TO SECOND` (`interval_difference`) | 0.12.0 | done |
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 | make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
 | `CREATE TABLE ... (LIKE t)` (the standard's T171 / T173, PostgreSQL's transformTableLikeClause): the parser's `s.likes`, expanded by `executor.like_columns` before `serial_columns` | 0.13.0 | done |
@@ -778,18 +778,26 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   A parsed argument is cached on the JSON value and in a 4-entry cache of texts, as
   `json.c`'s `jsonParseCached`. `->` and `->>` compile to `json.arrow`; descriptors with
   `affinity = "json"` make their results compare as JSON.
-- Dates and times (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): a
-  value keeps PostgreSQL's text in `s`, so `totext` and the text paths need nothing
-  more; its fields are integers (day numbers from 1970, microseconds of the day, months),
-  so calendar arithmetic is exact. date, timestamp and timestamptz share one comparison
-  class (one time line, the session's zone UTC), time and interval have their own;
+- Dates and times (`datetime.lua`, PostgreSQL's date.c, timestamp.c, datetime.c): a value keeps
+  PostgreSQL's text in `s`, so `totext` and the text paths need nothing more (a timestamptz's is
+  made when asked for, in the session's zone); its fields are integers (day numbers from 1970,
+  microseconds of the day, months), so calendar arithmetic is exact. date, timestamp and
+  timestamptz share one comparison class (one time line), time and interval have their own;
   `types.store` (what a column stores: `coerce`, then the type's parameters by `fit_of`:
-  `TIME(p)`, `INTERVAL DAY(3) TO SECOND(3)`: `datetime.qualifier_of` and `qualified`),
-  `cast` and `arith` hand these values to `datetime.lua`. A comparison
-  affinity per type (`date`, ..., planner `AFFINITY`) reads text beside one as its type, and
-  `types.beside` text beside a value of no declared type (a function's); a lookup by key that
-  would miss such rows (`index.misses`, a hash join's `mixed`) compares row by row instead;
-  files hold PostgreSQL's JSON text (`datetime.xsd`, from `storage.encoding`).
+  `TIME(p)`, `INTERVAL DAY(3) TO SECOND(3)`: `datetime.qualifier_of` and `qualified`), `cast`
+  and `arith` hand these values to `datetime.lua`. A comparison affinity per type (`date`, ...,
+  planner `AFFINITY`) reads text beside one as its type, and `types.beside` text beside a value
+  of no declared type (a function's); a lookup by key that would miss such rows (`index.misses`,
+  a hash join's `mixed`) compares row by row instead; files hold PostgreSQL's JSON text
+  (`datetime.xsd`, from `storage.encoding`).
+- The session's time zone (`SET TIME ZONE`, `session.east`): `executor.run` puts it in
+  `types.east` for the statement and takes it away after, giving the result's timestamptz
+  values their text (`datetime.shown`). Outside a statement, and in `types.in_utc` (reading
+  files, generated columns, an index's expressions), it is 0. A change makes the plans anew
+  (`dbs.gen`); constants of a CHECK or a DEFAULT are kept with the zone they are of. In another
+  zone than UTC a timestamptz equals the timestamp of its local time, so `types.beside` makes the
+  two alike before they are compared, a lookup by key compares row by row (`index.misses`,
+  `mixed`), and an index with an expression of the zone is not used (`planner.other_zone`).
 - String functions are ported byte loop by byte loop from `func.c`, so they agree with
   SQLite even on invalid UTF-8.
 

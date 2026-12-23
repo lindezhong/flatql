@@ -55,7 +55,8 @@
 --   { kind = "allocate_cursor", name, schema?, procedure, specific? }
 --   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
---   { kind = "set_session", what = "catalog" | "schema" | "names" | "path", value = expr }
+--   { kind = "set_session", what = "catalog" | "schema" | "names" | "path"
+--       | "time zone", value = expr? }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
 --   { kind = "set_isolation", scope = "transaction" | "session", isolation?, read_only? }
@@ -6304,6 +6305,22 @@ function M.parse(sql, file)
           return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
       end
+      if accept_word("TIME") then
+        -- SET TIME ZONE value | LOCAL (F411, 9075-2 19.4) | DEFAULT (PostgreSQL's)
+        if not accept_word("ZONE") then
+          syntax()
+        end
+        local s = { kind = "set_session", what = "time zone" }
+        if accept_kw("DEFAULT") then
+          nonstd("SET TIME ZONE DEFAULT (as LOCAL)")
+        elseif not accept_word("LOCAL") then
+          s.value = parse_expr()
+          if s.value.kind == "literal" then
+            nonstd("SET TIME ZONE to a number or a text")
+          end
+        end
+        return s
+      end
       if not accept_word("SESSION") then
         syntax()
       end
@@ -7824,7 +7841,8 @@ function M.dump(s)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
   elseif k == "set_session" then
-    lines[1] = "(set-" .. s.what .. " " .. dump_expr(s.value)
+    local value = s.value and dump_expr(s.value) or "local"
+    lines[1] = "(set-" .. s.what:gsub(" ", "-") .. " " .. value
   elseif k == "load" then
     lines[1] = "(load " .. s.name
   elseif k == "create_extension" then

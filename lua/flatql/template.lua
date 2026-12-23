@@ -6,6 +6,7 @@
 -- { text = what "double quotes" hold } (PostgreSQL's extension).
 local E = require("flatql.error")
 local DT = require("flatql.datetime")
+local T = require("flatql.types")
 
 local M = {}
 
@@ -302,13 +303,19 @@ function M.value(t, kind, text, today)
     return DT.time(r.us)
   end
   local d = r.d or today
-  return DT[kind](d, (r.us or 0) - (r.zone or 0) * DT.US_SEC)
+  local zone = kind == "timestamptz" and (r.zone or T.east) or 0
+  return DT[kind](d, (r.us or 0) - zone * DT.US_SEC)
 end
 
 ---The text of a date or time value by a template (CAST(d AS VARCHAR(10) FORMAT '...')); a
----timestamptz's in the session's zone, UTC.
+---timestamptz's in the session's zone.
 function M.text(t, v)
   M.check(t, v.k)
+  local east = 0
+  if v.k == "timestamptz" then
+    east = T.east
+    v = DT.cast(v, "timestamp")
+  end
   local y, m, d
   if t.dated then
     if v.d == math.huge or v.d == -math.huge then
@@ -353,7 +360,9 @@ function M.text(t, v)
     elseif id == "FF" then
       s = (format("%06d", us % DT.US_SEC) .. "000"):sub(1, node.n)
     else
-      s = id == "TZH" and "+00" or "00"
+      local minutes = floor(math.abs(east) / 60)
+      s = id == "TZH" and format("%s%02d", east < 0 and "-" or "+", floor(minutes / 60))
+        or format("%02d", minutes % 60)
     end
     out[k] = s
   end

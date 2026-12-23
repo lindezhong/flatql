@@ -1,5 +1,5 @@
--- Dates and times: PostgreSQL's DATE, TIME, TIMESTAMP, TIMESTAMPTZ and INTERVAL, exact, in
--- UTC (flatql has no time zone database).
+-- Dates and times: PostgreSQL's DATE, TIME, TIMESTAMP, TIMESTAMPTZ and INTERVAL, exact,
+-- shown in UTC until SET TIME ZONE says another offset (there is no time zone database).
 
 CREATE TABLE trips (name TEXT, day DATE, departs TIMESTAMPTZ, duration INTERVAL);
 INSERT INTO trips VALUES ('north', '2024-01-31', '2024-01-31 08:00+08', '2 hours 30 minutes');
@@ -49,6 +49,14 @@ SELECT departs AT TIME ZONE INTERVAL '+08:00' AS beijing, departs AT TIME ZONE '
   FROM trips WHERE name = 'north';
 -- beijing             | posix
 -- 2024-01-31 08:00:00 | 2024-01-30 16:00:00
+
+-- The session's time zone: text without an offset is in it, and what is shown.
+SET TIME ZONE INTERVAL '+09:00' HOUR TO MINUTE;
+SELECT name, departs, CAST(departs AS DATE) AS local_day FROM trips;
+-- name  | departs                | local_day
+-- north | 2024-01-31 09:00:00+09 | 2024-01-31
+-- south | 2024-02-29 06:15:00+09 | 2024-02-29
+SET TIME ZONE LOCAL;
 
 -- CAST ... FORMAT, the standard's: a text read by a template, a date written by one.
 SELECT CAST('31.01.2024' AS DATE FORMAT 'DD.MM.YYYY') AS read,

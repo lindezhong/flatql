@@ -178,13 +178,18 @@ local function see(ix, row)
       ix.texts[n] = true
     elseif t == "table" and T.is_datetime(v) then
       ix.dated[n] = true
+      local zoned = T.zoned(v)
+      if zoned ~= nil then
+        ix[zoned and "zoned" or "plain"][n] = true
+      end
     end
   end
 end
 
 ---Whether a lookup of a value in an index's term n can miss rows that a comparison finds:
 ---text beside a date/time value is read as its type (types.beside), so its key is not the
----value's.
+---value's; and in another session's zone than UTC a TIMESTAMPTZ equals the DATE or TIMESTAMP of
+---its local time, whose key is another (ix.zoned, ix.plain: which of them a term holds).
 ---@param ix table
 ---@param n integer
 ---@param v any
@@ -193,6 +198,11 @@ function M.misses(ix, n, v)
   local t = type(v)
   if t == "string" then
     return ix.dated[n] == true
+  elseif t == "table" and T.east ~= 0 then
+    local zoned = T.zoned(v)
+    if zoned and ix.plain[n] or zoned == false and ix.zoned[n] then
+      return true
+    end
   end
   return t == "table" and ix.texts[n] == true and T.is_datetime(v)
 end
@@ -351,13 +361,15 @@ function M.build(realm, def, old, compile)
         )
       end
       local keyfns, cmps, labels, get = {}, {}, {}, nil
-      local loose, dated, texts = {}, {}, {}
+      local loose, dated, texts, zoned, plain = {}, {}, {}, {}, {}
       for n, cid in ipairs(d.cols) do
         local decl = cid and def.columns[cid].affinity or "ANY"
         if decl == "ANY" then
           loose[#loose + 1] = n
         end
         dated[n], texts[n] = DATETIME[decl], decl == "TEXT" or nil
+        zoned[n] = decl == "TIMESTAMPTZ" or nil
+        plain[n] = (decl == "DATE" or decl == "TIMESTAMP") or nil
         local coll = d.colls[n]
         if coll and lower(coll) ~= "binary" then
           local c = realm:collation(coll)
@@ -395,6 +407,8 @@ function M.build(realm, def, old, compile)
         loose = loose[1] and loose or nil,
         dated = dated,
         texts = texts,
+        zoned = zoned,
+        plain = plain,
         -- An index with an expression is named (insert.c sqlite3UniqueConstraint).
         label = get and ("index '" .. d.name .. "'") or table.concat(labels, ", "),
         sig = sig,

@@ -289,41 +289,42 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 
 - `'now'`, `CURRENT_DATE`, `CURRENT_TIME [(p)]` and `CURRENT_TIMESTAMP [(p)]` are the
   statement's time: the same for every row and every call of one statement (SQLite reads its
-  clock again at each step). So are `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`, a column
-  of that name coming first. They are date/time values, as in the standard: a `DATE`, a
-  `TIME`, a `TIMESTAMPTZ`, a `TIME` and a `TIMESTAMP`, in UTC; p rounds the fractional
-  seconds. A `TEXT` column [stores SQLite's text](sql.md#dates-and-times) of the first
-  three. The clock has milliseconds with LuaJIT, seconds otherwise; tests can set it
-  (`clock` in [`flatql.open`](lua-api.md)).
-- Times are UTC; `'localtime'` and `'utc'` convert with the system's time zone (Lua's
-  `os.date`).
+  clock again at each step). So are `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`, a column of
+  that name coming first. They are date/time values, as in the standard: a `DATE`, a `TIME`, a
+  `TIMESTAMPTZ`, a `TIME` and a `TIMESTAMP`, in the [session's
+  zone](sql.md#the-sessions-time-zone); p rounds the fractional seconds. A `TEXT` column [stores
+  SQLite's text](sql.md#dates-and-times) of the first three. The clock has milliseconds with
+  LuaJIT, seconds otherwise; tests can set it (`clock` in [`flatql.open`](lua-api.md)).
+- Times are UTC, whatever `SET TIME ZONE` says; `'localtime'` and `'utc'` convert with the
+  system's time zone (Lua's `os.date`).
 - SQLite 3.54 adds nothing for `'+24:00'` and writes the year -44 as `-044` in
   `strftime`; flatql does as SQLite 3.55 does (a day; `-0044`).
 
 ### PostgreSQL's date/time functions
 
 For the `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ` and `INTERVAL` values
-([SQL](sql.md#dates-and-times)), PostgreSQL's (`timestamp.c`, `date.c`), in UTC. Text where
-a date/time value goes is read as a `TIMESTAMPTZ`, as PostgreSQL resolves an unknown
-literal; a number is `function date_part(text, integer) does not exist`.
+([SQL](sql.md#dates-and-times)), PostgreSQL's (`timestamp.c`, `date.c`), in the [session's
+zone](sql.md#the-sessions-time-zone). Text where a date/time value goes is read as a
+`TIMESTAMPTZ`, as PostgreSQL resolves an unknown literal; a number is `function date_part(text,
+integer) does not exist`.
 
 | Function | Result |
 |---|---|
 | `EXTRACT(field FROM x)` | a field of x, exact: an INTEGER when whole, else a decimal (`5.25`; PostgreSQL's numeric) |
 | `date_part('field', x)` | the same as a REAL (PostgreSQL's float8); a date is read as a timestamp |
-| `date_trunc('field', x [, zone])` | x at the start of its field: a timestamp, a timestamptz (a date's, text's too; with zone, its local time there) or an interval |
-| `age(a, b)`, `age(a)` | `a - b` in years, months, days and time, counting on the calendar; with one, from midnight today (the statement's day, UTC) |
+| `date_trunc('field', x [, zone])` | x at the start of its field: a timestamp, a timestamptz (a date's, text's too; at its local time in the zone, else the session's) or an interval |
+| `age(a, b)`, `age(a)` | `a - b` in years, months, days and time, counting on the calendar; with one, from midnight today (the statement's day) |
 | `justify_days(i)`, `justify_hours(i)`, `justify_interval(i)` | 30 days as a month, 24 hours as a day, both (the fields then of one sign) |
 | `make_date(y, m, d)`, `make_time(h, mi, s)`, `make_timestamp(y, m, d, h, mi, s)`, `make_timestamptz(y, m, d, h, mi, s [, zone])` | the value of those fields; a negative year is BC, `s` may have a fraction |
 | `make_interval([years [, months [, weeks [, days [, hours [, mins [, secs]]]]]]])` | an interval; fields left out are 0 (by position: PostgreSQL's `days => 10` is not taken) |
-| `x AT TIME ZONE zone`, `x AT LOCAL` | a timestamp's local time in the zone as a timestamptz; a timestamptz's local time there as a timestamp (a date or text is a timestamptz); `AT LOCAL` is UTC's |
+| `x AT TIME ZONE zone`, `x AT LOCAL` | a timestamp's local time in the zone as a timestamptz; a timestamptz's local time there as a timestamp (a date or text is a timestamptz); `AT LOCAL` is the session's zone |
 
 - Fields: `microseconds`, `milliseconds`, `second`, `minute`, `hour`, `day`, `week` (ISO
   8601's), `month`, `quarter`, `year`, `decade`, `century`, `millennium`, with
   PostgreSQL's abbreviations (`yr`, `mins`, ...); for `EXTRACT` and `date_part` also
   `dow` (0 Sunday), `isodow` (7 Sunday), `doy`, `isoyear`, `julian`, `epoch` (seconds since
   1970, of an interval its length with a year of 365.25 days and a month of 30), and
-  `timezone`, `timezone_hour`, `timezone_minute` (0: UTC). There is no year 0: 1 BC is -1.
+  `timezone`, `timezone_hour`, `timezone_minute` (the session's). There is no year 0: 1 BC is -1.
   A field the type has not is `unit "hour" not supported for type date`, a name that is
   none `unit "foo" not recognized for type date`.
 - Of an infinite date or timestamp, the fields that grow (`year`, `epoch`, ...) are

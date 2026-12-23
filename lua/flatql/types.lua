@@ -56,8 +56,19 @@ M.JSON_MT = {
     return j.s
   end,
 }
--- DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (datetime.lua): { k = kind, s = text, ... }.
+-- The time zone of the session whose statement is running: seconds east of UTC (SET TIME ZONE;
+-- executor.lua M.run sets it, 0 outside a statement).
+M.east = 0
+
+-- DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL (datetime.lua): { k = kind, s = text, ... }. A
+-- TIMESTAMPTZ's s is made when asked for, in the session's zone.
 M.DATETIME_MT = {
+  __index = function(v, k)
+    if k == "s" then
+      return M.zoned_text(v)
+    end
+    return nil
+  end,
   __tostring = function(v)
     return v.s
   end,
@@ -73,6 +84,36 @@ local function dt()
   return dt_module
 end
 
+---The text of a TIMESTAMPTZ in the session's zone.
+function M.zoned_text(v)
+  return dt().zoned_text(v)
+end
+
+---fn(...) computed in UTC, whatever the session's zone: what a file holds or an index has does
+---not depend on who reads it.
+function M.in_utc(fn, ...)
+  local east = M.east
+  if east == 0 then
+    return fn(...)
+  end
+  M.east = 0
+  local ok, a, b = pcall(fn, ...)
+  M.east = east
+  if not ok then
+    error(a, 0)
+  end
+  return a, b
+end
+
+---Whether a value is a point in time (true: a TIMESTAMPTZ) or a local date or time (false: a
+---DATE, a TIMESTAMP): beside each other they compare in the session's zone. Nil: neither.
+function M.zoned(v)
+  if getmetatable(v) == DT_MT and v.d and v.k ~= "interval" then
+    return v.k == "timestamptz"
+  end
+  return nil
+end
+
 ---Whether a value is a date, time, timestamp, timestamptz or interval.
 function M.is_datetime(v)
   return getmetatable(v) == DT_MT
@@ -80,8 +121,17 @@ end
 
 ---Two values to compare: text beside a date/time value is read as its type, whatever the
 ---value comes from (a column, a function, an operator). Text that is none stays text, which
----equals no date/time value.
+---equals no date/time value. A TIMESTAMPTZ beside a DATE or a TIMESTAMP is read as its local time
+---in the session's zone.
 function M.beside(a, b)
+  if M.east ~= 0 then
+    local za, zb = M.zoned(a), M.zoned(b)
+    if za and zb == false then
+      return dt().cast(a, "timestamp"), b
+    elseif zb and za == false then
+      return a, dt().cast(b, "timestamp")
+    end
+  end
   local ta, tb = type(a), type(b)
   if ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
     local ok, v = pcall(dt().parse, a.k, b)
@@ -1336,7 +1386,7 @@ function M.coerce(v, decl)
     if t == "table" and getmetatable(v) == JSON_MT then
       return v
     elseif t == "table" and getmetatable(v) == DT_MT then
-      return M.json('"' .. dt().xsd(v) .. '"') -- a JSON string, as PostgreSQL's to_json
+      return M.json('"' .. dt().json_text(v) .. '"') -- a JSON string, as PostgreSQL's to_json
     elseif t == "string" then
       return M.parse_json(v)
     elseif t == "number" then
