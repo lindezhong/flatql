@@ -106,7 +106,7 @@ unless the [Status](#status) table says so.
 | AUTOINCREMENT's largest id kept across opens (SQLite's sqlite_sequence): an entry of `sequence_values.json` the commit merges under its lock | 0.12.0 | done |
 | make slt as 0.11.0; 0.12.0 tagged | 0.12.0 | done |
 | `CREATE TABLE ... (LIKE t)` (the standard's T171 / T173, PostgreSQL's transformTableLikeClause): the parser's `s.likes`, expanded by `executor.like_columns` before `serial_columns` | 0.13.0 | done |
-| `MATCH FULL` (the standard's F741; PostgreSQL's ri_triggers.c): `constraints.match`; `fkey.parent_probe` makes a key NULL in part a violation; `MATCH PARTIAL` UNSUPPORTED | 0.13.0 | done |
+| `MATCH FULL` (the standard's F741; PostgreSQL's ri_triggers.c): `constraints.match`; `fkey.parent_probe` makes a key NULL in part a violation. `MATCH PARTIAL`: partial.lua counts the parent rows of each part of a key and finds the child rows only one matches; its trackers of a store's rows are kept by index.lua's writes | 0.13.0 | done |
 | Deferrable `PRIMARY KEY` / `UNIQUE` (the standard's F721, PostgreSQL's deferred unique checks): `indexes.deferrable`; such an index is built without a map (`index.build`), the stores written noted in `session.uq_pending` (`writer`) and checked by `executor.check_deferrable` at the statement's end or at COMMIT (`index.check_unique`); `refuse_pending` keeps a table with duplicates from DROP | 0.13.0 | done |
 | Transaction modes (the standard's E151, E152, T241): `COMMIT` / `ROLLBACK WORK`, `START TRANSACTION`; `READ ONLY` / `READ WRITE` beside the isolation level (`executor.take_level` sets `session.read_only`); `run` refuses `WRITES` in a read-only transaction but rows of TEMP tables | 0.13.0 | done |
 | `CHAR_LENGTH` / `CHARACTER_LENGTH`, `LOCALTIME` / `LOCALTIMESTAMP [(p)]` (bare names resolved names-first in the planner, as TRUE); `TIME(p)` / `TIMESTAMP(p)` round the fractional seconds in `CAST` and in a column (`datetime.round`, `store_value`) | 0.13.0 | done |
@@ -1493,6 +1493,7 @@ lua/flatql/
   alter.lua           ALTER TABLE: catalog, SQL texts, data file (P3b)
   trigger.lua         triggers: programs found and planned, fired with NEW / OLD (0.6.0)
   fkey.lua            foreign keys: violations counted, actions, PRAGMA foreign_key_* (0.6.0)
+  partial.lua         MATCH PARTIAL: which rows of parent and child match
   eqp.lua             EXPLAIN QUERY PLAN: the lines planning notes (0.9.0)
   med.lua             SQL/MED: wrappers, servers, user mappings, foreign tables (0.10.0)
   comment.lua         COMMENT ON, obj_description, col_description (0.12.0)

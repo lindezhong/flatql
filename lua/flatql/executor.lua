@@ -628,6 +628,8 @@ local function add_row(w, row, at, was)
   if st.ord then
     index.placed(st, row, pos)
     index.add_unmapped(st, row)
+  elseif st.track then
+    index.note(st, row, true)
   end
   session.dbs:touch(st)
   local cid = def.rowid
@@ -1690,9 +1692,10 @@ local function delete_rows(session, def, st, removed, before, after, ret, out, f
 end
 
 -- A foreign key's action on its child rows (fkey.actions): deleted (vals nil), or their
--- key's columns set to vals (fkey.DEFAULT: the column's DEFAULT), written as a DELETE or
+-- key's columns set to vals (a function: a row's; fkey.DEFAULT: the column's DEFAULT;
+-- marks: what the statement did to MATCH PARTIAL keys, partial.lua), written as a DELETE or
 -- an UPDATE OR ABORT of the child table writes them, its triggers firing.
-fkey.apply = function(session, l, rows, vals)
+fkey.apply = function(session, l, rows, vals, marks)
   local schema, def = l.schema, l.cdef
   local _, _, st = session.dbs:find(schema, def.name)
   if st.lazy then
@@ -1709,27 +1712,37 @@ fkey.apply = function(session, l, rows, vals)
     local before, after = trigger.select(session, trigs, "delete", def)
     trigger.begin(session, trigs, "delete", def)
     local fk = fkey.plan(session, schema, def, "delete")
+    fkey.share(fk, marks)
     counted(session, delete_rows(session, def, st, rows, before, after, nil, nil, fk).changes)
     return
   end
   databases.settle_all(session, session.pending) -- the UPDATE finds rows by their place
   local w = writer(session, def, st, "abort")
-  local sets, cids, v = {}, {}, { false } ---@type table, integer[], any[]
+  local sets, cids = {}, {} ---@type table, integer[]
   for j, cid in ipairs(l.ccids) do
     sets[j], cids[j] = { cid = cid }, cid
-    local x = vals[j]
-    if x == fkey.DEFAULT then
-      x = default_of(session, def, cid, st)
+  end
+  local function values(new)
+    local v = { false } ---@type any[]
+    for j, cid in ipairs(cids) do
+      local x = new[j]
+      if x == fkey.DEFAULT then
+        x = default_of(session, def, cid, st)
+      end
+      v[j + 1] = x
     end
-    v[j + 1] = x
+    return v
   end
   local per = {}
+  local each = type(vals) == "function"
+  local v = not each and values(vals)
   for _, r in ipairs(rows) do
-    per[r] = v
+    per[r] = v or values(vals(r))
   end
   w.sets, w.vals, w.updating, w.moving = sets, per, true, true
   w.gen = def.has_generated and planner.generated(session, def) or nil
   w.fk = fkey.plan(session, schema, def, "update", cids)
+  fkey.share(w.fk, marks)
   if trigs then
     w.set_cids = cids
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
@@ -2174,6 +2187,7 @@ function merge_statement(session, s, param, explain)
   cx.scopes[2] = sscope
   local trigs = trigger.of(session, schema, def)
   local clauses = {}
+  local marks = {} -- one statement's, whichever clause writes (fkey.share)
   for k, c in ipairs(s.clauses) do
     tscope.hidden, sscope.hidden = c.match == "target", c.match == "source"
     local cl = { match = c.match, action = c.action }
@@ -2253,6 +2267,7 @@ function merge_statement(session, s, param, explain)
         cl.tb, cl.ta = trigger.select(session, trigs, "delete", def)
       end
     end
+    fkey.share(cl.fk, marks)
     clauses[k] = cl
   end
   tscope.hidden, sscope.hidden = nil, nil

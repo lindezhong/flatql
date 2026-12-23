@@ -19,6 +19,7 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local partial = require("flatql.partial")
 
 local NULL = T.NULL
 local compare = T.compare
@@ -474,6 +475,9 @@ function M.add(st, row)
     end
     put(st, ix, row)
   end
+  if st.track then
+    partial.note(st, row, true)
+  end
 end
 
 ---Add a row to the structures of a store's indexes, their maps having it (an INSERT's:
@@ -484,7 +488,12 @@ function M.add_unmapped(st, row)
   for _, ix in ipairs(st.idx) do
     put(st, ix, row)
   end
+  if st.track then
+    partial.note(st, row, true)
+  end
 end
+
+M.note = partial.note
 
 ---Remove a row from every index of a store.
 ---@param st table
@@ -499,6 +508,9 @@ function M.remove(st, row)
       end
     end
     take(st, ix, row)
+  end
+  if st.track then
+    partial.note(st, row, false)
   end
 end
 
@@ -563,6 +575,7 @@ function M.fill(st, only)
   if only and next(only) == nil and (st.ord or not numbered(st)) then
     return -- nothing to fill, the numbers as they are
   end
+  st.track = nil
   if numbered(st) then
     flush(st)
     renumber(st)

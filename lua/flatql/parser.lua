@@ -2834,15 +2834,15 @@ function M.parse(sql, file)
         end
         fk[which] = action ~= "no action" and action or nil
       elseif is_kw("MATCH") then
-        -- MATCH SIMPLE (the default) | FULL (a key all NULL or none) | PARTIAL (gram.y
-        -- key_match; PostgreSQL has no PARTIAL either): the standard's MATCH, not flagged
+        -- MATCH SIMPLE (the default) | FULL (a key all NULL or none) | PARTIAL (its values
+        -- not NULL are a parent row's; not PostgreSQL's): the standard's MATCH, not flagged
         peek().named = true
         local m = peek(1)
         local w = (m.type == "id" or m.type == "keyword") and not m.quoted and m.value:upper()
         if w == "FULL" then
           fk.match = "full"
         elseif w == "PARTIAL" then
-          unsupported(m, "MATCH PARTIAL")
+          fk.match = "partial"
         elseif w ~= "SIMPLE" then
           syntax(m)
         end

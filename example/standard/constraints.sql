@@ -57,3 +57,23 @@ CREATE TABLE visits (day DATE, room TEXT, UNIQUE (VALUE));
 INSERT INTO visits VALUES (DATE '2026-01-05', 'A'), (DATE '2026-01-05', 'B');
 INSERT INTO visits VALUES (DATE '2026-01-05', 'A');
 -- error: UNIQUE constraint failed: visits.day, visits.room
+
+-- MATCH PARTIAL: what is known of a key must be a parent row's; the reservation goes with the
+-- last room that fits it.
+CREATE TABLE rooms (floor INTEGER, number INTEGER, PRIMARY KEY (floor, number));
+CREATE TABLE reservations (
+  guest TEXT, floor INTEGER, number INTEGER,
+  FOREIGN KEY (floor, number) REFERENCES rooms MATCH PARTIAL ON DELETE CASCADE
+);
+INSERT INTO rooms VALUES (1, 1), (1, 2), (2, 1);
+INSERT INTO reservations VALUES ('Ann', 1, 2), ('Bo', 1, NULL);
+INSERT INTO reservations VALUES ('Cy', 3, NULL);
+-- error: FOREIGN KEY constraint failed
+DELETE FROM rooms WHERE floor = 1 AND number = 2;
+SELECT guest FROM reservations;
+-- guest
+-- Bo
+DELETE FROM rooms WHERE floor = 1;
+SELECT count(*) FROM reservations;
+-- count(*)
+-- 0

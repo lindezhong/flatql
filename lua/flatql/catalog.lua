@@ -1887,7 +1887,7 @@ function M.fkey_of(row)
     on_update = text(row[11]),
     deferred = row[12] == true,
     deferrable = row[12] == true or row[12] == false,
-    match = row[13] == "full" and "full" or nil,
+    match = (row[13] == "full" or row[13] == "partial") and row[13] or nil,
     enforced = row[14] ~= false,
     row = row,
   }
@@ -2041,7 +2041,7 @@ local function fkey_sql(fk)
     t[1] = t[1] .. " (" .. table.concat(q, ", ") .. ")"
   end
   if fk.match then
-    t[#t + 1] = "MATCH FULL"
+    t[#t + 1] = "MATCH " .. fk.match:upper()
   end
   if fk.on_delete then
     t[#t + 1] = "ON DELETE " .. fk.on_delete:upper()

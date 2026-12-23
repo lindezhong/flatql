@@ -812,9 +812,9 @@ select "from", match from pragma_foreign_key_list('mf') order by seq
 
 onlyif flatql
 statement error
-create table mpart(a references mp match partial)
+create table mpart(a references mp match any)
 ----
-MATCH PARTIAL is not supported
+near "any": syntax error
 
 # SET CONSTRAINTS ... IMMEDIATE that fails leaves the constraint deferred: what it put off
 # is still the transaction's, and COMMIT takes it once it holds

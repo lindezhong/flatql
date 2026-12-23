@@ -151,6 +151,7 @@ local RULES = {
     { "^invalid catalog name", "3D000" },
     { "^invalid schema name", "3F000" },
     { "^invalid character set name", "2C000" },
+    { "were given different values$", "27000" }, -- triggered data change violation
     { "^schema .- does not exist$", "3F000" },
     { "^schema .- already exists$", "42P06" },
     -- 2B: what depends on an object.

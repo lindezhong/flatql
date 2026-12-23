@@ -1,0 +1,628 @@
+# MATCH PARTIAL (the standard's F741; 9075-2 4.18.3.2, 15.17): the values of a key that are
+# not NULL are a parent row's; an action is for the child rows no other parent row matches.
+onlyif flatql
+statement ok
+create table p (a int, b int, x int, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table c (id int primary key, a int, b int, foreign key (a, b) references p match partial on delete cascade on update cascade)
+
+onlyif flatql
+statement ok
+insert into p values (1, 1, 0), (1, 2, 0), (2, 1, 0), (3, 3, 0)
+
+onlyif flatql
+statement ok
+insert into c values (1, null, null), (2, 1, null), (3, null, 1), (4, 1, 2), (5, 3, null)
+
+onlyif flatql
+statement error
+insert into c values (6, 9, null)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into c values (6, null, 9)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into c values (6, 2, 3)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into c values (6, 'x', null)
+----
+cannot store TEXT value in int column c.a
+
+onlyif flatql
+statement ok
+update p set a = 10 where a = 1 and b = 2
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+2,1,NULL
+3,NULL,1
+4,10,2
+5,3,NULL
+
+onlyif flatql
+statement ok
+update p set a = 10 where a = 1
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+2,10,NULL
+3,NULL,1
+4,10,2
+5,3,NULL
+
+onlyif flatql
+statement ok
+delete from p where a = 10 and b = 1
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+2,10,NULL
+3,NULL,1
+4,10,2
+5,3,NULL
+
+onlyif flatql
+statement ok
+delete from p where a = 10
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+3,NULL,1
+5,3,NULL
+
+onlyif flatql
+statement ok
+update p set b = 30 where a = 3
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+3,NULL,1
+5,3,NULL
+
+onlyif flatql
+statement ok
+delete from p
+
+onlyif flatql
+query
+select * from c order by id
+----
+1,NULL,NULL
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+insert into p values (1, 1, 0), (1, 2, 0)
+
+onlyif flatql
+statement ok
+create table c (id int primary key, a int, b int, foreign key (a, b) references p match partial on delete set null on update set null)
+
+onlyif flatql
+statement ok
+insert into c values (1, 1, null), (2, null, 1), (3, 1, 1)
+
+onlyif flatql
+statement ok
+update p set a = a + b
+
+onlyif flatql
+query
+select * from c
+----
+1,NULL,NULL
+2,NULL,1
+3,NULL,1
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+delete from p
+
+onlyif flatql
+statement ok
+insert into p values (1, 1, 0), (1, 2, 0), (2, 5, 0)
+
+onlyif flatql
+statement ok
+create table c (id int primary key, a int, b int, foreign key (a, b) references p match partial on update cascade)
+
+onlyif flatql
+statement ok
+insert into c values (1, 1, null), (2, 2, null)
+
+onlyif flatql
+statement error
+update p set a = a + b
+----
+the rows of table "p" a key of table "c" matches were given different values
+
+onlyif flatql
+statement ok
+update p set a = a + 1
+
+onlyif flatql
+query
+select * from c
+----
+1,2,NULL
+2,3,NULL
+
+onlyif flatql
+query
+pragma foreign_key_list(c)
+----
+0,0,'p','a',NULL,'CASCADE','NO ACTION','PARTIAL'
+0,1,'p','b',NULL,'CASCADE','NO ACTION','PARTIAL'
+
+onlyif flatql
+query
+select match_option from information_schema.referential_constraints
+----
+'PARTIAL'
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+drop table p
+
+# RESTRICT: a child row this is the only parent row of; NO ACTION: the statement's end
+onlyif flatql
+statement ok
+create table mpr (a int, b int, n int, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table mcr (a int, b int, foreign key (a, b) references mpr match partial on delete restrict on update restrict)
+
+onlyif flatql
+statement ok
+insert into mpr values (1, 1, 0), (1, 2, 0), (2, 2, 0)
+
+onlyif flatql
+statement ok
+insert into mcr values (1, null)
+
+onlyif flatql
+statement ok
+delete from mpr where a = 1 and b = 1
+
+onlyif flatql
+statement error
+delete from mpr where a = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+update mpr set a = 5 where a = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update mpr set n = 1
+
+onlyif flatql
+statement ok
+delete from mpr where a = 2
+
+onlyif flatql
+statement ok
+drop table mcr
+
+onlyif flatql
+statement ok
+create table mcr (a int, b int, foreign key (a, b) references mpr match partial)
+
+onlyif flatql
+statement ok
+insert into mcr values (null, 2)
+
+onlyif flatql
+statement ok
+update mpr set a = a + 1
+
+onlyif flatql
+statement error
+update mpr set b = b + 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into mpr values (7, 2, 0)
+
+onlyif flatql
+statement ok
+drop table mcr
+
+onlyif flatql
+statement ok
+drop table mpr
+
+# SET DEFAULT, and the columns whose value did not change
+onlyif flatql
+statement ok
+create table mpd (a int, b int, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table mcd (id int primary key, a int default 0, b int default 0, foreign key (a, b) references mpd match partial on delete set default on update set default)
+
+onlyif flatql
+statement ok
+insert into mpd values (0, 0), (0, 2), (1, 1), (1, 2)
+
+onlyif flatql
+statement ok
+insert into mcd values (1, 1, null), (2, 1, 2), (3, null, 1)
+
+onlyif flatql
+statement ok
+update mpd set a = 9 where a = 1 and b = 2
+
+onlyif flatql
+query
+select * from mcd order by id
+----
+1,1,NULL
+2,0,2
+3,NULL,1
+
+onlyif flatql
+statement ok
+delete from mpd where b = 1
+
+onlyif flatql
+query
+select * from mcd order by id
+----
+1,0,0
+2,0,2
+3,0,0
+
+onlyif flatql
+statement ok
+drop table mcd
+
+# in a transaction, deferred
+onlyif flatql
+statement ok
+create table mcd (a int, b int, foreign key (a, b) references mpd match partial deferrable initially deferred)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into mcd values (6, null)
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+insert into mpd values (6, 1)
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+commit
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into mcd values (6, null)
+
+onlyif flatql
+statement ok
+insert into mpd values (6, 1), (6, 2)
+
+onlyif flatql
+statement ok
+delete from mpd where a = 6 and b = 1
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select * from mcd
+----
+6,NULL
+
+onlyif flatql
+statement ok
+drop table mcd
+
+onlyif flatql
+statement ok
+drop table mpd
+
+# a table that references itself
+onlyif flatql
+statement ok
+create table mps (a int, b int, ua int, ub int, primary key (a, b), foreign key (ua, ub) references mps match partial on delete cascade on update cascade)
+
+onlyif flatql
+statement ok
+insert into mps values (1, 1, 1, null), (1, 2, null, 1), (2, 1, 1, null), (3, 5, 2, null), (4, 4, 4, 4)
+
+onlyif flatql
+statement ok
+delete from mps where a = 1 and b = 1
+
+onlyif flatql
+query
+select * from mps
+----
+1,2,NULL,1
+2,1,1,NULL
+3,5,2,NULL
+4,4,4,4
+
+onlyif flatql
+statement ok
+update mps set a = a + 10
+
+onlyif flatql
+query
+select * from mps
+----
+11,2,NULL,1
+12,1,11,NULL
+13,5,12,NULL
+14,4,14,4
+
+onlyif flatql
+statement ok
+delete from mps where a = 11
+
+onlyif flatql
+query
+select * from mps
+----
+14,4,14,4
+
+onlyif flatql
+statement ok
+drop table mps
+
+# the clauses of a MERGE are one statement: the row it inserts is no parent row of before
+onlyif flatql
+statement ok
+create table mpm (a int, b int, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table mcm (a int, b int, foreign key (a, b) references mpm match partial on update cascade)
+
+onlyif flatql
+statement ok
+insert into mpm values (1, 1)
+
+onlyif flatql
+statement ok
+insert into mcm values (1, null)
+
+onlyif flatql
+statement ok
+merge into mpm using (values (1, 2), (1, 1)) as s (a, b) on mpm.a = s.a and mpm.b = s.b when not matched then insert values (s.a, s.b) when matched then update set a = 5
+
+onlyif flatql
+query
+select * from mcm
+----
+5,NULL
+
+onlyif flatql
+statement ok
+drop table mcm
+
+onlyif flatql
+statement ok
+drop table mpm
+
+# triggers of the child table: once per statement, per row; the columns written
+onlyif flatql
+statement ok
+create table mpt (a int, b int, primary key (a, b))
+
+onlyif flatql
+statement ok
+create table mct (id int, a int, b int, foreign key (a, b) references mpt match partial on update cascade)
+
+onlyif flatql
+statement ok
+create table mlog (what text)
+
+onlyif flatql
+statement ok
+create trigger mt1 after update of b on mct begin insert into mlog values ('b'); end
+
+onlyif flatql
+statement ok
+create trigger mt2 after update of a on mct begin insert into mlog values (new.id || ':' || new.a); end
+
+onlyif flatql
+statement ok
+insert into mpt values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+insert into mct values (1, 1, null), (2, null, 1), (3, 1, 1), (4, 2, null)
+
+onlyif flatql
+statement ok
+update mpt set a = 7 where a = 1
+
+onlyif flatql
+query
+select * from mct
+----
+1,7,NULL
+2,NULL,1
+3,7,1
+4,2,NULL
+
+onlyif flatql
+query
+select * from mlog
+----
+'1:7'
+'3:7'
+
+onlyif flatql
+statement ok
+drop table mct
+
+# added to a table with rows; the parent's column types; one column is MATCH SIMPLE's
+onlyif flatql
+statement ok
+create table mct (id int, a real, b text collate nocase)
+
+onlyif flatql
+statement ok
+insert into mct values (1, 2, null), (2, 3, null)
+
+onlyif flatql
+statement ok
+create table mpu (a int, b text collate nocase, unique (a, b))
+
+onlyif flatql
+statement ok
+insert into mpu values (2, 'x')
+
+onlyif flatql
+statement error
+alter table mct add constraint k foreign key (a, b) references mpu (a, b) match partial
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+delete from mct where id = 2
+
+onlyif flatql
+statement ok
+alter table mct add constraint k foreign key (a, b) references mpu (a, b) match partial
+
+onlyif flatql
+statement ok
+insert into mct values (3, null, 'X')
+
+onlyif flatql
+statement error
+insert into mct values (3, null, 'Y')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+query
+pragma foreign_keys = off
+----
+
+onlyif flatql
+statement ok
+insert into mct values (4, 1, null)
+
+onlyif flatql
+query
+pragma foreign_key_check(mct)
+----
+'mct',3,'mpu',0
+
+onlyif flatql
+query
+pragma foreign_keys = on
+----
+
+onlyif flatql
+statement ok
+drop table mct
+
+onlyif flatql
+statement ok
+drop table mpu
+
+onlyif flatql
+statement ok
+drop table mpt
+
+onlyif flatql
+statement ok
+drop table mlog
+
+onlyif flatql
+statement ok
+create table mpo (id int primary key)
+
+onlyif flatql
+statement ok
+create table mco (x int references mpo match partial)
+
+onlyif flatql
+statement ok
+insert into mco values (null)
+
+onlyif flatql
+statement error
+insert into mco values (1)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+drop table mco
+
+onlyif flatql
+statement ok
+drop table mpo

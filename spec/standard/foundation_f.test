@@ -3776,10 +3776,47 @@ insert into c values (1, null)
 
 # MATCH PARTIAL, which PostgreSQL does not implement either: by hand.
 skipif postgresql
-# no MATCH PARTIAL
-xfail flatql
 statement ok
-create table c2 (a int, b int, foreign key (a, b) references p match partial)
+create table c2 (a int, b int, foreign key (a, b) references p match partial on delete cascade)
+
+statement ok
+insert into p values (1, 1), (1, 2), (2, 2)
+
+skipif postgresql
+statement ok
+insert into c2 values (null, null), (1, null), (null, 2), (2, 2)
+
+# by hand: 9075-2 4.18.3.2, no row of p has 3 as its b.
+skipif postgresql
+statement error
+insert into c2 values (null, 3)
+----
+23503
+
+# by hand: 9075-2 15.17 GR 9 b i, the unique matching rows are deleted.
+skipif postgresql
+statement ok
+delete from p where a = 1 and b = 2
+
+skipif postgresql
+query rowsort
+select a, b from c2
+----
+1,NULL
+2,2
+NULL,2
+NULL,NULL
+
+skipif postgresql
+statement ok
+delete from p where a = 2
+
+skipif postgresql
+query rowsort
+select a, b from c2
+----
+1,NULL
+NULL,NULL
 
 feature F751
 statement ok

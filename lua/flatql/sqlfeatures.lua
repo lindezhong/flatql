@@ -491,7 +491,7 @@ local M = {
   { "F711", "ALTER domain", "yes" },
   { "F721", "Deferrable constraints", "yes", "a CHECK is never deferrable (as in PostgreSQL)" },
   { "F731", "INSERT column privileges", "no", "no privileges" },
-  { "F741", "Referential MATCH types", "partial", "no MATCH PARTIAL" },
+  { "F741", "Referential MATCH types", "yes" },
   { "F751", "View CHECK enhancements", "yes" },
   { "F761", "Session management", "yes" },
   { "F762", "CURRENT_CATALOG", "yes" },

@@ -200,6 +200,27 @@ describe("foreign keys", function()
     db:close()
   end)
 
+  it("match in part after the database is opened again", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TABLE p (a INTEGER, b INTEGER, PRIMARY KEY (a, b));
+      CREATE TABLE c (a INTEGER, b INTEGER,
+        FOREIGN KEY (a, b) REFERENCES p MATCH PARTIAL ON DELETE CASCADE);
+      INSERT INTO p VALUES (1, 1), (1, 2);
+      INSERT INTO c VALUES (1, NULL), (NULL, 2);
+    ]]))
+    db:close()
+    db = assert(flatql.open(dir))
+    local sql = require("flatql.catalog").create_sql(select(2, db.dbs:find("main", "c")))
+    assert.is_truthy(sql:find("MATCH PARTIAL", 1, true))
+    assert(db:exec("DELETE FROM p WHERE b = 2"))
+    assert.are.equal("1", all(db, "SELECT a FROM c"))
+    assert.is_nil((db:exec("INSERT INTO c VALUES (2, NULL)")))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
   it("cascade down a long chain of a table referencing itself", function()
     local db = assert(flatql.open(":memory:"))
     assert(db:exec([[

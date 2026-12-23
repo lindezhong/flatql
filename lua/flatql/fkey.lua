@@ -23,6 +23,7 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local constraint = require("flatql.constraint")
 local index = require("flatql.index")
+local partial = require("flatql.partial")
 
 local NULL = T.NULL
 local lower = string.lower
@@ -307,7 +308,7 @@ function M.plan(session, schema, def, event, cids, ignore)
   if not child and not parent then
     return nil
   end
-  local fp = { session = session, child = {}, parent = {} }
+  local fp = { session = session, child = {}, parent = {}, marks = {} }
   for _, l in ipairs(child or {}) do
     local needed = event ~= "update"
       or touches(l.ccids, cids or {})
@@ -330,6 +331,16 @@ function M.plan(session, schema, def, event, cids, ignore)
     return nil
   end
   return fp
+end
+
+---Let a plan have the marks of the statement another plan is of too (partial.lua): of a
+---MERGE's clauses, of the actions' writes.
+---@param fp table?
+---@param marks table?
+function M.share(fp, marks)
+  if fp and marks then
+    fp.marks, fp.shared = marks, true
+  end
 end
 
 -- Counting -------------------------------------------------------------------------------
@@ -450,6 +461,9 @@ end
 
 -- Whether a child row's key is a violation: not NULL, and no parent row has it.
 local function orphan(l, row)
+  if partial.is(l) then
+    return partial.orphan(l, row)
+  end
   local k = parent_probe(l, row)
   if k == "null" then
     return false
@@ -493,8 +507,8 @@ local function same_key(l, a, b)
   return index.key(l.ix, a) == index.key(l.ix, b)
 end
 
-local function same_child_key(l, a, b)
-  for _, cid in ipairs(l.ccids) do
+local function same_values(cids, a, b)
+  for _, cid in ipairs(cids) do
     if T.compare(a[cid], b[cid]) ~= 0 or (a[cid] == NULL) ~= (b[cid] == NULL) then
       return false
     end
@@ -502,12 +516,16 @@ local function same_child_key(l, a, b)
   return true
 end
 
+local function same_child_key(l, a, b)
+  return same_values(l.ccids, a, b)
+end
+
 ---A row going (deleted, or the old row of an UPDATE: new), while it is still in the table.
 ---@param fp table M.plan's
 ---@param row table
 ---@param new table? an UPDATE's new row
 function M.removing(fp, row, new)
-  local session = fp.session
+  local session = fp.session ---@type table
   for _, l in ipairs(fp.child) do
     local moved = new and l.pdef ~= l.cdef and same_child_key(l, row, new)
     if not moved and count(session, l) > 0 and orphan(l, row) then
@@ -515,7 +533,9 @@ function M.removing(fp, row, new)
     end
   end
   for _, l in ipairs(fp.parent) do
-    if not (new and same_key(l, row, new)) then
+    if partial.is(l) then
+      bump(session, l, partial.only(l, row, new))
+    elseif not (new and same_key(l, row, new)) then
       bump(session, l, #children(l, row, row))
     end
   end
@@ -532,9 +552,19 @@ function M.added(fp, row, old)
     if not moved and orphan(l, row) then
       bump(session, l, 1)
     end
+    if fp.shared and partial.is(l) and not (old and same_child_key(l, old, row)) then
+      partial.wrote_child(fp.marks, l, row)
+    end
   end
   for _, l in ipairs(fp.parent) do
-    if not (old and same_key(l, row, old)) and count(session, l) > 0 then
+    if partial.is(l) then
+      if count(session, l) > 0 then
+        bump(session, l, -partial.only(l, row, old))
+      end
+      if old or fp.shared then
+        partial.wrote_parent(fp.marks, l, row, old)
+      end
+    elseif not (old and same_key(l, row, old)) and count(session, l) > 0 then
       bump(session, l, -#children(l, row, row))
     end
   end
@@ -548,6 +578,70 @@ M.DEFAULT = setmetatable({}, {
     return "DEFAULT"
   end,
 })
+
+-- An action on no row: only the child's triggers FOR EACH STATEMENT fire.
+local function act_on_none(session, l, action, new)
+  local trigger = require("flatql.trigger")
+  local list = trigger.of(session, l.schema, l.cdef)
+  local event = action == "cascade" and not new and "delete" or "update"
+  trigger.begin(session, list, event, l.cdef, l.ccids)
+end
+
+-- The action of a MATCH PARTIAL key (partial.unique's rows; 9075-2 15.17 GR 9 b, 10 b): an
+-- update changes only the columns whose value did and that are not NULL in the child row.
+local function act_in_part(fp, l, action, old, new)
+  local session = fp.session
+  local groups = partial.unique(fp.marks, l, old, new, action == "restrict")
+  local kids, set = {}, {}
+  for _, g in pairs(groups) do
+    for _, row in ipairs(g.rows) do
+      kids[#kids + 1] = row
+    end
+    for j in pairs(g.set) do
+      set[j] = true
+    end
+    if new and action == "cascade" and g.to.differ then
+      partial.differ(l)
+    end
+  end
+  if action == "restrict" then
+    if kids[1] and not session.defer_fks then
+      constraint.fail({ def = l.cdef, item = l.fk }, "FOREIGN KEY constraint failed")
+    end
+    return
+  elseif not kids[1] then
+    return act_on_none(session, l, action, new)
+  end
+  index.table_order(l.cst, kids)
+  local js, ccids = {}, {}
+  for j, ccid in ipairs(l.ccids) do
+    if set[j] or not new then
+      js[#js + 1], ccids[#ccids + 1] = j, ccid
+    end
+  end
+  local vals
+  if action ~= "cascade" or new then
+    function vals(row)
+      local g = groups[partial.of_child(l, row)]
+      local out = {}
+      for k, j in ipairs(js) do
+        local ccid = ccids[k]
+        if new and not g.set[j] then
+          out[k] = row[ccid]
+        elseif action == "cascade" then
+          out[k] = new[l.pcids[j]]
+        elseif action == "set default" and not l.cdef.columns[ccid].generated then
+          out[k] = M.DEFAULT
+        else
+          out[k] = NULL
+        end
+      end
+      return out
+    end
+  end
+  local part = setmetatable({ ccids = ccids }, { __index = l })
+  require("flatql.trigger").nest(session, M.apply, session, part, kids, vals, fp.marks)
+end
 
 ---The actions of a parent row deleted (new nil) or updated, once it is written (fkey.c
 ---sqlite3FkActions: before the statement's AFTER triggers): on the child rows children()
@@ -565,7 +659,11 @@ function M.actions(fp, old, new)
     if new then
       action = l.fk.on_update -- none: NO ACTION
     end
-    if action and not (new and same_key(l, old, new)) then
+    if action and partial.is(l) then
+      if not (new and same_values(l.pcids, old, new)) then
+        act_in_part(fp, l, action, old, new)
+      end
+    elseif action and not (new and same_key(l, old, new)) then
       if action == "restrict" then
         if not session.defer_fks and children(l, old, nil)[1] then
           constraint.fail({ def = l.cdef, item = l.fk }, "FOREIGN KEY constraint failed")
@@ -588,11 +686,7 @@ function M.actions(fp, old, new)
           end
           require("flatql.trigger").nest(session, M.apply, session, l, kids, vals)
         else
-          -- An action on no row: only the child's triggers FOR EACH STATEMENT fire.
-          local trigger = require("flatql.trigger")
-          local list = trigger.of(session, l.schema, l.cdef)
-          local event = action == "cascade" and not new and "delete" or "update"
-          trigger.begin(session, list, event, l.cdef, l.ccids)
+          act_on_none(session, l, action, new)
         end
       end
     end
@@ -703,7 +797,7 @@ function M.list(def)
         fk.ref_columns and fk.ref_columns[seq] or NULL,
         ACTION_NAMES[fk.on_update or ""] or "NO ACTION",
         ACTION_NAMES[fk.on_delete or ""] or "NO ACTION",
-        fk.match == "full" and "FULL" or "NONE",
+        fk.match and fk.match:upper() or "NONE",
       }
     end
   end
@@ -761,10 +855,11 @@ function M.check_rows(session, schema, defs)
           if not l then
             bad = false
           elseif l.missing then
-            bad = true
+            local nulls = 0
             for _, cid in ipairs(l.ccids) do
-              bad = bad and row[cid] ~= NULL
+              nulls = nulls + (row[cid] == NULL and 1 or 0)
             end
+            bad = nulls == 0 or l.fk.match == "partial" and nulls < #l.ccids
           else
             bad = orphan(l, row)
           end

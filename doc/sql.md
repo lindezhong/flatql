@@ -16,7 +16,7 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   column [type] [constraints...] | LIKE [db.]table [INCLUDING | EXCLUDING option]...,
   ...,
   [CONSTRAINT name] PRIMARY KEY (columns) [ON CONFLICT alg] [deferral]
-  | UNIQUE [NULLS [NOT] DISTINCT] (columns | VALUE) [ON CONFLICT alg] [deferral] | CHECK (expr) [enforcement] | FOREIGN KEY (columns) REFERENCES table [(columns)] [actions] [deferral] [enforcement]
+  | UNIQUE [NULLS [NOT] DISTINCT] (columns | VALUE) [ON CONFLICT alg] [deferral] | CHECK (expr) [enforcement] | FOREIGN KEY (columns) REFERENCES table [(columns)] [MATCH SIMPLE | PARTIAL | FULL] [actions] [deferral] [enforcement]
 ) [STRICT] [, WITHOUT ROWID] [USING format] [WITH (option = value, ...)]
   [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
@@ -637,8 +637,9 @@ KEY` when not named; they must be its `PRIMARY KEY` or a `UNIQUE` (of the column
 collations, without `WHERE`), else a statement that writes either table fails with
 `foreign key mismatch - "child" referencing "parent"`. A key with a `NULL` is not
 checked (`MATCH SIMPLE`, the default); under `MATCH FULL` a key is all `NULL` or none, a
-key `NULL` in part failing as a key without a parent row. flatql checks foreign keys
-unless told not to, where SQLite needs `PRAGMA foreign_keys = on` first (below).
+key `NULL` in part failing as a key without a parent row, and under `MATCH PARTIAL` its
+values that are not `NULL` must be those of one parent row (below). flatql checks foreign
+keys unless told not to, where SQLite needs `PRAGMA foreign_keys = on` first (below).
 
 ```sql
 CREATE TABLE orders (
@@ -673,10 +674,16 @@ CREATE TABLE orders (
   `REFERENCES` with it and fails for a column of a table's `FOREIGN KEY`; `ADD COLUMN ...
   REFERENCES` takes no default but `NULL` on a table with rows; `DROP CONSTRAINT name`
   drops one, by its name or the one made for it (`c_x_fkey`).
-- `MATCH SIMPLE` and `MATCH FULL` are taken (above), `MATCH PARTIAL` is `UNSUPPORTED`
-  (as in PostgreSQL) and another name a syntax error, where SQLite ignores any; `PRAGMA
-  foreign_key_list` shows `FULL` or `NONE`. `NOT DEFERRABLE` and `INITIALLY IMMEDIATE`
-  are the default.
+- `MATCH PARTIAL` (the standard's; PostgreSQL has none): several parent rows may match one
+  child row, `(1, NULL)` both `(1, 1)` and `(1, 2)`. `ON DELETE` and `ON UPDATE` act on a
+  child row when the last of them goes. `ON UPDATE` changes only the columns of the child
+  row whose value changed in the parent row and that are not `NULL`; when `CASCADE` would
+  give one key several values, the statement fails (`the rows of table "p" a key of table
+  "c" matches were given different values`, 27000). `RESTRICT` fails when the parent row
+  is the only one of a child row, whichever of the key's columns change.
+- Another name after `MATCH` is a syntax error, where SQLite ignores any; `PRAGMA
+  foreign_key_list` shows `FULL`, `PARTIAL` or `NONE`. `NOT DEFERRABLE` and `INITIALLY
+  IMMEDIATE` are the default.
 - Checking them is the session's choice: `PRAGMA foreign_keys = off` (not within a
   transaction, where it does nothing, as in SQLite), the open option `foreign_keys`
   ([Lua API](lua-api.md)), else the database's setting ([Metadata](metadata.md)), else on.

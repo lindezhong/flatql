@@ -721,7 +721,7 @@ function ROWS.referential_constraints(cx, emit)
       r.unique_constraint_catalog, r.unique_constraint_schema = OWNER, rel.schema
       r.unique_constraint_name = name
     end
-    r.match_option = c.fk.match == "full" and "FULL" or "NONE"
+    r.match_option = c.fk.match and c.fk.match:upper() or "NONE"
     r.update_rule = (c.fk.on_update or "no action"):upper()
     r.delete_rule = (c.fk.on_delete or "no action"):upper()
     emit(r)

@@ -1135,7 +1135,7 @@ local function with_indexes(self, st, def, its)
       made[ix] = true
     end
   end
-  st.check_order_of = nil
+  st.check_order_of, st.track = nil, nil
   local ok, err = pcall(index.fill, st, made)
   if not ok and its then
     error(err, 0)
