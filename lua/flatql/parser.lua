@@ -46,7 +46,7 @@
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
---     for_update?, read_only? }
+--     insensitive?, for_update?, for_update_of? (names), read_only? }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
 --     "relative"), count (a number; math.huge for ALL), into? ({ qualifier?, target }) }
 --   { kind = "open_cursor", name }
@@ -4425,6 +4425,7 @@ function M.parse(sql, file)
             end
           end
           i = i + 1
+          s.insensitive = sens == "INSENSITIVE" or nil
           while not is_kw("FOR") do
             if accept_kw("WITH") then
               if is_word("RETURN") then
@@ -4451,8 +4452,9 @@ function M.parse(sql, file)
             elseif accept_kw("UPDATE") then
               s.for_update = true
               if accept_kw("OF") then
+                s.for_update_of = {}
                 repeat
-                  name()
+                  s.for_update_of[#s.for_update_of + 1] = name()
                 until not accept_op(",")
               end
             else
@@ -7626,7 +7628,9 @@ function M.dump(s)
       s.name,
       s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "",
       s.hold and " hold" or "",
-      s.for_update and " for-update" or "",
+      s.for_update_of and " for-update-of(" .. table.concat(s.for_update_of, " ") .. ")"
+        or s.for_update and " for-update"
+        or "",
       s.read_only and " read-only" or "",
       M.dump_inline(s.select)
     )

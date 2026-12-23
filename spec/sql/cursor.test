@@ -232,12 +232,6 @@ cursor can only scan forward
 
 onlyif flatql
 statement error
-declare y scroll cursor for select a from ct for update
-----
-DECLARE SCROLL CURSOR ... FOR UPDATE is not supported
-
-onlyif flatql
-statement error
 declare y cursor with hold for select a from ct for update
 ----
 DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported

@@ -5820,6 +5820,13 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   then
     local bases = setmetatable({}, { __mode = "k" })
     cursor = { schema = scope.schema, def = scope.def, bases = bases }
+    cursor.alias = scope.alias and scope.alias:lower()
+    cursor.values = function(row) -- a table row's result row
+      local one = {}
+      emit_row(one, row)
+      bases[one[1].vals] = row
+      return one[1].vals
+    end
     emit = function(out, row)
       emit_row(out, row)
       bases[out[#out].vals] = row

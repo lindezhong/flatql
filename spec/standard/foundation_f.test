@@ -4066,11 +4066,39 @@ skipif postgresql
 statement ok
 start transaction
 
-# no updatable scrollable cursors (PostgreSQL's refusal)
 skipif postgresql
-xfail flatql
 statement ok
-declare d scroll cursor for select a from t for update
+declare d scroll cursor for select a, b from t order by a for update of b
+
+skipif postgresql
+query
+fetch last from d
+----
+2,'u'
+
+skipif postgresql
+statement ok
+update t set b = 'v' where current of d
+
+# by hand: 9075-2 15.6 GR 16: the current row is replaced by the new one
+skipif postgresql
+query
+fetch relative 0 from d
+----
+2,'v'
+
+skipif postgresql
+query
+fetch prior from d
+----
+1,'x'
+
+# by hand: 9075-2 14.13 SR 14: a column the updatability clause does not list
+skipif postgresql
+statement error
+update t set a = 5 where current of d
+----
+42000
 
 skipif postgresql
 statement ok
@@ -4085,11 +4113,36 @@ skipif postgresql
 statement ok
 start transaction
 
-# no updatable scrollable cursors (PostgreSQL's refusal)
 skipif postgresql
-xfail flatql
+statement ok
+insert into t values (1), (2), (3)
+
+skipif postgresql
 statement ok
 declare c scroll cursor for select a from t for update
+
+skipif postgresql
+query
+fetch absolute 2 from c
+----
+2
+
+skipif postgresql
+statement ok
+delete from t where current of c
+
+# by hand: 9075-2 15.5 GR 13: the cursor is before the next row
+skipif postgresql
+statement error
+delete from t where current of c
+----
+24000
+
+skipif postgresql
+query
+fetch next from c
+----
+3
 
 skipif postgresql
 statement ok

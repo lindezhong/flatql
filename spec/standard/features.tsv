@@ -326,8 +326,8 @@ F801	Full set function	yes
 F812	Basic flagging	yes	PRAGMA flagging: warning events for the constructs doc/sql.md lists (spec/flagging_spec.lua tests the warnings)
 F813	Extended flagging	no	flagging (F812) is of the syntax only; no records: what a flagger checks is an option outside SQL
 F821	Local table references	host	modules
-F831	Full cursor update	partial	no updatable scrollable cursors (F832)
-F832	Updatable scrollable cursors	no	DECLARE SCROLL CURSOR ... FOR UPDATE is refused (as in PostgreSQL)
+F831	Full cursor update	yes	
+F832	Updatable scrollable cursors	yes	
 F833	Updatable ordered cursors	yes	
 F841	LIKE_REGEX predicate	yes	
 F842	OCCURRENCES_REGEX function	yes	

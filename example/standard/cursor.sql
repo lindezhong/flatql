@@ -36,3 +36,15 @@ CALL next_task(NULL);
 CALL next_task(NULL);
 -- task
 -- call ana
+
+-- SCROLL ... FOR UPDATE: a row written through the cursor is seen as it is now.
+START TRANSACTION;
+DECLARE names SCROLL CURSOR FOR SELECT id, name FROM tasks ORDER BY id FOR UPDATE OF name;
+FETCH LAST FROM names;
+-- id | name
+-- 3  | buy bread
+UPDATE tasks SET name = 'buy rye bread' WHERE CURRENT OF names;
+FETCH RELATIVE 0 FROM names;
+-- id | name
+-- 3  | buy rye bread
+COMMIT;

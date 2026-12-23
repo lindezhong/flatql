@@ -4882,6 +4882,8 @@ function dispatch(session, s, param, cache, autocommit)
     local sys = system_target(session, s)
     if sys then
       return require("flatql.syswrite").run(session, s, sys, go, SYS_EXEC)
+    elseif s.where and s.where.kind == "current_of" then
+      return cursor.write(session, s, go)
     end
     return go()
   elseif k == "create_table" then

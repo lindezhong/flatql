@@ -2462,8 +2462,8 @@ COMMIT;
   `RELATIVE 0` and `FETCH 0` the current one. Past either end the cursor is before the
   first row or after the last, and a fetch gives nothing.
 - **NO SCROLL** cursors only go forward (`cursor can only scan forward`), as do `FOR
-  UPDATE` ones. Without either, a cursor scrolls: PostgreSQL scrolls one only when its plan
-  can go backward, and the standard only with `SCROLL`.
+  UPDATE` ones without `SCROLL`. Without either, others scroll: PostgreSQL scrolls one only
+  when its plan can go backward, and the standard only with `SCROLL`.
 - **WITH HOLD**: a `COMMIT` keeps the cursor, for `FETCH` (not for `WHERE CURRENT OF`:
   `cursor "c" is held from a previous transaction`). `ROLLBACK` ends the cursors declared
   in the transaction, held ones too; it does not move a cursor back. `ROLLBACK TO` a
@@ -2475,8 +2475,13 @@ COMMIT;
   and the statement changes nothing. Off a row: `cursor "c" is not positioned on a row`.
 - Unlike PostgreSQL's, a cursor over `ORDER BY` without `FOR UPDATE` writes its row too, and
   one `FOR READ ONLY` does not (the standard's: `cursor "c" is declared FOR READ ONLY`).
-  `FOR UPDATE` refuses a query a cursor cannot write through, and `SCROLL` or `WITH HOLD`
-  with it (PostgreSQL's). It locks nothing more: a transaction holds the files.
+  `FOR UPDATE` refuses a query a cursor cannot write through, and `INSENSITIVE` or `WITH HOLD`
+  with it (PostgreSQL's). With `OF` an `UPDATE` through the cursor sets those columns only
+  (`cursor "c" is not FOR UPDATE OF column "x"`); PostgreSQL's `OF table` names them all. It
+  locks nothing more: a transaction holds the files.
+- **SCROLL ... FOR UPDATE** (the standard's F831 and F832; PostgreSQL refuses it) goes every way
+  and shows what is written through it: a row updated has its new values when it is fetched
+  again, in its old place; one deleted is gone, and the cursor is before the next row, on none.
 - **In a procedure's body** a cursor is the `CALL`'s own: it ends with it, and hides one of
   that name around it, which the body sees otherwise. `FETCH ... INTO` puts the row's values
   into `OUT` and `INOUT` parameters (elsewhere there is nothing to put them into: an error);

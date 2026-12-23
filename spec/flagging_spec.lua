@@ -67,6 +67,7 @@ describe("flagging", function()
       "OPEN k",
       "FETCH NEXT FROM k",
       "CLOSE k",
+      "DECLARE k SCROLL CURSOR FOR SELECT a, b FROM t ORDER BY a FOR UPDATE OF b",
       "COMMIT",
       "CREATE PROCEDURE p (OUT n integer) BEGIN ATOMIC DECLARE k CURSOR FOR SELECT a FROM t;"
         .. " OPEN k; FETCH k INTO n; CLOSE k; END",

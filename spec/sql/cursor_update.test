@@ -1,0 +1,303 @@
+# Updatable scrollable cursors (the standard's F831, F832): what is written through one is seen when its rows are fetched again
+onlyif flatql
+statement ok
+create table ut (id integer primary key, a int, b text)
+
+onlyif flatql
+statement ok
+insert into ut values (1, 10, 'x'), (2, 20, 'y'), (3, 30, 'z'), (4, 40, 'w')
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c scroll cursor for select id, a, a * 2 as twice from ut order by id desc for update
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch last from c
+
+onlyif flatql
+statement ok
+update ut set a = a + 1 where current of c
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+update ut set a = a + 1 where current of c
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+# a row deleted leaves the cursor before the next one
+onlyif flatql
+statement ok
+fetch absolute 2 from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement error
+update ut set a = 0 where current of c
+----
+cursor "c" is not positioned on a row
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+fetch all from c
+
+onlyif flatql
+statement error
+delete from ut where current of c
+----
+cursor "c" is not positioned on a row
+
+onlyif flatql
+statement ok
+fetch absolute 2 from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch absolute 1 from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+query
+select * from ut
+----
+4,40,'w'
+
+onlyif flatql
+statement ok
+rollback
+
+# undone by ROLLBACK TO, the row is one of the cursor's again
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c scroll cursor for select id from ut order by id for update of a, b
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+fetch absolute 2 from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch absolute 2 from c
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+fetch relative 0 from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+fetch absolute 4 from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+update ut set b = 'n' where current of c
+
+onlyif flatql
+statement error
+update ut set id = 9 where current of c
+----
+cursor "c" is not FOR UPDATE OF column "id"
+
+onlyif flatql
+statement error
+update ut set (a, id) = (1, 9) where current of c
+----
+cursor "c" is not FOR UPDATE OF column "id"
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch prior from c
+
+onlyif flatql
+statement ok
+close c
+
+# without SCROLL it goes forward only, as PostgreSQL's
+onlyif flatql
+statement ok
+declare c cursor for select id from ut order by id for update
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+delete from ut where current of c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement error
+fetch prior from c
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+declare c scroll cursor for select id from ut for update of nosuch
+----
+no such column: nosuch
+
+onlyif flatql
+statement ok
+declare c scroll cursor for select id from ut for update of ut
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+update ut set a = 5 where current of c
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+declare c insensitive cursor for select id from ut for update
+----
+DECLARE INSENSITIVE CURSOR ... FOR UPDATE is not valid
+
+onlyif flatql
+statement error
+declare c scroll cursor with hold for select id from ut for update
+----
+DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported
+
+onlyif flatql
+statement error
+declare c scroll cursor for select count(*) from ut for update
+----
+FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement ok
+declare c scroll cursor for select id, (select max(a) from ut) from ut order by a desc for update
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+update ut set a = 100 where current of c
+
+onlyif flatql
+statement ok
+fetch first from c
+
+onlyif flatql
+statement ok
+fetch next from c
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+drop table ut

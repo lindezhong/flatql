@@ -4,6 +4,10 @@
 -- standard's OPEN (E121-04) computes the rows again, when it runs; a cursor closed keeps its
 -- declaration, for another OPEN, until a DECLARE of its name.
 --
+-- A SCROLL cursor FOR UPDATE (F831, F832) shows what was written through it: a row updated is
+-- computed again from its table row, one deleted leaves the rows, and the cursor is before
+-- the next one (c.between).
+--
 -- A procedure's body (routine.lua) has cursors of its own, session.body_cursors: { list, up =
 -- those of the CALL around it }, which end with it; a name it does not declare is one around
 -- it (PostgreSQL's portals are seen everywhere).
@@ -58,6 +62,22 @@ local function close(c)
   c.rows, c.base, c.held = nil, nil, nil
 end
 
+-- FOR UPDATE OF's columns, by name; nil: all (PostgreSQL's OF names the table).
+local function updatable(of, base)
+  local def, set = base.def, {}
+  for _, x in ipairs(of) do
+    local n = x:lower()
+    if def.by_name[n] then
+      set[n] = true
+    elseif n == def.name:lower() or n == base.alias then
+      return nil
+    else
+      E.raise("ERROR", "no such column: %s", x)
+    end
+  end
+  return set
+end
+
 -- Its rows are computed, and it is before the first.
 local function open(session, c)
   local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
@@ -79,7 +99,11 @@ local function open(session, c)
   if not ok then
     error(plan, 0)
   end
+  if c.of then
+    c.columns = updatable(c.of, plan.cursor)
+  end
   c.names, c.rows, c.base = plan.names, rows, plan.cursor
+  c.changed, c.between = nil, nil
   c.cur = 0 -- the row read last (0: before the first, #rows + 1: after the last)
   c.at_start, c.at_end, c.pos = true, false, 0
   c.fetched, c.opened = nil, nil
@@ -125,8 +149,8 @@ function M.declare(session, s, param)
   if not s.hold and not in_tx then
     E.raise("ERROR", "DECLARE CURSOR can only be used in transaction blocks")
   end
-  if s.for_update and s.scroll then
-    E.raise("ERROR", "DECLARE SCROLL CURSOR ... FOR UPDATE is not supported")
+  if s.for_update and s.insensitive then
+    E.raise("ERROR", "DECLARE INSENSITIVE CURSOR ... FOR UPDATE is not valid")
   elseif s.for_update and s.hold then
     E.raise("ERROR", "DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported")
   end
@@ -145,6 +169,7 @@ function M.declare(session, s, param)
     no_scroll = s.scroll == false or (s.scroll == nil and s.for_update) or nil,
     hold = s.hold,
     for_update = s.for_update,
+    of = s.for_update_of,
     read_only = s.read_only,
   }
   open(session, c)
@@ -177,6 +202,16 @@ local function forward_only(c)
   end
 end
 
+-- The table row a result row is of, as it is now (executor update_row).
+local function base_row(session, c, row)
+  local moved = session.cursor_moved
+  local target = c.base.bases[row]
+  while moved and moved[target] do
+    target = moved[target]
+  end
+  return target
+end
+
 -- pquery.c PortalRunSelect: count rows (ALL: all) one way, the rows into out when given;
 -- the number read.
 local function run(c, forward, count, out)
@@ -186,6 +221,7 @@ local function run(c, forward, count, out)
     if c.at_end or count <= 0 then
       return 0
     end
+    c.between = nil
     while n < count and c.cur < #rows do
       c.cur = c.cur + 1
       n = n + 1
@@ -208,6 +244,9 @@ local function run(c, forward, count, out)
   forward_only(c)
   if c.at_start or count <= 0 then
     return 0
+  end
+  if c.between then -- the row before it is the next one back
+    c.cur, c.pos, c.between = c.cur + 1, c.pos + 1, nil
   end
   while n < count and c.cur > 1 do
     c.cur = c.cur - 1
@@ -238,7 +277,7 @@ local function rewind(c)
     return
   end
   forward_only(c)
-  c.cur, c.at_start, c.at_end, c.pos = 0, true, false, 0
+  c.cur, c.at_start, c.at_end, c.pos, c.between = 0, true, false, 0, nil
 end
 
 -- pquery.c DoPortalRunFetch: out nil for MOVE.
@@ -252,6 +291,7 @@ local function fetch(c, dir, count, out)
       dir, count = "forward", -count
     end
   elseif dir == "absolute" then
+    c.between = nil -- as on the row before it, to count from
     if count > 0 then
       if count - 1 <= c.pos / 2 then
         rewind(c)
@@ -295,7 +335,7 @@ local function fetch(c, dir, count, out)
   end
   local forward = dir == "forward"
   if count == 0 then
-    local on_row = not c.at_start and not c.at_end
+    local on_row = not c.at_start and not c.at_end and not c.between
     if not out then
       return on_row and 1 or 0
     elseif on_row then
@@ -328,6 +368,11 @@ function M.fetch(session, s)
   end
   local out = {}
   fetch(c, s.dir, s.count, out)
+  if c.changed then
+    for i, row in ipairs(out) do
+      out[i] = c.changed[row] and c.base.values(base_row(session, c, row)) or row
+    end
+  end
   return { names = c.names, rows = out }
 end
 
@@ -363,19 +408,64 @@ function M.current_of(cx, e)
   local b = c.base
   if not b or not sc or b.schema ~= sc.schema or b.def.name:lower() ~= tname:lower() then
     E.raise("ERROR", 'cursor "%s" is not a simply updatable scan of table "%s"', e.name, tname)
-  elseif c.at_start or c.at_end then
+  elseif c.at_start or c.at_end or c.between then
     E.raise("ERROR", 'cursor "%s" is not positioned on a row', e.name)
   end
-  local target = b.bases[c.rows[c.cur]]
-  local moved = cx.session.cursor_moved
-  while moved and moved[target] do
-    target = moved[target]
-  end
+  local target = base_row(cx.session, c, c.rows[c.cur])
   return {
     f = function(row)
       return row == target
     end,
   }
+end
+
+-- The current row leaves the rows (a positioned DELETE), until that is undone: the cursor is
+-- before the next one, or after the last.
+local function leave(session, c)
+  local rows, cur = c.rows, c.cur
+  local row = table.remove(rows, cur)
+  c.cur, c.pos = cur - 1, cur - 1
+  if cur > #rows then
+    c.cur, c.pos = #rows + 1, #rows
+  end
+  c.at_start, c.at_end = c.cur == 0, c.cur > #rows
+  c.between = c.cur > 0 and not c.at_end or nil
+  session.journal:push(function()
+    if c.rows ~= rows then
+      return -- closed, or opened again
+    end
+    table.insert(rows, cur, row)
+    if c.at_end or c.cur >= cur then
+      c.cur, c.pos = c.cur + 1, c.pos + 1
+    end
+  end)
+end
+
+---UPDATE and DELETE ... WHERE CURRENT OF: run by go, and seen by a cursor that shows it.
+---@param session table
+---@param s table the statement
+---@param go fun(): table
+---@return table result
+function M.write(session, s, go)
+  local c = get(session, s.where.name)
+  if c.columns and s.kind == "update" then
+    for _, x in ipairs(s.set) do
+      if not c.columns[x.column:lower()] then
+        E.raise("ERROR", 'cursor "%s" is not FOR UPDATE OF column "%s"', c.name, x.column)
+      end
+    end
+  end
+  local row = c.rows[c.cur]
+  local res = go()
+  if c.for_update and not c.no_scroll and res.changes > 0 then
+    if s.kind == "delete" then
+      leave(session, c)
+    else
+      c.changed = c.changed or {}
+      c.changed[row] = true
+    end
+  end
+  return res
 end
 
 ---A row of a table was updated (executor update_row): a cursor on the old one is on the
