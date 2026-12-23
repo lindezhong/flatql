@@ -77,7 +77,7 @@ describe("collations", function()
       assert.are.same({ "Ann" }, rows("SELECT * FROM far.v"))
       -- Dropped from there before its tables are read
       open(":memory:")
-      assert(db:exec("ATTACH '" .. dir .. "' AS far; DROP VIEW far.v; DROP COLLATION far.ci"))
+      assert(db:exec("ATTACH '" .. dir .. "' AS far; DROP COLLATION far.ci"))
       assert.are.same({ "binary|far.cip|0|1" }, rows(ASK .. "far.t"))
       assert(db:exec("INSERT INTO far.t VALUES ('ANN', 'y')"))
       open(dir)

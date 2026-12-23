@@ -66,6 +66,7 @@ local function texts_of(session, d, sc, tname, routines)
           name = row[2],
           schema = row[1],
           db = ty == "trigger" and schema ~= "temp" and db_name(session, d, schema) or nil,
+          home = schema == "temp" and "temp" or db_name(session, d, schema), -- a view's
           t = "tables",
           row = row,
           col = 6,
@@ -192,7 +193,7 @@ local function parse_text(x)
   if x.kind == "trigger" or x.t == "routines" then
     return parser.parse(x.text)[1], 0
   elseif x.kind == "view" then
-    local sel, names = planner.view_query({ sql = x.text }, x.schema)
+    local sel, names = planner.view_query({ sql = x.text }, x.home)
     return sel, 0, names
   end
   return parser.parse("SELECT " .. x.text)[1].columns[1].expr, #"SELECT "
@@ -444,7 +445,8 @@ local function plan_tree(session, x, def, tree, names)
     plan_routine(session, x, tree, x.done)
   elseif x.kind == "view" then
     local ctes, busy = session.ctes, session.views_busy
-    session.ctes, session.views_busy = nil, { [x.schema .. "\0" .. lower(x.name)] = true }
+    local at = x.home or x.db or x.schema
+    session.ctes, session.views_busy = nil, { [at .. "\0" .. lower(x.name)] = true }
     local ok, plan = pcall(planner.select, session, tree, null_param, nil)
     session.ctes, session.views_busy = ctes, busy
     if not ok then

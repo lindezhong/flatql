@@ -251,3 +251,53 @@ for _, backend in ipairs(backends) do
     end)
   end)
 end
+
+describe("ALTER TABLE in an attached database", function()
+  local dir, db
+
+  before_each(function()
+    dir = helpers.tmpdir()
+    db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TABLE t (a text, b text, c text);
+      CREATE VIEW v AS SELECT a FROM t WHERE b = 'x';
+      CREATE VIEW w AS SELECT b FROM v2;
+      CREATE VIEW v2 AS SELECT b, c FROM t;
+      CREATE MATERIALIZED VIEW m AS SELECT a, c FROM t;
+      INSERT INTO t VALUES ('a', 'x', 'c');
+    ]]))
+    db:close()
+    db = assert(flatql.open(":memory:"))
+    -- (a table of the same name in main is another)
+    assert(db:exec("CREATE TABLE t (z int); ATTACH '" .. dir .. "' AS far"))
+  end)
+
+  after_each(function()
+    db:close()
+  end)
+
+  it("renames in its views", function()
+    assert(db:exec("ALTER TABLE far.t RENAME COLUMN a TO aa; ALTER TABLE far.t RENAME TO u"))
+    assert(
+      db:exec("ALTER TABLE far.u ADD COLUMN d text; ALTER TABLE far.u ALTER d TYPE varchar(9)")
+    )
+    assert.are.same({ "a" }, all(db, "SELECT * FROM far.v"))
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.are.same({ "a" }, all(db, "SELECT * FROM v"))
+    assert.are.same({ "x" }, all(db, "SELECT * FROM w"))
+    assert.are.same({ "a|x|c|NULL" }, all(db, "SELECT * FROM u"))
+  end)
+
+  it("finds the views a drop breaks", function()
+    local ok, e = db:exec("ALTER TABLE far.t DROP COLUMN b")
+    assert.is_nil(ok)
+    assert.are.equal("error in view v after drop column: no such column: b", e.message)
+    assert(db:exec("ALTER TABLE far.t DROP COLUMN b CASCADE"))
+    local LEFT = "SELECT name FROM flatql.table_list WHERE schema = 'far' ORDER BY 1"
+    assert.are.same({ "m", "t" }, all(db, LEFT))
+    assert(db:exec("DROP TABLE far.t CASCADE"))
+    assert.are.same({}, all(db, LEFT))
+    assert.are.same({}, all(db, "SELECT * FROM t"))
+  end)
+end)
