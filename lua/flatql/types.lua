@@ -9,6 +9,7 @@
 --   { c = n, e = scale } DECIMAL_MT -> DECIMAL, exact: n * 10^-scale (numeric.lua; its text
 --     is s, its nearest double n, both made when first asked for)
 --   { c = n, x = exponent, p = 16 or 34 } DECFLOAT_MT -> DECFLOAT (decfloat.lua; s and n too)
+--   { n = cardinality, [1..n] } ARRAY_MT -> an array (array.lua; its text is s)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -75,16 +76,69 @@ M.DATETIME_MT = {
     return v.s
   end,
 }
+-- An array (array.lua).
+M.ARRAY_MT = {
+  __index = function(v, k)
+    if k == "s" then
+      return M.array_text(v)
+    end
+    return nil
+  end,
+  __tostring = function(v)
+    return v.s
+  end,
+}
 M.DECIMAL_MT = N.MT
 M.DECFLOAT_MT = F.MT
 local REAL_MT, BLOB_MT, JSON_MT, DT_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT, M.DATETIME_MT
-local DEC_MT, DF_MT = M.DECIMAL_MT, M.DECFLOAT_MT
+local DEC_MT, DF_MT, ARRAY_MT = M.DECIMAL_MT, M.DECFLOAT_MT, M.ARRAY_MT
 
 -- datetime.lua, loaded when first needed (it needs this module).
 local dt_module
 local function dt()
   dt_module = dt_module or require("flatql.datetime")
   return dt_module
+end
+
+-- array.lua, the same.
+local array_module
+local function arrays()
+  array_module = array_module or require("flatql.array")
+  return array_module
+end
+
+---The text of an array: {1,NULL,"a b"}.
+function M.array_text(v)
+  return arrays().text(v)
+end
+
+---Whether a value is an array.
+function M.is_array(v)
+  return getmetatable(v) == ARRAY_MT
+end
+
+---Whether text beside a value is read as the value's type (M.beside), so that they may be equal
+---though their keys are not: a date/time value or an array.
+---@param v any
+---@return boolean
+function M.reads_text(v)
+  local mt = getmetatable(v)
+  return mt == DT_MT or mt == ARRAY_MT
+end
+
+---Whether = of a value and any other is never true: NULL, and an array with a NULL element.
+---@param v any
+---@return boolean
+function M.equals_none(v)
+  return v == NULL or getmetatable(v) == ARRAY_MT and v.hole == true
+end
+
+---Whether = of two values, neither NULL, is unknown: arrays with NULL elements (array.lua).
+---@param a any
+---@param b any
+---@return boolean
+function M.unknown(a, b)
+  return getmetatable(a) == ARRAY_MT and getmetatable(b) == ARRAY_MT and arrays().unknown(a, b)
 end
 
 ---The text of a TIMESTAMPTZ in the session's zone.
@@ -173,6 +227,12 @@ function M.beside(a, b)
   local ta, tb = type(a), type(b)
   if ta == "table" and tb == "table" then
     return M.alike(a, b)
+  elseif ta == "table" and tb == "string" and getmetatable(a) == ARRAY_MT then
+    local ok, v = pcall(arrays().parse, b, a.t or "TEXT")
+    return a, ok and v or b
+  elseif ta == "string" and tb == "table" and getmetatable(b) == ARRAY_MT then
+    local ok, v = pcall(arrays().parse, a, b.t or "TEXT")
+    return ok and v or a, b
   elseif ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
     local ok, v = pcall(dt().parse, a.k, b)
     return a, ok and v or b
@@ -265,8 +325,8 @@ function M.parse_json(s)
 end
 
 ---The SQL type of a value: "null", "integer", "decimal", "real", "decfloat", "text", "blob",
----"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz" or "interval" (the
----result of typeof(); design 13.10, 13.11).
+---"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz", "interval" or
+---"array" (the result of typeof(); design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -293,6 +353,8 @@ function M.typeof(v)
     return v.k
   elseif mt == DF_MT then
     return "decfloat"
+  elseif mt == ARRAY_MT then
+    return "array"
   end
   error("not a flatql value: " .. tostring(v), 2)
 end
@@ -317,6 +379,9 @@ local PG_NAMES = {
 ---A value's type as PostgreSQL names it.
 function M.type_name(v)
   local t = M.typeof(v)
+  if t == "array" then
+    return (v.t or "text"):lower() .. "[]"
+  end
   return PG_NAMES[t] or t
 end
 
@@ -409,6 +474,11 @@ function M.atoi(s)
   return u + 0, rc
 end
 
+-- An array is no number, whatever its text begins with.
+local function no_number(v, name)
+  require("flatql.error").raise("ERROR", "cannot cast type %s to %s", M.type_name(v), name)
+end
+
 ---The numeric kind of a value, as SQLite's numericType / computeNumericType (vdbe.c): for
 ---text and blobs, an integer when the text is one that fits, else a real. A decimal is "dec"
 ---and itself, a DECFLOAT "dec" and the decimal of its value.
@@ -428,6 +498,8 @@ function M.numeric(v)
     return "dec", v
   elseif getmetatable(v) == DF_MT then
     return "dec", F.decimal(v --[[@as flatql.Decfloat]])
+  elseif getmetatable(v) == ARRAY_MT then
+    no_number(v, "numeric")
   end
   local s = t == "string" and v or v.s
   local r, full, _, nonint = M.atof(s)
@@ -521,6 +593,8 @@ function M.realvalue(v)
   local mt = getmetatable(v)
   if mt == REAL_MT or mt == DEC_MT or mt == DF_MT then
     return v.n
+  elseif mt == ARRAY_MT then
+    no_number(v, "double precision")
   end
   return (M.atof(v.s))
 end
@@ -544,6 +618,8 @@ function M.intvalue(v)
     return N.trunc(v, 0).c or (N.compare(v, 0) < 0 and -MAXINT or MAXINT)
   elseif getmetatable(v) == DF_MT then
     return M.intvalue(F.decimal(v --[[@as flatql.Decfloat]]))
+  elseif getmetatable(v) == ARRAY_MT then
+    no_number(v, "integer")
   end
   return (M.atoi(v.s))
 end
@@ -564,6 +640,8 @@ function M.truth(v)
     return not N.is_zero(v)
   elseif t == "table" and getmetatable(v) == DF_MT then
     return not F.is_zero(v)
+  elseif t == "table" and getmetatable(v) == ARRAY_MT then
+    no_number(v, "boolean")
   end
   return M.realvalue(v) ~= 0
 end
@@ -1168,6 +1246,8 @@ local function class(v)
     return 4
   elseif mt == DT_MT then
     return dt().CLASS[v.k]
+  elseif mt == ARRAY_MT then
+    return 8
   end
   return 3
 end
@@ -1176,7 +1256,7 @@ end
 ---1 / 0; decimals exactly, beside a REAL as doubles; a DECFLOAT exactly, beside a REAL too, which
 ---is the number M.shortest is) < text < blobs; text by the collation's
 ---compare (bytes by default); then JSON, then dates and timestamps (one time line), times,
----intervals. -1, 0 or 1.
+---intervals, then arrays. -1, 0 or 1.
 ---@param a flatql.Value
 ---@param b flatql.Value
 ---@param collate (fun(a: string, b: string): integer)?
@@ -1214,6 +1294,8 @@ function M.compare(a, b, collate)
     return M.strcmp(a.s, b.s)
   elseif ca == 4 then
     return jsonvalue.compare(M.json_tree(a), M.json_tree(b))
+  elseif ca == 8 then
+    return arrays().compare(a --[[@as table]], b --[[@as table]])
   elseif ca >= 5 then
     return dt().compare(a, b)
   end
@@ -1251,6 +1333,8 @@ function M.key(v)
     return dt().key(v)
   elseif mt == DF_MT then
     return F.key(v)
+  elseif mt == ARRAY_MT then
+    return arrays().key(v)
   end
   return "\255b" .. v.s
 end
@@ -1342,6 +1426,42 @@ local KINDS = {
 }
 M.DATETIME_KINDS = KINDS
 
+local array_names = {} -- name -> { its elements' type, its maximum cardinality? } or false
+
+---The type of the elements of the array type a declared type name names, and its maximum
+---cardinality if it has one (INTEGER ARRAY[3]; PostgreSQL's INT[3], INT[]); nil for another type.
+---@param name string?
+---@return string? of, integer? max
+function M.array_type(name)
+  if not name then
+    return nil
+  end
+  local known = array_names[name]
+  if known == nil then
+    known = false
+    local of, max = name:match("^%s*(.-)%s*%[%s*(%d*)%s*%]%s*$")
+    of = of or name
+    local before = of:match("^(.-)%s+[aA][rR][rR][aA][yY]%s*$")
+    if (before or max) and (before or of) ~= "" then
+      known = { before or of, tonumber(max) }
+    end
+    array_names[name] = known
+  end
+  if known then
+    return known[1], known[2]
+  end
+  return nil
+end
+
+---What messages call an array type (PostgreSQL's integer[]), with its maximum cardinality.
+---@param name string
+---@return string
+function M.array_name(name)
+  local of, max = M.array_type(name)
+  return (of and (M.array_type(of) and M.array_name(of) or of:lower()) or name)
+    .. ("[%s]"):format(max or "")
+end
+
 -- The binary string types (upper case) and the names errors give them; BINARY's length is
 -- fixed (1 when it is not written), the others' a limit.
 local BINARY = {
@@ -1358,10 +1478,13 @@ local BINARY = {
 ---CHAR, CLOB, TEXT -> TEXT; BLOB, and the standard's BINARY and VARBINARY -> BLOB; REAL,
 ---FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact, and DECFLOAT;
 ---any other name (DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no
----conversion).
+---conversion). An array type (array_type) -> ARRAY.
 ---@param name string? the type name, with its parameters (VARCHAR(20))
 ---@return string
 function M.affinity(name)
+  if M.array_type(name) then
+    return "ARRAY"
+  end
   local dtype = M.datetime_type(name)
   if dtype then
     return dtype
@@ -1483,8 +1606,17 @@ function M.coerce(v, decl)
     end
     v = dt().plain(v)
   end
-  if v == NULL or decl == "ANY" then
+  if t == "table" and getmetatable(v) == ARRAY_MT then
+    if decl == "ARRAY" then
+      return v
+    elseif decl == "JSON" then
+      return M.json(arrays().json_text(v))
+    end
+    return decl == "TEXT" and v.s or nil
+  elseif v == NULL or decl == "ANY" then
     return v
+  elseif decl == "ARRAY" then -- (its type's name says what of: array.lua store)
+    return (t == "string" or getmetatable(v) == JSON_MT) and v or nil
   end
   local kind = KINDS[decl]
   if kind then
@@ -1923,7 +2055,12 @@ local fits = {} -- name -> what fit_of gives
 -- and INTERVAL's fields and digits.
 function fit_of(name)
   local fit = fits[name]
-  if fit == nil then
+  if fit == nil and M.array_type(name) then
+    fit = function(v, loose)
+      return arrays().store(v, name, loose)
+    end
+    fits[name] = fit
+  elseif fit == nil then
     fit = false
     local kind = KINDS[M.affinity(name)]
     local range = kind == "interval" and dt().qualifier_of(name)
@@ -1967,11 +2104,14 @@ function M.store(v, col, loose)
     end
     return c
   elseif type(v) == "string" then
+    if col.affinity == "ARRAY" then
+      return fit(v, loose)
+    end
     local ok, x = pcall(fit, v) -- (an interval's text is read with its fields)
     return ok and x or nil
   end
   local c = M.coerce(v, col.affinity)
-  return c ~= nil and fit(c) or nil
+  return c ~= nil and fit(c, loose) or nil
 end
 
 -- A CAST's text that must be a number, all of it but spaces around it: its value; an error
@@ -2000,12 +2140,22 @@ local function to_integer(n, s)
 end
 
 -- A CAST but for the type's length or range.
-local function cast(v, name)
+local function cast(v, name, assign)
   if v == NULL then
     return NULL
   end
   local aff = M.affinity(name)
   local t = type(v)
+  if aff == "ARRAY" then
+    return arrays().cast(v, name, assign)
+  elseif t == "table" and getmetatable(v) == ARRAY_MT and aff ~= "TEXT" and aff ~= "JSON" then
+    require("flatql.error").raise(
+      "ERROR",
+      "cannot cast type %s to %s",
+      M.type_name(v),
+      name:lower()
+    )
+  end
   local real = t == "table" and getmetatable(v) == REAL_MT
   local dec = t == "table" and getmetatable(v) == DEC_MT
   if t == "table" and getmetatable(v) == DF_MT then
@@ -2129,7 +2279,7 @@ end
 ---@param assign boolean? a string too long is an error, as a column's, not cut
 ---@return flatql.Value
 function M.cast(v, name, assign)
-  local r = cast(v, name)
+  local r = cast(v, name, assign)
   local limit = r ~= NULL and limit_of(name)
   if limit then
     -- (only a string is cut, 9075-2 6.13: a number's or a date's text too long is an error)
@@ -2154,6 +2304,8 @@ function M.tolua(v)
     local mt = getmetatable(v)
     if mt == REAL_MT then
       return v.n
+    elseif mt == ARRAY_MT then
+      return arrays().tolua(v)
     elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT or mt == DF_MT then
       return v.s -- JSON, a date/time, a decimal, a DECFLOAT: its text (design 13.7)
     end
@@ -2194,7 +2346,7 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if M.is_boxed(v) or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT then
+    if M.is_boxed(v) or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == ARRAY_MT then
       return v
     end
     -- Any other table is JSON (design 13.7, 13.11).

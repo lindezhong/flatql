@@ -1,0 +1,380 @@
+# Arrays (the standard's S090-S099, S404): values and expressions.
+# ARRAY[...]: elements of the type they have in common.
+onlyif flatql
+query
+select array[1, 2, 3], array[1, 2.5], array['a', null], array[1, '2'], array[true, null], array[date '2024-01-31', '2024-02-01']
+----
+{1,2,3},{1,2.5},{a,NULL},{1,2},{t,NULL},{2024-01-31,2024-02-01}
+
+onlyif flatql
+query
+select typeof(array[1]), array[null], array [1], array[1 = 1, 2 > 3]
+----
+'array',{NULL},{1},{t,f}
+
+onlyif flatql
+query
+select array['a b', 'c"d', 'e\f', 'NULL', null, '', 'x,y', '{'], array[x'01ff', x'']
+----
+{"a b","c\"d","e\\f","NULL",NULL,"","x,y","{"},{"\\x01ff","\\x"}
+
+onlyif flatql
+statement error
+select array[1, 'x']
+----
+invalid input syntax for type integer: "x"
+
+onlyif flatql
+statement error
+select array[1, date '2024-01-31']
+----
+ARRAY types integer and date cannot be matched
+
+onlyif flatql
+statement error
+select array[(1, 2)]
+----
+row value misused
+
+onlyif flatql
+query
+select array[array[1, 2], array[3], array[4.5]], array[array[1, 2], array[3]][2], array[array[1, 2], array[3]][1][2]
+----
+{{1,2},{3},{4.5}},{3},2
+
+onlyif flatql
+statement error
+select array[]
+----
+cannot determine type of empty array
+
+onlyif flatql
+query
+select cast(array[] as integer array), cardinality(cast(array[] as varchar(5) array[3]))
+----
+{},0
+
+# brackets, strings and comments within the brackets
+onlyif flatql
+query
+select array['x]', '[y'], array['it''s]'][1], array[array[2, 1][1], 5][array[2, 1][2]]
+----
+{x],[y},'it''s]',2
+
+onlyif flatql
+query
+select array[1,
+  2][1 + 1]
+----
+2
+
+# An element: NULL of a NULL array or index, an error where there is none.
+onlyif flatql
+query
+select array[4, 5][2], array[4, 5][null], cast(null as integer array)[1], (array[4, 5])[1], array['a', null][2]
+----
+5,NULL,NULL,4,NULL
+
+onlyif flatql
+statement error
+select array[1, 2][3]
+----
+array element error: no element 3 in an array of 2
+
+onlyif flatql
+statement error
+select array[1, 2][0]
+----
+array element error: no element 0 in an array of 2
+
+onlyif flatql
+statement error
+select array[1, 2][-1]
+----
+array element error: no element -1 in an array of 2
+
+onlyif flatql
+statement error
+select array[1][1.5]
+----
+an array's subscript must be an integer, not type numeric
+
+onlyif flatql
+statement error
+select x[1] from (values (3)) as v (x) where x[1] = 3
+----
+cannot subscript type integer: it is no array
+
+onlyif flatql
+query
+select x[2], v.x[2], v.x[x[1] + 1], -x[1], x[1] || 'z', x[1] as first from (values (array[1, 5])) as v (x)
+----
+5,5,5,-1,'1z',1
+
+onlyif flatql
+query
+select coalesce(null, array[1, 2])[2], case when 1 then array[7] end[1], (select array[8])[1], cast('{3}' as int[])[1]
+----
+2,7,8,3
+
+onlyif flatql
+query
+select count(*) from (values (array[1, 5]), (array[2, 6])) as v (x) where x[1] = 2
+----
+1
+
+onlyif flatql
+query
+select sum(x[2]) from (values (array[1, 5]), (array[2, 6])) as v (x)
+----
+11
+
+# x [1] stays SQLite's alias when x is no array.
+onlyif flatql
+query
+select x [1], x [n], x+1 [my col], count(*) [n], 'a' [b] from (values (1)) as v (x)
+----
+1,1,2,1,'a'
+
+onlyif flatql
+query
+select n, o from (select x [n], v.x [o] from (values (6)) as v (x))
+----
+6,6
+
+onlyif flatql
+query
+select j.x[1], cast('[4, 5]' as json) [n] from (select cast('[4, 5]' as json) as x) as j
+----
+'5','[4, 5]'
+
+# CARDINALITY, ARRAY_MAX_CARDINALITY, TRIM_ARRAY
+onlyif flatql
+query
+select cardinality(array[1, null]), cardinality(null), trim_array(array[1, 2, 3], 1), trim_array(array[1], 1), trim_array(array[1], 0), trim_array(null, 1), trim_array(array[1], null)
+----
+2,NULL,{1,2},{},{1},NULL,NULL
+
+onlyif flatql
+statement error
+select cardinality(1)
+----
+function cardinality(integer) does not exist
+
+onlyif flatql
+statement error
+select trim_array(array[1], 2)
+----
+array element error: cannot trim 2 elements of an array of 1
+
+onlyif flatql
+statement error
+select trim_array(array[1], -1)
+----
+array element error: cannot trim -1 elements of an array of 1
+
+onlyif flatql
+query
+select array_max_cardinality(array[1, 2]), array_max_cardinality(cast(null as integer array[7])), array_max_cardinality(array[1] || array[2, 3]), array_max_cardinality(cast(array[1] as int[]))
+----
+2,7,3,134217727
+
+onlyif flatql
+statement error
+select array_max_cardinality(1)
+----
+function array_max_cardinality(integer) does not exist
+
+# || joins arrays; NULL with one is NULL.
+onlyif flatql
+query
+select array[1, 2] || array[3], array[1] || array[2.5], array[1] || cast(null as integer array), array[1] || null, cast(array[] as integer array) || array[1]
+----
+{1,2,3},{1,2.5},NULL,NULL,{1}
+
+onlyif flatql
+statement error
+select array[1] || 2
+----
+|| joins an array to an array, not to type integer
+
+# Equality: unknown when no pair of elements is unequal but one is unknown.
+onlyif flatql
+query
+select array[1, 2] = array[1, 2], array[1, 2] = array[2, 1], array[1] = array[1, 2], array[1] = array[1.0], array[1, 2] <> array[1, 3]
+----
+1,0,0,1,1
+
+onlyif flatql
+query
+select array[1, null] = array[1, null], array[1, null] = array[2, null], array[1, null] = array[1], array[1, null] <> array[1, 2], array[1, null] is not distinct from array[1, null], array[1, null] is distinct from array[1, 2]
+----
+NULL,0,0,NULL,1,1
+
+onlyif flatql
+query
+select array[array[1, null]] = array[array[1, 2]], (array[1, null], 1) = (array[1, 2], 2), (array[1, null], 1) = (array[1, 2], 1)
+----
+NULL,0,NULL
+
+onlyif flatql
+query
+select array[1] = '{1}', array[1] in (array[2], array[1]), array[1] in (array[2], array[null]), array[1] not in (array[2], array[null]), array[1, 2] in (values (array[1, null])), array[1, 2] in (values (array[2, null]))
+----
+1,1,NULL,NULL,NULL,0
+
+# Order (PostgreSQL's): by element, then by length; NULL elements last.
+onlyif flatql
+query
+select x from (values (array[2, 1]), (array[1, 9]), (null), (array[1]), (array[1, null])) as v (x) order by x
+----
+NULL
+{1}
+{1,9}
+{1,NULL}
+{2,1}
+
+onlyif flatql
+query
+select array[1, 2] < array[1, 3], array[1] < array[1, 0], array[null] > array[9], array[1, 2] between array[1] and array[2], greatest(array[1], array[0, 5])
+----
+1,1,1,1,{1}
+
+onlyif flatql
+query
+select min(x), max(x) from (values (array[2]), (array[1, 5])) as v (x)
+----
+{1,5},{2}
+
+# Equal arrays are one in DISTINCT, GROUP BY and set operations.
+onlyif flatql
+query
+select x, count(*) from (values (array[2]), (array[2.0]), (array[null]), (array[null])) as v (x) group by x order by x
+----
+{2},2
+{NULL},2
+
+onlyif flatql
+query
+select distinct x from (values (array['a']), (array['a']), (array['b'])) as v (x) order by x
+----
+{a}
+{b}
+
+onlyif flatql
+query
+values (array[1]) union select array[1] union all select array[2]
+----
+{1}
+{2}
+
+onlyif flatql
+query
+select a.x from (values (array[1]), (array[null])) as a (x) join (values (array[1]), (array[null])) as b (x) on a.x = b.x
+----
+{1}
+
+onlyif flatql
+query
+select x from (values (array[1]), (array[null])) as a (x) natural join (values (array[1]), (array[null]), ('{1}')) as b (x)
+----
+{1}
+{1}
+
+# CAST: element by element.
+onlyif flatql
+query
+select cast(array[1.5, null] as integer array), cast(array['abcdef'] as varchar(3) array), cast(array[1.25, 2] as decimal(4, 1) array), cast(array[1, 2] as text)
+----
+{1,NULL},{abc},{1.3,2.0},'{1,2}'
+
+onlyif flatql
+statement error
+select cast(array[1, 2] as varchar(3))
+----
+value too long for type character varying(3)
+
+onlyif flatql
+query
+select cast('{1, NULL ,3}' as integer array), cast('{"a,b", c d ,NULL,"NULL","q\"r"}' as text array), cast('{{1,2},{3}}' as integer array array), cast(' {} ' as int[]), cast('{t,false}' as boolean array)
+----
+{1,NULL,3},{"a,b","c d",NULL,"NULL","q\"r"},{{1,2},{3}},{},{t,f}
+
+onlyif flatql
+statement error
+select cast('{1,2' as int array)
+----
+malformed array literal: "{1,2"
+
+onlyif flatql
+statement error
+select cast('1,2' as int array)
+----
+malformed array literal: "1,2"
+
+onlyif flatql
+statement error
+select cast('{1,,2}' as int array)
+----
+malformed array literal: "{1,,2}"
+
+onlyif flatql
+statement error
+select cast('{1}2' as int array)
+----
+malformed array literal: "{1}2"
+
+onlyif flatql
+statement error
+select cast('{a}' as int array)
+----
+invalid input syntax for type integer: "a"
+
+onlyif flatql
+statement error
+select cast(array[1, 2, 3] as integer array[2])
+----
+array data, right truncation: 3 elements for type integer[2]
+
+onlyif flatql
+statement error
+select cast(array[1, null] as integer array[1])
+----
+array data, right truncation: 2 elements for type integer[1]
+
+onlyif flatql
+statement error
+select cast(5 as integer array)
+----
+cannot cast type integer to integer[]
+
+onlyif flatql
+statement error
+select cast(array[1] as integer)
+----
+cannot cast type integer[] to integer
+
+onlyif flatql
+query
+select cast(array[1.50, null] as json), cast(cast('[1, 2.50, null]' as json) as decimal(5, 2) array), json_array(array[1, 2]), json_object('a': array['x', null])
+----
+'[1.50,null]',{1.00,2.50,NULL},'[[1,2]]','{"a":["x",null]}'
+
+# An array is no number and no condition.
+onlyif flatql
+statement error
+select - array[1]
+----
+cannot cast type integer[] to numeric
+
+onlyif flatql
+statement error
+select 1 where array[1]
+----
+cannot cast type integer[] to boolean
+
+onlyif flatql
+statement error
+select sum(x) from (values (array[1])) as v (x)
+----
+cannot cast type integer[] to numeric

@@ -1124,6 +1124,13 @@ function M.node(v)
   elseif T.is_datetime(v) then
     -- a JSON string of its text, as PostgreSQL's to_json gives it
     return { t = TEXTRAW, s = require("flatql.datetime").json_text(v) }
+  elseif ty == "array" then
+    ---@cast v table
+    local node = { t = ARRAY, n = v.n }
+    for i = 1, v.n do
+      node[i] = M.node(v[i])
+    end
+    return node
   end
   blob_error()
   return { t = NULL }
@@ -1151,6 +1158,8 @@ function M.value_text(v)
     return M.text(M.arg(v) --[[@as table]])
   elseif T.is_datetime(v) then
     return quote(require("flatql.datetime").json_text(v))
+  elseif ty == "array" then
+    return require("flatql.array").json_text(v --[[@as table]])
   end
   blob_error()
   return ""

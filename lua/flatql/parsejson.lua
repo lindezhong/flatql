@@ -512,15 +512,19 @@ function M.new(p)
     end
     local own = #steps
     local method, last ---@type string?, table?
+    local element = c ---@type table? t.c[1][2] of an array: its element (planner.lua accessor)
     repeat
       local t = peek()
       method, last = nil, nil
       if p.subscript() then
         t.accessor, last = true, t -- (not flagged)
         steps[#steps + 1] = "[" .. t.value .. "]"
+        local index = element and p.subscript(t)
+        element = index and { kind = "element", expr = element, index = index }
         advance(1)
       else
         expect_op(".")
+        element = nil
         if accept_op("*") then
           steps[#steps + 1] = ".*"
         else
@@ -542,7 +546,7 @@ function M.new(p)
     end
     local made = M.accessor(base, path, method)
     made.line, made.col = first.line, first.col
-    made.accessor = { name = member }
+    made.accessor = { name = member, element = element }
     if c.schema then
       made.accessor.schema = { name = c.name, tok = c.tok, steps = table.concat(steps, "", 2) }
     end
@@ -553,11 +557,11 @@ function M.new(p)
     return made
   end
 
-  ---The expression e without its last subscripts: with the column of the accessor made in
-  ---its place, the nodes around it copied.
+  ---The expression e without its last subscripts: with the column of the accessor made, or what
+  ---the element made is of, in its place, the nodes around it copied.
   function P.without(e, made)
     if e == made then
-      return made.accessor.column
+      return made.kind == "element" and made.expr or made.accessor.column
     end
     for k, v in pairs(e) do
       if type(v) == "table" and v.kind then

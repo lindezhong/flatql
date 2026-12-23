@@ -285,7 +285,7 @@ onlyif flatql
 statement error
 CREATE TABLE tc_array (a INTEGER ARRAY[3])
 ----
-the type ARRAY is not supported
+an array type here is not supported
 
 onlyif flatql
 statement error
@@ -303,7 +303,7 @@ onlyif flatql
 statement error
 CREATE TABLE tc_brackets (a INT[3])
 ----
-an array type is not supported
+an array type here is not supported
 
 # The standard's period definitions (T180, T181): not a column named period.
 onlyif flatql

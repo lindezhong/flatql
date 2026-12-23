@@ -25,6 +25,7 @@ local NULL = T.NULL
 local compare = T.compare
 
 local DATETIME = {
+  ARRAY = true,
   DATE = true,
   TIME = true,
   TIMETZ = true,
@@ -183,7 +184,7 @@ local function see(ix, row)
     local t = type(v)
     if t == "string" then
       ix.texts[n] = true
-    elseif t == "table" and T.is_datetime(v) then
+    elseif t == "table" and T.reads_text(v) then
       ix.dated[n] = true
       local zone = T.zone_kind(v)
       if zone then
@@ -194,8 +195,8 @@ local function see(ix, row)
 end
 
 ---Whether a lookup of a value in an index's term n can miss rows that a comparison finds:
----text beside a date/time value is read as its type (types.beside), so its key is not the
----value's; and a value with a time zone equals one without of another key (T.meets_other;
+---text beside a date/time value or an array is read as its type (types.beside), so its key is not
+---the value's; and a value with a time zone equals one without of another key (T.meets_other;
 ---ix.zones: which of them a term holds).
 ---@param ix table
 ---@param n integer
@@ -208,7 +209,7 @@ function M.misses(ix, n, v)
   elseif t == "table" and T.meets_other(v, ix.zones[n]) then
     return true
   end
-  return t == "table" and ix.texts[n] == true and T.is_datetime(v)
+  return t == "table" and ix.texts[n] == true and T.reads_text(v)
 end
 
 -- The order of an ordered index: the key's values (each by its collation, DESC reversed,

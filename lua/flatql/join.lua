@@ -262,7 +262,7 @@ local function index_rows(sc, terms, only_index)
               return ix -- which index (EXPLAIN QUERY PLAN)
             end
             local _, v = apply(compare_affinity(l.aff, r.aff), NULL, r.value)
-            if v == NULL then
+            if T.equals_none(v) then
               return {}
             elseif index.misses(ix, 1, v) then
               return nil
@@ -669,7 +669,7 @@ function M.plan(cx, where, using)
             out[#out + 1] = row
           end
         end
-        -- The probe key of a row: nil when a value is NULL.
+        -- The probe key of a row: nil when a value is NULL, or an array with a NULL element.
         local keyfns, kbuf = {}, {}
         for i, k in ipairs(keys) do
           keyfns[i] = k.keyfn
@@ -678,7 +678,7 @@ function M.plan(cx, where, using)
           for i = 1, nkeys do
             local k = keys[i]
             local v = (apply(k.aff, k[side](row), NULL))
-            if v == NULL then
+            if v == NULL or type(v) == "table" and T.equals_none(v) then
               return nil
             end
             kbuf[i] = v
@@ -686,15 +686,15 @@ function M.plan(cx, where, using)
           return T.tuple_key(kbuf, nkeys, keyfns)
         end
 
-        -- Text beside a date/time value is read as its type, so the keys of two such values
-        -- differ though they may be equal: which keys hold texts (1) and date/time values (2)
+        -- Text beside a date/time value or an array is read as its type, so the keys of two such
+        -- values differ though they may be equal: which keys hold texts (1) and such values (2)
         -- of the joined table, and whether the key in kbuf meets the other kind. So do values
         -- with a time zone and without (T.meets_other; zones: which ones hold each key).
         local kinds
         local function see(set)
           for i = 1, nkeys do
             local v = kbuf[i]
-            local kind = type(v) == "string" and 1 or T.is_datetime(v) and 2
+            local kind = type(v) == "string" and 1 or T.reads_text(v) and 2
             if kind then
               set[kind][i] = true
               local zone = T.zone_kind(v)
@@ -709,7 +709,7 @@ function M.plan(cx, where, using)
           for i = 1, nkeys do
             local v = kbuf[i]
             local t = type(v)
-            if t == "string" and set[2][i] or t == "table" and set[1][i] and T.is_datetime(v) then
+            if t == "string" and set[2][i] or t == "table" and set[1][i] and T.reads_text(v) then
               return true
             elseif t == "table" and set.zones[i] and T.meets_other(v, set.zones[i]) then
               return true
@@ -724,7 +724,7 @@ function M.plan(cx, where, using)
             local same = true
             for _, k in ipairs(keys) do
               local a, b = k.l(l), k.r(r)
-              if a == NULL or b == NULL then
+              if T.equals_none(a) or T.equals_none(b) then
                 same = false
                 break
               end
@@ -838,7 +838,7 @@ function M.plan(cx, where, using)
             end
           elseif ix then
             local v = (apply(keys[1].aff, keys[1].l(l), NULL))
-            if v == NULL then
+            if T.equals_none(v) then
               found = false -- nothing equals NULL
             elseif index.misses(ix, 1, v) then
               for _, ri in ipairs(compared(l, sc.store.rows)) do

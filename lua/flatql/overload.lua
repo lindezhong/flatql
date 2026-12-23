@@ -116,6 +116,10 @@ M.key = key_of
 ---@param t string?
 ---@return string
 function M.name(t)
+  local of = M.element_type(t)
+  if of then
+    return M.name(of) .. "[]"
+  end
   return t and (DISTINCT[t] and DISTINCT[t].name or SHOWN[t] or lower(t)) or "unknown"
 end
 
@@ -137,6 +141,10 @@ local function designator(session, name, d, sc, home)
     return key_of(dom)
   elseif dom then
     return designator(session, dom.base, d, sc)
+  end
+  local of = T.array_type(name)
+  if of then
+    return (designator(session, of, d, sc, home) or of:upper()) .. " ARRAY"
   end
   if require("flatql.xtype").resolve(session.realm, name) then
     return (name:upper():gsub("%s*%b()", ""))
@@ -253,7 +261,7 @@ end
 local GIVES = {}
 for t, names in pairs({
   INTEGER = [[length char_length character_length octet_length unicode instr position
-    width_bucket ntile json_array_length json_error_position json_valid]],
+    width_bucket ntile cardinality array_max_cardinality json_array_length json_error_position json_valid]],
   BIGINT = [[count row_number rank dense_rank random changes total_changes last_insert_rowid
     nextval currval lastval setval unixepoch]],
   DECIMAL = "date_part extract",
@@ -273,7 +281,7 @@ for t, names in pairs({
   INTERVAL = "age make_interval justify_days justify_hours justify_interval",
   ["="] = [[abs ceil ceiling floor round sign trunc mod coalesce ifnull nullif greatest least
     likely unlikely likelihood min max any_value first_value last_value nth_value lead lag
-    value_of percentile_disc date_trunc]],
+    value_of percentile_disc date_trunc trim_array]],
   c = "lower upper substr substring trim ltrim rtrim btrim replace lpad rpad overlay",
 }) do
   for name in names:gmatch("%S+") do
@@ -281,8 +289,15 @@ for t, names in pairs({
   end
 end
 -- How many arguments count for "=" (the rest are places, digits, fields).
-local FIRST =
-  { round = 1, trunc = 1, likelihood = 1, nth_value = 1, nullif = 1, percentile_disc = 1 }
+local FIRST = {
+  round = 1,
+  trunc = 1,
+  likelihood = 1,
+  nth_value = 1,
+  nullif = 1,
+  percentile_disc = 1,
+  trim_array = 1,
+}
 
 local COMPARES = {
   ["="] = true,
@@ -320,18 +335,43 @@ local function of_value(v)
     return "BINARY"
   elseif T.is_datetime(v) then
     return v.k == "interval" and "INTERVAL" or v.k:upper()
+  elseif T.is_array(v) then
+    return v.t and v.t .. " ARRAY"
   end
   return BY_AFFINITY[T.typeof(v)]
 end
 
+---The type of the elements of an array whose first value that is not NULL is v.
+---@param v any
+---@return string?
+function M.value_type(v)
+  local t = of_value(v)
+  return t == "CHAR" and "TEXT" or t == "BINARY" and "BLOB" or t
+end
+
+---The type of the elements of an array type's designator (INTEGER ARRAY); nil for another's.
+---@param t string?
+---@return string?
+function M.element_type(t)
+  return t and t:match("^(.*) ARRAY$") or nil
+end
+local element_type = M.element_type
+
 -- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
-local function common(types, n)
+local common
+function common(types, n)
   local t
   for k = 1, n do
     local u = types[k]
     if u and t and u ~= t then
       if NUMBER[u] and NUMBER[t] then
         t = NUMBER[u] > NUMBER[t] and u or t
+      elseif element_type(u) and element_type(t) then
+        t = common({ element_type(t), element_type(u) }, 2)
+        if not t then
+          return nil
+        end
+        t = t .. " ARRAY"
       elseif RANK[t] and RANK[t][u == "TEXT" and "CLOB" or u] then
         t = u
       elseif not (RANK[u] and RANK[u][t == "TEXT" and "CLOB" or t]) then
@@ -381,7 +421,9 @@ local function of_binary(e, cx)
     return "VARCHAR"
   end
   local a, b = type_of(e.left, cx), type_of(e.right, cx)
-  if op == "||" then
+  if op == "||" and (element_type(a) or element_type(b)) then
+    return common({ a, b }, 2)
+  elseif op == "||" then
     local binary = RANK.BINARY
     return a and b and binary[a] and binary[b] and "VARBINARY" or "VARCHAR"
   elseif a and b and NUMBER[a] and NUMBER[b] then
@@ -490,6 +532,11 @@ function type_of(e, cx)
     return "BOOLEAN"
   elseif k == "collate" then
     return type_of(e.expr, cx)
+  elseif k == "array" then
+    local of = M.array_elements(e.list, cx)
+    return of and of .. " ARRAY"
+  elseif k == "element" then
+    return element_type(type_of(e.expr, cx))
   elseif k == "case" then
     local types, n = {}, #e.whens
     for i, w in ipairs(e.whens) do
@@ -501,6 +548,9 @@ function type_of(e, cx)
     end
     return common(types, n)
   elseif k == "call" then
+    if e.accessor and e.accessor.is_element then
+      return type_of(e.accessor.element, cx) -- (planner.lua accessor)
+    end
     return of_call(e, cx)
   elseif k == "subquery" then
     local cols = COLUMNS[e]
@@ -509,6 +559,88 @@ function type_of(e, cx)
   return nil
 end
 M.type_of = type_of
+
+---The type of the elements of ARRAY[list] (9075-2 6.38 SR 2), nil when none says it (NULLs,
+---parameter markers). A string literal is of the others' type (PostgreSQL's unknown).
+---@param list table[]
+---@param cx table
+---@return string?
+function M.array_elements(list, cx)
+  local types, n, literal = {}, 0, false
+  for _, e in ipairs(list) do
+    if e.kind == "literal" and type(e.value) == "string" then
+      literal = true
+    else
+      local t = type_of(e, cx)
+      if t then
+        n = n + 1
+        types[n] = t
+      end
+    end
+  end
+  if n == 0 then
+    return literal and "TEXT" or nil
+  end
+  local t = common(types, n)
+  if not t then
+    for k = 2, n do
+      if not common({ types[1], types[k] }, 2) then
+        E.raise(
+          "ERROR",
+          "ARRAY types %s and %s cannot be matched",
+          M.name(types[1]),
+          M.name(types[k])
+        )
+      end
+    end
+  end
+  return (t == "CHAR" or t == "VARCHAR" or t == "CLOB") and "TEXT" or t
+end
+
+-- The maximum cardinality of a column of a query.
+local function column_cardinality(m)
+  local _, max = T.array_type(m.type)
+  if m.type then
+    return max
+  elseif m.of then
+    return column_cardinality(m.of)
+  end
+  return m.ast and M.max_cardinality(m.ast, m.cx) or nil
+end
+
+---The maximum cardinality of an array expression's declared type (ARRAY_MAX_CARDINALITY), nil
+---when it names none.
+---@param e table compiled already
+---@param cx table
+---@return integer?
+function M.max_cardinality(e, cx)
+  local k = e.kind
+  if k == "array" then
+    return e.list and #e.list
+  elseif k == "cast" then
+    local dom = require("flatql.domain").of_cast(cx.session, e.type, e.home or cx.home)
+    return (select(2, T.array_type(dom and dom.base or e.type)))
+  elseif k == "binary" and e.op == "||" then
+    local a, b = M.max_cardinality(e.left, cx), M.max_cardinality(e.right, cx)
+    return a and b and a + b
+  elseif k == "call" and lower(e.name) == "trim_array" then
+    return M.max_cardinality(e.args[1], cx)
+  elseif k == "element" then
+    local x = e.expr
+    if x.kind == "array" then
+      return x.list and x.list[1] and M.max_cardinality(x.list[1], cx)
+    end
+    return nil
+  elseif k == "column" or k == "colref" or k == "routine_param" then
+    local x = require("flatql.planner").compile(e, cx)
+    local _, max = T.array_type(x.distinct and x.distinct.base or x.type)
+    return max or not x.type and x.meta and column_cardinality(x.meta) or nil
+  elseif k == "subquery" then
+    local cols = COLUMNS[e]
+    return cols and cols[1] and column_cardinality(cols[1]) or nil
+  end
+  return nil
+end
 
 -- Choosing -------------------------------------------------------------------------------
 

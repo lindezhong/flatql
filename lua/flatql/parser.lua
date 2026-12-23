@@ -111,6 +111,7 @@
 --     isolation: read_uncommitted | read_committed | repeatable_read | serializable
 -- Expressions:
 --   literal { value }            param { name, index }       column { schema?, table?,
+--   array { list }               element { expr, index } (x[i])
 --   unary { op, expr }           binary { op, left, right }    name, quoted }
 --   is { left, right, negated, distinct_from }    isnull { expr, negated }
 --   between { expr, low, high, negated }          inlist { expr, list, negated }
@@ -715,7 +716,9 @@ function M.parse(sql, file)
       end
       return { kind = "default" }
     end
-    return parse_expr()
+    local e = parse_expr()
+    e.assigned = true -- (an ARRAY[] here is of its column's type: planner.lua)
+    return e
   end
 
   local function values_list(stop)
@@ -943,9 +946,24 @@ function M.parse(sql, file)
     return node
   end
 
+  -- What a [...] token t has in its brackets, read by fn as the parser reads anything else, all
+  -- of it; nil when it is not that: then the token is SQLite's [name].
+  local function bracketed(t, fn)
+    local outer, at = toks, i
+    toks, i = lexer.tokenize(sql, file, t), 1
+    local ok, r = pcall(fn)
+    ok = ok and peek().type == "eof"
+    toks, i = outer, at
+    return ok and r or nil
+  end
+
   -- Whether [1], [0, 2 to last] or [*] is next: subscripts of the simplified accessor
-  -- (t.j.a[1]), which the lexer reads as a name in SQLite's brackets.
-  local function subscript()
+  -- (t.j.a[1]), which the lexer reads as a name in SQLite's brackets. With of, such a token:
+  -- the expression in it, or nil.
+  local function subscript(of)
+    if of then
+      return bracketed(of, parse_expr)
+    end
     local t = peek()
     if t.quoted ~= "[" then
       return false
@@ -954,9 +972,37 @@ function M.parse(sql, file)
     return rest:find("[%d*]") ~= nil and not rest:find("[^%d%s,*+-]")
   end
 
+  -- The elements of ARRAY[...].
+  local function array_elements()
+    return peek().type == "eof" and {} or expr_list("]")
+  end
+
+  -- What may have a subscript: x[1] is an element of an array, or x with the alias "1".
+  local SUBSCRIPTED = {
+    column = true,
+    call = true,
+    cast = true,
+    case = true,
+    param = true,
+    routine_param = true,
+    subquery = true,
+    array = true,
+    element = true,
+  }
+
   -- A primary expression or a prefix operator (parse.y: term, expr ::= ...).
-  local function prefix()
+  local function primary()
     local t = peek()
+    if is_word("ARRAY") and not t.quoted and peek(1).quoted == "[" then
+      -- ARRAY[x, ...] (the standard's S091, 9075-2 6.38)
+      local b = peek(1)
+      local list = bracketed(b, array_elements)
+      if list then
+        b.accessor = true -- (not flagged)
+        i = i + 2
+        return { kind = "array", list = list, line = t.line, col = t.col }
+      end
+    end
     if is_word("NEXT") and is_word("VALUE", 1) and is_kw("FOR", 2) then
       -- NEXT VALUE FOR [db.]s (the standard's T176): nextval('[db.]s').
       i = i + 3
@@ -1224,6 +1270,24 @@ function M.parse(sql, file)
       return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col, tok = t1 }
     end
     syntax(t)
+  end
+
+  -- A primary expression and its subscripts: x[1], x[i + 1][2] (the standard's S091, 9075-2
+  -- 6.24). SQLite's x [name] is x with an alias, which it stays when x is no array
+  -- (planner.lua subscripted).
+  local function prefix()
+    local e = primary()
+    while peek().quoted == "[" and SUBSCRIPTED[e.kind] do
+      local t = peek()
+      local index = bracketed(t, parse_expr)
+      if not index then
+        break
+      end
+      i = i + 1
+      e = { kind = "element", expr = e, index = index, line = t.line, col = t.col }
+      t.accessor, t.subscript = true, e
+    end
+    return e
   end
 
   -- Whether an expression is at the k-th token on, where a word before it may be an alias
@@ -1973,7 +2037,7 @@ function M.parse(sql, file)
         elseif is_name(0, true) and not is_kw("FROM") and not limit_word() then
           alias = name(true)
         elseif last.subscript then
-          -- t.c [1]: a subscript when c is JSON, else SQLite's alias (planner.lua).
+          -- t.c [1]: a subscript when c is JSON or an array, else SQLite's alias (planner.lua).
           accessor = { expr = e, text = text, node = last.subscript }
           e = later_parsers("json").without(e, last.subscript)
           alias, text = last.value, sql:sub(from.pos, toks[i - 2].stop)
@@ -2737,6 +2801,28 @@ function M.parse(sql, file)
   -- make an ordinary (numeric) type, so they are refused.
   local CONSTRUCTORS = { ARRAY = true, MULTISET = true, REF = true, ROW = true, DATALINK = true }
 
+  -- What makes a type's name an array type's (9075-2 6.1 <array type>; PostgreSQL's int[3] and
+  -- int[]), as many as there are: how each is written, "" without any. The type name itself is
+  -- before the cursor.
+  local function array_suffix()
+    local text = ""
+    while true do
+      local mark = is_word("ARRAY") and not peek().quoted and " " .. peek().value or ""
+      local b = peek(mark ~= "" and 1 or 0)
+      local bound = b.quoted == "[" and b.value:match("^%s*(%d*)%s*$")
+      if bound and not (mark ~= "" and bound == "") then
+        b.accessor = true -- (not flagged)
+        i = i + (mark ~= "" and 2 or 1)
+        text = text .. mark .. "[" .. bound .. "]"
+      elseif mark ~= "" then
+        i = i + 1
+        text = text .. mark
+      else
+        return text
+      end
+    end
+  end
+
   -- An INTERVAL's fields: YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [(p)] [TO ...]
   -- (gram.y opt_interval), as a type's name has them (" DAY TO SECOND(3)"), or "".
   local function interval_fields()
@@ -2783,11 +2869,8 @@ function M.parse(sql, file)
     return text
   end
 
-  -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m)
-  -- (parse.y typetoken).
-  -- (ends: whether the token at the cursor ends the name begun; foreign: a foreign table's
-  -- column)
-  function type_name(ends, foreign)
+  -- A type but for what makes it an array's (type_name).
+  local function base_type(ends, foreign)
     local words = {}
     while
       is_name(0, true)
@@ -2796,10 +2879,10 @@ function M.parse(sql, file)
       and not (foreign and is_word("OPTIONS") and is_op("(", 1)) -- a column's OPTIONS
     do
       local t = peek()
-      if not t.quoted and CONSTRUCTORS[t.value:upper()] then
+      if #words > 0 and (t.quoted == "[" and t.value:match("^%s*%d*%s*$") or is_word("ARRAY")) then
+        break -- int[3]: SQLite's [...] is a name (array_suffix)
+      elseif not t.quoted and CONSTRUCTORS[t.value:upper()] then
         unsupported(t, "the type " .. t.value:upper())
-      elseif #words > 0 and t.quoted == "[" and t.value:match("^%d*$") then
-        unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
       end
       words[#words + 1] = (name(true))
       if #words == 1 and is_op(".") and is_name(1, true) then -- a type's of a database
@@ -2852,6 +2935,15 @@ function M.parse(sql, file)
     return text
   end
 
+  -- A column's type: words (DOUBLE PRECISION) and an optional (n) or (n, m) (parse.y
+  -- typetoken), then what makes it an array's.
+  -- (ends: whether the token at the cursor ends the name begun; foreign: a foreign table's
+  -- column)
+  function type_name(ends, foreign)
+    local text = base_type(ends, foreign)
+    return text and text .. array_suffix()
+  end
+
   -- An indexed-column list: ( name [COLLATE c] [ASC|DESC], ... ) (parse.y sortlist).
   local function key_columns()
     expect_op("(")
@@ -2902,6 +2994,10 @@ function M.parse(sql, file)
         syntax(from)
       end
       e = sign == "-" and { kind = "unary", op = "-", expr = lit } or lit
+      e.assigned = true
+    elseif is_word("ARRAY") and not peek().quoted and peek(1).quoted == "[" then
+      e = prefix()
+      e.assigned = true
     elseif (is_word("LOCALTIME") or is_word("LOCALTIMESTAMP")) and not peek().quoted then
       -- the standard's values, as CURRENT_TIMESTAMP (PostgreSQL's)
       e = prefix()
@@ -3127,6 +3223,9 @@ function M.parse(sql, file)
     c.line, c.col = nt.line, nt.col
     local t0 = peek()
     c.type = type_name(nil, s.foreign)
+    if T.array_type(c.type) then
+      unsupported(t0, "an array type here")
+    end
     c.tytok = c.type and { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted } or nil
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
@@ -3454,6 +3553,9 @@ function M.parse(sql, file)
         s.action = "set_type"
         local t0 = peek()
         s.type = type_name()
+        if T.array_type(s.type) then
+          unsupported(t0, "an array type here")
+        end
         s.tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
         if not s.type then
           syntax()
@@ -5463,6 +5565,9 @@ function M.parse(sql, file)
           or is_kw("CAST")
           or is_kw("NOT")
       end)
+      if require("flatql.types").array_type(s.type) then
+        unsupported(t, "an array type here")
+      end
       if not s.type then
         syntax(t)
       end
@@ -5547,6 +5652,9 @@ function M.parse(sql, file)
         s.type = type_name()
         if not s.type then
           syntax(tt)
+        end
+        if require("flatql.types").array_type(s.type) then
+          unsupported(tt, "an array type here")
         end
         local null_defined, notnull
         while true do
@@ -7102,6 +7210,10 @@ function dump_expr(e)
     )
   elseif k == "collate" then
     return ("(collate %s %s)"):format(dump_expr(e.expr), e.collation)
+  elseif k == "array" then
+    return "(array" .. (#e.list > 0 and " " or "") .. dump_list(e.list) .. ")"
+  elseif k == "element" then
+    return ("(element %s %s)"):format(dump_expr(e.expr), dump_expr(e.index))
   elseif k == "call" then
     local args = e.star and "*" or dump_args(e)
     local order = ""

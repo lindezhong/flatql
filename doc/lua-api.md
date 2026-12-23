@@ -126,12 +126,13 @@ time it appears, and keeps it.
 | BLOB | a string | `flatql.blob(s)` |
 | BOOLEAN | `true` / `false` | `true` / `false` |
 | JSON | its text (a string) | a table (encoded as JSON) |
+| [array](sql.md#arrays) | a table of its elements, each as in this table, NULL as `flatql.NULL` | a table, in a `CAST` to an array type |
 | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
 
 A row's numbers do not say whether they were INTEGER or REAL:
 `flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"decimal"`,
 `"decfloat"`, `"text"`, `"blob"`, `"boolean"`, `"null"`; `"json"`, `"date"`, `"time"`,
-`"timetz"`, `"timestamp"`, `"timestamptz"`, `"interval"`), by name or number.
+`"timetz"`, `"timestamp"`, `"timestamptz"`, `"interval"`, `"array"`), by name or number.
 
 For JSON, `flatql.json_decode(text)` gives Lua tables (null as `flatql.NULL`; arrays and
 objects marked so that `[]` and `{}` stay apart); `flatql.json_array(t)` and

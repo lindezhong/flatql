@@ -1633,9 +1633,8 @@ values (as a collation does) and makes constants compared with them its values; 
 it does not provide is an ordinary type name.
 
 A type's name is free, as in SQLite, but for the standard's constructors flatql has not:
-a name with the word `ARRAY`, `MULTISET`, `REF`, `ROW` or `DATALINK`, or an array's
-brackets (`INT[3]`, `INT[]`), is `UNSUPPORTED`, where SQLite makes it an ordinary type
-name.
+a name with the word `MULTISET`, `REF`, `ROW` or `DATALINK` is `UNSUPPORTED`, where SQLite
+makes it an ordinary type name. `ARRAY` and brackets (`INT[3]`) make an [array type](#arrays).
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
@@ -1659,6 +1658,48 @@ table as SQLite does:
 
 Its rows stay in the order of their file, where SQLite keeps them in the key's order: a
 query without `ORDER BY` gives them in file order.
+
+### Arrays
+
+```sql
+SELECT ARRAY[4, 5, 6][2], CARDINALITY(ARRAY[1, NULL]), ARRAY[1, 2] || ARRAY[3];
+-- 5 | 2 | {1,2,3}
+SELECT CAST('{1,2}' AS INTEGER ARRAY), CAST(ARRAY[1.5, 2] AS INTEGER ARRAY[5]);
+-- {1,2} | {1,2}
+SELECT TRIM_ARRAY(ARRAY['a', 'b', 'c'], 1), ARRAY[ARRAY[1, 2], ARRAY[3]][1][2];
+-- {a,b} | 2
+```
+
+The standard's arrays (`S091`, `S099`, `S403`, `S404`): elements of one type, numbered from 1.
+
+- **The type** is `T ARRAY` or `T ARRAY[n]`, of `n` elements at most; PostgreSQL's `T[]` and
+  `T[n]` are the same. T may be an array type too, and such arrays need not be of one length, as
+  in the standard (PostgreSQL's are matrices).
+- **`ARRAY[x, ...]`** has elements of the type the values have in common, as `CASE` and `UNION`
+  find it: a string literal beside numbers is read as one. Without such a type it is an error
+  (`ARRAY types integer and date cannot be matched`, `42804`). `ARRAY[]` needs a `CAST` around it.
+- **`x[i]`** is the i-th element, of any expression that gives an array; NULL when the array or
+  `i` is. An `i` below 1 or beyond the last element is an error, as in the standard (`2202E`;
+  PostgreSQL gives NULL).
+- **`CARDINALITY(x)`** counts the elements, NULLs too; **`ARRAY_MAX_CARDINALITY(x)`** is the most
+  the declared type allows (134217727 without `[n]`, PostgreSQL's limit); **`TRIM_ARRAY(x, n)`**
+  leaves out the last `n` (`2202E` when there are not so many).
+- **`a || b`** joins two arrays, and is NULL when one is NULL, as in the standard (PostgreSQL takes
+  a NULL array as an empty one, and joins an element too).
+- **`=`** is true for the same elements in the same order, false when two elements or the lengths
+  differ, and else, with a NULL element, unknown, as for rows (PostgreSQL's is true).
+  `IS NOT DISTINCT FROM`, `DISTINCT`, `GROUP BY` and `UNION` take NULL elements as equal.
+- **Order**: the standard has none. As in PostgreSQL, arrays compare by the first elements that
+  differ, NULL ones last, then by length, in `<`, `ORDER BY`, `min` and `max`.
+- **`CAST`** converts each element; too many for the type are an error (`2202F`). Text is read and
+  written in PostgreSQL's form: `{1,NULL,"a b"}`, `t` and `f` for booleans, `\x` and hexadecimal
+  digits for binary strings. A JSON array can be cast to an array and back. Text beside an array
+  in a comparison is read as one.
+- `typeof()` is `'array'`. In Lua an array is a table ([Values](lua-api.md#values)).
+- SQLite's `[name]` is still a name: `SELECT x [1]` is `x` under the name `1` unless `x` is an
+  array.
+
+A column, a domain or a routine's parameter cannot be an array yet (`UNSUPPORTED`).
 
 ### Dates and times
 
@@ -3227,7 +3268,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   setting says not (SQLite: only after `PRAGMA foreign_keys = on`). `PRAGMA
   foreign_key_check`'s `rowid` is the `INTEGER PRIMARY KEY`, else the row's place.
 - **`t.c [1]`** on a JSON column is [its element](#the-simplified-accessor), not `t.c` with
-  the alias `1`; and `t.c.name`, where SQLite has no such column, its member.
+  the alias `1`; and `t.c.name`, where SQLite has no such column, its member. `x [1]` is an
+  element too when `x` is an [array](#arrays), and `ARRAY [1]` an array, not a column's alias.
 - **Table-valued functions** have no `rowid`; `json_each` and `json_tree` read no JSONB
   blob, and give `true` and `false` as booleans. `json_tree`'s root row's `path` is its
   container's (SQLite 3.54.1 gives `$` unless the root is its container's first

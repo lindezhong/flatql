@@ -50,6 +50,7 @@ local AFFINITY = {
   TIMESTAMP = "timestamp",
   TIMESTAMPTZ = "timestamptz",
   INTERVAL = "interval",
+  ARRAY = "array",
 }
 local DATETIME_AFF = {
   date = true,
@@ -81,6 +82,9 @@ local COMPARISON =
   { ["="] = true, ["!="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
 
 local function compare_affinity(a, b)
+  if a == "array" or b == "array" then
+    return "array" -- text beside one is read as its type (types.beside)
+  end
   local da, db = DATETIME_AFF[a], DATETIME_AFF[b]
   if da or db then
     -- Two date/time values compare as they are (one time line); text beside one reads as
@@ -291,7 +295,7 @@ M.ordinal = ordinal
 local compile, subquery, exists, in_select, lookup_name, grouping_term, grouping_ref
 local grouping_call, returning
 local search_cycle
-local sample_where
+local sample_where, sub_plan
 
 -- Grouping sets ------------------------------------------------------------------------
 
@@ -716,6 +720,12 @@ local function accessor(e, cx)
     E.raise("ERROR", "no such column: %s", qualified(e.args[1]))
   end
   ---@cast x table
+  if x.aff == "array" and e.accessor.element then
+    e.accessor.is_element = true
+    local r = compile(e.accessor.element, cx)
+    r.name = x.name
+    return r
+  end
   if not is_json(x) then
     E.raise("ERROR", "the column %s is not JSON: it has no members", qualified(e.args[1]))
   end
@@ -727,8 +737,9 @@ local function accessor(e, cx)
   return r
 end
 
--- A result column t.c [1] (parser.lua result_columns): a subscript when c is JSON, else the
--- alias "1", as in SQLite. And s.t.*: the columns of the table t of s, if FROM has it.
+-- A result column t.c [1] (parser.lua result_columns): a subscript when c is JSON or an array,
+-- else the alias "1", as in SQLite; x [1] of any other expression when that is an array. And
+-- s.t.*: the columns of the table t of s, if FROM has it.
 local function subscripted(c, cx)
   local all = c.star_of
   if all then
@@ -741,8 +752,27 @@ local function subscripted(c, cx)
   elseif not c.accessor then
     return c
   end
-  local ok, x = pcall(accessor_base, c.accessor.node, cx)
-  if ok and is_json(x) then
+  local node = c.accessor.node
+  local ok, x ---@type boolean, any
+  if node.kind == "element" then
+    local base = node.expr
+    if base.kind == "subquery" then
+      overload.note_columns(base, sub_plan(base, cx).last)
+    elseif
+      base.kind == "call"
+      and cx.session
+      and cx.session.dbs
+      and require("flatql.routine").find(cx.session, base.name, base.home or cx.home, base.schema)
+    then
+      compile(base, cx)
+    end
+    ok, x = pcall(overload.type_of, base, cx)
+    ok = ok and overload.element_type(x) ~= nil
+  else
+    ok, x = pcall(accessor_base, node, cx)
+    ok = ok and (is_json(x) or x ~= nil and x.aff == "array" and node.accessor.element ~= nil)
+  end
+  if ok then
     return { expr = c.accessor.expr, text = c.accessor.text }
   end
   if cx.session and cx.session.flagging then
@@ -899,6 +929,7 @@ local function comparison(op, l, r)
   local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
   local lf, rf = l.f, r.f
   local test
+  local equality = op == "=" or op == "!="
   if op == "=" then
     test = function(c)
       return c == 0
@@ -931,9 +962,154 @@ local function comparison(op, l, r)
         return NULL
       end
       a, b = apply(aff, a, b)
+      if equality and type(a) == "table" and T.unknown(a, b) then
+        return NULL -- arrays with NULL elements
+      end
       return test(compare(a, b, coll)) and 1 or 0
     end,
     const = l.const and r.const,
+  }
+  return fold(x, x.f)
+end
+
+-- Arrays ------------------------------------------------------------------------------
+
+-- x[i] (the standard's S091, 9075-2 6.24): the i-th element of an array, NULL when x or i is; an
+-- index that is none's is an error.
+local function element(e, cx)
+  local x, ix = compile(e.expr, cx), compile(e.index, cx)
+  local t = overload.type_of(e.expr, cx)
+  local of = overload.element_type(t)
+  if t and not of and x.aff ~= "array" then
+    E.raise("ERROR", "cannot subscript type %s: it is no array", overload.name(t))
+  end
+  local ti = overload.type_of(e.index, cx)
+  if ti and not (ti == "INTEGER" or ti == "BIGINT" or ti == "SMALLINT") then
+    E.raise("ERROR", "an array's subscript must be an integer, not type %s", overload.name(ti))
+  end
+  local f, g = x.f, ix.f
+  local get = require("flatql.array").element
+  local r = {
+    f = function(row)
+      local v, i = f(row), g(row)
+      if v == NULL or i == NULL then
+        return NULL
+      elseif not T.is_array(v) then
+        E.raise("ERROR", "cannot subscript type %s: it is no array", T.type_name(v))
+      end
+      local n = T.coerce(i, "INTEGER")
+      if not n then
+        E.raise("ERROR", "an array's subscript must be an integer, not type %s", T.type_name(i))
+      end
+      return get(v --[[@as table]], n --[[@as integer]])
+    end,
+    const = x.const and ix.const,
+    aff = of and AFFINITY[T.affinity(of)],
+  }
+  return fold(r, r.f)
+end
+
+-- What makes the elements of an array values of its type: a function of a value, or nil when
+-- they are so already.
+local KIND = {
+  INTEGER = "integer",
+  REAL = "real",
+  DECIMAL = "decimal",
+  DECFLOAT = "decfloat",
+  TEXT = "text",
+  BLOB = "blob",
+  BOOLEAN = "boolean",
+  JSON = "json",
+}
+local function element_cast(of)
+  local aff = T.affinity(of)
+  local kind = KIND[aff] or T.DATETIME_KINDS[aff]
+  return function(v)
+    if v == NULL or kind and T.typeof(v) == kind or aff == "ARRAY" and v.t == of then
+      return v
+    end
+    return T.cast(v, of, true)
+  end
+end
+
+-- Ordering an array (PostgreSQL's; the standard has no order of them: 9075-2 9.14 SR 3).
+local function array_order(cx, x)
+  if x.aff == "array" and cx.session and cx.session.flagging then
+    require("flatql.flagging").warn(cx.session, "the order of arrays")
+  end
+end
+
+-- ARRAY[x, ...] (9075-2 6.38): its elements of the type they have in common. ARRAY[] has the
+-- type of what it is assigned to or cast to, and none elsewhere.
+local function array(e, cx)
+  local arrays = require("flatql.array")
+  local n = #e.list
+  if n == 0 then
+    if not e.assigned then
+      E.raise("ERROR", "cannot determine type of empty array")
+    end
+    local x = const(arrays.new({}, 0))
+    x.aff = "array"
+    return x
+  end
+  local fs, allconst = {}, true
+  for i, a in ipairs(e.list) do
+    local x = compile(a, cx)
+    fs[i], allconst = x.f, allconst and x.const
+  end
+  local of = overload.array_elements(e.list, cx)
+  local convert = of and element_cast(of)
+  local r = {
+    f = function(row)
+      local items = {}
+      for i = 1, n do
+        items[i] = fs[i](row)
+      end
+      local t, to = of, convert
+      if not to then -- (parameters, NULLs: what the first value is)
+        for i = 1, n do
+          if items[i] ~= NULL then
+            t = overload.value_type(items[i])
+            to = t and element_cast(t)
+            break
+          end
+        end
+      end
+      if to then
+        for i = 1, n do
+          items[i] = to(items[i])
+        end
+      end
+      return arrays.new(items, n, t)
+    end,
+    const = allconst,
+    aff = "array",
+  }
+  return fold(r, r.f)
+end
+
+-- a || b of arrays (9075-2 6.36).
+local function array_concat(l, r, t)
+  local lf, rf = l.f, r.f
+  local arrays = require("flatql.array")
+  local of = overload.element_type(t)
+  local convert = of and element_cast(of .. " ARRAY")
+  local x = {
+    f = function(row)
+      local a, b = lf(row), rf(row)
+      if a == NULL or b == NULL then
+        return NULL
+      elseif not (T.is_array(a) and T.is_array(b)) then
+        local other = T.is_array(a) and b or a
+        E.raise("ERROR", "|| joins an array to an array, not to type %s", T.type_name(other))
+      end
+      if convert then
+        a, b = convert(a), convert(b)
+      end
+      return arrays.concat(a --[[@as table]], b --[[@as table]], of)
+    end,
+    const = l.const and r.const,
+    aff = "array",
   }
   return fold(x, x.f)
 end
@@ -996,7 +1172,7 @@ end
 -- A subquery's plan. is_row plans it to count its columns and leaves the plan for the
 -- compile that follows, which takes it (take: true): a later compile of the node, in
 -- another place (join.lua compile_bare), plans it again.
-local function sub_plan(e, cx, take)
+function sub_plan(e, cx, take)
   local plans = cx.sub_plans
   local plan = plans and plans[e]
   if plan then
@@ -1094,6 +1270,7 @@ local function vector_compare(op, ls, rs)
   end
   local lf, rf, affs, colls = {}, {}, {}, {}
   local allconst = true
+  local equality = op == "=" or op == "!="
   for i = 1, n do
     lf[i], rf[i] = ls[i].f, rs[i].f
     affs[i] = compare_affinity(ls[i].aff, rs[i].aff)
@@ -1107,6 +1284,9 @@ local function vector_compare(op, ls, rs)
       return nil, a == b
     end
     a, b = apply(affs[i], a, b)
+    if equality and type(a) == "table" and T.unknown(a, b) then
+      return nil, false
+    end
     return compare(a, b, colls[i])
   end
   local f
@@ -1784,6 +1964,16 @@ local function call(e, cx)
     end
     return compile(node, cx)
   end
+  if lname == "array_max_cardinality" and n == 1 and not e.star then
+    -- (the standard's S403, 9075-2 6.28: of the declared type, the array not computed)
+    local x = compile(e.args[1], cx)
+    local t = overload.type_of(e.args[1], cx)
+    if not overload.element_type(t) and x.aff ~= "array" then
+      E.raise("ERROR", "function %s(%s) does not exist", e.name, overload.name(t))
+    end
+    local max = overload.max_cardinality(e.args[1], cx) or require("flatql.array").MAX
+    return const(max)
+  end
   if lname == "grouping" and cx.gsets and not e.star then
     return grouping_call(e, cx)
   end
@@ -1884,6 +2074,9 @@ local function call(e, cx)
         order[i] = { x = ox, cmp = cmpfn(ox.coll), desc = desc, nulls_first = nulls_first }
       end
       cx.in_agg = false
+    end
+    if lower(e.name) == "min" or lower(e.name) == "max" then
+      array_order(cx, args[1] or {})
     end
     slots[k] = {
       d = d,
@@ -2330,7 +2523,9 @@ local function inlist(e, cx)
           null = true
         else
           local a, b = apply(aff, v, w)
-          if compare(a, b, coll) == 0 then
+          if type(a) == "table" and T.unknown(a, b) then
+            null = true
+          elseif compare(a, b, coll) == 0 then
             return neg and 0 or 1
           end
         end
@@ -2542,7 +2737,7 @@ function in_select(e, cx)
   local get = for_row(cx, rows_of(cx, plan))
   local neg = e.negated
   local yes, no = neg and 0 or 1, neg and 1 or 0
-  local last_rows, set, has_null, texts, dated, zones
+  local last_rows, set, has_null, texts, dated, zones, holes
   local lv = {}
   return {
     f = function(row)
@@ -2559,14 +2754,15 @@ function in_select(e, cx)
           return NULL
         end
         if rows ~= last_rows then
-          set, has_null, texts, dated, zones = {}, false, false, false, {}
+          set, has_null, texts, dated, zones, holes = {}, false, false, false, {}, false
           for _, r in ipairs(rows) do
             local w = (apply(affs[1], r[1], NULL))
             if w == NULL then
               has_null = true
             else
               texts = texts or type(w) == "string"
-              dated = dated or T.is_datetime(w)
+              dated = dated or T.is_datetime(w) or T.is_array(w)
+              holes = holes or T.equals_none(w)
               local zone = T.zone_kind(w)
               if zone then
                 zones[zone] = true
@@ -2576,13 +2772,16 @@ function in_select(e, cx)
           end
           last_rows = rows
         end
-        if not (dated and T.meets_other(v, zones)) then -- (nor are the same keys equal then)
+        -- (nor are the same keys equal then)
+        if not (holes or T.equals_none(v) or dated and T.meets_other(v, zones)) then
+          local textual = T.is_datetime(v) or T.is_array(v)
           if set[T.tuple_key({ v }, 1, keyfns)] then
             return yes
-          elseif not (texts and T.is_datetime(v) or dated and type(v) == "string") then
+          elseif not (texts and textual or dated and type(v) == "string") then
             return has_null and NULL or no
           end
-        end -- else text is beside a date/time value, or other zones: compared one by one
+        end -- else text is beside a date/time value or an array, other zones, or arrays with
+        -- NULL elements: compared one by one
       end
       local null = false
       for _, r in ipairs(rows) do
@@ -2593,7 +2792,9 @@ function in_select(e, cx)
             nul = true
           else
             a, b = apply(affs[i], a, b)
-            if compare(a, b, cmps[i]) ~= 0 then
+            if type(a) == "table" and T.unknown(a, b) then
+              nul = true
+            elseif compare(a, b, cmps[i]) ~= 0 then
               eq = false
               break
             end
@@ -2647,6 +2848,9 @@ local function compile_node(e, cx)
         xtype = inner.xtype,
         distinct = dom.distinct and dom or nil,
       }
+    end
+    if e.expr.kind == "array" then
+      e.expr.assigned = true
     end
     local x = compile(e.expr, cx)
     local f, name = x.f, e.type
@@ -2778,6 +2982,8 @@ local function compile_node(e, cx)
     local l, r = compile(e.left, cx), compile(e.right, cx)
     if op == "AND" or op == "OR" then
       return logical(op, l, r)
+    elseif op == "||" and (l.aff == "array" or r.aff == "array") then
+      return array_concat(l, r, overload.type_of(e, cx))
     elseif op == "||" then
       -- Two binary strings give one (the standard's; SQLite's || is always TEXT).
       local lf, rf, is_blob = l.f, r.f, T.is_blob
@@ -2790,6 +2996,10 @@ local function compile_node(e, cx)
             return NULL
           elseif is_blob(a) and is_blob(b) then
             return T.blob(a.s .. b.s)
+          elseif T.is_array(a) or T.is_array(b) then
+            local joined = array_concat(const(a), const(b), overload.type_of(e, cx))
+            local f = joined.f ---@type fun(row: any): any
+            return f(row)
           end
           return text(a) .. text(b)
         end,
@@ -2826,6 +3036,9 @@ local function compile_node(e, cx)
         const = l.const and r.const,
       }
       return fold(x, x.f)
+    end
+    if op ~= "=" and op ~= "!=" then
+      array_order(cx, l.aff == "array" and l or r)
     end
     return comparison(op, l, r)
   elseif k == "is" then
@@ -2933,6 +3146,7 @@ local function compile_node(e, cx)
       return compile(both, cx)
     end
     local x, lo, hi = compile(e.expr, cx), compile(e.low, cx), compile(e.high, cx)
+    array_order(cx, x)
     -- x >= low AND x <= high, each comparison with its own affinity and collation.
     local v = {
       f = nil,
@@ -2978,6 +3192,10 @@ local function compile_node(e, cx)
       cid = x.cid,
       name = x.name,
     }
+  elseif k == "array" then
+    return array(e, cx)
+  elseif k == "element" then
+    return element(e, cx)
   elseif k == "call" and e.accessor then
     return accessor(e, cx)
   elseif k == "call" then
@@ -4011,11 +4229,12 @@ end
 
 -- The value a term compares with, now: its affinity applied (NULL: nothing matches, but
 -- for IS).
+local EQUALS = { eq = true, ["in"] = true }
 local function term_values(t)
   local out = {}
   for _, f in ipairs(t.vals) do
     local _, v = apply(t.aff, NULL, f({}))
-    if v ~= NULL or t.op == "is" then
+    if t.op == "is" or not (v == NULL or EQUALS[t.op] and T.equals_none(v)) then
       out[#out + 1] = v
     end
   end
@@ -4491,6 +4710,7 @@ local AFF_NAME = {
   timestamp = "TIMESTAMP",
   timestamptz = "TIMESTAMPTZ",
   interval = "INTERVAL",
+  array = "ARRAY",
 }
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.
@@ -6074,6 +6294,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       t.cmp, t.x = cmpfn(x.coll), x
       by = { x = x, ast = e, coll = x.coll }
     end
+    array_order(cx, by.x)
     by.desc, by.nulls = t.desc, o.nulls
     terms[i] = t
     keys[i] = t

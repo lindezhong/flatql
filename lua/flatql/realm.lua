@@ -161,6 +161,8 @@ M.BUILTIN = {
     "unlikely",
     "upper",
     "width_bucket",
+    "cardinality",
+    "trim_array",
     "zeroblob",
   },
   aggregates = {

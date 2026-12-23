@@ -218,6 +218,11 @@ local RULES = {
     { "^parameter .- is given twice$", "42883" },
     { " has no parameter ", "42883" },
     { "^cannot cast type ", "42846" },
+    { "^cannot subscript type ", "42804" },
+    { "^cannot determine type of empty array", "42P18" },
+    { "^array element error", "2202E" },
+    { "^array data, right truncation", "2202F" },
+    { "^malformed array literal", "22P02" },
     { "^misuse of aggregate", "42803" },
     { "^misuse of nested window function ", "42P20" }, -- windowing error
     { "^no such ", "42704" },
