@@ -681,12 +681,7 @@ local M = {
   { "T173", "Extended LIKE clause in table definition", "yes" },
   { "T174", "Identity columns", "yes" },
   { "T175", "Generated columns", "yes" },
-  {
-    "T176",
-    "Sequence generator support",
-    "partial",
-    "NEXT VALUE FOR twice in a row gives two values (nextval's)",
-  },
+  { "T176", "Sequence generator support", "yes" },
   { "T177", "Sequence generator support: simple restart option", "yes" },
   { "T178", "Identity columns: simple restart option", "yes" },
   { "T180", "System-versioned tables", "no", "no system-versioned tables" },

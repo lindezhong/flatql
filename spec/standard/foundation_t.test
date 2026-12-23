@@ -1179,13 +1179,30 @@ select next value for s
 ----
 5
 
-# NEXT VALUE FOR twice in a row gives two values (nextval's), not one
+# by hand: 9075-2 4.22.2: one value for all the NEXT VALUE FORs of a row
 skipif postgresql
-xfail flatql
 query
 select next value for s, next value for s
 ----
 7,7
+
+statement ok
+create table st176 (a int, b int)
+
+skipif postgresql
+statement ok
+insert into st176 values (next value for s, next value for s), (next value for s, next value for s)
+
+skipif postgresql
+statement ok
+update st176 set a = next value for s, b = next value for s where a = 9
+
+skipif postgresql
+query rowsort
+select a, b from st176
+----
+11,11
+13,13
 
 statement ok
 create sequence sq as smallint start with 3 increment by 2 maxvalue 99 cycle

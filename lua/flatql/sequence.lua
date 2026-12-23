@@ -1,5 +1,5 @@
 -- Sequences (PostgreSQL's sequence.c): CREATE / ALTER / DROP SEQUENCE and nextval,
--- currval, setval, lastval.
+-- currval, setval, lastval; NEXT VALUE FOR (next_in_row: one value for a row).
 --
 -- A sequence's definition is a row of flatql.sequences (pg_sequence), changed by its
 -- statements in their transaction. Its value is not: as PostgreSQL's, a value nextval
@@ -433,6 +433,19 @@ end
 ---@return integer
 function M.nextval(session, text)
   return M.next_of(session, by_text(session, text))
+end
+
+---NEXT VALUE FOR name: the value it has for the row memo is of, else the next.
+---@param session table
+---@param memo table<string, integer>
+---@param text string
+---@return integer
+function M.next_in_row(session, memo, text)
+  local seq = by_text(session, text)
+  local id = tostring(seq.row[C.seqid])
+  local v = memo[id] or M.next_of(session, seq)
+  memo[id] = v
+  return v
 end
 
 ---nextval of a sequence found: { d, sc, row, schema? }.

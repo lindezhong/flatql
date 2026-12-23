@@ -47,8 +47,8 @@ end
 local instead_of -- INSERT, UPDATE, DELETE of a view (below)
 local merge_statement -- MERGE (below)
 
-local function default_of(session, def, cid, st)
-  return planner.default_value(session, def, cid, st)
+local function default_of(session, def, cid, st, mem)
+  return planner.default_value(session, def, cid, st, mem)
 end
 
 -- The value of a VALUES item DEFAULT (the standard's F221): its place takes the column's
@@ -370,6 +370,9 @@ local function writer(session, def, st, alg, upsert)
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   w.refired, w.updating, w.fk, w.skip, w.view_checks = nil, nil, nil, nil, nil
+  -- NEXT VALUE FOR's memories (planner's next_row): an INSERT's rows of VALUES, the row
+  -- being written, a SET list's.
+  w.memos, w.next_row, w.set_row = nil, {}, nil
   for _, ix in ipairs(st.idx) do
     if ix.deferrable then
       -- its keys are checked at the statement's end or at COMMIT (check_deferrable)
@@ -815,6 +818,7 @@ local function plan_upsert(session, s, def, schema, st, param)
         identity_update(def.columns[cid], a)
         clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
       end
+      clause.next_row = cx.next_row
       clause.where = c.where and planner.compile(c.where, cx)
     end
     if not c.target then
@@ -922,6 +926,9 @@ local function do_update(w, clause, old, row)
   for i = 1, n do
     new[i] = old[i]
   end
+  if clause.next_row then
+    clause.next_row.memo = {}
+  end
   for _, a in ipairs(clause.sets) do
     new[a.cid] = a.x.f(both)
   end
@@ -956,6 +963,8 @@ local function insert_values(w, vals)
   local ncols = #def.columns
   local row, given = {}, {}
   local skip = w.skip
+  local mem = w.next_row
+  mem.memo = w.memos and w.memos[vals]
   for i, cid in ipairs(w.targets) do
     if not (skip and skip[i]) and vals[i] ~= DEFAULT then
       row[cid], given[cid] = vals[i], true
@@ -963,7 +972,7 @@ local function insert_values(w, vals)
   end
   for cid = 1, ncols do
     if not given[cid] then
-      row[cid] = default_of(session, def, cid, st)
+      row[cid] = default_of(session, def, cid, st, mem)
     end
   end
   local tb = w.tb
@@ -1022,7 +1031,8 @@ local function insert_values(w, vals)
 end
 
 -- The rows of an INSERT: its VALUES or its SELECT, each as many values as targets (n
--- columns when it names none).
+-- columns when it names none); and the memories of its VALUES rows with a NEXT VALUE FOR,
+-- which their DEFAULTs share (planner's next_row).
 local function insert_sources(session, s, param, name, ntargets, ncols)
   local function count_error(got)
     if s.columns then
@@ -1034,18 +1044,23 @@ local function insert_sources(session, s, param, name, ntargets, ncols)
     return { {} }
   elseif s.rows then
     local cx = planner.context(session, nil, param)
-    local sources = {}
+    local sources, memos = {}, nil
     for r, exprs in ipairs(s.rows) do
       if #exprs ~= ntargets then
         count_error(#exprs)
       end
       local vals = {}
+      cx.next_row = { memo = {} }
       for i, e in ipairs(exprs) do
         vals[i] = e.kind == "default" and DEFAULT or planner.value(e, cx)
       end
+      if next(cx.next_row.memo) then
+        memos = memos or {}
+        memos[vals] = cx.next_row.memo
+      end
       sources[r] = vals
     end
-    return sources
+    return sources, memos
   end
   local plan = planner.select(session, s.select, param)
   if #plan.names ~= ntargets then
@@ -1241,13 +1256,13 @@ local function insert_statement(session, s, param)
   if s.default_values then
     targets = {}
   end
-  local sources = insert_sources(session, s, param, def.name, #targets, ncols)
+  local sources, memos = insert_sources(session, s, param, def.name, #targets, ncols)
   generated_targets(def, targets, s.rows and sources)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg, up)
   w.capture = s.capture
-  w.targets = targets
+  w.targets, w.memos = targets, memos
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.skip = identity_targets(def, targets, s.overriding, s.rows and sources)
   w.fk = fkey.plan(session, schema, def, "insert")
@@ -1423,6 +1438,9 @@ local function update_values(w, old)
     new[i] = old[i]
   end
   local v = w.vals and w.vals[first]
+  if w.set_row then
+    w.set_row.memo = {}
+  end
   for i, a in ipairs(sets) do
     if v then
       new[a.cid] = v[i + 1]
@@ -1527,6 +1545,7 @@ local function update_statement(session, s, param)
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
+  w.set_row = not s.from and cx.next_row or nil
   w.capture = s.capture
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.gen = def.has_generated and planner.generated(session, def) or nil
@@ -2309,14 +2328,18 @@ function merge_statement(session, s, param, explain)
         replace_triggers(session, w, trigs, def)
       end
       if a == "insert" then
-        local vals = {}
+        local vals, mem = {}, cx.next_row or {}
+        mem.memo = {}
         for i, x in ipairs(cl.vals) do
           vals[i] = x.f(row)
         end
-        w.targets = cl.targets
+        w.targets, w.memos = cl.targets, { [vals] = mem.memo }
         insert_values(w, vals)
       elseif a == "update" then
         local v = { false }
+        if cx.next_row then
+          cx.next_row.memo = {}
+        end
         for i, x in ipairs(cl.sets) do
           v[i + 1] = x.x.f(row)
         end

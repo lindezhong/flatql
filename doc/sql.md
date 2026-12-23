@@ -2064,11 +2064,16 @@ SELECT currval('order_no'), setval('order_no', 5000), nextval('order_no');
 ```
 
 PostgreSQL's (`sequence.c`), with its messages: a counter that hands out each value once.
-Read and set it with `nextval`, `currval`, `setval` and `lastval`, or the standard's
-`NEXT VALUE FOR order_no`, which is `nextval('order_no')` (each one a value, where the
-standard gives a row's several the same one)
-([Functions](functions.md#sequence-functions)); list the sequences in
+Read and set it with `nextval`, `currval`, `setval` and `lastval`
+([Functions](functions.md#sequence-functions)), or take the next value with the standard's
+`NEXT VALUE FOR order_no`; list the sequences in
 [`flatql.sequence_list`](metadata.md#computed).
+
+- **`NEXT VALUE FOR s`** takes one value for a row, however often the row has it: each
+  `nextval('s')` is another value. A row is one of a `SELECT`'s result, of a `VALUES`, or one
+  an `UPDATE`, a `MERGE` or `ON CONFLICT DO UPDATE` writes; the `DEFAULT`s of an inserted row
+  share its value with its `VALUES`. A subquery's row is another row. In a `WHERE`, `GROUP
+  BY`, `HAVING`, `ORDER BY` or `RETURNING`, where the standard has none, it is `nextval('s')`.
 
 - **Options**: `AS` is `smallint`, `integer` or `bigint` (the default), whose range is
   flatql's integers', ±(2^53 − 1), not 64 bits. `INCREMENT` is 1 by default, and not 0.

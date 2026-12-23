@@ -1176,8 +1176,9 @@ local function now(session)
 end
 
 -- changes(), total_changes(), last_insert_rowid(): the session's counts (executor.lua
--- counted, insert_values), for a function whose descriptor asks (connection).
-local function connection(session)
+-- counted, insert_values), for a function whose descriptor asks (connection). row: the
+-- memory of the row a NEXT VALUE FOR is in (next_row).
+local function connection(session, row)
   return {
     changes = function()
       return session.n_changes or 0
@@ -1195,9 +1196,35 @@ local function connection(session)
     end,
     -- nextval, currval, setval, lastval (sequence.lua)
     sequence = function(what, ...)
+      if row and row.memo then
+        return require("flatql.sequence").next_in_row(session, row.memo, ...)
+      end
       return require("flatql.sequence")[what](session, ...)
     end,
   }
+end
+
+-- The memory of a context's NEXT VALUE FORs (the standard's 4.22.2: those of one sequence
+-- give one value for a row), or nil where a row has none (a WHERE). Its memo, { [sequence] =
+-- value }, is made anew for each row by what computes the row: select_once and values_core
+-- (first_of_row), executor.lua (an INSERT's VALUES, a SET list, MERGE). Without one each is
+-- a nextval().
+local ROWLESS = { where = true, group = true, having = true, order = true, returning = true }
+local function next_row(cx)
+  if ROWLESS[cx.clause] then
+    return nil
+  end
+  cx.next_row = cx.next_row or {}
+  return cx.next_row
+end
+
+-- The function of a row's first column, which begins the row's memory of cx.
+local function first_of_row(f, cx)
+  local mem = cx.next_row
+  return mem and function(row)
+    mem.memo = {}
+    return f(row)
+  end or f
 end
 
 -- A call's result keeps the collation of its first argument with COLLATE in it
@@ -1772,7 +1799,7 @@ local function call(e, cx)
     { types = T, name = e.name, collate = cmpfn(coll), now = cx.session and now(cx.session) }
   ctx.opts = e.opts -- SQL/JSON's clauses (sqljson.lua)
   if d.connection and cx.session then
-    ctx.connection = connection(cx.session)
+    ctx.connection = connection(cx.session, e.syntax == "NEXT VALUE FOR" and next_row(cx) or nil)
   end
   -- sqlite3_get_auxdata / set_auxdata: what a function builds from an argument that is the
   -- same on every call of this statement (a pattern compiled once), kept here.
@@ -2696,10 +2723,10 @@ function compile(e, cx)
     E.raise("ERROR", "DEFAULT is not allowed in this context")
   elseif k == "column_default" then
     -- SET c = DEFAULT (executor.lua set_defaults): the column's default for each row
-    local session, def, cid, st = cx.session, e.def, e.cid, e.st
+    local session, def, cid, st, mem = cx.session, e.def, e.cid, e.st, next_row(cx)
     return {
       f = function()
-        return M.default_value(session, def, cid, st)
+        return M.default_value(session, def, cid, st, mem)
       end,
     }
   elseif k == "isnull" then
@@ -2896,7 +2923,8 @@ end
 ---@param def table
 ---@param cid integer
 ---@param st table?
-function M.default_value(session, def, cid, st)
+---@param mem table? { memo? }: the row's memory of its NEXT VALUE FORs (next_row)
+function M.default_value(session, def, cid, st, mem)
   local col = def.columns[cid]
   if col.identity then
     -- An identity column's next value (sequence.lua), for a row being written: a store
@@ -2918,6 +2946,14 @@ function M.default_value(session, def, cid, st)
     end)
     cx.default_of = col.name
     col.default_x = compile(e, cx)
+    col.default_next = cx.next_row
+  end
+  if col.default_next then
+    local memo = mem and mem.memo or {}
+    col.default_next.memo = memo
+    if mem then
+      mem.memo = memo
+    end
   end
   if st and st.owner and session.dbs then
     -- A sequence its nextval('s') names is looked for in the table's database first
@@ -5658,6 +5694,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   for i, c in ipairs(cols) do
     fs[i] = c.x.f
   end
+  fs[1] = first_of_row(fs[1], cx)
   local distinct_keyfns = {}
   for i, c in ipairs(cols) do
     distinct_keyfns[i] = c.x.coll and c.x.coll.key or false
@@ -6109,6 +6146,7 @@ local function values_core(session, s, param, outer)
       for i, e in ipairs(list) do
         rows[r][i] = compile(e, cx).f
       end
+      rows[r][1] = first_of_row(rows[r][1], cx)
     end
   end
   local names, meta, aliases = {}, {}, {}

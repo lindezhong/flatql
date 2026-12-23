@@ -478,3 +478,175 @@ query
 select nextval('sq_r'), nextval('sq_r')
 ----
 5,6
+
+# NEXT VALUE FOR one sequence: one value for a row, wherever it stands in it (T176)
+onlyif flatql
+statement ok
+create sequence nvs
+
+onlyif flatql
+query
+select next value for nvs, next value for nvs + 100, nextval('nvs'), currval('nvs')
+----
+1,101,2,2
+
+onlyif flatql
+statement ok
+create table nvt (id integer primary key, a int default (next value for nvs), b int default (next value for nvs), c int default (nextval('nvs')))
+
+onlyif flatql
+statement ok
+insert into nvt (id) values (1), (2)
+
+onlyif flatql
+query
+select * from nvt
+----
+1,3,3,4
+2,5,5,6
+
+onlyif flatql
+statement ok
+insert into nvt (id, a) values (3, next value for nvs * 10), (next value for nvs, next value for nvs)
+
+onlyif flatql
+query
+select * from nvt where id > 2
+----
+3,70,7,9
+8,8,8,10
+
+onlyif flatql
+statement ok
+insert into nvt default values
+
+onlyif flatql
+query
+select id, a = b, c > b from nvt order by id desc limit 1
+----
+9,1,1
+
+onlyif flatql
+query
+select id, next value for nvs - next value for nvs as d, next value for nvs > 0 from nvt order by id limit 2
+----
+1,0,1
+2,0,1
+
+onlyif flatql
+statement ok
+alter sequence nvs restart with 100
+
+onlyif flatql
+statement ok
+update nvt set a = next value for nvs, b = next value for nvs, c = default where id < 3
+
+onlyif flatql
+query
+select * from nvt where id < 3
+----
+1,100,100,101
+2,102,102,103
+
+onlyif flatql
+statement ok
+update nvt set a = default, b = default where id < 3
+
+onlyif flatql
+query
+select * from nvt where id < 3
+----
+1,104,104,101
+2,105,105,103
+
+onlyif flatql
+statement ok
+update nvt set a = next value for nvs, b = next value for nvs + s.x from (select 1 as x) s where id = 1
+
+onlyif flatql
+query
+select a, b from nvt where id = 1
+----
+106,107
+
+onlyif flatql
+statement ok
+insert into nvt values (1, 0, 0, 0) on conflict (id) do update set a = next value for nvs, b = next value for nvs
+
+onlyif flatql
+query
+select a, b from nvt where id = 1
+----
+107,107
+
+onlyif flatql
+statement ok
+merge into nvt using (values (1), (50), (51)) v(i) on id = i when matched then update set a = next value for nvs, b = next value for nvs when not matched then insert (id, a) values (i, next value for nvs)
+
+onlyif flatql
+query
+select id, a, b from nvt where id in (1, 50, 51)
+----
+1,108,108
+50,109,109
+51,111,111
+
+onlyif flatql
+statement ok
+values (next value for nvs, next value for nvs), (next value for nvs, next value for nvs)
+
+onlyif flatql
+query
+select next value for nvs, (select next value for nvs), next value for nvs
+----
+115,116,115
+
+# a subquery's row is another row; two sequences are apart
+onlyif flatql
+statement ok
+create sequence nvu start with 7
+
+onlyif flatql
+query
+select next value for nvu, next value for nvs, next value for main.nvu, next value for nvs from (values (1), (2)) t
+----
+7,117,7,117
+8,118,8,118
+
+onlyif flatql
+statement ok
+insert into nvt (id, a, b) select id + 1000, next value for nvs, next value for nvs from nvt where id < 3
+
+onlyif flatql
+query
+select id, a, b from nvt where id > 1000
+----
+1001,119,119
+1002,120,120
+
+onlyif flatql
+query
+select count(*) from nvt where next value for nvs > 0 and next value for nvs > 0
+----
+9
+
+onlyif flatql
+query
+select next value for nvs
+----
+141
+
+onlyif flatql
+query
+select next value for nvs as n, next value for nvs from nvt where id < 3 order by n desc
+----
+143,143
+142,142
+
+onlyif flatql
+query
+select case when id = 1 then next value for nvs end, case when id = 2 then next value for nvs end, next value for nvs from nvt where id < 4
+----
+144,NULL,144
+NULL,145,145
+NULL,NULL,146

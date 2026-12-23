@@ -25,6 +25,12 @@ SELECT currval('bib') AS last, setval('bib', 200) AS set_to, nextval('bib') AS n
 -- last | set_to | next
 -- 103  | 200    | 201
 
+-- The standard's NEXT VALUE FOR gives a row one value, however often it stands there.
+SELECT NEXT VALUE FOR bib AS a, NEXT VALUE FOR bib AS b, column1 AS name FROM (VALUES ('Eve'), ('Flo'));
+-- a   | b   | name
+-- 202 | 202 | Eve
+-- 203 | 203 | Flo
+
 -- The options, as PostgreSQL's; flatql.sequence_list shows them with the last value.
 CREATE SEQUENCE lane AS smallint MINVALUE 1 MAXVALUE 3 CYCLE;
 SELECT nextval('lane'), nextval('lane'), nextval('lane'), nextval('lane');
@@ -32,7 +38,7 @@ SELECT nextval('lane'), nextval('lane'), nextval('lane'), nextval('lane');
 -- 1               | 2               | 3               | 1
 SELECT name, data_type, min_value, max_value, cycle, last_value FROM flatql.sequence_list;
 -- name | data_type | min_value | max_value        | cycle | last_value
--- bib  | bigint    | 1         | 9007199254740991 | false | 201
+-- bib  | bigint    | 1         | 9007199254740991 | false | 203
 -- lane | smallint  | 1         | 3                | true  | 1
 
 -- OWNED BY ties a sequence to a column: dropped with its table.
