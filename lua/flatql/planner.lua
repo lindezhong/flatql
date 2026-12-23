@@ -696,8 +696,19 @@ local function accessor(e, cx)
 end
 
 -- A result column t.c [1] (parser.lua result_columns): a subscript when c is JSON, else the
--- alias "1", as in SQLite.
+-- alias "1", as in SQLite. And s.t.*: the columns of the table t of s, if FROM has it.
 local function subscripted(c, cx)
+  local all = c.star_of
+  if all then
+    for _, sc in ipairs(cx.scopes) do
+      if scope_matches(sc, all.schema, all.table) then
+        return all
+      end
+    end
+    return c
+  elseif not c.accessor then
+    return c
+  end
   local ok, x = pcall(accessor_base, c.accessor.node, cx)
   if ok and is_json(x) then
     return { expr = c.accessor.expr, text = c.accessor.text }
@@ -3391,13 +3402,13 @@ function M.returning_in(cx, cols)
   cx.clause = "returning"
   local names, fs, per_row = {}, {}, false
   for _, c in ipairs(cols) do
-    c = c.accessor and subscripted(c, cx) or c
+    c = subscripted(c, cx)
     if c.star and c.table and not cx.merge_state then
       E.raise("ERROR", 'RETURNING may not use "TABLE.*" wildcards')
     elseif c.star then
       local any = false
       for k, sc in ipairs(cx.scopes) do
-        if not c.table or scope_matches(sc, nil, c.table) then
+        if not c.table or scope_matches(sc, c.schema, c.table) then
           any = true
           for cid, col in ipairs(sc.def.columns) do
             local x = compile({ kind = "colref", src = k, cid = cid }, cx)
@@ -5346,7 +5357,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
   for _, c in ipairs(s.columns) do
-    c = c.accessor and subscripted(c, cx) or c
+    c = subscripted(c, cx)
     if c.star then
       if not scope then
         E.raise("ERROR", "no tables specified")
@@ -5354,15 +5365,19 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       local seen = false
       for k, sc in ipairs(scopes) do
         local only -- t.* of a table in parentheses: its columns of them
-        if c.table and sc.def.nested and not (sc.alias and scope_matches(sc, nil, c.table)) then
+        if
+          c.table
+          and sc.def.nested
+          and not (sc.alias and scope_matches(sc, c.schema, c.table))
+        then
           for cid, col in ipairs(sc.def.columns) do
-            if qual_matches(col, nil, c.table) then
+            if qual_matches(col, c.schema, c.table) then
               only = only or {}
               only[cid] = true
             end
           end
         end
-        if only or not c.table or scope_matches(sc, nil, c.table) then
+        if only or not c.table or scope_matches(sc, c.schema, c.table) then
           seen = true
           if session.renaming then
             session.renaming.star(c, sc) -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)

@@ -100,7 +100,32 @@ The standard's schema is flatql's database (the first part of `sales.orders`):
   holds a table, a view, a materialized view, a sequence or a domain is not dropped
   (`cannot drop schema sales because other objects depend on it`). `CASCADE` drops it as
   `DROP DATABASE` does, with PostgreSQL's notice (`drop cascades to table sales.orders`).
-- `SET SCHEMA 'name'` is `USE name`.
+- `SET SCHEMA 'name'` is `USE name`, but takes a schema that does not exist, as the standard
+  and PostgreSQL do: `CURRENT_SCHEMA` gives it, a name without a schema is then in none
+  (`no such table: orders`), and a `CREATE` fails (`schema "sales" does not exist`) until the
+  schema is made. The value is any expression: `SET SCHEMA ?`, `SET SCHEMA CURRENT_SCHEMA`.
+
+## The catalog
+
+```sql
+SELECT flatql.sales.orders.amount FROM flatql.sales.orders;
+SET CATALOG 'flatql';
+SET NAMES 'UTF8';
+```
+
+The standard puts schemas in a catalog. A handle has one, named `flatql` (`CURRENT_CATALOG`):
+
+- `flatql.` may stand before the schema and the name of a table, view, index, trigger,
+  sequence, domain, routine or constraint, before a column's (`flatql.sales.orders.amount`,
+  `flatql.sales.orders.*`), in `CREATE` and `DROP SCHEMA`, and in the text `nextval` and `SET
+  SCHEMA` take. Another catalog is an error (`cross-database references are not implemented:
+  "other"`), as PostgreSQL's.
+- With two parts `flatql` is the [system database](metadata.md): `flatql.tables` is its table.
+  So `flatql.tables.name.x` is a member of its column `name`, not the column `x` of a table
+  `name` in a database named `tables`.
+- `SET CATALOG` takes `flatql` only (`invalid catalog name: "other"`). `SET NAMES`, the
+  character set of names and strings, takes `UTF8` and `SQL_TEXT`, which are the one there is
+  (`invalid character set name: "LATIN1"`).
 
 ## Attaching another database
 

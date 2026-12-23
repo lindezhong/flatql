@@ -988,6 +988,8 @@ end
 function Dbs:holds(schema, what)
   if self:is_system(schema) then
     E.raise("ERROR", "cannot create a %s in the %s database", what, schema)
+  elseif not self:database(schema) then
+    E.raise("ERROR", 'schema "%s" does not exist', schema) -- SET SCHEMA's
   end
 end
 
@@ -1006,7 +1008,26 @@ function Dbs:use(name)
   if not d then
     E.raise("ERROR", "no such database: %s", name)
   end
-  self.current = d
+  self.current, self.unset = d, nil
+  self.gen = (self.gen or 0) + 1
+end
+
+---SET SCHEMA: as USE, but a database that does not exist is the current one all the same
+---(the standard's 19.6 checks its name only): what is not found in it does not exist.
+---@param text string a name, or one with its catalog
+function Dbs:set_schema(text)
+  local d = self:database(text)
+  if not d then
+    local parts = require("flatql.sequence").names(text)
+    local sc = parts[#parts]
+    if #parts == 2 and lower(parts[1]) ~= "flatql" then
+      E.raise("ERROR", 'cross-database references are not implemented: "%s"', parts[1])
+    elseif #parts < 1 or #parts > 2 or sc:find("^%s*$") then
+      E.raise("ERROR", 'invalid schema name: "%s"', text)
+    end
+    d = self:database(sc) or lower(sc)
+  end
+  self.current, self.unset = d, true
   self.gen = (self.gen or 0) + 1
 end
 
@@ -2507,7 +2528,7 @@ function Dbs:rescan()
   discover(self)
   mount_recorded(self)
   name_attached(self)
-  if not self:database(self.current) then
+  if not self.unset and not self:database(self.current) then
     self.current = "main"
   end
   self.gen = (self.gen or 0) + 1
@@ -2540,7 +2561,7 @@ function Dbs:invalidate()
   end
   mount_recorded(self)
   name_attached(self)
-  if not self:database(self.current) then
+  if not self.unset and not self:database(self.current) then
     self.current = "main"
   end
   self.gen = (self.gen or 0) + 1

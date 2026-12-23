@@ -242,7 +242,7 @@ Read-only, made when queried, never stored.
 | `file` | the absolute path; `''` in memory |
 | `kind` | `dir`, `file`, `memory` or `temp` |
 | `origin` | `main`; `subdir` (a subdirectory), `create` (recorded in `flatql.databases`), `attach` (`ATTACH`); `builtin` |
-| `is_current` | whether `USE` made it the current database |
+| `is_current` | whether it is the current database (`USE`, `SET SCHEMA`); none is after `SET SCHEMA` with a name no database has |
 | `isolation_level` | `read_committed`, `repeatable_read` or `serializable`, the last transaction's ([Transactions](transactions-and-concurrency.md)); NULL in memory |
 
 `flatql.table_list` (SQLite's `PRAGMA table_list`): every table, the inferred ones too

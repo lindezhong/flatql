@@ -3916,6 +3916,29 @@ function CONTROL.set_constraints(session, s)
   end
 end
 
+-- SET CATALOG, SET SCHEMA, SET NAMES (9075-2 19.5 to 19.7): one catalog, flatql, and one
+-- character set, Unicode's, named UTF8 or SQL_TEXT.
+local SESSION_NAMES = { catalog = "catalog", schema = "schema", names = "character set" }
+local function run_set_session(session, s, param)
+  local v = planner.value(s.value, planner.context(session, nil, param))
+  local text = type(v) == "string" and v:match("^%s*(.-)%s*$")
+  if not text then
+    E.raise(
+      "ERROR",
+      "invalid %s name: %s",
+      SESSION_NAMES[s.what],
+      v == NULL and "NULL" or tostring(v)
+    )
+  elseif s.what == "schema" then
+    session.dbs:set_schema(text)
+  elseif s.what == "catalog" and text:gsub('^"(.*)"$', "%1"):lower() ~= "flatql" then
+    E.raise("ERROR", 'invalid catalog name: "%s"', text)
+  elseif s.what == "names" and not ({ UTF8 = true, SQL_TEXT = true })[text:upper()] then
+    E.raise("ERROR", 'invalid character set name: "%s"', text)
+  end
+  return { changes = 0 }
+end
+
 function CONTROL.set_isolation(session, s)
   local level = s.isolation and level_of(s.isolation)
   check_size(s)
@@ -4834,6 +4857,8 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "use" then
     dbs:use(s.name)
     return { changes = 0 }
+  elseif k == "set_session" then
+    return run_set_session(session, s, param)
   elseif k == "create_database" then
     return { changes = run_create_database(session, s) }
   elseif k == "drop_database" then

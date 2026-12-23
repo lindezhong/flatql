@@ -102,8 +102,12 @@ local function sql_names(text)
       k = k + 1
     end
   end
+  if #parts == 3 and lower(parts[1]) == "flatql" then
+    table.remove(parts, 1) -- the catalog's name
+  end
   return parts
 end
+M.names = sql_names
 
 -- The schemas a name without one is looked for in: TEMP's, then the current database's
 -- (PostgreSQL's search_path has pg_temp first for relations).
@@ -189,6 +193,9 @@ local function by_text(session, text)
   if #parts == 2 then
     return need(session, parts[1], parts[2])
   elseif #parts ~= 1 then
+    if #parts == 3 then
+      E.raise("ERROR", 'cross-database references are not implemented: "%s"', parts[1])
+    end
     E.raise("ERROR", "improper relation name (too many dotted names): %s", text)
   end
   return need(session, nil, parts[1])
@@ -722,6 +729,9 @@ end
 local function owned_by(session, schema, list)
   if list == false then
     return NULL, NULL
+  end
+  if #list == 4 and lower(list[1]) == "flatql" then
+    list = { list[2], list[3], list[4] } -- the catalog's name
   end
   if #list < 2 or #list > 3 then
     E.raise("ERROR", "invalid OWNED BY option")

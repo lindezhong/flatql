@@ -51,6 +51,7 @@
 --     "relative"), count (a number; math.huge for ALL) }
 --   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
+--   { kind = "set_session", what = "catalog" | "schema" | "names", value = expr }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
 --   { kind = "set_isolation", scope = "transaction" | "session", isolation?, read_only? }
@@ -422,16 +423,37 @@ function M.parse(sql, file)
     end
   end
 
-  -- [schema.]name
-  -- [schema.]name; then the name's token and the schema's (where ALTER TABLE ... RENAME
-  -- finds them).
+  -- A name's catalog, given as text (the standard's F651): there is one, flatql.
+  local function in_catalog(cat, t)
+    if cat:lower() ~= "flatql" then
+      fail_at(t, "ERROR", 'cross-database references are not implemented: "%s"', cat)
+    end
+  end
+
+  -- [catalog.][schema.]name; then the name's token and the schema's (where ALTER TABLE ...
+  -- RENAME finds them).
   local function qualified()
     local a, _, ta = name(true)
     if accept_op(".") then
       local b, _, tb = name(true)
+      if is_op(".") and is_name(1, true) then
+        i = i + 1
+        in_catalog(a, ta)
+        local c, _, tc = name(true)
+        return b, c, tc, tb
+      end
       return a, b, tb, ta
     end
     return nil, a, ta, nil
+  end
+
+  -- [catalog.]schema, of CREATE and DROP SCHEMA.
+  local function schema_name()
+    local cat, s, _, t = qualified()
+    if cat then
+      in_catalog(cat, t)
+    end
+    return s
   end
 
   local parse_expr, parse_select, type_name, order_terms, group_by
@@ -1135,6 +1157,18 @@ function M.parse(sql, file)
             return later_parsers("json").accessor(base)
           end
           local n3, q3, t3 = name(true)
+          if
+            is_op(".")
+            and is_name(1, true)
+            and not is_op("(", 2)
+            and n1:lower() == "flatql"
+            and not (require("flatql.meta").def(n2) or require("flatql.catalog").system_def(n2))
+          then
+            -- flatql.s.t.c: the catalog's name first (a member of a column of flatql.t else)
+            i = i + 1
+            n1, t1, n2, t2 = n2, t2, n3, t3
+            n3, q3, t3 = name(true)
+          end
           local c = {
             kind = "column",
             schema = n1,
@@ -1750,6 +1784,16 @@ function M.parse(sql, file)
   -- text is its name without an alias.
   local function result_columns()
     local cols = {}
+    -- s.t.*, flatql.s.t.*: how many tokens are before the *, else nil.
+    local function schema_star()
+      for n = 4, 6, 2 do
+        if not (is_name(n - 2) and is_op(".", n - 1)) then
+          return nil
+        elseif is_op("*", n) then
+          return n
+        end
+      end
+    end
     repeat
       if accept_op("*") then
         cols[#cols + 1] = { star = true }
@@ -1757,8 +1801,16 @@ function M.parse(sql, file)
         local tname, _, tt = name()
         i = i + 2
         cols[#cols + 1] = { star = true, table = tname, ttok = tt }
+      elseif is_word("FLATQL") and is_op(".", 1) and schema_star() == 6 then
+        i = i + 2
+        local sname, _, st = name()
+        i = i + 1
+        local tname, _, tt = name()
+        i = i + 2
+        cols[#cols + 1] = { star = true, schema = sname, table = tname, ttok = tt, stok = st }
       else
         local from = peek()
+        local all = is_name() and is_op(".", 1) and schema_star()
         local e = parse_expr()
         local last = toks[i - 1]
         local text = sql:sub(from.pos, last.stop)
@@ -1774,6 +1826,12 @@ function M.parse(sql, file)
           alias, text = last.value, sql:sub(from.pos, toks[i - 2].stop)
         end
         cols[#cols + 1] = { expr = e, alias = alias, text = text, accessor = accessor }
+        if all == 4 and last.value == "*" and not alias and e.accessor and toks[i - 5] == from then
+          -- s.t.*: the columns of a table, or the members of the JSON column t (planner.lua)
+          local t = toks[i - 3]
+          cols[#cols].star_of =
+            { star = true, schema = from.value, table = t.value, ttok = t, stok = from }
+        end
       end
     until not accept_op(",")
     return cols
@@ -5852,11 +5910,8 @@ function M.parse(sql, file)
         if not accept_kw("ALL") then
           s.names = {}
           repeat
-            local n = { name = (name(true)) }
-            if accept_op(".") then
-              n.schema, n.name = n.name, (name(true))
-            end
-            s.names[#s.names + 1] = n
+            local schema, n = qualified()
+            s.names[#s.names + 1] = { schema = schema, name = n }
           until not accept_op(",")
         end
         if accept_kw("DEFERRED") then
@@ -5870,14 +5925,12 @@ function M.parse(sql, file)
       if accept_kw("TRANSACTION") then
         return transaction_modes({ kind = "set_isolation", scope = "transaction" }, true)
       end
-      if accept_word("SCHEMA") then
-        -- SET SCHEMA 'name' (the standard's, PostgreSQL's): USE name
-        local u = peek()
-        if u.type ~= "string" then
-          syntax(u)
+      for _, what in ipairs({ "CATALOG", "SCHEMA", "NAMES" }) do
+        if accept_word(what) then
+          -- SET SCHEMA 'name', SET CATALOG, SET NAMES (the standard's F761, 9075-2 19.5 to
+          -- 19.7): a value, computed when it runs
+          return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
-        i = i + 1
-        return { kind = "use", name = u.value }
       end
       if not accept_word("SESSION") then
         syntax()
@@ -5996,7 +6049,7 @@ function M.parse(sql, file)
           s.authorization = (name(true)) -- PostgreSQL's: the schema named after the user
           s.name = s.authorization
         else
-          s.name = (name(true))
+          s.name = schema_name()
           if accept_word("AUTHORIZATION") then
             s.authorization = (name(true))
           end
@@ -6045,7 +6098,7 @@ function M.parse(sql, file)
           s.if_exists = true
         end
         repeat
-          s.names[#s.names + 1] = (name(true))
+          s.names[#s.names + 1] = schema_name()
         until not accept_op(",")
         s.cascade = drop_behavior()
         return s
@@ -6306,11 +6359,15 @@ function M.parse(sql, file)
       end
       if s.objtype == "column" then
         -- [db.]table.column: a relation's name and the column's.
-        local a = name(true)
+        local a, _, ta = name(true)
         expect_op(".")
         local b = name(true)
         if accept_op(".") then
           s.schema, s.name, s.column = a, b, (name(true))
+          if accept_op(".") then
+            in_catalog(a, ta)
+            s.schema, s.name, s.column = b, s.column, (name(true))
+          end
         else
           s.name, s.column = a, b
         end
@@ -6986,7 +7043,7 @@ function M.dump(s)
     end
     for _, c in ipairs(s.columns or {}) do
       if c.star then
-        add(c.table and ("(* " .. c.table .. ")") or "(*)")
+        add(c.table and ("(* " .. q(c.schema, c.table) .. ")") or "(*)")
       else
         add("(column %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
       end
@@ -7317,6 +7374,8 @@ function M.dump(s)
       .. q(s.schema, s.name)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
+  elseif k == "set_session" then
+    lines[1] = "(set-" .. s.what .. " " .. dump_expr(s.value)
   elseif k == "load" then
     lines[1] = "(load " .. s.name
   elseif k == "create_extension" then

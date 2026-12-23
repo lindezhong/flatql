@@ -1,0 +1,397 @@
+# The catalog flatql before a name (F651)
+onlyif flatql
+statement ok
+create schema flatql.cn
+
+onlyif flatql
+statement ok
+create table flatql.cn.t (id integer primary key, a int, j json)
+
+onlyif flatql
+statement ok
+insert into flatql.cn.t values (1, 10, '{"k": 5}'), (2, 20, '{"k": 6}')
+
+onlyif flatql
+query
+select id from flatql.cn.t
+----
+1
+2
+
+onlyif flatql
+query
+select flatql.cn.t.id, flatql.cn.t.j.k from flatql.cn.t where flatql.cn.t.a = 20
+----
+2,'6'
+
+onlyif flatql
+query
+select flatql.cn.t.* from flatql.cn.t
+----
+1,10,'{"k": 5}'
+2,20,'{"k": 6}'
+
+onlyif flatql
+query
+select cn.t.* from cn.t where cn.t.id = 1
+----
+1,10,'{"k": 5}'
+
+onlyif flatql
+query
+select * from "FLATQL".CN.T x where x.id = 1
+----
+1,10,'{"k": 5}'
+
+onlyif flatql
+statement ok
+update flatql.cn.t set a = 11 where flatql.cn.t.id = 1
+
+onlyif flatql
+statement ok
+delete from flatql.cn.t where flatql.cn.t.id = 2 returning id, cn.t.a
+
+onlyif flatql
+statement ok
+create view flatql.cn.v as select flatql.cn.t.a as a from flatql.cn.t
+
+onlyif flatql
+query
+select * from flatql.cn.v
+----
+11
+
+onlyif flatql
+statement ok
+alter table flatql.cn.t rename to u
+
+onlyif flatql
+query
+select a from flatql.cn.v
+----
+11
+
+onlyif flatql
+statement ok
+alter table flatql.cn.u rename column a to b
+
+onlyif flatql
+query
+select a from flatql.cn.v
+----
+11
+
+onlyif flatql
+statement ok
+create index flatql.cn.ti on u (b)
+
+onlyif flatql
+statement ok
+comment on column flatql.cn.u.b is 'text'
+
+onlyif flatql
+statement ok
+comment on table flatql.cn.u is 'table'
+
+onlyif flatql
+statement ok
+create sequence flatql.cn.sq
+
+onlyif flatql
+query
+select next value for flatql.cn.sq, nextval('flatql.cn.sq'), nextval('cn.sq')
+----
+1,2,3
+
+onlyif flatql
+statement ok
+alter sequence flatql.cn.sq owned by flatql.cn.u.b
+
+onlyif flatql
+statement ok
+create function flatql.cn.f (x int) returns int return x + 1
+
+onlyif flatql
+statement ok
+drop function flatql.cn.f
+
+onlyif flatql
+statement ok
+create domain flatql.cn.d as int
+
+onlyif flatql
+statement ok
+drop domain flatql.cn.d
+
+onlyif flatql
+statement ok
+truncate table flatql.cn.u
+
+onlyif flatql
+statement ok
+drop index flatql.cn.ti
+
+onlyif flatql
+statement ok
+drop view flatql.cn.v
+
+onlyif flatql
+statement ok
+drop table flatql.cn.u
+
+onlyif flatql
+statement ok
+drop schema flatql.cn cascade
+
+# another catalog
+onlyif flatql
+statement error
+select * from nosuch.main.t
+----
+cross-database references are not implemented: "nosuch"
+
+onlyif flatql
+statement error
+create table nosuch.main.t (a int)
+----
+cross-database references are not implemented: "nosuch"
+
+onlyif flatql
+statement error
+create schema nosuch.s
+----
+cross-database references are not implemented: "nosuch"
+
+onlyif flatql
+statement error
+drop schema if exists nosuch.s
+----
+cross-database references are not implemented: "nosuch"
+
+onlyif flatql
+statement error
+select nosuch.main.t.* from flatql.tables
+----
+no such column: nosuch.main
+
+onlyif flatql
+statement error
+select nextval('nosuch.main.s')
+----
+cross-database references are not implemented: "nosuch"
+
+onlyif flatql
+statement error
+comment on column nosuch.main.t.a is 'x'
+----
+cross-database references are not implemented: "nosuch"
+
+# flatql.t is a table of the system database still
+onlyif flatql
+query
+select count(*) > 0 from flatql.tables
+----
+0
+
+onlyif flatql
+query
+select flatql.tables.name from flatql.tables where flatql.tables.name = 'nosuch'
+----
+
+onlyif flatql
+statement error
+select flatql.main.nosuch.a from flatql.tables
+----
+no such column: main.nosuch.a
+
+# a JSON column's members, unless FROM has the table s.t
+onlyif flatql
+statement ok
+create table cnj (j json, k json)
+
+onlyif flatql
+statement ok
+insert into cnj values ('{"m": 1, "n": {"o": 2}}', '[3]')
+
+onlyif flatql
+query
+select cnj.j.* from cnj
+----
+'[1,{"o":2}]'
+
+onlyif flatql
+query
+select cnj.j.n.* from cnj
+----
+'2'
+
+onlyif flatql
+query
+select main.cnj.*, 1 from cnj
+----
+'{"m": 1, "n": {"o": 2}}','[3]',1
+
+onlyif flatql
+statement error
+select nosuch.cnj.* from cnj
+----
+no such column: nosuch.cnj
+
+onlyif flatql
+statement error
+select main.cnj.* as x from cnj
+----
+no such column: main.cnj
+
+# SET SCHEMA, SET CATALOG, SET NAMES (F761)
+onlyif flatql
+statement ok
+set catalog 'flatql'
+
+onlyif flatql
+statement ok
+set catalog current_catalog
+
+onlyif flatql
+statement error
+set catalog 'other'
+----
+invalid catalog name: "other"
+
+onlyif flatql
+statement error
+set catalog null
+----
+invalid catalog name: NULL
+
+onlyif flatql
+statement ok
+set names 'UTF8'
+
+onlyif flatql
+statement ok
+set names 'sql_text'
+
+onlyif flatql
+statement error
+set names 'latin1'
+----
+invalid character set name: "latin1"
+
+onlyif flatql
+statement error
+set names utf8
+----
+no such column: utf8
+
+onlyif flatql
+statement ok
+set schema 'nowhere'
+
+onlyif flatql
+query
+select current_schema
+----
+'nowhere'
+
+onlyif flatql
+statement error
+select * from cnj
+----
+no such table: cnj
+
+onlyif flatql
+statement error
+create table t2 (a int)
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+statement error
+create view v2 as select 1
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+statement error
+create sequence s2
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+statement error
+create domain d2 as int
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+statement error
+create function f2 () returns int return 1
+----
+schema "nowhere" does not exist
+
+onlyif flatql
+query
+select count(*) from main.cnj
+----
+1
+
+onlyif flatql
+statement ok
+create schema nowhere
+
+onlyif flatql
+statement ok
+create table t2 (a int)
+
+onlyif flatql
+query
+select table_schema from information_schema.tables where table_name = 't2'
+----
+'nowhere'
+
+onlyif flatql
+statement ok
+set schema 'flatql.main'
+
+onlyif flatql
+query
+select current_schema, (select count(*) from cnj)
+----
+'main',1
+
+onlyif flatql
+statement error
+set schema 'other.main'
+----
+cross-database references are not implemented: "other"
+
+onlyif flatql
+statement error
+set schema ''
+----
+invalid schema name: ""
+
+onlyif flatql
+statement error
+set schema 'a.b.c'
+----
+invalid schema name: "a.b.c"
+
+onlyif flatql
+statement ok
+set schema current_schema
+
+onlyif flatql
+statement ok
+set schema '"main"'
+
+onlyif flatql
+statement error
+use nosuch
+----
+no such database: nosuch
+
+onlyif flatql
+statement ok
+drop schema nowhere cascade

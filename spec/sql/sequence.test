@@ -131,7 +131,13 @@ onlyif flatql
 statement error
 select nextval('a.b.c')
 ----
-improper relation name (too many dotted names): a.b.c
+cross-database references are not implemented: "a"
+
+onlyif flatql
+statement error
+select nextval('a.b.c.d')
+----
+improper relation name (too many dotted names): a.b.c.d
 
 # CREATE's checks (sequence.c init_params).
 onlyif flatql
