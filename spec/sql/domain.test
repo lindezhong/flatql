@@ -254,9 +254,9 @@ no such column: x
 
 onlyif flatql
 statement error
-create domain d as int check (value > (select 1))
+create domain d as int check (value > ?)
 ----
-subqueries prohibited in CHECK constraints
+parameters prohibited in CHECK constraints
 
 onlyif flatql
 statement error

@@ -302,7 +302,7 @@ F611	Indicator data types	host	indicator parameters
 F641	Row and table constructors	yes	
 F651	Catalog name qualifiers	no	no catalog names in names, no SET CATALOG (CURRENT_CATALOG is 'flatql')
 F661	Simple tables	yes	
-F671	Subqueries in CHECK constraints	partial	not in a domain's CHECK
+F671	Subqueries in CHECK constraints	yes	
 F672	Retrospective CHECK constraints	yes	
 F673	Reads SQL-data routine invocations in CHECK constraints	yes	
 F690	Collation support	partial	BINARY, NOCASE, RTRIM and extensions' collations; no UCS_BASIC or UNICODE, no CREATE COLLATION

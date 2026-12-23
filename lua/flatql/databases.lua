@@ -1001,6 +1001,19 @@ function Dbs:generation()
   return table.concat(parts, "/")
 end
 
+---The session's name of a database of a unit (the other way round from unit_of).
+---@param d table a unit
+---@param sc string its database's name there
+---@return string
+function Dbs:name_of(d, sc)
+  for _, a in ipairs(d ~= self and self.attached or {}) do
+    if a.dbs == d then
+      return a.name
+    end
+  end
+  return sc
+end
+
 ---The unit a database is in, and its name there: an attached database is its unit's main.
 ---@param schema string a database's name as Dbs:database gives it
 ---@return table dbs, string schema

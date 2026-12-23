@@ -42,3 +42,14 @@ SELECT name FROM pragma_table_info('results');
 -- name
 -- student
 -- score
+
+-- A CHECK may look in another table, which then keeps what the domain's columns hold.
+CREATE TABLE currencies (code TEXT PRIMARY KEY);
+INSERT INTO currencies VALUES ('EUR'), ('NOK');
+CREATE DOMAIN currency AS text CHECK (VALUE IN (SELECT code FROM currencies));
+CREATE TABLE prices (amount INTEGER, unit currency);
+INSERT INTO prices VALUES (10, 'EUR');
+INSERT INTO prices VALUES (10, 'XYZ');
+-- error: value for domain currency violates check constraint "currency_check"
+DELETE FROM currencies WHERE code = 'EUR';
+-- error: value for domain currency violates check constraint "currency_check"

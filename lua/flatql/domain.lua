@@ -9,6 +9,7 @@
 -- CHECK or a DEFAULT. RENAME TO changes them all; DROP is refused while a text CASTs to it.
 local E = require("flatql.error")
 local T = require("flatql.types")
+local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
 local constraint = require("flatql.constraint")
 local declare = require("flatql.declare")
@@ -279,17 +280,62 @@ local function value_def(sc, base, collation, types)
   return { schema = sc, name = "\0", columns = { col }, by_name = { value = 1 }, indexes = {} }
 end
 
--- A CHECK of VALUE compiled: fn(v) gives the constraint's name when it fails.
+-- The CHECKs of VALUE compiled ({ name, sql, expr?, schema: the session's name of the
+-- domain's database }): fn(v) gives the name of the first that fails. Whether one has a
+-- subquery: it is compiled for the catalogs as they are (Dbs:generation).
 local function compile_checks(session, def, list)
-  local fn = planner.checks(session, def, list)
-  if not fn then
-    return function()
-      return nil
+  local fns, any = {}, false
+  for i, c in ipairs(list) do
+    if select(2, planner.parse_check(c.sql)) then
+      any = true
+      local f
+      assertion.apart(session, function() -- not of the statement's WITH, NEW, parameters
+        f = planner.subquery_check(session, def, c.schema, { sql = c.sql })
+      end, session.runs)
+      fns[i] = function(row)
+        local v = f(row)
+        return v ~= NULL and T.truth(v) == false and c.name or nil
+      end
+    else
+      fns[i] = planner.checks(session, def, { c })
     end
   end
   return function(v)
-    return fn({ v }, true)
+    local row = { v }
+    for _, fn in ipairs(fns) do
+      local bad = fn(row, true)
+      if bad then
+        return bad
+      end
+    end
+  end,
+    any
+end
+
+-- A domain's CHECKs compiled, kept with it.
+local function checks_of(session, dom)
+  local fn = dom.check_fn
+  if not fn or (dom.check_gen and dom.check_gen ~= session.dbs:generation()) then
+    local dbs, schema = session.dbs, dom.schema
+    if dbs.catalog:domain(schema, dom.name) ~= dom then
+      for _, a in ipairs(dbs.attached) do
+        if a.dbs.catalog and a.dbs.catalog:domain(schema, dom.name) == dom then
+          schema = a.name
+        end
+      end
+    end
+    local list = {}
+    for i, c in ipairs(dom.checks) do
+      -- (a TEMP domain's base may be main's)
+      local at = c.schema == dom.schema and schema or c.schema
+      list[i] = { name = c.name, sql = c.sql, schema = at }
+    end
+    local sub
+    local def = value_def(dom.schema, dom.base, dom.collation)
+    fn, sub = compile_checks(session, def, list)
+    dom.check_fn, dom.check_gen = fn, sub and session.dbs:generation() or nil
   end
+  return fn
 end
 
 ---A value made one of a domain (domains.c domain_check): its NOT NULL, then its CHECKs
@@ -303,12 +349,7 @@ function M.check(session, dom, v)
     constraint.fail(about, "domain %s does not allow null values", dom.name)
   end
   if dom.checks[1] then
-    local fn = dom.check_fn
-    if not fn then
-      fn = compile_checks(session, value_def(dom.schema, dom.base, dom.collation), dom.checks)
-      dom.check_fn = fn
-    end
-    local bad = fn(v)
+    local bad = checks_of(session, dom)(v)
     if bad then
       local about = { domain = dom, name = bad }
       constraint.fail(about, 'value for domain %s violates check constraint "%s"', dom.name, bad)
@@ -422,7 +463,8 @@ local function constraint_row(session, d, sc, row, c)
   if c.kind == "c" then
     local base = d.catalog:domain(sc, dname)
     local def = value_def(sc, base and base.base or tostring(row[D.type]), base and base.collation)
-    compile_checks(session, def, { { expr = c.expr, sql = c.sql, name = name } })
+    local schema = session.dbs:name_of(d, sc)
+    compile_checks(session, def, { { expr = c.expr, sql = c.sql, name = name, schema = schema } })
   end
   return { sc, dname, name, c.kind, c.kind == "c" and c.sql or NULL, not c.not_valid }
 end
@@ -486,8 +528,9 @@ local function table_schema(session, x, c)
 end
 
 -- The tables with a column of the domain or of a domain over it, with their stores:
--- { schema, def, st, cids }; views and foreign tables have no rows of their own.
-local function stores(session, x, rows)
+-- { schema, def, st, cids }; views and foreign tables have no rows of their own. read: the
+-- stores are only read.
+local function stores(session, x, rows, read)
   local by, out = {}, {}
   for _, row in ipairs(rows) do
     for _, c in ipairs(column_users(x.d, x.sc, row)) do
@@ -497,7 +540,7 @@ local function stores(session, x, rows)
       if not t then
         local ok, sch, def, st = pcall(session.dbs.find, session.dbs, schema, c[2])
         if ok and def and not def.view and not def.foreign then
-          if st then
+          if st and not read then
             session.dbs:materialize(st)
           end
           t = { schema = sch, def = def, st = st, cids = {}, own = {} }
@@ -527,7 +570,7 @@ local function validate(session, x, c)
     local fn = compile_checks(
       session,
       value_def(x.sc, dom.base, dom.collation),
-      { { expr = c.expr, sql = c.sql, name = "c" } }
+      { { expr = c.expr, sql = c.sql, name = "c", schema = x.schema } }
     )
     test = function(v)
       return fn(v) ~= nil
@@ -548,6 +591,52 @@ local function validate(session, x, c)
       end
     end
   end
+end
+
+---The rows of every column of a domain and of domains over it pass one of its CHECKs, whose
+---subquery reads a table that was written (assertion.lua), or the statement fails.
+---@param session table
+---@param d table the domain's unit
+---@param r table the CHECK's row of flatql.domain_constraints
+---@param plans table where the CHECK compiled is kept
+function M.recheck(session, d, r, plans)
+  local sc = r[K.schema]
+  local row = d.catalog:domain_row(sc, r[K.domain])
+  if not row then
+    return
+  end
+  local schema = session.dbs:name_of(d, sc)
+  local x = { d = d, sc = sc, row = row, schema = schema }
+  local dom = d.catalog:domain(sc, tostring(r[K.domain]))
+  local c = { sql = tostring(r[K.sql]), name = tostring(r[K.name]), schema = schema }
+  local fn = plans[r] or compile_checks(session, value_def(sc, dom.base, dom.collation), { c })
+  plans[r] = fn
+  for _, t in ipairs(stores(session, x, chain(d, row), true)) do
+    for _, values in ipairs(t.st and t.st.rows or {}) do
+      for _, cid in ipairs(t.cids) do
+        if fn(values[cid]) then
+          constraint.fail(
+            { domain = dom, name = c.name },
+            'value for domain %s violates check constraint "%s"',
+            dom.name,
+            c.name
+          )
+        end
+      end
+    end
+  end
+end
+
+---A domain's CHECK with a subquery planned (alter.lua): tree its text's.
+---@param session table
+---@param d table
+---@param r table
+---@param tree table
+function M.plan_check(session, d, r, tree)
+  local dom = d.catalog:domain(r[K.schema], tostring(r[K.domain]))
+  local def = value_def(r[K.schema], dom.base, dom.collation)
+  local c = { sql = r[K.sql], expr = tree }
+  planner.subquery_check(session, def, session.dbs:name_of(d, r[K.schema]), c)
 end
 
 -- A domain's NOT NULL added (SET NOT NULL, ADD [CONSTRAINT n] NOT NULL): nothing when it

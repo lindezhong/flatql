@@ -518,13 +518,15 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   makes the names (`catalog.constraints_of`) only when the statement fails, before its
   changes are undone. A foreign key is only counted, so `session.fk_counted` keeps the keys
   whose count rose in the transaction, and `fkey.violated` finds the one with an orphan row.
-- A `CHECK` with a subquery (`assertion.lua`) is the statement's: `planner.checks` only notes
-  the row in `session.checked`, and `executor.run` calls `assertion.check` after the keys'
-  checks. `Dbs:touch` notes the stores written (`Dbs.written`). Each condition of the
+- A table's `CHECK` with a subquery (`assertion.lua`) is the statement's: `planner.checks`
+  only notes the row in `session.checked`, and `executor.run` calls `assertion.check` after
+  the keys' checks. `Dbs:touch` notes the stores written (`Dbs.written`). Each condition of the
   session's databases knows the tables it reads (`M.reads` walks its tree, its views' and
   its SQL functions'); one that reads a store written is computed over its table's rows, one
-  whose own table alone was written over the rows noted. The conditions and their plans are
-  kept for a `Dbs:generation()`.
+  whose own table alone was written over the rows noted. A domain's is computed at once
+  for a value (`domain.check`), and over the domain's columns when what it reads was
+  written (`domain.recheck`). The conditions and their plans are kept for a
+  `Dbs:generation()`.
 - `delete_rows` goes one row at a time, but a row of a table without triggers (and
   without RETURNING's subqueries) leaves only the indexes at once: it waits in `st.dead`
   (`databases.mark_dead`), its store in the statement's `session.pending`, and the first

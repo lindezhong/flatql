@@ -3204,9 +3204,8 @@ skipif postgresql
 statement ok
 insert into t values (5)
 
-# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+# by hand: 9075-2, 11.34
 skipif postgresql
-xfail flatql
 statement ok
 create domain d as integer check (value in (select id from t))
 
@@ -3220,17 +3219,15 @@ skipif postgresql
 statement ok
 insert into w values (5)
 
-# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+# by hand: 9075-2, 11.34
 skipif postgresql
-xfail flatql
 statement error
 insert into w values (7)
 ----
 23514
 
-# by hand: 9075-2, 11.34; no subqueries in a domain's CHECK
+# by hand: 9075-2, 11.34
 skipif postgresql
-xfail flatql
 statement error
 delete from t where id = 5
 ----

@@ -42,15 +42,7 @@ end
 
 -- The name the session knows a unit's database by (an attached one's).
 local function db_name(session, d, sc)
-  if d == session.dbs then
-    return sc
-  end
-  for _, a in ipairs(session.dbs:attachments()) do
-    if a.dbs == d then
-      return a.name
-    end
-  end
-  return sc
+  return session.dbs:name_of(d, sc)
 end
 
 -- The SQL texts a change to a table may break, or rename in: the views and triggers of its
@@ -138,6 +130,19 @@ local function texts_of(session, d, sc, tname, routines)
           text = row[5],
         }
       end
+    end
+    for _, row in ipairs(assertion.check_rows(u, at, "domain_constraints")) do
+      out[#out + 1] = {
+        kind = "domain",
+        name = row[2],
+        schema = at,
+        d = u,
+        of = row[2],
+        t = "domain_constraints",
+        row = row,
+        col = 5,
+        text = row[5],
+      }
     end
   end
   for _, row in ipairs(d.catalog.rows.indexes) do
@@ -435,6 +440,8 @@ local function plan_tree(session, x, def, tree, names)
     local of = x.of and assert(x.d.catalog:def(x.schema, x.of)) or def
     local schema = db_name(session, x.d, x.schema)
     planner.checks(session, of, { { expr = tree, sql = x.text, tree = true } }, schema)
+  elseif x.kind == "domain" then
+    require("flatql.domain").plan_check(session, x.d, x.row, tree)
   elseif x.kind == "generated" then
     planner.index_expr(session, def, tree, "generated")
   else
@@ -450,6 +457,7 @@ end
 local WHAT = {
   view = "view",
   check = "table",
+  domain = "domain",
   where = "index",
   expr = "index",
   generated = "table",
@@ -472,7 +480,9 @@ end
 -- row (constraint) and its label for a notice.
 local function dependent(x)
   local e = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
-  if x.kind == "check" then
+  if x.kind == "domain" then
+    e.constraint, e.d, e.matview, e.label = x.row, x.d, false, "constraint " .. x.row[3]
+  elseif x.kind == "check" then
     e.constraint, e.d, e.matview = x.row, x.d, false
     for _, c in ipairs(catalog.constraints_of(assert(x.d.catalog:def(x.schema, x.of)))) do
       if c.check and c.check.row == x.row then
@@ -755,8 +765,8 @@ local function update_catalog(session, d, changes, fn)
     return r
   end
   session.journal:push(d.catalog:update(edited))
-  session.journal:push(d.catalog:edit({ "routines" }, function(_, row)
-    return changes[row] and edited("routines", row) or nil
+  session.journal:push(d.catalog:edit({ "routines", "domain_constraints" }, function(t, row)
+    return changes[row] and edited(t, row) or nil
   end))
 end
 

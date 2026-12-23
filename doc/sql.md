@@ -2097,6 +2097,12 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   domain's constraints: `NOT NULL` (`domain tag does not allow null values`), then its
   `CHECK`s of `VALUE`, by name (`value for domain posint violates check constraint
   "posint_check"`; a `CHECK` that gives NULL passes). `CAST(x AS posint)` checks them too.
+- A `CHECK` with a subquery (the standard's; not PostgreSQL's), such as `CHECK (VALUE IN
+  (SELECT code FROM currencies))`, is computed as the others when a value is written or
+  `CAST`; a statement that writes a table the subquery reads fails when a value stored in a
+  column of the domain no longer passes. A constraint `NOT VALID` is not checked again so.
+  The rest is as for [a table's](#check-constraints): its own database's tables, `DROP`,
+  renames.
 - They are no conflicts: `INSERT OR IGNORE` and `ON CONFLICT` do not skip them (the value
   fails as it is made one of the domain's, as in PostgreSQL). Rows read from a file are
   not checked, as a table's `CHECK`s are not; `CREATE TABLE` over an existing file
@@ -2107,7 +2113,8 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   taken) or `posint_not_null`. `CREATE DOMAIN` refuses what PostgreSQL does, with its
   messages: `UNIQUE`, `PRIMARY KEY`, `REFERENCES`, `GENERATED`, `DEFERRABLE`, `NO
   INHERIT`, two `DEFAULT`s, `NOT NULL` with `NULL` (`conflicting NULL/NOT NULL
-  constraints`); a `CHECK` names only `VALUE`, without subqueries.
+  constraints`); a `CHECK` names only `VALUE`, but for the tables
+  of a subquery (below).
 - A domain is of a database, as its tables are. Its name is a type's there: not another
   domain's, a table's or a view's (PostgreSQL gives those a row type of their name), not
   one of flatql's types (`integer`, `text`, `date`...: a type is not qualified), not a type

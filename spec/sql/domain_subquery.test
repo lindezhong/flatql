@@ -1,0 +1,262 @@
+# A domain's CHECK with a subquery (the standard's F671): a value is checked as it becomes one
+# of the domain, the columns of it again when a table it reads is written.
+onlyif flatql
+statement ok
+create table p (id int, name text)
+
+onlyif flatql
+statement ok
+insert into p values (1, 'a'), (2, 'b')
+
+onlyif flatql
+statement ok
+create domain pid as int constraint known check (value in (select id from p))
+
+onlyif flatql
+statement ok
+create domain big as pid check (value > 1)
+
+onlyif flatql
+statement ok
+create table t (x pid, y big)
+
+onlyif flatql
+statement ok
+insert into t values (1, 2), (null, null)
+
+onlyif flatql
+statement error
+insert into t values (3, 2)
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement error
+insert into t values (1, 1)
+----
+value for domain big violates check constraint "big_check"
+
+onlyif flatql
+statement error
+insert or ignore into t values (3, 2)
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+query
+select cast(2 as pid)
+----
+2
+
+onlyif flatql
+statement error
+select cast(9 as pid)
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement error
+with p (id) as (values (9)) select cast(9 as pid)
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement error
+delete from p where id = 1
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement error
+delete from p where id = 2
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement ok
+update p set name = 'z'
+
+onlyif flatql
+statement ok
+update t set y = null
+
+onlyif flatql
+statement ok
+delete from p where id = 2
+
+onlyif flatql
+statement ok
+insert into p values (2, 'b')
+
+onlyif flatql
+statement ok
+create procedure two (a int) modifies sql data begin atomic insert into p values (a, 'n'); insert into t values (a, a); insert into p values (a + 1, 'n'); insert into t values (a + 1, a + 1); end
+
+onlyif flatql
+statement ok
+call two(5)
+
+onlyif flatql
+query
+select x, y from t order by x
+----
+NULL,NULL
+1,NULL
+5,5
+6,6
+
+onlyif flatql
+statement ok
+create trigger tr after insert on p begin insert into t values (new.id, null); end
+
+onlyif flatql
+statement ok
+insert into p values (7, 'x'), (8, 'x')
+
+onlyif flatql
+statement ok
+drop trigger tr
+
+# ALTER DOMAIN
+onlyif flatql
+statement error
+alter domain big add constraint few check ((select count(*) from t) < 5)
+----
+column "y" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+alter domain big add constraint few check ((select count(*) from t) < 5) not valid
+
+onlyif flatql
+statement ok
+insert into p values (9, 'q')
+
+onlyif flatql
+statement error
+insert into t values (1, null)
+----
+value for domain big violates check constraint "few"
+
+onlyif flatql
+statement error
+insert into t values (1, 2)
+----
+value for domain big violates check constraint "few"
+
+onlyif flatql
+statement ok
+delete from t where x > 5
+
+onlyif flatql
+statement ok
+alter domain big validate constraint few
+
+onlyif flatql
+statement error
+insert into t (x) values (1), (2), (5)
+----
+value for domain big violates check constraint "few"
+
+onlyif flatql
+statement ok
+alter domain big drop constraint few
+
+onlyif flatql
+statement ok
+insert into t (x) values (1), (2), (5)
+
+# Renames and drops
+onlyif flatql
+statement ok
+alter table p rename to people
+
+onlyif flatql
+statement ok
+alter table people rename column id to pk
+
+onlyif flatql
+query
+select name, sql from flatql.domain_constraints order by name
+----
+'big_check','value > 1'
+'known','value in (select pk from people)'
+
+onlyif flatql
+statement error
+insert into t values (77, 2)
+----
+value for domain pid violates check constraint "known"
+
+onlyif flatql
+statement ok
+insert into t values (1, 2)
+
+onlyif flatql
+statement error
+drop table people
+----
+cannot drop table people because other objects depend on it
+
+onlyif flatql
+statement error
+alter table people drop column pk
+----
+error in domain pid after drop column: no such column: pk
+
+onlyif flatql
+statement ok
+alter table people drop column name
+
+onlyif flatql
+statement ok
+drop table people cascade
+
+onlyif flatql
+query
+select name, sql from flatql.domain_constraints order by name
+----
+'big_check','value > 1'
+
+onlyif flatql
+statement ok
+insert into t values (77, 2)
+
+# What it may not have
+onlyif flatql
+statement error
+create domain bad as int check (value in (select nope from t))
+----
+no such column: nope
+
+onlyif flatql
+statement error
+create domain bad as int check (value in (select x from t where x = ?))
+----
+parameters prohibited in CHECK constraints
+
+onlyif flatql
+statement error
+create domain bad as int check (value in (select x from temp.t))
+----
+a CHECK constraint cannot reference objects in database temp
+
+onlyif flatql
+statement ok
+create table i1 (a int, b int)
+
+onlyif flatql
+statement ok
+create domain id1 as int constraint idc check (value in (select b from i1))
+
+onlyif flatql
+query
+select table_name, constraint_name from information_schema.constraint_table_usage where constraint_name = 'idc'
+----
+'i1','idc'
+
+onlyif flatql
+query
+select table_name, column_name from information_schema.constraint_column_usage where constraint_name = 'idc'
+----
+'i1','b'

@@ -389,7 +389,7 @@ end
 
 ---What a domain a declared type names is (domain.lua): { schema, name, base (the type
 ---that is no domain), collation?, default? (its DEFAULT's text), notnull (one of its chain
----is NOT NULL), checks ({ name, sql } of the chain: a base domain's first, each domain's
+---is NOT NULL), checks ({ name, sql, schema } of the chain: a base domain's first, each domain's
 ---by name: typcache.c load_domaintype_info) }; nil for another type. Kept with the
 ---definitions, made again when the catalog changes.
 ---@param schema string
@@ -428,7 +428,7 @@ function Catalog:domain(schema, typename)
         if c[4] == "n" then
           info.notnull, info.notnull_name = true, tostring(c[3])
         else
-          list[#list + 1] = { name = tostring(c[3]), sql = tostring(c[5]) }
+          list[#list + 1] = { name = tostring(c[3]), sql = tostring(c[5]), schema = lv[1] }
         end
       end
     end

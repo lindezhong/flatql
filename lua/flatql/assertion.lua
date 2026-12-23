@@ -1,8 +1,8 @@
--- Conditions over more than the row being written (the standard's F671): the CHECKs that hold
--- a subquery. The standard's CHECK (c) of a table t means (SELECT EVERY(c) FROM t), checked at
--- a statement's end (9075-2 11.9, 4.18.2), so one that reads another table can stop holding
--- when that table is written. A CHECK without a subquery needs its row alone and is checked as
--- the row is written (planner.checks).
+-- Conditions over more than the row being written (the standard's F671): the CHECKs, of tables
+-- and of domains, that hold a subquery. The standard's CHECK (c) of a table t means (SELECT
+-- EVERY(c) FROM t), checked at a statement's end (9075-2 11.9, 4.18.2), so one that reads
+-- another table can stop holding when that table is written. A CHECK without a subquery needs
+-- its row alone and is checked as the row is written (planner.checks).
 --
 -- Dbs:touch notes the stores a statement writes (Dbs.written, per unit), planner.checks the
 -- rows of the tables with such CHECKs (session.checked). M.check, at the statement's end, finds
@@ -17,23 +17,12 @@ local T = require("flatql.types")
 local NULL = T.NULL
 local lower = string.lower
 
--- The session's units, each with the name the session has for a database of it.
+-- The session's units.
 local function units(session)
-  local dbs = session.dbs
-  local out = { {
-    d = dbs,
-    name = function(sc)
-      return sc
-    end,
-  } }
-  for _, a in ipairs(dbs:attachments()) do
-    if a.dbs ~= dbs and a.dbs.catalog then
-      out[#out + 1] = {
-        d = a.dbs,
-        name = function()
-          return a.name
-        end,
-      }
+  local out = { session.dbs }
+  for _, a in ipairs(session.dbs.attached) do
+    if a.dbs ~= session.dbs and a.dbs.catalog then
+      out[#out + 1] = a.dbs
     end
   end
   return out
@@ -114,10 +103,12 @@ end
 ---flatql.constraints.
 ---@param d table a unit
 ---@param sc string? its database's name there (nil: any)
+---@param t string? "domain_constraints": its domains' instead (their columns 4 and 5 are the
+---same)
 ---@return table[]
-function M.check_rows(d, sc)
+function M.check_rows(d, sc, t)
   local out = {}
-  for _, row in ipairs(d.catalog.rows.constraints) do
+  for _, row in ipairs(d.catalog.rows[t or "constraints"]) do
     if row[4] == "c" and (not sc or row[1] == sc) and has_subquery(d, tostring(row[5])) then
       out[#out + 1] = row
     end
@@ -125,8 +116,8 @@ function M.check_rows(d, sc)
   return out
 end
 
--- The conditions of the session's databases, for their catalogs' generation: each { schema
--- (the session's name), table, key, d, row, plans, reads }.
+-- The conditions of the session's databases, for their catalogs' generation: each { d, row,
+-- plans, reads }, a table's with { schema (the session's name), table, key }, else domain.
 local function conditions(session)
   local gen = session.dbs:generation()
   local cache = session.conditions
@@ -135,13 +126,23 @@ local function conditions(session)
   end
   cache = { gen = gen }
   session.conditions = cache
-  for _, u in ipairs(units(session)) do
-    for _, row in ipairs(M.check_rows(u.d)) do
+  for _, d in ipairs(units(session)) do
+    for _, row in ipairs(M.check_rows(d, nil, "domain_constraints")) do
+      if row[6] ~= false then -- (NOT VALID: its rows are not said to pass it)
+        local tree, schema = planner.parse_check(tostring(row[5])), session.dbs:name_of(d, row[1])
+        if schema ~= "temp" then
+          planner.fix_schema(tree, schema)
+        end
+        local reads = M.reads(session, schema, tree)
+        cache[#cache + 1] = { d = d, domain = true, row = row, plans = {}, reads = reads }
+      end
+    end
+    for _, row in ipairs(M.check_rows(d)) do
       if row[14] ~= false then
-        local schema = u.name(row[1])
+        local schema = session.dbs:name_of(d, row[1])
         local tree = planner.parse_check(tostring(row[5]), schema)
         cache[#cache + 1] = {
-          d = u.d,
+          d = d,
           schema = schema,
           table = row[2],
           key = row[1] .. "\0" .. lower(row[2]),
@@ -155,18 +156,24 @@ local function conditions(session)
   return cache
 end
 
--- Compute fn() as a statement of its own: subqueries computed anew (planner rows_of), out of
--- the WITH, the trigger and the routine around it.
-local function apart(session, fn)
+---Run fn() as a statement of its own: subqueries computed anew (planner rows_of; run: in
+---that run), out of the WITH, the trigger and the routine around it.
+---@param session table
+---@param fn fun()
+---@param run any
+local function apart(session, fn, run)
   local runs, ctes = session.runs, session.ctes
   local trig, body = session.trigger, session.routine_body
-  session.runs, session.ctes, session.trigger, session.routine_body = {}, nil, nil, nil
+  session.runs = run or {}
+  session.ctes, session.trigger, session.routine_body = nil, nil, nil
   local ok, err = pcall(fn)
   session.runs, session.ctes, session.trigger, session.routine_body = runs, ctes, trig, body
   if not ok then
     error(err, 0)
   end
 end
+
+M.apart = apart
 
 -- The first row of a table a CHECK is false for, and the CHECK (of def.checks); only: { n,
 -- [row] = true }, the rows to look at; plans: where the CHECKs compiled are kept.
@@ -253,10 +260,15 @@ function M.check(session)
   end
   local checked = session.checked or {}
   for _, c in ipairs(conditions(session)) do
-    local own = c.d.stores[c.key]
+    local own = c.key and c.d.stores[c.key]
     local only
     local due = reads_any(c.reads, written)
-    if not due and own and written[own] then
+    if due and c.domain then
+      due = false
+      apart(session, function()
+        require("flatql.domain").recheck(session, c.d, c.row, c.plans)
+      end)
+    elseif not due and own and written[own] then
       only = checked[lower(c.table)]
       due = only ~= nil
     end

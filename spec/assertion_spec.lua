@@ -115,3 +115,32 @@ describe("a CHECK with a subquery", function()
     helpers.rmdir(copy)
   end)
 end)
+
+describe("a domain's CHECK with a subquery", function()
+  it("reads its own database, attached and opened again", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TABLE p (id INTEGER);
+      CREATE DOMAIN pid AS INTEGER CHECK (VALUE IN (SELECT id FROM p));
+      CREATE TABLE c (x pid);
+      INSERT INTO p VALUES (1), (2);
+      INSERT INTO c VALUES (1);
+    ]]))
+    db:close()
+    db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TABLE p (id INTEGER); INSERT INTO p VALUES (9)"))
+    assert(db:exec("ATTACH '" .. dir .. "' AS o; INSERT INTO o.c VALUES (2)"))
+    for _, sql in ipairs({ "INSERT INTO o.c VALUES (9)", "DELETE FROM o.p WHERE id = 1" }) do
+      local ok, e = db:exec(sql)
+      assert.is_nil(ok)
+      ---@cast e flatql.Error
+      assert.are.equal('value for domain pid violates check constraint "pid_check"', e.message)
+      assert.are.equal("23514", e.sqlstate)
+      assert.are.equal("pid", e.datatype_name)
+    end
+    assert(db:exec("DELETE FROM p; INSERT INTO o.p VALUES (3); INSERT INTO o.c VALUES (3)"))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+end)

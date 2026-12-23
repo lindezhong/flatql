@@ -2918,8 +2918,11 @@ function M.drop_dependents(session, schema, views, fks)
     local vs = v.schema == "temp" and "temp" or schema
     -- CASCADE: what depends on it fails already, so it drops alone
     if v.constraint then
-      session.journal:push(v.d.catalog:remove_rows(function(_, row)
-        return row ~= v.constraint
+      session.journal:push(v.d.catalog:edit({ "constraints", "domain_constraints" }, function(_, r)
+        if r == v.constraint then
+          return false
+        end
+        return nil
       end))
     elseif v.matview then
       M.drop_table_cascade(session, { schema = vs, name = v.name, matview = true, cascade = true })
@@ -2945,7 +2948,8 @@ local function with_dependents(session, schema, def, s, what, drop)
   local alter = require("flatql.alter")
   local mine = {}
   for _, v in ipairs(alter.views_planning(session, d, sc)) do
-    local own = v.name:lower() == def.name:lower() and v.schema == sc -- (its CHECKs go too)
+    -- (its CHECKs go too)
+    local own = v.name:lower() == def.name:lower() and v.schema == sc and v.x.kind ~= "domain"
     if not own then
       mine[#mine + 1] = v
     end

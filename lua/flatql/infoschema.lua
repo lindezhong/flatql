@@ -712,9 +712,26 @@ end
 
 local uses -- below: the tables a query reads
 
+-- The tables a condition's subqueries read (plan(session) plans it) given to fn as
+-- constraint_usage does, with c.kind "s"; r: the constraint's columns.
+local function condition_usage(cx, r, plan, fn)
+  for _, e in ipairs(uses(cx, plan)) do
+    local s = {}
+    for k, v in pairs(r) do
+      s[k] = v
+    end
+    s.table_catalog, s.table_schema, s.table_name = OWNER, e.schema, e.def.name
+    local used = {}
+    for cid in ipairs(e.columns) do
+      used[#used + 1] = e.used[cid] and cid or nil
+    end
+    fn({ kind = "s" }, s, { columns = e.columns }, used)
+  end
+end
+
 -- The tables and the columns constraints use: a key's own, a foreign key's parent's
--- (CHECKs' own tables are not in the first, as in PostgreSQL), and those a CHECK's
--- subqueries read (each with c.kind "s").
+-- (CHECKs' own tables are not in the first, as in PostgreSQL), and those the subqueries of
+-- a CHECK, a table's or a domain's, read.
 local function constraint_usage(cx, fn)
   local fkey = require("flatql.fkey")
   each_constraint(cx, function(rel, c, r)
@@ -730,21 +747,24 @@ local function constraint_usage(cx, fn)
     fn(c, r, def, cids)
     local planner = require("flatql.planner")
     if c.check and select(2, planner.parse_check(c.check.sql)) then
-      local tables = uses(cx, function(session)
+      r.column_name = nil
+      condition_usage(cx, r, function(session)
         planner.subquery_check(session, def, rel.schema, { sql = c.check.sql })
-      end)
-      for _, e in ipairs(tables) do
-        local s = {}
-        for k, v in pairs(r) do
-          s[k] = v
-        end
-        s.table_schema, s.table_name, s.column_name = e.schema, e.def.name, nil
-        local used = {}
-        for cid in ipairs(e.columns) do
-          used[#used + 1] = e.used[cid] and cid or nil
-        end
-        fn({ kind = "s" }, s, { columns = e.columns }, used)
-      end
+      end, fn)
+    end
+  end)
+  each_row(cx, "domain_constraints", function(schema, row, s)
+    local planner = require("flatql.planner")
+    if row[4] == "c" and select(2, planner.parse_check(tostring(row[5]))) then
+      local r = {
+        constraint_catalog = OWNER,
+        constraint_schema = schema,
+        constraint_name = row[3],
+      }
+      condition_usage(cx, r, function(session)
+        local tree = planner.parse_check(tostring(row[5]))
+        require("flatql.domain").plan_check(session, s.unit, row, tree)
+      end, fn)
     end
   end)
 end

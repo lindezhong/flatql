@@ -3162,8 +3162,7 @@ function M.checks(session, def, checks, schema)
   for _, c in ipairs(list) do
     local e, sub
     if c.expr then
-      local refused = def.name == "\0" and "CHECK constraints" or nil -- a domain's: not yet
-      e, sub = c.expr, check_allowed(c.expr, refused)
+      e, sub = c.expr, check_allowed(c.expr)
     else
       e, sub = M.parse_check(c.sql)
     end
