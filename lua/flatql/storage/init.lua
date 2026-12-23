@@ -84,7 +84,11 @@ function M.options(fmt, given, lenient)
       end
     elseif ty == "BOOLEAN" then
       local l = lower(tostring(v))
-      x = (l == "true" or l == "1") and true or ((l == "false" or l == "0") and false or nil)
+      if l == "true" or l == "1" then
+        x = true
+      elseif l == "false" or l == "0" then
+        x = false
+      end
     else
       x = tostring(v)
     end

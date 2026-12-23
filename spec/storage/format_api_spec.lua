@@ -141,6 +141,11 @@ describe("format interface", function()
     assert.are.equal("the csv format has no option quote (delimiter)", err.message)
     err = fails(db, "CREATE TABLE t (a) USING json WITH (x = 1)")
     assert.are.equal("the json format has no option x", err.message)
+    for _, no in ipairs({ "false", "'false'", "0" }) do
+      assert(db:exec("CREATE TABLE quiet (line TEXT) USING lines WITH (upper = " .. no .. ")"))
+      assert(db:exec("INSERT INTO quiet VALUES ('a')"))
+      assert(db:exec("DROP TABLE quiet"))
+    end
     err = fails(db, "CREATE TABLE t (line) USING lines WITH (upper = 'maybe')")
     assert.are.equal("the lines format's option upper takes BOOLEAN, not maybe", err.message)
     err = fails(db, "CREATE TABLE t (a) USING nope")
