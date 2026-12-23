@@ -3812,6 +3812,7 @@ function CONTROL.release(session, s)
   for k = #sps, i, -1 do
     sps[k] = nil
   end
+  cursor.released(session)
   med.savepoint(session, "release", s.name:lower())
   if starts then
     finish(session, true) -- the savepoint that began the transaction commits it

@@ -618,3 +618,65 @@ statement error
 fetch p
 ----
 cursor "p" does not exist
+
+# A savepoint released leaves its cursors to what is around it: a later savepoint rolled
+# back to does not end them (PostgreSQL's), but one before them does.
+onlyif flatql
+statement ok
+create table crs (a int)
+
+onlyif flatql
+statement ok
+insert into crs values (1), (2)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s0
+
+onlyif flatql
+statement ok
+savepoint s1
+
+onlyif flatql
+statement ok
+declare c cursor for select a from crs order by a
+
+onlyif flatql
+statement ok
+release s1
+
+onlyif flatql
+statement ok
+savepoint s2
+
+onlyif flatql
+statement ok
+rollback to s2
+
+onlyif flatql
+query
+fetch next from c
+----
+1
+
+onlyif flatql
+statement ok
+rollback to s0
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+drop table crs

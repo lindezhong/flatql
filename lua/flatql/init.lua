@@ -553,6 +553,8 @@ function DB:transaction(fn, opts)
       if outer then
         self.dbs:finish()
         cursor.ended(self, true)
+      else
+        cursor.released(self)
       end
       return unpack(res, 2, res.n)
     end

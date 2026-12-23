@@ -325,6 +325,15 @@ function M.ended(session, kept)
   end
 end
 
+---Savepoints were released (session.savepoints without them): the cursors declared since
+---are those of the savepoint around them.
+---@param session table
+function M.released(session)
+  for _, c in pairs(session.cursors or {}) do
+    c.savepoints = math.min(c.savepoints, #session.savepoints)
+  end
+end
+
 ---ROLLBACK TO the savepoint at index i of session.savepoints (it stays): the cursors
 ---declared after it end.
 ---@param session table
