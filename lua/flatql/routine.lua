@@ -114,6 +114,9 @@ local IN_PROCEDURE = {
   fetch = true,
   close_cursor = true,
   allocate_cursor = true,
+  savepoint = true,
+  release = true,
+  rollback_to = true,
 }
 
 -- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
@@ -163,6 +166,9 @@ local function check_body(s)
         "a procedure with OUT or INOUT parameters ends with a query (or RETURNING, or "
           .. "GET DIAGNOSTICS) of their values"
       )
+    end
+    if s.savepoint_level == "new" and s.data_access and s.data_access ~= "MODIFIES SQL DATA" then
+      E.raise("ERROR", "NEW SAVEPOINT LEVEL needs MODIFIES SQL DATA")
     end
     if s.null_call == false then
       E.raise("ERROR", "invalid attribute in procedure definition: RETURNS NULL ON NULL INPUT")
@@ -681,6 +687,9 @@ function M.run(session, s, param, exec)
   end
   session.body_cursors = { list = {}, up = cursors }
   local runs = session.runs
+  local new_level = entry.s.savepoint_level == "new"
+  local block = entry.s.atomic or entry.s.text_body ~= nil
+  local savepoints = M.savepoints.enter(session, new_level, block)
   for _, x in ipairs(entry.s.body) do
     session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
     if x.kind == "get_diagnostics" then
@@ -700,6 +709,9 @@ function M.run(session, s, param, exec)
   end
   local max = entry.s.result_sets or 0
   local sets, more = cursor.returned(session, max)
+  if savepoints then
+    M.savepoints.leave(session, savepoints)
+  end
   diagnostics.leave(session)
   session.body_cursors = cursors
   if kept then -- (a trigger's CALL: no one can read them)

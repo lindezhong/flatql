@@ -693,7 +693,7 @@ local M = {
   { "T261", "Chained transactions", "yes" },
   { "T262", "Multiple server transactions", "network", "transactions across servers" },
   { "T271", "Savepoints", "yes" },
-  { "T272", "Enhanced savepoint management", "no", "no savepoint levels" },
+  { "T272", "Enhanced savepoint management", "yes" },
   { "T281", "SELECT privilege with column granularity", "no", "no privileges" },
   { "T285", "Enhanced derived column names", "yes" },
   { "T301", "Functional dependencies", "yes" },

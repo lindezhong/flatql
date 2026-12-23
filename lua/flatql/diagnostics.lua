@@ -57,6 +57,9 @@ local COMMANDS = {
   open_cursor = { "OPEN", 53 },
   fetch = { "FETCH", 45 },
   close_cursor = { "CLOSE CURSOR", 9 },
+  savepoint = { "SAVEPOINT", 63 },
+  release = { "RELEASE SAVEPOINT", 57 },
+  rollback_to = { "ROLLBACK WORK", 62 },
   allocate_cursor = { "ALLOCATE CURSOR", 1 },
 }
 local WRITES = { insert = true, update = true, delete = true, merge = true }

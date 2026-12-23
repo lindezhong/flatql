@@ -20,8 +20,10 @@ statement ok
 insert into ot values (3, 30)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+2
 
 onlyif flatql
 statement error
@@ -44,8 +46,10 @@ statement ok
 open c
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+3
 
 onlyif flatql
 statement ok
@@ -95,8 +99,10 @@ statement ok
 open c
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+3
 
 onlyif flatql
 statement ok
@@ -108,8 +114,10 @@ statement ok
 declare d scroll cursor for select id, a from ot order by id
 
 onlyif flatql
-statement ok
+query
 fetch last from d
+----
+3,30
 
 onlyif flatql
 statement ok
@@ -120,8 +128,10 @@ statement ok
 open d
 
 onlyif flatql
-statement ok
+query
 fetch next from d
+----
+1,10
 
 onlyif flatql
 statement ok
@@ -142,8 +152,10 @@ statement ok
 declare d cursor for select 2
 
 onlyif flatql
-statement ok
+query
 fetch d
+----
+2
 
 onlyif flatql
 statement error
@@ -178,8 +190,10 @@ statement ok
 open d
 
 onlyif flatql
-statement ok
+query
 fetch d
+----
+2
 
 onlyif flatql
 statement ok
@@ -200,8 +214,10 @@ statement ok
 open d
 
 onlyif flatql
-statement ok
+query
 fetch d
+----
+2
 
 onlyif flatql
 statement ok
@@ -213,8 +229,10 @@ statement ok
 declare h cursor with hold for select a from ot order by a
 
 onlyif flatql
-statement ok
+query
 fetch h
+----
+11
 
 onlyif flatql
 statement ok
@@ -229,8 +247,10 @@ statement ok
 open h
 
 onlyif flatql
-statement ok
+query
 fetch h
+----
+12
 
 onlyif flatql
 statement ok
@@ -242,20 +262,26 @@ statement ok
 create procedure op1 (out n int, out total int) begin atomic declare c cursor for select count(*), sum(a) from ot; insert into ot values (9, 100); open c; fetch from c into n, total; close c; end
 
 onlyif flatql
-statement ok
+query
 call op1(null, null)
+----
+4,162
 
 onlyif flatql
 statement ok
 create procedure op2 (inout n int) begin atomic declare c scroll cursor for select id from ot where id > n order by id; fetch last from c into n; fetch next from c into n; end
 
 onlyif flatql
-statement ok
+query
 call op2(1)
+----
+9
 
 onlyif flatql
-statement ok
+query
 call op2(9)
+----
+9
 
 onlyif flatql
 statement ok
@@ -299,8 +325,10 @@ statement ok
 create procedure op4 (out state char(5), out r int) begin atomic declare c cursor for select 1 where false; fetch c into r; get diagnostics condition 1 state = returned_sqlstate; end
 
 onlyif flatql
-statement ok
+query
 call op4(null, null)
+----
+'02000',NULL
 
 onlyif flatql
 statement ok
@@ -353,8 +381,10 @@ statement ok
 call op3()
 
 onlyif flatql
-statement ok
+query
 fetch c
+----
+'outer'
 
 onlyif flatql
 statement error
@@ -371,8 +401,9 @@ statement ok
 call op8()
 
 onlyif flatql
-statement ok
+query
 fetch c
+----
 
 onlyif flatql
 statement ok
@@ -387,8 +418,9 @@ statement ok
 call op8()
 
 onlyif flatql
-statement ok
+query
 fetch c
+----
 
 onlyif flatql
 statement ok
@@ -432,8 +464,10 @@ statement ok
 open h
 
 onlyif flatql
-statement ok
+query
 fetch h
+----
+5
 
 onlyif flatql
 statement ok

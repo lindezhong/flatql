@@ -659,6 +659,17 @@ function M.moved(session, old, new)
   end)
 end
 
+-- The cursors, or the result sets, of the session and of the bodies running: each a table by
+-- name.
+local function everywhere(session, what)
+  local all, body = { session[what] }, session.body_cursors
+  while body do
+    all[#all + 1] = what == "cursors" and body.list or body.results
+    body = body.up
+  end
+  return ipairs(all)
+end
+
 ---The transaction ended: committed (kept) or rolled back. Its cursors end, but WITH HOLD
 ---ones on a commit.
 ---@param session table
@@ -694,12 +705,16 @@ end
 ---@param session table
 function M.released(session)
   local n = #session.savepoints
-  for _, c in pairs(session.cursors or {}) do
-    c.savepoints = math.min(c.savepoints, n)
+  for _, list in everywhere(session, "cursors") do
+    for _, c in pairs(list) do
+      c.savepoints = math.min(c.savepoints, n)
+    end
   end
-  for _, sets in pairs(session.results or {}) do
-    for _, set in ipairs(sets) do
-      set.savepoints = math.min(set.savepoints, n)
+  for _, list in everywhere(session, "results") do
+    for _, sets in pairs(list) do
+      for _, set in ipairs(sets) do
+        set.savepoints = math.min(set.savepoints, n)
+      end
     end
   end
 end
@@ -709,19 +724,19 @@ end
 ---@param session table
 ---@param i integer
 function M.rolled_back_to(session, i)
-  for key, sets in pairs(session.results or {}) do
-    if sets[1] and not sets[1].held and sets[1].savepoints >= i then
-      session.results[key] = nil
+  for _, list in everywhere(session, "results") do
+    for key, sets in pairs(list) do
+      if sets[1] and not sets[1].held and sets[1].savepoints >= i then
+        list[key] = nil
+      end
     end
   end
-  local cs = session.cursors
-  if not cs then
-    return
-  end
-  for _, c in pairs(cs) do
-    c.seen = nil
-    if c.rows and not c.held and c.savepoints >= i then
-      close(c)
+  for _, list in everywhere(session, "cursors") do
+    for _, c in pairs(list) do
+      c.seen = nil
+      if c.rows and not c.held and c.savepoints >= i then
+        close(c)
+      end
     end
   end
 end

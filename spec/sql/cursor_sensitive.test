@@ -16,49 +16,63 @@ statement ok
 declare c sensitive scroll cursor for select id, a from st where a > 0 order by a
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+1,10
 
 onlyif flatql
 statement ok
 insert into st values (5, 15), (6, 5)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+5,15
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+6,5
 
 onlyif flatql
-statement ok
+query
 fetch absolute 3 from c
+----
+5,15
 
 onlyif flatql
 statement ok
 update st set a = 45 where id = 5
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
+5,45
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 # a row that went is one the cursor is after no more: it is before the next
 onlyif flatql
-statement ok
+query
 fetch absolute 3 from c
+----
+2,20
 
 onlyif flatql
 statement ok
 delete from st where id in (2, 3)
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
 
 onlyif flatql
 statement error
@@ -67,12 +81,16 @@ delete from st where current of c
 cursor "c" is not positioned on a row
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+4,40
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+1,10
 
 onlyif flatql
 statement ok
@@ -83,36 +101,47 @@ statement ok
 delete from st
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
 
 onlyif flatql
 statement ok
 rollback to s
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+6,5
 
 onlyif flatql
-statement ok
+query
 fetch all from c
+----
+1,10
+4,40
+5,45
 
 onlyif flatql
 statement ok
 insert into st values (9, 900)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+9,900
 
 # a row the query's WHERE no longer takes
 onlyif flatql
@@ -120,24 +149,30 @@ statement ok
 update st set a = -1 where current of c
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+5,45
 
 onlyif flatql
 statement ok
 update st set a = 1 where current of c
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
+5,1
 
 onlyif flatql
 statement ok
@@ -148,12 +183,16 @@ statement ok
 insert into st values (6, 5)
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+5,1
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+6,5
 
 onlyif flatql
 statement ok
@@ -165,8 +204,10 @@ statement ok
 declare c sensitive no scroll cursor for select id from st order by id for update
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+1
 
 onlyif flatql
 statement ok
@@ -177,16 +218,20 @@ statement ok
 insert into st values (2, 2)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+4
 
 onlyif flatql
 statement ok
 delete from st where id = 4
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+5
 
 onlyif flatql
 statement error
@@ -235,8 +280,10 @@ statement ok
 insert into st values (7, 7)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+7
 
 onlyif flatql
 statement ok
@@ -247,8 +294,9 @@ statement ok
 insert into st values (8, 8)
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 onlyif flatql
 statement ok
@@ -259,8 +307,11 @@ statement ok
 open c
 
 onlyif flatql
-statement ok
+query
 fetch all from c
+----
+7
+8
 
 onlyif flatql
 statement ok

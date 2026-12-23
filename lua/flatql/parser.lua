@@ -4564,6 +4564,8 @@ function M.parse(sql, file)
           CALLED = true,
           STRICT = true,
           DYNAMIC = true,
+          NEW = true,
+          OLD = true,
           SPECIFIC = true,
           BEGIN = true,
           AS = true,
@@ -4898,6 +4900,14 @@ function M.parse(sql, file)
               expect_word("INPUT")
               once(u, "null_call")
               s.null_call = false
+            elseif (is_word("NEW") or is_word("OLD")) and is_kw("SAVEPOINT", 1) then
+              i = i + 2
+              expect_word("LEVEL")
+              once(u, "savepoint_level")
+              s.savepoint_level = u.value:lower()
+              if s.routine == "function" then
+                fail_at(u, "ERROR", "SAVEPOINT LEVEL is for procedures only")
+              end
             elseif is_word("DYNAMIC") and is_word("RESULT", 1) then
               i = i + 2
               expect_word("SETS")

@@ -150,6 +150,8 @@ local RULES = {
     { "no transaction is active$", "25P01" },
     { "in a read%-only transaction$", "25006" },
     { "^no such savepoint", "3B001" },
+    { "^a procedure cannot RELEASE the savepoint that began the transaction$", "2D000" },
+    { "^savepoints cannot be used in a procedure called by a trigger$", "2F003" },
     { "^no such database", "3D000" },
     { "^unknown database", "3D000" },
     { "^database .- already exists$", "42P04" },

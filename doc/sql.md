@@ -2364,9 +2364,10 @@ CALL close_order(7);
 - `CALL` is one statement: its arguments are computed first (a procedure's `CALL` reads
   its parameters), then the body's statements in order; one failing undoes them all.
   Calls go 1000 deep, as functions do.
-- No `RETURNS`, no `RETURN`, no `RETURNS NULL ON NULL INPUT`, no transaction statements
-  in the body (`COMMIT is not allowed in a procedure's body`). Its statements are planned
-  when they run, so a table they name need not be there before.
+- No `RETURNS`, no `RETURN`, no `RETURNS NULL ON NULL INPUT`; no `BEGIN`, `COMMIT` or
+  `ROLLBACK` in the body (`COMMIT is not allowed in a procedure's body`), but savepoints
+  ([below](#savepoints-in-procedures)). Its statements are planned when they run, so a
+  table they name need not be there before.
 - A function is not called with `CALL` (`f is not a procedure: call it in an
   expression`), nor a procedure in an expression (`p is a procedure: run it with CALL`).
   `DROP PROCEDURE` drops a procedure only, `DROP FUNCTION` a function only.
@@ -2390,6 +2391,29 @@ CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real
 CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 ```
 
+### Savepoints in procedures
+
+A procedure's body may use `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` (the standard's T272;
+PostgreSQL's procedures have none):
+
+```sql
+CREATE PROCEDURE try_order (cust integer) NEW SAVEPOINT LEVEL
+  BEGIN ATOMIC
+    INSERT INTO order_log VALUES (cust, 'asked');
+    SAVEPOINT before_it;
+    INSERT INTO orders (customer_id) VALUES (cust);
+    ROLLBACK TO SAVEPOINT before_it;
+  END;
+```
+
+- `NEW SAVEPOINT LEVEL`: the body sees none of the caller's savepoints (`no such savepoint`),
+  and its own end with it. The procedure is `MODIFIES SQL DATA`, as it is without a clause.
+- `OLD SAVEPOINT LEVEL`, the default: the caller's are seen. A body of one statement works as
+  if the caller had run it: its `SAVEPOINT` stays, its `ROLLBACK TO` undoes what was before the
+  `CALL`. `BEGIN ATOMIC` is one thing done or not: it cannot roll back to a savepoint set before
+  it, its own end with it, and it may `RELEASE` the caller's.
+- Not in a procedure a trigger calls.
+
 ### GET DIAGNOSTICS
 
 In a procedure's body, `GET DIAGNOSTICS` (the standard's F120 to F124, T511) puts what the
@@ -2407,7 +2431,8 @@ CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
 
 - **The statement's items**: `ROW_COUNT`; `COMMAND_FUNCTION` and `COMMAND_FUNCTION_CODE` (the
   standard's `INSERT` 50, `UPDATE WHERE` 82, `DELETE WHERE` 19, `UPDATE CURSOR` 81, `DELETE
-  CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7, `OPEN` 53, `FETCH` 45, `CLOSE CURSOR` 9);
+  CURSOR` 18, `MERGE` 128, `SELECT` 21, `CALL` 7, `OPEN` 53, `FETCH` 45, `CLOSE CURSOR` 9,
+  `ALLOCATE CURSOR` 1, `SAVEPOINT` 63, `RELEASE SAVEPOINT` 57, `ROLLBACK WORK` 62);
   `NUMBER`, how many conditions there are,
   and `MORE`, `Y` when there were more than are kept (100, or the transaction's [`DIAGNOSTICS
   SIZE`](transactions-and-concurrency.md#transactions)), else `N`; `TRANSACTION_ACTIVE`,

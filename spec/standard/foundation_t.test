@@ -2047,15 +2047,13 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p () language sql modifies sql data new savepoint level savepoint s
 
-# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create procedure q () language sql modifies sql data old savepoint level savepoint s
 
@@ -2074,9 +2072,8 @@ skipif postgresql
 statement ok
 insert into t values (1)
 
-# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 call p()
 
@@ -2097,20 +2094,23 @@ skipif postgresql
 statement ok
 insert into t values (1)
 
-# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 call q()
 
 # by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
 statement ok
+insert into t values (2)
+
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
+skipif postgresql
+statement ok
 rollback to savepoint s
 
-# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none; no savepoint levels
+# by hand: 9075-2, 4.36.2, 11.60, 17.5; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select count(*) from t
 ----
@@ -2127,14 +2127,42 @@ statement error
 create function f (a integer) returns integer language sql old savepoint level return a
 ----
 
-# by hand: 9075-11, 6.44; no savepoint levels
+# by hand: 9075-11, 6.44
 skipif postgresql
-xfail flatql
 query
 select lower(routine_name), new_savepoint_level from information_schema.routines order by 1
 ----
 'p','YES'
 'q','NO'
+
+# by hand: 9075-2 17.8 GR 3 b: the caller's savepoint is not of the new level
+skipif postgresql
+statement ok
+create procedure r () language sql modifies sql data new savepoint level rollback to savepoint s
+
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+savepoint s
+
+skipif postgresql
+statement error
+call r()
+----
+3B001
+
+skipif postgresql
+statement ok
+rollback
+
+# by hand: 9075-2 11.60 SR 6 l
+skipif postgresql
+statement error
+create procedure x () language sql reads sql data new savepoint level savepoint s
+----
 
 feature T281
 statement ok

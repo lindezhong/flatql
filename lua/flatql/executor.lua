@@ -3739,12 +3739,14 @@ local function finish(session, keep)
   end
 end
 
--- The savepoint of that name, the latest first, not looking past a db:transaction().
-local function savepoint(session, name)
+-- The savepoint of that name, the latest first, not looking past a db:transaction(), nor the
+-- start of a CALL with a savepoint level of its own (T272); a ROLLBACK TO (back) not past
+-- the start of a BEGIN ATOMIC (9075-2 17.8 GR 3 c).
+local function savepoint(session, name, back)
   local sps = session.savepoints
   local key = name:lower()
   for i = #sps, 1, -1 do
-    if sps[i].frame then
+    if sps[i].frame or sps[i].level or back and sps[i].atomic then
       break
     elseif sps[i].name == key then
       return i
@@ -3796,7 +3798,8 @@ function CONTROL.rollback(session, s)
 end
 
 function CONTROL.savepoint(session, s)
-  local starts = session.journal.depth == 0
+  -- (In a procedure's body the CALL's transaction runs, if it has one of its own.)
+  local starts = session.journal.depth == 0 and not session.body_cursors
   if starts then
     start(session, M.take_level(session))
   end
@@ -3809,8 +3812,18 @@ function CONTROL.release(session, s)
   local i = savepoint(session, s.name)
   local sps = session.savepoints
   local starts = sps[i].starts
+  if starts and session.body_cursors then
+    E.raise("ERROR", "a procedure cannot RELEASE the savepoint that began the transaction")
+  end
+  local kept = {} -- the starts of CALLs
   for k = #sps, i, -1 do
+    if not sps[k].name then
+      table.insert(kept, 1, sps[k])
+    end
     sps[k] = nil
+  end
+  for _, sp in ipairs(kept) do
+    sps[#sps + 1] = sp
   end
   cursor.released(session)
   med.savepoint(session, "release", s.name:lower())
@@ -3820,7 +3833,7 @@ function CONTROL.release(session, s)
 end
 
 function CONTROL.rollback_to(session, s)
-  local i = savepoint(session, s.name)
+  local i = savepoint(session, s.name, true)
   local sps = session.savepoints
   -- A wrapper is told ROLLBACK TO (below), not aborted, for what the journal undoes.
   session.fdw_rolling_to = true
@@ -3834,6 +3847,41 @@ function CONTROL.rollback_to(session, s)
   end
   cursor.rolled_back_to(session, i)
   med.savepoint(session, "rollback_to", s.name:lower())
+end
+
+-- A procedure's body begins: what its savepoints are kept apart by, or nil when it is one
+-- statement that shares its caller's (OLD SAVEPOINT LEVEL, no BEGIN ATOMIC).
+local function enter_body(session, level, atomic)
+  if level or atomic then
+    local sps = session.savepoints
+    local sp = { level = level, atomic = true }
+    sps[#sps + 1] = sp
+    return sp
+  end
+  return nil
+end
+
+-- It ends: its savepoints are destroyed.
+local function leave_body(session, sp)
+  local sps = session.savepoints
+  for k = #sps, 1, -1 do
+    local last = sps[k]
+    sps[k] = nil
+    if last == sp then
+      break
+    end
+    med.savepoint(session, "release", last.name)
+  end
+  cursor.released(session)
+end
+
+-- SAVEPOINT, RELEASE and ROLLBACK TO in a procedure's body.
+local function body_savepoint(session, s)
+  if (session.trig_depth or 0) > 0 then
+    E.raise("ERROR", "savepoints cannot be used in a procedure called by a trigger")
+  end
+  CONTROL[s.kind](session, s)
+  return { changes = 0 }
 end
 
 -- SET CONSTRAINTS ALL | names DEFERRED | IMMEDIATE (the standard's F721; PostgreSQL's
@@ -4955,6 +5003,8 @@ function dispatch(session, s, param, cache, autocommit)
     return require("flatql.routine").run(session, s, param, function(st)
       return dispatch(session, st, null, nil, autocommit)
     end)
+  elseif k == "savepoint" or k == "release" or k == "rollback_to" then -- (in a CALL)
+    return body_savepoint(session, s)
   elseif k == "create_schema" then
     return { changes = run_create_schema(session, s, param, autocommit) }
   elseif k == "drop_schema" then
@@ -5048,6 +5098,11 @@ function M.run(session, s, param, cache)
   local mark = journal:mark()
   session.fk_stmt = nil
   session.top_writer = nil
+  -- The savepoints, as a CALL that fails leaves them: a procedure may RELEASE one.
+  local savepoints = k == "call" and {} or nil
+  for i, sp in ipairs(savepoints and session.savepoints or {}) do
+    savepoints[i] = sp
+  end
   assertion.reset(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
   if ok or (E.is(res) and res.resolve == "fail") then
@@ -5106,6 +5161,9 @@ function M.run(session, s, param, cache)
   if not ok then
     constraint.name(session, res)
   end
+  if savepoints and (autocommit or not keep) then
+    session.savepoints = savepoints
+  end
   if not keep then
     journal:rollback(mark)
     if autocommit then
@@ -5134,6 +5192,8 @@ function M.run(session, s, param, cache)
   end
   return res
 end
+
+require("flatql.routine").savepoints = { enter = enter_body, leave = leave_body }
 
 -- DROP FOREIGN TABLE drops a table's triggers as DROP TABLE does (med.lua).
 med.drop_triggers = drop_triggers_of

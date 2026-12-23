@@ -1,0 +1,367 @@
+# Savepoints in procedures, and savepoint levels (the standard's T272)
+onlyif flatql
+statement ok
+create table sl (a integer)
+
+onlyif flatql
+statement ok
+create procedure own () modifies sql data new savepoint level begin atomic insert into sl values (10); savepoint s; insert into sl values (11); rollback to savepoint s; insert into sl values (12); release savepoint s; end
+
+onlyif flatql
+statement ok
+create procedure back () new savepoint level begin atomic insert into sl values (20); rollback to savepoint s; end
+
+onlyif flatql
+statement ok
+create procedure block () old savepoint level begin atomic insert into sl values (30); savepoint t; insert into sl values (31); rollback to t; rollback to savepoint s; end
+
+onlyif flatql
+statement ok
+create procedure plain () rollback to savepoint s
+
+onlyif flatql
+statement ok
+create procedure plain_new () new savepoint level rollback to savepoint s
+
+onlyif flatql
+statement ok
+create procedure mark () savepoint m
+
+onlyif flatql
+statement ok
+create procedure mark_new () new savepoint level savepoint m
+
+onlyif flatql
+statement ok
+create procedure mark_block () begin atomic savepoint m; end
+
+onlyif flatql
+statement ok
+create procedure rel () begin atomic insert into sl values (40); release savepoint s; savepoint u; insert into sl values (41); rollback to u; end
+
+onlyif flatql
+statement ok
+create procedure rel_fails () begin atomic release savepoint s; insert into sl values ('x' || cast((select a from sl limit 1) / 0 as text)); insert into nosuch values (1); end
+
+# outside a transaction
+onlyif flatql
+statement ok
+call own()
+
+onlyif flatql
+query
+select a from sl order by a
+----
+10
+12
+
+onlyif flatql
+statement error
+call back()
+----
+no such savepoint: s
+
+onlyif flatql
+statement ok
+call mark()
+
+onlyif flatql
+statement error
+rollback to m
+----
+no such savepoint: m
+
+onlyif flatql
+statement error
+call plain()
+----
+no such savepoint: s
+
+onlyif flatql
+query
+select count(*) from sl
+----
+2
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+insert into sl values (1)
+
+# a level of its own hides the caller's savepoints, and BEGIN ATOMIC those before it from ROLLBACK
+onlyif flatql
+statement ok
+call own()
+
+onlyif flatql
+statement error
+call back()
+----
+no such savepoint: s
+
+onlyif flatql
+statement error
+call block()
+----
+no such savepoint: s
+
+onlyif flatql
+query
+select a from sl order by a
+----
+1
+10
+10
+12
+12
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+query
+select a from sl order by a
+----
+10
+12
+
+onlyif flatql
+statement ok
+insert into sl values (2)
+
+onlyif flatql
+statement error
+call plain_new()
+----
+no such savepoint: s
+
+# one statement at the caller's level is as the caller's own
+onlyif flatql
+statement ok
+call plain()
+
+onlyif flatql
+query
+select a from sl order by a
+----
+10
+12
+
+onlyif flatql
+statement ok
+call mark()
+
+onlyif flatql
+statement ok
+insert into sl values (3)
+
+onlyif flatql
+statement ok
+rollback to m
+
+onlyif flatql
+query
+select a from sl order by a
+----
+10
+12
+
+onlyif flatql
+statement ok
+release m
+
+onlyif flatql
+statement ok
+call mark_new()
+
+onlyif flatql
+statement error
+rollback to m
+----
+no such savepoint: m
+
+onlyif flatql
+statement ok
+call mark_block()
+
+onlyif flatql
+statement error
+rollback to m
+----
+no such savepoint: m
+
+# RELEASE takes the caller's too; a CALL that fails leaves them
+onlyif flatql
+statement error
+call rel_fails()
+----
+division by zero
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+call rel()
+
+onlyif flatql
+statement error
+rollback to s
+----
+no such savepoint: s
+
+onlyif flatql
+query
+select a from sl order by a
+----
+10
+12
+40
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+insert into sl values (1)
+
+onlyif flatql
+statement error
+call rel()
+----
+a procedure cannot RELEASE the savepoint that began the transaction
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement ok
+release s
+
+# cursors opened after the savepoint are closed, others stay
+onlyif flatql
+statement ok
+create procedure cur (out a int, out b int) begin atomic declare c cursor for select 1; savepoint s; declare d cursor for select 2; rollback to s; fetch c into a; close c; declare d cursor for select 3; fetch d into b; end
+
+onlyif flatql
+query
+call cur(null, null)
+----
+1,3
+
+onlyif flatql
+statement ok
+create procedure cur2 () begin atomic savepoint s; declare d cursor for select 2; rollback to s; fetch d; end
+
+onlyif flatql
+statement error
+call cur2()
+----
+cursor "d" does not exist
+
+# what may not be
+onlyif flatql
+statement error
+create procedure np () reads sql data new savepoint level begin atomic insert into sl values (1); end
+----
+NEW SAVEPOINT LEVEL needs MODIFIES SQL DATA
+
+onlyif flatql
+statement error
+create function nf () returns integer new savepoint level return 1
+----
+SAVEPOINT LEVEL is for procedures only
+
+onlyif flatql
+statement error
+create procedure nc () begin atomic commit; end
+----
+COMMIT is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure nn () old savepoint level new savepoint level savepoint s
+----
+conflicting or redundant options
+
+onlyif flatql
+statement ok
+create table fired (a integer)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on fired for each row call mark()
+
+onlyif flatql
+statement error
+insert into fired values (1)
+----
+savepoints cannot be used in a procedure called by a trigger
+
+onlyif flatql
+statement ok
+create table fires (a integer)
+
+onlyif flatql
+statement ok
+create trigger tr2 after insert on fires for each row insert into sl values (new.a)
+
+onlyif flatql
+statement ok
+create procedure after_one (out n integer) begin atomic insert into fires values (70); savepoint s; insert into fires values (71); rollback to s; select count(*) from sl where a >= 70; end
+
+onlyif flatql
+query
+call after_one(null)
+----
+1
+
+onlyif flatql
+statement ok
+drop table fires
+
+onlyif flatql
+query
+select routine_name, new_savepoint_level from information_schema.routines where routine_name in ('own', 'back', 'block', 'plain') order by 1
+----
+'back','YES'
+'block','NO'
+'own','YES'
+'plain','NO'
+
+onlyif flatql
+statement ok
+create procedure diag (out a text, out b text) begin atomic savepoint s; get diagnostics a = command_function; rollback to s; get diagnostics b = command_function; end
+
+onlyif flatql
+query
+call diag(null, null)
+----
+'SAVEPOINT','ROLLBACK WORK'
+
+onlyif flatql
+statement ok
+drop table fired
+
+onlyif flatql
+statement ok
+drop table sl
+
+onlyif flatql
+statement ok
+drop procedure own, back, block, plain, plain_new, mark, mark_new, mark_block, rel, rel_fails, cur, cur2, diag, after_one

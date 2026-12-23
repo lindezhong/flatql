@@ -36,12 +36,16 @@ allocate r cursor for procedure rs
 cursor "r" already exists
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
+2
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
+3
 
 onlyif flatql
 statement error
@@ -50,8 +54,9 @@ fetch prior from r
 cursor can only scan forward
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
 
 onlyif flatql
 statement error
@@ -71,20 +76,29 @@ statement ok
 close r
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from r
+----
+'z',3
 
 onlyif flatql
-statement ok
+query
 fetch prior from r
+----
 
 onlyif flatql
-statement ok
+query
 fetch all from r
+----
+'z',3
+'y',2
+'x',1
 
 onlyif flatql
-statement ok
+query
 fetch first from r
+----
+'z',3
 
 onlyif flatql
 statement ok
@@ -112,8 +126,10 @@ statement ok
 allocate r for procedure procedure rs
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
+2
 
 onlyif flatql
 statement ok
@@ -130,8 +146,10 @@ statement ok
 allocate r cursor for procedure rs
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
+2
 
 onlyif flatql
 statement ok
@@ -159,8 +177,11 @@ statement ok
 allocate r cursor for procedure rs
 
 onlyif flatql
-statement ok
+query
 fetch all from r
+----
+2
+3
 
 onlyif flatql
 statement ok
@@ -180,16 +201,20 @@ statement ok
 begin
 
 onlyif flatql
-statement ok
+query
 call rm(0)
+----
+1
 
 onlyif flatql
 statement ok
 allocate q cursor for procedure rm
 
 onlyif flatql
-statement ok
+query
 fetch q
+----
+'a'
 
 onlyif flatql
 statement ok
@@ -206,8 +231,10 @@ statement ok
 create procedure caller (out state char(5), out first_id integer, out more integer) begin atomic call rm(0); get diagnostics condition 1 state = returned_sqlstate; call rs(); allocate r cursor for procedure rs; fetch r into first_id; close r; allocate q cursor for procedure rm; get diagnostics more = command_function_code; end
 
 onlyif flatql
-statement ok
+query
 call caller(null, null, null)
+----
+'0100E',2,1
 
 onlyif flatql
 statement error
@@ -261,12 +288,16 @@ statement ok
 allocate r cursor for procedure ru
 
 onlyif flatql
-statement ok
+query
 fetch first from r
+----
+1,'new'
 
 onlyif flatql
-statement ok
+query
 fetch next from r
+----
+3,'z'
 
 onlyif flatql
 statement ok

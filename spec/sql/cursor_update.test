@@ -16,49 +16,64 @@ statement ok
 declare c scroll cursor for select id, a, a * 2 as twice from ut order by id desc for update
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+4,40,80
 
 onlyif flatql
-statement ok
+query
 fetch last from c
+----
+1,10,20
 
 onlyif flatql
 statement ok
 update ut set a = a + 1 where current of c
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
+1,11,22
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+2,20,40
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+1,11,22
 
 onlyif flatql
 statement ok
 update ut set a = a + 1 where current of c
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
+1,12,24
 
 # a row deleted leaves the cursor before the next one
 onlyif flatql
-statement ok
+query
 fetch absolute 2 from c
+----
+3,30,60
 
 onlyif flatql
 statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
 
 onlyif flatql
 statement error
@@ -67,16 +82,23 @@ update ut set a = 0 where current of c
 cursor "c" is not positioned on a row
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+2,20,40
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+4,40,80
 
 onlyif flatql
-statement ok
+query
 fetch all from c
+----
+2,20,40
+1,12,24
 
 onlyif flatql
 statement error
@@ -85,32 +107,41 @@ delete from ut where current of c
 cursor "c" is not positioned on a row
 
 onlyif flatql
-statement ok
+query
 fetch absolute 2 from c
+----
+2,20,40
 
 onlyif flatql
 statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+4,40,80
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+1,12,24
 
 onlyif flatql
 statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch absolute 1 from c
+----
+4,40,80
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
 
 onlyif flatql
 query
@@ -136,32 +167,42 @@ statement ok
 savepoint s
 
 onlyif flatql
-statement ok
+query
 fetch absolute 2 from c
+----
+2
 
 onlyif flatql
 statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch absolute 2 from c
+----
+3
 
 onlyif flatql
 statement ok
 rollback to s
 
 onlyif flatql
-statement ok
+query
 fetch relative 0 from c
+----
+3
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+2
 
 onlyif flatql
-statement ok
+query
 fetch absolute 4 from c
+----
+4
 
 onlyif flatql
 statement ok
@@ -172,12 +213,15 @@ statement ok
 rollback to s
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+4
 
 onlyif flatql
 statement ok
@@ -200,8 +244,10 @@ statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch prior from c
+----
+3
 
 onlyif flatql
 statement ok
@@ -213,16 +259,20 @@ statement ok
 declare c cursor for select id from ut order by id for update
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+1
 
 onlyif flatql
 statement ok
 delete from ut where current of c
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+2
 
 onlyif flatql
 statement error
@@ -245,8 +295,10 @@ statement ok
 declare c scroll cursor for select id from ut for update of ut
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+2
 
 onlyif flatql
 statement ok
@@ -279,20 +331,26 @@ statement ok
 declare c scroll cursor for select id, (select max(a) from ut) from ut order by a desc for update
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+3,30
 
 onlyif flatql
 statement ok
 update ut set a = 100 where current of c
 
 onlyif flatql
-statement ok
+query
 fetch first from c
+----
+3,100
 
 onlyif flatql
-statement ok
+query
 fetch next from c
+----
+2,30
 
 onlyif flatql
 statement ok

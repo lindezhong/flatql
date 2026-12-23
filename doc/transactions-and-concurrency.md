@@ -79,7 +79,8 @@ COMMIT;
 since (the savepoint stays), and `RELEASE name` forgets it and the savepoints after it.
 Outside a transaction `SAVEPOINT` starts one, which the `RELEASE` of that savepoint
 commits. Names are case-insensitive; the latest savepoint of a name is the one found.
-`COMMIT` and `ROLLBACK` end every savepoint. All as in SQLite.
+`COMMIT` and `ROLLBACK` end every savepoint. All as in SQLite. Procedures may use them too
+([savepoint levels](sql.md#savepoints-in-procedures)).
 
 `db:transaction(fn)` inside a transaction (`BEGIN`'s, or another `db:transaction`) is a
 savepoint: when `fn` raises, what it did is undone and the transaction goes on. `fn` cannot
