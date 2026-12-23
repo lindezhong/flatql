@@ -197,7 +197,7 @@ M.BUILTIN = {
     "sum",
     "total",
   },
-  collations = { "binary", "nocase", "rtrim" },
+  collations = { "binary", "c", "nocase", "rtrim", "ucs_basic" },
   ["cli.modes"] = { "csv", "json", "line", "list", "table", "yaml" },
   formats = { "csv", "json", "jsonc", "yaml", "yml" },
   types = {},
@@ -231,7 +231,7 @@ local function load(kind)
   for _, name in ipairs(M.BUILTIN[kind]) do
     local d = require("flatql." .. kind .. "." .. name)
     if not d.alias then
-      d.name = name
+      d.name = kind == "collations" and d.name or name
     end
     d.trusted = true
     out[name] = d

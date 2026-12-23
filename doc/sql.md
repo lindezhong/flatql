@@ -164,6 +164,7 @@ UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
 SET TIME ZONE interval | LOCAL | DEFAULT | hours | 'zone'
 SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
+SET COLLATION 'name' [FOR charset, ...] | SET NO COLLATION [FOR charset, ...]
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
 CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [PATH name, ...]
@@ -1470,7 +1471,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   compares text. Values of different kinds order as `NULL` < numbers < text < blobs.
 - Collations: `BINARY` (bytes, the default), `NOCASE` (ASCII letters without case),
   `RTRIM` (trailing spaces ignored), from `COLLATE` or the column's declaration, whichever side
-  it is on; two sides with different ones are [an error](functions.md#collations).
+  it is on; two sides with different ones are [an error](functions.md#collations). `SET COLLATION`
+  sets one for all of a session's comparisons.
 - `x IS [NOT] [NFC | NFD | NFKC | NFKD] NORMALIZED` is whether a text is in that normal form of
   Unicode (`NFC` when none is written), and `NORMALIZE(x, NFC)` brings it there. An `é` of one
   character and one of an `e` and an accent look the same but are not equal: a

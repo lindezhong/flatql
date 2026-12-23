@@ -175,6 +175,7 @@ local RULES = {
     { "^invalid schema name list specification", "0E000" },
     { "^invalid schema name", "3F000" },
     { "^invalid character set name", "2C000" },
+    { "^invalid collation name", "2H000" },
     { "were given different values$", "27000" }, -- triggered data change violation
     { "^FINAL TABLE of .- changed the table again$", "27000" },
     { "^schema .- does not exist$", "3F000" },

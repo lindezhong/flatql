@@ -4122,7 +4122,10 @@ end
 
 -- SET CATALOG, SET SCHEMA, SET NAMES (9075-2 19.5 to 19.7): one catalog, flatql, and one
 -- character set, Unicode's, named UTF8 or SQL_TEXT. SET TIME ZONE (19.4), SET PATH.
-local SESSION_NAMES = { catalog = "catalog", schema = "schema", names = "character set" }
+-- SET COLLATION (19.10): collation.lua.
+local SESSION_NAMES =
+  { catalog = "catalog", schema = "schema", names = "character set", collation = "collation" }
+local CHARSETS = { UTF8 = true, SQL_TEXT = true }
 local function run_set_session(session, s, param)
   if s.what == "time zone" then
     -- (9075-2 19.4): LOCAL, no value: the zone it began with, UTC
@@ -4133,6 +4136,15 @@ local function run_set_session(session, s, param)
       or 0
     T.east = session.east
     session.dbs.gen = (session.dbs.gen or 0) + 1 -- prepared statements plan again
+    return { changes = 0 }
+  end
+  for _, name in ipairs(s.charsets or {}) do
+    if not CHARSETS[name:upper()] then
+      E.raise("ERROR", 'invalid character set name: "%s"', name)
+    end
+  end
+  if s.what == "collation" and not s.value then
+    require("flatql.collation").set(session, nil) -- SET NO COLLATION
     return { changes = 0 }
   end
   local v = planner.value(s.value, planner.context(session, nil, param))
@@ -4152,7 +4164,9 @@ local function run_set_session(session, s, param)
     require("flatql.sqlpath").set(session, text)
   elseif s.what == "catalog" and text:gsub('^"(.*)"$', "%1"):lower() ~= "flatql" then
     E.raise("ERROR", 'invalid catalog name: "%s"', text)
-  elseif s.what == "names" and not ({ UTF8 = true, SQL_TEXT = true })[text:upper()] then
+  elseif s.what == "collation" then
+    require("flatql.collation").set(session, text)
+  elseif s.what == "names" and not CHARSETS[text:upper()] then
     E.raise("ERROR", 'invalid character set name: "%s"', text)
   end
   return { changes = 0 }
@@ -5406,6 +5420,9 @@ end
 function M.run(session, s, param, cache)
   local before = T.east
   T.east = session.east or 0
+  if session.collation or s.session_coll then
+    require("flatql.collation").mark(session, s)
+  end
   local ok, res = pcall(run_statement, session, s, param, cache)
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)

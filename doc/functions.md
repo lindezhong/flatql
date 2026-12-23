@@ -645,7 +645,21 @@ window function value_of()`.
 
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`
 (trailing spaces ignored), in `COLLATE` and in column declarations. A `CHAR(n)` column that
-declares none compares as `RTRIM` does.
+declares none compares as `RTRIM` does. `UCS_BASIC` (the standard's: by code points) and `"C"`
+(PostgreSQL's) are the order of `BINARY` by other names.
+
+`COLLATION FOR (x)` is the name of an expression's collation, `binary` when it has none, and `NULL`
+for a column of two that differ. `SET COLLATION 'nocase'` makes one the session's: the statements
+given after it compare all texts by it, except where they write `COLLATE`, until `SET NO
+COLLATION`. The views, `CHECK`s, triggers and routines they use keep their meaning, and so do
+indexes: one of another collation is not used.
+
+```sql
+SET COLLATION 'nocase';
+SELECT 'a' = 'A', 'a' = 'A' COLLATE BINARY;    -- 1 | 0
+SET NO COLLATION;
+SELECT COLLATION FOR ('a' COLLATE ucs_basic);  -- ucs_basic
+```
 
 Which one compares two texts does not depend on which is on the left (the standard's rule, read as
 PostgreSQL does): one written with `COLLATE`, else the one a column declares, else `CHAR(n)`'s, else

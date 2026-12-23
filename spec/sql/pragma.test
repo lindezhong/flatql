@@ -222,8 +222,10 @@ query
 PRAGMA collation_list
 ----
 0,'BINARY'
-1,'NOCASE'
-2,'RTRIM'
+1,'C'
+2,'NOCASE'
+3,'RTRIM'
+4,'UCS_BASIC'
 
 onlyif flatql
 query

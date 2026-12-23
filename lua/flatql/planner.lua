@@ -2141,6 +2141,13 @@ local function call(e, cx)
   end
   local kind, d
   local session = cx.session
+  if e.std == "collation_for" then
+    local x, t = compile(e.args[1], cx), overload.type_of(e.args[1], cx)
+    if x.xtype or t and T.affinity(t) ~= "TEXT" then
+      E.raise("ERROR", "collations are not supported by type %s", x.xtype or overload.name(t))
+    end
+    return const(collations.name(x))
+  end
   if not e.std and session and session.dbs then
     local converted = distinct.any(session) and distinct.convert(e, cx, compile)
     if converted then
@@ -3388,6 +3395,10 @@ function compile(e, cx)
   local x = compile_node(e, cx)
   if distinct.any(cx.session) then
     distinct.check(e, cx)
+  end
+  local set = e.session_coll or cx.session_coll
+  if set and not x.explicit and not x.xtype then
+    x.own_coll, x.coll = x.coll, set -- SET COLLATION (collation.lua)
   end
   return x
 end
@@ -6077,6 +6088,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   local cx = M.context(session, nil, param)
   cx.outer = outer
   cx.check = outer and outer.check -- a CHECK's subquery: no current time either
+  cx.session_coll = s.session_coll
   cx.outer_aggs = {} -- node -> its value here: a query that can have a subquery's aggregate
   at.cx = cx
   local scopes = cx.scopes
@@ -7121,6 +7133,7 @@ end
 -- VALUES (...), (...): columns column1, column2, ... (as SQLite names them).
 local function values_core(session, s, param, outer)
   local cx = M.context(session, nil, param)
+  cx.session_coll = s.session_coll
   cx.outer = outer
   cx.check = outer and outer.check
   if session.eqp then

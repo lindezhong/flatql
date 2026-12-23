@@ -3487,61 +3487,52 @@ insert into c values (3)
 23514
 
 feature F690
-# no collation "C"
-xfail flatql
 query
 select 'a' collate "C" < 'B'
 ----
 FALSE
 
-# no UCS_BASIC collation
-xfail flatql
 query
 select 'a' collate ucs_basic < 'b'
 ----
 TRUE
 
-feature F692
-# no UCS_BASIC collation
+# by hand: 9075-2, 11.43; no CREATE COLLATION
+skipif postgresql
 xfail flatql
+statement ok
+create collation c1 for sql_text from ucs_basic
+
+feature F692
 statement ok
 create domain d as varchar(5) collate ucs_basic
 
-# no UCS_BASIC collation
-xfail flatql
 statement ok
 create table t (a d, b varchar(5) collate ucs_basic)
 
-# no UCS_BASIC collation (the table above was not made)
-xfail flatql
 statement ok
 insert into t values ('a', 'b')
 
-# no UCS_BASIC collation (the table above was not made)
-xfail flatql
 query
 select a < b from t
 ----
 TRUE
 
 feature F693
-# by hand: 9075-2, 6.4; PostgreSQL qualifies the name; no COLLATION FOR, no SET COLLATION
+# by hand: 9075-2, 6.4; PostgreSQL qualifies the name
 skipif postgresql
-xfail flatql
 query
 select upper(collation for ('a' collate ucs_basic)) like '%UCS_BASIC%'
 ----
 TRUE
 
-# by hand: 9075-2, 19.10; no COLLATION FOR, no SET COLLATION
+# by hand: 9075-2, 19.10
 skipif postgresql
-xfail flatql
 statement ok
 set collation 'ucs_basic'
 
-# by hand: 9075-2, 19.10; no COLLATION FOR, no SET COLLATION
+# by hand: 9075-2, 19.10
 skipif postgresql
-xfail flatql
 statement ok
 set no collation
 
@@ -3550,6 +3541,36 @@ skipif postgresql
 statement error
 set collation 'no_such_collation'
 ----
+2H000
+
+statement error
+select collation for (1)
+----
+42804
+
+# by hand: 9075-2, 9.15, SR 4 b and c: the session's collation, but where COLLATE is written
+skipif postgresql
+statement ok
+set collation 'nocase'
+
+# by hand: 9075-2, 9.15, SR 4 b and c
+skipif postgresql
+query
+select 'a' = 'A', 'a' = 'A' collate ucs_basic
+----
+TRUE,FALSE
+
+# by hand: 9075-2, 19.10
+skipif postgresql
+statement ok
+set no collation for sql_text
+
+# by hand: 9075-2, 19.10
+skipif postgresql
+query
+select 'a' = 'A'
+----
+FALSE
 
 feature F695
 # by hand: 9075-2, 6.30, 11.45, 11.46; no translations

@@ -1253,6 +1253,14 @@ function M.parse(sql, file)
         return typed
       end
     end
+    if is_word("COLLATION") and not t.quoted and is_kw("FOR", 1) and is_op("(", 2) then
+      -- COLLATION FOR (x) (F693, 9075-2 6.4): collation.lua name
+      i = i + 3
+      local node = { kind = "call", name = "collation_for", args = { parse_expr() } }
+      node.distinct, node.star, node.std, node.syntax = false, false, "collation_for", true
+      expect_op(")")
+      return node
+    end
     if is_name(0, false) then
       local n1, q1, t1 = name(false)
       if is_op("(") then
@@ -6589,6 +6597,22 @@ function M.parse(sql, file)
           return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
       end
+      local none = is_word("NO") and is_word("COLLATION", 1)
+      if none or is_word("COLLATION") then
+        -- SET COLLATION value | SET NO COLLATION [FOR character sets] (F693, 19.10)
+        local s = { kind = "set_session", what = "collation" }
+        i = i + (none and 2 or 1)
+        if not none then
+          s.value = parse_expr()
+        end
+        if accept_kw("FOR") then
+          s.charsets = {}
+          repeat
+            s.charsets[#s.charsets + 1] = (name(true))
+          until not accept_op(",")
+        end
+        return s
+      end
       if accept_word("TIME") then
         -- SET TIME ZONE value | LOCAL (F411, 9075-2 19.4) | DEFAULT (PostgreSQL's)
         if not accept_word("ZONE") then
@@ -8132,7 +8156,7 @@ function M.dump(s)
   elseif k == "use" then
     lines[1] = "(use " .. s.name
   elseif k == "set_session" then
-    local value = s.value and dump_expr(s.value) or "local"
+    local value = s.value and dump_expr(s.value) or s.what == "collation" and "none" or "local"
     lines[1] = "(set-" .. s.what:gsub(" ", "-") .. " " .. value
   elseif k == "load" then
     lines[1] = "(load " .. s.name

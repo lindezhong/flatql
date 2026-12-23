@@ -200,7 +200,7 @@
 (alter-domain d rename_constraint c e)
 (alter-domain d validate_constraint c)
 (alter-domain d rename e)
--- SELECT flatql.s.t.a, s.t.*, flatql.s.t.* FROM flatql.s.t; SET SCHEMA 'x'; SET CATALOG CURRENT_CATALOG; SET NAMES ?; DROP SCHEMA flatql.s
+-- SELECT flatql.s.t.a, s.t.*, flatql.s.t.* FROM flatql.s.t; SET SCHEMA 'x'; SET CATALOG CURRENT_CATALOG; SET NAMES ?; SET COLLATION 'c' FOR utf8, sql_text; SET NO COLLATION; SELECT COLLATION FOR (a), a IS NFD NORMALIZED, NORMALIZE(a, NFC, 3) FROM t; DROP SCHEMA flatql.s
 (select
   (column (col s.t.a))
   (column (json_query-std{returning=JSON wrapper=conditional} (col s.t) 'lax $.*'))
@@ -209,6 +209,13 @@
 (set-schema 'x')
 (set-catalog (col CURRENT_CATALOG))
 (set-names (param ? 1))
+(set-collation 'c')
+(set-collation none)
+(select
+  (column (collation_for-std (col a)))
+  (column (is_normalized-std (col a) 'nfd'))
+  (column (normalize-std (col a) 'nfc' 3))
+  (from t))
 (drop-schema s)
 -- SELECT DATE '2024-01-31', TIME(3) WITHOUT TIME ZONE '08:00', TIMESTAMP WITHOUT TIME ZONE '2024-01-31', TIMESTAMPTZ 'x', INTERVAL '1' DAY, INTERVAL '1:30' MINUTE TO SECOND(2), INTERVAL '100' DAY(3), INTERVAL '1' SECOND(3, 2), (a - b) DAY(3) TO HOUR, (a) MONTH, INTERVAL '1' YEAR TO MONTH, date, time FROM t; CREATE TABLE t (a TIMESTAMP(3) WITH TIME ZONE, b time without time zone, c interval); SELECT CAST(x AS timestamp(6) with time zone)
 (select

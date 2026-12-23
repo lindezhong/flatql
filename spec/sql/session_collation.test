@@ -1,0 +1,232 @@
+# UCS_BASIC, "C", COLLATION FOR and SET COLLATION (the standard's F690, F692, F693; 9075-2 6.4,
+# 9.15 SR 4 c, 19.10). A stored view, CHECK or generated column keeps its own collations.
+onlyif flatql
+query
+select 'a' collate "C" < 'B', 'a' collate ucs_basic < 'b'
+----
+0,1
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, a text collate nocase, b text, c text collate rtrim, d char(3), e text collate "C", n int)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'A', 'a', 'a ', 'a', 'a', 1), (2, 'b', 'B', 'c', 'B', 'B', 2)
+
+onlyif flatql
+query
+select collation for (a), collation for (b), collation for (c), collation for (d), collation for (e), collation for ('x'), collation for (a || 'x'), collation for (null), collation for (cast(a as text)) from t limit 1
+----
+'nocase','binary','rtrim','rtrim','"C"','binary','binary','binary','nocase'
+
+onlyif flatql
+statement error
+select collation for (n) from t
+----
+collations are not supported by type integer
+
+onlyif flatql
+statement error
+select collation for (1)
+----
+collations are not supported by type integer
+
+onlyif flatql
+query
+select collation for (x) from (select a as x from t union all select c from t) limit 1
+----
+NULL
+
+onlyif flatql
+query
+select collation for ('a' collate ucs_basic collate "C")
+----
+'"C"'
+
+onlyif flatql
+statement ok
+create index ie on t (e)
+
+onlyif flatql
+statement ok
+create view v as select id, a = c collate binary as x, b = 'A' as y from t where b in ('a', 'B')
+
+onlyif flatql
+statement ok
+create view w as select id, b from t where b = 'a'
+
+onlyif flatql
+statement ok
+create table k (x text check (x <> 'BAD'), g int generated always as (x = 'a'))
+
+onlyif flatql
+statement ok
+set collation 'nocase'
+
+onlyif flatql
+query
+select 'a' = 'A', a = b, b = a, a = c, d = 'A', e = 'A', b = 'A' collate binary, collation for (a), collation for (b) from t
+----
+1,1,1,0,0,1,0,'nocase','binary'
+1,1,1,0,0,0,0,'nocase','binary'
+
+onlyif flatql
+query
+select * from v
+----
+1,0,0
+2,0,0
+
+onlyif flatql
+query
+select id from w where b = 'A'
+----
+1
+
+onlyif flatql
+statement ok
+update w set b = 'a' where b = 'A' returning id
+
+onlyif flatql
+statement ok
+insert into k (x) values ('bad'), ('A') returning x = 'a', g
+
+onlyif flatql
+query
+select b from t order by b
+----
+'a'
+'B'
+
+onlyif flatql
+query
+select distinct x from (values ('a'), ('A')) as q (x)
+----
+'a'
+
+onlyif flatql
+query
+select 'a' union select 'A'
+----
+'A'
+
+onlyif flatql
+query
+select * from (select a, c from t) as p join (select b as a, e as c from t) as q using (a)
+----
+'A','a ','a'
+'b','c','B'
+
+onlyif flatql
+query
+select max(b), count(distinct b), nullif('a', 'A'), 'a' in ('A'), 'a' in (select 'A') from t
+----
+'B',2,NULL,1,1
+
+onlyif flatql
+query
+select * from t natural join (select 'A' as a) as q
+----
+1,'A','a','a ','a  ','a',1
+
+onlyif flatql
+query
+select * from t natural join (select 'A' as c) as q
+----
+
+onlyif flatql
+query
+select 1 from t where e = 'A'
+----
+1
+
+onlyif flatql
+query
+explain query plan select 1 from t where e = 'A'
+----
+1,0,0,'SCAN t'
+
+onlyif flatql
+statement ok
+delete from t where b = 'A' returning id
+
+onlyif flatql
+query
+select 1 where 'a' = 'A' and 1.0 = 1
+----
+1
+
+onlyif flatql
+statement ok
+create view z as select 'a' = 'A' as x
+
+onlyif flatql
+statement ok
+create table ctas as select 'a' = 'A' as x
+
+onlyif flatql
+query
+select z.x, ctas.x from z, ctas
+----
+0,1
+
+onlyif flatql
+statement error
+set collation 'nope'
+----
+invalid collation name: nope
+
+onlyif flatql
+query
+select 'a' = 'A'
+----
+1
+
+onlyif flatql
+statement ok
+set collation ' "C" ' for utf8, sql_text
+
+onlyif flatql
+query
+select 'a' = 'A', a = b, a = c from t
+----
+0,0,0
+
+onlyif flatql
+statement error
+set collation 'ucs_basic' for latin1
+----
+invalid character set name: "latin1"
+
+onlyif flatql
+statement error
+set collation null
+----
+invalid collation name: NULL
+
+onlyif flatql
+statement ok
+set no collation
+
+onlyif flatql
+query
+select 'a' = 'A'
+----
+0
+
+onlyif flatql
+statement error
+select a = c from t
+----
+could not determine which collation to use for string comparison
+
+onlyif flatql
+statement ok
+set no collation for utf8
+
+onlyif flatql
+query
+select collation, collation for (collation) from (select 'x' as collation)
+----
+'x','binary'
