@@ -78,12 +78,17 @@ end
 ---@param text string
 ---@param kind string
 ---@param data any
----@param extra table? what the format's encode_value gave besides (an indentation)
+---@param extra table? what the format's encode_value gave besides: indent, an indentation;
+---inline, the value goes on its key's line where it did not begin: after a space, before a comment
 function M.set_value(field, text, kind, data, extra)
   local v = { text = text, kind = kind, data = data, indent = extra and extra.indent }
   for i, p in ipairs(field.parts) do
     if p == field.value then
       field.parts[i] = v
+      if extra and extra.inline then
+        local note = (field.parts[i - 1] .. field.parts[i + 1]):match("#.*$")
+        field.parts[i - 1], field.parts[i + 1] = " ", note and " " .. note or ""
+      end
       break
     end
   end

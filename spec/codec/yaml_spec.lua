@@ -216,4 +216,43 @@ describe("yaml codec", function()
       }, "\n")
     )
   end)
+
+  it("puts a value on its key's line where a block or nothing was", function()
+    local flatql = require("flatql")
+    local dir = helpers.tmpdir()
+    local function change(text, value)
+      local db = assert(flatql.open(dir))
+      assert(db:exec("DROP TABLE IF EXISTS t"))
+      assert(db:exec("CREATE TABLE t (id int, j json, k int) USING yaml"))
+      db:close()
+      local f = assert(io.open(dir .. "/t.yaml", "wb"))
+      f:write(text)
+      f:close()
+      db = assert(flatql.open(dir))
+      assert(db:exec("UPDATE t SET j = " .. value))
+      db:close()
+      f = assert(io.open(dir .. "/t.yaml", "rb"))
+      local now = f:read("*a")
+      f:close()
+      db = assert(flatql.open(dir)) -- it is read again
+      local row = assert(db:rows("SELECT CAST(j AS text), k FROM t")())
+      assert.equal(7, row[2])
+      assert.equal(value, row[1] == flatql.NULL and "NULL" or "'" .. row[1] .. "'")
+      db:close()
+      return now
+    end
+    local block = "- id: 1\n  j:\n    - 1\n    - 2\n  k: 7\n"
+    assert.equal("- id: 1\n  j: []\n  k: 7\n", change(block, "'[]'"))
+    assert.equal("- id: 1\n  j: {}\n  k: 7\n", change(block, "'{}'"))
+    assert.equal("- id: 1\n  j: null\n  k: 7\n", change(block, "NULL"))
+    assert.equal("- id: 1\n  j:\n    - 3\n  k: 7\n", change(block, "'[3]'"))
+    local noted = "- id: 1\n  j:  # note\n    - 1\n  k: 7\n"
+    assert.equal("- id: 1\n  j: 5 # note\n  k: 7\n", change(noted, "'5'"))
+    assert.equal("- id: 1\n  j: [1]\n  k: 7\n", change("- id: 1\n  j:\n  k: 7\n", "'[1]'"))
+    assert.equal(
+      "- id: 1\n  j: 5 # note\n  k: 7\n",
+      change("- id: 1\n  j: # note\n  k: 7\n", "'5'")
+    )
+    helpers.rmdir(dir)
+  end)
 end)
