@@ -680,3 +680,22 @@ query
 select m(json_array(1)), m(interval '1' year * 2), m(cast(interval '1' day as interval day)), m(x'00' || x'01'), m(1), m(sqrt(4)), m(date '2026-01-01'), m(current_timestamp)
 ----
 'json','year','day','binary','real','double','timestamp','timestamp'
+
+# LOCALTIME and LOCALTIMESTAMP have their types without parentheses too (9075-2 6.32).
+onlyif flatql
+statement ok
+create function lt (t time) returns varchar(20) return 'time'
+
+onlyif flatql
+statement ok
+create function lt (t timestamp) returns varchar(20) return 'timestamp'
+
+onlyif flatql
+statement ok
+create function lt (t timestamptz) returns varchar(20) return 'timestamptz'
+
+onlyif flatql
+query
+select lt(localtime), lt(localtimestamp), lt(localtime(0)), lt(localtimestamp(0)), lt(current_timestamp)
+----
+'time','timestamp','time','timestamp','timestamptz'

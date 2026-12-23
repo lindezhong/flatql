@@ -778,7 +778,9 @@ local function resolve_column(e, cx)
       elseif l == "unknown" then
         return const(NULL) -- the standard's boolean literal UNKNOWN (T031)
       elseif l == "localtime" or l == "localtimestamp" then
-        return compile({ kind = "call", name = l, args = {}, line = e.line, col = e.col }, cx)
+        local x = compile({ kind = "call", name = l, args = {}, line = e.line, col = e.col }, cx)
+        x.gives = l == "localtime" and "TIME" or "TIMESTAMP" -- (overload.type_of)
+        return x
       elseif SESSION_VALUES[l] then
         return SESSION_VALUES[l](cx.session)
       end

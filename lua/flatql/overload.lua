@@ -475,6 +475,7 @@ function type_of(e, cx)
       or x.meta and of_column(session, x.meta)
       or x.const and of_value(x.value)
       or BY_AFFINITY[x.aff]
+      or x.gives
   elseif k == "binary" then
     return of_binary(e, cx)
   elseif k == "unary" then
