@@ -609,7 +609,9 @@ function M.run(session, s, param, exec)
     schema = r.schema,
   })
   local last ---@type table?
+  local runs = session.runs
   for _, x in ipairs(entry.s.body) do
+    session.runs = {} -- a run of its own (planner rows_of), as a trigger's statement
     if x.kind == "get_diagnostics" then
       diagnostics.get(session, x, entry.name, params, vals)
       last = nil
@@ -620,7 +622,7 @@ function M.run(session, s, param, exec)
     end
   end
   diagnostics.leave(session)
-  session.routine_body = scope
+  session.routine_body, session.runs = scope, runs
   st[depth + 1] = nil
   if outputs(params) > 0 then
     return output_row(session, s, params, last, vals)

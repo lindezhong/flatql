@@ -397,7 +397,8 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   (`cx.outer`). A name not found in the query's tables is looked up in the outer ones; it
   reads the outer row from `env.row`, which the subquery's expression sets before it runs
   the plan, and marks the queries in between correlated. A plan that is not correlated
-  runs once per statement (`session.runs`, as `OP_Once`); an index lookup is chosen when
+  runs once per statement (`session.runs`, as `OP_Once`; a trigger's and a procedure's
+  statements have runs of their own); an index lookup is chosen when
   the plan is made and its value (a constant, a parameter, an outer column) computed
   each run. `IN (SELECT ...)` of one column is a hash set (so are `= ANY` and `<> ALL`; other
   quantified comparisons test each row, `quantified`); a FROM subquery is a scope

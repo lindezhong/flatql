@@ -922,3 +922,33 @@ statement error
 create function nw (variadic x int) returns int return 1
 ----
 VARIADIC parameters is not supported
+
+# Each statement of a procedure's body computes a function's queries anew
+onlyif flatql
+statement ok
+create table rn (a int)
+
+onlyif flatql
+statement ok
+create table ro (n int)
+
+onlyif flatql
+statement ok
+create function rcount () returns int reads sql data return (select count(*) from rn)
+
+onlyif flatql
+statement ok
+create procedure rfill () modifies sql data begin atomic insert into ro values (rcount()); insert into rn values (1); insert into ro values (rcount()); insert into rn values (2); insert into ro values (rcount()); insert into rn values (3); insert into ro select rcount(); end
+
+onlyif flatql
+statement ok
+call rfill()
+
+onlyif flatql
+query
+select n from ro
+----
+0
+1
+2
+3
