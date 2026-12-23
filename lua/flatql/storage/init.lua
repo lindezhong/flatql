@@ -323,6 +323,8 @@ local function convert_rows(columns, raws, fmt, opts, where)
         if aff == "BLOB" and type(v) == "string" then
           c = base64.decode(v)
           c = c and T.blob(c)
+        elseif aff == "JSON" and type(v) == "string" and (opts.infer or fmt.infer) ~= "text" then
+          c = T.json(jsonvalue.quote(v)) -- (a JSON string; CSV has JSON's text)
         elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
         else

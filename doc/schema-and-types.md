@@ -69,6 +69,9 @@ exponent a REAL, so flatql writes a REAL there with one: `1.5e0`. A `DECFLOAT` c
 from its digits and exponent too; in one declared `ANY` a DECFLOAT is written without exponent,
 and read as the decimal it is.
 
+A JSON column's string in a JSON or YAML file is a JSON string: `"5"` is the text 5, not a number,
+and `"[1]"` no array. In CSV the field is JSON's text: `5` a number, `"""5"""` a string.
+
 ### Dates and times in the files
 
 A [date/time](sql.md#dates-and-times) column's value is written as the text PostgreSQL's JSON
