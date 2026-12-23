@@ -1162,7 +1162,7 @@ end
 local function num(x)
   if type(x) == "number" then
     return x
-  elseif T.is_real(x) or T.is_decimal(x) then
+  elseif T.is_boxed(x) then
     return x.n
   elseif type(x) == "string" then
     local r, full = T.atof(x)
@@ -2079,7 +2079,7 @@ function M.session_east(v)
   if hours then
     v = T.real(hours) -- (a text that is a number: hours too, its sign ISO's)
   end
-  if type(v) == "number" or T.is_real(v) or T.is_decimal(v) then
+  if type(v) == "number" or T.is_boxed(v) then
     local h = type(v) == "number" and v or v.n
     east = trunc(h * 3600)
   elseif v ~= T.NULL then

@@ -756,9 +756,8 @@ select cast(9223372036854775807 as bigint), -9223372036854775807 - 1
 9223372036854775807,-9223372036854775808
 
 feature T076
-# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; no DECFLOAT: the name is binary floating point
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select cast('0.1' as decfloat) + cast('0.2' as decfloat) = cast('0.3' as decfloat)
 ----
@@ -774,9 +773,8 @@ skipif postgresql
 statement ok
 insert into t values (1.5, 0.1), (2.5, 0.2)
 
-# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; no DECFLOAT: the name is binary floating point
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select sum(a) = 4, sum(b) = 0.3 from t
 ----
@@ -788,6 +786,35 @@ query
 select cast('1.0' as decfloat) = cast('1.00' as decfloat)
 ----
 TRUE
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+query
+select cast('1e6144' as decfloat) > 1, cast(1 as decfloat(16)) / 3 = 0.3333333333333333
+----
+TRUE,TRUE
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+statement error
+select cast('1e6144' as decfloat) * 10
+----
+22003
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
+skipif postgresql
+statement error
+select cast(1 as decfloat) / 0
+----
+22012
+
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; flatql's functions of JSON do not take one yet
+skipif postgresql
+xfail flatql
+query
+select json_array(cast('1.5' as decfloat))
+----
+'[1.5]'
 
 feature T081
 statement ok

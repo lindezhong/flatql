@@ -483,8 +483,8 @@ function Stmt:close()
   self.e.caches = { {} }
 end
 
----The SQL type of a value in a row from rows(): "integer", "decimal", "real", "text",
----"blob", "boolean" or "null" (the Lua value alone does not tell 1 from 1.0).
+---The SQL type of a value in a row from rows(): "integer", "decimal", "real",
+---"decfloat", "text", "blob", "boolean" or "null" (the Lua value alone does not tell 1 from 1.0).
 ---@param row table
 ---@param col string|integer a column's name or number
 ---@return string

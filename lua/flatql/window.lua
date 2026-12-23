@@ -106,7 +106,7 @@ end
 -- v moved by n (RANGE offsets, window.c windowCodeRangeTest): numbers add, any other value
 -- (NULL, text, a blob) stays as it is.
 local function shift(v, n, sign)
-  if type(v) == "number" or type(v) == "boolean" or T.is_real(v) or T.is_decimal(v) then
+  if type(v) == "number" or type(v) == "boolean" or T.is_boxed(v) then
     return T.arith(sign > 0 and "+" or "-", v, n)
   end
   return v

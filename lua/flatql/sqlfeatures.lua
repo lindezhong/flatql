@@ -639,7 +639,12 @@ local M = {
     "partial",
     "BIGINT holds integers within ±(2^53−1) only (on purpose)",
   },
-  { "T076", "DECFLOAT data type", "no", "no DECFLOAT (the name is taken: binary floating point)" },
+  {
+    "T076",
+    "DECFLOAT data type",
+    "partial",
+    "no draft has its text: after Db2's and Firebird's manuals; not in JSON yet",
+  },
   { "T081", "Optional string types maximum length", "yes" },
   { "T101", "Enhanced nullability determination", "yes" },
   { "T111", "Updatable joins, unions, and columns", "yes" },

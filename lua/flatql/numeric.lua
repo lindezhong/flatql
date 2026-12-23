@@ -78,6 +78,8 @@ local function wrap(b)
   return setmetatable({ e = b.scale, b = b }, MT)
 end
 
+M.from_limbs = wrap
+
 -- A value, or an INTEGER, as limbs.
 local function big(v)
   local c, e = v, 0
@@ -421,9 +423,40 @@ function M.whole_digits(v)
   return #s
 end
 
----What T.key gives for it: equal exactly for equal values, an INTEGER's and a REAL's too. One
----of at most 15 digits has its nearest double's, which no other such number has; a longer one
----its own digits (and never equals a REAL there).
+---types.lua's format_real, by which M.digits_key knows a REAL's digits.
+---@type fun(x: number): string
+M.real_text = nil
+
+---The key of a number of these digits (no zero first or last) times 10^exp: its nearest double,
+---when the digits are those of a REAL's text (any of at most 15 are, and no other such number
+---has that double) or an INTEGER's; else the digits.
+---@param neg string "-" or ""
+---@param digits string
+---@param exp integer
+---@return number|string
+function M.digits_key(neg, digits, exp)
+  local n = #digits
+  if n <= 17 then
+    local top = exp + n - 1
+    local x = tonumber(digits .. "e" .. exp) --[[@as number]]
+    local same = n <= 15 and top >= -307 and top <= 307 or x <= MAXINT and exp >= 0
+    if not same and x > 0 and x < math.huge then
+      local mant, e = M.real_text(x):match("^([%d.]+)e?(.*)$")
+      local int, frac = mant:match("^(%d*)%.?(%d*)$")
+      frac = frac:gsub("0+$", "")
+      local all = (int .. frac):gsub("^0+", "")
+      local short = all:gsub("0+$", "")
+      same = short == digits and (tonumber(e) or 0) - #frac + #all - #short == exp
+    end
+    if same then
+      return neg == "-" and -x or x
+    end
+  end
+  return "\255n" .. neg .. digits .. "e" .. exp
+end
+
+---What T.key gives for it: equal exactly for equal values, an INTEGER's and a REAL's too (as
+---the number its text is).
 ---@param v flatql.Decimal
 ---@return number|string
 function M.key(v)
@@ -442,14 +475,7 @@ function M.key(v)
   if start == #all then
     return 0
   end
-  local significant = all:sub(start + 1, #all - zeros)
-  local exp = zeros - #frac
-  if #significant <= 15 and exp >= -290 and exp <= 290 then
-    return tonumber(neg .. significant .. "e" .. exp) + 0.0
-  elseif frac == "" and #int == 16 and int <= "9007199254740991" then
-    return tonumber(neg .. int) --[[@as number]] -- an INTEGER's
-  end
-  return "\255n" .. neg .. significant .. "e" .. exp
+  return M.digits_key(neg, all:sub(start + 1, #all - zeros), zeros - #frac)
 end
 
 return M

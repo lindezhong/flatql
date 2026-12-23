@@ -1507,6 +1507,7 @@ accepted and changes nothing).
 | contains `BLOB`; `BINARY`, `VARBINARY`, `BINARY VARYING`, `BINARY LARGE OBJECT` | BLOB | — | anything else |
 | contains `REAL`, `FLOA`, `DOUB` | REAL | integers, numeric text, booleans | other text |
 | `DECIMAL`, `DEC`, `NUMERIC`, with `(p, s)` or without ([below](#exact-decimals)) | DECIMAL | integers, REALs, numeric text, booleans | other text, too many digits before the point |
+| `DECFLOAT`, `DECFLOAT(16)`, `DECFLOAT(34)` ([below](#decimal-floating-point)) | DECFLOAT | integers, decimals, REALs, numeric text, booleans | other text, a number beyond its exponents |
 | `BOOLEAN`, `BOOL` | BOOLEAN | `1` / `0`, `'true'` / `'false'` | other values |
 | `JSON`, `JSONB` | JSON | text that is JSON, numbers, booleans | other text, blobs; with a length (`JSON(100)`), a longer text |
 | `DATE`, `TIME`, `TIMETZ`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` ([Dates and times](#dates-and-times)) | a date, time, ... | text it reads as one; a date to a timestamp, a timestamp to `TIMESTAMPTZ` and back | other text, numbers, other kinds |
@@ -1577,8 +1578,8 @@ SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.
 - With a REAL the result is a REAL. For a long chain of products use REALs (`x * 1e0`): each
   exact one has more digits than the last.
 - Comparisons go by value (1.5 equals 1.50), beside a REAL as REALs. So do `GROUP BY`,
-  `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal of more than 15
-  digits and the REAL nearest to it are two.
+  `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal and the REAL
+  nearest to it are two when the decimal has more digits than the REAL's text.
 - `sum`, `min`, `max` and `avg` give decimals, `avg` of integers too (`avg` of 1 and 2 is
   `1.5000000000000000`), and so do `round`, `trunc`, `ceil`, `floor`, `abs` and `mod` of
   decimals. `total`, `median` and the other [functions of numbers](functions.md#math-functions)
@@ -1586,6 +1587,40 @@ SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.
 - A file has the [digits](schema-and-types.md#in-the-files), and Lua gets [text](lua-api.md#values).
 - Until 0.12.0 such a column held INTEGERs and REALs: a table made then is read as decimals
   now. For a REAL declare the column `REAL`.
+
+### Decimal floating point
+
+`DECFLOAT(16)` and `DECFLOAT(34)` hold that many decimal digits and an exponent; `DECFLOAT` is
+`DECFLOAT(34)`. The standard has the type since 2016, PostgreSQL and SQLite have none: its rules
+here are those Db2's and Firebird's manuals agree on.
+
+```sql
+CREATE TABLE stars (name TEXT, mass DECFLOAT(16));
+INSERT INTO stars VALUES ('sun', '1.988e33'), ('moon', '7.35e25');
+SELECT name, mass, mass / 3 FROM stars;
+-- sun | 1.988E+33 | 6.626666666666667E+32
+-- moon | 7.35E+25 | 2.45E+25
+SELECT CAST(1 AS DECFLOAT) / 3, CAST('0.1' AS DECFLOAT) + 0.2;
+-- 0.3333333333333333333333333333333333 | 0.3
+```
+
+- A value of more digits is rounded, halves away from zero. The first digit's exponent is at
+  most 384 and 6144 (a larger number is an error, `value overflows decfloat format`, `22003`);
+  at least -383 and -6143, below which a number loses digits, down to 0. There is no `NaN` and
+  no infinity.
+- It shows the digits it has (`1.50`), with an exponent where they do not reach the point
+  (`1E+2`) or begin more than six places after it (`1E-7`). `typeof()` is `'decfloat'`.
+- A literal is none: write `CAST('1e400' AS DECFLOAT)`, as a text; `1e400` is a REAL, and
+  infinite. A text beside a `DECFLOAT` is read as one.
+- `+`, `-`, `*`, `/` and `%` with one give one: of 34 digits when one operand has 34, is a
+  decimal of more than 16 digits or is a REAL, else of 16. A quotient has the digits it needs
+  (`10 / 4` is `2.5`), all of them when they do not end. A REAL counts as the number its text
+  is, `0.1e0` as 0.1.
+- Comparisons go by the exact value, a REAL's again its text's; `GROUP BY`, `DISTINCT`, `UNIQUE`
+  and joins agree with them.
+- In a call of a [routine with several definitions](#routines) it has precedence after the other
+  numbers: a REAL goes to a `DECFLOAT` parameter, not the other way.
+- Until 0.12.0 such a column held REALs: a table made then is read as `DECFLOAT` now.
 
 A [data type from an extension](extensions.md#data-types) also orders and groups its
 values (as a collation does) and makes constants compared with them its values; a name

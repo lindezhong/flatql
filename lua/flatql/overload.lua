@@ -32,8 +32,9 @@ local SAME = {
   BOOL = "BOOLEAN",
   JSONB = "JSON",
 }
--- The numeric types, each with precedence over those after it (9.7 SR 9).
-local NUMBERS = { "SMALLINT", "INTEGER", "BIGINT", "DECIMAL", "REAL", "DOUBLE" }
+-- The numeric types, each with precedence over those after it (9.7 SR 9; DECFLOAT the last, as
+-- Db2's).
+local NUMBERS = { "SMALLINT", "INTEGER", "BIGINT", "DECIMAL", "REAL", "DOUBLE", "DECFLOAT" }
 -- The other types' precedence lists.
 local LISTS = {
   CHAR = { "CHAR", "VARCHAR", "CLOB" },
@@ -83,6 +84,7 @@ local BY_AFFINITY = {
   integer = "INTEGER",
   real = "DOUBLE",
   decimal = "DECIMAL",
+  decfloat = "DECFLOAT",
   text = "TEXT",
   json = "JSON",
   date = "DATE",
@@ -384,7 +386,9 @@ local function of_binary(e, cx)
     return a and b and binary[a] and binary[b] and "VARBINARY" or "VARCHAR"
   elseif a and b and NUMBER[a] and NUMBER[b] then
     local wide = math.max(NUMBER[a], NUMBER[b])
-    return wide >= NUMBER.REAL and "DOUBLE" or NUMBERS[math.max(wide, NUMBER.INTEGER)]
+    return wide == NUMBER.DECFLOAT and "DECFLOAT"
+      or wide >= NUMBER.REAL and "DOUBLE"
+      or NUMBERS[math.max(wide, NUMBER.INTEGER)]
   end
   local ia, ib = a and a:find("^INTERVAL"), b and b:find("^INTERVAL")
   if op == "*" or op == "/" then
@@ -443,7 +447,8 @@ local function of_call(e, cx)
     return common(types, n)
   elseif name == "sum" or name == "avg" then
     if first and NUMBER[first] then
-      return NUMBER[first] >= NUMBER.REAL and "DOUBLE"
+      return first == "DECFLOAT" and first
+        or NUMBER[first] >= NUMBER.REAL and "DOUBLE"
         or (name == "avg" or first == "DECIMAL") and "DECIMAL"
         or "BIGINT"
     end

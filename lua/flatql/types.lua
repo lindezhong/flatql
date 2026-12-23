@@ -8,6 +8,7 @@
 --   { s = text } JSON_MT -> JSON      (design 13.11: its text kept, its tree parsed on use)
 --   { c = n, e = scale } DECIMAL_MT -> DECIMAL, exact: n * 10^-scale (numeric.lua; its text
 --     is s, its nearest double n, both made when first asked for)
+--   { c = n, x = exponent, p = 16 or 34 } DECFLOAT_MT -> DECFLOAT (decfloat.lua; s and n too)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -19,6 +20,7 @@ local unpack = rawget(_G, "unpack") or rawget(table, "unpack") -- 5.1 / 5.2+
 local bigint = require("flatql.bigint")
 local jsonvalue = require("flatql.jsonvalue")
 local N = require("flatql.numeric")
+local F = require("flatql.decfloat")
 local byte, sub, find, format = string.byte, string.sub, string.find, string.format
 local rep = string.rep
 
@@ -74,8 +76,9 @@ M.DATETIME_MT = {
   end,
 }
 M.DECIMAL_MT = N.MT
+M.DECFLOAT_MT = F.MT
 local REAL_MT, BLOB_MT, JSON_MT, DT_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT, M.DATETIME_MT
-local DEC_MT = M.DECIMAL_MT
+local DEC_MT, DF_MT = M.DECIMAL_MT, M.DECFLOAT_MT
 
 -- datetime.lua, loaded when first needed (it needs this module).
 local dt_module
@@ -202,6 +205,17 @@ function M.is_decimal(v)
   return getmetatable(v) == DEC_MT
 end
 
+function M.is_decfloat(v)
+  return getmetatable(v) == DF_MT
+end
+
+---Whether a value is a REAL, a decimal or a DECFLOAT: a number that is a table with its nearest
+---double in n.
+function M.is_boxed(v)
+  local mt = getmetatable(v)
+  return mt == REAL_MT or mt == DEC_MT or mt == DF_MT
+end
+
 ---A decimal from a number's text, spaces around it allowed, or nil when it is none.
 ---@param s string
 ---@return flatql.Decimal?
@@ -250,9 +264,9 @@ function M.parse_json(s)
   return nil
 end
 
----The SQL type of a value: "null", "integer", "decimal", "real", "text", "blob", "boolean", "json",
----"date", "time", "timetz", "timestamp", "timestamptz" or "interval" (the result of typeof();
----design 13.10, 13.11).
+---The SQL type of a value: "null", "integer", "decimal", "real", "decfloat", "text", "blob",
+---"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz" or "interval" (the
+---result of typeof(); design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -277,6 +291,8 @@ function M.typeof(v)
     return "json"
   elseif mt == DT_MT then
     return v.k
+  elseif mt == DF_MT then
+    return "decfloat"
   end
   error("not a flatql value: " .. tostring(v), 2)
 end
@@ -395,7 +411,7 @@ end
 
 ---The numeric kind of a value, as SQLite's numericType / computeNumericType (vdbe.c): for
 ---text and blobs, an integer when the text is one that fits, else a real. A decimal is "dec"
----and itself.
+---and itself, a DECFLOAT "dec" and the decimal of its value.
 ---@param v flatql.Value
 ---@return "int"|"real"|"dec"|"null" kind, any value
 function M.numeric(v)
@@ -410,6 +426,8 @@ function M.numeric(v)
     return "real", v.n
   elseif getmetatable(v) == DEC_MT then
     return "dec", v
+  elseif getmetatable(v) == DF_MT then
+    return "dec", F.decimal(v --[[@as flatql.Decfloat]])
   end
   local s = t == "string" and v or v.s
   local r, full, _, nonint = M.atof(s)
@@ -460,6 +478,17 @@ function M.real_affinity(v)
   return v
 end
 
+---Text beside a DECFLOAT column that is a number, all of it, as the DECFLOAT(34) it is; other
+---values as they are: they compare by their exact values.
+---@param v flatql.Value
+---@return flatql.Value
+function M.decfloat_affinity(v)
+  if type(v) ~= "string" then
+    return v
+  end
+  return F.parse(v:match("^%s*(.-)%s*$"), 34) or v
+end
+
 ---A REAL truncated to an INTEGER, saturating at +-MAXINT (sqlite3RealToI64, vdbemem.c:907).
 ---@param r number
 ---@return number
@@ -490,7 +519,7 @@ function M.realvalue(v)
     return 0
   end
   local mt = getmetatable(v)
-  if mt == REAL_MT or mt == DEC_MT then
+  if mt == REAL_MT or mt == DEC_MT or mt == DF_MT then
     return v.n
   end
   return (M.atof(v.s))
@@ -513,6 +542,8 @@ function M.intvalue(v)
     return M.real_to_int(v.n)
   elseif getmetatable(v) == DEC_MT then
     return N.trunc(v, 0).c or (N.compare(v, 0) < 0 and -MAXINT or MAXINT)
+  elseif getmetatable(v) == DF_MT then
+    return M.intvalue(F.decimal(v --[[@as flatql.Decfloat]]))
   end
   return (M.atoi(v.s))
 end
@@ -531,6 +562,8 @@ function M.truth(v)
     return nil
   elseif t == "table" and getmetatable(v) == DEC_MT then
     return not N.is_zero(v)
+  elseif t == "table" and getmetatable(v) == DF_MT then
+    return not F.is_zero(v)
   end
   return M.realvalue(v) ~= 0
 end
@@ -687,10 +720,48 @@ local function exact_math(op, left, right)
   return (op == "/" and N.div or N.mod)(left, right)
 end
 
+-- What a value is in arithmetic beside a DECFLOAT(p): a REAL the number its text is and a
+-- DECFLOAT(34); text that is a number that one; NULL NULL.
+local function decfloat_operand(v, p)
+  local mt = getmetatable(v)
+  if mt == DF_MT or v == NULL then
+    return v
+  elseif type(v) == "string" then
+    local x = F.parse(v:match("^%s*(.-)%s*$"), p)
+    if x then
+      return x
+    end
+  end
+  local kind, x = M.numeric(v)
+  if kind == "real" then
+    x = M.real_to_decimal(x) or F.overflow() --[[@as flatql.Decimal]]
+    return F.from(x, mt == REAL_MT and 34 or p)
+  end
+  return x
+end
+
+-- + - * / % with a DECFLOAT among them.
+local function decfloat_math(op, left, right)
+  local p = (getmetatable(left) == DF_MT and left or right).p
+  local a, b = decfloat_operand(left, p), decfloat_operand(right, p)
+  if a == NULL or b == NULL then
+    return NULL
+  elseif op == "+" then
+    return F.add(a, b)
+  elseif op == "-" then
+    return F.sub(a, b)
+  elseif op == "*" then
+    return F.mul(a, b)
+  elseif F.compare(b, 0) == 0 then
+    return by_zero()
+  end
+  return (op == "/" and F.div or F.mod)(a, b)
+end
+
 ---left op right for op in + - * / %, as SQLite's OP_Add ... OP_Remainder (vdbe.c:1963):
 ---exact between integers (text that is an integer included) and decimals, an INTEGER when both
----are and the result fits, else a decimal; with a REAL, or other text, floating point; NULL
----with a NULL operand or a NaN result; an error for a zero divisor.
+---are and the result fits, else a decimal; with a REAL, or other text, floating point; with a
+---DECFLOAT one; NULL with a NULL operand or a NaN result; an error for a zero divisor.
 ---@param op "+"|"-"|"*"|"/"|"%"
 ---@param left flatql.Value
 ---@param right flatql.Value
@@ -707,6 +778,8 @@ function M.arith(op, left, right)
     ia, ib = as_int(right), as_int(left)
   elseif left == NULL or right == NULL then
     return NULL
+  elseif getmetatable(left) == DF_MT or getmetatable(right) == DF_MT then
+    return decfloat_math(op, left, right)
   else
     local ka, va = M.numeric(right)
     local kb, vb = M.numeric(left)
@@ -776,6 +849,8 @@ local function int64(v)
       return -TWO32 / 2, 0
     end
     return split(x >= 0 and floor(x) or ceil(x))
+  elseif getmetatable(v) == DF_MT then
+    v = F.decimal(v --[[@as flatql.Decfloat]])
   end
   local s = t == "string" and v or v.s
   local i = find(s, NONSPACE) or (#s + 1)
@@ -905,6 +980,8 @@ end
 function M.negate(v)
   if getmetatable(v) == DT_MT then
     return dt().negate(v)
+  elseif getmetatable(v) == DF_MT then
+    return F.negate(v)
   end
   return M.arith("-", 0, v)
 end
@@ -1011,6 +1088,7 @@ function M.format_real(r)
   end
   return neg and ("-" .. out) or out
 end
+N.real_text = M.format_real
 
 ---Any value as text, as SQLite stringifies it (concatenation, CAST AS TEXT): NULL stays
 ---NULL; booleans are 'true' / 'false' (design 13.10).
@@ -1085,7 +1163,7 @@ local function class(v)
     return 0
   end
   local mt = getmetatable(v)
-  if mt == REAL_MT or mt == DEC_MT then
+  if mt == REAL_MT or mt == DEC_MT or mt == DF_MT then
     return 1
   elseif mt == JSON_MT then
     return 4
@@ -1096,7 +1174,8 @@ local function class(v)
 end
 
 ---Compare two values in SQLite's order (sqlite3MemCompare): NULL < numbers (BOOLEAN as
----1 / 0; decimals exactly, beside a REAL as doubles) < text < blobs; text by the collation's
+---1 / 0; decimals exactly, beside a REAL as doubles; a DECFLOAT exactly, beside a REAL too, which
+---is the number its text is) < text < blobs; text by the collation's
 ---compare (bytes by default); then JSON, then dates and timestamps (one time line), times,
 ---intervals. -1, 0 or 1.
 ---@param a flatql.Value
@@ -1111,7 +1190,20 @@ function M.compare(a, b, collate)
   if ca == 1 then
     if type(a) == "table" or type(b) == "table" then
       local ma, mb = getmetatable(a), getmetatable(b)
-      if ma == DEC_MT and mb ~= REAL_MT or mb == DEC_MT and ma ~= REAL_MT then
+      if ma == DF_MT or mb == DF_MT then
+        if ma == REAL_MT then
+          a = M.real_to_decimal(a.n) or a.n > 0 and 1 or -1
+          if type(a) == "number" then
+            return a -- an infinity
+          end
+        elseif mb == REAL_MT then
+          b = M.real_to_decimal(b.n) or b.n > 0 and -1 or 1
+          if type(b) == "number" then
+            return b
+          end
+        end
+        return F.compare(as_int(a), as_int(b))
+      elseif ma == DEC_MT and mb ~= REAL_MT or mb == DEC_MT and ma ~= REAL_MT then
         return N.compare(as_int(a), as_int(b))
       end
     end
@@ -1130,8 +1222,9 @@ function M.compare(a, b, collate)
 end
 
 ---A Lua table key for a value, equal for values SQL finds equal (design 13.6): numbers
----(1, 1.0 and true share a key), text and blobs apart, NULL itself. A decimal of more than 15
----digits has a key of its own, though it may compare equal to a REAL (numeric.lua key).
+---(1, 1.0 and true share a key), text and blobs apart, NULL itself. A decimal that is not the
+---number a REAL's text is has a key of its own, though it may compare equal to it (numeric.lua
+---key).
 ---@param v flatql.Value
 ---@return any
 function M.key(v)
@@ -1157,6 +1250,8 @@ function M.key(v)
     return "\255j" .. jsonvalue.key(M.json_tree(v))
   elseif mt == DT_MT then
     return dt().key(v)
+  elseif mt == DF_MT then
+    return F.key(v)
   end
   return "\255b" .. v.s
 end
@@ -1262,8 +1357,9 @@ local BINARY = {
 ---PostgreSQL's date/time types (DATE, TIME and TIMESTAMP [WITH TIME ZONE], TIMETZ, TIMESTAMPTZ,
 ---INTERVAL) by name, then SQLite's affinity rules (datatype3.html, 3.1): INT -> INTEGER;
 ---CHAR, CLOB, TEXT -> TEXT; BLOB, and the standard's BINARY and VARBINARY -> BLOB; REAL,
----FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact; any other
----name (DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no conversion).
+---FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact, and DECFLOAT;
+---any other name (DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no
+---conversion).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
 ---@return string
 function M.affinity(name)
@@ -1280,6 +1376,8 @@ function M.affinity(name)
     return "ANY"
   elseif u == "DECIMAL" or u == "NUMERIC" or u == "DEC" then
     return "DECIMAL"
+  elseif u == "DECFLOAT" then
+    return "DECFLOAT"
   elseif find(u, "INT", 1, true) then
     return "INTEGER"
   elseif find(u, "CHAR", 1, true) or find(u, "CLOB", 1, true) or find(u, "TEXT", 1, true) then
@@ -1308,6 +1406,56 @@ function M.real_to_decimal(x)
     return nil
   end
   return N.parse((M.format_real(x):gsub("%.0$", ""):gsub("%.0e", "e")))
+end
+
+local precisions = {} -- name -> the precision of the DECFLOAT it names
+
+-- DECFLOAT's precision, 34 when none is written.
+local function precision_of(name)
+  local p = precisions[name]
+  if not p then
+    local args = name:match("%((.*)%)")
+    p = args and tonumber(args:match("^%s*(%d+)%s*$")) or not args and 34
+    if not p or not F.precision(p) then
+      require("flatql.error").raise("ERROR", "DECFLOAT precision must be 16 or 34")
+    end
+    precisions[name] = p
+  end
+  return p
+end
+
+-- A value as a DECFLOAT(p), or nil when it is no number: a REAL the number its text is (lit: as
+-- a file has it).
+local function to_decfloat(v, p)
+  local t = type(v)
+  if t == "string" then
+    return F.parse(v:match("^%s*(.-)%s*$"), p)
+  elseif t == "number" then
+    return F.from(v, p)
+  elseif t == "boolean" then
+    return F.from(v and 1 or 0, p)
+  end
+  local mt = getmetatable(v)
+  if mt == REAL_MT then
+    if v.lit then
+      return F.parse(v.lit, p)
+    end
+    return F.from(M.real_to_decimal(v.n) or F.overflow() --[[@as flatql.Decimal]], p)
+  elseif mt == DEC_MT or mt == DF_MT then
+    return F.from(v, p)
+  end
+  return nil
+end
+
+---A DECFLOAT as a double; one beyond the doubles is an error.
+---@param v flatql.Decfloat
+---@return number
+function M.to_double(v)
+  local n = v.n
+  if n == huge or n == -huge then
+    require("flatql.error").raise("ERROR", '"%s" is out of range for type double precision', v.s)
+  end
+  return n
 end
 
 ---A value converted, without loss, to a declared type (STRICT tables, stricttables.html;
@@ -1351,6 +1499,14 @@ function M.coerce(v, decl)
     elseif decl == "JSON" then
       return M.json(v.s)
     end
+  elseif t == "table" and getmetatable(v) == DF_MT then
+    if decl == "JSON" then
+      return M.json(v.s)
+    elseif decl == "REAL" then
+      return M.real(M.to_double(v))
+    elseif decl ~= "TEXT" and decl ~= "DECFLOAT" then
+      return M.coerce(F.decimal(v --[[@as flatql.Decfloat]]), decl)
+    end
   end
   if decl == "DECIMAL" then
     if t == "number" then
@@ -1361,6 +1517,8 @@ function M.coerce(v, decl)
       return M.real_to_decimal(v.n)
     end
     return t == "string" and M.decimal(v) or nil
+  elseif decl == "DECFLOAT" then
+    return to_decfloat(v, 34)
   elseif decl == "INTEGER" then
     if t == "number" then
       return v
@@ -1763,6 +1921,8 @@ function M.store(v, col, loose)
   local fit = name and fit_of(name)
   if v == NULL then
     return v
+  elseif col.affinity == "DECFLOAT" then
+    return to_decfloat(v, name and precision_of(name) or 34)
   elseif not fit then
     local c = M.coerce(v, col.affinity)
     local limit = c ~= nil and name and limit_of(name)
@@ -1812,6 +1972,15 @@ local function cast(v, name)
   local t = type(v)
   local real = t == "table" and getmetatable(v) == REAL_MT
   local dec = t == "table" and getmetatable(v) == DEC_MT
+  if t == "table" and getmetatable(v) == DF_MT then
+    if aff == "REAL" then
+      return M.real(M.to_double(v))
+    elseif aff == "NUMERIC" or aff == "ANY" then
+      return v
+    elseif aff ~= "DECFLOAT" and aff ~= "TEXT" and aff ~= "BLOB" and aff ~= "JSON" then
+      v, dec = F.decimal(v --[[@as flatql.Decfloat]]), true
+    end
+  end
   local kind = KINDS[aff]
   if kind then
     local fit = fit_of(name)
@@ -1823,6 +1992,7 @@ local function cast(v, name)
       REAL = "double precision",
       BOOLEAN = "boolean",
       BLOB = "bytea",
+      DECFLOAT = "decfloat",
     })[aff] or "numeric"
     require("flatql.error").raise("ERROR", "cannot cast type %s to %s", M.type_name(v), target)
   end
@@ -1860,6 +2030,15 @@ local function cast(v, name)
     local s = t == "string" and v or v.s
     return M.decimal(s)
       or require("flatql.error").raise("ERROR", 'invalid input syntax for type numeric: "%s"', s)
+  elseif aff == "DECFLOAT" then
+    local p = precision_of(name) --[[@as integer]]
+    return to_decfloat(v, p)
+      or F.parse(v.s and v.s:match("^%s*(.-)%s*$") or "", p)
+      or require("flatql.error").raise(
+        "ERROR",
+        'invalid input syntax for type decfloat: "%s"',
+        type(v) == "string" and v or v.s
+      )
   elseif aff == "NUMERIC" or aff == "ANY" then
     if t == "number" or real or dec then
       return v
@@ -1939,8 +2118,8 @@ function M.tolua(v)
     local mt = getmetatable(v)
     if mt == REAL_MT then
       return v.n
-    elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT then
-      return v.s -- JSON, a date/time, a decimal: its text (design 13.7)
+    elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT or mt == DF_MT then
+      return v.s -- JSON, a date/time, a decimal, a DECFLOAT: its text (design 13.7)
     end
   end
   return v
@@ -1979,7 +2158,7 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if mt == REAL_MT or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT then
+    if M.is_boxed(v) or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT then
       return v
     end
     -- Any other table is JSON (design 13.7, 13.11).

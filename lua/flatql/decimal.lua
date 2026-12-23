@@ -311,4 +311,8 @@ function M.ceil(a)
   return whole(a, true)
 end
 
+-- The limbs' own arithmetic, for decfloat.lua.
+M.limbs, M.digits_of, M.power = limbs, digits_of, power
+M.cmp, M.plus, M.minus, M.times, M.divide = cmp, plus, minus, times, divide
+
 return M

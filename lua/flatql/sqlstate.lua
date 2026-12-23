@@ -68,7 +68,9 @@ local RULES = {
     { "^%a+ out of range$", "22003" },
     { "^input is out of range$", "22003" },
     { "^value overflows numeric format$", "22003" },
+    { "^value overflows decfloat format$", "22003" },
     { "^NUMERIC %a+ .- must be between ", "22023" }, -- invalid parameter value
+    { "^DECFLOAT precision must be 16 or 34$", "22023" },
     { "^invalid NUMERIC type modifier$", "22023" },
     { "^cannot take square root ", "2201F" },
     { "^zero raised to a negative power ", "2201F" },

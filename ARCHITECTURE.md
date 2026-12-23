@@ -732,6 +732,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `number` | INTEGER (always an integer, \|n\| ≤ 2⁵³−1) |
 | `{ n = x }` with REAL_MT | REAL (`1.0` included) |
 | `{ c = n, e = scale }`, or `{ b = limbs, e = scale }`, with DECIMAL_MT | DECIMAL: n × 10^−scale, \|n\| ≤ 2⁵³−1, else limbs (`numeric.lua`) |
+| `{ c = n, x = exponent, p = 16 or 34 }`, or `{ a = limbs, neg, x, p }`, with DECFLOAT_MT | DECFLOAT(p): n × 10^x (`decfloat.lua`) |
 | `string` | TEXT (valid UTF-8 at every entry point) |
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
@@ -757,15 +758,21 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   With a REAL the arithmetic and the comparison are a REAL's; a constant compared with a REAL
   column is converted once, when planned (`typed_const`). `limit_of` rounds to a
   `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
+- DECFLOATs (`decfloat.lua`): IEEE 754's decimal64 and decimal128 by precision, exponents and
+  the exponent of a result, but halves away from zero and no NaN, infinity or -0. The small
+  form is a double's integer, whose results of up to 16 digits need no rounding; the rest are
+  `decimal.lua`'s limbs. With a REAL the arithmetic is a DECFLOAT's, the REAL the number its
+  text is; `spec/decfloat_spec.lua` has results of Python's `decimal`.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
   values end one digit apart from SQLite's, flatql's always the closer to the exact value.
   CAST, the CLI and every file format use it; `tostring` is never used.
-- `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key). A
-  decimal of at most 15 digits has its nearest double's (no two such share one), a longer
-  one its own digits; beside a REAL column the other side is made a REAL first (the planner's
-  affinity `real`, `types.real_affinity`), so that a lookup finds what a comparison does.
+- `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key). A decimal
+  or DECFLOAT that is the number a REAL's text is has that double (any of at most 15 digits is
+  one, and no two such share one), another its own digits; beside a REAL column the other side
+  is made a REAL first (the planner's affinity `real`, `types.real_affinity`), so that a lookup
+  finds what a comparison does.
 - JSON (`jsonvalue.lua`, design 13.11): one type, `JSONB` an alias, PostgreSQL's ideas
   on SQLite's functions. The text is kept (so files are written back as they were); SQL
   sees a tree and compares, groups and sorts as jsonb does (key order and duplicates
@@ -1534,6 +1541,7 @@ lua/flatql/
   commit.lua          the commit protocol, journal file, recovery, commit lock (P1)
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   numeric.lua         DECIMAL: exact decimals as values, over decimal.lua (0.13.0)
+  decfloat.lua        DECFLOAT: decimal floating point, over decimal.lua's limbs (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)

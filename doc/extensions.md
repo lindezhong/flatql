@@ -147,13 +147,13 @@ Objects load when first used. Each package's code runs with globals of its own (
 through to Lua's), and its `require` finds the package's `lua/<module>.lua` first: an
 extension does not change `package.path`, flatql's globals or another extension's.
 
-Values are flatql's (13 in the design): NULL is `ctx.types.NULL` (also `flatql.NULL`), a
-REAL a table (`ctx.types.real(x)` makes one), a decimal too (`ctx.types.decimal("1.50")`),
-text a string, an INTEGER a number. `ctx.types` has flatql's conversions: `totext(v)`,
+Values are flatql's (13 in the design): NULL is `ctx.types.NULL` (also `flatql.NULL`), a REAL a
+table (`ctx.types.real(x)` makes one), a decimal too (`ctx.types.decimal("1.50")`), a DECFLOAT
+too, text a string, an INTEGER a number. `ctx.types` has flatql's conversions: `totext(v)`,
 `realvalue(v)` (any value as a Lua number; a decimal's nearest), `numeric(v)` (`"int"` or
-`"real"` and the number, `"dec"` and the decimal, `"null"`), ... What a function returns
-is read as a parameter is ([Lua API](lua-api.md#values)): `nil` is NULL, a whole number an
-INTEGER. An error it raises fails the statement, prefixed with its name (`slugify: ...`).
+`"real"` and the number, `"dec"` and the decimal, `"null"`), ... What a function returns is read
+as a parameter is ([Lua API](lua-api.md#values)): `nil` is NULL, a whole number an INTEGER. An
+error it raises fails the statement, prefixed with its name (`slugify: ...`).
 
 ### Functions
 

@@ -129,7 +129,9 @@ local function number(lit)
   elseif lit == "nan" then
     return T.real(0 / 0)
   end
-  return T.real(assert(tonumber(lit)))
+  local v = T.real(assert(tonumber(lit))) ---@type table
+  v.lit = lit -- a DECFLOAT column's digits and exponent
+  return v
 end
 
 -- The SQL value of a field's token, as the file says it (before any declared type).
@@ -167,6 +169,7 @@ end
 local KIND = {
   integer = "INTEGER",
   real = "REAL",
+  decfloat = "ANY",
   decimal = "REAL", -- a number with a point, or an integer that is refused (convert)
   text = "TEXT",
   boolean = "BOOLEAN",
@@ -320,10 +323,13 @@ local function convert_rows(columns, raws, fmt, opts, where)
         if aff == "BLOB" and type(v) == "string" then
           c = base64.decode(v)
           c = c and T.blob(c)
-        elseif aff == "DECIMAL" then
+        elseif aff == "DECIMAL" or aff == "DECFLOAT" then
           c = T.store(v, col, true)
         else
           c = T.coerce(v, aff)
+          if T.is_real(c) then
+            c.lit = nil
+          end
         end
         local xt = col.xtype
         if c ~= nil and xt and xt.input then
@@ -583,7 +589,7 @@ end
 -- number (its literal), string, nonfinite ("nan", "inf", "-inf"), json (JSON text) or tree
 -- (the decoded JSON, for a format that writes it in its own style).
 -- In a column of type ANY a REAL has an exponent (1.5e0), since a number with a point alone is a
--- decimal.
+-- decimal; a DECFLOAT there is written as the decimal it is read back as.
 local function encoding(v, fmt, col)
   local t = T.typeof(v)
   if t == "null" then
@@ -606,6 +612,8 @@ local function encoding(v, fmt, col)
     return "number", col and col.affinity == "ANY" and not s:find("e") and s .. "e0" or s
   elseif t == "decimal" then
     return "number", v.s
+  elseif t == "decfloat" then
+    return "number", col and col.affinity == "ANY" and T.coerce(v, "DECIMAL").s or v.s
   elseif t == "text" then
     return "string", v
   elseif t == "blob" then
@@ -623,12 +631,12 @@ local function encoding(v, fmt, col)
   error("cannot encode " .. t)
 end
 
--- Whether a value is the one the file has: 1.5 is not 1.50.
+-- Whether a value is the one the file has: 1.5 is not 1.50, nor 1E+2 100.
 local function same(a, b)
   if T.typeof(a) ~= T.typeof(b) or T.compare(a, b) ~= 0 then
     return false
   end
-  return not T.is_decimal(a) or a.e == b.e
+  return not (T.is_decimal(a) or T.is_decfloat(a)) or a.s == b.s
 end
 
 local function literal(store, col, v, old)

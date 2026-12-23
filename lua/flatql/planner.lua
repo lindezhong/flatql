@@ -28,7 +28,8 @@ local NULL = T.NULL
 local truth, compare = T.truth, T.compare
 
 -- A column's affinity in comparisons (datatype3.html, 4.2): the numeric ones act as one, but
--- a decimal beside a REAL column is made a REAL (types.real_affinity); ANY and BLOB columns convert
+-- a decimal beside a REAL column is made a REAL (types.real_affinity), and text beside a
+-- DECFLOAT one a DECFLOAT; ANY and BLOB columns convert
 -- nothing (SQLite's BLOB affinity); BOOLEAN acts as a number (design 13.10); a JSON column
 -- reads text that is JSON as JSON (design 13.11); a date/time column reads text as its
 -- type's (PostgreSQL's unknown literal, given the column's type).
@@ -36,6 +37,7 @@ local AFFINITY = {
   INTEGER = "integer",
   REAL = "real",
   DECIMAL = "decimal",
+  DECFLOAT = "decfloat",
   NUMERIC = "numeric",
   BOOLEAN = "numeric",
   JSON = "json",
@@ -58,7 +60,7 @@ local DATETIME_AFF = {
   interval = true,
 }
 M.DATETIME_AFF = DATETIME_AFF
-local NUMERIC_AFF = { integer = true, real = true, decimal = true, numeric = true }
+local NUMERIC_AFF = { integer = true, real = true, decimal = true, numeric = true, decfloat = true }
 M.AFFINITY = AFFINITY
 
 local function const(v)
@@ -88,7 +90,9 @@ local function compare_affinity(a, b)
     end
     return da and a or b
   end
-  if a == "real" or b == "real" then
+  if a == "decfloat" or b == "decfloat" then
+    return "decfloat"
+  elseif a == "real" or b == "real" then
     return "real"
   elseif a and b then
     if NUMERIC_AFF[a] or NUMERIC_AFF[b] then
@@ -104,7 +108,8 @@ M.compare_affinity = compare_affinity
 
 -- The affinity of column i of a compound of these SELECTs: the first's that has one. Numeric
 -- ones that differ are "decimal" (integers and decimals) or "numeric"; mixed: whether no one
--- type holds the column's values as they are (a SELECT without affinity, decimals with REALs).
+-- type holds the column's values as they are (a SELECT without affinity, decimals with REALs,
+-- DECFLOATs with others).
 ---@param cores table[]
 ---@param i integer
 ---@param n integer how many of them
@@ -122,6 +127,8 @@ local function compound_affinity(cores, i, n)
   end
   if not aff or not NUMERIC_AFF[aff] then
     return aff, false
+  elseif seen.decfloat and (none or next(seen, next(seen))) then
+    return "decfloat", true
   elseif none then
     return next(seen, next(seen)) == nil and aff == "real" and aff or "numeric", true
   end
@@ -141,7 +148,7 @@ local numeric_aff, real_aff = T.numeric_affinity, T.real_affinity
 
 local function text_aff(v)
   local t = type(v)
-  if t == "number" or t == "boolean" or T.is_real(v) or T.is_decimal(v) then
+  if t == "number" or t == "boolean" or T.is_boxed(v) then
     return T.totext(v)
   end
   return v
@@ -169,6 +176,8 @@ local function apply(aff, a, b)
   end
   if aff == "real" then
     return real_aff(a), real_aff(b)
+  elseif aff == "decfloat" then
+    return T.decfloat_affinity(a), T.decfloat_affinity(b)
   elseif NUMERIC_AFF[aff] then
     return numeric_aff(a), numeric_aff(b)
   elseif aff == "text" then
@@ -4434,6 +4443,11 @@ local function limit_value(x)
     if require("flatql.numeric").integral(v) then
       return v.n
     end
+  elseif T.is_decfloat(v) then
+    local n = T.coerce(v, "INTEGER") --[[@as number?]]
+    if n then
+      return n
+    end
   end
   E.raise("MISMATCH", "datatype mismatch")
 end
@@ -4466,6 +4480,7 @@ local AFF_NAME = {
   integer = "INTEGER",
   real = "REAL",
   decimal = "DECIMAL",
+  decfloat = "DECFLOAT",
   numeric = "NUMERIC",
   text = "TEXT",
   json = "JSON",
@@ -5525,6 +5540,7 @@ local function foreign_scans(session, cx, subs, where)
         if
           (coll and coll.compare ~= T.strcmp)
           or aff == "json"
+          or aff == "decfloat"
           or DATETIME_AFF[aff]
           or c.xtype
           or x.xtype

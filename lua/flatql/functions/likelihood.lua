@@ -7,7 +7,7 @@ return {
   nargs = 2,
   deterministic = true,
   fn = function(_, x, p)
-    if not (T.is_real(p) or T.is_decimal(p)) or p.n < 0 or p.n > 1 then
+    if not T.is_boxed(p) or p.n < 0 or p.n > 1 then
       E.raise("ERROR", "second argument to likelihood() must be a constant between 0.0 and 1.0")
     end
     return x

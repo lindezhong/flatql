@@ -2471,6 +2471,7 @@ local AS_TYPE = {
   integer = "INTEGER",
   real = "REAL",
   decimal = "DECIMAL",
+  decfloat = "DECFLOAT",
   numeric = "NUM",
   text = "TEXT",
   json = "JSON",
@@ -3711,7 +3712,7 @@ end
 local function run_attach(session, s, param)
   local cx = planner.context(session, nil, param)
   local v = planner.compile(s.file, cx).f({})
-  if v == NULL or type(v) == "table" and not (T.is_real(v) or T.is_decimal(v)) then
+  if v == NULL or type(v) == "table" and not T.is_boxed(v) then
     E.raise("ERROR", "unable to open database: the file name must be text")
   end
   local path = type(v) == "table" and T.totext(v) or tostring(v)

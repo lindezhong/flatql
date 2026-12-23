@@ -51,6 +51,7 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 | NULL | `null` | `null` | an empty field |
 | INTEGER, REAL | a number (a REAL that is whole is `1.0`) | the same | its text |
 | DECIMAL | a number with the digits of its scale (`1.50`) | the same | its text |
+| DECFLOAT | a number with its digits and exponent (`1.50`, `1E+400`) | the same | its text |
 | TEXT | a string | a string, quoted when it could read as something else | its text, quoted when needed |
 | BOOLEAN | `true` / `false` | `true` / `false` | `true` / `false` |
 | JSON | nested, as written | a nested block or flow collection | the JSON text |
@@ -64,7 +65,9 @@ A [`DECIMAL`](sql.md#types) column is read from the digits in the file, never th
 double: `0.10` is 0.10, and 30 digits are 30 digits. In a `DECIMAL(6, 2)` a `7` reads as
 `7.00` and stays `7` in the file until it is changed; a number with more digits (`1.2345`)
 is kept as it is. In a column declared `ANY`, a number with a point is a decimal and one with an
-exponent a REAL, so flatql writes a REAL there with one: `1.5e0`.
+exponent a REAL, so flatql writes a REAL there with one: `1.5e0`. A `DECFLOAT` column is read
+from its digits and exponent too; in one declared `ANY` a DECFLOAT is written without exponent,
+and read as the decimal it is.
 
 ### Dates and times in the files
 

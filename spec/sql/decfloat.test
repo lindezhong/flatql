@@ -1,0 +1,340 @@
+# DECFLOAT (T076): decimal floating point of 16 or 34 digits, exact in decimal.
+onlyif flatql
+query
+select typeof(cast(1 as decfloat)), cast('0.1' as decfloat) + cast('0.2' as decfloat), cast('1.50' as decfloat), cast(' 1e2 ' as decfloat), cast(1e2 as decfloat), cast(0.1e0 as decfloat), cast(true as decfloat)
+----
+'decfloat',0.3,1.50,1E+2,100,0.1,1
+
+# As text: an exponent beyond the digits, or far before them.
+onlyif flatql
+query
+select cast('1.5e400' as decfloat), cast('-1e-6' as decfloat), cast('0.0000001' as decfloat), cast('123e-2' as decfloat), cast('0.00' as decfloat), cast('-0' as decfloat)
+----
+1.5E+400,-0.000001,1E-7,1.23,0.00,0
+
+# Rounded to its digits, halves away from zero.
+onlyif flatql
+query
+select cast('1.2345678901234565' as decfloat(16)), cast('9999999999999999.5' as decfloat(16)), cast('1.2345678901234565' as decfloat(34)), cast(cast('-2.5' as decfloat) as decimal(3, 0))
+----
+1.234567890123457,1.000000000000000E+16,1.2345678901234565,-3
+
+# The exponents end: too small is 0, too large an error; no NaN, no infinity.
+onlyif flatql
+query
+select cast('1e-398' as decfloat(16)), cast('4e-399' as decfloat(16)), cast('1.25e-397' as decfloat(16)), cast('1e-6176' as decfloat), cast('1e-6177' as decfloat)
+----
+1E-398,0E-398,1.3E-397,1E-6176,0E-6176
+
+onlyif flatql
+query
+select cast('9.999999999999999e384' as decfloat(16)), cast('1e6144' as decfloat)
+----
+9.999999999999999E+384,1E+6144
+
+onlyif flatql
+statement error
+select cast('1e385' as decfloat(16))
+----
+value overflows decfloat format
+
+onlyif flatql
+statement error
+select cast('1e6144' as decfloat) * 10
+----
+value overflows decfloat format
+
+onlyif flatql
+statement error
+select cast('NaN' as decfloat)
+----
+invalid input syntax for type decfloat: "NaN"
+
+onlyif flatql
+statement error
+select cast('Infinity' as decfloat)
+----
+invalid input syntax for type decfloat: "Infinity"
+
+onlyif flatql
+statement error
+select cast('' as decfloat)
+----
+invalid input syntax for type decfloat: ""
+
+onlyif flatql
+statement error
+select cast(date '2024-01-01' as decfloat)
+----
+cannot cast type date to decfloat
+
+onlyif flatql
+statement error
+select cast(1 as decfloat(20))
+----
+DECFLOAT precision must be 16 or 34
+
+onlyif flatql
+statement error
+select cast(1 as decfloat) / 0
+----
+division by zero
+
+onlyif flatql
+statement error
+select cast(1 as decfloat) % 0
+----
+division by zero
+
+# Results: the exponent of the operands' last digits; a quotient with the digits it needs.
+onlyif flatql
+query
+select cast('1.10' as decfloat) + 2, cast('1.10' as decfloat) * '2.0', cast(10 as decfloat) / 4, cast(1 as decfloat(16)) / 3, cast(2 as decfloat) / 3, cast('7.5' as decfloat) % 2, -cast('7.5' as decfloat) % 2, -cast(0 as decfloat)
+----
+3.10,2.200,2.5,0.3333333333333333,0.6666666666666666666666666666666667,1.5,-1.5,0
+
+# With an INTEGER, or a decimal of 16 digits, the precision stays; with more digits, a
+# DECFLOAT(34) or a REAL it is 34.
+onlyif flatql
+query
+select cast(1 as decfloat(16)) / 3.0, cast(1 as decfloat(16)) / 3.0000000000000000, cast(1 as decfloat(16)) / cast(3 as decfloat), cast(1 as decfloat(16)) / 3e0, typeof(1e0 + cast(1 as decfloat)), cast(null as decfloat) + 1
+----
+0.3333333333333333,0.3333333333333333333333333333333333,0.3333333333333333333333333333333333,0.3333333333333333333333333333333333,'decfloat',NULL
+
+# Other types.
+onlyif flatql
+query
+select cast(cast('12.75' as decfloat) as integer), cast(cast('12.75' as decfloat) as decimal(4, 1)), cast(cast('12.75' as decfloat) as real), cast(cast('1E+2' as decfloat) as text), cast(cast(0 as decfloat) as boolean), cast(cast('1E+2' as decfloat) as decimal), cast('6.9' as decfloat) | 1
+----
+12,12.8,12.75,'1E+2',false,100,7
+
+onlyif flatql
+statement error
+select cast(cast('1e400' as decfloat) as real)
+----
+"1E+400" is out of range for type double precision
+
+onlyif flatql
+statement error
+select cast(cast('1e400' as decfloat) as integer)
+----
+integer out of range
+
+# Comparisons go by the exact value, beside a REAL its text's.
+onlyif flatql
+query
+select cast('1.0' as decfloat) = cast('1.00' as decfloat), cast('0.1' as decfloat) = 0.1, cast('0.1' as decfloat) = 0.1e0, cast('1e6000' as decfloat) > 1e300, cast('1e-6000' as decfloat) > 0, cast('0.3' as decfloat) = 0.1e0 + 0.2e0, cast('0.30000000000000004' as decfloat) = 0.1e0 + 0.2e0, cast(1 as decfloat) = true, cast(-1 as decfloat) < -9e-1
+----
+1,1,1,1,1,0,1,1,1
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, a decfloat(16), b decfloat, r real, d decimal(30, 20))
+
+onlyif flatql
+statement ok
+insert into t values (1, 1.50, '1e3', 0.1, 1.5), (2, '0.3000000000000004', '0.30000000000000004', 0.1e0 + 0.2e0, '0.30000000000000004'), (3, null, 7, 7, 7)
+
+onlyif flatql
+statement error
+insert into t (id, b) values (4, 'x')
+----
+cannot store TEXT value in decfloat column t.b
+
+onlyif flatql
+statement error
+insert into t (id, b) values (4, '1e9999')
+----
+value overflows decfloat format
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, x'00')
+----
+cannot store BLOB value in decfloat(16) column t.a
+
+onlyif flatql
+query
+select * from t
+----
+1,1.50,1E+3,0.1,1.50000000000000000000
+2,0.3000000000000004,0.30000000000000004,0.30000000000000004,0.30000000000000004000
+3,NULL,7,7.0,7.00000000000000000000
+
+onlyif flatql
+query
+select id, a + b, typeof(a), b = '1000', b in ('1e3', 7) from t
+----
+1,1001.50,'decfloat',1,1
+2,0.60000000000000044,'decfloat',0,0
+3,NULL,'null',0,1
+
+onlyif flatql
+query
+select x.id, z.id from t x join t z on x.b = z.r
+----
+2,2
+3,3
+
+onlyif flatql
+query
+select x.id, z.id from t x join t z on x.b = z.d
+----
+2,2
+3,3
+
+onlyif flatql
+query
+select x.id from t x where x.b in (select r from t) order by x.id
+----
+2
+3
+
+onlyif flatql
+statement ok
+create index tr on t (r)
+
+onlyif flatql
+statement ok
+create index tb on t (b)
+
+onlyif flatql
+statement ok
+create unique index td on t (d)
+
+onlyif flatql
+query
+select id from t where r = cast('0.30000000000000004' as decfloat)
+----
+2
+
+onlyif flatql
+query
+select id from t where d = cast('0.30000000000000004' as decfloat)
+----
+2
+
+onlyif flatql
+query
+select id from t where b = 0.1e0 + 0.2e0
+----
+2
+
+onlyif flatql
+query
+select id from t where b = 0.30000000000000004
+----
+2
+
+onlyif flatql
+query
+select id from t where b between 1 and '1e4'
+----
+1
+3
+
+onlyif flatql
+query
+select x.id, z.id from t x join t z on x.b = z.r
+----
+2,2
+3,3
+
+onlyif flatql
+query
+select count(*), min(b) from (select b from t union all select r from t union all select d from t) group by b order by b
+----
+1,0.1
+3,0.30000000000000004
+1,1.50000000000000000000
+3,7
+1,1E+3
+
+onlyif flatql
+query
+select b from t union select 1000 union select 7e0 order by b
+----
+0.30000000000000004
+7.0
+1000
+
+onlyif flatql
+query
+select b from t order by b desc limit cast(2 as decfloat)
+----
+1E+3
+7
+
+# Overloaded routines: after the other numbers.
+onlyif flatql
+statement ok
+create function f (x real) returns varchar(10) return 'real'
+
+onlyif flatql
+statement ok
+create function f (x decimal) returns varchar(10) return 'decimal'
+
+onlyif flatql
+statement ok
+create function f (x decfloat) returns varchar(10) return 'decfloat'
+
+onlyif flatql
+query
+select f(b), f(b + 1), f(1.5), f(b * r), f(-b) from t where id = 1
+----
+'decfloat','decfloat','decimal','decfloat','decfloat'
+
+# Constraints, generated columns, domains, CREATE TABLE AS.
+onlyif flatql
+statement ok
+create domain part as decfloat(16) check (value between 0 and 1)
+
+onlyif flatql
+statement ok
+create table g (x decfloat not null check (x > 0), y decfloat generated always as (x * 2) stored, p part default 0.5)
+
+onlyif flatql
+statement ok
+insert into g (x) values ('0.1')
+
+onlyif flatql
+statement error
+insert into g (x) values ('-0.1')
+----
+CHECK constraint failed: x > 0
+
+onlyif flatql
+statement error
+insert into g (x, p) values (1, 2)
+----
+value for domain part violates check constraint "part_check"
+
+onlyif flatql
+query
+select x, y, p, p / 3 from g
+----
+0.1,0.2,0.5,0.1666666666666667
+
+onlyif flatql
+statement ok
+create table c as select b, b + 1 as s, a from t
+
+onlyif flatql
+query
+select name, type from pragma_table_info('c')
+----
+'b','DECFLOAT'
+'s',''
+'a','DECFLOAT'
+
+onlyif flatql
+statement ok
+alter table t alter column r type decfloat
+
+onlyif flatql
+query
+select r from t
+----
+0.1
+0.30000000000000004
+7
