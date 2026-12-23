@@ -731,7 +731,7 @@ local M = {
   { "T434", "GROUP BY DISTINCT", "yes" },
   { "T441", "ABS and MOD functions", "yes" },
   { "T461", "Symmetric BETWEEN predicate", "yes" },
-  { "T471", "Result sets return value", "no", "no result sets" },
+  { "T471", "Result sets return value", "yes" },
   { "T472", "DESCRIBE CURSOR", "no", "no DESCRIBE CURSOR" },
   { "T491", "LATERAL derived table", "yes" },
   { "T495", "Combined data change and retrieval", "yes" },

@@ -67,6 +67,10 @@ describe("flagging", function()
       "OPEN k",
       "FETCH NEXT FROM k",
       "CLOSE k",
+      "CREATE PROCEDURE q () DYNAMIC RESULT SETS 1 BEGIN ATOMIC DECLARE k CURSOR WITH RETURN"
+        .. " FOR SELECT a FROM t; END",
+      "CALL q()",
+      "ALLOCATE r CURSOR FOR PROCEDURE q",
       "DECLARE m SENSITIVE CURSOR FOR SELECT a FROM t",
       "DECLARE k SCROLL CURSOR FOR SELECT a, b FROM t ORDER BY a FOR UPDATE OF b",
       "COMMIT",

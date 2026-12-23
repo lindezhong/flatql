@@ -148,13 +148,14 @@ GET [CURRENT] DIAGNOSTICS param = item, ... | CONDITION n param = item, ...
   | param = ALL [STATEMENT | CONDITION [n]]                    -- in a procedure's body
 
 DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
-  [WITH HOLD | WITHOUT HOLD]
+  [WITH HOLD | WITHOUT HOLD] [WITH RETURN | WITHOUT RETURN]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
 OPEN name
 FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
   | FORWARD [n | ALL] | BACKWARD [n | ALL]] [FROM | IN] name
   [INTO param, ...]                                            -- in a procedure's body
 CLOSE name | ALL
+ALLOCATE name [CURSOR] FOR PROCEDURE [db.]procedure
 UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
 USE database | SET SCHEMA 'database'
@@ -2492,7 +2493,6 @@ COMMIT;
   that name around it, which the body sees otherwise. `FETCH ... INTO` puts the row's values
   into `OUT` and `INOUT` parameters (elsewhere there is nothing to put them into: an error);
   without a row they keep what they have, and `GET DIAGNOSTICS` gives `02000`.
-- Not taken: `WITH RETURN`.
 
 ```sql
 CREATE PROCEDURE next_due (INOUT order_id integer, OUT due_on date)
@@ -2504,6 +2504,39 @@ CREATE PROCEDURE next_due (INOUT order_id integer, OUT due_on date)
   END;
 CALL next_due(7, NULL);   -- order_id | due_on: 9 | 2026-03-01
 ```
+
+**Result sets** (the standard's T471; PostgreSQL's procedures return cursors by name instead):
+a procedure with `DYNAMIC RESULT SETS n` returns the cursors `WITH RETURN` that are open when it
+ends, in the order they were opened. `ALLOCATE` has a cursor of the caller's go through them:
+
+```sql
+CREATE PROCEDURE late_orders (cust integer) DYNAMIC RESULT SETS 2
+  BEGIN ATOMIC
+    DECLARE late CURSOR WITH RETURN FOR
+      SELECT id, due FROM orders WHERE customer_id = cust AND due < CURRENT_DATE ORDER BY due;
+    DECLARE total CURSOR WITH RETURN FOR
+      SELECT count(*) FROM orders WHERE customer_id = cust;
+    OPEN late;
+    OPEN total;
+  END;
+START TRANSACTION;
+CALL late_orders(3);
+ALLOCATE r CURSOR FOR PROCEDURE late_orders;
+FETCH ALL FROM r;    -- the late orders
+CLOSE r;             -- r goes on to the next result set
+FETCH NEXT FROM r;   -- the count
+COMMIT;
+```
+
+- A cursor without `SCROLL` returns the rows after its position, read forward only; with it,
+  all its rows, and the position. They are read, not written through.
+- `CLOSE` after the last one closes the cursor. `ALLOCATE` is then an error, `no additional
+  result sets returned` (SQLSTATE `02001`); without a `CALL` before it, `0M000`.
+- They are the caller's, the session's or the procedure's that has the `CALL`: until the next
+  `CALL` of the same procedure, the end of the transaction, or of the calling procedure. Those
+  of a `CALL` outside a transaction, and of cursors `WITH HOLD` after a `COMMIT`, stay.
+- With more than n open there is a warning event (`0100E`), and the first n are returned. As
+  `DECLARE` opens a cursor, one `WITH RETURN` that is not to be returned is closed.
 
 ### Flagging
 

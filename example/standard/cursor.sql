@@ -60,3 +60,24 @@ FETCH NEXT FROM live;
 -- name
 -- call ana
 COMMIT;
+
+-- Result sets: the cursors WITH RETURN a procedure leaves open.
+CREATE PROCEDURE overview () DYNAMIC RESULT SETS 2
+  BEGIN ATOMIC
+    DECLARE open_ones CURSOR WITH RETURN FOR SELECT name FROM tasks WHERE NOT done ORDER BY name;
+    DECLARE total CURSOR WITH RETURN FOR SELECT count(*) AS tasks FROM tasks;
+    OPEN open_ones;
+    OPEN total;
+  END;
+
+START TRANSACTION;
+CALL overview();
+ALLOCATE r CURSOR FOR PROCEDURE overview;
+FETCH ALL FROM r;
+-- name
+-- call ben
+CLOSE r;
+FETCH NEXT FROM r;
+-- tasks
+-- 4
+COMMIT;

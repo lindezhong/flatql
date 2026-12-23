@@ -8,6 +8,7 @@
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local cursor = require("flatql.cursor")
 local diagnostics = require("flatql.diagnostics")
 
 local NULL = T.NULL
@@ -112,6 +113,7 @@ local IN_PROCEDURE = {
   open_cursor = true,
   fetch = true,
   close_cursor = true,
+  allocate_cursor = true,
 }
 
 -- How many OUT and INOUT parameters a procedure has: the values its CALL gives.
@@ -576,7 +578,7 @@ end
 
 -- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
 local function fetch_into(session, st, name, params, vals)
-  local res = require("flatql.cursor").fetch(session, st)
+  local res = cursor.fetch(session, st)
   local n = #res.names
   if n ~= #st.into then
     E.raise("ERROR", "FETCH ... INTO has %d targets for %d columns", #st.into, n)
@@ -594,6 +596,38 @@ local function fetch_into(session, st, name, params, vals)
   return res
 end
 
+-- The procedure a CALL or an ALLOCATE names.
+local function procedure(session, sname, name, home)
+  local dbs = session.dbs
+  local r
+  if sname then
+    local schema = dbs:need_database(sname)
+    local d, sc = dbs:unit_of(schema)
+    local row = row_in(d, sc, name)
+    r = row and { schema = schema, d = d, sc = sc, row = row }
+  else
+    r = M.find(session, name, home)
+  end
+  if not r then
+    E.raise("ERROR", "procedure %s does not exist", name)
+  end
+  ---@cast r -nil
+  return r
+end
+
+---ALLOCATE name CURSOR FOR PROCEDURE p (parser allocate_cursor): the result sets of p's last
+---CALL here.
+---@param session table
+---@param s table
+---@return table result
+function M.allocate(session, s)
+  local r = procedure(session, s.schema, s.procedure)
+  if r.row[3] ~= "procedure" then
+    E.raise("ERROR", "%s is not a procedure", s.procedure)
+  end
+  return cursor.allocate(session, s, r.schema .. "." .. lower(r.row[2]))
+end
+
 ---CALL (parser call): the procedure's statements run in order with its arguments, each by
 ---exec(statement) (the executor's), as one statement: one that fails undoes them all. With
 ---OUT or INOUT parameters it gives a row, their values.
@@ -603,20 +637,7 @@ end
 ---@param exec fun(st: table): table
 ---@return table result
 function M.run(session, s, param, exec)
-  local dbs = session.dbs
-  local r
-  if s.schema then
-    local schema = dbs:need_database(s.schema)
-    local d, sc = dbs:unit_of(schema)
-    local row = row_in(d, sc, s.name)
-    r = row and { schema = schema, d = d, sc = sc, row = row }
-  else
-    r = M.find(session, s.name, s.home) -- (home: the database of the trigger with the CALL)
-  end
-  if not r then
-    E.raise("ERROR", "procedure %s does not exist", s.name)
-  end
-  ---@cast r -nil
+  local r = procedure(session, s.schema, s.name, s.home) -- (home: of the trigger with the CALL)
   local entry = entry_of(session, r)
   if not entry.procedure then
     E.raise("ERROR", "%s is not a procedure: call it in an expression", s.name)
@@ -654,6 +675,10 @@ function M.run(session, s, param, exec)
   })
   local last ---@type table?
   local cursors = session.body_cursors
+  local key, kept = r.schema .. "." .. lower(entry.name), not session.trigger
+  if kept then
+    cursor.called(session, key)
+  end
   session.body_cursors = { list = {}, up = cursors }
   local runs = session.runs
   for _, x in ipairs(entry.s.body) do
@@ -673,8 +698,18 @@ function M.run(session, s, param, exec)
       diagnostics.done(session, x, res)
     end
   end
+  local max = entry.s.result_sets or 0
+  local sets, more = cursor.returned(session, max)
   diagnostics.leave(session)
   session.body_cursors = cursors
+  if kept then -- (a trigger's CALL: no one can read them)
+    cursor.returning(session, key, sets)
+  end
+  if more then
+    local declare = require("flatql.declare")
+    local too_many = "attempt to return too many result sets: procedure %s returns %d at most"
+    declare.notify(session, "warning", too_many, entry.name, max)
+  end
   session.routine_body, session.runs = scope, runs
   st[depth + 1] = nil
   if outputs(params) > 0 then

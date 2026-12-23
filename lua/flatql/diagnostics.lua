@@ -57,6 +57,7 @@ local COMMANDS = {
   open_cursor = { "OPEN", 53 },
   fetch = { "FETCH", 45 },
   close_cursor = { "CLOSE CURSOR", 9 },
+  allocate_cursor = { "ALLOCATE CURSOR", 1 },
 }
 local WRITES = { insert = true, update = true, delete = true, merge = true }
 local POSITIONED = { update = { "UPDATE CURSOR", 81 }, delete = { "DELETE CURSOR", 18 } }
@@ -80,7 +81,9 @@ end
 ---@param message string
 function M.warned(session, message)
   local area = session.diagnostics
-  local condition = { state = "01000", message = message, routine = area.routine }
+  local too_many = message:find("^attempt to return too many result sets")
+  local condition =
+    { state = too_many and "0100E" or "01000", message = message, routine = area.routine }
   while area do
     area.warnings[#area.warnings + 1] = condition
     area = area.outer

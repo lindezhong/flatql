@@ -2647,11 +2647,69 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no result sets
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p () language sql modifies sql data dynamic result sets 1 insert into t values (1)
+
+skipif postgresql
+statement ok
+insert into t values (2), (3)
+
+skipif postgresql
+statement ok
+create procedure q () language sql reads sql data dynamic result sets 2 begin atomic declare c cursor with return for select a from t order by a; declare d cursor with return for select count(*) from t; open d; open c; end
+
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+call q()
+
+skipif postgresql
+statement ok
+allocate r cursor for procedure q
+
+# by hand: 9075-2 4.28.5: the result sets are in the order the cursors were opened
+skipif postgresql
+query
+fetch next from r
+----
+2
+
+# by hand: 9075-2 15.4 GR 7: CLOSE advances a received cursor
+skipif postgresql
+statement ok
+close r
+
+skipif postgresql
+query
+fetch next from r
+----
+2
+
+skipif postgresql
+statement ok
+close r
+
+# by hand: 9075-2 20.16 GR 3
+skipif postgresql
+statement error
+allocate r cursor for procedure q
+----
+02001
+
+# by hand: 9075-2 20.16 GR 2
+skipif postgresql
+statement error
+allocate r cursor for procedure p
+----
+0M000
+
+skipif postgresql
+statement ok
+rollback
 
 feature T472
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand

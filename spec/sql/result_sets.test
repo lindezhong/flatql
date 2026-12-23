@@ -1,0 +1,335 @@
+# Result sets of procedures (the standard's T471): cursors WITH RETURN, ALLOCATE ... FOR PROCEDURE
+onlyif flatql
+statement ok
+create table rt (id integer primary key, a text)
+
+onlyif flatql
+statement ok
+insert into rt values (1, 'x'), (2, 'y'), (3, 'z')
+
+onlyif flatql
+statement ok
+create procedure rs () dynamic result sets 2 begin atomic declare c1 cursor with return for select id from rt order by id; declare c2 scroll cursor with return for select a, id from rt order by id desc; declare c3 cursor for select 'not returned'; fetch next from c1; fetch next from c2; end
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+no result sets of procedure rs: it has not been called here
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure rs
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+cursor "r" already exists
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement error
+fetch prior from r
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement error
+update rt set a = 'w' where current of r
+----
+cursor "r" is declared FOR READ ONLY
+
+onlyif flatql
+statement error
+open r
+----
+cursor "r" has the result sets of a procedure: it is not opened
+
+# CLOSE goes on to the next result set: a scrollable one is where the procedure left it
+onlyif flatql
+statement ok
+close r
+
+onlyif flatql
+statement ok
+fetch relative 0 from r
+
+onlyif flatql
+statement ok
+fetch prior from r
+
+onlyif flatql
+statement ok
+fetch all from r
+
+onlyif flatql
+statement ok
+fetch first from r
+
+onlyif flatql
+statement ok
+close r
+
+onlyif flatql
+statement error
+fetch next from r
+----
+cursor "r" does not exist
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+no additional result sets returned by procedure rs
+
+# another CALL: new result sets, and the cursor that received the old ones goes
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement ok
+allocate r for procedure procedure rs
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement error
+fetch next from r
+----
+cursor "r" does not exist
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure rs
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+fetch next from r
+----
+cursor "r" does not exist
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+no additional result sets returned by procedure rs
+
+# outside a transaction they last until the next CALL
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure rs
+
+onlyif flatql
+statement ok
+fetch all from r
+
+onlyif flatql
+statement ok
+close r
+
+onlyif flatql
+statement ok
+close r
+
+# more than the procedure returns: a warning, the first ones are kept
+onlyif flatql
+statement ok
+create procedure rm (inout n integer) dynamic result sets 1 begin atomic declare b cursor with return for select 'b'; declare a cursor with return for select 'a'; open b; get diagnostics n = number; end
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call rm(0)
+
+onlyif flatql
+statement ok
+allocate q cursor for procedure rm
+
+onlyif flatql
+statement ok
+fetch q
+
+onlyif flatql
+statement ok
+close q
+
+onlyif flatql
+statement error
+fetch q
+----
+cursor "q" does not exist
+
+onlyif flatql
+statement ok
+create procedure caller (out state char(5), out first_id integer, out more integer) begin atomic call rm(0); get diagnostics condition 1 state = returned_sqlstate; call rs(); allocate r cursor for procedure rs; fetch r into first_id; close r; allocate q cursor for procedure rm; get diagnostics more = command_function_code; end
+
+onlyif flatql
+statement ok
+call caller(null, null, null)
+
+onlyif flatql
+statement error
+allocate r cursor for procedure caller
+----
+no additional result sets returned by procedure caller
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+no additional result sets returned by procedure rs
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rs
+----
+no result sets of procedure rs: it has not been called here
+
+onlyif flatql
+statement ok
+rollback
+
+# what was written through the cursor is in its result set
+onlyif flatql
+statement ok
+create procedure ru () dynamic result sets 1 begin atomic declare c scroll cursor with return for select id, a from rt order by id for update; fetch next from c; update rt set a = 'new' where current of c; fetch next from c; delete from rt where current of c; end
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call ru()
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure ru
+
+onlyif flatql
+statement ok
+fetch first from r
+
+onlyif flatql
+statement ok
+fetch next from r
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select routine_name, max_dynamic_result_sets from information_schema.routines where routine_name in ('rs', 'ru', 'rm', 'caller') order by 1
+----
+'rm',1
+'rs',2
+'ru',1
+
+onlyif flatql
+statement error
+create function rf () returns integer dynamic result sets 1 return 1
+----
+DYNAMIC RESULT SETS is for procedures only
+
+onlyif flatql
+statement error
+create procedure rn () dynamic result sets begin atomic end
+----
+near "begin": syntax error
+
+onlyif flatql
+statement ok
+create function rf () returns integer return 1
+
+onlyif flatql
+statement error
+allocate r cursor for procedure rf
+----
+rf is not a procedure
+
+onlyif flatql
+statement error
+allocate r cursor for procedure nosuch
+----
+procedure nosuch does not exist
+
+onlyif flatql
+statement ok
+drop function rf
+
+onlyif flatql
+statement ok
+drop procedure rs
+
+onlyif flatql
+statement ok
+drop procedure rm
+
+onlyif flatql
+statement ok
+drop procedure ru
+
+onlyif flatql
+statement error
+drop procedure caller
+----
+procedure caller does not exist
+
+onlyif flatql
+statement ok
+drop table rt

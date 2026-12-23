@@ -8,6 +8,10 @@
 -- computed again from its table row, one deleted leaves the rows, and the cursor is before
 -- the next one (c.between).
 --
+-- Result sets (T471): the cursors WITH RETURN a procedure leaves open are its CALL's, kept with
+-- the caller (the session, or the body with the CALL) by procedure, until it is called again;
+-- ALLOCATE's cursor has the first one, and CLOSE gives it the next.
+--
 -- A procedure's body (routine.lua) has cursors of its own, session.body_cursors: { list, up =
 -- those of the CALL around it }, which end with it; a name it does not declare is one around
 -- it (PostgreSQL's portals are seen everywhere).
@@ -116,6 +120,8 @@ local function open(session, c)
   end
   c.names, c.rows, c.base = plan.names, rows, plan.cursor
   c.changed, c.between = nil, nil
+  session.cursors_opened = (session.cursors_opened or 0) + 1
+  c.opening = session.cursors_opened -- the order of result sets
   c.cur = 0 -- the row read last (0: before the first, #rows + 1: after the last)
   c.at_start, c.at_end, c.pos = true, false, 0
   c.fetched, c.opened = nil, nil
@@ -183,6 +189,8 @@ function M.declare(session, s, param)
     for_update = s.for_update,
     of = s.for_update_of,
     sensitive = s.sensitive,
+    with_return = s.with_return,
+    scroll = s.scroll,
     read_only = s.read_only,
   }
   open(session, c)
@@ -199,6 +207,8 @@ function M.open(session, s)
   local c = cursors(session)[s.name]
   if not c then
     E.raise("ERROR", 'cursor "%s" does not exist', s.name)
+  elseif c.origin then
+    E.raise("ERROR", 'cursor "%s" has the result sets of a procedure: it is not opened', s.name)
   elseif c.rows and (c.opened or c.fetched) then
     E.raise("ERROR", 'cursor "%s" is already open', s.name)
   elseif not c.hold and session.journal.depth == 0 and not session.body_cursors then
@@ -410,6 +420,15 @@ local function fetch(c, dir, count, out)
   return run(c, forward, count, out)
 end
 
+-- Rows of a cursor, those updated through it as they are now.
+local function as_now(session, c, rows)
+  for i, row in ipairs(c.changed and rows or {}) do
+    if c.changed[row] then
+      rows[i] = c.base.values(base_row(session, c, row))
+    end
+  end
+end
+
 ---FETCH (rows, as a query's) and MOVE (none).
 ---@param session table
 ---@param s table the fetch statement
@@ -424,12 +443,106 @@ function M.fetch(session, s)
   end
   local out = {}
   fetch(c, s.dir, s.count, out)
-  if c.changed then
-    for i, row in ipairs(out) do
-      out[i] = c.changed[row] and c.base.values(base_row(session, c, row)) or row
+  as_now(session, c, out)
+  return { names = c.names, rows = out }
+end
+
+-- A received cursor has the next result set of its sequence.
+local function receive(c)
+  local set = table.remove(c.sequence, 1)
+  c.names, c.rows, c.no_scroll = set.names, set.rows, set.no_scroll
+  c.cur, c.pos, c.at_start, c.at_end, c.between =
+    set.cur, set.pos, set.at_start, set.at_end, set.between
+  c.hold, c.held, c.savepoints = set.hold, set.held, set.savepoints
+end
+
+-- The result sets of the procedures called by the body running, else by the session.
+local function results(session)
+  local owner = session.body_cursors or session
+  owner.results = owner.results or {}
+  return owner.results
+end
+
+---A CALL begins: the result sets of the caller's last one of this procedure go, and the
+---cursors that received them.
+---@param session table
+---@param key string the procedure's
+function M.called(session, key)
+  results(session)[key] = nil
+  for name, c in pairs(cursors(session)) do
+    if c.origin == key then
+      cursors(session)[name] = nil
     end
   end
-  return { names = c.names, rows = out }
+end
+
+---A CALL's body ended: its cursors WITH RETURN still open, in the order they were opened.
+---@param session table with the body's cursors
+---@param max integer how many the procedure returns
+---@return table[] sets
+---@return boolean more there were more
+function M.returned(session, max)
+  local open_ones, sets = {}, {}
+  for _, c in pairs(session.body_cursors.list) do
+    if c.with_return and c.rows then
+      open_ones[#open_ones + 1] = c
+    end
+  end
+  table.sort(open_ones, function(a, b)
+    return a.opening < b.opening
+  end)
+  for i = 1, math.min(max, #open_ones) do
+    local c = open_ones[i]
+    refresh(session, c)
+    local set = { names = c.names, rows = {}, hold = c.hold }
+    if c.scroll then -- all its rows, and its place
+      set.cur, set.pos, set.between = c.cur, c.pos, c.between
+      set.at_start, set.at_end = c.at_start, c.at_end
+    else -- the rows after it
+      set.no_scroll = true
+      set.cur, set.pos, set.at_start, set.at_end = 0, 0, true, false
+    end
+    for k = c.scroll and 1 or c.cur + 1, #c.rows do
+      set.rows[#set.rows + 1] = c.rows[k]
+    end
+    as_now(session, c, set.rows)
+    sets[i] = set
+  end
+  return sets, #open_ones > max
+end
+
+---Its result sets are the caller's (session has the caller's cursors again).
+---@param session table
+---@param key string
+---@param sets table[]
+function M.returning(session, key, sets)
+  for _, set in ipairs(sets) do
+    set.held = session.journal.depth == 0 and not session.body_cursors or nil
+    set.savepoints = #session.savepoints
+  end
+  results(session)[key] = sets
+end
+
+---ALLOCATE name CURSOR FOR PROCEDURE p.
+---@param session table
+---@param s table the allocate_cursor statement
+---@param key string the procedure's
+---@return table result
+function M.allocate(session, s, key)
+  local cs = cursors(session)
+  if cs[s.name] and cs[s.name].rows then
+    E.raise("ERROR", 'cursor "%s" already exists', s.name)
+  end
+  local sequence = results(session)[key]
+  if not sequence then
+    E.raise("ERROR", "no result sets of procedure %s: it has not been called here", s.procedure)
+  elseif #sequence == 0 then
+    E.raise("ERROR", "no additional result sets returned by procedure %s", s.procedure)
+  end
+  local c = { name = s.name, origin = key, sequence = sequence, read_only = true }
+  receive(c)
+  cs[s.name] = c
+  return {}
 end
 
 ---CLOSE name | ALL.
@@ -438,7 +551,11 @@ end
 ---@return table result
 function M.close(session, s)
   if s.name then
-    close(get(session, s.name))
+    local c = get(session, s.name)
+    close(c)
+    if c.origin and #c.sequence > 0 then
+      receive(c)
+    end
   else
     for _, c in pairs(cursors(session)) do
       close(c)
@@ -547,6 +664,16 @@ end
 ---@param session table
 ---@param kept boolean
 function M.ended(session, kept)
+  for _, sets in pairs(session.results or {}) do
+    for i = #sets, 1, -1 do
+      local set = sets[i]
+      set.savepoints = 0
+      set.held = set.held or set.hold and kept or nil
+      if not set.held then
+        table.remove(sets, i)
+      end
+    end
+  end
   local cs = session.cursors
   if not cs then
     return
@@ -566,8 +693,14 @@ end
 ---are those of the savepoint around them.
 ---@param session table
 function M.released(session)
+  local n = #session.savepoints
   for _, c in pairs(session.cursors or {}) do
-    c.savepoints = math.min(c.savepoints, #session.savepoints)
+    c.savepoints = math.min(c.savepoints, n)
+  end
+  for _, sets in pairs(session.results or {}) do
+    for _, set in ipairs(sets) do
+      set.savepoints = math.min(set.savepoints, n)
+    end
   end
 end
 
@@ -576,6 +709,11 @@ end
 ---@param session table
 ---@param i integer
 function M.rolled_back_to(session, i)
+  for key, sets in pairs(session.results or {}) do
+    if sets[1] and not sets[1].held and sets[1].savepoints >= i then
+      session.results[key] = nil
+    end
+  end
   local cs = session.cursors
   if not cs then
     return

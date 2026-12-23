@@ -4849,6 +4849,8 @@ function dispatch(session, s, param, cache, autocommit)
     return { names = plan.names, rows = plan.run() }
   elseif k == "declare_cursor" then
     return cursor.declare(session, s, param)
+  elseif k == "allocate_cursor" then
+    return require("flatql.routine").allocate(session, s)
   elseif k == "open_cursor" then
     return cursor.open(session, s)
   elseif k == "fetch" then

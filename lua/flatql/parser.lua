@@ -46,10 +46,11 @@
 --   { kind = "drop_routine", routine, names ({ schema?, name }), if_exists, cascade? }
 --   { kind = "call", schema?, name, args, arg_names? (as a call's) }
 --   { kind = "declare_cursor", name, scroll? (true | false), hold?, select,
---     insensitive?, sensitive?, for_update?, for_update_of? (names), read_only? }
+--     with_return?, insensitive?, sensitive?, for_update?, for_update_of? (names), read_only? }
 --   { kind = "fetch", name, move?, dir ("forward" | "backward" | "absolute" |
 --     "relative"), count (a number; math.huge for ALL), into? ({ qualifier?, target }) }
 --   { kind = "open_cursor", name }
+--   { kind = "allocate_cursor", name, schema?, procedure, specific? }
 --   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
 --   { kind = "set_session", what = "catalog" | "schema" | "names", value = expr }
@@ -4395,7 +4396,7 @@ function M.parse(sql, file)
 
         -- DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
         -- [WITH | WITHOUT HOLD]
-        -- [WITHOUT RETURN] FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]] (the
+        -- [WITH | WITHOUT RETURN] FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]] (the
         -- standard's <declare cursor>; PostgreSQL's, its options in any order).
         local function declare()
           local start = peek()
@@ -4428,13 +4429,16 @@ function M.parse(sql, file)
           s.sensitive = sens == "SENSITIVE" or nil
           while not is_kw("FOR") do
             if accept_kw("WITH") then
-              if is_word("RETURN") then
-                unsupported(peek(), "WITH RETURN")
+              if accept_word("RETURN") then
+                s.with_return = true
+              else
+                expect_word("HOLD")
+                s.hold = true
               end
-              expect_word("HOLD")
-              s.hold = true
             elseif accept_word("WITHOUT") then
-              if not accept_word("RETURN") then
+              if accept_word("RETURN") then
+                s.with_return = nil
+              else
                 expect_word("HOLD")
                 s.hold = nil
               end
@@ -4559,6 +4563,7 @@ function M.parse(sql, file)
           RETURN = true,
           CALLED = true,
           STRICT = true,
+          DYNAMIC = true,
           SPECIFIC = true,
           BEGIN = true,
           AS = true,
@@ -4893,6 +4898,19 @@ function M.parse(sql, file)
               expect_word("INPUT")
               once(u, "null_call")
               s.null_call = false
+            elseif is_word("DYNAMIC") and is_word("RESULT", 1) then
+              i = i + 2
+              expect_word("SETS")
+              once(u, "result_sets")
+              local n = peek()
+              if n.type ~= "integer" then
+                syntax(n)
+              end
+              i = i + 1
+              s.result_sets = tonumber(n.value)
+              if s.routine == "function" then
+                fail_at(u, "ERROR", "DYNAMIC RESULT SETS is for procedures only")
+              end
             elseif accept_word("STRICT") then
               once(u, "null_call")
               s.null_call = false
@@ -6350,6 +6368,21 @@ function M.parse(sql, file)
       return later_parsers("cursor").declare()
     elseif (is_word("FETCH") or is_word("MOVE")) and t.type == "id" and not is_op("(", 1) then
       return later_parsers("cursor").fetch()
+    elseif is_word("ALLOCATE") and is_name(1) and (is_word("CURSOR", 2) or is_kw("FOR", 2)) then
+      -- ALLOCATE name [CURSOR] FOR PROCEDURE p | [SPECIFIC] PROCEDURE p (9075-2 20.16)
+      i = i + 1
+      local s = { kind = "allocate_cursor", name = name():lower() }
+      accept_word("CURSOR")
+      expect_kw("FOR")
+      expect_word("PROCEDURE")
+      if is_word("SPECIFIC") and is_word("PROCEDURE", 1) then
+        i = i + 2
+        s.specific = true
+      elseif is_word("PROCEDURE") and is_name(1) then
+        i = i + 1
+      end
+      s.schema, s.procedure = qualified()
+      return s
     elseif is_word("OPEN") and t.type == "id" and is_name(1) then
       i = i + 1
       return { kind = "open_cursor", name = name():lower() }
@@ -7628,7 +7661,7 @@ function M.dump(s)
       s.name,
       s.sensitive and " sensitive" or s.insensitive and " insensitive" or "",
       s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "",
-      s.hold and " hold" or "",
+      (s.hold and " hold" or "") .. (s.with_return and " with-return" or ""),
       s.for_update_of and " for-update-of(" .. table.concat(s.for_update_of, " ") .. ")"
         or s.for_update and " for-update"
         or "",
@@ -7641,6 +7674,12 @@ function M.dump(s)
     for _, x in ipairs(s.into or {}) do
       add("(into %s)", q(x.qualifier, x.target))
     end
+  elseif k == "allocate_cursor" then
+    lines[1] = ("(allocate %s %s%s"):format(
+      s.name,
+      s.specific and "specific " or "",
+      q(s.schema, s.procedure)
+    )
   elseif k == "open_cursor" then
     lines[1] = "(open " .. s.name
   elseif k == "close_cursor" then
