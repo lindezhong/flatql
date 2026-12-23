@@ -45,6 +45,9 @@ line title",false
 - RFC 4180: the first line names the columns; a field with the delimiter, a quote or a
   line break is quoted, and quotes inside it doubled.
 - An unquoted empty field is NULL, `""` is the empty string.
+- In a file of one column a NULL is an empty line, and empty lines at the end of a file are no
+  rows: a table's last rows are gone when it is opened again if they are NULL. A second column, or
+  another format, keeps them.
 - Values are text until the table's declared types (or inference) say otherwise.
 - `CREATE TABLE ... USING csv WITH (delimiter = ';')` picks another delimiter; a tab
   reads TSV. `delimiter` is the one option of csv (json and yaml have none): another
