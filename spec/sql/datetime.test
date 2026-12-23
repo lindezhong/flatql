@@ -806,3 +806,209 @@ select t from bt indexed by bt1 where t = make_date(2024, 1, 1) order by d desc
 ----
 '2024-01-01'
 '2024-1-1'
+
+# The digits of an interval's first field (F052): more are an error
+onlyif flatql
+query
+select interval '100' day(3), interval '100 10' day(3) to hour, interval '99 23:59:59.126' day(2) to second(2), interval '123' second(3,1), interval '-123.456' second(3, 2)
+----
+100 days,100 days 10:00:00,99 days 23:59:59.13,00:02:03,-00:02:03.46
+
+onlyif flatql
+statement error
+select interval '100' day(2)
+----
+interval field value out of range: "100 days" has more than 2 digits
+
+onlyif flatql
+statement error
+select interval '-100' day(2)
+----
+interval field value out of range: "-100 days" has more than 2 digits
+
+onlyif flatql
+statement error
+select interval '1000' second(3, 2)
+----
+interval field value out of range: "00:16:40" has more than 3 digits
+
+onlyif flatql
+statement error
+select interval '100-11' year(2) to month
+----
+interval field value out of range: "100 years 11 mons" has more than 2 digits
+
+onlyif flatql
+query
+select interval '99-11' year(2) to month, interval '120' month(3), interval '36' hour(2), interval '100:30' hour(3) to minute
+----
+99 years 11 mons,10 years,36:00:00,100:30:00
+
+onlyif flatql
+statement error
+select interval '4 04:00' hour(2)
+----
+interval field value out of range: "4 days 04:00:00" has more than 2 digits
+
+onlyif flatql
+query
+select cast('1 02:00' as interval day(3) to hour), cast(interval '5 days' as interval day(1)), cast(interval '100' second as interval minute(1))
+----
+1 day 02:00:00,5 days,00:01:00
+
+onlyif flatql
+statement error
+select cast(interval '700' second as interval minute(1))
+----
+interval field value out of range: "00:11:00" has more than 1 digit
+
+# without a number nothing is checked, as in PostgreSQL
+onlyif flatql
+query
+select interval '12345' day
+----
+12345 days
+
+onlyif flatql
+statement error
+select interval '1' day(0)
+----
+near "0": syntax error
+
+onlyif flatql
+statement error
+select interval '1' day(3, 2)
+----
+near ",": syntax error
+
+onlyif flatql
+statement error
+select interval '1' day to hour(2)
+----
+near "(": syntax error
+
+onlyif flatql
+statement ok
+create table ivp (a interval day(2) to second(1), b interval year(3), c interval second(2, 1), d interval hour(4))
+
+onlyif flatql
+statement ok
+insert into ivp values ('3 04:05:06.78', '100', '59.96', '1000')
+
+onlyif flatql
+query
+select * from ivp
+----
+3 days 04:05:06.8,100 years,00:01:00,1000:00:00
+
+onlyif flatql
+statement error
+insert into ivp (a) values (interval '100 days')
+----
+interval field value out of range: "100 days" has more than 2 digits
+
+onlyif flatql
+statement error
+insert into ivp (b) values ('1000')
+----
+cannot store TEXT value in interval year(3) column ivp.b
+
+onlyif flatql
+query
+select column_name, data_type, interval_type, interval_precision, datetime_precision from information_schema.columns where table_name = 'ivp' order by 1
+----
+'a','interval','DAY TO SECOND(1)',2,1
+'b','interval','YEAR',3,6
+'c','interval','SECOND(1)',2,1
+'d','interval','HOUR',4,6
+
+onlyif flatql
+statement ok
+create function ivf (x interval day(2)) returns interval hour(3) return x
+
+onlyif flatql
+query
+select ivf(interval '4 days')
+----
+4 days
+
+onlyif flatql
+statement error
+select ivf(interval '100 days')
+----
+interval field value out of range: "100 days" has more than 2 digits
+
+# a difference in the fields wanted
+onlyif flatql
+query
+select (timestamp '2020-03-05 10:30:00' - timestamp '2020-01-01 08:00:00') day to hour, (date '2020-03-01' - date '2019-12-31') year to month, (date '2020-03-01' - date '2019-12-31') month(2), (date '2020-01-01' - date '2019-12-31') year(4)
+----
+64 days 02:00:00,3 mons,3 mons,1 year
+
+onlyif flatql
+statement error
+select (timestamp '2020-03-05 10:30:00' - timestamp '2020-01-01 08:00:00') day(1) to second
+----
+interval field value out of range: "64 days 02:30:00" has more than 1 digit
+
+onlyif flatql
+query
+select (time '10:00' - time '08:30') hour to minute, (interval '1 day 02:03' - interval '1 hour') day to hour, (interval '1 day 02:03') day to hour, (null - date '2020-01-01') day to hour
+----
+01:30:00,1 day 01:00:00,1 day 02:00:00,NULL
+
+onlyif flatql
+query
+select 1 where (date '2020-03-01' - date '2020-01-01') day > interval '59 days' and (timestamp '2020-01-02 00:00:00' - timestamp '2020-01-01 12:00:00') hour(2) = interval '12 hours'
+----
+1
+
+# a lone word that ends a column is its alias, as in SQLite, but not after a difference
+onlyif flatql
+statement error
+select (2 - 1) day
+----
+cannot cast type integer to interval
+
+onlyif flatql
+query
+select (2) day, 1 from (select 1) union all select (3) month, 2
+----
+2,1
+3,2
+
+onlyif flatql
+query
+select day from (select (2) day)
+----
+2
+
+onlyif flatql
+statement error
+select (2) day to hour
+----
+cannot cast type integer to interval
+
+onlyif flatql
+statement error
+select (5 - 3) day to hour
+----
+cannot cast type integer to interval
+
+onlyif flatql
+query
+select (date '2020-01-15' - date '2020-03-01') month, (timestamp '2021-02-01 00:00:00' - date '2019-12-31') year to month, (date '2020-01-15' - date '2020-01-10') day
+----
+-2 mons,1 year 2 mons,5 days
+
+onlyif flatql
+query
+select (timestamp '2021-02-01 00:00:00' - date '2019-12-31') year to month, (date '2020-01-15' - date '2020-03-01') month from (select 1)
+----
+1 year 2 mons,-2 mons
+
+onlyif flatql
+query
+select (date '2020-01-15' - '2019-11-30') month(2) = interval '-2' month, (date '2020-01-15' - '2019-11-30') month(2)
+----
+0,2 mons

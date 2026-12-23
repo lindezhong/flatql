@@ -331,7 +331,7 @@ local M = {
     "F052",
     "Intervals and datetime arithmetic",
     "partial",
-    "no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND",
+    "SECOND(p) is the digits of the fraction, as in PostgreSQL, not those before the point",
   },
   { "F053", "OVERLAPS predicate", "yes" },
   { "F054", "TIMESTAMP in DATE type precedence list", "yes" },

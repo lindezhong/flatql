@@ -235,8 +235,9 @@ end
 local qualifiers = {} -- name -> its qualifier or false (CAST asks for each row)
 
 ---What an INTERVAL type's name says of its values: { from, to } (its fields, in lower case;
----to nil for one) and p (the digits of its seconds: INTERVAL(2), DAY TO SECOND(3)); nil for
----INTERVAL alone, or another type.
+---to nil for one), p (the digits of its seconds: INTERVAL(2), DAY TO SECOND(3)) and lead (the
+---most digits of its first field: DAY(3), SECOND(3, 2)); nil for INTERVAL alone, or another
+---type.
 ---@param name string
 ---@return table?
 function M.qualifier_of(name)
@@ -245,10 +246,14 @@ function M.qualifier_of(name)
     q = false
     local rest = name:lower():match("^%s*interval%s*(%A?.*)$")
     if rest and rest ~= "" then
-      local p = tonumber(rest:match("^%((%s*%d+)") or rest:match("second%s*%(%s*(%d+)"))
+      local lead, frac = rest:match("^second%s*%(%s*(%d+)%s*,%s*(%d+)")
+      local p = tonumber(frac or rest:match("^%((%s*%d+)") or rest:match("second%s*%(%s*(%d+)"))
+      if not lead and not rest:find("^second") then
+        lead = rest:match("^%a+%s*%(%s*(%d+)")
+      end
       local from, to = rest:gsub("%s*%b()", ""):match("^(%a*)%s*t?o?%s*(%a*)$")
       from, to = from ~= "" and from or nil, to ~= "" and to or nil
-      q = { from = from, to = to, p = p and (p > 6 and 6 or p) }
+      q = { from = from, to = to, p = p and (p > 6 and 6 or p), lead = tonumber(lead) }
     end
     qualifiers[name] = q
   end
@@ -711,7 +716,8 @@ local function iso8601(s, t, acc)
 end
 
 ---An interval as its type's qualifier has it (AdjustIntervalForTypmod): no field below the
----smallest, the seconds rounded to p digits, halfway cases away from zero.
+---smallest, the seconds rounded to p digits, halfway cases away from zero. An error when its
+---first field needs more digits than lead (the standard's interval field overflow).
 ---@param v table
 ---@param range table qualifier_of's
 ---@return table
@@ -732,6 +738,26 @@ function M.qualified(v, range)
     local scale = 10 ^ (6 - range.p)
     local n = floor((math.abs(us) + scale / 2) / scale) * scale
     us = us < 0 and -n or n
+  end
+  if range.lead then
+    local from = ORDER[range.from]
+    local first
+    if from <= 2 then
+      first = trunc(m / (from == 1 and 12 or 1))
+    else
+      local days = m * 30 + d
+      local unit = from == 3 and US_DAY or from == 4 and US_HOUR or from == 5 and US_MIN or US_SEC
+      first = days * (US_DAY / unit) + trunc(us / unit)
+    end
+    if #("%.0f"):format(math.abs(first)) > range.lead then
+      E.raise(
+        "ERROR",
+        'interval field value out of range: "%s" has more than %d digit%s',
+        M.interval(m, d, us).s,
+        range.lead,
+        range.lead == 1 and "" or "s"
+      )
+    end
   end
   return M.interval(m, d, us)
 end
@@ -1147,6 +1173,34 @@ function M.arith(op, a, b)
     end
   end
   op_error(op, a, b)
+end
+
+---(a - b) and an interval qualifier (9075-2 6.33): the difference of two datetimes in the
+---fields of a type; in years or months, those between the two dates' years or months.
+---@param a any
+---@param b any
+---@param name string INTERVAL and its fields
+---@return table
+function M.difference(a, b, name)
+  local range = M.qualifier_of(name) --[[@as table]]
+  local v = T.arith("-", a, b)
+  if type(v) == "number" and (getmetatable(a) == DT_MT or getmetatable(b) == DT_MT) then
+    v = M.interval(0, v, 0) -- two dates
+  end
+  if ORDER[range.from] <= 2 then
+    local function months(x, other)
+      if type(x) == "string" then
+        x = M.parse(other.k, x)
+      end
+      return x.d and x.k ~= "interval" and finite(x.d) and { M.civil(x.d) } or nil
+    end
+    local ma, mb = months(a, b), months(b, a)
+    if ma and mb then
+      local m = (range.to or range.from) == "month" and ma[2] - mb[2] or 0
+      v = M.interval((ma[1] - mb[1]) * 12 + m, 0, 0)
+    end
+  end
+  return M.qualified(M.cast(v, "interval"), range)
 end
 
 -- Functions ------------------------------------------------------------------------------

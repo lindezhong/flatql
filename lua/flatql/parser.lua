@@ -960,6 +960,10 @@ function M.parse(sql, file)
           return { kind = "vector", list = list, line = t.line, col = t.col }
         end
         expect_op(")")
+        local f = peek()
+        if f.type == "id" and not f.quoted and INTERVAL_FIELDS[f.value:upper()] then
+          return later_parsers("typed")(e) or e
+        end
         return e
       elseif t.value == "-" or t.value == "+" then
         i = i + 1
@@ -2526,7 +2530,7 @@ function M.parse(sql, file)
   -- (gram.y opt_interval), as a type's name has them (" DAY TO SECOND(3)"), or "".
   local function interval_fields()
     local text = ""
-    local function field()
+    local function field(first)
       local t = peek()
       local n = t.type == "id" and not t.quoted and INTERVAL_FIELDS[t.value:upper()]
       if not n then
@@ -2534,17 +2538,28 @@ function M.parse(sql, file)
       end
       i = i + 1
       text = text .. " " .. t.value
-      if t.value:upper() == "SECOND" and accept_op("(") then
-        if peek().type ~= "integer" then
-          syntax(peek())
+      -- (p): the most digits of the first field, or SECOND's fraction (PostgreSQL's; the
+      -- standard's SECOND(p) is the former); SECOND(l, p) both.
+      if (first or n == INTERVAL_FIELDS.SECOND) and accept_op("(") then
+        local p = peek()
+        if p.type ~= "integer" or n ~= INTERVAL_FIELDS.SECOND and tonumber(p.value) == 0 then
+          syntax(p)
         end
-        text = text .. "(" .. peek().value .. ")"
         i = i + 1
+        text = text .. "(" .. p.value
+        if first and n == INTERVAL_FIELDS.SECOND and accept_op(",") then
+          if tonumber(p.value) == 0 or peek().type ~= "integer" then
+            syntax(peek())
+          end
+          text = text .. "," .. peek().value
+          i = i + 1
+        end
+        text = text .. ")"
         expect_op(")")
       end
       return n, t
     end
-    local from = field()
+    local from = field(true)
     if from and from < INTERVAL_FIELDS.SECOND and is_kw("TO") then
       text = text .. " " .. sql:sub(peek().pos, peek().stop)
       i = i + 1
@@ -3837,7 +3852,60 @@ function M.parse(sql, file)
           return e
         end
 
-        typed_built = typed_literal
+        -- (x) DAY TO SECOND, (a - b) HOUR (the standard's F052): x as an INTERVAL with these
+        -- fields; nil when the word is an alias, as after (x) in a select list (after a
+        -- difference it never is: the standard reserves these words).
+        local ALIAS_ENDS = {
+          FROM = true,
+          WHERE = true,
+          GROUP = true,
+          HAVING = true,
+          WINDOW = true,
+          ORDER = true,
+          LIMIT = true,
+          UNION = true,
+          EXCEPT = true,
+          INTERSECT = true,
+          INTO = true,
+        }
+        local function interval_primary(x)
+          local t, nx = peek(), peek(1)
+          local minus = x.kind == "binary" and x.op == "-"
+          if
+            not minus
+            and (
+              nx.type == "eof"
+              or nx.type == "op" and (nx.value == "," or nx.value == ")" or nx.value == ";")
+              or nx.type == "keyword" and ALIAS_ENDS[nx.value]
+              or is_word("FETCH", 1)
+              or is_word("OFFSET", 1)
+            )
+          then
+            return nil
+          end
+          local fields = "INTERVAL" .. interval_fields()
+          if minus then
+            return {
+              kind = "call",
+              name = "interval_difference",
+              args = { x.left, x.right, { kind = "literal", value = fields } },
+              distinct = false,
+              star = false,
+              std = "interval_difference",
+              syntax = true,
+              line = t.line,
+              col = t.col,
+            }
+          end
+          return { kind = "cast", expr = x, type = fields, line = t.line, col = t.col }
+        end
+
+        typed_built = function(x)
+          if x then
+            return interval_primary(x)
+          end
+          return typed_literal()
+        end
       end
       return typed_built
     elseif kind == "std" then

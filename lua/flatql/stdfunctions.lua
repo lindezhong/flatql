@@ -139,6 +139,18 @@ M.extract = {
   end,
 }
 
+-- (a - b) DAY TO SECOND (the standard's F052): datetime.difference.
+M.interval_difference = {
+  name = "interval_difference",
+  nargs = 3,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, a, b, name)
+    return require("flatql.datetime").difference(a, b, name)
+  end,
+}
+
 -- x AT TIME ZONE zone, x AT LOCAL (PostgreSQL's timezone(zone, x)): datetime.at_zone.
 M.timezone = {
   name = "timezone",

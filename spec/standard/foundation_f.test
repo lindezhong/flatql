@@ -823,12 +823,26 @@ select interval '1-2' year to month, interval '3 4:05:06' day to second, interva
 
 # A leading field precision (DAY(3): up to 999 days), which PostgreSQL does not take: by hand.
 skipif postgresql
-# no leading field precision: DAY(3)
-xfail flatql
 query
 select interval '100' day(3), interval '100 10' day(3) to hour
 ----
 100 days,100 days 10:00:00
+
+# by hand: 9075-2 6.33, 10.1: the difference of two datetimes in the fields of a qualifier
+skipif postgresql
+query
+select (timestamp '2020-01-03 12:30:00' - timestamp '2020-01-01 10:00:00') day to minute, (date '2020-03-01' - date '2020-01-01') month(2)
+----
+2 days 02:30:00,2 mons
+
+# by hand: 9075-2 10.1: SECOND(p) is the digits before the point, all of the fraction kept
+skipif postgresql
+# SECOND(p) is the digits of the fraction, as in PostgreSQL
+xfail flatql
+query
+select interval '1.234' second(2)
+----
+00:00:01.234
 
 feature F053
 query

@@ -1529,6 +1529,20 @@ the session's time zone is UTC.
   MONTH`, `INTERVAL DAY`, `INTERVAL DAY TO SECOND(3)`, `INTERVAL(2)`. A column of it, or a
   `CAST`, reads a number without a unit as its smallest field (`'5'` into `INTERVAL DAY` is
   5 days) and cuts a value to its fields: none below the smallest is kept, those above are.
+- The first field takes its most digits (the standard's F052): `INTERVAL '100' DAY(3)`,
+  `INTERVAL DAY(3) TO SECOND(2)`, `SECOND(3, 2)` with those of the fraction second. A value
+  that needs more is an error (`interval field value out of range: "100 days" has more than 2
+  digits`). Without them nothing is checked, as in PostgreSQL (the standard has 2 then).
+  `SECOND(p)` alone is the digits of the fraction, PostgreSQL's meaning; in the standard it is
+  those before the point.
+- `(a - b) DAY TO SECOND` is the difference of two datetimes in these fields, cut to the
+  smallest: `(TIMESTAMP '2020-01-03 12:30:00' - TIMESTAMP '2020-01-01 10:00:00') DAY TO HOUR`
+  is `2 days 02:00:00`. In `YEAR`, `MONTH` or `YEAR TO MONTH` it is that between their years
+  or months, whatever the days: `(DATE '2020-03-01' - DATE '2020-01-31') MONTH` is 2 months.
+  The parentheses are needed. After any other expression in parentheses the fields cut an
+  interval, but a single word that ends a select list's item is an alias: `SELECT (x) DAY`
+  names the column, `SELECT (a - b) DAY` is a difference in days (an error for numbers; write
+  `AS day` for the name).
 - Text read: an ISO 8601 date (`2024-01-31`, `20240131`), a time (`08:05`, `08:05:30.25`,
   `8:5`; `05:30.25` is minutes and seconds; past six digits a fraction is rounded half to
   even), both (separated by `T` or a space),

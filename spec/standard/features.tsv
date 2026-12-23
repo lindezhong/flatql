@@ -194,7 +194,7 @@ F051-05	Explicit CAST between datetime types and character string types	yes
 F051-06	CURRENT_DATE	yes	
 F051-07	LOCALTIME	yes	
 F051-08	LOCALTIMESTAMP	yes	
-F052	Intervals and datetime arithmetic	partial	no leading field precision (INTERVAL '100' DAY(3)), no (a - b) DAY TO SECOND
+F052	Intervals and datetime arithmetic	partial	SECOND(p) is the digits of the fraction, as in PostgreSQL, not those before the point
 F053	OVERLAPS predicate	yes	
 F054	TIMESTAMP in DATE type precedence list	yes	
 F081	UNION and EXCEPT in views	yes	

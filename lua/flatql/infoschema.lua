@@ -282,7 +282,12 @@ local function put_type(r, declared)
   local t = TYPES[base]
   if require("flatql.types").datetime_type(declared) == "INTERVAL" and base ~= "INTERVAL" then
     t = TYPES.INTERVAL
-    r.interval_type = u:match("^ ?INTERVAL (.-) ?$") -- its fields (PostgreSQL's spelling)
+    -- its fields (PostgreSQL's spelling), the first one's digits apart
+    local q = require("flatql.datetime").qualifier_of(declared) or {}
+    r.interval_type = u:match("^ ?INTERVAL (.-) ?$"):gsub("^(%a+) ?%b()", function(from)
+      return q.lead and (from .. (from == "SECOND" and q.p and ("(%d)"):format(q.p) or "")) or nil
+    end)
+    r.interval_precision, n = q.lead, q.p
   end
   if base == "FLOAT" then
     t = n and n <= 24 and REAL or DOUBLE
