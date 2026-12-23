@@ -240,7 +240,7 @@ An error of a constraint also says which one, in fields named as PostgreSQL's er
 | `constraint_name` | the constraint, as `INFORMATION_SCHEMA` has it: the name written, or the one made (`notes_pkey`); a unique index's name |
 | `schema_name`, `table_name` | the database and the table; the child table of a foreign key; the view of a `WITH CHECK OPTION`, which has no `constraint_name` |
 | `column_name` | the column that was `NULL`, for a NOT NULL |
-| `datatype_name` | the domain, for a domain's constraint, which has no table |
+| `datatype_name` | the domain, for a domain's constraint, which has no table (nor has an assertion: `constraint_name` and `schema_name` only) |
 
 ```lua
 local ok, err = db:exec("INSERT INTO notes (id) VALUES (1)")

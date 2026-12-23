@@ -42,6 +42,7 @@ the same commit as the data files.
 | `sequences` | PostgreSQL's `pg_sequence` | `schema`, `name`, `seqid` (its identity), `seqtypid` (`smallint`, `integer`, `bigint`), `seqstart`, `seqincrement`, `seqmax`, `seqmin`, `seqcache`, `seqcycle`, `owned_table` and `owned_column` (`OWNED BY`; NULL: none), `seqvalue` (its entry in `sequence_values.json`), `seqidentity` (an identity column's, the one it owns): the definitions of [sequences](sql.md#sequences) |
 | `domains` | PostgreSQL's `pg_type` | `schema`, `name`, `type` (the base type as written, a domain's name for a domain over one), `collation`, `dflt_value` (the DEFAULT's text; a domain over a domain took its base's collation and DEFAULT when it gave none): [domains](sql.md#domains) |
 | `domain_constraints` | PostgreSQL's `pg_constraint` | `schema`, `domain`, `name`, `type` (`n`: NOT NULL, at most one; `c`: CHECK), `sql` (a CHECK's expression's text), `validated` (false: added `NOT VALID`, the rows there not checked): a domain's constraints, in the order made |
+| `assertions` | the standard's | `schema`, `name`, `sql` (the condition's text), `deferred` (NULL: `NOT DEFERRABLE`; false: `DEFERRABLE`; true: `INITIALLY DEFERRED`): [assertions](sql.md#assertions) |
 | `routines` | PostgreSQL's `pg_proc` | `schema`, `name`, `kind` (`function` or `procedure`), `params` (a JSON array of `{"name", "mode", "type", "default"}`, `name` and `default` there when given, `mode` `out` or `inout`, absent for `IN`), `returns` (the result's type), `deterministic`, `null_call` (false: `RETURNS NULL ON NULL INPUT`), `data_access` (`CONTAINS SQL`, `READS SQL DATA`, `MODIFIES SQL DATA`, `NO SQL`), `sql` (its `CREATE FUNCTION` or `CREATE PROCEDURE`, which is what it is; the others say what it says): [functions and procedures](sql.md#functions) |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
@@ -112,7 +113,7 @@ view's `WITH CHECK OPTION` came in 0.13.0, in its `sql`: 0.12.0 refuses a databa
 one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no longer keeps
 0.12.0 out. `routines` came in 0.13.0 as `comments` did: 0.12.0 opens such a database
 without its functions and procedures, leaving the file as it is (a view calling one fails there: `no
-such function: f`).
+such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them.
 
 ### `flatql.settings`
 
@@ -324,15 +325,16 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `views` | `view_definition` (the query, as written), `check_option` (`CASCADED`, `LOCAL`, `NONE`), `is_updatable` (`UPDATE` and `DELETE`), `is_insertable_into`, and `is_trigger_updatable`, ... of its `INSTEAD OF` triggers |
 | `table_constraints` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK` constraints, a `NOT NULL` being a `CHECK`: `is_deferrable`, `initially_deferred`, `enforced`, `nulls_distinct` |
 | `key_column_usage`, `referential_constraints`, `check_constraints` | the keys' columns; the foreign keys' parent keys (`unique_constraint_name`), `match_option`, `update_rule` and `delete_rule`; the `check_clause`, as written |
-| `constraint_table_usage`, `constraint_column_usage` | what constraints name: a key's own table, a foreign key's parent, the tables the subqueries of a `CHECK`, a domain's too, read |
+| `constraint_table_usage`, `constraint_column_usage` | what constraints name: a key's own table, a foreign key's parent, the tables an assertion and the subqueries of a `CHECK`, a domain's too, read |
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
+| `assertions` | [assertions](sql.md#assertions): `is_deferrable`, `initially_deferred`; their conditions are among `check_constraints` |
 | `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's (a name has one routine) |
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
 | `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (its body), `action_orientation` (`ROW`, `STATEMENT`), `action_timing`, `action_reference_old_row`, `_new_row`, `_old_table` and `_new_table` (`REFERENCING`'s names) and `action_order`, its place among those of the same table, event and time, as they fire (SQLite's form first, the latest made first; then the standard's, the first made first); the columns of `UPDATE OF` |
 | `user_defined_types` | empty: flatql has none |
 | `view_table_usage`, `view_column_usage`, `view_routine_usage` | the tables and views a view's query names, their columns it uses, the functions it calls; not what the views it reads use |
 | `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body, its names looked up in its own database |
-| `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s call |
+| `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s and assertions call |
 | `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |
 | `sql_features` | the standard's features, and whether flatql has them (`is_supported`): one it has in part is `NO`, `comments` saying what is missing. The list the test suite checks, [features.tsv](../spec/standard/features.tsv) |
@@ -381,7 +383,7 @@ SQLite's PRAGMAs that describe a schema read these tables, with SQLite's columns
 | `index_list(t)` | `seq`, `name`, `unique`, `origin` (`pk`, `u`, `c`), `partial`: the table's indexes, the latest first |
 | `index_info(i)`, `index_xinfo(i)` | `seqno`, `cid` (-2 for an expression), `name`; `xinfo` also `desc`, `coll`, `key` |
 | `foreign_key_list(t)`, `foreign_key_check [(t)]` | [Foreign keys](sql.md#foreign-keys) |
-| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`), a CHECK (`CHECK constraint failed in t`) or a type's length or range (`smallint out of range in t.c`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
+| `integrity_check [(N \| t)]`, `quick_check` | `ok`, or what breaks a NOT NULL (`NULL value in t.c`), a CHECK (`CHECK constraint failed in t`), an assertion (`assertion "a" violated`) or a type's length or range (`smallint out of range in t.c`), and the files that fail to read (`cannot read t: ...`), up to N (100) |
 | `function_list` | `name`, `builtin`, `type` (`s`, or `w` for a window function or an aggregate), `enc`, `narg` (-1: a variable number), `flags` (`0x800` deterministic) |
 | `collation_list` | `seq`, `name` |
 | `pragma_list` | the PRAGMAs flatql has |

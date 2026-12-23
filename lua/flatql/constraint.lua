@@ -15,6 +15,7 @@ local M = {}
 ---@field item table? of def: a CHECK, a foreign key
 ---@field index string? of def: the name of a UNIQUE index
 ---@field name string? the constraint's own name, when it is known
+---@field schema string? an assertion's: the session's name of its database
 ---@field adding table? { cids, suffix }: a constraint def has not yet, without a name
 ---@field domain table? the domain (Catalog:domain's)
 ---@field fkey string? a foreign key counted by fkey.lua, found when named: M.violated's which
@@ -90,7 +91,7 @@ function M.name(session, e)
     end
   end
   local def, dom = about.def, about.domain
-  e.constraint_name = name_of(about)
+  e.constraint_name, e.schema_name = name_of(about), about.schema
   if def then
     e.table_name = def.name
     e.schema_name = schema_of(session, def.schema, function(cat)

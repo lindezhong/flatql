@@ -2930,7 +2930,8 @@ function M.drop_dependents(session, schema, views, fks)
     local vs = v.schema == "temp" and "temp" or schema
     -- CASCADE: what depends on it fails already, so it drops alone
     if v.constraint then
-      session.journal:push(v.d.catalog:edit({ "constraints", "domain_constraints" }, function(_, r)
+      local kept = { "constraints", "domain_constraints", "assertions" }
+      session.journal:push(v.d.catalog:edit(kept, function(_, r)
         if r == v.constraint then
           return false
         end
@@ -2961,7 +2962,8 @@ local function with_dependents(session, schema, def, s, what, drop)
   local mine = {}
   for _, v in ipairs(alter.views_planning(session, d, sc)) do
     -- (its CHECKs go too)
-    local own = v.name:lower() == def.name:lower() and v.schema == sc and v.x.kind ~= "domain"
+    local named = v.x.kind == "domain" or v.x.kind == "assertion" -- (a name of its own kind)
+    local own = not named and v.name:lower() == def.name:lower() and v.schema == sc
     if not own then
       mine[#mine + 1] = v
     end
@@ -3621,7 +3623,7 @@ local function finish(session, keep)
     journal:release(tx.mark)
   else
     session.fk_deferred, session.defer_fks = nil, nil
-    session.uq_pending, session.uq_later = nil, nil
+    session.uq_pending, session.uq_later, session.assertions_due = nil, nil, nil
     session.constraint_modes, session.fk_counted = nil, nil
     journal:rollback(tx.mark)
     med.aborted(session)
@@ -3777,6 +3779,12 @@ function CONTROL.set_constraints(session, s)
         end
       end
     end
+    for _, schema in ipairs(schemas) do
+      local row = assertion.find(session, schema, n.name)
+      if row then
+        any, able = true, able or row[4] ~= NULL
+      end
+    end
     for _, schema in ipairs(any and {} or schemas) do
       local unit, sc = dbs:unit_of(schema)
       for _, tname in ipairs(unit.catalog:tables(sc)) do
@@ -3827,6 +3835,7 @@ function CONTROL.set_constraints(session, s)
   -- One that does not hold fails the statement, which leaves the modes as they were.
   local ok, err = pcall(function()
     check_deferrable(session, false, true)
+    assertion.due(session, false)
     if (session.fk_deferred or 0) > 0 and not session.defer_fks then
       if not s.names then
         constraint.fail({ fkey = "any" }, "FOREIGN KEY constraint failed")
@@ -4057,10 +4066,10 @@ end
 
 -- PRAGMA integrity_check / quick_check (pragma.c PragTyp_INTEGRITY_CHECK): each declared
 -- table's rows against its NOT NULLs, its CHECKs and its types' lengths and ranges, which a
--- file's rows are not checked against when read. A key is checked when the file is read (a
--- duplicate fails the read), so quick_check is integrity_check. The argument is a number of
--- errors to stop at (default 100) or a table's name; the databases, all of them or the one
--- named.
+-- file's rows are not checked against when read; and the assertions. A key is checked when
+-- the file is read (a duplicate fails the read), so quick_check is integrity_check. The
+-- argument is a number of errors to stop at (default 100) or a table's name; the databases,
+-- all of them or the one named.
 local function integrity_check(session, s, name)
   local dbs = session.dbs
   local max, table_only = 100, nil
@@ -4132,6 +4141,11 @@ local function integrity_check(session, s, name)
               return { names = { name }, rows = errors }
             end
           end
+        end
+      end
+      for _, aname in ipairs(table_only and {} or assertion.violated(session, sc)) do
+        if report(('assertion "%s" violated'):format(aname)) then
+          return { names = { name }, rows = errors }
         end
       end
     end
@@ -4500,6 +4514,8 @@ local WRITES = {
   create_domain = true,
   alter_domain = true,
   drop_domain = true,
+  create_assertion = true,
+  drop_assertion = true,
   create_matview = true,
   refresh_matview = true,
   drop_matview = true,
@@ -4698,6 +4714,8 @@ function dispatch(session, s, param, cache, autocommit)
     return truncate_statement(session, s)
   elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
     return result(require("flatql.sequence")[k:match("^(%a+)_")](session, s))
+  elseif k == "create_assertion" or k == "drop_assertion" then
+    return result(assertion[k:match("^(%a+)_")](session, s))
   elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
     return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
   elseif k == "comment" then
@@ -4892,7 +4910,7 @@ function M.run(session, s, param, cache)
       fok, ferr = pcall(check_deferrable, session, autocommit)
     end
     if fok then
-      fok, ferr = pcall(assertion.check, session)
+      fok, ferr = pcall(assertion.check, session, autocommit)
     end
     if not fok then
       ok, res = false, ferr --[[@as table]]
@@ -4978,8 +4996,11 @@ function M.commit(session, mark)
   if ok then
     ok, err = pcall(check_deferrable, session, true)
   end
+  if ok then
+    ok, err = pcall(assertion.due, session, true)
+  end
   session.fk_deferred, session.defer_fks, session.constraint_modes = nil, nil, nil
-  session.uq_pending, session.uq_later = nil, nil
+  session.uq_pending, session.uq_later, session.assertions_due = nil, nil, nil
   if ok then
     ok, err = pcall(med.pre_commit, session)
   end

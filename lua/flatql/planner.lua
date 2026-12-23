@@ -1792,7 +1792,7 @@ local function call(e, cx)
   end
   if cx.check or cx.index_in then
     -- sqlite3NotPureFunc: the current time where a result must not change.
-    local where = cx.check and "a CHECK constraint" or cx.gen_where or "an index"
+    local where = cx.check or cx.gen_where or "an index"
     ctx.not_pure = function()
       E.raise("ERROR", "non-deterministic use of %s() in %s", lower(e.name), where)
     end
@@ -1854,7 +1854,7 @@ local function cast_format(e, x, cx)
     if template.needs_today(tpl) or (kind ~= "time" and not tpl.dated) then
       -- The year or the month is the current one: not the same tomorrow.
       if cx.check or cx.index_in then
-        local where = cx.check and "a CHECK constraint" or cx.gen_where or "an index"
+        local where = cx.check or cx.gen_where or "an index"
         E.raise("ERROR", "the template '%s' takes the current date: not in %s", e.format, where)
       end
       clock, r.const = cx.session and now(cx.session), false
@@ -2918,7 +2918,7 @@ end
 -- What an index's expression or its WHERE, a generated column or a CHECK constraint may not
 -- hold (resolve.c notValidImpl): subqueries (but in a CHECK, the standard's F671), parameters;
 -- an index's expression, a column's table. Whether it holds a subquery.
-local function check_allowed(node, where)
+local function check_allowed(node, where, what)
   local k = node.kind
   local sub = k == "subquery"
     or k == "exists"
@@ -2928,13 +2928,13 @@ local function check_allowed(node, where)
   if sub and where then
     E.raise("ERROR", "subqueries prohibited in %s", where)
   elseif k == "param" then
-    E.raise("ERROR", "parameters prohibited in %s", where or "CHECK constraints")
+    E.raise("ERROR", "parameters prohibited in %s", where or what or "CHECK constraints")
   elseif k == "column" and node.table and where == "index expressions" then
     E.raise("ERROR", 'the "." operator prohibited in index expressions')
   end
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      sub = check_allowed(v, where) or sub
+      sub = check_allowed(v, where, what) or sub
     end
   end
   return sub and true or false
@@ -3100,13 +3100,14 @@ function M.parse_check(sql, schema)
   return e, sub
 end
 
--- A CHECK's subqueries read tables of its own database (schema) only: the standard's, for a
--- TEMP one (9075-2 11.9 SR 5), and as a view's (check_view_tables).
-local function own_tables(session, node, schema)
+-- The subqueries of a CHECK and of an assertion (what) read tables of its own database
+-- (schema) only: the standard's, for a TEMP one (9075-2 11.9 SR 5, 11.47 SR 6), and as a
+-- view's (check_view_tables).
+local function own_tables(session, node, schema, what)
   local function check(t)
     local db = t and t.schema and session.dbs:database(t.schema)
     if db and db ~= schema then
-      E.raise("ERROR", "a CHECK constraint cannot reference objects in database %s", t.schema)
+      E.raise("ERROR", "%s cannot reference objects in database %s", what, t.schema)
     end
   end
   for _, f in ipairs(node.from or {}) do
@@ -3115,7 +3116,7 @@ local function own_tables(session, node, schema)
   check(node.kind == "inlist" and node.table)
   for _, v in pairs(node) do
     if type(v) == "table" and getmetatable(v) == nil then
-      own_tables(session, v, schema)
+      own_tables(session, v, schema, what)
     end
   end
 end
@@ -3134,13 +3135,32 @@ function M.subquery_check(session, def, schema, c)
     M.fix_schema(e, schema)
   end
   if schema ~= "temp" then
-    own_tables(session, e, schema)
+    own_tables(session, e, schema, "a CHECK constraint")
   end
   local cx = M.context(session, { def = def, schema = def.schema }, function()
     return NULL
   end)
-  cx.check = true
+  cx.check = "a CHECK constraint"
   return compile(e, cx).f
+end
+
+---An assertion's condition compiled, planned now: its value (9075-2 11.47).
+---@param session table
+---@param schema string its database, by the session's name
+---@param e table its parsed text
+---@return fun(): any
+function M.assertion(session, schema, e)
+  check_allowed(e, nil, "assertions")
+  M.fix_schema(e, schema)
+  own_tables(session, e, schema, "an assertion")
+  local cx = M.context(session, nil, function()
+    return NULL
+  end)
+  cx.check = "an assertion"
+  local f = compile(e, cx).f
+  return function()
+    return f(nil)
+  end
 end
 
 ---A table's CHECK constraints, compiled once per definition: a function raising
@@ -3177,7 +3197,7 @@ function M.checks(session, def, checks, schema)
       local cx = M.context(session, { def = def, schema = def.schema }, function()
         return NULL
       end)
-      cx.check = true
+      cx.check = "a CHECK constraint"
       f = compile(e, cx).f
     end
     if f and c.enforced ~= false then -- (NOT ENFORCED: only its text is checked)

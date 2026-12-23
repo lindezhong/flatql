@@ -172,6 +172,9 @@ local function texts(d, sc)
   for _, r in ipairs(cat.rows.domain_constraints) do
     add("domain_constraints", r, K.sql, false, "constraint " .. r[3] .. " of type " .. r[2])
   end
+  for _, r in ipairs(cat.rows.assertions) do
+    add("assertions", r, 3, false, "assertion " .. r[2])
+  end
   return out
 end
 
@@ -723,7 +726,7 @@ local function rename(session, x, new)
     edits[u.x.row][u.x.col] = text
   end
   local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
-  for _, t in ipairs({ "domains", "domain_constraints", "comments" }) do
+  for _, t in ipairs({ "domains", "domain_constraints", "comments", "assertions" }) do
     names[#names + 1] = t
   end
   session.journal:push(d.catalog:edit(names, function(t, r)

@@ -1,5 +1,6 @@
--- Conditions over more than the row being written (the standard's F671): the CHECKs, of tables
--- and of domains, that hold a subquery. The standard's CHECK (c) of a table t means (SELECT
+-- Conditions over more than the row being written: assertions (the standard's F521), whose
+-- condition is the database's, and the CHECKs, of tables and of domains, that hold a subquery
+-- (F671). The standard's CHECK (c) of a table t means (SELECT
 -- EVERY(c) FROM t), checked at a statement's end (9075-2 11.9, 4.18.2), so one that reads
 -- another table can stop holding when that table is written. A CHECK without a subquery needs
 -- its row alone and is checked as the row is written (planner.checks).
@@ -7,9 +8,11 @@
 -- Dbs:touch notes the stores a statement writes (Dbs.written, per unit), planner.checks the
 -- rows of the tables with such CHECKs (session.checked). M.check, at the statement's end, finds
 -- the conditions that read a written table and computes them: over the rows written when no
--- table their subqueries read was, else over all the table's.
+-- table their subqueries read was, else over all the table's. A deferred assertion waits
+-- (session.assertions_due) for SET CONSTRAINTS ... IMMEDIATE or COMMIT (M.due).
 local M = {}
 
+local E = require("flatql.error")
 local constraint = require("flatql.constraint")
 local planner = require("flatql.planner")
 local T = require("flatql.types")
@@ -116,8 +119,14 @@ function M.check_rows(d, sc, t)
   return out
 end
 
+-- An assertion's text parsed.
+local function parsed(sql)
+  return require("flatql.parser").parse("SELECT " .. tostring(sql))[1].columns[1].expr
+end
+
 -- The conditions of the session's databases, for their catalogs' generation: each { d, row,
--- plans, reads }, a table's with { schema (the session's name), table, key }, else domain.
+-- plans, reads }, a table's with { schema (the session's name), table, key }, a domain's with
+-- domain, an assertion's with { assertion = its name, schema }.
 local function conditions(session)
   local gen = session.dbs:generation()
   local cache = session.conditions
@@ -151,6 +160,21 @@ local function conditions(session)
           reads = M.reads(session, schema, tree),
         }
       end
+    end
+  end
+  for _, d in ipairs(units(session)) do
+    for _, row in ipairs(d.catalog.rows.assertions) do
+      local schema = session.dbs:name_of(d, row[1])
+      local tree = parsed(row[3])
+      planner.fix_schema(tree, schema)
+      cache[#cache + 1] = {
+        d = d,
+        assertion = tostring(row[2]),
+        schema = schema,
+        row = row,
+        plans = {},
+        reads = M.reads(session, schema, tree),
+      }
     end
   end
   return cache
@@ -222,6 +246,74 @@ function M.holds(session, schema, def)
   return row == nil
 end
 
+-- Whether an assertion holds: its condition is true or unknown.
+local function true_now(session, c)
+  local v
+  apart(session, function()
+    local f = c.plans[1] or planner.assertion(session, c.schema, parsed(c.row[3]))
+    c.plans[1] = f
+    v = f()
+  end)
+  return v == NULL or T.truth(v) ~= false
+end
+
+local function hold(session, c)
+  if not true_now(session, c) then
+    constraint.fail(
+      { name = c.assertion, schema = c.schema },
+      'assertion "%s" violated',
+      c.assertion
+    )
+  end
+end
+
+-- Whether an assertion waits for COMMIT now (SET CONSTRAINTS, else as it was made).
+local function deferred(session, c)
+  local initial = c.row[4]
+  if type(initial) ~= "boolean" then
+    return false
+  end
+  local mode =
+    require("flatql.fkey").mode(session, c.assertion, initial and "deferred" or "immediate")
+  return mode == "deferred"
+end
+
+-- An assertion's key in session.assertions_due.
+local function due_key(c)
+  return c.schema .. "\0" .. lower(c.assertion)
+end
+
+---The deferred assertions of the transaction whose tables were written hold: all of them (at
+---COMMIT), or those SET CONSTRAINTS made immediate. They stay noted: a ROLLBACK TO may undo
+---what mended them.
+---@param session table
+---@param all boolean
+function M.due(session, all)
+  local due = session.assertions_due
+  if not due then
+    return
+  end
+  for _, c in ipairs(conditions(session)) do
+    if c.assertion and due[due_key(c)] and (all or not deferred(session, c)) then
+      hold(session, c)
+    end
+  end
+end
+
+---The assertions of a database that do not hold: their names (PRAGMA integrity_check).
+---@param session table
+---@param schema string the session's name of it
+---@return string[]
+function M.violated(session, schema)
+  local out = {}
+  for _, c in ipairs(conditions(session)) do
+    if c.assertion and c.schema == schema and not true_now(session, c) then
+      out[#out + 1] = c.assertion
+    end
+  end
+  return out
+end
+
 ---What a statement before left is forgotten.
 ---@param session table
 function M.reset(session)
@@ -247,7 +339,8 @@ end
 
 ---At a statement's end: the conditions that read a table it wrote hold, or it fails.
 ---@param session table
-function M.check(session)
+---@param all boolean? outside a transaction: the deferred assertions too
+function M.check(session, all)
   local written = session.dbs.written
   for _, a in ipairs(session.dbs.attached) do
     for st in pairs(a.dbs.written or {}) do
@@ -263,7 +356,15 @@ function M.check(session)
     local own = c.key and c.d.stores[c.key]
     local only
     local due = reads_any(c.reads, written)
-    if due and c.domain then
+    if due and c.assertion then
+      due = false
+      if all or not deferred(session, c) then
+        hold(session, c)
+      else
+        session.assertions_due = session.assertions_due or {}
+        session.assertions_due[due_key(c)] = true
+      end
+    elseif due and c.domain then
       due = false
       apart(session, function()
         require("flatql.domain").recheck(session, c.d, c.row, c.plans)
@@ -285,6 +386,99 @@ function M.check(session)
       end
     end
   end
+end
+
+-- CREATE and DROP ASSERTION -------------------------------------------------------------
+
+-- The unit of a database that may be written, and its name there.
+local function writable(session, schema)
+  if session.dbs.readonly or session.dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+  return session.dbs:unit_of(schema)
+end
+
+---The row of flatql.assertions of a name in a database, or nil.
+---@param session table
+---@param schema string the session's name of the database
+---@param name string
+---@return table?
+function M.find(session, schema, name)
+  local d, sc = session.dbs:unit_of(schema)
+  for _, row in ipairs(d.catalog and d.catalog.rows.assertions or {}) do
+    if row[1] == sc and lower(tostring(row[2])) == lower(name) then
+      return row
+    end
+  end
+  return nil
+end
+
+-- Whether a constraint of the database has the name (9075-2 11.47 SR 2), those without one of
+-- their own the name INFORMATION_SCHEMA gives them.
+local function taken(d, sc, name)
+  local ln = lower(name)
+  for _, t in ipairs({ "constraints", "domain_constraints" }) do
+    for _, row in ipairs(d.catalog.rows[t]) do
+      if row[1] == sc and type(row[3]) == "string" and lower(row[3]) == ln then
+        return true
+      end
+    end
+  end
+  for _, tname in ipairs(d.catalog:tables(sc)) do
+    local def = d.catalog:def(sc, tname)
+    if def and not def.view and require("flatql.catalog").made_constraint(def, name) then
+      return true
+    end
+  end
+  return false
+end
+
+---CREATE ASSERTION [db.]name CHECK (condition) [characteristics]: it must hold now, deferred
+---or not.
+---@param session table
+---@param s table
+---@return integer
+function M.create(session, s)
+  local dbs = session.dbs
+  local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  if schema == "temp" or dbs:is_system(schema) then
+    E.raise("ERROR", "cannot create an assertion in database %s", schema)
+  end
+  local d, sc = writable(session, schema)
+  if not d.catalog then
+    E.raise("ERROR", "cannot create an assertion in database %s", schema)
+  elseif M.find(session, schema, s.name) or taken(d, sc, s.name) then
+    E.raise("ERROR", 'constraint "%s" already exists', s.name)
+  end
+  local deferred_at = NULL ---@type any
+  if s.deferrable then
+    deferred_at = s.deferred or false
+  end
+  local row = { sc, s.name, s.check, deferred_at }
+  hold(session, { assertion = s.name, schema = schema, row = row, plans = {} })
+  session.journal:push(d.catalog:insert_rows({ { "assertions", row } }))
+  return 0
+end
+
+---DROP ASSERTION [db.]name [CASCADE | RESTRICT]: nothing depends on one.
+---@param session table
+---@param s table
+---@return integer
+function M.drop(session, s)
+  local dbs = session.dbs
+  local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  local row = M.find(session, schema, s.name)
+  if not row then
+    E.raise("ERROR", 'assertion "%s" does not exist', s.name)
+  end
+  local d = writable(session, schema)
+  session.journal:push(d.catalog:edit({ "assertions" }, function(_, r)
+    if r == row then
+      return false
+    end
+    return nil
+  end))
+  return 0
 end
 
 return M

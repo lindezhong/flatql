@@ -2866,9 +2866,8 @@ skipif postgresql
 statement ok
 create table t (id integer, a integer)
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement ok
 create assertion c check (not exists (select * from t where a < 0))
 
@@ -2877,31 +2876,27 @@ skipif postgresql
 statement ok
 insert into t values (1, 1)
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement error
 insert into t values (2, -1)
 ----
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement error
 update t set a = -1
 ----
 
-# by hand: 9075-11, 5.10; no assertions
+# by hand: 9075-11, 5.10
 skipif postgresql
-xfail flatql
 query
 select upper(constraint_name), is_deferrable, initially_deferred from information_schema.assertions
 ----
 'C','NO','NO'
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement ok
 create assertion d check ((select count(*) from t) <= 2) initially deferred
 
@@ -2915,16 +2910,14 @@ skipif postgresql
 statement ok
 insert into t values (2, 2), (3, 3)
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement error
 commit
 ----
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 query
 select count(*) from t
 ----
@@ -2936,9 +2929,8 @@ statement error
 create assertion e check (not exists (select * from t where a = 1))
 ----
 
-# by hand: 9075-2, 11.47, 11.48; no assertions
+# by hand: 9075-2, 11.47, 11.48
 skipif postgresql
-xfail flatql
 statement ok
 drop assertion c
 
@@ -2951,6 +2943,57 @@ insert into t values (2, -1)
 skipif postgresql
 statement error
 drop assertion c
+----
+
+# by hand: 9075-2, 10.8, 11.47: a check of the whole database, of views and functions too
+skipif postgresql
+statement ok
+create view neg as select * from t where a < -10
+
+# by hand: 9075-2, 11.47
+skipif postgresql
+statement ok
+create assertion f check (not exists (select * from neg)) initially deferred deferrable
+
+# by hand: 9075-2, 11.47
+skipif postgresql
+statement error
+insert into t values (3, -11)
+----
+23514
+
+# by hand: 9075-2, 11.47 SR 2: the name is a constraint's
+skipif postgresql
+statement error
+create assertion f check (1 = 1)
+----
+
+# by hand: 9075-2, 17.4: SET CONSTRAINTS checks it
+skipif postgresql
+statement ok
+start transaction
+
+# by hand: 9075-2, 11.47
+skipif postgresql
+statement ok
+insert into t values (3, -11)
+
+# by hand: 9075-2, 17.4
+skipif postgresql
+statement error
+set constraints f immediate
+----
+23514
+
+# by hand: 9075-2, 11.47
+skipif postgresql
+statement ok
+rollback
+
+# by hand: 9075-2, 11.32 SR 4: RESTRICT
+skipif postgresql
+statement error
+drop view neg restrict
 ----
 
 feature F531

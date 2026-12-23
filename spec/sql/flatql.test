@@ -252,6 +252,7 @@ onlyif flatql
 query
 SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 ----
+'assertions','table',4
 'available_extensions','virtual',7
 'backups','table',7
 'columns','table',16

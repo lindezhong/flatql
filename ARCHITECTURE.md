@@ -140,6 +140,7 @@ unless the [Status](#status) table says so.
 | `TABLESAMPLE BERNOULLI \| SYSTEM (p) [REPEATABLE (s)]` (T613): the table read as `(SELECT * FROM t WHERE tablesample(...))` (planner `sample_where`, the wrapper of `AS alias (columns)`), stdfunctions `tablesample` a hash of the seed and the row's values; `DISTINCT` window aggregates (T627): window.lua skips values seen in the frame | 0.13.0 | done |
 | `ALTER TABLE ... ADD [CONSTRAINT n] PRIMARY KEY \| UNIQUE \| FOREIGN KEY`, `DROP CONSTRAINT` of them `[RESTRICT \| CASCADE]` (F381, F388): alter.lua `add_key` (`Catalog:add_key`, the store rebuilt), `add_foreign_key` (fkey `check_added`), `drop_key` (fkey `broken`: the foreign keys that lose their parent key); a key's `CONSTRAINT` name kept in `flatql.indexes.constraint_name` | 0.13.0 | done |
 | Subqueries in `CHECK` (F671; assertion.lua): checked at the statement's end, of the tables it wrote (`Dbs:wrote`) and those their subqueries read | 0.13.0 | done |
+| Assertions (F521; assertion.lua): `flatql.assertions`, computed at the end of a statement that wrote a table they read; deferred ones noted in `session.assertions_due` for `SET CONSTRAINTS` and `COMMIT` (`assertion.due`) | 0.13.0 | done |
 | `[NOT] ENFORCED` (F492), `ALTER TABLE ... ALTER CONSTRAINT`: `flatql.constraints.enforced`; `planner.checks` compiles a `CHECK` that is not and leaves it out, fkey.lua `links` leaves such a key out of a table's | 0.13.0 | done |
 | `UNIQUE NULLS [NOT] DISTINCT` (F292), of constraints, `CREATE UNIQUE INDEX` and the `UNIQUE` predicate: `flatql.indexes.nulls_not_distinct`; index.lua `key` gives a key with a `NULL` its place in the map (lookups ask for none: `= NULL` finds no row) | 0.13.0 | done |
 | Named arguments `name => value` (T521, T524): parser `arguments` (a call's `arg_names`), matched to the parameters in routine.lua `matched`; `OUT` and `INOUT` parameters of procedures (T523): `CALL` gives a row, the first of the body's last statement (`output_row`) | 0.13.0 | done |
@@ -525,7 +526,9 @@ statements that are rare (SQL/MED's) are made at a parse's first such statement 
   its SQL functions'); one that reads a store written is computed over its table's rows, one
   whose own table alone was written over the rows noted. A domain's is computed at once
   for a value (`domain.check`), and over the domain's columns when what it reads was
-  written (`domain.recheck`). The conditions and their plans are kept for a
+  written (`domain.recheck`). An assertion has no rows of its own: its
+  expression is computed once, or its name kept in `session.assertions_due` while it is
+  deferred. The conditions and their plans are kept for a
   `Dbs:generation()`.
 - `delete_rows` goes one row at a time, but a row of a table without triggers (and
   without RETURNING's subqueries) leaves only the indexes at once: it waits in `st.dead`
@@ -1497,7 +1500,7 @@ lua/flatql/
   flagging.lua        F812 flagging: warnings for non-standard SQL (0.13.0)
   sqlstate.lua        an error's SQLSTATE, by its code and message (0.13.0)
   diagnostics.lua     GET DIAGNOSTICS: a CALL's diagnostics area and its items (0.13.0)
-  assertion.lua       CHECKs with a subquery, at a statement's end (0.13.0)
+  assertion.lua       assertions, CHECKs with a subquery, at a statement's end (0.13.0)
   constraint.lua      which constraint an error is about: its names (0.13.0)
   syswrite.lua        INSERT / UPDATE / DELETE on the system tables, done as DDL (P3b)
   vacuum.lua          VACUUM: files rewritten canonically; VACUUM INTO a copy (P3b)

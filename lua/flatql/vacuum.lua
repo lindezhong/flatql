@@ -119,7 +119,7 @@ local function metadata_rows(d, sc)
   per_table.comments = true -- a server's (no schema) stays: servers are not copied
   per_table.sequences = true
   per_table.domains, per_table.domain_constraints = true, true
-  per_table.routines = true
+  per_table.routines, per_table.assertions = true, true
   for _, t in ipairs(catalog.SYSTEM_NAMES) do
     local rows = {}
     for _, row in ipairs(d.catalog.rows[t]) do

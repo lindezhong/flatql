@@ -36,6 +36,7 @@ local RULES = {
     { "^FOREIGN KEY constraint failed", "23503" },
     { "^CHECK constraint failed", "23514" },
     { "violates check constraint", "23514" },
+    { "^assertion .- violated$", "23514" },
     { "violates check option", "44000" }, -- with check option violation
   },
   MISMATCH = {

@@ -54,6 +54,8 @@ local VIEWS = {
     constraint_schema constraint_name]],
   constraint_column_usage = [[table_catalog table_schema table_name column_name
     constraint_catalog constraint_schema constraint_name]],
+  assertions = [[constraint_catalog constraint_schema constraint_name is_deferrable
+    initially_deferred]],
   domains = [[domain_catalog domain_schema domain_name data_type #character_maximum_length
     #character_octet_length character_set_catalog character_set_schema character_set_name
     collation_catalog collation_schema collation_name #numeric_precision
@@ -708,6 +710,26 @@ function ROWS.check_constraints(cx, emit)
       check_clause = row[4] == "n" and "VALUE IS NOT NULL" or row[5],
     })
   end)
+  each_row(cx, "assertions", function(schema, row)
+    emit({
+      constraint_catalog = OWNER,
+      constraint_schema = schema,
+      constraint_name = row[2],
+      check_clause = row[3],
+    })
+  end)
+end
+
+function ROWS.assertions(cx, emit)
+  each_row(cx, "assertions", function(schema, row)
+    emit({
+      constraint_catalog = OWNER,
+      constraint_schema = schema,
+      constraint_name = row[2],
+      is_deferrable = yes(type(row[4]) == "boolean"),
+      initially_deferred = yes(row[4] == true),
+    })
+  end)
 end
 
 local uses -- below: the tables a query reads
@@ -731,7 +753,7 @@ end
 
 -- The tables and the columns constraints use: a key's own, a foreign key's parent's
 -- (CHECKs' own tables are not in the first, as in PostgreSQL), and those the subqueries of
--- a CHECK, a table's or a domain's, read.
+-- a CHECK, a table's or a domain's, and an assertion's read.
 local function constraint_usage(cx, fn)
   local fkey = require("flatql.fkey")
   each_constraint(cx, function(rel, c, r)
@@ -766,6 +788,13 @@ local function constraint_usage(cx, fn)
         require("flatql.domain").plan_check(session, s.unit, row, tree)
       end, fn)
     end
+  end)
+  each_row(cx, "assertions", function(schema, row)
+    local r = { constraint_catalog = OWNER, constraint_schema = schema, constraint_name = row[2] }
+    condition_usage(cx, r, function(session)
+      local tree = require("flatql.parser").parse("SELECT " .. tostring(row[3]))[1].columns[1].expr
+      require("flatql.planner").assertion(session, schema, tree)
+    end, fn)
   end)
 end
 
@@ -1304,6 +1333,13 @@ function ROWS.check_constraint_routine_usage(cx, emit)
         constraint_name = row[3],
       }, tostring(row[5]), schema)
     end
+  end)
+  each_row(cx, "assertions", function(schema, row)
+    add({
+      constraint_catalog = OWNER,
+      constraint_schema = schema,
+      constraint_name = row[2],
+    }, tostring(row[3]), schema)
   end)
 end
 

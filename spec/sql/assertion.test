@@ -1,0 +1,894 @@
+# Assertions (the standard's F521, 9075-2 11.47, 11.48): a condition of the whole database that
+# every statement, or the transaction when it is deferred, must leave true or unknown. Neither
+# PostgreSQL nor SQLite has them: every record is flatql's.
+onlyif flatql
+statement ok
+create table a (id int primary key, n int)
+
+onlyif flatql
+statement ok
+create table b (id int primary key, a int references a on delete cascade, n int)
+
+onlyif flatql
+statement ok
+create assertion few check ((select count(*) from b) <= 3)
+
+onlyif flatql
+statement ok
+create assertion sums check (not exists (select * from a where a.n < (select sum(n) from b where b.a = a.id)))
+
+onlyif flatql
+statement ok
+insert into a values (1, 10), (2, 5), (3, null)
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, 4), (2, 1, 6)
+
+onlyif flatql
+statement error
+insert into b values (3, 1, 1)
+----
+assertion "sums" violated
+
+onlyif flatql
+statement error
+insert into b values (3, 2, 1), (4, 2, 1)
+----
+assertion "few" violated
+
+onlyif flatql
+statement ok
+insert into b values (3, 3, 1000)
+
+onlyif flatql
+statement error
+update a set n = 9 where id = 1
+----
+assertion "sums" violated
+
+onlyif flatql
+statement ok
+update a set n = 11 where id = 1
+
+onlyif flatql
+statement error
+insert or ignore into b values (4, 2, 1)
+----
+assertion "few" violated
+
+onlyif flatql
+statement error
+insert into b values (4, 2, 1) on conflict do nothing
+----
+assertion "few" violated
+
+onlyif flatql
+statement error
+replace into b values (3, 2, 6)
+----
+assertion "sums" violated
+
+onlyif flatql
+statement ok
+replace into b values (3, 2, 5)
+
+onlyif flatql
+query
+select * from b order by id
+----
+1,1,4
+2,1,6
+3,2,5
+
+onlyif flatql
+statement error
+merge into b using (values (3, 9), (1, 1)) as s (id, n) on b.id = s.id when matched then update set n = s.n
+----
+assertion "sums" violated
+
+onlyif flatql
+statement ok
+merge into b using (values (3, 2), (1, 1)) as s (id, n) on b.id = s.id when matched then update set n = s.n
+
+# A statement's triggers, cascades and calls count in it
+onlyif flatql
+statement ok
+create table l (n int)
+
+onlyif flatql
+statement ok
+create assertion quiet check ((select count(*) from l) < 2)
+
+onlyif flatql
+statement ok
+create trigger tl after insert on b begin insert into l values (new.id); insert into l values (new.id); delete from l; end
+
+onlyif flatql
+statement ok
+delete from b where id = 1
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, 1)
+
+onlyif flatql
+statement ok
+drop trigger tl
+
+onlyif flatql
+statement ok
+create trigger tl after insert on b begin insert into l values (new.id); insert into l values (new.id); end
+
+onlyif flatql
+statement ok
+delete from b where id = 1
+
+onlyif flatql
+statement error
+insert into b values (1, 1, 1)
+----
+assertion "quiet" violated
+
+onlyif flatql
+statement ok
+drop trigger tl
+
+onlyif flatql
+statement ok
+create assertion kept check (exists (select * from b))
+
+onlyif flatql
+statement error
+delete from a
+----
+assertion "kept" violated
+
+onlyif flatql
+statement ok
+drop assertion kept
+
+onlyif flatql
+statement ok
+delete from a
+
+onlyif flatql
+query
+select count(*) from b
+----
+0
+
+onlyif flatql
+statement ok
+create procedure fill () modifies sql data begin atomic insert into l values (1); insert into l values (2); insert into l values (3); delete from l where n > 1; end
+
+onlyif flatql
+statement ok
+create procedure fill2 () modifies sql data begin atomic insert into l values (1); insert into l values (2); end
+
+onlyif flatql
+statement ok
+call fill()
+
+onlyif flatql
+statement error
+call fill2()
+----
+assertion "quiet" violated
+
+onlyif flatql
+query
+select * from l
+----
+1
+
+onlyif flatql
+statement ok
+truncate l
+
+# Unknown passes, a value is taken as WHERE does; a condition need not read a table
+onlyif flatql
+statement ok
+create assertion un check ((select max(n) from l) < 5)
+
+onlyif flatql
+statement ok
+create assertion num check ((select 1 + count(*) from l))
+
+onlyif flatql
+statement ok
+create assertion one check (1 = 1)
+
+onlyif flatql
+statement error
+create assertion never check (1 = 2)
+----
+assertion "never" violated
+
+onlyif flatql
+statement error
+insert into l values (7)
+----
+assertion "un" violated
+
+# Names
+onlyif flatql
+statement error
+create assertion few check (1 = 1)
+----
+constraint "few" already exists
+
+onlyif flatql
+statement error
+create assertion FEW check (1 = 1)
+----
+constraint "FEW" already exists
+
+onlyif flatql
+statement ok
+create table nm (x int constraint nm_c check (x > 0), y int unique)
+
+onlyif flatql
+statement error
+create assertion nm_c check (1 = 1)
+----
+constraint "nm_c" already exists
+
+onlyif flatql
+statement error
+create assertion nm_y_key check (1 = 1)
+----
+constraint "nm_y_key" already exists
+
+onlyif flatql
+statement ok
+create assertion "Odd name" check (1 = 1)
+
+onlyif flatql
+statement ok
+drop assertion "odd NAME" restrict
+
+onlyif flatql
+statement error
+drop assertion nm_c
+----
+assertion "nm_c" does not exist
+
+onlyif flatql
+statement ok
+drop assertion main.one cascade
+
+onlyif flatql
+statement error
+drop assertion one
+----
+assertion "one" does not exist
+
+onlyif flatql
+statement ok
+drop assertion num
+
+# Views and functions
+onlyif flatql
+statement ok
+create view vb as select * from b where n > 100
+
+onlyif flatql
+statement ok
+create function big () returns int reads sql data return (select count(*) from vb)
+
+onlyif flatql
+statement ok
+create assertion viewed check ((select count(*) from vb) = 0)
+
+onlyif flatql
+statement ok
+create assertion called check (big() < 1)
+
+onlyif flatql
+statement ok
+insert into a values (1, 1000)
+
+onlyif flatql
+statement error
+insert into b values (1, 1, 101)
+----
+assertion "viewed" violated
+
+onlyif flatql
+statement ok
+drop assertion viewed
+
+onlyif flatql
+statement error
+insert into b values (1, 1, 101)
+----
+assertion "called" violated
+
+onlyif flatql
+statement error
+drop view vb
+----
+cannot drop view vb because other objects depend on it
+
+onlyif flatql
+statement error
+drop function big
+----
+cannot drop function big because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function big cascade
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, 101)
+
+onlyif flatql
+statement ok
+create assertion viewed check ((select count(*) from vb) < 2)
+
+onlyif flatql
+statement error
+drop view vb
+----
+cannot drop view vb because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view vb cascade
+
+# Renames and drops
+onlyif flatql
+statement ok
+alter table b rename to bb
+
+onlyif flatql
+statement ok
+alter table bb rename column n to amount
+
+onlyif flatql
+statement ok
+alter table a rename column n to total
+
+onlyif flatql
+query
+select name, sql, deferred from flatql.assertions order by name
+----
+'few','(select count(*) from bb) <= 3',NULL
+'quiet','(select count(*) from l) < 2',NULL
+'sums','not exists (select * from a where a.total < (select sum(amount) from bb where bb.a = a.id))',NULL
+'un','(select max(n) from l) < 5',NULL
+
+onlyif flatql
+statement error
+insert into bb values (2, 1, 900)
+----
+assertion "sums" violated
+
+onlyif flatql
+statement error
+alter table bb drop column amount
+----
+error in assertion sums after drop column: no such column: amount
+
+onlyif flatql
+statement error
+drop table bb
+----
+cannot drop table bb because other objects depend on it
+
+onlyif flatql
+statement error
+alter table bb alter column amount type bigint using amount * 100
+----
+assertion "sums" violated
+
+onlyif flatql
+statement ok
+alter table bb add column extra int default 3
+
+onlyif flatql
+statement error
+insert into bb values (2, 1, 900, 0)
+----
+assertion "sums" violated
+
+onlyif flatql
+statement ok
+insert into bb values (2, 1, 1, 0)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+drop table bb cascade
+
+onlyif flatql
+query
+select name from flatql.assertions order by name
+----
+'quiet'
+'un'
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+alter table bb drop column amount cascade
+
+onlyif flatql
+query
+select name from flatql.assertions order by name
+----
+'few'
+'quiet'
+'un'
+
+onlyif flatql
+statement error
+drop table l
+----
+cannot drop table l because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table l cascade
+
+onlyif flatql
+statement ok
+drop assertion few
+
+# Deferred
+onlyif flatql
+statement ok
+create table d (n int)
+
+onlyif flatql
+statement ok
+create assertion dfew check ((select count(*) from d) < 3) initially deferred
+
+onlyif flatql
+statement ok
+create assertion dpos check (not exists (select * from d where n < 0)) deferrable
+
+onlyif flatql
+statement ok
+create assertion dodd check (not exists (select * from d where n = 13)) not deferrable initially immediate
+
+onlyif flatql
+statement error
+insert into d values (1), (2), (3)
+----
+assertion "dfew" violated
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into d values (1), (2), (3)
+
+onlyif flatql
+statement error
+insert into d values (-1)
+----
+assertion "dpos" violated
+
+onlyif flatql
+statement error
+insert into d values (13)
+----
+assertion "dodd" violated
+
+onlyif flatql
+statement ok
+delete from d where n > 1
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints dpos deferred
+
+onlyif flatql
+statement ok
+insert into d values (-1), (-2), (-3)
+
+onlyif flatql
+statement error
+set constraints dpos immediate
+----
+assertion "dpos" violated
+
+onlyif flatql
+statement error
+set constraints all immediate
+----
+assertion "dfew" violated
+
+onlyif flatql
+statement ok
+savepoint s
+
+onlyif flatql
+statement ok
+update d set n = 1
+
+onlyif flatql
+statement ok
+delete from d
+
+onlyif flatql
+statement ok
+set constraints all immediate
+
+onlyif flatql
+statement error
+insert into d values (-1)
+----
+assertion "dpos" violated
+
+onlyif flatql
+statement ok
+rollback to s
+
+onlyif flatql
+statement error
+commit
+----
+assertion "dfew" violated
+
+onlyif flatql
+query
+select * from d
+----
+1
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+set constraints all deferred
+
+onlyif flatql
+statement error
+insert into d values (13)
+----
+assertion "dodd" violated
+
+onlyif flatql
+statement ok
+insert into d values (-1)
+
+onlyif flatql
+statement ok
+update d set n = 0 where n = -1
+
+onlyif flatql
+statement ok
+set constraints dfew, dpos immediate
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+set constraints dodd deferred
+----
+constraint "dodd" is not deferrable
+
+onlyif flatql
+statement error
+set constraints nosuch deferred
+----
+constraint "nosuch" does not exist
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+savepoint o
+
+onlyif flatql
+statement ok
+insert into d values (1), (2), (3)
+
+onlyif flatql
+statement error
+release o
+----
+assertion "dfew" violated
+
+onlyif flatql
+query
+select n from d order by n
+----
+0
+1
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into d values (5), (6), (7)
+
+onlyif flatql
+statement ok
+drop assertion dfew
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select count(*) from d
+----
+5
+
+# INFORMATION_SCHEMA and PRAGMA integrity_check
+onlyif flatql
+statement ok
+create table u (p int, q int)
+
+onlyif flatql
+statement ok
+create function f1 (x int) returns int return x
+
+onlyif flatql
+statement ok
+create assertion uses check (not exists (select p from u where f1(p) = 3)) deferrable
+
+onlyif flatql
+query
+select * from information_schema.assertions order by constraint_name
+----
+'flatql','main','dodd','NO','NO'
+'flatql','main','dpos','YES','NO'
+'flatql','main','uses','YES','NO'
+
+onlyif flatql
+query
+select constraint_name, check_clause from information_schema.check_constraints where constraint_name in ('uses', 'dpos') order by 1
+----
+'dpos','not exists (select * from d where n < 0)'
+'uses','not exists (select p from u where f1(p) = 3)'
+
+onlyif flatql
+query
+select table_name from information_schema.constraint_table_usage where constraint_name = 'uses'
+----
+'u'
+
+onlyif flatql
+query
+select table_name, column_name from information_schema.constraint_column_usage where constraint_name = 'uses'
+----
+'u','p'
+
+onlyif flatql
+query
+select constraint_name, specific_name from information_schema.check_constraint_routine_usage where constraint_name = 'uses'
+----
+'uses','f1'
+
+onlyif flatql
+query
+pragma integrity_check
+----
+'ok'
+
+# What they may not have
+onlyif flatql
+statement error
+create assertion w check (n > 1)
+----
+no such column: n
+
+onlyif flatql
+statement error
+create assertion w check ((select n from nosuch) > 1)
+----
+no such table: main.nosuch
+
+onlyif flatql
+statement error
+create assertion w check ((select count(*) from d) > ?)
+----
+parameters prohibited in assertions
+
+onlyif flatql
+statement error
+create assertion w check (count(*) > 1)
+----
+misuse of aggregate function count()
+
+onlyif flatql
+statement error
+create assertion w check (sum(1) over () > 1)
+----
+misuse of window function sum()
+
+onlyif flatql
+statement error
+create assertion w check (date('now') > '2000-01-01')
+----
+non-deterministic use of date() in an assertion
+
+onlyif flatql
+statement ok
+create temp table tt (n int)
+
+onlyif flatql
+statement error
+create assertion w check ((select count(*) from temp.tt) > 1)
+----
+an assertion cannot reference objects in database temp
+
+onlyif flatql
+statement error
+create assertion w check ((select count(*) from tt) = 0)
+----
+no such table: main.tt
+
+onlyif flatql
+statement error
+create assertion temp.w check (1 = 1)
+----
+cannot create an assertion in database temp
+
+onlyif flatql
+statement error
+create assertion flatql.w check (1 = 1)
+----
+cannot create an assertion in database flatql
+
+onlyif flatql
+statement error
+create assertion nodb.w check (1 = 1)
+----
+unknown database nodb
+
+onlyif flatql
+statement error
+create temp assertion w check (1 = 1)
+----
+near "assertion": syntax error
+
+onlyif flatql
+statement error
+create assertion w check (1 = 1) not enforced
+----
+ASSERTION constraints cannot be marked NOT ENFORCED
+
+onlyif flatql
+statement error
+create assertion w check (1 = 1) enforced
+----
+ASSERTION constraints cannot be marked ENFORCED
+
+onlyif flatql
+statement error
+create assertion w check (1 = 1) initially deferred not deferrable
+----
+constraint declared INITIALLY DEFERRED must be DEFERRABLE
+
+onlyif flatql
+statement error
+create assertion w (1 = 1)
+----
+near "(": syntax error
+
+onlyif flatql
+statement error
+create assertion w check 1 = 1
+----
+near "1": syntax error
+
+onlyif flatql
+statement error
+create assertion if not exists w check (1 = 1)
+----
+near "not": syntax error
+
+onlyif flatql
+statement error
+drop assertion w, dpos
+----
+near ",": syntax error
+
+onlyif flatql
+statement error
+drop assertion if exists w
+----
+near "exists": syntax error
+
+onlyif flatql
+statement error
+insert into flatql.assertions values ('main', 'w', '1 = 1', null)
+----
+table flatql.assertions may not be modified
+
+# Another database
+onlyif flatql
+statement ok
+create database other
+
+onlyif flatql
+statement ok
+create table other.x (n int)
+
+onlyif flatql
+statement ok
+create assertion other.ox check ((select count(*) from x) < 2)
+
+onlyif flatql
+statement error
+insert into other.x values (1), (2)
+----
+assertion "ox" violated
+
+onlyif flatql
+statement error
+create assertion w check ((select count(*) from other.x) < 2)
+----
+an assertion cannot reference objects in database other
+
+onlyif flatql
+statement ok
+create assertion ox check ((select count(*) from d) < 100)
+
+onlyif flatql
+statement ok
+drop database other
+
+onlyif flatql
+statement ok
+create schema os
+
+onlyif flatql
+statement ok
+create assertion os.sx check (1 = 1)
+
+onlyif flatql
+statement error
+drop schema os restrict
+----
+cannot drop schema os because other objects depend on it
+
+onlyif flatql
+statement ok
+drop schema os cascade
+
+onlyif flatql
+query
+select schema, name from flatql.assertions order by name
+----
+'main','dodd'
+'main','dpos'
+'main','ox'
+'main','uses'

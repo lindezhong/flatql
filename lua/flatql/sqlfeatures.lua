@@ -449,7 +449,7 @@ local M = {
   { "F501-01", "SQL_FEATURES view", "yes" },
   { "F501-02", "SQL_SIZING view", "yes" },
   { "F502", "Enhanced documentation tables", "no", "no SQL_PARTS, no SQL_IMPLEMENTATION_INFO" },
-  { "F521", "Assertions", "no", "no assertions" },
+  { "F521", "Assertions", "yes" },
   { "F531", "Temporary tables", "yes" },
   { "F555", "Enhanced seconds precision", "yes" },
   { "F561", "Full value expressions", "yes" },

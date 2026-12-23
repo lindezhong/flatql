@@ -144,3 +144,86 @@ describe("a domain's CHECK with a subquery", function()
     helpers.rmdir(dir)
   end)
 end)
+
+describe("an assertion", function()
+  local dir, db
+
+  before_each(function()
+    dir = helpers.tmpdir()
+    db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE TABLE t (n INTEGER);
+      INSERT INTO t VALUES (1);
+      CREATE ASSERTION Few CHECK ((SELECT count(*) FROM t) < 3) INITIALLY DEFERRED;
+    ]]))
+  end)
+
+  after_each(function()
+    db:close()
+    helpers.rmdir(dir)
+  end)
+
+  it("holds after the database is opened again, attached and copied", function()
+    assert(db:exec("VACUUM INTO '" .. dir .. "/copy'"))
+    db:close()
+    for _, at in ipairs({ dir, dir .. "/copy" }) do
+      db = assert(flatql.open(":memory:"))
+      assert(db:exec("ATTACH '" .. at .. "' AS o; CREATE TABLE t (n INTEGER)"))
+      assert(db:exec("INSERT INTO t VALUES (1), (2), (3)"))
+      local ok, e = db:exec("INSERT INTO o.t VALUES (2), (3)")
+      assert.is_nil(ok)
+      ---@cast e flatql.Error
+      assert.are.equal('assertion "Few" violated', e.message)
+      assert.are.equal("23514", e.sqlstate)
+      assert.are.equal("Few", e.constraint_name)
+      assert.are.equal("o", e.schema_name)
+      assert.is_nil(e.table_name)
+      assert(db:exec("DROP ASSERTION o.few; INSERT INTO o.t VALUES (2), (3)"))
+      db:close()
+      db = assert(flatql.open(at))
+      assert(db:exec("INSERT INTO t VALUES (4)"))
+      db:close()
+    end
+  end)
+
+  it("deferred, fails db:transaction and undoes it", function()
+    local ok, e = pcall(db.transaction, db, function()
+      assert(db:exec("INSERT INTO t VALUES (2), (3)"))
+      assert.is_nil(db:exec("SET CONSTRAINTS few IMMEDIATE"))
+    end)
+    assert.is_false(ok)
+    ---@cast e flatql.Error
+    assert.are.equal("Few", e.constraint_name)
+    assert.are.equal(1, getmetatable(db:rows("SELECT count(*) FROM t")()).values[1])
+    db:transaction(function()
+      assert(db:exec("INSERT INTO t VALUES (2), (3); DELETE FROM t WHERE n = 2"))
+    end)
+  end)
+
+  it("is what PRAGMA integrity_check reports", function()
+    db:close()
+    write(dir .. "/t.json", '[{"n": 1}, {"n": 2}, {"n": 3}]')
+    db = assert(flatql.open(dir))
+    local row = db:rows("PRAGMA integrity_check")()
+    assert.are.equal('assertion "Few" violated', getmetatable(row).values[1])
+  end)
+
+  it("goes with its database, and refuses a catalog with it twice", function()
+    assert(db:exec("CREATE DATABASE x; CREATE ASSERTION x.a CHECK (1 = 1); DROP DATABASE x"))
+    assert(db:exec("CREATE DATABASE x; CREATE ASSERTION x.a CHECK (1 = 1)"))
+    db:close()
+    local path = dir .. "/.flatql/assertions.json"
+    local f = assert(io.open(path, "rb"))
+    local text = f:read("*a")
+    f:close()
+    write(path, (text:gsub('"x"', '"main"'):gsub('"a"', '"few"')))
+    local ok, e = flatql.open(dir)
+    if ok then
+      ok, e = ok:exec("SELECT * FROM t")
+    end
+    assert.is_nil(ok)
+    assert.truthy(tostring(e):find("assertion .- is there twice"))
+    write(path, text)
+    db = assert(flatql.open(dir))
+  end)
+end)

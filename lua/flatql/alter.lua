@@ -145,6 +145,21 @@ local function texts_of(session, d, sc, tname, routines)
       }
     end
   end
+  for _, row in ipairs(d.catalog.rows.assertions) do
+    if row[1] == sc then
+      out[#out + 1] = {
+        kind = "assertion",
+        name = row[2],
+        schema = sc,
+        d = d,
+        of = row[2],
+        t = "assertions",
+        row = row,
+        col = 3,
+        text = row[3],
+      }
+    end
+  end
   for _, row in ipairs(d.catalog.rows.indexes) do
     if mine(row) and row[9] ~= NULL then
       out[#out + 1] =
@@ -442,6 +457,8 @@ local function plan_tree(session, x, def, tree, names)
     planner.checks(session, of, { { expr = tree, sql = x.text, tree = true } }, schema)
   elseif x.kind == "domain" then
     require("flatql.domain").plan_check(session, x.d, x.row, tree)
+  elseif x.kind == "assertion" then
+    planner.assertion(session, db_name(session, x.d, x.schema), tree)
   elseif x.kind == "generated" then
     planner.index_expr(session, def, tree, "generated")
   else
@@ -458,6 +475,7 @@ local WHAT = {
   view = "view",
   check = "table",
   domain = "domain",
+  assertion = "assertion",
   where = "index",
   expr = "index",
   generated = "table",
@@ -480,7 +498,9 @@ end
 -- row (constraint) and its label for a notice.
 local function dependent(x)
   local e = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
-  if x.kind == "domain" then
+  if x.kind == "assertion" then
+    e.constraint, e.d, e.matview, e.label = x.row, x.d, false, "assertion " .. x.name
+  elseif x.kind == "domain" then
     e.constraint, e.d, e.matview, e.label = x.row, x.d, false, "constraint " .. x.row[3]
   elseif x.kind == "check" then
     e.constraint, e.d, e.matview = x.row, x.d, false
@@ -765,9 +785,11 @@ local function update_catalog(session, d, changes, fn)
     return r
   end
   session.journal:push(d.catalog:update(edited))
-  session.journal:push(d.catalog:edit({ "routines", "domain_constraints" }, function(t, row)
-    return changes[row] and edited(t, row) or nil
-  end))
+  session.journal:push(
+    d.catalog:edit({ "routines", "domain_constraints", "assertions" }, function(t, row)
+      return changes[row] and edited(t, row) or nil
+    end)
+  )
 end
 
 local function identity(def)

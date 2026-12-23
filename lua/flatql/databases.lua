@@ -673,6 +673,20 @@ function M.validate(self, sql)
       fail("domain_constraints", row, "the validated of %s is true or false", row[3])
     end
   end
+  -- Assertions: a name of their database's no other has, a condition's text.
+  local assertions = {}
+  for _, row in ipairs(r.assertions) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("assertions", row, "an assertion needs its schema, name and sql")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if assertions[key] then
+      fail("assertions", row, "assertion %s is there twice", row[2])
+    elseif row[4] ~= nil and row[4] ~= NULL and type(row[4]) ~= "boolean" then
+      fail("assertions", row, "the deferred of %s is NULL, true or false", row[2])
+    end
+    assertions[key] = true
+  end
   -- Routines: a name of their database's no other routine has, a kind, a CREATE text.
   local routines = {}
   for _, row in ipairs(r.routines) do
@@ -1854,8 +1868,8 @@ end
 M.strangers = strangers
 
 ---What a database holds, as PostgreSQL names it ("table t", "view v", ...): its tables
----(declared or files), views, materialized views, sequences and domains. DROP SCHEMA's
----dependents.
+---(declared or files), views, materialized views, sequences, domains and assertions. DROP
+---SCHEMA's dependents.
 ---@param name string
 ---@return string[]
 function Dbs:database_objects(name)
@@ -1892,6 +1906,11 @@ function Dbs:database_objects(name)
   for _, row in ipairs(self.catalog.rows.domains) do
     if row[1] == key then
       out[#out + 1] = ("type %s.%s"):format(key, tostring(row[2]))
+    end
+  end
+  for _, row in ipairs(self.catalog.rows.assertions) do
+    if row[1] == key then
+      out[#out + 1] = ("assertion %s.%s"):format(key, tostring(row[2]))
     end
   end
   return out

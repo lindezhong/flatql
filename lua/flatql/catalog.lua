@@ -185,6 +185,14 @@ M.SYSTEM = {
     { "sql", "TEXT" },
     { "validated", "BOOLEAN" },
   },
+  -- Assertions (the standard's F521; assertion.lua): a condition of the whole database, its
+  -- text. deferred: NULL NOT DEFERRABLE, false DEFERRABLE, true INITIALLY DEFERRED.
+  assertions = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "sql", "TEXT" },
+    { "deferred", "BOOLEAN" },
+  },
   -- PostgreSQL's pg_description (COMMENT ON): an object's comment. A table's, a view's, a
   -- materialized view's, a foreign table's, a sequence's, a domain's: objname NULL; a
   -- column's, an index's, a trigger's: its name, tbl_name its table; a server's, a
@@ -234,6 +242,7 @@ M.SYSTEM_NAMES = {
   "domains",
   "domain_constraints",
   "routines",
+  "assertions",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -1340,7 +1349,7 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
-  local names = { "domains", "domain_constraints", "routines" }
+  local names = { "domains", "domain_constraints", "routines", "assertions" }
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

@@ -133,6 +133,9 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+CREATE ASSERTION [db.]name CHECK (condition) [deferral]
+DROP ASSERTION [db.]name [CASCADE | RESTRICT]
+
 CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type [characteristic ...] RETURN expr | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
@@ -267,8 +270,8 @@ keys and [foreign keys](#foreign-keys) are checked, until it ends (`ROLLBACK TO`
 what it changed after the savepoint): `ALL` of them, or those named, `DEFERRED` (at
 `COMMIT`) or `IMMEDIATE` (at a statement's end; what they had put off is checked at once,
 and the statement fails while it does not hold, changing nothing). A name is a
-constraint's `CONSTRAINT` name, a `PRIMARY KEY`'s or `UNIQUE`'s index name
-(`flatql_autoindex_t_1`), or the name
+constraint's `CONSTRAINT` name, an [assertion](#assertions)'s, a `PRIMARY KEY`'s or
+`UNIQUE`'s index name (`flatql_autoindex_t_1`), or the name
 [`INFORMATION_SCHEMA`](metadata.md#information_schema) shows for one declared without
 (`t_pkey`, `t_x_fkey`), of the current database and `temp` unless `db.` names one:
 `constraint "c" does not exist`, `constraint "c" is not deferrable`. Outside a transaction
@@ -587,6 +590,34 @@ CREATE TABLE lines (
   other's `CHECK` read; the [other levels](transactions-and-concurrency.md) see it.
 - A `CHECK` calling an SQL function that reads a table, without a subquery of its own, is
   checked for the rows written only.
+
+### Assertions
+
+An assertion (the standard's; neither SQLite nor PostgreSQL has them) is a condition of a
+whole database, of no table in particular. A statement that would leave it false fails:
+
+```sql
+CREATE TABLE shifts (day DATE, nurse TEXT);
+INSERT INTO shifts VALUES (DATE '2024-05-01', 'ana'), (DATE '2024-05-01', 'bo');
+CREATE ASSERTION covered CHECK (
+  NOT EXISTS (SELECT 1 FROM shifts GROUP BY day HAVING count(*) < 2)
+);
+DELETE FROM shifts WHERE nurse = 'bo';
+-- assertion "covered" violated
+```
+
+- It is computed at the end of each statement that wrote a table it reads, through views and
+  SQL functions too, once for the statement with its triggers and foreign keys' actions. True
+  and `NULL` pass. It must hold when it is made.
+- With `INITIALLY DEFERRED`, or `DEFERRABLE` and `SET CONSTRAINTS name DEFERRED`, a
+  [transaction](transactions-and-concurrency.md#deferred-foreign-keys) may break it on the
+  way: it is computed at `COMMIT`, which fails and undoes the transaction, or by `SET
+  CONSTRAINTS name IMMEDIATE`. `[NOT] ENFORCED` is not for assertions.
+- Its name is one no other constraint of the database has (`constraint "x" already exists`).
+- What it may not have, the tables it may read, `DROP`, `CASCADE`, renames and transactions of
+  other processes are as for a [`CHECK` with a subquery](#check-constraints).
+- Assertions are rows of [`flatql.assertions`](metadata.md); `PRAGMA integrity_check` lists
+  those that do not hold, files changed by something else.
 
 ### Foreign keys
 
@@ -2648,9 +2679,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   date`), and one whose column holds dates is not read by 0.11.0. `CURRENT_DATE`,
   `CURRENT_TIME` and `CURRENT_TIMESTAMP` are such values too, not text; SQLite's date
   functions give text as they did: `datetime('now')` is what `CURRENT_TIMESTAMP` is in SQLite.
-- **A `COMMIT` that fails** on a deferred foreign key or `UNIQUE` undoes the transaction and
-  ends it, as in the standard and PostgreSQL; SQLite's leaves it open. To see what is wrong
-  while it can be mended, run `SET CONSTRAINTS ALL IMMEDIATE` first.
+- **A `COMMIT` that fails** on a deferred foreign key, `UNIQUE` or assertion undoes the
+  transaction and ends it, as in the standard and PostgreSQL; SQLite's leaves it open. To
+  see what is wrong while it can be mended, run `SET CONSTRAINTS ALL IMMEDIATE` first.
 - **No SQL/XML**: `XML` is a type name like any other, so for numbers, as in SQLite: such a
   column refuses text (`cannot store TEXT value in xml column`). Keep XML in a `TEXT` column.
 - **Metadata** is the `flatql` database (`flatql.tables`, `flatql.columns`,

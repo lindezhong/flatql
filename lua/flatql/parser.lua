@@ -90,6 +90,9 @@
 --   { kind = "alter_domain", schema?, name, action, default?, default_sql?, constraint?,
 --     if_exists?, cascade?, new? }
 --   { kind = "drop_domain", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_assertion", schema?, name, expr, check (its text), deferred?,
+--     deferrable? }
+--   { kind = "drop_assertion", schema?, name, cascade }
 --   Materialized views (PostgreSQL's): an ALTER MATERIALIZED VIEW is an alter_table with
 --   matview = true (RENAME only):
 --   { kind = "create_matview", schema?, name, if_not_exists, columns?, using?, with,
@@ -2828,6 +2831,27 @@ function M.parse(sql, file)
     return true
   end
 
+  -- CREATE ASSERTION [db.]name CHECK (condition) [characteristics], DROP ASSERTION [db.]name
+  -- [CASCADE | RESTRICT] (the standard's F521, 9075-2 11.47, 11.48), after ASSERTION.
+  local function parse_assertion(w)
+    local s = { kind = w .. "_assertion" }
+    s.schema, s.name = qualified()
+    if w == "drop" then
+      if accept_kw("CASCADE") then
+        s.cascade = true
+      else
+        accept_kw("RESTRICT")
+      end
+      return s
+    end
+    local tmp = { checks = {} }
+    check_constraint(tmp)
+    s.expr, s.check = tmp.checks[1].expr, tmp.checks[1].sql
+    s.deferred, s.deferrable = defer_clause()
+    enforcement(s, "ASSERTION")
+    return s
+  end
+
   -- A PRIMARY KEY's or UNIQUE's deferral (u.deferrable): "deferred" (INITIALLY DEFERRED:
   -- checked at COMMIT), "immediate" (checked at the statement's end), nil (NOT DEFERRABLE,
   -- the default: checked at each row). PostgreSQL's, not SQLite's (which has none).
@@ -5179,6 +5203,8 @@ function M.parse(sql, file)
         return parse_create_matview(start)
       elseif not temp and accept_word("DOMAIN") then
         return parse_domain("create")
+      elseif not temp and accept_word("ASSERTION") then
+        return parse_assertion("create")
       elseif temp then
         return nil
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
@@ -5319,6 +5345,8 @@ function M.parse(sql, file)
         return s
       elseif accept_word("DOMAIN") then
         return parse_domain("drop")
+      elseif accept_word("ASSERTION") then
+        return parse_assertion("drop")
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
         -- DROP FOREIGN TABLE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT] (gram.y DropStmt)
         i = i + 2
@@ -6816,6 +6844,17 @@ MED_DUMP.drop_domain = function(s)
     .. " "
     .. table.concat(names, " ")
     .. (s.cascade and " cascade" or "")
+end
+MED_DUMP.create_assertion = function(s)
+  return ("(create-assertion %s %s [%s]%s"):format(
+    q(s.schema, s.name),
+    dump_expr(s.expr),
+    s.check,
+    s.deferred and " deferred" or s.deferrable and " deferrable" or ""
+  )
+end
+MED_DUMP.drop_assertion = function(s)
+  return "(drop-assertion " .. q(s.schema, s.name) .. (s.cascade and " cascade" or "")
 end
 for _, k in ipairs({ "drop_fdw", "drop_server" }) do
   MED_DUMP[k] = function(s)

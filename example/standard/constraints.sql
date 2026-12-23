@@ -39,3 +39,15 @@ INSERT INTO lines VALUES (1, 50);
 -- error: CHECK constraint failed: stock
 UPDATE products SET retired = TRUE;
 -- error: CHECK constraint failed: product IN (SELECT id FROM products WHERE NOT retired)
+
+-- An assertion is a condition of the whole database; deferred, of the transaction.
+CREATE ASSERTION sold CHECK (
+  NOT EXISTS (SELECT 1 FROM products p WHERE id NOT IN (SELECT product FROM lines) AND NOT retired)
+) INITIALLY DEFERRED;
+INSERT INTO products VALUES (3, FALSE);
+-- error: assertion "sold" violated
+BEGIN;
+INSERT INTO products VALUES (3, FALSE);
+INSERT INTO lines VALUES (3, 5);
+COMMIT;
+DROP ASSERTION sold;
