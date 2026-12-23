@@ -1,0 +1,826 @@
+# Updatable views of joins and of UNION ALL (the standard's T111): written by hand, SQLite and
+# PostgreSQL need INSTEAD OF triggers.
+onlyif flatql
+statement ok
+create table a (id integer primary key, x integer)
+
+onlyif flatql
+statement ok
+create table b (id integer primary key, a_id integer not null references a (id), y integer)
+
+onlyif flatql
+statement ok
+insert into a values (1, 10), (2, 20)
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, 100), (2, 1, 200), (3, 2, 300)
+
+onlyif flatql
+statement ok
+create view v as select b.id, b.y, a.id as a_id, a.x, b.a_id as r, b.y * 2 as z from b join a on b.a_id = a.id
+
+onlyif flatql
+statement ok
+update v set y = y + x where x = 10
+
+onlyif flatql
+query
+select * from b
+----
+1,1,110
+2,1,210
+3,2,300
+
+onlyif flatql
+query
+select changes()
+----
+2
+
+onlyif flatql
+statement error
+update v set x = 0
+----
+cannot update column "x" of view "v": a row of table "a" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+statement error
+update v set z = 0
+----
+cannot update column "z" of view "v"
+
+onlyif flatql
+statement error
+update v set nosuch = 0
+----
+no such column: nosuch
+
+onlyif flatql
+statement error
+insert into v (id, y) values (5, 5)
+----
+cannot insert into view "v": a row of it is not one new row of each of its tables
+
+onlyif flatql
+statement ok
+delete from v where id = 2
+
+onlyif flatql
+query
+select * from b
+----
+1,1,110
+3,2,300
+
+onlyif flatql
+query
+select * from a
+----
+1,10
+2,20
+
+onlyif flatql
+statement ok
+update v set r = 2 where id = 1 returning id, x, y
+
+onlyif flatql
+statement ok
+update v set y = default where id = 1 returning *
+
+onlyif flatql
+statement error
+update v as w set y = q.n from (values (1, 7), (3, 8)) as q (i, n) where w.id = q.i returning w.id
+----
+no such column: w.id
+
+onlyif flatql
+statement ok
+update v as w set y = q.n from (values (1, 7), (3, 8)) as q (i, n) where w.id = q.i returning id, y
+
+onlyif flatql
+statement ok
+delete from v returning id, x
+
+onlyif flatql
+statement ok
+create table c (id integer primary key, x integer)
+
+onlyif flatql
+statement ok
+insert into c values (3, 30)
+
+onlyif flatql
+statement ok
+create view w as select id, x from a union all select id, x from c
+
+onlyif flatql
+statement ok
+update w set x = x + 1 where id > 1
+
+onlyif flatql
+query
+select * from w
+----
+1,10
+2,21
+3,31
+
+onlyif flatql
+statement ok
+update w set x = (select sum(x) from w)
+
+onlyif flatql
+query
+select * from w
+----
+1,62
+2,62
+3,62
+
+onlyif flatql
+statement error
+insert into w values (1, 1)
+----
+cannot insert into view "w": its query is a UNION ALL
+
+onlyif flatql
+statement ok
+delete from w where id = 1 returning *
+
+onlyif flatql
+query
+select * from a
+----
+2,62
+
+onlyif flatql
+statement ok
+create table p (id integer primary key, x int)
+
+onlyif flatql
+statement ok
+create table q (id integer primary key references p on update cascade, y int)
+
+onlyif flatql
+statement ok
+create view pq as select * from p join q using (id)
+
+onlyif flatql
+statement ok
+insert into pq values (1, 2, 3), (2, 4, 6), (3, default, 9) returning *
+
+onlyif flatql
+query
+select * from p
+----
+1,2
+2,4
+3,NULL
+
+onlyif flatql
+query
+select * from q
+----
+1,3
+2,6
+3,9
+
+onlyif flatql
+statement error
+update pq set id = id + 1
+----
+UNIQUE constraint failed: p.id
+
+onlyif flatql
+query
+select * from pq
+----
+1,2,3
+2,4,6
+3,NULL,9
+
+onlyif flatql
+statement ok
+update pq set x = y, y = x where id = 2 returning id, x, y
+
+onlyif flatql
+statement ok
+delete from pq where id = 2
+
+onlyif flatql
+query
+select * from p
+----
+1,2
+3,NULL
+
+onlyif flatql
+query
+select * from q
+----
+1,3
+3,9
+
+onlyif flatql
+statement ok
+insert into pq select id + 10, x, y from pq
+
+onlyif flatql
+query
+select * from pq
+----
+1,2,3
+3,NULL,9
+11,2,3
+13,NULL,9
+
+onlyif flatql
+statement ok
+create view l as select b.id, b.y, a.x from b left join a on a.id = b.a_id
+
+onlyif flatql
+statement ok
+insert into b values (9, 2, 1)
+
+onlyif flatql
+statement ok
+update l set y = 77 where x is not null
+
+onlyif flatql
+query
+select * from l
+----
+9,77,62
+
+onlyif flatql
+statement error
+update l set x = 1
+----
+cannot update column "x" of view "l": a row of table "a" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+statement ok
+create view chk as select b.id, b.y, a.x, b.a_id from b join a on a.id = b.a_id where y < 100 with check option
+
+onlyif flatql
+statement ok
+update chk set y = 99
+
+onlyif flatql
+statement error
+update chk set y = 100
+----
+new row violates check option for view "chk"
+
+onlyif flatql
+statement error
+update chk set a_id = 55
+----
+new row violates check option for view "chk"
+
+onlyif flatql
+statement ok
+create view up as select id, y from chk where id > 5
+
+onlyif flatql
+statement error
+update up set y = 101
+----
+new row violates check option for view "chk"
+
+onlyif flatql
+statement ok
+update up set id = 1
+
+onlyif flatql
+query
+select * from up
+----
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop view w
+
+onlyif flatql
+statement ok
+drop view pq
+
+onlyif flatql
+statement ok
+drop view l
+
+onlyif flatql
+statement ok
+drop view up
+
+onlyif flatql
+statement ok
+drop view chk
+
+onlyif flatql
+statement ok
+drop table b
+
+onlyif flatql
+statement ok
+drop table a
+
+onlyif flatql
+statement ok
+drop table c
+
+onlyif flatql
+statement ok
+drop table q
+
+onlyif flatql
+statement ok
+drop table p
+
+# Triggers, foreign keys, DEFAULT; the rows are found before any is written
+onlyif flatql
+statement ok
+create table p (id integer primary key, x int default 7)
+
+onlyif flatql
+statement ok
+create table q (id integer primary key references p on update cascade on delete restrict, y int, z int default 3)
+
+onlyif flatql
+statement ok
+create table log (t text, a int, b int)
+
+onlyif flatql
+statement ok
+create trigger tp after update on p for each row begin insert into log values ('p', old.id, new.x); end
+
+onlyif flatql
+statement ok
+create trigger tq after delete on q for each row begin insert into log values ('q', old.id, (select count(*) from p)); end
+
+onlyif flatql
+statement ok
+create view pq as select p.id, q.id as qid, p.x, q.y, q.z from p join q on p.id = q.id
+
+onlyif flatql
+statement ok
+insert into pq values (1, 1, 10, 100, 5), (2, 2, 20, 200, default)
+
+onlyif flatql
+statement ok
+insert into pq default values
+
+onlyif flatql
+statement error
+insert into pq (id, qid, y) values (3, 3, 300)
+----
+UNIQUE constraint failed: p.id
+
+onlyif flatql
+statement error
+insert into pq (id, qid, y) values (4, 5, 300)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+query
+select * from p
+----
+1,10
+2,20
+3,7
+
+onlyif flatql
+query
+select * from pq
+----
+1,1,10,100,5
+2,2,20,200,3
+3,3,7,NULL,3
+
+onlyif flatql
+statement ok
+update pq set x = default, z = default where id = 1
+
+onlyif flatql
+query
+select * from pq
+----
+1,1,7,100,3
+2,2,20,200,3
+3,3,7,NULL,3
+
+onlyif flatql
+query
+select * from log
+----
+'p',1,7
+
+onlyif flatql
+statement ok
+update pq set id = 9, qid = 9 where id = 3 returning *
+
+onlyif flatql
+query
+select * from q
+----
+1,100,3
+2,200,3
+9,NULL,3
+
+onlyif flatql
+statement ok
+delete from pq where y > 100
+
+onlyif flatql
+query
+select * from log
+----
+'p',1,7
+'p',3,7
+'q',2,3
+
+onlyif flatql
+query
+select * from p
+----
+1,7
+9,7
+
+onlyif flatql
+statement ok
+create view r as select a.id, a.x, b.x as bx from p a join p b on a.id = b.id
+
+onlyif flatql
+statement error
+update r set x = 1, bx = 2
+----
+cannot update column "bx" of view "r": a row of table "p" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+query
+select * from r
+----
+1,7,7
+9,7,7
+
+onlyif flatql
+statement ok
+create view n as select v.id, v.y, p.x from pq v, p where v.id = p.id
+
+onlyif flatql
+statement ok
+update n set y = 55
+
+onlyif flatql
+statement error
+update n set x = 66
+----
+cannot update column "x" of view "n": a row of table "p" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+query
+select * from n
+----
+1,55,7
+9,55,7
+
+onlyif flatql
+statement ok
+create view u3 as select id, y from pq union all select a, b from log
+
+onlyif flatql
+statement ok
+update u3 set y = y + 1
+
+onlyif flatql
+statement ok
+create table k (a int, b int, v int, unique (a, b))
+
+onlyif flatql
+statement ok
+create table k2 (a int not null, b int not null, v int, unique (a, b))
+
+onlyif flatql
+statement ok
+create view kk as select k2.a, k2.b, k2.v, k.v as kv from k2, k where k2.a = k.a and k2.b = k.b
+
+onlyif flatql
+statement ok
+insert into k values (1, 1, 1), (1, null, 2)
+
+onlyif flatql
+statement ok
+insert into k2 values (1, 1, 1)
+
+onlyif flatql
+statement error
+update kk set v = 5
+----
+cannot modify kk because it is a view
+
+onlyif flatql
+statement ok
+create table k3 (a int primary key, v int)
+
+onlyif flatql
+statement ok
+insert into k3 values (1, 1)
+
+onlyif flatql
+statement ok
+create view k23 as select k2.a, k2.b, k2.v, k3.v as v3 from k2 join k3 using (a) where b = 1
+
+onlyif flatql
+statement error
+update k23 set v = 8, v3 = 9
+----
+cannot update column "v3" of view "k23": a row of table "k3" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+statement ok
+update k23 set a = 2 returning *
+
+onlyif flatql
+query
+select * from k3
+----
+1,1
+
+onlyif flatql
+statement error
+insert into k23 values (5, 1, 6, 7) returning *
+----
+cannot insert into view "k23": a row of it is not one new row of each of its tables
+
+onlyif flatql
+statement ok
+create view kj as select k2.a, k2.b, k2.v, k3.a as a3, k3.v as v3 from k2 join k3 using (a) where b = 1
+
+onlyif flatql
+statement ok
+update kj set v = 8, v3 = 9
+
+onlyif flatql
+statement ok
+update kj set a = 2, a3 = 2 returning *
+
+onlyif flatql
+statement ok
+insert into kj values (5, 1, 6, 5, 7) returning *
+
+onlyif flatql
+statement ok
+create view ku as select * from k2 join k3 using (a)
+
+onlyif flatql
+statement error
+insert into ku values (6, 1, 6, 7) returning *
+----
+cannot insert into view "ku": a row of it is not one new row of each of its tables
+
+onlyif flatql
+statement ok
+update ku set a = a + 10
+
+onlyif flatql
+query
+select * from ku
+----
+
+onlyif flatql
+query
+with t as (select 6 as z) delete from ku where a - 10 = (select z from t)
+----
+
+onlyif flatql
+query
+select * from k2
+----
+2,1,1
+15,1,6
+
+onlyif flatql
+statement ok
+create view ov as select a, v from k3 limit 5
+
+onlyif flatql
+statement ok
+create view o1 as select * from k3 union select 1, 1
+
+onlyif flatql
+statement error
+delete from o1
+----
+cannot modify o1 because it is a view
+
+onlyif flatql
+statement ok
+create view fj as select k2.a, k2.b, k3.v from k2 full join k3 on k2.a = k3.a
+
+onlyif flatql
+statement error
+delete from fj
+----
+cannot modify fj because it is a view
+
+onlyif flatql
+statement ok
+create view rj as select k2.a, k2.b, k3.v, k3.a as a3 from k3 right join k2 on k2.a = k3.a
+
+onlyif flatql
+statement ok
+insert into k2 values (70, 1, 1)
+
+onlyif flatql
+statement ok
+update rj set b = 33 where a = 70
+
+onlyif flatql
+statement error
+update rj set v = 33 where a = 70
+----
+cannot update column "v" of view "rj": a row of table "k3" may be in several rows of the view, or its key not in it
+
+onlyif flatql
+query
+select * from rj
+----
+2,1,NULL,NULL
+15,1,NULL,NULL
+70,33,NULL,NULL
+
+onlyif flatql
+statement ok
+create view cu as select a, v from k3 where v < 100 union all select a, v from k2 where v < 100 with check option
+
+onlyif flatql
+statement ok
+update cu set v = v + 1
+
+onlyif flatql
+statement error
+update cu set v = 100
+----
+new row violates check option for view "cu"
+
+onlyif flatql
+statement ok
+create view j3 as select k3.a, k3.v, k2.v as w from k3, k2 where k2.a = k3.a and k2.b = 1
+
+onlyif flatql
+statement ok
+delete from j3 where w = 6 returning *
+
+# What a view of a join cannot do, or a union
+onlyif flatql
+statement error
+insert into j3 (a) values (1) on conflict do nothing
+----
+cannot UPSERT a view
+
+onlyif flatql
+statement ok
+create view lt as select a, v from k3 union all select a, v from k2
+
+onlyif flatql
+statement error
+update lt set v = 1 limit 1
+----
+LIMIT on UPDATE of the UNION ALL view lt
+
+onlyif flatql
+statement ok
+create view tw as select a, v from k3 union all select a, v from k3
+
+onlyif flatql
+statement error
+delete from tw
+----
+cannot modify tw because it is a view
+
+onlyif flatql
+statement ok
+create view mix as select a, v from k3 union all select a, 1 from k2
+
+onlyif flatql
+statement error
+delete from mix
+----
+cannot modify mix because it is a view
+
+onlyif flatql
+statement ok
+create view wi as with q as (select * from k3) select * from q union all select a, v from k2
+
+onlyif flatql
+statement error
+delete from wi
+----
+cannot modify wi because it is a view
+
+onlyif flatql
+statement ok
+create view dt as select k3.a, s.b from k3 join (select a, b from k2) as s on s.a = k3.a
+
+onlyif flatql
+statement error
+delete from dt
+----
+cannot modify dt because it is a view
+
+onlyif flatql
+query
+select table_name, is_updatable, is_insertable_into from information_schema.views where table_name in ('pq', 'u3', 'kj', 'kk', 'j3', 'lt', 'tw', 'mix') order by table_name
+----
+'j3','YES','NO'
+'kj','YES','YES'
+'kk','NO','NO'
+'lt','YES','NO'
+'mix','NO','NO'
+'pq','YES','YES'
+'tw','NO','NO'
+'u3','YES','NO'
+
+onlyif flatql
+query
+select column_name, is_updatable from information_schema.columns where table_name = 'n' order by ordinal_position
+----
+'id','YES'
+'y','YES'
+'x','NO'
+
+# A view of a join over a view with an INSTEAD OF trigger, and a trigger on the join view itself
+onlyif flatql
+statement ok
+create trigger io instead of update on j3 for each row begin insert into log values ('io', old.a, new.w); end
+
+onlyif flatql
+statement ok
+update j3 set w = 4
+
+onlyif flatql
+statement ok
+create view oj as select j3.a, j3.w from j3
+
+onlyif flatql
+statement ok
+update oj set w = 5
+
+# Changed at once with its own subqueries
+onlyif flatql
+statement ok
+create table s1 (id integer primary key, x integer)
+
+onlyif flatql
+statement ok
+create table s2 (id integer primary key references s1, y integer)
+
+onlyif flatql
+statement ok
+create view sv as select s1.id, s2.id as id2, x, y from s1 join s2 on s2.id = s1.id
+
+onlyif flatql
+statement ok
+insert into sv select i, i, i * 10, i * 100 from (values (1), (2), (3)) as t (i)
+
+onlyif flatql
+statement ok
+update sv set x = (select sum(y) from s2), y = (select sum(x) from s1) where id < 3
+
+onlyif flatql
+query
+select * from sv
+----
+1,1,600,60
+2,2,600,60
+3,3,30,300
+
+onlyif flatql
+query
+select changes()
+----
+2
+
+onlyif flatql
+statement ok
+update or ignore sv set id = 2, id2 = 2 where id = 1
+
+onlyif flatql
+statement ok
+delete from sv where y = (select max(y) from sv) or x > 100
+
+onlyif flatql
+query
+select * from s1
+----
+
+onlyif flatql
+query
+select * from s2
+----

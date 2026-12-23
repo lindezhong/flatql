@@ -2,7 +2,7 @@
 -- views, E153): INSERT, UPDATE and DELETE of a view without an INSTEAD OF trigger for the
 -- event are the same statement on the one table (or view) it reads, its column references
 -- made the view's column expressions, its WHERE added. executor.lua runs the statement
--- this gives.
+-- this gives. Views of a join or a UNION ALL (T111) are viewjoin.lua's.
 local E = require("flatql.error")
 local planner = require("flatql.planner")
 
@@ -95,8 +95,6 @@ local NOT_SINGLE = "Views that do not select from a single table or view are not
 local function not_updatable(session, sel)
   if sel.ctes then
     return "Views containing WITH are not automatically updatable."
-  elseif sel.compound then
-    return "Views containing UNION, INTERSECT, or EXCEPT are not automatically updatable."
   elseif sel.values then
     return NOT_SINGLE
   elseif sel.distinct then
@@ -107,11 +105,11 @@ local function not_updatable(session, sel)
     return "Views containing HAVING are not automatically updatable."
   elseif sel.limit or sel.offset or sel.fetch then
     return "Views containing LIMIT or OFFSET are not automatically updatable."
-  elseif not sel.from or #sel.from ~= 1 then
+  elseif not sel.from or #sel.from == 0 then
     return NOT_SINGLE
   end
   local item = sel.from[1]
-  if item.select or item.inner or item.args or not item.name then
+  if #sel.from == 1 and (item.select or item.inner or item.args or not item.name) then
     return NOT_SINGLE
   end
   local realm = session.realm
@@ -129,16 +127,22 @@ end
 ---term), base (the table's or view's definition), schema (its database's name), cols
 ---({ expr, base = the base column's name when it is one }, the view's columns in order),
 ---names (the view's column names), refs (the view query's references to the base), check
----(its WITH CHECK OPTION: "cascaded", "local") }.
+---(its WITH CHECK OPTION: "cascaded", "local") }; a join's or a UNION ALL's is viewjoin.lua's
+---(info.items, info.branches).
 ---@param session table
 ---@param schema string the view's database
 ---@param vdef table the view's definition
 ---@return table? info, string? why
 function M.analyze(session, schema, vdef)
   local sel, _, check = planner.view_query(vdef, schema)
-  local why = not_updatable(session, sel)
+  if sel.compound and not (sel.ctes or sel.limit or sel.offset or sel.fetch) then
+    return require("flatql.viewjoin").union(session, schema, vdef, sel, check)
+  end
+  local why = sel.compound and NOT_SINGLE or not_updatable(session, sel)
   if why then
     return nil, why
+  elseif #sel.from > 1 then
+    return require("flatql.viewjoin").analyze(session, schema, vdef, sel, check)
   end
   local item = sel.from[1]
   local dbs = session.dbs
@@ -185,6 +189,10 @@ function M.analyze(session, schema, vdef)
     end
   end
   local cdef = planner.view_def(session, schema, vdef)
+  local by_name = {}
+  for i, bc in ipairs(bcols) do
+    by_name[lower(bc.name)] = i
+  end
   local names = {}
   for i, col in ipairs(cdef.columns) do
     names[i] = col.name
@@ -199,6 +207,7 @@ function M.analyze(session, schema, vdef)
     by_name = cdef.by_name,
     refs = refs,
     bcols = bcols,
+    base_by_name = by_name,
     alias = A,
     check = check,
   }
@@ -239,10 +248,11 @@ end
 ---@param param function
 ---@param schema string
 ---@param vdef table
+---@param info table? analyze's, when it is known
 ---@return table
-function M.rewrite(session, s, param, schema, vdef)
+function M.rewrite(session, s, param, schema, vdef, info)
   local k = s.kind
-  local info = M.analyze(session, schema, vdef)
+  info = info or M.analyze(session, schema, vdef)
   if not info then
     -- SQLite's text (PostgreSQL adds why as its detail).
     E.raise("ERROR", "cannot modify %s because it is a view", vdef.name)

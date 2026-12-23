@@ -642,12 +642,7 @@ local M = {
   { "T076", "DECFLOAT data type", "no", "no DECFLOAT (the name is taken: binary floating point)" },
   { "T081", "Optional string types maximum length", "yes" },
   { "T101", "Enhanced nullability determination", "yes" },
-  {
-    "T111",
-    "Updatable joins, unions, and columns",
-    "no",
-    "one-table views are updatable (E153); joins and unions are not",
-  },
+  { "T111", "Updatable joins, unions, and columns", "yes" },
   { "T121", "WITH (excluding RECURSIVE) in query expression", "yes" },
   { "T122", "WITH (excluding RECURSIVE) in subquery", "yes" },
   { "T131", "Recursive query", "yes" },

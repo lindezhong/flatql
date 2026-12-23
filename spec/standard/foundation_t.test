@@ -865,15 +865,13 @@ skipif postgresql
 statement ok
 create view v as select b.id, b.y, a.id as a_id, a.x from b join a on b.a_id = a.id
 
-# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 update v set y = y + 1 where x = 10
 
-# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, y from b order by id
 ----
@@ -901,28 +899,135 @@ skipif postgresql
 statement ok
 create view w as select id, x from a union all select id, x from c
 
-# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 update w set x = x + 1 where id > 1
 
-# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, x from a order by id
 ----
 1,10
 2,21
 
-# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none; no updatable joins or unions
+# by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, x from c
 ----
 3,31
+
+# by hand: 9075-2 15.8 GR 3 c: DELETE goes to the tables the view is one-to-one with
+skipif postgresql
+statement ok
+delete from v where id = 1
+
+skipif postgresql
+query
+select (select count(*) from a), (select count(*) from b)
+----
+2,1
+
+# by hand: 9075-2 7.12 SR 28, 15.11: INSERT when every table is
+skipif postgresql
+statement ok
+create table p (pid integer primary key, x integer)
+
+skipif postgresql
+statement ok
+create table q (qid integer primary key references p (pid), y integer)
+
+skipif postgresql
+statement ok
+create view pq as select pid, x, qid, y from p join q on qid = pid
+
+skipif postgresql
+statement ok
+insert into pq values (1, 10, 1, 100), (2, 20, 2, 200)
+
+skipif postgresql
+query
+select p.x, q.y from p, q where pid = qid order by pid
+----
+10,100
+20,200
+
+skipif postgresql
+statement ok
+update pq set x = y, y = x where pid = 2
+
+skipif postgresql
+query
+select x, y from pq order by pid
+----
+10,100
+200,20
+
+# by hand: 9075-2 7.13 SR 12: a union is not insertable-into
+skipif postgresql
+statement error
+insert into w values (9, 9)
+----
+55000
+
+# by hand: 9075-2 15.15 GR 3 b: WITH CHECK OPTION of a join
+skipif postgresql
+statement ok
+create view vc as select b.id, b.y, b.a_id, a.x from b join a on b.a_id = a.id where b.y < 1000 with check option
+
+skipif postgresql
+statement error
+update vc set y = 1000
+----
+44000
+
+skipif postgresql
+statement ok
+update vc set y = 999, a_id = 2
+
+# by hand: 9075-11 5.80: VIEWS.IS_UPDATABLE
+skipif postgresql
+query
+select table_name, is_updatable, is_insertable_into from information_schema.views where table_name in ('v', 'w', 'pq') order by table_name
+----
+'pq','YES','YES'
+'v','YES','NO'
+'w','YES','NO'
+
+# by hand: 9075-2 14.3 SR 5: a cursor of a join, FOR UPDATE of the one table
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+declare k cursor for select b.id, b.y, a.x from b join a on b.a_id = a.id for update of y
+
+skipif postgresql
+statement ok
+open k
+
+skipif postgresql
+query
+fetch next from k
+----
+2,999,21
+
+skipif postgresql
+statement ok
+update b set y = 5 where current of k
+
+skipif postgresql
+statement ok
+commit
+
+skipif postgresql
+query
+select id, y from b
+----
+2,5
 
 feature T121
 query

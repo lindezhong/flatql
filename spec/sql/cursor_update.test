@@ -359,3 +359,165 @@ rollback
 onlyif flatql
 statement ok
 drop table ut
+
+# FOR UPDATE of a join one-to-one with one table alone (T111; 9075-2 14.3 SR 5)
+onlyif flatql
+statement ok
+create table a (id integer primary key, x integer)
+
+onlyif flatql
+statement ok
+create table b (id integer primary key, a_id integer not null references a (id), y integer)
+
+onlyif flatql
+statement ok
+insert into a values (1, 10), (2, 20)
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, 100), (2, 1, 200), (3, 2, 300)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c scroll cursor for select b.id, b.y, a.x from b join a on a.id = b.a_id order by b.id for update of y
+
+onlyif flatql
+query
+fetch next from c
+----
+1,100,10
+
+onlyif flatql
+statement error
+update b set y = y + x where current of c
+----
+no such column: x
+
+onlyif flatql
+statement ok
+update b set y = y + 5 where current of c
+
+onlyif flatql
+statement error
+update b set a_id = 2 where current of c
+----
+cursor "c" is not FOR UPDATE OF column "a_id"
+
+onlyif flatql
+statement error
+update a set x = 1 where current of c
+----
+cursor "c" is not FOR UPDATE OF column "x"
+
+onlyif flatql
+query
+fetch relative 0 from c
+----
+1,105,10
+
+onlyif flatql
+query
+fetch next from c
+----
+2,200,10
+
+onlyif flatql
+statement ok
+delete from b where current of c
+
+onlyif flatql
+query
+fetch next from c
+----
+3,300,20
+
+onlyif flatql
+query
+fetch absolute 1 from c
+----
+1,105,10
+
+onlyif flatql
+query
+select * from b
+----
+1,1,105
+3,2,300
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select b.id, a.x from b join a on a.id = b.a_id
+
+onlyif flatql
+query
+fetch c
+----
+1,10
+
+onlyif flatql
+statement error
+delete from b where current of c
+----
+cursor "c" is not a simply updatable scan of table "b"
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+declare c cursor for select b.y, a.x from b join a on a.id = b.a_id for update
+----
+FOR UPDATE needs a join one-to-one with one table alone, and its key
+
+onlyif flatql
+statement error
+declare c cursor for select b.id, a.id from b join a on a.id = b.id for update
+----
+FOR UPDATE needs a join one-to-one with one table alone, and its key
+
+onlyif flatql
+statement error
+declare c cursor for select b.id from b join a on true for update
+----
+FOR UPDATE needs a join one-to-one with one table alone, and its key
+
+onlyif flatql
+statement error
+declare c cursor for select b.id from b union all select id from a for update
+----
+FOR UPDATE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement error
+declare c sensitive cursor for select b.id from b join a on a.id = b.a_id
+----
+SENSITIVE needs a query of one table without grouping, DISTINCT, window functions or set operators
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+drop table b
+
+onlyif flatql
+statement ok
+drop table a

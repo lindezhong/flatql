@@ -163,6 +163,7 @@ local RULES = {
     { "^unknown database", "3D000" },
     { "^database .- already exists$", "42P04" },
     { "^cannot modify .- because it is a view$", "55000" },
+    { "^cannot insert into view ", "55000" },
     { " may not be modified$", "55000" },
     { "^cross%-database references ", "0A000" },
     { "^invalid catalog name", "3D000" },

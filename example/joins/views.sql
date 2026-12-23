@@ -14,7 +14,7 @@ SELECT name, type FROM flatql.tables WHERE type = 'view';
 -- name     | type
 -- spending | view
 
--- A view that joins or groups is read-only.
+-- A view that groups is read-only.
 INSERT INTO spending VALUES ('Linus', 0);
 -- error: cannot modify spending because it is a view
 

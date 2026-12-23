@@ -472,6 +472,15 @@ local function writes(cx, schema, def)
   local ok, info = pcall(require("flatql.viewwrite").analyze, cx.session, schema, def)
   if not ok or not info then
     return w
+  elseif not info.item then
+    -- A join's or a UNION ALL's (viewjoin.lua, T111).
+    for i, name in ipairs(info.names) do
+      if require("flatql.viewjoin").writable(info, i) then
+        w.columns[lower(name)], w.update = true, true
+      end
+    end
+    w.insert, w.delete = info.all or false, true
+    return w
   end
   local base = writes(cx, info.schema, info.base)
   local any = false

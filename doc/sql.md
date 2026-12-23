@@ -473,10 +473,11 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
   and has no file. It is written through its `INSTEAD OF` trigger for the event
   ([Triggers](#triggers)), else, when it is automatically updatable, as its table.
 - **Automatically updatable** (the standard's, PostgreSQL's rules): a view of one table
-  or view (an updatable one), without `WITH`, `DISTINCT`, `GROUP BY`, `HAVING`, `LIMIT`,
-  `OFFSET` or `FETCH`, `UNION` / `INTERSECT` / `EXCEPT`, an aggregate or a window
-  function. Its `WHERE` may have subqueries. `INSERT`, `UPDATE` and `DELETE` of it are the
-  same statement on its table:
+  or view (an updatable one), or of a [join or a `UNION ALL`](#updatable-joins-and-unions),
+  without `WITH`, `DISTINCT`, `GROUP BY`, `HAVING`, `LIMIT`, `OFFSET` or `FETCH`, `UNION`,
+  `INTERSECT` or `EXCEPT`, an aggregate or a window function. Its `WHERE` may have
+  subqueries. `INSERT`, `UPDATE` and `DELETE` of a view of one table are the same statement on
+  its table:
   - `UPDATE` and `DELETE` write the rows the view shows: its `WHERE` is added to the
     statement's. An `INSERT` may write a row it will not show.
   - A view column that is a column of the table is written as that column; another
@@ -514,6 +515,46 @@ SELECT * FROM big_orders JOIN customers ON customers.id = big_orders.id;
 - Unqualified names in a view are tables of the view's own database, whatever `USE` made
   current; a view may not name tables of another one (`view v cannot reference objects
   in database sales`) unless it is `TEMP`, or the `flatql` database.
+
+### Updatable joins and unions
+
+```sql
+CREATE VIEW sales AS SELECT o.id, o.amount, c.name
+  FROM orders o JOIN customers c ON c.id = o.customer_id;
+UPDATE sales SET amount = amount + 5 WHERE name = 'Ana';   -- orders
+DELETE FROM sales WHERE id = 11;                           -- orders
+UPDATE sales SET name = 'Anna';
+-- cannot update column "name" of view "sales": a row of table "customers" may be in several
+-- rows of the view, or its key not in it
+```
+
+The standard's T111 (9075-2 7.12, 7.13); PostgreSQL and SQLite need `INSTEAD OF` triggers.
+
+- **A join** is written through to the tables it is *one-to-one* with. That is a table whose
+  key (the columns of a `PRIMARY KEY`, or of a `UNIQUE`, all `NOT NULL`) the view shows as
+  columns, and each row of which is in one row of the view at most: the equalities of
+  `WHERE`, `ON` and `USING` lead from its row to a key of every other table. In `sales` an
+  order has one customer, and `orders` is one; a customer has many orders. A table whose rows an
+  outer join may leave out is none.
+  - `UPDATE` sets the columns of those tables, of several at once too; a `USING` column is
+    that of both. `DELETE` deletes the row of each of them, not of the other tables.
+  - `INSERT` needs the join to be one-to-one with every table: a row goes into each, columns
+    not given take their `DEFAULT` (`cannot insert into view "sales": a row of it is not one new
+    row of each of its tables`). The join's equality fills nothing in: show both columns, or
+    join by `USING`.
+  - `RETURNING` and `NEW TABLE` give the rows as the view has them after the statement: one
+    that left the view is not among them.
+- **UNION ALL** of queries that are updatable, of different tables, and with the same columns
+  updatable: `UPDATE` and `DELETE` write the table each row comes from. `INSERT` is refused
+  (`its query is a UNION ALL`), and `LIMIT` with the write not supported.
+- The rows and the new values are found before anything is written: a subquery of the statement
+  sees every table as it was. Triggers on the tables fire; an `INSTEAD OF` trigger of the view
+  goes first.
+- **WITH CHECK OPTION**: a row written must still be one of the view's: its `WHERE` true, and
+  joined as before.
+- `changes()` counts the view's rows. `FULL JOIN`, `PARTITION BY`, and joins of a subquery or a
+  parenthesized join to be written stay read-only (`cannot modify v because it is a view`).
+- A cursor [`FOR UPDATE`](#cursors) may be of such a join.
 
 ### Materialized views
 
@@ -2666,7 +2707,9 @@ COMMIT;
   savepoint ends those declared after it.
 - **WHERE CURRENT OF** in `UPDATE` and `DELETE` names the table row the cursor is on. The
   cursor reads that table alone: no join, grouping, aggregate, `DISTINCT`, window function
-  or set operator (`cursor "c" is not a simply updatable scan of table "t"`). A row the
+  or set operator (`cursor "c" is not a simply updatable scan of table "t"`). `FOR UPDATE` may be
+  of a join that is [one-to-one](#updatable-joins-and-unions) with one table alone (the
+  standard's T111): it is that table's. A row the
   cursor's transaction updated is still the cursor's; one deleted since is not there,
   and the statement changes nothing. Off a row: `cursor "c" is not positioned on a row`.
 - Unlike PostgreSQL's, a cursor over `ORDER BY` without `FOR UPDATE` writes its row too, and
@@ -3109,7 +3152,8 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **Isolation levels** and `SET TRANSACTION` are PostgreSQL's; SQLite has only its own
   (`serializable`, with `BEGIN IMMEDIATE` and `EXCLUSIVE`).
 - **Views** are written as their table when automatically updatable (the standard's,
-  PostgreSQL's: [Views](#views)); SQLite writes a view only through `INSTEAD OF` triggers.
+  PostgreSQL's: [Views](#views)), those of joins and `UNION ALL` too; SQLite writes a view
+  only through `INSTEAD OF` triggers.
 - **DROP TABLE and DROP VIEW** are `RESTRICT` (the standard's, PostgreSQL's): a view
   reading the object, or another table's foreign key naming the table, makes them fail
   unless `CASCADE` drops those too. SQLite drops the object alone, leaving views to fail,

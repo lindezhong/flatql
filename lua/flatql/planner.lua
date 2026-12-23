@@ -4495,6 +4495,8 @@ local function view_plan(session, schema, def, param)
   return plan, names
 end
 
+M.view_plan = view_plan
+
 ---A view's columns (names, affinities), as a query of it sees them.
 ---@param session table
 ---@param schema string

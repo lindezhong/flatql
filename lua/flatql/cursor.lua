@@ -30,6 +30,9 @@
 -- s.cursor): WHERE CURRENT OF compares the rows of the statement's table with that one. A
 -- row deleted since is in the table no longer, and the statement changes nothing.
 --
+-- One FOR UPDATE of a join (T111) that is one-to-one with one table alone (viewjoin.lua) is of
+-- that table's rows, found by the key its query shows.
+--
 -- A cursor ends with the transaction it was declared in (DECLARE outside one is refused),
 -- unless WITH HOLD: then a COMMIT keeps it (no more WHERE CURRENT OF), a ROLLBACK ends it.
 -- ROLLBACK TO a savepoint ends the cursors declared after it.
@@ -93,6 +96,15 @@ local function compute(session, c)
   dbs.current = c.current -- the database its names were written in
   local ok, plan, rows = pcall(function()
     local plan = require("flatql.planner").select(session, c.select, c.param)
+    if c.for_update and not c.sensitive and not plan.cursor then
+      local joined, refused = require("flatql.viewjoin").cursor(session, c.select, plan)
+      if joined then
+        plan.cursor = joined
+        return plan, joined.note(plan.run())
+      elseif refused then
+        E.raise("ERROR", "FOR UPDATE needs a join one-to-one with one table alone, and its key")
+      end
+    end
     if (c.for_update or c.sensitive) and not plan.cursor then
       E.raise(
         "ERROR",
@@ -424,7 +436,7 @@ end
 local function as_now(session, c, rows)
   for i, row in ipairs(c.changed and rows or {}) do
     if c.changed[row] then
-      rows[i] = c.base.values(base_row(session, c, row))
+      rows[i] = c.base.values(base_row(session, c, row), row)
     end
   end
 end

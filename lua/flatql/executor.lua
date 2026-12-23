@@ -1121,11 +1121,12 @@ function instead_of(session, s, param, schema, vdef)
   if not list then
     -- No INSTEAD OF trigger for it: the view's table written, when the view is
     -- automatically updatable (viewwrite.lua; PostgreSQL's rewriteHandler.c).
-    return M.write(
-      session,
-      require("flatql.viewwrite").rewrite(session, s, param, schema, vdef),
-      param
-    )
+    local viewwrite = require("flatql.viewwrite")
+    local info = viewwrite.analyze(session, schema, vdef)
+    if info and not info.item then
+      return M.stage_view(session, s, param, schema, vdef, info)()
+    end
+    return M.write(session, viewwrite.rewrite(session, s, param, schema, vdef, info), param)
   end
   if s.delta == "final" then
     E.raise("ERROR", "FINAL TABLE of the view %s, which INSTEAD OF triggers write", vdef.name)
@@ -1566,7 +1567,9 @@ local function update_statement(session, s, param)
   -- The rows to change found first (a REPLACE may delete some of them on the way).
   local olds, vals = {}, nil
   local cx
-  if s.from or s.limit or s.order_by then
+  if s.picked then
+    olds, vals = s.picked.rows, s.picked.vals -- (staged)
+  elseif s.from or s.limit or s.order_by then
     olds, vals = picked(session, s, def, st, schema, param)
     cx =
       planner.context(session, { def = def, schema = schema, alias = s.alias, store = st }, param)
@@ -1583,18 +1586,37 @@ local function update_statement(session, s, param)
       end
     end
   end
-  cx.clause = "set"
-  for i, a in ipairs(s.set) do
+  for i, a in ipairs(cx and s.set or {}) do
+    cx.clause = "set"
     sets[i].default = a.expr.kind == "column_default"
     if not s.from or sets[i].default then
       sets[i].x = set_value(session, def, sets[i].cid, a.expr, cx)
     end
   end
+  if s.staging then
+    local now, given = {}, vals or {}
+    for _, row in ipairs(olds) do
+      local v = { false }
+      if cx.next_row then
+        cx.next_row.memo = {}
+      end
+      for i, a in ipairs(sets) do
+        if a.x then
+          v[i + 1] = a.x.f(row)
+        else
+          v[i + 1] = given[row][i + 1]
+        end
+      end
+      now[row] = v
+    end
+    s.staging.rows, s.staging.vals = olds, now
+    return { changes = 0 }
+  end
   local ret, out = returning(session, s, def, schema, st, param)
   local w = writer(session, def, st, s.alg)
   w.sets, w.vals, w.updating = sets, vals, true
   w.gives_old = s.delta == "old"
-  w.set_row = cx.next_row
+  w.set_row = cx and cx.next_row or nil
   w.capture = s.capture
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.gen = def.has_generated and planner.generated(session, def) or nil
@@ -1604,7 +1626,7 @@ local function update_statement(session, s, param)
   end
   w.fk = fkey.plan(session, schema, def, "update", cids)
   local trigs = trigger.of(session, schema, def)
-  w.moving = trigs ~= nil or fkey.acts(w.fk)
+  w.moving = trigs ~= nil or fkey.acts(w.fk) or s.picked ~= nil
   if trigs then
     w.set_cids = cids
     w.tb, w.ta = trigger.select(session, trigs, "update", def, cids)
@@ -1927,6 +1949,10 @@ local function delete_statement(session, s, param)
   end
   if not removed then
     partition()
+  end
+  if s.staging then
+    s.staging.rows = removed
+    return { changes = 0 }
   end
   local trigs = trigger.of(session, schema, def)
   local before, after = trigger.select(session, trigs, "delete", def)
@@ -4877,6 +4903,60 @@ function M.write(session, s, param)
   local k = s.kind
   local fn = k == "insert" and run_insert or k == "update" and run_update or run_delete
   return fn(session, s, param)
+end
+
+local STAGED = { update = update_statement, delete = delete_statement }
+local PARTS = {
+  insert = writing(insert_statement),
+  update = writing(update_statement),
+  delete = writing(delete_statement),
+}
+
+-- One table's write of several (viewjoin.lua): the rows an UPDATE or a DELETE changes found
+-- and its values computed, before any is written; the function given writes them. The
+-- standard's AFTER triggers fire when the statement of the view ends, in its frame.
+local function stage(session, s, param)
+  local schema, def = session.dbs:find(s.schema, s.table)
+  if def.view then
+    local trigs = trigger.of(session, schema, def)
+    local viewwrite = require("flatql.viewwrite")
+    local info = not trigger.select(session, trigs, s.kind, def)
+      and viewwrite.analyze(session, schema, def)
+    if info and info.item then
+      return stage(session, viewwrite.rewrite(session, s, param, schema, def, info), param)
+    elseif info then
+      return M.stage_view(session, s, param, schema, def, info)
+    end
+  elseif not def.foreign and STAGED[s.kind] then
+    local found, first = {}, {}
+    for k, v in pairs(s) do
+      first[k] = v
+    end
+    first.staging, first.returning = found, nil
+    STAGED[s.kind](session, first, param)
+    local n = {}
+    for k, v in pairs(s) do
+      n[k] = v
+    end
+    n.picked, n.only = found.vals and found, not found.vals and found.rows or nil
+    n.where = nil
+    s = n
+  end
+  return function()
+    return PARTS[s.kind](session, s, param)
+  end
+end
+
+---A write of a view of a join or a UNION ALL, staged (viewjoin.lua).
+function M.stage_view(session, s, param, schema, vdef, info)
+  local exec = {
+    stage = stage,
+    write = function(ses, n, par)
+      return PARTS[n.kind](ses, n, par)
+    end,
+  }
+  session.trig_depth = session.trig_depth or 0 -- rows are found again as they moved
+  return require("flatql.viewjoin").stage(session, s, param, schema, vdef, info, exec)
 end
 
 -- A commit's actions on temporary tables (CREATE TEMP TABLE ... ON COMMIT DELETE ROWS |
