@@ -46,6 +46,7 @@ the same commit as the data files.
 | `routines` | PostgreSQL's `pg_proc` | `schema`, `name`, `kind` (`function` or `procedure`), `params` (a JSON array of `{"name", "mode", "type", "default"}`, `name` and `default` there when given, `mode` `out` or `inout`, absent for `IN`), `returns` (the result's type), `deterministic`, `null_call` (false: `RETURNS NULL ON NULL INPUT`), `data_access` (`CONTAINS SQL`, `READS SQL DATA`, `MODIFIES SQL DATA`, `NO SQL`), `sql` (its `CREATE FUNCTION` or `CREATE PROCEDURE`, which is what it is; the others say what it says), `created` and `altered` (UTC; when it was made, and last replaced or rewritten by a `RENAME`), `specific` (its [specific name](sql.md#overloading)): [functions and procedures](sql.md#functions) |
 | `types` | PostgreSQL's `pg_type` | `schema`, `name`, `source` (the source type as written), `to_distinct` and `to_source` (the functions `CREATE TYPE` names; NULL: of the type's and the source type's names): [distinct types](sql.md#distinct-types) |
 | `collations` | PostgreSQL's `pg_collation` | `schema`, `name`, `source` (the built-in collation or the extension's whose order it has), `pad` (true: `PAD SPACE`; false: `NO PAD`; NULL: as the source): [your own collations](functions.md#your-own-collations) |
+| `casts` | PostgreSQL's `pg_cast` | `schema`, `source` and `target` (the types as written, a distinct type by its name), `routine` (the [specific name](sql.md#overloading) of the function; NULL: of a distinct type's own cast), `assignment` (true: `AS ASSIGNMENT`; NULL, with a NULL `routine`: a distinct type's own cast that was dropped): [casts of your own](sql.md#casts-of-your-own) |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
@@ -117,7 +118,8 @@ one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no lo
 0.12.0 out. `routines` came in 0.13.0 as `comments` did: 0.12.0 opens such a database
 without its functions and procedures, leaving the file as it is (a view calling one fails there: `no
 such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them. So
-did `types`: 0.12.0 takes a column of a distinct type for one of a type it does not know. A
+did `types`: 0.12.0 takes a column of a distinct type for one of a type it does not know; and
+`casts`. A
 column declared `TIMETZ` or `TIME WITH TIME ZONE` holds such values from 0.13.0 on, where 0.12.0
 gave it NUMERIC affinity, as the other date and time types before 0.12.0: neither reads a table
 in which the other wrote a value of its own (`column t: INTEGER value 5 does not fit its type
@@ -337,7 +339,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
 | `collations`, `collation_character_set_applicability`, `character_sets` | the [collations](functions.md#collations), `pad_attribute` `NO PAD` or `PAD SPACE`: those of `CREATE COLLATION` in their database, the built-in and the extensions' in `flatql`; the one character set, `UTF8` |
 | `assertions` | [assertions](sql.md#assertions): `is_deferrable`, `initially_deferred`; their conditions are among `check_constraints` |
-| `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's, with a number when [another routine](sql.md#overloading) has it |
+| `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's, with a number when [another routine](sql.md#overloading) has it; `is_user_defined_cast` and `is_implicitly_invocable` (`AS ASSIGNMENT`) of the function of a [cast](sql.md#casts-of-your-own) |
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
 | `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (its body), `action_orientation` (`ROW`, `STATEMENT`), `action_timing`, `action_reference_old_row`, `_new_row`, `_old_table` and `_new_table` (`REFERENCING`'s names) and `action_order`, its place among those of the same table, event and time, as they fire (SQLite's form first, the latest made first; then the standard's, the first made first); the columns of `UPDATE OF` |
 | `element_types` | the type of the elements of each [array](sql.md#arrays) or [multiset](sql.md#multisets) type: of a column (`object_type` `TABLE`), a domain, a routine's parameter or result (`ROUTINE`, by its `specific_name`) or a distinct type (`USER-DEFINED TYPE`), `collection_type_identifier` the array's `dtd_identifier`. The array itself has the `data_type` `ARRAY` and its `maximum_cardinality` |

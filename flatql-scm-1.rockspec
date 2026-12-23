@@ -308,6 +308,7 @@ build = {
     ["flatql.types"] = "lua/flatql/types.lua",
     ["flatql.upgrade"] = "lua/flatql/upgrade.lua",
     ["flatql.unicode"] = "lua/flatql/unicode.lua",
+    ["flatql.usercast"] = "lua/flatql/usercast.lua",
     ["flatql.utf8util"] = "lua/flatql/utf8util.lua",
     ["flatql.vacuum"] = "lua/flatql/vacuum.lua",
     ["flatql.version"] = "lua/flatql/version.lua",

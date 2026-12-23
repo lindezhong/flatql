@@ -38,6 +38,17 @@ SELECT item, with_tax(price) AS price FROM prices;
 SELECT with_tax(abroad) FROM prices;
 -- error: function with_tax(eur) does not exist
 
+-- A cast of its own: a function converts where CAST is written.
+SELECT CAST(price AS integer) FROM prices;
+-- error: cannot cast type usd to integer
+CREATE FUNCTION whole (x usd) RETURNS integer DETERMINISTIC RETURN floor(decimal(x) + 0.5);
+CREATE CAST (usd AS integer) WITH FUNCTION whole (usd);
+SELECT item, CAST(price AS integer) AS price FROM prices;
+-- item | price
+-- tea  | 5
+-- pot  | 20
+DROP CAST (usd AS integer);
+
 SELECT user_defined_type_name, data_type, ordering_routine_name
   FROM INFORMATION_SCHEMA.USER_DEFINED_TYPES ORDER BY 1;
 -- user_defined_type_name | data_type | ordering_routine_name

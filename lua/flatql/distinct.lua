@@ -73,6 +73,7 @@ local function source_of(session, dom)
   local t = overload.designator(session, dom.base)
   return t == "TEXT" and "CLOB" or t
 end
+M.source_of = source_of
 
 local KIND = {
   CHAR = "text",
@@ -104,6 +105,7 @@ local function makes(session, t, dom)
   local interval = t:find("^INTERVAL") and source and source:find("^INTERVAL")
   return interval ~= nil or KIND[t] ~= nil and KIND[t] == KIND[source]
 end
+M.makes = makes
 
 -- Expressions ---------------------------------------------------------------------------
 
@@ -364,18 +366,20 @@ CHECK["case"] = function(e, cx)
   matched("CASE", types, n)
 end
 
--- Whether a value of type from is cast to the type to: a distinct type's to its source type and
--- from what makes one; arrays and multisets as their elements are (9075-2 6.13 SR 6).
+-- Whether a value of type from is cast to the type to: a distinct type's by a cast of it
+-- (usercast.lua: its own from and to its source type, or a user's), whose key is given; arrays
+-- and multisets as their elements are (9075-2 6.13 SR 6).
 local function castable(session, from, to, assign)
   local a, b = overload.element_type(from), overload.element_type(to)
   if a and b then
     return castable(session, a, b, assign)
   end
-  local dom, other = overload.distinct(to), overload.distinct(from)
-  if dom then
-    return not (other and from ~= to) and (assign or makes(session, from, dom))
-  elseif other then
-    return (to == "TEXT" and "CLOB" or to) == source_of(session, other)
+  if overload.distinct(to) or overload.distinct(from) then
+    if not from or not to or from == to then
+      return from == nil or from == to
+    end
+    local cast = require("flatql.usercast").pick(session, from, to, assign)
+    return cast and cast.key
   end
   return from == nil or not (overload.distinct_in(from) or overload.distinct_in(to)) or not a
 end
@@ -387,8 +391,11 @@ CHECK["cast"] = function(e, cx)
   local session = cx.session
   local from = overload.type_of(e.expr, cx)
   local to = overload.designator(session, e.type, nil, nil, e.home or cx.home)
-  if not castable(session, from, to, e.assign) then
+  local by = castable(session, from, to, e.assign)
+  if not by then
     E.raise("ERROR", "cannot cast type %s to %s", overload.name(from), e.type)
+  elseif type(by) == "string" then
+    require("flatql.usercast").note(e, by)
   end
 end
 
@@ -626,6 +633,7 @@ local function writable(session, schema)
     E.raise("READONLY", "attempt to write a readonly database")
   end
 end
+M.writable = writable
 
 ---Whether a function of a name and one parameter's type is a distinct type's of the database.
 ---@param session table
@@ -693,19 +701,24 @@ function M.create(session, s)
   return 0
 end
 
----What names a type, or calls the function that makes its values (domain.lua uses).
+---What names a type, or calls the function that makes its values (domain.lua uses), and its
+---casts by functions.
 ---@param session table
 ---@param x table { d, sc, row }
 ---@return table[]
 function M.uses(session, x)
   local dom = x.d.catalog:domain(x.sc, tostring(x.row[2]))
-  return require("flatql.domain").uses(session, x, function(node, home)
+  local out = require("flatql.domain").uses(session, x, function(node, home)
     if node.kind ~= "call" or type(node.name) ~= "string" then
       return false
     end
     local t = M.called(session, node, node.home or home)
     return t ~= nil and t.key == dom.key
   end, dom.to_distinct)
+  for _, c in ipairs(require("flatql.usercast").of_type(session, dom)) do
+    out[#out + 1] = c
+  end
+  return out
 end
 local uses = M.uses
 
@@ -751,8 +764,10 @@ function M.drop(session, s, run)
           return uses(session, x)[1]
         end, run)
       end
-      session.journal:push(x.d.catalog:edit({ "types" }, function(_, r)
-        if r == x.row then
+      local dom = x.d.catalog:domain(x.sc, tostring(x.row[2]))
+      local cast_of = require("flatql.usercast").rows_of(session, dom)
+      session.journal:push(x.d.catalog:edit({ "types", "casts" }, function(_, r)
+        if r == x.row or cast_of(r) then
           return false
         end
         return nil

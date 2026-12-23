@@ -133,6 +133,9 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+CREATE CAST (type AS type) WITH [SPECIFIC] FUNCTION f [(type)] [AS ASSIGNMENT]
+DROP CAST [IF EXISTS] (type AS type) [CASCADE | RESTRICT]
+
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
@@ -2638,8 +2641,9 @@ type with constraints; a distinct type has no constraints, and is not its source
   AS DISTINCT) WITH` names instead; `CAST(5 AS usd)`. **Back**: a function of the source
   type's name (`decimal(price)`), or the one `CAST (DISTINCT AS SOURCE) WITH` names;
   `CAST(price AS decimal(10, 2))`. Another type is neither way (`cannot cast type usd to
-  text`, `42846`), but that any number makes a type over a number, and any string one over a
-  string: laxer than the standard, where `usd(5)` would need a `decimal` argument.
+  text`, `42846`) without [a cast of your own](#casts-of-your-own), but that any
+  number makes a type over a number, and any string one over a string: laxer than the standard,
+  where `usd(5)` would need a `decimal` argument.
 - **Its values** compare with, and are sorted and grouped among, those of the type only, in
   its source's order. `NULL`, a parameter (`?`) and a column without a type go with every one.
   `count`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
@@ -2662,12 +2666,52 @@ type with constraints; a distinct type has no constraints, and is not its source
 - `DROP TYPE` is refused while something names the type or calls its function (`cannot drop
   type usd because other objects depend on it`, `2BP01`); `CASCADE` drops that: columns (not
   a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and
-  `CHECK`s. `DROP SCHEMA` does the same for what other databases have of its types.
+  `CHECK`s, casts. `DROP SCHEMA` does the same for what other databases have of its types.
 - The source is a built-in type or an [array](#arrays) of one: not a domain, nor a distinct
   type. `FINAL` may be written, as every one is; there are no structured types (`CREATE TYPE
   point AS (x integer, ...)`, `0A000`), no `ALTER TYPE` and no `COMMENT ON TYPE`.
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
+
+### Casts of your own
+
+```sql
+CREATE FUNCTION usd_int (x usd) RETURNS integer
+  DETERMINISTIC RETURN floor(decimal(x));
+CREATE CAST (usd AS integer) WITH FUNCTION usd_int (usd);
+SELECT item, CAST(price AS integer) FROM prices;      -- tea | 5, pot | 20
+DROP CAST (usd AS integer);
+```
+
+The standard's S211: a function converts from or to a [distinct type](#distinct-types) where
+`CAST` is written. PostgreSQL has the statements for its own kinds of types, SQLite none.
+
+- **The types**: one of the two, or both, is a distinct type; neither is a domain, an array or a
+  multiset (`42P17`). Their lengths do not count: `decimal` and `decimal(10, 2)` are one. The
+  result is converted to the length `CAST` writes, and a domain's `CHECK`s hold for `CAST(price AS
+  posint)`. An array and a multiset are converted element by element.
+- **The function** is of the types' database and has one parameter, of the first type; it returns
+  the second, is `DETERMINISTIC`, and neither reads nor writes a table, itself or by a function it
+  calls (`cast function usd_int must be DETERMINISTIC`, `42P17`). PostgreSQL has let go of the
+  last two. `CREATE OR REPLACE FUNCTION` holds to the same. A `NULL` gives `NULL` without a call.
+- **Which cast**: the one from the type of the value, else from the first type it is promoted to
+  (`smallint`, `integer`, `bigint`, `decimal`, ...; `char`, `varchar`, `text`): with a cast from
+  `integer`, `CAST(CAST(5 AS smallint) AS code)` uses it, a `bigint` does not. PostgreSQL takes
+  the very type only. A second cast for two types is an error (`cast from type usd to type
+  integer already exists`, `42710`).
+- **A distinct type comes with two**, from and to its source type; they can be dropped, and others
+  made for the same types: `DROP CAST (decimal AS usd)`, after which `CAST(5 AS usd)` is an error,
+  and then `CREATE CAST (decimal AS usd) WITH FUNCTION checked_usd (decimal)`. The type's functions
+  `usd(5)` and `decimal(price)` stay as they are; `WITH FUNCTION usd (decimal)` makes the first
+  cast again.
+- **What converts by a cast keeps it**: `DROP CAST` is refused while a view, a trigger, a routine,
+  an index, a generated column, a `CHECK`, a `DEFAULT` or an assertion does (`2BP01`), or with
+  `CASCADE` drops that; `DROP FUNCTION` and `DROP TYPE` are the same to a cast. A cast that would go
+  before the one such an object uses is refused.
+- `AS ASSIGNMENT` is kept, but values are not converted by a cast when they are stored yet.
+- `WITHOUT FUNCTION`, `WITH INOUT` and `AS IMPLICIT`, PostgreSQL's, are `UNSUPPORTED`. The function
+  of a cast is not called for an argument of a routine or an operator.
+- They are kept in [`flatql.casts`](metadata.md#stored-flatql).
 
 ### Functions
 

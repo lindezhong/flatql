@@ -74,6 +74,7 @@ local TABLES = {
   ".flatql/routines.json",
   ".flatql/assertions.json",
   ".flatql/types.json",
+  ".flatql/casts.json",
   ".flatql/collations.json",
 }
 local INTERNAL = { ".flatql-journal", ".flatql-rollback" }

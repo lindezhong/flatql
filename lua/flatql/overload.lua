@@ -747,20 +747,24 @@ function M.places(params, e)
   return at
 end
 
--- The place of the type t in the type precedence list of from (9075-2 9.7), nil when it is not in
--- it; an array's or a multiset's is that of its elements (SR 16).
+---The place of the type t in the type precedence list of from (9075-2 9.7), nil when it is not
+---in it; an array's or a multiset's is that of its elements (SR 16).
+---@param from string
+---@param t string
+---@return integer?
 local function precedence(from, t)
   if t == "ANY" then
     return 100
   end
   local a, kind = element_type(from)
   local b, other = element_type(t)
-  if a and kind == other then
+  if a and b and kind == other then
     return precedence(a, b)
   end
   local ranks = RANK[from]
   return ranks and ranks[t] or t == from and 1 or nil
 end
+M.precedence = precedence
 
 ---The one of several routines that fit a call's arguments in number (9075-2 9.6 SR 6, 10.4 SR
 ---10; a procedure's too, as PostgreSQL's): list { r, params, types, at }..., in the path's

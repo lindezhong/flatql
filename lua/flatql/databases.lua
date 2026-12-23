@@ -707,6 +707,22 @@ function M.validate(self, sql)
     end
     collations[key] = true
   end
+  -- Casts: two types no other has, a function's name or none.
+  local casts = {}
+  for _, row in ipairs(r.casts) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("casts", row, "a cast needs its schema, source and target")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2]) .. "\0" .. catalog.lower(row[3])
+    if casts[key] then
+      fail("casts", row, "the cast from %s to %s is there twice", row[2], row[3])
+    elseif row[4] ~= nil and row[4] ~= NULL and type(row[4]) ~= "string" then
+      fail("casts", row, "the routine of the cast from %s to %s is a name", row[2], row[3])
+    elseif row[5] ~= nil and row[5] ~= NULL and type(row[5]) ~= "boolean" then
+      fail("casts", row, "the assignment of a cast is NULL, true or false")
+    end
+    casts[key] = true
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do

@@ -82,12 +82,12 @@ M.each_node = each_node
 
 -- The parsed text of an object (texts), planned when a call in it may be of several routines
 -- (so that called knows which); whether that failed. Nil when it does not parse.
-local function parsed(session, x, schema)
+local function parsed(session, x, schema, always)
   local ok, s = pcall(require("flatql.parser").parse, x.whole and x.text or "SELECT " .. x.text)
   if not ok then
     return nil
   end
-  local home, unsure = schema ~= "temp" and schema or nil, false
+  local home, unsure = schema ~= "temp" and schema or nil, always or false
   each_node(s[1], function(node)
     unsure = unsure or several(session, node, home)
   end)
@@ -184,8 +184,9 @@ local function texts(d)
 end
 
 -- fn(x, tree, planned) for each object whose text has a routine's name: x of texts, with its
--- unit and schema (the session's name); its parsed text.
-local function each_object(session, name, fn)
+-- unit and schema (the session's name); its parsed text, planned if a call may be of several
+-- routines, or always.
+local function each_object(session, name, fn, always)
   local dbs = session.dbs
   local units = { dbs }
   for _, a in ipairs(dbs.attached) do
@@ -196,7 +197,7 @@ local function each_object(session, name, fn)
     for _, x in ipairs(texts(d)) do
       if lower(x.text):find(word, 1, true) and not (session.dropping or {})[x.row] then
         x.unit, x.sc, x.schema = d, x.schema, dbs:name_of(d, x.schema)
-        local tree, planned = parsed(session, x, x.schema)
+        local tree, planned = parsed(session, x, x.schema, always)
         if tree then
           fn(x, tree, planned)
         end
@@ -207,7 +208,8 @@ end
 
 M.each_object = each_object
 
----What calls a routine, but for those being dropped (session.dropping, a set of rows): each
+---What calls a routine or converts by it (usercast.lua), but for those being dropped
+---(session.dropping, a set of rows): each
 ---{ unit, schema (the session's name), row, label, drop } for M.drop. A call that may be of
 ---several, in a text that does not plan, is of each.
 ---@param session table
@@ -224,6 +226,9 @@ function M.of(session, row)
     end)
     out[#out + 1] = found and x or nil
   end)
+  for _, x in ipairs(require("flatql.usercast").of_routine(session, row)) do
+    out[#out + 1] = x
+  end
   return out
 end
 

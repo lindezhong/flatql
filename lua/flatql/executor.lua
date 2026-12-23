@@ -4835,6 +4835,8 @@ local WRITES = {
   create_type = true,
   drop_type = true,
   create_collation = true,
+  create_cast = true,
+  drop_cast = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -5124,6 +5126,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(distinct.create(session, s))
   elseif k == "drop_type" then
     return result(distinct.drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
+  elseif k == "create_cast" then
+    return result(require("flatql.usercast").create(session, s))
+  elseif k == "drop_cast" then
+    return result(require("flatql.usercast").drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)
     end))
   elseif k == "comment" then

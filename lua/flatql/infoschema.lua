@@ -1073,6 +1073,11 @@ function ROWS.routines(cx, emit)
     r.security_type = ast.security or "DEFINER"
     r.sql_path = sqlpath.format(sqlpath.of(cx.dbs, schema)) -- (its calls are bound by it)
     r.created, r.last_altered = recorded(row[10]), recorded(row[11])
+    if row[3] == "function" then
+      local is, stored = require("flatql.usercast").function_of(cx.session, row)
+      r.is_user_defined_cast = yes(is)
+      r.is_implicitly_invocable = is and yes(stored) or nil
+    end
     emit(r)
   end)
 end

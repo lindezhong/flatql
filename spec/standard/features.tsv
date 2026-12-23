@@ -388,7 +388,7 @@ S201	SQL-invoked routines on arrays	yes
 S202	SQL-invoked routines on multisets	yes	
 S203	Array parameters	yes	
 S204	Array as result type of functions	yes	
-S211	User-defined cast functions	no	no CREATE CAST (an extension's data type has casts in Lua)
+S211	User-defined cast functions	partial	CAST only, not when a value is stored
 S231	Structured type locators	host	locators
 S232	Array locators	host	locators
 S233	Multiset locators	host	locators

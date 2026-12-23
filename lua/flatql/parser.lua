@@ -99,6 +99,9 @@
 --   { kind = "create_type", schema?, name, type (its source), final?, to_distinct?,
 --     to_source? } (a distinct type: distinct.lua)
 --   { kind = "drop_type", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_cast", source, target (types), routine ({ schema?, name, types?,
+--     specific? }), assignment? } (usercast.lua)
+--   { kind = "drop_cast", if_exists, source, target, cascade }
 --   { kind = "create_collation", schema?, name, if_not_exists?, charset?, source ("c",
 --     "db.c"), pad? (PAD SPACE: true, NO PAD: false) }
 --   { kind = "drop_collation", if_exists, names ({ schema?, name }), cascade }
@@ -5517,7 +5520,64 @@ function M.parse(sql, file)
           return s
         end
 
+        -- (source AS target), after CREATE CAST and DROP CAST.
+        local function cast_types(s)
+          local function one(stop)
+            local t = peek()
+            local text = type_name(stop) or syntax(t)
+            return text
+          end
+          expect_op("(")
+          s.source = one(function()
+            return is_kw("AS")
+          end)
+          expect_kw("AS")
+          s.target = one()
+          expect_op(")")
+          return s
+        end
+
+        -- WITH [SPECIFIC] FUNCTION f [(types)] [AS ASSIGNMENT] (9075-2 11.63), after its types.
+        local function create_cast()
+          i = i + 2
+          local s = cast_types({ kind = "create_cast" })
+          if is_word("WITHOUT") or is_kw("WITH") and is_word("INOUT", 1) then
+            unsupported(peek(), "a cast without a function")
+          end
+          expect_kw("WITH")
+          local f = { specific = accept_word("SPECIFIC") or nil }
+          if not accept_word("FUNCTION") and not accept_word("ROUTINE") then
+            syntax()
+          end
+          f.schema, f.name = qualified()
+          f.types = not f.specific and signature() or nil
+          s.routine = f
+          if accept_kw("AS") then
+            if is_word("IMPLICIT") then
+              unsupported(peek(), "an implicit cast")
+            elseif not accept_word("ASSIGNMENT") then
+              syntax()
+            end
+            s.assignment = true
+          end
+          return s
+        end
+
+        -- DROP CAST [IF EXISTS] (source AS target) [CASCADE | RESTRICT] (11.64)
+        local function drop_cast()
+          i = i + 2
+          local s = { kind = "drop_cast" }
+          if accept_kw("IF") then
+            expect_kw("EXISTS")
+            s.if_exists = true
+          end
+          cast_types(s)
+          s.cascade = drop_behavior()
+          return s
+        end
+
         routine_built = { create = create, drop = drop, signature = signature }
+        routine_built.create_cast, routine_built.drop_cast = create_cast, drop_cast
       end
       return routine_built
     end
@@ -6834,12 +6894,13 @@ function M.parse(sql, file)
             and ek ~= "create_routine"
             and ek ~= "create_type"
             and ek ~= "create_collation"
+            and ek ~= "create_cast"
           then
             fail_at(
               u,
               "SYNTAX",
               "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
-                .. "PROCEDURE, TYPE, COLLATION"
+                .. "PROCEDURE, TYPE, COLLATION, CAST"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -6859,6 +6920,8 @@ function M.parse(sql, file)
         )
       then
         return later_parsers("routine").create(t)
+      elseif kw == "CREATE" and is_kw("CAST", 1) then
+        return later_parsers("routine").create_cast()
       elseif kw == "CREATE" then
         return parse_create()
       elseif kw == "DROP" and is_word("SCHEMA", 1) then
@@ -6890,6 +6953,8 @@ function M.parse(sql, file)
           syntax(peek(2))
         end
         return later_parsers("routine").drop()
+      elseif kw == "DROP" and is_kw("CAST", 1) then
+        return later_parsers("routine").drop_cast()
       elseif kw == "DROP" then
         return parse_drop()
       elseif
@@ -7841,6 +7906,21 @@ MED_DUMP.drop_domain = function(s)
 end
 MED_DUMP.drop_type = MED_DUMP.drop_domain
 MED_DUMP.drop_collation = MED_DUMP.drop_domain
+MED_DUMP.create_cast = function(s)
+  local f = s.routine
+  return ("(create-cast %s as %s with%s %s%s%s"):format(
+    s.source,
+    s.target,
+    f.specific and " specific" or "",
+    q(f.schema, f.name),
+    f.types and " (" .. table.concat(f.types, ", ") .. ")" or "",
+    s.assignment and " assignment" or ""
+  )
+end
+MED_DUMP.drop_cast = function(s)
+  return med_head("drop-cast", s, "if_exists")
+    .. (" %s as %s%s"):format(s.source, s.target, s.cascade and " cascade" or "")
+end
 MED_DUMP.create_collation = function(s)
   local pad = s.pad ~= nil and (s.pad and " pad-space" or " no-pad") or ""
   return med_head("create-collation", s, "if_not_exists")

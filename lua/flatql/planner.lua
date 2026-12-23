@@ -21,6 +21,7 @@ local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
 local distinct = require("flatql.distinct")
+local usercast = require("flatql.usercast")
 local collations = require("flatql.collation")
 local overload = require("flatql.overload")
 local xtype = require("flatql.xtype")
@@ -3003,6 +3004,13 @@ local function compile_node(e, cx)
   elseif k == "case" then
     return case(e, cx)
   elseif k == "cast" then
+    local by_function = not e.within
+      and not e.format
+      and usercast.any(cx.session)
+      and usercast.compile(e, cx, compile)
+    if by_function then
+      return by_function
+    end
     local dom = cx.session
       and cx.session.dbs
       and require("flatql.domain").of_cast(cx.session, e.type, e.home or cx.home)

@@ -183,6 +183,13 @@
   (column a type=db.len))
 (select
   (column (cast (col x) db.len)))
+-- CREATE CAST (usd AS decimal(10, 2)) WITH SPECIFIC FUNCTION f AS ASSIGNMENT; CREATE CAST (integer AS db.len) WITH FUNCTION db.f (integer); DROP CAST (usd AS double precision); DROP CAST IF EXISTS (usd AS db.len) CASCADE; SELECT CAST(x AS usd)
+(create-cast usd as decimal(10,2) with specific f assignment)
+(create-cast integer as db.len with db.f (integer))
+(drop-cast usd as double precision)
+(drop-cast if-exists usd as db.len cascade)
+(select
+  (column (cast (col x) usd)))
 -- CREATE COLLATION c FOR sql_text FROM nocase; CREATE COLLATION IF NOT EXISTS db.c FROM db.b PAD SPACE; CREATE COLLATION c FROM rtrim NO PAD; DROP COLLATION c; DROP COLLATION IF EXISTS c, db.c CASCADE; SELECT a COLLATE db.c FROM t; CREATE TABLE t (a text COLLATE db.c)
 (create-collation c for=sql_text from=nocase)
 (create-collation if-not-exists db.c from=db.b pad-space)

@@ -862,25 +862,117 @@ select cardinality(f(1))
 2
 
 feature S211
-# no CREATE CAST
-xfail flatql
+# PostgreSQL has no distinct types: by hand
+skipif postgresql
 statement ok
-create type num as (n integer)
+create type usd as decimal(10, 2)
 
-# no CREATE CAST
-xfail flatql
+skipif postgresql
 statement ok
-create function num_int (m num) returns integer return m.n
+create function usd_int (m usd) returns integer deterministic return floor(decimal(m))
 
-# no CREATE CAST
-xfail flatql
+skipif postgresql
 statement ok
-create cast (num as integer) with function num_int (num) as assignment
+create cast (usd as integer) with function usd_int (usd) as assignment
 
-# no CREATE CAST
+skipif postgresql
+query
+select cast(cast(5.7 as usd) as integer), cast(cast(null as usd) as integer)
+----
+5,NULL
+
+# by hand: 9075-2 11.63 SR 3: a second one of the two types
+skipif postgresql
+statement error
+create cast (usd as integer) with function usd_int (usd)
+----
+42710
+
+# by hand: 9075-2 11.63 SR 4: one of the types is user-defined
+skipif postgresql
+statement error
+create cast (bigint as integer) with function usd_int (usd)
+----
+42P17
+
+# by hand: 9075-2 11.63 SR 10 d: the function is deterministic
+skipif postgresql
+statement ok
+create function usd_real (m usd) returns real return decimal(m)
+
+skipif postgresql
+statement error
+create cast (usd as real) with function usd_real (usd)
+----
+42P17
+
+# by hand: 9075-2 6.13 SR 11: integer is in the type precedence list of smallint
+skipif postgresql
+statement ok
+create type len as varchar(10)
+
+skipif postgresql
+statement ok
+create function int_len (i integer) returns len deterministic return len(cast(i as varchar(9)) || 'm')
+
+skipif postgresql
+statement ok
+create cast (integer as len) with specific function int_len
+
+skipif postgresql
+query
+select varchar(cast(cast(3 as smallint) as len))
+----
+'3m'
+
+# by hand: 9075-2 4.11: a value is converted when it is stored
+skipif postgresql
+statement ok
+create table t (i integer, l len)
+
+# not at assignments
+skipif postgresql
 xfail flatql
 statement ok
-drop cast (num as integer)
+insert into t (i) values (cast(5.7 as usd))
+
+# by hand: 9075-2 11.64 SR 7 b, GR 2: what uses a cast
+skipif postgresql
+statement ok
+create view v as select cast(cast(1 as usd) as integer) as i from t
+
+skipif postgresql
+statement error
+drop cast (usd as integer) restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop cast (usd as integer) cascade
+
+skipif postgresql
+statement error
+select * from v
+----
+42P01
+
+skipif postgresql
+statement error
+select cast(cast(5 as usd) as integer)
+----
+42846
+
+# by hand: 9075-2 11.51 GR 2 b, 11.64: the casts a distinct type comes with
+skipif postgresql
+statement ok
+drop cast (usd as decimal(10, 2)) restrict
+
+skipif postgresql
+statement error
+select cast(cast(5 as usd) as decimal(10, 2))
+----
+42846
 
 feature S241
 # PostgreSQL's transforms are for its procedural languages: by hand; flatql: no transforms

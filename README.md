@@ -79,6 +79,7 @@ SQLite lacks) over text files.
 | multisets: `MULTISET[1, 1, 2]`, `MEMBER OF`, `SUBMULTISET OF`, `IS A SET`, `MULTISET UNION`, `MULTISET(SELECT ...)`, `COLLECT`, `FUSION`, columns, parameters of routines | 0.13.0 |
 | your own collations: `CREATE COLLATION label FROM nocase PAD SPACE`, `DROP COLLATION`; `SET COLLATION`, `COLLATION FOR (x)` | 0.13.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
+| your own casts of them: `CREATE CAST (usd AS integer) WITH FUNCTION f (usd)`, `DROP CAST` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |

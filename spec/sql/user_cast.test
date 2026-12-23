@@ -1,0 +1,592 @@
+# User-defined casts (the standard's S211; 9075-2 6.13, 11.63, 11.64): CREATE CAST, DROP CAST,
+# and what CAST does with them.
+
+onlyif flatql
+statement ok
+create type usd as decimal(10,2)
+
+onlyif flatql
+statement ok
+create type eur as decimal(10,2)
+
+onlyif flatql
+statement ok
+create type code as text
+
+onlyif flatql
+statement ok
+create table t (id integer, p usd)
+
+onlyif flatql
+statement ok
+insert into t values (1, 5.7), (2, null), (3, 9)
+
+onlyif flatql
+statement error
+select cast(p as integer) from t
+----
+cannot cast type usd to integer
+
+# The function (11.63 SR 10): one parameter, the result, deterministic, no tables.
+
+onlyif flatql
+statement ok
+create function usd_int (x usd) returns integer deterministic return floor(decimal(x))
+
+onlyif flatql
+statement ok
+create function nd (x usd) returns bigint return floor(decimal(x))
+
+onlyif flatql
+statement ok
+create function rd (x usd) returns bigint deterministic reads sql data return 1
+
+onlyif flatql
+statement ok
+create function rd2 (x usd) returns bigint deterministic return (select count(*) from t)
+
+onlyif flatql
+statement ok
+create function rd3 (x usd) returns bigint deterministic return rd2(x)
+
+onlyif flatql
+statement error
+create cast (usd as bigint) with function nd (usd)
+----
+cast function nd must be DETERMINISTIC
+
+onlyif flatql
+statement error
+create cast (usd as bigint) with function rd (usd)
+----
+cast function rd must not be declared READS SQL DATA
+
+onlyif flatql
+statement error
+create cast (usd as bigint) with function rd2 (usd)
+----
+cast function rd2 must not read or write tables
+
+onlyif flatql
+statement error
+create cast (usd as bigint) with function rd3 (usd)
+----
+cast function rd3 must not read or write tables
+
+onlyif flatql
+statement error
+create cast (usd as integer) with function rd3 (usd)
+----
+cast function rd3 must return type integer
+
+onlyif flatql
+statement error
+create cast (eur as bigint) with function nd (usd)
+----
+cast function nd must have one parameter, of type eur
+
+onlyif flatql
+statement error
+create cast (usd as bigint) with function nosuch (usd)
+----
+function nosuch(usd) does not exist
+
+# The types.
+
+onlyif flatql
+statement ok
+create domain small as integer check (value < 6)
+
+onlyif flatql
+statement error
+create cast (integer as text) with function usd_int (usd)
+----
+a cast is from or to a distinct type, not from integer to text
+
+onlyif flatql
+statement error
+create cast (usd as usd) with function usd_int
+----
+source data type and target data type are the same
+
+onlyif flatql
+statement error
+create cast (usd as small) with function usd_int
+----
+a cast is not of a domain, as small
+
+onlyif flatql
+statement error
+create cast (usd as integer array) with function usd_int
+----
+a cast is not of an array or a multiset, as integer array: of its elements
+
+onlyif flatql
+statement error
+create cast (usd as nosuch) with function usd_int
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+create cast (usd as integer) without function
+----
+a cast without a function is not supported
+
+onlyif flatql
+statement error
+create cast (usd as integer) with inout
+----
+a cast without a function is not supported
+
+onlyif flatql
+statement error
+create cast (usd as integer) with function usd_int as implicit
+----
+an implicit cast is not supported
+
+onlyif flatql
+statement ok
+create cast (usd as integer) with function usd_int (usd) as assignment
+
+onlyif flatql
+statement error
+create cast (usd as integer) with function usd_int (usd)
+----
+cast from type usd to type integer already exists
+
+onlyif flatql
+query
+select * from flatql.casts
+----
+'main','usd','integer','usd_int',true
+
+# A NULL is not given to the function; no other type than the cast's.
+
+onlyif flatql
+statement ok
+create function text_code (x integer) returns code deterministic return code(coalesce(cast(x as text), 'none'))
+
+onlyif flatql
+statement ok
+create cast (integer as code) with specific function text_code
+
+onlyif flatql
+query
+select id, cast(p as integer), cast(cast(p as integer) as code) from t
+----
+1,5,'5'
+2,NULL,NULL
+3,9,'9'
+
+onlyif flatql
+query
+select cast(cast(null as integer) as code)
+----
+NULL
+
+onlyif flatql
+statement error
+select cast(p as bigint) from t
+----
+cannot cast type usd to bigint
+
+onlyif flatql
+query
+select cast(usd(5.5) as small)
+----
+5
+
+onlyif flatql
+statement error
+select cast(usd(7) as small)
+----
+value for domain small violates check constraint "small_check"
+
+onlyif flatql
+query
+select id from t where cast(p as integer) = 9
+----
+3
+
+# The first type of the operand's precedence list (6.13 SR 11): a smallint's has integer, a
+# bigint's has not.
+
+onlyif flatql
+query
+select cast(5 as code), cast(cast(5 as smallint) as code), cast('x' as code)
+----
+'5','5','x'
+
+onlyif flatql
+statement error
+select cast(cast(5 as bigint) as code)
+----
+cannot cast type bigint to code
+
+onlyif flatql
+statement ok
+create function small_code (x smallint) returns code deterministic return code('small')
+
+onlyif flatql
+statement ok
+create cast (smallint as code) with function small_code
+
+onlyif flatql
+query
+select cast(5 as code), cast(cast(5 as smallint) as code)
+----
+'5','small'
+
+# The elements of arrays and multisets.
+
+onlyif flatql
+query
+select cast(cast(array[usd(3.5), null, usd(4)] as usd array) as integer array)
+----
+[3,null,4]
+
+onlyif flatql
+query
+select cast(array[array[1], array[2, 3]] as code array array), cast(multiset[1, 2] as code multiset)
+----
+[["1"],["2","3"]],["1","2"]
+
+# Between two distinct types.
+
+onlyif flatql
+statement ok
+create function eur_usd (x eur) returns usd deterministic return usd(decimal(x) * 1.1)
+
+onlyif flatql
+statement ok
+create cast (eur as usd) with function eur_usd
+
+onlyif flatql
+query
+select cast(eur(10) as usd)
+----
+11.00
+
+onlyif flatql
+statement error
+select cast(usd(10) as eur)
+----
+cannot cast type usd to eur
+
+# What converts by a cast keeps it.
+
+onlyif flatql
+statement ok
+create view v as select cast(p as integer) as i from t
+
+onlyif flatql
+statement ok
+create view v2 as select i from v
+
+onlyif flatql
+statement ok
+create index ix on t (cast(p as integer))
+
+onlyif flatql
+statement ok
+create table u (p usd, g integer generated always as (cast(p as integer)), check (cast(p as integer) < 5))
+
+onlyif flatql
+statement ok
+insert into u (p) values (3.9)
+
+onlyif flatql
+statement error
+insert into u (p) values (5)
+----
+CHECK constraint failed: cast(p as integer) < 5
+
+onlyif flatql
+query
+select p, g from u
+----
+3.90,3
+
+onlyif flatql
+statement ok
+create table dd (b integer default (cast(usd(1.5) as integer)))
+
+onlyif flatql
+statement ok
+create function f (x usd) returns integer return cast(x as integer) + 1
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t begin select cast(new.p as integer); end
+
+onlyif flatql
+statement ok
+create assertion a check (not exists (select 1 from t where cast(p as integer) > 100))
+
+onlyif flatql
+statement ok
+create view other as select id from t
+
+onlyif flatql
+statement error
+drop cast (usd as integer)
+----
+cannot drop cast from type usd to type integer because other objects depend on it
+
+onlyif flatql
+statement error
+drop cast (usd as integer) restrict
+----
+cannot drop cast from type usd to type integer because other objects depend on it
+
+onlyif flatql
+statement error
+drop function usd_int
+----
+cannot drop function usd_int because other objects depend on it
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement error
+create or replace function usd_int (x usd) returns integer return 1
+----
+cast function usd_int must be DETERMINISTIC
+
+onlyif flatql
+statement ok
+create or replace function usd_int (x usd) returns integer deterministic return 1
+
+onlyif flatql
+statement ok
+create or replace function usd_int (x usd) returns integer deterministic return floor(decimal(x))
+
+onlyif flatql
+statement ok
+drop cast (usd as integer) cascade
+
+onlyif flatql
+query
+select name from flatql.tables where schema = 'main' order by name
+----
+'dd'
+'other'
+'t'
+'u'
+
+onlyif flatql
+query
+select name from flatql.routines order by name
+----
+'eur_usd'
+'nd'
+'rd'
+'rd2'
+'rd3'
+'small_code'
+'text_code'
+'usd_int'
+
+onlyif flatql
+query
+select count(*) from flatql.assertions
+----
+0
+
+onlyif flatql
+statement error
+select cast(usd(5) as integer)
+----
+cannot cast type usd to integer
+
+onlyif flatql
+statement error
+drop cast (usd as integer)
+----
+cast from type usd to type integer does not exist
+
+onlyif flatql
+statement ok
+drop cast if exists (usd as integer)
+
+onlyif flatql
+statement ok
+drop cast if exists (nosuch as integer)
+
+# A distinct type's own two casts can be dropped, and made again; its functions stay.
+
+onlyif flatql
+statement ok
+create view own as select cast(p as decimal(10,2)) as d from t
+
+onlyif flatql
+statement error
+drop cast (usd as decimal(10,2))
+----
+cannot drop cast from type usd to type numeric because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view own
+
+onlyif flatql
+statement error
+create cast (usd as decimal(10,2)) with function decimal (usd)
+----
+cast from type usd to type numeric already exists
+
+onlyif flatql
+statement ok
+drop cast (usd as decimal(10,2))
+
+onlyif flatql
+statement error
+select cast(usd(5) as decimal(10,2))
+----
+cannot cast type usd to decimal(10,2)
+
+onlyif flatql
+query
+select decimal(usd(5))
+----
+5.00
+
+onlyif flatql
+statement ok
+create cast (usd as decimal) with function decimal (usd)
+
+onlyif flatql
+query
+select cast(usd(5) as decimal(10,2))
+----
+5.00
+
+onlyif flatql
+statement ok
+drop cast (decimal as usd)
+
+onlyif flatql
+statement error
+select cast(5 as usd)
+----
+cannot cast type integer to usd
+
+onlyif flatql
+query
+select cast(null as usd), usd(5)
+----
+NULL,5.00
+
+onlyif flatql
+statement ok
+create function plus (d decimal(10,2)) returns usd deterministic return usd(d + 1)
+
+onlyif flatql
+statement ok
+create cast (decimal as usd) with function plus (decimal)
+
+onlyif flatql
+query
+select cast(5 as usd), cast(5.5 as usd), cast(1e0 as usd)
+----
+6.00,6.50,2.00
+
+onlyif flatql
+statement ok
+drop cast (decimal as usd)
+
+onlyif flatql
+statement error
+select cast(5 as usd)
+----
+cannot cast type integer to usd
+
+# A cast that would go before the one an object converts by.
+
+onlyif flatql
+statement ok
+create view o as select cast(5 as eur) as x
+
+onlyif flatql
+statement ok
+create function int_eur (x integer) returns eur deterministic return eur(x * 2)
+
+onlyif flatql
+statement error
+create cast (integer as eur) with function int_eur
+----
+cannot create cast from type integer to type eur because other objects depend on the one it goes before: view o
+
+onlyif flatql
+statement ok
+drop view o
+
+onlyif flatql
+statement ok
+create cast (integer as eur) with function int_eur as assignment
+
+onlyif flatql
+query
+select cast(5 as eur), cast(5.0 as eur)
+----
+10.00,5.00
+
+onlyif flatql
+query
+select routine_name, is_user_defined_cast, is_implicitly_invocable from information_schema.routines order by 1
+----
+'eur_usd','YES','NO'
+'int_eur','YES','YES'
+'nd','NO',NULL
+'plus','NO',NULL
+'rd','NO',NULL
+'rd2','NO',NULL
+'rd3','NO',NULL
+'small_code','YES','NO'
+'text_code','YES','NO'
+'usd_int','NO',NULL
+
+# DROP FUNCTION and DROP TYPE take their casts with them.
+
+onlyif flatql
+statement error
+drop function int_eur
+----
+cannot drop function int_eur because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function int_eur cascade
+
+onlyif flatql
+statement ok
+drop type eur cascade
+
+onlyif flatql
+query
+select source, target, routine, assignment from flatql.casts
+----
+'integer','code','text_code',false
+'smallint','code','small_code',false
+'usd','decimal',NULL,false
+'decimal','usd',NULL,NULL
+
+onlyif flatql
+statement ok
+drop table u
+
+onlyif flatql
+statement ok
+drop type usd cascade
+
+onlyif flatql
+query
+select source, target, routine, assignment from flatql.casts
+----
+'integer','code','text_code',false
+'smallint','code','small_code',false

@@ -209,6 +209,17 @@ M.SYSTEM = {
     { "to_distinct", "TEXT" },
     { "to_source", "TEXT" },
   },
+  -- User-defined casts (the standard's S211, CREATE CAST; usercast.lua): the two types as
+  -- written, a distinct type by its name; the specific name of the function; whether it converts
+  -- a value that is stored (AS ASSIGNMENT). A distinct type's own two have no row, but one
+  -- without a function when dropped (assignment NULL too) or made again.
+  casts = {
+    { "schema", "TEXT" },
+    { "source", "TEXT" },
+    { "target", "TEXT" },
+    { "routine", "TEXT" },
+    { "assignment", "BOOLEAN" },
+  },
   -- Assertions (the standard's F521; assertion.lua): a condition of the whole database, its
   -- text. deferred: NULL NOT DEFERRABLE, false DEFERRABLE, true INITIALLY DEFERRED.
   assertions = {
@@ -286,6 +297,7 @@ M.SYSTEM_NAMES = {
   "assertions",
   "types",
   "collations",
+  "casts",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -1560,7 +1572,8 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
-  local names = { "domains", "domain_constraints", "routines", "assertions", "types", "collations" }
+  local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
+  names[6], names[7] = "collations", "casts"
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

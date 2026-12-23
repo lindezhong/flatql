@@ -301,6 +301,8 @@ local SCHEMA_STATEMENTS = {
   create_type = true,
   drop_type = true,
   create_collation = true,
+  create_cast = true,
+  drop_cast = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -503,6 +505,9 @@ function M.create(session, s, schema)
   -- Its body compiles (its tables and columns are there), as PostgreSQL's validator; it
   -- may call itself, made above.
   entry_of(session, new)
+  if old then
+    require("flatql.usercast").replaced(session, new)
+  end
   if callers and before then
     -- What calls a routine calls the one it was made with (9075-2 10.4: found once).
     local x, was = callers.changed(before, callers.calls(session, s.name))
