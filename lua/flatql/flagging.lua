@@ -24,7 +24,8 @@ for name in
   current_date current_time current_timestamp localtime localtimestamp extract
   count sum avg min max every any some stddev_pop stddev_samp var_pop var_samp covar_pop
   covar_samp corr regr_slope regr_intercept regr_count regr_r2 regr_avgx regr_avgy
-  regr_sxx regr_syy regr_sxy percentile_cont percentile_disc listagg array_agg any_value
+  regr_sxx regr_syy regr_sxy percentile_cont percentile_disc listagg array_agg collect fusion
+  intersection any_value
   grouping rank dense_rank percent_rank cume_dist row_number ntile lead lag first_value
   last_value nth_value
   json_object json_array json_objectagg json_arrayagg json_value json_query json_exists

@@ -34,6 +34,6 @@ return {
     for i = 1, n do
       out[i] = st[st.lo + i - 1]
     end
-    return arrays.new(out, n, ctx.of or arrays.type_of(out, n))
+    return arrays.new(out, n, ctx.of or arrays.type_of(out, n), ctx.mt)
   end,
 }

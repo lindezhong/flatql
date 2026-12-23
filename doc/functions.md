@@ -546,12 +546,15 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
 | `any_value(X)` | one of the non-NULL values (the first); NULL with none |
 | `array_agg(X)` | an [array](sql.md#arrays) of the values, NULLs too, in the order of its `ORDER BY`; NULL with no rows |
+| `collect(X)` | a [multiset](sql.md#multisets) of the values, NULLs too; NULL with no rows |
+| `fusion(M)` | the elements of all the multisets M in one; NULL with no multiset but NULLs |
+| `intersection(M)` | a multiset with each value as often as in the M that has it least; NULL likewise |
 
 `DISTINCT` (`count(DISTINCT x)`) counts each value once. `ORDER BY` in the arguments
 (`group_concat(name, ', ' ORDER BY name DESC)`) feeds the aggregate its values in that
 order, as in SQLite 3.44 and later; without it they come in the order of the rows.
-NULLs are skipped by every aggregate but `count(*)`, `json_group_array`, and
-`json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
+NULLs are skipped by every aggregate but `count(*)`, `array_agg`, `collect`,
+`json_group_array`, and `json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
 a decimal, where SQLite raises `integer overflow` past 2⁶³; decimals are added
 exactly too, and one REAL makes the sum a REAL. DECFLOATs are added exactly and the sum

@@ -17,7 +17,7 @@ function M.new(p)
 
   local P = {}
 
-  ---MULTISET[...] or SET(m) at the cursor, else nil.
+  ---MULTISET[...], MULTISET(SELECT ...) or SET(m) at the cursor, else nil.
   function P.primary()
     local t = peek()
     if t.type == "keyword" then -- SET
@@ -28,6 +28,18 @@ function M.new(p)
       local of = parse_expr()
       p.expect_op(")")
       return { kind = "multiset", op = "set", args = { of }, line = t.line, col = t.col }
+    end
+    if is_op("(", 1) and p.paren_query(1) then
+      -- MULTISET(SELECT ...): ARRAY(SELECT ...)'s node; without an order (6.41 SR 4)
+      advance(1)
+      local e = p.primary()
+      if e.kind ~= "subquery" then
+        p.syntax(t)
+      elseif e.select.order_by then
+        p.fail_at(t, "SYNTAX", "MULTISET(SELECT ...) takes no ORDER BY")
+      end
+      e.array, e.line, e.col = "multiset", t.line, t.col
+      return e
     end
     local b = peek(1)
     local list = b.quoted == "[" and p.bracketed(b, p.array_elements)

@@ -1,0 +1,415 @@
+# Multisets and queries (the standard's S271, S275): MULTISET(SELECT ...), UNNEST, COLLECT, FUSION,
+# INTERSECTION.
+onlyif flatql
+statement ok
+create table t (g integer, x integer, m integer multiset)
+
+onlyif flatql
+statement ok
+insert into t values (1, 3, multiset[1, 2, 2]), (1, null, multiset[2, 2, 3]), (2, 3, null), (2, 4, multiset[]), (3, 5, null)
+
+# MULTISET(SELECT ...)
+onlyif flatql
+query
+select multiset(select x from t where g = 1)
+----
+[3,null]
+
+onlyif flatql
+query
+select multiset(select x from t where g = 9), multiset(values (1), (2), (1))
+----
+[],[1,2,1]
+
+onlyif flatql
+query
+select g, multiset(select b.x from t as b where b.g = a.g) from t as a where a.x = 3
+----
+1,[3,null]
+2,[3,4]
+
+onlyif flatql
+statement error
+select multiset(select x from t order by x)
+----
+MULTISET(SELECT ...) takes no ORDER BY
+
+onlyif flatql
+statement error
+select multiset(select x from t union select 7 order by 1)
+----
+MULTISET(SELECT ...) takes no ORDER BY
+
+onlyif flatql
+statement error
+select multiset(select g, x from t)
+----
+sub-select returns 2 columns - expected 1
+
+onlyif flatql
+query
+select multiset(select x from t where x > 3 limit 1)
+----
+[4]
+
+onlyif flatql
+query
+select multiset(with q (n) as (values (1)) select n from q)
+----
+[1]
+
+onlyif flatql
+query
+select multiset(select m from t where g = 1)
+----
+[[1,2,2],[2,2,3]]
+
+onlyif flatql
+query
+select cardinality(multiset(select x from t)), 3 member of multiset(select x from t), typeof(multiset(select x from t))
+----
+5,1,'multiset'
+
+onlyif flatql
+query
+select multiset(select x from t) = multiset(select x from t where x is not null)
+----
+0
+
+onlyif flatql
+query
+select 1 multiset
+----
+1
+
+onlyif flatql
+query
+select multiset from (select 5 as multiset) as q
+----
+5
+
+onlyif flatql
+statement ok
+create table s as select multiset(select x from t) as m
+
+onlyif flatql
+query
+select m multiset union multiset[1] from s
+----
+[3,null,3,4,5,1]
+
+onlyif flatql
+statement error
+insert into s select multiset(select 'a')
+----
+cannot store MULTISET value in INTEGER MULTISET column s.m
+
+onlyif flatql
+statement ok
+insert into s values (multiset(select g from t))
+
+onlyif flatql
+query
+select * from s
+----
+[3,null,3,4,5]
+[1,1,2,2,3]
+
+# UNNEST
+onlyif flatql
+query
+select u.e from t, unnest(m) as u (e) where g = 1 order by e
+----
+1
+2
+2
+2
+2
+3
+
+onlyif flatql
+query
+select g, e from t left join unnest(m) as u (e) on true order by g, e
+----
+1,1
+1,2
+1,2
+1,2
+1,2
+1,3
+2,NULL
+2,NULL
+3,NULL
+
+onlyif flatql
+query
+select * from unnest(multiset[3, null, 3])
+----
+3
+NULL
+3
+
+onlyif flatql
+statement error
+select * from unnest(multiset[3, 1]) with ordinality
+----
+WITH ORDINALITY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select * from unnest(multiset[3, 1], array[1])
+----
+UNNEST of several collections takes arrays only
+
+onlyif flatql
+statement error
+select * from unnest(array[1], multiset[3, 1])
+----
+UNNEST of several collections takes arrays only
+
+onlyif flatql
+query
+select * from unnest(cast(null as integer multiset))
+----
+
+onlyif flatql
+query
+select sum(e) from unnest(multiset(select x from t)) as u (e)
+----
+15
+
+onlyif flatql
+query
+select element(multiset(select e from unnest(multiset[array[7]]) as u (e)))
+----
+[7]
+
+# COLLECT
+onlyif flatql
+query
+select g, collect(x) from t group by g order by g
+----
+1,[3,null]
+2,[3,4]
+3,[5]
+
+onlyif flatql
+query
+select collect(x) from t where g = 9
+----
+NULL
+
+onlyif flatql
+query
+select collect(distinct x), collect(x) filter (where x > 3) from t
+----
+[3,null,4,5],[4,5]
+
+onlyif flatql
+query
+select collect(x) = multiset[5, 4, 3, 3, null], collect(x) is not distinct from multiset[5, 4, 3, 3, null] from t
+----
+NULL,1
+
+onlyif flatql
+query
+select x, collect(x) over (order by x nulls last rows 1 preceding) from t order by x nulls last
+----
+3,[3]
+3,[3,3]
+4,[3,4]
+5,[4,5]
+NULL,[5,null]
+
+onlyif flatql
+query
+select collect(m) from t where g = 1
+----
+[[1,2,2],[2,2,3]]
+
+onlyif flatql
+query
+select collect(array[x]) from t where g = 1
+----
+[[3],[null]]
+
+onlyif flatql
+statement error
+select collect(x) from t order by collect(x)
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+query
+select g from t group by g having 3 member of collect(x) order by g
+----
+1
+2
+
+onlyif flatql
+query
+select typeof(collect(x)) from t
+----
+'multiset'
+
+onlyif flatql
+statement error
+select collect(distinct m) from t
+----
+DISTINCT cannot be used with a multiset
+
+# FUSION, INTERSECTION
+onlyif flatql
+query
+select fusion(m), intersection(m) from t
+----
+[1,2,2,2,2,3],[]
+
+onlyif flatql
+query
+select g, fusion(m), intersection(m) from t group by g order by g
+----
+1,[1,2,2,2,2,3],[2,2]
+2,[],[]
+3,NULL,NULL
+
+onlyif flatql
+query
+select fusion(m), intersection(m) from t where g = 3
+----
+NULL,NULL
+
+onlyif flatql
+query
+select fusion(m) filter (where 1 member of m) from t
+----
+[1,2,2]
+
+onlyif flatql
+query
+select g, x, fusion(m) over (order by g, x rows 1 preceding) as f, intersection(m) over (order by g, x rows 1 preceding) as i from t order by g, x
+----
+1,NULL,[2,2,3],[2,2,3]
+1,3,[2,2,3,1,2,2],[2,2]
+2,3,[1,2,2],[1,2,2]
+2,4,[],[]
+3,5,[],[]
+
+onlyif flatql
+statement error
+select fusion(distinct m) from t
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+select intersection(distinct m) over () from t
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+select fusion(x) from t
+----
+FUSION() takes a multiset, not type integer
+
+onlyif flatql
+statement error
+select intersection(array[x]) from t
+----
+INTERSECTION() takes a multiset, not type integer[]
+
+onlyif flatql
+query
+select fusion(null) from t
+----
+NULL
+
+onlyif flatql
+query
+select intersection(n) from (values (multiset[1, null, null]), (multiset[null, 1, null, 2])) as v (n)
+----
+[1,null,null]
+
+onlyif flatql
+query
+select fusion(n) from (values (multiset[array[1]]), (multiset[array[2, 3]])) as v (n)
+----
+[[1],[2,3]]
+
+onlyif flatql
+statement error
+select intersection(n) from (values (multiset[array[1]]), (multiset[array[2, 3]])) as v (n)
+----
+the elements of type integer[] multiset cannot be compared: they are collections
+
+onlyif flatql
+query
+select set(fusion(m)) from t
+----
+[1,2,3]
+
+onlyif flatql
+statement error
+select collect(x, 1) from t
+----
+wrong number of arguments to function collect()
+
+onlyif flatql
+statement error
+select collect(*) from t
+----
+wrong number of arguments to function collect()
+
+# JSON elements compare by value (T882)
+onlyif flatql
+query
+select cardinality(set(multiset[cast('{"a": 1}' as json), cast('{"a":1}' as json)])), multiset[cast('{"a": 1}' as json)] = multiset[cast('{"a":1.0}' as json)]
+----
+1,1
+
+# as the standard defines the operators (6.39)
+onlyif flatql
+query
+select m multiset intersect multiset[2, 3] = multiset(select e from unnest(m) as u (e) intersect all select e from unnest(multiset[2, 3]) as w (e)) from t where g = 1
+----
+1
+1
+
+onlyif flatql
+query
+select m multiset except multiset[2] = multiset(select e from unnest(m) as u (e) except all select e from unnest(multiset[2]) as w (e)) from t where g = 1
+----
+1
+1
+
+# the words are names still
+onlyif flatql
+statement ok
+create table collect (fusion integer, intersection integer)
+
+onlyif flatql
+statement ok
+insert into collect (fusion, intersection) values (1, 2)
+
+onlyif flatql
+query
+select fusion, intersection multiset, fusion collect from collect
+----
+1,2,1
+
+onlyif flatql
+statement error
+create function collect(n integer) returns integer return n + 1
+----
+collect is a built-in function
+
+onlyif flatql
+statement ok
+create view v as select multiset(select 1 union all select 1) as m, collect(1) as c
+
+onlyif flatql
+query
+select * from v
+----
+[1,1],[1]

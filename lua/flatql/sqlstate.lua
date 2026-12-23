@@ -228,6 +228,7 @@ local RULES = {
     { "^ELEMENT%(%) of a multiset of ", "21000" },
     { " takes a multiset, not type ", "42804" },
     { " cannot be used with a multiset$", "42804" },
+    { "^UNNEST of several collections takes arrays only$", "42804" },
     { "^an array cannot be compared with a multiset$", "42804" },
     { "^the elements of type .- cannot be compared: they are collections$", "42804" },
     { "^malformed array literal", "22P02" },

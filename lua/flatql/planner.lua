@@ -1166,6 +1166,37 @@ local function array_collected(ctx, of)
   ctx.of, ctx.convert = of, of and element_cast(of)
 end
 
+-- What an aggregate d of collections (ARRAY_AGG, COLLECT) or of multisets (FUSION, INTERSECTION)
+-- needs to know of its argument.
+local function collecting(d, e, ctx, cx)
+  if not (d.collects or d.of_multisets) then
+    return
+  end
+  local t = overload.plain(cx.session, overload.type_of(e.args[1], cx))
+  T.multisets = T.multisets or d.affinity == "multiset"
+  if d.collects then
+    return array_collected(ctx, t)
+  end
+  local function check(kind, name)
+    if kind ~= "MULTISET" then
+      E.raise("ERROR", "%s() takes a multiset, not type %s", e.name:upper(), name)
+    end
+  end
+  local of, kind = overload.element_type(t)
+  if t then
+    check(kind, overload.name(t))
+  end
+  if e.distinct then
+    E.raise("ERROR", "DISTINCT is not allowed in %s()", e.name:upper())
+  elseif lower(e.name) == "intersection" and of and overload.element_type(of) then
+    require("flatql.multiset").not_grouped(of)
+  end
+  ctx.of = of
+  function ctx.check(v)
+    check(T.is_multiset(v) and "MULTISET", T.type_name(v))
+  end
+end
+
 -- a || b of arrays (9075-2 6.36).
 local function array_concat(l, r, t)
   local lf, rf = l.f, r.f
@@ -1771,8 +1802,8 @@ local function window_call(e, cx, lname, n)
   local fns = W.fns
   local k = #fns + 1
   local ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
-  if ctx and d.collects then
-    array_collected(ctx, overload.plain(cx.session, overload.type_of(e.args[1], cx)))
+  if ctx then
+    collecting(d, e, ctx, cx)
   end
   fns[k] = {
     window = w,
@@ -2200,9 +2231,7 @@ local function call(e, cx)
       groupable(e.args[1], args[1], cx, "ORDER BY")
     end
     local ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
-    if d.collects then
-      array_collected(ctx, overload.plain(cx.session, overload.type_of(e.args[1], cx)))
-    end
+    collecting(d, e, ctx, cx)
     slots[k] = {
       d = d,
       ast = e.args[1],
@@ -2668,9 +2697,11 @@ end
 -- Subqueries -------------------------------------------------------------------------
 
 -- ARRAY(SELECT x ...) (the standard's S095, 9075-2 6.38): the rows of a query of one column, in
--- its order; an empty array without any.
+-- its order; an empty array without any. MULTISET(SELECT x ...) (S271, 6.41): a multiset.
 local function array_query(e, cx, plan)
   local arrays = require("flatql.array")
+  local mt = e.array == "multiset" and T.MULTISET_MT or nil
+  T.multisets = T.multisets or mt ~= nil
   local of = overload.plain(cx.session, overload.element_type(overload.type_of(e, cx)))
   local convert = of and element_cast(of)
   local get = for_row(cx, rows_of(cx, plan))
@@ -2682,9 +2713,9 @@ local function array_query(e, cx, plan)
         local v = rows[i][1]
         items[i] = convert and convert(v) or v
       end
-      return arrays.new(items, n, of or arrays.type_of(items, n))
+      return arrays.new(items, n, of or arrays.type_of(items, n), mt)
     end,
-    aff = "array",
+    aff = mt and "multiset" or "array",
   }
 end
 
@@ -5548,8 +5579,15 @@ local function unnest_def(f, cx)
   for i, a in ipairs(f.args) do
     local x = compile(a, cx)
     local t = overload.type_of(a, cx)
-    local of = overload.element_type(t)
-    if not of and (x.aff ~= "array" or overload.distinct(t)) then
+    local of, kind = overload.element_type(t)
+    if (kind == "MULTISET" or x.aff == "multiset") and (f.ordinality or #f.args > 1) then
+      E.raise(
+        "ERROR",
+        f.ordinality and "WITH ORDINALITY cannot be used with a multiset"
+          or "UNNEST of several collections takes arrays only"
+      )
+    end
+    if not of and (x.aff ~= "array" and x.aff ~= "multiset" or overload.distinct(t)) then
       if t then
         E.raise("ERROR", "function unnest(%s) does not exist", overload.name(t))
       end
@@ -5581,7 +5619,7 @@ local function unnest_def(f, cx)
       for i = 1, n do
         local v = fs[i](row)
         if v ~= NULL then
-          if not T.is_array(v) then
+          if not T.is_array(v) and (not T.is_multiset(v) or n > 1 or ordinality) then
             E.raise("ERROR", "function unnest(%s) does not exist", T.type_name(v))
           end
           arrays[i], count = v, math.max(count, v.n)

@@ -1338,6 +1338,9 @@ function M.parse(sql, file)
         operand = operand,
         query_start = query_start,
         paren_query = paren_query,
+        primary = primary,
+        syntax = syntax,
+        fail_at = fail_at,
         PREC = PREC,
         advance = function(n)
           i = i + n
@@ -7304,7 +7307,8 @@ function dump_expr(e)
     end
     return ("(%sin %s %s)"):format(e.negated and "not-" or "", dump_expr(e.expr), rhs)
   elseif k == "subquery" then
-    return (e.array and "array" or "") .. M.dump_inline(e.select)
+    return (e.array and (e.array == "multiset" and e.array or "array") or "")
+      .. M.dump_inline(e.select)
   elseif k == "exists" then
     return "("
       .. (e.unique and "unique " or "exists ")

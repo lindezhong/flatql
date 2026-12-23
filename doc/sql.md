@@ -412,7 +412,7 @@ SELECT date('2026-01-01', '+' || value || ' days') FROM generate_series(0, 6);
 - `x IN f(args)` is `x IN (SELECT * FROM f(args))`. A function's name is not a table's
   (`'t' is not a function`); a table of that name is found first.
 - `UNNEST(array, ...) [WITH ORDINALITY]` gives a row for each element of an
-  [array](#arrays).
+  [array](#arrays), `UNNEST(m)` for each of a [multiset](#multisets).
 - A database may have table functions of its own: `CREATE FUNCTION ... RETURNS TABLE`
   ([Functions](#functions)).
 - `pragma_<name>(arg, schema)` is the `PRAGMA` of that name that gives rows, as in SQLite:
@@ -1776,8 +1776,18 @@ SELECT id, fruit FROM baskets WHERE fruit = MULTISET['fig', 'kiwi'];
 SELECT id FROM baskets ORDER BY fruit; -- error: ORDER BY cannot be used with a multiset
 ```
 
-The standard's multisets (`S202`, `S281`, parts of `S271` and `S275`; PostgreSQL and SQLite have
-none): an array's elements without an order, each as often as it was put in.
+```sql
+SELECT MULTISET(SELECT x FROM (VALUES (1), (2), (1)) AS v (x) WHERE x < 2);
+-- [1,1]
+SELECT f.one, count(*) FROM baskets, UNNEST(fruit) AS f (one) GROUP BY f.one;
+-- fig | 3
+-- kiwi | 2
+SELECT COLLECT(id), FUSION(fruit), INTERSECTION(fruit) FROM baskets;
+-- [1,2] | ["fig","kiwi","fig","kiwi","fig"] | ["fig","kiwi"]
+```
+
+The standard's multisets (`S202`, `S271`, `S275`, `S281`; PostgreSQL and SQLite have none): an
+array's elements without an order, each as often as it was put in.
 
 - **The type** is `T MULTISET`, without a maximum. T may be an array or a multiset type too.
 - **`MULTISET[x, ...]`** has elements of the type the values have in common, as `ARRAY[...]` has;
@@ -1799,6 +1809,14 @@ none): an array's elements without an order, each as often as it was put in.
   both together, in the one that has fewer, or in a beyond those in b; at most one with
   `DISTINCT`. `ALL` is meant when neither is written, unlike a query's `UNION`. `INTERSECT` binds
   tighter. NULL when a or b is.
+- **`MULTISET(SELECT x ...)`** has the values of a query of one column, which may not have an
+  `ORDER BY` of its own (6.41); without rows it is empty.
+- **`UNNEST(m)`** in `FROM` has a row for each element, as for an array, but only of one multiset
+  and not `WITH ORDINALITY` (7.6).
+- **`COLLECT(x)`** is the multiset of a group's values, NULLs too, and NULL without rows.
+  **`FUSION(m)`** has the elements of all of a group's multisets, **`INTERSECTION(m)`** each value
+  as often as in the multiset that has it least; both leave out NULL multisets, give NULL when
+  there is no other, and take no `DISTINCT`. `FILTER` and `OVER` are as for any aggregate.
 - **`ELEMENT(m)`** is the only element, NULL when there is none; more are an error (`21000`), as in
   the standard. **`CARDINALITY(m)`** counts the elements, NULLs too.
 - **No order**: `<`, `BETWEEN` and the like are errors (`42804`), and so are `m[1]`, `||`,

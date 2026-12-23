@@ -53,6 +53,8 @@ describe("flagging", function()
       "SELECT CAST(ARRAY[] AS integer ARRAY[3]) = ARRAY[1], trim_array(ARRAY[1, 2], 1) FROM t",
       "SELECT element(MULTISET[a]), a MEMBER OF MULTISET[1], SET(MULTISET[a]) IS A SET FROM t",
       "SELECT MULTISET[a] MULTISET UNION DISTINCT CAST(MULTISET[] AS integer MULTISET) FROM t",
+      "SELECT MULTISET(SELECT a FROM t), COLLECT(a), FUSION(MULTISET[a]) FROM t",
+      "SELECT INTERSECTION(MULTISET[x]) FROM UNNEST(MULTISET[1, 2]) AS u (x)",
       "START TRANSACTION",
       "UPDATE t SET b = 'z' WHERE a = 1",
       "COMMIT",

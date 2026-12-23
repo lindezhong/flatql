@@ -536,6 +536,10 @@ local function of_call(e, cx)
     return common(types, n)
   elseif name == "array_agg" then
     return first and first .. " ARRAY"
+  elseif name == "collect" then
+    return first and first .. " MULTISET"
+  elseif name == "fusion" or name == "intersection" then
+    return first
   elseif name == "sum" or name == "avg" then
     if first and NUMBER[first] then
       return first == "DECFLOAT" and first
@@ -610,7 +614,7 @@ function type_of(e, cx)
   elseif k == "subquery" then
     local cols = COLUMNS[e]
     local t = cols and cols[1] and of_column(session, cols[1]) or nil
-    return t and e.array and t .. " ARRAY" or t
+    return t and e.array and t .. (e.array == "multiset" and " MULTISET" or " ARRAY") or t
   end
   return nil
 end

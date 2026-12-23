@@ -1110,15 +1110,63 @@ select count(*) from (select m from t union all select m from t) as q
 ----
 2
 
-# no columns of multisets
+# by hand: 9075-2, 7.6 SR 7
 skipif postgresql
-xfail flatql
 query
 select x from t, unnest(m) as u (x) order by x
 ----
 1
 1
 2
+
+# by hand: 9075-2, 7.6 SR 7: a multiset alone and without ORDINALITY
+skipif postgresql
+statement error
+select * from unnest(multiset[1, 2]) with ordinality as u (x, n)
+----
+42804
+
+# by hand: 9075-2, 7.6 SR 7: a multiset alone and without ORDINALITY
+skipif postgresql
+statement error
+select * from unnest(multiset[1, 2], multiset[3]) as u (x, y)
+----
+42804
+
+# by hand: 9075-2, 6.41 GR 3
+skipif postgresql
+query
+select multiset(select x from (values (1), (null), (1)) as v (x)) is not distinct from multiset[null, 1, 1], cardinality(multiset(select x from (values (1)) as v (x) where x > 1))
+----
+TRUE,0
+
+# by hand: 9075-2, 6.41 SR 4 b: no ORDER BY
+skipif postgresql
+statement error
+select multiset(select x from (values (1), (2)) as v (x) order by x)
+----
+42601
+
+# by hand: 9075-2, 6.41 SR 4 a: one column
+skipif postgresql
+statement error
+select multiset(select x, x from (values (1), (2)) as v (x))
+----
+42601
+
+# by hand: 9075-2, 10.9 SR 5 l: COLLECT(x) is FUSION(MULTISET[x]), which keeps NULLs
+skipif postgresql
+query
+select collect(x) is not distinct from multiset[2, null, 1, 1], cardinality(collect(distinct x)) from (values (1), (null), (1), (2)) as v (x)
+----
+TRUE,3
+
+# by hand: 9075-2, 10.9 GR 6: NULL without rows
+skipif postgresql
+query
+select collect(x) from (values (1)) as v (x) where x > 1
+----
+NULL
 
 feature S272
 # PostgreSQL has no multisets: by hand; flatql: no multisets
@@ -1208,13 +1256,33 @@ select multiset[1] submultiset of multiset[1, 2], multiset[1, 1] is a set, cardi
 ----
 TRUE,FALSE,1
 
-# no aggregates of multisets
+# by hand: 9075-2, 10.9 GR 6
 skipif postgresql
-xfail flatql
 query
 select cardinality(collect(x)), cardinality(fusion(m)), cardinality(intersection(m)) from (values (1, multiset[1, 2]), (2, multiset[2])) as v (x, m)
 ----
 2,3,1
+
+# by hand: 9075-2, 10.9 GR 6: NULLs among the multisets are left out
+skipif postgresql
+query
+select fusion(m) = multiset[1, 1, 1, 2], intersection(m) = multiset[1] from (values (multiset[1, 1]), (null), (multiset[2, 1])) as v (m)
+----
+TRUE,TRUE
+
+# by hand: 9075-2, 10.9 GR 6: NULL without a multiset
+skipif postgresql
+query
+select fusion(m), intersection(m) from (values (cast(null as integer multiset))) as v (m)
+----
+NULL,NULL
+
+# by hand: 9075-2, 10.9 SR 5 m: DISTINCT is not allowed
+skipif postgresql
+statement error
+select fusion(distinct m) from (values (multiset[1])) as v (m)
+----
+42804
 
 feature S281
 # PostgreSQL's arrays of arrays are matrices: by hand

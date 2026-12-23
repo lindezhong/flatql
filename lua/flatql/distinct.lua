@@ -206,6 +206,7 @@ local TAKES = {
   least = true,
   any_value = true,
   array_agg = true,
+  collect = true,
   first_value = true,
   last_value = true,
   nth_value = { true },
