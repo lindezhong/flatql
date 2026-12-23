@@ -423,13 +423,23 @@ function M.whole_digits(v)
   return #s
 end
 
----types.lua's format_real, by which M.digits_key knows a REAL's digits.
----@type fun(x: number): string
-M.real_text = nil
+---The number a REAL is where decimals are exact (DECFLOAT, keys): the first of 15, 16 and 17
+---digits that give the double back. One of at most 15 digits is so its own double's.
+---@param x number finite
+---@return string
+function M.shortest(x)
+  for digits = 15, 16 do
+    local s = format("%." .. digits .. "g", x)
+    if tonumber(s) == x then
+      return s
+    end
+  end
+  return format("%.17g", x)
+end
 
 ---The key of a number of these digits (no zero first or last) times 10^exp: its nearest double,
----when the digits are those of a REAL's text (any of at most 15 are, and no other such number
----has that double) or an INTEGER's; else the digits.
+---when the digits are a REAL's (M.shortest: any of at most 15 are, and no other number is that
+---double's) or an INTEGER's; else the digits.
 ---@param neg string "-" or ""
 ---@param digits string
 ---@param exp integer
@@ -441,7 +451,7 @@ function M.digits_key(neg, digits, exp)
     local x = tonumber(digits .. "e" .. exp) --[[@as number]]
     local same = n <= 15 and top >= -307 and top <= 307 or x <= MAXINT and exp >= 0
     if not same and x > 0 and x < math.huge then
-      local mant, e = M.real_text(x):match("^([%d.]+)e?(.*)$")
+      local mant, e = M.shortest(x):match("^([%d.]+)e?(.*)$")
       local int, frac = mant:match("^(%d*)%.?(%d*)$")
       frac = frac:gsub("0+$", "")
       local all = (int .. frac):gsub("^0+", "")
@@ -456,7 +466,7 @@ function M.digits_key(neg, digits, exp)
 end
 
 ---What T.key gives for it: equal exactly for equal values, an INTEGER's and a REAL's too (as
----the number its text is).
+---the number M.shortest is).
 ---@param v flatql.Decimal
 ---@return number|string
 function M.key(v)

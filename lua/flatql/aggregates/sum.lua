@@ -170,7 +170,7 @@ function acc.decfloat(st, n)
   if (st.decfloats or 0) == 0 then
     return nil
   end
-  local sum = st.approx and (T.real_to_decimal(acc.value(st)) or F.overflow()) or decimal(st)
+  local sum = st.approx and T.shortest(acc.value(st)) or decimal(st)
   return n and F.ratio(sum, n, 34) or F.from(sum, 34)
 end
 

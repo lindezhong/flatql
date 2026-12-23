@@ -759,17 +759,18 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   column is converted once, when planned (`typed_const`). `limit_of` rounds to a
   `DECIMAL(p, s)` and checks it; loose (a file's value) only pads it to s.
 - DECFLOATs (`decfloat.lua`): IEEE 754's decimal64 and decimal128 by precision, exponents and
-  the exponent of a result, but halves away from zero and no NaN, infinity or -0. The small
-  form is a double's integer, whose results of up to 16 digits need no rounding; the rest are
-  `decimal.lua`'s limbs. With a REAL the arithmetic is a DECFLOAT's, the REAL the number its
-  text is; `spec/decfloat_spec.lua` has results of Python's `decimal`.
+  the exponent of a result, but halves away from zero and no NaN, infinity or -0. The small form
+  is a double's integer, whose results of up to 16 digits need no rounding; the rest are
+  `decimal.lua`'s limbs. With a REAL the arithmetic is a DECFLOAT's, the REAL the shortest
+  number that gives it back (`numeric.shortest`: its text may have more digits);
+  `spec/decfloat_spec.lua` has results of Python's `decimal`.
 - One formatter for REAL (`format_real`): SQLite's rules for `%!.17g` (at most 17
   significant digits, fewer when they round-trip, `.0` kept, when to use an exponent) with
   correctly rounded digits, where SQLite rounds its own approximate ones: about 1.6% of
   values end one digit apart from SQLite's, flatql's always the closer to the exact value.
   CAST, the CLI and every file format use it; `tostring` is never used.
 - `types.key(v)` normalizes a value for hashing (`1`, `1.0` and `true` share a key). A decimal
-  or DECFLOAT that is the number a REAL's text is has that double (any of at most 15 digits is
+  or DECFLOAT that is the shortest number giving a REAL has that double (any of at most 15 digits is
   one, and no two such share one), another its own digits; beside a REAL column the other side
   is made a REAL first (the planner's affinity `real`, `types.real_affinity`), so that a lookup
   finds what a comparison does.

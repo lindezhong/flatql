@@ -1579,7 +1579,7 @@ SELECT sum(amount), sum(amount) = 12.65, 0.1 + 0.2 FROM bills;   -- 12.65, 1, 0.
   exact one has more digits than the last.
 - Comparisons go by value (1.5 equals 1.50), beside a REAL as REALs. So do `GROUP BY`,
   `DISTINCT`, `UNIQUE` and joins, but that in a column of type `ANY` a decimal and the REAL
-  nearest to it are two when the decimal has more digits than the REAL's text.
+  nearest to it are two when a shorter decimal gives that REAL.
 - `sum`, `min`, `max` and `avg` give decimals, `avg` of integers too (`avg` of 1 and 2 is
   `1.5000000000000000`), and so do `round`, `trunc`, `ceil`, `floor`, `abs` and `mod` of
   decimals. `total`, `median` and the other [functions of numbers](functions.md#math-functions)
@@ -1614,9 +1614,9 @@ SELECT CAST(1 AS DECFLOAT) / 3, CAST('0.1' AS DECFLOAT) + 0.2;
   infinite. A text beside a `DECFLOAT` is read as one.
 - `+`, `-`, `*`, `/` and `%` with one give one: of 34 digits when one operand has 34, is a
   decimal of more than 16 digits or is a REAL, else of 16. A quotient has the digits it needs
-  (`10 / 4` is `2.5`), all of them when they do not end. A REAL counts as the number its text
-  is, `0.1e0` as 0.1.
-- Comparisons go by the exact value, a REAL's again its text's; `GROUP BY`, `DISTINCT`, `UNIQUE`
+  (`10 / 4` is `2.5`), all of them when they do not end. A REAL counts as the shortest number
+  that gives it back, `0.1e0` as 0.1.
+- Comparisons go by the exact value, a REAL's again the shortest's; `GROUP BY`, `DISTINCT`, `UNIQUE`
   and joins agree with them.
 - `sum` and `avg` give a `DECFLOAT(34)`; `min`, `max`, `abs`, `round`, `trunc`, `ceil`, `floor` and
   `mod` keep the type, and the other [functions of numbers](functions.md#math-functions) give

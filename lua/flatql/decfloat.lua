@@ -8,7 +8,7 @@
 -- c is a Lua number while it is within +-(2^53-1); a longer one is a, decimal.lua's limbs, with
 -- its sign in neg, and c is nil. A value has one form only. Its text (s) and its nearest double
 -- (n) are made when first asked for and kept. An operand may also be an INTEGER or a decimal
--- (numeric.lua); types.lua gives a REAL as the decimal its text is.
+-- (numeric.lua); types.lua gives a REAL as the shortest decimal that gives it back.
 local D = require("flatql.decimal")
 local N = require("flatql.numeric")
 

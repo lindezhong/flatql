@@ -720,7 +720,7 @@ local function exact_math(op, left, right)
   return (op == "/" and N.div or N.mod)(left, right)
 end
 
--- What a value is in arithmetic beside a DECFLOAT(p): a REAL the number its text is and a
+-- What a value is in arithmetic beside a DECFLOAT(p): a REAL the number M.shortest is and a
 -- DECFLOAT(34); text that is a number that one; NULL NULL.
 local function decfloat_operand(v, p)
   local mt = getmetatable(v)
@@ -734,7 +734,7 @@ local function decfloat_operand(v, p)
   end
   local kind, x = M.numeric(v)
   if kind == "real" then
-    x = M.real_to_decimal(x) or F.overflow() --[[@as flatql.Decimal]]
+    x = M.shortest(x)
     return F.from(x, mt == REAL_MT and 34 or p)
   end
   return x
@@ -1088,7 +1088,6 @@ function M.format_real(r)
   end
   return neg and ("-" .. out) or out
 end
-N.real_text = M.format_real
 
 ---Any value as text, as SQLite stringifies it (concatenation, CAST AS TEXT): NULL stays
 ---NULL; booleans are 'true' / 'false' (design 13.10).
@@ -1175,7 +1174,7 @@ end
 
 ---Compare two values in SQLite's order (sqlite3MemCompare): NULL < numbers (BOOLEAN as
 ---1 / 0; decimals exactly, beside a REAL as doubles; a DECFLOAT exactly, beside a REAL too, which
----is the number its text is) < text < blobs; text by the collation's
+---is the number M.shortest is) < text < blobs; text by the collation's
 ---compare (bytes by default); then JSON, then dates and timestamps (one time line), times,
 ---intervals. -1, 0 or 1.
 ---@param a flatql.Value
@@ -1192,15 +1191,15 @@ function M.compare(a, b, collate)
       local ma, mb = getmetatable(a), getmetatable(b)
       if ma == DF_MT or mb == DF_MT then
         if ma == REAL_MT then
-          a = M.real_to_decimal(a.n) or a.n > 0 and 1 or -1
-          if type(a) == "number" then
-            return a -- an infinity
+          if a.n == huge or a.n == -huge then
+            return a.n > 0 and 1 or -1
           end
+          a = M.shortest(a.n)
         elseif mb == REAL_MT then
-          b = M.real_to_decimal(b.n) or b.n > 0 and -1 or 1
-          if type(b) == "number" then
-            return b
+          if b.n == huge or b.n == -huge then
+            return b.n > 0 and -1 or 1
           end
+          b = M.shortest(b.n)
         end
         return F.compare(as_int(a), as_int(b))
       elseif ma == DEC_MT and mb ~= REAL_MT or mb == DEC_MT and ma ~= REAL_MT then
@@ -1223,7 +1222,7 @@ end
 
 ---A Lua table key for a value, equal for values SQL finds equal (design 13.6): numbers
 ---(1, 1.0 and true share a key), text and blobs apart, NULL itself. A decimal that is not the
----number a REAL's text is has a key of its own, though it may compare equal to it (numeric.lua
+---number M.shortest of a REAL has a key of its own, though it may compare equal to it (numeric.lua
 ---key).
 ---@param v flatql.Value
 ---@return any
@@ -1397,6 +1396,16 @@ local function integral(x)
   return x == floor(x) and x <= MAXINT and x >= -MAXINT
 end
 
+-- A REAL as the decimal it is beside a DECFLOAT, the shortest that gives it back; an infinity
+-- is an error.
+local function shortest(x)
+  if x ~= x or x == huge or x == -huge then
+    return F.overflow()
+  end
+  return N.parse(N.shortest(x)) --[[@as flatql.Decimal]]
+end
+M.shortest = shortest
+
 ---A REAL as a decimal: the digits of its text, the fewest that give it back; nil for an
 ---infinity.
 ---@param x number
@@ -1424,8 +1433,8 @@ local function precision_of(name)
   return p
 end
 
--- A value as a DECFLOAT(p), or nil when it is no number: a REAL the number its text is (lit: as
--- a file has it).
+-- A value as a DECFLOAT(p), or nil when it is no number: a REAL the number M.shortest is (lit:
+-- as a file has it).
 local function to_decfloat(v, p)
   local t = type(v)
   if t == "string" then
@@ -1440,7 +1449,7 @@ local function to_decfloat(v, p)
     if v.lit then
       return F.parse(v.lit, p)
     end
-    return F.from(M.real_to_decimal(v.n) or F.overflow() --[[@as flatql.Decimal]], p)
+    return F.from(shortest(v.n), p)
   elseif mt == DEC_MT or mt == DF_MT then
     return F.from(v, p)
   end

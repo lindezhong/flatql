@@ -338,3 +338,16 @@ select r from t
 0.1
 0.30000000000000004
 7
+
+# Two decimals nearest to one REAL are two; a DECFLOAT is that REAL when it is the shorter.
+onlyif flatql
+query
+select count(distinct x) from (select 93.6956579675431 as x union all select 93.695657967543099)
+----
+2
+
+onlyif flatql
+query
+select cast('93.6956579675431' as decfloat) = 93.6956579675431e0, cast('93.695657967543099' as decfloat) = 93.6956579675431e0, cast(93.6956579675431e0 as decfloat)
+----
+1,0,93.6956579675431

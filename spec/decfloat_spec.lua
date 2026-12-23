@@ -77,6 +77,16 @@ describe("decfloat", function()
       assert.equal(0, T.compare(T.negate(v), T.negate(real)), s)
       assert.equal(T.key(T.negate(real)), T.key(T.negate(v)), s)
     end
+    -- Two numbers of one double, whose text (SQLite's) is the longer: the shorter is the REAL.
+    local short, long = T.decimal("93.6956579675431"), T.decimal("93.695657967543099")
+    ---@cast short -nil
+    ---@cast long -nil
+    local real = T.real(93.6956579675431)
+    assert.equal("93.695657967543099", T.format_real(real.n))
+    assert.are_not.equal(T.key(short), T.key(long))
+    assert.equal(T.key(real), T.key(short))
+    assert.equal(0, T.compare(F.from(short, 34), real))
+    assert.equal(-1, T.compare(F.from(long, 34), real))
     for _, s in ipairs({ "0.300000000000000041", "9007199254740993", "1E+400", "1E-400" }) do
       local v = assert(F.parse(s, 34))
       assert.equal("string", type(T.key(v)), s)
