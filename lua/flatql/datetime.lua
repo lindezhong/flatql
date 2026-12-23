@@ -954,7 +954,7 @@ end
 
 ---A value converted to another kind as CAST does (PostgreSQL's casts between them): text
 ---is read; date <-> timestamp(tz) <-> time, time <-> interval; else "cannot cast type x to
----y".
+---y". An infinite timestamp's time is NULL.
 ---@param v any
 ---@param kind string
 ---@return table
@@ -982,7 +982,7 @@ function M.cast(v, kind)
     return M.date(v.d)
   elseif (from == "timestamp" or from == "timestamptz") and kind == "time" then
     if v.d == huge or v.d == -huge then
-      return M.time(0)
+      return T.NULL -- (timestamp_time: it has no time of day)
     end
     return M.time(v.us)
   elseif from == "timestamptz" and kind == "timestamp" then

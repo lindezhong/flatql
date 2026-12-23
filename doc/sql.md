@@ -1686,8 +1686,9 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
   [Schema and types](schema-and-types.md#dates-and-times-in-the-files).
 - `CAST` converts text, and between the kinds as PostgreSQL: a date to a timestamp, a timestamp
   to a date or a time, a timestamp to `TIMESTAMPTZ` and back (in the session's zone), a time to
-  an interval and back; to `TEXT` its text, to `JSON` a string of the file's text. A number is
-  none (`cannot cast type integer to date`), nor is one of them a number.
+  an interval and back; to `TEXT` its text, to `JSON` a string of its ISO 8601 text
+  (`2024-01-31T08:00:00`). An infinite timestamp has no time (NULL). A number is none (`cannot
+  cast type integer to date`), nor is one of them a number.
 - Comparisons: a `DATE`, a `TIMESTAMP` and a `TIMESTAMPTZ` are on one time line (a date is
   its midnight); text beside one reads as its type, so `day = '2024-01-31'` works, with
   an index too, and `make_date(2024, 1, 31) = '2024-01-31'`: text that is none is an error
