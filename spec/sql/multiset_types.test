@@ -1,0 +1,363 @@
+# Distinct types and domains over multisets, multisets of a distinct type's values, collections in
+# collections (the standard's S402, S281).
+
+# A distinct type over a multiset (S402): an operand where a multiset is (6.39 SR 1), not of =.
+onlyif flatql
+statement ok
+create type bag as integer multiset final
+
+onlyif flatql
+query
+select cardinality(cast(multiset[1, 1] as bag)), cast(multiset[1, 1] as bag) multiset union multiset[2]
+----
+2,[1,1,2]
+
+onlyif flatql
+query
+select 1 member of cast(multiset[1, 1] as bag), cast(multiset[1, 1] as bag) is a set, set(cast(multiset[1, 1] as bag))
+----
+1,0,[1]
+
+onlyif flatql
+query
+select element(cast(multiset[1] as bag)), multiset[1] submultiset of cast(multiset[1, 1] as bag)
+----
+1,1
+
+onlyif flatql
+query
+select cast(multiset[1, 2] as bag) = cast(multiset[2, 1] as bag)
+----
+1
+
+onlyif flatql
+statement error
+select cast(multiset[1, 2] as bag) = multiset[1, 2]
+----
+operator does not exist: bag = integer multiset
+
+onlyif flatql
+query
+select bag(multiset[1, 2]), integer(bag(multiset[1]))
+----
+[1,2],[1]
+
+onlyif flatql
+statement error
+select cast(array[1, 1] as bag)
+----
+cannot cast type integer[] to bag
+
+onlyif flatql
+statement ok
+create table tb (b bag, id integer)
+
+onlyif flatql
+statement ok
+insert into tb values (cast(multiset[1, 2] as bag), 1), (multiset[2, 1, 1], 2)
+
+onlyif flatql
+statement error
+insert into tb values (array[1], 3)
+----
+cannot store ARRAY value in bag column tb.b
+
+onlyif flatql
+statement ok
+update tb set b = b multiset union multiset[7] where id = 2
+
+onlyif flatql
+query
+select * from tb
+----
+[1,2],1
+[2,1,1,7],2
+
+onlyif flatql
+query
+select id from tb where b = bag(multiset[2, 1])
+----
+1
+
+onlyif flatql
+query
+select a.id, c.id from tb as a join tb as c using (b) order by 1
+----
+1,1
+2,2
+
+onlyif flatql
+query
+select id, x from tb, unnest(b) as u (x) order by id, x
+----
+1,1
+1,2
+2,1
+2,1
+2,2
+2,7
+
+onlyif flatql
+query
+select fusion(b), intersection(b), collect(id) from tb
+----
+[1,2,2,1,1,7],[1,2],[1,2]
+
+onlyif flatql
+statement error
+select b from tb order by b
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+statement error
+select distinct b from tb
+----
+DISTINCT cannot be used with a multiset
+
+onlyif flatql
+statement error
+create table ub (b bag unique)
+----
+UNIQUE cannot be used with a multiset
+
+onlyif flatql
+statement ok
+create function size(b bag) returns integer return cardinality(b)
+
+onlyif flatql
+statement ok
+create function size(b integer multiset) returns integer return 0 - cardinality(b)
+
+onlyif flatql
+query
+select size(b), size(cast(b as integer multiset)) from tb where id = 1
+----
+2,-2
+
+onlyif flatql
+statement error
+select bag(multiset[1]) || array[1]
+----
+|| joins an array to an array, not to type integer multiset
+
+onlyif flatql
+statement error
+select b[1] from tb
+----
+cannot subscript type integer multiset: it is no array
+
+# A multiset of a distinct type's values
+onlyif flatql
+statement ok
+create type num as integer final
+
+onlyif flatql
+statement ok
+create table nm (m num multiset)
+
+onlyif flatql
+statement ok
+insert into nm values (multiset[num(1), num(1)]), (multiset[1])
+
+onlyif flatql
+query
+select m, element(set(m)) = num(1), num(1) member of m from nm
+----
+[1,1],1,1
+[1],1,1
+
+onlyif flatql
+statement error
+select 1 member of m from nm
+----
+operator does not exist: integer MEMBER OF num multiset
+
+onlyif flatql
+query
+select m multiset union multiset[num(2)] from nm
+----
+[1,1,2]
+[1,2]
+
+onlyif flatql
+statement error
+select m multiset union multiset[2] from nm
+----
+MULTISET UNION types num and integer cannot be matched
+
+onlyif flatql
+statement error
+select multiset[1] submultiset of m from nm
+----
+operator does not exist: integer multiset SUBMULTISET OF num multiset
+
+onlyif flatql
+statement error
+select m = multiset[1] from nm
+----
+operator does not exist: num multiset = integer multiset
+
+onlyif flatql
+query
+select collect(num(1)), sum(integer(x)) from nm, unnest(m) as u (x)
+----
+[1,1,1],3
+
+onlyif flatql
+statement ok
+create domain dbag as integer multiset check (cardinality(value) < 3) default multiset[4]
+
+onlyif flatql
+statement ok
+create table dd (id integer, d dbag)
+
+onlyif flatql
+statement ok
+insert into dd (id) values (1)
+
+onlyif flatql
+statement error
+insert into dd values (2, multiset[1, 2, 3])
+----
+value for domain dbag violates check constraint "dbag_check"
+
+onlyif flatql
+statement error
+update dd set d = d multiset union multiset[4, 4]
+----
+value for domain dbag violates check constraint "dbag_check"
+
+onlyif flatql
+statement ok
+update dd set d = d multiset union multiset[5]
+
+onlyif flatql
+query
+select d, d = multiset[5, 4], 4 member of d, typeof(d) from dd
+----
+[4,5],1,1,'multiset'
+
+onlyif flatql
+statement error
+select cast('[5,6]' as dbag), cast(multiset[1, 2, 3] as dbag)
+----
+value for domain dbag violates check constraint "dbag_check"
+
+onlyif flatql
+statement error
+create table dx (d dbag multiset)
+----
+a multiset of the type dbag is not supported
+
+# Collections in collections
+onlyif flatql
+statement ok
+create table nest (a integer multiset array[2], b integer array multiset, c integer multiset multiset)
+
+onlyif flatql
+statement ok
+insert into nest values (array[multiset[1, 1], cast(multiset[] as integer multiset)], multiset[array[1], array[1]], multiset[multiset[2]])
+
+onlyif flatql
+statement error
+insert into nest (a) values (array[multiset[1], multiset[1], multiset[1]])
+----
+array data, right truncation: 3 elements for type integer multiset[2]
+
+onlyif flatql
+query
+select * from nest
+----
+[[1,1],[]],[[1],[1]],[[2]]
+
+onlyif flatql
+query
+select a[1], element(c), cardinality(b), b multiset union b from nest
+----
+[1,1],[2],2,[[1],[1],[1],[1]]
+
+onlyif flatql
+statement ok
+update nest set a[2] = multiset[5]
+
+onlyif flatql
+query
+select a[2] = multiset[5], a[1] multiset except multiset[1] from nest
+----
+1,[1]
+
+onlyif flatql
+statement error
+select b = b from nest
+----
+the elements of type integer[] multiset cannot be compared: they are collections
+
+onlyif flatql
+statement error
+select set(b) from nest
+----
+the elements of type integer[] multiset cannot be compared: they are collections
+
+onlyif flatql
+query
+select a = a from nest
+----
+1
+
+onlyif flatql
+statement error
+select a from nest order by a
+----
+ORDER BY cannot be used with a multiset
+
+onlyif flatql
+query
+select x, cardinality(x) from nest, unnest(b) as u (x)
+----
+[1],1
+[1],1
+
+onlyif flatql
+statement error
+drop type bag
+----
+cannot drop type bag because other objects depend on it
+
+onlyif flatql
+statement ok
+create view iv as select b from tb
+
+onlyif flatql
+query
+select column_name, data_type, udt_name from information_schema.columns where table_name in ('nest', 'nm', 'tb') order by 1
+----
+'a','ARRAY',NULL
+'b','MULTISET',NULL
+'b','USER-DEFINED','bag'
+'c','MULTISET',NULL
+'id','integer',NULL
+'m','MULTISET',NULL
+
+onlyif flatql
+query
+select object_name, collection_type_identifier, data_type from information_schema.element_types order by 1, 2, 3
+----
+'bag','1','integer'
+'dbag','1','integer'
+'dd','2','integer'
+'nest','1','MULTISET'
+'nest','2','ARRAY'
+'nest','3','MULTISET'
+'nest','a1','integer'
+'nest','a2','integer'
+'nest','a3','integer'
+'nm','1','USER-DEFINED'
+'size_2','1','integer'
+
+# TABLE(query) as a value is a multiset of rows
+onlyif flatql
+statement error
+select table(select 1)
+----
+near "table": syntax error

@@ -2068,7 +2068,8 @@ local function is_element(e, cx)
     return false
   end
   compile(a, cx)
-  if select(2, overload.element_type(overload.type_of(a, cx))) == "MULTISET" then
+  local t = overload.collection(session, overload.type_of(a, cx))
+  if select(2, overload.element_type(t)) == "MULTISET" then
     return true
   end
   local made = cx.realm:has_function("element")

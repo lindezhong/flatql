@@ -1787,8 +1787,8 @@ SELECT COLLECT(id), FUSION(fruit), INTERSECTION(fruit) FROM baskets;
 -- [1,2] | ["fig","kiwi","fig","kiwi","fig"] | ["fig","kiwi"]
 ```
 
-The standard's multisets (`S202`, `S271`, `S275`, `S281`; PostgreSQL and SQLite have none): an
-array's elements without an order, each as often as it was put in.
+The standard's multisets (`S202`, `S271`, `S275`, `S281`, `S402`; PostgreSQL and SQLite have
+none): an array's elements without an order, each as often as it was put in.
 
 - **The type** is `T MULTISET`, without a maximum. T may be an array or a multiset type too.
 - **`MULTISET[x, ...]`** has elements of the type the values have in common, as `ARRAY[...]` has;
@@ -1827,6 +1827,12 @@ array's elements without an order, each as often as it was put in.
   `UNION`, `INTERSECT` and `EXCEPT` of queries (but not `UNION ALL`), `UNIQUE`, `PRIMARY KEY`,
   `FOREIGN KEY`, an index and `SEARCH` are errors for a multiset and for an array with multisets
   in it. `=`, `IN`, `IS DISTINCT FROM`, `USING`, `NATURAL` and `CYCLE` take them.
+- **Other types**: a [domain](#domains) may be of a multiset type, and a
+  [distinct type](#distinct-types) made of one (`CREATE TYPE bag AS INTEGER MULTISET`, `S402`): its
+  values are operands as they are, and `=` takes only its own. A multiset of a distinct type's
+  values has only such members. [Routines](#routines) have parameters and results of multisets,
+  overloaded by the elements' type, and apart from arrays. The elements cannot be of a domain or of
+  an extension's type, nor rows: there is no `TABLE(SELECT ...)` as a value (`T326`).
 - Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
   compare them is an error, as in the standard (9075-2 9.13).
 - Text is JSON, read and written as an [array's](#arrays); `typeof()` is `'multiset'`.
@@ -2622,8 +2628,8 @@ type with constraints; a distinct type has no constraints, and is not its source
   `count`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
   `lag`, `lead`, `first_value`, `last_value`, `nth_value` and `percentile_disc` take them and
   give the type; every other operator and built-in function refuses them (`function sum(usd)
-  does not exist`, `42883`): `sum(decimal(price))`; but one over an [array](#arrays) is an array
-  to what takes one. `typeof` is that of the source's value.
+  does not exist`, `42883`): `sum(decimal(price))`; but one over an [array](#arrays) or a
+  [multiset](#multisets) is one to what takes one. `typeof` is that of the source's value.
 - **Written to a column** of the type, a value of another type is converted, as to the source
   type; a value of a distinct type goes to a column of its own or of its source type only
   (`42804`). A foreign key between columns of different ones is a mismatch.

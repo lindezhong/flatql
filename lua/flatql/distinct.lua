@@ -219,7 +219,13 @@ local TAKES = {
 TAKES["if"] = TAKES.iif
 
 -- The functions of arrays and multisets take a distinct type over one as it is.
-local COLLECTIONS = { cardinality = true, trim_array = true, array_max_cardinality = true }
+local COLLECTIONS = {
+  cardinality = true,
+  trim_array = true,
+  array_max_cardinality = true,
+  fusion = true,
+  intersection = true,
+}
 
 local CHECK = {}
 
@@ -249,6 +255,31 @@ CHECK["array"] = function(e, cx)
     types[i] = overload.type_of(x, cx)
   end
   matched(e.multiset and "MULTISET" or "ARRAY", types, n)
+end
+
+-- An operator of multisets: the element types are compared or combined.
+local MULTISET_OP = {
+  member = "MEMBER OF",
+  submultiset = "SUBMULTISET OF",
+  union = "MULTISET UNION",
+  intersect = "MULTISET INTERSECT",
+  except = "MULTISET EXCEPT",
+}
+CHECK["multiset"] = function(e, cx)
+  local op = MULTISET_OP[e.op]
+  if op then
+    local session = cx.session
+    local a, b = overload.type_of(e.args[1], cx), overload.type_of(e.args[2], cx)
+    b = overload.collection(session, b)
+    if e.op == "member" then
+      local of = overload.element_type(b)
+      if a and of and a ~= of and (overload.distinct_in(a) or overload.distinct_in(of)) then
+        no_operator(op, a, b)
+      end
+    else
+      compared(op, overload.collection(session, a), b)
+    end
+  end
 end
 
 -- SET x[i] = v: of a distinct type's elements, one of its own or of its source type.
@@ -362,8 +393,8 @@ CHECK["cast"] = function(e, cx)
 end
 
 CHECK["call"] = function(e, cx)
-  if e.accessor or overload.noted(e) or overload.noted_cast(e) then
-    return -- (a routine's arguments: routine.lua choose; a type's function: convert)
+  if e.accessor or e.multiset or overload.noted(e) or overload.noted_cast(e) then
+    return -- (a routine's arguments: routine.lua choose; a type's function: convert; ELEMENT)
   end
   if e.filter then
     condition(e.filter, cx, "FILTER")

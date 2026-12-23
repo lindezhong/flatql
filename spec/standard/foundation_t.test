@@ -2675,6 +2675,14 @@ select data_type from information_schema.routines where lower(routine_name) = 'g
 ----
 'MULTISET'
 
+# by hand: 9075-2, 6.41 SR 1 and CR 2: a multiset of a query's rows; flatql has no row types
+skipif postgresql
+xfail flatql
+query
+select cardinality(table (select a, b from u))
+----
+3
+
 feature T331
 # no roles
 xfail flatql

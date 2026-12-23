@@ -207,7 +207,7 @@ local function store_value(def, cid, v, session, loose)
   end
   if c == nil then
     local kind = T.typeof(v):upper()
-    local of = T.is_collection(v) and T.affinity(col.type)
+    local of = T.is_collection(v) and col.affinity
     E.raise_state(
       "MISMATCH",
       (of == "ARRAY" or of == "MULTISET") and of ~= kind and "42804" or "22018",

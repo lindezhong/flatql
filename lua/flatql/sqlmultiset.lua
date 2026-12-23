@@ -34,11 +34,12 @@ function M.type_of(e, cx)
   if PREDICATE[e.op] then
     return "BOOLEAN"
   end
-  local t = overload.type_of(e.args[1], cx)
+  local t = overload.collection(cx.session, overload.type_of(e.args[1], cx))
   if e.op == "element" then
     return (overload.element_type(t))
   elseif e.args[2] then
-    return overload.common({ t, overload.type_of(e.args[2], cx) }, 2)
+    local other = overload.collection(cx.session, overload.type_of(e.args[2], cx))
+    return overload.common({ t, other }, 2)
   end
   return t
 end
@@ -48,7 +49,7 @@ end
 local function operand(e, i, cx)
   local a, op = e.args[i], e.op
   local x = require("flatql.planner").compile(a, cx)
-  local t = overload.type_of(a, cx)
+  local t = overload.collection(cx.session, overload.type_of(a, cx))
   local of, kind = overload.element_type(t)
   if t and kind ~= "MULTISET" then
     no_multiset(op, overload.name(t))

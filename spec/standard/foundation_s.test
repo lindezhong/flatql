@@ -1426,13 +1426,37 @@ select cardinality(cast(cast(multiset[1, 1] as bag) as integer multiset))
 ----
 2
 
-# by hand: 9075-2, 6.39 SR 1: an operand may be of a distinct type; flatql: only after a CAST
+# by hand: 9075-2, 6.39 SR 1, 8.17: a distinct type whose source type is a multiset is an operand
 skipif postgresql
-xfail flatql
 query
-select cardinality(cast(multiset[1, 1] as bag) multiset union multiset[2])
+select cardinality(cast(multiset[1, 1] as bag) multiset union multiset[2]), cast(multiset[1, 1] as bag) is a set, multiset[1] submultiset of cast(multiset[1, 1] as bag)
 ----
-3
+3,FALSE,TRUE
+
+# by hand: 9075-2, 4.7.5: values of a distinct type compare with their own only
+skipif postgresql
+statement error
+select cast(multiset[1] as bag) = multiset[1]
+----
+42883
+
+# by hand: 9075-2, 6.39 SR 1, 8.17: a distinct type whose source type is a multiset is an operand
+skipif postgresql
+statement ok
+create table t (b bag)
+
+# by hand: 9075-2, 6.39 SR 1, 8.17: a distinct type whose source type is a multiset is an operand
+skipif postgresql
+statement ok
+insert into t values (multiset[1, 2, 2])
+
+# by hand: 9075-2, 6.39 SR 1, 8.17: a distinct type whose source type is a multiset is an operand
+skipif postgresql
+query
+select u.x, count(*) from t, unnest(b) as u (x) group by u.x order by 1
+----
+1,1
+2,2
 
 feature S403
 # PostgreSQL has no ARRAY_MAX_CARDINALITY and does not keep an array's bound: by hand
