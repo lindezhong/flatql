@@ -6,8 +6,8 @@
 -- NULL elements are types.NULL; hole says there is one (or in an element that is an array):
 -- such an array equals nothing for certain. t is nil when no element says it (ARRAY[]). A value
 -- is never changed: an operation makes another. Its field s, made when asked for, is its text,
--- PostgreSQL's ({1,NULL,"a b"}). Elements may be arrays of any lengths, unlike PostgreSQL's
--- matrices. types.lua calls this module for the values it finds to be arrays.
+-- a JSON array ([1,null,"a b"]), as in the files. Elements may be arrays of any lengths, unlike
+-- PostgreSQL's matrices. types.lua calls this module for the values it finds to be arrays.
 local M = {}
 
 local E = require("flatql.error")
@@ -44,137 +44,41 @@ end
 
 -- Text ---------------------------------------------------------------------------------
 
--- An element in an array's text (PostgreSQL's array_out): t and f for booleans, \x and hex
--- digits for a binary string.
-local function element_text(x)
-  if x == NULL then
-    return "NULL"
-  elseif x == true or x == false then
-    return x and "t" or "f"
-  elseif type(x) == "table" and getmetatable(x) == MT then
-    return M.text(x)
-  end
-  local s = T.is_blob(x) and "\\x" .. T.hex(x.s):lower() or T.totext(x) --[[@as string]]
-  if s == "" or s:find('[{}",\\%s]') or s:upper() == "NULL" then
-    return '"' .. s:gsub('[\\"]', "\\%0") .. '"'
-  end
-  return s
-end
-
----The text of an array.
+---The text of an array: a JSON array, a blob in it in base64 as in a file.
 ---@param v table
 ---@return string
 function M.text(v)
-  local out = {}
+  local json, out = require("flatql.json"), {}
   for i = 1, v.n do
-    out[i] = element_text(v[i])
+    local x = v[i]
+    if T.is_blob(x) then
+      out[i] = jsonvalue.quote(require("flatql.storage.base64").encode(x.s))
+    elseif T.is_array(x) then
+      out[i] = M.text(x)
+    else
+      out[i] = json.value_text(x)
+    end
   end
-  return "{" .. concat(out, ",") .. "}"
+  return "[" .. concat(out, ",") .. "]"
 end
 
-local BOOLEANS = { t = true, f = false }
+local from_json -- below
 
--- The value an element's text is, of the type t.
-local function read_element(s, t)
-  local aff = T.affinity(t)
-  if aff == "BOOLEAN" and BOOLEANS[s:lower()] ~= nil then
-    return BOOLEANS[s:lower()]
-  elseif aff == "BLOB" and s:find("^\\x%x*$") and #s % 2 == 0 then
-    return T.blob(
-      (
-        s:sub(3):gsub("%x%x", function(h)
-          return string.char(tonumber(h, 16) --[[@as integer]])
-        end)
-      )
-    )
-  end
-  return T.cast(s, t, true)
-end
-
----The array a text is (PostgreSQL's array_in), its elements of the type t.
+---The array a JSON text is, its elements of the type t.
 ---@param s string
 ---@param t string
 ---@return table
 function M.parse(s, t)
-  local at = 1
-  local function fail()
+  local tree = jsonvalue.parse(s, true)
+  if not tree or tree.t ~= "a" then
     E.raise("ERROR", 'malformed array literal: "%s"', s)
   end
-  local function space()
-    at = s:find("%S", at) or #s + 1
+  ---@cast tree -nil
+  local out, n = from_json(tree, t, true)
+  for i = 1, n do
+    out[i] = out[i] == NULL and NULL or T.cast(out[i], t, true)
   end
-  local function array(of)
-    local inner = T.array_type(of)
-    local out, n = {}, 0
-    at = at + 1
-    space()
-    if s:sub(at, at) == "}" then
-      at = at + 1
-      return M.new(out, 0, of)
-    end
-    while true do
-      space()
-      n = n + 1
-      local c = s:sub(at, at)
-      if c == "{" then
-        if not inner then
-          fail()
-        end
-        out[n] = array(inner)
-      elseif c == '"' then
-        local parts = {}
-        at = at + 1
-        while true do
-          local e = s:find('[\\"]', at)
-          if not e then
-            fail()
-          end
-          ---@cast e integer
-          parts[#parts + 1] = s:sub(at, e - 1)
-          if s:sub(e, e) == '"' then
-            at = e + 1
-            break
-          end
-          parts[#parts + 1] = s:sub(e + 1, e + 1)
-          at = e + 2
-        end
-        out[n] = inner and fail() or read_element(concat(parts), of)
-      else
-        local e = s:find('[{},"]', at)
-        if not e then
-          fail()
-        end
-        ---@cast e integer
-        local word = s:sub(at, e - 1):gsub("%s+$", "")
-        at = e
-        if word == "" then
-          fail()
-        elseif word:upper() == "NULL" then
-          out[n] = NULL
-        else
-          out[n] = inner and fail() or read_element((word:gsub("\\(.)", "%1")), of)
-        end
-      end
-      space()
-      local d = s:sub(at, at)
-      at = at + 1
-      if d == "}" then
-        return M.new(out, n, of)
-      elseif d ~= "," then
-        fail()
-      end
-    end
-  end
-  space()
-  if s:sub(at, at) ~= "{" then
-    fail()
-  end
-  local v = array(t)
-  space()
-  if at <= #s then
-    fail()
-  end
-  return v
+  return M.new(out, n, t)
 end
 
 -- Comparison ---------------------------------------------------------------------------
@@ -246,14 +150,16 @@ end
 -- A JSON array's elements as SQL values that a cast to, or a column of, the type of can take: a
 -- number with all its digits.
 -- file: a file's, where a blob is base64 as in a column of its own (storage).
-local function from_json(node, of, file)
-  local aff = T.affinity(of)
+function from_json(node, of, file)
+  local aff, inner = T.affinity(of), T.array_type(of)
   local out = {}
   for i = 1, node.n or #node do
     local x = node[i]
     local t = x.t
     if t == "z" then
       out[i] = NULL
+    elseif t == "a" and inner then
+      out[i] = M.new(from_json(x, inner, file))
     elseif aff == "JSON" then
       out[i] = T.json(jsonvalue.encode(x, true), x)
     elseif t == "s" and file and aff == "BLOB" then

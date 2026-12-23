@@ -10,18 +10,18 @@ insert into t values (1, array[1, null, '3'], array['a', 'b c'], array[1.5, 2], 
 
 onlyif flatql
 statement ok
-insert into t (id, x) values (3, '{7,8}'), (4, array[]), (5, array[1, 2, 3, null, null]), (6, cast('[4, null]' as json))
+insert into t (id, x) values (3, '[7,8]'), (4, array[]), (5, array[1, 2, 3, null, null]), (6, cast('[4, null]' as json))
 
 onlyif flatql
 query
 select * from t
 ----
-1,{1,NULL,3},{a,"b c"},{1.50,2.00},{"\\x00ff","\\x"},{1.0,2.5},{{1},{2,3}}
+1,[1,null,3],["a","b c"],[1.50,2.00],["AP8=",""],[1.0,2.5],[[1],[2,3]]
 2,NULL,NULL,NULL,NULL,NULL,NULL
-3,{7,8},NULL,NULL,NULL,NULL,NULL
-4,{},NULL,NULL,NULL,NULL,NULL
-5,{1,2,3},NULL,NULL,NULL,NULL,NULL
-6,{4,NULL},NULL,NULL,NULL,NULL,NULL
+3,[7,8],NULL,NULL,NULL,NULL,NULL
+4,[],NULL,NULL,NULL,NULL,NULL
+5,[1,2,3],NULL,NULL,NULL,NULL,NULL
+6,[4,null],NULL,NULL,NULL,NULL,NULL
 
 # More elements than the type has: an error unless they are NULLs (9.2 GR 3).
 onlyif flatql
@@ -101,8 +101,8 @@ onlyif flatql
 query
 select x, s from t where id in (1, 4)
 ----
-{1,9,3},{a,"b c",NULL,q}
-{NULL,NULL,4},NULL
+[1,9,3],["a","b c",null,"q"]
+[null,null,4],NULL
 
 onlyif flatql
 statement error
@@ -176,7 +176,7 @@ onlyif flatql
 query
 select x, s, d from t where id = 1
 ----
-{101,107,3},{q},{3.46,2.00}
+[101,107,3],["q"],[3.46,2.00]
 
 onlyif flatql
 statement ok
@@ -194,13 +194,13 @@ onlyif flatql
 query
 select x from t where id = 1
 ----
-{55,0,77}
+[55,0,77]
 
 onlyif flatql
 query
 update t set n[1] = array[8, 9] where id = 1 returning n, n[1][2]
 ----
-{{8,9},{2,3}},9
+[[8,9],[2,3]],9
 
 onlyif flatql
 statement ok
@@ -214,7 +214,7 @@ onlyif flatql
 query
 select y from w where y[1] = 1000 and k = 1
 ----
-{1000,0,77}
+[1000,0,77]
 
 # Keys, constraints, indexes, joins.
 onlyif flatql
@@ -241,13 +241,13 @@ onlyif flatql
 query
 select * from k where x = array[1, 2]
 ----
-{1,2},{NULL,NULL}
+[1,2],[null,null]
 
 onlyif flatql
 query
 select x from k where x > array[1] order by x desc
 ----
-{1,2}
+[1,2]
 
 onlyif flatql
 statement ok
@@ -272,13 +272,13 @@ query
 select * from f order by x
 ----
 NULL
-{5}
+[5]
 
 onlyif flatql
 query
 select f.x, k.y from f join k using (x)
 ----
-{5},{NULL}
+[5],[null]
 
 onlyif flatql
 statement ok
@@ -316,13 +316,13 @@ onlyif flatql
 query
 select * from g where a = array[1, 2, 0]
 ----
-{1,2,0},3,{1,2,0,9}
+[1,2,0],3,[1,2,0,9]
 
 onlyif flatql
 query
-select * from g where a = '{1,2,0}' and cardinality(a) = 3
+select * from g where a = '[1,2,0]' and cardinality(a) = 3
 ----
-{1,2,0},3,{1,2,0,9}
+[1,2,0],3,[1,2,0,9]
 
 onlyif flatql
 query
@@ -343,10 +343,10 @@ query
 select a, count(*) from n1 group by a order by a
 ----
 NULL,1
-{},1
-{1},1
-{1,NULL},1
-{NULL},1
+[],1
+[1],1
+[1,null],1
+[null],1
 
 onlyif flatql
 statement ok
@@ -356,10 +356,10 @@ onlyif flatql
 query
 select a from n1 order by a desc
 ----
-{NULL}
-{1,NULL}
-{1}
-{}
+[null]
+[1,null]
+[1]
+[]
 NULL
 
 onlyif flatql
@@ -367,17 +367,17 @@ query
 select a from n1 union select array[1] order by 1
 ----
 NULL
-{}
-{1}
-{1,NULL}
-{NULL}
+[]
+[1]
+[1,null]
+[null]
 
 onlyif flatql
 query
 select * from n1 natural join n1 as z order by a
 ----
-{}
-{1}
+[]
+[1]
 
 # DEFAULT, other columns, CREATE TABLE AS.
 onlyif flatql
@@ -402,8 +402,8 @@ onlyif flatql
 query
 select * from e
 ----
-{},{1,2},{1,2},NULL,'{1,NULL}','["a"]'
-{},{},{1,2},NULL,NULL,NULL
+[],[1,2],[1,2],NULL,'[1,null]','["a"]'
+[],[],[1,2],NULL,NULL,NULL
 
 onlyif flatql
 statement error
@@ -441,8 +441,8 @@ onlyif flatql
 query
 select * from m
 ----
-{},{2}
-{},{0}
+[],[2]
+[],[0]
 
 # ALTER TABLE
 onlyif flatql
@@ -497,9 +497,9 @@ onlyif flatql
 query
 select a, b, c, t, n, o from e
 ----
-{},'{1,2}','[1,2]',{1},{0},{}
-{},'{}','[1,2]',{1},{0},{}
-{x,y},'{1,2}','[1,2]',{1},{0},{}
+[],'[1,2]','[1,2]',[1],[0],[]
+[],'[]','[1,2]',[1],[0],[]
+["x","y"],'[1,2]','[1,2]',[1],[0],[]
 
 onlyif flatql
 statement ok
@@ -537,7 +537,7 @@ onlyif flatql
 query
 select * from log
 ----
-{3,4,77}
+[3,4,77]
 
 # Element types that are not built in.
 onlyif flatql

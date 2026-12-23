@@ -77,7 +77,7 @@ describe("array columns in files", function()
       assert(
         db:exec(
           "INSERT INTO t VALUES (1, ARRAY[1.5, NULL], ARRAY[x'00ff'],"
-            .. " ARRAY[DATE '2024-01-31'], '{{1},{}}')"
+            .. " ARRAY[DATE '2024-01-31'], '[[1],[]]')"
         )
       )
       db:close()

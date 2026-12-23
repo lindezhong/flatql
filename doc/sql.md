@@ -1663,17 +1663,17 @@ query without `ORDER BY` gives them in file order.
 
 ```sql
 SELECT ARRAY[4, 5, 6][2], CARDINALITY(ARRAY[1, NULL]), ARRAY[1, 2] || ARRAY[3];
--- 5 | 2 | {1,2,3}
-SELECT CAST('{1,2}' AS INTEGER ARRAY), CAST(ARRAY[1.5, 2] AS INTEGER ARRAY[5]);
--- {1,2} | {1,2}
+-- 5 | 2 | [1,2,3]
+SELECT CAST('[1,2]' AS INTEGER ARRAY), CAST(ARRAY[1.5, 2] AS INTEGER ARRAY[5]);
+-- [1,2] | [1,2]
 SELECT TRIM_ARRAY(ARRAY['a', 'b', 'c'], 1), ARRAY[ARRAY[1, 2], ARRAY[3]][1][2];
--- {a,b} | 2
+-- ["a","b"] | 2
 
 CREATE TABLE plan (day INTEGER PRIMARY KEY, stops VARCHAR(10) ARRAY[4], km DECIMAL(5, 1) ARRAY);
 INSERT INTO plan VALUES (1, ARRAY['Bonn', 'Koblenz'], ARRAY[0, 62.5]), (2, NULL, ARRAY[]);
 UPDATE plan SET stops[2] = 'Mainz', km[3] = 91 WHERE day = 1;
 SELECT stops, km, km[3] FROM plan WHERE day = 1;
--- {Bonn,Mainz} | {0.0,62.5,91.0} | 91.0
+-- ["Bonn","Mainz"] | [0.0,62.5,91.0] | 91.0
 ```
 
 The standard's arrays (`S090`, `S091`, `S096`, `S097`, `S099`, `S403`, `S404`): elements
@@ -1708,10 +1708,11 @@ of one type, numbered from 1.
   `IS NOT DISTINCT FROM`, `DISTINCT`, `GROUP BY` and `UNION` take NULL elements as equal.
 - **Order**: the standard has none. As in PostgreSQL, arrays compare by the first elements that
   differ, NULL ones last, then by length, in `<`, `ORDER BY`, `min` and `max`.
-- **`CAST`** converts each element; too many for the type are an error (`2202F`). Text is read and
-  written in PostgreSQL's form: `{1,NULL,"a b"}`, `t` and `f` for booleans, `\x` and hexadecimal
-  digits for binary strings. A JSON array can be cast to an array and back. Text beside an array
-  in a comparison is read as one.
+- **`CAST`** converts each element; too many for the type are an error (`2202F`). A JSON array
+  can be cast to an array and back.
+- **As text** an array is JSON, as in the files: `[1,null,"a b"]`, a JSON object in it an object
+  (`[{"a":1}]`), a blob in base64. Such text is read as an array by `CAST`, by an array column and
+  beside an array in a comparison. PostgreSQL's `{1,NULL}` is not (`22P02`).
 - `typeof()` is `'array'`. In Lua an array is a table ([Values](lua-api.md#values)).
 - SQLite's `[name]` is still a name: `SELECT x [1]` is `x` under the name `1` unless `x` is an
   array.

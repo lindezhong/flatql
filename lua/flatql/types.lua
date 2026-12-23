@@ -107,7 +107,7 @@ local function arrays()
   return array_module
 end
 
----The text of an array: {1,NULL,"a b"}.
+---The text of an array: [1,null,"a b"].
 function M.array_text(v)
   return arrays().text(v)
 end

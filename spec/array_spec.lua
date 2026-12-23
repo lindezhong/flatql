@@ -35,9 +35,9 @@ describe("arrays in Lua", function()
   it("are given as tables in a CAST", function()
     local db = assert(flatql.open(":memory:"))
     local sql = "SELECT CAST(CAST(? AS integer ARRAY) AS text), CAST(? AS text ARRAY)[2]"
-    assert.same({ "{1,NULL,3}", "y" }, (one(db, sql, { { 1, NULL, 3 }, { "x", "y" } })))
+    assert.same({ "[1,null,3]", "y" }, (one(db, sql, { { 1, NULL, 3 }, { "x", "y" } })))
     local v = one(db, "SELECT ARRAY[1, NULL]")
-    assert.same({ "{1,NULL}", NULL }, (one(db, sql, { v[1], v[1] })))
+    assert.same({ "[1,null]", NULL }, (one(db, sql, { v[1], v[1] })))
     db:close()
   end)
 
@@ -53,7 +53,7 @@ describe("arrays in Lua", function()
       { flatql.decimal("1.50"), 2 },
     }))
     assert.same(
-      { "{1,NULL}", '{"\\\\x00ff",NULL}', "{1.0,2.5,Inf}", "{1.50,2.00}" },
+      { "[1,null]", '["AP8=",null]', "[1.0,2.5,9.0e+999]", "[1.50,2.00]" },
       (one(db, "SELECT CAST(i AS text), CAST(b AS text), CAST(r AS text), CAST(d AS text) FROM t"))
     )
     local ok, e = db:exec("INSERT INTO t (i) VALUES (?)", { { a = 1 } })
@@ -65,7 +65,7 @@ describe("arrays in Lua", function()
   it("take their type from their first value when all are parameters", function()
     local db = assert(flatql.open(":memory:"))
     local v = one(db, "SELECT CAST(ARRAY[?, ?, ?] AS text)", { NULL, 2, "3" })
-    assert.equal("{NULL,2,3}", v[1])
+    assert.equal("[null,2,3]", v[1])
     assert.has_error(function()
       one(db, "SELECT ARRAY[?, ?]", { 2, "x" })
     end)
