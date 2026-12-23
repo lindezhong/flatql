@@ -1,0 +1,241 @@
+# DECFLOAT (T076) in aggregates, functions, JSON and the catalog.
+# Aggregates: added exactly, rounded once to 34 digits.
+onlyif flatql
+statement ok
+create table t (id integer primary key, a decfloat(16), b decfloat)
+
+onlyif flatql
+statement ok
+insert into t values (1, 1.50, '1e30'), (2, 0.25, 0.0001), (3, null, '-1e30'), (4, '1e2', '1e-5')
+
+onlyif flatql
+query
+select sum(a), avg(a), min(a), max(a), count(a), sum(b), avg(b), total(a), typeof(sum(a)), typeof(avg(a)) from t
+----
+101.75,33.91666666666666666666666666666667,0.25,1E+2,3,0.00011,0.0000275,101.75,'decfloat','decfloat'
+
+onlyif flatql
+query
+select sum(b) from (select b from t order by b desc)
+----
+0.00011
+
+onlyif flatql
+query
+select sum(a) from t where id = 3
+----
+NULL
+
+onlyif flatql
+query
+select id, sum(b) over (order by id rows between 1 preceding and current row), avg(a) over (order by id rows between 1 preceding and current row) from t
+----
+1,1000000000000000000000000000000,1.50
+2,1000000000000000000000000000000.000,0.875
+3,-999999999999999999999999999999.9999,0.25
+4,-1000000000000000000000000000000.000,100
+
+onlyif flatql
+query
+select id, sum(a) over (order by a range between cast('1.25' as decfloat) preceding and current row) from t where a is not null
+----
+2,0.25
+1,1.75
+4,100
+
+onlyif flatql
+query
+select sum(x), typeof(sum(x)), avg(x) from (select 1 as x union all select 0.5 union all select cast(2 as decfloat))
+----
+3.5,'decfloat',1.166666666666666666666666666666667
+
+onlyif flatql
+query
+select sum(x), typeof(sum(x)) from (select 1e0 as x union all select cast('0.1' as decfloat))
+----
+1.1,'decfloat'
+
+onlyif flatql
+query
+select sum(distinct x) from (select cast('1.0' as decfloat) as x union all select 1.00 union all select 2)
+----
+3.0
+
+onlyif flatql
+query
+select median(a), percentile_cont(0.5) within group (order by a), percentile_disc(0.5) within group (order by a) from t
+----
+1.5,1.5,1.50
+
+# Functions: these keep the type; others give a REAL.
+onlyif flatql
+query
+select abs(cast('-1.50' as decfloat)), sign(cast('-1e-999' as decfloat)), mod(cast('7.5' as decfloat), 2), mod(7, cast('2.5' as decfloat)), typeof(mod(7, cast(2 as decfloat)))
+----
+1.50,-1,1.5,2.0,'decfloat'
+
+onlyif flatql
+query
+select round(cast('2.345' as decfloat), 2), round(cast('-2.5' as decfloat)), round(cast(1250 as decfloat), -2), round(cast('1.5' as decfloat), 3), trunc(cast('-1.7' as decfloat)), ceil(cast('1.2' as decfloat)), floor(cast('-1.2' as decfloat)), ceil(cast('1e400' as decfloat))
+----
+2.35,-3,1300,1.5,-1,2,-2,1E+400
+
+onlyif flatql
+query
+select sqrt(cast(4 as decfloat)), power(cast(2 as decfloat), 3), exp(cast(0 as decfloat))
+----
+2.0,8.0,1.0
+
+onlyif flatql
+statement error
+select sqrt(cast('1e400' as decfloat))
+----
+"1E+400" is out of range for type double precision
+
+onlyif flatql
+statement error
+select mod(cast('1e400' as decfloat), 7), mod(cast(1 as decfloat), 'x'), mod(7, cast(0 as decfloat)) is null
+----
+division by zero
+
+onlyif flatql
+query
+select mod(cast('1e400' as decfloat), 7), mod(cast(1 as decfloat), 'x')
+----
+4,NULL
+
+onlyif flatql
+query
+select greatest(cast('1.5' as decfloat), 1, 2e0), least(cast('1.5' as decfloat), 2), max(cast('1.5' as decfloat), 1), nullif(cast('1.0' as decfloat), 1), coalesce(null, cast('1.0' as decfloat)), width_bucket(cast('3.5' as decfloat), 0, 10, 5)
+----
+2.0,1.5,1.5,NULL,1.0,2
+
+# As text and JSON.
+onlyif flatql
+query
+select printf('%s %d %.2f %e %g', cast('1E+2' as decfloat), cast('12.7' as decfloat), cast('2.345' as decfloat), cast(1500 as decfloat), cast('0.5' as decfloat)), format('%.3f', cast('12345678901234567890.1235' as decfloat)), quote(cast('1.5' as decfloat)), quote(cast('1e400' as decfloat))
+----
+'1E+2 12 2.35 1.500000e+03 0.5','12345678901234567890.124','''1.5''','''1E+400'''
+
+onlyif flatql
+query
+select json_array(cast('1.50' as decfloat), cast('1e400' as decfloat), cast(7 as decfloat)), json_object('a' value cast('0.10' as decfloat)), json_group_array(a), json_type(json_array(cast(1 as decfloat)), '$[0]'), cast(cast('1e400' as decfloat) as json) from t
+----
+'[1.50,1E+400,7]','{"a":0.10}','[1.50,0.25,null,1E+2]','integer','1E+400'
+
+onlyif flatql
+query
+select json_value('{"a": 1.50}', '$.a' returning decfloat), typeof(json_value('{"a": 1.50}', '$.a' returning decfloat(16))), json_arrayagg(b order by id) from t
+----
+1.50,'decfloat','[1E+30,0.0001,-1E+30,0.00001]'
+
+onlyif flatql
+query
+select date(cast(2460000 as decfloat)), interval '1' day * cast('1.5' as decfloat)
+----
+'2023-02-24',1 day 12:00:00
+
+onlyif flatql
+statement error
+select date '2024-01-01' + cast(1 as decfloat)
+----
+operator does not exist: date + decfloat
+
+onlyif flatql
+query
+select value from generate_series(1, 9) where value > cast('7.5' as decfloat)
+----
+8
+9
+
+# The catalog.
+onlyif flatql
+statement ok
+create domain ratio as decfloat(16)
+
+onlyif flatql
+statement ok
+create type mass as decfloat(16) final
+
+onlyif flatql
+statement ok
+create table u (a decfloat, b decfloat(16), c ratio, m mass)
+
+onlyif flatql
+query
+select column_name, data_type, numeric_precision, numeric_precision_radix, numeric_scale, declared_data_type, declared_numeric_precision from information_schema.columns where table_name = 'u' order by ordinal_position
+----
+'a','decfloat',34,10,NULL,'decfloat',NULL
+'b','decfloat',16,10,NULL,'decfloat',16
+'c','decfloat',16,10,NULL,'decfloat',16
+'m','USER-DEFINED',NULL,NULL,NULL,'USER-DEFINED',NULL
+
+onlyif flatql
+statement ok
+insert into u (m) values (mass(cast('1.5' as decfloat(16))))
+
+onlyif flatql
+statement ok
+insert into u (m) values (mass(2.5))
+
+onlyif flatql
+query
+select decfloat(m) + 1, cast(m as decfloat(16)) from u where m > mass(1)
+----
+2.5,1.5
+3.5,2.5
+
+onlyif flatql
+statement ok
+create view v as select a from t where a > 1
+
+onlyif flatql
+statement ok
+insert into v values (5)
+
+onlyif flatql
+query
+select a from v order by a
+----
+1.50
+5
+1E+2
+
+onlyif flatql
+statement ok
+create table w (k decfloat primary key, v int)
+
+onlyif flatql
+statement ok
+insert into w values ('1.0', 1), (2, 2)
+
+onlyif flatql
+statement error
+insert into w values ('1.00', 3)
+----
+UNIQUE constraint failed: w.k
+
+onlyif flatql
+statement ok
+insert into w values (1, 9) on conflict (k) do update set v = excluded.v
+
+onlyif flatql
+statement ok
+update w set k = k * 10 where k = 2e0
+
+onlyif flatql
+query
+select * from w
+----
+1.0,9
+20,2
+
+onlyif flatql
+statement ok
+merge into w using (select cast('1' as decfloat) as k) s on w.k = s.k when matched then delete
+
+onlyif flatql
+query
+select * from w
+----
+20,2

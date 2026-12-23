@@ -36,7 +36,7 @@ end
 
 -- Keys -----------------------------------------------------------------------------------
 
-local NUMBERS = { INTEGER = true, REAL = true, NUMERIC = true, DECIMAL = true }
+local NUMBERS = { INTEGER = true, REAL = true, NUMERIC = true, DECIMAL = true, DECFLOAT = true }
 
 -- A column's kind of values: an equality between two kinds may hold for several values of
 -- one ('1' and '01' are 1).

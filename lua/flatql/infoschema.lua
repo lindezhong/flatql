@@ -207,13 +207,15 @@ end
 
 -- A declared type's name (upper case, no parameters) -> the standard's, as PostgreSQL
 -- spells it, and what else says it: a number's binary precision (bits), a decimal, a
--- string whose length is 1 when not said (fixed), a date/time type.
+-- DECFLOAT's precision when not said (digits), a string whose length is 1 when not said (fixed),
+-- a date/time type.
 local INT = { "integer", bits = 32, scale = 0 }
 local SMALL = { "smallint", bits = 16, scale = 0 }
 local BIG = { "bigint", bits = 64, scale = 0 }
 local REAL = { "real", bits = 24 }
 local DOUBLE = { "double precision", bits = 53 }
 local DECIMAL = { "numeric", decimal = true }
+local DECFLOAT = { "decfloat", digits = 34 }
 local CHAR = { "character", chars = true, fixed = true }
 local VARCHAR = { "character varying", chars = true }
 local CLOB = { "character large object", chars = true }
@@ -235,6 +237,7 @@ local TYPES = {
   DOUBLE = DOUBLE,
   NUMERIC = DECIMAL,
   DECIMAL = DECIMAL,
+  DECFLOAT = DECFLOAT,
   DEC = DECIMAL,
   CHAR = CHAR,
   CHARACTER = CHAR,
@@ -314,11 +317,13 @@ local function put_type(r, declared)
   r.data_type = t[1]
   -- The type by the name it was declared with (T322), a number's precision and scale as said.
   r.declared_data_type = DECLARED[base] or t[1]
-  if t.bits or t.decimal then
+  if t.bits or t.decimal or t.digits then
     r.declared_numeric_precision, r.declared_numeric_scale = n, scale
   end
   if t.bits then
     r.numeric_precision, r.numeric_precision_radix, r.numeric_scale = t.bits, 2, t.scale
+  elseif t.digits then
+    r.numeric_precision, r.numeric_precision_radix = n or t.digits, 10
   elseif t.decimal then
     r.numeric_precision_radix = 10
     if n then

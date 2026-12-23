@@ -374,7 +374,8 @@ is dropped, one with a number can get another.
 - `declared_data_type` is the type by the name it was declared with, `INT` and `DEC` in full:
   `DEC(7)` is `decimal`, where `data_type` is `numeric`; `FLOAT(10)` is `float`, where it is
   `real`. `declared_numeric_precision` and `declared_numeric_scale` are a number's as written,
-  NULL when they were not: 7 and NULL.
+  NULL when they were not: 7 and NULL. A `DECFLOAT` is `decfloat`, its `numeric_precision` 16 or
+  34 (radix 10) and its scale NULL.
 - A view's column is `is_nullable` `NO` when its query says that it is never NULL (the
   standard's T101; PostgreSQL has `YES` for each): a `NOT NULL` column but of a table an outer
   join may leave out, a literal, `COUNT`, a row number, `COALESCE` with one such, `CASE` with

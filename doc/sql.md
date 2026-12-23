@@ -1618,6 +1618,9 @@ SELECT CAST(1 AS DECFLOAT) / 3, CAST('0.1' AS DECFLOAT) + 0.2;
   is, `0.1e0` as 0.1.
 - Comparisons go by the exact value, a REAL's again its text's; `GROUP BY`, `DISTINCT`, `UNIQUE`
   and joins agree with them.
+- `sum` and `avg` give a `DECFLOAT(34)`; `min`, `max`, `abs`, `round`, `trunc`, `ceil`, `floor` and
+  `mod` keep the type, and the other [functions of numbers](functions.md#math-functions) give
+  REALs. JSON has its digits as a number.
 - In a call of a [routine with several definitions](#routines) it has precedence after the other
   numbers: a REAL goes to a `DECFLOAT` parameter, not the other way.
 - Until 0.12.0 such a column held REALs: a table made then is read as `DECFLOAT` now.

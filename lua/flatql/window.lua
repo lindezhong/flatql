@@ -54,7 +54,7 @@ local function as_int(v)
     return a --[[@as number]]
   elseif t == "boolean" then
     return a and 1 or 0
-  elseif t == "decimal" then
+  elseif t == "decimal" or t == "decfloat" then
     return T.coerce(a, "INTEGER") --[[@as number?]]
   elseif t == "real" then
     local n = a.n
@@ -90,7 +90,7 @@ function M.offset(v, range, which)
     local t = T.typeof(a)
     if t == "boolean" then
       return a and 1 or 0
-    elseif t == "integer" and a >= 0 or (t == "real" or t == "decimal") and a.n >= 0 then
+    elseif t == "integer" and a >= 0 or T.is_boxed(a) and a.n >= 0 then
       return a
     end
     E.raise("ERROR", OFFSET_ERRORS[which].num)

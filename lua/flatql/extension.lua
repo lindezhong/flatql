@@ -348,6 +348,7 @@ local STORAGE = {
   INTEGER = true,
   REAL = true,
   DECIMAL = true,
+  DECFLOAT = true,
   NUMERIC = true,
   TEXT = true,
   BOOLEAN = true,

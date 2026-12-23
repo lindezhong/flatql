@@ -48,6 +48,12 @@ SELECT amount * 3, amount / 3, amount * 1e0 FROM prices WHERE item = 'mug';
 INSERT INTO prices (item, amount) VALUES ('car', 123456789);
 -- error: numeric field overflow
 
+-- DECFLOAT has 16 or 34 decimal digits and an exponent.
+
+SELECT CAST(1 AS DECFLOAT(16)) / 3, CAST('6.02214076e23' AS DECFLOAT) * 2, CAST('1.10' AS DECFLOAT) + 2;
+-- CAST(1 AS DECFLOAT(16)) / 3 | CAST('6.02214076e23' AS DECFLOAT) * 2 | CAST('1.10' AS DECFLOAT) + 2
+-- 0.3333333333333333          | 1.204428152E+24                       | 3.10
+
 -- Comparisons convert as SQLite's do: a number column against text that is a number.
 
 SELECT item FROM prices WHERE qty = '3';

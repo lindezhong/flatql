@@ -161,6 +161,13 @@ function M.from(v, p)
   if type(v) ~= "number" and getmetatable(v) == MT and v.p == p then
     return v --[[@as flatql.Decfloat]]
   end
+  local c, e = v, 0
+  if type(v) ~= "number" then
+    c, e = v.c, v.x or -v.e
+  end
+  if c and e >= LOW and e <= HIGH then
+    return short(c, e, p)
+  end
   local neg, a, x = parts(v)
   return make(neg, a, x, p)
 end
@@ -175,6 +182,10 @@ function M.parse(s, p)
   if #int + #frac == 0 or exp ~= "" and not exp:find("^[eE][+-]?%d+$") then
     return nil
   end
+  if exp == "" and #int + #frac <= 15 then
+    local c = tonumber(int .. frac) --[[@as number]]
+    return short(sign == "-" and -c or c, -#frac, p)
+  end
   local x = exp == "" and 0 or tonumber(exp:sub(2)) --[[@as number]]
   return make(sign == "-", D.limbs(((int .. frac):gsub("^0+", ""))), x - #frac, p)
 end
@@ -183,6 +194,9 @@ end
 ---@param v flatql.Decfloat
 ---@return flatql.Decimal
 function M.decimal(v)
+  if v.c and v.x <= 0 then
+    return N.make(v.c, -v.x)
+  end
   local neg, a, x = parts(v)
   if x > 0 then
     a, x = shifted(a, x), 0
@@ -213,6 +227,9 @@ end
 ---Compare two numbers exactly.
 ---@return integer -1, 0 or 1
 function M.compare(v, w)
+  if type(v) ~= "number" and type(w) ~= "number" and v.c and w.c and v.x and v.x == w.x then
+    return v.c < w.c and -1 or (v.c > w.c and 1 or 0)
+  end
   local na, a, xa = parts(v)
   local nb, b, xb = parts(w)
   if #a == 0 or #b == 0 then

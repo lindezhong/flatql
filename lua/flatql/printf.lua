@@ -198,6 +198,14 @@ function M.format(fmt, args, nargs)
     used = used + 1
     return args[used]
   end
+  -- The k-th argument when it is a decimal or a DECFLOAT, as a decimal.
+  local function decimal_at(k)
+    local v = args[k]
+    if k > nargs or not (T.is_decimal(v) or T.is_decfloat(v)) then
+      return nil
+    end
+    return T.coerce(v, "DECIMAL")
+  end
   local function int_arg()
     local v = arg()
     if v == nil then
@@ -306,11 +314,11 @@ function M.format(fmt, args, nargs)
       if kind ~= "decimal" then
         thousand = false
       end
-      local raw = args[used + 1]
+      local raw = decimal_at(used + 1)
       local v = int_arg()
       local pre = ""
       local hi, lo
-      if T.is_decimal(raw) and (v == T.MAXINT or v == -T.MAXINT) and used <= nargs then
+      if raw and (v == T.MAXINT or v == -T.MAXINT) then
         hi, lo = halves(raw)
         if v < 0 and not info.signed then -- two's complement
           hi, lo = TWO32 - 1 - hi, TWO32 - lo
@@ -368,7 +376,7 @@ function M.format(fmt, args, nargs)
       end
       text = pre .. digits
     elseif kind == "float" or kind == "exp" or kind == "generic" then
-      local dec = used < nargs and T.is_decimal(args[used + 1]) and args[used + 1] or nil
+      local dec = decimal_at(used + 1)
       local r = double_arg()
       if dec then
         r = T.compare(dec, 0) -- its sign: the digits are its own

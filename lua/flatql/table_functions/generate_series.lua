@@ -19,7 +19,7 @@ local function num(v)
     return v + 0, true
   elseif ty == "real" then
     return v.n, v.n == floor(v.n)
-  elseif ty == "decimal" then
+  elseif ty == "decimal" or ty == "decfloat" then
     local n = T.coerce(v, "INTEGER") --[[@as number?]]
     return n or v.n, n ~= nil
   end

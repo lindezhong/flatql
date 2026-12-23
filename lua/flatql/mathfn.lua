@@ -29,7 +29,7 @@ function M.number(v)
   elseif t == "boolean" then
     return "int", v and 1 or 0
   elseif T.is_boxed(v) then
-    return "real", v.n
+    return "real", T.is_decfloat(v) and T.to_double(v --[[@as flatql.Decfloat]]) or v.n
   elseif t == "string" then
     local n = T.numeric_affinity(v)
     if type(n) == "number" then
@@ -102,13 +102,16 @@ function M.trunc(x)
 end
 
 ---The fn of ceil / ceiling / floor / trunc (ceilingFunc): an INTEGER stays as it is, a
----REAL is f of it, a REAL, a decimal exact(it, 0).
+---REAL is f of it, a REAL, a decimal exact(it, 0), a DECFLOAT decfloat(it, 0).
 ---@param f fun(x: number): number
 ---@param exact fun(v: flatql.Decimal, e: integer): flatql.Decimal
-function M.rounding(f, exact)
+---@param decfloat fun(v: flatql.Decfloat, e: integer): flatql.Decfloat
+function M.rounding(f, exact, decfloat)
   return function(_, a)
     if T.is_decimal(a) then
       return exact(a, 0)
+    elseif T.is_decfloat(a) then
+      return decfloat(a, 0)
     end
     local k, x = number(a)
     if k == "int" then

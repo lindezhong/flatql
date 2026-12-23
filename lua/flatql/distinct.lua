@@ -86,6 +86,7 @@ local KIND = {
   INTEGER = "number",
   BIGINT = "number",
   DECIMAL = "number",
+  DECFLOAT = "number",
   REAL = "number",
   DOUBLE = "number",
   DATE = "date",

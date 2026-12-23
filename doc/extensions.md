@@ -221,7 +221,7 @@ canonical and compared by the extension.
 
 ```lua
 return {
-  storage = "TEXT",              -- INTEGER, REAL, DECIMAL, TEXT, BOOLEAN, JSON or BLOB
+  storage = "TEXT",              -- INTEGER, REAL, DECIMAL, DECFLOAT, TEXT, BOOLEAN, JSON, BLOB
   params = function(args)        -- optional: decimal(10, 2) gives { 10, 2 }
     return { p = args[1], s = args[2] or 0 }  -- (an error refuses the declaration)
   end,

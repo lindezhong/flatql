@@ -2,7 +2,7 @@
 -- SQLite rounds the exact binary value, halfway cases away from zero (round(2.5) is 3.0,
 -- round(1.005e0, 2) is 1.0 since 1.005e0 is stored as 1.00499999...); so does this. A decimal
 -- gives a decimal of Y places (round(1.005, 2) is 1.01), Y negative too (PostgreSQL's
--- numeric_round: round(1250.0, -2) is 1300).
+-- numeric_round: round(1250.0, -2) is 1300); so does a DECFLOAT, but for zeros it has not.
 local T = require("flatql.types")
 local N = require("flatql.numeric")
 
@@ -44,6 +44,9 @@ return {
     if T.is_decimal(x) then
       ---@cast x flatql.Decimal
       return N.round(x, n > 16383 and 16383 or (n < -131072 and -131072 or n))
+    elseif T.is_decfloat(x) then
+      ---@cast x flatql.Decfloat
+      return require("flatql.decfloat").round(x, n)
     elseif y ~= nil then
       n = n > 30 and 30 or (n < 0 and 0 or n)
     end

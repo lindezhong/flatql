@@ -4,10 +4,13 @@
 -- overflow" at 2^63). Decimals add exactly too, beside the integers: the result is then a
 -- decimal, of the largest scale among the values there are. A REAL operand switches to
 -- Kahan-Babuska-Neumaier summation and a REAL result. NULL with no rows; booleans count as
--- 1 / 0 (design 13.10). Intervals add up to an interval (PostgreSQL's interval_sum, exact);
--- another date/time value has no sum. avg and total share the accumulator (acc).
+-- 1 / 0 (design 13.10). A DECFLOAT adds as the decimal it is, and the sum is then a DECFLOAT(34),
+-- rounded once, whatever the rows' order (of a REAL's sum too). Intervals add up to an interval
+-- (PostgreSQL's interval_sum, exact); another date/time value has no sum. avg and total share the
+-- accumulator (acc).
 local T = require("flatql.types")
 local N = require("flatql.numeric")
+local F = require("flatql.decfloat")
 
 local abs, huge = math.abs, math.huge
 local MAXINT = T.MAXINT
@@ -105,6 +108,9 @@ function acc.step(st, x)
     return st
   end
   st.cnt = st.cnt + 1
+  if T.is_decfloat(x) then
+    st.decfloats = (st.decfloats or 0) + 1
+  end
   if not st.approx then
     if kind == "int" then
       add(st, v)
@@ -138,6 +144,9 @@ function acc.inverse(st, x)
     return nil
   end
   st.cnt = st.cnt - 1
+  if T.is_decfloat(x) then
+    st.decfloats = st.decfloats - 1
+  end
   if kind == "dec" then
     add_decimal(st, v, -1)
   else
@@ -154,6 +163,15 @@ function acc.exact(st)
     return decimal(st)
   end
   return exact(st) or decimal(st)
+end
+
+-- With DECFLOATs among the values: the sum over n as a DECFLOAT(34), else nil.
+function acc.decfloat(st, n)
+  if (st.decfloats or 0) == 0 then
+    return nil
+  end
+  local sum = st.approx and (T.real_to_decimal(acc.value(st)) or F.overflow()) or decimal(st)
+  return n and F.ratio(sum, n, 34) or F.from(sum, 34)
 end
 
 -- The sum as a double, the nearest to it (sumFinalize, avgFinalize, totalFinalize).
@@ -187,6 +205,6 @@ return {
     elseif st.iv then
       return st.iv
     end
-    return acc.exact(st) or T.real(acc.value(st))
+    return acc.decfloat(st) or acc.exact(st) or T.real(acc.value(st))
   end,
 }

@@ -10,7 +10,7 @@ arithmetic and aggregates).
 
 | Function | Result |
 |---|---|
-| `abs(X)` | the absolute value; INTEGER for an integer, a decimal for a decimal, else REAL (`abs('-5')` is `5.0`) |
+| `abs(X)` | the absolute value; INTEGER for an integer, a decimal for a decimal, a DECFLOAT for one, else REAL (`abs('-5')` is `5.0`) |
 | `char(X, ...)` | the text of these Unicode code points |
 | `char_length(X)`, `character_length(X)` | the characters of X's text, all of them (the standard's; `length` stops at a NUL) |
 | `coalesce(X, Y, ...)`, `ifnull(X, Y)` | the first argument that is not NULL; those after it are not computed |
@@ -35,7 +35,7 @@ arithmetic and aggregates).
 | `random()` | a random INTEGER between ±(2⁵³−1) |
 | `randomblob(N)` | N random bytes (at least one) |
 | `replace(X, Y, Z)` | X with each Y replaced by Z |
-| `round(X [, N])` | X rounded to N decimal places, halfway away from zero: a decimal of a decimal (N below 0 rounds before the point), else a REAL (N from 0 to 30) |
+| `round(X [, N])` | X rounded to N decimal places, halfway away from zero: a decimal of a decimal (N below 0 rounds before the point), a DECFLOAT of one, else a REAL (N from 0 to 30) |
 | `sign(X)` | -1, 0 or 1 for a number or text that is one; NULL otherwise |
 | `soundex(X)` | X's soundex code, SQLite's: its first ASCII letter, upper case, and three digits (`soundex('Robert')` is `'R163'`); `'?000'` without a letter |
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
@@ -125,15 +125,16 @@ the double and can differ in the last digits (`printf('%!.20f', 1e-1)`: flatql
 
 ## Math functions
 
-SQLite's math functions, which its own command line has (`SQLITE_ENABLE_MATH_FUNCTIONS`).
-An argument is a number when it is an INTEGER, a decimal, a REAL, a boolean (1 / 0) or text
-that is a number all of it (`' 4 '`, `'1e3'`); any other argument (NULL, `'abc'`, `'12abc'`, a blob)
-makes the result NULL. A number the function is not defined for is an error, as in the
-standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives NULL instead.
+SQLite's math functions, which its own command line has (`SQLITE_ENABLE_MATH_FUNCTIONS`). An
+argument is a number when it is an INTEGER, a decimal, a REAL, a DECFLOAT, a boolean (1 / 0) or
+text that is a number all of it (`' 4 '`, `'1e3'`); any other argument (NULL, `'abc'`,
+`'12abc'`, a blob) makes the result NULL. A number the function is not defined for is an error,
+as in the standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives NULL
+instead.
 
 | Function | Result |
 |---|---|
-| `ceil(X)`, `ceiling(X)` | the smallest integer not below X: an INTEGER stays as it is, a decimal gives one without a fraction (`ceil(1.2)` is `2`), a REAL a REAL (`ceil(1.2e0)` is `2.0`) |
+| `ceil(X)`, `ceiling(X)` | the smallest integer not below X: an INTEGER stays as it is, a decimal or a DECFLOAT gives one without a fraction (`ceil(1.2)` is `2`), a REAL a REAL (`ceil(1.2e0)` is `2.0`) |
 | `floor(X)` | the largest integer not above X, the same way |
 | `trunc(X)` | X without its fraction, toward zero, the same way |
 | `exp(X)` | e to the power X |
@@ -142,7 +143,7 @@ standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives N
 | `log2(X)` | the logarithm base 2; fails for X ≤ 0 |
 | `log(B, X)` | the logarithm of X base B; fails for B ≤ 0, B = 1 or X ≤ 0 |
 | `pow(X, Y)`, `power(X, Y)` | X to the power Y; fails for `pow(0, -1)` and `pow(-8, 0.5)` (0 to a negative power, a negative number to a fraction) |
-| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`), exact with a decimal beside a decimal or an INTEGER; fails for Y = 0 (`division by zero`) |
+| `mod(X, Y)` | the remainder of X / Y with the sign of X (C's `fmod`; `mod(7.5, 2)` is `1.5`), exact with a decimal beside a decimal or an INTEGER, or with a DECFLOAT; fails for Y = 0 (`division by zero`) |
 | `sqrt(X)` | the square root; fails for X < 0 |
 | `sin(X)`, `cos(X)`, `tan(X)` | of X radians |
 | `asin(X)`, `acos(X)`, `atan(X)` | in radians; fails for X outside -1 to 1 (`asin`, `acos`: `input is out of range`) |
@@ -153,8 +154,9 @@ standard and PostgreSQL (SQLite: NULL); `CASE WHEN x > 0 THEN ln(x) END` gives N
 | `pi()` | the REAL nearest π (`3.1415926535897931`) |
 | `width_bucket(X, LOW, HIGH, N)` | which of N equal buckets from LOW to HIGH holds X: 1 to N, 0 below LOW, N + 1 from HIGH on (LOW > HIGH counts down); N ≤ 0 or LOW = HIGH fails (PostgreSQL's); exact without a REAL among them |
 
-`ceil`, `floor`, `trunc` and `mod` keep a decimal a decimal, `width_bucket` gives an INTEGER;
-the others give a REAL, of a decimal too. One too large is infinite
+`ceil`, `floor`, `trunc` and `mod` keep a decimal a decimal and a DECFLOAT one, `width_bucket`
+gives an INTEGER; the others give a REAL, of a decimal or a DECFLOAT too (one beyond the REALs
+fails). One too large is infinite
 (`exp(1000)` is `Inf`, shown as `9.0e+999` by `quote`).
 
 ```sql
@@ -524,9 +526,9 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | Aggregate | Result |
 |---|---|
 | `count(*)`, `count(X)` | the rows; the rows where X is not NULL |
-| `sum(X)` | the sum; INTEGER when the values are and the sum fits, a decimal beyond that or when decimals are among them, a REAL when a REAL is; of intervals, an interval; NULL with no values |
+| `sum(X)` | the sum; INTEGER when the values are and the sum fits, a decimal beyond that or when decimals are among them, a REAL when a REAL is, a `DECFLOAT(34)` when a DECFLOAT is; of intervals, an interval; NULL with no values |
 | `total(X)` | the sum as a REAL; `0.0` with no values |
-| `avg(X)` | the average: an [exact decimal](sql.md#exact-decimals) of at least 16 significant digits (of 1 and 2, `1.5000000000000000`), a REAL with a REAL among the values, an interval of intervals; NULL with no values |
+| `avg(X)` | the average: an [exact decimal](sql.md#exact-decimals) of at least 16 significant digits (of 1 and 2, `1.5000000000000000`), a REAL with a REAL among the values, a `DECFLOAT(34)` with a DECFLOAT, an interval of intervals; NULL with no values |
 | `min(X)`, `max(X)` | the smallest / largest non-NULL value, as it is |
 | `group_concat(X [, Y])`, `string_agg(X, Y)` | the non-NULL values joined by Y (`,` without Y) |
 | `json_group_array(X)` | a JSON array of the values, NULL as `null`; `[]` with no rows |
@@ -548,7 +550,8 @@ NULLs are skipped by every aggregate but `count(*)`, `json_group_array`, and
 `json_arrayagg` with `NULL ON NULL`; objects keep them as values. `sum` adds
 integers exactly, whatever their order: an INTEGER when the sum is within ±(2⁵³−1), else
 a decimal, where SQLite raises `integer overflow` past 2⁶³; decimals are added
-exactly too, and one REAL makes the sum a REAL. `avg` is the exact sum over the count: write
+exactly too, and one REAL makes the sum a REAL. DECFLOATs are added exactly and the sum
+rounded to 34 digits once. `avg` is the exact sum over the count: write
 `round(avg(X), 2)` for fewer digits, `avg(CAST(X AS REAL))` for a REAL. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).

@@ -642,8 +642,8 @@ local M = {
   {
     "T076",
     "DECFLOAT data type",
-    "partial",
-    "no draft has its text: after Db2's and Firebird's manuals; not in JSON yet",
+    "yes",
+    "no public draft has its text: after Db2's and Firebird's manuals; no NaN and no infinity",
   },
   { "T081", "Optional string types maximum length", "yes" },
   { "T101", "Enhanced nullability determination", "yes" },

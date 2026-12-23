@@ -808,9 +808,8 @@ select cast(1 as decfloat) / 0
 ----
 22012
 
-# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none; flatql's functions of JSON do not take one yet
+# by hand: no draft has it: Db2's and Firebird's manuals agree on it; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select json_array(cast('1.5' as decfloat))
 ----
