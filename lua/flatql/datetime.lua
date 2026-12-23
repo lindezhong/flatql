@@ -370,7 +370,7 @@ function M.local_now(ms, kind, p)
 end
 
 ---CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP: the statement's time (ms since 1970) as a
----date, a time (without its zone) or a timestamp with time zone, rounded to p digits when p is
+---date, a time with time zone or a timestamp with time zone, rounded to p digits when p is
 ---given. Without p it keeps SQLite's text of it, in UTC and to the second (stored), for a TEXT
 ---column: what the column's rows from before hold (types.coerce).
 function M.current(ms, kind, p)
@@ -378,18 +378,19 @@ function M.current(ms, kind, p)
     return M.local_now(ms, kind)
   end
   local utc = T.in_utc(M.local_now, ms, "timestamp", p)
-  local v = kind == "time" and M.local_now(ms, kind, p) or M.timestamptz(utc.d, utc.us)
+  local v = kind == "timetz" and M.timetz(M.local_now(ms, "time", p).us, T.east)
+    or M.timestamptz(utc.d, utc.us)
   if not p then
     local s = utc.s:match("^[^.]*")
-    v.stored = kind == "time" and s:match("%S+$") or s
+    v.stored = kind == "timetz" and s:match("%S+$") or s
   end
   return v
 end
 
 ---A value without the text CURRENT_TIMESTAMP keeps (another as it is).
 function M.plain(v)
-  if v.k == "time" then
-    return M.time(v.us)
+  if v.k == "timetz" then
+    return M.timetz(v.us, v.zone)
   end
   return M.timestamptz(v.d, v.us)
 end

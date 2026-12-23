@@ -166,7 +166,8 @@ SELECT datetime('2024-07-15 12:00', 'localtime', 'utc') = '2024-07-15 12:00:00',
 ----
 1,1
 
-# Text in SQLite; in flatql a DATE, a TIME and a TIMESTAMP WITH TIME ZONE, as in the standard.
+# Text in SQLite; in flatql a DATE, a TIME WITH TIME ZONE and a TIMESTAMP WITH TIME ZONE, as in
+# the standard.
 skipif flatql
 query
 SELECT typeof(CURRENT_DATE), typeof(CURRENT_TIME), typeof(CURRENT_TIMESTAMP), CURRENT_DATE = date('now'), CURRENT_TIMESTAMP = datetime(), length(datetime('now', 'subsec'))
@@ -177,7 +178,7 @@ onlyif flatql
 query
 SELECT typeof(CURRENT_DATE), typeof(CURRENT_TIME), typeof(CURRENT_TIMESTAMP), CURRENT_DATE = date('now'), CURRENT_TIMESTAMP(3) = datetime('subsec'), length(datetime('now', 'subsec'))
 ----
-'date','time','timestamptz',1,1,23
+'date','timetz','timestamptz',1,1,23
 
 statement error
 SELECT current_date()
@@ -202,14 +203,14 @@ onlyif flatql
 query
 SELECT datetime('now'), CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP, datetime('subsec'), unixepoch(), unixepoch('now', 'subsec'), date(), strftime('%Y'), julianday() = julianday('now')
 ----
-'2023-11-14 22:13:20',2023-11-14,22:13:20.123,2023-11-14 22:13:20.123+00,'2023-11-14 22:13:20.123',1700000000,1700000000.123,'2023-11-14','2023',1
+'2023-11-14 22:13:20',2023-11-14,22:13:20.123+00,2023-11-14 22:13:20.123+00,'2023-11-14 22:13:20.123',1700000000,1700000000.123,'2023-11-14','2023',1
 
 # With a precision (the standard's), and in the operators and functions of dates.
 onlyif flatql
 query
 SELECT CURRENT_TIME(0), CURRENT_TIMESTAMP(1), CURRENT_DATE - 1, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', date(CURRENT_TIMESTAMP), strftime('%Y', CURRENT_DATE)
 ----
-22:13:20,2023-11-14 22:13:20.1+00,2023-11-13,2023-11-14 22:13:20.123,'2023-11-14','2023'
+22:13:20+00,2023-11-14 22:13:20.1+00,2023-11-13,2023-11-14 22:13:20.123,'2023-11-14','2023'
 
 # A TEXT column stores SQLite's text of them, to the second, as rows written before have it;
 # any other column the value.
@@ -254,7 +255,7 @@ onlyif flatql
 query
 select b, c, d, e, typeof(e), f, g from ct where n = 1
 ----
-'22:13:20','2023-11-14',2023-11-14 22:13:20.123+00,22:13:20.123,'time',2023-11-14,'2023-11-14 22:13:20+00'
+'22:13:20','2023-11-14',2023-11-14 22:13:20.123+00,22:13:20.123+00,'timetz',2023-11-14,'2023-11-14 22:13:20+00'
 
 onlyif flatql
 query

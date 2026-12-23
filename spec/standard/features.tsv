@@ -270,7 +270,7 @@ F404	Range variable for common column names	yes
 F405	NATURAL JOIN	yes	
 F406	FULL OUTER JOIN	yes	
 F407	CROSS JOIN	yes	
-F411	Time zone specification	partial	fixed offsets only, as PostgreSQL's: a TIMESTAMP WITH TIME ZONE keeps no offset of its own, AT TIME ZONE changes the type; CURRENT_TIME has no time zone
+F411	Time zone specification	partial	fixed offsets only; on purpose as PostgreSQL's: a TIMESTAMP WITH TIME ZONE keeps no offset of its own, AT TIME ZONE adds or takes away the zone, TIME WITH TIME ZONEs of two offsets differ
 F421	National character	yes	
 F431	Read-only scrollable cursors	yes	
 F432	FETCH with explicit NEXT	yes	

@@ -2463,6 +2463,30 @@ select extract(timezone_hour from time with time zone '10:00:00+05:30'), extract
 ----
 5,30
 
+# by hand: 9075-2 8.2 GR 6, 6.33: compared in UTC; PostgreSQL's, and flatql's on purpose, compare
+# the offsets of equal ones too
+skipif postgresql
+xfail flatql
+query
+select time with time zone '10:00:00+05:00' = time with time zone '05:00:00+00:00'
+----
+TRUE
+
+# by hand: 9075-2 6.31 SR 4, GR 5: a time with a zone stays one, at the zone given; PostgreSQL's,
+# and flatql's on purpose, is without
+skipif postgresql
+xfail flatql
+query
+select extract(timezone_hour from timestamp with time zone '2020-01-01 10:00:00+00:00' at time zone interval '+03:00' hour to minute)
+----
+3
+
+# (9075-2 6.32) CURRENT_TIME has a time zone, the session's
+query
+select extract(timezone_hour from current_time), extract(timezone_hour from current_time(0)), current_time = cast(localtime as time with time zone), current_time = cast(current_timestamp as time with time zone)
+----
+2,2,TRUE,TRUE
+
 query
 select time with time zone '10:00:00+05:00' at time zone interval '+01:00' hour to minute, time with time zone '10:00:00+05:00' at local
 ----

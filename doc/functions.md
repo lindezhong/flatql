@@ -290,7 +290,7 @@ SELECT date('2024-01-31', '+1 month'), date('2024-01-31', '+1 month', 'floor'),
 - `'now'`, `CURRENT_DATE`, `CURRENT_TIME [(p)]` and `CURRENT_TIMESTAMP [(p)]` are the
   statement's time: the same for every row and every call of one statement (SQLite reads its
   clock again at each step). So are `LOCALTIME [(p)]` and `LOCALTIMESTAMP [(p)]`, a column of
-  that name coming first. They are date/time values, as in the standard: a `DATE`, a `TIME`, a
+  that name coming first. They are date/time values, as in the standard: a `DATE`, a `TIMETZ`, a
   `TIMESTAMPTZ`, a `TIME` and a `TIMESTAMP`, in the [session's
   zone](sql.md#the-sessions-time-zone); p rounds the fractional seconds. A `TEXT` column [stores
   SQLite's text](sql.md#dates-and-times) of the first three. The clock has milliseconds with

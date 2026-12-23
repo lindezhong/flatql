@@ -1422,7 +1422,7 @@ parameters (`?`, `?N`, `:a`, `@a`, `$a`), columns (`col`, `table.col`, `db.table
 ([below](#string-forms-and-similar-to)), `[NOT] LIKE_REGEX ... [FLAG f]`
 ([regular expressions](#regular-expressions)), `(s1, e1) OVERLAPS (s2, e2)`, `NOT`, `AND`, `OR`,
 `COLLATE`, `CASE`, `CAST`, row values,
-`CURRENT_DATE`, `CURRENT_TIME [(p)]`, `CURRENT_TIMESTAMP [(p)]` (the statement's time in UTC, see
+`CURRENT_DATE`, `CURRENT_TIME [(p)]`, `CURRENT_TIMESTAMP [(p)]` (the statement's time, see
 [dates and times](functions.md#dates-and-times)), calls of the
 [functions](functions.md), and in a trigger `NEW.column`, `OLD.column` and `RAISE(...)`
 ([Triggers](#triggers)). Precedence is SQLite's.
@@ -1712,10 +1712,10 @@ session's [time zone](#the-sessions-time-zone) is a fixed offset, UTC until it i
   `make_timestamptz`, `make_interval`; `x AT TIME ZONE zone` and `x AT LOCAL`, a zone
   being UTC, a fixed offset or an interval (`'+08'` is POSIX's, UTC−8; `INTERVAL
   '+08:00'` is UTC+8).
-- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME` (without its zone) and
-  `CURRENT_TIMESTAMP` a `TIMESTAMPTZ`, with the clock's milliseconds unless a precision is
-  given (`CURRENT_TIMESTAMP(0)`). A `TEXT` column stores SQLite's text of them, to the second
-  (`2024-01-31 08:00:00`): a `DEFAULT CURRENT_TIMESTAMP`, an `INSERT` or an `UPDATE` writes
+- `CURRENT_DATE` is a `DATE`, `CURRENT_TIME` a `TIME WITH TIME ZONE` and `CURRENT_TIMESTAMP` a
+  `TIMESTAMPTZ`, with the clock's milliseconds unless a precision is given
+  (`CURRENT_TIMESTAMP(0)`). A `TEXT` column stores SQLite's text of them, to the second and in
+  UTC (`2024-01-31 08:00:00`): a `DEFAULT CURRENT_TIMESTAMP`, an `INSERT` or an `UPDATE` writes
   what the rows from before have. With a precision, or in any other expression
   (`CURRENT_TIMESTAMP || ''`), the text is the value's (`2024-01-31 08:00:00.123+00`).
 - SQLite's `date()`, `time()`, `datetime()`, `julianday()` and `strftime()` stay SQLite's:

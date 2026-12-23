@@ -330,3 +330,53 @@ query
 select z from g where cast(z as date) = date '2023-12-31'
 ----
 2023-12-31 15:00:00+00
+
+# CURRENT_TIME is a TIME WITH TIME ZONE of the session's zone; the tests' clock says 2023-11-14
+# 22:13:20.123 UTC.
+onlyif flatql
+statement ok
+set time zone interval '+05:30' hour to minute
+
+onlyif flatql
+query
+select current_date, current_time, current_time(0), localtime, localtimestamp, current_timestamp
+----
+2023-11-15,03:43:20.123+05:30,03:43:20+05:30,03:43:20.123,2023-11-15 03:43:20.123,2023-11-15 03:43:20.123+05:30
+
+onlyif flatql
+statement ok
+create table n (id int, a time with time zone default current_time, b time default current_time, c text default current_time, d any default current_time, e text default current_timestamp)
+
+onlyif flatql
+statement ok
+insert into n (id) values (1)
+
+onlyif flatql
+query
+select a, b, c, d, e from n
+----
+03:43:20.123+05:30,03:43:20.123,'22:13:20',03:43:20.123+05:30,'2023-11-14 22:13:20'
+
+onlyif flatql
+query
+select current_time - localtime, current_time at time zone interval '0' hour, localtime < current_time
+----
+00:00:00+05:30,22:13:20.123+00,0
+
+onlyif flatql
+statement ok
+create function g (x time with time zone) returns text return 'timetz'
+
+onlyif flatql
+statement ok
+create function g (x time) returns text return 'time'
+
+onlyif flatql
+query
+select g(current_time), g(localtime)
+----
+'timetz','time'
+
+onlyif flatql
+statement ok
+set time zone local
