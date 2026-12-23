@@ -38,8 +38,12 @@ function M.new(about, fmt, ...)
   return e
 end
 
--- The session's name of the database whose catalog has(catalog).
-local function schema_of(session, sc, has)
+---The session's name of the database whose catalog has(catalog); sc when none has.
+---@param session table
+---@param sc string its name there
+---@param has fun(catalog: table): any
+---@return string
+function M.schema_of(session, sc, has)
   local dbs = session.dbs
   if has(dbs.catalog) then
     return sc
@@ -94,7 +98,7 @@ function M.name(session, e)
   e.constraint_name, e.schema_name = name_of(about), about.schema
   if def then
     e.table_name = def.name
-    e.schema_name = schema_of(session, def.schema, function(cat)
+    e.schema_name = M.schema_of(session, def.schema, function(cat)
       return cat:def(def.schema, def.name) == def
     end)
     if about.column then
@@ -104,7 +108,7 @@ function M.name(session, e)
   if dom then
     e.datatype_name = dom.name
     e.schema_name = e.schema_name
-      or schema_of(session, dom.schema, function(cat)
+      or M.schema_of(session, dom.schema, function(cat)
         return cat:domain(dom.schema, dom.name) == dom
       end)
   end

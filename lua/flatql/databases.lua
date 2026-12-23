@@ -1120,13 +1120,19 @@ end
 
 -- Stores ------------------------------------------------------------------------------
 
+-- What compiles a table's own expressions: the session, for the functions they call, but
+-- while one opens.
+local function compiling(self)
+  return self.session or { realm = self.realm }
+end
+
 -- A new store's rows go through the hash indexes; a file breaking a UNIQUE constraint is
 -- CORRUPT, rows a statement made or kept (its: ALTER TABLE...) fail it with CONSTRAINT.
 local function with_indexes(self, st, def, its)
   st.def = def
   local realm = self.realm
   local idx, reused = index.build(realm, def, st.idx, function(text, what)
-    return require("flatql.planner").index_expr({ realm = realm }, def, text, what).f
+    return require("flatql.planner").index_expr(compiling(self), def, text, what).f
   end)
   st.idx = idx
   local made = {}
@@ -1174,7 +1180,7 @@ local function load(self, sc, name, def)
   local f = file_of(self, sc, name, def)
   local planner = require("flatql.planner")
   local function default(d, cid)
-    return planner.default_value({ realm = self.realm }, d, cid)
+    return planner.default_value(compiling(self), d, cid)
   end
   if f then
     local text, err = self.fs.read(f.path)
@@ -1192,7 +1198,7 @@ local function load(self, sc, name, def)
       options = options,
       default = default,
       fill = function(d, rows) -- generated columns (storage's fill)
-        local gen = planner.generated({ realm = self.realm }, d)
+        local gen = planner.generated(compiling(self), d)
         if gen then
           for _, row in ipairs(rows) do
             gen(row, true)
@@ -2112,7 +2118,7 @@ function Dbs:attach(path, name, hidden)
     end
     child = res
   end
-  child.attached_as = name
+  child.attached_as, child.session = name, self.session
   local entry = { name = name, key = key, path = path, dbs = child, hidden = hidden or nil }
   self.attached[#self.attached + 1] = entry
   self.by_attached[key] = entry

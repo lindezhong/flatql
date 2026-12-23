@@ -207,6 +207,7 @@ function M.open(path, opts)
     n_total = 0,
     last_rowid = 0,
   }, DB)
+  dbs.session = db -- (databases.lua compiling)
   upgrade_declared(db)
   require("flatql.declare").flush(db)
   return db, nil

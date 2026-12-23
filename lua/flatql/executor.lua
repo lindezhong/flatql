@@ -320,11 +320,6 @@ local function check_order(def, st, targets, defer)
   return order
 end
 
--- An expression's text parsed (an index's, as recorded).
-local function parse_expr(text)
-  return require("flatql.parser").parse("SELECT " .. text)[1].columns[1].expr
-end
-
 -- An AUTOINCREMENT table's largest id ever used (st.seq), before a statement writes it:
 -- at least its largest id now, and the one its database's values file records
 -- (sequence.lua). Once a store: a store read again (its file changed) folds again.
@@ -854,17 +849,20 @@ local function plan_upsert(session, s, def, schema, st, param)
       -- The first UNIQUE index whose terms are the target's in any order, and whose WHERE
       -- (a partial index's) is the target's (upsert.c sqlite3UpsertAnalyzeTarget).
       local found
+      local function tree_of(text)
+        return planner.index_tree(session, def, text)
+      end
       for i, dix in ipairs(def.indexes) do
         -- not a deferrable one (PostgreSQL: not an arbiter)
         local fits = dix.unique ~= false and not dix.deferrable and #dix.cols == #terms
         if fits and dix.where_sql then
           fits = c.target_where ~= nil
-            and planner.same_expr(c.target_where, parse_expr(dix.where_sql))
+            and planner.same_expr(c.target_where, tree_of(dix.where_sql), session)
         end
         if fits then
           local all = true
           for m, cid in ipairs(dix.cols) do
-            local want = not cid and parse_expr(dix.exprs[m]) or nil
+            local want = not cid and tree_of(dix.exprs[m]) or nil
             if want and want.kind == "collate" then
               want = want.expr
             end
@@ -874,7 +872,7 @@ local function plan_upsert(session, s, def, schema, st, param)
               if cid then
                 same = t.cid == cid
               else
-                same = planner.same_expr(t.expr, want)
+                same = planner.same_expr(t.expr, want, session)
               end
               if same and (not t.coll or t.coll == (dix.colls[m] or "binary"):lower()) then
                 hit = true
@@ -2755,7 +2753,7 @@ local function run_create_table(session, s, param)
       local cx = planner.context(session, nil, function()
         return NULL
       end)
-      cx.default_of = c.name
+      cx.default_of, cx.home = c.name, schema ~= "temp" and schema or nil
       planner.compile(c.default, cx)
     end
   end

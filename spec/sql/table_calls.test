@@ -1,0 +1,131 @@
+# The functions a table's own expressions call are its database's, whichever is current
+onlyif flatql
+statement ok
+create database b
+
+onlyif flatql
+statement ok
+create function b.pos (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create function pos (x integer) returns integer deterministic return x + 100
+
+onlyif flatql
+statement ok
+create table b.t (a integer check (pos(a) < 50), g integer generated always as (pos(a)) stored, d integer default (pos(1)))
+
+onlyif flatql
+statement ok
+create unique index b.i on t (pos(a)) where pos(a) > 0
+
+onlyif flatql
+statement ok
+insert into b.t (a) values (1), (2)
+
+onlyif flatql
+query
+select * from b.t
+----
+1,2,2
+2,3,2
+
+onlyif flatql
+statement error
+insert into b.t (a) values (60)
+----
+CHECK constraint failed: pos(a) < 50
+
+# a query's call is another function than its index's
+onlyif flatql
+query
+select a from b.t where pos(a) = 102 and pos(a) > 0
+----
+2
+
+onlyif flatql
+statement error
+insert into b.t (a) values (1) on conflict (pos(a)) where pos(a) > 0 do nothing
+----
+ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
+
+onlyif flatql
+statement ok
+use b
+
+onlyif flatql
+query
+select a from t where pos(a) = 3 and pos(a) > 0
+----
+2
+
+onlyif flatql
+statement ok
+insert into b.t (a) values (1) on conflict (pos(a)) where pos(a) > 0 do nothing
+
+onlyif flatql
+statement ok
+use main
+
+# ALTER TABLE's
+onlyif flatql
+statement ok
+alter table b.t add check (pos(a) < 40)
+
+onlyif flatql
+statement ok
+alter table b.t add column e integer
+
+onlyif flatql
+statement ok
+alter table b.t alter column e set default (pos(7))
+
+onlyif flatql
+statement error
+insert into b.t (a) values (45)
+----
+CHECK constraint failed: pos(a) < 40
+
+onlyif flatql
+statement ok
+insert into b.t (a) values (5)
+
+onlyif flatql
+query
+select a, g, d, e from b.t where a = 5
+----
+5,6,2,8
+
+# a temporary table's are the current database's
+onlyif flatql
+statement ok
+create temp table tt (a integer default (pos(0)))
+
+onlyif flatql
+statement ok
+insert into tt default values
+
+onlyif flatql
+query
+select * from tt
+----
+100
+
+# one that reads the table cannot be of its index or generated column
+onlyif flatql
+statement ok
+create function b.cnt (x integer) returns integer deterministic return (select count(*) from t) + x
+
+onlyif flatql
+statement error
+create index b.i2 on t (cnt(a))
+----
+functions that read table t prohibited in its index expressions
+
+onlyif flatql
+statement ok
+create table b.u (a integer, g integer generated always as (cnt(a)) stored)
+
+onlyif flatql
+statement ok
+drop database b

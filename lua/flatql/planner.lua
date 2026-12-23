@@ -1691,7 +1691,7 @@ local function call(e, cx)
   local session = cx.session
   if not e.std and session and session.dbs then
     -- A routine of CREATE FUNCTION (routine.lua)
-    local r = require("flatql.routine").find(session, e.name, e.home)
+    local r = require("flatql.routine").find(session, e.name, e.home or cx.home)
     if r then
       return require("flatql.routine").call(e, cx, r, compile)
     end
@@ -2930,6 +2930,54 @@ function M.context(session, scope, param)
   return { realm = session.realm, scopes = scopes, param = param, session = session }
 end
 
+---The database whose functions a table's own expressions call (DEFAULT, CHECK, generated
+---columns, indexes), by the session's name: the table's, whichever is current; nil (the
+---current one) for a temporary table's.
+---@param session table
+---@param def table
+---@return string?
+function M.home_of(session, def)
+  if not session.dbs or not def.schema or def.schema == "temp" then
+    return nil
+  end
+  return require("flatql.constraint").schema_of(session, def.schema, function(cat)
+    return cat:def(def.schema, def.name) == def
+  end)
+end
+
+-- The context of such an expression: over a row of its table.
+local function table_context(session, def)
+  local cx = M.context(session, { def = def, schema = def.schema }, function()
+    return NULL
+  end)
+  cx.home = M.home_of(session, def)
+  return cx
+end
+
+-- An index's or a generated column's expression calls no function that reads the table: it
+-- is computed while the table's file is read.
+local function reads_no_own(session, def, e, where)
+  local calls = false
+  local function look(node)
+    calls = calls or node.kind == "call" and not node.std
+    for _, v in pairs(node) do
+      if not calls and type(v) == "table" and getmetatable(v) == nil then
+        look(v)
+      end
+    end
+  end
+  look(e)
+  local home = calls and M.home_of(session, def)
+  if not home then
+    return
+  end
+  local d, sc = session.dbs:unit_of(home)
+  local read = require("flatql.assertion").reads(session, home, e)[d]
+  if read and read[sc .. "\0" .. lower(def.name)] then
+    E.raise("ERROR", "functions that read table %s prohibited in its %s", def.name, where)
+  end
+end
+
 ---A column's DEFAULT value (NULL without one), compiled once per definition; an
 ---identity column's next value when st (the table's store, a row being written) is given.
 ---@param session table { realm }
@@ -2957,7 +3005,7 @@ function M.default_value(session, def, cid, st, mem)
     local cx = M.context(session, nil, function()
       return NULL
     end)
-    cx.default_of = col.name
+    cx.default_of, cx.home = col.name, M.home_of(session, def)
     col.default_x = compile(e, cx)
     col.default_next = cx.next_row
   end
@@ -3026,11 +3074,10 @@ function M.index_expr(session, def, e, what)
     or what == "generated" and "generated columns"
     or "partial index WHERE clauses"
   check_allowed(e, where)
-  local cx = M.context(session, { def = def, schema = def.schema }, function()
-    return NULL
-  end)
+  local cx = table_context(session, def)
   cx.index_in = where
   cx.gen_where = what == "generated" and "a generated column" or nil
+  reads_no_own(session, def, e, where)
   return compile(e, cx)
 end
 
@@ -3110,9 +3157,8 @@ function M.generated(session, def)
   local fns = {}
   for k, cid in ipairs(order) do
     check_allowed(exprs[cid], "generated columns")
-    local cx = M.context(session, { def = def, schema = def.schema }, function()
-      return NULL
-    end)
+    reads_no_own(session, def, exprs[cid], "generated columns")
+    local cx = table_context(session, def)
     cx.index_in, cx.gen_where = "generated columns", "a generated column"
     fns[k] = compile(exprs[cid], cx).f
   end
@@ -3205,9 +3251,7 @@ function M.subquery_check(session, def, schema, c)
   if schema ~= "temp" then
     own_tables(session, e, schema, "a CHECK constraint")
   end
-  local cx = M.context(session, { def = def, schema = def.schema }, function()
-    return NULL
-  end)
+  local cx = table_context(session, def)
   cx.check = "a CHECK constraint"
   return compile(e, cx).f
 end
@@ -3262,9 +3306,7 @@ function M.checks(session, def, checks, schema)
       end
       later = later or c.enforced ~= false
     else
-      local cx = M.context(session, { def = def, schema = def.schema }, function()
-        return NULL
-      end)
+      local cx = table_context(session, def)
       cx.check = "a CHECK constraint"
       f = compile(e, cx).f
     end
@@ -3310,14 +3352,23 @@ end
 -- What the parser records of where a node was written, not what it is.
 local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true, sql = true }
 PLACE.tok, PLACE.ttok, PLACE.stok, PLACE.ntok = true, true, true, true
+PLACE.home = true
+
+-- The database of the function of CREATE FUNCTION a call names, or nil.
+local function called_in(session, e)
+  local r = session.dbs and require("flatql.routine").find(session, e.name, e.home)
+  return r and r.schema
+end
 
 ---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
 ---as an UPSERT's target is matched with an index's expression or WHERE): names without
----regard to case, a column whatever table it is named with.
+---regard to case, a column whatever table it is named with. With session, calls of the
+---functions of two databases differ (an index's and a query's).
 ---@param a any
 ---@param b any
+---@param session table?
 ---@return boolean
-function M.same_expr(a, b)
+function M.same_expr(a, b, session)
   if a == b then
     return true
   end
@@ -3330,6 +3381,10 @@ function M.same_expr(a, b)
   end
   if a.kind == "column" and b.kind == "column" then
     return lower(a.name) == lower(b.name)
+  elseif session and a.kind == "call" and b.kind == "call" then
+    if called_in(session, a) ~= called_in(session, b) then
+      return false
+    end
   end
   for k, v in pairs(a) do
     if not PLACE[k] then
@@ -3338,7 +3393,7 @@ function M.same_expr(a, b)
         if type(v) ~= "string" or type(w) ~= "string" or lower(v) ~= lower(w) then
           return false
         end
-      elseif not M.same_expr(v, w) then
+      elseif not M.same_expr(v, w, session) then
         return false
       end
     end
@@ -3478,20 +3533,33 @@ local function bare(e)
   return e
 end
 
+---An index's expression or WHERE parsed, its calls of its table's database.
+---@param session table
+---@param def table its table's
+---@param sql string
+---@return table
+function M.index_tree(session, def, sql)
+  local e = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
+  local home = M.home_of(session, def)
+  if home then
+    M.fix_schema(e, home)
+  end
+  return e
+end
+
 -- The parsed expression of an index's term n (an expression term), and of its WHERE.
-local function ix_expr(ix, n)
+local function ix_expr(ix, n, cx, def)
   ix.asts = ix.asts or {}
   local a = ix.asts[n]
   if not a then
-    a = bare(require("flatql.parser").parse("SELECT " .. ix.exprs[n])[1].columns[1].expr)
+    a = bare(M.index_tree(cx.session, def, ix.exprs[n]))
     ix.asts[n] = a
   end
   return a
 end
-local function ix_where(ix)
+local function ix_where(ix, cx, def)
   if not ix.where_terms then
-    local e = require("flatql.parser").parse("SELECT " .. ix.where_sql)[1].columns[1].expr
-    ix.where_terms = conjuncts(e)
+    ix.where_terms = conjuncts(M.index_tree(cx.session, def, ix.where_sql))
   end
   return ix.where_terms
 end
@@ -3587,13 +3655,13 @@ end
 
 -- Whether a term asks of an index's term n: its column or its expression, with its
 -- collation.
-local function fits(t, ix, n)
+local function fits(t, ix, n, cx, def)
   local cid = ix.cols[n]
   if cid then
     if t.x.cid ~= cid then
       return false
     end
-  elseif not M.same_expr(bare(t.ast), ix_expr(ix, n)) then
+  elseif not M.same_expr(bare(t.ast), ix_expr(ix, n, cx, def), cx.session) then
     return false
   end
   local names = ix.lcolls
@@ -3612,14 +3680,14 @@ end
 
 -- Whether a partial index may serve a WHERE: each of its WHERE's terms is one of the
 -- WHERE's (where.c whereUsablePartialIndex, simplified).
-local function implied(ix, where_terms)
+local function implied(ix, where_terms, cx, def)
   if not ix.where_sql then
     return true
   end
-  for _, need in ipairs(ix_where(ix)) do
+  for _, need in ipairs(ix_where(ix, cx, def)) do
     local found = false
     for _, have in ipairs(where_terms) do
-      if M.same_expr(need, have) then
+      if M.same_expr(need, have, cx.session) then
         found = true
         break
       end
@@ -3637,24 +3705,24 @@ local COMPARING =
 
 -- Whether a term's side is an index's only term (its collation not asked: an operator of
 -- the index's type).
-local function same_target(t, ix)
+local function same_target(t, ix, cx, def)
   local cid = ix.cols[1]
   if cid then
     return t.x.cid == cid
   end
-  return M.same_expr(bare(t.ast), ix_expr(ix, 1))
+  return M.same_expr(bare(t.ast), ix_expr(ix, 1, cx, def), cx.session)
 end
 
 -- How an index can serve terms: { ix, eqs = { term per leading column }, lo, hi (range
 -- terms of the next one), score }, or { ix, op = a term of an operator of its type,
 -- score }, or nil.
-local function fit(ix, terms)
+local function fit(ix, terms, cx, def)
   local eqs = {}
   for n = 1, ix.eq and #ix.cols or 0 do
     local found
     for _, t in ipairs(terms) do
       local r = EQ_RANK[t.op]
-      if r and fits(t, ix, n) and (not found or r < EQ_RANK[found.op]) then
+      if r and fits(t, ix, n, cx, def) and (not found or r < EQ_RANK[found.op]) then
         found = t
       end
     end
@@ -3667,7 +3735,7 @@ local function fit(ix, terms)
   if ix.ordered and #eqs < #ix.cols then
     local n = #eqs + 1
     for _, t in ipairs(terms) do
-      if fits(t, ix, n) then
+      if fits(t, ix, n, cx, def) then
         if (t.op == "gt" or t.op == "ge") and not lo then
           lo = t
         elseif (t.op == "lt" or t.op == "le") and not hi then
@@ -3681,7 +3749,7 @@ local function fit(ix, terms)
     if #ix.cols == 1 then
       local ops = index.operators(ix.type)
       for _, t in ipairs(terms) do
-        if not COMPARING[t.op] and ops[t.op] and same_target(t, ix) then
+        if not COMPARING[t.op] and ops[t.op] and same_target(t, ix, cx, def) then
           return { ix = ix, op = t, eqs = {}, score = 5 }
         end
       end
@@ -3959,14 +4027,14 @@ function M.access_plan(where, cx, store, opts)
     return nil
   end
   local wterms = where and conjuncts(where) or {}
-  if forced and not implied(forced, wterms) then
+  if forced and not implied(forced, wterms, cx, store.def) then
     E.raise("ERROR", "no query solution") -- where.c: a partial index the WHERE may miss
   end
   local terms = where and index_terms(where, cx) or {}
   local best, tied
   for _, ix in ipairs(store.idx) do
-    if (not forced or ix == forced) and implied(ix, wterms) then
-      local f = fit(ix, terms)
+    if (not forced or ix == forced) and implied(ix, wterms, cx, store.def) then
+      local f = fit(ix, terms, cx, store.def)
       if f and (not best or f.score > best.score) then
         best, tied = f, { f }
       elseif f and f.score == best.score then
@@ -3983,7 +4051,7 @@ function M.access_plan(where, cx, store, opts)
       local dir
       for i, o in ipairs(order) do
         local n = k + i
-        if not fits(o, ix, n) then
+        if not fits(o, ix, n, cx, store.def) then
           return nil
         end
         local same = (o.desc == true) == (ix.desc[n] == true)
@@ -4011,7 +4079,7 @@ function M.access_plan(where, cx, store, opts)
       end
     else
       for _, ix in ipairs(store.idx) do
-        if (not forced or ix == forced) and implied(ix, wterms) then
+        if (not forced or ix == forced) and implied(ix, wterms, cx, store.def) then
           local d = order_fit(ix, 0)
           if d then
             by, backward = { ix = ix, eqs = {} }, d == "backward"

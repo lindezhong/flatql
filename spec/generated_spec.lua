@@ -125,3 +125,31 @@ describe("CREATE TABLE ... AS SELECT in files", function()
     end)
   end
 end)
+
+describe("a table whose expressions call SQL functions", function()
+  it("is read again after the handle is closed, whichever database is current", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec([[
+      CREATE DATABASE b;
+      CREATE FUNCTION b.f (x integer) RETURNS integer DETERMINISTIC RETURN x + 1;
+      CREATE FUNCTION f (x integer) RETURNS integer DETERMINISTIC RETURN x + 100;
+      CREATE TABLE b.t (a integer CHECK (f(a) < 50), d integer DEFAULT (f(5)),
+        g integer GENERATED ALWAYS AS (f(a)) VIRTUAL);
+      CREATE INDEX b.i ON t (f(a));
+      INSERT INTO b.t (a) VALUES (1);
+    ]]))
+    db:close()
+    db = assert(flatql.open(dir))
+    assert.are.equal("1,6,2", all(db, "SELECT * FROM b.t"))
+    assert(db:exec("USE b"))
+    assert.are.equal("1", all(db, "SELECT a FROM t WHERE f(a) = 2"))
+    assert(db:exec("USE main; INSERT INTO b.t (a) VALUES (2)"))
+    local ok, err = db:exec("INSERT INTO b.t (a) VALUES (60)")
+    assert.is_nil(ok)
+    assert.are.equal("CHECK constraint failed: f(a) < 50", err and err.message)
+    assert.are.equal("1,6,2|2,6,3", all(db, "SELECT * FROM b.t"))
+    db:close()
+    helpers.rmdir(dir)
+  end)
+end)

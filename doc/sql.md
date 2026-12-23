@@ -2332,7 +2332,9 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
 - **Names**: a database has one routine of a name (no overloading): `function f already
   exists` unless `OR REPLACE`. A built-in function's name is refused (`abs is a
   built-in function`). A call names a function of the current database, or of temp; one in a
-  view's query, of the view's database. Calls are not qualified (`db.f(x)`).
+  view's query, of the view's database; one in a table's `CHECK`, `DEFAULT`, generated column or
+  index, of the table's, whichever is current. A function that reads the table cannot be of its
+  index or generated column. Calls are not qualified (`db.f(x)`).
 - **What a body names** without a database, tables and functions, is its own database's,
   whichever is current: after `CREATE FUNCTION db.f`, `f` reads `db`'s tables, as a view
   does. A table of temp is `temp.t`. A routine of temp reads the current database's.

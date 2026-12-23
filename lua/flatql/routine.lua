@@ -611,6 +611,9 @@ local function invoker(session, entry, fs, none)
     if depth >= max then
       E.raise("ERROR", "stack depth limit exceeded")
     end
+    if not entry.body then -- (called while it is planned: by a table it reads)
+      E.raise("ERROR", "function %s is called by a table it reads", entry.name)
+    end
     st[depth + 1] = vals
     local v = entry.body()
     st[depth + 1] = nil

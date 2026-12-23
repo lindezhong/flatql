@@ -1098,7 +1098,7 @@ local function add_column(session, s)
   end
   if c.default then
     local cx = planner.context(session, nil, null_param)
-    cx.default_of = c.name
+    cx.default_of, cx.home = c.name, planner.home_of(session, def)
     planner.compile(c.default, cx) -- constant, as CREATE TABLE's
   end
   local rows = st and st.rows or {}
@@ -1764,7 +1764,7 @@ local function column_default(session, s)
   local text = NULL
   if s.action == "set_default" then
     local cx = planner.context(session, nil, null_param)
-    cx.default_of = col.name
+    cx.default_of, cx.home = col.name, planner.home_of(session, def)
     planner.compile(s.default, cx) -- constant, as CREATE TABLE's
     -- In parentheses unless a value: CREATE TABLE's DEFAULT takes no more (.schema).
     text = plain_default(s.default) and s.default_sql or ("(" .. s.default_sql .. ")")
@@ -2005,6 +2005,7 @@ local function set_type(session, s)
   if ncol.default_sql then
     -- tablecmds.c: "default for column ... cannot be cast automatically"
     local cx = planner.context(session, nil, null_param)
+    cx.home = planner.home_of(session, ndef)
     local v = planner.compile(parser.parse("SELECT " .. ncol.default_sql)[1].columns[1].expr, cx)
     local ok = pcall(require("flatql.executor").store_value, ndef, cid, v.f({}))
     if not ok then

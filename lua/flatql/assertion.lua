@@ -76,7 +76,8 @@ function M.reads(session, schema, tree)
       reads(node.table.schema, node.table.name)
     elseif node.kind == "call" and type(node.name) == "string" then
       local routine = require("flatql.routine")
-      local r = routine.find(session, node.name, node.home)
+      local home = node.home or schema ~= "temp" and schema or nil
+      local r = routine.find(session, node.name, home)
       if r then
         walk(routine.definition(r.row, r.schema).body)
       end
