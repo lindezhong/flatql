@@ -76,3 +76,14 @@ LEFT JOIN orders_over(level) AS o ON TRUE GROUP BY level ORDER BY level;
 -- 1     | 2
 -- 10    | 1
 -- 50    | 0
+
+-- SQL paths: the databases a function named without one is looked for in.
+CREATE SCHEMA lib CREATE FUNCTION twice (x INTEGER) RETURNS INTEGER RETURN x * 2;
+
+SELECT lib.twice(4) AS qualified FROM (VALUES (1)) AS one (n);
+-- qualified
+-- 8
+SET PATH 'main, lib';
+SELECT twice(5) AS by_path, CURRENT_PATH AS path FROM (VALUES (1)) AS one (n);
+-- by_path | path
+-- 10      | "flatql"."main","flatql"."lib"

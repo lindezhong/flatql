@@ -184,6 +184,7 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 | `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER` | `'flatql'`: a handle has one user, with every privilege (the standard's; names without parentheses) |
 | `CURRENT_CATALOG` | `'flatql'`: the catalog is every database of the handle |
 | `CURRENT_SCHEMA` | the current database (`'main'`, or the one `USE` / `SET SCHEMA` chose) |
+| `CURRENT_PATH` | the databases functions are looked for in, as [`SET PATH`](sql.md#sql-paths) takes them: `'"flatql"."main","flatql"."temp"'` |
 
 The options are `ENABLE_MATH_FUNCTIONS`, `ENABLE_ORDERED_SET_AGGREGATES`,
 `ENABLE_PERCENTILE`, `ENABLE_UPDATE_DELETE_LIMIT`, `OMIT_LOAD_EXTENSION` (flatql's own

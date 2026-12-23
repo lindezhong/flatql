@@ -159,6 +159,7 @@ local RULES = {
     { " may not be modified$", "55000" },
     { "^cross%-database references ", "0A000" },
     { "^invalid catalog name", "3D000" },
+    { "^invalid schema name list specification", "0E000" },
     { "^invalid schema name", "3F000" },
     { "^invalid character set name", "2C000" },
     { "were given different values$", "27000" }, -- triggered data change violation

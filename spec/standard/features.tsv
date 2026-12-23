@@ -368,7 +368,7 @@ S028	Permutable UDT options list	no	no structured types
 S041	Basic reference types	no	no reference types
 S043	Enhanced reference types	no	no reference types
 S051	Create table of type	no	no typed tables
-S071	SQL paths in function and type name resolution	no	no SQL paths
+S071	SQL paths in function and type name resolution	yes	
 S081	Subtables	no	no subtables
 S090	Minimal array support	no	no arrays
 S091	Basic array support	no	no arrays

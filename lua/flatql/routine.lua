@@ -10,6 +10,7 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local cursor = require("flatql.cursor")
 local diagnostics = require("flatql.diagnostics")
+local sqlpath = require("flatql.sqlpath")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -59,19 +60,24 @@ local function row_in(d, sc, name)
   return nil
 end
 
----A routine by name: in the database a call's names are of (home: a view's, else the
----current), then in temp's. { schema, d, sc, row }, or nil.
+---A routine by name: in a database (schema), or along a path (sqlpath.lua): the one of the
+---names a database's objects keep (home: a view's, a routine's), else the session's.
+---{ schema, d, sc, row }, or nil.
 ---@param session table
 ---@param name string
 ---@param home string?
+---@param schema string?
 ---@return table?
-function M.find(session, name, home)
+function M.find(session, name, home, schema)
   local dbs = session.dbs
-  for _, schema in ipairs({ home or dbs.current, "temp" }) do
-    local ok, d, sc = pcall(dbs.unit_of, dbs, schema)
+  local path = schema and { dbs:database(schema) or schema }
+    or home and sqlpath.of(dbs, home)
+    or sqlpath.current(session)
+  for _, at in ipairs(path) do
+    local ok, d, sc = pcall(dbs.unit_of, dbs, at)
     local row = ok and row_in(d, sc, name)
     if row then
-      return { schema = schema, d = d, sc = sc, row = row }
+      return { schema = at, d = d, sc = sc, row = row }
     end
   end
   return nil
@@ -301,15 +307,10 @@ end
 -- The routine a DROP names: M.find's, or nil.
 local function dropped(session, s, x)
   local dbs = session.dbs
-  local found
-  if x.schema then
-    local schema = dbs:need_database(x.schema)
-    local d, sc = dbs:unit_of(schema)
-    local row = row_in(d, sc, x.name)
-    found = row and { schema = schema, d = d, sc = sc, row = row }
-  else
-    found = M.find(session, x.name)
-  end
+  -- (Without a database: the current one's, 9075-2 10.6, then temp's.)
+  local at = x.schema and dbs:need_database(x.schema)
+  local found = M.find(session, x.name, nil, at or dbs.current)
+    or not at and M.find(session, x.name, nil, "temp")
   if not found then
     if not s.if_exists then
       E.raise("ERROR", "%s %s does not exist", s.routine, x.name)
@@ -352,7 +353,9 @@ function M.drop(session, s, run)
       elseif #deps > 0 then
         local what = #deps == 1 and deps[1].label or #deps .. " other objects"
         require("flatql.declare").notify(session, "notice", "drop cascades to %s", what)
-        callers.drop(session, row, run)
+        callers.drop(session, function()
+          return callers.of(session, row)[1]
+        end, run)
       end
       session.journal:push(found.d.catalog:edit({ "routines" }, function(_, r)
         if r == row then
@@ -794,7 +797,9 @@ local function run_schema(session, st, exec)
   if not st.as_select then
     session.routine_body = nil
   end
-  local res = exec(copy(st, {}))
+  local res = sqlpath.without(session, function()
+    return exec(copy(st, {}))
+  end)
   session.routine_body = scope
   return res
 end
@@ -821,16 +826,7 @@ end
 
 -- The procedure a CALL or an ALLOCATE names.
 local function procedure(session, sname, name, home)
-  local dbs = session.dbs
-  local r
-  if sname then
-    local schema = dbs:need_database(sname)
-    local d, sc = dbs:unit_of(schema)
-    local row = row_in(d, sc, name)
-    r = row and { schema = schema, d = d, sc = sc, row = row }
-  else
-    r = M.find(session, name, home)
-  end
+  local r = M.find(session, name, home, sname and session.dbs:need_database(sname))
   if not r then
     E.raise("ERROR", "procedure %s does not exist", name)
   end

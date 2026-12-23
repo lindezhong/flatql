@@ -3548,18 +3548,20 @@ end
 
 local function run_create_database(session, s)
   writable_unit(session)
-  local undo = session.dbs:create_database(s.name, s.if_not_exists)
+  local undo = session.dbs:create_database(s.name, s.if_not_exists, s.path)
   if undo then
     session.journal:push(undo)
   end
   return 0
 end
 
-local function run_drop_database(session, s)
+local function run_drop_database(session, s, run)
   writable_unit(session)
   local found = session.dbs:database(s.name)
   if found then
     refuse_pending(session, found)
+    -- Its functions other databases' objects call go with those (CASCADE), or stay.
+    require("flatql.callers").drop_schema(session, found, s.cascade, run)
   end
   local undo = session.dbs:drop_database(s.name, s.if_exists)
   if undo then
@@ -3588,7 +3590,7 @@ local function run_create_schema(session, s, param, autocommit)
     end
     E.raise("ERROR", 'schema "%s" already exists', s.name)
   end
-  run_create_database(session, { name = s.name })
+  run_create_database(session, { name = s.name, path = require("flatql.sqlpath").kept(s.path) })
   for _, el in ipairs(s.elements) do
     if el.schema and el.schema:lower() ~= s.name:lower() then
       E.raise(
@@ -3605,14 +3607,16 @@ local function run_create_schema(session, s, param, autocommit)
       c[k] = v
     end
     c.schema = s.name
-    dispatch(session, c, param, nil, autocommit)
+    require("flatql.sqlpath").without(session, function()
+      dispatch(session, c, param, nil, autocommit)
+    end)
   end
   return 0
 end
 
 -- DROP SCHEMA: RESTRICT (the default) while the database holds anything, PostgreSQL's;
 -- CASCADE drops it as DROP DATABASE does.
-local function run_drop_schema(session, s)
+local function run_drop_schema(session, s, run)
   writable_unit(session)
   local dbs = session.dbs
   local declare = require("flatql.declare")
@@ -3631,7 +3635,7 @@ local function run_drop_schema(session, s)
       elseif #objs > 1 then
         declare.notify(session, "notice", "drop cascades to %d other objects", #objs)
       end
-      run_drop_database(session, { name = n })
+      run_drop_database(session, { name = n, cascade = s.cascade }, run)
     end
   end
   return 0
@@ -4022,7 +4026,9 @@ local SESSION_NAMES = { catalog = "catalog", schema = "schema", names = "charact
 local function run_set_session(session, s, param)
   local v = planner.value(s.value, planner.context(session, nil, param))
   local text = type(v) == "string" and v:match("^%s*(.-)%s*$")
-  if not text then
+  if not text and s.what == "path" then
+    E.raise("ERROR", "invalid schema name list specification: %s", tostring(v))
+  elseif not text then
     E.raise(
       "ERROR",
       "invalid %s name: %s",
@@ -4031,6 +4037,8 @@ local function run_set_session(session, s, param)
     )
   elseif s.what == "schema" then
     session.dbs:set_schema(text)
+  elseif s.what == "path" then
+    require("flatql.sqlpath").set(session, text)
   elseif s.what == "catalog" and text:gsub('^"(.*)"$', "%1"):lower() ~= "flatql" then
     E.raise("ERROR", 'invalid catalog name: "%s"', text)
   elseif s.what == "names" and not ({ UTF8 = true, SQL_TEXT = true })[text:upper()] then
@@ -4872,6 +4880,7 @@ function dispatch(session, s, param, cache, autocommit)
       return res
     end
   end
+  s = require("flatql.sqlpath").bind(session, s)
   local dbs = session.dbs
   local write = WRITES[k] or (k == "pragma" and s.value ~= nil) or (k == "vacuum" and not s.into)
   if session.read_only and WRITES[k] and not temp_target(session, s) then
@@ -5010,7 +5019,11 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "create_schema" then
     return { changes = run_create_schema(session, s, param, autocommit) }
   elseif k == "drop_schema" then
-    return { changes = run_drop_schema(session, s) }
+    return {
+      changes = run_drop_schema(session, s, function(st)
+        dispatch(session, st, param, nil, autocommit)
+      end),
+    }
   elseif k == "attach" then
     return { changes = run_attach(session, s, param) }
   elseif k == "detach" then

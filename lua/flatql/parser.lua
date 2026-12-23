@@ -54,7 +54,7 @@
 --   { kind = "allocate_cursor", name, schema?, procedure, specific? }
 --   { kind = "close_cursor", name? (nil: ALL) }
 --   { kind = "use", name }
---   { kind = "set_session", what = "catalog" | "schema" | "names", value = expr }
+--   { kind = "set_session", what = "catalog" | "schema" | "names" | "path", value = expr }
 --   { kind = "begin", mode? (deferred | immediate | exclusive), isolation?, read_only? }
 --   { kind = "commit" | "rollback" }   { kind = "savepoint" | "release" | "rollback_to", name }
 --   { kind = "set_isolation", scope = "transaction" | "session", isolation?, read_only? }
@@ -62,7 +62,7 @@
 --   { kind = "attach", file (an expression), name }   { kind = "detach", name }
 --   { kind = "create_database", name, if_not_exists }
 --   { kind = "drop_database", name, if_exists }
---   { kind = "create_schema", name, if_not_exists, authorization?, elements (CREATE
+--   { kind = "create_schema", name, if_not_exists, authorization?, path?, elements (CREATE
 --     TABLE, VIEW, INDEX, SEQUENCE, TRIGGER statements) }
 --   { kind = "drop_schema", names, if_exists, cascade? }
 --   { kind = "load", name }  (an extension, for this session: design 16.4)
@@ -797,15 +797,22 @@ function M.parse(sql, file)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
   -- e) and OVER (window) | OVER name.
-  local function call(fname, t)
+  local function call(fname, t, schema)
     expect_op("(")
-    if STD_NAMES[fname:lower()] then
+    if schema then
+      local node = { kind = "call", schema = schema, name = fname, tok = t }
+      node.args, node.arg_names = arguments()
+      node.distinct, node.star = false, false
+      expect_op(")")
+      return node
+    elseif STD_NAMES[fname:lower()] then
       local std = later_parsers("std")(fname, t)
       if std then
         return std
       end
     end
     local node = { kind = "call", name = fname, args = {}, distinct = false, star = false }
+    node.tok = t
     local made, returning
     if JSON_NAMES[fname:lower()] then
       made, returning = later_parsers("json").call(fname, t)
@@ -1152,8 +1159,12 @@ function M.parse(sql, file)
           syntax(peek())
         end
         local n2, q2, t2 = name(true)
-        if accept_op(".") then
-          if is_op("*") or (is_name(0, true) and is_op("(", 1)) then
+        if is_op("(") then
+          return call(n2, t, n1) -- a function of a database's (sqlpath.lua)
+        elseif accept_op(".") then
+          if n1:lower() == "flatql" and is_name(0, true) and is_op("(", 1) then
+            return call(name(true), t, n2) -- with the catalog's name
+          elseif is_op("*") or (is_name(0, true) and is_op("(", 1)) then
             i = i - 1 -- a.b.*, a.b.size(): into the JSON of the column b
             local base = { kind = "column", table = n1, name = n2, quoted = q2 }
             base.tok, base.ttok = t2, t1
@@ -6144,10 +6155,10 @@ function M.parse(sql, file)
       if accept_kw("TRANSACTION") then
         return transaction_modes({ kind = "set_isolation", scope = "transaction" }, true)
       end
-      for _, what in ipairs({ "CATALOG", "SCHEMA", "NAMES" }) do
+      for _, what in ipairs({ "CATALOG", "SCHEMA", "NAMES", "PATH" }) do
         if accept_word(what) then
           -- SET SCHEMA 'name', SET CATALOG, SET NAMES (the standard's F761, 9075-2 19.5 to
-          -- 19.7): a value, computed when it runs
+          -- 19.7), SET PATH (S071, 19.8): a value, computed when it runs
           return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
       end
@@ -6273,6 +6284,19 @@ function M.parse(sql, file)
             s.authorization = (name(true))
           end
         end
+        if accept_word("PATH") then
+          -- PATH db, ... (the standard's <schema path specification>, S071)
+          s.path = {}
+          local seen = {}
+          repeat
+            local u = peek()
+            local n = schema_name():lower()
+            if seen[n] then
+              fail_at(u, "ERROR", "schema %s is twice in the path", n)
+            end
+            s.path[#s.path + 1], seen[n] = n, true
+          until not accept_op(",")
+        end
         while is_kw("CREATE") or is_word("GRANT") do
           local u = peek()
           if is_word("GRANT") then
@@ -6286,8 +6310,13 @@ function M.parse(sql, file)
             and ek ~= "create_index"
             and ek ~= "create_sequence"
             and ek ~= "create_trigger"
+            and ek ~= "create_routine"
           then
-            fail_at(u, "SYNTAX", "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER")
+            fail_at(
+              u,
+              "SYNTAX",
+              "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, PROCEDURE"
+            )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
           s.elements[#s.elements + 1] = el
@@ -6474,7 +6503,7 @@ function M.parse(sql, file)
       -- CALL name ([[name =>] expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
       local s = { kind = "call", line = t.line, col = t.col }
-      s.schema, s.name = qualified()
+      s.schema, s.name, s.tok = qualified()
       expect_op("(")
       s.args, s.arg_names = arguments()
       expect_op(")")
@@ -6906,7 +6935,7 @@ function dump_expr(e)
       order = order .. " (over " .. dump_window(e.over) .. ")"
     end
     return ("(%s%s%s%s)"):format(
-      (e.std and (e.name .. "-std") or e.name) .. (e.opts and dump_opts(e.opts) or ""),
+      q(e.schema, e.std and (e.name .. "-std") or e.name) .. (e.opts and dump_opts(e.opts) or ""),
       e.distinct and " distinct" or "",
       args ~= "" and (" " .. args) or "",
       order
@@ -7678,6 +7707,9 @@ function M.dump(s)
     lines[1] = "(drop-database" .. (s.if_exists and " if-exists" or "") .. " " .. s.name
   elseif k == "create_schema" then
     lines[1] = "(create-schema" .. (s.if_not_exists and " if-not-exists" or "") .. " " .. s.name
+    if s.path then
+      add("(path %s)", table.concat(s.path, " "))
+    end
     for _, el in ipairs(s.elements) do
       lines[#lines + 1] = "  " .. M.dump(el):gsub("\n", "\n  ")
     end

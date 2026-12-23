@@ -33,7 +33,7 @@ the same commit as the data files.
 | `index_columns` | `PRAGMA index_xinfo` | `schema`, `tbl_name`, `index_name`, `seqno`, `cid` (-2 for an expression), `name` (NULL for an expression), `desc`, `coll`, `expr` (an expression's text) |
 | `constraints` | PostgreSQL's `pg_constraint` | `schema`, `tbl_name`, `name` (`CONSTRAINT name`, NULL without one), `type` (`c`: CHECK, `f`: [foreign key](sql.md#foreign-keys)), `sql` (a CHECK's expression's text), `cid` (the column a column's CHECK or `REFERENCES` is written on, NULL for a table's: `DROP COLUMN` drops it); a foreign key's `columns` (a JSON array of the table's column names), `ref_table` (the parent, of the same database), `ref_columns` (its columns, a JSON array; NULL: its PRIMARY KEY), `on_delete` and `on_update` (`set null`, `set default`, `cascade`, `restrict`; NULL: no action), `deferred` (true: `DEFERRABLE INITIALLY DEFERRED`; false: `DEFERRABLE [INITIALLY IMMEDIATE]`; NULL: not deferrable), `match` (`full`: `MATCH FULL`, `partial`: `MATCH PARTIAL`; NULL: `MATCH SIMPLE`); `enforced` (false: `NOT ENFORCED`; NULL: enforced); in the order declared |
 | `settings` | PostgreSQL's `pg_settings` | `name`, `setting`: the database's own settings |
-| `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`): the databases `CREATE DATABASE` made |
+| `databases` | MySQL's `SCHEMATA` | `name`, `origin` (`create`), `path` (`CREATE SCHEMA ... PATH`'s, a list of names in double quotes; not written while NULL): the databases `CREATE DATABASE` made |
 | `extensions` | PostgreSQL's `pg_extension` | `extname`, `extversion`: the extensions `CREATE EXTENSION` declared |
 | `backups` | flatql's | `id`, `extname`, `from_version`, `to_version`, `created` (UTC), `files` (JSON: `[{"file", "bytes"}]`), `restored`: the backups of extensions' upgrades ([Extensions](extensions.md#backups)) |
 | `foreign_data_wrappers` | PostgreSQL's `pg_foreign_data_wrapper` | `fdwname`, `fdwhandler`, `fdwvalidator` (NULL: none), `fdwoptions` (a JSON object, in the order given; NULL: none): [SQL/MED](sql.md#foreign-data-sqlmed)'s wrappers |
@@ -320,7 +320,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | View | |
 |---|---|
 | `information_schema_catalog_name` | `catalog_name`: `flatql` |
-| `schemata` | the databases: a schema of the standard is one. `schema_owner` is `flatql`, as `CURRENT_USER` |
+| `schemata` | the databases: a schema of the standard is one. `schema_owner` is `flatql`, as `CURRENT_USER`; `sql_path` is where the calls its objects keep are looked for ([SQL paths](sql.md#sql-paths)), as `ROUTINES`' is |
 | `tables` | tables, the inferred ones too, and views: `table_type` is `BASE TABLE`, `VIEW`, `FOREIGN` or `LOCAL TEMPORARY` (all of `temp`'s); `is_insertable_into`. The tables of `flatql` and these views are among them; [materialized views](sql.md#materialized-views) are not, as in PostgreSQL |
 | `columns` | their columns: `ordinal_position` from 1, `column_default`, `is_nullable`, `data_type` with its lengths and precisions, `collation_name`, `domain_name`, the `identity_*` options, `is_generated`, `generation_expression`, `is_updatable` |
 | `views` | `view_definition` (the query, as written), `check_option` (`CASCADED`, `LOCAL`, `NONE`), `is_updatable` (`UPDATE` and `DELETE`), `is_insertable_into`, and `is_trigger_updatable`, ... of its `INSTEAD OF` triggers |

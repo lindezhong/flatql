@@ -11,6 +11,7 @@ local M = {}
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local meta = require("flatql.meta")
+local sqlpath = require("flatql.sqlpath")
 
 local NULL = T.NULL
 local lower = catalog.lower
@@ -555,7 +556,12 @@ end
 
 function ROWS.schemata(cx, emit)
   for _, s in ipairs(schemas(cx)) do
-    emit({ catalog_name = OWNER, schema_name = s.schema, schema_owner = OWNER })
+    emit({
+      catalog_name = OWNER,
+      schema_name = s.schema,
+      schema_owner = OWNER,
+      sql_path = sqlpath.format(sqlpath.of(cx.dbs, s.schema)),
+    })
   end
 end
 
@@ -952,6 +958,7 @@ function ROWS.routines(cx, emit)
     r.schema_level_routine, r.max_dynamic_result_sets = "YES", ast.result_sets or 0
     r.new_savepoint_level = row[3] == "procedure" and yes(ast.savepoint_level == "new") or nil
     r.security_type = ast.security or "DEFINER"
+    r.sql_path = sqlpath.format(sqlpath.of(cx.dbs, schema)) -- (its calls are bound by it)
     r.created, r.last_altered = recorded(row[10]), recorded(row[11])
     emit(r)
   end)
@@ -1176,7 +1183,8 @@ local function calls(cx, nodes, home)
   local out, had = {}, {}
   for _, node in ipairs(nodes) do
     if node.kind == "call" and type(node.name) == "string" then
-      local r = require("flatql.routine").find(cx.session, node.name, node.home or home)
+      local r =
+        require("flatql.routine").find(cx.session, node.name, node.home or home, node.schema)
       if r and not had[r.row] then
         had[r.row] = true
         out[#out + 1] = (routine_of(r.schema, r.row))

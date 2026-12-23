@@ -76,9 +76,13 @@ describe("flagging", function()
       "CREATE PROCEDURE y () SQL SECURITY INVOKER BEGIN ATOMIC CREATE TABLE made (a integer);"
         .. " INSERT INTO made VALUES (1); DROP TABLE made; END",
       "CALL y()",
+      "CREATE FUNCTION tf2 (n integer) RETURNS integer RETURN n",
       "CREATE FUNCTION tf (n integer) RETURNS TABLE (m integer)"
         .. " RETURN TABLE (SELECT a FROM t WHERE a > n)",
       "SELECT m FROM TABLE (tf(1)) AS x",
+      "SET PATH 'main'",
+      "SELECT CURRENT_PATH FROM (VALUES (1)) AS t (a)",
+      "SELECT main.tf2(1) FROM (VALUES (1)) AS t (a)",
       "DECLARE m SENSITIVE CURSOR FOR SELECT a FROM t",
       "DECLARE k SCROLL CURSOR FOR SELECT a, b FROM t ORDER BY a FOR UPDATE OF b",
       "COMMIT",

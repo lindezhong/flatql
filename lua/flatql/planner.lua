@@ -550,6 +550,15 @@ local SESSION_VALUES = {
       aff = AFFINITY.TEXT,
     }
   end,
+  current_path = function(session)
+    local path = require("flatql.sqlpath")
+    return {
+      f = function()
+        return path.format(session.dbs and path.current(session) or { "main", "temp" })
+      end,
+      aff = AFFINITY.TEXT,
+    }
+  end,
 }
 
 -- A parameter of the routine whose body is being compiled (routine.lua): a name no column
@@ -1691,12 +1700,14 @@ local function call(e, cx)
   local session = cx.session
   if not e.std and session and session.dbs then
     -- A routine of CREATE FUNCTION (routine.lua)
-    local r = require("flatql.routine").find(session, e.name, e.home or cx.home)
+    local r = require("flatql.routine").find(session, e.name, e.home or cx.home, e.schema)
     if r then
       return require("flatql.routine").call(e, cx, r, compile)
     end
   end
-  if e.std then
+  if e.schema then
+    E.raise("ERROR", "no such function: %s.%s", e.schema, e.name)
+  elseif e.std then
     kind, d = "scalar", require("flatql.stdfunctions")[e.std] -- SUBSTRING(s FROM a FOR b)
   else
     kind, d = cx.realm:find_function(e.name, n)
@@ -3352,11 +3363,11 @@ end
 -- What the parser records of where a node was written, not what it is.
 local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true, sql = true }
 PLACE.tok, PLACE.ttok, PLACE.stok, PLACE.ntok = true, true, true, true
-PLACE.home = true
+PLACE.home, PLACE.bound = true, true
 
 -- The database of the function of CREATE FUNCTION a call names, or nil.
 local function called_in(session, e)
-  local r = session.dbs and require("flatql.routine").find(session, e.name, e.home)
+  local r = session.dbs and require("flatql.routine").find(session, e.name, e.home, e.schema)
   return r and r.schema
 end
 
@@ -4851,12 +4862,12 @@ end
 -- The def of a function of the database's that returns a table (routine.lua), or nil.
 local function routine_def(f, cx)
   local session = cx.session
-  if not f.args or f.schema then
+  if not f.args then
     return nil
   end
   local routine = require("flatql.routine")
-  local r = routine.find(session, f.name, f.home)
-  if not r or session.realm:table_function(f.name) then
+  local r = routine.find(session, f.name, f.home, f.schema)
+  if not r or not f.schema and session.realm:table_function(f.name) then
     return nil
   end
   local columns, open = routine.table_function(session, r, f)

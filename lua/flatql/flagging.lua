@@ -52,7 +52,13 @@ local function calls(session, node, out, seen)
     return
   end
   seen[node] = true
-  if node.kind == "call" and type(node.name) == "string" and not node.syntax and not node.std then
+  if
+    node.kind == "call"
+    and type(node.name) == "string"
+    and not node.syntax
+    and not node.std
+    and not node.schema
+  then
     local key = node.name:lower()
     if not STANDARD[key] and not out[key] then
       local realm = session.realm

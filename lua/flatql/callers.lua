@@ -2,6 +2,7 @@
 -- routines, assertions, tables' CHECKs, DEFAULTs, generated columns and indexes, and domains
 -- whose text names it. DROP FUNCTION and DROP PROCEDURE refuse to break them (RESTRICT), or
 -- drop them too (CASCADE).
+local E = require("flatql.error")
 local T = require("flatql.types")
 
 local NULL = T.NULL
@@ -21,13 +22,13 @@ local function names(session, tree, home, row)
     local name = node.kind == "call" and node.name
       or node.kind == "allocate_cursor" and node.procedure
     if type(name) == "string" and not node.std then
-      local r = find(session, name, node.home or home)
+      local r = find(session, name, node.home or home, node.schema)
       if r and r.row == row then
         return true
       end
     end
     for _, f in ipairs(type(node.from) == "table" and node.from or {}) do
-      local r = f.args and f.name and find(session, f.name, f.home or home)
+      local r = f.args and f.name and find(session, f.name, f.home or home, f.schema)
       if r and r.row == row then
         return true
       end
@@ -137,7 +138,7 @@ function M.of(session, row)
   local word = lower(tostring(row[2]))
   for _, d in ipairs(units) do
     for _, x in ipairs(texts(d)) do
-      if not session.dropping[x.row] and lower(x.text):find(word, 1, true) then
+      if not (session.dropping or {})[x.row] and lower(x.text):find(word, 1, true) then
         local ok, s = pcall(parse, x.whole and x.text or "SELECT " .. x.text)
         local schema = dbs:name_of(d, x.schema)
         if ok and names(session, s[1], schema ~= "temp" and schema or nil, row) then
@@ -153,12 +154,12 @@ end
 ---Drop them (CASCADE), each as its own statement would, by run(statement): what depends on
 ---one goes with it, so that they are looked for again after each.
 ---@param session table
----@param row table the routine's
+---@param first fun(): table? the next of M.of's
 ---@param run fun(s: table)
-function M.drop(session, row, run)
+function M.drop(session, first, run)
   local last
   while true do
-    local x = M.of(session, row)[1]
+    local x = first()
     if not x then
       return
     end
@@ -179,6 +180,46 @@ function M.drop(session, row, run)
       end
       run(s)
     end
+  end
+end
+
+---DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines.
+---Refused, or with cascade dropped.
+---@param session table
+---@param schema string
+---@param cascade boolean?
+---@param run fun(s: table)?
+function M.drop_schema(session, schema, cascade, run)
+  local d, sc = session.dbs:unit_of(schema)
+  if not d.catalog then
+    return
+  end
+  local outer = session.dropping
+  session.dropping = setmetatable({}, { __index = outer })
+  -- The first object of another database that calls one of its routines.
+  local function first()
+    for _, row in ipairs(d.catalog.rows.routines) do
+      if row[1] == sc then
+        for _, x in ipairs(M.of(session, row)) do
+          if x.schema ~= schema then
+            return x
+          end
+        end
+      end
+    end
+    return nil
+  end
+  local ok, err = pcall(function()
+    local x = first()
+    if x and cascade and run then
+      M.drop(session, first, run)
+    elseif x then
+      E.raise("ERROR", "cannot drop schema %s because other objects depend on it", schema)
+    end
+  end)
+  session.dropping = outer
+  if not ok then
+    error(err, 0)
   end
 end
 

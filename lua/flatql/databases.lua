@@ -1825,7 +1825,7 @@ end
 ---@param name string
 ---@param if_not_exists boolean?
 ---@return fun()?
-function Dbs:create_database(name, if_not_exists)
+function Dbs:create_database(name, if_not_exists, sql_path)
   single_file(self, "CREATE DATABASE")
   local key = lower(name)
   if name:sub(1, 1) == "." then
@@ -1842,7 +1842,7 @@ function Dbs:create_database(name, if_not_exists)
     end
     E.raise("ERROR", "database %s already exists", name)
   end
-  local undo_catalog = self.catalog:add_database(name)
+  local undo_catalog = self.catalog:add_database(name, sql_path)
   if self.unit.kind == "memory" then
     self.names[#self.names + 1] = key
     return function()

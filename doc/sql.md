@@ -159,11 +159,12 @@ CLOSE name | ALL
 ALLOCATE name [CURSOR] FOR PROCEDURE [db.]procedure
 UPDATE ... WHERE CURRENT OF name   DELETE FROM ... WHERE CURRENT OF name
 
-USE database | SET SCHEMA 'database'
+USE database | SET SCHEMA 'database' | SET PATH 'database, ...'
 SET CATALOG 'flatql'   SET NAMES 'UTF8' | 'SQL_TEXT'
 CREATE DATABASE [IF NOT EXISTS] name
 DROP DATABASE [IF EXISTS] name
-CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [CREATE TABLE | VIEW | INDEX
+CREATE SCHEMA [IF NOT EXISTS] name [AUTHORIZATION user] [PATH name, ...]
+  [CREATE TABLE | VIEW | FUNCTION | PROCEDURE | INDEX
   | SEQUENCE | TRIGGER ...]...
 DROP SCHEMA [IF EXISTS] name, ... [RESTRICT | CASCADE]
 ATTACH [DATABASE] expr AS name
@@ -2331,10 +2332,11 @@ The standard's SQL-invoked functions (T321), as PostgreSQL has them (`functioncm
   as `random()` is.
 - **Names**: a database has one routine of a name (no overloading): `function f already
   exists` unless `OR REPLACE`. A built-in function's name is refused (`abs is a
-  built-in function`). A call names a function of the current database, or of temp; one in a
-  view's query, of the view's database; one in a table's `CHECK`, `DEFAULT`, generated column or
-  index, of the table's, whichever is current. A function that reads the table cannot be of its
-  index or generated column. Calls are not qualified (`db.f(x)`).
+  built-in function`). A call names a function of the current database, or of temp
+  ([SQL paths](#sql-paths) change that), or of the one it says: `db.f(x)`, `CALL db.p()`; one in
+  a view's query, of the view's database; one in a table's `CHECK`, `DEFAULT`, generated column
+  or index, of the table's, whichever is current. A function that reads the table cannot be of
+  its index or generated column.
 - **What a body names** without a database, tables and functions, is its own database's,
   whichever is current: after `CREATE FUNCTION db.f`, `f` reads `db`'s tables, as a view
   does. A table of temp is `temp.t`. A routine of temp reads the current database's.
@@ -2424,6 +2426,35 @@ CREATE PROCEDURE add_order (cust integer, OUT order_id integer, INOUT total real
   END;
 CALL add_order(3, NULL, total => 12.5);   -- order_id | total: 41 | 12.5
 ```
+
+### SQL paths
+
+The databases a function or a procedure named without one is looked for in, in order (the
+standard's S071; PostgreSQL's `search_path`, but of routines only, not of tables):
+
+```sql
+CREATE DATABASE lib;
+CREATE FUNCTION lib.twice (x integer) RETURNS integer RETURN x * 2;
+SELECT lib.twice(4);                 -- 8, whatever the path
+SET PATH 'lib, main';
+SELECT twice(4), CURRENT_PATH;       -- 8 | "flatql"."lib","flatql"."main"
+```
+
+- `SET PATH` takes any expression whose text is a list of databases, each with the catalog's
+  name or without (`flatql.lib`), in double quotes or not; one that is no list, or names one
+  twice, is `invalid schema name list specification` (`0E000`). A database need not exist. The
+  path is the session's: `USE` keeps it, `ROLLBACK` too. Until it is set it is the current
+  database, then `temp`.
+- What an object keeps is bound when it is made, as in the standard: a call in a view, a
+  routine, a trigger, a table's or a domain's expression that the path finds elsewhere than in
+  the object's own database is written with its database's name (`flatql.tables` and
+  `INFORMATION_SCHEMA` show `lib.twice(x)`), and no later `SET PATH` changes it. An object
+  other than `temp`'s calls the functions of its own directory's databases only, not an
+  attached one's (`view v cannot reference objects in database other`).
+- `CREATE SCHEMA app PATH lib, app ...` gives a database a path: that of the calls its objects
+  keep, which is the database itself, then `temp`, without one. `SCHEMATA.sql_path` shows it.
+- `DROP FUNCTION f` asks no path: `f` is the current database's, or `temp`'s. A database whose
+  functions another one's objects call is not dropped, but by `DROP SCHEMA ... CASCADE`.
 
 ### Savepoints in procedures
 

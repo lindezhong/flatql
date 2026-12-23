@@ -361,6 +361,17 @@
   (create-table z (column a type=int))
   (rollback-to a)
   (release a))
+-- SET PATH 'a, b'; CREATE SCHEMA s PATH a, flatql.b CREATE FUNCTION f () RETURNS int RETURN g(); SELECT a.f(1, x => 2), flatql.a.f(), c.d.size() FROM a.g(1)
+(set-path 'a, b')
+(create-schema s
+  (path a b)
+  (create-function f () returns int
+    (return (g))))
+(select
+  (column (a.f 1 x=>2))
+  (column (a.f))
+  (column (json_value-std{returning=INTEGER} (col c.d) 'lax $.size()'))
+  (from a.g))
 -- CREATE FUNCTION f (n int) RETURNS TABLE (a int, b varchar(5)) RETURN TABLE (SELECT x, y FROM t)
 (create-function f (n int) returns TABLE (a int, b varchar(5))
   (select (column (col x)) (column (col y)) (from t)))

@@ -610,6 +610,24 @@ local function replaced_routine(x, s, toks)
   }
 end
 
+---A statement's text with a text put before some of its tokens (sqlpath.lua): toks { token,
+---text }.
+---@param s table a statement parsed alone
+---@param toks table[]
+---@return string
+function M.qualified(s, toks)
+  local list = {}
+  local inner = s.text_body and owned(s.body, {}) or {}
+  for k, t in ipairs(toks) do
+    local from = inner[t[1]] and s.text_body.value or s.sql
+    list[k] = { t[1], t[2] .. from:sub(t[1].pos, t[1].stop) }
+  end
+  if s.kind == "create_routine" then
+    return replaced_routine({ text = s.sql, col = 1 }, s, list)[1]
+  end
+  return replaced(s.sql, list, 0)
+end
+
 -- The texts that change, as { [row] = { [col] = text } }: each planned with hooks that
 -- note the tokens to replace (hooks: column(e, scope, cid), table(f, def), star(c, scope),
 -- using(joined), each returning the token, or nil; using whether its name changes). A text

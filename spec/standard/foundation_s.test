@@ -265,19 +265,72 @@ select zip from t
 5
 
 feature S071
-# PostgreSQL has search_path, not SET PATH or CURRENT_PATH: by hand; flatql: no SQL paths
+# PostgreSQL has search_path, not SET PATH or CURRENT_PATH: by hand
 skipif postgresql
-xfail flatql
 statement ok
 set path 'a, b'
 
-# no SQL paths
 skipif postgresql
-xfail flatql
 query
 select current_path is not null
 ----
 TRUE
+
+skipif postgresql
+statement ok
+create schema s1
+
+skipif postgresql
+statement ok
+create schema s2 path s2, s1 create function g (x integer) returns integer return x * 10
+
+skipif postgresql
+statement ok
+create function s1.f (x integer) returns integer return x + 1
+
+skipif postgresql
+query
+select s1.f(1), s2.g(1) from (values (0)) as t (a)
+----
+2,10
+
+skipif postgresql
+statement ok
+set path ' s2, s1 '
+
+skipif postgresql
+query
+select f(1), g(1) from (values (0)) as t (a)
+----
+2,10
+
+# by hand: 9075-2 6.4 GR 12: delimited identifiers with their catalog, no space between
+skipif postgresql
+query
+select current_path from (values (0)) as t (a)
+----
+'"flatql"."s2","flatql"."s1"'
+
+# by hand: 9075-2 19.8 GR 1 a: invalid schema name list specification; 10.3 SR 1
+skipif postgresql
+statement error
+set path 's1 s2'
+----
+0E000
+
+skipif postgresql
+statement error
+set path 's1, s1'
+----
+0E000
+
+skipif postgresql
+statement ok
+drop schema s2 cascade
+
+skipif postgresql
+statement ok
+drop schema s1 cascade
 
 feature S081
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtables

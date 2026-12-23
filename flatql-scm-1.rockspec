@@ -273,6 +273,7 @@ build = {
     ["flatql.sort"] = "lua/flatql/sort.lua",
     ["flatql.sqlfeatures"] = "lua/flatql/sqlfeatures.lua",
     ["flatql.sqljson"] = "lua/flatql/sqljson.lua",
+    ["flatql.sqlpath"] = "lua/flatql/sqlpath.lua",
     ["flatql.sqlstate"] = "lua/flatql/sqlstate.lua",
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",
     ["flatql.storage"] = "lua/flatql/storage/init.lua",

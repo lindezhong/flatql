@@ -111,6 +111,7 @@ M.SYSTEM = {
   databases = {
     { "name", "TEXT" },
     { "origin", "TEXT" }, -- create
+    { "path", "TEXT", omit = true }, -- CREATE SCHEMA ... PATH (sqlpath.lua; NULL: none)
   },
   -- PostgreSQL's pg_extension: the extensions CREATE EXTENSION declared (design 16.4),
   -- enabled whenever the unit is opened.
@@ -1373,23 +1374,24 @@ function Catalog:remove_table(schema, name)
   return undo
 end
 
----The databases CREATE DATABASE recorded: { { name, origin } }.
+---The databases CREATE DATABASE recorded: { { name, origin, path? } }.
 ---@return table[]
 function Catalog:databases()
   local out = {}
   for _, row in ipairs(self.rows.databases) do
-    out[#out + 1] = { name = row[1], origin = row[2] }
+    out[#out + 1] = { name = row[1], origin = row[2], path = row[3] ~= NULL and row[3] or nil }
   end
   return out
 end
 
 ---Record a database CREATE DATABASE made; returns the undo.
 ---@param name string
+---@param path any its SQL path (sqlpath.kept)
 ---@return fun() undo
-function Catalog:add_database(name)
+function Catalog:add_database(name, path)
   local undo = self:snapshot()
   local r = self.rows.databases
-  r[#r + 1] = { name, "create" }
+  r[#r + 1] = { name, "create", path or NULL }
   return undo
 end
 

@@ -196,7 +196,7 @@ onlyif flatql
 query
 select * from flatql.databases
 ----
-'sales','create'
+'sales','create',NULL
 
 onlyif flatql
 statement error

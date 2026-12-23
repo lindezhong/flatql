@@ -94,6 +94,8 @@ The standard's schema is flatql's database (the first part of `sales.orders`):
   `SEQUENCE` and `TRIGGER`, not separated by `;`. An element naming another schema fails
   (`CREATE specifies a schema (other) different from the one being created (sales)`), as
   does `IF NOT EXISTS` with elements, and a `GRANT` is `UNSUPPORTED`.
+- `PATH name, ...` after the name is where the calls its objects keep are looked for
+  ([SQL paths](sql.md#sql-paths)).
 - `AUTHORIZATION user` is taken and recorded nowhere: a handle has one user. Without a
   name the schema is named after the user, as in PostgreSQL.
 - `DROP SCHEMA [IF EXISTS] name, ...` is `RESTRICT` unless `CASCADE`: a schema that

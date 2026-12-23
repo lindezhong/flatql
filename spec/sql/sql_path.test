@@ -1,0 +1,339 @@
+# SQL paths (the standard's S071): SET PATH, CURRENT_PATH, qualified calls, CREATE SCHEMA ... PATH
+onlyif flatql
+statement ok
+create database a
+
+onlyif flatql
+statement ok
+create database b
+
+onlyif flatql
+statement ok
+create function a.f (x integer) returns integer deterministic return x + 1
+
+onlyif flatql
+statement ok
+create function b.f (x integer) returns integer deterministic return x + 2
+
+onlyif flatql
+statement ok
+create function b.g (x integer) returns integer deterministic return x * 10
+
+onlyif flatql
+query
+values (current_path)
+----
+'"flatql"."main","flatql"."temp"'
+
+onlyif flatql
+statement error
+select f(1)
+----
+no such function: f
+
+onlyif flatql
+query
+select a.f(1), b.f(1), flatql.b.f(1)
+----
+2,3,3
+
+onlyif flatql
+statement error
+select a.g(1)
+----
+no such function: a.g
+
+onlyif flatql
+statement error
+select nosuch.g(1)
+----
+no such function: nosuch.g
+
+onlyif flatql
+statement ok
+set path 'a, b'
+
+onlyif flatql
+query
+values (current_path)
+----
+'"flatql"."a","flatql"."b"'
+
+onlyif flatql
+query
+select f(1), g(1)
+----
+2,10
+
+onlyif flatql
+statement ok
+set path ' "b" , flatql.a '
+
+onlyif flatql
+query
+select f(1), g(1), current_path
+----
+3,10,'"flatql"."b","flatql"."a"'
+
+onlyif flatql
+statement error
+set path 'a, a'
+----
+invalid schema name list specification: a, a
+
+onlyif flatql
+statement error
+set path ''
+----
+invalid schema name list specification: 
+
+onlyif flatql
+statement error
+set path 'a b'
+----
+invalid schema name list specification: a b
+
+onlyif flatql
+statement error
+set path null
+----
+invalid schema name list specification: NULL
+
+onlyif flatql
+statement error
+set path 'other.a'
+----
+invalid schema name list specification: other.a
+
+onlyif flatql
+statement ok
+create view v as select f(1) as x, g(x => 2) as y
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select b.f(1) as x, b.g(x => 2) as y'
+
+onlyif flatql
+statement ok
+create table t (n integer check (f(n) > 0), d integer default (g(3)), h integer generated always as (f(n)) stored)
+
+onlyif flatql
+statement ok
+insert into t (n) values (1)
+
+onlyif flatql
+statement ok
+set path 'a'
+
+onlyif flatql
+query
+select * from v
+----
+3,20
+
+onlyif flatql
+statement ok
+insert into t (n) values (2)
+
+onlyif flatql
+query
+select * from t
+----
+1,30,3
+2,30,4
+
+onlyif flatql
+statement ok
+create function h (x integer) returns integer return f(x)
+
+onlyif flatql
+statement ok
+create function h2 (x integer) returns integer language sql as 'select f(x)'
+
+onlyif flatql
+statement error
+select h(1)
+----
+no such function: h
+
+onlyif flatql
+query
+select main.h(1), main.h2(1)
+----
+2,2
+
+onlyif flatql
+statement ok
+set path 'main, temp'
+
+onlyif flatql
+query
+select h(1), h2(1)
+----
+2,2
+
+onlyif flatql
+query
+select routine_definition, sql_path from information_schema.routines where routine_name in ('h', 'h2')
+----
+'return a.f(x)','"flatql"."main","flatql"."temp"'
+'select a.f(x)','"flatql"."main","flatql"."temp"'
+
+onlyif flatql
+statement ok
+create function b.tf (n integer) returns table (m integer) return table (select n union all select n + 1)
+
+onlyif flatql
+query
+select * from b.tf(1)
+----
+1
+2
+
+onlyif flatql
+query
+select * from table (b.tf(1)) as t
+----
+1
+2
+
+onlyif flatql
+statement ok
+create procedure b.p (n integer) insert into t (n) values (n)
+
+onlyif flatql
+statement ok
+create table b.t (n integer)
+
+onlyif flatql
+statement error
+create procedure b.p (n integer) insert into t (n) values (g(n))
+----
+no such function: g
+
+onlyif flatql
+statement ok
+call b.p(7)
+
+onlyif flatql
+query
+select * from b.t
+----
+7
+
+onlyif flatql
+statement ok
+set path 'b'
+
+onlyif flatql
+statement ok
+call p(8)
+
+onlyif flatql
+query
+select * from b.t
+----
+7
+8
+
+onlyif flatql
+statement error
+drop database a
+----
+cannot drop schema a because other objects depend on it
+
+onlyif flatql
+statement ok
+drop schema a cascade
+
+onlyif flatql
+query
+select * from t
+----
+1,30,3
+2,30,4
+
+onlyif flatql
+statement ok
+create schema s path b, s create function s1 (x integer) returns integer return g(x) create view sv as select s1(4) as q
+
+onlyif flatql
+query
+select * from s.sv
+----
+40
+
+onlyif flatql
+statement ok
+create view s.sv2 as select g(5) as q
+
+onlyif flatql
+query
+select * from s.sv2
+----
+50
+
+onlyif flatql
+query
+select schema_name, sql_path from information_schema.schemata where schema_name in ('main', 's')
+----
+'main','"flatql"."main","flatql"."temp"'
+'s','"flatql"."b","flatql"."s"'
+
+onlyif flatql
+statement error
+create schema r path b, b
+----
+schema b is twice in the path
+
+onlyif flatql
+statement ok
+create temp view tv as select g(1) as q
+
+onlyif flatql
+query
+select * from tv
+----
+10
+
+onlyif flatql
+query
+select * from tv
+----
+10
+
+onlyif flatql
+query
+select count(*) from information_schema.view_routine_usage where table_name = 'sv'
+----
+1
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+query
+select * from tv
+----
+10
+
+onlyif flatql
+statement error
+drop schema b
+----
+cannot drop schema b because other objects depend on it
+
+onlyif flatql
+statement error
+drop database b
+----
+cannot drop schema b because other objects depend on it
+
+onlyif flatql
+statement error
+drop schema s
+----
+cannot drop schema s because other objects depend on it
