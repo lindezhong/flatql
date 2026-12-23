@@ -607,6 +607,28 @@ OVER w` counts only the rows whose X is not NULL (for `lead`, `lag`, `first_valu
 LAST OVER w` counts from the frame's end (`FROM FIRST` is the default; PostgreSQL has
 neither `FROM`).
 
+Two functions stand inside an argument of an aggregate with `OVER` (the standard's nested
+window functions, T619; SQLite and PostgreSQL have none):
+
+| Function | Result |
+|---|---|
+| `ROW_NUMBER(marker)` | the place in its partition, from 1, of the row the marker names |
+| `VALUE_OF(X AT marker [+ n \| - n] [, default])` | X on the row n after or before the one the marker names; outside the partition the default, else NULL |
+
+The markers are `CURRENT_ROW` (the row the result is for), `FRAME_ROW` (the row of the frame
+being added), `BEGIN_FRAME`, `END_FRAME`, `BEGIN_PARTITION` and `END_PARTITION`. n is a number
+or a parameter: an integer, or NULL for the default.
+
+```sql
+SELECT id, sum(CASE WHEN price > VALUE_OF(price AT CURRENT_ROW) THEN 1 ELSE 0 END)
+  OVER (PARTITION BY share) AS higher FROM trades;   -- how many of the share cost more
+```
+
+`EXCLUDE` counts for the frame's first and last row; `FILTER` does not. Such an aggregate is
+computed again over each frame, so a large frame takes time. Elsewhere, in `FILTER`, in another
+window function or in an aggregate inside the argument they are an error: `misuse of nested
+window function value_of()`.
+
 ## Collations
 
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`

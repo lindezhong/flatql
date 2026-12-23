@@ -151,6 +151,8 @@ local STD_NAMES = {
   extract = true,
   char_length = true,
   character_length = true,
+  row_number = true,
+  value_of = true,
 }
 -- The functions of regular expressions, and what may follow the text in each.
 local REGEX_NAMES = {
@@ -162,6 +164,15 @@ local REGEX_NAMES = {
 for name in pairs(REGEX_NAMES) do
   STD_NAMES[name] = true
 end
+-- The rows a nested window function may name (T619), by a key no name is.
+REGEX_NAMES[" markers"] = {
+  BEGIN_PARTITION = true,
+  BEGIN_FRAME = true,
+  CURRENT_ROW = true,
+  FRAME_ROW = true,
+  END_FRAME = true,
+  END_PARTITION = true,
+}
 
 -- An INTERVAL's fields in their order (interval_fields), and the words of typed literals
 -- (typed_literal).
@@ -4197,6 +4208,41 @@ function M.parse(sql, file)
             local node = done(l, args, l)
             node.opts = opts
             return node
+          elseif l == "row_number" or l == "value_of" then
+            -- ROW_NUMBER(marker) and VALUE_OF(x AT marker [+ | - n] [, default]) (T619): args
+            -- are x and the default, offset is n.
+            local args = {}
+            if l == "value_of" then
+              args[1] = parse_expr()
+              if not accept_word("AT") then
+                i, nvar, varnames = start, nv, names
+                return nil
+              end
+            end
+            local m = peek()
+            local marker = m.type == "id" and not m.quoted and m.value:upper() or ""
+            if not REGEX_NAMES[" markers"][marker] or l == "row_number" and not is_op(")", 1) then
+              if l == "value_of" then
+                syntax()
+              end
+              return nil
+            end
+            i = i + 1
+            local minus, offset = is_op("-"), nil
+            if l == "value_of" and (accept_op("-") or accept_op("+")) then
+              local o = peek()
+              offset = parse_expr(PREC.COLLATE + 1)
+              local k = offset.kind
+              if k ~= "literal" and k ~= "param" and k ~= "column" then
+                fail_at(o, "ERROR", "the offset of value_of() must be a number or a parameter")
+              end
+            end
+            if l == "value_of" and accept_op(",") then
+              args[2] = parse_expr()
+            end
+            local node = done(l, args, l)
+            node.opts, node.offset = { marker = marker:lower(), minus = minus or nil }, offset
+            return node
           elseif l == "char_length" or l == "character_length" then
             -- CHAR_LENGTH(x USING units) (the standard's T062); an ordinary call without USING.
             local x = parse_expr()
@@ -7040,6 +7086,9 @@ function dump_expr(e)
     local order = ""
     for _, o in ipairs(e.order_by or {}) do
       order = order .. " (order-by " .. dump_expr(o.expr) .. (o.desc and " desc" or "") .. ")"
+    end
+    if e.offset then
+      order = order .. " (offset " .. dump_expr(e.offset) .. ")"
     end
     if e.filter then
       order = order .. " (filter " .. dump_expr(e.filter) .. ")"

@@ -1434,6 +1434,8 @@ local NULL_TREATMENT =
 
 -- f(...) [FILTER (WHERE e)] OVER window: its value for the row, which window.compute
 -- gives the query's rows before their result columns.
+-- (The window whose aggregate's arguments are being compiled notes in cx.nested where
+-- window.compute leaves the rows its nested window functions name.)
 local function window_call(e, cx, lname, n)
   local builtin = window.BUILTIN[lname]
   local d
@@ -1463,10 +1465,13 @@ local function window_call(e, cx, lname, n)
   end
   cx.in_window = true
   local args, xs = {}, {}
+  local nested = not builtin and {} or nil
+  cx.nested = nested
   for i = 1, n do
     xs[i] = compile(e.args[i], cx)
     args[i] = xs[i].f
   end
+  cx.nested = nil
   local coll = xs[1] and xs[1].coll
   local filter = e.filter and compile(e.filter, cx).f
   cx.in_window = false
@@ -1489,6 +1494,7 @@ local function window_call(e, cx, lname, n)
     from_last = e.from_last,
     distinct = e.distinct,
     keyfns = coll and { coll.key } or nil,
+    nested = nested and nested.used and nested or nil,
   }
   return explicit_coll({
     f = function(row)
@@ -1657,10 +1663,87 @@ local function outer_aggregate(e, cx, home)
   }
 end
 
+-- A nested window function (T619; 9075-2 6.11): ROW_NUMBER(marker), the place in the
+-- partition of the row the marker names, and VALUE_OF(x AT marker [+ | - n] [, default]), x on
+-- the row n from it, the default (else NULL) outside the partition. In an argument of an
+-- aggregate with OVER only, a subquery's there too; window.compute notes the rows in at.
+local function nested_window(e, cx)
+  local home, name = cx, lower(e.name)
+  while home.outer and not home.nested and not home.in_agg do
+    home = home.outer
+  end
+  if home.in_agg or not home.nested then
+    E.raise("ERROR", "misuse of nested window function %s()", e.name)
+  end
+  local at = home.nested
+  at.used = true
+  local c = cx
+  while c ~= home do
+    c.correlated = true
+    c = c.outer
+  end
+  local marker = e.opts.marker
+  if name == "row_number" then
+    return {
+      f = function()
+        return at[marker]
+      end,
+      aff = "integer",
+    }
+  end
+  local x = compile(e.args[1], home)
+  local default = e.args[2] and compile(e.args[2], cx)
+  local offset
+  if e.offset then
+    local alone, root = M.context(cx.session, nil, cx.param), cx
+    while root.outer do
+      root = root.outer
+    end
+    alone.routine = root.routine
+    offset = compile(e.offset, alone).f
+    c = alone.correlated and cx or nil -- (a routine's parameter)
+    while c do
+      c.correlated = true
+      c = c.outer
+    end
+  end
+  local sign = e.opts.minus and -1 or 1
+  home.env = home.env or {}
+  local env, xf = home.env, x.f
+  local same = not default or default.aff == x.aff
+  return explicit_coll({
+    f = function(row)
+      local place = at[marker]
+      if offset then
+        local v = offset({})
+        local n = v ~= NULL and window.integer(v)
+        if v ~= NULL and not n then
+          E.raise("ERROR", "the offset of value_of() must be an integer")
+        end
+        place = n and place + sign * n
+      end
+      local to = place and at.rows[place]
+      if not to then
+        return default and default.f(row) or NULL
+      end
+      local saved = env.row
+      env.row = to
+      local v = xf(to)
+      env.row = saved
+      return v
+    end,
+    aff = same and x.aff or nil,
+    coll = x.coll,
+    xtype = same and x.xtype or nil,
+  }, { x })
+end
+
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
-  if e.over then
+  if e.opts and e.opts.marker then
+    return nested_window(e, cx)
+  elseif e.over then
     return window_call(e, cx, lname, n)
   elseif window.BUILTIN[lname] and not cx.realm:has_function(lname) then
     E.raise("ERROR", "misuse of window function %s()", e.name)

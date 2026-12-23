@@ -1,0 +1,296 @@
+# Nested window functions (the standard's T619; 9075-2 6.11): SQLite and PostgreSQL have none
+onlyif flatql
+statement ok
+create table t (id integer primary key, g text, x integer, s text collate nocase)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'a', 10, 'B'), (2, 'a', 30, 'a'), (3, 'a', 20, 'b'), (4, 'b', 5, 'c'), (5, 'b', null, 'C')
+
+# Every marker, the frame of three rows
+onlyif flatql
+query
+select id, string_agg(row_number(begin_partition) || row_number(begin_frame) || row_number(current_row) || row_number(frame_row) || row_number(end_frame) || row_number(end_partition), ' ') over (partition by g order by id rows between 1 preceding and 1 following) as m from t
+----
+1,'111123 111223'
+2,'112133 112233 112333'
+3,'123233 123333'
+4,'111122 111222'
+5,'112122 112222'
+
+onlyif flatql
+query
+select id, string_agg(coalesce(value_of(x at begin_partition), 0) || '/' || coalesce(value_of(x at end_partition), 0), ' ') over (partition by g order by id rows current row) as m from t
+----
+1,'10/20'
+2,'10/20'
+3,'10/20'
+4,'5/0'
+5,'5/0'
+
+# How many rows of the partition have a larger x
+onlyif flatql
+query
+select id, sum(case when x > value_of(x at current_row) then 1 else 0 end) over (partition by g) as larger from t order by id
+----
+1,2
+2,0
+3,1
+4,0
+5,0
+
+# Offsets both ways, the default, out of the partition, of a NULL
+onlyif flatql
+query
+select id, max(value_of(x at current_row - 1)) over (order by id) as before, max(value_of(x at current_row + 1, -1)) over (order by id) as after, max(value_of(x at frame_row + 1, id * 100)) over (order by id rows current row) as def from t
+----
+1,NULL,30,30
+2,10,20,20
+3,30,5,5
+4,20,NULL,NULL
+5,5,-1,500
+
+onlyif flatql
+query
+select id, max(value_of(x at current_row + null, 7)) over (order by id) from t where id < 3
+----
+1,7
+2,7
+
+onlyif flatql
+statement error
+select id, max(value_of(x at current_row + 1.5)) over (order by id) from t
+----
+the offset of value_of() must be an integer
+
+onlyif flatql
+statement error
+select id, max(value_of(x at current_row + (select 1))) over (order by id) from t
+----
+the offset of value_of() must be a number or a parameter
+
+onlyif flatql
+statement error
+select id, max(value_of(x at current_row + x)) over (order by id) from t
+----
+no such column: x
+
+onlyif flatql
+statement error
+select id, max(value_of(x at current_row + 1 + 1)) over (order by id) from t
+----
+near "+": syntax error
+
+# EXCLUDE: the frame's first and last rows are those left in it
+onlyif flatql
+query
+select id, min(row_number(begin_frame)) over w, max(row_number(end_frame)) over w, count(row_number(frame_row)) over w from t window w as (order by id rows between unbounded preceding and unbounded following exclude current row)
+----
+1,2,5,4
+2,1,5,4
+3,1,5,4
+4,1,5,4
+5,1,4,4
+
+onlyif flatql
+query
+select id, count(value_of(x at begin_frame)) over (order by id rows between 2 following and 3 following) from t
+----
+1,2
+2,2
+3,0
+4,0
+5,0
+
+# FILTER counts out rows, DISTINCT values; peers of RANGE, GROUPS
+onlyif flatql
+query
+select id, count(distinct value_of(g at frame_row)) over (order by id) as g, sum(value_of(x at frame_row)) filter (where x > 5) over (order by id) as s from t
+----
+1,1,10
+2,1,40
+3,1,60
+4,2,60
+5,2,60
+
+onlyif flatql
+query
+select id, sum(row_number(end_frame)) over (order by g) as r, sum(row_number(begin_frame)) over (order by g groups current row) as gr from t
+----
+1,9,3
+2,9,3
+3,9,3
+4,25,8
+5,25,8
+
+# Nested in one another, in a subquery, of a subquery
+onlyif flatql
+query
+select id, max(value_of(value_of(x at frame_row - 1, 0) at current_row)) over (order by id rows current row) from t
+----
+1,0
+2,10
+3,30
+4,20
+5,5
+
+onlyif flatql
+query
+select id, sum((select count(*) from t as u where u.x < value_of(x at current_row))) over (order by id rows current row) as less from t
+----
+1,1
+2,3
+3,2
+4,0
+5,0
+
+onlyif flatql
+query
+select id, sum(value_of((select count(*) from t as u where u.id < t.id) at current_row - 1)) over (order by id rows current row) as n from t
+----
+1,NULL
+2,0
+3,1
+4,2
+5,3
+
+# Grouped rows
+onlyif flatql
+query
+select g, sum(x), sum(sum(x) - value_of(sum(x) at current_row)) over (order by g rows between unbounded preceding and unbounded following) as d from t group by g order by g
+----
+'a',60,-55
+'b',5,55
+
+# The value has its column's collation
+onlyif flatql
+query
+select id, min(value_of(s at frame_row)) over (order by id rows between unbounded preceding and unbounded following), count(case when value_of(s at frame_row) = 'b' then 1 end) over () from t
+----
+1,'a',2
+2,'a',2
+3,'a',2
+4,'a',2
+5,'a',2
+
+# In a view, a function's body, ORDER BY
+onlyif flatql
+statement ok
+create view v as select id, sum(value_of(x at current_row - 1, 0)) over (order by id rows current row) as p from t
+
+onlyif flatql
+query
+select * from v
+----
+1,0
+2,10
+3,30
+4,20
+5,5
+
+onlyif flatql
+statement ok
+alter table t rename column x to y
+
+onlyif flatql
+query
+select * from v
+----
+1,0
+2,10
+3,30
+4,20
+5,5
+
+onlyif flatql
+statement ok
+create function f (n integer) returns integer return (select sum(value_of(y at current_row + n)) over (order by id rows current row) from t order by id limit 1)
+
+onlyif flatql
+query
+select f(1), f(2)
+----
+30,20
+
+onlyif flatql
+query
+select id from t order by sum(value_of(id at end_partition) - id) over (order by id rows current row), id
+----
+5
+4
+3
+2
+1
+
+# Elsewhere they are an error
+onlyif flatql
+statement error
+select row_number(current_row) from t
+----
+misuse of nested window function row_number()
+
+onlyif flatql
+statement error
+select value_of(y at current_row) from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select sum(value_of(y at current_row)) from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select sum(y) filter (where value_of(y at current_row) > 1) over () from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select lag(value_of(y at current_row)) over () from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select sum(sum(value_of(y at current_row))) over () from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select sum(y) over (order by value_of(y at current_row)) from t
+----
+misuse of nested window function value_of()
+
+onlyif flatql
+statement error
+select sum(value_of(y at nosuch)) over () from t
+----
+near "nosuch": syntax error
+
+onlyif flatql
+statement error
+select sum(row_number(y)) over () from t
+----
+misuse of window function row_number()
+
+onlyif flatql
+statement error
+select sum(value_of(y)) over () from t
+----
+no such function: value_of
+
+onlyif flatql
+statement ok
+drop function f
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop table t

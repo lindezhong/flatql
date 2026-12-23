@@ -3584,9 +3584,8 @@ skipif postgresql
 statement ok
 insert into t values (1, 10), (2, 30), (3, 20)
 
-# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+# by hand: 9075-2, 6.11; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, sum(case when x > value_of(x at current_row) then 1 else 0 end) over (order by id rows between unbounded preceding and unbounded following) from t order by id
 ----
@@ -3594,9 +3593,8 @@ select id, sum(case when x > value_of(x at current_row) then 1 else 0 end) over 
 2,0
 3,1
 
-# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+# by hand: 9075-2, 6.11; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, sum(row_number(frame_row)) over (order by id rows between 1 preceding and current row), min(row_number(begin_frame)) over (order by id rows between 1 preceding and current row), max(row_number(end_partition)) over (order by id rows between 1 preceding and current row) from t order by id
 ----
@@ -3604,15 +3602,45 @@ select id, sum(row_number(frame_row)) over (order by id rows between 1 preceding
 2,3,1,3
 3,5,2,3
 
-# by hand: 9075-2, 6.11; PostgreSQL has none; no nested window functions
+# by hand: 9075-2, 6.11; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, sum(value_of(x at current_row - 1, 0)) over (order by id rows between current row and current row), sum(value_of(x at end_frame + 1)) over (order by id rows between current row and current row) from t order by id
 ----
 1,0,30
 2,10,20
 3,30,NULL
+
+# by hand: 9075-2 6.11 GR 3: the row numbers in the partition of the six markers
+skipif postgresql
+query
+select id, sum(row_number(begin_partition)) over w, sum(row_number(begin_frame)) over w, sum(row_number(current_row)) over w, sum(row_number(frame_row)) over w, sum(row_number(end_frame)) over w, sum(row_number(end_partition)) over w from t window w as (order by id rows between current row and 1 following) order by id
+----
+1,2,2,2,3,4,6
+2,2,4,4,5,6,6
+3,1,3,3,3,3,3
+
+# by hand: 9075-2 6.11 GR 4 e i: the default outside the partition
+skipif postgresql
+query
+select id, max(value_of(x at end_partition + 1, -1)) over (order by id), max(value_of(x at begin_partition - 1)) over (order by id) from t order by id
+----
+1,-1,NULL
+2,-1,NULL
+3,-1,NULL
+
+# by hand: 9075-2 6.11 SR 1: in an aggregate with OVER only
+skipif postgresql
+statement error
+select value_of(x at current_row) from t
+----
+42P20
+
+skipif postgresql
+statement error
+select sum(row_number(current_row)) from t
+----
+42P20
 
 feature T620
 query

@@ -215,6 +215,7 @@ local RULES = {
     { " has no parameter ", "42883" },
     { "^cannot cast type ", "42846" },
     { "^misuse of aggregate", "42803" },
+    { "^misuse of nested window function ", "42P20" }, -- windowing error
     { "^no such ", "42704" },
     { " does not exist", "42704" },
     { "^could not find the JSON path variable", "42704" },

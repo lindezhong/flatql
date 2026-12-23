@@ -527,7 +527,7 @@ T615	LEAD and LAG functions	yes
 T616	Null treatment option for LEAD and LAG functions	yes	
 T617	FIRST_VALUE and LAST_VALUE functions	yes	
 T618	NTH_VALUE function	yes	
-T619	Nested window functions	no	no nested window functions
+T619	Nested window functions	yes	
 T620	WINDOW clause: GROUPS option	yes	
 T621	Enhanced numeric functions	yes	
 T622	Trigonometric functions	yes	

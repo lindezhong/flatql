@@ -266,7 +266,7 @@ for t, names in pairs({
   INTERVAL = "age make_interval justify_days justify_hours justify_interval",
   ["="] = [[abs ceil ceiling floor round sign trunc mod coalesce ifnull nullif greatest least
     likely unlikely likelihood min max any_value first_value last_value nth_value lead lag
-    percentile_disc date_trunc]],
+    value_of percentile_disc date_trunc]],
   c = "lower upper substr substring trim ltrim rtrim btrim replace lpad rpad overlay",
 }) do
   for name in names:gmatch("%S+") do

@@ -76,6 +76,7 @@ SQLite lacks) over text files.
 | domains: `CREATE` / `ALTER` / `DROP DOMAIN`, `NOT NULL` and `CHECK (VALUE ...)` checked on writes and `CAST` | 0.12.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
+| nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |
 | materialized views: `CREATE MATERIALIZED VIEW ... [WITH [NO] DATA]`, `REFRESH` (in the transaction), indexes on them; their rows a data file of the database | 0.12.0 |
 | dates and times: `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `INTERVAL` as PostgreSQL's types (exact, UTC, no time zone database), literals, `CAST`, operators, `EXTRACT`, `date_trunc`, `age`, `make_*`, `justify_*`, `AT TIME ZONE` (offsets); files hold their ISO text | 0.12.0 |

@@ -193,6 +193,7 @@ describe("parser", function()
         "WITH x AS (SELECT 1) UPDATE t SET a = (SELECT * FROM x); WITH x AS (SELECT 1) DELETE FROM t WHERE a IN x",
         "SELECT row_number() OVER (), sum(a) FILTER (WHERE a > 1) OVER w, count(*) FILTER (WHERE b) FROM t WINDOW w AS (PARTITION BY b ORDER BY a DESC NULLS LAST)",
         "SELECT sum(a) OVER (w ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES), avg(a) OVER (ORDER BY a RANGE 1.5 PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
+        "SELECT sum(a - value_of(a AT CURRENT_ROW - 1, 0) + row_number(frame_row)) OVER (ORDER BY a) FROM t",
         "SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t",
         "SELECT window, over, filter FROM t AS window WHERE over = filter",
       })

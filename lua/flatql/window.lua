@@ -8,7 +8,10 @@
 --     | "groups", start, finish, exclude }, offsets = function giving the frame's offsets }
 --   (fs: functions of a row; terms: order_compare's terms; a bound is { kind, x })
 -- A function:
---   { window, name (built-in) or d (an aggregate) and ctx, args = { f... }, filter? }
+--   { window, name (built-in) or d (an aggregate) and ctx, args = { f... }, filter?,
+--     nested? }
+-- nested (T619): the arguments have nested window functions (planner.lua nested_window). They
+-- read there the partition's rows and the places in it of the rows their markers name.
 local M = {}
 
 local E = require("flatql.error")
@@ -72,6 +75,8 @@ local OFFSET_ERRORS = {
     num = "frame ending offset must be a non-negative number",
   },
 }
+
+M.integer = as_int
 
 ---A frame offset's value, checked as window.c windowCheckValue does: ROWS and GROUPS take
 ---a non-negative integer, RANGE a non-negative number.
@@ -383,7 +388,25 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
     if fn.distinct then
       seen = {}
     end
-    if not growing and d.inverse and not ex and not fn.distinct then
+    if fn.nested then
+      -- The arguments may depend on the current row and its frame: each frame is computed anew.
+      local at = fn.nested
+      at.rows, at.begin_partition, at.end_partition = rows, 1, m
+      for j = 1, m do
+        local frame = {}
+        each_in_frame(j, function(p)
+          frame[#frame + 1] = p
+        end)
+        at.current_row, at.begin_frame, at.end_frame = j, frame[1], frame[#frame]
+        local st = realm.init(d, ctx)
+        seen = seen and {}
+        for _, p in ipairs(frame) do
+          at.frame_row = p
+          st = step(st, rows[p])
+        end
+        out[rows[j]][k] = realm.final(d, ctx, st)
+      end
+    elseif not growing and d.inverse and not ex and not fn.distinct then
       -- A frame that slides (window.c windowCodeOp): the rows entering it are stepped,
       -- those leaving it taken out by inverse, with the arguments they were stepped with;
       -- the frame is computed anew when the aggregate cannot take a row out exactly

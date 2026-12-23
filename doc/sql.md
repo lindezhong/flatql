@@ -1163,6 +1163,8 @@ WINDOW w AS (ORDER BY start);
   standard's, which SQLite and PostgreSQL refuse): each value counted once in the frame,
   computed again over each frame that does not only grow. Other window functions refuse
   it (`DISTINCT is not supported for window functions`).
+- The arguments of an aggregate may read other rows of the partition with [`VALUE_OF(x AT
+  CURRENT_ROW)` and `ROW_NUMBER(FRAME_ROW)`](functions.md#window-functions), the standard's.
 - `WINDOW` names windows; `OVER name` uses one as it is, `OVER (name ...)` adds an `ORDER
   BY` (when it has none) and a frame (when it has none) to it.
 - Without `ORDER BY`, rows come in the order of the first window (its partitions and

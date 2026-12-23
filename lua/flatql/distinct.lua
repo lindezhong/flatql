@@ -210,6 +210,7 @@ local TAKES = {
   percentile_disc = { true },
   lead = { true, false, true },
   lag = { true, false, true },
+  value_of = true,
   iif = { false, true, true },
 }
 TAKES["if"] = TAKES.iif
@@ -336,7 +337,7 @@ CHECK["call"] = function(e, cx)
   end
   local name = lower(e.name)
   ---@type table|boolean|nil
-  local takes = not e.std and TAKES[name]
+  local takes = (not e.std or name == "value_of") and TAKES[name]
   local same, n = {}, 0
   for k = 1, #args do
     local fits = takes == true or type(takes) == "table" and takes[k]

@@ -705,6 +705,10 @@
   (column (avg (col a) (over (window (order-by (col a)) (range (preceding 1.5d) current)))))
   (from t)
   (window-def w (window (order-by (col a)))))
+-- SELECT sum(a - value_of(a AT CURRENT_ROW - 1, 0) + row_number(frame_row)) OVER (ORDER BY a) FROM t
+(select
+  (column (sum (+ (- (col a) (value_of-std{marker=current_row minus=true} (col a) 0 (offset 1))) (row_number-std{marker=frame_row})) (over (window (order-by (col a))))))
+  (from t))
 -- SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t
 (select
   (column (first_value (col a) (over (window (groups unbounded (following 1) (exclude no others))))))
