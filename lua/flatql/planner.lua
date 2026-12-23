@@ -20,6 +20,7 @@ local window = require("flatql.window")
 local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
+local distinct = require("flatql.distinct")
 local overload = require("flatql.overload")
 local xtype = require("flatql.xtype")
 
@@ -372,6 +373,7 @@ local function colref(scope, cid, cx, env)
     name = col.name,
     type = col.type, -- its declared type (a view's columns show it: select.c:2040)
     meta = col.meta, -- (overload.lua type_of)
+    distinct = col.domain and col.domain.distinct and col.domain or nil,
     column = true,
     outer = env ~= nil or nil, -- an outer query's column
   }
@@ -1004,6 +1006,7 @@ M.is_row = is_row
 -- that row.
 local function subquery_items(e, cx)
   local plan = sub_plan(e, cx, true)
+  overload.note_columns(e, plan.last)
   local get = for_row(cx, rows_of(cx, plan, 1))
   local cur
   local xs = {}
@@ -1375,7 +1378,8 @@ local function compile_window(spec, cx)
   end
   local frame = spec.frame or DEFAULT_FRAME
   local order = spec.order_by or {}
-  if frame.type == "range" and (frame.start.expr or frame.finish.expr) and #order ~= 1 then
+  local range = frame.type == "range"
+  if range and (frame.start.expr or frame.finish.expr) and #order ~= 1 then
     E.raise("ERROR", "RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression")
   end
   cx.in_window = true
@@ -1392,10 +1396,12 @@ local function compile_window(spec, cx)
     if o.nulls then
       nulls_first = o.nulls == "first"
     end
+    if range and (frame.start.expr or frame.finish.expr) then
+      distinct.refuse(o.expr, cx, "a RANGE offset's ORDER BY", "a number or a time")
+    end
     ofs[i], oterms[i] = x.f, { cmp = cmpfn(x.coll), desc = desc, nulls_first = nulls_first }
   end
   cx.in_window = false
-  local range = frame.type == "range"
   local bounds = {}
   for _, which in ipairs({ "start", "finish" }) do
     local b = frame[which]
@@ -1701,6 +1707,10 @@ local function call(e, cx)
   local kind, d
   local session = cx.session
   if not e.std and session and session.dbs then
+    local converted = distinct.any(session) and distinct.convert(e, cx, compile)
+    if converted then
+      return converted
+    end
     -- A routine of CREATE FUNCTION (routine.lua)
     local routine = require("flatql.routine")
     local r, node = routine.choose(cx, e, e.home or cx.home, "function", compile)
@@ -2344,6 +2354,7 @@ local function quantified(e, cx)
     return in_select({ expr = e.left, select = e.select, negated = e.all }, cx)
   end
   local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
+  overload.note_columns(e.select, plan.last)
   local lhs = vector_items(e.left, cx) or { compile(e.left, cx) }
   local n = #lhs
   if #plan.names ~= n then
@@ -2407,6 +2418,7 @@ function in_select(e, cx)
       from = { { schema = e.table.schema, name = e.table.name, ntok = e.table.ntok } },
     }
   local plan = planned_sub(cx, e, sel, "LIST SUBQUERY")
+  overload.note_columns(e.select or e, plan.last)
   local lhs = vector_items(e.expr, cx) or { compile(e.expr, cx) }
   local n = #lhs
   if #plan.names ~= n then
@@ -2485,7 +2497,7 @@ function in_select(e, cx)
   }
 end
 
-function compile(e, cx)
+local function compile_node(e, cx)
   local k = e.kind
   local gs = cx.gsets
   if gs and gs.on and gs.active and not gs.noting and not cx.in_agg then
@@ -2508,7 +2520,7 @@ function compile(e, cx)
       -- CAST(x AS d): to its base type, then its constraints checked (domains.c domain_in;
       -- not folded: they may change).
       local node = { kind = "cast", expr = e.expr, type = dom.base, format = e.format }
-      node.assign = e.assign
+      node.assign, node.within = e.assign, true
       local inner = compile(node, cx)
       local g, session = inner.f, cx.session
       local check = require("flatql.domain").check
@@ -2521,6 +2533,7 @@ function compile(e, cx)
         aff = inner.aff,
         coll = dom.collation and cx.realm:collation(dom.collation) or inner.coll,
         xtype = inner.xtype,
+        distinct = dom.distinct and dom or nil,
       }
     end
     local x = compile(e.expr, cx)
@@ -2859,6 +2872,13 @@ function compile(e, cx)
     return call(e, cx)
   end
   error("unknown expression " .. tostring(k))
+end
+function compile(e, cx)
+  local x = compile_node(e, cx)
+  if distinct.any(cx.session) then
+    distinct.check(e, cx)
+  end
+  return x
 end
 M.compile = compile
 
@@ -4233,6 +4253,8 @@ end
 local function limits_of(s, cx, whole)
   local lx = whole and s.limit and compile(s.limit, cx)
   local ox = whole and s.offset and compile(s.offset, cx)
+  distinct.refuse(whole and s.limit, cx, "argument of LIMIT", "a number")
+  distinct.refuse(whole and s.offset, cx, "argument of OFFSET", "a number")
   return function()
     local limit = lx and limit_value(lx) ---@type number?
     local offset = ox and limit_value(ox) or 0
@@ -4367,6 +4389,7 @@ local function column_meta(x)
     explicit = x.explicit,
     cid = x.cid,
     src = x.src,
+    distinct = x.distinct,
   }
 end
 
@@ -5730,6 +5753,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     joined, describe_join = joins.plan(cx, swhere, using --[[@as table[][] ]])
   else
     where = swhere and compile(swhere, cx)
+    distinct.condition(swhere, cx, "WHERE")
   end
   if is_agg then
     cx.agg = { slots = {}, base = ncols }
@@ -5800,6 +5824,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   end
   cx.clause = "having"
   local having = s.having and compile(s.having, cx)
+  distinct.condition(s.having, cx, "HAVING")
 
   -- ORDER BY: result column numbers, aliases (first), expressions.
   local terms, keys, order_by = {}, {}, {}
@@ -6423,6 +6448,14 @@ local function values_core(session, s, param, outer)
       for i, e in ipairs(list) do
         rows[r][i] = compile(e, cx).f
       end
+      if distinct.any(session) and r > 1 and not selects[1] then
+        for i, e in ipairs(list) do
+          distinct.matched("VALUES", {
+            overload.type_of(s.values[1][i], cx) or overload.type_of(e, cx),
+            overload.type_of(e, cx),
+          }, 2)
+        end
+      end
       rows[r][1] = first_of_row(rows[r][1], cx)
     end
   end
@@ -6642,9 +6675,10 @@ local function compound(session, s, param, outer, rec)
       end
       local m = {}
       for i = 1, n1 do
-        m[i] = {}
+        m[i] = { parts = {} }
         for j = 1, k - 1 do
           local cm = cores[j].cols[i]
+          m[i].parts[j] = cm
           if cm and (cm.coll or cm.column or cm.explicit) then
             m[i].coll = cm.coll
             break
@@ -6709,6 +6743,13 @@ local function compound(session, s, param, outer, rec)
         m.coll, m.column = cm.coll, true
         break
       end
+    end
+    if distinct.any(session) then
+      local types = {}
+      for k, cm in ipairs(m.parts) do
+        types[k] = overload.of_column(session, cm)
+      end
+      distinct.matched(ops[2]:upper(), types, #cores)
     end
     m.aff, m.mixed = compound_affinity(cores, i, #cores)
     meta[i] = m

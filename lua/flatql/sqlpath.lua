@@ -139,7 +139,9 @@ function M.bind(session, s)
   if not KEEPS[s.kind] or s.bound or not session.dbs then
     return s
   end
-  if session.path and s.sql then -- (none: a statement CASCADE makes, which has no calls)
+  local distinct = require("flatql.distinct")
+  local typed = distinct.any(session)
+  if s.sql and (session.path or typed) then -- (none: a statement CASCADE makes)
     s = require("flatql.parser").parse(s.sql)[1] -- (its tokens' places in its own text)
   end
   s.bound = true
@@ -167,6 +169,15 @@ function M.bind(session, s)
     local name, schema = node.name, node.schema
     local list = may_be(node, nil)
     local r = list[1]
+    local dom = typed and not r and distinct.called(session, node, nil)
+    if dom and tok and own then
+      local mine = distinct.called(session, node, own)
+      if not schema and not (mine and mine.key == dom.key) then
+        local at = require("flatql.catalog").quote_name(distinct.home(session, dom))
+        toks[#toks + 1] = { tok, at .. "." }
+      end
+      return
+    end
     for _, x in ipairs(schema and {} or list) do
       if x.schema ~= r.schema and session.path then
         E.raise(
@@ -195,11 +206,35 @@ function M.bind(session, s)
       E.raise("ERROR", "no such function: %s", name)
     end
   end
+  -- The distinct types a text names, as its calls: the one found now is the one it keeps.
+  local domain = require("flatql.domain")
+  local function types(node)
+    for at, field in pairs(domain.NAMES) do
+      local name = node[at] and node[field]
+      local dom = type(name) == "string" and domain.of_cast(session, name)
+      if dom and dom.distinct and not name:find(".", 1, true) then
+        local mine
+        if own and node.kind == nil and s.kind ~= "create_routine" then
+          local d, sc = dbs:unit_of(own)
+          mine = d.catalog and d.catalog:domain(sc, name) -- (a column's)
+        elseif own then
+          mine = domain.of_cast(session, name, own)
+        end
+        if not (mine and mine.key == dom.key) and own then
+          toks[#toks + 1] =
+            { node[at], require("flatql.catalog").quote_name(distinct.home(session, dom)) .. "." }
+        end
+      end
+    end
+  end
   local function walk(node)
     if seen[node] then
       return
     end
     seen[node] = true
+    if typed then
+      types(node)
+    end
     if node.kind == "call" and type(node.name) == "string" and not node.std then
       call(node, node.tok)
     end

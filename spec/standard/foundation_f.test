@@ -2889,7 +2889,7 @@ select count(*) from information_schema.sql_features where is_supported not in (
 # flatql's own answer: a feature it has in part is not supported
 skipif postgresql
 query
-select is_supported, comments is not null from information_schema.sql_features where feature_id = 'S011' and sub_feature_id = '01'
+select is_supported, comments is not null from information_schema.sql_features where feature_id = 'E031' and sub_feature_id = '01'
 ----
 'NO',TRUE
 

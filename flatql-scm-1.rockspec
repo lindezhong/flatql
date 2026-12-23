@@ -83,6 +83,7 @@ build = {
     ["flatql.declare"] = "lua/flatql/declare.lua",
     ["flatql.delta"] = "lua/flatql/delta.lua",
     ["flatql.diagnostics"] = "lua/flatql/diagnostics.lua",
+    ["flatql.distinct"] = "lua/flatql/distinct.lua",
     ["flatql.domain"] = "lua/flatql/domain.lua",
     ["flatql.eqp"] = "lua/flatql/eqp.lua",
     ["flatql.error"] = "lua/flatql/error.lua",

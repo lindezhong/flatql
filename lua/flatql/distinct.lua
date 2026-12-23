@@ -1,0 +1,665 @@
+-- Distinct types (the standard's S011; 9075-2 4.7, 11.51, 11.59): CREATE TYPE usd AS
+-- decimal(10, 2) makes a type with its source type's values and none of its operators. Its
+-- values are compared, ordered and grouped among themselves; CAST, or the two functions the
+-- type comes with, usd(5) and decimal(price), go from one type to the other; storing a value
+-- converts it. Anything else is an error: 42883 for an operator or a function.
+--
+-- A type is a row of flatql.types, and to the rest of flatql a domain without constraints
+-- (Catalog:domain: distinct): columns store the source type's values. What an expression is
+-- of is known by overload.lua's type_of, and M.check looks at each one as it is compiled;
+-- without a distinct type in the databases nothing is looked at (M.any).
+local E = require("flatql.error")
+local T = require("flatql.types")
+local overload = require("flatql.overload")
+
+local NULL = T.NULL
+local lower = string.lower
+local M = {}
+
+---Whether a database of the session has a distinct type.
+---@param session table?
+---@return boolean
+function M.any(session)
+  local dbs = session and session.dbs
+  if not dbs then
+    return false
+  elseif dbs.catalog and dbs.catalog.rows.types[1] then
+    return true
+  end
+  for _, a in ipairs(dbs.attached or {}) do
+    if a.dbs.catalog and a.dbs.catalog.rows.types[1] then
+      return true
+    end
+  end
+  return false
+end
+
+-- The names of types 9075-2 9.9 calls otherwise than their first word.
+local NAMES = {
+  INT = "integer",
+  INT2 = "smallint",
+  INT4 = "integer",
+  INT8 = "bigint",
+  CHARACTER = "char",
+  NCHAR = "char",
+  TEXT = "clob",
+  NCLOB = "clob",
+  DEC = "decimal",
+  BOOL = "boolean",
+  FLOAT4 = "real",
+  FLOAT8 = "double",
+  TIMESTAMPTZ = "timestamp",
+  TIMETZ = "time",
+}
+
+---The function that gives a distinct type's value as its source type, unless CREATE TYPE
+---names it (9075-2 9.9).
+---@param source string
+---@return string
+function M.source_name(source)
+  local u = source:upper():gsub("%s*%b()%s*", " "):gsub("^NATIONAL ", "")
+  local first = u:match("^[%w_]+") or u
+  local out = NAMES[first] or lower(first)
+  if u:find("VARYING") then
+    out = out == "binary" and "varbinary" or "varchar"
+  elseif u:find("LARGE OBJECT") then
+    out = out == "binary" and "blob" or "clob"
+  end
+  return out
+end
+
+-- The designator of a distinct type's source type.
+local function source_of(session, dom)
+  local t = overload.designator(session, dom.base)
+  return t == "TEXT" and "CLOB" or t
+end
+
+local KIND = {
+  CHAR = "text",
+  VARCHAR = "text",
+  CLOB = "text",
+  TEXT = "text",
+  BINARY = "binary",
+  VARBINARY = "binary",
+  BLOB = "binary",
+  SMALLINT = "number",
+  INTEGER = "number",
+  BIGINT = "number",
+  DECIMAL = "number",
+  REAL = "number",
+  DOUBLE = "number",
+  DATE = "date",
+  TIMESTAMP = "date",
+  TIMESTAMPTZ = "date",
+}
+
+-- Whether a value of type t makes one of a distinct type by CAST or its function: of the
+-- source type's kind (the standard takes the types the source type's precedence allows).
+local function makes(session, t, dom)
+  local source = source_of(session, dom)
+  if not t or t == dom.key or t == source then
+    return true
+  end
+  local interval = t:find("^INTERVAL") and source and source:find("^INTERVAL")
+  return interval ~= nil or KIND[t] ~= nil and KIND[t] == KIND[source]
+end
+
+-- Expressions ---------------------------------------------------------------------------
+
+local function no_operator(op, a, b)
+  local what = a and overload.name(a) .. " " or ""
+  E.raise("ERROR", "operator does not exist: %s%s %s", what, op, overload.name(b))
+end
+
+-- Two types that an operator compares: a distinct type only with itself.
+local function compared(op, a, b)
+  if a and b and a ~= b and (overload.distinct(a) or overload.distinct(b)) then
+    no_operator(op, a, b)
+  end
+end
+
+-- One type for the values of several (9075-2 9.5): with a distinct type, only it.
+local function matched(what, types, n)
+  local t
+  for k = 1, n do
+    local u = types[k]
+    if u and t and u ~= t and (overload.distinct(u) or overload.distinct(t)) then
+      local a, b = overload.name(t), overload.name(u)
+      E.raise("ERROR", "%s types %s and %s cannot be matched", what, a, b)
+    end
+    t = t or u
+  end
+end
+M.matched = matched
+
+-- The types of a comparison's operand: a row's elements, a subquery's columns.
+local function elements(e, cx)
+  local out = {}
+  if e.kind == "vector" then
+    for i, x in ipairs(e.list) do
+      out[i] = overload.type_of(x, cx)
+    end
+    return out, #e.list
+  end
+  local cols = overload.columns(e)
+  if cols then
+    for i, m in ipairs(cols) do
+      out[i] = overload.of_column(cx.session, m)
+    end
+    return out, #cols
+  end
+  return { overload.type_of(e, cx) }, 1
+end
+
+local function compare_all(op, left, right, cx)
+  local a, n = elements(left, cx)
+  local b = elements(right, cx)
+  for i = 1, n do
+    compared(op, a[i], b[i])
+  end
+end
+
+---An expression is no distinct type's value, whatever its source type.
+---@param e table|false|nil
+---@param cx table
+---@param what string what the expression is
+---@param wanted string what it must be
+function M.refuse(e, cx, what, wanted)
+  local t = e and M.any(cx.session) and overload.type_of(e, cx)
+  if t and overload.distinct(t) then
+    E.raise("ERROR", "%s must be %s, not type %s", what, wanted, overload.name(t))
+  end
+end
+
+---A condition is no distinct type's value, though its source type is boolean.
+---@param e table?
+---@param cx table
+---@param what string WHERE...
+function M.condition(e, cx, what)
+  M.refuse(e, cx, "argument of " .. what, "type boolean")
+end
+local condition = M.condition
+
+local COMPARISON = {
+  ["="] = true,
+  ["=="] = true,
+  ["<>"] = true,
+  ["!="] = true,
+  ["<"] = true,
+  ["<="] = true,
+  [">"] = true,
+  [">="] = true,
+}
+
+-- The built-in functions that take a distinct type's values: which arguments have one type,
+-- the call's (true: all of them).
+local TAKES = {
+  count = {},
+  typeof = {},
+  min = true,
+  max = true,
+  coalesce = true,
+  ifnull = true,
+  nullif = true,
+  greatest = true,
+  least = true,
+  any_value = true,
+  first_value = true,
+  last_value = true,
+  nth_value = { true },
+  percentile_disc = { true },
+  lead = { true, false, true },
+  lag = { true, false, true },
+  iif = { false, true, true },
+}
+TAKES["if"] = TAKES.iif
+
+local CHECK = {}
+
+CHECK["binary"] = function(e, cx)
+  local op = e.op
+  if op == "AND" or op == "OR" then
+    condition(e.left, cx, op)
+    condition(e.right, cx, op)
+  elseif COMPARISON[op] then
+    compare_all(op, e.left, e.right, cx)
+  else
+    local a, b = overload.type_of(e.left, cx), overload.type_of(e.right, cx)
+    if overload.distinct(a) or overload.distinct(b) then
+      no_operator(op, a or "unknown", b)
+    end
+  end
+end
+
+CHECK["unary"] = function(e, cx)
+  if e.op:upper() == "NOT" then
+    condition(e.expr, cx, "NOT")
+  else
+    local t = overload.type_of(e.expr, cx)
+    if overload.distinct(t) then
+      no_operator(e.op, nil, t)
+    end
+  end
+end
+
+CHECK["is"] = function(e, cx)
+  if not (e.right.kind == "literal" and e.right.value == NULL) then
+    compare_all("=", e.left, e.right, cx)
+  end
+end
+
+CHECK["between"] = function(e, cx)
+  compare_all(">=", e.expr, e.low, cx)
+  compare_all("<=", e.expr, e.high, cx)
+end
+
+CHECK["inlist"] = function(e, cx)
+  for _, x in ipairs(e.list or {}) do
+    compare_all("=", e.expr, x, cx)
+  end
+  if e.select or e.table then
+    compare_all("=", e.expr, e.select or e, cx)
+  end
+end
+
+CHECK["quantified"] = function(e, cx)
+  compare_all(e.op, e.left, e.select, cx)
+end
+
+CHECK["like"] = function(e, cx)
+  local a, b = overload.type_of(e.expr, cx), overload.type_of(e.pattern, cx)
+  if overload.distinct(a) or overload.distinct(b) then
+    no_operator((e.op or "like"):upper(), a or "unknown", b)
+  end
+end
+
+CHECK["collate"] = function(e, cx)
+  local t = overload.type_of(e.expr, cx)
+  if overload.distinct(t) then
+    E.raise("ERROR", "collations are not supported by type %s", overload.name(t))
+  end
+end
+
+CHECK["case"] = function(e, cx)
+  local types, n = {}, #e.whens
+  for i, w in ipairs(e.whens) do
+    if e.base then
+      compare_all("=", e.base, w.when, cx)
+    else
+      condition(w.when, cx, "CASE/WHEN")
+    end
+    types[i] = overload.type_of(w["then"], cx)
+  end
+  if e["else"] then
+    n = n + 1
+    types[n] = overload.type_of(e["else"], cx)
+  end
+  matched("CASE", types, n)
+end
+
+CHECK["cast"] = function(e, cx)
+  if e.within then
+    return -- (a domain's to its base type)
+  end
+  local session = cx.session
+  local from = overload.type_of(e.expr, cx)
+  local dom = require("flatql.domain").of_cast(session, e.type, e.home or cx.home)
+  local ok = true
+  if dom and dom.distinct then
+    local other = overload.distinct(from)
+    ok = not (other and from ~= dom.key) and (e.assign or makes(session, from, dom))
+  elseif overload.distinct(from) then
+    local to = overload.designator(session, e.type, nil, nil, e.home or cx.home)
+    to = to == "TEXT" and "CLOB" or to
+    ok = to == source_of(session, overload.distinct(from))
+  end
+  if not ok then
+    E.raise("ERROR", "cannot cast type %s to %s", overload.name(from), e.type)
+  end
+end
+
+CHECK["call"] = function(e, cx)
+  if e.accessor or overload.noted(e) or overload.noted_cast(e) then
+    return -- (a routine's arguments: routine.lua choose; a type's function: convert)
+  end
+  if e.filter then
+    condition(e.filter, cx, "FILTER")
+  end
+  local args = e.args or {}
+  local types, any = {}, false
+  for k, a in ipairs(args) do
+    types[k] = overload.type_of(a, cx)
+    any = any or overload.distinct(types[k]) ~= nil
+  end
+  if not any then
+    return
+  end
+  local name = lower(e.name)
+  ---@type table|boolean|nil
+  local takes = not e.std and TAKES[name]
+  local same, n = {}, 0
+  for k = 1, #args do
+    local fits = takes == true or type(takes) == "table" and takes[k]
+    if name == "iif" or name == "if" then
+      fits = k % 2 == 0 or k == #args
+    end
+    if fits then
+      n = n + 1
+      same[n] = types[k]
+    elseif overload.distinct(types[k]) and not (type(takes) == "table" and next(takes) == nil) then
+      local shown = overload.shown(types, #args)
+      E.raise("ERROR", "function %s%s does not exist", e.name, shown)
+    end
+  end
+  matched(name:upper(), same, n)
+end
+
+---An expression just compiled takes no distinct type's value where it may not.
+---@param e table
+---@param cx table
+function M.check(e, cx)
+  local fn = CHECK[e.kind]
+  if fn then
+    fn(e, cx)
+  end
+end
+
+-- The distinct types with a function of a name: fn(dom, home) for each along the path a
+-- call's names are looked up in, until it gives a value.
+local function each_type(session, home, schema, fn)
+  local dbs, sqlpath = session.dbs, require("flatql.sqlpath")
+  local path = schema and { dbs:database(schema) or schema }
+    or home and sqlpath.of(dbs, home)
+    or sqlpath.current(session)
+  for _, at in ipairs(path) do
+    local ok, d, sc = pcall(dbs.unit_of, dbs, at)
+    for _, row in ipairs(ok and d.catalog and d.catalog.rows.types or {}) do
+      local x = row[1] == sc and fn(d.catalog:domain(sc, tostring(row[2])), at)
+      if x then
+        return x
+      end
+    end
+  end
+  return nil
+end
+
+---The distinct type whose function a call names, by its name along the path; nil without one.
+---@param session table
+---@param e table
+---@param home string?
+---@return table?
+function M.called(session, e, home)
+  local name, args = lower(e.name), e.args
+  if e.star or e.std or e.over or e.arg_names or e.distinct or not args or #args ~= 1 then
+    return nil
+  end
+  return each_type(session, home, e.schema, function(t)
+    return t.to_distinct == name and t
+  end)
+end
+
+---A call of a distinct type's function (9075-2 11.51 GR): its conversion compiled, or nil
+---when it is none.
+---@param e table
+---@param cx table
+---@param compile function the planner's
+---@return table?
+function M.convert(e, cx, compile)
+  local session, name = cx.session, lower(e.name)
+  local arg = e.args and e.args[1]
+  if e.star or e.std or e.over or e.arg_names or not arg or e.args[2] or e.distinct then
+    return nil
+  end
+  local home = e.home or cx.home
+  local dom = M.called(session, e, home)
+  local back = false
+  for _, u in ipairs(M.units(session)) do
+    for _, row in ipairs(u.catalog.rows.types) do
+      back = back or u.catalog:domain(row[1], tostring(row[2])).to_source == name
+    end
+  end
+  if not dom and not back then
+    return nil
+  end
+  local x = compile(arg, cx)
+  local t = overload.type_of(arg, cx)
+  local from = overload.distinct(t)
+  local node = { kind = "cast", expr = { kind = "compiled", x = x }, within = true }
+  if from and from.to_source == name then
+    node.type = from.base
+    overload.note_cast(e, source_of(session, from))
+  elseif dom and (from == nil and makes(session, t, dom)) then
+    node.type = dom.base
+    overload.note_cast(e, overload.key(dom))
+  elseif dom and not require("flatql.routine").find(session, e.name, home, e.schema) then
+    E.raise("ERROR", "function %s%s does not exist", e.name, overload.shown({ t }, 1))
+  else
+    return nil
+  end
+  return compile(node, cx)
+end
+
+---Every unit of the session's databases that has a catalog.
+---@param session table
+---@return table[]
+function M.units(session)
+  local dbs = session.dbs
+  local out = { dbs.catalog and dbs or nil }
+  for _, a in ipairs(dbs.attached or {}) do
+    out[#out + 1] = a.dbs ~= dbs and a.dbs.catalog and a.dbs or nil
+  end
+  return out
+end
+
+-- Storing -------------------------------------------------------------------------------
+
+---A value of type t stored in a column: a distinct type's in one of its own or of its source
+---type; any other in any (9075-2 9.2, 4.7.5).
+---@param session table
+---@param col table
+---@param t string? its designator
+function M.assign(session, col, t)
+  local from = overload.distinct(t)
+  local to = col.domain and col.domain.distinct and col.domain
+  if not from or to and to.key == t or not col.type then
+    return
+  end
+  local target = not to and overload.designator(session, col.domain and col.domain.base or col.type)
+  if to or (target == "TEXT" and "CLOB" or target) ~= source_of(session, from) then
+    E.raise(
+      "ERROR",
+      'column "%s" is of type %s but expression is of type %s',
+      col.name,
+      col.type,
+      from.name
+    )
+  end
+end
+
+---The columns of two tables a foreign key compares are of one type.
+---@param a table the child's column
+---@param b table the parent's
+---@return boolean
+function M.comparable(a, b)
+  local x = a.domain and a.domain.distinct and a.domain.key
+  local y = b.domain and b.domain.distinct and b.domain.key
+  return (x or nil) == (y or nil)
+end
+
+---The session's name of a type's database.
+---@param session table
+---@param dom table
+---@return string
+function M.home(session, dom)
+  for _, u in ipairs(M.units(session)) do
+    local found = u.catalog:domain(dom.schema, dom.name)
+    if found and found.key == dom.key then
+      return session.dbs:name_of(u, dom.schema)
+    end
+  end
+  return dom.schema
+end
+
+---The declared type of a column made for values of a type: a distinct type's name, as the
+---column's database finds it; nil when it is another type.
+---@param session table
+---@param t string? its designator
+---@param schema string the column's database
+---@return string?
+function M.declared(session, t, schema)
+  local dom = overload.distinct(t)
+  local d, sc = session.dbs:unit_of(schema)
+  if dom and d.catalog then
+    for _, name in ipairs({ dom.name, dom.schema .. "." .. dom.name }) do
+      local found = d.catalog:domain(sc, name)
+      if found and found.key == dom.key then
+        return name
+      end
+    end
+  end
+  return dom and dom.base or nil
+end
+
+-- CREATE TYPE and DROP TYPE -------------------------------------------------------------
+
+local function writable(session, schema)
+  if session.dbs.readonly or session.dbs:readonly_schema(schema) then
+    E.raise("READONLY", "attempt to write a readonly database")
+  end
+end
+
+---Whether a function of a name and one parameter's type is a distinct type's of the database.
+---@param session table
+---@param schema string
+---@param name string
+---@param types string[] the parameters' designators
+---@return boolean
+function M.taken(session, schema, name, types)
+  if #types ~= 1 then
+    return false
+  end
+  local x = each_type(session, nil, schema, function(dom)
+    return dom.to_distinct == lower(name) and types[1] == source_of(session, dom)
+      or dom.to_source == lower(name) and types[1] == dom.key
+  end)
+  return x ~= nil
+end
+
+---CREATE TYPE [db.]t AS type [FINAL] [CAST (...) WITH f]... (9075-2 11.51).
+---@param session table
+---@param s table
+---@return integer
+function M.create(session, s)
+  local dbs, domain = session.dbs, require("flatql.domain")
+  local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+  dbs:holds(schema, "type")
+  local d, sc = dbs:unit_of(schema)
+  if not d.catalog then
+    E.raise("ERROR", "cannot create a type in database %s", schema)
+  end
+  writable(session, schema)
+  if domain.taken(session, schema, d, sc, s.name, true) then
+    E.raise("ERROR", 'type "%s" already exists', s.name)
+  end
+  local routine = require("flatql.routine")
+  if domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true) then
+    E.raise("ERROR", "the source type of a distinct type is a built-in one, not %s", s.type)
+  elseif not overload.designator(session, s.type) then
+    E.raise("ERROR", 'type "%s" does not exist', s.type)
+  end
+  local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL }
+  session.journal:push(d.catalog:insert_rows({ { "types", row } }))
+  local dom = assert(d.catalog:domain(sc, s.name))
+  if dom.to_distinct == dom.to_source and s.to_source then
+    E.raise("ERROR", "function %s already exists", s.to_source)
+  end
+  for _, name in ipairs({ s.to_distinct or s.name, s.to_source }) do
+    if routine.reserved(session, name) then
+      E.raise("ERROR", "%s is a built-in function", name)
+    end
+  end
+  -- What its two functions are called, of its database's routines and other types.
+  for _, f in ipairs({
+    { dom.to_distinct, source_of(session, dom) },
+    { dom.to_source, overload.key(dom) },
+  }) do
+    local other = each_type(session, nil, schema, function(t)
+      return t ~= dom and t.to_distinct == f[1] and source_of(session, t) == f[2]
+    end)
+    if other or routine.has(session, schema, f[1], { f[2] }) then
+      E.raise("ERROR", "function %s already exists", f[1] .. overload.shown({ f[2] }, 1))
+    end
+  end
+  return 0
+end
+
+---What names a type, or calls the function that makes its values (domain.lua uses).
+---@param session table
+---@param x table { d, sc, row }
+---@return table[]
+function M.uses(session, x)
+  local dom = x.d.catalog:domain(x.sc, tostring(x.row[2]))
+  return require("flatql.domain").uses(session, x, function(node, home)
+    if node.kind ~= "call" or type(node.name) ~= "string" then
+      return false
+    end
+    local t = M.called(session, node, node.home or home)
+    return t ~= nil and t.key == dom.key
+  end, dom.to_distinct)
+end
+local uses = M.uses
+
+-- A type by its name: in its database, or along the path; nil without one.
+local function find(session, schema, name)
+  local dbs = session.dbs
+  local path = schema and { dbs:need_database(schema) } or session.path or { "temp", dbs.current }
+  for _, at in ipairs(path) do
+    local ok, d, sc = pcall(dbs.unit_of, dbs, at)
+    for _, row in ipairs(ok and d.catalog and d.catalog.rows.types or {}) do
+      if row[1] == sc and lower(tostring(row[2])) == lower(name) then
+        return { schema = at, d = d, sc = sc, row = row }
+      end
+    end
+  end
+  return nil
+end
+
+---DROP TYPE [IF EXISTS] [db.]t, ... [RESTRICT | CASCADE] (9075-2 11.59): what names the type
+---or calls its function keeps it, or goes with it.
+---@param session table
+---@param s table
+---@param run fun(s: table)
+---@return integer
+function M.drop(session, s, run)
+  local declare = require("flatql.declare")
+  for _, n in ipairs(s.names) do
+    local x = find(session, n.schema, n.name)
+    if not x then
+      if not s.if_exists then
+        E.raise("ERROR", 'type "%s" does not exist', n.name)
+      end
+      declare.notify(session, "notice", 'type "%s" does not exist, skipping', n.name)
+    else
+      writable(session, x.schema)
+      local deps = uses(session, x)
+      if #deps > 0 and not s.cascade then
+        E.raise("ERROR", "cannot drop type %s because other objects depend on it", x.row[2])
+      elseif #deps > 0 then
+        local what = #deps == 1 and deps[1].label or #deps .. " other objects"
+        declare.notify(session, "notice", "drop cascades to %s", what)
+        require("flatql.callers").drop(session, function()
+          return uses(session, x)[1]
+        end, run)
+      end
+      session.journal:push(x.d.catalog:edit({ "types" }, function(_, r)
+        if r == x.row then
+          return false
+        end
+        return nil
+      end))
+    end
+  end
+  return 0
+end
+
+return M

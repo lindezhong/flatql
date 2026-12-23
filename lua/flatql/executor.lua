@@ -19,6 +19,8 @@ local eqp = require("flatql.eqp")
 local med = require("flatql.med")
 local fkey = require("flatql.fkey")
 local cursor = require("flatql.cursor")
+local distinct = require("flatql.distinct")
+local overload = require("flatql.overload")
 
 local NULL = T.NULL
 local truth = T.truth
@@ -49,6 +51,15 @@ local merge_statement -- MERGE (below)
 
 local function default_of(session, def, cid, st, mem)
   return planner.default_value(session, def, cid, st, mem)
+end
+
+-- A value a SET or MERGE's INSERT gives a column, compiled.
+local function set_value(session, def, cid, e, cx)
+  local x = planner.compile(e, cx)
+  if distinct.any(session) then
+    distinct.assign(session, def.columns[cid], overload.type_of(e, cx))
+  end
+  return x
 end
 
 -- The value of a VALUES item DEFAULT (the standard's F221): its place takes the column's
@@ -826,7 +837,7 @@ local function plan_upsert(session, s, def, schema, st, param)
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
         identity_update(def.columns[cid], a)
-        clause.sets[i] = { cid = cid, x = planner.compile(a.expr, cx) }
+        clause.sets[i] = { cid = cid, x = set_value(session, def, cid, a.expr, cx) }
       end
       clause.next_row = cx.next_row
       clause.where = c.where and planner.compile(c.where, cx)
@@ -1046,7 +1057,8 @@ end
 -- The rows of an INSERT: its VALUES or its SELECT, each as many values as targets (n
 -- columns when it names none); and the memories of its VALUES rows with a NEXT VALUE FOR,
 -- which their DEFAULTs share (planner's next_row).
-local function insert_sources(session, s, param, name, ntargets, ncols)
+-- typed: the columns of the targets (distinct.lua assign), when a type is to be looked at.
+local function insert_sources(session, s, param, name, ntargets, ncols, typed)
   local function count_error(got)
     if s.columns then
       E.raise("ERROR", "%d values for %d columns", got, ntargets)
@@ -1066,6 +1078,9 @@ local function insert_sources(session, s, param, name, ntargets, ncols)
       cx.next_row = { memo = {} }
       for i, e in ipairs(exprs) do
         vals[i] = e.kind == "default" and DEFAULT or planner.value(e, cx)
+        if typed and typed[i] and e.kind ~= "default" then
+          distinct.assign(session, typed[i], overload.type_of(e, cx))
+        end
       end
       if next(cx.next_row.memo) then
         memos = memos or {}
@@ -1078,6 +1093,9 @@ local function insert_sources(session, s, param, name, ntargets, ncols)
   local plan = planner.select(session, s.select, param)
   if #plan.names ~= ntargets then
     count_error(#plan.names)
+  end
+  for i, m in ipairs(typed and plan.last or {}) do
+    distinct.assign(session, typed[i], overload.of_column(session, m))
   end
   return plan.run()
 end
@@ -1273,7 +1291,11 @@ local function insert_statement(session, s, param)
   if s.default_values then
     targets = {}
   end
-  local sources, memos = insert_sources(session, s, param, def.name, #targets, ncols)
+  local typed = distinct.any(session) and {} or nil
+  for i, cid in ipairs(typed and targets or {}) do
+    typed[i] = def.columns[cid]
+  end
+  local sources, memos = insert_sources(session, s, param, def.name, #targets, ncols, typed)
   generated_targets(def, targets, s.rows and sources)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
@@ -1311,6 +1333,7 @@ local function selected(session, s, def, st, schema, param)
   local cx = planner.context(session, scope, param)
   cx.clause = "where"
   local where = s.where and planner.compile(s.where, cx)
+  distinct.condition(s.where, cx, "WHERE")
   local only = planner.lookup(s.where, cx, st, {
     indexed_by = s.indexed_by and planner.indexed_by(st, s.indexed_by),
     not_indexed = s.not_indexed,
@@ -1393,6 +1416,10 @@ local function picked_plan(session, s, def, st, schema, param)
     offset = s.offset,
   }
   local plan = planner.select(session, q, param)
+  for i, a in ipairs(distinct.any(session) and s.from and s.set or {}) do
+    local col = def.columns[def.by_name[a.column:lower()]]
+    distinct.assign(session, col, overload.of_column(session, plan.last[i + 1]))
+  end
   for _, o in ipairs(not s.from and s.order_by or {}) do
     -- Not an aggregate query: the ORDER BY's aggregate has no value (expr.c:5454).
     local agg = planner.has_agg(o.expr, session.realm)
@@ -1557,7 +1584,7 @@ local function update_statement(session, s, param)
   if not s.from then
     cx.clause = "set"
     for i, a in ipairs(s.set) do
-      sets[i].x = planner.compile(a.expr, cx)
+      sets[i].x = set_value(session, def, sets[i].cid, a.expr, cx)
     end
   end
   local ret, out = returning(session, s, def, schema, st, param)
@@ -2227,7 +2254,7 @@ function merge_statement(session, s, param, explain)
           E.raise("ERROR", 'cannot UPDATE generated column "%s"', def.columns[cid].name)
         end
         identity_update(def.columns[cid], a)
-        sets[i], cids[i] = { cid = cid, x = planner.compile(a.expr, cx) }, cid
+        sets[i], cids[i] = { cid = cid, x = set_value(session, def, cid, a.expr, cx) }, cid
       end
       cl.sets, cl.cids = sets, cids
       cl.fk = fkey.plan(session, schema, def, "update", cids)
@@ -2276,7 +2303,7 @@ function merge_statement(session, s, param, explain)
                   return DEFAULT
                 end,
               }
-            or planner.compile(e, cx)
+            or set_value(session, def, targets[i], e, cx)
         end
       end
       cl.targets, cl.vals = targets, vals
@@ -2461,6 +2488,10 @@ local function as_select(session, s, param)
     local ty = m.type and T.affinity(m.type)
       or (e and e.kind == "cast" and T.affinity(e.type))
       or not m.mixed and AS_TYPE[m.aff]
+    if distinct.any(session) then
+      local t = overload.of_column(session, m)
+      ty = distinct.declared(session, t, s.temp and "temp" or s.schema or session.dbs.current) or ty
+    end
     s.columns[i] =
       { name = nm, type = ty and ty ~= "ANY" and ty or nil, notnull = false, autoincrement = false }
   end
@@ -2520,6 +2551,10 @@ local function like_columns(session, s)
       for i, name in ipairs(plan.names) do
         local m = plan.cols[i]
         local ty = m.type and T.affinity(m.type) or not m.mixed and AS_TYPE[m.aff]
+        if distinct.any(session) then
+          local t = overload.of_column(session, m)
+          ty = distinct.declared(session, t, s.schema or session.dbs.current) or ty
+        end
         source[i] = { name = name, type = ty and ty ~= "ANY" and ty or nil }
       end
     end
@@ -4700,6 +4735,8 @@ local WRITES = {
   create_domain = true,
   alter_domain = true,
   drop_domain = true,
+  create_type = true,
+  drop_type = true,
   create_assertion = true,
   drop_assertion = true,
   create_matview = true,
@@ -4924,6 +4961,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(assertion[k:match("^(%a+)_")](session, s))
   elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
     return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
+  elseif k == "create_type" then
+    return result(distinct.create(session, s))
+  elseif k == "drop_type" then
+    return result(distinct.drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
   elseif k == "comment" then
     return result(require("flatql.comment").run(session, s))
   elseif k == "merge" then

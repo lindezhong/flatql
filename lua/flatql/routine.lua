@@ -10,6 +10,7 @@ local T = require("flatql.types")
 local catalog = require("flatql.catalog")
 local cursor = require("flatql.cursor")
 local diagnostics = require("flatql.diagnostics")
+local distinct = require("flatql.distinct")
 local overload = require("flatql.overload")
 local sqlpath = require("flatql.sqlpath")
 
@@ -143,6 +144,46 @@ function M.fitting(session, e, home, kind)
   return out, all
 end
 
+---Whether a name is a built-in function's, which a routine may not have.
+---@param session table
+---@param name string
+---@return boolean
+function M.reserved(session, name)
+  local ln = lower(name)
+  return SPECIAL[ln]
+    or session.realm:has_function(ln)
+    or require("flatql.window").BUILTIN[ln] ~= nil
+end
+
+---Whether a database has a routine of a name and parameters' types (designators).
+---@param session table
+---@param schema string
+---@param name string
+---@param types string[]
+---@return boolean
+function M.has(session, schema, name, types)
+  for _, r in ipairs(all_in(session, schema, name)) do
+    if table.concat(signature(session, r), "\0") == table.concat(types, "\0") then
+      return true
+    end
+  end
+  return false
+end
+
+-- A distinct type's value goes to a parameter of its type only, and only such a value does
+-- (9075-2 9.7: its precedence list has it alone), also where one routine fits.
+local function strict(session, r, e, params, types)
+  local sig, at = signature(session, r), assert(overload.places(params, e))
+  for k in ipairs(e.args or {}) do
+    local to = params[at[k]].mode ~= "out" and sig[at[k]] or nil
+    local any = overload.distinct(types[k]) or overload.distinct(to)
+    if any and types[k] and to and types[k] ~= to and to ~= "ANY" then
+      return false
+    end
+  end
+  return true
+end
+
 ---The routine a call is of, or nil when none has its name; the call to compile: with several
 ---that fit, its arguments are compiled to tell their types (overload.lua). An argument's
 ---number that fits none is refused as the only one's call would be.
@@ -160,7 +201,7 @@ function M.choose(cx, e, home, kind, compile)
   if not r and (#all == 0 or all[1].row[3] ~= kind) then
     r = all[1]
     return r, e
-  elseif r then
+  elseif r and not (list[1] and distinct.any(session)) then
     overload.note(e, r)
     return r, e
   end
@@ -170,7 +211,9 @@ function M.choose(cx, e, home, kind, compile)
     types[k] = overload.type_of(a, cx)
   end
   local found
-  if #list > 0 then
+  if r then
+    found = strict(session, r, e, list[1].params, types) and { r = r } or nil
+  elseif #list > 0 then
     found = overload.pick(list, types, #xs)
   end
   if not found then
@@ -255,6 +298,8 @@ local SCHEMA_STATEMENTS = {
   create_domain = true,
   alter_domain = true,
   drop_domain = true,
+  create_type = true,
+  drop_type = true,
   create_assertion = true,
   drop_assertion = true,
   create_routine = true,
@@ -400,8 +445,7 @@ end
 function M.create(session, s, schema)
   local dbs = session.dbs
   local d, sc = dbs:unit_of(schema)
-  local ln = lower(s.name)
-  if SPECIAL[ln] or session.realm:has_function(ln) or require("flatql.window").BUILTIN[ln] then
+  if M.reserved(session, s.name) then
     E.raise("ERROR", "%s is a built-in function", s.name)
   end
   check_body(s)
@@ -432,6 +476,9 @@ function M.create(session, s, schema)
     if table.concat(t, "\0") == table.concat(types, "\0") then
       old = r.row
     end
+  end
+  if s.routine == "function" and distinct.taken(session, schema, s.name, types) then
+    E.raise("ERROR", "function %s already exists", shown)
   end
   if old and not s.or_replace then
     local what = old[3] == "function" and "function %s already exists"
@@ -643,9 +690,11 @@ function M.scope(session, name, params, read)
     fname = lower(name),
     ref = function(k)
       local p = params[k]
+      local dom = p and p.type and require("flatql.domain").of_cast(session, p.type, p.home)
       return {
         json = p and p.type and is_json(session, p.type, p.home) or nil, -- (planner accessor)
         type = p and p.type or nil,
+        distinct = dom and dom.distinct and dom or nil,
         f = function()
           return read(k)
         end,
@@ -848,12 +897,12 @@ end
 
 -- The function of a row that calls a routine: none is what RETURNS NULL ON NULL INPUT gives.
 local function invoker(session, entry, fs, none)
-  local np, strict, max = #entry.params, entry.strict, M.MAX_DEPTH
+  local np, no_nulls, max = #entry.params, entry.strict, M.MAX_DEPTH
   return function(row)
     local vals = {}
     for k = 1, np do
       local v = fs[k](row)
-      if strict and v == NULL then
+      if no_nulls and v == NULL then
         return none
       end
       vals[k] = v

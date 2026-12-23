@@ -1,9 +1,8 @@
 # Foundation's features S (object features: user-defined types, arrays, multisets).
 
 feature S011
-# PostgreSQL has no distinct types: by hand; flatql: no distinct types
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type usd as integer final
 
@@ -21,34 +20,138 @@ select cast(a as integer) + 1 from t
 ----
 6
 
-# a distinct type has not its source's operators; flatql: no distinct types
+# by hand: 9075-2 9.7 SR 9: a distinct type has not its source's operators
 skipif postgresql
-xfail flatql
 statement error
 select a + 1 from t
 ----
 42883
 
+# by hand: 9075-2 8.2 SR 3: nor is it compared with the source type's values
+skipif postgresql
+statement error
+select a from t where a = 5
+----
+42883
+
+# by hand: 9075-2 11.51 GR 2 b: the functions that convert, and assignment both ways
+skipif postgresql
+query
+select integer(a) + 1 from t where a = usd(5)
+----
+6
+
+skipif postgresql
+statement ok
+insert into t values (7)
+
+skipif postgresql
+query
+select min(a), max(a), count(a) from t
+----
+5,7,2
+
+skipif postgresql
+query
+select a from t order by a desc
+----
+7
+5
+
+# by hand: 9075-2 10.9 SR 7: SUM is of numbers
+skipif postgresql
+statement error
+select sum(a) from t
+----
+42883
+
+# by hand: 9075-2 6.13 SR 11: two distinct types have no cast between them
+skipif postgresql
+statement ok
+create type eur as integer cast (source as distinct) with to_eur cast (distinct as source) with amount
+
+skipif postgresql
+statement error
+select cast(a as eur) from t
+----
+42846
+
+skipif postgresql
+query
+select amount(to_eur(3)) + integer(usd(4)) from t where a = usd(5)
+----
+7
+
+# by hand: 9075-2 9.6 SR 4: a function's parameter of a distinct type
+skipif postgresql
+statement ok
+create function twice (x usd) returns usd return usd(integer(x) * 2)
+
+skipif postgresql
+query
+select integer(twice(a)) from t where a = usd(5)
+----
+10
+
+skipif postgresql
+statement error
+select twice(5) from t
+----
+42883
+
+# by hand: 9075-2 11.51 SR 7 c: a distinct type is FINAL
+skipif postgresql
+statement error
+create type bad as integer not final
+----
+42601
+
+# by hand: 9075-2 11.59 SR 4 b: RESTRICT while a column is of the type
+skipif postgresql
+statement error
+drop type usd restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop type eur restrict
+
 feature S011-01
-# flatql has no such types: the view is empty
+# no such type: the view has no row of it
 query
 select count(*) from information_schema.user_defined_types where user_defined_type_name = 'no_such'
 ----
 0
 
-# PostgreSQL has no distinct types: by hand; flatql: neither, so none is in the view
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type usd as integer final
 
-# flatql: no distinct types to list
 skipif postgresql
-xfail flatql
 query
 select user_defined_type_name, user_defined_type_category, data_type from information_schema.user_defined_types
 ----
 'usd','DISTINCT','integer'
+
+# by hand: 9075-11 6.65: instantiable, final; ordered by the function to the source type
+skipif postgresql
+query
+select is_instantiable, is_final, ordering_form, ordering_category, ordering_routine_name from information_schema.user_defined_types
+----
+'YES','YES','FULL','MAP','integer'
+
+# by hand: 9075-11 5.20: a column's type
+skipif postgresql
+statement ok
+create table t (a usd)
+
+skipif postgresql
+query
+select data_type, udt_name from information_schema.columns where table_name = 't'
+----
+'USER-DEFINED','usd'
 
 feature S023
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
@@ -121,8 +224,9 @@ xfail flatql
 statement ok
 create type f as (a integer) final
 
-# a FINAL type has no subtypes
+# a FINAL type has no subtypes; flatql: no structured types
 skipif postgresql
+xfail flatql
 statement error
 create type g under f as (b integer) not final
 ----
@@ -431,9 +535,8 @@ select cardinality(x) from t
 1
 
 feature S093
-# PostgreSQL has no distinct types: by hand; flatql: no arrays
+# PostgreSQL has no distinct types: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type usd as integer final
 

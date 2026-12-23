@@ -682,6 +682,17 @@ function M.validate(self, sql)
       fail("domain_constraints", row, "the validated of %s is true or false", row[3])
     end
   end
+  -- Distinct types: a name of their database's no other and no domain has, a source type.
+  for _, row in ipairs(r.types) do
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
+      fail("types", row, "a type needs its schema, name and source")
+    end
+    local key = row[1] .. "\0" .. catalog.lower(row[2])
+    if domains[key] then
+      fail("types", row, "type %s is there twice", row[2])
+    end
+    domains[key] = {}
+  end
   -- Assertions: a name of their database's no other has, a condition's text.
   local assertions = {}
   for _, row in ipairs(r.assertions) do
@@ -1955,9 +1966,11 @@ function Dbs:database_objects(name)
       out[#out + 1] = ("sequence %s.%s"):format(key, tostring(row[2]))
     end
   end
-  for _, row in ipairs(self.catalog.rows.domains) do
-    if row[1] == key then
-      out[#out + 1] = ("type %s.%s"):format(key, tostring(row[2]))
+  for _, t in ipairs({ "domains", "types" }) do
+    for _, row in ipairs(self.catalog.rows[t]) do
+      if row[1] == key then
+        out[#out + 1] = ("type %s.%s"):format(key, tostring(row[2]))
+      end
     end
   end
   for _, row in ipairs(self.catalog.rows.assertions) do

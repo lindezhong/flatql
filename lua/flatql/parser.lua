@@ -95,6 +95,9 @@
 --   { kind = "alter_domain", schema?, name, action, default?, default_sql?, constraint?,
 --     if_exists?, cascade?, new? }
 --   { kind = "drop_domain", if_exists, names ({ schema?, name }), cascade }
+--   { kind = "create_type", schema?, name, type (its source), final?, to_distinct?,
+--     to_source? } (a distinct type: distinct.lua)
+--   { kind = "drop_type", if_exists, names ({ schema?, name }), cascade }
 --   { kind = "create_assertion", schema?, name, expr, check (its text), deferred?,
 --     deferrable? }
 --   { kind = "drop_assertion", schema?, name, cascade }
@@ -2780,7 +2783,7 @@ function M.parse(sql, file)
         unsupported(t, "an array type") -- int[3]: SQLite's [...] is a name
       end
       words[#words + 1] = (name(true))
-      if #words == 1 and is_op(".") and is_name(1, true) then -- a domain's, of a database
+      if #words == 1 and is_op(".") and is_name(1, true) then -- a type's of a database
         i = i + 1
         return words[1] .. "." .. name(true)
       end
@@ -3103,7 +3106,9 @@ function M.parse(sql, file)
     local nt
     c.name, c.quoted, nt = name(true)
     c.line, c.col = nt.line, nt.col
+    local t0 = peek()
     c.type = type_name(nil, s.foreign)
+    c.tytok = c.type and { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted } or nil
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
     local last -- the constraint just read: a PRIMARY KEY's or UNIQUE's table, or "check"
@@ -3428,7 +3433,9 @@ function M.parse(sql, file)
       -- opt_column ColId opt_set_data TYPE_P Typename opt_collate_clause alter_using).
       local function set_type()
         s.action = "set_type"
+        local t0 = peek()
         s.type = type_name()
+        s.tytok = { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted }
         if not s.type then
           syntax()
         end
@@ -5386,6 +5393,61 @@ function M.parse(sql, file)
       return (name(true))
     end
 
+    -- [db.]t AS type [FINAL] [CAST (SOURCE AS DISTINCT) WITH f] [CAST (DISTINCT AS SOURCE)
+    -- WITH g] (the standard's S011; distinct.lua), after CREATE TYPE.
+    local function parse_type()
+      local s = { kind = "create_type" }
+      s.schema, s.name = qualified()
+      local t = peek()
+      if is_word("UNDER") or not accept_kw("AS") or is_op("(") then
+        unsupported(t, "a structured type")
+      elseif is_word("ENUM") or is_word("RANGE") then
+        unsupported(peek(), "the type " .. peek().value:upper())
+      end
+      t = peek()
+      s.type = type_name(function()
+        return is_word("FINAL")
+          or is_word("INSTANTIABLE")
+          or is_word("REF")
+          or is_kw("CAST")
+          or is_kw("NOT")
+      end)
+      if not s.type then
+        syntax(t)
+      end
+      s.tytok = { pos = t.pos, stop = toks[i - 1].stop, quoted = t.quoted }
+      while true do
+        t = peek()
+        if accept_word("FINAL") then
+          if s.final then
+            syntax(t)
+          end
+          s.final = true
+        elseif is_kw("NOT") and is_word("FINAL", 1) then
+          fail_at(t, "SYNTAX", "a distinct type is FINAL")
+        elseif is_kw("CAST") and is_op("(", 1) then
+          i = i + 2
+          local way = is_word("SOURCE") and "to_distinct" or "to_source"
+          if not accept_word(way == "to_distinct" and "SOURCE" or "DISTINCT") then
+            syntax()
+          end
+          expect_kw("AS")
+          if not accept_word(way == "to_distinct" and "DISTINCT" or "SOURCE") then
+            syntax()
+          end
+          expect_op(")")
+          expect_kw("WITH")
+          if s[way] then
+            syntax(t)
+          end
+          s[way] = (name(true))
+        else
+          break
+        end
+      end
+      return s
+    end
+
     -- What follows CREATE FOREIGN DATA WRAPPER name / ALTER ...: HANDLER h | NO HANDLER,
     -- VALIDATOR v | NO VALIDATOR (gram.y fdw_options), into s.
     local function fdw_options(s)
@@ -5620,6 +5682,8 @@ function M.parse(sql, file)
         return parse_create_matview(start)
       elseif not temp and accept_word("DOMAIN") then
         return parse_domain("create")
+      elseif not temp and accept_word("TYPE") then
+        return parse_type()
       elseif not temp and accept_word("ASSERTION") then
         return parse_assertion("create")
       elseif temp then
@@ -5762,6 +5826,11 @@ function M.parse(sql, file)
         return s
       elseif accept_word("DOMAIN") then
         return parse_domain("drop")
+      elseif accept_word("TYPE") then
+        -- DROP TYPE [IF EXISTS] [db.]t, ... [CASCADE | RESTRICT]
+        local s = parse_domain("drop")
+        s.kind = "drop_type"
+        return s
       elseif accept_word("ASSERTION") then
         return parse_assertion("drop")
       elseif is_kw("FOREIGN") and is_kw("TABLE", 1) then
@@ -6338,11 +6407,13 @@ function M.parse(sql, file)
             and ek ~= "create_sequence"
             and ek ~= "create_trigger"
             and ek ~= "create_routine"
+            and ek ~= "create_type"
           then
             fail_at(
               u,
               "SYNTAX",
-              "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, PROCEDURE"
+              "CREATE SCHEMA takes CREATE TABLE, VIEW, INDEX, SEQUENCE, TRIGGER, FUNCTION, "
+                .. "PROCEDURE, TYPE"
             )
           end
           el.line, el.col = el.line or u.line, el.col or u.col
@@ -7263,6 +7334,15 @@ MED_DUMP.create_domain = function(s)
   end
   return table.concat(out)
 end
+MED_DUMP.create_type = function(s)
+  return "(create-type "
+    .. q(s.schema, s.name)
+    .. " source="
+    .. s.type
+    .. (s.final and " final" or "")
+    .. (s.to_distinct and " to-distinct=" .. s.to_distinct or "")
+    .. (s.to_source and " to-source=" .. s.to_source or "")
+end
 MED_DUMP.alter_domain = function(s)
   local head = "(alter-domain " .. q(s.schema, s.name) .. " " .. s.action
   if s.default then
@@ -7318,11 +7398,12 @@ MED_DUMP.drop_domain = function(s)
   for n, t in ipairs(s.names) do
     names[n] = q(t.schema, t.name)
   end
-  return med_head("drop-domain", s, "if_exists")
+  return med_head(s.kind == "drop_type" and "drop-type" or "drop-domain", s, "if_exists")
     .. " "
     .. table.concat(names, " ")
     .. (s.cascade and " cascade" or "")
 end
+MED_DUMP.drop_type = MED_DUMP.drop_domain
 MED_DUMP.create_assertion = function(s)
   return ("(create-assertion %s %s [%s]%s"):format(
     q(s.schema, s.name),

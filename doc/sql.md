@@ -2294,6 +2294,58 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   `flatql.domain_constraints`](metadata.md#stored-flatql); `COMMENT ON DOMAIN`, read with
   `obj_description('posint', 'pg_type')`.
 
+### Distinct types
+
+```sql
+CREATE TYPE usd AS decimal(10, 2);
+CREATE TYPE eur AS decimal(10, 2)
+  CAST (SOURCE AS DISTINCT) WITH to_eur CAST (DISTINCT AS SOURCE) WITH amount;
+CREATE TABLE prices (item text, price usd, abroad eur);
+INSERT INTO prices VALUES ('tea', 5, 4.5), ('pot', usd(20), to_eur(18));
+SELECT item FROM prices WHERE price > usd(10);                -- pot
+SELECT decimal(price) + 1, amount(abroad) FROM prices;        -- 6.00 | 4.50, 21.00 | 18.00
+SELECT price + 1 FROM prices;    -- operator does not exist: usd + integer
+SELECT price = 5 FROM prices;    -- operator does not exist: usd = integer
+```
+
+The standard's S011 (PostgreSQL and SQLite have none): a type of its own with the values of
+a built-in one, its source, that is not mixed up with it. A [domain](#domains) is its base
+type with constraints; a distinct type has no constraints, and is not its source.
+
+- **Made of its source**: `usd(5)`, a function of the type's name, or the one `CAST (SOURCE
+  AS DISTINCT) WITH` names instead; `CAST(5 AS usd)`. **Back**: a function of the source
+  type's name (`decimal(price)`), or the one `CAST (DISTINCT AS SOURCE) WITH` names;
+  `CAST(price AS decimal(10, 2))`. Another type is neither way (`cannot cast type usd to
+  text`, `42846`), but that any number makes a type over a number, and any string one over a
+  string: laxer than the standard, where `usd(5)` would need a `decimal` argument.
+- **Its values** compare with, and are sorted and grouped among, those of the type only, in
+  its source's order. `NULL`, a parameter (`?`) and a column without a type go with every one.
+  `count`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
+  `lag`, `lead`, `first_value`, `last_value`, `nth_value` and `percentile_disc` take them and
+  give the type; every other operator and built-in function refuses them (`function sum(usd)
+  does not exist`, `42883`): `sum(decimal(price))`. `typeof` is that of the source's value.
+- **Written to a column** of the type, a value of another type is converted, as to the source
+  type; a value of a distinct type goes to a column of its own or of its source type only
+  (`42804`). A foreign key between columns of different ones is a mismatch.
+- **Functions and procedures** have parameters and results of them, and are
+  [overloaded](#overloading) by them. Such a parameter takes the type's values only, also
+  when the function is the only one: `function with_tax(integer) does not exist`.
+- **The name** is found as a domain's, then along the [SQL path](#sql-paths); `shop.usd` is
+  the one of a database, `shop.usd(5)` its function. A table may have the name of a type, a
+  domain not. A column's type is not an attached file's in main's tables (`type "o.usd" is of
+  another database`).
+- `CREATE TABLE ... AS`, `LIKE`, views and subqueries keep the types. The files have the
+  source's values.
+- `DROP TYPE` is refused while something names the type or calls its function (`cannot drop
+  type usd because other objects depend on it`, `2BP01`); `CASCADE` drops that: columns (not
+  a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and
+  `CHECK`s. `DROP SCHEMA` does the same for what other databases have of its types.
+- The source is a built-in type: not a domain, nor a distinct type. `FINAL` may be written, as
+  every one is; there are no structured types (`CREATE TYPE point AS (x integer, ...)`,
+  `0A000`), no `ALTER TYPE` and no `COMMENT ON TYPE`.
+- They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
+  `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
+
 ### Functions
 
 ```sql

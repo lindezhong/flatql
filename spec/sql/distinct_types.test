@@ -1,0 +1,1569 @@
+# Distinct types (S011; distinct.lua): CREATE TYPE, its functions, CASTs and its strong typing
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create type eur as decimal(10, 2) final cast (source as distinct) with to_eur cast (distinct as source) with eur_amount
+
+onlyif flatql
+statement ok
+create table p (id integer primary key, price usd, e eur, n integer)
+
+onlyif flatql
+statement ok
+insert into p values (1, usd(5), to_eur(3), 7), (2, 12.345, cast(9 as eur), 8)
+
+onlyif flatql
+query
+select * from p
+----
+1,5.00,3.00,7
+2,12.35,9.00,8
+
+onlyif flatql
+statement error
+select price + 1 from p
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+select price = 5 from p
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+query
+select id from p where price = usd(5)
+----
+1
+
+onlyif flatql
+query
+select id from p where price > cast(6 as usd)
+----
+2
+
+onlyif flatql
+statement error
+select id from p where price = e
+----
+operator does not exist: usd = eur
+
+onlyif flatql
+statement error
+select sum(price) from p
+----
+function sum(usd) does not exist
+
+onlyif flatql
+query
+select min(price), max(price), count(price), count(distinct price) from p
+----
+5.00,12.35,2,2
+
+onlyif flatql
+query
+select decimal(price) + 1, cast(price as decimal(10, 2)) * 2, eur_amount(e) from p
+----
+6.00,10.00,3.00
+13.35,24.70,9.00
+
+onlyif flatql
+statement error
+select cast(price as eur) from p
+----
+cannot cast type usd to eur
+
+onlyif flatql
+statement error
+select cast(price as integer) from p
+----
+cannot cast type usd to integer
+
+onlyif flatql
+statement error
+select usd('x')
+----
+function usd(character) does not exist
+
+onlyif flatql
+query
+select id from p order by price desc
+----
+2
+1
+
+onlyif flatql
+query
+select price, count(*) from p group by price having price > usd(1)
+----
+5.00,1
+12.35,1
+
+onlyif flatql
+statement error
+select -price from p
+----
+operator does not exist: - usd
+
+onlyif flatql
+statement error
+select price || 'x' from p
+----
+operator does not exist: usd || character
+
+onlyif flatql
+query
+select price in (usd(5), usd(6)) from p
+----
+1
+0
+
+onlyif flatql
+statement error
+select price in (5) from p
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+statement error
+select price in (select e from p) from p
+----
+operator does not exist: usd = eur
+
+onlyif flatql
+query
+select price in (select price from p) from p
+----
+1
+1
+
+onlyif flatql
+statement error
+select price between usd(1) and usd(6), price between 1 and 6 from p
+----
+operator does not exist: usd >= integer
+
+onlyif flatql
+query
+select coalesce(price, usd(0)) from p
+----
+5.00
+12.35
+
+onlyif flatql
+statement error
+select coalesce(price, 0) from p
+----
+COALESCE types usd and integer cannot be matched
+
+onlyif flatql
+statement error
+select case when id = 1 then price else 0 end from p
+----
+CASE types usd and integer cannot be matched
+
+onlyif flatql
+query
+select case when id = 1 then price else usd(0) end from p
+----
+5.00
+0.00
+
+onlyif flatql
+statement error
+update p set price = e where id = 1
+----
+column "price" is of type usd but expression is of type eur
+
+onlyif flatql
+statement error
+update p set n = price
+----
+column "n" is of type integer but expression is of type usd
+
+onlyif flatql
+statement ok
+update p set price = 7 where id = 1
+
+onlyif flatql
+statement error
+insert into p (id, price) select id + 10, e from p
+----
+column "price" is of type usd but expression is of type eur
+
+onlyif flatql
+statement ok
+insert into p (id, price) select id + 10, price from p
+
+onlyif flatql
+statement error
+select price from p union select e from p
+----
+UNION types usd and eur cannot be matched
+
+onlyif flatql
+query
+select price from p union select usd(1)
+----
+1.00
+7.00
+12.35
+
+onlyif flatql
+statement error
+select price like '5' from p
+----
+operator does not exist: usd LIKE character
+
+onlyif flatql
+statement error
+select price is null, price is distinct from usd(7), price is 5 from p
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+statement error
+create domain dd as usd
+----
+"usd" is not a valid base type for a domain
+
+onlyif flatql
+statement error
+create type u2 as usd
+----
+the source type of a distinct type is a built-in one, not usd
+
+onlyif flatql
+statement error
+create type usd as integer
+----
+type "usd" already exists
+
+onlyif flatql
+statement error
+create domain usd as integer
+----
+type "usd" already exists
+
+onlyif flatql
+statement error
+create table bad (x nosuch.usd)
+----
+type "nosuch.usd" does not exist
+
+onlyif flatql
+query
+select (price, id) = (usd(7), 1) from p
+----
+1
+0
+0
+0
+
+onlyif flatql
+statement error
+select (price, id) = (7, 1) from p
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+statement error
+select (select price from p where id = 1) + 1
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+select abs(price) from p
+----
+function abs(usd) does not exist
+
+onlyif flatql
+statement error
+values (usd(1)), (2)
+----
+VALUES types usd and integer cannot be matched
+
+onlyif flatql
+statement ok
+create view pv as select price as c, usd(1) as d from p
+
+onlyif flatql
+statement error
+select c + 1 from pv
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select c = d from pv
+----
+0
+0
+0
+0
+
+onlyif flatql
+query
+select c = usd(7), d = usd(1) from pv
+----
+1,1
+0,1
+1,1
+0,1
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type if exists nosuch
+
+onlyif flatql
+statement error
+drop type nosuch
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement ok
+drop view pv
+
+onlyif flatql
+statement ok
+drop table p
+
+onlyif flatql
+statement ok
+drop type usd
+
+onlyif flatql
+statement ok
+drop type eur
+
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create type eur as decimal(10, 2)
+
+# The other source types, routines, CREATE TABLE AS, joins, ALTER TABLE
+onlyif flatql
+statement ok
+create type name_t as varchar(20)
+
+onlyif flatql
+statement ok
+create type day_t as date
+
+onlyif flatql
+statement ok
+create type flag_t as boolean
+
+onlyif flatql
+statement ok
+create table p (id integer primary key, price usd default 5, nm name_t, d day_t, ok flag_t)
+
+onlyif flatql
+statement ok
+insert into p (id, nm, d, ok) values (1, 'ab', date '2026-01-02', true)
+
+onlyif flatql
+query
+select * from p
+----
+1,5.00,'ab',2026-01-02,true
+
+onlyif flatql
+query
+select varchar(nm) || 'x', date(d), boolean(ok) from p
+----
+'abx',2026-01-02,true
+
+onlyif flatql
+statement error
+select id from p where ok
+----
+argument of WHERE must be type boolean, not type flag_t
+
+onlyif flatql
+query
+select id from p where cast(ok as boolean)
+----
+1
+
+onlyif flatql
+statement error
+select upper(nm) from p
+----
+function upper(name_t) does not exist
+
+onlyif flatql
+statement error
+select nm = 'ab' from p
+----
+operator does not exist: name_t = character
+
+onlyif flatql
+query
+select nm = name_t('ab') from p
+----
+1
+
+onlyif flatql
+statement error
+select cast(nm as text) from p
+----
+cannot cast type name_t to text
+
+onlyif flatql
+statement error
+select not ok from p
+----
+argument of NOT must be type boolean, not type flag_t
+
+onlyif flatql
+statement error
+select ok and true from p
+----
+argument of AND must be type boolean, not type flag_t
+
+onlyif flatql
+statement ok
+create function f (x usd) returns usd return usd(decimal(x) * 2)
+
+onlyif flatql
+query
+select f(price) from p
+----
+10.00
+
+onlyif flatql
+statement error
+select f(5)
+----
+function f(integer) does not exist
+
+onlyif flatql
+statement error
+select f(usd(5)) + 1
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select f(null)
+----
+NULL
+
+onlyif flatql
+statement ok
+create function g (x integer) returns integer return x
+
+onlyif flatql
+statement error
+select g(price) from p
+----
+function g(usd) does not exist
+
+onlyif flatql
+statement ok
+create function ov (x usd) returns text return 'usd'
+
+onlyif flatql
+statement ok
+create function ov (x eur) returns text return 'eur'
+
+onlyif flatql
+statement ok
+create function ov (x integer) returns text return 'int'
+
+onlyif flatql
+query
+select ov(price), ov(eur(1)), ov(1) from p
+----
+'usd','eur','int'
+
+onlyif flatql
+statement error
+select ov('a')
+----
+function ov(character) does not exist
+
+onlyif flatql
+statement error
+create function usd (x decimal(10, 2)) returns integer return 1
+----
+function usd(numeric) already exists
+
+onlyif flatql
+statement ok
+create function usd (x text) returns integer return 2
+
+onlyif flatql
+query
+select usd('abc')
+----
+2
+
+onlyif flatql
+statement error
+create function pp (x integer) returns integer return x = usd(5)
+----
+operator does not exist: integer = usd
+
+onlyif flatql
+statement ok
+create procedure setp (a usd) begin atomic update p set price = a; end
+
+onlyif flatql
+statement ok
+call setp(usd(9))
+
+onlyif flatql
+statement error
+call setp(9)
+----
+procedure setp(integer) does not exist
+
+onlyif flatql
+query
+select price from p
+----
+9.00
+
+onlyif flatql
+statement ok
+create view v as select id, price, usd(1) as one from p
+
+onlyif flatql
+query
+select price = one from v
+----
+0
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement error
+drop type flag_t
+----
+cannot drop type flag_t because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type flag_t cascade
+
+onlyif flatql
+query
+select * from p
+----
+1,9.00,'ab',2026-01-02
+
+onlyif flatql
+statement ok
+drop type usd cascade
+
+onlyif flatql
+query
+select * from p
+----
+1,'ab',2026-01-02
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'g'
+'ov'
+'ov'
+'usd'
+
+onlyif flatql
+query
+select * from flatql.types
+----
+'main','eur','decimal(10,2)',NULL,NULL
+'main','name_t','varchar(20)',NULL,NULL
+'main','day_t','date',NULL,NULL
+
+onlyif flatql
+statement error
+select sum(price) over () from p
+----
+no such column: price
+
+onlyif flatql
+statement error
+create type num as integer cast (source as distinct) with abs
+----
+abs is a built-in function
+
+onlyif flatql
+statement ok
+create type a1 as integer cast (source as distinct) with conv
+
+onlyif flatql
+statement error
+create type a2 as integer cast (source as distinct) with conv
+----
+function conv(integer) already exists
+
+onlyif flatql
+statement error
+create type a3 as numeric(5, 1) not final
+----
+a distinct type is FINAL
+
+onlyif flatql
+statement error
+create type a4 as (x integer) not final
+----
+a structured type is not supported
+
+onlyif flatql
+statement error
+create type a5 as integer final final
+----
+near "final": syntax error
+
+onlyif flatql
+statement error
+create type a6 under a1
+----
+a structured type is not supported
+
+onlyif flatql
+statement ok
+create table w (x a1, y integer)
+
+onlyif flatql
+statement ok
+insert into w values (1, 1), (2, 2), (2, 5)
+
+onlyif flatql
+query
+select x, row_number() over (partition by x order by y), lag(x) over (order by y), sum(y) over (order by x) from w
+----
+1,1,NULL,1
+2,1,1,8
+2,2,2,8
+
+onlyif flatql
+statement error
+select lag(x, 1, 0) over (order by y) from w
+----
+LAG types a1 and integer cannot be matched
+
+onlyif flatql
+query
+select lag(x, 1, conv(0)) over (order by y) from w
+----
+0
+1
+2
+
+onlyif flatql
+statement error
+select sum(x) over (order by y) from w
+----
+function sum(a1) does not exist
+
+onlyif flatql
+query
+select a.x from w a join w b using (x)
+----
+1
+2
+2
+2
+2
+
+onlyif flatql
+statement ok
+create table w2 (x integer)
+
+onlyif flatql
+statement error
+select * from w join w2 using (x)
+----
+operator does not exist: a1 = integer
+
+onlyif flatql
+statement error
+select * from w natural join w2
+----
+operator does not exist: a1 = integer
+
+onlyif flatql
+statement ok
+create table w3 as select x, y from w
+
+onlyif flatql
+statement error
+select x + 1 from w3
+----
+operator does not exist: a1 + integer
+
+onlyif flatql
+statement ok
+create table w4 (x a1 references w3 (x))
+
+onlyif flatql
+statement ok
+create table w5 (x a1 primary key)
+
+onlyif flatql
+statement ok
+create table w6 (x integer references w5 (x))
+
+onlyif flatql
+statement ok
+create table w7 (x a1 references w5)
+
+onlyif flatql
+statement ok
+alter table w add column z a1 default 4
+
+onlyif flatql
+statement error
+select z + 1 from w
+----
+operator does not exist: a1 + integer
+
+onlyif flatql
+statement ok
+alter table w alter column y type a1
+
+onlyif flatql
+statement error
+select y + 1 from w
+----
+operator does not exist: a1 + integer
+
+onlyif flatql
+statement ok
+create index wi on w (x)
+
+onlyif flatql
+query
+select y from w where x = conv(2)
+----
+2
+5
+
+onlyif flatql
+statement error
+select y from w where x = 2
+----
+operator does not exist: a1 = integer
+
+onlyif flatql
+statement ok
+merge into w using w2 on w.y = conv(w2.x) when not matched then insert (x) values (w2.x)
+
+onlyif flatql
+statement ok
+update w set x = w2.x from w2
+
+onlyif flatql
+statement ok
+explain query plan select * from w where x = conv(2)
+
+onlyif flatql
+query
+select case x when conv(1) then 1 else 0 end from w
+----
+1
+0
+0
+
+onlyif flatql
+statement error
+select case x when 1 then 1 else 0 end from w
+----
+operator does not exist: a1 = integer
+
+onlyif flatql
+query
+select * from w where x = any (select x from w)
+----
+1,1,4
+2,2,4
+2,5,4
+
+onlyif flatql
+statement error
+select * from w2 where x = any (select x from w)
+----
+operator does not exist: integer = a1
+
+onlyif flatql
+query
+select exists (select x from w)
+----
+1
+
+onlyif flatql
+statement error
+select iif(true, x, 0) from w
+----
+CASE types a1 and integer cannot be matched
+
+onlyif flatql
+statement error
+select nullif(x, 1) from w
+----
+NULLIF types a1 and integer cannot be matched
+
+onlyif flatql
+statement error
+select x collate nocase from w
+----
+collations are not supported by type a1
+
+onlyif flatql
+statement error
+select json_object('a' value x) from w
+----
+function json_object(character, a1) does not exist
+
+onlyif flatql
+query
+select typeof(x) from w
+----
+'integer'
+'integer'
+'integer'
+
+onlyif flatql
+statement ok
+drop table w7
+
+onlyif flatql
+statement ok
+drop table w6
+
+onlyif flatql
+statement ok
+drop table w5
+
+onlyif flatql
+statement ok
+drop table w4
+
+onlyif flatql
+statement ok
+drop table w3
+
+onlyif flatql
+statement ok
+drop table w2
+
+onlyif flatql
+statement ok
+drop table w
+
+onlyif flatql
+statement ok
+drop table p
+
+onlyif flatql
+statement ok
+drop type a1
+
+onlyif flatql
+statement ok
+drop type name_t
+
+onlyif flatql
+statement ok
+drop type day_t
+
+onlyif flatql
+statement ok
+drop function g
+
+onlyif flatql
+statement ok
+drop function usd
+
+onlyif flatql
+statement ok
+drop function ov (integer)
+
+onlyif flatql
+statement ok
+drop type eur cascade
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+
+onlyif flatql
+query
+select * from flatql.types
+----
+
+# Types of other databases: written with their name, or found along the SQL path
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create schema b create type len as integer create table t (x len) create type day_t as date
+
+onlyif flatql
+statement ok
+create view b.v as select cast(5 as len) as x, len(6) as y
+
+onlyif flatql
+query
+select * from b.v
+----
+5,6
+
+onlyif flatql
+statement ok
+insert into b.t values (1), (b.len(2))
+
+onlyif flatql
+statement error
+select x + 1 from b.t
+----
+operator does not exist: len + integer
+
+onlyif flatql
+query
+select x from b.t where x = b.len(2)
+----
+2
+
+onlyif flatql
+query
+select x from b.t where x = cast(2 as b.len)
+----
+2
+
+onlyif flatql
+query
+select integer(x) + 1 from b.t
+----
+2
+3
+
+onlyif flatql
+statement error
+select len(5)
+----
+no such function: len
+
+onlyif flatql
+statement ok
+create table m (x b.len, y usd)
+
+onlyif flatql
+statement ok
+insert into m values (3, 4)
+
+onlyif flatql
+statement error
+select x + 1 from m
+----
+operator does not exist: len + integer
+
+onlyif flatql
+query
+select m.x from m, b.t where m.x > b.t.x
+----
+3
+3
+
+onlyif flatql
+statement ok
+set path 'main, b'
+
+onlyif flatql
+query
+select len(5), cast(5 as len)
+----
+5,5
+
+onlyif flatql
+statement ok
+create view mv as select len(5) as p, cast(6 as len) as q
+
+onlyif flatql
+statement ok
+create function mf (n len) returns len return n
+
+onlyif flatql
+statement ok
+create table m2 (x len default (len(5)), check (x > len(0)))
+
+onlyif flatql
+statement ok
+insert into m2 default values
+
+onlyif flatql
+statement error
+insert into m2 values (0)
+----
+CHECK constraint failed: x > b.len(0)
+
+onlyif flatql
+query
+select sql from flatql.tables where name in ('m2', 'mv') order by name
+----
+NULL
+'CREATE VIEW mv AS select b.len(5) as p, cast(6 as b.len) as q'
+
+onlyif flatql
+query
+select params, sql from flatql.routines
+----
+'[{"name": "n", "type": "b.len"}]','CREATE FUNCTION mf (n b.len) returns b.len return n'
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'm2'
+----
+'b.len'
+
+onlyif flatql
+statement ok
+alter table m2 add column d day_t
+
+onlyif flatql
+statement ok
+alter table m2 alter column d type len using null
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'm2'
+----
+'b.len'
+'b.len'
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+query
+select * from mv
+----
+5,6
+
+onlyif flatql
+query
+select mf(b.len(3)), mf(p) from mv
+----
+3,5
+
+onlyif flatql
+query
+select * from m2
+----
+5,NULL
+
+onlyif flatql
+statement error
+drop type b.len
+----
+cannot drop type len because other objects depend on it
+
+onlyif flatql
+statement error
+drop schema b
+----
+cannot drop schema b because other objects depend on it
+
+onlyif flatql
+statement ok
+create procedure cp () begin atomic create table inp (y usd); insert into inp values (usd(1)); end
+
+onlyif flatql
+statement ok
+call cp()
+
+onlyif flatql
+statement error
+select y + 1 from inp
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select data_type, udt_schema, udt_name, numeric_precision from information_schema.columns where table_name in ('m', 'inp') order by table_name, column_name
+----
+'USER-DEFINED','main','usd',NULL
+'USER-DEFINED','b','len',NULL
+'USER-DEFINED','main','usd',NULL
+
+onlyif flatql
+query
+select * from information_schema.user_defined_types
+----
+'flatql','main','usd','DISTINCT','YES','YES','FULL','MAP','flatql','main','decimal',NULL,'numeric',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,10,10,2,NULL,NULL,NULL,'1',NULL,'decimal',10,2
+'flatql','b','len','DISTINCT','YES','YES','FULL','MAP','flatql','b','integer',NULL,'integer',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,32,2,0,NULL,NULL,NULL,'1',NULL,'integer',NULL,NULL
+'flatql','b','day_t','DISTINCT','YES','YES','FULL','MAP','flatql','b','date',NULL,'date',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,'1',NULL,'date',NULL,NULL
+
+onlyif flatql
+query
+select data_type, type_udt_name, udt_name from information_schema.routines where routine_name = 'mf'
+----
+'USER-DEFINED','len',NULL
+
+onlyif flatql
+query
+select data_type, udt_name from information_schema.parameters where specific_name = 'mf'
+----
+'USER-DEFINED','len'
+
+onlyif flatql
+query
+select object_name, object_type from information_schema.usage_privileges
+----
+'usd','USER-DEFINED TYPE'
+'len','USER-DEFINED TYPE'
+'day_t','USER-DEFINED TYPE'
+
+onlyif flatql
+statement ok
+alter table m2 drop column d
+
+onlyif flatql
+statement ok
+alter table m2 add column k integer
+
+onlyif flatql
+statement ok
+drop schema b cascade
+
+onlyif flatql
+statement error
+select x, y from m
+----
+no such column: x
+
+onlyif flatql
+query
+select name from flatql.tables where schema = 'main' order by name
+----
+'inp'
+'m'
+'m2'
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+'cp'
+
+onlyif flatql
+query
+select schema, name from flatql.types
+----
+'main','usd'
+
+onlyif flatql
+statement ok
+drop table m
+
+onlyif flatql
+statement ok
+drop table m2
+
+onlyif flatql
+statement ok
+create temp table tt (x usd)
+
+onlyif flatql
+statement ok
+insert into tt values (usd(3))
+
+onlyif flatql
+statement error
+select x + 1 from tt
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table inp
+
+onlyif flatql
+statement ok
+drop table tt
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop procedure cp
+
+onlyif flatql
+statement ok
+drop type usd
+
+onlyif flatql
+statement ok
+create type usd as integer
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+drop type usd
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement error
+select cast(1 as usd) + 1
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement ok
+drop type usd
+
+# What names a type, or calls its function, keeps it, or goes with it
+onlyif flatql
+statement ok
+create function fa (n integer) returns integer return n
+
+onlyif flatql
+statement ok
+create table t (x integer, y integer default (fa(1)))
+
+onlyif flatql
+statement ok
+set path 'main'
+
+onlyif flatql
+statement ok
+drop function fa cascade
+
+onlyif flatql
+statement ok
+insert into t (x) values (1)
+
+onlyif flatql
+query
+select * from t
+----
+1,NULL
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create view w as select usd(1) as a
+
+onlyif flatql
+statement ok
+create table u (x integer, y integer check (usd(y) > usd(0)), z usd)
+
+onlyif flatql
+statement ok
+create index ui on u (usd(y))
+
+onlyif flatql
+statement ok
+create trigger ut after insert on u begin select usd(1); end
+
+onlyif flatql
+statement ok
+create assertion ua check (not exists (select 1 from u where z = usd(3)))
+
+onlyif flatql
+statement error
+insert into u values (1, 2, 3)
+----
+assertion "ua" violated
+
+onlyif flatql
+statement ok
+insert into u values (1, 2, 4)
+
+onlyif flatql
+statement error
+insert into u values (1, -2, 4)
+----
+CHECK constraint failed: usd(y) > usd(0)
+
+onlyif flatql
+statement error
+drop type usd restrict
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type usd cascade
+
+onlyif flatql
+query
+select * from u
+----
+1,2
+
+onlyif flatql
+query
+select name, type from flatql.tables
+----
+'u','table'
+
+onlyif flatql
+query
+select count(*) from flatql.constraints
+----
+0
+
+onlyif flatql
+query
+select count(*) from flatql.assertions
+----
+0
+
+onlyif flatql
+statement ok
+drop table u
+
+# Keys, generated columns, queries of several kinds
+onlyif flatql
+statement ok
+create type usd as integer
+
+onlyif flatql
+statement ok
+create table p (x usd primary key)
+
+onlyif flatql
+statement ok
+create table c1 (y integer references p)
+
+onlyif flatql
+statement ok
+create table c2 (y usd references p)
+
+onlyif flatql
+statement ok
+insert into p values (1)
+
+onlyif flatql
+statement error
+insert into c1 values (1)
+----
+foreign key mismatch - "c1" referencing "p"
+
+onlyif flatql
+statement ok
+insert into c2 values (1)
+
+onlyif flatql
+statement error
+insert into c2 values (2)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+create type txt as clob
+
+onlyif flatql
+query
+select txt('a') = txt('a'), txt('b') > txt('a')
+----
+1,1
+
+onlyif flatql
+statement ok
+create table q (id integer, x txt generated always as (id || 'a'))
+
+onlyif flatql
+statement error
+create table tq (x usd, y integer generated always as (x + 1))
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement ok
+create table tq (x usd, y integer generated always as (integer(x) + 1))
+
+onlyif flatql
+statement ok
+insert into tq (x) values (3)
+
+onlyif flatql
+query
+select * from tq
+----
+3,4
+
+onlyif flatql
+statement error
+select x, sum(y) over (order by x range 1 preceding) from tq
+----
+a RANGE offset's ORDER BY must be a number or a time, not type usd
+
+onlyif flatql
+statement error
+select max(x) filter (where x) from tq
+----
+argument of FILTER must be type boolean, not type usd
+
+onlyif flatql
+statement error
+select x from tq limit usd(1)
+----
+argument of LIMIT must be a number, not type usd
+
+onlyif flatql
+query
+select x from tq where x = (select max(x) from tq)
+----
+3
+
+onlyif flatql
+query
+select t.x from (select x from tq) t where t.x = usd(3)
+----
+3
+
+onlyif flatql
+statement error
+with c as (select x from tq) select x + 1 from c
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+with recursive r (n) as (select x from tq union all select n from r where false) select n = usd(3) from r
+----
+1
+
+onlyif flatql
+query
+select x from tq where not (x = usd(4)) and (x is null or x <> usd(9))
+----
+3
+
+onlyif flatql
+statement error
+select group_concat(x) from tq
+----
+function group_concat(usd) does not exist
+
+onlyif flatql
+statement error
+select json_arrayagg(x) from tq
+----
+function json_arrayagg(usd) does not exist
+
+onlyif flatql
+statement error
+select cast(x as text) from tq
+----
+cannot cast type usd to text
+
+onlyif flatql
+query
+select cast(integer(x) as text) from tq
+----
+'3'
+
+onlyif flatql
+statement error
+select x from tq order by x + 1
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+select -x from tq
+----
+operator does not exist: - usd
+
+onlyif flatql
+query
+select x from tq group by x having count(*) = 1 and x > usd(0)
+----
+3
+
+onlyif flatql
+query
+select greatest(x, usd(8)) from tq
+----
+8
+
+onlyif flatql
+statement error
+insert into tq (x) values (usd(1)) returning x + 1
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+delete from tq where x = 1
+----
+operator does not exist: usd = integer
+
+onlyif flatql
+statement ok
+delete from tq where x = usd(1)
+
+onlyif flatql
+query
+select percentile_disc(0.5) within group (order by x) from tq
+----
+3.0
+
+onlyif flatql
+statement error
+select date '2026-01-01' = x from tq
+----
+operator does not exist: date = usd
+
+onlyif flatql
+query
+select usd(1), usd(null), cast(null as usd)
+----
+1,NULL,NULL

@@ -306,7 +306,7 @@ function M.drop(session, first, run)
 end
 
 ---DROP DATABASE and DROP SCHEMA: what other databases' objects call of its routines, and name
----of its domains.
+---of its domains and distinct types.
 ---Refused, or with cascade dropped.
 ---@param session table
 ---@param schema string
@@ -319,7 +319,7 @@ function M.drop_schema(session, schema, cascade, run)
   end
   local outer = session.dropping
   session.dropping = setmetatable({}, { __index = outer })
-  -- The first object of another database that calls one of its routines or names a domain.
+  -- The first object of another database that calls one of its routines or names a type.
   local function first()
     for _, row in ipairs(d.catalog.rows.routines) do
       if row[1] == sc then
@@ -330,11 +330,14 @@ function M.drop_schema(session, schema, cascade, run)
         end
       end
     end
-    for _, row in ipairs(d.catalog.rows.domains) do
-      local of = { d = d, sc = sc, row = row }
-      for _, x in ipairs(row[1] == sc and require("flatql.domain").uses(session, of) or {}) do
-        if x.schema ~= schema then
-          return x
+    for _, t in ipairs({ "domains", "types" }) do
+      local uses = require(t == "types" and "flatql.distinct" or "flatql.domain").uses
+      for _, row in ipairs(d.catalog.rows[t]) do
+        local of = { d = d, sc = sc, row = row }
+        for _, x in ipairs(row[1] == sc and uses(session, of) or {}) do
+          if x.schema ~= schema then
+            return x
+          end
         end
       end
     end

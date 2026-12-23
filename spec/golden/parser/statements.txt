@@ -174,6 +174,15 @@
 (comment domain d "c")
 (select
   (column (cast (col x) d)))
+-- CREATE TYPE usd AS decimal(10, 2) FINAL CAST (SOURCE AS DISTINCT) WITH to_usd CAST (DISTINCT AS SOURCE) WITH amount; CREATE TYPE db.len AS integer; DROP TYPE usd; DROP TYPE db.len CASCADE; CREATE TABLE t (a db.len); SELECT CAST(x AS db.len)
+(create-type usd source=decimal(10,2) final to-distinct=to_usd to-source=amount)
+(create-type db.len source=integer)
+(drop-type usd)
+(drop-type db.len cascade)
+(create-table t
+  (column a type=db.len))
+(select
+  (column (cast (col x) db.len)))
 -- CREATE ASSERTION a CHECK (EXISTS (SELECT 1 FROM t)); CREATE ASSERTION db.b CHECK (1 = 1) INITIALLY DEFERRED; CREATE ASSERTION c CHECK (1 = 1) INITIALLY IMMEDIATE DEFERRABLE; DROP ASSERTION db.b CASCADE; DROP ASSERTION c RESTRICT
 (create-assertion a (exists (select (column 1) (from t))) [EXISTS (SELECT 1 FROM t)])
 (create-assertion db.b (= 1 1) [1 = 1] deferred)

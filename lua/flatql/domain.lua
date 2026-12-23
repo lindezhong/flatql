@@ -42,6 +42,8 @@ do
   BUILTIN[w] = true
 end
 
+M.BUILTIN = BUILTIN
+
 -- A domain of a database: TEMP's, then the current database's, without one named.
 local function schemas(session, schema)
   if schema then
@@ -188,6 +190,8 @@ end
 -- column, JSON_TABLE's column; JSON's RETURNING; a function's RETURNS.
 local NAMES = { tytok = "type", returning_tok = "returning", returns_tok = "returns" }
 
+M.NAMES = NAMES
+
 -- The places in a text that name the type (lname, of the database sc): { pos, stop, quoted }
 -- in the text, the last first, each with its token (tok), and whether it has the database's
 -- name (at, as written); second, the text parsed.
@@ -260,16 +264,22 @@ end
 -- Whether a name is taken from a new domain (or a renamed one) of a database: flatql's
 -- types, an extension's, a domain's, a table's or a view's (their row types), and a type
 -- a column or a domain of the database already declares (it would become the domain's).
-local function taken(session, schema, d, sc, name)
+-- distinct: a distinct type's name (distinct.lua), which a table may have too.
+local function taken(session, schema, d, sc, name, distinct)
   local ln = lower(name)
   if BUILTIN[ln] or row_in(d, sc, ln) then
     return true
+  end
+  for _, row in ipairs(d.catalog.rows.types) do
+    if row[1] == sc and lower(tostring(row[2])) == ln then
+      return true
+    end
   end
   local types = d.catalog.types
   if types and types.resolve(name) then
     return true
   end
-  if pcall(session.dbs.find, session.dbs, schema, name) then
+  if not distinct and pcall(session.dbs.find, session.dbs, schema, name) then
     return true
   end
   for _, c in ipairs(d.catalog.rows.columns) do
@@ -284,6 +294,8 @@ local function taken(session, schema, d, sc, name)
   end
   return false
 end
+
+M.taken = taken
 
 -- The definition VALUE is a column of, in a domain's CHECKs.
 local function value_def(sc, base, collation, types)
@@ -381,15 +393,18 @@ function M.check(session, dom, v)
 end
 
 ---What names a domain, in any database: texts, then the columns and domains of it, which a
----CHECK of theirs may name too. Each { unit, row, schema, label, drop }, for callers.drop.
+---CHECK of theirs may name too. Each { unit, row, schema, label, drop }, for callers.drop. A
+---distinct type's also what calls its function (distinct.lua): calls(node, home).
 ---@param session table
 ---@param x table { d, sc, row }
+---@param calls (fun(node: table, home: string?): boolean)?
+---@param word string? the function's name
 ---@return table[]
-function M.uses(session, x)
+function M.uses(session, x, calls, word)
   local callers, dbs = require("flatql.callers"), session.dbs
   local d, out, seen = x.d, {}, {}
   local dom = d.catalog:domain(x.sc, tostring(x.row[D.name]))
-  callers.each_object(session, tostring(x.row[D.name]), function(o, tree)
+  local function look(o, tree)
     local home, found = o.schema ~= "temp" and o.schema or nil, false
     callers.each_node(tree, function(node)
       for at, name in pairs(NAMES) do
@@ -397,11 +412,17 @@ function M.uses(session, x)
           found = M.of_cast(session, node[name], node.home or home) == dom
         end
       end
+      found = found or calls ~= nil and calls(node, home)
     end)
-    if found and not seen[o.row] then
-      seen[o.row], out[#out + 1] = true, o
+    seen[o.row] = seen[o.row] or {} -- (a row may have two texts)
+    if found and not seen[o.row][o.label] then
+      seen[o.row][o.label], out[#out + 1] = true, o
     end
-  end)
+  end
+  callers.each_object(session, tostring(x.row[D.name]), look)
+  if word and word ~= lower(tostring(x.row[D.name])) then
+    callers.each_object(session, word, look)
+  end
   local function add(row, label, drop)
     local schema = dbs:name_of(d, row[1])
     out[#out + 1] = { unit = d, row = row, schema = schema, label = label, drop = drop }
@@ -419,7 +440,8 @@ end
 
 ---The domain CAST(x AS name) converts to, or nil: of the database of a DEFAULT being
 ---computed (planner.default_value), or the object's with the CAST (home), then TEMP's; in a
----statement's own CAST TEMP's, then the current database's.
+---statement's own CAST TEMP's, then the current database's. A distinct type (distinct.lua)
+---is found along the SQL path (sqlpath.lua), or in the database it names.
 ---@param session table
 ---@param typename any
 ---@param home string? the session's name of a database
@@ -440,9 +462,16 @@ function M.of_cast(session, typename, home)
     local ok, d, sc = pcall(dbs.unit_of, dbs, sch)
     return ok and d.catalog and d.catalog:domain(sc, name) or nil
   end
+  local path = home and require("flatql.sqlpath").of(dbs, home) or session.path
   for _, sch in ipairs(home and { home, "temp" } or { "temp", dbs.current }) do
     local dom = of(sch, typename)
-    if dom then
+    if dom and not (dom.distinct and path) then
+      return dom
+    end
+  end
+  for _, sch in ipairs(path or {}) do
+    local dom = of(sch, typename)
+    if dom and dom.distinct then
       return dom
     end
   end
@@ -450,8 +479,8 @@ function M.of_cast(session, typename, home)
   return at and of(dbs:database(at) or at, name) or nil
 end
 
----A type's name with a database's names a domain there, or it is an error: other types have
----none.
+---A type's name with a database's names a domain or a distinct type there, or it is an
+---error: other types have none.
 ---@param session table
 ---@param typename string?
 ---@param schema string? the database of the column declared with it: only its unit's
@@ -573,6 +602,9 @@ function M.create(session, s)
     E.raise("ERROR", 'type "%s" does not exist', s.type) -- PostgreSQL's serial is no type
   end
   local base = d.catalog:domain(sc, s.type)
+  if base and base.distinct then
+    E.raise("ERROR", '"%s" is not a valid base type for a domain', s.type)
+  end
   local coll = s.collate
   if coll then
     session.realm:collation(coll) -- no such collation sequence

@@ -190,6 +190,16 @@ M.SYSTEM = {
     { "sql", "TEXT" },
     { "validated", "BOOLEAN" },
   },
+  -- Distinct types (the standard's S011, CREATE TYPE; distinct.lua): the type whose values
+  -- they have, as written; the names of the functions that convert to and from it, NULL when
+  -- not given: the type's own name, and its source type's (9075-2 9.9).
+  types = {
+    { "schema", "TEXT" },
+    { "name", "TEXT" },
+    { "source", "TEXT" },
+    { "to_distinct", "TEXT" },
+    { "to_source", "TEXT" },
+  },
   -- Assertions (the standard's F521; assertion.lua): a condition of the whole database, its
   -- text. deferred: NULL NOT DEFERRABLE, false DEFERRABLE, true INITIALLY DEFERRED.
   assertions = {
@@ -265,6 +275,7 @@ M.SYSTEM_NAMES = {
   "domain_constraints",
   "routines",
   "assertions",
+  "types",
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
@@ -395,12 +406,14 @@ local function matches(row, schema, lname)
 end
 
 local function domain_in(self, schema, lname)
-  for _, row in ipairs(self.rows.domains) do
-    if row[1] == schema and lower(tostring(row[2])) == lname then
-      return row
+  for _, t in ipairs({ "domains", "types" }) do
+    for _, row in ipairs(self.rows[t]) do
+      if row[1] == schema and lower(tostring(row[2])) == lname then
+        return row, t == "types"
+      end
     end
   end
-  return nil
+  return nil, false
 end
 
 ---A type's name with its database's, "db.name", in two; nil without one.
@@ -408,43 +421,72 @@ end
 ---@return string? schema
 ---@return string? name
 function M.type_parts(typename)
-  return typename:match("^([^.(]+)%.([^.]+)$")
+  return typename:match("^([^.(]+)%.(.+)$")
 end
 
----The row of flatql.domains a declared type names for an object of schema (domain.lua): a
----domain of its database, of TEMP's then main's for TEMP's, or of the database it names; nil
----for another type.
+---The row of flatql.domains or flatql.types (second: true) a declared type names for an
+---object of schema (domain.lua, distinct.lua): of its database, of TEMP's then main's for
+---TEMP's, or of the database it names; nil for another type.
 ---@param schema string
 ---@param typename any
 ---@return table?
+---@return boolean? distinct
 function Catalog:domain_row(schema, typename)
-  if type(typename) ~= "string" or #self.rows.domains == 0 then
+  if type(typename) ~= "string" or #self.rows.domains + #self.rows.types == 0 then
     return nil
   end
   local lname = lower(typename)
+  local row, distinct = domain_in(self, schema, lname)
+  if not row and schema == "temp" then
+    row, distinct = domain_in(self, "main", lname)
+  end
   local at, name = M.type_parts(lname)
-  return domain_in(self, schema, lname)
-    or (schema == "temp" and domain_in(self, "main", lname))
-    or (at and domain_in(self, at, name))
-    or nil
+  if not row and at then
+    row, distinct = domain_in(self, at, name)
+  end
+  return row, distinct
 end
+
+local serials = 0
 
 ---What a domain a declared type names is (domain.lua): { schema, name, base (the type
 ---that is no domain), collation?, default? (its DEFAULT's text), notnull (one of its chain
 ---is NOT NULL), checks ({ name, sql, schema } of the chain: a base domain's first, each domain's
 ---by name: typcache.c load_domaintype_info) }; nil for another type. Kept with the
----definitions, made again when the catalog changes.
+---definitions, made again when the catalog changes. A distinct type (distinct.lua) is one
+---too, of no constraints: { distinct = true, key (of it alone), to_distinct, to_source }.
 ---@param schema string
 ---@param typename any
 ---@return table?
 function Catalog:domain(schema, typename)
-  local row = self:domain_row(schema, typename)
+  local row, distinct = self:domain_row(schema, typename)
   if not row then
     return nil
   end
   local key = row[1] .. "\1" .. lower(tostring(row[2]))
   local info = self.defs[key]
   if info then
+    return info
+  end
+  if distinct then
+    if not self.serial then
+      serials = serials + 1
+      self.serial = serials
+    end
+    info = {
+      schema = row[1],
+      name = row[2],
+      base = tostring(row[3]),
+      notnull = false,
+      checks = {},
+      distinct = true,
+      key = ("=%d.%s"):format(self.serial, key),
+      to_distinct = lower(tostring(row[4] ~= NULL and row[4] or row[2])),
+      to_source = lower(
+        row[5] ~= NULL and tostring(row[5]) or require("flatql.distinct").source_name(row[3])
+      ),
+    }
+    self.defs[key] = info
     return info
   end
   info = {
@@ -1414,7 +1456,7 @@ end
 function Catalog:remove_database(name)
   local undo = self:snapshot()
   local lname = lower(name)
-  local names = { "domains", "domain_constraints", "routines", "assertions" }
+  local names = { "domains", "domain_constraints", "routines", "assertions", "types" }
   for _, t in ipairs(TABLE_ROWS) do
     names[#names + 1] = t
   end

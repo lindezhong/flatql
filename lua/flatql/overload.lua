@@ -89,20 +89,47 @@ local BY_AFFINITY = {
   interval = "INTERVAL",
 }
 
+-- The distinct types met (Catalog:domain's), by their designators.
+local DISTINCT = {}
+
+---The distinct type of a designator, or nil.
+---@param t string?
+---@return table?
+function M.distinct(t)
+  return t and DISTINCT[t]
+end
+
+local function key_of(dom)
+  DISTINCT[dom.key] = dom
+  return dom.key
+end
+
+M.key = key_of
+
+---What messages call a type, by its designator.
+---@param t string?
+---@return string
+function M.name(t)
+  return t and (DISTINCT[t] and DISTINCT[t].name or SHOWN[t] or lower(t)) or "unknown"
+end
+
 ---The designator of a type (its length and precision do not count), a domain's its base
----type's; nil for a name that is no type's of flatql.
+---type's, a distinct type's its own; nil for a name that is no type's of flatql.
 ---@param session table
 ---@param name string? as declared
 ---@param d table? the unit a domain is looked for in first
 ---@param sc string?
+---@param home string? the session's name of the database whose object names it
 ---@return string?
-local function designator(session, name, d, sc)
+local function designator(session, name, d, sc, home)
   if type(name) ~= "string" or name == "" then
     return nil
   end
   local dom = d and d.catalog and d.catalog:domain(sc, name)
-    or require("flatql.domain").of_cast(session, name)
-  if dom then
+    or require("flatql.domain").of_cast(session, name, home)
+  if dom and dom.distinct then
+    return key_of(dom)
+  elseif dom then
     return designator(session, dom.base, d, sc)
   end
   if require("flatql.xtype").resolve(session.realm, name) then
@@ -128,6 +155,8 @@ local function designator(session, name, d, sc)
   u = SAME[u] or u
   return (LISTS[u] or KNOWN[u]) and u or nil
 end
+
+M.designator = designator
 
 ---A routine's parameters' type designators.
 ---@param session table
@@ -162,8 +191,7 @@ function M.shown(types, n, names)
   local out = {}
   for k = 1, n do
     local t = types[k]
-    out[k] = (names and names[k] and names[k] .. " => " or "")
-      .. (t and (SHOWN[t] or lower(t)) or "unknown")
+    out[k] = (names and names[k] and names[k] .. " => " or "") .. M.name(t)
   end
   return "(" .. table.concat(out, ", ") .. ")"
 end
@@ -187,10 +215,31 @@ function M.noted(node)
   return CHOSEN[node]
 end
 
----@param node table a subquery
+---@param node table a subquery, or the SELECT of an IN or a quantified comparison
 ---@param cols table[] its plan's
 function M.note_columns(node, cols)
   COLUMNS[node] = cols
+end
+
+---@param node table
+---@return table[]? cols
+function M.columns(node)
+  return COLUMNS[node]
+end
+
+-- What the calls of a distinct type's functions give (distinct.lua), by their nodes.
+local CASTS = setmetatable({}, { __mode = "k" })
+
+---@param node table a call planned before
+---@return string? t
+function M.noted_cast(node)
+  return CASTS[node]
+end
+
+---@param node table a call
+---@param t string? the designator of its type
+function M.note_cast(node, t)
+  CASTS[node] = t
 end
 
 -- The types functions give; "=" the type of their arguments, "c" the first one's, of varying
@@ -225,7 +274,8 @@ for t, names in pairs({
   end
 end
 -- How many arguments count for "=" (the rest are places, digits, fields).
-local FIRST = { round = 1, trunc = 1, likelihood = 1, nth_value = 1, nullif = 1 }
+local FIRST =
+  { round = 1, trunc = 1, likelihood = 1, nth_value = 1, nullif = 1, percentile_disc = 1 }
 
 local COMPARES = {
   ["="] = true,
@@ -291,7 +341,7 @@ local type_of -- below
 
 -- The type of a column of a query: a SELECT's expression, a compound's SELECTs' columns.
 local function of_column(session, m)
-  local t = designator(session, m.type)
+  local t = m.distinct and key_of(m.distinct) or designator(session, m.type)
   if t then
     return t
   elseif m.of then
@@ -311,6 +361,8 @@ local function of_column(session, m)
   end
   return m.ast and type_of(m.ast, m.cx) or BY_AFFINITY[m.aff]
 end
+
+M.of_column = of_column
 
 local function of_binary(e, cx)
   local op = e.op
@@ -349,7 +401,9 @@ end
 
 local function of_call(e, cx)
   local r = CHOSEN[e]
-  if r then
+  if CASTS[e] then
+    return CASTS[e]
+  elseif r then
     return designator(cx.session, r.row[5], r.d, r.sc)
   end
   local name, args = lower(e.name), e.args or {}
@@ -403,7 +457,7 @@ function type_of(e, cx)
   if k == "literal" then
     return of_value(e.value)
   elseif k == "cast" then
-    return designator(session, e.type)
+    return designator(session, e.type, nil, nil, e.home or cx.home)
   elseif k == "column" or k == "colref" or k == "routine_param" then
     local renaming = session.renaming
     session.renaming = nil -- (its tokens are noted once)
@@ -412,7 +466,8 @@ function type_of(e, cx)
     if not ok then
       return nil
     end
-    return designator(session, x.type)
+    return x.distinct and key_of(x.distinct)
+      or designator(session, x.type)
       or x.meta and of_column(session, x.meta)
       or x.const and of_value(x.value)
       or BY_AFFINITY[x.aff]

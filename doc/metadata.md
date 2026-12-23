@@ -44,6 +44,7 @@ the same commit as the data files.
 | `domain_constraints` | PostgreSQL's `pg_constraint` | `schema`, `domain`, `name`, `type` (`n`: NOT NULL, at most one; `c`: CHECK), `sql` (a CHECK's expression's text), `validated` (false: added `NOT VALID`, the rows there not checked): a domain's constraints, in the order made |
 | `assertions` | the standard's | `schema`, `name`, `sql` (the condition's text), `deferred` (NULL: `NOT DEFERRABLE`; false: `DEFERRABLE`; true: `INITIALLY DEFERRED`): [assertions](sql.md#assertions) |
 | `routines` | PostgreSQL's `pg_proc` | `schema`, `name`, `kind` (`function` or `procedure`), `params` (a JSON array of `{"name", "mode", "type", "default"}`, `name` and `default` there when given, `mode` `out` or `inout`, absent for `IN`), `returns` (the result's type), `deterministic`, `null_call` (false: `RETURNS NULL ON NULL INPUT`), `data_access` (`CONTAINS SQL`, `READS SQL DATA`, `MODIFIES SQL DATA`, `NO SQL`), `sql` (its `CREATE FUNCTION` or `CREATE PROCEDURE`, which is what it is; the others say what it says), `created` and `altered` (UTC; when it was made, and last replaced or rewritten by a `RENAME`), `specific` (its [specific name](sql.md#overloading)): [functions and procedures](sql.md#functions) |
+| `types` | PostgreSQL's `pg_type` | `schema`, `name`, `source` (the source type as written), `to_distinct` and `to_source` (the functions `CREATE TYPE` names; NULL: of the type's and the source type's names): [distinct types](sql.md#distinct-types) |
 | `comments` | PostgreSQL's `pg_description` | `schema`, `tbl_name`, `objtype` (`table`, `view`, `materialized view`, `foreign table`, `sequence`, `domain`, `column`, `index`, `trigger`, `server`, `foreign data wrapper`), `objname` (the column's, index's, trigger's, server's or wrapper's name; NULL for a table's, a sequence's or a domain's own, `tbl_name` its name), `description`: the comments of [`COMMENT ON`](sql.md#comment-on); a server's and a wrapper's have no `schema` or `tbl_name` |
 
 A sequence's value is not in `sequences`: it changes outside transactions, so it has a
@@ -114,7 +115,8 @@ view's `WITH CHECK OPTION` came in 0.13.0, in its `sql`: 0.12.0 refuses a databa
 one (`the view v is not CREATE VIEW ... AS SELECT ...`); dropped again, it no longer keeps
 0.12.0 out. `routines` came in 0.13.0 as `comments` did: 0.12.0 opens such a database
 without its functions and procedures, leaving the file as it is (a view calling one fails there: `no
-such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them.
+such function: f`). `assertions` came in 0.13.0 the same way: 0.12.0 does not check them. So
+did `types`: 0.12.0 takes a column of a distinct type for one of a type it does not know.
 
 ### `flatql.settings`
 
@@ -332,7 +334,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `routines`, `parameters` | [functions and procedures](sql.md#functions): `routine_definition` is the body, as written; `specific_name` is the `SPECIFIC` name, else the routine's, with a number when [another routine](sql.md#overloading) has it |
 | `sequences` | [sequences](sql.md#sequences), an identity column's not among them |
 | `triggers`, `triggered_update_columns` | a [trigger](sql.md#triggers)'s event, table, `action_condition` (`WHEN`), `action_statement` (its body), `action_orientation` (`ROW`, `STATEMENT`), `action_timing`, `action_reference_old_row`, `_new_row`, `_old_table` and `_new_table` (`REFERENCING`'s names) and `action_order`, its place among those of the same table, event and time, as they fire (SQLite's form first, the latest made first; then the standard's, the first made first); the columns of `UPDATE OF` |
-| `user_defined_types` | empty: flatql has none |
+| `user_defined_types` | [distinct types](sql.md#distinct-types): `user_defined_type_category` is `DISTINCT`, `data_type` and the columns after it the source type, `ordering_routine_name` the function back to it; a column, a parameter or a result of one has the `data_type` `USER-DEFINED`, and its name in the `udt_` columns |
 | `view_table_usage`, `view_column_usage`, `view_routine_usage` | the tables and views a view's query names, their columns it uses, the functions it calls; not what the views it reads use |
 | `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body, its names looked up in its own database |
 | `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s and assertions call |

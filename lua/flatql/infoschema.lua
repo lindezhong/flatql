@@ -489,7 +489,16 @@ local function writes_of(cx, rel)
   return rel.writes
 end
 
--- A column's domain, or nil, and its database's name here.
+-- A distinct type's columns: prefix type_ of a ROUTINES row, whose udt_* are a method's.
+local function put_distinct(r, schema, dom, prefix)
+  prefix = prefix or ""
+  r.data_type, r.declared_data_type = "USER-DEFINED", "USER-DEFINED"
+  r[prefix .. "udt_catalog"] = OWNER
+  r[prefix .. "udt_schema"] = schema
+  r[prefix .. "udt_name"] = dom.name
+end
+
+-- A column's domain or distinct type, or nil, and its database's name here.
 local function domain_of(rel, declared)
   local dom = rel.unit and rel.unit.catalog:domain(rel.inner, declared)
   if not dom then
@@ -622,9 +631,13 @@ function ROWS.columns(cx, emit)
         is_updatable = yes(w.columns == true or w.columns[lower(c.name)]),
       }
       -- A view's column that is no column of a table has no declared type: its affinity's.
+      ---@type string|false|nil
       local declared = c.type or rel.def.view and c.affinity ~= "ANY" and c.affinity
       local dom, dschema = domain_of(rel, declared)
-      if dom then
+      if dom and dom.distinct then
+        put_distinct(r, dschema, dom)
+        declared = nil
+      elseif dom then
         declared = dom.base
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
@@ -892,7 +905,7 @@ function ROWS.column_domain_usage(cx, emit)
   for _, rel in ipairs(relations(cx)) do
     for _, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
       local dom, dschema = domain_of(rel, c.type)
-      if dom then
+      if dom and not dom.distinct then
         emit({
           domain_catalog = OWNER,
           domain_schema = dschema,
@@ -928,10 +941,16 @@ local function routine_of(schema, row)
     s
 end
 
--- A type of a routine: a domain's is its base type's (as PostgreSQL has them).
-local function put_routine_type(r, s, declared)
-  local dom = s.unit.catalog:domain(s.inner, declared)
-  put_type(r, dom and dom.base or declared)
+-- A type of a routine: a domain's is its base type's (as PostgreSQL has them). schema: the
+-- session's name of its database.
+local function put_routine_type(cx, r, s, schema, declared, prefix)
+  local dom = require("flatql.domain").of_cast(cx.session, declared, schema)
+  if dom and dom.distinct then
+    put_distinct(r, require("flatql.distinct").home(cx.session, dom), dom, prefix)
+  else
+    dom = s.unit.catalog:domain(s.inner, declared)
+    put_type(r, dom and dom.base or declared)
+  end
 end
 
 -- A time the system tables record (catalog.now); nil when they have none.
@@ -947,7 +966,7 @@ function ROWS.routines(cx, emit)
       r.data_type = "MULTISET" -- of rows (9075-2 11.60 SR 4)
       r.dtd_identifier = "0"
     elseif row[5] ~= NULL then
-      put_routine_type(r, s, row[5])
+      put_routine_type(cx, r, s, schema, row[5], "type_")
       r.dtd_identifier = "0"
     end
     r.routine_body, r.routine_definition = "SQL", ast.body_sql
@@ -972,7 +991,7 @@ function ROWS.parameters(cx, emit)
       r.is_result, r.as_locator = "NO", "NO"
       r.parameter_name, r.parameter_default = p.name, p.default_sql
       r.dtd_identifier = ("%d"):format(i)
-      put_routine_type(r, s, p.type)
+      put_routine_type(cx, r, s, schema, p.type)
       emit(r)
     end
   end)
@@ -1074,8 +1093,29 @@ function ROWS.triggered_update_columns(cx, emit)
   end)
 end
 
--- flatql has no types of the user's but domains, which are not among these.
-function ROWS.user_defined_types() end
+-- Distinct types: ordered by the function that gives the source type's value (9075-2 11.51
+-- GR 1). flatql has no structured types.
+function ROWS.user_defined_types(cx, emit)
+  each_row(cx, "types", function(schema, row, s)
+    local dom = s.unit.catalog:domain(s.inner, row[2])
+    local r = {
+      user_defined_type_catalog = OWNER,
+      user_defined_type_schema = schema,
+      user_defined_type_name = row[2],
+      user_defined_type_category = "DISTINCT",
+      is_instantiable = "YES",
+      is_final = "YES",
+      ordering_form = "FULL",
+      ordering_category = "MAP",
+      ordering_routine_catalog = OWNER,
+      ordering_routine_schema = schema,
+      ordering_routine_name = dom.to_source,
+      source_dtd_identifier = "1",
+    }
+    put_type(r, dom.base)
+    emit(r)
+  end)
+end
 
 -- What a query or a routine's statements use ----------------------------------------------
 
@@ -1435,7 +1475,9 @@ function ROWS.column_privileges(cx, emit)
 end
 
 function ROWS.usage_privileges(cx, emit)
-  for _, kind in ipairs({ { "domains", "DOMAIN" }, { "sequences", "SEQUENCE" } }) do
+  local kinds =
+    { { "domains", "DOMAIN" }, { "sequences", "SEQUENCE" }, { "types", "USER-DEFINED TYPE" } }
+  for _, kind in ipairs(kinds) do
     each_row(cx, kind[1], function(schema, row)
       if kind[1] == "sequences" and row[require("flatql.sequence").C.identity] == true then
         return -- an identity column's, as in SEQUENCES

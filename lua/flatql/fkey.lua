@@ -105,6 +105,10 @@ local function parent_key(cdef, pdef, fk)
         pcids[m] = dix.cols[m]
       end
     end
+    for m = 1, fits and n or 0 do
+      local a = cdef.columns[cdef.by_name[lower(fk.names[m])]]
+      fits = fits and (not a or require("flatql.distinct").comparable(a, pdef.columns[pcids[m]]))
+    end
     if fits then
       return pcids, i
     end
