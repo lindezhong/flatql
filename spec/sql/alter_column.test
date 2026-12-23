@@ -375,3 +375,98 @@ select index_name, coll from flatql.index_columns where tbl_name = 'cv' order by
 ----
 'cvi','BINARY'
 'flatql_autoindex_cv_1','BINARY'
+
+# Without COLLATE the column is of its new type's collation (9075-2 11.19 GR 1, 6.1 SR 3 b;
+# parse_type.c GetColumnDefCollation)
+onlyif flatql
+statement ok
+create domain ctd as text collate rtrim
+
+onlyif flatql
+statement ok
+create table ct (a varchar(5) collate nocase unique, b text collate nocase, c text collate nocase, d ctd, e text collate nocase, f ctd collate nocase)
+
+onlyif flatql
+statement ok
+create index ctb on ct (b)
+
+onlyif flatql
+statement ok
+create index ctc on ct (c collate rtrim)
+
+onlyif flatql
+statement ok
+insert into ct (a, e) values ('a', 'x')
+
+onlyif flatql
+statement ok
+alter table ct alter a type varchar(9)
+
+onlyif flatql
+statement ok
+alter table ct alter b type text
+
+onlyif flatql
+statement ok
+alter table ct alter c set data type text using c || 'x'
+
+onlyif flatql
+statement ok
+alter table ct alter d type text
+
+onlyif flatql
+statement ok
+alter table ct alter e type varchar(9) collate nocase
+
+onlyif flatql
+statement ok
+alter table ct alter f type ctd
+
+onlyif flatql
+query
+select column_name, collation_name from information_schema.columns where table_name = 'ct'
+----
+'a',NULL
+'b',NULL
+'c',NULL
+'d',NULL
+'e','nocase'
+'f','rtrim'
+
+onlyif flatql
+query
+select index_name, coll from flatql.index_columns where tbl_name = 'ct' order by 1
+----
+'ctb','BINARY'
+'ctc','rtrim'
+'flatql_autoindex_ct_1','BINARY'
+
+onlyif flatql
+statement ok
+insert into ct (a) values ('A')
+
+onlyif flatql
+query
+select a from ct where a = 'A'
+----
+'A'
+
+onlyif flatql
+statement ok
+create table cx (a text collate nocase unique)
+
+onlyif flatql
+statement ok
+insert into cx values ('a'), ('a ')
+
+onlyif flatql
+statement error
+alter table cx alter a type ctd
+----
+UNIQUE constraint failed: cx.a
+
+onlyif flatql
+statement error
+insert into cx values ('A')
+----
+UNIQUE constraint failed: cx.a

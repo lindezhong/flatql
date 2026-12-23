@@ -981,14 +981,17 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   as it was (`ALTER TABLE t ALTER n TYPE REAL USING n / 100.0`; no subquery). The rows
   are then checked (`NOT NULL`, `CHECK`, `UNIQUE`) and the indexes made again, of the
   column's new collation but for one with another `COLLATE`; a generated column is
-  computed again. The column's `DEFAULT` must convert too (`default for column "c"
-  cannot be cast automatically to type integer`). Refused as PostgreSQL refuses: a
-  column a view names (`cannot alter type of a column used by a view or rule`; `*`
-  counts), that a trigger's `UPDATE OF` or `WHEN` names (`cannot alter type of a column
-  used in a trigger definition`), that another generated column reads (`cannot alter
-  type of a column used by a generated column`); `USING` on a generated column or a
-  foreign table's. An `AUTOINCREMENT` column stays `INTEGER`. An identity column's
-  sequence takes the new type, which must be an integer one.
+  computed again. Without `COLLATE` the column takes the new type's collation (a
+  domain's own, else the default), as in the standard: write the old one again to keep
+  it (`ALTER TABLE t ALTER c TYPE varchar(9) COLLATE nocase`). The column's `DEFAULT`
+  must convert too (`default for column "c" cannot be cast automatically to type
+  integer`). Refused as PostgreSQL refuses: a column a view names (`cannot alter type of
+  a column used by a view or rule`; `*` counts), that a trigger's `UPDATE OF` or `WHEN`
+  names (`cannot alter type of a column used in a trigger definition`), that another
+  generated column reads (`cannot alter type of a column used by a generated column`);
+  `USING` on a generated column or a foreign table's. An `AUTOINCREMENT` column stays
+  `INTEGER`. An identity column's sequence takes the new type, which must be an integer
+  one.
 - `ALTER [COLUMN] c DROP EXPRESSION [IF EXISTS]` (the standard's, PostgreSQL's): a
   `STORED` generated column becomes an ordinary one, keeping its values. A `VIRTUAL` one
   is refused (`ALTER TABLE / DROP EXPRESSION is not supported for virtual generated

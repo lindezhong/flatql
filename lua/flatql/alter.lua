@@ -2116,12 +2116,10 @@ local function set_type(session, s)
   update_column(session, d, sc, def, cid, function(r)
     local had = r[9] ~= NULL and r[9] or nil
     was = d.catalog:default_collation(sc, col.type, had)
-    now = d.catalog:default_collation(sc, s.type, s.collate or had)
+    now = d.catalog:default_collation(sc, s.type, s.collate)
     r[5] = s.type
     r[12] = d.catalog:type_owner(s.type) or NULL
-    if s.collate then
-      r[9] = s.collate
-    end
+    r[9] = s.collate or NULL -- none written: the new type's (GetColumnDefCollation)
     return r
   end)
   follow_collation(session, d, sc, def, cid, was, now)
