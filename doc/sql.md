@@ -2679,6 +2679,9 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 - **`LIKE`** is case-sensitive, as in the standard: `'ABC' LIKE 'abc'` is 0, whatever the
   collation. For SQLite's, which ignores the case of ASCII letters, write `lower(x) LIKE
   'abc%'`; views, triggers and `CHECK`s made before mean the new `LIKE` too.
+- **Two blobs** give a blob with `||`, and `trim()` of a blob is a blob without the zero bytes
+  at its ends; `LIKE` of two blobs compares bytes, `_` being one. All are the standard's; in
+  SQLite they are of texts, and give a `TEXT`. A blob and a text are still a text together.
 - **JSON** is a type (as in PostgreSQL; `JSONB` is the same): a value keeps its text as
   written, `typeof()` is `'json'`, and comparisons, `GROUP BY`, `DISTINCT`, `UNIQUE` and
   `ORDER BY` see its structure as PostgreSQL's jsonb does: `'{"a": 1, "b": 2}'` equals

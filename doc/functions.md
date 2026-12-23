@@ -24,7 +24,7 @@ arithmetic and aggregates).
 | `length(X)` | characters of text, bytes of a blob, the length of a number's text |
 | `likely(X)`, `unlikely(X)`, `likelihood(X, P)` | X (hints to SQLite's planner; P a number from 0.0 to 1.0) |
 | `lower(X)`, `upper(X)` | X in lower / upper case by Unicode's full mappings, of no language: `upper('straße')` is `STRASSE`, `lower('ΣΑΣ')` `σας` (SQLite maps ASCII letters only) |
-| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`, `btrim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends (`trim`, `btrim`) |
+| `ltrim(X [, Y])`, `rtrim(X [, Y])`, `trim(X [, Y])`, `btrim(X [, Y])`; `TRIM([LEADING \| TRAILING \| BOTH] [Y] FROM X)` | X without the characters of Y (spaces without Y) at the left, the right, both ends (`trim`, `btrim`); a blob without the bytes of Y (`x'00'` without Y), a blob |
 | `lpad(X, N [, F])`, `rpad(X, N [, F])` | X filled to N characters with F (a space without it) repeated at the left / right, or its first N characters; `''` for N ≤ 0 (PostgreSQL's) |
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
 | `greatest(X, ...)`, `least(X, ...)` | the largest / smallest argument that is not NULL; NULL when all are (the standard's and PostgreSQL's) |

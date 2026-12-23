@@ -500,9 +500,8 @@ select substring(b from 2), substring(b from 2 for 2) from t
 ----
 x'0a0b00',x'0a0b'
 
-# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types; no TRIM of binary strings
+# by hand: 9075-2, 6.28, 6.30; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select trim(both x'00' from b), trim(leading x'00' from b), trim(trailing x'00' from b), trim(b) from t
 ----
@@ -519,17 +518,15 @@ skipif postgresql
 statement ok
 insert into t values (x'0a')
 
-# by hand: 9075-2, 6.29; PostgreSQL has no LOB types; || of binary strings gives TEXT
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b || x'0b', b || x'', b || cast(null as blob) from t
 ----
 x'0a0b',x'0a',NULL
 
-# by hand: 9075-2, 6.29; PostgreSQL has no LOB types; || of binary strings gives TEXT
+# by hand: 9075-2, 6.29; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select x'ff' || x'00' || x'01'
 ----

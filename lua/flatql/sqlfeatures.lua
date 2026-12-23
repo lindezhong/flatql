@@ -648,13 +648,8 @@ local M = {
   { "T044", "Multiplier P", "yes" },
   { "T045", "BLOB data type", "yes" },
   { "T046", "CLOB data type", "yes" },
-  {
-    "T047",
-    "POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs",
-    "partial",
-    "no TRIM of binary strings",
-  },
-  { "T048", "Concatenation of BLOBs", "no", "binary || binary gives TEXT" },
+  { "T047", "POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs", "yes" },
+  { "T048", "Concatenation of BLOBs", "yes" },
   { "T049", "BLOB locator: non-holdable", "host", "locators" },
   {
     "T050",

@@ -1,0 +1,122 @@
+# Binary strings (T047, T048)
+onlyif flatql
+query
+select x'0a' || x'0b', typeof(x'0a' || x'0b'), x'' || x'', x'0a' || x'' || x'0b0c', x'0a' || null
+----
+x'0a0b','blob',x'',x'0a0b0c',NULL
+
+# with a text the result is one
+onlyif flatql
+query
+select typeof(x'61' || 'b'), x'61' || 'b', typeof('a' || x'62'), typeof(x'61' || 1)
+----
+'text','ab','text','text'
+
+onlyif flatql
+query
+select trim(x'000a0000'), trim(leading from x'000a00'), trim(trailing from x'000a00'), trim(both x'0a' from x'0a0b0a'), typeof(trim(x'0a'))
+----
+x'0a',x'0a00',x'000a',x'0b','blob'
+
+onlyif flatql
+query
+select ltrim(x'0a0b0c', x'0b0a'), rtrim(x'0a0b0c', x'0c0b'), btrim(x'000100'), trim(x'0a', x''), trim(x'0000'), trim(x'0a', null)
+----
+x'0c',x'0a',x'01',x'0a',x'',NULL
+
+onlyif flatql
+query
+select trim(x'2020', ' '), trim('  a  '), trim('xax', x'78')
+----
+x'','a','a'
+
+# octets: _ is one, the case counts, 00 is one as any
+onlyif flatql
+query
+select x'c3a9' like x'5f', x'c3a9' like x'5f5f', x'61' like x'41', x'61' like x'61', x'0a000b' like x'0a250b', x'0a000b' like x'0a5f0b', x'' like x'25', x'' like x''
+----
+0,1,0,1,1,1,1,1
+
+onlyif flatql
+query
+select x'0a0b0a0b0c' like x'250a0b0c', x'0a0b0a0b' like x'250a0b0c', x'0a0b' not like x'0a25', null like x'25', x'0a' like null
+----
+1,0,0,NULL,NULL
+
+onlyif flatql
+query
+select x'0a25' like x'0a5c25' escape x'5c', x'0a0b' like x'0a5c25' escape x'5c', x'0a5f' like x'0a5c5f' escape '\', x'5c' like x'5c5c' escape x'5c', x'0a' like x'0a5c' escape x'5c', x'25' like x'2525' escape x'25'
+----
+1,0,1,1,0,1
+
+onlyif flatql
+statement error
+select x'0a' like x'0a' escape x'5c5c'
+----
+ESCAPE expression must be a single octet
+
+onlyif flatql
+statement error
+select x'0a' like x'0a' escape 'é'
+----
+ESCAPE expression must be a single octet
+
+# with a text it is as of texts
+onlyif flatql
+query
+select x'61' like 'a', 'é' like x'5f'
+----
+1,1
+
+onlyif flatql
+statement ok
+create table bo (id integer primary key, b blob)
+
+onlyif flatql
+statement ok
+insert into bo values (1, x'0a0b'), (2, x'0a00'), (3, x'c3a9'), (4, null)
+
+onlyif flatql
+query
+select id, b || x'ff', trim(b), b like x'0a25' from bo order by id
+----
+1,x'0a0bff',x'0a0b',1
+2,x'0a00ff',x'0a',1
+3,x'c3a9ff',x'c3a9',0
+4,NULL,NULL,NULL
+
+onlyif flatql
+statement ok
+update bo set b = b || b where id = 1
+
+onlyif flatql
+statement ok
+insert into bo values (5, trim(x'000100'))
+
+onlyif flatql
+query
+select id, b from bo where b like x'0a25' or b = x'01' order by id
+----
+1,x'0a0b0a0b'
+2,x'0a00'
+5,x'01'
+
+onlyif flatql
+statement ok
+create index bo_i on bo (b || x'00')
+
+onlyif flatql
+query
+select id from bo where b || x'00' = x'0a0000'
+----
+2
+
+onlyif flatql
+statement ok
+create table bt (a text)
+
+onlyif flatql
+statement error
+insert into bt values (x'61' || x'62')
+----
+cannot store BLOB value in text column bt.a

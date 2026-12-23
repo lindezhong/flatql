@@ -1,14 +1,33 @@
 -- trim(X [, Y]) (func.c trimFunc): X without the characters of Y (a space without Y) at
 -- either end; ltrim and rtrim share it (variant). Characters are compared as their UTF-8
--- bytes, Y's read up to a NUL.
+-- bytes, Y's read up to a NUL. Of a blob, a blob without the octets of Y (X'00' without Y):
+-- the standard's binary trim function; SQLite's is a text without spaces.
 local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
 
-local byte, sub = string.byte, string.sub
+local byte, find, sub = string.byte, string.find, string.sub
+
+local function trim_blob(s, y, flags)
+  local set = "\0"
+  if y ~= nil then
+    set = T.is_blob(y) and y.s or T.totext(y) --[[@as string]]
+  end
+  local from, to = 1, #s
+  while flags % 2 == 1 and from <= to and find(set, sub(s, from, from), 1, true) do
+    from = from + 1
+  end
+  while flags >= 2 and from <= to and find(set, sub(s, to, to), 1, true) do
+    to = to - 1
+  end
+  return T.blob(sub(s, from, to))
+end
 
 -- flags: 1 left, 2 right, 3 both.
 local function trim(x, y, flags)
-  local s = T.is_blob(x) and x.s or T.totext(x) --[[@as string]]
+  if T.is_blob(x) then
+    return trim_blob(x.s, y, flags)
+  end
+  local s = T.totext(x) --[[@as string]]
   local set
   if y == nil then
     set = { " " }

@@ -159,6 +159,43 @@ function M.like(pattern, s, esc)
   return compare(pattern, 1, s, 1, LIKE, esc or 0) == MATCH
 end
 
+---Whether a binary string matches a LIKE pattern that is one: % any octets, _ one octet (the
+---standard's <octet like predicate>).
+---@param p string
+---@param s string
+---@param esc integer? the escape octet
+---@return boolean
+function M.like_octets(p, s, esc)
+  local pi, si = 1, 1
+  local after, from -- the pattern after the last %, and where in s what follows it was tried
+  while true do
+    local c = byte(p, pi)
+    if c == 37 and c ~= esc then -- %
+      pi = pi + 1
+      after, from = pi, si
+    else
+      local width, any = 1, c == 95 and c ~= esc -- _
+      if c and c == esc then
+        c, width = byte(p, pi + 1), 2
+        if not c then
+          return false -- (as LIKE of texts)
+        end
+      end
+      local b = byte(s, si)
+      if not c and not b then
+        return true
+      elseif b and c and (any or b == c) then
+        pi, si = pi + width, si + 1
+      elseif not after or not b then
+        return false
+      else
+        from = from + 1
+        pi, si = after, from
+      end
+    end
+  end
+end
+
 ---Whether s matches a GLOB pattern (case-sensitive; *, ?, [...]).
 ---@param pattern string
 ---@param s string

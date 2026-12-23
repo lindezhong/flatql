@@ -1997,25 +1997,39 @@ local function like(e, cx)
   local match = op == "GLOB" and function(p_, s_)
     return pattern.glob(p_, s_)
   end or pattern.like
+  local is_blob = T.is_blob
   local r = {
     f = function(row)
       local s, pat = xf(row), pf(row)
+      local octets = op == "LIKE" and is_blob(s) and is_blob(pat)
       local c
       if ef then
         local ev = ef(row)
         if ev == NULL then
           return NULL
         end
-        local es = text(ev)
-        if U8.length(es) ~= 1 then
-          E.raise("ERROR", "ESCAPE expression must be a single character")
+        local es = is_blob(ev) and ev.s or text(ev)
+        if octets then
+          if #es ~= 1 then
+            E.raise("ERROR", "ESCAPE expression must be a single octet")
+          end
+          c = es:byte()
+        else
+          if U8.length(es) ~= 1 then
+            E.raise("ERROR", "ESCAPE expression must be a single character")
+          end
+          c = U8.read(es, 1)
         end
-        c = U8.read(es, 1)
       end
       if s == NULL or pat == NULL then
         return NULL
       end
-      local m = match(text(pat), text(s), c)
+      local m
+      if octets then
+        m = pattern.like_octets(pat.s, s.s, c)
+      else
+        m = match(text(pat), text(s), c)
+      end
       if neg then
         m = not m
       end
@@ -2579,12 +2593,17 @@ function compile(e, cx)
     if op == "AND" or op == "OR" then
       return logical(op, l, r)
     elseif op == "||" then
-      local lf, rf = l.f, r.f
+      -- Two binary strings give one (the standard's; SQLite's || is always TEXT).
+      local lf, rf, is_blob = l.f, r.f, T.is_blob
       local x = {
         f = function(row)
           local a, b = lf(row), rf(row)
-          if a == NULL or b == NULL then
+          if type(a) == "string" and type(b) == "string" then
+            return a .. b
+          elseif a == NULL or b == NULL then
             return NULL
+          elseif is_blob(a) and is_blob(b) then
+            return T.blob(a.s .. b.s)
           end
           return text(a) .. text(b)
         end,
