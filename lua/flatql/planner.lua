@@ -4389,7 +4389,9 @@ end
 local function with_env(session, ctes, outer)
   local env = { up = session.ctes, outer = outer, list = {} }
   for _, c in ipairs(ctes.list) do
-    env.list[lower(c.name)] = { ast = c, name = c.name, env = env }
+    local r = c.result -- computed already (M.compute_ctes)
+    env.list[lower(c.name)] =
+      { ast = r and r.ast or c, name = c.name, env = env, plan = r and r.plan }
   end
   return env
 end
@@ -4684,6 +4686,43 @@ local function cte_plan(session, c, param)
     c.plan = plan
   end
   return c.plan
+end
+
+---Computes a WITH clause's queries in their order, each once: its element's `result`, which
+---every reference then reads (delta.lua: before a change of the tables). An EXPLAIN only
+---plans them.
+---@param session table the clauses outside this one in force
+---@param ctes table the clause, its elements the caller's own
+---@param param function
+function M.compute_ctes(session, ctes, param)
+  local saved = session.ctes
+  local env = with_env(session, ctes, nil)
+  local ok, err = pcall(function()
+    for _, c in ipairs(ctes.list) do
+      local cte = env.list[lower(c.name)]
+      if not c.result then
+        session.ctes = env
+        local line = session.eqp and eqp.add(session, "MATERIALIZE " .. c.name, c, "materialize")
+        eqp.push(session, line)
+        local plan = {}
+        for k, v in pairs(cte_plan(session, cte, param)) do
+          plan[k] = v
+        end
+        eqp.pop(session, line)
+        local rows = session.eqp and {} or plan.run()
+        plan.stream = nil
+        plan.run = function()
+          return rows
+        end
+        cte.plan = plan
+        c.result = { ast = cte.ast, plan = plan }
+      end
+    end
+  end)
+  session.ctes = saved
+  if not ok then
+    error(err, 0)
+  end
 end
 
 -- A FROM item's table-valued function (its descriptor), or nil: one with

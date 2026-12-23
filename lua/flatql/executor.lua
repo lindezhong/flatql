@@ -1812,7 +1812,7 @@ local function run_explain(session, s, param)
   local function plan(st)
     local k = st.kind
     if k == "select" or k == "insert" then
-      st = require("flatql.delta").prepare(session, st, function(c)
+      st = require("flatql.delta").prepare(session, st, param, function(c)
         plan(c)
         return { changes = 0 }
       end) or st
@@ -4816,7 +4816,7 @@ function dispatch(session, s, param, cache, autocommit)
   local k = s.kind
   if k == "select" or k == "insert" and s.select then
     -- FINAL | NEW | OLD TABLE (a change) in its FROM: the change first
-    local now, changes = require("flatql.delta").prepare(session, s, function(change)
+    local now, changes = require("flatql.delta").prepare(session, s, param, function(change)
       return dispatch(session, change, param, nil, autocommit)
     end)
     if now then

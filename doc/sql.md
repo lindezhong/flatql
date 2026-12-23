@@ -1183,6 +1183,8 @@ those it inserted and updated, its old ones those it updated and deleted.
   FROM OLD TABLE (...)) SELECT ... FROM gone JOIN ...`). A view, a function, a trigger, a
   cursor and an expression's subquery take none, nor do the sides of a `UNION`.
 - The change is written without `WITH` and `RETURNING`; it sees the `WITH` clauses around it.
+  Their queries run in their order, each once: one before the change sees the tables as they
+  were, wherever it is read, one after it sees them as changed.
 
 ### Conflicts and UPSERT
 

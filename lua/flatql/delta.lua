@@ -21,13 +21,24 @@ local function copy(t)
   return out
 end
 
+-- A WITH clause with elements of its own, for their results (planner.compute_ctes).
+local function own_ctes(ctes)
+  ctes = copy(ctes)
+  local list = {}
+  for i, c in ipairs(ctes.list) do
+    list[i] = copy(c)
+  end
+  ctes.list = list
+  return ctes
+end
+
 -- A query with its delta table replaced by what given(item, withs) makes of it, or nil when
 -- it has none: withs are the WITH clauses around it.
 local function replaced(q, withs, given)
   if q.kind ~= "select" then
     return nil
   end
-  local ctes = q.ctes
+  local ctes = q.ctes and own_ctes(q.ctes)
   if ctes then
     for i, c in ipairs(ctes.recursive and {} or ctes.list) do
       local before = { list = { unpack(ctes.list, 1, i - 1) } }
@@ -35,11 +46,9 @@ local function replaced(q, withs, given)
       around[#around + 1] = before
       local sel = replaced(c.select, around, given)
       if sel then
+        c.select = sel
         q = copy(q)
-        q.ctes = copy(ctes)
-        q.ctes.list = copy(ctes.list)
-        q.ctes.list[i] = copy(c)
-        q.ctes.list[i].select = sel
+        q.ctes = ctes
         return q
       end
     end
@@ -61,27 +70,31 @@ local function replaced(q, withs, given)
     return nil
   end
   q = copy(q)
+  q.ctes = ctes
   q.from = { item }
   return q
 end
 
--- run() with WITH clauses in force, the outer ones first.
-local function within(session, withs, run, k)
+-- run() with WITH clauses in force, the outer ones first, their queries computed: those
+-- written before a change see the tables as they were (7.13 GR 1 a).
+local function within(session, withs, param, run, k)
   k = k or 1
   if not withs[k] then
     return run()
   end
-  return planner.with_ctes(session, withs[k], nil, within, session, withs, run, k + 1)
+  planner.compute_ctes(session, withs[k], param)
+  return planner.with_ctes(session, withs[k], nil, within, session, withs, param, run, k + 1)
 end
 
 ---A SELECT, or an INSERT's one, with its delta table: the statement with the change's rows
 ---in its place, and how many rows it changed; nil when it has none.
 ---@param session table
 ---@param s table
+---@param param function
 ---@param run fun(change: table): table runs the change, a statement: { changes, rows }
 ---@return table?
 ---@return integer? changes
-function M.prepare(session, s, run)
+function M.prepare(session, s, param, run)
   local changes
   local function given(f, withs)
     local change = copy(f.delta)
@@ -93,7 +106,7 @@ function M.prepare(session, s, run)
     -- What the query computes once for a statement, it computes after the change.
     local runs, final = session.runs, session.final
     session.runs, session.final = {}, nil
-    local ok, res = pcall(within, session, withs, function()
+    local ok, res = pcall(within, session, withs, param, function()
       return run(change)
     end)
     if session.final then
@@ -121,12 +134,13 @@ function M.prepare(session, s, run)
     }
   end
   if s.kind == "insert" then
-    local sel = s.select and replaced(s.select, s.ctes and { s.ctes } or {}, given)
+    local ctes = s.ctes and own_ctes(s.ctes)
+    local sel = s.select and replaced(s.select, { ctes }, given)
     if not sel then
       return nil
     end
     s = copy(s)
-    s.select = sel
+    s.select, s.ctes = sel, ctes
     return s, changes
   end
   return replaced(s, {}, given), changes

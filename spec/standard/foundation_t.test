@@ -2744,6 +2744,17 @@ select a from t where id = 4
 ----
 0
 
+# by hand: 9075-2, 7.13 GR 1 a: WITH's queries are evaluated in their order
+skipif postgresql
+statement ok
+create table w (a int)
+
+skipif postgresql
+query
+with v as (select count(*) as c from w), n as (select a from new table (insert into w values (7)) as i), x as (select count(*) as c from w) select v.c, n.a, x.c from v, n, x
+----
+0,7,1
+
 feature T501
 query
 select exists (select 1, 2 union select 3, 4)
