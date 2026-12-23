@@ -626,3 +626,49 @@ drop table mco
 onlyif flatql
 statement ok
 drop table mpo
+
+# PRAGMA foreign_key_check without the parent table: a MATCH FULL key NULL in part is a
+# violation whatever the parent has (9075-2 11.8 GR; SQLite does not enforce MATCH)
+onlyif flatql
+statement ok
+pragma foreign_keys = off
+
+onlyif flatql
+statement ok
+create table mfc (id integer primary key, a int, b int, foreign key (a, b) references mfp (x, y) match full)
+
+onlyif flatql
+statement ok
+insert into mfc values (1, 1, 1), (2, 1, null), (3, null, 2), (4, null, null)
+
+onlyif flatql
+query
+pragma foreign_key_check(mfc)
+----
+'mfc',1,'mfp',0
+'mfc',2,'mfp',0
+'mfc',3,'mfp',0
+
+onlyif flatql
+statement ok
+create table mfp (x int, y int, unique (x, y))
+
+onlyif flatql
+query
+pragma foreign_key_check(mfc)
+----
+'mfc',1,'mfp',0
+'mfc',2,'mfp',0
+'mfc',3,'mfp',0
+
+onlyif flatql
+statement ok
+pragma foreign_keys = on
+
+onlyif flatql
+statement ok
+drop table mfc
+
+onlyif flatql
+statement ok
+drop table mfp

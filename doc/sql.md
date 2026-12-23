@@ -714,7 +714,8 @@ CREATE TABLE orders (
   CONSTRAINTS` a deferrable one ([deferral](#statements)).
   `PRAGMA foreign_key_check [(table)]` lists the rows without a parent (table, the
   `INTEGER PRIMARY KEY` or else the row's place in its table, `NULL` for a table
-  `WITHOUT ROWID`, parent, the key's number),
+  `WITHOUT ROWID`, parent, the key's number), and those `NULL` in part of a `MATCH FULL`
+  key, whether the parent table is there or not,
   for files edited by hand or rows written with the checks off; `PRAGMA
   foreign_key_list(table)` lists a table's keys, the latest first.
 - The child rows of a parent row are found by an index whose first columns are the

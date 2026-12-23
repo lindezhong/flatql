@@ -841,7 +841,8 @@ function M.check_rows(session, schema, defs)
           if l.err and not l.missing then
             error(l.err, 0)
           end
-          -- no parent table: each key without NULL is a violation (pragma.c)
+          -- no parent table: each key without NULL is a violation (pragma.c), and one
+          -- NULL in part of MATCH FULL or PARTIAL
           ls[i] = l.missing and l or bind(session, l)
         end
       end
@@ -859,7 +860,8 @@ function M.check_rows(session, schema, defs)
             for _, cid in ipairs(l.ccids) do
               nulls = nulls + (row[cid] == NULL and 1 or 0)
             end
-            bad = nulls == 0 or l.fk.match == "partial" and nulls < #l.ccids
+            local strict = l.fk.match == "partial" or l.fk.match == "full"
+            bad = nulls == 0 or strict and nulls < #l.ccids
           else
             bad = orphan(l, row)
           end
