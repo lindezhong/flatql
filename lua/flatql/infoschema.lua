@@ -238,6 +238,9 @@ local TYPES = {
   CLOB = CLOB,
   ["CHAR LARGE OBJECT"] = CLOB,
   ["CHARACTER LARGE OBJECT"] = CLOB,
+  NCLOB = CLOB,
+  ["NCHAR LARGE OBJECT"] = CLOB,
+  ["NATIONAL CHARACTER LARGE OBJECT"] = CLOB,
   BINARY = BINARY,
   VARBINARY = VARBINARY,
   ["BINARY VARYING"] = VARBINARY,
@@ -274,7 +277,8 @@ local function put_type(r, declared)
     r.data_type = "ARRAY"
     return
   end
-  local n, scale = tonumber(a), tonumber(b)
+  local length, octets = require("flatql.types").length_of(u:match("%((.-)%)"))
+  local n, scale = tonumber(a) or length, tonumber(b)
   local t = TYPES[base]
   if require("flatql.types").datetime_type(declared) == "INTERVAL" and base ~= "INTERVAL" then
     t = TYPES.INTERVAL
@@ -296,9 +300,11 @@ local function put_type(r, declared)
       r.numeric_precision, r.numeric_scale = n, scale or 0
     end
   elseif t.chars or t.bytes then
-    n = n or (t.fixed and 1) or nil
+    n = length or n or (t.fixed and 1) or nil
     r.character_maximum_length = n
-    r.character_octet_length = n and (t.chars and n * 4 or n) -- UTF-8's longest
+    -- (UTF-8's longest character has 4 bytes; no INTEGER is greater than 2^53 - 1)
+    r.character_octet_length = n
+      and (t.chars and not octets and math.min(n * 4, 9007199254740991) or n)
   elseif t.time then
     r.datetime_precision = t.time > 0 and n and math.min(n, 6) or t.time
   end

@@ -1,0 +1,291 @@
+# Lengths with a multiplier (T041, T043, T044) or a unit (T062)
+onlyif flatql
+statement ok
+create table big (a blob(1k), b clob(2 M characters), c binary large object(1G), d character large object(3t octets), e nclob(1 P), f clob(9999999p))
+
+onlyif flatql
+query
+select column_name, data_type, character_maximum_length, character_octet_length from information_schema.columns where table_name = 'big' order by ordinal_position
+----
+'a','binary large object',1024,1024
+'b','character large object',2097152,8388608
+'c','binary large object',1073741824,1073741824
+'d','character large object',3298534883328,3298534883328
+'e','character large object',1125899906842624,4503599627370496
+'f','character large object',9007199254740991,9007199254740991
+
+onlyif flatql
+statement ok
+insert into big (a) values (zeroblob(1024))
+
+onlyif flatql
+statement error
+insert into big (a) values (randomblob(1025))
+----
+value too long for type blob(1024)
+
+onlyif flatql
+query
+select octet_length(cast(randomblob(3000) as blob(2k))), length(cast(printf('%5000d', 0) as clob(1k)))
+----
+2048,1024
+
+onlyif flatql
+statement ok
+create table lu (a varchar(4 octets), b char(4 octets), c varchar(4 characters), d char(4 characters), e character varying (4 octets))
+
+onlyif flatql
+query
+select column_name, data_type, character_maximum_length, character_octet_length from information_schema.columns where table_name = 'lu' order by ordinal_position
+----
+'a','character varying',4,4
+'b','character',4,4
+'c','character varying',4,16
+'d','character',4,16
+'e','character varying',4,4
+
+onlyif flatql
+statement ok
+insert into lu values ('éé', 'é', 'éééé', 'é', 'ab  ')
+
+onlyif flatql
+query
+select a, b || '|', c, d || '|', octet_length(b), octet_length(d) from lu
+----
+'éé','é  |','éééé','é   |',4,5
+
+onlyif flatql
+statement error
+insert into lu (a) values ('ééa')
+----
+value too long for type character varying(4 octets)
+
+onlyif flatql
+statement error
+insert into lu (b) values ('abcdé')
+----
+value too long for type character(4 octets)
+
+onlyif flatql
+statement ok
+insert into lu (a) values ('éé  ')
+
+onlyif flatql
+statement error
+insert into lu (c) values ('ééééé')
+----
+value too long for type character varying(4)
+
+onlyif flatql
+query
+select count(*) from lu where b = 'é'
+----
+1
+
+# a cast keeps whole characters
+onlyif flatql
+query
+select cast('aéé' as varchar(4 octets)), cast('aéé' as char(4 octets)) || '|', cast('€' as varchar(2 octets)), cast('aéé' as varchar(2 characters))
+----
+'aé','aé |','','aé'
+
+onlyif flatql
+statement ok
+create domain short as varchar(3 octets)
+
+onlyif flatql
+query
+select cast('éa' as short)
+----
+'éa'
+
+onlyif flatql
+statement ok
+create table ld (a short)
+
+onlyif flatql
+statement ok
+insert into ld values ('éa'), ('ab')
+
+onlyif flatql
+statement error
+insert into ld values ('éé')
+----
+value too long for type character varying(3 octets)
+
+onlyif flatql
+statement error
+alter table lu alter column c type varchar(5 octets)
+----
+value too long for type character varying(5 octets)
+
+onlyif flatql
+statement ok
+alter table lu alter column c type varchar(8 octets)
+
+onlyif flatql
+statement error
+insert into lu (c) values ('123456789')
+----
+value too long for type character varying(8 octets)
+
+onlyif flatql
+statement ok
+create function lf (x varchar(3 octets)) returns clob(1k) return x || '!'
+
+onlyif flatql
+query
+select lf('éa')
+----
+'éa!'
+
+onlyif flatql
+statement error
+select lf('éé')
+----
+value too long for type character varying(3 octets)
+
+onlyif flatql
+query
+select character_maximum_length, character_octet_length from information_schema.parameters where specific_name like 'lf%' order by 1
+----
+3,3
+
+# what is no length
+onlyif flatql
+statement error
+create table bad (a varchar(1k))
+----
+unrecognized token: 1k
+
+onlyif flatql
+statement error
+create table bad (a varchar(1 k))
+----
+near "k": syntax error
+
+onlyif flatql
+statement error
+create table bad (a blob(1 octets))
+----
+near "octets": syntax error
+
+onlyif flatql
+statement error
+create table bad (a integer(4 octets))
+----
+near "octets": syntax error
+
+onlyif flatql
+statement error
+create table bad (a blob(1kb))
+----
+unrecognized token: 1kb
+
+onlyif flatql
+statement error
+create table bad (a blob(1 x))
+----
+near "x": syntax error
+
+onlyif flatql
+statement error
+create table bad (a blob(1k k))
+----
+near "k": syntax error
+
+onlyif flatql
+statement error
+create function bad (x int(4 octets)) returns int return 1
+----
+near "octets": syntax error
+
+onlyif flatql
+statement error
+select 1k
+----
+unrecognized token: 1k
+
+# a function's units
+onlyif flatql
+query
+select char_length('aé€' using characters), character_length('aé€' using octets), char_length('aé€'), char_length(null using octets)
+----
+3,6,3,NULL
+
+onlyif flatql
+query
+select position('€' in 'aé€' using octets), position('€' in 'aé€' using characters), position('' in 'a' using octets), position('x' in 'a' using octets), position(null in 'a' using octets)
+----
+4,3,1,0,NULL
+
+onlyif flatql
+query
+select substring('aé€b' from 2 for 2 using octets), substring('aé€b' from 2 for 2 using characters), substring('aé€b' from 4 using octets)
+----
+'é','é€','€b'
+
+# a character is not split
+onlyif flatql
+query
+select substring('aé€b' from 3 for 4 using octets), substring('aé€b' from 1 for 2 using octets), substring('aé€b' from 5 for 1 using octets), substring('é' from 2 using octets)
+----
+'€','a','',''
+
+onlyif flatql
+query
+select substring('abc' from -1 for 3 using octets), substring('abc' for 2 using octets), substring('abc' from 9 using octets), substring(x'0a0b0c' from 2 using octets)
+----
+'a','ab','',x'0b0c'
+
+onlyif flatql
+statement error
+select substring('abc' from 1 for -1 using octets)
+----
+negative substring length not allowed
+
+onlyif flatql
+query
+select overlay('aé€b' placing 'x' from 2 for 2 using octets), overlay('aé€b' placing 'éé' from 2 using octets), overlay('aé€b' placing 'x' from 2 using characters), overlay('ab' placing 'x' from 9 using octets), overlay('abc' placing 'x' from 3 for -1 using octets)
+----
+'ax€b','aééb','ax€b','abx','abxbc'
+
+onlyif flatql
+statement error
+select overlay('abc' placing 'x' from 0 using octets)
+----
+negative substring length not allowed
+
+onlyif flatql
+statement error
+select char_length('a' using bytes)
+----
+near "bytes": syntax error
+
+onlyif flatql
+statement error
+select position('a' in 'a' using)
+----
+near ")": syntax error
+
+onlyif flatql
+query
+select char_length(distinct 'a')
+----
+1
+
+onlyif flatql
+statement ok
+create view lv as select char_length('é' using octets) as n
+
+onlyif flatql
+query
+select n from lv
+----
+2
+
+onlyif flatql
+query
+select char_length(12345 using octets), char_length(x'0a0b' using octets)
+----
+5,2

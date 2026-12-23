@@ -135,7 +135,15 @@ local JSON_NAMES = {
   json_scalar = true,
   json_serialize = true,
 }
-local STD_NAMES = { substring = true, trim = true, position = true, overlay = true, extract = true }
+local STD_NAMES = {
+  substring = true,
+  trim = true,
+  position = true,
+  overlay = true,
+  extract = true,
+  char_length = true,
+  character_length = true,
+}
 -- The functions of regular expressions, and what may follow the text in each.
 local REGEX_NAMES = {
   occurrences_regex = {},
@@ -2594,6 +2602,13 @@ function M.parse(sql, file)
         end
         i = i + 1
         args[#args + 1] = sign .. t.value
+        if #args == 1 and sign == "" and t.type == "integer" and peek().type == "id" then
+          local n = T.length_end(toks, i, text)
+          for k = i, n - 1 do
+            args[1] = args[1] .. (#toks[k].value == 1 and "" or " ") .. toks[k].value
+          end
+          i = n
+        end
       until not accept_op(",")
       expect_op(")")
       text = text .. "(" .. table.concat(args, ",") .. ")"
@@ -3854,6 +3869,17 @@ function M.parse(sql, file)
               col = t.col,
             }
           end
+          -- [USING CHARACTERS | OCTETS]: whether octets are counted.
+          local function octets()
+            if not accept_kw("USING") then
+              return false
+            elseif accept_word("OCTETS") then
+              return true
+            elseif not accept_word("CHARACTERS") then
+              syntax()
+            end
+            return false
+          end
           if REGEX_NAMES[l] then
             -- f([START | AFTER] pattern [FLAG f] IN s [WITH r] [FROM n] [USING CHARACTERS |
             -- OCTETS] [OCCURRENCE n | ALL] [GROUP n]), the clauses in this order: opts says
@@ -3885,12 +3911,7 @@ function M.parse(sql, file)
             if accept_kw("FROM") then
               clause("from")
             end
-            if accept_kw("USING") then
-              opts.octets = accept_word("OCTETS") or nil
-              if not opts.octets and not accept_word("CHARACTERS") then
-                syntax()
-              end
-            end
+            opts.octets = octets() or nil
             if may.OCCURRENCE and accept_word("OCCURRENCE") then
               if not (may.WITH and accept_kw("ALL")) then
                 clause("occurrence")
@@ -3902,6 +3923,12 @@ function M.parse(sql, file)
             local node = done(l, args, l)
             node.opts = opts
             return node
+          elseif l == "char_length" or l == "character_length" then
+            -- CHAR_LENGTH(x USING units) (the standard's T062); an ordinary call without USING.
+            local x = parse_expr()
+            if is_kw("USING") then
+              return done(octets() and "octet_length" or l, { x })
+            end
           elseif l == "trim" then
             -- TRIM([LEADING | TRAILING | BOTH] [chars] FROM s) and TRIM(spec s [, chars]): ltrim,
             -- rtrim or trim of s [, chars]. LEADING ... are words where an expression or FROM
@@ -3968,7 +3995,7 @@ function M.parse(sql, file)
             local a = parse_expr(PREC.EQ + 1)
             if accept_kw("IN") then
               local b = parse_expr(PREC.EQ + 1)
-              return done("instr", { b, a })
+              return done("instr", { b, a }, octets() and "position_octets" or nil)
             end
           elseif l == "overlay" then
             -- OVERLAY(s PLACING r FROM a [FOR b]): overlay(s, r, a [, b]).
@@ -3980,7 +4007,7 @@ function M.parse(sql, file)
               if accept_kw("FOR") then
                 args[4] = parse_expr()
               end
-              return done("overlay", args)
+              return done("overlay", args, octets() and "overlay_octets" or nil)
             end
           else
             -- SUBSTRING(s FROM a [FOR b]), (s FOR b [FROM a]): PostgreSQL's meaning, not
@@ -4003,7 +4030,7 @@ function M.parse(sql, file)
               return done(
                 "substring",
                 { s1, from or { kind = "literal", value = 1 }, len },
-                "substring"
+                octets() and "substring_octets" or "substring"
               )
             end
           end
@@ -4370,6 +4397,10 @@ function M.parse(sql, file)
           -- (n [, m]): the position after it, else n.
           local function args(n)
             if op_at(n, "(") then
+              local first, base = n + 1, {}
+              for m = k, n - 1 do
+                base[#base + 1] = list[m].value
+              end
               repeat
                 n = n + 1
                 if op_at(n, "+") or op_at(n, "-") then
@@ -4380,6 +4411,9 @@ function M.parse(sql, file)
                   syntax(t or peek())
                 end
                 n = n + 1
+                if n == first + 1 and t.type == "integer" and list[n] then
+                  n = require("flatql.types").length_end(list, n, table.concat(base, " "))
+                end
               until not op_at(n, ",")
               if not op_at(n, ")") then
                 syntax(list[n] or peek())

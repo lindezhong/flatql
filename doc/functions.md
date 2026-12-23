@@ -29,7 +29,7 @@ arithmetic and aggregates).
 | `max(X, Y, ...)`, `min(X, Y, ...)` | the largest / smallest argument, NULL if any is NULL |
 | `greatest(X, ...)`, `least(X, ...)` | the largest / smallest argument that is not NULL; NULL when all are (the standard's and PostgreSQL's) |
 | `nullif(X, Y)` | X, or NULL when X equals Y |
-| `octet_length(X)` | the bytes of X's text or blob |
+| `octet_length(X)`, `CHAR_LENGTH(X USING OCTETS)` | the bytes of X's text or blob |
 | `overlay(X, Y, N [, L])`, `OVERLAY(X PLACING Y FROM N [FOR L])` | X with L characters from the N-th (bytes of a blob) replaced by Y; L is Y's length unless given; N below 1 fails (PostgreSQL's) |
 | `quote(X)` | X as an SQL literal: `'it''s'`, `X'00FF'`, `1.5`, `NULL`, `TRUE` |
 | `random()` | a random INTEGER between ±(2⁵³−1) |
@@ -52,6 +52,22 @@ number](sql.md#exact-decimals), but `round(1.005e0, 2)` is `1.0`, because the RE
 as 1.00499999999999989... (SQLite, whose 1.005 is a REAL, gives `1.0` for both).
 
 `random()` and `randomblob()` use Lua's `math.random`: they are not for secrets.
+
+### Places in characters or bytes
+
+`CHAR_LENGTH(X USING units)`, `POSITION(Y IN X USING units)`, `SUBSTRING(X FROM Y [FOR Z] USING
+units)` and `OVERLAY(X PLACING Y FROM N [FOR L] USING units)` are the standard's; the units are
+`CHARACTERS` (as without `USING`) or `OCTETS`, bytes of UTF-8:
+
+```sql
+SELECT CHAR_LENGTH('né' USING OCTETS),               -- 3
+  POSITION('e' IN 'née' USING OCTETS),               -- 4
+  SUBSTRING('née' FROM 2 FOR 2 USING OCTETS);        -- é
+```
+
+A character is never split: one of which the bytes asked for hold only a part is left out
+(`SUBSTRING('née' FROM 1 FOR 2 USING OCTETS)` is `n`), and `OVERLAY` replaces it whole. A blob
+counts bytes with both.
 
 ### Functions of regular expressions
 

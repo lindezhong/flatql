@@ -1406,8 +1406,53 @@ local VARYING = {
   ["CLOB"] = true,
   ["NCLOB"] = true,
 }
+-- The letters after a large object's length: K is 1024, each next one 1024 times more.
+local MULTIPLIERS = { K = 1, M = 2, G = 3, T = 4, P = 5 }
 local BINARY = { ["BLOB"] = true, ["BINARY LARGE OBJECT"] = true }
 local SMALL = { SMALLINT = true, INT2 = true }
+
+---What may stand after the number of a type's length: a large object's multiplier (K, M, G, T,
+---P), then a character type's unit (CHARACTERS, OCTETS).
+---@param list table[] a statement's tokens
+---@param n integer the position after the number
+---@param base string the type's name without its length
+---@return integer the position after them
+function M.length_end(list, n, base)
+  local u = base:upper():gsub("%s+", " ")
+  local function mark()
+    local t = list[n]
+    return t.type == "id" and not t.quoted and t.value:upper()
+  end
+  local large = find(u, "LARGE OBJECT$") or u == "BLOB" or u == "CLOB" or u == "NCLOB"
+  if large and MULTIPLIERS[mark()] then
+    n = n + 1
+  end
+  if (FIXED[u] or VARYING[u]) and (mark() == "CHARACTERS" or mark() == "OCTETS") then
+    n = n + 1
+  end
+  return n
+end
+
+---The length in a type's parentheses, its multiplier applied.
+---@param args string? what is between the parentheses, upper case
+---@return integer? n nil when it is no length
+---@return boolean? octets counted in octets (OCTETS), not characters
+function M.length_of(args)
+  local digits, rest = (args or ""):match("^%s*(%d+)%s*(.-)%s*$")
+  if not digits then
+    return nil
+  end
+  local letter, unit = rest:match("^([KMGTP]?)%s*(%a*)$")
+  if not letter or unit ~= "" and unit ~= "CHARACTERS" and unit ~= "OCTETS" then
+    return nil
+  end
+  local max = 9007199254740991 -- 2^53 - 1: no value is as long
+  local n = tonumber(digits) --[[@as integer]]
+  for _ = 1, MULTIPLIERS[letter] or 0 do
+    n = n > max / 1024 and max or n * 1024
+  end
+  return n > max and max or n, unit == "OCTETS"
+end
 
 local CUT = { blob = true, json = true } -- the kinds besides text whose text a CAST cuts
 
@@ -1415,8 +1460,9 @@ local limits = {} -- name -> what limit_of gives
 
 -- What a type's length or range does to a value of it (converted already, not NULL): a
 -- function(v, cast, loose), or false when it has none. A character string of CHAR(n) is
--- padded with spaces to n characters. A longer one loses the spaces after its first n, and is
--- an error when they are not all spaces; a CAST cuts it to n. A binary string longer than
+-- padded with spaces to n characters (bytes, with OCTETS). A longer one loses the spaces
+-- after its first n, and is an error when they are not all spaces; a CAST cuts it to n. A
+-- binary string longer than
 -- BLOB(n), an integer beyond SMALLINT's range and a JSON text longer than JSON(n) are errors,
 -- but a CAST cuts the binary string. A DECIMAL(p, s) is rounded to s digits after the point;
 -- more than p - s before it are an error. loose: no error, and nothing cut (what a file holds).
@@ -1429,33 +1475,40 @@ function limit_of(name)
   local E = require("flatql.error")
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
   base = base or name:upper():match("^%s*(.-)%s*$")
-  local n = (args or ""):match("^%s*(%d+)%s*$")
-  n = n and tonumber(n) --[[@as integer?]]
+  local n, octets = M.length_of(args)
   if FIXED[base] or VARYING[base] then
     local fixed = FIXED[base]
-    n = n or (fixed and not args and 1)
+    n = n or fixed and not args and 1 or nil
     if n and n > 0 then
       local U8 = require("flatql.utf8util")
-      local type_name = ("%s(%d)"):format(fixed and "character" or "character varying", n)
+      local type_name = ("%s(%d%s)"):format(
+        fixed and "character" or "character varying",
+        n,
+        octets and " octets" or ""
+      )
       limit = function(v, cast, loose)
         local bytes = #v
         if bytes <= n and not fixed then
           return v
         end
-        local len = U8.length(v)
+        local len = octets and bytes or U8.length(v)
         if len <= n then
           return fixed and len < n and v .. rep(" ", n - len) or v
         elseif loose then
           return v
         end
-        local i = 1 -- the byte after the first n characters
-        for _ = 1, n do
-          i = U8.skip(v, i)
+        local i = 1 -- the byte after the first n characters, or after those n bytes hold
+        if octets then
+          i = U8.start_of(v, n + 1)
+        else
+          for _ = 1, n do
+            i = U8.skip(v, i)
+          end
         end
         if not cast and find(v, "[^ ]", i) then
           E.raise("MISMATCH", "value too long for type %s", type_name)
         end
-        return sub(v, 1, i - 1)
+        return sub(v, 1, i - 1) .. (octets and fixed and rep(" ", n + 1 - i) or "")
       end
     end
   elseif M.affinity(name) == "DECIMAL" and args then

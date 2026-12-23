@@ -121,6 +121,9 @@ local function is_name(t)
       and (M.FALLBACK[t.value] or M.JOIN_KW[t.value] or CONTEXTUAL[t.value] and t.value ~= "FILTER")
 end
 
+-- The last word of a type whose length may have a multiplier.
+local LARGE = { BLOB = true, CLOB = true, NCLOB = true, OBJECT = true }
+
 -- The digits of a non-decimal integer literal after its prefix.
 local RADIX = { ["0x"] = "%x", ["0o"] = "0-7", ["0b"] = "01" }
 
@@ -405,7 +408,14 @@ function M.tokenize(sql, file)
       end
       stop = j - 1
       local text = sub(sql, i, stop)
-      if find(sql, "^" .. IDCHARS, j) then
+      local multiplier -- BLOB(1K): two tokens (the standard's <large object length>)
+      if t == "integer" and not class and find(sql, "^[KMGTPkmgtp]", j) then
+        local lp, name = tokens[#tokens], tokens[#tokens - 1]
+        multiplier = not find(sql, "^" .. IDCHARS, j + 1)
+          and (lp and lp.type == "op" and lp.value == "(")
+          and (name and name.type == "id" and LARGE[name.value:upper()])
+      end
+      if not multiplier and find(sql, "^" .. IDCHARS, j) then
         local _, e = find(sql, "^" .. IDCHARS .. "*", j)
         fail(start, "unrecognized token: %s", sub(sql, start, e))
       end

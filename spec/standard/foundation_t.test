@@ -265,21 +265,18 @@ select b is null, c is not null from t
 ----
 FALSE,TRUE
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 create table k (b blob(1k), c clob(1m), d blob(2g))
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into k values (x'0a', 'a', x'')
 
-# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types; no length multipliers
+# by hand: 9075-2, 5.2, 6.1, 9.2; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b, c, d from k
 ----
@@ -393,42 +390,36 @@ select b from l where b = x'0a'
 x'0a'
 
 feature T043
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 create table t (b blob(1t), c clob(1T))
 
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (x'0a', 'a')
 
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier T
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b, c from t
 ----
 x'0a','a'
 
 feature T044
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 create table t (b blob(1p), c clob(1P))
 
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (x'0a', 'a')
 
-# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types; no length multiplier P
+# by hand: 9075-2, 5.2, 6.1; PostgreSQL has no LOB types
 skipif postgresql
-xfail flatql
 query
 select b, c from t
 ----
@@ -704,41 +695,59 @@ select normalize(U&'e\0301', NFC) = 'é', char_length(normalize('é', NFD))
 TRUE,2
 
 feature T062
-# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a varchar(5 characters), b char(2 characters), c varchar(20 octets))
 
-# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values ('abcde', 'ab', 'abc')
 
-# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a, b, c from t
 ----
 'abcde','ab','abc'
 
-# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select character_length('abc' using characters), char_length('abc' using octets) >= 3
 ----
 3,TRUE
 
-# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none; no length units
+# by hand: 9075-2, 6.1, 6.28, 6.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select substring('abcd' from 2 for 2 using characters), position('c' in 'abc' using characters), overlay('abc' placing 'x' from 2 for 1 using characters)
 ----
 'bc',3,'axc'
+
+# by hand: 9075-2, 6.1, 9.2: three octets hold one character of two and one of one
+skipif postgresql
+statement ok
+create table o (a varchar(3 octets))
+
+# by hand: 9075-2, 6.1, 9.2
+skipif postgresql
+statement ok
+insert into o values ('éa')
+
+# by hand: 9075-2, 6.1, 9.2: four octets, two characters
+skipif postgresql
+statement error
+insert into o values ('éé')
+----
+
+# by hand: 9075-2, 6.28, 6.30
+skipif postgresql
+query
+select char_length('éa' using octets), position('a' in 'éa' using octets), substring('éa' from 3 using octets)
+----
+3,3,'a'
 
 feature T071
 statement ok

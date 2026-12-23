@@ -642,10 +642,10 @@ local M = {
   { "T031", "BOOLEAN data type", "yes" },
   { "T039", "CLOB locator: non-holdable", "host", "locators" },
   { "T040", "Concatenation of CLOBs", "yes" },
-  { "T041", "Basic LOB data type support", "partial", "no K, M, G length multipliers" },
+  { "T041", "Basic LOB data type support", "yes" },
   { "T042", "Extended LOB data type support", "yes" },
-  { "T043", "Multiplier T", "no", "no length multiplier T" },
-  { "T044", "Multiplier P", "no", "no length multiplier P" },
+  { "T043", "Multiplier T", "yes" },
+  { "T044", "Multiplier P", "yes" },
   { "T045", "BLOB data type", "yes" },
   { "T046", "CLOB data type", "yes" },
   {
@@ -672,7 +672,7 @@ local M = {
   { "T055", "String padding functions", "yes" },
   { "T056", "Multi-character TRIM functions", "yes" },
   { "T061", "UCS support", "partial", "text is UTF-8; no NORMALIZE" },
-  { "T062", "Character length units", "no", "no length units" },
+  { "T062", "Character length units", "yes" },
   {
     "T071",
     "BIGINT data type",

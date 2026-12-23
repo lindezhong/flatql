@@ -72,6 +72,32 @@ function M.read(s, i)
   return c, i
 end
 
+---The first byte of the character that byte i is in (i itself beyond the end).
+---@param s string
+---@param i integer
+---@return integer
+function M.start_of(s, i)
+  local b = byte(s, i)
+  while b and b >= 0x80 and b < 0xC0 and i > 1 do
+    i = i - 1
+    b = byte(s, i)
+  end
+  return i
+end
+
+---The first byte of the first character that begins at byte i or after it.
+---@param s string
+---@param i integer
+---@return integer
+function M.start_from(s, i)
+  local b = byte(s, i)
+  while b and b >= 0x80 and b < 0xC0 do
+    i = i + 1
+    b = byte(s, i)
+  end
+  return i
+end
+
 ---The index after the character at byte i, as SQLITE_SKIP_UTF8 (sqliteInt.h:4757): only a
 ---byte >= 0xC0 takes the continuation bytes after it.
 ---@param s string

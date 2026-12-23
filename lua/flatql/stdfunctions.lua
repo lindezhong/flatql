@@ -40,6 +40,71 @@ M.substring = {
   end,
 }
 
+-- SUBSTRING, POSITION and OVERLAY with USING OCTETS (the standard's T062): places and lengths
+-- in bytes of UTF-8. No character is split: one that begins before the place, or ends after
+-- the last byte, is left out (the standard leaves that open). Of a blob they are the others.
+M.substring_octets = {
+  name = "substring",
+  nargs = { 2, 3 },
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(cx, s, a, b)
+    if T.is_blob(s) then
+      return M.substring.fn(cx, s, a, b)
+    end
+    local text = T.totext(s) --[[@as string]]
+    local start = T.intvalue(a)
+    local stop = #text + 1 -- the first byte after
+    if b ~= nil then
+      local len = T.intvalue(b)
+      if len < 0 then
+        E.raise("ERROR", "negative substring length not allowed")
+      end
+      stop = math.min(stop, start + len)
+    end
+    if start > #text or stop <= 1 then
+      return ""
+    end
+    return text:sub(U8.start_from(text, math.max(start, 1)), U8.start_of(text, stop) - 1)
+  end,
+}
+
+M.position_octets = {
+  name = "position",
+  nargs = 2,
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(_, s, part)
+    local text = T.is_blob(s) and s.s or T.totext(s) --[[@as string]]
+    local sought = T.is_blob(part) and part.s or T.totext(part) --[[@as string]]
+    return text:find(sought, 1, true) or 0
+  end,
+}
+
+M.overlay_octets = {
+  name = "overlay",
+  nargs = { 3, 4 },
+  deterministic = true,
+  returns_null_on_null = true,
+  trusted = true,
+  fn = function(cx, s, r, start, count)
+    if T.is_blob(s) then
+      return require("flatql.functions.overlay").fn(cx, s, r, start, count)
+    end
+    local text = T.totext(s) --[[@as string]]
+    local by = T.is_blob(r) and r.s or T.totext(r) --[[@as string]]
+    local from = T.intvalue(start)
+    if from <= 0 then
+      E.raise("ERROR", "negative substring length not allowed")
+    end
+    local rest = math.max(from + (count == nil and #by or T.intvalue(count)), 1)
+    from, rest = math.min(from, #text + 1), math.min(rest, #text + 1)
+    return text:sub(1, U8.start_of(text, from) - 1) .. by .. text:sub(U8.start_from(text, rest))
+  end,
+}
+
 -- SUBSTRING(s SIMILAR pattern ESCAPE c) (the standard's T581; pattern.lua similar_substring):
 -- the escape one character, or '' for none (PostgreSQL's).
 M.similar_substring = {

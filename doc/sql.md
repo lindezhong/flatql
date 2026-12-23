@@ -1400,6 +1400,10 @@ A type's length and range are checked when a value is written:
   hold n characters. A longer text is an error (`value too long for type character
   varying(3)`), unless it only has spaces too many, which are cut. `BLOB(n)` holds n bytes,
   `JSON(n)` n characters.
+- `VARCHAR(20 OCTETS)`, `CHAR(5 OCTETS)`, `CLOB(100 OCTETS)` count bytes of UTF-8;
+  `CHARACTERS`, the default, may be written too. A `CAST` that cuts keeps whole characters.
+- The length of a `BLOB` or `CLOB` may have a multiplier: `BLOB(16K)`, `CLOB(2M OCTETS)`; K is
+  1024, and M, G, T and P are each 1024 times the one before.
 - `CHAR(n)` (`CHARACTER`, `NCHAR`; `CHAR` is `CHAR(1)`) pads a shorter text with spaces, and
   they are part of the value: `length(c)` is n, `c || '|'` is `'ab  |'`, and a `LIKE` sees
   them (write `rtrim(c)` without them). Comparisons, `GROUP BY`, `UNIQUE` and joins do not:
