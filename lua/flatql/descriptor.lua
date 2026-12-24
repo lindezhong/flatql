@@ -78,6 +78,7 @@ local CODE = {
   ["interval"] = 10,
   ["character varying"] = 12,
   ["boolean"] = 16,
+  ["ROW"] = 19,
   ["bigint"] = 25,
   ["binary large object"] = 30,
   ["character large object"] = 40,
@@ -176,6 +177,8 @@ local function put_type(x, declared)
     x.USER_DEFINED_TYPE_NAME = name
   elseif x.TYPE == 50 then
     x.CARDINALITY = r.maximum_cardinality
+  elseif x.TYPE == 19 then
+    x.DEGREE = T.row_type(declared).n
   else
     x.PRECISION = r.numeric_precision
     x.SCALE = r.numeric_scale
@@ -264,8 +267,8 @@ local function home_of(session, dom)
   return dom.schema
 end
 
--- The items of a type: one, and with nesting those subordinate to it. Those of an element are
--- one LEVEL further.
+-- The items of a type: one, and with nesting those subordinate to it, of its element or of its
+-- fields in their order, one LEVEL further.
 local function add_type(session, items, x, nesting)
   local dom, declared = x.of.distinct, x.of.declared
   x.of = nil
@@ -277,17 +280,24 @@ local function add_type(session, items, x, nesting)
     return
   end
   put_type(x, declared)
-  local of = T.collection_type(declared)
-  if nesting and of then
-    local element = by_name(session, of)
+  local of, row = T.collection_type(declared), T.row_type(declared)
+  local function put(name, title, unnamed)
     add_type(session, items, {
-      of = element,
+      of = by_name(session, name),
       LEVEL = x.LEVEL + 1,
       NULLABLE = 1,
-      NAME = "element",
-      UNNAMED = 1,
+      NAME = title,
+      UNNAMED = unnamed,
       KEY_MEMBER = 0,
     }, true)
+  end
+  if nesting and of then
+    put(of, "element", 1)
+  end
+  if nesting and row then
+    for i, name in ipairs(row.types) do
+      put(name, row.names[i], 0)
+    end
   end
 end
 
@@ -361,6 +371,27 @@ local function type_of(area, i, last)
     end
     local max = x.CARDINALITY and ("[%d]"):format(x.CARDINALITY) or ""
     return of .. (code == 55 and " multiset" or " array" .. max), after
+  elseif code == 19 then
+    -- as many immediately subordinate items as DEGREE says; a field without a name is f1, f2...
+    local names, types, seen, at = {}, {}, {}, i + 1
+    for k = 1, x.DEGREE or 0 do
+      local y = at < after and area.items[at]
+      if not y or y.LEVEL ~= (x.LEVEL or 0) + 1 then
+        return false, after
+      end
+      local of, stop = type_of(area, at, last)
+      if of == false then
+        return false, after
+      end
+      local name = y.UNNAMED == 0 and y.NAME or "f" .. k
+      names[k] = seen[lower(name)] and "f" .. k or name
+      types[k], seen[lower(names[k])] = of or "any", true
+      at = stop
+    end
+    if #names == 0 or at ~= after then
+      return false, after
+    end
+    return T.make_row_type(names, types).name, after
   elseif code == DISTINCT then
     local name = x.USER_DEFINED_TYPE_NAME
     local sc = x.USER_DEFINED_TYPE_SCHEMA
@@ -476,6 +507,9 @@ local function fitting(session, area, n, v)
   local ok, out = pcall(dynamic.cast, session, v, name)
   if not ok then
     return nil
+  elseif T.is_row(v) then
+    local compared, order = pcall(T.compare, out, v)
+    return (not compared or order == 0) and out or nil -- (a field that was cut)
   elseif (type(v) == "number" or T.is_decimal(v)) and T.compare(out, v) ~= 0 then
     return nil -- a fraction, or digits, that the type has not
   end
@@ -514,7 +548,7 @@ function M.get(session, s, param)
       v = area[HEADER[g.item]]
     elseif g.item == "DATA" then
       if subordinate(area, n) then
-        E.raise("ERROR", "undefined DATA value: item %d is of an array or a multiset", n)
+        E.raise("ERROR", "undefined DATA value: item %d is in an array, a multiset or a row", n)
       elseif (x.INDICATOR or 0) < 0 then
         if not names.indicator then
           E.raise("ERROR", "null value, no indicator parameter: item %d of the descriptor", n)
@@ -590,13 +624,37 @@ local function set_type(x, v)
   end
 end
 
+-- Whether an item of LEVEL v may follow the one at n, which is of LEVEL v or below in others: each
+-- row that ends there has its fields, and what goes on is a row that lacks some (an array and a
+-- multiset have one element's item).
+local function continues(area, n, v)
+  local level = area.items[n].LEVEL or 0
+  for i = n - 1, 1, -1 do
+    local y = area.items[i]
+    local at = y.LEVEL or 0
+    if at < level then -- one that has the item at n in it
+      level = at
+      local fields = 0
+      for k = i + 1, n do
+        fields = fields + (area.items[k].LEVEL == at + 1 and 1 or 0)
+      end
+      if at >= v and y.TYPE == 19 and fields ~= y.DEGREE then
+        return false
+      elseif at == v - 1 then
+        return y.TYPE == 19 and fields < (y.DEGREE or 0)
+      end
+    end
+  end
+  return true
+end
+
 local function set_level(area, x, n, v)
   local before = n > 1 and area.items[n - 1]
   local k = before and before.LEVEL or 0
-  local within = before and (before.TYPE == 50 or before.TYPE == 55)
+  local within = before and (before.TYPE == 50 or before.TYPE == 55 or before.TYPE == 19)
   if v < 0 or not before and v ~= 0 or v > k + 1 or v == k + 1 and not within then
     E.raise("ERROR", "invalid LEVEL value %d of item %d", v, n)
-  elseif before and v > 0 and v <= k then -- (an array has one element's item)
+  elseif before and v <= k and not continues(area, n - 1, v) then
     E.raise("ERROR", "invalid LEVEL value %d of item %d", v, n)
   end
   x.LEVEL = v
@@ -651,7 +709,7 @@ local function set(session, s, param)
       set_code(x, v or -1)
     elseif given[name] and name == "DATA" then
       if subordinate(area, n) then
-        E.raise("ERROR", "invalid DATA target: item %d is of an array or a multiset", n)
+        E.raise("ERROR", "invalid DATA target: item %d is in an array, a multiset or a row", n)
       end
       local put = fitting(session, area, n, v)
       if put == nil then

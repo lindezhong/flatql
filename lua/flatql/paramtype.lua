@@ -55,12 +55,32 @@ local function param(e)
   return type(e) == "table" and e.kind == "param" and e or nil
 end
 
--- e is of type t, unless its type is known.
+-- The type of the k-th field of a row type, nil for another type; with the lengths of its name when
+-- it has one.
+local function field_of(session, t, k)
+  local own = t and t.key and T.row_type(t.key) or nil
+  local key = own and own.types[k]
+  if not key or key == "ANY" then
+    return key and ANY or nil
+  end
+  local named = t.type and T.row_type(t.type)
+  return named and named.types[k] and of_name(session, named.types[k], t.home) or of_key(key)
+end
+
+-- e is of type t, unless its type is known. The elements of a row written there are of its fields'
+-- types (20.6 SR 4: the subfields of a declared type).
 local function set(session, e, t)
   local x = param(e)
   local typing = session.typing
   if x and not typing[x.index] then
     typing[x.index] = t
+  elseif type(e) == "table" and e.kind == "vector" then
+    for k, item in ipairs(e.list) do
+      local of = field_of(session, t, k)
+      if of then
+        set(session, item, of)
+      end
+    end
   end
 end
 M.set = set
@@ -72,6 +92,8 @@ M.set = set
 local function type_of(e, cx)
   if e.kind == "param" then
     return cx.session.typing[e.index]
+  elseif e.kind == "typed" then -- (alike's)
+    return e.t
   elseif e.kind == "literal" and e.value == NULL then
     return nil
   end
@@ -86,17 +108,40 @@ local function type_of(e, cx)
 end
 M.type_of = type_of
 
--- The parameters of a list are of the type of the others (9.5).
-local function alike(list, cx)
-  local first, any, keys, n = nil, false, {}, 0
-  local rest = {}
+-- The parameters of a list are of the type of the others (9.5), and those in its rows of the types
+-- of the others' fields. cxs: the contexts of the list's expressions, when they are not all cx.
+local function alike(list, cx, cxs)
+  local width = 0
   for _, e in ipairs(list) do
+    width = e.kind == "vector" and math.max(width, #e.list) or width
+  end
+  for k = 1, width do
+    local items, own = {}, {}
+    for i, e in ipairs(list) do
+      local at = cxs and cxs[i] or cx
+      local x = e.kind == "vector" and e.list[k] or nil
+      if not x and e.kind ~= "vector" and not param(e) then
+        local t = field_of(cx.session, type_of(e, at), k)
+        x = t and { kind = "typed", t = t } or nil
+      end
+      if x then
+        items[#items + 1], own[#own + 1] = x, at
+      end
+    end
+    alike(items, cx, own)
+  end
+  local first, any, keys, n = nil, false, {}, 0
+  local names ---@type string[]? a declared row type's, which a row written there has not
+  local rest = {}
+  for i, e in ipairs(list) do
     if param(e) and not cx.session.typing[e.index] then
       rest[#rest + 1] = e
     else
-      local t = type_of(e, cx)
+      local t = type_of(e, cxs and cxs[i] or cx)
       if t then
         first = first or t
+        local row = e.kind ~= "vector" and t.key and T.row_type(t.key) or nil
+        names = names or row and row.names or nil
         any = any or not t.key
         n = n + 1
         keys[n] = t.key
@@ -109,6 +154,10 @@ local function alike(list, cx)
   local t = any and ANY or n == 1 and first or nil
   if not t then
     local key = overload.common(keys, n)
+    local row = names and T.row_type(key)
+    if names and row and row.n == #names then
+      key = T.make_row_type(names, row.types).name
+    end
     t = key == first.key and first or of_key(key)
   end
   for _, e in ipairs(rest) do
@@ -181,7 +230,7 @@ local function compared(a, b, cx)
         set(cx.session, xs[k], of_key(overload.of_column(cx.session, m)))
       end
     end
-  elseif not xs and not ys then
+  elseif not (xs or ys) or not (a.kind == "subquery" or b.kind == "subquery") then
     alike({ a, b }, cx)
   end
 end
@@ -297,7 +346,7 @@ NOTE["case"] = function(e, cx)
 end
 
 NOTE["cast"] = function(e, cx)
-  if param(e.expr) then
+  if param(e.expr) or e.expr.kind == "vector" then
     set(cx.session, e.expr, of_name(cx.session, e.type, e.home or cx.home))
   end
 end
@@ -411,7 +460,13 @@ function M.columns(session, cols)
       end
     end
     add(m)
-    if #list > 1 then
+    local rows = false
+    for _, e in ipairs(list) do
+      rows = rows or e.kind == "vector"
+    end
+    if #list > 1 and rows then
+      alike(list, cxs[1], cxs)
+    elseif #list > 1 then
       local t
       for k, e in ipairs(list) do
         if not param(e) then
@@ -433,6 +488,12 @@ end
 ---@param home string?
 function M.stored(session, e, typename, home)
   local x = param(e)
+  local row = not x and e.kind == "vector" and T.row_type(typename)
+  if row then
+    for k, item in ipairs(e.list) do
+      M.stored(session, item, row.types[k], home)
+    end
+  end
   if not x then
     return
   end

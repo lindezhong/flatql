@@ -1933,6 +1933,8 @@ The standard's row types (`T051`, `T053`). PostgreSQL's nearest are the composit
   Such text is read by `CAST`, by a row column and beside a row in a comparison: a field it does not
   name is NULL, a name the type has not an error (`22P02`). PostgreSQL's `(1,a)` is not read.
 - `typeof()` is `'row'`. In Lua a row is a table by field name ([Values](lua-api.md#values)).
+- A `?` in a row of a [prepared statement](#dynamic-sql) is of the field's type: `a = (?, ?)`,
+  `CAST((?, ?) AS ROW(...))`. `INFORMATION_SCHEMA.FIELDS` has the fields of each row type.
 - **Arrays and multisets** have rows as elements: `ROW(x INTEGER, y TEXT) ARRAY`, `ARRAY[(1, 'a'),
   (2, 'b')]`, `array_agg((x, y))`; `t.r[1].x` is a field of one.
 - **A field of a [distinct type](#distinct-types)**, `ROW(price usd, item TEXT)`, keeps it: `a.price
@@ -3364,7 +3366,8 @@ DEALLOCATE DESCRIPTOR o;
   below 0 those the standard has none for: `-1` JSON, `-2` `DECFLOAT`, `-3` any value, `-4` an
   extension's type. `PRECISION` of `integer` is in bits, as in `INFORMATION_SCHEMA`.
 - `WITH NESTING` lets the item of an array or a multiset be followed by one of its element, with
-  `LEVEL` 1. Without it such an item takes and gives no value.
+  `LEVEL` 1, and that of a [row](#rows) (`TYPE` 19) by the `DEGREE` ones of its fields. Those in
+  another take and give no `DATA`; without them the array's, multiset's or row's does not either.
 - `KEY_TYPE` is 1 when the columns have the table's primary key, 2 for another key, else 0, and
   `KEY_MEMBER` 1 for the columns of it. (To the letter, all columns together are a key of any query;
   here they are none.)

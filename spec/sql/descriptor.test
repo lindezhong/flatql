@@ -641,7 +641,7 @@ onlyif flatql
 statement error
 set descriptor v value 2 data = 4
 ----
-invalid DATA target: item 2 is of an array or a multiset
+invalid DATA target: item 2 is in an array, a multiset or a row
 
 onlyif flatql
 statement ok
@@ -651,7 +651,7 @@ onlyif flatql
 statement error
 get descriptor v value 2 v = data
 ----
-undefined DATA value: item 2 is of an array or a multiset
+undefined DATA value: item 2 is in an array, a multiset or a row
 
 onlyif flatql
 statement error
@@ -1333,3 +1333,351 @@ query
 get descriptor nested value 6 t = type, l = level, n = name, u = user_defined_type_name
 ----
 17,0,'e','pence'
+
+# A row is an item with its DEGREE, followed by its fields (20.9 GR 7, Table 25)
+onlyif flatql
+statement ok
+create table homes (id integer, a row(x integer, y varchar(5)), r row(p pence, q row(z date) array[2]))
+
+onlyif flatql
+statement ok
+prepare rw from 'select id, a, r from homes where a = ? and id = ?'
+
+onlyif flatql
+statement ok
+describe rw using descriptor nested
+
+onlyif flatql
+query
+get descriptor nested n = count, top = top_level_count
+----
+3,3
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type, d = degree, n = name
+----
+19,2,'a'
+
+onlyif flatql
+statement ok
+describe rw using descriptor nested with nesting
+
+onlyif flatql
+query
+get descriptor nested n = count, top = top_level_count
+----
+9,3
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type, d = degree, l = level, n = name
+----
+19,2,0,'a'
+
+onlyif flatql
+query
+get descriptor nested value 3 t = type, l = level, n = name, un = unnamed
+----
+4,1,'x',0
+
+onlyif flatql
+query
+get descriptor nested value 4 t = type, l = level, n = name, len = length
+----
+12,1,'y',5
+
+onlyif flatql
+query
+get descriptor nested value 5 t = type, l = level, n = name, d = degree
+----
+19,0,'r',2
+
+onlyif flatql
+query
+get descriptor nested value 6 t = type, l = level, n = name, u = user_defined_type_name
+----
+17,1,'p','pence'
+
+onlyif flatql
+query
+get descriptor nested value 7 t = type, l = level, n = name, c = cardinality
+----
+50,1,'q',2
+
+onlyif flatql
+query
+get descriptor nested value 8 t = type, l = level, n = name, d = degree
+----
+19,2,'element',1
+
+onlyif flatql
+query
+get descriptor nested value 9 t = type, l = level, n = name
+----
+9,3,'z'
+
+onlyif flatql
+statement ok
+insert into homes values (1, (4, 'b'), (2, array[row(date '2024-01-31')])), (2, null, null)
+
+onlyif flatql
+statement ok
+describe input rw using descriptor nested with nesting
+
+onlyif flatql
+query
+get descriptor nested n = count, top = top_level_count
+----
+4,2
+
+onlyif flatql
+statement ok
+set descriptor nested value 1 data = row(4, 'b')
+
+onlyif flatql
+statement ok
+set descriptor nested value 4 data = 1
+
+onlyif flatql
+query
+execute rw using descriptor nested
+----
+1,{"x":4,"y":"b"},{"p":2.00,"q":[{"z":"2024-01-31"}]}
+
+onlyif flatql
+statement error
+set descriptor nested value 1 data = row(4, 'too long')
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement error
+set descriptor nested value 1 data = (4, 'b', 5)
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement error
+set descriptor nested value 2 data = 4
+----
+invalid DATA target: item 2 is in an array, a multiset or a row
+
+onlyif flatql
+statement error
+get descriptor nested value 2 d = data
+----
+undefined DATA value: item 2 is in an array, a multiset or a row
+
+# an area of one's own: LEVEL follows the DEGREE (20.5 GR 4 b)
+onlyif flatql
+statement ok
+allocate descriptor own with max 9
+
+onlyif flatql
+statement ok
+set descriptor own count = 5
+
+onlyif flatql
+statement ok
+set descriptor own value 1 type = 19, degree = 2
+
+onlyif flatql
+statement ok
+set descriptor own value 2 level = 1, type = 50
+
+onlyif flatql
+statement ok
+set descriptor own value 3 level = 2, type = 4
+
+onlyif flatql
+statement error
+set descriptor own value 4 level = 2, type = 4
+----
+invalid LEVEL value 2 of item 4
+
+onlyif flatql
+statement error
+set descriptor own value 4 level = 0, type = 4
+----
+invalid LEVEL value 0 of item 4
+
+onlyif flatql
+statement error
+set descriptor own value 4 level = 3, type = 4
+----
+invalid LEVEL value 3 of item 4
+
+onlyif flatql
+statement error
+set descriptor own value 1 data = row(array[1], 'y')
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement ok
+set descriptor own value 4 level = 1, type = 12, length = 5
+
+onlyif flatql
+statement error
+set descriptor own value 5 level = 1, type = 4
+----
+invalid LEVEL value 1 of item 5
+
+onlyif flatql
+statement ok
+set descriptor own value 5 level = 0, type = 4, data = 3
+
+onlyif flatql
+statement ok
+set descriptor own value 1 data = row(array[1], 'y')
+
+onlyif flatql
+statement ok
+prepare two from 'select ?, ?'
+
+onlyif flatql
+query
+execute two using descriptor own
+----
+'{"f1":[1],"f2":"y"}','3'
+
+# the parameters in a row are of its fields' types (20.6 SR 4: subfields)
+onlyif flatql
+statement ok
+prepare w1 from 'insert into homes (id, a) values (3, (?, ?))'
+
+onlyif flatql
+statement ok
+describe input w1 using descriptor nested
+
+onlyif flatql
+query
+get descriptor nested value 1 t = type
+----
+4
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type, l = length
+----
+12,5
+
+onlyif flatql
+statement ok
+execute w1 using '5', 'c'
+
+onlyif flatql
+statement ok
+prepare w2 from 'update homes set a = (?, a.y) where a = (?, ?) or a in ((?, ?), ?)'
+
+onlyif flatql
+statement ok
+describe input w2 using descriptor nested
+
+onlyif flatql
+query
+get descriptor nested value 1 t = type
+----
+4
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type
+----
+4
+
+onlyif flatql
+query
+get descriptor nested value 3 t = type
+----
+12
+
+onlyif flatql
+query
+get descriptor nested value 4 t = type
+----
+4
+
+onlyif flatql
+query
+get descriptor nested value 5 t = type
+----
+12
+
+onlyif flatql
+query
+get descriptor nested value 6 t = type, d = degree
+----
+19,2
+
+onlyif flatql
+statement ok
+execute w2 using 6, 5, 'c', 0, 'z', '{"x":7,"y":"z"}'
+
+onlyif flatql
+query
+select a from homes order by id
+----
+{"x":4,"y":"b"}
+NULL
+{"x":6,"y":"c"}
+
+onlyif flatql
+statement ok
+prepare w3 from 'select cast((?, ?) as row(k integer, l date)), case when true then (?, 1) else (1.5, 2) end'
+
+onlyif flatql
+statement ok
+describe input w3 using descriptor nested
+
+onlyif flatql
+query
+get descriptor nested value 1 t = type
+----
+4
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type
+----
+9
+
+onlyif flatql
+query
+get descriptor nested value 3 t = type
+----
+2
+
+onlyif flatql
+query
+execute w3 using '3', '2024-01-31', 7
+----
+{"k":3,"l":"2024-01-31"},{"f1":7,"f2":1}
+
+onlyif flatql
+statement ok
+prepare w4 from 'values ((?, 1)), ((date ''2024-01-01'', ?))'
+
+onlyif flatql
+query
+execute w4 using '2024-01-05', '7'
+----
+{"f1":"2024-01-05","f2":1}
+{"f1":"2024-01-01","f2":7}
+
+onlyif flatql
+statement error
+prepare w5 from 'insert into homes (a) values ((:n, :n))'
+----
+inconsistent types deduced for parameter :n: integer and character varying
+
+onlyif flatql
+statement ok
+prepare w6 from 'select (?, 1)'
+
+onlyif flatql
+query
+execute w6 using 'x'
+----
+{"f1":"x","f2":1}

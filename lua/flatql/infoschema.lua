@@ -128,6 +128,14 @@ local VIEWS = {
     udt_catalog udt_schema udt_name scope_catalog scope_schema scope_name
     #maximum_cardinality dtd_identifier declared_data_type
     #declared_numeric_precision #declared_numeric_scale]],
+  fields = [[object_catalog object_schema object_name object_type row_identifier
+    field_name #ordinal_position data_type #character_maximum_length #character_octet_length
+    character_set_catalog character_set_schema character_set_name collation_catalog
+    collation_schema collation_name #numeric_precision #numeric_precision_radix
+    #numeric_scale #datetime_precision interval_type #interval_precision
+    udt_catalog udt_schema udt_name scope_catalog scope_schema scope_name
+    #maximum_cardinality dtd_identifier declared_data_type
+    #declared_numeric_precision #declared_numeric_scale]],
   triggered_update_columns = [[trigger_catalog trigger_schema trigger_name
     event_object_catalog event_object_schema event_object_table event_object_column]],
   user_defined_types = [[user_defined_type_catalog user_defined_type_schema
@@ -1234,65 +1242,104 @@ function ROWS.user_defined_types(cx, emit)
   end)
 end
 
--- A row for the elements of each array or multiset type, those of arrays of arrays too: declared
--- the type of an object, id its DTD_IDENTIFIER; the elements' is a and it (PostgreSQL's), so an
--- element's elements have aa and it. unit, inner, schema: the object's database.
-local function put_elements(cx, emit, about, declared, id, s, schema)
-  local dom = s.unit and s.unit.catalog:domain(s.inner, declared)
-    or require("flatql.domain").of_cast(cx.session, declared, schema)
-  if dom and not dom.composite then
-    declared = not dom.distinct and dom.base or nil
+-- The types in a type: a row for the elements of each array or multiset type and for each field of
+-- each row type, at any depth. declared the type of an object, id its DTD_IDENTIFIER; the elements'
+-- is "a" and it (PostgreSQL's), so an element's elements have aa and it; the i-th field's is "f",
+-- i, "_" and it. unit, inner, schema: the object's database; what is emitted: "element" or "field".
+local function put_inner(cx, emit, about, declared, id, s, schema, what)
+  local function typed(name)
+    return s.unit and s.unit.catalog:domain(s.inner, name)
+      or require("flatql.domain").of_cast(cx.session, name, schema)
   end
-  local of = declared and T.collection_type(declared)
-  while of do
-    local r = {
-      collection_type_identifier = id,
-      dtd_identifier = "a" .. id,
-      object_catalog = OWNER,
-      object_schema = about.schema,
-      object_name = about.name,
-      object_type = about.type,
-    }
-    local el = s.unit and s.unit.catalog:domain(s.inner, of)
-      or require("flatql.domain").of_cast(cx.session, of, schema)
-    if el and el.distinct then
-      put_distinct(r, require("flatql.distinct").home(cx.session, el), el)
+  -- A domain's elements are its base type's; a distinct type's are its own object's.
+  local function base(name)
+    local dom = typed(name)
+    if dom and not dom.composite then
+      return not dom.distinct and dom.base or nil, dom
+    end
+    return name, dom
+  end
+  local function put(r, name)
+    r.object_catalog, r.object_schema = OWNER, about.schema
+    r.object_name, r.object_type = about.name, about.type
+    local dom = select(2, base(name))
+    if dom and dom.distinct then
+      put_distinct(r, require("flatql.distinct").home(cx.session, dom), dom)
     else
-      of = el and not el.composite and el.base or of -- a domain's: its base type's
-      put_type(r, of)
+      put_type(r, (base(name)))
     end
     emit(r)
-    id, of = "a" .. id, T.collection_type(of)
   end
+  local function walk(name, at)
+    local whole = base(name)
+    local of = whole and T.collection_type(whole)
+    local row = whole and not of and T.row_type(whole)
+    if of then
+      local own = "a" .. at
+      if what == "element" then
+        put({ collection_type_identifier = at, dtd_identifier = own }, of)
+      end
+      walk(of, own)
+    end
+    if row then
+      for i, t in ipairs(row.types) do
+        local own = ("f%d_%s"):format(i, at)
+        if what == "field" then
+          local r = { row_identifier = at, dtd_identifier = own, field_name = row.names[i] }
+          r.ordinal_position = i
+          put(r, t)
+        end
+        walk(t, own)
+      end
+    end
+  end
+  walk(declared, id)
 end
 
-function ROWS.element_types(cx, emit)
+-- put_inner for each object with a type.
+local function inner_types(cx, emit, what)
   for _, rel in ipairs(relations(cx)) do
     for i, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
       if type(c.type) == "string" then
         local about = { schema = rel.schema, name = rel.def.name, type = "TABLE" }
-        put_elements(cx, emit, about, c.type, ("%d"):format(i), rel, rel.schema)
+        put_inner(cx, emit, about, c.type, ("%d"):format(i), rel, rel.schema, what)
       end
     end
   end
   each_row(cx, "domains", function(schema, row, s)
     local about = { schema = schema, name = row[2], type = "DOMAIN" }
-    put_elements(cx, emit, about, row[2], "1", s, schema)
+    put_inner(cx, emit, about, row[2], "1", s, schema, what)
   end)
   each_row(cx, "types", function(schema, row, s)
     local about = { schema = schema, name = row[2], type = "USER-DEFINED TYPE" }
-    put_elements(cx, emit, about, row[3], "1", s, schema)
+    put_inner(cx, emit, about, row[3], "1", s, schema, what)
   end)
   each_row(cx, "routines", function(schema, row, s)
     local r, ast = routine_of(schema, row)
     local about = { schema = schema, name = r.specific_name, type = "ROUTINE" }
-    if row[5] ~= NULL and not ast.returns_table then
-      put_elements(cx, emit, about, row[5], "0", s, schema)
+    local result = row[5] ~= NULL and row[5] or nil
+    if ast.returns_table then -- a multiset of rows (9075-2 11.60 SR 4)
+      local names, types = {}, {}
+      for i, c in ipairs(ast.returns_table) do
+        names[i], types[i] = c.name, c.type
+      end
+      result = T.make_row_type(names, types).name .. " MULTISET"
+    end
+    if result then
+      put_inner(cx, emit, about, result, "0", s, schema, what)
     end
     for i, p in ipairs(ast.params) do
-      put_elements(cx, emit, about, p.type, ("%d"):format(i), s, schema)
+      put_inner(cx, emit, about, p.type, ("%d"):format(i), s, schema, what)
     end
   end)
+end
+
+function ROWS.element_types(cx, emit)
+  inner_types(cx, emit, "element")
+end
+
+function ROWS.fields(cx, emit)
+  inner_types(cx, emit, "field")
 end
 
 -- What a query or a routine's statements use ----------------------------------------------

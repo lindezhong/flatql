@@ -649,6 +649,24 @@ select t.a.z from t
 ----
 42703
 
+# by hand: 9075-11 5.32, 6.28: a row for each field; PostgreSQL has no FIELDS
+skipif postgresql
+statement ok
+create table with_fields (id integer, a row (x integer, y varchar (5)))
+
+skipif postgresql
+query
+select field_name, ordinal_position, data_type, character_maximum_length from information_schema.fields where lower(object_name) = 'with_fields' order by ordinal_position
+----
+'x',1,'integer',NULL
+'y',2,'character varying',5
+
+skipif postgresql
+query
+select c.data_type from information_schema.columns as c join information_schema.fields as f on f.object_name = c.table_name and f.row_identifier = c.dtd_identifier where f.field_name = 'y' and lower(c.table_name) = 'with_fields'
+----
+'ROW'
+
 feature T053
 # by hand: 9075-2, 7.12
 skipif postgresql
