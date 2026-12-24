@@ -758,6 +758,9 @@ local function subscripted(c, cx)
   local ok, x ---@type boolean, any
   if node.kind == "element" then
     local base = node.expr
+    while base.kind == "element" do -- x[1] [2]
+      base = base.expr
+    end
     if base.kind == "subquery" then
       overload.note_columns(base, sub_plan(base, cx).last)
     elseif
@@ -768,7 +771,7 @@ local function subscripted(c, cx)
     then
       compile(base, cx)
     end
-    ok, x = pcall(overload.type_of, base, cx)
+    ok, x = pcall(overload.type_of, node.expr, cx)
     ok = ok and overload.element_type(overload.plain(cx.session, x)) ~= nil
   else
     ok, x = pcall(accessor_base, node, cx)

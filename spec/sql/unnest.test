@@ -30,7 +30,22 @@ onlyif flatql
 query
 select array(select array[v] from t where g = 1 order by v), array(select a from t where g = 1 order by v)[1][2]
 ----
-[[1],[3]],[null,5]
+[[1],[3]],5
+
+# the last subscript is one, not SQLite's [name], whatever stands before the others
+onlyif flatql
+statement ok
+create function ff () returns integer array array language sql return array[array[1, 2], array[3, 4]]
+
+onlyif flatql
+query
+select ff()[2][1], array(select array[array[7, 8]])[1][1][2], ff()[1] [2]
+----
+3,8,2
+
+onlyif flatql
+statement ok
+drop function ff
 
 onlyif flatql
 query
