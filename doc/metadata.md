@@ -386,7 +386,8 @@ is dropped, one with a number can get another.
   join may leave out, a literal, `COUNT`, a row number, `COALESCE` with one such, `CASE` with
   `ELSE`, and operators, comparisons and casts of such. Of a `UNION` in each query, of an
   `INTERSECT` in one, of an `EXCEPT` in the first. What cannot be told is `YES`: another
-  function's result, a subquery's, a sum, an arithmetic of REALs (∞ − ∞ is NULL).
+  function's result, a subquery's, a sum, an arithmetic of REALs (∞ − ∞ is NULL), a comparison of
+  rows, arrays or multisets (a NULL in them makes it NULL).
 - A view's column that is a table's has that column's type; an expression's is known only
   when it can be of one type alone, and is NULL otherwise. A view whose query fails now
   has no columns.

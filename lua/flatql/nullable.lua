@@ -123,11 +123,12 @@ for op in ("= == <> != < <= > >="):gmatch("%S+") do
   COMPARING[op] = true
 end
 
--- Whether an operand of a comparison is a row, which can have a NULL field: the comparison may be
--- NULL though no operand is (9075-2 7.12 SR 21 b xviii).
+-- Whether an operand of a comparison is a row, an array or a multiset, which can have a NULL in it:
+-- the comparison may be NULL though no operand is (9075-2 7.12 SR 21 b xviii).
+local COMPOSITE = { row = true, array = true, multiset = true }
 local function composite(e, cx)
   local ok, x = pcall(planner.compile, e, cx)
-  return ok and x.aff == "row"
+  return ok and COMPOSITE[x.aff] or false
 end
 
 local function all(list, cx, plan)

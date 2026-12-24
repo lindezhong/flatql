@@ -869,6 +869,27 @@ select lower(table_name), is_nullable from information_schema.columns where lowe
 'u','YES'
 'w','NO'
 
+# by hand: 9075-2, 7.12 SR 21 b xviii (a comparison of arrays, multisets); PostgreSQL: YES always
+skipif postgresql
+statement ok
+create table c (l integer array not null, m integer multiset not null, id integer not null)
+
+# by hand: 9075-2, 7.12 SR 21 b xviii (a comparison of arrays, multisets); PostgreSQL: YES always
+skipif postgresql
+statement ok
+create view cv as select l = l as a, l in (l) as b, l between l and l as c, m = m as d, id = id as e from c
+
+# by hand: 9075-2, 7.12 SR 21 b xviii (a comparison of arrays, multisets); PostgreSQL: YES always
+skipif postgresql
+query
+select lower(column_name), is_nullable from information_schema.columns where lower(table_name) = 'cv' order by ordinal_position
+----
+'a','YES'
+'b','YES'
+'c','YES'
+'d','YES'
+'e','NO'
+
 feature T111
 # by hand: 9075-2, 7.12, 7.13, 11.32; PostgreSQL has none
 skipif postgresql
