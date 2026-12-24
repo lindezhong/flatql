@@ -389,7 +389,8 @@ standard's, PostgreSQL's) reads a sample of a table: each row with a chance of `
 `SYSTEM` samples rows as `BERNOULLI` does. Without `REPEATABLE` the sample is random; with
 it, a seed gives the same rows each time while the table's rows stay as they were, two
 equal rows alike (the choice is of a row's values and the seed). A view or a `WITH` query
-has no sample (`TABLESAMPLE clause can only be applied to tables and materialized views`).
+has no sample (`TABLESAMPLE clause can only be applied to tables and materialized views`), and a
+view of a sample cannot be written.
 
 Tables are joined one at a time. With only inner joins, the first is the table with the
 fewest rows, and the next the smallest that an `=` ties to the tables joined so far (so

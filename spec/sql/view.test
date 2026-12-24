@@ -1091,3 +1091,29 @@ select with.x from (select 1 as x) with limit 1
 onlyif flatql
 statement ok
 drop table ct cascade
+
+# A view of a sample is not updatable (rewriteHandler.c:2807); it said "no such column: s1.a".
+statement ok
+CREATE TABLE s1 (a INTEGER, b INTEGER)
+
+onlyif flatql
+statement ok
+CREATE VIEW sampled AS SELECT * FROM s1 TABLESAMPLE BERNOULLI (100)
+
+onlyif flatql
+statement error
+UPDATE sampled SET b = 5
+----
+cannot modify sampled because it is a view
+
+onlyif flatql
+statement error
+INSERT INTO sampled VALUES (3, 3)
+----
+cannot modify sampled because it is a view
+
+onlyif flatql
+statement error
+DELETE FROM sampled
+----
+cannot modify sampled because it is a view
