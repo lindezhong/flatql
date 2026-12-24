@@ -44,3 +44,10 @@ SELECT CAST(address AS ROW(line1 TEXT, town TEXT, code TEXT)).town FROM customer
 SELECT (SELECT MIN(id) AS first, MAX(id) AS last FROM customers) AS ids;
 -- ids
 -- {"first":1,"last":3}
+
+-- All fields as columns, under other names.
+SELECT id, customers.address.* AS (line1, town, code) FROM customers ORDER BY id;
+-- id | line1     | town  | code
+-- 1  | Main St 1 | Bonn  | 53111
+-- 2  | Elm St 7  | Mainz | 55116
+-- 3  | NULL      | Trier | NULL

@@ -62,6 +62,30 @@ local function references(session, probe, item, param)
   return out
 end
 
+-- Result columns over item with the fields of rows in the place of (e).*, t.a.* and a.*, as the
+-- planner reads them (sqlrow.lua spread).
+local function spread(session, cols, item, param)
+  local out = {}
+  for _, c in ipairs(cols) do
+    if c.all or c.star and c.table then
+      c.spread = nil
+      references(session, {
+        kind = "select",
+        distinct = false,
+        columns = { c },
+        from = { item },
+      }, item, param)
+    end
+    for _, f in ipairs(c.spread or {}) do
+      out[#out + 1] = { expr = f.ast, alias = f.alias }
+    end
+    if not c.spread then
+      out[#out + 1] = c
+    end
+  end
+  return out
+end
+
 -- What stands for a node of references: the column's expression, or the field or the member of JSON
 -- of it that the node names (t.a.x, a.x: planner.lua resolve_column).
 local function instead(e, expr)
@@ -176,7 +200,7 @@ function M.analyze(session, schema, vdef)
   -- The base's columns (a view's as a query of it sees them), by number: a reference
   -- resolves to one. FROM t AS x (p, q) names them p, q there.
   local bcols = bdef.view and planner.view_def(session, bschema, bdef).columns or bdef.columns
-  for _, c in ipairs(sel.columns) do
+  for _, c in ipairs(spread(session, sel.columns, item)) do
     if c.star then
       if c.table and lower(c.table) ~= ref_alias then
         return nil, NOT_SINGLE
@@ -308,7 +332,7 @@ function M.rewrite(session, s, param, schema, vdef, info)
   local returning
   if s.returning then
     returning = {}
-    for _, c in ipairs(s.returning) do
+    for _, c in ipairs(spread(session, s.returning, ritem, param)) do
       if c.star then
         for i, n in ipairs(info.names) do
           local e = { kind = "column", table = s.table, name = n }

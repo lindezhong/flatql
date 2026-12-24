@@ -35,6 +35,27 @@ function M.new(items, ty)
   return setmetatable(v, MT)
 end
 
+---A row with the names that the type ty has for its fields, of rows of several types (9075-2 9.5
+---SR 3): of the branches of a CASE, the queries of a UNION. Any other value as it is.
+---@param v any
+---@param ty table
+---@return any
+function M.named(v, ty)
+  if not T.is_row(v) or v.ty == ty or v.n ~= ty.n then
+    return v
+  end
+  local items, same = {}, true
+  for i = 1, v.n do
+    local of = T.is_row(v[i]) and T.row_type(ty.types[i])
+    items[i] = v[i]
+    if of then
+      items[i] = M.named(v[i], of)
+    end
+    same = same and items[i] == v[i] and v.ty.names[i] == ty.names[i]
+  end
+  return same and v or M.new(items, T.make_row_type(ty.names, v.ty.types))
+end
+
 -- Text ---------------------------------------------------------------------------------
 
 ---The text of a row: a JSON object, its fields' names as the type has them.

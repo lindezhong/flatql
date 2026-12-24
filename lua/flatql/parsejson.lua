@@ -557,12 +557,38 @@ function M.new(p)
     made.accessor = { name = member, element = element, path = path, has_field = has_field }
     if c.schema then
       made.accessor.schema = { name = c.name, tok = c.tok, steps = table.concat(steps, "", 2) }
+      made.accessor.column_node = c
     end
     if last and #steps == own + 1 then
       last.subscript = made -- t.c [1] may be an alias (parser.lua result_columns)
       made.accessor.column = c
     end
     return made
+  end
+
+  ---Of an accessor made that ends with .*, what is before that: t.a of t.a.*, whose fields it
+  ---gives when it is a row (sqlrow.lua spread).
+  ---@param made table
+  ---@return table? node
+  function P.before_star(made)
+    local a = made.accessor
+    local n = #a.path
+    if a.path[n].text ~= ".*" then
+      return nil
+    elseif n == 1 then
+      return made.args[1]
+    elseif n == 2 and a.schema and a.path[1].name then
+      return a.column_node
+    end
+    local out, path = {}, {}
+    for k, v in pairs(made) do
+      out[k] = v
+    end
+    for k = 1, n - 1 do
+      path[k] = a.path[k]
+    end
+    out.accessor = { name = a.path[n - 1].name, path = path, has_field = true, schema = a.schema }
+    return out
   end
 
   ---The expression e without its last subscripts: with the column of the accessor made, or what

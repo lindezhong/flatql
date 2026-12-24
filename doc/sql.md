@@ -1884,10 +1884,12 @@ SELECT ROW(1, 'a'), (1, 2).f2, (SELECT 1 AS x, 2 AS y).y;
 -- {"f1":1,"f2":"a"} | 2 | 2
 SELECT CAST((1, 2.5) AS ROW(x INTEGER, y TEXT)), CAST('{"y":"b"}' AS ROW(x INTEGER, y TEXT)).y;
 -- {"x":1,"y":"2.5"} | b
+SELECT id, people.home.* AS (street, town) FROM people WHERE id = 1;
+-- 1 | Main St | Bonn
 ```
 
-The standard's row types (`T051`). PostgreSQL's nearest are the composite types that `CREATE TYPE`
-names; SQLite has rows only in comparisons.
+The standard's row types (`T051`, `T053`). PostgreSQL's nearest are the composite types that
+`CREATE TYPE` names; SQLite has rows only in comparisons.
 
 - **The type** is `ROW(name type, ...)`: a column's, a `CAST`'s, a routine's result. The fields may
   be arrays and rows. Two fields of one name are an error.
@@ -1897,6 +1899,14 @@ names; SQLite has rows only in comparisons.
 - **A field** is `t.a.x`, `a.x` or `(a).x`, in a row in a row `t.a.x.y`; of any other expression
   `(...).x`. The field of a NULL row is NULL. A column `x` of a table `a` is meant before a field
   `x` of a column `a`. PostgreSQL has the form with parentheses only.
+- **All fields** are `t.a.*`, `a.*` or `(...).*`, a column for each in the select list and in
+  `RETURNING`, named as the fields or by `AS (name, ...)`, one for each. `a.*` is the table `a`'s
+  if `FROM` has one; a table's columns take names too: `t.* AS (p, q)`. Of a JSON column `t.j.*` is
+  [its members](#the-simplified-accessor). A view's column that is a field cannot be written.
+- **Rows of several expressions**, of `CASE`, `UNION` or `VALUES`, have the fields' types in
+  common, and a field's name if all have it, else `f1`, `f2`, ...
+- **`UNNEST`** of an array or a multiset of rows has a column for each field, as in the standard and
+  in PostgreSQL: `UNNEST(ARRAY[(1, 'a'), (2, 'b')]) AS u (n, s)`; of a NULL row each is NULL.
 - **A column** stores each field as a column of its type would, by position: the names need not
   agree. Its `DEFAULT` can only be NULL, as in the standard. A row can be a key, be indexed (a field
   too: `CREATE INDEX i ON people ((home).city)`, which `home.city = 'Bonn'` uses) and joined by.
@@ -1921,7 +1931,6 @@ names; SQLite has rows only in comparisons.
 - A routine's parameter cannot be of a row type, as in the standard, but a row's array can.
   A [domain](#domains) or a [distinct type](#distinct-types) cannot be made of one, and a field
   cannot be of either (`UNSUPPORTED`).
-- `t.a.*` for all fields (`T053`) is not there yet.
 
 ### Dates and times
 

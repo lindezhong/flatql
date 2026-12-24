@@ -57,13 +57,14 @@ end
 ---@param x table
 ---@param name string
 ---@param session table
+---@param at integer? its place, when another has the name too
 ---@return table?
-function M.field(x, name, session)
+function M.field(x, name, session, at)
   local ty = x.aff == "row" and M.type(x)
   if not ty then
     return nil
   end
-  local i = rows.place(ty, name)
+  local i = at or rows.place(ty, name)
   if not i then
     E.raise("ERROR", 'column "%s" not found in data type %s', name, overload.name(ty.name))
   end
@@ -86,7 +87,7 @@ end
 ---@return table
 function M.compile(e, cx)
   local x = planner().compile(e.expr, cx)
-  local r = M.field(x, e.name, cx.session)
+  local r = M.field(x, e.name, cx.session, e.at)
   if not r then
     local t = overload.type_of(e.expr, cx)
     E.raise("ERROR", "type %s has no fields: it is no row", overload.name(t))
@@ -94,6 +95,69 @@ function M.compile(e, cx)
   ---@cast r table
   e.t = r.t or false
   return r
+end
+
+-- The row type of an expression that may give none, or that no column is there for; nil then.
+local function row_type_of(e, cx)
+  local ok, t = pcall(function()
+    if e.kind == "subquery" or e.accessor then
+      planner().compile(e, cx) -- (its columns, its field noted)
+    end
+    return overload.type_of(e, cx)
+  end)
+  local ty = ok and T.row_type(t) or nil
+  if not ty and e.kind == "call" and not e.accessor then -- a routine's
+    local found, x = pcall(planner().compile, e, cx)
+    ty = found and x.aff == "row" and M.type(x) or nil
+  end
+  return ty
+end
+
+---The columns that a result column of all the fields of a row stands for (9075-2 7.12 SR 8, 9):
+---(e).*, t.a.* and a.*, a table's t.* aside, which is meant first. nil when c is none of these or
+---the row is JSON.
+---@param c table the parser's: { star, table, schema } or { expr, all, names }
+---@param cx table
+---@param named fun(c: table): boolean whether FROM has the table of a star
+---@return table[]? cols { ast, alias }
+function M.spread(c, cx, named)
+  local e = c.all
+  if c.star then
+    if not c.table or named(c) then
+      return nil
+    end
+    e = { kind = "column", table = c.schema, name = c.table, tok = c.ttok, ttok = c.stok }
+  elseif not e then
+    return nil
+  end
+  local ty = row_type_of(e, cx)
+  if not ty then
+    if c.star or e ~= c.expr and not c.names then
+      return nil -- (a table's name that FROM has not; the members of JSON)
+    end
+    planner().compile(e, cx) -- its own error, if it has one
+    E.raise("ERROR", "type %s has no fields: it is no row", overload.name(overload.type_of(e, cx)))
+  end
+  ---@cast ty table
+  M.check_names(c.names, ty.n)
+  local cols, seen = {}, {}
+  for i = 1, ty.n do
+    local l = ty.names[i]:lower()
+    local ast = { kind = "field", expr = e, name = ty.names[i], at = seen[l] and i or nil }
+    seen[l] = true
+    cols[i] = { ast = ast, alias = c.names and c.names[i] or ty.names[i] }
+  end
+  c.spread = cols
+  return cols
+end
+
+---x.* AS (name, ...) has as many names as x.* has columns (9075-2 7.12 SR 9 a).
+---@param names string[]?
+---@param n integer
+function M.check_names(names, n)
+  if names and #names ~= n then
+    E.raise("ERROR", "the names after .* are %d, its columns %d", #names, n)
+  end
 end
 
 ---The fields of a compiled expression's rows, each an expression: those of one row, that the first
@@ -236,6 +300,53 @@ function M.walk(e, x, from, cx)
   end
   e.accessor.field = x
   return x
+end
+
+---The function f with the names of the type t for the fields of the rows it gives.
+---@param f function
+---@param t string
+---@return function
+function M.naming(f, t)
+  local ty = T.row_type(t) --[[@as table]]
+  return function(row)
+    return rows.named(f(row), ty)
+  end
+end
+
+---The rows of a set operation's query or of VALUES, with the names their columns' types in common
+---have for the fields of rows.
+---@param run function
+---@param metas table[] the columns, for overload.of_column
+---@param session table
+---@return function run
+function M.named_columns(run, metas, session)
+  local types, any = {}, false
+  for i, m in ipairs(metas) do
+    types[i] = m.aff == "row" and T.row_type(overload.of_column(session, m)) or false
+    any = any or types[i] ~= false
+  end
+  if not any then
+    return run
+  end
+  return function(...)
+    local out = {}
+    for k, r in ipairs(run(...)) do
+      out[k] = r
+      for i, ty in ipairs(types) do
+        local v = ty and rows.named(r[i], ty)
+        if ty and v ~= r[i] then
+          if out[k] == r then -- (it may be a table's own)
+            out[k] = {}
+            for j = 1, #types do
+              out[k][j] = r[j]
+            end
+          end
+          out[k][i] = v
+        end
+      end
+    end
+    return out
+  end
 end
 
 ---Whether the rows two compiled expressions give are equal when their keys are: of the same

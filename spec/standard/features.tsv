@@ -425,8 +425,8 @@ T047	POSITION, OCTET_LENGTH, TRIM, and SUBSTRING for BLOBs	yes
 T048	Concatenation of BLOBs	yes	
 T049	BLOB locator: non-holdable	host	locators
 T050	POSITION, CHAR_LENGTH, OCTET_LENGTH, LOWER, TRIM, UPPER, and SUBSTRING for CLOBs	yes	
-T051	Row types	partial	no all fields reference (t.a.*)
-T053	Explicit aliases for all-fields reference	no	no all-fields reference (t.a.* AS (p, q))
+T051	Row types	yes	
+T053	Explicit aliases for all-fields reference	yes	
 T054	GREATEST and LEAST	yes	
 T055	String padding functions	yes	
 T056	Multi-character TRIM functions	yes	

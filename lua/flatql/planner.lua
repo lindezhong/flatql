@@ -810,6 +810,45 @@ local function subscripted(c, cx)
   return c
 end
 
+-- Result columns with the fields of rows in the place of (e).*, t.a.* and a.* (sqlrow.lua spread).
+local function spread(cols, cx)
+  local out
+  local function named(c)
+    for _, sc in ipairs(cx.scopes or {}) do
+      if scope_matches(sc, c.schema, c.table) then
+        return true
+      end
+      for _, col in ipairs(sc.def.nested and sc.def.columns or {}) do
+        if qual_matches(col, c.schema, c.table) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  for i, c in ipairs(cols) do
+    local fields
+    if c.all or c.star and c.table then
+      if not (c.star_of and named(c.star_of)) then
+        fields = sqlrow().spread(c, cx, named)
+      end
+    end
+    if fields and not out then
+      out = {}
+      for k = 1, i - 1 do
+        out[k] = cols[k]
+      end
+    end
+    for _, f in ipairs(fields or {}) do
+      out[#out + 1] = { expr = f.ast, alias = f.alias }
+    end
+    if out and not fields then
+      out[#out + 1] = c
+    end
+  end
+  return out or cols
+end
+
 local function resolve_column(e, cx)
   local found = find_column(e, cx)
   e.member = nil -- (same_expr's)
@@ -3552,6 +3591,9 @@ function compile(e, cx)
     if T.row_type(t) then
       x.aff, x.t = "row", t
       x.type = x.type or e.kind == "cast" and e.type or nil
+      if e.kind == "case" or e.kind == "call" then -- of branches, of coalesce()'s arguments
+        x.f = sqlrow().naming(x.f, t --[[@as string]])
+      end
     end
   end
   if distinct.any(cx.session) then
@@ -4306,7 +4348,7 @@ function M.returning_in(cx, cols)
   cx.clause = "returning"
   local names, fs, per_row = {}, {}, false
   local last = {} -- as a query's plan has (overload.of_column)
-  for _, c in ipairs(cols) do
+  for _, c in ipairs(spread(cols, cx)) do
     c = subscripted(c, cx)
     if c.star and c.table and not cx.merge_state then
       E.raise("ERROR", 'RETURNING may not use "TABLE.*" wildcards')
@@ -5599,7 +5641,7 @@ function search_cycle(session, c, param)
   second.columns = {}
   local by_col = {}
   for i, rc in ipairs(right.columns) do
-    if rc.star then
+    if rc.star or rc.all then
       E.raise(
         "UNSUPPORTED",
         "* in the recursive query of a SEARCH or CYCLE clause is not supported"
@@ -5812,6 +5854,7 @@ local function unnest_def(f, cx)
     return nil
   end
   local columns, by_name = {}, {}
+  local widths, of_rows = {}, false -- of an array of rows: a column for each field (7.6 SR 7 m)
   local saved = cx.used
   cx.used = {}
   for i, a in ipairs(f.args) do
@@ -5832,12 +5875,23 @@ local function unnest_def(f, cx)
       E.raise("ERROR", "could not determine the type of argument %d of unnest: CAST it", i)
     end
     local plain = overload.plain(cx.session, of)
-    columns[i] = {
-      name = #f.args == 1 and f.alias or "unnest",
-      type = plain,
-      affinity = plain and T.affinity(plain) or "ANY",
-      domain = of and plain ~= of and overload.typed(of) or nil,
-    }
+    local ty = T.row_type(plain)
+    if ty then
+      widths[i], of_rows = ty.n, true
+      for k = 1, ty.n do
+        local type = ty.types[k] ~= "ANY" and ty.types[k] or nil
+        columns[#columns + 1] =
+          { name = ty.names[k], type = type, affinity = type and T.affinity(type) or "ANY" }
+      end
+    else
+      widths[i] = 1
+      columns[#columns + 1] = {
+        name = #f.args == 1 and f.alias or "unnest",
+        type = plain,
+        affinity = plain and T.affinity(plain) or "ANY",
+        domain = of and plain ~= of and overload.typed(of) or nil,
+      }
+    end
   end
   cx.used = saved
   if not columns[1] then
@@ -5865,17 +5919,26 @@ local function unnest_def(f, cx)
       end
       local rows = {}
       for k = 1, count do
-        local r = {}
+        local r, at = {}, 0
         for i = 1, n do
           local v = arrays[i]
+          local x = NULL
           if v and k <= v.n then
-            r[i] = v[k]
-          else
-            r[i] = NULL
+            x = v[k]
           end
+          if of_rows and T.is_row(x) then
+            for j = 1, widths[i] do
+              r[at + j] = x[j]
+            end
+          else
+            for j = 1, widths[i] do
+              r[at + j] = x -- (of a NULL row each is NULL)
+            end
+          end
+          at = at + widths[i]
         end
         if ordinality then
-          r[n + 1] = k
+          r[at + 1] = k
         end
         rows[k] = r
       end
@@ -6569,9 +6632,10 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
 
   -- Result columns, * expanded (select.c selectExpander).
   local cols = {}
-  for _, c in ipairs(s.columns) do
+  for _, c in ipairs(spread(s.columns, cx)) do
     c = subscripted(c, cx)
     if c.star then
+      local first = #cols
       if not scope then
         E.raise("ERROR", "no tables specified")
       end
@@ -6632,6 +6696,12 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       end
       if not seen then
         E.raise("ERROR", "no such table: %s", c.table)
+      end
+      if c.names then
+        sqlrow().check_names(c.names, #cols - first)
+        for i, name in ipairs(c.names) do
+          cols[first + i].name, cols[first + i].alias = nil, name
+        end
       end
     else
       cols[#cols + 1] = { ast = c.expr, alias = c.alias, text = c.text }
@@ -7422,7 +7492,7 @@ local function values_core(session, s, param, outer)
     end
   end
   local n = #names
-  return {
+  local plan = {
     names = names,
     run = function(max)
       local out = {}
@@ -7450,6 +7520,10 @@ local function values_core(session, s, param, outer)
     rows = s.values,
     aliases = aliases,
   }
+  if T.rows then
+    plan.run = sqlrow().named_columns(plan.run, meta, cx.session)
+  end
+  return plan
 end
 
 -- Whether an ORDER BY term of a compound names result column j of a SELECT of it: the
@@ -7710,6 +7784,11 @@ local function compound(session, s, param, outer, rec)
     end
     keyfns[i] = m.coll and m.coll.key or false
     sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true }
+  end
+  if T.rows then
+    for _, c in ipairs(cores) do
+      c.run = sqlrow().named_columns(c.run, meta, session)
+    end
   end
   local by_all = order_compare(sorted)
 

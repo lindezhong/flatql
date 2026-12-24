@@ -697,7 +697,7 @@ function type_of(e, cx)
   elseif k == "field" then
     return require("flatql.sqlrow").type_of(e, cx)
   elseif k == "compiled" then
-    return e.x.t
+    return e.x.t or designator(cx.session, e.x.type)
   elseif k == "case" then
     local types, n = {}, #e.whens
     for i, w in ipairs(e.whens) do

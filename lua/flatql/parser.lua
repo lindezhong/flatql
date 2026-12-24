@@ -7,7 +7,8 @@
 --   { kind = "select", distinct, columns | values, from, where, group_by, grouping_sets?,
 --     having, compound, order_by, limit, offset, with_ties?, limit_percent? }
 --       grouping_sets: { { term numbers of group_by }, ... } (GROUPING SETS, ROLLUP, CUBE)
---       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } }
+--       columns: { { expr = e, alias = name?, text } | { star = true, table = name? } };
+--       of (e).* and t.a.* all = the row e, names = AS (name, ...)'s (sqlrow.lua spread)
 --       values: { { exprs }, ... } (VALUES in place of SELECT columns FROM ...)
 --       from: a list of tables as SQLite's SrcList, or nil: { schema?, name, alias? } or
 --         { select, alias? }, the second on with join = ","|"inner"|"cross"|"left"|
@@ -2177,13 +2178,26 @@ function M.parse(sql, file, dynamic)
         end
       end
     end
+    -- After x.*: AS (name, ...), the names of its columns (9075-2 7.12), or nil.
+    local function all_names()
+      if not (is_kw("AS") and is_op("(", 1)) then
+        return nil
+      end
+      i = i + 2
+      local names = {}
+      repeat
+        names[#names + 1] = name()
+      until not accept_op(",")
+      expect_op(")")
+      return names
+    end
     repeat
       if accept_op("*") then
         cols[#cols + 1] = { star = true }
       elseif is_name() and is_op(".", 1) and is_op("*", 2) then
         local tname, _, tt = name()
         i = i + 2
-        cols[#cols + 1] = { star = true, table = tname, ttok = tt }
+        cols[#cols + 1] = { star = true, table = tname, ttok = tt, names = all_names() }
       elseif is_word("FLATQL") and is_op(".", 1) and schema_star() == 6 then
         i = i + 2
         local sname, _, st = name()
@@ -2191,14 +2205,24 @@ function M.parse(sql, file, dynamic)
         local tname, _, tt = name()
         i = i + 2
         cols[#cols + 1] = { star = true, schema = sname, table = tname, ttok = tt, stok = st }
+        cols[#cols].names = all_names()
       else
         local from = peek()
         local all = is_name() and is_op(".", 1) and schema_star()
         local e = parse_expr()
+        local spread, names -- (e).*, t.a.*: a row's fields
+        if M.SUBSCRIPTED[e.kind] and is_op(".") and is_op("*", 1) then
+          i, spread = i + 2, e
+        elseif e.accessor and toks[i - 1].type == "op" and toks[i - 1].value == "*" then
+          spread = later_parsers("json").before_star(e)
+        end
         local last = toks[i - 1]
         local text = sql:sub(from.pos, last.stop)
         local alias, accessor
-        if accept_kw("AS") then
+        names = spread and all_names()
+        if names or spread == e then
+          alias = nil
+        elseif accept_kw("AS") then
           alias = name(true)
         elseif is_name(0, true) and not is_kw("FROM") and not limit_word() then
           alias = name(true)
@@ -2209,11 +2233,13 @@ function M.parse(sql, file, dynamic)
           alias, text = last.value, sql:sub(from.pos, toks[i - 2].stop)
         end
         cols[#cols + 1] = { expr = e, alias = alias, text = text, accessor = accessor }
+        cols[#cols].all, cols[#cols].names = not alias and spread or nil, names
         if all == 4 and last.value == "*" and not alias and e.accessor and toks[i - 5] == from then
           -- s.t.*: the columns of a table, or the members of the JSON column t (planner.lua)
           local t = toks[i - 3]
           cols[#cols].star_of =
             { star = true, schema = from.value, table = t.value, ttok = t, stok = from }
+          cols[#cols].star_of.names = names
         end
       end
     until not accept_op(",")
@@ -7673,11 +7699,19 @@ local function dump_order_limit(s, add)
   end
 end
 
+-- (e).* [AS (name, ...)] in a dump.
+local function dump_all(c)
+  local names = c.names and " as (" .. table.concat(c.names, " ") .. ")" or ""
+  return "(* " .. dump_expr(c.all) .. ")" .. names
+end
+
 -- RETURNING of an INSERT, an UPDATE or a DELETE.
 local function dump_returning(s, add)
   for _, c in ipairs(s.returning or {}) do
     if c.star then
       add(c.table and ("(returning (* " .. c.table .. "))") or "(returning (*))")
+    elseif c.all == c.expr then
+      add("(returning %s)", dump_all(c))
     else
       add("(returning %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
     end
@@ -7995,7 +8029,10 @@ function M.dump(s)
     end
     for _, c in ipairs(s.columns or {}) do
       if c.star then
-        add(c.table and ("(* " .. q(c.schema, c.table) .. ")") or "(*)")
+        local names = c.names and " as (" .. table.concat(c.names, " ") .. ")" or ""
+        add(c.table and ("(* " .. q(c.schema, c.table) .. ")" .. names) or "(*)")
+      elseif c.all == c.expr then
+        add("(column %s)", dump_all(c))
       else
         add("(column %s%s)", dump_expr(c.expr), c.alias and (" as " .. c.alias) or "")
       end
