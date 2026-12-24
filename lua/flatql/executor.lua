@@ -3821,6 +3821,41 @@ function M.take_level(session)
   return level or session.session_isolation
 end
 
+-- The statements that start no transaction (9075-2 4.34.4), so that what SET TRANSACTION said is
+-- for the one after them: a session's, a PRAGMA.
+local NO_TRANSACTION = {
+  set_session = true,
+  set_isolation = true,
+  set_constraints = true,
+  use = true,
+  pragma = true,
+  attach = true,
+  detach = true,
+}
+
+-- What SET TRANSACTION said, kept from a statement that starts none; the function that puts it
+-- back when the statement has run (res: its result): for a PREPARE its text tells.
+local function next_modes(session, s)
+  local level, ro = session.next_isolation, session.next_read_only
+  local size = session.next_diagnostics_size
+  if level == nil and ro == nil and size == nil then
+    return nil
+  end
+  local none = NO_TRANSACTION[s.kind] or s.kind == "declare_cursor" and s.statement ~= nil
+  if none then
+    session.next_isolation, session.next_read_only, session.next_diagnostics_size = nil, nil, nil
+  elseif s.kind ~= "prepare" then
+    return nil
+  end
+  return function(res)
+    local st = res and res.prepared
+    if none or st and (st.kind == "begin" or NO_TRANSACTION[st.kind]) then
+      session.next_isolation, session.next_read_only = level, ro
+      session.next_diagnostics_size = size
+    end
+  end
+end
+
 -- Whether a db:transaction() is running: its savepoint is a frame SQL cannot end.
 local function in_lua_transaction(session)
   for _, sp in ipairs(session.savepoints) do
@@ -5353,6 +5388,7 @@ local function run_statement(session, s, param, cache, into)
   local journal = session.journal
   local dbs = session.dbs
   local autocommit = journal.depth == 0
+  local put_back = autocommit and next_modes(session, s)
   if k == "vacuum" and not autocommit then
     error(located(E.new("ERROR", "cannot VACUUM from within a transaction"), s), 0)
   end
@@ -5360,6 +5396,9 @@ local function run_statement(session, s, param, cache, into)
     -- An upgrade holds EXCLUSIVE (design 16.7 step 2).
     local mode = k == "alter_extension" and "exclusive" or nil
     local ok, err = pcall(dbs.begin, dbs, M.take_level(session), mode)
+    if put_back and k ~= "prepare" then
+      put_back()
+    end
     if not ok then
       dbs:finish()
       error(located(err, s), 0)
@@ -5377,6 +5416,9 @@ local function run_statement(session, s, param, cache, into)
   end
   assertion.reset(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
+  if ok and put_back and k == "prepare" then
+    put_back(res)
+  end
   if ok and into then -- (EXECUTE ... INTO: part of the statement)
     ok, res = pcall(into, res)
   end

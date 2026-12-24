@@ -539,3 +539,145 @@ query
 SELECT count(*) FROM ro
 ----
 0
+
+# What SET TRANSACTION says is for the next transaction: a statement that starts none (a session's,
+# a PRAGMA, a dynamic DECLARE, a PREPARE of one: 9075-2 4.34.4) leaves it. PostgreSQL ignores a SET
+# TRANSACTION outside a transaction.
+onlyif flatql
+statement ok
+create table nxt (a integer)
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+set time zone '+02:00'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+insert into nxt values (1)
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+set schema 'main'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+insert into nxt values (1)
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+pragma foreign_keys = on
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+insert into nxt values (1)
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+declare nc cursor for np
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+insert into nxt values (1)
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+prepare np from 'start transaction'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+insert into nxt values (1)
+----
+cannot execute INSERT in a read-only transaction
+
+onlyif flatql
+statement ok
+rollback
+
+# but one that starts one takes it
+onlyif flatql
+statement ok
+set transaction read only
+
+onlyif flatql
+statement ok
+prepare np from 'select 1'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into nxt values (1)
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+set time zone '+00:00'

@@ -217,7 +217,9 @@ From the weakest to the strongest say:
 3. `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`, for the handle's
    transactions from then on;
 4. `SET TRANSACTION ISOLATION LEVEL ...` (before `BEGIN`) or `BEGIN ISOLATION LEVEL ...`,
-   for the next transaction (outside `BEGIN`: the next statement).
+   for the next transaction (outside `BEGIN`: the next statement). A statement that starts none
+   leaves it for the one after: `SET ...`, `USE`, `ATTACH`, `DETACH`, a `PRAGMA`, a `DECLARE` of a
+   prepared statement's cursor, a `PREPARE` of one of these or of `BEGIN`.
 
 `PRAGMA isolation_level` gives the level of the transaction running (or the last one).
 Levels are written as in SQL (`READ COMMITTED`) or with an underscore (`read_committed`).
