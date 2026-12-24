@@ -1,0 +1,697 @@
+# System-versioned tables (T180): the definition, writes, ALTER TABLE; spec/versioning_spec.lua has
+# the times and the files.
+# the definition: 9075-2 11.3, 11.4 SR 6
+onlyif flatql
+statement ok
+create table t (id integer primary key, a integer, s timestamp(6) with time zone generated always as row start, e timestamp(6) with time zone generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement error
+create table x (a integer) with system versioning
+----
+WITH SYSTEM VERSIONING needs a PERIOD FOR SYSTEM_TIME
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start)
+----
+column "s" is GENERATED ALWAYS AS ROW START but not of a PERIOD FOR SYSTEM_TIME
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (e, s))
+----
+column "s" is GENERATED ALWAYS AS ROW START but not of a PERIOD FOR SYSTEM_TIME
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp, e timestamp, period for system_time (s, e))
+----
+column "s" of period SYSTEM_TIME must be GENERATED ALWAYS AS ROW START
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e date generated always as row end, period for system_time (s, e))
+----
+the columns of period "SYSTEM_TIME" are of two types
+
+onlyif flatql
+statement error
+create table x (a integer, s integer generated always as row start, e integer generated always as row end, period for system_time (s, e))
+----
+column "s" of period "SYSTEM_TIME" is a date or a timestamp, not integer
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e), period for system_time (s, e))
+----
+table "x" has more than one SYSTEM_TIME period
+
+onlyif flatql
+statement error
+create table x (system_time integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e))
+----
+the period "SYSTEM_TIME" has the name of a column
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start default null, e timestamp generated always as row end, period for system_time (s, e))
+----
+column "s" has two ways to get its value
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e), check (s < e))
+----
+column "s" of period SYSTEM_TIME cannot be in a CHECK
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e), unique (a, s))
+----
+column "s" of period SYSTEM_TIME cannot be in a UNIQUE constraint
+
+onlyif flatql
+statement error
+create table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e), unique (a, system_time without overlaps))
+----
+the period SYSTEM_TIME cannot be in a key
+
+onlyif flatql
+statement error
+create temp table x (a integer, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e))
+----
+a temporary table has no periods
+
+onlyif flatql
+statement error
+create table x (_flatql_y integer)
+----
+column name reserved for internal use: _flatql_y
+
+onlyif flatql
+statement error
+create table x (like t)
+----
+LIKE cannot name system-versioned table t
+
+# INSERT: the system gives the times, 14.11 SR 11
+onlyif flatql
+statement ok
+insert into t values (1, 10, default, default)
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (2, 20), (3, 30)
+
+onlyif flatql
+statement error
+insert into t values (4, 40)
+----
+table t has 4 columns but 2 values were supplied
+
+onlyif flatql
+statement error
+insert into t values (4, 40, current_timestamp, default)
+----
+cannot insert a non-DEFAULT value into column "s"
+
+onlyif flatql
+statement error
+insert into t (id, a, s) overriding system value values (4, 40, current_timestamp)
+----
+cannot insert a non-DEFAULT value into column "s"
+
+onlyif flatql
+statement ok
+insert into t (id, a, s, e) overriding user value values (4, 40, date '2020-01-01', date '2020-01-02')
+
+onlyif flatql
+statement error
+insert into t (id, _flatql_history) values (5, true)
+----
+column "_flatql_history" is flatql's own: it cannot be written
+
+onlyif flatql
+query
+select id, a, s < e, e from t order by id
+----
+1,10,1,9999-12-31 23:59:59.999999+00
+2,20,1,9999-12-31 23:59:59.999999+00
+3,30,1,9999-12-31 23:59:59.999999+00
+4,40,1,9999-12-31 23:59:59.999999+00
+
+onlyif flatql
+query
+select *, 1 as one from t where id = 0
+----
+
+onlyif flatql
+query
+select id, _flatql_history from t where id = 1
+----
+1,false
+
+# UPDATE: the times by DEFAULT only
+onlyif flatql
+query
+update t set a = 11 where id = 1 returning id, a, e
+----
+1,11,9999-12-31 23:59:59.999999+00
+
+onlyif flatql
+statement error
+update t set s = current_timestamp
+----
+column "s" can only be updated to DEFAULT
+
+onlyif flatql
+statement ok
+update t set s = default, e = default where id = 1
+
+onlyif flatql
+statement error
+update t set _flatql_history = true
+----
+column "_flatql_history" is flatql's own: it cannot be written
+
+# all the ways to write
+onlyif flatql
+statement ok
+insert into t (id, a) values (1, 50) on conflict (id) do update set a = excluded.a
+
+onlyif flatql
+statement ok
+insert or replace into t (id, a) values (2, 21)
+
+onlyif flatql
+statement ok
+merge into t using (values (3, 31), (6, 60)) v (id, a) on t.id = v.id when matched then update set a = v.a when not matched then insert (id, a) values (v.id, v.a)
+
+onlyif flatql
+statement ok
+merge into t using (values (6, 60), (7, 70)) v (id, a) on t.id = v.id when matched then delete when not matched then insert values (v.id, v.a, default, default)
+
+onlyif flatql
+query
+delete from t where id = 4 returning id, a
+----
+4,40
+
+onlyif flatql
+query
+select id, a from t order by id
+----
+1,50
+2,21
+3,31
+7,70
+
+onlyif flatql
+statement error
+truncate table t
+----
+cannot truncate system-versioned table "t"
+
+# keys and foreign keys are of the current rows
+onlyif flatql
+statement ok
+create table c (n integer primary key, id integer references t (id) on delete cascade on update cascade, s timestamp generated always as row start, e timestamp generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+insert into c (n, id) values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+update t set id = 9 where id = 1
+
+onlyif flatql
+statement ok
+delete from t where id = 2
+
+onlyif flatql
+query
+select n, id from c
+----
+1,9
+
+onlyif flatql
+statement ok
+delete from t where id = 9
+
+onlyif flatql
+query
+select count(*) from c
+----
+0
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (1, 1), (2, 2)
+
+# a view, a trigger
+onlyif flatql
+statement ok
+create view v as select * from t
+
+onlyif flatql
+query
+select count(*) from v
+----
+4
+
+onlyif flatql
+statement ok
+insert into v (id, a) values (8, 80)
+
+onlyif flatql
+statement ok
+update v set a = 81 where id = 8
+
+onlyif flatql
+query
+select id, a from v where id = 8
+----
+8,81
+
+onlyif flatql
+statement ok
+create view v2 (p, q, r, z) as select * from t as k (i, aa, ss, ee)
+
+onlyif flatql
+statement ok
+update v2 set q = 80 where p = 8
+
+onlyif flatql
+statement ok
+insert into v2 values (9, 90, default, default)
+
+onlyif flatql
+statement ok
+delete from v2 where p = 9
+
+onlyif flatql
+query
+select p, q from v2 where p >= 8
+----
+8,80
+
+onlyif flatql
+statement ok
+drop view v2
+
+onlyif flatql
+statement ok
+update v set a = 81 where id = 8
+
+onlyif flatql
+statement ok
+create table log (x text)
+
+onlyif flatql
+statement ok
+create trigger tr after update on t for each row begin insert into log values (old.a || ' ' || new.a || ' ' || (new.s >= old.s)); end
+
+onlyif flatql
+statement ok
+update t set a = 82 where id = 8
+
+onlyif flatql
+query
+select * from log
+----
+'81 82 1'
+
+onlyif flatql
+query
+select id, a from final table (update t set a = 83 where id = 8)
+----
+8,83
+
+# ALTER TABLE: ADD COLUMN (not the standard's), RENAME; no column goes or changes (11.10, 11.12, 11.19)
+onlyif flatql
+statement ok
+alter table t add column b integer default 5
+
+onlyif flatql
+statement ok
+alter table t add column d integer as (a + b)
+
+onlyif flatql
+query
+select id, a, b, d from t order by id
+----
+1,1,5,6
+2,2,5,7
+3,31,5,36
+7,70,5,75
+8,83,5,88
+
+onlyif flatql
+query
+select k.y from t as k (i, x, s1, e1, y, z) where k.system_time contains timestamp '9000-01-01 00:00:00+00' and i = 8
+----
+5
+
+onlyif flatql
+statement ok
+insert into t values (10, 1, default, default, 2)
+
+onlyif flatql
+statement error
+alter table t add column _flatql_z integer
+----
+column name reserved for internal use: _flatql_z
+
+onlyif flatql
+statement error
+alter table t drop column b
+----
+cannot alter a column of system-versioned table t
+
+onlyif flatql
+statement error
+alter table t alter column b set default 6
+----
+cannot alter a column of system-versioned table t
+
+onlyif flatql
+statement error
+alter table t alter column a type text
+----
+cannot alter a column of system-versioned table t
+
+onlyif flatql
+statement ok
+alter table t rename column s to since
+
+onlyif flatql
+statement error
+alter table t rename column _flatql_history to h
+----
+column name reserved for internal use: _flatql_history
+
+onlyif flatql
+statement error
+alter table t rename column a to _flatql_a
+----
+column name reserved for internal use: _flatql_a
+
+onlyif flatql
+statement error
+alter table t add constraint k unique (since)
+----
+column "since" of period SYSTEM_TIME cannot be in a UNIQUE constraint
+
+onlyif flatql
+statement error
+alter table t add constraint k check (since is not null)
+----
+column "since" of period SYSTEM_TIME cannot be in a CHECK
+
+onlyif flatql
+statement ok
+alter table t add constraint k unique (a, b)
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+statement ok
+update tt set a = a + 1 where id = 8
+
+onlyif flatql
+query
+select id, a, b, d from tt where id = 8
+----
+8,84,5,89
+
+onlyif flatql
+query
+select name, start_column, end_column from flatql.periods where tbl_name = 'tt'
+----
+'SYSTEM_TIME','since','e'
+
+onlyif flatql
+query
+pragma table_xinfo(tt)
+----
+0,'id','INTEGER',0,NULL,1,0
+1,'a','INTEGER',0,NULL,0,0
+2,'since','timestamp(6) WITH TIME ZONE',1,NULL,0,0
+3,'e','timestamp(6) WITH TIME ZONE',1,NULL,0,0
+4,'_flatql_history','BOOLEAN',1,NULL,0,1
+5,'b','INTEGER',0,'5',0,0
+6,'d','INTEGER',0,NULL,0,2
+
+onlyif flatql
+query
+pragma table_info(tt)
+----
+0,'id','INTEGER',0,NULL,1
+1,'a','INTEGER',0,NULL,0
+2,'since','timestamp(6) WITH TIME ZONE',1,NULL,0
+3,'e','timestamp(6) WITH TIME ZONE',1,NULL,0
+4,'b','INTEGER',0,'5',0
+
+onlyif flatql
+query
+select column_name, ordinal_position from information_schema.columns where table_name = 'tt'
+----
+'id',1
+'a',2
+'since',3
+'e',4
+'b',5
+'d',6
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop table tt cascade
+
+onlyif flatql
+statement ok
+drop table c
+
+# a table of both periods: FOR PORTION OF, DATE
+onlyif flatql
+statement ok
+create table p (id integer, a integer, vs date not null, ve date not null, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for valid (vs, ve), period for system_time (s, e), primary key (id, valid without overlaps)) with system versioning
+
+onlyif flatql
+statement ok
+insert into p (id, a, vs, ve) values (1, 1, '2024-01-01', '2024-12-31')
+
+onlyif flatql
+statement ok
+update p for portion of valid from date '2024-02-01' to date '2024-03-01' set a = 2
+
+onlyif flatql
+statement ok
+delete from p for portion of valid from date '2024-05-01' to date '2024-06-01'
+
+onlyif flatql
+query
+select a, vs, ve from p order by vs
+----
+1,2024-01-01,2024-02-01
+2,2024-02-01,2024-03-01
+1,2024-03-01,2024-05-01
+1,2024-06-01,2024-12-31
+
+onlyif flatql
+statement error
+update p for portion of system_time from date '2024-02-01' to date '2024-03-01' set a = 2
+----
+FOR PORTION OF cannot take the period SYSTEM_TIME
+
+# the times without versioning
+onlyif flatql
+statement ok
+create table w (a integer, s date generated always as row start, e date generated always as row end, period for system_time (s, e))
+
+onlyif flatql
+statement ok
+insert into w values (1, default, default)
+
+onlyif flatql
+statement ok
+update w set a = 2
+
+onlyif flatql
+query
+select a, s <= current_date, e from w
+----
+2,1,9999-12-31
+
+onlyif flatql
+statement ok
+truncate table w
+
+onlyif flatql
+statement error
+alter table w alter column s set default null
+----
+cannot set the DEFAULT of column "s": period "SYSTEM_TIME" has it
+
+onlyif flatql
+statement error
+alter table w drop column e
+----
+cannot drop column "e": period "SYSTEM_TIME" has it
+
+# no table is made from its versions; a cursor writes them too
+onlyif flatql
+statement ok
+create table m (id integer primary key, a integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+insert into m (id, a) values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare c cursor for select id from m for update
+
+onlyif flatql
+query
+fetch next from c
+----
+1
+
+onlyif flatql
+statement ok
+update m set a = 77 where current of c
+
+onlyif flatql
+query
+fetch next from c
+----
+2
+
+onlyif flatql
+statement ok
+delete from m where current of c
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+select id, a from m
+----
+1,77
+
+onlyif flatql
+statement error
+insert into m select * from m
+----
+cannot insert a non-DEFAULT value into column "s"
+
+onlyif flatql
+statement ok
+insert into m overriding user value select id + 10, a, s, e from m
+
+onlyif flatql
+statement ok
+create table m2 as select * from m
+
+onlyif flatql
+query
+select id, a from m2
+----
+1,77
+11,77
+
+onlyif flatql
+statement error
+create table m3 as select _flatql_history from m
+----
+column name reserved for internal use: _flatql_history
+
+onlyif flatql
+query
+select count(*) from m natural join (select 1 as id, true as _flatql_history) z
+----
+1
+
+# the system tables: as the statements they stand for
+onlyif flatql
+statement error
+delete from flatql.columns where name = '_flatql_history'
+----
+cannot alter a column of system-versioned table p
+
+onlyif flatql
+statement error
+update flatql.columns set name = 'h' where name = '_flatql_history'
+----
+column name reserved for internal use: _flatql_history
+
+onlyif flatql
+statement error
+update flatql.columns set name = '_flatql_a' where name = 'a' and tbl_name = 'm'
+----
+column name reserved for internal use: _flatql_a
+
+onlyif flatql
+statement ok
+update flatql.columns set name = 'since' where name = 's' and tbl_name = 'm'
+
+onlyif flatql
+query
+select start_column from flatql.periods where tbl_name = 'm'
+----
+'since'
+
+onlyif flatql
+statement ok
+create materialized view mv as select * from m
+
+onlyif flatql
+statement ok
+alter table m rename column since to s
+
+onlyif flatql
+statement ok
+refresh materialized view mv
+
+onlyif flatql
+query
+select id, a from mv
+----
+1,77
+11,77
+
+onlyif flatql
+statement error
+alter table m drop period for system_time
+----
+DROP PERIOD FOR SYSTEM_TIME is not supported
+
+onlyif flatql
+statement error
+alter table m add system versioning
+----
+ADD SYSTEM VERSIONING is not supported
+
+onlyif flatql
+statement ok
+create table n (a integer check (a > (select count(s) from m where s is null)), s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e))
+
+onlyif flatql
+statement error
+alter table n add constraint k check (a > (select count(*) from m where m.a = 0 and n.s is null))
+----
+column "s" of period SYSTEM_TIME cannot be in a CHECK

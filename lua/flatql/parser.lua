@@ -3322,10 +3322,9 @@ function M.parse(sql, file, dynamic)
   local function period_def()
     local t = peek()
     i = i + 2
-    if is_word("SYSTEM_TIME") then
-      unsupported(t, "PERIOD FOR SYSTEM_TIME")
-    end
-    local per = { line = t.line, col = t.col, name = name(true) }
+    local system = is_word("SYSTEM_TIME") or nil -- the system's (T180)
+    local per = { line = t.line, col = t.col, system = system, name = name(true) }
+    per.name = system and "SYSTEM_TIME" or per.name
     expect_op("(")
     per.from = name(true)
     expect_op(",")
@@ -3735,6 +3734,19 @@ function M.parse(sql, file, dynamic)
           fail_at(t, "ERROR", why, c.name, s.name)
         end
         c.identity = { when = when, options = options }
+      elseif is_kw("GENERATED") and is_kw("ALWAYS", 1) and is_kw("AS", 2) and is_kw("ROW", 3) then
+        -- GENERATED ALWAYS AS ROW START | ROW END (T180, 9075-2 11.4): NOT NULL too
+        i = i + 4
+        if c.system or c.default or c.identity or c.generated then
+          fail_at(t, "ERROR", 'column "%s" has two ways to get its value', c.name)
+        end
+        if accept_word("START") then
+          c.system = "start"
+        else
+          expect_kw("END")
+          c.system = "end"
+        end
+        c.notnull = true
       elseif is_kw("GENERATED") or is_kw("AS") then
         -- [GENERATED ALWAYS] AS (expr) [VIRTUAL | STORED] (parse.y generated, build.c:2075
         -- sqlite3AddGenerated)
@@ -3916,6 +3928,8 @@ function M.parse(sql, file, dynamic)
         s.foreign_key = table_foreign_key({ name = s.table, columns = {} }, cname, true)
       elseif cname or is_kw("CHECK") then
         check_def(cname)
+      elseif is_word("SYSTEM") and is_word("VERSIONING", 1) then -- not a column "system"
+        unsupported(peek(), "ADD SYSTEM VERSIONING")
       elseif is_period() then
         s.action, s.period = "add_period", period_def()
       else
@@ -4255,6 +4269,12 @@ function M.parse(sql, file, dynamic)
       elseif accept_kw("USING") then
         nonstd("USING (a table's format)")
         s.using = name(true)
+      elseif is_kw("WITH") and is_word("SYSTEM", 1) and is_word("VERSIONING", 2) then
+        if s.as_select or s.versioning then
+          syntax(peek(1))
+        end
+        i = i + 3
+        s.versioning = true -- (the standard's T180)
       elseif accept_kw("WITH") then
         nonstd("WITH (a table's options)")
         expect_op("(")

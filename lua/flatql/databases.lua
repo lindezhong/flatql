@@ -19,6 +19,7 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local sysversion = require("flatql.sysversion")
 local catalog = require("flatql.catalog")
 local index = require("flatql.index")
 local commit = require("flatql.commit")
@@ -483,6 +484,22 @@ function M.validate(self, sql)
           kind == "constraints" and "a constraint" or "an index",
           tostring(row[2])
         )
+      end
+    end
+  end
+  -- The hidden column of a versioned table (sysversion.lua) is one of a table with SYSTEM_TIME.
+  local PREFIX, MARK = sysversion.PREFIX, sysversion.MARK
+  for _, row in ipairs(r.columns) do
+    if type(row[4]) == "string" and lower(row[4]):sub(1, #PREFIX) == PREFIX then
+      local system = false
+      for _, per in ipairs(r.periods) do
+        system = system
+          or per[1] == row[1]
+            and lower(tostring(per[2])) == lower(tostring(row[2]))
+            and lower(tostring(per[3])) == "system_time"
+      end
+      if row[4] ~= MARK or not system or T.affinity(row[5]) ~= "BOOLEAN" then
+        fail("columns", row, "the column name %s is reserved for internal use", row[4])
       end
     end
   end

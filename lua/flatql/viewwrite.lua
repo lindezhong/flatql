@@ -205,6 +205,13 @@ function M.analyze(session, schema, vdef)
   -- The base's columns (a view's as a query of it sees them), by number: a reference
   -- resolves to one. FROM t AS x (p, q) names them p, q there.
   local bcols = bdef.view and planner.view_def(session, bschema, bdef).columns or bdef.columns
+  if item.columns and bdef.sysperiod then -- as its columns are named, without the hidden one
+    local shown = {}
+    for _, bc in ipairs(bcols) do
+      shown[#shown + 1] = not bc.hidden and bc or nil
+    end
+    bcols = shown
+  end
   for _, c in ipairs(spread(session, sel.columns, item)) do
     if c.star then
       if c.table and lower(c.table) ~= ref_alias then
@@ -212,8 +219,9 @@ function M.analyze(session, schema, vdef)
       end
       for i, bc in ipairs(bcols) do
         local shown = item.columns and item.columns[i] or bc.name
-        cols[#cols + 1] =
-          { expr = { kind = "column", table = item.alias or item.name, name = shown } }
+        cols[#cols + 1] = not bc.hidden
+            and { expr = { kind = "column", table = item.alias or item.name, name = shown } }
+          or nil
       end
     else
       cols[#cols + 1] = { expr = c.expr }

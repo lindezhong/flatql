@@ -333,7 +333,9 @@ end
 ---@param before boolean? whether the table has another
 function M.check(def, per, before)
   local name = per.name:lower()
-  if def.schema == "temp" then
+  if name == "system_time" then
+    E.raise("ERROR", "SYSTEM_TIME is the name of the system's period")
+  elseif def.schema == "temp" then
     E.raise("ERROR", "a temporary table has no periods")
   elseif def.foreign then
     E.raise("ERROR", "a foreign table has no periods")
@@ -347,7 +349,7 @@ function M.check(def, per, before)
     local col = def.columns[def.by_name[n:lower()]]
     if not col then
       E.raise("ERROR", "no such column: %s", n)
-    elseif col.generated or col.identity then
+    elseif col.generated or col.identity or col.system then
       E.raise("ERROR", 'column "%s" of period "%s" is generated', n, per.name)
     elseif not col.notnull then
       E.raise("ERROR", 'column "%s" of period "%s" must be NOT NULL', n, per.name)
@@ -371,12 +373,16 @@ end
 ---@param def table the table's definition, just recorded
 ---@param s table the statement
 function M.check_table(def, s)
-  for i, per in ipairs(s.periods or {}) do
-    M.check(def, per, i > 1)
+  local before = false
+  for _, per in ipairs(s.periods or {}) do
+    if not per.system then -- (sysversion.lua)
+      M.check(def, per, before)
+      before = true
+    end
   end
   for _, ix in ipairs(def.indexes) do
-    if ix.period_name and not ix.period then
-      E.raise("ERROR", "no such period: %s", ix.period_name)
+    if ix.period_name then
+      M.of_key(def, ix.period_name)
     end
   end
   for _, fk in ipairs(def.fkeys or {}) do
@@ -384,12 +390,26 @@ function M.check_table(def, s)
   end
 end
 
+---The period of that name a key may have: an application's.
+---@param def table
+---@param name string
+---@return table
+function M.of_key(def, name)
+  local per = def.periods and def.periods[name:lower()]
+  if not per then
+    E.raise("ERROR", "no such period: %s", name)
+  elseif per.system then
+    E.raise("ERROR", "the period SYSTEM_TIME cannot be in a key")
+  end
+  return per
+end
+
 ---Check that a foreign key's PERIOD is its table's.
 ---@param def table
 ---@param fk table one of def.fkeys, or the parser's
 function M.check_key(def, fk)
-  if fk.period and not (def.periods and def.periods[fk.period:lower()]) then
-    E.raise("ERROR", "no such period: %s", fk.period)
+  if fk.period then
+    M.of_key(def, fk.period)
   end
 end
 

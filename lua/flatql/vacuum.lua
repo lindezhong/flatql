@@ -105,7 +105,7 @@ local function canonical(dbs, def, st)
     )
   end
   local e = storage.empty(fmt, def, { options = def.format_options })
-  e.rows = st and st.rows or {}
+  e.rows, e.history = st and st.rows or {}, st and st.history
   storage.sync(e)
   return storage.text(e), def.name .. "." .. ext
 end

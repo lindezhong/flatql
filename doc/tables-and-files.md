@@ -108,6 +108,28 @@ shows which. Without the extension the file is not a table: `no such table: note
 | DELETE | the row goes, with the comments right above it and its comment on the same line; a comment set apart by a blank line stays |
 | INSERT | rows are added at the end, one per line (YAML: a field per line), indented as the row before |
 
+### Old versions of rows
+
+A [system-versioned table](sql.md#system-versioned-tables) has its old versions in its file, among
+the other records. A column of flatql's own says which they are: `_flatql_history`, `false` in a
+current row, `true` in an old version.
+
+```json
+[
+  {"id": 1, "balance": 80, "s": "2026-12-24T08:00:05+00:00",
+   "e": "9999-12-31T23:59:59.999999+00:00", "_flatql_history": false},
+  {"id": 1, "balance": 100, "s": "2026-12-24T08:00:00+00:00",
+   "e": "2026-12-24T08:00:05+00:00", "_flatql_history": true}
+]
+```
+
+- An `UPDATE` edits the row's record in place and appends the old version; a `DELETE` takes the
+  record out and appends it as an old version.
+- A record without the column (one written by hand) is what its end says: current when it is the
+  year 9999's last moment. One whose column says otherwise than its end is `CORRUPT`.
+- Names of columns that start with `_flatql_` are reserved for such columns: `CREATE TABLE`, `ADD
+  COLUMN` and `RENAME COLUMN` refuse them (`column name reserved for internal use`).
+
 ### VACUUM
 
 `VACUUM` writes a file anew in the canonical form, as if every row had been inserted into

@@ -303,6 +303,7 @@ build = {
     ["flatql.stdfunctions"] = "lua/flatql/stdfunctions.lua",
     ["flatql.storage"] = "lua/flatql/storage/init.lua",
     ["flatql.storage.base64"] = "lua/flatql/storage/base64.lua",
+    ["flatql.sysversion"] = "lua/flatql/sysversion.lua",
     ["flatql.syswrite"] = "lua/flatql/syswrite.lua",
     ["flatql.table_functions.generate_series"] = "lua/flatql/table_functions/generate_series.lua",
     ["flatql.table_functions.json_each"] = "lua/flatql/table_functions/json_each.lua",

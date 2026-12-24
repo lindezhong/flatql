@@ -4388,10 +4388,12 @@ function M.returning_in(cx, cols)
         if not c.table or scope_matches(sc, c.schema, c.table) then
           any = true
           for cid, col in ipairs(sc.def.columns) do
-            local ref = { kind = "colref", src = k, cid = cid }
-            local x = compile(ref, cx)
-            names[#names + 1], fs[#fs + 1] = col.name, x.f
-            last[#fs] = { ast = ref, cx = cx }
+            if not col.hidden then
+              local ref = { kind = "colref", src = k, cid = cid }
+              local x = compile(ref, cx)
+              names[#names + 1], fs[#fs + 1] = col.name, x.f
+              last[#fs] = { ast = ref, cx = cx }
+            end
           end
         end
       end
@@ -5279,6 +5281,23 @@ local function over(names, base)
   end
   for i, n in ipairs(names) do
     out[i] = n
+  end
+  return out
+end
+
+-- A table's periods where its hidden column is left out (SELECT * FROM it).
+local function periods_shown(def)
+  local mark = def.sysperiod and def.sysperiod.mark
+  if not mark then
+    return def.periods
+  end
+  local out = {}
+  for name, per in pairs(def.periods) do
+    local from, to = per.from, per.to
+    out[name] = setmetatable({
+      from = from > mark and from - 1 or from,
+      to = to > mark and to - 1 or to,
+    }, { __index = per })
   end
   return out
 end
@@ -6623,7 +6642,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
               },
             },
           })
-          def.periods = wrapped.def.periods
+          def.periods = periods_shown(wrapped.def)
         end
       end
     end

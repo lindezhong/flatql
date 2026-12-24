@@ -36,6 +36,18 @@ describe("flagging", function()
     db:close()
   end)
 
+  it("warns of ADD COLUMN of a system-versioned table, which the standard refuses", function()
+    local db = open()
+    local columns = "a integer, s timestamp(6) generated always as row start, "
+      .. "e timestamp(6) generated always as row end, period for system_time (s, e)"
+    assert.same({}, flags(db, "CREATE TABLE v (" .. columns .. ") WITH SYSTEM VERSIONING"))
+    assert.same({}, flags(db, "CREATE TABLE w (" .. columns .. ")"))
+    local want = { "ADD COLUMN of a system-versioned table" }
+    assert.same(want, flags(db, "ALTER TABLE v ADD COLUMN b integer"))
+    assert.same({}, flags(db, "ALTER TABLE w ADD COLUMN b integer"))
+    db:close()
+  end)
+
   it("gives no warning for the standard's SQL", function()
     local db = open()
     for _, sql in ipairs({

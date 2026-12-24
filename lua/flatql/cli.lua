@@ -14,6 +14,7 @@ local executor = require("flatql.executor")
 local parser = require("flatql.parser")
 local realm = require("flatql.realm")
 local storage = require("flatql.storage")
+local sysversion = require("flatql.sysversion")
 local complete = require("flatql.complete").complete
 
 local NULL = T.NULL
@@ -606,11 +607,19 @@ end
 local function save_table(target, def, st)
   local format = def.format or (st.fmt and st.fmt.name)
   assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
-  local cols = {}
-  for i, c in ipairs(def.columns) do
-    cols[i] = c.name
+  if def.sysperiod then
+    -- The times of its rows and its old versions, which no INSERT writes, as they are.
+    local _, tdef, tst = target.dbs:find("main", def.name)
+    target:transaction(function()
+      sysversion.copy(target, def, st, tdef, tst)
+    end)
+  else
+    local cols = {}
+    for i, c in ipairs(def.columns) do
+      cols[i] = c.name
+    end
+    insert_all(target, nil, def.name, cols, st.rows)
   end
-  insert_all(target, nil, def.name, cols, st.rows)
   local copy = {}
   for k, v in pairs(def) do
     copy[k] = v

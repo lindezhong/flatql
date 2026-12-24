@@ -431,16 +431,18 @@ return {
       local cols = {}
       for i, c in ipairs(columns) do
         local g = flags.import_generated and c.generated or nil
-        cols[i] = {
-          name = c.name,
-          type = c.type,
-          -- As declared: not the rowid's (an INTEGER PRIMARY KEY's, never NULL there).
-          notnull = flags.import_not_null and c.notnull and def.rowid ~= i or nil,
-          default_sql = flags.import_default and not c.generated and c.default_sql or nil,
-          collation = flags.import_collate and c.collation or nil,
-          generated = g and { sql = g.sql, stored = g.stored } or nil,
-          fdw_options = { { "column_name", c.name } },
-        }
+        cols[#cols + 1] = not c.hidden
+            and {
+              name = c.name,
+              type = c.type,
+              -- As declared: not the rowid's (an INTEGER PRIMARY KEY's, never NULL there).
+              notnull = flags.import_not_null and c.notnull and def.rowid ~= i or nil,
+              default_sql = flags.import_default and not c.generated and c.default_sql or nil,
+              collation = flags.import_collate and c.collation or nil,
+              generated = g and { sql = g.sql, stored = g.stored } or nil,
+              fdw_options = { { "column_name", c.name } },
+            }
+          or nil
       end
       out[#out + 1] = catalog.create_sql({
         name = def.name,

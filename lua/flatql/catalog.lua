@@ -8,6 +8,7 @@ local M = {}
 
 local E = require("flatql.error")
 local T = require("flatql.types")
+local sysversion = require("flatql.sysversion")
 
 local NULL = T.NULL
 
@@ -922,6 +923,9 @@ function Catalog:add_table(schema, s, format)
   local plain = false
   for _, c in ipairs(s.columns) do
     plain = plain or not c.generated
+    if not c.hidden then
+      sysversion.check_name(c.name)
+    end
   end
   if not plain then
     E.raise("ERROR", "must have at least one non-generated column") -- build.c:2911
@@ -1113,11 +1117,11 @@ function M.entire_key(key, columns)
     return key
   end
   local cols = {}
-  for i, c in ipairs(columns) do
+  for _, c in ipairs(columns) do
     if lower(c.name) == "value" then
       return key
     end
-    cols[i] = { name = c.name }
+    cols[#cols + 1] = not c.hidden and { name = c.name } or nil
   end
   local out = {}
   for k, v in pairs(key) do
@@ -2030,10 +2034,22 @@ function Catalog:def(schema, name)
   end
   -- Its periods by name: { name, from, to (their columns' cids) }; a CHECK of each (period.lua).
   local columns_of, periods = by_name(columns), nil
+  local sysperiod
   for _, row in ipairs(self.rows.periods) do
     if matches(row, schema, lname) then
       local from, to = columns_of[lower(tostring(row[4]))], columns_of[lower(tostring(row[5]))]
-      if from and to then
+      if from and to and lower(tostring(row[3])) == "system_time" then
+        -- The system's (sysversion.lua); versioned, the table has the hidden column.
+        local mark = columns_of[sysversion.MARK]
+        sysperiod = { name = "SYSTEM_TIME", from = from, to = to, mark = mark, row = row }
+        sysperiod.system = true
+        columns[from].system, columns[to].system = "start", "end"
+        if mark then
+          columns[mark].hidden = true
+        end
+        periods = periods or {}
+        periods.system_time = sysperiod
+      elseif from and to then
         local period = { name = tostring(row[3]), from = from, to = to, row = row }
         periods = periods or {}
         periods[lower(period.name)] = period
@@ -2066,6 +2082,7 @@ function Catalog:def(schema, name)
     columns = columns,
     by_name = columns_of,
     periods = periods,
+    sysperiod = sysperiod,
     pk = #pk > 0 and pk or nil,
     indexes = indexes,
     checks = checks,
@@ -2420,6 +2437,19 @@ local function storage_sql(def)
   return sql
 end
 
+-- A definition's columns but the hidden one (sysversion.lua), as ipairs gives them.
+local function columns_shown(def)
+  local cid = 0
+  return function()
+    repeat
+      cid = cid + 1
+    until not (def.columns[cid] and def.columns[cid].hidden)
+    if def.columns[cid] then
+      return cid, def.columns[cid]
+    end
+  end
+end
+
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.
 ---@param def table a definition from Catalog:def
@@ -2497,7 +2527,7 @@ function M.create_sql(def)
         .. onconf
     end
   end
-  for cid, c in ipairs(def.columns) do
+  for cid, c in columns_shown(def) do
     local t = { quote_name(c.name) }
     if c.type then
       t[#t + 1] = c.type
@@ -2513,6 +2543,7 @@ function M.create_sql(def)
       c.notnull
       and not (k and k.pk and not c.notnull_conflict)
       and not (tabled[cid] and not c.declared_notnull)
+      and not c.system
     then
       t[#t + 1] = "NOT NULL"
         .. (c.notnull_conflict and (" ON CONFLICT " .. c.notnull_conflict:upper()) or "")
@@ -2531,6 +2562,8 @@ function M.create_sql(def)
     end
     if c.identity then
       t[#t + 1] = "GENERATED " .. c.identity:upper() .. " AS IDENTITY"
+    elseif c.system then
+      t[#t + 1] = "GENERATED ALWAYS AS ROW " .. c.system:upper()
     end
     if def.foreign and #c.fdw_options > 0 then
       table.insert(t, c.type and 3 or 2, options_sql(c.fdw_options))
@@ -2551,15 +2584,16 @@ function M.create_sql(def)
     end
     parts[#parts + 1] = table.concat(t, " ")
   end
+  local periods = { def.sysperiod }
   for _, c in ipairs(def.checks or {}) do
-    if c.period then
-      local per = c.period
-      parts[#parts + 1] = ("PERIOD FOR %s (%s, %s)"):format(
-        quote_name(per.name),
-        quote_name(def.columns[per.from].name),
-        quote_name(def.columns[per.to].name)
-      )
-    end
+    periods[#periods + 1] = c.period
+  end
+  for _, per in ipairs(periods) do
+    parts[#parts + 1] = ("PERIOD FOR %s (%s, %s)"):format(
+      quote_name(per.name),
+      quote_name(def.columns[per.from].name),
+      quote_name(def.columns[per.to].name)
+    )
   end
   for _, t in ipairs(tables) do
     parts[#parts + 1] = t
@@ -2595,6 +2629,9 @@ function M.create_sql(def)
   )
   if def.without_rowid then
     sql = sql .. " WITHOUT ROWID"
+  end
+  if def.sysperiod and def.sysperiod.mark then
+    sql = sql .. (def.without_rowid and "," or "") .. " WITH SYSTEM VERSIONING"
   end
   if def.foreign then
     sql = sql .. " SERVER " .. quote_name(def.foreign.server)

@@ -14,6 +14,7 @@ local assertion = require("flatql.assertion")
 local collation = require("flatql.collation")
 local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
+local sysversion = require("flatql.sysversion")
 local index = require("flatql.index")
 local trigger = require("flatql.trigger")
 local eqp = require("flatql.eqp")
@@ -101,9 +102,14 @@ local function identity_targets(def, targets, overriding, rows)
   local skip
   for i, cid in ipairs(targets) do
     local col = def.columns[cid]
-    if col.identity == "always" and overriding == nil and not all_default(rows, i) then
+    if col.hidden then
+      E.raise("ERROR", 'column "%s" is flatql\'s own: it cannot be written', col.name)
+    elseif col.system and overriding ~= "user" and not all_default(rows, i) then
+      -- 14.11 SR 11 b, d: ROW START and ROW END too, and no OVERRIDING SYSTEM VALUE
       E.raise("ERROR", 'cannot insert a non-DEFAULT value into column "%s"', col.name)
-    elseif col.identity and overriding == "user" then
+    elseif col.identity == "always" and overriding == nil and not all_default(rows, i) then
+      E.raise("ERROR", 'cannot insert a non-DEFAULT value into column "%s"', col.name)
+    elseif (col.identity or col.system) and overriding == "user" then
       skip = skip or {}
       skip[i] = true
     end
@@ -123,7 +129,9 @@ end
 
 -- An UPDATE of a GENERATED ALWAYS identity column (rewriteHandler.c: only to DEFAULT).
 local function identity_update(col, a)
-  if col.identity == "always" and a.expr.kind ~= "column_default" then
+  if col.hidden then
+    E.raise("ERROR", 'column "%s" is flatql\'s own: it cannot be written', col.name)
+  elseif (col.system or col.identity == "always") and a.expr.kind ~= "column_default" then
     E.raise("ERROR", 'column "%s" can only be updated to DEFAULT', col.name)
   end
 end
@@ -175,6 +183,22 @@ local function with_set(s, set)
   end
   c.set = set
   return c
+end
+
+-- What computes a row's own values as it is written: the system's period (sysversion.lua), the
+-- generated columns; nil when there are none.
+local function computed(session, def, st)
+  local gen = def.has_generated and planner.generated(session, def) or nil
+  if not def.sysperiod then
+    return gen
+  end
+  local stamp = sysversion.stamp(session, def, st)
+  return function(row)
+    stamp(row)
+    if gen then
+      gen(row)
+    end
+  end
 end
 
 -- A value checked against its column's declared type (STRICT: converted without loss, or
@@ -525,6 +549,9 @@ local function remove_row(w, row, ipk)
   if fk then
     fkey.removing(fk, row)
   end
+  if w.def.sysperiod then
+    sysversion.keep(session, w.def, st, row)
+  end
   local pos = pos_of(w, row)
   table.remove(st.rows, pos)
   databases.remove_keys(st, row)
@@ -728,6 +755,9 @@ local function update_row(w, old, new, alg)
   local st, session, fk = w.st, w.session, w.fk
   if st.foreign then
     med.write(session, st.med_schema, w.def, st, "update", old, new)
+  end
+  if w.def.sysperiod then
+    sysversion.keep(session, w.def, st, old)
   end
   if fk then
     fkey.removing(fk, old, new)
@@ -1336,7 +1366,8 @@ local function insert_statement(session, s, param)
     end
   else
     for i = 1, ncols do
-      if not def.columns[i].generated then -- insert.c:1110: the others take the values
+      local c = def.columns[i]
+      if not c.generated and not c.hidden then -- insert.c:1110: the others take the values
         targets[#targets + 1] = i
       end
     end
@@ -1362,7 +1393,7 @@ local function insert_statement(session, s, param)
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
   w.skip = identity_targets(def, targets, s.overriding, s.rows and sources)
   w.fk = fkey.plan(session, schema, def, "insert")
-  w.gen = def.has_generated and planner.generated(session, def) or nil
+  w.gen = computed(session, def, st)
   local trigs = trigger.of(session, schema, def)
   if trigs then
     w.tb, w.ta = trigger.select(session, trigs, "insert", def)
@@ -1393,6 +1424,8 @@ local function portioned(session, s, def, param)
   local per = def.periods and def.periods[p.name:lower()]
   if not per then
     E.raise("ERROR", "no such period: %s", p.name)
+  elseif per.system then
+    E.raise("ERROR", "FOR PORTION OF cannot take the period SYSTEM_TIME")
   elseif s.delta then
     E.raise("ERROR", "FOR PORTION OF may not be in a data change delta table") -- 7.6 SR
   end
@@ -1444,7 +1477,7 @@ end
 local function leave(session, schema, def, portion, param)
   local per, cids, names = portion.per, {}, {}
   for cid, c in ipairs(def.columns) do
-    if not c.generated and not c.identity then
+    if not (c.generated or c.identity or c.system or c.hidden) then
       cids[#cids + 1], names[#names + 1] = cid, c.name
     end
   end
@@ -1781,7 +1814,7 @@ local function update_statement(session, s, param)
   w.set_row = cx and cx.next_row or nil
   w.capture = s.capture
   w.view_checks = s.view_checks and require("flatql.viewwrite").checker(session, s, def, schema)
-  w.gen = def.has_generated and planner.generated(session, def) or nil
+  w.gen = computed(session, def, st)
   local cids = {}
   for i, a in ipairs(sets) do
     cids[i] = a.cid
@@ -1832,6 +1865,9 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
     local cur = trigger.current(session, row)
     if lazy and cur == row and not (st.dead and st.dead[row]) then
       pinned(w)
+      if def.sysperiod then
+        sysversion.keep(session, def, st, row)
+      end
       if fk then
         fkey.removing(fk, row)
       end
@@ -1891,6 +1927,9 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
       end
       if fk then
         fkey.removing(fk, cur)
+      end
+      if def.sysperiod then
+        sysversion.keep(session, def, st, cur)
       end
       hint = pos
       table.remove(rows, pos)
@@ -1991,7 +2030,7 @@ fkey.apply = function(session, l, rows, vals, marks)
     per[r] = v or values(vals(r))
   end
   w.sets, w.vals, w.updating, w.moving = sets, per, true, true
-  w.gen = def.has_generated and planner.generated(session, def) or nil
+  w.gen = computed(session, def, st)
   w.fk = fkey.plan(session, schema, def, "update", cids)
   fkey.share(w.fk, marks)
   if trigs then
@@ -2157,7 +2196,7 @@ local function delete_statement(session, s, param)
     local res = delete_rows(session, def, st, removed, before, after, ret, out, fk, portion.rows)
     leave(session, schema, def, portion, param)
     return res
-  elseif before or after or fk or st.foreign or began then
+  elseif before or after or fk or st.foreign or began or def.sysperiod then
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   pinned({ session = session, st = st }) -- a DELETE without triggers
@@ -2278,6 +2317,8 @@ local function truncate_statement(session, s)
       E.raise("ERROR", '"%s" is not a table', def.name)
     elseif def.foreign then
       E.raise("ERROR", 'cannot truncate foreign table "%s"', def.name)
+    elseif def.sysperiod and def.sysperiod.mark then -- 14.10 SR 3
+      E.raise("ERROR", 'cannot truncate system-versioned table "%s"', def.name)
     end
     writable(session, schema, def, st)
     seen[key(schema, def.name)] = true
@@ -2499,7 +2540,7 @@ function merge_statement(session, s, param, explain)
         end
       elseif not c.default_values then
         for i = 1, n do
-          if not def.columns[i].generated then
+          if not (def.columns[i].generated or def.columns[i].hidden) then
             targets[#targets + 1] = i
           end
         end
@@ -2574,7 +2615,7 @@ function merge_statement(session, s, param, explain)
   if not session.trig_depth then
     session.top_writer = w -- the rows written before a FAIL (M.run)
   end
-  local gen = def.has_generated and planner.generated(session, def) or nil
+  local gen = computed(session, def, st)
   for _, cl in ipairs(clauses) do
     if trigs and cl.action ~= "nothing" then
       trigger.begin(session, trigs, cl.action, def, cl.cids)
@@ -2788,6 +2829,8 @@ local function like_columns(session, s)
     local sc, def = session.dbs:find(like.schema, like.name)
     if not def or def.system then
       E.raise("ERROR", "no such table: %s", like.name)
+    elseif def.sysperiod and def.sysperiod.mark then -- 11.3 SR 9 b i
+      E.raise("ERROR", "LIKE cannot name system-versioned table %s", def.name)
     end
     local inc = like.include
     local source = def.columns
@@ -3062,6 +3105,14 @@ local function run_create_table(session, s, param)
       end
     end
   end
+  if sysversion.check(s) and s.versioning then
+    local cols = {}
+    for i, c in ipairs(s.columns) do
+      cols[i] = c
+    end
+    cols[#cols + 1] = sysversion.mark_column()
+    s = setmetatable({ columns = cols }, { __index = s })
+  end
   session.journal:push(d.catalog:add_table(sc, s, format))
   for _, q in ipairs(seqs) do
     require("flatql.sequence").make(
@@ -3078,6 +3129,7 @@ local function run_create_table(session, s, param)
   -- columns, without a loop.
   local ndef = assert(d.catalog:def(sc, s.name))
   require("flatql.period").check_table(ndef, s)
+  sysversion.check_table(ndef)
   planner.checks(session, ndef, s.checks, schema)
   planner.check_defaults(session, ndef)
   if ndef.has_generated then
@@ -3969,6 +4021,7 @@ end
 function M.take_level(session)
   local level = session.next_isolation
   session.next_isolation = nil
+  session.sys_time = nil -- the transaction's time (sysversion.lua)
   local ro = session.next_read_only
   session.next_read_only = nil
   if ro == nil then
@@ -4890,7 +4943,7 @@ local function run_pragma(session, s)
       if STD_TYPES[ty:upper()] then
         ty = ty:upper() -- a standard type's name, as SQLite keeps it (build.c:1629)
       end
-      local h = c.generated and (c.generated.stored and 3 or 2) or 0
+      local h = c.generated and (c.generated.stored and 3 or 2) or c.hidden and 1 or 0
       if xinfo or h == 0 then
         rows[#rows + 1] = {
           cid - 1 - (xinfo and 0 or hidden),

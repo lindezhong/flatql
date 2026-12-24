@@ -627,7 +627,14 @@ local function recheck(cx, m)
   planner.checks(session, def) -- they compile
   for _, per in pairs(def.periods or {}) do
     local from, to = def.columns[per.from].name, def.columns[per.to].name
-    require("flatql.period").check(def, { name = per.name, from = from, to = to })
+    local given = { name = per.name, from = from, to = to, system = per.system }
+    if per.system then
+      local s = { name = def.name, columns = def.columns, periods = { given } }
+      require("flatql.sysversion").check(s)
+      require("flatql.sysversion").check_table(def)
+    else
+      require("flatql.period").check(def, given)
+    end
   end
   -- Its indexes' texts first: a view over the table plans them too, and would say less.
   for _, ix in ipairs(def.indexes) do

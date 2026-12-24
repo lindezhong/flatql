@@ -850,6 +850,45 @@ DELETE FROM price FOR PORTION OF valid FROM DATE '2024-05-15' TO DATE '2025-01-0
 - A temporary table and a foreign one have no periods. `CREATE TABLE ... LIKE` and `AS` take the
   columns only. Periods are rows of [`flatql.periods`](metadata.md).
 
+### System-versioned tables
+
+A table `WITH SYSTEM VERSIONING` keeps the rows an `UPDATE` or a `DELETE` takes away, with the time
+each was current (the standard's T180; neither SQLite nor PostgreSQL has it).
+
+```sql
+CREATE TABLE account (id INTEGER PRIMARY KEY, balance INTEGER,
+  s TIMESTAMP(6) WITH TIME ZONE GENERATED ALWAYS AS ROW START,
+  e TIMESTAMP(6) WITH TIME ZONE GENERATED ALWAYS AS ROW END,
+  PERIOD FOR SYSTEM_TIME (s, e)) WITH SYSTEM VERSIONING;
+INSERT INTO account VALUES (1, 100, DEFAULT, DEFAULT);
+INSERT INTO account (id, balance) VALUES (2, 50);
+UPDATE account SET balance = 80 WHERE id = 1;   -- the row with 100 stays as an old version
+SELECT id, balance FROM account;                -- 1 | 80, 2 | 50
+```
+
+- The two columns are the system's, `NOT NULL`, both `DATE` or both one timestamp type: from when
+  the row is current, and to when. An `INSERT` gives them `DEFAULT` or leaves them out (`cannot
+  insert a non-DEFAULT value into column "s"`; `OVERRIDING USER VALUE` ignores what is given), an
+  `UPDATE` sets them to `DEFAULT` only. A current row ends at `9999-12-31 23:59:59.999999` (a
+  `DATE` at `9999-12-31`), although flatql's types go further.
+- The time is the transaction's: read once, at its first write of such a table. A row it changes
+  twice has one old version, one it inserts and deletes has none. Two transactions in one tick of
+  the clock are a microsecond apart; with fewer digits (`TIMESTAMP(0)`, `DATE`) changes within one
+  second or day leave no version between them. When the clock was set back, a row younger than the
+  transaction is not changed: `invalid row version` (`2201H`).
+- Statements read and write the current rows, and keys, foreign keys and `CHECK`s are of those only.
+  No trigger fires for an old version. A key, a foreign key and a `CHECK` may not have the
+  system's columns.
+- The old versions are in the table's own file, with a hidden column, `_flatql_history`:
+  [how](tables-and-files.md#old-versions-of-rows). It is not in `SELECT *`; by its name it can be
+  read, not written.
+- `ALTER TABLE ... ADD COLUMN` is flatql's own there (the standard refuses it): old versions have
+  the column's `DEFAULT`, else `NULL`. `DROP COLUMN` and `ALTER COLUMN` are refused, `TRUNCATE` too;
+  `RENAME` works.
+- `PERIOD FOR SYSTEM_TIME` without `WITH SYSTEM VERSIONING` keeps the times of the rows and no old
+  version. The table may have a [period](#periods) of its own beside it.
+- Not for a temporary or a foreign table, nor as `LIKE`'s.
+
 ### Indexes
 
 `CREATE INDEX` makes an index of a table, kept in memory: like `PRIMARY KEY`'s and
@@ -3484,8 +3523,9 @@ it would without. What is flagged:
 - **Definitions**: `IF [NOT] EXISTS`, `TEMP` / `TEMPORARY` (the standard's are `GLOBAL` and
   `LOCAL TEMPORARY`, which flatql takes too), `CREATE` / `DROP INDEX`, `INDEXED BY`,
   `AUTOINCREMENT`, `WITHOUT ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`,
-  `MATERIALIZED`, `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`, and a
-  trigger's SQLite form (`BEGIN ... END` without `ATOMIC`).
+  `MATERIALIZED`, `RAISE`, `COMMENT ON`, `CREATE` / `DROP EXTENSION`, `DATABASE`, `ADD COLUMN`
+  of a [system-versioned table](#system-versioned-tables), and a trigger's SQLite form (`BEGIN ...
+  END` without `ATOMIC`).
 - **Other statements**: `BEGIN` (the standard's is `START TRANSACTION`), `END`, `USE`,
   `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
   `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`, `SET TIME ZONE` with `DEFAULT`, a number
@@ -3872,7 +3912,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
-So is the standard's `PERIOD FOR SYSTEM_TIME` in `CREATE TABLE` and `ALTER TABLE ... ADD`; a
-column may be named `period`.
+So are the standard's `ALTER TABLE ... ADD` and `DROP PERIOD FOR SYSTEM_TIME` and `ADD SYSTEM
+VERSIONING`; a column may be named `period`.
 `WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates) and
 `LISTAGG` only, as in SQLite (`sum() is not an ordered-set aggregate`).

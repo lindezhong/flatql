@@ -467,6 +467,21 @@ local function relations(cx)
   return out
 end
 
+-- The columns of a list but the hidden one (sysversion.lua): the number in the list, the column,
+-- its place among those shown.
+local function shown(list)
+  local i, place = 0, 0
+  return function()
+    repeat
+      i = i + 1
+    until not (list[i] and list[i].hidden)
+    if list[i] then
+      place = place + 1
+      return i, list[i], place
+    end
+  end
+end
+
 -- A relation's columns: a view's are its query's, none when it does not plan now.
 local function columns_of(cx, rel)
   if not rel.def.view then
@@ -676,15 +691,15 @@ end
 function ROWS.columns(cx, emit)
   for _, rel in ipairs(relations(cx)) do
     local w = writes_of(cx, rel)
-    for i, c in ipairs(columns_of(cx, rel)) do
+    for i, c, place in shown(columns_of(cx, rel)) do
       local r = {
         table_catalog = OWNER,
         table_schema = rel.schema,
         table_name = rel.def.name,
         column_name = c.name,
-        ordinal_position = i,
+        ordinal_position = place,
         column_default = c.default_sql,
-        dtd_identifier = ("%d"):format(i),
+        dtd_identifier = ("%d"):format(place),
         is_self_referencing = "NO",
         is_generated = c.generated and "ALWAYS" or "NEVER",
         generation_expression = c.generated and c.generated.sql,
@@ -1023,7 +1038,7 @@ end
 
 function ROWS.column_domain_usage(cx, emit)
   for _, rel in ipairs(relations(cx)) do
-    for _, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
+    for _, c in shown(rel.system and {} or columns_of(cx, rel)) do
       local dom, dschema = domain_of(rel, c.type)
       if dom and not dom.key and not dom.composite then
         emit({
@@ -1208,7 +1223,7 @@ function ROWS.triggered_update_columns(cx, emit)
   each_trigger(cx, function(r, s, rel)
     for _, name in ipairs(s.columns or {}) do
       r.event_object_column = name
-      for _, c in ipairs(columns_of(cx, rel)) do
+      for _, c in shown(columns_of(cx, rel)) do
         if lower(c.name) == lower(name) then
           r.event_object_column = c.name
         end
@@ -1299,7 +1314,7 @@ end
 -- put_inner for each object with a type.
 local function inner_types(cx, emit, what)
   for _, rel in ipairs(relations(cx)) do
-    for i, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
+    for _, c, i in shown(rel.system and {} or columns_of(cx, rel)) do
       if type(c.type) == "string" then
         local about = { schema = rel.schema, name = rel.def.name, type = "TABLE" }
         put_inner(cx, emit, about, c.type, ("%d"):format(i), rel, rel.schema, what)
@@ -1403,7 +1418,7 @@ function uses(cx, plan)
     star = function(_, scope)
       local e = not inner() and entry(scope)
       if e then
-        for cid in ipairs(e.columns) do
+        for cid in shown(e.columns) do
           e.used[cid] = true
         end
       end
@@ -1428,13 +1443,13 @@ local function using_columns(nodes, list)
   end
   local had = {}
   for _, e in ipairs(natural and list or {}) do
-    for _, c in ipairs(e.columns) do
+    for _, c in shown(e.columns) do
       local l = lower(c.name)
       names[l], had[l] = names[l] or had[l], true
     end
   end
   for _, e in ipairs(next(names) and list or {}) do
-    for cid, c in ipairs(e.columns) do
+    for cid, c in shown(e.columns) do
       e.used[cid] = e.used[cid] or names[lower(c.name)]
     end
   end
@@ -1539,7 +1554,7 @@ local function column_usage(each)
     each(cx, function(r, _, _, list)
       for _, e in ipairs(list) do
         r.table_catalog, r.table_schema, r.table_name = OWNER, e.schema, e.def.name
-        for cid, c in ipairs(e.columns) do
+        for cid, c in shown(e.columns) do
           if e.used[cid] then
             r.column_name = c.name
             emit(r)
@@ -1686,7 +1701,7 @@ end
 function ROWS.column_privileges(cx, emit)
   local ALL = { "SELECT", "INSERT", "UPDATE", "REFERENCES" }
   for _, rel in ipairs(relations(cx)) do
-    for _, c in ipairs(columns_of(cx, rel)) do
+    for _, c in shown(columns_of(cx, rel)) do
       for _, p in ipairs(rel.system and { "SELECT" } or ALL) do
         emit(granted({
           table_catalog = OWNER,

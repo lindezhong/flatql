@@ -303,7 +303,7 @@ onlyif flatql
 statement error
 ALTER TABLE tc_names ADD PERIOD FOR SYSTEM_TIME (a, b)
 ----
-PERIOD FOR SYSTEM_TIME is not supported
+ADD PERIOD FOR SYSTEM_TIME is not supported
 
 statement ok
 CREATE TABLE tc_period_name (period DATE, "PERIOD2" TEXT)

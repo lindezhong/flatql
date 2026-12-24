@@ -77,6 +77,7 @@ SQLite lacks) over text files.
 | `DECFLOAT(16)`, `DECFLOAT(34)`: decimal floating point | 0.13.0 |
 | arrays: `INTEGER ARRAY[10]` columns (JSON arrays in the file), `ARRAY[1, 2]`, `x[1]`, `SET x[1] = 5`, `ARRAY(SELECT ...)`, `ARRAY_AGG`, `UNNEST ... WITH ORDINALITY` | 0.13.0 |
 | periods: `PERIOD FOR p (s, e)`, `PRIMARY KEY (id, p WITHOUT OVERLAPS)`, `FOREIGN KEY (id, PERIOD p)`, `UPDATE` / `DELETE ... FOR PORTION OF p FROM x TO y`; `p CONTAINS d`, `PERIOD (a, b) OVERLAPS p`, `EQUALS`, `PRECEDES`, `SUCCEEDS`, `IMMEDIATELY ...` | 0.13.0 |
+| system-versioned tables: `PERIOD FOR SYSTEM_TIME (s, e)`, `GENERATED ALWAYS AS ROW START \| ROW END`, `WITH SYSTEM VERSIONING`: an `UPDATE` and a `DELETE` keep the old rows, in the table's file | 0.13.0 |
 | multisets: `MULTISET[1, 1, 2]`, `MEMBER OF`, `SUBMULTISET OF`, `IS A SET`, `MULTISET UNION`, `MULTISET(SELECT ...)`, `TABLE(SELECT ...)`, `COLLECT`, `FUSION`, columns, parameters of routines | 0.13.0 |
 | rows: `ROW(x INTEGER, y TEXT)` columns (JSON objects in the file), `ROW(1, 'a')`, `t.a.x`, `(a).x`, `t.a.* AS (p, q)`, `SET a.x = 5` | 0.13.0 |
 | your own collations: `CREATE COLLATION label FROM nocase PAD SPACE`, `DROP COLLATION`; `SET COLLATION`, `COLLATION FOR (x)` | 0.13.0 |

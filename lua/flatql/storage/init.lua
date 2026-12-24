@@ -16,6 +16,7 @@ local cst = require("flatql.codec.cst")
 local txt = require("flatql.codec.text")
 local base64 = require("flatql.storage.base64")
 local jsonvalue = require("flatql.jsonvalue")
+local sysversion = require("flatql.sysversion")
 
 local function lower(s)
   return (s:gsub("%u", string.lower))
@@ -365,6 +366,9 @@ local function convert_rows(columns, raws, fmt, opts, where)
       end
       row[cid] = v
     end
+    if def.sysperiod and def.sysperiod.mark then
+      sysversion.read_mark(def, row, raw[sysversion.MARK] ~= nil, where(r))
+    end
     rows[r] = row
   end
   return def, rows
@@ -410,7 +414,9 @@ local function load_values(text, fmt, opts)
     end
   end)
   fill(opts, def, rows)
-  return { def = def, rows = rows, fmt = fmt, file = file }
+  local store = { def = def, rows = rows, fmt = fmt, file = file }
+  sysversion.split(store)
+  return store
 end
 
 ---Read a table from its text, with its CST (to write it back).
@@ -461,6 +467,7 @@ function M.load(text, fmt, opts)
     store.orig[rec] = copy
   end
   fill(opts, def, rows)
+  sysversion.split(store)
   return store
 end
 
@@ -496,13 +503,15 @@ function M.load_fast(text, fmt, opts)
       return fail
     end)
     fill(opts, def, rows)
-    return {
+    local s = {
       def = def,
       rows = rows,
       fmt = fmt,
       file = opts.file,
       lazy = true,
     }
+    sysversion.split(s)
+    return s
   end)
   if ok then
     return store
@@ -533,6 +542,7 @@ function M.materialize(store, text, opts)
   for i, r in ipairs(full.rows) do
     rows[i] = r
   end
+  store.history = full.history
   store.doc, store.recof, store.orig, store.lazy = full.doc, full.recof, full.orig, nil
 end
 
@@ -709,7 +719,7 @@ function M.write_missing(store, cid)
     return
   end
   local name = store.def.columns[cid].name
-  for _, row in ipairs(store.rows) do
+  for _, row in ipairs(sysversion.all(store)) do
     local rec = store.recof[row]
     if rec and rec.by_name and not rec.by_name[name] then
       local orig = store.orig[rec]
@@ -741,10 +751,10 @@ function M.sync(store, keep)
     return true -- rewritten whole (M.text)
   end
   local doc, def = store.doc, store.def
-  local rows = store.rows
+  local rows = sysversion.all(store)
   if keep then
     local kept = {}
-    for _, row in ipairs(store.rows) do
+    for _, row in ipairs(rows) do
       if keep(row) then
         kept[#kept + 1] = row
       end
@@ -866,12 +876,15 @@ function M.altered(store, def, map, value, op, file)
     end
     return r
   end
-  local rows = {}
-  new.rows = rows
+  local rows, old = {}, store.history and {} or nil
+  new.rows, new.history = rows, old
   local fmt = store.fmt
   if not (fmt and fmt.level == "cst" and store.doc) then
     for i, row in ipairs(store.rows) do
       rows[i] = remap(row)
+    end
+    for i, row in ipairs(old and store.history or {}) do
+      old[i] = remap(row)
     end
     return new
   end
@@ -906,13 +919,19 @@ function M.altered(store, def, map, value, op, file)
       new.orig[r] = remap(vals)
     end
   end
-  for i, row in ipairs(store.rows) do
-    local r = remap(row)
-    rows[i] = r
-    local rec = store.recof[row]
-    if rec and seen[rec] then
-      new.recof[r] = seen[rec]
+  local function copied(list, into)
+    for i, row in ipairs(list) do
+      local r = remap(row)
+      into[i] = r
+      local rec = store.recof[row]
+      if rec and seen[rec] then
+        new.recof[r] = seen[rec]
+      end
     end
+  end
+  copied(store.rows, rows)
+  if old then
+    copied(store.history, old)
   end
   return new
 end
@@ -964,7 +983,7 @@ end
 function M.text(store)
   local fmt = store.fmt
   if fmt.level ~= "cst" then
-    local rows = store.rows
+    local rows = sysversion.all(store)
     if store.keep then
       local kept = {}
       for _, row in ipairs(rows) do

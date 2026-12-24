@@ -9,6 +9,7 @@
 -- rename: ...").
 local E = require("flatql.error")
 local T = require("flatql.types")
+local sysversion = require("flatql.sysversion")
 local assertion = require("flatql.assertion")
 local catalog = require("flatql.catalog")
 local collation = require("flatql.collation")
@@ -994,6 +995,20 @@ local AT_NAMES = {
   column_options = "ALTER COLUMN ... OPTIONS",
 }
 
+-- What changes a column: not of a system-versioned table.
+local UNVERSIONED = {
+  drop_column = true,
+  set_not_null = true,
+  drop_not_null = true,
+  set_default = true,
+  drop_default = true,
+  set_type = true,
+  add_identity = true,
+  set_identity = true,
+  drop_identity = true,
+  drop_expression = true,
+}
+
 -- The table ALTER TABLE names: its schema, definition, store, unit and schema there.
 local function target(session, s)
   local dbs = session.dbs
@@ -1027,6 +1042,10 @@ local function target(session, s)
       E.raise("ERROR", 'cannot drop column from view "%s"', def.name)
     end
     E.raise("ERROR", 'cannot edit constraints of view "%s"', def.name)
+  end
+  if def.sysperiod and def.sysperiod.mark and UNVERSIONED[s.action] then
+    -- 11.12 SR 2, 11.19 SR 3: the old versions have the columns as they were
+    E.raise("ERROR", "cannot alter a column of system-versioned table %s", def.name)
   end
   if session.fk_periods and require("flatql.fkey").pending_periods(session, schema, def.name) then
     E.raise("ERROR", "cannot alter table %s: deferred foreign key violations are pending", def.name)
@@ -1214,6 +1233,8 @@ local function rename_column(session, s)
     E.raise("ERROR", "error in table %s after rename: duplicate column name: %s", def.name, new)
   end
   not_a_period(def, new)
+  sysversion.check_name(new)
+  sysversion.check_name(def.columns[cid].name)
   local oldname = def.columns[cid].name
   local changes, failing = renamed_texts(session, d, sc, def, new, {
     column = function(e, scope, c)
@@ -1358,6 +1379,9 @@ local function add_column(session, s)
   local dbs = session.dbs
   local schema, def, st, d, sc = target(session, s)
   local c = s.def
+  if session.flagging and def.sysperiod and def.sysperiod.mark then -- 11.10 SR 3
+    require("flatql.flagging").warn(session, "ADD COLUMN of a system-versioned table")
+  end
   require("flatql.domain").declared(session, c.type, schema)
   -- A SERIAL or identity column: its sequence, made with it; the rows there take its
   -- values (PostgreSQL's ATExecAddColumn fills them from it).
@@ -1408,6 +1432,10 @@ local function add_column(session, s)
     c.notnull = true
   end
   not_a_period(def, c.name)
+  sysversion.check_name(c.name)
+  if c.system then
+    E.raise("ERROR", 'column "%s" is of no PERIOD FOR SYSTEM_TIME', c.name)
+  end
   if def.by_name[lower(c.name)] then
     E.raise("ERROR", "duplicate column name: %s", c.name)
   elseif s.primary_key then
@@ -1424,7 +1452,7 @@ local function add_column(session, s)
     cx.default_of, cx.home = c.name, planner.home_of(session, def)
     planner.compile(c.default, cx) -- constant, as CREATE TABLE's
   end
-  local rows = st and st.rows or {}
+  local rows = st and sysversion.all(st) or {}
   local gen = c.generated
   if gen and gen.stored and #rows > 0 then
     E.raise("ERROR", "cannot add a STORED column") -- alter.c:470
@@ -1541,7 +1569,7 @@ local function add_column(session, s)
       or nil
     local nst = storage.altered(st, ndef, map, value, op)
     if fill then
-      for _, row in ipairs(nst.rows) do
+      for _, row in ipairs(sysversion.all(nst)) do
         fill(row)
       end
     end
@@ -1734,8 +1762,8 @@ end
 local function add_key(session, s)
   local schema, def, st, d, sc = target(session, s)
   local k = catalog.entire_key(s.key, def.columns)
-  if k.period and not (def.periods and def.periods[lower(k.period)]) then
-    E.raise("ERROR", "no such period: %s", k.period)
+  if k.period then
+    require("flatql.period").of_key(def, k.period)
   end
   local pk = k.origin == "pk"
   no_foreign_table(def, pk and "primary key" or "unique")
@@ -1804,6 +1832,7 @@ local function add_key(session, s)
     entire = k.entire,
     period = k.period,
   }))
+  sysversion.check_table(assert(d.catalog:def(sc, def.name)))
   rebuild(session, d, sc, schema, def, st)
   return 0
 end
@@ -1827,6 +1856,7 @@ local function add_foreign_key(session, s)
     d.catalog:insert_rows({ { "constraints", catalog.fkey_row(sc, def.name, fk) } })
   )
   local ndef = assert(d.catalog:def(sc, def.name))
+  sysversion.check_table(ndef)
   require("flatql.fkey").check_added(session, schema, ndef, ndef.fkeys[#ndef.fkeys])
   return 0
 end
@@ -1849,6 +1879,7 @@ local function add_check(session, s)
   end
   local row = catalog.check_row(sc, def.name, k.name, k.sql, nil, k.enforced)
   session.journal:push(d.catalog:insert_rows({ { "constraints", row } }))
+  sysversion.check_table(assert(d.catalog:def(sc, def.name)))
   return 0
 end
 
@@ -2104,6 +2135,8 @@ local function column_default(session, s)
   elseif col.identity then
     -- tablecmds.c:8820 (DROP DEFAULT's hint: ALTER TABLE ... ALTER COLUMN ... DROP IDENTITY)
     E.raise("ERROR", 'column "%s" of relation "%s" is an identity column', col.name, def.name)
+  elseif col.system then -- 11.12 SR 9
+    not_of_period(def, cid, "set the DEFAULT of")
   end
   local text = NULL
   if s.action == "set_default" then
@@ -2438,8 +2471,15 @@ end
 -- ADD PERIOD FOR p (s, e) (the standard's 11.27): each row's period must start before it ends.
 local function add_period(session, s)
   local _, def, st, d, sc = target(session, s)
+  if s.period.system then
+    E.raise("UNSUPPORTED", "ADD PERIOD FOR SYSTEM_TIME is not supported")
+  end
   local period = require("flatql.period")
-  period.check(def, s.period, def.periods ~= nil)
+  local before = false
+  for _, per in pairs(def.periods or {}) do
+    before = before or not per.system
+  end
+  period.check(def, s.period, before)
   local row = catalog.period_row(sc, def.name, s.period)
   session.journal:push(d.catalog:insert_rows({ { "periods", row } }))
   local ndef = assert(d.catalog:def(sc, def.name))
@@ -2462,6 +2502,8 @@ local function drop_period(session, s)
   local per = def.periods and def.periods[ln]
   if not per then
     E.raise("ERROR", "no such period: %s", s.name)
+  elseif per.system then
+    E.raise("UNSUPPORTED", "DROP PERIOD FOR SYSTEM_TIME is not supported")
   end
   local function need_cascade()
     if not s.cascade then

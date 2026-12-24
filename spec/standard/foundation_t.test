@@ -1477,34 +1477,31 @@ select a from t order by a
 100
 
 feature T180
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a integer, s timestamp(6) generated always as row start not null, e timestamp(6) generated always as row end not null, period for system_time (s, e)) with system versioning
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 insert into t (id, a) values (1, 10)
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id, a, s < e, e > localtimestamp from t
 ----
 1,10,TRUE,TRUE
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
 skipif postgresql
 xfail flatql
 query
 select a from t for system_time as of timestamp '1901-01-01 00:00:00'
 ----
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
 skipif postgresql
 xfail flatql
 query
@@ -1512,7 +1509,7 @@ select a from t for system_time from timestamp '1901-01-01 00:00:00' to timestam
 ----
 10
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
 skipif postgresql
 xfail flatql
 query
@@ -1531,7 +1528,96 @@ statement error
 update t set s = timestamp '2001-01-01 00:00:00'
 ----
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 11.3 SR 3: versioning needs the period; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (id integer) with system versioning
+----
+
+# by hand: 9075-2, 11.3 SR 2 e v 1: the columns are the system's; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (id integer, s timestamp(6) not null, e timestamp(6) not null, period for system_time (s, e))
+----
+
+# by hand: 9075-2, 11.4 SR 6 a: such a column is a period's; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (id integer, s timestamp(6) generated always as row start)
+----
+
+# by hand: 9075-2, 11.3 SR 9 b i: not in LIKE; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (like t)
+----
+
+# by hand: 9075-2, 11.7 SR 5 b: not in a key; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (id integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e), unique (id, s))
+----
+
+# by hand: 9075-2, 11.9 SR 1: not in a CHECK; PostgreSQL has none
+skipif postgresql
+statement error
+create table y (id integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e), check (s < e))
+----
+
+# by hand: 9075-2, 11.12 SR 2: no column changes; PostgreSQL has none
+skipif postgresql
+statement error
+alter table t alter column a set default 1
+----
+
+# by hand: 9075-2, 11.19 SR 3: no column goes; PostgreSQL has none
+skipif postgresql
+statement error
+alter table t drop column a
+----
+
+# by hand: 9075-2, 14.10 SR 3: not truncated; PostgreSQL has none
+skipif postgresql
+statement error
+truncate table t
+----
+
+# by hand: 9075-2, 14.11 SR 11 b: DEFAULT is taken; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t values (3, 30, default, default)
+
+# by hand: 9075-2, 14.11 SR 11 d: OVERRIDING USER VALUE only; PostgreSQL has none
+skipif postgresql
+statement error
+insert into t (id, a, s) overriding system value values (4, 40, timestamp '2001-01-01 00:00:00')
+----
+
+# by hand: 9075-2, 14.11 SR 11 d: OVERRIDING USER VALUE only; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into t (id, a, s) overriding user value values (4, 40, timestamp '2001-01-01 00:00:00')
+
+# by hand: 9075-2, 15.10 GR 2 b: the time is the transaction's; PostgreSQL has none
+skipif postgresql
+query
+select count(*) from t where s = timestamp '2001-01-01 00:00:00'
+----
+0
+
+# by hand: 9075-2, 14.9 SR 6 a: the current rows only; PostgreSQL has none
+skipif postgresql
+statement ok
+delete from t where id > 1
+
+# by hand: 9075-2, 14.9 SR 6 a: the current rows only; PostgreSQL has none
+skipif postgresql
+query
+select id, a from t
+----
+1,10
+
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no ADD or DROP SYSTEM VERSIONING
 skipif postgresql
 xfail flatql
 statement ok
@@ -1543,7 +1629,7 @@ statement error
 alter table t drop system versioning cascade
 ----
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no system-versioned tables
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no ADD or DROP SYSTEM VERSIONING
 skipif postgresql
 xfail flatql
 statement ok
