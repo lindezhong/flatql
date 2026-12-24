@@ -75,6 +75,39 @@ local function replaced(q, withs, given)
   return q
 end
 
+---A statement with the tables its data change delta tables write in their places, to plan it
+---without a change run: its names are those of the tables. plan(change) plans each change, the
+---WITH clauses around it in force.
+---@param session table
+---@param s table a SELECT, or an INSERT
+---@param plan fun(change: table)
+---@return table s itself without one
+function M.described(session, s, plan)
+  local function within_all(withs, change, k)
+    if withs[k] then
+      return planner.with_ctes(session, withs[k], nil, within_all, withs, change, k + 1)
+    end
+    return plan(change)
+  end
+  local function given(f, withs)
+    local d = f.delta
+    within_all(withs, d, 1)
+    return { schema = d.schema, name = d.table, alias = f.alias or d.table, columns = f.columns }
+  end
+  local ctes = s.kind == "insert" and s.ctes or nil
+  while true do
+    local sel = replaced(s.kind == "insert" and s.select or s, { ctes }, given)
+    if not sel then
+      return s
+    elseif s.kind == "insert" then
+      s = copy(s)
+      s.select = sel
+    else
+      s = sel
+    end
+  end
+end
+
 -- run() with WITH clauses in force, the outer ones first, their queries computed: those
 -- written before a change see the tables as they were (7.13 GR 1 a).
 local function within(session, withs, param, run, k)

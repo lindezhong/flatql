@@ -204,8 +204,14 @@ end
 -- A trigger's statement planned as it would run (an UPDATE's or a DELETE's expressions as
 -- a SELECT over its table and FROM), noting its table's and columns' names (renaming). Gives a
 -- SELECT's plan, or a cursor's query's.
-local function plan_step(session, st)
+local plan_step
+function plan_step(session, st)
   local typed = distinct.any(session)
+  if st.kind == "select" or st.kind == "insert" and st.select then
+    st = require("flatql.delta").described(session, st, function(change)
+      plan_step(session, change)
+    end)
+  end
   if st.kind == "select" then
     return planner.select(session, st, null_param)
   elseif st.ctes then -- (the standard's form: a WITH before a write)
@@ -266,6 +272,15 @@ local function plan_step(session, st)
   for cid, col in ipairs(typed and tdef.columns or {}) do
     places[#places + 1] = not col.generated and cid or nil
   end
+  local function is_default(e)
+    return e.kind == "default"
+  end
+  -- RETURNING's list, over the table's columns.
+  local function returning()
+    if st.returning then
+      planner.returning(session, st.returning, tdef, tschema, nil, null_param)
+    end
+  end
   local function stored(column, node, t)
     local cid = type(column) == "string" and tdef.by_name[lower(column)] or places[column]
     local col = tdef.columns[cid]
@@ -288,7 +303,7 @@ local function plan_step(session, st)
       local cx = planner.context(session, nil, null_param)
       for _, row in ipairs(st.rows or {}) do
         for i, e in ipairs(row) do
-          if e.kind ~= "default" then
+          if not is_default(e) then
             planner.compile(e, cx)
             stored((st.columns or {})[i] or i, e, typed and overload.type_of(e, cx) or nil)
           end
@@ -319,26 +334,43 @@ local function plan_step(session, st)
       }
       cx.clause = "set"
       for _, a in ipairs(c.set or {}) do
-        planner.compile(a.expr, cx)
-        stored(a.column, a.expr, typed and overload.type_of(a.expr, cx) or nil)
+        if not is_default(a.expr) then
+          planner.compile(a.expr, cx)
+          stored(a.column, a.expr, typed and overload.type_of(a.expr, cx) or nil)
+        end
       end
       if c.where then
         planner.compile(c.where, cx)
       end
     end
+    returning()
     return
   end
   if st.kind == "merge" then
-    -- Each clause's condition and values, read from the target joined with the source.
+    -- Each clause's condition and values, read from the target joined with the source, or from
+    -- the one of them it sees (executor.lua merge_statement).
     local src = st.source
     local source = { schema = src.schema, name = src.name, ntok = src.ntok, stok = src.stok }
     source.select, source.args, source.columns = src.select, src.args, src.columns
-    source.alias, source.join, source.on = src.alias, "inner", st.on
+    source.alias = src.alias
+    local joined = setmetatable({ join = "inner", on = st.on }, { __index = source })
+    local one = { expr = { kind = "literal", value = 1 } }
+    planner.select(
+      session,
+      { kind = "select", columns = { one }, from = { target, joined } },
+      null_param
+    )
+    if st.returning then
+      local outer = planner.context(session, nil, null_param)
+      outer.merge_state = {} -- merge_action()
+      local q = { kind = "select", columns = st.returning, from = { target, joined } }
+      planner.select(session, q, null_param, outer)
+    end
     for _, c in ipairs(st.clauses) do
       local cols = { { expr = c.cond or { kind = "literal", value = 1 } } }
       local to = {} -- the column each is for
       local function add(e, column)
-        if e.kind ~= "default" then
+        if not is_default(e) then
           cols[#cols + 1] = { expr = e }
           to[#cols] = column
         end
@@ -349,7 +381,10 @@ local function plan_step(session, st)
       for i, e in ipairs(c.values or {}) do
         add(e, (c.columns or {})[i] or i)
       end
-      local q = { kind = "select", columns = cols, from = { target, source } }
+      local from = c.match == "target" and { source }
+        or c.match == "source" and { target }
+        or { target, joined }
+      local q = { kind = "select", columns = cols, from = from }
       local plan = planner.select(session, q, null_param)
       for i, column in pairs(typed and to or {}) do
         stored(column, cols[i].expr, overload.of_column(session, plan.last[i]))
@@ -361,7 +396,7 @@ local function plan_step(session, st)
   end
   local cols = {}
   for i, a in ipairs(st.set or {}) do
-    cols[i] = { expr = a.expr }
+    cols[i] = { expr = is_default(a.expr) and { kind = "literal", value = 1 } or a.expr }
   end
   if not cols[1] then
     cols[1] = { expr = { kind = "literal", value = 1 } }
@@ -382,9 +417,12 @@ local function plan_step(session, st)
     null_param
   )
   for i, a in ipairs(typed and st.set or {}) do
-    stored(a.column, a.expr, overload.of_column(session, plan.last[i]))
+    if not is_default(a.expr) then
+      stored(a.column, a.expr, overload.of_column(session, plan.last[i]))
+    end
   end
   set_names(st.set)
+  returning()
 end
 
 -- A trigger planned as it would fire (trigger.lua): its table, UPDATE OF's columns, WHEN

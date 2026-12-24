@@ -301,3 +301,70 @@ describe("ALTER TABLE in an attached database", function()
     assert.are.same({}, all(db, "SELECT * FROM t"))
   end)
 end)
+
+describe("ALTER TABLE ... RENAME", function()
+  it("follows into every part of a body's writes", function()
+    local M = "merge into t using s on t.i = s.i when "
+    for _, c in ipairs({
+      { "update t set v = default where i = 1", "update u set w = default where i = 1" },
+      { "update t set (i, v) = (3, default)", "update u set (i, w) = (3, default)" },
+      {
+        "insert into t values (1, 2) on conflict (i) do update set v = default",
+        "insert into u values (1, 2) on conflict (i) do update set w = default",
+      },
+      { "insert into t (v) values (1) returning v", "insert into u (w) values (1) returning w" },
+      { "update t set v = 1 returning v + 1, i", "update u set w = 1 returning w + 1, i" },
+      {
+        "delete from t returning (select max(v) from t)",
+        "delete from u returning (select max(w) from u)",
+      },
+      {
+        "select f.v from final table (insert into t (v) values (2)) f",
+        "select f.w from final table (insert into u (w) values (2)) f",
+      },
+      {
+        "with c as (select v as x from t) select v from old table (delete from t where v in"
+          .. " (select x from c))",
+        "with c as (select w as x from u) select w from old table (delete from u where w in"
+          .. " (select x from c))",
+      },
+      {
+        "insert into s (v) select v from new table (update t set v = default)",
+        "insert into s (v) select w from new table (update u set w = default)",
+      },
+      {
+        M .. "matched then update set v = default returning t.v, s.v, merge_action()",
+        "merge into u using s on u.i = s.i when matched then update set w = default"
+          .. " returning u.w, s.v, merge_action()",
+      },
+      {
+        M .. "not matched then insert values (i, v)",
+        "merge into u using s on u.i = s.i when not matched then insert values (i, v)",
+      },
+      {
+        M .. "not matched by source and v = 1 then update set v = v + 1",
+        "merge into u using s on u.i = s.i when not matched by source and w = 1 then update"
+          .. " set w = w + 1",
+      },
+    }) do
+      local db = assert(flatql.open(":memory:"))
+      assert(db:exec("create table t (i integer primary key, v integer default 5)"))
+      assert(db:exec("create table s (i integer, v integer)"))
+      assert(db:exec("create procedure p () language sql begin atomic " .. c[1] .. "; end"))
+      assert(db:exec("alter table t rename column v to w"))
+      assert(db:exec("alter table t rename to u"))
+      local row = db:rows("select routine_definition from information_schema.routines")()
+      assert.are.equal("begin atomic " .. c[2] .. "; end", assert(row)[1])
+      assert(db:exec("call p()"))
+    end
+  end)
+
+  it("takes a trigger with SET ... = DEFAULT", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("create table t (i integer, v integer default 5); create table o (z integer)"))
+    assert(db:exec("create trigger g after insert on o begin atomic update t set v = default; end"))
+    assert(db:exec("alter table t rename column v to w; alter table t rename to u"))
+    assert(db:exec("insert into u values (1, 1); insert into o values (1)"))
+    assert.are.equal(5, assert(db:rows("select w from u")()).w)
+  end)
+end)

@@ -4123,7 +4123,7 @@ end
 ---@param cols table[] the parsed RETURNING list
 ---@param def table the table's definition
 ---@param schema string
----@param store table
+---@param store table?
 ---@param param fun(e: table): flatql.Value
 ---@return flatql.Returning
 function M.returning(session, cols, def, schema, store, param)
