@@ -428,7 +428,7 @@ CHECK["call"] = function(e, cx)
     if COLLECTIONS[lower(e.name)] then
       types[k] = overload.collection(cx.session, types[k])
     end
-    any = any or overload.distinct(types[k]) ~= nil
+    any = any or overload.distinct_in(types[k]) ~= nil
   end
   if not any then
     return

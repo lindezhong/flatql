@@ -1668,3 +1668,72 @@ statement error
 select x + 1 from json_table('[{"x":5}]', '$[*]' columns (x pound path '$.x')) as j
 ----
 operator does not exist: pound + integer
+
+# the arguments of COALESCE and the like have one type (9075-2 6.12, 9.5), arrays and rows too
+onlyif flatql
+statement ok
+create table held (x pound, l pound array, m decimal(10, 2) array, s pound multiset, w row(x pound), v row(x decimal(10, 2)))
+
+onlyif flatql
+statement ok
+insert into held values (pound(1), array[pound(1)], array[1], multiset[pound(1)], row(pound(1)), row(1))
+
+onlyif flatql
+statement error
+select coalesce(l, array[5]) from held
+----
+COALESCE types pound[] and integer[] cannot be matched
+
+onlyif flatql
+statement error
+select coalesce(l, m) from held
+----
+COALESCE types pound[] and numeric[] cannot be matched
+
+onlyif flatql
+statement error
+select coalesce(m, l) from held
+----
+COALESCE types numeric[] and pound[] cannot be matched
+
+onlyif flatql
+statement error
+select nullif(l, m) from held
+----
+NULLIF types pound[] and numeric[] cannot be matched
+
+onlyif flatql
+statement error
+select coalesce(s, multiset[5]) from held
+----
+COALESCE types pound multiset and integer multiset cannot be matched
+
+onlyif flatql
+statement error
+select coalesce(w, v) from held
+----
+COALESCE types ROW(x pound) and ROW(x numeric) cannot be matched
+
+onlyif flatql
+statement error
+select greatest(l, m) from held
+----
+GREATEST types pound[] and numeric[] cannot be matched
+
+onlyif flatql
+statement error
+select lag(l, 1, m) over (order by x) from held
+----
+LAG types pound[] and numeric[] cannot be matched
+
+onlyif flatql
+query
+select coalesce(l, array[pound(5)]), nullif(l, l), coalesce(null, l), coalesce(w, row(pound(2))), iif(x = pound(1), l, null) from held
+----
+[1.00],NULL,[1.00],{"f1":1.00},[1.00]
+
+onlyif flatql
+query
+select coalesce(m, array[2]), cardinality(l), array_agg(l), count(l), typeof(l), l || l, trim_array(l, 1), max(l) from held
+----
+[1.00],1,[[1.00]],1,'array',[1.00,1.00],[],[1.00]

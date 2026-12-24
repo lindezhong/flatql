@@ -2733,7 +2733,9 @@ type with constraints; a distinct type has no constraints, and is not its source
   `lag`, `lead`, `first_value`, `last_value`, `nth_value` and `percentile_disc` take them and
   give the type; every other operator and built-in function refuses them (`function sum(usd)
   does not exist`, `42883`): `sum(decimal(price))`; but one over an [array](#arrays) or a
-  [multiset](#multisets) is one to what takes one. `typeof` is that of the source's value.
+  [multiset](#multisets) is one to what takes one. The arguments of `coalesce` and the like are
+  of one type, also when they are arrays, multisets or rows with the type in them. `typeof` is
+  that of the source's value.
 - **Written to a column** of the type, a value of another type is converted, as to the source
   type; a value of a distinct type goes to a column of its own or of its source type only
   (`42804`). So does one a `DEFAULT` or a generated column gives, which `CREATE TABLE` checks,
