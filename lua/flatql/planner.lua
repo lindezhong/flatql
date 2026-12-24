@@ -6620,6 +6620,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
             "FOR SYSTEM_TIME takes a system-versioned table: %s is not one",
             def.name
           )
+        elseif f.system_time and session.renaming and session.renaming.period then
+          session.renaming.period(nil, { from = f, def = def }, def.sysperiod)
         end
         if def.view and f.tablesample then
           E.raise(

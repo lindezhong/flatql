@@ -423,6 +423,10 @@ function plan_step(session, st)
     if not per then
       E.raise("ERROR", "no such period: %s", st.portion.name)
     end
+    if session.renaming and session.renaming.period then
+      local at = { schema = st.schema, name = st.table }
+      session.renaming.period(nil, { def = tdef, target = at }, per)
+    end
     local cx = planner.context(session, nil, null_param)
     for _, e in ipairs({ st.portion.from, st.portion.to }) do
       planner.compile(e, cx)

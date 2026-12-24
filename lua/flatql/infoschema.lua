@@ -1,6 +1,7 @@
 -- INFORMATION_SCHEMA (ISO/IEC 9075-11): read-only views of the session's databases, made
 -- from their definitions when queried, never stored. Their columns, in order, are
--- PostgreSQL's (information_schema.sql); what flatql has not is NULL, as there.
+-- PostgreSQL's (information_schema.sql), the standard's where PostgreSQL has no such view or
+-- column; what flatql has not is NULL, as there.
 --   the catalog is flatql (CURRENT_CATALOG), a schema a database (CURRENT_SCHEMA), the
 --   owner the one user (CURRENT_USER)
 -- Tables inferred from files are there too (reading those files, as flatql.table_list).
@@ -39,7 +40,8 @@ local VIEWS = {
     udt_name scope_catalog scope_schema scope_name #maximum_cardinality dtd_identifier
     is_self_referencing is_identity identity_generation identity_start
     identity_increment identity_maximum identity_minimum identity_cycle is_generated
-    generation_expression is_updatable declared_data_type
+    generation_expression is_system_time_period_start is_system_time_period_end
+    system_time_period_timestamp_generation is_updatable declared_data_type
     #declared_numeric_precision #declared_numeric_scale]],
   views = [[table_catalog table_schema table_name view_definition check_option
     is_updatable is_insertable_into is_trigger_updatable is_trigger_deletable
@@ -57,6 +59,12 @@ local VIEWS = {
     constraint_schema constraint_name]],
   constraint_column_usage = [[table_catalog table_schema table_name column_name
     constraint_catalog constraint_schema constraint_name]],
+  constraint_period_usage = [[table_catalog table_schema table_name period_name
+    constraint_catalog constraint_schema constraint_name]],
+  key_period_usage = [[constraint_catalog constraint_schema constraint_name table_catalog
+    table_schema table_name period_name]],
+  periods = [[table_catalog table_schema table_name period_name start_column_name
+    end_column_name]],
   assertions = [[constraint_catalog constraint_schema constraint_name is_deferrable
     initially_deferred]],
   character_sets = [[character_set_catalog character_set_schema character_set_name
@@ -152,12 +160,18 @@ local VIEWS = {
     table_name]],
   view_column_usage = [[view_catalog view_schema view_name table_catalog table_schema
     table_name column_name]],
+  view_period_usage = [[view_catalog view_schema view_name table_catalog table_schema
+    table_name period_name]],
+  trigger_period_usage = [[trigger_catalog trigger_schema trigger_name table_catalog
+    table_schema table_name period_name]],
   view_routine_usage = [[table_catalog table_schema table_name specific_catalog
     specific_schema specific_name]],
   routine_table_usage = [[specific_catalog specific_schema specific_name routine_catalog
     routine_schema routine_name table_catalog table_schema table_name]],
   routine_column_usage = [[specific_catalog specific_schema specific_name routine_catalog
     routine_schema routine_name table_catalog table_schema table_name column_name]],
+  routine_period_usage = [[specific_catalog specific_schema specific_name routine_catalog
+    routine_schema routine_name table_catalog table_schema table_name period_name]],
   routine_routine_usage = [[specific_catalog specific_schema specific_name routine_catalog
     routine_schema routine_name]],
   routine_sequence_usage = [[specific_catalog specific_schema specific_name
@@ -658,6 +672,8 @@ function ROWS.tables(cx, emit)
       kind = "VIEW"
     elseif rel.def.foreign then
       kind = "FOREIGN"
+    elseif rel.def.sysperiod and rel.def.sysperiod.mark then
+      kind = "SYSTEM VERSIONED"
     end
     emit({
       table_catalog = OWNER,
@@ -703,6 +719,9 @@ function ROWS.columns(cx, emit)
         is_self_referencing = "NO",
         is_generated = c.generated and "ALWAYS" or "NEVER",
         generation_expression = c.generated and c.generated.sql,
+        is_system_time_period_start = yes(c.system == "start"),
+        is_system_time_period_end = yes(c.system == "end"),
+        system_time_period_timestamp_generation = c.system and "ALWAYS",
         is_updatable = yes(w.columns == true or w.columns[lower(c.name)]),
       }
       -- A view's column that is no column of a table has no declared type: its affinity's.
@@ -813,6 +832,38 @@ function ROWS.key_column_usage(cx, emit)
   end)
 end
 
+-- The keys WITHOUT OVERLAPS and the foreign keys of a PERIOD, with their own table's.
+function ROWS.key_period_usage(cx, emit)
+  each_constraint(cx, function(rel, c, r)
+    local name = c.index and c.index.period_name or c.fk and c.fk.period
+    if name then
+      r.period_name = rel.def.periods[lower(name)].name
+      emit(r)
+    end
+  end)
+end
+
+function ROWS.periods(cx, emit)
+  for _, rel in ipairs(relations(cx)) do
+    local names = {}
+    for name in pairs(not rel.system and not rel.view and rel.def.periods or {}) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local per = rel.def.periods[name]
+      emit({
+        table_catalog = OWNER,
+        table_schema = rel.schema,
+        table_name = rel.def.name,
+        period_name = per.name,
+        start_column_name = rel.def.columns[per.from].name,
+        end_column_name = rel.def.columns[per.to].name,
+      })
+    end
+  end
+end
+
 function ROWS.referential_constraints(cx, emit)
   local fkey = require("flatql.fkey")
   each_constraint(cx, function(rel, c, r)
@@ -887,7 +938,7 @@ local function condition_usage(cx, r, plan, fn)
     for cid in ipairs(e.columns) do
       used[#used + 1] = e.used[cid] and cid or nil
     end
-    fn({ kind = "s" }, s, { columns = e.columns }, used)
+    fn({ kind = "s", periods = e.periods }, s, { columns = e.columns }, used)
   end
 end
 
@@ -951,6 +1002,30 @@ function ROWS.constraint_column_usage(cx, emit)
     for _, cid in ipairs(cids) do
       r.column_name = def.columns[cid].name
       emit(r) -- (its values are copied)
+    end
+  end)
+end
+
+-- Those of UNIQUE and PRIMARY KEY, a foreign key's parent's, what a CHECK and an assertion name.
+function ROWS.constraint_period_usage(cx, emit)
+  constraint_usage(cx, function(c, r, def)
+    local names = c.periods or {}
+    local key = c.index and c.index.period_name or c.fk and c.fk.ref_period
+    if key then
+      names = { def.periods[lower(key)].name }
+    elseif c.check and def.periods and not c.check.period then
+      local own = { schema = r.table_schema, def = def }
+      for _, e in
+        ipairs(uses(cx, function(session)
+          require("flatql.planner").checks(session, def, { c.check }, r.table_schema)
+        end, own))
+      do
+        names = e.def == def and e.periods or names
+      end
+    end
+    for _, name in ipairs(names) do
+      r.period_name = name
+      emit(r)
     end
   end)
 end
@@ -1381,8 +1456,9 @@ end
 -- The tables, and their columns, plan(session) reads or writes by name, noted as ALTER
 -- TABLE ... RENAME notes them (session.renaming); not those the views it reads use. FROM
 -- t AS x (a, b) is planned as a query of all t's columns: it uses them all. In the order
--- met: { schema, def, columns (its own), used = { [cid] = true } }.
-function uses(cx, plan)
+-- met: { schema, def, columns (its own), used = { [cid] = true }, periods = their names }.
+-- own: { schema, def } whose columns are read by OLD and NEW or in its CHECK.
+function uses(cx, plan, own)
   local session = { dbs = cx.dbs, realm = cx.dbs.realm }
   local out, by_table, by_item, by_def = {}, {}, {}, {}
   local function inner()
@@ -1390,6 +1466,15 @@ function uses(cx, plan)
   end
   local function entry(scope)
     return by_item[scope.from or false] or by_def[scope.def]
+  end
+  local function add(sc, def)
+    local e = { schema = sc, def = def, used = {}, periods = {} }
+    e.columns = columns_of(cx, { schema = sc, def = def })
+    by_table[sc .. "\0" .. lower(def.name)], out[#out + 1] = e, e
+    return e
+  end
+  if own then
+    by_def[own.def] = add(own.schema, own.def)
   end
   session.renaming = {
     table = function(f, _, tdef)
@@ -1401,18 +1486,23 @@ function uses(cx, plan)
         return
       end
       local key = sc .. "\0" .. lower(def.name)
-      local e = by_table[key]
-      if not e then
-        e = { schema = sc, def = def, used = {} }
-        e.columns = columns_of(cx, { schema = sc, def = def })
-        by_table[key], out[#out + 1] = e, e
-      end
+      local e = by_table[key] or add(sc, def)
       by_item[f], by_def[tdef] = e, e
     end,
     column = function(_, scope, cid)
       local e = not inner() and not scope.trigger and entry(scope)
       if e then
         e.used[cid] = true
+      end
+    end,
+    period = function(_, scope, per)
+      local e = not inner() and entry(scope)
+      if not e and scope.target and not inner() then -- of UPDATE or DELETE ... FOR PORTION OF
+        session.renaming.table(scope.target, nil, scope.def)
+        e = entry(scope)
+      end
+      if e and not e.periods[per.name] then
+        e.periods[per.name], e.periods[#e.periods + 1] = true, per.name
       end
     end,
     star = function(_, scope)
@@ -1565,6 +1655,20 @@ local function column_usage(each)
   end
 end
 
+local function period_usage(each)
+  return function(cx, emit)
+    each(cx, function(r, _, _, list)
+      for _, e in ipairs(list) do
+        r.table_catalog, r.table_schema, r.table_name = OWNER, e.schema, e.def.name
+        for _, name in ipairs(e.periods) do
+          r.period_name = name
+          emit(r)
+        end
+      end
+    end)
+  end
+end
+
 local function views_as_view(cx, fn)
   each_view(cx, "view", fn)
 end
@@ -1573,6 +1677,20 @@ ROWS.view_table_usage = table_usage(views_as_view)
 ROWS.view_column_usage = column_usage(views_as_view)
 ROWS.routine_table_usage = table_usage(each_routine)
 ROWS.routine_column_usage = column_usage(each_routine)
+ROWS.view_period_usage = period_usage(views_as_view)
+ROWS.routine_period_usage = period_usage(each_routine)
+ROWS.trigger_period_usage = period_usage(function(cx, fn)
+  each_trigger(cx, function(r, s, rel)
+    local list = uses(cx, function(session)
+      require("flatql.alter").check_trigger(session, rel.def, s)
+    end, rel)
+    fn({
+      trigger_catalog = r.trigger_catalog,
+      trigger_schema = r.trigger_schema,
+      trigger_name = r.trigger_name,
+    }, nil, nil, list)
+  end)
+end)
 
 local SPECIFIC = { "specific_catalog", "specific_schema", "specific_name" }
 

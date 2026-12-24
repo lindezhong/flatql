@@ -1799,6 +1799,30 @@ select * from g
 ----
 1
 
+# by hand: 9075-11, 5.38; PostgreSQL has none
+skipif postgresql
+query
+select period_name, start_column_name, end_column_name from information_schema.periods where table_schema = current_schema and table_name = 'h'
+----
+'SYSTEM_TIME','s','e'
+
+# by hand: 9075-11, 6.53; PostgreSQL has none
+skipif postgresql
+query
+select table_type from information_schema.tables where table_schema = current_schema and table_name = 'h'
+----
+'SYSTEM VERSIONED'
+
+# by hand: 9075-11, 5.21; PostgreSQL has none
+skipif postgresql
+query
+select column_name, is_system_time_period_start, is_system_time_period_end, system_time_period_timestamp_generation from information_schema.columns where table_schema = current_schema and table_name = 'h' order by ordinal_position
+----
+'id','NO','NO',NULL
+'a','NO','NO',NULL
+'s','YES','NO','ALWAYS'
+'e','NO','YES','ALWAYS'
+
 feature T181
 # by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
@@ -2018,6 +2042,44 @@ select n, s, e from pg order by s
 ----
 2,2024-01-01,2024-01-10
 3,2024-01-12,2024-02-01
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+statement ok
+create table vp (id integer not null, s date not null, e date not null, period for p (s, e), constraint vp_k primary key (id, p without overlaps))
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+statement ok
+create table vc (id integer, s date not null, e date not null, period for q (s, e), constraint vc_f foreign key (id, period q) references vp (id, period p))
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+statement ok
+create view vv (n) as select id from vp where vp.p contains date '2001-01-01'
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+query
+select constraint_name, table_name, period_name from information_schema.key_period_usage where constraint_name in ('vp_k', 'vc_f') order by constraint_name
+----
+'vc_f','vc','q'
+'vp_k','vp','p'
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+query
+select constraint_name, table_name, period_name from information_schema.constraint_period_usage where constraint_name in ('vp_k', 'vc_f') order by constraint_name
+----
+'vc_f','vp','p'
+'vp_k','vp','p'
+
+# by hand: 9075-11, 5.23, 5.34, 5.77; PostgreSQL has none
+skipif postgresql
+query
+select view_name, table_name, period_name from information_schema.view_period_usage where view_name = 'vv'
+----
+'vv','vp','p'
 
 feature T191
 statement ok

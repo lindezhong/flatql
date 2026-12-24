@@ -332,12 +332,13 @@ WHERE table_schema = CURRENT_SCHEMA;
 |---|---|
 | `information_schema_catalog_name` | `catalog_name`: `flatql` |
 | `schemata` | the databases: a schema of the standard is one. `schema_owner` is `flatql`, as `CURRENT_USER`; `sql_path` is where the calls its objects keep are looked for ([SQL paths](sql.md#sql-paths)), as `ROUTINES`' is |
-| `tables` | tables, the inferred ones too, and views: `table_type` is `BASE TABLE`, `VIEW`, `FOREIGN` or `LOCAL TEMPORARY` (all of `temp`'s); `is_insertable_into`. The tables of `flatql` and these views are among them; [materialized views](sql.md#materialized-views) are not, as in PostgreSQL |
-| `columns` | their columns: `ordinal_position` from 1, `column_default`, `is_nullable`, `data_type` with its lengths and precisions, `collation_name`, `domain_name`, the `identity_*` options, `is_generated`, `generation_expression`, `is_updatable` |
+| `tables` | tables, the inferred ones too, and views: `table_type` is `BASE TABLE`, `SYSTEM VERSIONED` ([such a table](sql.md#system-versioned-tables)), `VIEW`, `FOREIGN` or `LOCAL TEMPORARY` (all of `temp`'s); `is_insertable_into`. The tables of `flatql` and these views are among them; [materialized views](sql.md#materialized-views) are not, as in PostgreSQL |
+| `columns` | their columns: `ordinal_position` from 1, `column_default`, `is_nullable`, `data_type` with its lengths and precisions, `collation_name`, `domain_name`, the `identity_*` options, `is_generated`, `generation_expression`, `is_system_time_period_start` and `_end`, `is_updatable`; not the hidden column of a system-versioned table |
 | `views` | `view_definition` (the query, as written), `check_option` (`CASCADED`, `LOCAL`, `NONE`), `is_updatable` (`UPDATE` and `DELETE`), `is_insertable_into`, and `is_trigger_updatable`, ... of its `INSTEAD OF` triggers |
 | `table_constraints` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK` constraints, a `NOT NULL` being a `CHECK`: `is_deferrable`, `initially_deferred`, `enforced`, `nulls_distinct` |
 | `key_column_usage`, `referential_constraints`, `check_constraints` | the keys' columns; the foreign keys' parent keys (`unique_constraint_name`), `match_option`, `update_rule` and `delete_rule`; the `check_clause`, as written |
 | `constraint_table_usage`, `constraint_column_usage` | what constraints name: a key's own table, a foreign key's parent, the tables an assertion and the subqueries of a `CHECK`, a domain's too, read |
+| `periods`, `key_period_usage`, `constraint_period_usage` | the [periods](sql.md#periods) of tables, `SYSTEM_TIME` too, with their columns; those in keys and foreign keys, with the constraint's table; those constraints name, a foreign key's being its parent's. PostgreSQL has none of the views of periods |
 | `domains`, `domain_constraints`, `column_domain_usage` | [domains](sql.md#domains), their `NOT NULL` and `CHECK`s, the columns of them |
 | `collations`, `collation_character_set_applicability`, `character_sets` | the [collations](functions.md#collations), `pad_attribute` `NO PAD` or `PAD SPACE`: those of `CREATE COLLATION` in their database, the built-in and the extensions' in `flatql`; the one character set, `UTF8` |
 | `assertions` | [assertions](sql.md#assertions): `is_deferrable`, `initially_deferred`; their conditions are among `check_constraints` |
@@ -349,6 +350,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `user_defined_types` | [distinct types](sql.md#distinct-types): `user_defined_type_category` is `DISTINCT`, `data_type` and the columns after it the source type, `ordering_routine_name` the function back to it; a column, a parameter or a result of one has the `data_type` `USER-DEFINED`, and its name in the `udt_` columns |
 | `view_table_usage`, `view_column_usage`, `view_routine_usage` | the tables and views a view's query names, their columns it uses, the functions it calls; not what the views it reads use |
 | `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body, its names looked up in its own database |
+| `view_period_usage`, `routine_period_usage`, `trigger_period_usage` | the periods a view, a routine or a trigger names, by `FOR SYSTEM_TIME` and `FOR PORTION OF` too |
 | `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s and assertions call |
 | `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |

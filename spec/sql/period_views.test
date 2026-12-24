@@ -1,0 +1,155 @@
+# INFORMATION_SCHEMA's views of periods, and what TABLES and COLUMNS say of a system-versioned
+# table (T180, T181).
+# the standard's views of periods: 9075-11 5.23, 5.34, 5.38, 5.48, 5.68, 5.77
+onlyif flatql
+statement ok
+create table rent (flat text, price integer, s date not null, e date not null, period for valid (s, e), primary key (flat, valid without overlaps), constraint c check (not valid overlaps period (date '1900-01-01', date '1900-02-01')))
+
+onlyif flatql
+statement ok
+create table lease (id integer primary key, flat text, s date not null, e date not null, period for lasts (s, e), constraint k foreign key (flat, period lasts) references rent (flat, period valid))
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, a integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+create table n (a integer)
+
+onlyif flatql
+query
+select table_name, period_name, start_column_name, end_column_name from information_schema.periods order by table_name
+----
+'lease','lasts','s','e'
+'rent','valid','s','e'
+'t','SYSTEM_TIME','s','e'
+
+onlyif flatql
+query
+select constraint_name, table_name, period_name from information_schema.key_period_usage order by constraint_name
+----
+'k','lease','lasts'
+'rent_pkey','rent','valid'
+
+onlyif flatql
+query
+select table_name, period_name, constraint_name from information_schema.constraint_period_usage order by constraint_name
+----
+'rent','valid','c'
+'rent','valid','k'
+'rent','valid','rent_pkey'
+
+onlyif flatql
+statement ok
+create assertion az check (not exists (select * from rent where valid contains date '1800-01-01'))
+
+onlyif flatql
+statement ok
+create table m (a integer check (a > (select count(*) from t for system_time as of date '1900-01-01')))
+
+onlyif flatql
+query
+select table_name, period_name, constraint_name from information_schema.constraint_period_usage order by constraint_name
+----
+'rent','valid','az'
+'rent','valid','c'
+'rent','valid','k'
+'t','SYSTEM_TIME','m_a_check'
+'rent','valid','rent_pkey'
+
+onlyif flatql
+statement ok
+create view v1 as select r.price from rent r join lease l on r.valid overlaps l.lasts
+
+onlyif flatql
+statement ok
+create view v2 as select count(*) c from t for system_time as of current_timestamp
+
+onlyif flatql
+statement ok
+create view v3 as select * from v2, rent
+
+onlyif flatql
+statement ok
+create view v4 as select x.p from rent as x (p, q, a, b) where x.valid contains date '2000-01-01'
+
+onlyif flatql
+query
+select view_name, table_name, period_name from information_schema.view_period_usage order by view_name, table_name
+----
+'v1','lease','lasts'
+'v1','rent','valid'
+'v2','t','SYSTEM_TIME'
+'v4','rent','valid'
+
+onlyif flatql
+statement ok
+create function f(x text) returns integer return (select count(*) from rent where flat = x and valid contains current_date)
+
+onlyif flatql
+statement ok
+create procedure p() begin atomic delete from rent for portion of valid from date '2000-01-01' to date '2001-01-01'; end
+
+onlyif flatql
+query
+select routine_name, table_name, period_name from information_schema.routine_period_usage order by routine_name
+----
+'f','rent','valid'
+'p','rent','valid'
+
+onlyif flatql
+statement ok
+create trigger g after update on rent for each row when (new.valid contains date '2000-01-01') begin atomic insert into n select count(*) from t for system_time as of date '2000-01-01'; end
+
+onlyif flatql
+statement ok
+create trigger h after insert on n begin update rent for portion of valid from date '2000-01-01' to date '2001-01-01' set price = 1; end
+
+onlyif flatql
+statement ok
+create trigger i after insert on n begin delete from m; end
+
+onlyif flatql
+query
+select trigger_name, table_name, period_name from information_schema.trigger_period_usage order by trigger_name, table_name
+----
+'g','rent','valid'
+'g','t','SYSTEM_TIME'
+'h','rent','valid'
+
+onlyif flatql
+query
+select table_name, table_type from information_schema.tables where table_name in ('rent', 't', 'v2') order by table_name
+----
+'rent','BASE TABLE'
+'t','SYSTEM VERSIONED'
+'v2','VIEW'
+
+onlyif flatql
+query
+select column_name, ordinal_position, is_system_time_period_start, is_system_time_period_end, system_time_period_timestamp_generation, is_updatable from information_schema.columns where table_name = 't'
+----
+'id',1,'NO','NO',NULL,'YES'
+'a',2,'NO','NO',NULL,'YES'
+'s',3,'YES','NO','ALWAYS','YES'
+'e',4,'NO','YES','ALWAYS','YES'
+
+onlyif flatql
+query
+select column_name, is_system_time_period_start from information_schema.columns where table_name = 'v3'
+----
+'c','NO'
+'flat','NO'
+'price','NO'
+'s','NO'
+'e','NO'
+
+onlyif flatql
+query
+select column_name from information_schema.view_column_usage where view_name = 'v4'
+----
+'flat'
+'price'
+'s'
+'e'
