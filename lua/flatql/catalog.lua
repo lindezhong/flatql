@@ -71,6 +71,8 @@ M.SYSTEM = {
     { "nulls_not_distinct", "BOOLEAN", omit = true },
     -- UNIQUE (VALUE): its columns are the table's, those added later too (else NULL)
     { "entire_row", "BOOLEAN", omit = true },
+    -- A period's name: p WITHOUT OVERLAPS (a key may be there twice, not at one time)
+    { "period", "TEXT", omit = true },
   },
   index_columns = {
     { "schema", "TEXT" },
@@ -101,6 +103,18 @@ M.SYSTEM = {
     { "deferred", "BOOLEAN", omit = true },
     { "match", "TEXT", omit = true }, -- full (MATCH FULL); NULL: MATCH SIMPLE
     { "enforced", "BOOLEAN", omit = true }, -- false: NOT ENFORCED; NULL: enforced
+    -- FOREIGN KEY (..., PERIOD p) REFERENCES t (..., PERIOD q): p and q
+    { "period", "TEXT", omit = true },
+    { "ref_period", "TEXT", omit = true },
+  },
+  -- The periods of tables (9075-2 4.14.1, the PERIODS view): PERIOD FOR name (start, end),
+  -- its columns by their names (period.lua).
+  periods = {
+    { "schema", "TEXT" },
+    { "tbl_name", "TEXT" },
+    { "name", "TEXT" },
+    { "start_column", "TEXT" },
+    { "end_column", "TEXT" },
   },
   -- PostgreSQL's pg_settings: the unit's defaults (isolation_level).
   settings = {
@@ -282,6 +296,7 @@ M.SYSTEM_NAMES = {
   "indexes",
   "index_columns",
   "constraints",
+  "periods",
   "settings",
   "databases",
   "extensions",
@@ -301,8 +316,16 @@ M.SYSTEM_NAMES = {
 }
 
 -- The system tables whose rows are a table's: schema and table name first.
-local TABLE_ROWS =
-  { "tables", "columns", "indexes", "index_columns", "constraints", "comments", "sequences" }
+local TABLE_ROWS = {
+  "tables",
+  "columns",
+  "indexes",
+  "index_columns",
+  "constraints",
+  "periods",
+  "comments",
+  "sequences",
+}
 
 ---The settings flatql knows, and whether a value is one of them (normalized), else nil.
 M.SETTINGS = {
@@ -800,6 +823,8 @@ function M.check_row(schema, tname, name, sql, cid, enforced)
     NULL,
     NULL,
     M.enforced_value(enforced),
+    NULL,
+    NULL,
   }
 end
 
@@ -833,7 +858,18 @@ function M.fkey_row(schema, tname, fk, cid)
     deferred,
     fk.match or NULL,
     M.enforced_value(fk.enforced),
+    fk.period or NULL,
+    fk.ref_period or NULL,
   }
+end
+
+---The flatql.periods row of a PERIOD FOR name (start, end) (the parser's).
+---@param schema string
+---@param tname string
+---@param per table { name, from, to }
+---@return table
+function M.period_row(schema, tname, per)
+  return { schema, tname, per.name, per.from, per.to }
 end
 
 local function json_object(pairs_)
@@ -966,12 +1002,15 @@ function Catalog:add_table(schema, s, format)
   -- The INTEGER PRIMARY KEY (the rowid's alias: SQLite makes no index of it).
   local ipk = not s.without_rowid
     and s.primary_key
+    and not s.primary_key.period
     and #s.primary_key.columns == 1
     and not s.primary_key.columns[1].desc
     and (s.columns[cid_of(s.primary_key.columns[1].name) + 1].type or ""):upper() == "INTEGER"
   local seq = 0
   local made = {} -- { key = columns and collations, row }
-  local function index(origin, cols, conflict, deferrable, cname, nulls, entire)
+  local function index(origin, u)
+    local cols, conflict, deferrable, cname = u.columns, u.conflict, u.deferrable, u.name
+    local nulls, entire, period = u.nulls_not_distinct, u.entire, u.period
     local terms, parts = {}, {}
     for n, k in ipairs(cols) do
       local cid = cid_of(k.name)
@@ -981,6 +1020,7 @@ function Catalog:add_table(schema, s, format)
       parts[n] = cid .. " " .. lower(coll)
     end
     local key = table.concat(parts, ",") .. (nulls and " nulls" or "") .. (entire and " row" or "")
+    key = key .. (period and " period" or "")
     -- A constraint of the same columns, collations and NULLs as one before makes no index of its
     -- own: the one before takes its ON CONFLICT, if it has none (build.c:4491).
     for _, m in ipairs(made) do
@@ -1023,6 +1063,7 @@ function Catalog:add_table(schema, s, format)
       cname or NULL,
       nulls or NULL,
       entire or NULL,
+      period or NULL,
     }
     r.indexes[#r.indexes + 1] = row
     if not (origin == "pk" and ipk) then
@@ -1038,11 +1079,10 @@ function Catalog:add_table(schema, s, format)
       undo() -- nothing of the table stays
       E.raise("UNSUPPORTED", "a deferrable INTEGER PRIMARY KEY is not supported")
     end
-    local k = s.primary_key
-    index("pk", k.columns, k.conflict, k.deferrable, k.name)
+    index("pk", s.primary_key)
   end
   for _, u in ipairs(s.unique) do
-    index("u", u.columns, u.conflict, u.deferrable, u.name, u.nulls_not_distinct, u.entire)
+    index("u", u)
   end
   for _, c in ipairs(s.checks or {}) do
     local owner = NULL ---@type any
@@ -1056,6 +1096,9 @@ function Catalog:add_table(schema, s, format)
   for _, fk in ipairs(s.foreign_keys or {}) do
     local cid = fk.column and cid_of(fk.columns[1]) or nil
     r.constraints[#r.constraints + 1] = M.fkey_row(schema, name, fk, cid)
+  end
+  for _, per in ipairs(s.periods or {}) do
+    r.periods[#r.periods + 1] = M.period_row(schema, name, per)
   end
   return undo
 end
@@ -1135,6 +1178,7 @@ function Catalog:add_index(schema, tbl, name, unique, kind, terms, where_sql, nu
     NULL,
     nulls or NULL,
     NULL,
+    NULL,
   }
   for n, t in ipairs(terms) do
     r.index_columns[#r.index_columns + 1] =
@@ -1147,7 +1191,7 @@ end
 ---index, under the first flatql_autoindex_ name free, a PRIMARY KEY's before the table's
 ---others (as CREATE TABLE records it: a definition's first index is its key's), and the
 ---columns' place in the key. key: { origin = "pk" | "u", terms = { { cid (0-based), name,
----desc, coll } }, conflict, deferrable, name, nulls, entire }; returns the undo.
+---desc, coll } }, conflict, deferrable, name, nulls, entire, period }; returns the undo.
 ---@param schema string
 ---@param tbl string the table's name as recorded
 ---@param key table
@@ -1192,6 +1236,7 @@ function Catalog:add_key(schema, tbl, key)
     key.name or NULL,
     key.nulls or NULL,
     key.entire or NULL,
+    key.period or NULL,
   })
   refill(r.indexes, kept)
   local place = {}
@@ -1956,6 +2001,7 @@ function Catalog:def(schema, name)
         constraint = row[12] ~= nil and row[12] ~= NULL and tostring(row[12]) or nil,
         nulls_not_distinct = row[13] == true or nil,
         entire = row[14] == true or nil,
+        period_name = row[15] ~= nil and row[15] ~= NULL and tostring(row[15]) or nil,
         cols = {},
         colls = {},
         coll_names = {}, -- as written
@@ -1982,6 +2028,28 @@ function Catalog:def(schema, name)
       end
     end
   end
+  -- Its periods by name: { name, from, to (their columns' cids) }; a CHECK of each (period.lua).
+  local columns_of, periods = by_name(columns), nil
+  for _, row in ipairs(self.rows.periods) do
+    if matches(row, schema, lname) then
+      local from, to = columns_of[lower(tostring(row[4]))], columns_of[lower(tostring(row[5]))]
+      if from and to then
+        local period = { name = tostring(row[3]), from = from, to = to, row = row }
+        periods = periods or {}
+        periods[lower(period.name)] = period
+        checks[#checks + 1] = {
+          sql = M.quote_name(columns[from].name) .. " < " .. M.quote_name(columns[to].name),
+          enforced = true,
+          period = period,
+        }
+      end
+    end
+  end
+  for _, ix in ipairs(indexes) do
+    if ix.period_name then -- not one row a key: no key to those that ask for one
+      ix.period, ix.unique = periods and periods[lower(ix.period_name)], false
+    end
+  end
   local options = {}
   if trow[5] ~= NULL then
     local tree = require("flatql.jsonvalue").parse(tostring(trow[5])) or { t = "z" }
@@ -1996,7 +2064,8 @@ function Catalog:def(schema, name)
     format = trow[4] ~= NULL and trow[4] or nil,
     format_options = options,
     columns = columns,
-    by_name = by_name(columns),
+    by_name = columns_of,
+    periods = periods,
     pk = #pk > 0 and pk or nil,
     indexes = indexes,
     checks = checks,
@@ -2027,7 +2096,8 @@ function Catalog:def(schema, name)
   elseif #pk == 1 then
     local c = columns[pk[1]]
     local pkix = indexes[1]
-    if (c.type or ""):upper() == "INTEGER" and not (pkix and pkix.desc[1]) then
+    local plain = not (pkix and (pkix.desc[1] or pkix.period_name))
+    if (c.type or ""):upper() == "INTEGER" and plain then
       d.rowid = pk[1]
       d.autoincrement = c.autoincrement
     end
@@ -2151,6 +2221,8 @@ function M.fkey_of(row)
     deferrable = row[12] == true or row[12] == false,
     match = (row[13] == "full" or row[13] == "partial") and row[13] or nil,
     enforced = row[14] ~= false,
+    period = text(row[15]),
+    ref_period = text(row[16]),
     row = row,
   }
 end
@@ -2163,9 +2235,13 @@ local function columns_named(def, sql)
   local ok, list = pcall(require("flatql.parser").parse, "SELECT " .. sql)
   local found, out = {}, {}
   local function walk(node)
-    if node.kind == "column" and type(node.name) == "string" then
+    if (node.kind == "column" or node.kind == "period_name") and type(node.name) == "string" then
       local cid = def.by_name[lower(node.name)]
+      local per = not cid and def.periods and def.periods[lower(node.name)]
       found[cid or 0] = true
+      if per then
+        found[per.from], found[per.to] = true, true
+      end
     end
     for _, v in pairs(node) do
       if type(v) == "table" and getmetatable(v) == nil then
@@ -2300,6 +2376,7 @@ local function fkey_sql(fk)
     for i, n in ipairs(fk.ref_columns) do
       q[i] = quote_name(n)
     end
+    q[#q + 1] = fk.ref_period and "PERIOD " .. quote_name(fk.ref_period)
     t[1] = t[1] .. " (" .. table.concat(q, ", ") .. ")"
   end
   if fk.match then
@@ -2401,6 +2478,7 @@ function M.create_sql(def)
       and not named
       and not ix.nulls_not_distinct
       and not ix.entire
+      and not ix.period_name
       and not inline[ix.cols[1]]
     then
       inline[ix.cols[1]] =
@@ -2414,6 +2492,7 @@ function M.create_sql(def)
         .. (ix.nulls_not_distinct and "NULLS NOT DISTINCT " or "")
         .. (ix.origin == "pk" and "" or "(")
         .. (ix.entire and not def.by_name.value and "VALUE" or key_terms(def, ix))
+        .. (ix.period_name and ", " .. quote_name(ix.period_name) .. " WITHOUT OVERLAPS" or "")
         .. ")"
         .. onconf
     end
@@ -2472,11 +2551,21 @@ function M.create_sql(def)
     end
     parts[#parts + 1] = table.concat(t, " ")
   end
+  for _, c in ipairs(def.checks or {}) do
+    if c.period then
+      local per = c.period
+      parts[#parts + 1] = ("PERIOD FOR %s (%s, %s)"):format(
+        quote_name(per.name),
+        quote_name(def.columns[per.from].name),
+        quote_name(def.columns[per.to].name)
+      )
+    end
+  end
   for _, t in ipairs(tables) do
     parts[#parts + 1] = t
   end
   for _, c in ipairs(def.checks or {}) do
-    if not c.cid then -- a column's is on its column
+    if not c.cid and not c.period then -- a column's is on its column
       parts[#parts + 1] = (c.name and ("CONSTRAINT " .. quote_name(c.name) .. " ") or "")
         .. "CHECK ("
         .. c.sql
@@ -2489,6 +2578,7 @@ function M.create_sql(def)
       for i, n in ipairs(fk.names) do
         q[i] = quote_name(n)
       end
+      q[#q + 1] = fk.period and "PERIOD " .. quote_name(fk.period)
       parts[#parts + 1] = (fk.name and ("CONSTRAINT " .. quote_name(fk.name) .. " ") or "")
         .. "FOREIGN KEY ("
         .. table.concat(q, ", ")

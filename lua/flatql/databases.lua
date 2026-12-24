@@ -486,6 +486,50 @@ function M.validate(self, sql)
       end
     end
   end
+  -- Periods: of a table recorded, two of its columns, a name none of them has.
+  local periods = {}
+  for _, row in ipairs(r.periods) do
+    local key = type(row[1]) == "string"
+      and type(row[2]) == "string"
+      and row[1] .. "\0" .. lower(row[2])
+    local t = key and tables[key]
+    if not t or t.view then
+      fail("periods", row, "a period of a table tables.json does not record: %s", tostring(row[2]))
+      return
+    elseif type(row[3]) ~= "string" then
+      fail("periods", row, "a period of %s needs its name", row[2])
+    end
+    local has = {}
+    for _, name in pairs(t.names) do
+      has[lower(tostring(name))] = true
+    end
+    for _, k in ipairs({ 4, 5 }) do
+      if type(row[k]) ~= "string" or not has[lower(row[k])] then
+        fail("periods", row, "period %s has no column %s of its table", row[3], tostring(row[k]))
+      end
+    end
+    local name = key .. "\0" .. lower(row[3])
+    if has[lower(row[3])] or periods[name] then
+      fail("periods", row, "the name of period %s is there twice", row[3])
+    end
+    periods[name] = true
+  end
+  -- What a key's period names.
+  local function check_period(kind, row, table_name, name)
+    if name ~= nil and name ~= NULL then
+      if
+        not periods[row[1] .. "\0" .. lower(tostring(table_name)) .. "\0" .. lower(tostring(name))]
+      then
+        fail(kind, row, "table %s has no period %s", tostring(table_name), tostring(name))
+      end
+    end
+  end
+  for _, row in ipairs(r.indexes) do
+    check_period("indexes", row, row[2], row[15])
+  end
+  for _, row in ipairs(r.constraints) do
+    check_period("constraints", row, row[2], row[15])
+  end
   local index_names = {}
   for _, row in ipairs(r.indexes) do
     local name = row[4]

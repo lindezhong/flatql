@@ -795,6 +795,43 @@ CREATE TABLE orders (
   key of a large child table, as SQLite advises. Foreign keys are rows of
   [`flatql.constraints`](metadata.md) of type `f`.
 
+### Periods
+
+A table may have one period: two of its columns that say from when to when each row holds, the end
+not in it (the standard's T181; not SQLite's, and PostgreSQL has range types instead).
+
+```sql
+CREATE TABLE price (id INTEGER, amount INTEGER, s DATE NOT NULL, e DATE NOT NULL,
+  PERIOD FOR valid (s, e), PRIMARY KEY (id, valid WITHOUT OVERLAPS));
+INSERT INTO price VALUES (1, 10, '2024-01-01', '2024-03-01'), (1, 12, '2024-03-01', '2024-06-01');
+SELECT amount FROM price WHERE id = 1 AND valid CONTAINS DATE '2024-03-15';                -- 12
+INSERT INTO price VALUES (1, 11, '2024-02-01', '2024-04-01');
+-- UNIQUE constraint failed: price.id, price.valid
+
+CREATE TABLE sale (n INTEGER PRIMARY KEY, id INTEGER, s DATE NOT NULL, e DATE NOT NULL,
+  PERIOD FOR open (s, e), FOREIGN KEY (id, PERIOD open) REFERENCES price (id, PERIOD valid));
+INSERT INTO sale VALUES (1, 1, '2024-02-01', '2024-04-01');  -- two prices have its days
+DELETE FROM price WHERE amount = 12;                         -- FOREIGN KEY constraint failed
+```
+
+- The two columns are both `DATE` or both the same timestamp type, `NOT NULL`, not generated. Each
+  row's start is before its end, a `CHECK` that the period brings. The period has a name of its
+  own, not a column's.
+- `PRIMARY KEY` and `UNIQUE (columns, p WITHOUT OVERLAPS)`: rows may have the same key when their
+  periods do not overlap; a `NULL` in the key is no key, as in any `UNIQUE`. It is checked when
+  the statement ends, so an `UPDATE` may move periods past each other, or at `COMMIT` when
+  deferred ([deferral](#statements)). Such a key has no `ON CONFLICT`, nor is it one for an
+  `INSERT ... ON CONFLICT` or `OR REPLACE`: one that is violated fails the statement.
+- `FOREIGN KEY (columns, PERIOD p) REFERENCES t (columns, PERIOD q)`: the parent rows of the key
+  must have every moment of the child's period between them, one or several. The parent's key is one
+  `WITHOUT OVERLAPS` of that period, named. `MATCH`, `DEFERRABLE` and `NOT ENFORCED` are as for
+  [others](#foreign-keys); the actions are `NO ACTION` and `RESTRICT` only.
+- `ALTER TABLE t ADD PERIOD FOR p (s, e)` and `DROP PERIOD FOR p [RESTRICT | CASCADE]`: dropped, the
+  columns stay; what names the period (a key, a view, a `CHECK`) keeps it, or goes with it
+  (`CASCADE`). The columns of a period cannot be dropped, nor take `NULL` or another type.
+- A temporary table and a foreign one have no periods. `CREATE TABLE ... LIKE` and `AS` take the
+  columns only. Periods are rows of [`flatql.periods`](metadata.md).
+
 ### Indexes
 
 `CREATE INDEX` makes an index of a table, kept in memory: like `PRIMARY KEY`'s and
@@ -965,6 +1002,7 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
 - `ADD [CONSTRAINT name] FOREIGN KEY (columns) REFERENCES ...`: each row must have its
   parent row (`FOREIGN KEY constraint failed`) and the parent its key, unless the session
   does not check [foreign keys](#foreign-keys).
+- `ADD PERIOD FOR p (s, e)` and `DROP PERIOD FOR p [CASCADE]`: [periods](#periods).
 - `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
   foreign key while deferred violations are counted: `cannot drop foreign key fk: deferred
   foreign key violations are pending`), else the `PRIMARY KEY` or `UNIQUE` of that name
@@ -1529,10 +1567,11 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   of elements on each side. A subquery of several columns is one ([Subqueries](#subqueries)), and
   so is any expression that gives a [row](#rows).
 
-#### Period predicates
+### Period predicates
 
 `PERIOD (a, b)` is the time from `a` up to `b`, `b` not in it: two dates, or two timestamps of one
-type. PostgreSQL and SQLite have no such predicates (the standard's T502).
+type; `p` or `t.p` is the [period of a table](#periods). PostgreSQL and SQLite have no such
+predicates (the standard's T502).
 
 ```sql
 SELECT PERIOD (DATE '2024-01-01', DATE '2024-02-01') CONTAINS DATE '2024-01-15';           -- 1
@@ -1553,6 +1592,8 @@ SELECT PERIOD (DATE '2024-01-01', DATE '2024-02-01')
 - A `NULL` start, end or time makes the predicate `NULL`; else a period that does not start before
   it ends is an error (`22020`).
 - A date beside a timestamp is its midnight, in the session's time zone.
+- A table's period is read where its columns can be, `NEW.p` and `OLD.p` in a trigger too: not
+  through a view or a subquery, which have columns only.
 - None of the words is reserved: without a predicate after it, `PERIOD (a, b)` calls a function of
   that name.
 
@@ -3813,7 +3854,7 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
-So are the standard's period definitions (`PERIOD FOR p (s, e)`, `PERIOD FOR SYSTEM_TIME`)
-in `CREATE TABLE` and `ALTER TABLE ... ADD`; a column may be named `period`.
+So is the standard's `PERIOD FOR SYSTEM_TIME` in `CREATE TABLE` and `ALTER TABLE ... ADD`; a
+column may be named `period`.
 `WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates) and
 `LISTAGG` only, as in SQLite (`sum() is not an ordered-set aggregate`).

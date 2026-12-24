@@ -399,7 +399,7 @@ local function writer(session, def, st, alg, upsert)
   -- being written, a SET list's.
   w.memos, w.next_row, w.set_row = nil, {}, nil
   for _, ix in ipairs(st.idx) do
-    if ix.deferrable then
+    if ix.deferrable or ix.period then
       -- its keys are checked at the statement's end or at COMMIT (check_deferrable)
       session.uq_pending = session.uq_pending or {}
       session.uq_pending[st] = true
@@ -430,7 +430,9 @@ local function check_deferrable(session, all, again)
     local keep = false
     for _, ix in ipairs(st.idx) do
       local mode = ix.deferrable and fkey.mode(session, ix.name, ix.deferrable)
-      if mode == "immediate" or (all and ix.deferrable) then
+      if ix.fresh then
+        index.check_fresh(st, ix)
+      elseif mode == "immediate" or (all and ix.deferrable) then
         index.check_unique(st, ix)
       elseif ix.deferrable then
         keep = true
@@ -2929,6 +2931,7 @@ local function run_create_table(session, s, param)
   -- CHECKs name the table's columns, hold no subquery or parameter; so do generated
   -- columns, without a loop.
   local ndef = assert(d.catalog:def(sc, s.name))
+  require("flatql.period").check_table(ndef, s)
   planner.checks(session, ndef, s.checks, schema)
   planner.check_defaults(session, ndef)
   if ndef.has_generated then
@@ -3922,7 +3925,7 @@ local function finish(session, keep)
     end
     journal:release(tx.mark)
   else
-    session.fk_deferred, session.defer_fks = nil, nil
+    session.fk_deferred, session.defer_fks, session.fk_periods = nil, nil, nil
     session.uq_pending, session.uq_later, session.assertions_due = nil, nil, nil
     session.constraint_modes, session.fk_counted = nil, nil
     journal:rollback(tx.mark)
@@ -4184,6 +4187,7 @@ function CONTROL.set_constraints(session, s)
   -- One that does not hold fails the statement, which leaves the modes as they were.
   local ok, err = pcall(function()
     check_deferrable(session, false, true)
+    fkey.check_periods(session, false)
     assertion.due(session, false)
     if (session.fk_deferred or 0) > 0 and not session.defer_fks then
       if not s.names then
@@ -5492,7 +5496,7 @@ local function run_statement(session, s, param, cache, into)
   if not keep then
     journal:rollback(mark)
     if autocommit then
-      session.fk_counted = nil
+      session.fk_counted, session.fk_periods = nil, nil
       med.aborted(session)
       dbs:finish()
     elseif E.is(res) and res.resolve == "rollback" and not in_lua_transaction(session) then
@@ -5502,7 +5506,7 @@ local function run_statement(session, s, param, cache, into)
   end
   if autocommit then
     dbs:finish()
-    session.fk_deferred, session.fk_counted = nil, nil
+    session.fk_deferred, session.fk_counted, session.fk_periods = nil, nil, nil
     session.uq_pending, session.uq_later = nil, nil
     if k ~= "pragma" then
       session.defer_fks = nil -- until a transaction ends (vdbeaux.c sqlite3VdbeHalt)
@@ -5607,6 +5611,7 @@ function M.commit(session, mark)
   end
   session.fk_deferred, session.defer_fks, session.constraint_modes = nil, nil, nil
   session.uq_pending, session.uq_later, session.assertions_due = nil, nil, nil
+  session.fk_periods = nil
   if ok then
     ok, err = pcall(med.pre_commit, session)
   end

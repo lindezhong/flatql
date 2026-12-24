@@ -454,7 +454,7 @@ T176	Sequence generator support	yes
 T177	Sequence generator support: simple restart option	yes	
 T178	Identity columns: simple restart option	yes	
 T180	System-versioned tables	no	no system-versioned tables
-T181	Application-time period tables	no	no application-time period tables
+T181	Application-time period tables	partial	no UPDATE and DELETE FOR PORTION OF
 T191	Referential action RESTRICT	yes	
 T200	Trigger DDL	yes	
 T201	Comparable data types for referential constraints	yes	
@@ -505,7 +505,7 @@ T472	DESCRIBE CURSOR	yes
 T491	LATERAL derived table	yes	
 T495	Combined data change and retrieval	yes	
 T501	Enhanced EXISTS predicate	yes	
-T502	Period predicates	partial	no periods of tables: PERIOD (a, b) only
+T502	Period predicates	yes	
 T511	Transaction counts	yes	
 T521	Named arguments in CALL statement	yes	
 T522	Default values for IN parameters of SQL-invoked procedures	yes	

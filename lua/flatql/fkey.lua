@@ -27,6 +27,7 @@ local partial = require("flatql.partial")
 
 local NULL = T.NULL
 local lower = string.lower
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 
 ---Whether the session checks foreign keys: PRAGMA foreign_keys's, else the open option's,
 ---else the main database's setting (flatql.settings foreign_keys), else on.
@@ -81,7 +82,11 @@ local function parent_key(cdef, pdef, fk)
     end
   end
   for i, dix in ipairs(pdef.indexes or {}) do
-    local fits = dix.unique ~= false
+    local key = dix.unique ~= false
+    if fk.ref_period then -- UNIQUE (..., p WITHOUT OVERLAPS) of that period
+      key = dix.period and lower(dix.period.name) == lower(fk.ref_period)
+    end
+    local fits = key
       and not dix.deferrable -- PostgreSQL refuses one too
       and #dix.cols == n
       and not dix.where_sql
@@ -137,8 +142,9 @@ end
 
 -- A link: one foreign key of a child table to its parent, resolved: { fk, cschema, cdef,
 -- ccids, pdef, pcids, ixn (the parent index's position), cixn (an index of the child's
--- that finds its rows of a key, or nil), err (the error resolving it raised: raised when a
--- statement needs it) }.
+-- that finds its rows of a key, or nil), period (PERIOD p REFERENCES ... PERIOD q: { child,
+-- parent } of their definitions), cwatch and pwatch (the cids it reads), err (the error resolving
+-- it raised: raised when a statement needs it) }.
 local function link_of(session, schema, cdef, fk)
   local l = { fk = fk, schema = schema, cdef = cdef, ccids = {} }
   for j, name in ipairs(fk.names) do
@@ -152,10 +158,23 @@ local function link_of(session, schema, cdef, fk)
     end
     l.pdef = pdef
     l.pcids, l.ixn = parent_key(cdef, pdef, fk)
+    if fk.period then
+      require("flatql.period").check_key(cdef, fk)
+      local c, p = cdef.periods[lower(fk.period)], pdef.periods[lower(fk.ref_period)]
+      if cdef.columns[c.from].affinity ~= pdef.columns[p.from].affinity then -- 11.8 SR 18 a i 8
+        E.raise("ERROR", 'foreign key mismatch - "%s" referencing "%s"', cdef.name, pdef.name)
+      end
+      l.period = { child = c, parent = p }
+    end
   end)
   if not ok then
     l.err = err
     return l
+  end
+  l.cwatch, l.pwatch = l.ccids, l.pcids
+  if l.period then
+    local c, p = l.period.child, l.period.parent
+    l.cwatch, l.pwatch = { c.from, c.to, unpack(l.ccids) }, { p.from, p.to, unpack(l.pcids) }
   end
   -- A child index whose first columns are the key's, of the parent's affinities and
   -- collations: it finds the children of a parent row (else they are scanned).
@@ -315,7 +334,7 @@ function M.plan(session, schema, def, event, cids, ignore)
   local fp = { session = session, child = {}, parent = {}, marks = {} }
   for _, l in ipairs(child or {}) do
     local needed = event ~= "update"
-      or touches(l.ccids, cids or {})
+      or touches(l.cwatch or l.ccids, cids or {})
       or (l.pdef and l.pdef == l.cdef)
     if needed and l.err and not ignore then
       error(l.err, 0)
@@ -324,7 +343,7 @@ function M.plan(session, schema, def, event, cids, ignore)
     end
   end
   for _, l in ipairs(parent or {}) do
-    local needed = event ~= "update" or touches(l.pcids, cids or {})
+    local needed = event ~= "update" or touches(l.pwatch or l.pcids, cids or {})
     if needed and l.err and not ignore and event ~= "insert" then
       error(l.err, 0)
     elseif needed and not l.err then
@@ -463,9 +482,152 @@ local function parent_probe(l, row)
   return index.key(l.ix, probe) or "null"
 end
 
+-- PERIOD keys ----------------------------------------------------------------------------
+--
+-- FOREIGN KEY (a, PERIOD p) REFERENCES t (b, PERIOD q) (9075-2 11.8, 4.18.3.2): the parent rows of
+-- a child row's key together have all of its period. Rows are not counted: what a statement wrote
+-- is noted (session.fk_periods) and checked when it ends, or when the transaction does.
+
+-- The parent rows of a child row's key, and whether it has one (MATCH SIMPLE's with a NULL has
+-- not); nil: no row can be its parent.
+local function parents(l, row)
+  if partial.is(l) then
+    local part, key = partial.of_child(l, row)
+    if not part then
+      return nil, false
+    end
+    local out = {}
+    for _, p in ipairs(key and l.pst.rows or {}) do
+      if partial.of_parent(l, part, p) == key then
+        out[#out + 1] = p
+      end
+    end
+    return out, true
+  end
+  local k = parent_probe(l, row)
+  if k == "null" then
+    return nil, false
+  elseif k == nil then
+    return nil, true
+  end
+  local vals, out = {}, {}
+  for n, pcid in ipairs(l.ix.cols) do
+    for j, c in ipairs(l.pcids) do
+      if c == pcid then
+        vals[n] = T.coerce(row[l.ccids[j]], l.pdef.columns[pcid].affinity)
+      end
+    end
+  end
+  for i, p in ipairs(index.find(l.pst, l.ix, vals)) do
+    out[i] = p
+  end
+  return out, true
+end
+
+-- Whether a child row's period has a time that no parent row of its key has.
+local function uncovered(l, row)
+  local rows, has = parents(l, row)
+  if not has then
+    return false
+  end
+  local c = l.period.child
+  return not rows
+    or not require("flatql.period").covered(l.period.parent, rows, row[c.from], row[c.to])
+end
+
+-- What the statements wrote of a link's rows: the child rows (rows), the keys of the parent rows
+-- changed (keys; all: any child row may be theirs).
+local function note_period(session, l, child, parent)
+  local list = session.fk_periods or {}
+  session.fk_periods = list
+  local e = list[l.fk.row]
+  if not e then
+    e = { l = l.base or l, rows = {}, keys = {} }
+    list[l.fk.row] = e
+  end
+  if child then
+    e.rows[child] = true
+  elseif partial.is(l) then
+    e.all = true
+  else
+    local k = index.key(l.ix, parent)
+    if k ~= nil then
+      e.keys[k] = true
+    end
+  end
+end
+
+-- Whether a noted key has a child row without its parents. A row noted may be gone since: one that
+-- fails is looked for in the table.
+local function broken_period(session, e)
+  local l
+  local ok, _, cdef = pcall(session.dbs.find, session.dbs, e.l.schema, e.l.cdef.name)
+  for _, now in ipairs(ok and links(session, e.l.schema, cdef) or {}) do
+    l = now.fk.row == e.l.fk.row and not now.err and bind(session, now) or l
+  end
+  if not l then
+    return false -- a table or the key dropped since
+  end
+  local bad = false
+  for row in pairs(e.rows) do
+    bad = bad or uncovered(l, row)
+  end
+  if not bad and next(e.keys) == nil and not e.all then
+    return false
+  end
+  local dead = l.cst.dead
+  for _, row in ipairs(l.cst.rows) do
+    if
+      not (dead and dead[row])
+      and (e.all or e.rows[row] or e.keys[parent_probe(l, row) or false])
+      and uncovered(l, row)
+    then
+      return true
+    end
+  end
+  return false
+end
+
+-- Check what was noted: at a statement's end the keys that are immediate now, all at a
+-- transaction's (all). A key that was deferred stays noted to its end: a ROLLBACK TO may bring back
+-- what a check found gone.
+local function check_periods(session, all)
+  local list = session.fk_periods
+  for row, e in pairs(list or {}) do
+    if not all and deferred(session, e.l) then
+      e.later = true
+    else
+      if broken_period(session, e) then
+        constraint.fail({ def = e.l.cdef, item = e.l.fk }, "FOREIGN KEY constraint failed")
+      end
+      if not e.later then
+        list[row] = nil
+      end
+    end
+  end
+end
+M.check_periods = check_periods
+
+---Whether a table has rows whose PERIOD keys are to be checked at COMMIT still.
+---@param session table
+---@param schema string
+---@param name string
+---@return boolean
+function M.pending_periods(session, schema, name)
+  for _, e in pairs(session.fk_periods or {}) do
+    local l = e.l
+    if l.schema == schema and (l.cdef.name == name or l.pdef.name == name) then
+      return true
+    end
+  end
+  return false
+end
+
 -- Whether a child row's key is a violation: not NULL, and no parent row has it.
 local function orphan(l, row)
-  if partial.is(l) then
+  if l.period then
+    return uncovered(l, row)
+  elseif partial.is(l) then
     return partial.orphan(l, row)
   end
   local k = parent_probe(l, row)
@@ -531,13 +693,15 @@ end
 function M.removing(fp, row, new)
   local session = fp.session ---@type table
   for _, l in ipairs(fp.child) do
-    local moved = new and l.pdef ~= l.cdef and same_child_key(l, row, new)
+    local moved = l.period or new and l.pdef ~= l.cdef and same_child_key(l, row, new)
     if not moved and count(session, l) > 0 and orphan(l, row) then
       bump(session, l, -1)
     end
   end
   for _, l in ipairs(fp.parent) do
-    if partial.is(l) then
+    if l.period then
+      note_period(session, l, nil, row)
+    elseif partial.is(l) then
       bump(session, l, partial.only(l, row, new))
     elseif not (new and same_key(l, row, new)) then
       bump(session, l, #children(l, row, row))
@@ -552,23 +716,32 @@ end
 function M.added(fp, row, old)
   local session = fp.session
   for _, l in ipairs(fp.child) do
-    local moved = old and l.pdef ~= l.cdef and same_child_key(l, old, row)
+    local moved = l.period or old and l.pdef ~= l.cdef and same_child_key(l, old, row)
+    if l.period then
+      note_period(session, l, row)
+    end
     if not moved and orphan(l, row) then
       bump(session, l, 1)
     end
-    if fp.shared and partial.is(l) and not (old and same_child_key(l, old, row)) then
+    if
+      fp.shared
+      and not l.period
+      and partial.is(l)
+      and not (old and same_child_key(l, old, row))
+    then
       partial.wrote_child(fp.marks, l, row)
     end
   end
   for _, l in ipairs(fp.parent) do
-    if partial.is(l) then
+    -- (of a PERIOD key one more parent row breaks nothing: an old one's times are removing's)
+    if not l.period and partial.is(l) then
       if count(session, l) > 0 then
         bump(session, l, -partial.only(l, row, old))
       end
       if old or fp.shared then
         partial.wrote_parent(fp.marks, l, row, old)
       end
-    elseif not (old and same_key(l, row, old)) and count(session, l) > 0 then
+    elseif not l.period and not (old and same_key(l, row, old)) and count(session, l) > 0 then
       bump(session, l, -#children(l, row, row))
     end
   end
@@ -647,6 +820,34 @@ local function act_in_part(fp, l, action, old, new)
   require("flatql.trigger").nest(session, M.apply, session, part, kids, vals, fp.marks)
 end
 
+-- Whether a child row has a time of a parent row's key that the row no longer has.
+local function needed_period(l, old, new)
+  local c, p = l.period.child, l.period.parent
+  local kept = new and not partial.is(l) and same_key(l, old, new)
+  local period = require("flatql.period")
+  local part = partial.is(l)
+  for _, r in ipairs(part and l.cst.rows or children(l, old, nil)) do
+    local bits, key
+    if part then
+      bits, key = partial.of_child(l, r)
+    end
+    if not part or bits and key and partial.of_parent(l, bits, old) == key then
+      local s, e = r[c.from], r[c.to]
+      local gone = T.compare(old[p.from], e) < 0 and T.compare(old[p.to], s) > 0
+      if gone and kept then
+        -- The times of both rows, still in the new one?
+        s = T.compare(s, old[p.from]) < 0 and old[p.from] or s
+        e = T.compare(e, old[p.to]) > 0 and old[p.to] or e
+        gone = not period.covered(p, { new }, s, e)
+      end
+      if gone then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 ---The actions of a parent row deleted (new nil) or updated, once it is written (fkey.c
 ---sqlite3FkActions: before the statement's AFTER triggers): on the child rows children()
 ---finds, the very rows the counting sees (fkActionTrigger's programs compare parent and
@@ -663,7 +864,12 @@ function M.actions(fp, old, new)
     if new then
       action = l.fk.on_update -- none: NO ACTION
     end
-    if action and partial.is(l) then
+    if l.period then
+      -- RESTRICT (15.17 GR 9 a iv): no row may need what it had, even until COMMIT.
+      if action and needed_period(l, old, new) then
+        constraint.fail({ def = l.cdef, item = l.fk }, "FOREIGN KEY constraint failed")
+      end
+    elseif action and partial.is(l) then
       if not (new and same_values(l.pcids, old, new)) then
         act_in_part(fp, l, action, old, new)
       end
@@ -710,6 +916,9 @@ end
 ---@param stmt boolean
 ---@param txn boolean
 function M.check(session, stmt, txn)
+  if session.fk_periods then
+    check_periods(session, txn)
+  end
   local now = stmt and (session.fk_stmt or 0) > 0
   if now or (txn and (session.fk_deferred or 0) > 0) then
     constraint.fail({ fkey = now and "immediate" or "any" }, "FOREIGN KEY constraint failed")
@@ -792,13 +1001,18 @@ function M.list(def)
   local fks = def.fkeys or {}
   for id = 0, #fks - 1 do
     local fk = fks[#fks - id]
-    for seq, name in ipairs(fk.names) do
+    local names, refs = fk.names, fk.ref_columns
+    if fk.period then -- its periods, after its columns
+      names, refs = { unpack(names) }, { unpack(refs or {}) }
+      names[#names + 1], refs[#refs + 1] = fk.period, fk.ref_period
+    end
+    for seq, name in ipairs(names) do
       rows[#rows + 1] = {
         id,
         seq - 1,
         fk.table,
         name,
-        fk.ref_columns and fk.ref_columns[seq] or NULL,
+        refs and refs[seq] or NULL,
         ACTION_NAMES[fk.on_update or ""] or "NO ACTION",
         ACTION_NAMES[fk.on_delete or ""] or "NO ACTION",
         fk.match and fk.match:upper() or "NONE",

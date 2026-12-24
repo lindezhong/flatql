@@ -178,7 +178,7 @@ local KINDS = {
     return true
   end,
   period = function(e, cx, plan)
-    return all(e.args, cx, plan)
+    return all(require("flatql.period").expand(e, cx).args, cx, plan)
   end,
   inlist = function(e, cx, plan)
     return e.list ~= nil

@@ -44,6 +44,11 @@ local function references(session, probe, item, param)
         found[e] = cid
       end
     end,
+    period = function(e, scope)
+      if rawequal(scope.from, item) then
+        found[e] = 0
+      end
+    end,
     table = function() end,
     star = function() end,
   }
@@ -263,7 +268,9 @@ local function view_side(info, node, qual)
         c[k] = v
       end
       c.table, c.schema, c.ttok, c.stok = qual or info.alias, nil, nil, nil
-      c.name, c.quoted, c.tok = info.bcols[info.refs[e]].name, nil, nil
+      if e.kind ~= "period_name" and info.refs[e] > 0 then -- (0: a period's name stays)
+        c.name, c.quoted, c.tok = info.bcols[info.refs[e]].name, nil, nil
+      end
       c.member = nil
       return instead(e, c)
     end

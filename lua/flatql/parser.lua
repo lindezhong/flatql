@@ -3248,12 +3248,21 @@ function M.parse(sql, file, dynamic)
     return text and text .. array_suffix()
   end
 
-  -- An indexed-column list: ( name [COLLATE c] [ASC|DESC], ... ) (parse.y sortlist).
+  -- An indexed-column list: ( name [COLLATE c] [ASC|DESC], ... ) (parse.y sortlist), and the
+  -- period of a key's last element, p WITHOUT OVERLAPS (the standard's T181).
   local function key_columns()
+    local open = peek()
     expect_op("(")
-    local cols = {}
+    local cols, period = {}, nil
     repeat
       local c = { name = (name(true)) }
+      if is_kw("WITHOUT") and is_word("OVERLAPS", 1) then
+        if not cols[1] then
+          fail_at(open, "SYNTAX", "a constraint using WITHOUT OVERLAPS needs a column too")
+        end
+        i, period = i + 2, c.name
+        break
+      end
       if accept_kw("COLLATE") then
         c.collate = (qualified(true))
       end
@@ -3268,7 +3277,37 @@ function M.parse(sql, file, dynamic)
       unsupported(peek(), "AUTOINCREMENT in a table constraint")
     end
     expect_op(")")
-    return cols
+    return cols, period
+  end
+
+  -- PERIOD FOR p (start, end) (the standard's <table period definition>, T181).
+  local function is_period()
+    return is_word("PERIOD") and is_kw("FOR", 1)
+  end
+
+  local function period_def()
+    local t = peek()
+    i = i + 2
+    if is_word("SYSTEM_TIME") then
+      unsupported(t, "PERIOD FOR SYSTEM_TIME")
+    end
+    local per = { line = t.line, col = t.col, name = name(true) }
+    expect_op("(")
+    per.from = name(true)
+    expect_op(",")
+    per.to = name(true)
+    expect_op(")")
+    return per
+  end
+
+  -- PERIOD p, the last of a FOREIGN KEY's columns or of those it references: p, or nil.
+  local function key_period()
+    local n = peek(1)
+    if is_word("PERIOD") and (n.type == "id" or n.type == "keyword") then
+      i = i + 1
+      return name(true)
+    end
+    return nil
   end
 
   -- A constraint's ON CONFLICT alg (parse.y onconf), or nil.
@@ -3341,6 +3380,10 @@ function M.parse(sql, file, dynamic)
     if accept_op("(") then
       fk.ref_columns = {}
       repeat
+        fk.ref_period = fk.ref_columns[1] and key_period()
+        if fk.ref_period then
+          break
+        end
         fk.ref_columns[#fk.ref_columns + 1] = name(true)
       until not accept_op(",")
       expect_op(")")
@@ -3515,11 +3558,6 @@ function M.parse(sql, file, dynamic)
   end
 
   local function column_def(s)
-    -- PERIOD FOR p (s, e), PERIOD FOR SYSTEM_TIME (s, e) (the standard's <table period
-    -- definition>, T180, T181), which would read as a column named period.
-    if is_word("PERIOD") and is_word("FOR", 1) then
-      unsupported(peek(), "PERIOD FOR")
-    end
     local c = { notnull = false, unique = false, autoincrement = false }
     local nt
     c.name, c.quoted, nt = name(true)
@@ -3722,11 +3760,14 @@ function M.parse(sql, file, dynamic)
       k.nulls_not_distinct = null_treatment()
     end
     local v = peek(1)
-    k.columns = key_columns()
+    k.columns, k.period = key_columns()
     if k ~= s.primary_key and v.type == "id" and not v.quoted and v.value:upper() == "VALUE" then
       -- UNIQUE (VALUE): the entire row, unless a column is named so (catalog.entire_key)
       local c = k.columns[1]
       k.value = #k.columns == 1 and not c.collate and c.desc == nil or nil
+    end
+    if k.period and is_kw("ON") then
+      unsupported(peek(), "ON CONFLICT of a constraint WITHOUT OVERLAPS")
     end
     k.conflict = conflict_clause()
     key_deferral(k)
@@ -3742,7 +3783,12 @@ function M.parse(sql, file, dynamic)
     expect_kw("KEY")
     expect_op("(")
     local cols = {}
+    local period ---@type string?
     repeat
+      period = cols[1] and key_period() or nil
+      if period then
+        break
+      end
       local n = name(true)
       local found = any
       for _, c in ipairs(s.columns) do
@@ -3755,6 +3801,27 @@ function M.parse(sql, file, dynamic)
     until not accept_op(",")
     expect_op(")")
     local fk = references(s, cols, cname, false)
+    fk.period = period
+    if (fk.period == nil) ~= (fk.ref_period == nil) then
+      -- 11.8 SR 2 a (parse.y and tablecmds.c ATAddForeignKeyConstraint say so too)
+      fail_at(
+        t,
+        "ERROR",
+        "foreign key uses PERIOD on the %s table but not the %s table",
+        fk.period and "referencing" or "referenced",
+        fk.period and "referenced" or "referencing"
+      )
+    end
+    for _, on in ipairs(fk.period and { "on_delete", "on_update" } or {}) do
+      if fk[on] and fk[on] ~= "restrict" then -- SR 2 b
+        fail_at(
+          t,
+          "ERROR",
+          "unsupported %s action for foreign key constraint using PERIOD",
+          on:gsub("_", " "):upper()
+        )
+      end
+    end
     fk.deferred, fk.deferrable = defer_clause()
     enforcement(fk)
     return fk
@@ -3815,6 +3882,8 @@ function M.parse(sql, file, dynamic)
         s.foreign_key = table_foreign_key({ name = s.table, columns = {} }, cname, true)
       elseif cname or is_kw("CHECK") then
         check_def(cname)
+      elseif is_period() then
+        s.action, s.period = "add_period", period_def()
       else
         accept_kw("COLUMN")
         local tmp = { columns = {}, unique = {}, checks = {}, name = s.table, foreign = foreign }
@@ -3827,6 +3896,10 @@ function M.parse(sql, file, dynamic)
       if accept_kw("CONSTRAINT") then
         s.action = "drop_constraint"
         s.name = name(true)
+        s.cascade = drop_behavior()
+      elseif is_period() then
+        i = i + 2
+        s.action, s.name = "drop_period", name(true)
         s.cascade = drop_behavior()
       else
         accept_kw("COLUMN")
@@ -4038,6 +4111,9 @@ function M.parse(sql, file, dynamic)
         else
           table_foreign_key(s, cname, s.likes ~= nil) -- a LIKE's are known when it is run
         end
+      elseif is_period() then
+        s.periods = s.periods or {}
+        s.periods[#s.periods + 1] = period_def()
       elseif in_tcons then
         syntax()
       elseif is_kw("LIKE") then

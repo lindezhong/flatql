@@ -356,6 +356,7 @@ NOTE["array"] = function(e, cx)
 end
 
 NOTE["period"] = function(e, cx)
+  e = require("flatql.period").expand(e, cx)
   alike(e.args, cx)
   for _, a in ipairs(e.args) do
     set(cx.session, a, TIMESTAMPTZ)

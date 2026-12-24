@@ -128,6 +128,7 @@ unless the [Status](#status) table says so.
 | Flagging (F812): `PRAGMA flagging` and open's `flagging`; the parser's labels (`s.nonstandard`: a statement's tokens, then the clauses it takes), flagging.lua's calls of non-standard built-ins and the planner's double-quoted strings, each a warning event | 0.13.0 | done |
 | Predicates (F571, T461, F053, F262, F263): `IS [NOT] UNKNOWN` (the parser's `NULL`), `BETWEEN SYMMETRIC` (planner: two `BETWEEN`s, PostgreSQL's rewrite), `OVERLAPS` (stdfunctions.lua `overlaps`, timestamp.c overlaps_timestamp), the extended simple `CASE` (`WHEN < 3`, `WHEN 1, 2`: the parser makes the searched `CASE` it equals, the operand in each predicate) | 0.13.0 | done |
 | Period predicates (T502): period.lua reads what follows `PERIOD (a, b)`, which the parser reads as a call, and compiles the `period` node | 0.13.0 | done |
+| Periods of tables (T181): `flatql.periods`, on a definition `def.periods` and a CHECK of each; `p WITHOUT OVERLAPS` is an index that is not unique, whose keys written are checked at the statement's end (index.lua `check_fresh`); a `PERIOD` foreign key's rows written are noted and checked then or at COMMIT (fkey.lua `check_periods`) | 0.13.0 | done |
 | The standard's functions (T054, T055, T056, T621, T031, T625, T626): `greatest` / `least` (NULLs left out), `lpad` / `rpad`, `btrim`, `width_bucket` (PostgreSQL's float.c, integers exactly); the aggregates `every` / `bool_and`, `any` / `some` / `bool_or`, `any_value`, `listagg` (the parser makes `WITHIN GROUP` its `ORDER BY`; `DISTINCT` with a separator); the literal `UNKNOWN` (a name first, as `TRUE`) | 0.13.0 | done |
 | Catalog names (F651): the parser's `qualified` and `in_catalog` take `flatql.` off a name of three parts, or a column's of four; `s.t.*` (`star_of`, the planner's `subscripted`: a JSON column's members when `FROM` has no table `s.t`); `SET CATALOG`, `SET NAMES` (executor `run_set_session`) | 0.13.0 | done |
 | Session values (F321, F762, F763): `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_CATALOG` (`'flatql'`), `CURRENT_SCHEMA` (`dbs.current`); the planner's `SESSION_VALUES`, names first as `TRUE` | 0.13.0 | done |
@@ -282,7 +283,7 @@ open(path, opts)
   the sidecar `.<file>.flatql/`; `:memory:`'s is in memory). Its stored system tables are
   JSON files written like any table (so losslessly, comments kept): `tables`, `columns`,
   `indexes`, `index_columns`, `constraints`, `databases`, `extensions`, `settings`,
-  `backups`, `foreign_data_wrappers`, `foreign_servers`, `user_mappings`, `comments`,
+  `backups`, `foreign_data_wrappers`, `foreign_servers`, `user_mappings`, `comments`, `periods`,
   with SQLite's column names (PostgreSQL's where SQLite has none). DDL changes them in the
   same commit as the data; hand edits are checked on open (file and line). Computed,
   read-only tables show the session: `database_list`, `table_list` (inferred tables
@@ -1132,8 +1133,8 @@ written at each statement (`databases:statement()`).
 ## Metadata
 
 The `flatql` database has two kinds of tables. The stored system tables (`tables`,
-`columns`, `indexes`, `index_columns`, `constraints`; `catalog.SYSTEM`) are the catalog's
-rows, loaded from `.flatql/*.json` as stores of the json format and written back by the
+`columns`, `indexes`, `index_columns`, `constraints`, `periods`...; `catalog.SYSTEM`) are the
+catalog's rows, loaded from `.flatql/*.json` as stores of the json format and written back by the
 commit like any table; a definition (`catalog:def`) is derived from them, and
 `catalog.create_sql` turns one back into its CREATE TABLE text (a table's text is never
 kept; a view's is, in `tables.sql`, as SQLite keeps it). The computed
@@ -1592,7 +1593,7 @@ lua/flatql/
   multiset.lua, parsemultiset.lua, sqlmultiset.lua  multisets: values, syntax, operators (0.13.0)
   decfloat.lua        DECFLOAT: decimal floating point, over decimal.lua's limbs (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data
-  period.lua          periods: their predicates (0.13.0)
+  period.lua          periods: their predicates, the checks of a table's (0.13.0)
   normalize.lua       Unicode's normal forms: NORMALIZE, IS NORMALIZED (0.13.0)
   datetime.lua        DATE, TIME, TIMESTAMP(TZ), INTERVAL: values, operators, functions (0.12.0)
   parsejson.lua, sqljson.lua    SQL/JSON: its syntax, what it calls (0.13.0)

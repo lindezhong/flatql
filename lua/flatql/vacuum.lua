@@ -136,7 +136,7 @@ end
 local function metadata_rows(d, sc)
   local out, borrowed = {}, {}
   local per_table = { tables = true, columns = true, indexes = true, index_columns = true }
-  per_table.constraints = true
+  per_table.constraints, per_table.periods = true, true
   per_table.comments = true -- a server's (no schema) stays: servers are not copied
   per_table.sequences = true
   per_table.domains, per_table.domain_constraints = true, true

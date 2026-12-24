@@ -279,6 +279,8 @@ local function name_matches(sc, e, lname)
   return found
 end
 
+M.name_matches = name_matches
+
 local function qualified(e)
   local parts = {}
   for _, p in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -6621,6 +6623,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
               },
             },
           })
+          def.periods = wrapped.def.periods
         end
       end
     end

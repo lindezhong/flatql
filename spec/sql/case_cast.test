@@ -294,7 +294,7 @@ onlyif flatql
 statement error
 CREATE TABLE tc_period (s DATE, e DATE, PERIOD FOR p (s, e))
 ----
-PERIOD FOR is not supported
+column "s" of period "p" must be NOT NULL
 
 statement ok
 CREATE TABLE tc_names (ref TEXT, format INT, a [big int], b x y z)
@@ -303,7 +303,7 @@ onlyif flatql
 statement error
 ALTER TABLE tc_names ADD PERIOD FOR SYSTEM_TIME (a, b)
 ----
-PERIOD FOR is not supported
+PERIOD FOR SYSTEM_TIME is not supported
 
 statement ok
 CREATE TABLE tc_period_name (period DATE, "PERIOD2" TEXT)

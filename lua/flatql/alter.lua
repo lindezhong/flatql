@@ -959,6 +959,8 @@ end
 -- alter_table_type_to_string).
 local AT_NAMES = {
   add_column = "ADD COLUMN",
+  add_period = "ADD PERIOD",
+  drop_period = "DROP PERIOD",
   drop_column = "DROP COLUMN",
   add_check = "ADD CONSTRAINT",
   alter_constraint = "ALTER CONSTRAINT",
@@ -1011,6 +1013,9 @@ local function target(session, s)
       E.raise("ERROR", 'cannot drop column from view "%s"', def.name)
     end
     E.raise("ERROR", 'cannot edit constraints of view "%s"', def.name)
+  end
+  if session.fk_periods and require("flatql.fkey").pending_periods(session, schema, def.name) then
+    E.raise("ERROR", "cannot alter table %s: deferred foreign key violations are pending", def.name)
   end
   if dbs:readonly_schema(schema) then
     E.raise("READONLY", "attempt to write a readonly database")
@@ -1070,6 +1075,24 @@ local function identity(def)
     map[cid] = cid
   end
   return map
+end
+
+-- An error when a column is one of a period's (11.13, 11.16, 11.19, 11.24 SR): what may not be done
+-- to it.
+local function not_of_period(def, cid, what)
+  for _, per in pairs(def.periods or {}) do
+    if per.from == cid or per.to == cid then
+      local name = def.columns[cid].name
+      E.raise("ERROR", 'cannot %s column "%s": period "%s" has it', what, name, per.name)
+    end
+  end
+end
+
+-- An error when a column's new name is a period's.
+local function not_a_period(def, name)
+  if def.periods and def.periods[lower(name)] then
+    E.raise("ERROR", 'the name "%s" is a period\'s of table "%s"', name, def.name)
+  end
 end
 
 -- RENAME TO (alter.c sqlite3AlterRenameTable).
@@ -1176,6 +1199,7 @@ local function rename_column(session, s)
   if other and other ~= cid then
     E.raise("ERROR", "error in table %s after rename: duplicate column name: %s", def.name, new)
   end
+  not_a_period(def, new)
   local oldname = def.columns[cid].name
   local changes, failing = renamed_texts(session, d, sc, def, new, {
     column = function(e, scope, c)
@@ -1249,6 +1273,12 @@ local function rename_column(session, s)
     if t == "columns" and row[3] == cid - 1 then
       local r = copy(row)
       r[4] = new
+      return r
+    elseif t == "periods" then
+      local r = copy(row)
+      for _, k in ipairs({ 4, 5 }) do
+        r[k] = lower(tostring(row[k])) == lold and new or row[k]
+      end
       return r
     elseif t == "comments" and row[3] == "column" and lower(tostring(row[4])) == lold then
       local r = copy(row)
@@ -1363,6 +1393,7 @@ local function add_column(session, s)
     end
     c.notnull = true
   end
+  not_a_period(def, c.name)
   if def.by_name[lower(c.name)] then
     E.raise("ERROR", "duplicate column name: %s", c.name)
   elseif s.primary_key then
@@ -1534,6 +1565,7 @@ local function drop_column(session, s)
   if col.pk > 0 then
     E.raise("ERROR", 'cannot drop PRIMARY KEY column: "%s"', col.name)
   end
+  not_of_period(def, cid, "drop")
   for _, ix in ipairs(def.indexes) do
     if ix.origin == "u" and #ix.cols == 1 and ix.cols[1] == cid then
       E.raise("ERROR", 'cannot drop UNIQUE column: "%s"', col.name)
@@ -1688,6 +1720,9 @@ end
 local function add_key(session, s)
   local schema, def, st, d, sc = target(session, s)
   local k = catalog.entire_key(s.key, def.columns)
+  if k.period and not (def.periods and def.periods[lower(k.period)]) then
+    E.raise("ERROR", "no such period: %s", k.period)
+  end
   local pk = k.origin == "pk"
   no_foreign_table(def, pk and "primary key" or "unique")
   if pk and def.pk then
@@ -1725,6 +1760,7 @@ local function add_key(session, s)
     local col = def.columns[cids[1]]
     if
       k.deferrable
+      and not k.period
       and #cids == 1
       and not terms[1].desc
       and (col.type or ""):upper() == "INTEGER"
@@ -1752,6 +1788,7 @@ local function add_key(session, s)
     name = k.name,
     nulls = k.nulls_not_distinct,
     entire = k.entire,
+    period = k.period,
   }))
   rebuild(session, d, sc, schema, def, st)
   return 0
@@ -1765,6 +1802,7 @@ local function add_foreign_key(session, s)
   local fk = s.foreign_key
   no_foreign_table(def, "foreign key")
   new_constraint(def, fk.name)
+  require("flatql.period").check_key(def, fk)
   for _, n in ipairs(fk.columns) do
     if not def.by_name[lower(n)] then
       E.raise("ERROR", 'unknown column "%s" in foreign key definition', n)
@@ -1813,7 +1851,7 @@ local function enforceable(def, name)
   for _, c in ipairs(catalog.constraints_of(def)) do
     if lower(c.name) == ln then
       local item = c.check or c.fk
-      if not item then
+      if not item or c.check and c.check.period then
         E.raise(
           "ERROR",
           'cannot alter enforceability of constraint "%s" of relation "%s"', -- tablecmds.c
@@ -1957,6 +1995,14 @@ local function drop_constraint(session, s)
       return drop_key(session, s, schema, def, st, d, sc, made.index)
     end
     local c = made.check or made.fk
+    if c and c.period and made.check then
+      E.raise(
+        "ERROR",
+        "constraint %s is of period %s: DROP PERIOD drops it",
+        made.name,
+        c.period.name
+      )
+    end
     gone = c and c.row
   end
   for _, fk in ipairs(def.fkeys or {}) do
@@ -1990,6 +2036,9 @@ local function not_null(session, s)
       def.columns[cid].name,
       def.name
     )
+  end
+  if not set then
+    not_of_period(def, cid, "drop NOT NULL of")
   end
   if set and st then
     for _, row in ipairs(st.rows) do
@@ -2159,6 +2208,7 @@ local function identity_column(session, s)
   local col = def.columns[cid]
   local seqmod = require("flatql.sequence")
   if s.action == "add_identity" then
+    not_of_period(def, cid, "make an identity column of")
     if not col.notnull then
       E.raise(
         "ERROR",
@@ -2273,6 +2323,7 @@ end
 local function set_type(session, s)
   local schema, def, st, d, sc = target(session, s)
   local cid, col = column_of(def, s)
+  not_of_period(def, cid, "alter the type of")
   require("flatql.domain").declared(session, s.type, schema)
   if s.using and col.generated then
     E.raise("ERROR", "cannot specify USING when altering type of generated column")
@@ -2370,7 +2421,72 @@ local function options(session, s)
   return 0
 end
 
+-- ADD PERIOD FOR p (s, e) (the standard's 11.27): each row's period must start before it ends.
+local function add_period(session, s)
+  local _, def, st, d, sc = target(session, s)
+  local period = require("flatql.period")
+  period.check(def, s.period, def.periods ~= nil)
+  local row = catalog.period_row(sc, def.name, s.period)
+  session.journal:push(d.catalog:insert_rows({ { "periods", row } }))
+  local ndef = assert(d.catalog:def(sc, def.name))
+  local per = ndef.periods[lower(s.period.name)]
+  for _, c in ipairs(ndef.checks) do
+    for _, r in ipairs(c.period == per and st and st.rows or {}) do
+      if T.compare(r[per.from], r[per.to]) >= 0 then
+        constraint.fail({ def = ndef, item = c }, "CHECK constraint failed: %s", c.sql)
+      end
+    end
+  end
+  return 0
+end
+
+-- DROP PERIOD FOR p [RESTRICT | CASCADE] (11.28): not while a key, a foreign key or a text (a
+-- view, a CHECK...) names it; CASCADE drops them too.
+local function drop_period(session, s)
+  local schema, def, _, d, sc = target(session, s)
+  local ln = lower(s.name)
+  local per = def.periods and def.periods[ln]
+  if not per then
+    E.raise("ERROR", "no such period: %s", s.name)
+  end
+  local function need_cascade()
+    if not s.cascade then
+      E.raise(
+        "ERROR",
+        "cannot drop period %s of table %s because other objects depend on it",
+        per.name,
+        def.name
+      )
+    end
+  end
+  local function drop(t, name)
+    M.run(session, {
+      kind = "alter_table",
+      action = "drop_constraint",
+      schema = schema,
+      table = t,
+      name = name,
+      cascade = true,
+    })
+  end
+  for _, c in ipairs(catalog.constraints_of(def)) do
+    local own = c.index and c.index.period_name or c.fk and c.fk.period
+    if own and lower(own) == ln then
+      need_cascade()
+      drop(def.name, c.name) -- (a key's foreign keys go with it)
+    end
+  end
+  session.journal:push(d.catalog:remove_rows(function(t, row)
+    return not (t == "periods" and row == per.row)
+  end))
+  local ndef = assert(d.catalog:def(sc, def.name))
+  M.check_texts(session, d, sc, ndef, "drop period", s.cascade and schema or nil)
+  return 0
+end
+
 local ACTIONS = {
+  add_period = add_period,
+  drop_period = drop_period,
   options = options,
   column_options = options,
   rename_table = rename_table,

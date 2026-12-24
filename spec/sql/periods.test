@@ -1,0 +1,597 @@
+# PERIOD FOR (9075-2 11.3), WITHOUT OVERLAPS (11.7), PERIOD keys (11.8), ALTER (11.27, 11.28)
+onlyif flatql
+statement ok
+create table price (id integer, amount integer, s date not null, e date not null, period for p (s, e), primary key (id, p without overlaps))
+
+onlyif flatql
+statement ok
+insert into price values (1, 10, '2024-01-01', '2024-02-01'), (1, 11, '2024-02-01', '2024-03-01'), (2, 5, '2024-01-01', '2024-06-01')
+
+onlyif flatql
+statement error
+insert into price values (1, 12, '2024-02-10', '2024-02-11')
+----
+UNIQUE constraint failed: price.id, price.p
+
+onlyif flatql
+statement error
+insert into price values (3, 12, '2024-02-10', '2024-02-10')
+----
+CHECK constraint failed: s < e
+
+onlyif flatql
+query
+select id from price where p contains date '2024-01-15'
+----
+1
+2
+
+onlyif flatql
+query
+select id from price as t where t.p overlaps period (date '2024-02-15', date '2024-02-16')
+----
+1
+2
+
+onlyif flatql
+query
+select a.id, b.id from price a, price b where a.p overlaps b.p and a.id < b.id
+----
+1,2
+1,2
+
+onlyif flatql
+statement error
+select a.id from price a, price b where p overlaps b.p
+----
+ambiguous period name: p
+
+onlyif flatql
+statement error
+select q contains date '2024-01-01' from price
+----
+no such period: q
+
+onlyif flatql
+query
+select * from flatql.periods
+----
+'main','price','p','s','e'
+
+onlyif flatql
+statement error
+update price set s = date '2024-01-15', e = date '2024-02-15' where amount = 10
+----
+UNIQUE constraint failed: price.id, price.p
+
+onlyif flatql
+statement error
+update price set s = s + interval '1' month, e = e + interval '1' month where id = 1
+----
+cannot store TIMESTAMP value in date column price.s
+
+onlyif flatql
+query
+select * from price
+----
+1,10,2024-01-01,2024-02-01
+1,11,2024-02-01,2024-03-01
+2,5,2024-01-01,2024-06-01
+
+onlyif flatql
+statement ok
+create table buy (id integer primary key, price_id integer, f date not null, t date not null, period for v (f, t), foreign key (price_id, period v) references price (id, period p))
+
+onlyif flatql
+statement error
+insert into buy values (1, 1, '2024-02-10', '2024-03-20')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into buy values (2, 1, '2024-02-10', '2024-04-20')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+insert into buy values (2, 9, '2024-02-10', '2024-04-20')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into buy values (3, null, '2024-02-10', '2024-04-20')
+
+onlyif flatql
+statement ok
+delete from price where amount = 10
+
+onlyif flatql
+statement ok
+delete from price where id = 2
+
+onlyif flatql
+statement ok
+update price set e = date '2024-03-15' where amount = 11
+
+onlyif flatql
+statement ok
+update price set e = date '2024-03-25' where amount = 11
+
+onlyif flatql
+query
+pragma foreign_key_check
+----
+
+onlyif flatql
+query
+pragma foreign_key_list(buy)
+----
+0,0,'price','price_id','id','NO ACTION','NO ACTION','NONE'
+0,1,'price','v','p','NO ACTION','NO ACTION','NONE'
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+delete from price where amount = 11
+
+onlyif flatql
+statement ok
+insert into price values (1, 20, '2024-03-01', '2024-04-01')
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement ok
+alter table price rename column s to starts
+
+onlyif flatql
+statement ok
+create view w as select id, p contains date '2024-03-05' as c from price
+
+onlyif flatql
+statement ok
+create view w2 as select * from price where price.p contains date '2024-03-05'
+
+onlyif flatql
+statement ok
+insert into w2 values (7, 7, '2024-01-01', '2024-01-02')
+
+onlyif flatql
+statement ok
+update w2 set amount = 70
+
+onlyif flatql
+statement ok
+delete from w2 where amount = 71
+
+onlyif flatql
+statement ok
+alter table price rename to prices
+
+onlyif flatql
+query
+select * from w
+----
+1,1
+7,0
+
+onlyif flatql
+statement error
+alter table prices drop period for p
+----
+cannot drop period p of table prices because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table prices drop period for p cascade
+
+onlyif flatql
+statement ok
+alter table prices add period for p (starts, e)
+
+onlyif flatql
+statement ok
+alter table prices add unique (id, p without overlaps)
+
+onlyif flatql
+statement ok
+alter table prices add constraint x primary key (id)
+
+onlyif flatql
+statement error
+alter table prices drop column e
+----
+cannot drop column "e": period "p" has it
+
+onlyif flatql
+statement error
+alter table prices rename column amount to p
+----
+the name "p" is a period's of table "prices"
+
+onlyif flatql
+statement error
+alter table prices alter column e drop not null
+----
+cannot drop NOT NULL of column "e": period "p" has it
+
+onlyif flatql
+statement error
+alter table prices add column p integer
+----
+the name "p" is a period's of table "prices"
+
+onlyif flatql
+query
+select * from prices
+----
+1,70,2024-03-01,2024-04-01
+7,7,2024-01-01,2024-01-02
+
+onlyif flatql
+query
+pragma integrity_check
+----
+'ok'
+
+reset
+
+# deferred, MATCH, RESTRICT (never deferred), triggers, upserts, MERGE
+onlyif flatql
+statement ok
+create table a (id integer, k integer, s timestamp not null, e timestamp not null, period for p (s, e), unique (id, k, p without overlaps) deferrable initially deferred, unique (id, p without overlaps))
+
+onlyif flatql
+statement ok
+create table b (id integer, k integer, s date not null, e date not null, period for p (s, e), unique (id, k, p without overlaps) deferrable initially deferred)
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into b values (1, 1, '2024-01-01', '2024-02-01'), (1, 1, '2024-01-01', '2024-02-01')
+
+onlyif flatql
+statement ok
+savepoint x
+
+onlyif flatql
+statement ok
+delete from b
+
+onlyif flatql
+statement ok
+set constraints all immediate
+
+onlyif flatql
+statement ok
+rollback to x
+
+onlyif flatql
+statement error
+commit
+----
+UNIQUE constraint failed: b.id, b.k, b.p
+
+onlyif flatql
+query
+select count(*) from b
+----
+0
+
+onlyif flatql
+statement ok
+insert into b values (1, null, '2024-01-01', '2024-02-01'), (1, null, '2024-01-01', '2024-02-01')
+
+onlyif flatql
+statement ok
+create table p1 (a integer, b integer, s date not null, e date not null, period for p (s, e), unique (a, b, p without overlaps))
+
+onlyif flatql
+statement ok
+create table c1 (a integer, b integer, s date not null, e date not null, period for p (s, e), foreign key (a, b, period p) references p1 (a, b, period p) match partial)
+
+onlyif flatql
+statement ok
+create table c2 (a integer, b integer, s date not null, e date not null, period for p (s, e), foreign key (a, b, period p) references p1 (a, b, period p) match full on delete restrict on update restrict deferrable initially deferred)
+
+onlyif flatql
+statement ok
+insert into p1 values (1, 1, '2024-01-01', '2024-02-01'), (1, 2, '2024-02-01', '2024-03-01')
+
+onlyif flatql
+statement ok
+insert into c1 values (1, null, '2024-01-10', '2024-02-10')
+
+onlyif flatql
+statement error
+insert into c1 values (1, null, '2024-01-10', '2024-03-10')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into c1 values (null, null, '2024-01-10', '2024-03-10')
+
+onlyif flatql
+statement error
+insert into c2 values (1, null, '2024-01-10', '2024-01-11')
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into c2 values (1, 1, '2024-01-10', '2024-01-11')
+
+onlyif flatql
+statement error
+delete from p1 where b = 2
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+delete from p1 where b = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+update p1 set s = '2024-01-11' where b = 1
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+update p1 set s = '2024-01-10' where b = 1
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into c2 values (5, 5, '2024-01-10', '2024-01-11')
+
+onlyif flatql
+statement error
+alter table c2 add column z integer
+----
+cannot alter table c2: deferred foreign key violations are pending
+
+onlyif flatql
+statement ok
+savepoint q
+
+onlyif flatql
+statement ok
+insert into p1 values (5, 5, '2024-01-01', '2024-01-20')
+
+onlyif flatql
+statement ok
+set constraints all immediate
+
+onlyif flatql
+statement ok
+rollback to q
+
+onlyif flatql
+statement error
+commit
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+rollback
+----
+cannot rollback - no transaction is active
+
+onlyif flatql
+query
+select * from c2
+----
+1,1,2024-01-10,2024-01-11
+
+onlyif flatql
+statement ok
+create trigger tr after insert on p1 for each row when (new.p contains date '2025-01-01') begin select raise(abort, 'no 2025'); end
+
+onlyif flatql
+statement error
+insert into p1 values (9, 9, '2024-12-01', '2025-01-20')
+----
+no 2025
+
+onlyif flatql
+statement ok
+insert into p1 values (9, 9, '2024-12-01', '2024-12-20') on conflict do nothing
+
+onlyif flatql
+statement error
+insert or replace into p1 values (9, 9, '2024-12-01', '2024-12-20')
+----
+UNIQUE constraint failed: p1.a, p1.b, p1.p
+
+onlyif flatql
+statement error
+insert into p1 values (9, 9, '2024-12-01', '2024-12-20') on conflict (a, b) do nothing
+----
+ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
+
+onlyif flatql
+statement ok
+merge into p1 using (select 9 as a) x on p1.a = x.a when matched and p1.p contains date '2024-12-05' then update set b = 8
+
+onlyif flatql
+query
+select a, b, p contains date '2024-12-05' from p1
+----
+1,1,0
+1,2,0
+9,8,1
+
+onlyif flatql
+query
+select x.a from p1 as x (a, b, c, d) where x.p contains date '2024-12-05'
+----
+9
+
+onlyif flatql
+statement error
+select a from (select * from p1) where p contains date '2024-12-05'
+----
+no such period: p
+
+onlyif flatql
+query
+select count(*) from p1 group by p1.p contains date '2024-12-05'
+----
+2
+1
+
+onlyif flatql
+statement error
+create table bad1 (s date not null, e date not null, period for s (s, e))
+----
+the period "s" has the name of a column
+
+onlyif flatql
+statement error
+create table bad2 (s date, e date not null, period for p (s, e))
+----
+column "s" of period "p" must be NOT NULL
+
+onlyif flatql
+statement error
+create table bad3 (s date not null, e timestamp not null, period for p (s, e))
+----
+the columns of period "p" are of two types
+
+onlyif flatql
+statement error
+create table bad4 (s date not null, e date not null, period for p (s, e), period for q (s, e))
+----
+table "bad4" has more than one application-time period
+
+onlyif flatql
+statement error
+create table bad5 (s integer not null, e integer not null, period for p (s, e))
+----
+column "s" of period "p" is a date or a timestamp, not integer
+
+onlyif flatql
+statement error
+create table bad6 (s date not null, e date not null, period for p (s, e), unique (p without overlaps))
+----
+a constraint using WITHOUT OVERLAPS needs a column too
+
+onlyif flatql
+statement error
+create table bad7 (a integer, s date not null, e date not null, period for p (s, e), unique (a, q without overlaps))
+----
+no such period: q
+
+onlyif flatql
+statement error
+create table bad8 (a integer, s date not null, e date not null, period for p (s, e), foreign key (a, period p) references p1 (a))
+----
+foreign key uses PERIOD on the referencing table but not the referenced table
+
+onlyif flatql
+statement error
+create table bad9 (a integer, s date not null, e date not null, period for p (s, e), foreign key (a, period p) references p1 (a, period p) on delete cascade)
+----
+unsupported ON DELETE action for foreign key constraint using PERIOD
+
+onlyif flatql
+statement error
+create temp table bad10 (s date not null, e date not null, period for p (s, e))
+----
+a temporary table has no periods
+
+onlyif flatql
+statement ok
+create table bad11 (a integer unique, s date not null, e date not null, period for p (s, e), foreign key (a) references b (id))
+
+onlyif flatql
+statement error
+insert into bad11 values (1, '2024-01-01', '2024-01-02')
+----
+foreign key mismatch - "bad11" referencing "b"
+
+onlyif flatql
+statement ok
+create table ok1 (period integer, for_ integer)
+
+onlyif flatql
+statement ok
+create table lk (like p1)
+
+onlyif flatql
+statement error
+insert into flatql.periods values ('main', 'ok1', 'p', 'period', 'for_')
+----
+table flatql.periods may not be modified
+
+# AS alias (columns)
+onlyif flatql
+query
+select x.a from p1 as x (a, b, c, d) where x.p contains date '2024-12-05'
+----
+9
+
+onlyif flatql
+query
+select x.a from p1 as x (a, b, c, d) where p contains date '2024-12-05'
+----
+9
+
+onlyif flatql
+query
+select x.a, x.p contains date '2024-12-05' from p1 as x (a, b, c, d)
+----
+1,0
+1,0
+9,1
+
+# system tables written
+onlyif flatql
+statement error
+update flatql.columns set "notnull" = false where tbl_name = 'p1' and name = 's'
+----
+column "s" of period "p" must be NOT NULL
+
+onlyif flatql
+statement ok
+update flatql.columns set name = 'since' where tbl_name = 'p1' and name = 's'
+
+onlyif flatql
+query
+select * from flatql.periods where tbl_name = 'p1'
+----
+'main','p1','p','since','e'
+
+onlyif flatql
+statement error
+update flatql.constraints set period = 'zz' where tbl_name = 'c1'
+----
+flatql.constraints: table c1 has no period zz

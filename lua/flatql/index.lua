@@ -305,6 +305,7 @@ local function signature(d)
     d.where_sql or "",
     d.deferrable or "",
     tostring(d.nulls_not_distinct),
+    d.period and d.period.from .. "-" .. d.period.to or "",
   }
   for n, cid in ipairs(d.cols) do
     parts[#parts + 1] = tostring(cid)
@@ -411,6 +412,10 @@ function M.build(realm, def, old, compile)
       ix = {
         deferrable = d.deferrable,
         nulls_not_distinct = d.nulls_not_distinct,
+        -- WITHOUT OVERLAPS: rows of a key, at other times; checked at the statement's end
+        -- (check_fresh), the keys written since kept in fresh.
+        period = d.period,
+        fresh = d.period and not d.deferrable and {} or nil,
         name = d.name,
         origin = d.origin,
         unique = unique,
@@ -432,7 +437,9 @@ function M.build(realm, def, old, compile)
         texts = texts,
         zones = zones,
         -- An index with an expression is named (insert.c sqlite3UniqueConstraint).
-        label = get and ("index '" .. d.name .. "'") or table.concat(labels, ", "),
+        label = get and ("index '" .. d.name .. "'")
+          or table.concat(labels, ", ")
+            .. (d.period and (", %s.%s"):format(def.name, d.period.name) or ""),
         sig = sig,
         get = get,
         where = d.where_sql and assert(compile)(d.where_sql, "where") or nil,
@@ -473,6 +480,12 @@ local function put(st, ix, row)
   local ctx = ix.ctx
   ctx.st = st
   ix.type.insert(ctx, ix.data, row)
+  if ix.fresh then
+    local k = M.key(ix, row)
+    if k ~= nil then
+      ix.fresh[k] = row
+    end
+  end
 end
 
 local function take(st, ix, row)
@@ -556,6 +569,22 @@ end
 ---@param ix table
 function M.check_unique(st, ix)
   local seen = {}
+  if ix.period then
+    local period = require("flatql.period")
+    for _, row in ipairs(st.rows) do
+      local k = M.key(ix, row)
+      if k ~= nil then
+        seen[k] = seen[k] or {}
+        table.insert(seen[k], row)
+      end
+    end
+    for _, rows in pairs(seen) do
+      if period.clash(ix.period, rows) then
+        duplicate(st, ix)
+      end
+    end
+    return
+  end
   for _, row in ipairs(st.rows) do
     local k = M.key(ix, row)
     if k ~= nil then
@@ -563,6 +592,34 @@ function M.check_unique(st, ix)
         duplicate(st, ix)
       end
       seen[k] = true
+    end
+  end
+end
+
+---The keys of a WITHOUT OVERLAPS index written since the last check: raises CONSTRAINT when two
+---rows of one overlap (at the statement's end). A key of a row gone since does no harm.
+---@param st table
+---@param ix table
+function M.check_fresh(st, ix)
+  local fresh, period = ix.fresh, require("flatql.period")
+  ix.fresh = {}
+  if ix.nulls_not_distinct then
+    if next(fresh) then
+      M.check_unique(st, ix)
+    end
+    return
+  end
+  for _, row in pairs(fresh) do
+    local vals = {}
+    for n = 1, #ix.cols do
+      vals[n] = value(ix, n, row)
+    end
+    local rows = {}
+    for i, r in ipairs(M.find(st, ix, vals)) do
+      rows[i] = r -- (find's list is the index's own)
+    end
+    if rows[2] and period.clash(ix.period, rows) then
+      duplicate(st, ix)
     end
   end
 end
@@ -598,7 +655,7 @@ local function fill(st, ix)
   local ctx = ix.ctx
   ctx.st, ctx.map = st, map
   ix.data = ix.type.build(ctx, rows)
-  if ix.deferrable then
+  if ix.deferrable or ix.period then
     M.check_unique(st, ix) -- rows read or kept: none may share a key
   end
 end

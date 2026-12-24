@@ -1550,15 +1550,13 @@ statement ok
 alter table t add system versioning
 
 feature T181
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer not null, a integer, s date not null, e date not null, period for p (s, e), primary key (id, p without overlaps))
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, 10, date '2024-01-01', date '2024-12-31')
 
@@ -1574,13 +1572,13 @@ statement error
 insert into t values (2, 20, date '2024-06-01', date '2024-06-01')
 ----
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
 skipif postgresql
 xfail flatql
 statement ok
 update t for portion of p from date '2024-03-01' to date '2024-04-01' set a = 11 where id = 1
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
 skipif postgresql
 xfail flatql
 query
@@ -1590,13 +1588,13 @@ select a, s, e from t order by s
 11,2024-03-01,2024-04-01
 10,2024-04-01,2024-12-31
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
 skipif postgresql
 xfail flatql
 statement ok
 delete from t for portion of p from date '2024-02-01' to date '2024-05-01' where id = 1
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
 skipif postgresql
 xfail flatql
 query
@@ -1605,22 +1603,116 @@ select a, s, e from t order by s
 10,2024-01-01,2024-02-01
 10,2024-05-01,2024-12-31
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 create table u (id integer, s date not null, e date not null, period for q (s, e), foreign key (id, period q) references t (id, period p))
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no application-time periods
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 insert into u values (1, date '2024-01-05', date '2024-01-10')
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
 skipif postgresql
+xfail flatql
 statement error
 insert into u values (1, date '2024-01-05', date '2024-03-10')
+----
+
+# by hand: 9075-2, 11.3 SR 2 e iv: the columns of a period are NOT NULL; PostgreSQL has range types instead
+skipif postgresql
+statement error
+create table n (s date, e date not null, period for p (s, e))
+----
+
+# by hand: 9075-2, 11.3 SR 2 e iii: of one type, DATE or a timestamp; PostgreSQL has range types instead
+skipif postgresql
+statement error
+create table n (s date not null, e timestamp not null, period for p (s, e))
+----
+
+# by hand: 9075-2, 11.3 SR 2 d: a period's name is no column's; PostgreSQL has range types instead
+skipif postgresql
+statement error
+create table n (s date not null, e date not null, period for s (s, e))
+----
+
+# by hand: 9075-2, 11.3 SR 1: one application-time period; PostgreSQL has range types instead
+skipif postgresql
+statement error
+create table n (s date not null, e date not null, period for p (s, e), period for q (s, e))
+----
+
+# by hand: 9075-2, 11.8 SR 2 b: no CASCADE of a period; PostgreSQL has range types instead
+skipif postgresql
+statement error
+create table n (id integer, s date not null, e date not null, period for q (s, e), foreign key (id, period q) references t (id, period p) on delete cascade)
+----
+
+# by hand: 9075-2, 11.8 SR 18: the union of the rows of a key; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+insert into t values (5, 1, date '2024-01-01', date '2024-02-01'), (5, 2, date '2024-02-01', date '2024-03-01')
+
+# by hand: 9075-2, 11.8 SR 18: the union of the rows of a key; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+insert into u values (5, date '2024-01-10', date '2024-02-20')
+
+# by hand: 9075-2, 11.8 SR 18: a parent row's time gone; PostgreSQL has range types instead
+skipif postgresql
+statement error
+delete from t where id = 5 and a = 2
+----
+
+# by hand: 9075-2, 11.7: checked when the statement ends; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+update t set s = case a when 1 then date '2024-02-01' else date '2024-01-01' end, e = case a when 1 then date '2024-03-01' else date '2024-02-01' end where id = 5
+
+# by hand: 9075-2, 11.27; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+create table w (id integer, s date not null, e date not null)
+
+# by hand: 9075-2, 11.27; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+alter table w add period for p (s, e)
+
+# by hand: 9075-2, 11.27: its CHECK; PostgreSQL has range types instead
+skipif postgresql
+statement error
+insert into w values (1, date '2024-01-02', date '2024-01-02')
+----
+
+# by hand: 9075-2, 11.24 SR 6: a period's column stays; PostgreSQL has range types instead
+skipif postgresql
+statement error
+alter table w drop column s cascade
+----
+
+# by hand: 9075-2, 11.28 SR 3 d: RESTRICT; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+create view wv as select id from w where p contains date '2024-01-01'
+
+# by hand: 9075-2, 11.28 SR 3 d: RESTRICT; PostgreSQL has range types instead
+skipif postgresql
+statement error
+alter table w drop period for p restrict
+----
+
+# by hand: 9075-2, 11.28 GR 2; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+alter table w drop period for p cascade
+
+# by hand: 9075-2, 11.28 GR 2: the view went with it; PostgreSQL has range types instead
+skipif postgresql
+statement error
+select * from wv
 ----
 
 feature T191
@@ -3413,15 +3505,13 @@ statement error
 select period (time '10:00:00', time '11:00:00') contains time '10:30:00'
 ----
 
-# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none; no periods of tables
+# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create table with_period (id integer, s date not null, e date not null, period for p (s, e))
 
-# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none; no periods of tables
+# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id from with_period as t where t.p contains date '2024-01-05'
 ----
