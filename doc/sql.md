@@ -2748,8 +2748,8 @@ type with constraints; a distinct type has no constraints, and is not its source
   the one of a database, `shop.usd(5)` its function. A table may have the name of a type, a
   domain not. A column's type is not an attached file's in main's tables (`type "o.usd" is of
   another database`).
-- `CREATE TABLE ... AS`, `LIKE`, views and subqueries keep the types. The files have the
-  source's values.
+- `CREATE TABLE ... AS`, `LIKE`, views, subqueries and the columns of `RETURNS TABLE` and
+  `JSON_TABLE` keep the types. The files have the source's values.
 - `DROP TYPE` is refused while something names the type or calls its function (`cannot drop
   type usd because other objects depend on it`, `2BP01`); `CASCADE` drops that: columns (not
   a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and

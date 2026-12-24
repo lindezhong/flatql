@@ -1588,3 +1588,83 @@ query
 select usd(1), usd(null), cast(null as usd)
 ----
 1,NULL,NULL
+
+# a column of RETURNS TABLE is of its type (9075-2 7.6 SR 6), and so is JSON_TABLE's
+onlyif flatql
+statement ok
+create type pound as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create function rates () returns table (r pound, a pound array, w row(x pound)) return table (select pound(1), array[pound(2)], row(pound(3)))
+
+onlyif flatql
+query
+select r = pound(1), a[1] = pound(2), t.w.x = pound(3), t.* from table(rates()) as t
+----
+1,1,1,1.00,[2.00],{"x":3.00}
+
+onlyif flatql
+statement error
+select r + 1 from table(rates()) as t
+----
+operator does not exist: pound + integer
+
+onlyif flatql
+statement error
+select a[1] + 1 from table(rates()) as t
+----
+operator does not exist: pound + integer
+
+onlyif flatql
+statement error
+select t.w.x + 1 from table(rates()) as t
+----
+operator does not exist: pound + integer
+
+onlyif flatql
+query
+select max(r) = pound(1), sum(decimal(r)) from table(rates()) as t
+----
+1,1.00
+
+onlyif flatql
+statement ok
+create view of_rates as select r, t.w.x as x from table(rates()) as t
+
+onlyif flatql
+statement error
+select r + 1 from of_rates
+----
+operator does not exist: pound + integer
+
+onlyif flatql
+statement ok
+create table kept as select * from of_rates
+
+onlyif flatql
+query
+select r = pound(1), x = pound(3) from kept
+----
+1,1
+
+onlyif flatql
+query
+select lower(table_name) as t, column_name, data_type, udt_name from information_schema.columns where lower(table_name) in ('of_rates', 'kept') order by t, ordinal_position
+----
+'kept','r','USER-DEFINED','pound'
+'kept','x','USER-DEFINED','pound'
+'of_rates','r','USER-DEFINED','pound'
+'of_rates','x','USER-DEFINED','pound'
+
+onlyif flatql
+query
+select x = pound(5), y from json_table('[{"x":5}]', '$[*]' columns (x pound path '$.x', y integer path '$.x')) as j
+----
+1,5
+
+onlyif flatql
+statement error
+select x + 1 from json_table('[{"x":5}]', '$[*]' columns (x pound path '$.x')) as j
+----
+operator does not exist: pound + integer

@@ -2548,6 +2548,7 @@ function returning(name, cx, home)
       aff = base.aff,
       coll = collations.of_column(cx.realm, dom) or base.coll,
       xtype = base.xtype,
+      distinct = dom.key and dom or nil,
     }
   end
   local xt = xtype.resolve(cx.realm, name)
@@ -5816,10 +5817,11 @@ local function typed_def(f, list, cx)
     convs[i] = conv
     columns[i] = {
       name = c.name,
-      type = conv.base or c.type,
+      type = conv.distinct and conv.distinct.name or conv.base or c.type,
       affinity = conv.decl,
       collation = conv.coll and conv.coll.name or nil,
       xtype = conv.xtype,
+      domain = conv.distinct, -- (its values are of it: 7.6 SR 6)
     }
     by_name[lower(c.name)] = i
   end

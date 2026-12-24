@@ -53,14 +53,15 @@ local function described(f, ty, i, session, own)
   local t = own and own.types[i] ~= "ANY" and own.types[i]
     or type ~= "ANY" and (overload.designator(session, type) or type)
     or nil
+  local dom = overload.distinct_in(t) and overload.typed(t --[[@as string]]) or nil
   return {
     f = f,
     aff = aff,
     coll = ty.pad[i] and realm and realm:collation("type:char") or nil,
     name = ty.names[i],
-    type = type ~= "ANY" and type or nil,
+    type = dom and dom.name or type ~= "ANY" and type or nil,
     t = t,
-    distinct = overload.distinct_in(t) and overload.typed(t --[[@as string]]) or nil,
+    distinct = dom,
   }
 end
 
