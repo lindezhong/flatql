@@ -27,6 +27,25 @@ EXECUTE dearer USING 2;
 -- milk | 2.20
 -- tea  | 5.00
 
+-- A cursor of a prepared query: its values come with OPEN, its attributes may be a text too.
+PREPARE q ATTRIBUTES 'SCROLL' FROM 'SELECT item, price FROM stock WHERE price > ? ORDER BY price';
+DECLARE c CURSOR FOR q;
+BEGIN;
+OPEN c USING 1;
+FETCH LAST FROM c;
+-- item | price
+-- tea  | 5.00
+FETCH PRIOR FROM c;
+-- item | price
+-- milk | 2.20
+EXECUTE IMMEDIATE 'UPDATE SET price = 2 WHERE CURRENT OF c';
+CLOSE c;
+COMMIT;
+EXECUTE dearer USING 1;
+-- item | price
+-- milk | 2.00
+-- tea  | 5.00
+
 -- PostgreSQL's forms.
 PREPARE one (text) AS SELECT price FROM stock WHERE item = $1;
 EXECUTE one ('tea');

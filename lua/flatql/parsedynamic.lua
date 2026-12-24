@@ -1,6 +1,7 @@
--- The syntax of dynamic SQL (ISO/IEC 9075-2 chapter 20; PostgreSQL gram.y's PrepareStmt,
--- ExecuteStmt and DeallocateStmt), for parser.lua, whose helpers it gets as p: the statements
--- dynamic.lua runs. Made at the first use (parser.lua dynamic_parsers).
+-- The syntax of cursors and of dynamic SQL (ISO/IEC 9075-2 14.1 to 14.5 and chapter 20;
+-- PostgreSQL gram.y's DeclareCursorStmt, FetchStmt, PrepareStmt, ExecuteStmt, DeallocateStmt), for
+-- parser.lua, whose helpers it gets as p: the statements cursor.lua and dynamic.lua run. Made at
+-- the first use (parser.lua dynamic_parsers).
 local M = {}
 
 ---$n is the nth parameter of a prepared text, in whatever order they are written (PostgreSQL's).
@@ -22,7 +23,7 @@ local PREPARED = { select = true, insert = true, update = true, delete = true, m
 local TIGHT = 1000
 
 ---@param p table parser.lua's helpers
----@return table<string, fun(): table> by the first word
+---@return table<string, function> by the first word; current_of, updatability
 function M.new(p)
   local peek, is_kw, is_word, is_op = p.peek, p.is_kw, p.is_word, p.is_op
   local nonstd, advance = p.nonstd, p.advance
@@ -64,7 +65,7 @@ function M.new(p)
     return e
   end
 
-  -- PREPARE name FROM text; PostgreSQL's PREPARE name [(type, ...)] AS statement.
+  -- PREPARE name [ATTRIBUTES text] FROM text; PostgreSQL's PREPARE name [(type, ...)] AS statement.
   local function prepare()
     local s = { kind = "prepare" }
     advance(1)
@@ -83,9 +84,24 @@ function M.new(p)
       M.numbered(s.statement)
       return s
     end
+    if p.accept_word("ATTRIBUTES") then
+      s.attributes = given("ATTRIBUTES an expression")
+    end
     p.expect_kw("FROM")
     s.text = given("PREPARE FROM an expression")
     return s
+  end
+
+  -- USING value, ... of EXECUTE and OPEN, or nil.
+  local function using()
+    if not p.accept_kw("USING") then
+      return nil
+    end
+    local list = {}
+    repeat
+      list[#list + 1] = given("USING an expression")
+    until not p.accept_op(",")
+    return list
   end
 
   -- EXECUTE IMMEDIATE text; EXECUTE name [USING value, ...]; PostgreSQL's EXECUTE name (value,
@@ -101,11 +117,8 @@ function M.new(p)
       nonstd("EXECUTE name (...)")
       s.args = is_op(")") and {} or p.expr_list(")")
       p.expect_op(")")
-    elseif p.accept_kw("USING") then
-      s.using = {}
-      repeat
-        s.using[#s.using + 1] = given("USING an expression")
-      until not p.accept_op(",")
+    else
+      s.using = using()
     end
     return s
   end
@@ -128,7 +141,253 @@ function M.new(p)
     return s
   end
 
-  return { PREPARE = prepare, EXECUTE = execute, DEALLOCATE = deallocate }
+  -- Cursors -----------------------------------------------------------------------------
+
+  -- The name of a cursor into s: name, an identifier's; or ext, an extended one (5.4).
+  local function cursor_name(s)
+    local x = dynamic_name()
+    s.name, s.ext = x.name and x.name:lower(), not x.name and x or nil
+  end
+
+  -- <cursor properties> into s, and FOR: [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL]
+  -- CURSOR [WITH | WITHOUT HOLD] [WITH | WITHOUT RETURN] (PostgreSQL's DECLARE takes its options in
+  -- any order).
+  local function properties(s)
+    local sens
+    while not is_word("CURSOR") do
+      local u = peek()
+      local w = p.word()
+      if w == "SCROLL" or w == "NO" then
+        if w == "NO" then
+          p.expect_word("SCROLL")
+        end
+        if s.scroll ~= nil then
+          p.fail_at(u, "ERROR", "cannot specify both SCROLL and NO SCROLL")
+        end
+        s.scroll = w == "SCROLL"
+      elseif w == "INSENSITIVE" or w == "ASENSITIVE" or w == "SENSITIVE" then
+        if sens and sens ~= w then
+          p.fail_at(u, "ERROR", "cannot specify both %s and %s", sens, w)
+        end
+        sens = w
+      else
+        p.syntax(u)
+      end
+    end
+    advance(1)
+    s.insensitive = sens == "INSENSITIVE" or nil
+    s.sensitive = sens == "SENSITIVE" or nil
+    while not is_kw("FOR") do
+      local with = p.accept_kw("WITH")
+      if not with then
+        p.expect_word("WITHOUT")
+      end
+      if p.accept_word("RETURN") then
+        s.with_return = with or nil
+      else
+        p.expect_word("HOLD")
+        s.hold = with or nil
+      end
+    end
+    advance(1)
+  end
+
+  -- FOR READ ONLY | FOR UPDATE [OF column, ...] after a cursor's query, into s.
+  local function updatability(s)
+    p.expect_kw("FOR")
+    local u = peek()
+    if p.accept_word("READ") then
+      p.expect_word("ONLY")
+      s.read_only = true
+    elseif p.accept_kw("UPDATE") then
+      s.for_update = true
+      if p.accept_kw("OF") then
+        s.for_update_of, s.for_update_toks = {}, {}
+        repeat
+          s.for_update_toks[#s.for_update_toks + 1] = peek()
+          s.for_update_of[#s.for_update_of + 1] = p.name()
+        until not p.accept_op(",")
+      end
+    else
+      p.syntax(u)
+    end
+  end
+
+  -- DECLARE name properties FOR query [updatability] | FOR a prepared statement's name.
+  local function declare()
+    local start = peek()
+    advance(1)
+    local s = { kind = "declare_cursor", line = start.line, col = start.col }
+    s.name = p.name():lower()
+    properties(s)
+    if p.is_name(0) and not p.query_start(0) then
+      s.statement = { name = p.name() }
+      return s
+    end
+    s.select = p.parse_select()
+    if is_kw("FOR") then
+      updatability(s)
+    end
+    return s
+  end
+
+  -- FETCH | MOVE [direction] [FROM | IN] name [INTO p, ...] (PostgreSQL's, INTO the
+  -- standard's): NEXT, PRIOR, FIRST, LAST, ABSOLUTE n, RELATIVE n, n, ALL, FORWARD [n | ALL],
+  -- BACKWARD [n | ALL].
+  local function fetch()
+    local start = peek()
+    local s = { kind = "fetch", dir = "forward", count = 1 }
+    s.move = p.word() == "MOVE" or nil
+    if s.move then
+      nonstd("MOVE")
+    end
+    s.line, s.col = start.line, start.col
+    local function signed(k)
+      local neg = false
+      if is_op("-", k) or is_op("+", k) then
+        neg = is_op("-", k)
+        k = k + 1
+      end
+      local u = peek(k)
+      if u.type ~= "integer" then
+        return nil
+      end
+      advance(k + 1)
+      local n = assert(tonumber(u.value))
+      return neg and -n or n
+    end
+    local function count(k)
+      if is_kw("ALL", k) then
+        advance(k + 1)
+        return math.huge
+      end
+      return signed(k)
+    end
+    -- A name alone, or GLOBAL and a name: no direction.
+    local alone = at_end(1) or (is_word("GLOBAL") or is_word("LOCAL")) and at_end(2)
+    if not alone then
+      local w = peek()
+      local u = (w.type == "id" and not w.quoted or w.type == "keyword") and w.value:upper()
+      if u == "NEXT" then
+        advance(1)
+      elseif u == "PRIOR" then
+        advance(1)
+        s.dir = "backward"
+      elseif u == "FIRST" or u == "LAST" then
+        advance(1)
+        s.dir, s.count = "absolute", u == "FIRST" and 1 or -1
+      elseif u == "ABSOLUTE" or u == "RELATIVE" then
+        s.dir = u:lower()
+        s.count = signed(1) or p.syntax(peek(1))
+      elseif u == "FORWARD" or u == "BACKWARD" then
+        nonstd("FETCH FORWARD / BACKWARD")
+        advance(1)
+        s.dir = u:lower()
+        s.count = count(0) or 1
+      else
+        s.count = count(0) or 1
+        if s.count ~= 1 then
+          nonstd("FETCH n / ALL")
+        end
+      end
+    end
+    if not p.accept_kw("FROM") then
+      p.accept_kw("IN")
+    end
+    cursor_name(s)
+    if not s.move and p.accept_kw("INTO") then
+      -- a procedure's OUT and INOUT parameters (the standard's <fetch target list>)
+      s.into = {}
+      repeat
+        local x = {}
+        x.qualifier, x.target = p.qualified()
+        local b = peek()
+        if b.quoted == "[" then -- p[i] (S097)
+          local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
+          x.index, b.accessor = q[1].columns[1].expr, true
+          advance(1)
+        end
+        s.into[#s.into + 1] = x
+      until not p.accept_op(",")
+    end
+    return s
+  end
+
+  -- OPEN name [USING value, ...]
+  local function open()
+    advance(1)
+    local s = { kind = "open_cursor" }
+    cursor_name(s)
+    s.using = using()
+    return s
+  end
+
+  -- CLOSE name | ALL
+  local function close()
+    advance(1)
+    local s = { kind = "close_cursor" }
+    if p.accept_kw("ALL") then
+      nonstd("CLOSE ALL")
+      s.all = true
+    else
+      cursor_name(s)
+    end
+    return s
+  end
+
+  -- ALLOCATE an extended name, properties FOR a statement's (20.15); ALLOCATE name [CURSOR] FOR
+  -- PROCEDURE p | [SPECIFIC] PROCEDURE p (20.16).
+  local function allocate()
+    advance(1)
+    local s = { kind = "allocate_cursor" }
+    cursor_name(s)
+    if s.ext then
+      properties(s)
+      s.statement = dynamic_name()
+      return s
+    end
+    p.accept_word("CURSOR")
+    p.expect_kw("FOR")
+    p.expect_word("PROCEDURE")
+    if is_word("SPECIFIC") and is_word("PROCEDURE", 1) then
+      advance(2)
+      s.specific = true
+    elseif is_word("PROCEDURE") and p.is_name(1) then
+      advance(1)
+    end
+    s.schema, s.procedure = p.qualified()
+    s.types = not s.specific and p.signature() or nil
+    return s
+  end
+
+  -- After WHERE CURRENT OF, whose token is t: a cursor's name; in a prepared text [GLOBAL |
+  -- LOCAL] and an identifier (20.24).
+  local function current_of(t, prepared)
+    local e = { kind = "current_of", line = t.line, col = t.col }
+    if prepared then
+      if (is_word("GLOBAL") or is_word("LOCAL")) and p.is_name(1) and not at_end(1) then
+        e.scope = p.word():lower()
+      end
+      e.name, e.prepared = p.name():lower(), true
+    else
+      cursor_name(e)
+    end
+    return e
+  end
+
+  return {
+    PREPARE = prepare,
+    EXECUTE = execute,
+    DEALLOCATE = deallocate,
+    DECLARE = declare,
+    FETCH = fetch,
+    MOVE = fetch,
+    OPEN = open,
+    CLOSE = close,
+    ALLOCATE = allocate,
+    current_of = current_of,
+    updatability = updatability,
+  }
 end
 
 return M

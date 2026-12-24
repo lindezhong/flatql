@@ -107,6 +107,85 @@ skipif postgresql
 statement ok
 prepare p from 'select a from t'
 
+skipif postgresql
+statement ok
+declare c cursor for q
+
+skipif postgresql
+statement ok
+start transaction
+
+# by hand: 20.17 GR 1 a i, the statement is prepared before OPEN
+skipif postgresql
+statement error
+open c
+----
+26000
+
+skipif postgresql
+statement ok
+prepare q from 'delete from t where a = ?'
+
+# by hand: 20.17 GR 1 a ii
+skipif postgresql
+statement error
+open c using 1
+----
+07005
+
+skipif postgresql
+statement ok
+prepare q from 'select a from t where a >= ? order by a for update'
+
+# by hand: 20.17 GR 3
+skipif postgresql
+statement error
+open c
+----
+07004
+
+# by hand: 20.10 GR 3, as many values as parameters
+skipif postgresql
+statement error
+open c using 1, 2
+----
+07001
+
+skipif postgresql
+statement ok
+open c using 1
+
+skipif postgresql
+query
+fetch next from c
+----
+1
+
+skipif postgresql
+statement ok
+update t set a = 2 where current of c
+
+# by hand: 20.8 GR 2, of an open cursor
+skipif postgresql
+statement error
+deallocate prepare q
+----
+24000
+
+skipif postgresql
+statement ok
+close c
+
+skipif postgresql
+query
+select a from t
+----
+2
+
+skipif postgresql
+statement ok
+commit
+
 # no descriptor areas
 skipif postgresql
 xfail flatql
@@ -163,11 +242,99 @@ skipif postgresql
 statement ok
 deallocate prepare global 'p'
 
-# no cursors of extended names
+# by hand: 20.15 GR 3
+skipif postgresql
+statement error
+allocate 'c' cursor for 'q'
+----
+26000
+
+skipif postgresql
+statement ok
+prepare 'q' from 'select a from t'
+
+skipif postgresql
+statement ok
+allocate 'c' cursor for 'q'
+
+# by hand: 20.15 GR 2, the name has a cursor
+skipif postgresql
+statement error
+allocate 'c' cursor for 'q'
+----
+34000
+
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+open 'c'
+
+skipif postgresql
+query
+fetch next from 'c'
+----
+1
+
+# by hand: 20.25, the table of the cursor is implicit
+skipif postgresql
+statement ok
+prepare u from 'update set a = 5 where current of c'
+
+skipif postgresql
+statement ok
+execute u
+
+skipif postgresql
+statement ok
+declare c cursor for q
+
+# by hand: 20.24 SR 1 b ii 1, 20.6 GR 6 a: two cursors of the name
+skipif postgresql
+statement error
+prepare d from 'delete where current of c'
+----
+3C000
+
+# by hand: 20.24 SR 1 a ii, 20.6 GR 6 b
+skipif postgresql
+statement error
+prepare d from 'delete where current of global c'
+----
+34000
+
+skipif postgresql
+statement ok
+close 'c'
+
+skipif postgresql
+query
+select a from t
+----
+5
+
+skipif postgresql
+statement ok
+deallocate prepare 'q'
+
+# by hand: 20.8 GR 3, the cursor went with its statement
+skipif postgresql
+statement error
+open 'c'
+----
+34000
+
+skipif postgresql
+statement ok
+commit
+
+# no descriptor areas
 skipif postgresql
 xfail flatql
 statement ok
-allocate 'c' cursor for 'q'
+allocate descriptor global 'd'
 
 feature B033
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -200,11 +367,58 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no ATTRIBUTES
 skipif postgresql
-xfail flatql
 statement ok
-prepare p attributes 'scroll' from 'select a from t'
+insert into t values (1), (2)
+
+skipif postgresql
+statement ok
+prepare p attributes 'scroll with hold' from 'select a from t order by a'
+
+# by hand: 4.33, the attributes go before the properties of the cursor
+skipif postgresql
+statement ok
+declare c no scroll cursor without hold for p
+
+skipif postgresql
+statement ok
+start transaction
+
+skipif postgresql
+statement ok
+open c
+
+skipif postgresql
+statement ok
+commit
+
+skipif postgresql
+query
+fetch last from c
+----
+2
+
+skipif postgresql
+query
+fetch prior from c
+----
+1
+
+skipif postgresql
+statement ok
+close c
+
+# by hand: 20.7 SR 1, each once
+skipif postgresql
+statement error
+prepare p attributes 'scroll no scroll' from 'select a from t'
+----
+42601
+
+# by hand: 20.6 GR 11, a text of length zero gives none
+skipif postgresql
+statement ok
+prepare p attributes '' from 'select a from t'
 
 feature B035
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand; flatql: no descriptor areas

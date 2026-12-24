@@ -320,8 +320,12 @@ M.SUBSCRIPTED = {
 -- The words an operator or a predicate of multisets starts with (parsemultiset.lua), or after NOT.
 M.MULTISET_WORDS = { MULTISET = true, MEMBER = true, SUBMULTISET = true }
 
--- The statements of dynamic SQL, by their first words (later_parsers "dynamic").
-local DYNAMIC = { PREPARE = true, EXECUTE = true, DEALLOCATE = true }
+-- The first words of cursors' statements and dynamic SQL's (parsedynamic.lua).
+local DYNAMIC_NAME = { string = true, variable = true } -- an extended name's token
+local DYNAMIC = {}
+for w in ("DECLARE OPEN FETCH MOVE CLOSE ALLOCATE PREPARE EXECUTE DEALLOCATE"):gmatch("%a+") do
+  DYNAMIC[w] = true
+end
 
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
@@ -885,7 +889,7 @@ function M.parse(sql, file, dynamic)
   -- closures of M.parse again, each finding its upvalues): SQL/MED's statements' (no kind),
   -- the standard's string forms' ("std"), MERGE's ("merge"), typed literals' ("typed").
   -- Below.
-  local later_parsers
+  local later_parsers, dynamic_parsers
   local parse_statement -- (a routine's BEGIN ATOMIC body has statements)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
@@ -2905,18 +2909,29 @@ function M.parse(sql, file, dynamic)
 
   -- WHERE CURRENT OF cursor (the standard's positioned UPDATE and DELETE, E121-06/07).
   local function current_of()
-    if is_kw("CURRENT") and is_kw("OF", 1) and is_name(2) then
+    if is_kw("CURRENT") and is_kw("OF", 1) and (is_name(2) or DYNAMIC_NAME[peek(2).type]) then
       local t = peek()
       i = i + 2
-      return { kind = "current_of", name = name():lower(), line = t.line, col = t.col }
+      return dynamic_parsers().current_of(t, dynamic)
     end
     return nil
+  end
+
+  -- A statement without its table is a positioned one (9075-2 20.23, 20.25).
+  local function positioned(s)
+    if not s.table and not (s.where and s.where.kind == "current_of") then
+      syntax()
+    end
+    return s
   end
 
   local function parse_update()
     expect_kw("UPDATE")
     local alg = accept_kw("OR") and conflict_algorithm() or nil
-    local schema, tname, ttok, stok = qualified()
+    local schema, tname, ttok, stok
+    if not (dynamic and is_kw("SET")) then -- (its cursor's table: dynamic.lua)
+      schema, tname, ttok, stok = qualified()
+    end
     local s = { kind = "update", schema = schema, table = tname, alg = alg }
     s.ttok, s.stok = ttok, stok
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
@@ -2924,7 +2939,7 @@ function M.parse(sql, file, dynamic)
     end
     trigger_indexed(s)
     expect_kw("SET")
-    s.set = set_list(s.alias or s.table)
+    s.set = set_list(s.alias or s.table or "")
     if accept_kw("FROM") then
       nonstd("UPDATE ... FROM")
       s.from = from_list(true)
@@ -2936,13 +2951,16 @@ function M.parse(sql, file, dynamic)
     if not in_trigger then
       order_limit(s)
     end
-    return s
+    return positioned(s)
   end
 
   local function parse_delete()
     expect_kw("DELETE")
-    expect_kw("FROM")
-    local schema, tname, ttok, stok = qualified()
+    local schema, tname, ttok, stok
+    if not (dynamic and is_kw("WHERE")) then
+      expect_kw("FROM")
+      schema, tname, ttok, stok = qualified()
+    end
     local s = { kind = "delete", schema = schema, table = tname }
     s.ttok, s.stok = ttok, stok
     if accept_kw("AS") then -- only with AS (parse.y xfullname)
@@ -2956,7 +2974,7 @@ function M.parse(sql, file, dynamic)
     if not in_trigger then
       order_limit(s)
     end
-    return s
+    return positioned(s)
   end
 
   -- The standard's type constructors flatql has not: as words of a type's name they would
@@ -4225,7 +4243,7 @@ function M.parse(sql, file, dynamic)
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
   -- string forms', MERGE's, typed literals'.
 
-  local med_built, std_built, merge_built, typed_built, routine_built, cursor_built, json_built
+  local med_built, std_built, merge_built, typed_built, routine_built, json_built
   local dynamic_built
 
   -- A ":" after a key of JSON_OBJECT (T814), which the lexer may have read as a parameter's
@@ -4257,8 +4275,9 @@ function M.parse(sql, file, dynamic)
     return true
   end
 
-  -- Dynamic SQL's (parsedynamic.lua): apart from later_parsers, which has its 60 upvalues.
-  local function dynamic_parsers()
+  -- Cursors' and dynamic SQL's (parsedynamic.lua): apart from later_parsers, which has its 60
+  -- upvalues.
+  function dynamic_parsers()
     dynamic_built = dynamic_built
       or require("flatql.parsedynamic").new({
         peek = peek,
@@ -4272,10 +4291,17 @@ function M.parse(sql, file, dynamic)
         expect_kw = expect_kw,
         expect_op = expect_op,
         syntax = syntax,
+        fail_at = fail_at,
         nonstd = nonstd,
         name = name,
+        qualified = qualified,
+        word = word,
+        expect_word = expect_word,
         parse_expr = parse_expr,
+        parse_select = parse_select,
+        query_start = query_start,
         expr_list = expr_list,
+        file = file,
         signature = function()
           return later_parsers("routine").signature()
         end,
@@ -4804,170 +4830,6 @@ function M.parse(sql, file, dynamic)
         merge_built = parse_merge
       end
       return merge_built
-    elseif kind == "cursor" then
-      if not cursor_built then
-        local function ended(k)
-          return peek(k).type == "eof" or is_op(";", k)
-        end
-
-        -- DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
-        -- [WITH | WITHOUT HOLD]
-        -- [WITH | WITHOUT RETURN] FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]] (the
-        -- standard's <declare cursor>; PostgreSQL's, its options in any order).
-        local function declare()
-          local start = peek()
-          i = i + 1
-          local s = { kind = "declare_cursor", line = start.line, col = start.col }
-          s.name = name():lower()
-          local sens
-          while not is_word("CURSOR") do
-            local u = peek()
-            local w = word()
-            if w == "SCROLL" or w == "NO" then
-              if w == "NO" then
-                expect_word("SCROLL")
-              end
-              if s.scroll ~= nil then
-                fail_at(u, "ERROR", "cannot specify both SCROLL and NO SCROLL")
-              end
-              s.scroll = w == "SCROLL"
-            elseif w == "INSENSITIVE" or w == "ASENSITIVE" or w == "SENSITIVE" then
-              if sens and sens ~= w then
-                fail_at(u, "ERROR", "cannot specify both %s and %s", sens, w)
-              end
-              sens = w
-            else
-              syntax(u)
-            end
-          end
-          i = i + 1
-          s.insensitive = sens == "INSENSITIVE" or nil
-          s.sensitive = sens == "SENSITIVE" or nil
-          while not is_kw("FOR") do
-            if accept_kw("WITH") then
-              if accept_word("RETURN") then
-                s.with_return = true
-              else
-                expect_word("HOLD")
-                s.hold = true
-              end
-            elseif accept_word("WITHOUT") then
-              if accept_word("RETURN") then
-                s.with_return = nil
-              else
-                expect_word("HOLD")
-                s.hold = nil
-              end
-            else
-              syntax()
-            end
-          end
-          i = i + 1
-          s.select = parse_select()
-          if accept_kw("FOR") then
-            local u = peek()
-            if accept_word("READ") then
-              expect_word("ONLY")
-              s.read_only = true
-            elseif accept_kw("UPDATE") then
-              s.for_update = true
-              if accept_kw("OF") then
-                s.for_update_of, s.for_update_toks = {}, {}
-                repeat
-                  s.for_update_toks[#s.for_update_toks + 1] = peek()
-                  s.for_update_of[#s.for_update_of + 1] = name()
-                until not accept_op(",")
-              end
-            else
-              syntax(u)
-            end
-          end
-          return s
-        end
-
-        -- FETCH | MOVE [direction] [FROM | IN] name [INTO p, ...] (PostgreSQL's, INTO the
-        -- standard's): NEXT, PRIOR, FIRST, LAST, ABSOLUTE n, RELATIVE n,
-        -- n, ALL, FORWARD [n | ALL], BACKWARD [n | ALL].
-        local function fetch()
-          local start = peek()
-          local s = { kind = "fetch", dir = "forward", count = 1 }
-          s.move = word() == "MOVE" or nil
-          if s.move then
-            nonstd("MOVE")
-          end
-          s.line, s.col = start.line, start.col
-          local function signed(k)
-            local neg = false
-            if is_op("-", k) or is_op("+", k) then
-              neg = is_op("-", k)
-              k = k + 1
-            end
-            local u = peek(k)
-            if u.type ~= "integer" then
-              return nil
-            end
-            i = i + k + 1
-            local n = assert(tonumber(u.value))
-            return neg and -n or n
-          end
-          local function count(k)
-            if is_kw("ALL", k) then
-              i = i + k + 1
-              return math.huge
-            end
-            return signed(k)
-          end
-          if not ended(1) then
-            local w = peek()
-            local u = (w.type == "id" and not w.quoted or w.type == "keyword") and w.value:upper()
-            if u == "NEXT" then
-              i = i + 1
-            elseif u == "PRIOR" then
-              i = i + 1
-              s.dir = "backward"
-            elseif u == "FIRST" or u == "LAST" then
-              i = i + 1
-              s.dir, s.count = "absolute", u == "FIRST" and 1 or -1
-            elseif u == "ABSOLUTE" or u == "RELATIVE" then
-              s.dir = u:lower()
-              s.count = signed(1) or syntax(peek(1))
-            elseif u == "FORWARD" or u == "BACKWARD" then
-              nonstd("FETCH FORWARD / BACKWARD")
-              i = i + 1
-              s.dir = u:lower()
-              s.count = count(0) or 1
-            else
-              s.count = count(0) or 1
-              if s.count ~= 1 then
-                nonstd("FETCH n / ALL")
-              end
-            end
-          end
-          if not accept_kw("FROM") then
-            accept_kw("IN")
-          end
-          s.name = name():lower()
-          if not s.move and accept_kw("INTO") then
-            -- a procedure's OUT and INOUT parameters (the standard's <fetch target list>)
-            s.into = {}
-            repeat
-              local x = {}
-              x.qualifier, x.target = qualified()
-              local b = peek()
-              if b.quoted == "[" then -- p[i] (S097)
-                local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", file)
-                x.index, b.accessor = q[1].columns[1].expr, true
-                i = i + 1
-              end
-              s.into[#s.into + 1] = x
-            until not accept_op(",")
-          end
-          return s
-        end
-
-        cursor_built = { declare = declare, fetch = fetch }
-      end
-      return cursor_built
     elseif kind == "routine" then
       if not routine_built then
         -- The words that end a routine's RETURNS type: its characteristics and body.
@@ -7130,38 +6992,8 @@ function M.parse(sql, file, dynamic)
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2
       return transaction_modes({ kind = "begin" })
-    elseif is_word("DECLARE") and is_name(1) and t.type == "id" then
-      return later_parsers("cursor").declare()
     elseif t.type == "id" and not t.quoted and DYNAMIC[t.value:upper()] then
       return dynamic_parsers()[t.value:upper()]()
-    elseif (is_word("FETCH") or is_word("MOVE")) and t.type == "id" and not is_op("(", 1) then
-      return later_parsers("cursor").fetch()
-    elseif is_word("ALLOCATE") and is_name(1) and (is_word("CURSOR", 2) or is_kw("FOR", 2)) then
-      -- ALLOCATE name [CURSOR] FOR PROCEDURE p | [SPECIFIC] PROCEDURE p (9075-2 20.16)
-      i = i + 1
-      local s = { kind = "allocate_cursor", name = name():lower() }
-      accept_word("CURSOR")
-      expect_kw("FOR")
-      expect_word("PROCEDURE")
-      if is_word("SPECIFIC") and is_word("PROCEDURE", 1) then
-        i = i + 2
-        s.specific = true
-      elseif is_word("PROCEDURE") and is_name(1) then
-        i = i + 1
-      end
-      s.schema, s.procedure = qualified()
-      s.types = not s.specific and later_parsers("routine").signature() or nil
-      return s
-    elseif is_word("OPEN") and t.type == "id" and is_name(1) then
-      i = i + 1
-      return { kind = "open_cursor", name = name():lower() }
-    elseif is_word("CLOSE") and t.type == "id" and (is_name(1) or is_kw("ALL", 1)) then
-      i = i + 1
-      if accept_kw("ALL") then
-        nonstd("CLOSE ALL")
-        return { kind = "close_cursor" }
-      end
-      return { kind = "close_cursor", name = name():lower() }
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
       -- CALL name ([[name =>] expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
@@ -7389,6 +7221,9 @@ function M.parse(sql, file, dynamic)
       local first, from = peek(), i
       nvar, varnames, flags = 0, {}, {}
       local s = parse_statement()
+      if dynamic and s and s.kind == "select" and is_kw("FOR") then
+        dynamic_parsers().updatability(s) -- (a cursor's: a <cursor specification>)
+      end
       local t = peek()
       if t.type ~= "eof" and not is_op(";") then
         syntax(t)
@@ -7476,6 +7311,17 @@ local function dump_name(x)
   return x.name or (x.scope and x.scope .. " " or "") .. dump_expr(x.value)
 end
 
+local function dump_cursor(s)
+  return s.name or dump_name(s.ext)
+end
+
+local function dump_properties(s)
+  return (s.sensitive and " sensitive" or s.insensitive and " insensitive" or "")
+    .. (s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "")
+    .. (s.hold and " hold" or "")
+    .. (s.with_return and " with-return" or "")
+end
+
 -- A call's arguments, the named ones with their names.
 local function dump_args(e)
   local out = {}
@@ -7549,7 +7395,7 @@ function dump_expr(e)
   elseif k == "routine_param" then
     return ("$%d"):format(e.n)
   elseif k == "current_of" then
-    return ("(current-of %s)"):format(e.name)
+    return ("(current-of %s)"):format(e.name or dump_name(e.ext))
   elseif k == "column" then
     local parts = {}
     for _, part in ipairs({ e.schema or false, e.table or false, e.name }) do
@@ -8505,23 +8351,27 @@ function M.dump(s)
       table.concat(ns, " ")
     )
   elseif k == "declare_cursor" then
-    lines[1] = ("(declare-cursor %s%s%s%s%s%s %s"):format(
+    lines[1] = ("(declare-cursor %s%s%s%s %s"):format(
       s.name,
-      s.sensitive and " sensitive" or s.insensitive and " insensitive" or "",
-      s.scroll == true and " scroll" or s.scroll == false and " no-scroll" or "",
-      (s.hold and " hold" or "") .. (s.with_return and " with-return" or ""),
+      dump_properties(s),
       s.for_update_of and " for-update-of(" .. table.concat(s.for_update_of, " ") .. ")"
         or s.for_update and " for-update"
         or "",
       s.read_only and " read-only" or "",
-      M.dump_inline(s.select)
+      s.statement and "for " .. dump_name(s.statement) or M.dump_inline(s.select)
     )
   elseif k == "fetch" then
     local n = s.count == math.huge and "all" or tostring(s.count)
-    lines[1] = ("(%s %s %s %s"):format(s.move and "move" or "fetch", s.dir, n, s.name)
+    lines[1] = ("(%s %s %s %s"):format(s.move and "move" or "fetch", s.dir, n, dump_cursor(s))
     for _, x in ipairs(s.into or {}) do
       add("(into %s)", q(x.qualifier, x.target))
     end
+  elseif k == "allocate_cursor" and s.statement then
+    lines[1] = ("(allocate %s%s for %s"):format(
+      dump_cursor(s),
+      dump_properties(s),
+      dump_name(s.statement)
+    )
   elseif k == "allocate_cursor" then
     lines[1] = ("(allocate %s %s%s"):format(
       s.name,
@@ -8535,6 +8385,9 @@ function M.dump(s)
       add("%s", M.dump_inline(s.statement))
     else
       lines[1] = lines[1] .. " " .. dump_expr(s.text)
+      if s.attributes then
+        add("(attributes %s)", dump_expr(s.attributes))
+      end
     end
   elseif k == "execute_immediate" then
     lines[1] = "(execute-immediate " .. dump_expr(s.text)
@@ -8546,9 +8399,12 @@ function M.dump(s)
   elseif k == "deallocate" then
     lines[1] = "(deallocate " .. (s.all and "all" or dump_name(s.name))
   elseif k == "open_cursor" then
-    lines[1] = "(open " .. s.name
+    lines[1] = "(open " .. dump_cursor(s)
+    if s.using then
+      add("(using %s)", dump_list(s.using))
+    end
   elseif k == "close_cursor" then
-    lines[1] = ("(close %s"):format(s.name or "all")
+    lines[1] = "(close " .. (s.all and "all" or dump_cursor(s))
   end
   if s.ctes then
     -- (with [recursive] (name (columns) [materialized] select)...) after the first line

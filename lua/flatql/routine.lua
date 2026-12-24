@@ -366,6 +366,8 @@ local function check_body(s)
         if not st.as_select and reads_params(st, {}) then
           E.raise("ERROR", "%s in a procedure's body cannot use its parameters", what)
         end
+      elseif st.statement or st.ext or st.using or st.where and st.where.ext then
+        E.raise("ERROR", "%s of dynamic SQL is not allowed in a procedure's body", what)
       elseif not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", what)
       elseif st.kind == "get_diagnostics" then
@@ -1164,7 +1166,9 @@ end
 
 -- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
 local function fetch_into(session, st, name, params, vals)
-  local res = cursor.fetch(session, st)
+  local res = cursor.fetch(session, st, function()
+    return NULL
+  end)
   local n = #res.names
   if n ~= #st.into then
     E.raise("ERROR", "FETCH ... INTO has %d targets for %d columns", #st.into, n)

@@ -5135,16 +5135,19 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "declare_cursor" then
     return cursor.declare(session, s, param)
   elseif k == "allocate_cursor" then
+    if s.statement then
+      return cursor.allocate_dynamic(session, s, param)
+    end
     return require("flatql.routine").allocate(session, s)
   elseif k == "open_cursor" then
-    return cursor.open(session, s)
+    return cursor.open(session, s, param)
   elseif k == "fetch" then
     if s.into then
       E.raise("ERROR", "FETCH ... INTO can only be used in a procedure's body")
     end
-    return cursor.fetch(session, s)
+    return cursor.fetch(session, s, param)
   elseif k == "close_cursor" then
-    return cursor.close(session, s)
+    return cursor.close(session, s, param)
   elseif k == "truncate" then
     return truncate_statement(session, s)
   elseif k == "create_sequence" or k == "alter_sequence" or k == "drop_sequence" then
@@ -5188,7 +5191,7 @@ function dispatch(session, s, param, cache, autocommit)
     if sys then
       return require("flatql.syswrite").run(session, s, sys, go, SYS_EXEC)
     elseif s.where and s.where.kind == "current_of" then
-      return cursor.write(session, s, go)
+      return cursor.write(session, s, param, go)
     end
     return go()
   elseif k == "create_table" then

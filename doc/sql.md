@@ -3035,7 +3035,8 @@ COMMIT;
   transaction. Outside a transaction only a `WITH HOLD` cursor is
   declared (`DECLARE CURSOR can only be used in transaction blocks`).
 - **OPEN** (the standard's, whose `DECLARE` opens nothing; PostgreSQL has it in PL/pgSQL only)
-  computes the rows again, as they are then, with the parameters `DECLARE` had. It may follow
+  computes the rows again, as they are then, with the parameters `DECLARE` had (a [dynamic
+  cursor](#dynamic-cursors) has its values from `OPEN c USING ...`). It may follow
   the `DECLARE` or a `CLOSE`; after a `FETCH` or an `OPEN` it is an error, `cursor "c" is
   already open`. A closed cursor keeps its declaration in the session, for `OPEN` or until
   another `DECLARE` of its name; to `FETCH` and `CLOSE` it `does not exist`.
@@ -3124,7 +3125,7 @@ COMMIT;
 ### Dynamic SQL
 
 A statement that is made when it is needed, or run many times with other values, is a text
-(the standard's B030 to B033):
+(the standard's B030 to B034):
 
 ```sql
 CREATE TABLE prices (item text, price decimal(6, 2));
@@ -3154,6 +3155,7 @@ EXECUTE IMMEDIATE 'DROP TABLE prices';
   an error. Where nothing tells the type, as in `SELECT ?`, it is a text, as PostgreSQL's (the
   standard refuses it). `$1`, `$2` are the first and the second value, wherever they stand and
   however often; one that would need two types is an error (`42P08`).
+- **Dynamic cursors**, those of a prepared query: [below](#dynamic-cursors).
 - **Names** are identifiers, or values (`PREPARE 'p' FROM ...`, `EXECUTE GLOBAL ?`): the
   standard's extended names, which are apart from the identifiers, and those of `GLOBAL` from
   those of `LOCAL`, the default. The value is itself an identifier's text (`30000` if not).
@@ -3166,6 +3168,44 @@ EXECUTE IMMEDIATE 'DROP TABLE prices';
 They do not stand in a routine's or a trigger's body yet. The Lua API has
 [prepared statements](lua-api.md#prepared-statements) of its own; its parameters may give the
 names, texts and values of these.
+
+#### Dynamic cursors
+
+A [cursor](#cursors) of a prepared query has its values at `OPEN` (the standard's B031, B032 and
+B034):
+
+```sql
+CREATE TABLE tasks (id integer PRIMARY KEY, title text, done boolean DEFAULT false);
+INSERT INTO tasks (id, title) VALUES (1, 'plan'), (2, 'write'), (3, 'test');
+PREPARE q ATTRIBUTES 'SCROLL' FROM 'SELECT id, title FROM tasks WHERE id >= ? ORDER BY id';
+DECLARE c CURSOR FOR q;
+BEGIN;
+OPEN c USING 2;
+FETCH LAST FROM c;                           -- 3, test
+FETCH PRIOR FROM c;                          -- 2, write
+EXECUTE IMMEDIATE 'UPDATE SET done = true WHERE CURRENT OF c';
+CLOSE c;
+OPEN c USING 1;
+FETCH NEXT FROM c;                           -- 1, plan
+COMMIT;
+```
+
+- `DECLARE c CURSOR FOR q` opens nothing, unlike one `FOR` a query, and stands outside a
+  transaction too. `q` may be prepared later: `OPEN` looks for it (`26000`; `07005` when it is
+  no query), and takes it as it is then.
+- `ALLOCATE 'c' CURSOR FOR 'q'` does so for a name that is a value, `[GLOBAL | LOCAL]` before
+  each. `q` is there already, and `'c'` not (`34000`). `OPEN`, `FETCH`, `MOVE`, `CLOSE` and
+  `WHERE CURRENT OF` take such a name.
+- `ATTRIBUTES` is a text with any of `[NO] SCROLL`, `WITH` or `WITHOUT HOLD`, `WITH` or `WITHOUT
+  RETURN`, and `SENSITIVE`, `INSENSITIVE` or `ASENSITIVE`. They go before what `DECLARE` or
+  `ALLOCATE` says; an empty text says nothing.
+- The query's text may end with `FOR READ ONLY` or `FOR UPDATE [OF column, ...]`.
+- In a prepared text, a positioned `UPDATE SET ...` or `DELETE` may leave out its table, the
+  cursor's. After `CURRENT OF` stands an identifier, `[GLOBAL | LOCAL]` before it, which finds an
+  extended name too; when `c` and `'c'` are both there, it is `ambiguous` (`3C000`).
+- While a cursor of it is open, a statement is neither deallocated nor prepared again
+  (`24000`). With the statement go the cursors allocated for it, and the statements prepared for
+  the cursors.
 
 ### Flagging
 

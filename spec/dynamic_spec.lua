@@ -159,6 +159,13 @@ describe("dynamic SQL", function()
       { "PREPARE q FROM 'EXECUTE p'", "42601" },
       { "PREPARE q FROM 5", "42804" },
       { "PREPARE q FROM 'INSERT INTO t (i, v) VALUES ($1, $1)'", "42P08" },
+      { "PREPARE q ATTRIBUTES 'FAST' FROM 'SELECT 1'", "42601" },
+      { "PREPARE q ATTRIBUTES 5 FROM 'SELECT 1'", "42804" },
+      { "ALLOCATE 'c' CURSOR FOR 'p'", "26000" },
+      { "ALLOCATE '1 c' CURSOR FOR 'p'", "34000" },
+      { "FETCH FROM 'c'", "34000" },
+      { "OPEN c", "34000" },
+      { "PREPARE q FROM 'DELETE WHERE CURRENT OF c'", "34000" },
       { "EXECUTE IMMEDIATE 'SELECT 1'", "42601" },
       { "EXECUTE IMMEDIATE 'DELETE FROM t WHERE i = ?'", "42601" },
     }) do
@@ -181,6 +188,38 @@ describe("dynamic SQL", function()
     end
     assert.same({ "1=x", "2=y", "4=NULL" }, got)
     assert.equal(1, db:changes())
+  end)
+
+  it("gives cursors their names and values from the Lua API's parameters", function()
+    local db = open()
+    assert(db:exec("INSERT INTO t (i, v) VALUES (1, 'a'), (2, 'b'), (3, 'c')"))
+    assert(db:exec("PREPARE 's' FROM 'SELECT i, v FROM t WHERE i > ? ORDER BY i'"))
+    assert(db:exec("ALLOCATE ? CURSOR FOR ?", { "c", "s" }))
+    assert.equal("07004", state(db, "BEGIN; OPEN 'c'"))
+    assert(db:exec("OPEN ? USING ?", { "c", "1" }))
+    assert.equal("b", db:rows("FETCH FROM ?", { "c" })().v)
+    assert(db:exec("UPDATE t SET v = ? WHERE CURRENT OF ?", { "B", "c" }))
+    assert.equal("24000", state(db, "DEALLOCATE ALL"))
+    assert.equal("24000", state(db, "OPEN 'c' USING 1"))
+    assert(db:exec("PREPARE u FROM 'UPDATE SET v = v || ? WHERE CURRENT OF c'"))
+    assert(db:exec("DECLARE c CURSOR FOR s"))
+    assert.equal("3C000", state(db, "PREPARE w FROM 'DELETE WHERE CURRENT OF c'"))
+    assert(db:exec("EXECUTE u USING '!'; CLOSE ?; COMMIT", { "c" }))
+    assert.equal("B!", db:rows("SELECT v FROM t WHERE i = 2")().v)
+    assert(db:exec("DEALLOCATE ALL"))
+    assert.equal("34000", state(db, "BEGIN; OPEN 'c' USING 1"))
+    assert.equal("26000", state(db, "EXECUTE u USING 'x'"))
+  end)
+
+  it("opens a dynamic cursor on the tables as they are", function()
+    local db = open()
+    assert(db:exec("ATTACH ':memory:' AS o; CREATE TABLE o.z (k integer); CREATE TABLE z (k text)"))
+    assert(db:exec("INSERT INTO o.z VALUES (7); INSERT INTO z VALUES ('main')"))
+    assert(db:exec("PREPARE p FROM 'SELECT * FROM z'; DECLARE c CURSOR WITH HOLD FOR p; OPEN c"))
+    assert.equal("main", db:rows("FETCH c")().k)
+    assert(db:exec("CLOSE c; USE o; ALTER TABLE o.z ADD COLUMN w integer DEFAULT 8; OPEN c"))
+    local r = assert(db:rows("FETCH c")())
+    assert.same({ 7, 8 }, { r.k, r.w })
   end)
 
   it("runs a prepared statement while its rows are read", function()

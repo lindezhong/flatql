@@ -45,20 +45,59 @@ local function values(list, param, run)
   return out
 end
 
--- The key of a name (parser.lua: { name } or { value, scope? }) and what messages call it.
-local function key_of(x, param, run)
-  if x.name then
-    return "=" .. x.name:lower(), x.name
-  end
-  local v = values({ x.value }, param, run)[1]
+---The identifier an extended name's value is (5.4 GR: its blanks trimmed), folded; nil when it
+---is none.
+---@param v flatql.Value
+---@return string?
+function M.identifier(v)
   local text = type(v) == "string" and v:match("^ *(.-) *$") or ""
   local quoted = text:match('^"(.+)"$')
   if quoted and not quoted:gsub('""', ""):find('"', 1, true) then
-    text = quoted:gsub('""', '"')
-  elseif not text:find("^[%a_\128-\255][%w_$\128-\255]*$") then
-    E.raise("ERROR", 'invalid SQL statement identifier "%s"', text)
+    return (quoted:gsub('""', '"'):lower())
   end
-  return (x.scope or "local") .. " " .. text:lower(), text
+  return text:find("^[%a_\128-\255][%w_$\128-\255]*$") and text:lower() or nil
+end
+
+-- The key of a name (parsedynamic.lua: { name } or { value, scope? }) whose value is v.
+local function key_with(x, v)
+  if x.name then
+    return "=" .. x.name:lower()
+  end
+  local name = M.identifier(v)
+  if not name then
+    E.raise("ERROR", 'invalid SQL statement identifier "%s"', tostring(v))
+  end
+  return (x.scope or "local") .. "=" .. name
+end
+
+local function key_of(x, param, run)
+  return key_with(x, x.value and values({ x.value }, param, run)[1])
+end
+
+-- What messages call the statement of a key.
+local function shown(key)
+  return key:match("^%a*=(.*)$")
+end
+
+---The value of an expression without columns, in a statement that runs.
+---@param session table
+---@param e table
+---@param param fun(e: table): flatql.Value
+---@return flatql.Value
+function M.eval(session, e, param)
+  if e.kind == "literal" then
+    return e.value
+  end
+  return planner.compile(e, planner.context(session, nil, param)).f(nil)
+end
+
+---The key of a statement's name, in a statement that runs (cursor.lua).
+---@param session table
+---@param x table
+---@param param fun(e: table): flatql.Value
+---@return string
+function M.key(session, x, param)
+  return key_with(x, x.value and M.eval(session, x.value, param))
 end
 
 local function prepared(session)
@@ -66,13 +105,40 @@ local function prepared(session)
   return session.prepared
 end
 
-local function find(session, x, param, run)
-  local key, name = key_of(x, param, run)
+local function find(session, key)
   local p = prepared(session)[key]
   if not p then
-    E.raise("ERROR", 'prepared statement "%s" does not exist', name)
+    E.raise("ERROR", 'prepared statement "%s" does not exist', shown(key))
   end
-  return p, key, name
+  return p
+end
+
+---The prepared query of a dynamic cursor, by its key.
+---@param session table
+---@param key string
+---@return table prepare's
+function M.query(session, key)
+  local p = find(session, key)
+  if p.stmt.kind ~= "select" then
+    E.raise("ERROR", 'prepared statement "%s" is not a cursor specification', shown(key))
+  end
+  return p
+end
+
+-- A prepared statement goes, and those written for the cursors of it.
+local function forget(session, key)
+  local list = prepared(session)
+  if not list[key] then
+    return
+  end
+  require("flatql.cursor").unused(session, key)
+  local names = require("flatql.cursor").forget(session, key)
+  list[key] = nil
+  for k, p in pairs(list) do
+    if p.stmt.where and names[p.stmt.where.name] and p.stmt.where.kind == "current_of" then
+      list[k] = nil
+    end
+  end
 end
 
 -- Preparing -----------------------------------------------------------------------------
@@ -92,7 +158,7 @@ local NOT_PREPARABLE = {
 }
 
 -- The one statement of a text (20.6 GR 6).
-local function parse(text)
+local function parse(session, text)
   if type(text) ~= "string" then
     E.raise("ERROR", "the text of a statement must be a character string")
   end
@@ -104,7 +170,48 @@ local function parse(text)
   elseif NOT_PREPARABLE[list[1].kind] then
     E.raise("SYNTAX", "%s cannot be prepared", NOT_PREPARABLE[list[1].kind])
   end
-  return list[1]
+  local st = list[1]
+  if st.where and st.where.kind == "current_of" then
+    require("flatql.cursor").positioned(session, st)
+  end
+  return st
+end
+
+-- The <cursor attributes> of a text (20.7): each once.
+local ATTRIBUTES = {
+  { "^NO%s+SCROLL%f[%W]%s*", "scroll", false },
+  { "^SCROLL%f[%W]%s*", "scroll", true },
+  { "^WITH%s+HOLD%f[%W]%s*", "hold", true },
+  { "^WITHOUT%s+HOLD%f[%W]%s*", "hold", false },
+  { "^WITH%s+RETURN%f[%W]%s*", "with_return", true },
+  { "^WITHOUT%s+RETURN%f[%W]%s*", "with_return", false },
+  { "^SENSITIVE%f[%W]%s*", "sensitivity", "sensitive" },
+  { "^INSENSITIVE%f[%W]%s*", "sensitivity", "insensitive" },
+  { "^ASENSITIVE%f[%W]%s*", "sensitivity", "asensitive" },
+}
+
+local function attributes(text)
+  if type(text) ~= "string" then
+    E.raise("ERROR", "the text of ATTRIBUTES must be a character string")
+  end
+  local rest, out = text:upper():gsub("^%s+", ""), {}
+  while rest ~= "" do
+    local found
+    for _, a in ipairs(ATTRIBUTES) do
+      local _, stop = rest:find(a[1])
+      if stop and out[a[2]] == nil then
+        out[a[2]], rest, found = a[3], rest:sub(stop + 1), true
+        break
+      end
+    end
+    if not found then
+      E.raise("SYNTAX", 'near "%s": a cursor attribute, each once, is expected', rest)
+    end
+  end
+  if out.sensitivity then
+    out[out.sensitivity] = true
+  end
+  return out
 end
 
 local WRITES = { insert = true, update = true, delete = true, merge = true }
@@ -121,8 +228,8 @@ local function plan(session, st)
 end
 
 -- What PREPARE keeps: { stmt, n = its parameters, types, box = the values of a run, cache }.
--- given: the types PostgreSQL's PREPARE writes.
-local function prepare(session, st, given)
+-- given: the types PostgreSQL's PREPARE writes; attributes: a cursor's of it.
+local function prepare(session, st, given, attrs)
   local typing = {}
   for k, name in ipairs(given or {}) do
     local key = overload.designator(session, name)
@@ -160,6 +267,7 @@ local function prepare(session, st, given)
     types = types,
     box = box,
     cache = {},
+    attributes = attrs or {},
     param = function(e)
       return box.vals[e.index] or NULL
     end,
@@ -180,26 +288,37 @@ local function converted(session, v, t)
   return planner.compile(e, planner.context(session, nil, null_param)).f(nil)
 end
 
-local function bind(session, p, name, list, s, param, run)
-  if s.args then
-    if #list ~= p.n then
-      E.raise("ERROR", 'wrong number of parameters for prepared statement "%s"', name)
-    end
-  elseif p.n > 0 and #list == 0 then
+local function count(p, n)
+  if p.n > 0 and n == 0 then
     E.raise("ERROR", "using clause required for dynamic parameters")
-  elseif #list ~= p.n then
+  elseif n ~= p.n then
     E.raise(
       "ERROR",
       "using clause does not match dynamic parameter specifications: %d values for %d",
-      #list,
+      n,
       p.n
     )
   end
-  local vals = values(list, param, run)
+end
+
+local function convert(session, p, vals)
   for k, v in ipairs(vals) do
     vals[k] = converted(session, v, p.types[k])
   end
   return vals
+end
+
+---The parameters of a prepared query for one OPEN of its cursor.
+---@param session table
+---@param p table M.query's
+---@param vals flatql.Value[] USING's
+---@return fun(e: table): flatql.Value param
+function M.bound(session, p, vals)
+  count(p, #vals)
+  convert(session, p, vals)
+  return function(e)
+    return vals[e.index] or NULL
+  end
 end
 
 ---EXECUTE and EXECUTE IMMEDIATE: the statement they name, run by run(statement, param, cache).
@@ -210,7 +329,7 @@ end
 ---@return table result
 function M.execute(session, s, param, run)
   if s.kind == "execute_immediate" then
-    local st = parse(values({ s.text }, param, run)[1])
+    local st = parse(session, values({ s.text }, param, run)[1])
     if st.kind == "select" then
       E.raise("SYNTAX", "EXECUTE IMMEDIATE does not run a query: PREPARE it")
     elseif st.nparams > 0 then
@@ -218,8 +337,14 @@ function M.execute(session, s, param, run)
     end
     return run(st, null_param)
   end
-  local p, _, name = find(session, s.name, param, run)
-  local vals = bind(session, p, name, s.args or s.using or {}, s, param, run)
+  local key = key_of(s.name, param, run)
+  local p, list = find(session, key), s.args or s.using or {}
+  if not s.args then
+    count(p, #list)
+  elseif #list ~= p.n then
+    E.raise("ERROR", 'wrong number of parameters for prepared statement "%s"', shown(key))
+  end
+  local vals = convert(session, p, values(list, param, run))
   local saved = p.box.vals
   p.box.vals = vals
   local ok, res = pcall(run, p.stmt, p.param, p.cache)
@@ -239,20 +364,32 @@ end
 function M.run(session, s, param, run)
   local list = prepared(session)
   if s.kind == "prepare" then
-    local key, name = key_of(s.name, param, run)
+    local key = key_of(s.name, param, run)
+    local p
     if s.statement then
       if list[key] then
-        E.raise("ERROR", 'prepared statement "%s" already exists', name)
+        E.raise("ERROR", 'prepared statement "%s" already exists', shown(key))
       end
-      list[key] = prepare(session, s.statement, s.types)
+      p = prepare(session, s.statement, s.types)
     else
-      list[key] = prepare(session, parse(values({ s.text }, param, run)[1]))
+      local attrs = s.attributes and attributes(values({ s.attributes }, param, run)[1])
+      p = prepare(session, parse(session, values({ s.text }, param, run)[1]), nil, attrs)
     end
+    forget(session, key)
+    list[key] = p
   elseif s.all then
-    session.prepared = nil
+    require("flatql.cursor").unused(session)
+    local keys = {}
+    for key in pairs(list) do
+      keys[#keys + 1] = key
+    end
+    for _, key in ipairs(keys) do
+      forget(session, key)
+    end
   else
-    local _, key = find(session, s.name, param, run)
-    list[key] = nil
+    local key = key_of(s.name, param, run)
+    find(session, key)
+    forget(session, key)
   end
   return { changes = 0 }
 end

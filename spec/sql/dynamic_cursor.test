@@ -1,0 +1,676 @@
+# Dynamic cursors (the standard's B031, B032, B034; 9075-2 20.14 to 20.25): DECLARE c CURSOR FOR a
+# prepared statement's name and ALLOCATE 'c' CURSOR FOR its extended name open nothing; OPEN c
+# USING values computes the rows. PostgreSQL has them in its C preprocessor only, SQLite not:
+# every record is flatql's, by the standard's rules.
+onlyif flatql
+statement ok
+create table dc (i integer primary key, v text)
+
+onlyif flatql
+statement ok
+insert into dc values (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')
+
+# Declared before its statement is prepared, outside a transaction too; the statement is looked for
+# when the cursor is opened (20.17 GR 1)
+onlyif flatql
+statement ok
+declare c scroll cursor for p
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement error
+open c using 1
+----
+prepared statement "p" does not exist
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+prepare p from 'delete from dc where i = ?'
+
+onlyif flatql
+statement error
+open c using 1
+----
+prepared statement "p" is not a cursor specification
+
+onlyif flatql
+statement ok
+prepare p from 'select i, v from dc where i >= ? order by i'
+
+onlyif flatql
+statement error
+open c
+----
+using clause required for dynamic parameters
+
+onlyif flatql
+statement error
+open c using 1, 2
+----
+using clause does not match dynamic parameter specifications: 2 values for 1
+
+onlyif flatql
+statement error
+open c using 'x'
+----
+invalid input syntax for type integer: "x"
+
+onlyif flatql
+statement ok
+open c using '3'
+
+onlyif flatql
+query
+fetch all from c
+----
+3,'c'
+4,'d'
+
+onlyif flatql
+query
+fetch first from c
+----
+3,'c'
+
+onlyif flatql
+query
+fetch prior from c
+----
+
+onlyif flatql
+query
+fetch relative 2 from c
+----
+4,'d'
+
+# While it is open: no second OPEN, and its statement stays (20.8 GR 2)
+onlyif flatql
+statement error
+open c using 1
+----
+cursor "c" is already open
+
+onlyif flatql
+statement error
+prepare p from 'select 1'
+----
+cursor "c" is open: its prepared statement stays
+
+onlyif flatql
+statement error
+deallocate prepare p
+----
+cursor "c" is open: its prepared statement stays
+
+onlyif flatql
+statement error
+deallocate all
+----
+cursor "c" is open: its prepared statement stays
+
+# EXECUTE of its statement does not disturb it
+onlyif flatql
+query
+execute p using 4
+----
+4,'d'
+
+onlyif flatql
+query
+fetch next from c
+----
+
+onlyif flatql
+statement ok
+close c
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+open c using 4
+
+onlyif flatql
+query
+fetch all from c
+----
+4,'d'
+
+onlyif flatql
+statement ok
+close c
+
+# The statement prepared again is the cursor's
+onlyif flatql
+statement ok
+prepare p from 'select v from dc where i = 1'
+
+onlyif flatql
+statement error
+open c using 1
+----
+using clause does not match dynamic parameter specifications: 1 values for 0
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+query
+fetch next from c
+----
+'a'
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement error
+open c
+----
+OPEN can only be used in transaction blocks
+
+# A cursor of a query has no USING; a name in use by an open one
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare s cursor for select 1
+
+onlyif flatql
+statement error
+open s using 1
+----
+using clause does not match dynamic parameter specifications: none is there
+
+onlyif flatql
+statement error
+declare s cursor for p
+----
+cursor "s" already exists
+
+onlyif flatql
+statement ok
+close s
+
+onlyif flatql
+statement ok
+declare s cursor for p
+
+onlyif flatql
+statement ok
+open s
+
+onlyif flatql
+query
+fetch s
+----
+'a'
+
+onlyif flatql
+statement ok
+close all
+
+# Extended names: apart from the identifiers, GLOBAL from LOCAL
+onlyif flatql
+statement error
+allocate 'c' cursor for 'p'
+----
+prepared statement "p" does not exist
+
+onlyif flatql
+statement ok
+prepare 'p' from 'select i, v from dc where i > ? for update of v'
+
+onlyif flatql
+statement ok
+allocate 'c' cursor for 'p'
+
+onlyif flatql
+statement error
+allocate 'c' cursor for 'p'
+----
+invalid cursor name "c": there is a cursor of this name
+
+onlyif flatql
+statement error
+allocate '1c' cursor for 'p'
+----
+invalid cursor name "1c"
+
+onlyif flatql
+statement ok
+allocate global 'c' insensitive scroll cursor with hold for 'p'
+
+onlyif flatql
+statement ok
+prepare global 'g' from 'select 5'
+
+onlyif flatql
+statement error
+allocate global 'c' cursor for global 'g'
+----
+invalid cursor name "c": there is a cursor of this name
+
+onlyif flatql
+statement error
+fetch next from 'c'
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement ok
+open 'c' using 1
+
+onlyif flatql
+statement error
+open global 'c'
+----
+DECLARE INSENSITIVE CURSOR ... FOR UPDATE is not valid
+
+onlyif flatql
+query
+fetch next from 'c'
+----
+2,'b'
+
+onlyif flatql
+statement error
+fetch next from global 'c'
+----
+cursor "c" does not exist
+
+onlyif flatql
+statement error
+fetch next from c
+----
+cursor "c" does not exist
+
+# Positioned writes, the cursor's name a value
+onlyif flatql
+statement ok
+update dc set v = 'B' where current of 'c'
+
+onlyif flatql
+statement error
+update dc set i = 9 where current of 'c'
+----
+cursor "c" is not FOR UPDATE OF column "i"
+
+onlyif flatql
+statement error
+update dc set v = 'B' where current of global 'c'
+----
+cursor "c" does not exist
+
+onlyif flatql
+query
+select v from dc where i = 2
+----
+'B'
+
+# Of a prepared text the name is an identifier: one that c and 'c' have is ambiguous (20.24)
+onlyif flatql
+statement error
+prepare u from 'update set v = ? where current of c'
+----
+ambiguous cursor name "c"
+
+onlyif flatql
+statement ok
+allocate 'k' cursor for 'p'
+
+onlyif flatql
+statement ok
+open 'k' using 2
+
+onlyif flatql
+query
+fetch next from 'k'
+----
+3,'c'
+
+onlyif flatql
+statement ok
+prepare u from 'update set v = ? where current of k'
+
+onlyif flatql
+statement ok
+execute u using 'C'
+
+onlyif flatql
+query
+fetch next from 'k'
+----
+4,'d'
+
+onlyif flatql
+statement ok
+execute u using 'D'
+
+onlyif flatql
+statement ok
+prepare d from 'delete from dc where current of local k'
+
+onlyif flatql
+statement ok
+execute d
+
+onlyif flatql
+statement ok
+prepare d from 'delete where current of k returning i'
+
+onlyif flatql
+query
+fetch next from 'k'
+----
+
+onlyif flatql
+statement error
+execute d
+----
+cursor "k" is not positioned on a row
+
+onlyif flatql
+query
+select * from dc order by i
+----
+1,'a'
+2,'B'
+3,'C'
+
+onlyif flatql
+statement error
+execute immediate 'update set v = 1 where current of nosuch'
+----
+cursor "nosuch" does not exist
+
+onlyif flatql
+statement error
+execute immediate 'update set v = 1 where i = 1'
+----
+incomplete input
+
+onlyif flatql
+statement error
+execute immediate 'delete where current of global c'
+----
+cursor "c" does not exist
+
+# With its statement go the cursors allocated for it, and what was prepared for them (20.8 GR 3)
+onlyif flatql
+statement ok
+close 'k'
+
+onlyif flatql
+statement ok
+close 'c'
+
+onlyif flatql
+statement ok
+deallocate prepare 'p'
+
+onlyif flatql
+statement error
+open 'k' using 1
+----
+cursor "k" does not exist
+
+onlyif flatql
+statement error
+execute u using 'x'
+----
+prepared statement "u" does not exist
+
+onlyif flatql
+statement ok
+open c
+
+onlyif flatql
+statement ok
+rollback
+
+# ATTRIBUTES go before the cursor's own properties (4.33)
+onlyif flatql
+statement ok
+prepare p attributes 'scroll with hold' from 'select i from dc order by i'
+
+onlyif flatql
+statement ok
+declare h no scroll cursor without hold for p
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+query
+fetch last from h
+----
+4
+
+onlyif flatql
+query
+fetch prior from h
+----
+3
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+commit
+
+onlyif flatql
+query
+fetch prior from h
+----
+2
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+prepare p attributes 'NO SCROLL' from 'select i from dc order by i'
+
+onlyif flatql
+statement ok
+declare h scroll cursor with hold for p
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+query
+fetch next from h
+----
+1
+
+onlyif flatql
+statement error
+fetch prior from h
+----
+cursor can only scan forward
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+prepare p attributes '' from 'select i from dc order by i'
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+query
+fetch last from h
+----
+4
+
+onlyif flatql
+query
+fetch prior from h
+----
+3
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+prepare p attributes ' sensitive  without return ' from 'select i from dc order by i'
+
+onlyif flatql
+statement ok
+open h
+
+onlyif flatql
+statement ok
+insert into dc values (0, 'z')
+
+onlyif flatql
+query
+fetch next from h
+----
+1
+
+onlyif flatql
+statement ok
+close h
+
+onlyif flatql
+statement ok
+prepare p attributes 'insensitive' from 'select i from dc for update'
+
+onlyif flatql
+statement error
+open h
+----
+DECLARE INSENSITIVE CURSOR ... FOR UPDATE is not valid
+
+onlyif flatql
+statement error
+prepare p attributes 'scroll no scroll' from 'select 1'
+----
+near "NO SCROLL": a cursor attribute, each once, is expected
+
+onlyif flatql
+statement error
+prepare p attributes 'with' from 'select 1'
+----
+near "WITH": a cursor attribute, each once, is expected
+
+onlyif flatql
+statement error
+prepare p attributes 'quick' from 'select 1'
+----
+near "QUICK": a cursor attribute, each once, is expected
+
+onlyif flatql
+statement error
+prepare p attributes null from 'select 1'
+----
+the text of ATTRIBUTES must be a character string
+
+# A cursor specification may be executed too; FOR UPDATE and READ ONLY are nothing then
+onlyif flatql
+statement ok
+prepare p from 'select i from dc where i = 1 for read only'
+
+onlyif flatql
+query
+execute p
+----
+1
+
+onlyif flatql
+statement ok
+prepare p from 'select i from dc for update of nosuch'
+
+onlyif flatql
+statement error
+open h
+----
+DECLARE CURSOR WITH HOLD ... FOR UPDATE is not supported
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+declare r cursor for p
+
+onlyif flatql
+statement error
+open r
+----
+no such column: nosuch
+
+onlyif flatql
+statement ok
+prepare p from 'select i from dc where i = 1 for read only'
+
+onlyif flatql
+statement ok
+open r
+
+onlyif flatql
+query
+fetch next from r
+----
+1
+
+onlyif flatql
+statement error
+delete from dc where current of r
+----
+cursor "r" is declared FOR READ ONLY
+
+onlyif flatql
+statement ok
+rollback
+
+# Not in a procedure's body
+onlyif flatql
+statement error
+create procedure dcp () language sql begin atomic declare c cursor for p; end
+----
+DECLARE CURSOR of dynamic SQL is not allowed in a procedure's body
+
+onlyif flatql
+statement error
+create procedure dcp () language sql begin atomic open 'c'; end
+----
+OPEN CURSOR of dynamic SQL is not allowed in a procedure's body

@@ -11,10 +11,10 @@ local M = {
   { "B017", "Embedded PL/I", "host", "embedded SQL: flatql has no precompiler" },
   { "B021", "Direct SQL", "yes" },
   { "B030", "Enhanced dynamic SQL", "yes" },
-  { "B031", "Basic dynamic SQL", "partial", "no descriptor areas, no dynamic cursors" },
-  { "B032", "Extended dynamic SQL", "partial", "no descriptor areas, no dynamic cursors" },
+  { "B031", "Basic dynamic SQL", "partial", "no descriptor areas" },
+  { "B032", "Extended dynamic SQL", "partial", "no descriptor areas" },
   { "B033", "Untyped SQL-invoked function arguments", "yes" },
-  { "B034", "Dynamic specification of cursor attributes", "no", "no ATTRIBUTES of PREPARE" },
+  { "B034", "Dynamic specification of cursor attributes", "yes" },
   { "B035", "Non-extended descriptor names", "no", "no descriptor areas" },
   { "B036", "Describe input statement", "no", "no descriptor areas" },
   {

@@ -408,6 +408,23 @@
 (execute-immediate 'DROP TABLE t')
 -- DEALLOCATE PREPARE 'p'
 (deallocate 'p')
+-- PREPARE p ATTRIBUTES 'SCROLL' FROM 'SELECT 1'
+(prepare p 'SELECT 1'
+  (attributes 'SCROLL'))
+-- DECLARE c SCROLL CURSOR WITH HOLD FOR p
+(declare-cursor c scroll hold for p)
+-- ALLOCATE GLOBAL 'c' INSENSITIVE NO SCROLL CURSOR WITHOUT HOLD WITH RETURN FOR LOCAL 'p'
+(allocate global 'c' insensitive no-scroll with-return for local 'p')
+-- OPEN 'c' USING 1, 'x'
+(open 'c'
+  (using 1 'x'))
+-- FETCH PRIOR FROM GLOBAL ?
+(fetch backward 1 global (param ? 1))
+-- CLOSE 'c'
+(close 'c')
+-- DELETE FROM t WHERE CURRENT OF GLOBAL 'c'
+(delete t
+  (where (current-of global 'c')))
 -- DEALLOCATE ALL
 (deallocate all)
 -- CREATE PROCEDURE s () NEW SAVEPOINT LEVEL SQL SECURITY DEFINER BEGIN ATOMIC SAVEPOINT a; CREATE TABLE z (a int); ROLLBACK TO a; RELEASE a; END
