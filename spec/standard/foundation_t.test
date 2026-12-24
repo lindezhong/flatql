@@ -3917,25 +3917,77 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 create procedure p () language sql modifies sql data execute immediate 'insert into t values (1)'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 call p()
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
 1
+
+skipif postgresql
+statement ok
+create procedure q (k integer, out v integer, out n varchar(128), out f varchar(30), out c integer)
+  language sql modifies sql data
+  begin atomic
+    declare u cursor for s;
+    prepare s from 'select a + 1 as b from t where a = ?';
+    execute s into v using k;
+    get diagnostics f = dynamic_function, c = dynamic_function_code;
+    allocate descriptor 'd' with max 1;
+    describe s using sql descriptor 'd';
+    get descriptor 'd' value 1 n = name;
+    open u using k;
+    fetch u into v;
+    close u;
+    deallocate descriptor 'd';
+    deallocate prepare s;
+  end
+
+# by hand: 20.11 GR 5; 23.1 GR 4 e, Table 32
+skipif postgresql
+query
+call q(1, null, null, null, null)
+----
+2,'b','SELECT',21
+
+skipif postgresql
+statement ok
+create procedure r () language sql reads sql data
+  begin atomic
+    prepare s from 'select a from t';
+    execute s;
+  end
+
+# by hand: 20.12 GR 6, no <result using clause>
+skipif postgresql
+statement error
+call r()
+----
+07007
+
+skipif postgresql
+statement ok
+create procedure w (out v varchar(5)) language sql reads sql data
+  begin atomic
+    allocate descriptor 'd';
+    set descriptor 'd' value 1 type = 12, length = 9, data = 'x';
+    set descriptor 'd' count = 1;
+    get descriptor 'd' value 1 v = data;
+  end
+
+# by hand: 20.4 GR 4; 20.1 SR 7 b ii, the target is shorter
+skipif postgresql
+statement error
+call w(null)
+----
+22005
 
 feature T655
 statement ok

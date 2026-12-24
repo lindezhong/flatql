@@ -160,10 +160,14 @@ DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
   [WITH HOLD | WITHOUT HOLD] [WITH RETURN | WITHOUT RETURN]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
 OPEN name
-PREPARE name FROM text                          -- dynamic SQL; name: an identifier, or
-EXECUTE name [USING value, ...]                 -- [GLOBAL | LOCAL] and a value
+PREPARE name [ATTRIBUTES text] FROM text        -- dynamic SQL; name: an identifier, or
+EXECUTE name [INTO param, ... | INTO area]      -- [GLOBAL | LOCAL] and a value
+  [USING value, ... | USING area]               -- area: [SQL] DESCRIPTOR name
 EXECUTE IMMEDIATE text
 DEALLOCATE PREPARE name
+ALLOCATE area [WITH MAX n]   DEALLOCATE area
+DESCRIBE [INPUT | OUTPUT] name | CURSOR name STRUCTURE USING area [WITH NESTING]
+GET area [VALUE n] name = item, ...   SET area [VALUE n] item = value, ...
 PREPARE name [(type, ...)] AS statement         -- PostgreSQL's forms
 EXECUTE name (value, ...)
 DEALLOCATE [PREPARE] name | ALL
@@ -2993,14 +2997,16 @@ CALL close_all(3, NULL, NULL);   -- closed_now | state: 2 | 00000
   and `MORE`, `Y` when there were more than are kept (100, or the transaction's [`DIAGNOSTICS
   SIZE`](transactions-and-concurrency.md#transactions)), else `N`; `TRANSACTION_ACTIVE`,
   1, and `TRANSACTIONS_COMMITTED` and `TRANSACTIONS_ROLLED_BACK`, 0, a body having no
-  `COMMIT`; `DYNAMIC_FUNCTION` (`''`) and `DYNAMIC_FUNCTION_CODE` (0).
+  `COMMIT`; `DYNAMIC_FUNCTION` and `DYNAMIC_FUNCTION_CODE`, those of the statement a `PREPARE`,
+  an `EXECUTE` or an `EXECUTE IMMEDIATE` (56, 44, 43) was about, else `''` and 0.
 - **`ROW_COUNT`** is the rows written, as `changes()` has them; after a `MERGE` too, where the
   standard counts the rows joined. After a query or a `FETCH` it is the rows given, after a
   `CALL` 0.
 - **A condition's items** follow `CONDITION n`: `RETURNED_SQLSTATE`, `MESSAGE_TEXT` (its
   length in characters `MESSAGE_LENGTH`, in bytes `MESSAGE_OCTET_LENGTH`), `CONDITION_NUMBER`,
   `CLASS_ORIGIN`, `SUBCLASS_ORIGIN`. A statement that wrote or gave no row has `02000`, no
-  data; then come its warnings, `01000` ([Flagging](#flagging)'s), whose `ROUTINE_CATALOG`,
+  data; then come its warnings, `01000` ([Flagging](#flagging)'s) or `01005` (a
+  [descriptor area](#descriptor-areas) too small), whose `ROUTINE_CATALOG`,
   `ROUTINE_SCHEMA`, `ROUTINE_NAME` and `SPECIFIC_NAME` are the procedure that raised them;
   without either there is one, `00000`. An n (a number or a parameter) there is no condition
   for is an error, `invalid condition number` (SQLSTATE `35000`).
@@ -3167,9 +3173,34 @@ EXECUTE IMMEDIATE 'DROP TABLE prices';
   query or a write only, and a name in use is an error (`42P05`); `EXECUTE p (5)`;
   `DEALLOCATE p`, `DEALLOCATE ALL`.
 
-They do not stand in a routine's or a trigger's body yet. The Lua API has
-[prepared statements](lua-api.md#prepared-statements) of its own; its parameters may give the
-names, texts and values of these.
+The Lua API has [prepared statements](lua-api.md#prepared-statements) of its own; its parameters
+may give the names, texts and values of these.
+
+**In a procedure's body** (the standard's T652) stand all of these but PostgreSQL's forms; not in
+a function's or a trigger's:
+
+```sql
+CREATE TABLE stock (item varchar(20) PRIMARY KEY, amount integer);
+CREATE PROCEDURE count_rows (tab varchar(30), least integer, OUT n integer)
+  BEGIN ATOMIC
+    PREPARE p FROM 'SELECT count(*) FROM ' || tab || ' WHERE amount >= ?';
+    EXECUTE p INTO n USING least;
+  END;
+INSERT INTO stock VALUES ('tea', 3), ('milk', 0);
+CALL count_rows('stock', 1, NULL);              -- n: 1
+```
+
+- The text sees no parameter of the procedure: `USING` passes them. What it names is not known
+  before it runs, so that `DROP` and `ALTER TABLE ... RENAME` do not see it. A text put together
+  from others' input runs what is in it: pass values with `USING`.
+- **INTO** puts the row of a query, of a `RETURNING` or of a `CALL`'s `OUT` parameters into the
+  procedure's `OUT` and `INOUT` ones. Without a row they stay, and `GET DIAGNOSTICS` gives `02000`;
+  more than one is an error (`21000`), and so is a query without `INTO` (`07007`; outside a body it
+  gives its rows). `GET DESCRIPTOR` puts its items into them too; `DATA` needs one of the item's
+  type, as long or longer (`22005`).
+- The names of statements, cursors and descriptor areas are the `CALL`'s own: they end with it, and
+  hide those around it, which it sees otherwise. `GLOBAL` ones are the session's.
+- A text may have what the body may: no `COMMIT`, no `CREATE SCHEMA`.
 
 #### Dynamic cursors
 

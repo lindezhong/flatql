@@ -661,16 +661,3 @@ cursor "r" is declared FOR READ ONLY
 onlyif flatql
 statement ok
 rollback
-
-# Not in a procedure's body
-onlyif flatql
-statement error
-create procedure dcp () language sql begin atomic declare c cursor for p; end
-----
-DECLARE CURSOR of dynamic SQL is not allowed in a procedure's body
-
-onlyif flatql
-statement error
-create procedure dcp () language sql begin atomic open 'c'; end
-----
-OPEN CURSOR of dynamic SQL is not allowed in a procedure's body

@@ -273,6 +273,15 @@ local IN_PROCEDURE = {
   fetch = true,
   close_cursor = true,
   allocate_cursor = true,
+  prepare = true,
+  execute = true,
+  execute_immediate = true,
+  deallocate = true,
+  allocate_descriptor = true,
+  deallocate_descriptor = true,
+  get_descriptor = true,
+  set_descriptor = true,
+  describe = true,
   savepoint = true,
   release = true,
   rollback_to = true,
@@ -325,13 +334,13 @@ end
 local function gives_rows(st)
   local kind = st.kind
   return kind == "select"
-    or kind == "fetch" and not st.into and not st.move
+    or kind == "fetch" and not st.into and not st.into_descriptor and not st.move
     or kind ~= "call" and st.returning ~= nil
 end
 
 -- Whether a statement assigns to the procedure's parameters itself.
 local function assigns(st)
-  return st.kind == "get_diagnostics" or st.kind == "fetch" and st.into ~= nil
+  return st.kind == "get_diagnostics" or st.kind == "get_descriptor" or st.into ~= nil
 end
 
 -- Whether a statement of a body reads the routine's parameters by $n (a routine it creates
@@ -352,6 +361,22 @@ local function reads_params(node, seen)
   return false
 end
 
+local function null_param()
+  return NULL
+end
+
+-- What messages call a statement.
+local function assigning(st)
+  return st.kind:gsub("_", " "):upper()
+end
+
+-- The standard's forms of what PostgreSQL has for a session only.
+local FORMS = {
+  prepare = "use PREPARE name FROM text",
+  execute = "use EXECUTE name USING values",
+  deallocate = "use DEALLOCATE PREPARE name",
+}
+
 -- What a function's body may have: queries and RETURN, the last giving the result. A
 -- procedure's last statement gives its OUT and INOUT parameters' values (PostgreSQL's),
 -- unless it gives no row and some statement assigned to them.
@@ -366,15 +391,16 @@ local function check_body(s)
         if not st.as_select and reads_params(st, {}) then
           E.raise("ERROR", "%s in a procedure's body cannot use its parameters", what)
         end
-      elseif st.statement or st.ext or st.using or st.where and st.where.ext then
-        E.raise("ERROR", "%s of dynamic SQL is not allowed in a procedure's body", what)
+      elseif FORMS[st.kind] and (st.statement or st.args or st.all) then
+        local form = FORMS[st.kind]
+        E.raise("ERROR", "PostgreSQL's %s is not allowed in a procedure's body: %s", what, form)
       elseif not IN_PROCEDURE[st.kind] then
         E.raise("ERROR", "%s is not allowed in a procedure's body", what)
       elseif st.kind == "get_diagnostics" then
         diagnostics.check(st, s.name, s.params)
       end
-      for _, x in ipairs(st.into or {}) do
-        diagnostics.target(s.name, s.params, x, "FETCH")
+      for _, x in ipairs(st.into or st.kind == "get_descriptor" and st.items or {}) do
+        diagnostics.target(s.name, s.params, x, assigning(st))
       end
     end
     local last = body[#body]
@@ -1166,20 +1192,25 @@ local function put_element(session, p, array, at, v)
   return out
 end
 
--- FETCH ... INTO in a body: the row's values into the parameters; without a row they stay.
-local function fetch_into(session, st, name, params, vals)
-  local res = cursor.fetch(session, st, function()
-    return NULL
-  end)
-  local n = #res.names
-  if n ~= #st.into then
-    E.raise("ERROR", "FETCH ... INTO has %d targets for %d columns", #st.into, n)
-  elseif #res.rows > 1 then
-    E.raise("ERROR", "FETCH ... INTO takes one row")
+-- FETCH ... INTO, EXECUTE ... INTO and GET DESCRIPTOR in a body: the values of the row they give
+-- (res) into the parameters; without a row these stay.
+local function put_into(session, st, name, params, vals, res)
+  local what, list = assigning(st), st.into or st.items
+  local n = #(res.names or {})
+  if n ~= #list and st.kind == "fetch" then
+    E.raise("ERROR", "FETCH ... INTO has %d targets for %d columns", #list, n)
+  elseif n ~= #list then
+    local message = "using clause does not match target specifications: %d targets for %d columns"
+    E.raise("ERROR", message, #list, n)
+  elseif res.rows and #res.rows > 1 then
+    E.raise(
+      "ERROR",
+      what == "FETCH" and "FETCH ... INTO takes one row" or "EXECUTE ... INTO takes one row"
+    )
   end
-  local row, got = res.rows[1], {}
-  for i, x in ipairs(row and st.into or {}) do
-    local k = diagnostics.target(name, params, x, "FETCH")
+  local row, got = res.rows and res.rows[1], {}
+  for i, x in ipairs(row and list or {}) do
+    local k = diagnostics.target(name, params, x, what)
     local p = params[k]
     local to = x.index and { name = p.name, type = T.collection_type(p.type) or p.type } or p
     local conv = distinct.pass(session, to, p.home, (res.last or {})[i])
@@ -1198,6 +1229,50 @@ local function fetch_into(session, st, name, params, vals)
     vals[k] = v
   end
   return res
+end
+
+-- EXECUTE and EXECUTE IMMEDIATE in a body: the text's statement run as one of the body's, but
+-- that sees no parameter of the procedure. Gives its result, and the statement.
+local function run_text(session, st, exec, put)
+  local res, prepared
+  require("flatql.dynamic").execute(session, st, null_param, function(x, param, plans, into)
+    prepared = x
+    if not IN_PROCEDURE[x.kind] and not SCHEMA_STATEMENTS[x.kind] then
+      E.raise("ERROR", "%s is not allowed in a procedure's body", assigning(x))
+    elseif not st.into and not into and (x.kind == "select" or x.returning or x.outputs) then
+      E.raise("ERROR", "using clause required for result fields")
+    end
+    local scope = session.routine_body
+    session.routine_body = nil
+    if SCHEMA_STATEMENTS[x.kind] then
+      res = run_schema(session, x, function(y)
+        return exec(y, param)
+      end)
+    else
+      res = exec(x, param, plans)
+    end
+    session.routine_body = scope
+    if st.into then
+      put(res)
+    elseif into then
+      into(res)
+    end
+    return res
+  end)
+  return res, prepared
+end
+
+-- GET DESCRIPTOR in a body: a parameter for DATA has the item's type (20.4 GR 4).
+local function get_descriptor(session, st, name, params)
+  local descriptor = require("flatql.descriptor")
+  local names, row, item = descriptor.get(session, st, null_param)
+  for _, x in ipairs(row and st.items or {}) do
+    local p = params[diagnostics.target(name, params, x, "GET DESCRIPTOR")]
+    if item and x.item == "DATA" and not descriptor.matches(session, item, p.type, p.home) then
+      E.raise("ERROR", "error in assignment: %s has not the type of the descriptor's item", p.name)
+    end
+  end
+  return { names = names, rows = { row } }
 end
 
 -- What the result sets of a procedure are kept by.
@@ -1236,7 +1311,7 @@ end
 ---@param session table
 ---@param s table
 ---@param param function the CALL's parameters
----@param exec fun(st: table): table
+---@param exec fun(st: table, param: function?, cache: table?): table
 ---@return table result
 function M.run(session, s, param, exec)
   local planner = require("flatql.planner")
@@ -1302,16 +1377,28 @@ function M.run(session, s, param, exec)
       last = nil
     else
       diagnostics.begin(session)
-      local res
-      if x.into then
-        res = fetch_into(session, x, entry.name, params, vals)
+      local res, prepared
+      local function put(out)
+        return put_into(session, x, entry.name, params, vals, out)
+      end
+      if x.kind == "fetch" and x.into then
+        res = put(cursor.fetch(session, x, null_param))
+      elseif x.into_descriptor and x.kind == "fetch" then
+        local into = require("flatql.descriptor").into(session, x.into_descriptor, null_param)
+        res = cursor.fetch(session, x, null_param)
+        into(res)
+      elseif x.kind == "get_descriptor" then
+        res = put(get_descriptor(session, x, entry.name, params))
+      elseif x.kind == "execute" or x.kind == "execute_immediate" then
+        -- (its schema statements run as the body's: run_schema)
+        res, prepared = run_text(session, x, exec, put)
       elseif SCHEMA_STATEMENTS[x.kind] then
         res = run_schema(session, x, exec)
       else
         res = exec(x)
       end
       last = gives_rows(x) and res or nil
-      diagnostics.done(session, x, res)
+      diagnostics.done(session, x, res, prepared or res.prepared, cursor.is_dynamic(session, x))
     end
   end
   local max = entry.s.result_sets or 0

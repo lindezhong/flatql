@@ -5,7 +5,8 @@
 --
 -- The statements are the session's (session.prepared) and stay after a ROLLBACK. There are
 -- three spaces of names (4.25.2): identifiers, and the values of LOCAL and of GLOBAL extended
--- names.
+-- names. A procedure's body (routine.lua) has those of its own, but GLOBAL ones, in
+-- session.body_cursors, and descriptor areas too: they end with its CALL and hide those around it.
 --
 -- PREPARE plans the statement without running it: its names must be there, and its parameters
 -- get their types (paramtype.lua). EXECUTE is replaced by the statement it names before that
@@ -24,11 +25,39 @@ local function null_param()
   return NULL
 end
 
+---The expressions of a statement of dynamic SQL or about a cursor: what it is planned by, as
+---part of a procedure's body (alter.lua).
+---@param s table
+---@return table[]
+function M.expressions(s)
+  local out = {}
+  local function walk(node)
+    for k, v in pairs(node) do
+      if type(v) == "table" and k ~= "select" then
+        if v.kind then
+          out[#out + 1] = { expr = v }
+        else
+          walk(v)
+        end
+      end
+    end
+  end
+  walk(s)
+  return out
+end
+
 -- Names ---------------------------------------------------------------------------------
 
 -- Values of expressions, computed as a statement of their own: run(statement, param).
-local function values(list, param, run)
+-- In a procedure's body they are of the CALL's.
+local function values(session, list, param, run)
   local out, others = {}, {}
+  if session.body_cursors then
+    for k, e in ipairs(list) do
+      out[k] = M.eval(session, e, param)
+    end
+    return out
+  end
   for k, e in ipairs(list) do
     if e.kind == "literal" then
       out[k] = e.value
@@ -70,8 +99,8 @@ local function key_with(x, v)
   return (x.scope or "local") .. "=" .. name
 end
 
-local function key_of(x, param, run)
-  return key_with(x, x.value and values({ x.value }, param, run)[1])
+local function key_of(session, x, param, run)
+  return key_with(x, x.value and values(session, { x.value }, param, run)[1])
 end
 
 ---A value by a CAST to a type.
@@ -118,17 +147,42 @@ function M.key(session, x, param)
   return key_with(x, x.value and M.eval(session, x.value, param))
 end
 
-local function prepared(session)
-  session.prepared = session.prepared or {}
-  return session.prepared
+---Where the names of a kind (what: "prepared", "descriptors") are kept that a statement makes:
+---the body running, for a GLOBAL one or outside a body the session.
+---@param session table
+---@param what string
+---@param key string
+---@return table by key
+function M.own(session, what, key)
+  local owner = not key:find("^global=") and session.body_cursors or session
+  owner[what] = owner[what] or {}
+  return owner[what]
+end
+
+---What a name is of: the body running's, else one's around it, else the session's.
+---@param session table
+---@param what string
+---@param key string
+---@return any thing nil without one
+---@return table list it is in
+function M.lookup(session, what, key)
+  local body = session.body_cursors
+  while body do
+    if body[what] and body[what][key] then
+      return body[what][key], body[what]
+    end
+    body = body.up
+  end
+  local list = session[what] or {}
+  return list[key], list
 end
 
 local function find(session, key)
-  local p = prepared(session)[key]
+  local p, list = M.lookup(session, "prepared", key)
   if not p then
     E.raise("ERROR", 'prepared statement "%s" does not exist', shown(key))
   end
-  return p
+  return p, list
 end
 
 ---The prepared query of a dynamic cursor, by its key.
@@ -143,14 +197,13 @@ function M.query(session, key)
   return p
 end
 
--- A prepared statement goes, and those written for the cursors of it.
-local function forget(session, key)
-  local list = prepared(session)
+-- A prepared statement of list goes, and those written for the cursors of it.
+local function forget(session, list, key)
   if not list[key] then
     return
   end
-  require("flatql.cursor").unused(session, key)
-  local names = require("flatql.cursor").forget(session, key)
+  require("flatql.cursor").unused(session, list[key])
+  local names = require("flatql.cursor").forget(session, key, list[key])
   list[key] = nil
   for k, p in pairs(list) do
     if p.stmt.where and names[p.stmt.where.name] and p.stmt.where.kind == "current_of" then
@@ -275,6 +328,7 @@ local function inputs(st, n, params, at, r)
     if x.mode ~= "out" then
       out[#out + 1] = x
     end
+    st.outputs = st.outputs or x.mode == "out" or x.mode == "inout" or nil -- (20.12 GR 6)
   end
   return out
 end
@@ -431,11 +485,12 @@ end
 ---@param session table
 ---@param s table
 ---@param param function
----@param run fun(st: table, param: function, cache: table?): table
+---@param run fun(st: table, param: function, cache: table?, into: function?): table
 ---@return table result
 function M.execute(session, s, param, run)
-  if s.kind == "execute_immediate" then
-    local st = parse(session, values({ s.text }, param, run)[1])
+  local text = s.kind == "execute_immediate" and values(session, { s.text }, param, run)[1]
+  if text then
+    local st = parse(session, text)
     if st.kind == "select" then
       E.raise("SYNTAX", "EXECUTE IMMEDIATE does not run a query: PREPARE it")
     elseif st.nparams > 0 then
@@ -443,7 +498,7 @@ function M.execute(session, s, param, run)
     end
     return run(st, null_param)
   end
-  local key = key_of(s.name, param, run)
+  local key = key_of(session, s.name, param, run)
   local p, list = find(session, key), s.args or s.using or {}
   if s.using_descriptor then
     list = nil
@@ -452,7 +507,7 @@ function M.execute(session, s, param, run)
   elseif #list ~= p.n then
     E.raise("ERROR", 'wrong number of parameters for prepared statement "%s"', shown(key))
   end
-  local given = list and values(list, param, run)
+  local given = list and values(session, list, param, run)
     or require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
   local vals = convert(session, p, given)
   local into = s.into_descriptor
@@ -474,9 +529,9 @@ end
 ---@param run fun(st: table, param: function): table
 ---@return table result
 function M.run(session, s, param, run)
-  local list = prepared(session)
   if s.kind == "prepare" then
-    local key = key_of(s.name, param, run)
+    local key = key_of(session, s.name, param, run)
+    local list = M.own(session, "prepared", key)
     local p
     if s.statement then
       if list[key] then
@@ -484,24 +539,25 @@ function M.run(session, s, param, run)
       end
       p = prepare(session, s.statement, s.types)
     else
-      local attrs = s.attributes and attributes(values({ s.attributes }, param, run)[1])
-      p = prepare(session, parse(session, values({ s.text }, param, run)[1]), nil, attrs)
+      local attrs = s.attributes and attributes(values(session, { s.attributes }, param, run)[1])
+      p = prepare(session, parse(session, values(session, { s.text }, param, run)[1]), nil, attrs)
     end
-    forget(session, key)
+    forget(session, list, key)
     list[key] = p
+    return { changes = 0, prepared = p.stmt }
   elseif s.all then
     require("flatql.cursor").unused(session)
-    local keys = {}
+    local list, keys = session.prepared or {}, {}
     for key in pairs(list) do
       keys[#keys + 1] = key
     end
     for _, key in ipairs(keys) do
-      forget(session, key)
+      forget(session, list, key)
     end
   else
-    local key = key_of(s.name, param, run)
-    find(session, key)
-    forget(session, key)
+    local key = key_of(session, s.name, param, run)
+    local _, list = find(session, key)
+    forget(session, list, key)
   end
   return { changes = 0 }
 end

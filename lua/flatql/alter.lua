@@ -202,6 +202,17 @@ local function parse_text(x)
   return parser.parse("SELECT " .. x.text)[1].columns[1].expr, #"SELECT "
 end
 
+-- The statements of dynamic SQL and about cursors: they have expressions, and name no table.
+local DYNAMIC = {}
+for w in
+  ([[prepare execute execute_immediate deallocate open_cursor fetch close_cursor allocate_cursor
+  allocate_descriptor deallocate_descriptor get_descriptor set_descriptor describe]]):gmatch(
+    "%S+"
+  )
+do
+  DYNAMIC[w] = true
+end
+
 -- A trigger's statement planned as it would run (an UPDATE's or a DELETE's expressions as
 -- a SELECT over its table and FROM), noting its table's and columns' names (renaming), and the
 -- types of a prepared text's parameters (paramtype.lua). Gives a SELECT's plan, or a cursor's
@@ -231,6 +242,10 @@ function plan_step(session, st)
       planner.compile(e, cx)
     end
     return
+  end
+  if DYNAMIC[st.kind] or st.kind == "declare_cursor" and st.statement then
+    local list = require("flatql.dynamic").expressions(st)
+    return list[1] and planner.select(session, { kind = "select", columns = list }, null_param)
   end
   local of, query = st, nil -- what names the table; a cursor's plan
   if st.kind == "declare_cursor" then

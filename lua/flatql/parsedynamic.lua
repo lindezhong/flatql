@@ -124,8 +124,26 @@ function M.new(p)
     until not p.accept_op(",")
   end
 
-  -- EXECUTE IMMEDIATE text; EXECUTE name [INTO [SQL] DESCRIPTOR name] [USING ...]; PostgreSQL's
-  -- EXECUTE name (value, ...).
+  -- After INTO, a procedure's OUT and INOUT parameters (the standard's <fetch target list>, <into
+  -- arguments>): p, name.p, p[i] (S097).
+  local function targets()
+    local list = {}
+    repeat
+      local x = {}
+      x.qualifier, x.target = p.qualified()
+      local b = peek()
+      if b.quoted == "[" then
+        local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
+        x.index, b.accessor = q[1].columns[1].expr, true
+        advance(1)
+      end
+      list[#list + 1] = x
+    until not p.accept_op(",")
+    return list
+  end
+
+  -- EXECUTE IMMEDIATE text; EXECUTE name [INTO p, ... | INTO [SQL] DESCRIPTOR name] [USING ...];
+  -- PostgreSQL's EXECUTE name (value, ...).
   local function execute()
     advance(1)
     if is_word("IMMEDIATE") and not (at_end(1) or is_op("(", 1) or is_kw("USING", 1)) then
@@ -139,7 +157,11 @@ function M.new(p)
       p.expect_op(")")
     else
       if p.accept_kw("INTO") then
-        s.into_descriptor = descriptor_name()
+        if descriptor_at(0) then
+          s.into_descriptor = descriptor_name()
+        else
+          s.into = targets()
+        end
       end
       using(s)
     end
@@ -400,19 +422,7 @@ function M.new(p)
       advance(1)
       s.into_descriptor = descriptor_name()
     elseif not s.move and p.accept_kw("INTO") then
-      -- a procedure's OUT and INOUT parameters (the standard's <fetch target list>)
-      s.into = {}
-      repeat
-        local x = {}
-        x.qualifier, x.target = p.qualified()
-        local b = peek()
-        if b.quoted == "[" then -- p[i] (S097)
-          local q = require("flatql.parser").parse("SELECT (" .. b.value .. ")", p.file)
-          x.index, b.accessor = q[1].columns[1].expr, true
-          advance(1)
-        end
-        s.into[#s.into + 1] = x
-      until not p.accept_op(",")
+      s.into = targets()
     end
     return s
   end

@@ -1,11 +1,11 @@
 -- SQL descriptor areas (the standard's B031, B032, B035, B036, T472; ISO/IEC 9075-2 20.1 to 20.5,
 -- 20.9 to 20.11): what the columns of a prepared query, or its parameters, are, and their values.
 --
--- An area (session.descriptors, by the key of its name) is { max = its items, count, top, func,
--- code, key_type, items }; an item, by the names of Table 24: { LEVEL, TYPE, LENGTH, DATA, ... }.
--- A field nothing was put into is nil, which GET gives as NULL: a LENGTH or PRECISION that is NULL
--- is a type's without a limit, as in INFORMATION_SCHEMA. PostgreSQL has them in its C
--- preprocessor (ecpg) only, SQLite not.
+-- An area (session.descriptors, or a body's, by the key of its name: dynamic.lua own) is { max =
+-- its items, count, top, func, code, key_type, items }; an item, by the names of Table 24: { LEVEL,
+-- TYPE, LENGTH, DATA, ... }. A field nothing was put into is nil, which GET gives as NULL: a LENGTH
+-- or PRECISION that is NULL is a type's without a limit, as in INFORMATION_SCHEMA. PostgreSQL has
+-- them in its C preprocessor (ecpg) only, SQLite not.
 local E = require("flatql.error")
 local T = require("flatql.types")
 local U8 = require("flatql.utf8util")
@@ -13,6 +13,7 @@ local dynamic = require("flatql.dynamic")
 local overload = require("flatql.overload")
 
 local NULL = T.NULL
+local lower = string.lower
 local OWNER = "flatql"
 local M = {}
 
@@ -389,18 +390,13 @@ local function key_of(session, x, param)
   return (x.scope or "local") .. "=" .. name
 end
 
-local function areas(session)
-  session.descriptors = session.descriptors or {}
-  return session.descriptors
-end
-
 local function find(session, x, param)
   local key = key_of(session, x, param)
-  local area = areas(session)[key]
+  local area, list = dynamic.lookup(session, "descriptors", key)
   if not area then
     E.raise("ERROR", 'SQL descriptor area "%s" does not exist', shown(key))
   end
-  return area
+  return area, list, key
 end
 
 -- A value that is to be a whole number (scale 0), or nil for NULL.
@@ -419,21 +415,22 @@ end
 local function allocate(session, s, param)
   local key = key_of(session, s.name, param)
   local n = s.max and (whole(session, s.max, param, "WITH MAX") or 0) or M.DEFAULT
+  local own = dynamic.own(session, "descriptors", key)
   if n < 1 or n > M.MAX then
     E.raise("ERROR", "invalid descriptor index: WITH MAX is from 1 to %d", M.MAX)
-  elseif areas(session)[key] then
+  elseif own[key] then
     E.raise("ERROR", 'SQL descriptor area "%s" already exists', shown(key))
   end
   local area = { max = n, count = 0, top = 0, items = {} }
   for k = 1, n do
     area.items[k] = { LEVEL = 0 }
   end
-  areas(session)[key] = area
+  own[key] = area
 end
 
 local function deallocate(session, s, param)
-  find(session, s.name, param)
-  areas(session)[key_of(session, s.name, param)] = nil
+  local _, list, key = find(session, s.name, param)
+  list[key] = nil
 end
 
 -- The item of VALUE n, and n.
@@ -485,12 +482,14 @@ end
 
 -- GET ----------------------------------------------------------------------------------
 
----GET DESCRIPTOR: its targets' names and values, or no values with an item after COUNT.
+---GET DESCRIPTOR: its targets' names and values, or no values with an item after COUNT; and the
+---item.
 ---@param session table
 ---@param s table
 ---@param param function
 ---@return string[] names
 ---@return table[]? values
+---@return table? item
 function M.get(session, s, param)
   local area = find(session, s.name, param)
   local names, out = {}, {}
@@ -526,7 +525,37 @@ function M.get(session, s, param)
     end
     out[k] = v == nil and NULL or v
   end
-  return names, out
+  return names, out, x
+end
+
+---Whether a parameter's type is the one an item says, so that DATA goes into it (20.1 SR 7: the
+---same type, as long as the item's or longer).
+---@param session table
+---@param x table the item
+---@param name string the parameter's type
+---@param home string?
+---@return boolean
+function M.matches(session, x, name, home)
+  local of, y = by_name(session, name, home), {}
+  if of.distinct then
+    return x.TYPE == DISTINCT and lower(x.USER_DEFINED_TYPE_NAME or "") == lower(of.distinct.name)
+  end
+  put_type(y, of.declared)
+  if x.TYPE == ANY or y.TYPE == ANY then
+    return true
+  elseif x.TYPE ~= y.TYPE or x.DATETIME_INTERVAL_CODE ~= y.DATETIME_INTERVAL_CODE then
+    return false
+  elseif CHARACTERS[y.TYPE] or BYTES[y.TYPE] then
+    local fixed = y.TYPE == 1 or y.TYPE == 60
+    return y.LENGTH == nil
+      or x.LENGTH == y.LENGTH
+      or not fixed and x.LENGTH ~= nil and x.LENGTH < y.LENGTH
+  elseif DECIMALS[y.TYPE] then
+    return y.PRECISION == nil or x.PRECISION == y.PRECISION and x.SCALE == y.SCALE
+  elseif y.TYPE == 50 then
+    return y.CARDINALITY == nil or (x.CARDINALITY or y.CARDINALITY + 1) <= y.CARDINALITY
+  end
+  return y.TYPE ~= 6 or x.PRECISION == y.PRECISION
 end
 
 -- SET ----------------------------------------------------------------------------------

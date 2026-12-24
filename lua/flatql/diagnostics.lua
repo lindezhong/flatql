@@ -61,6 +61,23 @@ local COMMANDS = {
   release = { "RELEASE SAVEPOINT", 57 },
   rollback_to = { "ROLLBACK WORK", 62 },
   allocate_cursor = { "ALLOCATE CURSOR", 1 },
+  prepare = { "PREPARE", 56 },
+  execute = { "EXECUTE", 44 },
+  execute_immediate = { "EXECUTE IMMEDIATE", 43 },
+  deallocate = { "DEALLOCATE PREPARE", 16 },
+  allocate_descriptor = { "ALLOCATE DESCRIPTOR", 2 },
+  deallocate_descriptor = { "DEALLOCATE DESCRIPTOR", 15 },
+  get_descriptor = { "GET DESCRIPTOR", 47 },
+  set_descriptor = { "SET DESCRIPTOR", 70 },
+  describe = { "DESCRIBE", 20 },
+}
+-- The same of a cursor of a prepared statement.
+local DYNAMIC = {
+  open_cursor = { "DYNAMIC OPEN", 40 },
+  fetch = { "DYNAMIC FETCH", 39 },
+  close_cursor = { "DYNAMIC CLOSE", 37 },
+  update = { "DYNAMIC UPDATE CURSOR", 42 },
+  delete = { "DYNAMIC DELETE CURSOR", 38 },
 }
 local WRITES = { insert = true, update = true, delete = true, merge = true }
 local POSITIONED = { update = { "UPDATE CURSOR", 81 }, delete = { "DELETE CURSOR", 18 } }
@@ -133,8 +150,9 @@ end
 function M.warned(session, message)
   local area = session.diagnostics
   local too_many = message:find("^attempt to return too many result sets")
-  local condition =
-    { state = too_many and "0100E" or "01000", message = message, routine = area.routine }
+  local few_items = message:find("^insufficient item descriptor areas")
+  local state = too_many and "0100E" or few_items and "01005" or "01000"
+  local condition = { state = state, message = message, routine = area.routine }
   while area do
     area.warnings[#area.warnings + 1] = condition
     area = area.outer
@@ -151,12 +169,21 @@ end
 ---@param session table
 ---@param st table
 ---@param res table its result
-function M.done(session, st, res)
+---@param prepared table? the statement it prepared or executed
+---@param dynamic boolean? it is of a prepared statement's cursor
+function M.done(session, st, res, prepared, dynamic)
   local area = session.diagnostics
   local k = st.kind
   local positioned = st.where and st.where.kind == "current_of"
-  area.command = positioned and POSITIONED[k] or COMMANDS[k]
-  local reads = k == "select" or k == "fetch"
+  area.command = dynamic and DYNAMIC[k] or positioned and POSITIONED[k] or COMMANDS[k]
+  area.dynamic = prepared and M.prepared(prepared) or nil
+  if prepared and k ~= "prepare" then
+    k = prepared.kind
+    if k == "select" then -- (a <dynamic single row select statement>)
+      area.dynamic = COMMANDS.select
+    end
+  end
+  local reads = k == "select" or k == "fetch" or k == "get_descriptor"
   area.rows = reads and #(res.rows or {}) or k ~= "call" and res.changes or 0
   -- The first condition is the SQLSTATE's: "no data" goes before a warning (4.30.2).
   local all = {}
@@ -176,13 +203,14 @@ function M.done(session, st, res)
 end
 
 local function statement_values(area)
-  local command = area.command or { "", 0 }
+  local command, dynamic = area.command or { "", 0 }, area.dynamic or { "", 0 }
   return {
     NUMBER = #(area.conditions or {}),
     MORE = area.more and "Y" or "N",
     COMMAND_FUNCTION = command[1],
     COMMAND_FUNCTION_CODE = command[2],
-    DYNAMIC_FUNCTION_CODE = 0,
+    DYNAMIC_FUNCTION = dynamic[1],
+    DYNAMIC_FUNCTION_CODE = dynamic[2],
     ROW_COUNT = area.rows or 0,
     -- A body has no COMMIT, and a CALL is in a transaction.
     TRANSACTIONS_COMMITTED = 0,

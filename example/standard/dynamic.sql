@@ -59,6 +59,16 @@ GET DESCRIPTOR d VALUE 2 name = NAME, type = TYPE, digits = PRECISION, scale = S
 -- price | 3    | 6      | 2
 DEALLOCATE DESCRIPTOR d;
 
+-- In a procedure: the table's name comes with the CALL, EXECUTE ... INTO takes the row.
+CREATE PROCEDURE rows_of (tab varchar(30), OUT n integer)
+  BEGIN ATOMIC
+    PREPARE p FROM 'SELECT count(*) FROM ' || tab;
+    EXECUTE p INTO n;
+  END;
+CALL rows_of('stock', NULL);
+-- n
+-- 2
+
 -- PostgreSQL's forms.
 PREPARE one (text) AS SELECT price FROM stock WHERE item = $1;
 EXECUTE one ('tea');

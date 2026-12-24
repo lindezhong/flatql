@@ -715,12 +715,7 @@ local M = {
   { "T631", "IN predicate with one list element", "yes" },
   { "T641", "Multiple column assignment", "yes" },
   { "T651", "SQL-schema statements in SQL routines", "yes" },
-  {
-    "T652",
-    "SQL-dynamic statements in SQL routines",
-    "no",
-    "dynamic SQL statements not in a routine's body",
-  },
+  { "T652", "SQL-dynamic statements in SQL routines", "yes" },
   {
     "T653",
     "SQL-schema statements in external routines",

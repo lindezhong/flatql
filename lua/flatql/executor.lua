@@ -4985,11 +4985,11 @@ trigger.exec = function(session, st)
   elseif k == "merge" then
     counted(session, run_merge(session, st, no_param).changes)
   elseif k == "call" then
-    require("flatql.routine").run(session, st, no_param, function(x)
+    require("flatql.routine").run(session, st, no_param, function(x, param, cache)
       -- The procedure sees none of the trigger's NEW and OLD, nor its transition tables.
       local tr, ctes = session.trigger, session.ctes
       session.trigger, session.ctes = nil, nil
-      local res = dispatch(session, x, no_param, nil, false)
+      local res = dispatch(session, x, param or no_param, cache, false)
       session.trigger, session.ctes = tr, ctes
       return res
     end)
@@ -5276,8 +5276,8 @@ function dispatch(session, s, param, cache, autocommit)
     local null = function()
       return T.NULL
     end
-    return require("flatql.routine").run(session, s, param, function(st)
-      return dispatch(session, st, null, nil, autocommit)
+    return require("flatql.routine").run(session, s, param, function(st, par, kept)
+      return dispatch(session, st, par or null, kept, autocommit)
     end)
   elseif k == "prepare" or k == "deallocate" then
     return require("flatql.dynamic").run(session, s, param, function(st, par)
@@ -5505,6 +5505,8 @@ end
 ---@return table
 function M.run(session, s, param, cache, into)
   if s.kind == "execute" or s.kind == "execute_immediate" then
+    -- What a CALL left that failed (run_statement): the names here are the session's.
+    session.routine_frames, session.routine_body, session.body_cursors = nil, nil, nil
     if session.flagging then
       require("flatql.flagging").statement(session, s)
     end

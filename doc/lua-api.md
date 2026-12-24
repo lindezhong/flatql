@@ -233,7 +233,7 @@ if not ok and err.sqlstate == "23505" then print("there is a note 1") end
 | `22...` | a value is wrong: `22012` division by zero, `22001` text too long, `22003` a number out of range, `22008` a date or time out of range, `22P02` text that is no value of the type, `22030` ... `2203F` of JSON |
 | `23...` | a constraint failed: `23502` NOT NULL, `23503` FOREIGN KEY, `23505` UNIQUE or PRIMARY KEY, `23514` CHECK; `44000` a view's `WITH CHECK OPTION` |
 | `25...`, `24000`, `34000`, `36001`, `02001`, `0M000`, `3B001` | the state of the transaction, of a cursor, of result sets, a savepoint: `25006` a write in a read-only one |
-| `07...`, `26000`, `30000`, `33000`, `3C000` | [dynamic SQL](sql.md#dynamic-sql): the values are not as many as the parameters, there are none, a cursor's statement is no query, `07002`, `07006` to `0700F` for descriptors; no such statement, a name that is none, one of two cursors |
+| `07...`, `26000`, `30000`, `33000`, `3C000` | [dynamic SQL](sql.md#dynamic-sql): the values are not as many as the parameters, there are none, a cursor's statement is no query, a query in a body has no `INTO`, `07002`, `07006` to `0700F` for descriptors; no such statement, a name that is none, one of two cursors |
 | `35000` | [`GET DIAGNOSTICS`](sql.md#get-diagnostics)' condition number: there is no such condition |
 | `40001` | the transaction met another process's writes: run it again |
 | `42...` | the statement is wrong: `42601` its syntax, `42P01` no such table, `42703` no such column, `42883` no such function; `42000` anything else |

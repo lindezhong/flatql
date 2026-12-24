@@ -1,0 +1,510 @@
+# Dynamic SQL in a procedure's body (the standard's T652; 9075-2 chapter 20, 23.1). PostgreSQL has
+# EXECUTE in PL/pgSQL only, SQLite no procedures: every record is flatql's, by the standard's rules.
+onlyif flatql
+statement ok
+create table t (a integer primary key, b varchar(10), c integer array)
+
+onlyif flatql
+statement ok
+create type usd as decimal(8, 2)
+
+onlyif flatql
+statement ok
+create table m (p usd)
+
+onlyif flatql
+statement ok
+insert into m values (5)
+
+# USING passes the parameters: the text sees none of them
+onlyif flatql
+statement ok
+create procedure ins (n integer) language sql modifies sql data begin atomic prepare p from 'insert into t (a, b) values (?, ?)'; execute p using n, 'v' || n; execute p using n + 1, null; end
+
+onlyif flatql
+statement ok
+call ins(1)
+
+onlyif flatql
+query
+select a, b from t order by a
+----
+1,'v1'
+2,NULL
+
+onlyif flatql
+statement ok
+create procedure sees (n integer) execute immediate 'insert into t (a) values (n)'
+
+onlyif flatql
+statement error
+call sees(5)
+----
+no such column: n
+
+# INTO: the row's values; without a row the parameters stay; one row at most (20.11, 20.12)
+onlyif flatql
+statement ok
+create procedure one (k integer, inout x varchar(10), out f varchar(30), out c integer, out n integer, out s varchar(5)) begin atomic prepare p from 'select b from t where a = ?'; execute p into x using k; get diagnostics f = dynamic_function, c = dynamic_function_code, n = row_count; prepare p from 'select b from t where a = ?'; execute p into x using k; get diagnostics condition 1 s = returned_sqlstate; end
+
+onlyif flatql
+query
+call one(1, 'none', null, null, null, null)
+----
+'v1','SELECT',21,1,'00000'
+
+onlyif flatql
+query
+call one(9, 'none', null, null, null, null)
+----
+'none','SELECT',21,0,'02000'
+
+onlyif flatql
+statement ok
+create procedure many (out x integer) begin atomic prepare p from 'select a from t'; execute p into x; end
+
+onlyif flatql
+statement error
+call many(null)
+----
+EXECUTE ... INTO takes one row
+
+onlyif flatql
+statement ok
+create procedure two (out x integer) begin atomic prepare p from 'select a, b from t where a = 1'; execute p into x; end
+
+onlyif flatql
+statement error
+call two(null)
+----
+using clause does not match target specifications: 1 targets for 2 columns
+
+onlyif flatql
+statement ok
+create procedure elem (inout x integer array[5]) begin atomic prepare p from 'select a from t where a = 2'; execute p into x[2]; end
+
+onlyif flatql
+query
+call elem(array[7])
+----
+[7,2]
+
+onlyif flatql
+statement ok
+create procedure typed (out x usd) begin atomic prepare p from 'select p from m'; execute p into x; end
+
+onlyif flatql
+query
+call typed(null)
+----
+5.00
+
+onlyif flatql
+statement ok
+create procedure gives (out x integer, out n integer) begin atomic prepare p from 'insert into t (a) values (?) returning a + 1'; execute p into x using 5; get diagnostics n = row_count; end
+
+onlyif flatql
+query
+call gives(null, null)
+----
+6,1
+
+onlyif flatql
+statement error
+create procedure bad (out x integer) execute p into y
+----
+no such parameter: y
+
+# A query without INTO is an error in a body (20.12 GR 6), and so an OUT parameter
+onlyif flatql
+statement ok
+create procedure noninto () begin atomic prepare p from 'select a from t'; execute p; end
+
+onlyif flatql
+statement error
+call noninto()
+----
+using clause required for result fields
+
+onlyif flatql
+statement error
+execute p
+----
+prepared statement "p" does not exist
+
+onlyif flatql
+statement ok
+create procedure twice (inout a integer, out b integer) begin atomic select a + 1, a * 2; end
+
+onlyif flatql
+statement ok
+create procedure calls (out x integer, out y integer) begin atomic prepare p from 'call twice(?, ?)'; execute p into x, y using 5; end
+
+onlyif flatql
+query
+call calls(null, null)
+----
+6,10
+
+onlyif flatql
+statement ok
+create procedure drops () begin atomic prepare p from 'call twice(?, ?)'; execute p using 5; end
+
+onlyif flatql
+statement error
+call drops()
+----
+using clause required for result fields
+
+# What a body may not have, a text in it may not either
+onlyif flatql
+statement ok
+create procedure ddl (n integer) begin atomic execute immediate 'create table zz (a integer)'; prepare p from 'create table ct as select ? as v'; execute p using n; end
+
+onlyif flatql
+statement ok
+call ddl(5)
+
+onlyif flatql
+query
+select v, (select count(*) from zz) as n from ct
+----
+5,0
+
+onlyif flatql
+statement ok
+create procedure ends () execute immediate 'commit'
+
+onlyif flatql
+statement error
+call ends()
+----
+COMMIT is not allowed in a procedure's body
+
+onlyif flatql
+statement ok
+create procedure saves () begin atomic execute immediate 'savepoint s'; insert into t (a) values (900); execute immediate 'rollback to savepoint s'; end
+
+onlyif flatql
+statement ok
+call saves()
+
+onlyif flatql
+query
+select count(*) from t where a = 900
+----
+0
+
+onlyif flatql
+statement error
+create function f () returns integer begin atomic prepare p from 'select 1'; return 1; end
+----
+PREPARE is not allowed in a function's body
+
+onlyif flatql
+statement error
+create procedure pg () begin atomic prepare p as select 1; end
+----
+PostgreSQL's PREPARE is not allowed in a procedure's body: use PREPARE name FROM text
+
+onlyif flatql
+statement error
+create procedure pg () begin atomic execute p (1); end
+----
+PostgreSQL's EXECUTE is not allowed in a procedure's body: use EXECUTE name USING values
+
+onlyif flatql
+statement error
+create procedure pg () begin atomic deallocate all; end
+----
+PostgreSQL's DEALLOCATE is not allowed in a procedure's body: use DEALLOCATE PREPARE name
+
+onlyif flatql
+statement error
+create trigger tr after insert on t for each row execute immediate 'delete from t'
+----
+EXECUTE IMMEDIATE is not allowed in a trigger's body
+
+# Cursors
+onlyif flatql
+statement ok
+create procedure cur (out total integer) begin atomic declare v scroll cursor for q; prepare q from 'select a from t where a >= ? order by a'; open v using 1; fetch last from v into total; close v; end
+
+onlyif flatql
+query
+call cur(null)
+----
+5
+
+onlyif flatql
+statement ok
+create procedure rs (w text) dynamic result sets 1 begin atomic declare c cursor with return for p; prepare p from 'select b from t where ' || w; open c; end
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call rs('a = 1')
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure rs
+
+onlyif flatql
+query
+fetch all from r
+----
+'v1'
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+create procedure posd (out f varchar(40), out d varchar(40), out g varchar(40), out h varchar(40)) begin atomic declare v cursor for q; prepare q from 'select a from t where a = 2 for update'; open v; get diagnostics f = command_function; fetch v into d; execute immediate 'update set b = ''upd'' where current of v'; get diagnostics d = dynamic_function; delete from t where current of v; get diagnostics g = command_function; close v; get diagnostics h = command_function; end
+
+onlyif flatql
+query
+call posd(null, null, null, null)
+----
+'DYNAMIC OPEN','PREPARABLE DYNAMIC UPDATE CURSOR','DYNAMIC DELETE CURSOR','DYNAMIC CLOSE'
+
+onlyif flatql
+query
+select a, b from t order by a
+----
+1,'v1'
+5,NULL
+
+# Descriptor areas; DATA goes into a parameter of the item's type (20.4 GR 4), or a longer one
+onlyif flatql
+statement ok
+create procedure des (q varchar(100), out n integer, out nm varchar(128), out t integer, out s varchar(5)) begin atomic prepare p from q; allocate descriptor 'd' with max 2; describe p using descriptor 'd'; get diagnostics condition 1 s = returned_sqlstate; get descriptor 'd' n = count; get descriptor 'd' value 1 nm = name, t = type; end
+
+onlyif flatql
+query
+call des('select b, a from t', null, null, null, null)
+----
+2,'b',12,'00000'
+
+onlyif flatql
+query
+call des('select b, a, c from t', null, null, null, null)
+----
+3,NULL,NULL,'01005'
+
+onlyif flatql
+statement ok
+create procedure dat (k integer, out v varchar(20), out i integer) begin atomic prepare p from 'select b from t where a = ?'; allocate descriptor 'd'; describe p using descriptor 'd'; execute p into descriptor 'd' using k; get descriptor 'd' value 1 v = data, i = indicator; end
+
+onlyif flatql
+query
+call dat(1, null, null)
+----
+'v1',0
+
+onlyif flatql
+query
+call dat(5, null, null)
+----
+NULL,-1
+
+onlyif flatql
+statement ok
+create procedure short (out v varchar(5)) begin atomic prepare p from 'select b from t where a = 1'; allocate descriptor 'd'; describe p using descriptor 'd'; execute p into descriptor 'd'; get descriptor 'd' value 1 v = data; end
+
+onlyif flatql
+statement error
+call short(null)
+----
+error in assignment: v has not the type of the descriptor's item
+
+onlyif flatql
+statement ok
+create procedure dtyped (out x usd, out n varchar(10)) begin atomic declare c cursor for p; prepare p from 'select p from m'; allocate descriptor d; describe p using descriptor d; open c; fetch c into descriptor d; get descriptor d value 1 x = data, n = user_defined_type_name; end
+
+onlyif flatql
+query
+call dtyped(null, null)
+----
+5.00,'usd'
+
+onlyif flatql
+statement ok
+create procedure after_count (inout x integer, out s varchar(5)) begin atomic allocate descriptor d; get descriptor d value 1 x = type; get diagnostics condition 1 s = returned_sqlstate; end
+
+onlyif flatql
+query
+call after_count(3, null)
+----
+3,'02000'
+
+onlyif flatql
+statement ok
+create procedure sets (n integer) begin atomic allocate descriptor d; set descriptor d count = 1; set descriptor d value 1 type = 4, data = n; prepare p from 'insert into t (a) values (?)'; execute p using descriptor d; end
+
+onlyif flatql
+statement ok
+call sets(60)
+
+onlyif flatql
+query
+select a from t order by a
+----
+1
+5
+60
+
+# The names of a body end with its CALL, and hide those around it; GLOBAL ones are the session's
+onlyif flatql
+statement ok
+prepare p from 'select ''outside'' as x'
+
+onlyif flatql
+statement ok
+create procedure hides (out x integer, out y integer) begin atomic prepare p from 'select 1'; call sub(); execute p into x; prepare p from 'select 3'; execute p into y; end
+
+onlyif flatql
+statement ok
+create procedure sub () begin atomic declare c cursor for p; open c; close c; prepare p from 'select 2'; end
+
+onlyif flatql
+query
+call hides(null, null)
+----
+1,3
+
+onlyif flatql
+query
+execute p
+----
+'outside'
+
+onlyif flatql
+statement error
+get descriptor 'd' n = count
+----
+SQL descriptor area "d" does not exist
+
+onlyif flatql
+statement ok
+create procedure gone () begin atomic deallocate prepare p; end
+
+onlyif flatql
+statement ok
+create procedure busy () begin atomic declare c cursor for p; prepare p from 'select 1'; open c; call gone(); end
+
+onlyif flatql
+statement error
+call busy()
+----
+cursor "c" is open: its prepared statement stays
+
+onlyif flatql
+statement ok
+call gone()
+
+onlyif flatql
+statement error
+execute p
+----
+prepared statement "p" does not exist
+
+onlyif flatql
+statement ok
+create procedure all_over () begin atomic prepare global 'g' from 'select a from t order by a'; allocate global 'gc' cursor with hold for global 'g'; open global 'gc'; allocate descriptor global 'z' with max 5; set descriptor global 'z' count = 3; end
+
+onlyif flatql
+statement ok
+call all_over()
+
+onlyif flatql
+query
+fetch all from global 'gc'
+----
+1
+5
+60
+
+onlyif flatql
+query
+get descriptor global 'z' n = count
+----
+3
+
+onlyif flatql
+statement ok
+create procedure over_again (out x integer) begin atomic fetch first from global 'gc' into x; close global 'gc'; deallocate prepare global 'g'; deallocate descriptor global 'z'; end
+
+onlyif flatql
+query
+call over_again(null)
+----
+1
+
+onlyif flatql
+statement error
+execute global 'g'
+----
+prepared statement "g" does not exist
+
+onlyif flatql
+statement error
+get descriptor global 'z' n = count
+----
+SQL descriptor area "z" does not exist
+
+onlyif flatql
+statement error
+fetch global 'gc'
+----
+cursor "gc" does not exist
+
+# A prepared CALL of the procedure itself; its parameters are each CALL's
+onlyif flatql
+statement ok
+create procedure down (n integer) begin atomic prepare p from 'insert into m select cast(? as usd) where ? > 0'; execute p using n, n; call down2(n); end
+
+onlyif flatql
+statement ok
+create procedure down2 (n integer) begin atomic insert into m select cast(n * 10 as usd); end
+
+onlyif flatql
+statement ok
+call down(3)
+
+onlyif flatql
+query
+select p from m order by p
+----
+3.00
+5.00
+30.00
+
+# RENAME sees the expressions, not the texts
+onlyif flatql
+statement ok
+create procedure ren () begin atomic prepare p from 'delete from t where a = ?'; execute p using (select max(a) from t); end
+
+onlyif flatql
+statement ok
+alter table t rename column a to id
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select routine_definition from information_schema.routines where routine_name = 'ren'
+----
+'begin atomic prepare p from ''delete from t where a = ?''; execute p using (select max(id) from tt); end'
+
+onlyif flatql
+statement error
+call ren()
+----
+no such table: t

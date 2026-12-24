@@ -5360,6 +5360,7 @@ function M.parse(sql, file, dynamic)
               or is_word("TRUNCATE")
               or is_word("COMMENT")
               or is_word("REFRESH")
+              or DYNAMIC[body_at.value:upper()]
             )
           then
             -- <SQL procedure statement>: the body is one statement.

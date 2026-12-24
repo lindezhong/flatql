@@ -145,6 +145,10 @@ describe("dynamic SQL", function()
   it("gives the standard's SQLSTATEs, PostgreSQL's for its own forms", function()
     local db = open()
     assert(db:exec("PREPARE p FROM 'SELECT i FROM t WHERE i = ?'"))
+    assert(db:exec([[
+      CREATE PROCEDURE q () BEGIN ATOMIC PREPARE z FROM 'SELECT 1'; EXECUTE z; END;
+      CREATE PROCEDURE r (OUT x int) BEGIN ATOMIC EXECUTE GLOBAL 'm' INTO x; END;
+    ]]))
     for _, c in ipairs({
       { "EXECUTE p", "07004" },
       { "EXECUTE p USING 1, 2", "07001" },
@@ -177,6 +181,8 @@ describe("dynamic SQL", function()
       { "PREPARE two FROM 'SELECT 1, 2'; EXECUTE two INTO DESCRIPTOR d", "07008" },
       { "SET DESCRIPTOR d COUNT = 1; EXECUTE two INTO DESCRIPTOR d", "07002" },
       { "DESCRIBE CURSOR c STRUCTURE USING DESCRIPTOR d", "34000" },
+      { "CALL q()", "07007" },
+      { "PREPARE GLOBAL 'm' FROM 'VALUES (1), (2)'; CALL r(NULL)", "21000" },
       { "EXECUTE IMMEDIATE 'SELECT 1'", "42601" },
       { "EXECUTE IMMEDIATE 'DELETE FROM t WHERE i = ?'", "42601" },
     }) do
@@ -274,6 +280,39 @@ describe("dynamic SQL", function()
       db:rows("GET DESCRIPTOR d VALUE 1 s = USER_DEFINED_TYPE_SCHEMA, n = USER_DEFINED_TYPE_NAME")()
     assert(r)
     assert.same({ "o", "eur" }, { r.s, r.n })
+  end)
+
+  it("leaves no name of a CALL that failed", function()
+    local db = open()
+    local body = "BEGIN ATOMIC PREPARE p FROM 'SELECT 1'; EXECUTE p; END"
+    assert(db:exec("CREATE PROCEDURE q () " .. body))
+    assert.is_nil(db:exec("CALL q()"))
+    local ok, err = db:exec("EXECUTE p")
+    assert.is_nil(ok)
+    assert.are.equal("26000", assert(err).sqlstate)
+  end)
+
+  it("undoes what a text did when the CALL fails", function()
+    local db = open()
+    assert(db:exec([[CREATE PROCEDURE q (n integer) BEGIN ATOMIC
+      EXECUTE IMMEDIATE 'CREATE TABLE made (x integer)';
+      PREPARE p FROM 'INSERT INTO t (i) VALUES (?)';
+      EXECUTE p USING n;
+      EXECUTE p USING 'x';
+    END]]))
+    assert.is_nil(db:exec("CALL q(77)"))
+    assert.are.equal(0, assert(db:rows("SELECT count(*) AS n FROM t WHERE i = 77")()).n)
+    assert.is_nil(db:exec("SELECT * FROM made"))
+  end)
+
+  it("runs in a body of an attached database, whose tables its expressions name", function()
+    local db = open()
+    assert(db:exec("ATTACH ':memory:' AS o; CREATE TABLE o.e (x integer)"))
+    assert(db:exec("INSERT INTO o.e VALUES (4)"))
+    assert(db:exec([[CREATE PROCEDURE o.q (OUT v integer) BEGIN ATOMIC
+      PREPARE p FROM 'SELECT CAST(? AS integer) * 2'; EXECUTE p INTO v USING (SELECT x FROM e);
+    END]]))
+    assert.are.equal(8, assert(db:rows("CALL o.q(NULL)")()).v)
   end)
 
   it("runs a prepared statement while its rows are read", function()

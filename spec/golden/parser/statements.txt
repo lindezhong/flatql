@@ -463,6 +463,9 @@
   (using-descriptor d))
 -- FETCH c INTO DESCRIPTOR d
 (fetch forward 1 c)
+-- EXECUTE p INTO x, q.y, z[2] USING 1, ?
+(execute p
+  (using 1 (param ? 1)))
 -- DELETE FROM t WHERE CURRENT OF GLOBAL 'c'
 (delete t
   (where (current-of global 'c')))

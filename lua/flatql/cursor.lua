@@ -59,6 +59,17 @@ local function cursors(session)
   return cs
 end
 
+-- The cursors, or the result sets, of the session and of the bodies running: each a table by
+-- name.
+local function everywhere(session, what)
+  local all, body = { session[what] }, session.body_cursors
+  while body do
+    all[#all + 1] = what == "cursors" and body.list or body.results
+    body = body.up
+  end
+  return ipairs(all)
+end
+
 -- The key of an extended name, and what messages call one.
 local function extended(scope, name)
   return "\1" .. scope .. "\1" .. name
@@ -79,6 +90,20 @@ local function name_of(session, x, param)
     E.raise("ERROR", 'invalid cursor name "%s"', tostring(v))
   end
   return extended(x.ext.scope or "local", name)
+end
+
+-- The cursors a name is declared in: the body's, or the session's for a GLOBAL one.
+local function declared_in(session, name)
+  if session.body_cursors and name:find("^\1global\1") then
+    session.cursors = session.cursors or {}
+    return session.cursors
+  end
+  return cursors(session)
+end
+
+-- Whether a cursor of a name is opened in a transaction: a CALL is one for its own.
+local function in_transaction(session, name)
+  return session.journal.depth > 0 or session.body_cursors ~= nil and not name:find("^\1global\1")
 end
 
 -- The open cursor of a name: of the body running, or else around it.
@@ -152,7 +177,7 @@ end
 
 -- Its rows are computed, and it is before the first.
 local function open(session, c)
-  local in_tx = session.journal.depth > 0 or session.body_cursors ~= nil
+  local in_tx = in_transaction(session, c.name)
   local plan, rows = compute(session, c)
   if c.of then
     c.columns = updatable(c.of, plan.cursor)
@@ -254,14 +279,15 @@ end
 ---@param param fun(e: table): flatql.Value
 ---@return table result
 function M.allocate_dynamic(session, s, param)
-  local cs, name = cursors(session), name_of(session, s, param)
+  local name = name_of(session, s, param)
+  local cs = declared_in(session, name)
   if cs[name] then
     E.raise("ERROR", 'invalid cursor name "%s": there is a cursor of this name', shown(name))
   end
   local dynamic = require("flatql.dynamic")
   local key = dynamic.key(session, s.statement, param)
-  dynamic.query(session, key)
-  cs[name] = { name = name, statement = key, declared = s, savepoints = 0 }
+  local p = dynamic.query(session, key)
+  cs[name] = { name = name, statement = key, declared = s, savepoints = 0, prepared = p }
   return {}
 end
 
@@ -281,6 +307,7 @@ local function bind(session, c, s, param)
     end
   end
   configure(c, x, p.stmt)
+  c.prepared = p
   c.select, c.current = for_cursor(p.stmt), session.dbs.current
   c.param = dynamic.bound(session, p, dynamic.given(session, p, s, param))
 end
@@ -288,11 +315,13 @@ end
 ---A prepared statement cannot go, nor be prepared again, while a cursor of it is open (20.8
 ---GR 2).
 ---@param session table
----@param key string? dynamic.lua's; nil for every statement
-function M.unused(session, key)
-  for name, c in pairs(cursors(session)) do
-    if c.rows and c.statement and (not key or c.statement == key) then
-      E.raise("ERROR", 'cursor "%s" is open: its prepared statement stays', shown(name))
+---@param p table? dynamic.lua's; nil for every statement
+function M.unused(session, p)
+  for _, list in everywhere(session, "cursors") do
+    for name, c in pairs(list) do
+      if c.rows and c.statement and (not p or c.prepared == p) then
+        E.raise("ERROR", 'cursor "%s" is open: its prepared statement stays', shown(name))
+      end
     end
   end
 end
@@ -300,16 +329,19 @@ end
 ---A prepared statement goes: so do the cursors allocated for it (20.8 GR 3).
 ---@param session table
 ---@param key string dynamic.lua's
+---@param p table the statement
 ---@return table<string, boolean> names of the cursors of it
-function M.forget(session, key)
-  local names, cs = {}, cursors(session)
-  for name, c in pairs(cs) do
-    if c.statement == key then
-      names[name] = true
+function M.forget(session, key, p)
+  local names, own = {}, cursors(session)
+  for _, list in everywhere(session, "cursors") do
+    for name, c in pairs(list) do
+      if c.prepared == p or not c.prepared and list == own and c.statement == key then
+        names[name] = true
+        if name:find("^\1") then
+          list[name] = nil
+        end
+      end
     end
-  end
-  for name in pairs(names) do
-    cs[name] = name:find("^\1") == nil and cs[name] or nil
   end
   return names
 end
@@ -345,7 +377,7 @@ end
 ---@return table result
 function M.open(session, s, param)
   local name = name_of(session, s, param)
-  local c = cursors(session)[name]
+  local c = declared_in(session, name)[name]
   if not c then
     E.raise("ERROR", 'cursor "%s" does not exist', shown(name))
   elseif c.origin then
@@ -357,7 +389,7 @@ function M.open(session, s, param)
   elseif s.using or s.using_descriptor then
     E.raise("ERROR", "using clause does not match dynamic parameter specifications: none is there")
   end
-  if not c.hold and session.journal.depth == 0 and not session.body_cursors then
+  if not c.hold and not in_transaction(session, name) then
     E.raise("ERROR", "OPEN can only be used in transaction blocks")
   end
   open(session, c)
@@ -708,6 +740,27 @@ function M.structure(session, name)
   return c
 end
 
+---Whether a statement of a procedure's body is about a cursor of a prepared statement.
+---@param session table
+---@param s table
+---@return boolean
+function M.is_dynamic(session, s)
+  local x = s.where and s.where.kind == "current_of" and s.where or s
+  local about = s.kind == "open_cursor" or s.kind == "fetch" or s.kind == "close_cursor"
+  if x == s and (not about or s.all) then
+    return false
+  end
+  local name = name_of(session, x, function()
+    return require("flatql.types").NULL
+  end)
+  for _, list in everywhere(session, "cursors") do
+    if list[name] and list[name].statement then
+      return true
+    end
+  end
+  return false
+end
+
 ---CLOSE name | ALL.
 ---@param session table
 ---@param s table the close_cursor statement
@@ -823,17 +876,6 @@ function M.moved(session, old, new)
   session.journal:push(function()
     m[old], m[new] = nil, old
   end)
-end
-
--- The cursors, or the result sets, of the session and of the bodies running: each a table by
--- name.
-local function everywhere(session, what)
-  local all, body = { session[what] }, session.body_cursors
-  while body do
-    all[#all + 1] = what == "cursors" and body.list or body.results
-    body = body.up
-  end
-  return ipairs(all)
 end
 
 ---The transaction ended: committed (kept) or rolled back. Its cursors end, but WITH HOLD

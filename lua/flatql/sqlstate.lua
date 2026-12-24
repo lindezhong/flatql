@@ -158,6 +158,8 @@ local RULES = {
     { "^using clause does not match dynamic parameter", "07001" },
     { "^using clause required for dynamic parameters$", "07004" },
     { "^using clause does not match target specifications", "07002" },
+    { "^using clause required for result fields", "07007" },
+    { "^EXECUTE ... INTO takes one row", "21000" },
     { "^prepared statement .- is not a cursor specification$", "07005" },
     { "^restricted data type attribute violation", "07006" },
     { "^invalid descriptor count", "07008" },
