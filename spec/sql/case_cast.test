@@ -232,6 +232,8 @@ SELECT (1, 2) + 1
 ----
 row value misused
 
+# (a value in the standard, T051: row_types.test)
+skipif flatql
 statement error
 SELECT (1, 2)
 ----

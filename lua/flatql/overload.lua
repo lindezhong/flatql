@@ -124,6 +124,14 @@ function M.name(t)
   if of then
     return M.name(of) .. (kind == "MULTISET" and " multiset" or "[]")
   end
+  local row = T.row_type(t)
+  if row then
+    local out = {}
+    for i, u in ipairs(row.types) do
+      out[i] = row.names[i] .. " " .. M.name(u)
+    end
+    return "ROW(" .. table.concat(out, ", ") .. ")"
+  end
   return t and (DISTINCT[t] and DISTINCT[t].name or SHOWN[t] or lower(t)) or "unknown"
 end
 
@@ -149,6 +157,14 @@ local function designator(session, name, d, sc, home)
   local of, _, collection = T.collection_type(name)
   if of then
     return (designator(session, of, d, sc, home) or of:upper()) .. " " .. collection
+  end
+  local row = T.row_type(name)
+  if row then
+    local types = {}
+    for i, t in ipairs(row.types) do
+      types[i] = designator(session, t, d, sc, home) or t:upper()
+    end
+    return T.make_row_type(row.names, types).name
   end
   if require("flatql.xtype").resolve(session.realm, name) then
     return (name:upper():gsub("%s*%b()", ""))
@@ -341,6 +357,8 @@ local function of_value(v)
     return v.k == "interval" and "INTERVAL" or v.k:upper()
   elseif T.is_collection(v) then
     return v.t and v.t .. " " .. T.typeof(v):upper()
+  elseif T.is_row(v) then
+    return v.ty.name
   end
   return BY_AFFINITY[T.typeof(v)]
 end
@@ -367,13 +385,20 @@ function M.element_type(t)
 end
 local element_type = M.element_type
 
----The distinct type of a designator, or of the elements of a collection's at any depth; nil when
----there is none.
+---The distinct type of a designator, or of the elements of a collection's or a row's fields at any
+---depth (the first); nil when there is none.
 ---@param t string?
 ---@return table?
 function M.distinct_in(t)
   while element_type(t) do
     t = element_type(t)
+  end
+  local row = T.row_type(t)
+  for _, u in ipairs(row and row.types or {}) do
+    local dom = M.distinct_in(u)
+    if dom then
+      return dom
+    end
   end
   return M.distinct(t)
 end
@@ -398,6 +423,14 @@ function M.plain(session, t)
   if of then
     return M.plain(session, of) .. " " .. kind
   end
+  local row = T.row_type(t)
+  if row and M.distinct_in(t) then
+    local types = {}
+    for i, u in ipairs(row.types) do
+      types[i] = M.plain(session, u)
+    end
+    return T.make_row_type(row.names, types).name
+  end
   local dom = M.distinct(t)
   return dom and designator(session, dom.base) or t
 end
@@ -413,8 +446,28 @@ function M.collection(session, t)
   return source and element_type(source) and source or t
 end
 
--- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
 local common
+
+-- The row type of values of two: field by field, of one degree; a field keeps a name that both
+-- have, else it is f and its place (9.5 SR 3; implementation-dependent). ANY: of no known type.
+local function common_row(a, b)
+  if a.n ~= b.n then
+    return nil
+  end
+  local names, types = {}, {}
+  for i = 1, a.n do
+    local x, y = a.types[i], b.types[i]
+    types[i] = common({ x ~= "ANY" and x or nil, y ~= "ANY" and y or nil }, 2)
+    if not types[i] and not (x == "ANY" and y == "ANY") then
+      return nil
+    end
+    types[i] = types[i] or "ANY"
+    names[i] = lower(a.names[i]) == lower(b.names[i]) and a.names[i] or "f" .. i
+  end
+  return T.make_row_type(names, types).name
+end
+
+-- The type of values of several (9075-2 9.5), nil when there is none; a NULL does not count.
 function common(types, n)
   local t
   for k = 1, n do
@@ -430,6 +483,11 @@ function common(types, n)
           return nil
         end
         t = t .. " " .. kind
+      elseif T.row_type(u) and T.row_type(t) then
+        t = common_row(T.row_type(t), T.row_type(u))
+        if not t then
+          return nil
+        end
       elseif RANK[t] and RANK[t][u == "TEXT" and "CLOB" or u] then
         t = u
       elseif not (RANK[u] and RANK[u][t == "TEXT" and "CLOB" or t]) then
@@ -464,7 +522,7 @@ local function of_column(session, m)
     end
     return common(types, #m.parts) or BY_AFFINITY[m.aff]
   end
-  return m.ast and type_of(m.ast, m.cx) or BY_AFFINITY[m.aff]
+  return m.t or m.ast and type_of(m.ast, m.cx) or BY_AFFINITY[m.aff]
 end
 
 M.of_column = of_column
@@ -566,6 +624,23 @@ local function of_call(e, cx)
   return t
 end
 
+---The type of a row value: ROW(x, ...), whose fields are f1, f2, ... (PostgreSQL's names), or a
+---subquery's row, whose fields have its columns' names (9075-2 7.15 SR 6). ANY: a field of no known
+---type (NULL, a parameter marker).
+---@param names string[]?
+---@param types table [i] = designator or nil
+---@param n integer
+---@return string
+function M.row_of(names, types, n)
+  local fields, of = {}, {}
+  for i = 1, n do
+    local t = types[i]
+    fields[i] = names and names[i] or "f" .. i
+    of[i] = (t == "CHAR" or t == "VARCHAR") and "TEXT" or t or "ANY"
+  end
+  return T.make_row_type(fields, of).name
+end
+
 ---The declared type of an expression, its designator; nil when it has none (a parameter
 ---marker, NULL) or none is known. The expression is compiled already.
 ---@param e table
@@ -589,7 +664,8 @@ function type_of(e, cx)
     if not ok then
       return nil
     end
-    return x.distinct and key_of(x.distinct)
+    return x.t
+      or x.distinct and key_of(x.distinct)
       or designator(session, x.type)
       or x.meta and of_column(session, x.meta)
       or x.const and of_value(x.value)
@@ -610,8 +686,18 @@ function type_of(e, cx)
     return (element_type(M.collection(session, type_of(e.expr, cx))))
   elseif k == "multiset" then
     return require("flatql.sqlmultiset").type_of(e, cx)
-  elseif k == "assign_element" then
+  elseif k == "assign_element" or k == "assign_field" then
     return type_of(e.of, cx)
+  elseif k == "vector" then
+    local types = {}
+    for i, x in ipairs(e.list) do
+      types[i] = type_of(x, cx)
+    end
+    return M.row_of(nil, types, #e.list)
+  elseif k == "field" then
+    return require("flatql.sqlrow").type_of(e, cx)
+  elseif k == "compiled" then
+    return e.x.t
   elseif k == "case" then
     local types, n = {}, #e.whens
     for i, w in ipairs(e.whens) do
@@ -627,10 +713,19 @@ function type_of(e, cx)
       return type_of(e.multiset, cx) -- (ELEMENT(m): planner.lua call)
     elseif e.accessor and e.accessor.is_element then
       return type_of(e.accessor.element, cx) -- (planner.lua accessor)
+    elseif e.accessor and e.accessor.field then
+      return e.accessor.field.t -- (sqlrow.lua)
     end
     return of_call(e, cx)
   elseif k == "subquery" then
     local cols = COLUMNS[e]
+    if cols and #cols > 1 then
+      local types = {}
+      for i, m in ipairs(cols) do
+        types[i] = of_column(session, m)
+      end
+      return M.row_of(cols.names, types, #cols)
+    end
     local t = cols and cols[1] and of_column(session, cols[1]) or nil
     return t and e.array and t .. (e.array == "multiset" and " MULTISET" or " ARRAY") or t
   elseif k == "select_column" then
@@ -754,12 +849,14 @@ function M.places(params, e)
   return at
 end
 
+local precedence
+
 ---The place of the type t in the type precedence list of from (9075-2 9.7), nil when it is not
----in it; an array's or a multiset's is that of its elements (SR 16).
+---in it; an array's or a multiset's is that of its elements (SR 16), a row's its fields' last.
 ---@param from string
 ---@param t string
 ---@return integer?
-local function precedence(from, t)
+function precedence(from, t)
   if t == "ANY" then
     return 100
   end
@@ -767,6 +864,15 @@ local function precedence(from, t)
   local b, other = element_type(t)
   if a and b and kind == other then
     return precedence(a, b)
+  end
+  local r, s = T.row_type(from), T.row_type(t)
+  if r and s then
+    local worst = r.n == s.n and 1 or nil
+    for i = 1, worst and r.n or 0 do
+      local p = r.types[i] == "ANY" and 1 or precedence(r.types[i], s.types[i])
+      worst = p and worst and math.max(p, worst) or nil
+    end
+    return worst
   end
   local ranks = RANK[from]
   return ranks and ranks[t] or t == from and 1 or nil

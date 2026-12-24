@@ -2135,6 +2135,8 @@ reset
 statement ok
 CREATE TABLE a(b, c)
 
+# (flatql: a row is a value, T051; no group is there to have it as a condition)
+skipif flatql
 statement error
 SELECT c FROM a GROUP BY c
   HAVING(SELECT(sum(b) OVER(ORDER BY b),

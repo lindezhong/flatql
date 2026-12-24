@@ -1,0 +1,246 @@
+# Row values and row types (the standard's T051; 9075-2 4.8, 6.1, 6.15, 7.1): what gives a row, its
+# fields, casts, comparisons and what is refused. PostgreSQL has no ROW(...) type, but the values of
+# its composite types compare the same; its text of a row is (1,a), flatql's a JSON object.
+onlyif flatql
+query
+select row(1, 'a'), (1, 2), row(5), row(null, true, x'00ff', date '2024-01-31')
+----
+{"f1":1,"f2":"a"},{"f1":1,"f2":2},{"f1":5},{"f1":null,"f2":true,"f3":"AP8=","f4":"2024-01-31"}
+
+# a row subquery is a row too (7.15), its fields named as the columns, NULLs without a row
+onlyif flatql
+query
+select (select 1 as x, 'b' as y), (select 1 as x, 2 as y where false)
+----
+{"x":1,"y":"b"},{"x":null,"y":null}
+
+onlyif flatql
+query
+select (1, (2, 3)), row(row(1)), row(array[1, 2], 'x')
+----
+{"f1":1,"f2":{"f1":2,"f2":3}},{"f1":{"f1":1}},{"f1":[1,2],"f2":"x"}
+
+onlyif flatql
+query
+select typeof((1, 2)), typeof(cast(null as row(x integer)))
+----
+'row','null'
+
+onlyif flatql
+query
+select cast((1, 2.5) as row(x integer, y varchar(5))), cast(('7', null) as row(x integer, y boolean))
+----
+{"x":1,"y":"2.5"},{"x":7,"y":null}
+
+onlyif flatql
+query
+select cast(cast((1, 'a') as row(x integer, y text)) as row(p text, q text))
+----
+{"p":"1","q":"a"}
+
+onlyif flatql
+query
+select cast('{"y":"b","X":3}' as row(x integer, y text)), cast(cast('{"y":"b"}' as json) as row(x integer, y text))
+----
+{"x":3,"y":"b"},{"x":null,"y":"b"}
+
+onlyif flatql
+query
+select cast((1, 'a"b') as text), cast((1, '{"a": 1}') as json)
+----
+'{"f1":1,"f2":"a\"b"}','{"f1":1,"f2":"{\"a\": 1}"}'
+
+onlyif flatql
+statement error
+select cast((1, 2, 3) as row(x integer, y integer))
+----
+cannot cast type ROW(f1 integer, f2 integer, f3 integer) to ROW(x integer, y integer)
+
+onlyif flatql
+statement error
+select cast(5 as row(x integer, y integer))
+----
+cannot cast type integer to ROW(x integer, y integer)
+
+onlyif flatql
+statement error
+select cast((1, 2) as integer)
+----
+cannot cast type ROW(f1 integer, f2 integer) to integer
+
+onlyif flatql
+statement error
+select cast('{"z":1}' as row(x integer, y integer))
+----
+malformed row literal: "{"z":1}"
+
+onlyif flatql
+statement error
+select cast('[1,2]' as row(x integer, y integer))
+----
+malformed row literal: "[1,2]"
+
+onlyif flatql
+statement error
+select cast(('abc', 2) as row(x integer, y integer))
+----
+invalid input syntax for type integer: "abc"
+
+onlyif flatql
+statement error
+select cast((1, 2) as row(x integer, X integer))
+----
+field "X" specified more than once
+
+onlyif flatql
+statement error
+select cast(1 as row())
+----
+near ")": syntax error
+
+# fields: of any expression that gives a row; NULL of a NULL row
+onlyif flatql
+query
+select (1, 2).f2, (select 1 as x, 2 as y).y, cast((1, 'a') as row(x integer, y text)).y, cast(null as row(x integer)).x
+----
+2,2,'a',NULL
+
+onlyif flatql
+query
+select (1, (2, 'z')).f2.f2, (array[(1, 2), (3, 4)])[2].f1, (case when true then (1, 2) end).f1, coalesce(null, (1, 2)).f2
+----
+'z',3,1,2
+
+onlyif flatql
+query
+select "F1".f1 from (select (1, 2) as f1) t
+----
+1
+
+onlyif flatql
+statement error
+select (1, 2).f3
+----
+column "f3" not found in data type ROW(f1 integer, f2 integer)
+
+onlyif flatql
+statement error
+select (1).x
+----
+near ".": syntax error
+
+onlyif flatql
+statement error
+select ('a').x
+----
+near ".": syntax error
+
+# comparisons: field by field, NULL when a NULL decides
+onlyif flatql
+query
+select (1, 2) = (1, 2), (1, null) = (1, 2), (1, null) = (2, 2), (1, 2) < (1, 3), (1, null) < (1, 3), (1, null) < (2, 0)
+----
+1,NULL,0,1,NULL,1
+
+onlyif flatql
+query
+select (1, (2, 3)) = (1, (2, 3)), (1, (2, null)) = (1, (2, 3)), (1, (2, null)) < (1, (2, 3)), (1, (1, null)) < (1, (2, 3))
+----
+1,NULL,NULL,1
+
+onlyif flatql
+query
+select (1, 2) is null, (null, null) is null, (1, null) is null, (1, null) is not null, row(1, row(null, null)) is not null
+----
+0,1,0,0,1
+
+onlyif flatql
+query
+select (1, 2) in ((1, 2), (3, 4)), (1, 2) in (select 1, 2), (1, 2) = any (select 1, 2), (1, 2) between (1, 1) and (1, 3)
+----
+1,1,1,1
+
+onlyif flatql
+query
+select case (1, 2) when (1, 3) then 'n' when (1, 2) then 'y' end, nullif((1, 2), (1, 2)), greatest((1, 2), (1, 3))
+----
+'y',NULL,{"f1":1,"f2":3}
+
+onlyif flatql
+query
+select (case when true then (1, 2) end) = (1, 2), (case when true then (1, 2) end) is null, coalesce((1, 2), null) in ((1, 2))
+----
+1,0,1
+
+onlyif flatql
+query
+select (1, 2) is distinct from (1, 2), (1, null) is not distinct from (1, null)
+----
+0,1
+
+onlyif flatql
+statement error
+select (1, 2) = 1
+----
+row value misused
+
+onlyif flatql
+statement error
+select (1, 2) = (1, 2, 3)
+----
+row value misused
+
+onlyif flatql
+statement error
+select (1, 2) + 1
+----
+row value misused
+
+onlyif flatql
+statement error
+select -(1, 2)
+----
+cannot cast type ROW(f1 integer, f2 integer) to numeric
+
+onlyif flatql
+statement error
+select sum(x) from (values ((1, 2))) v (x)
+----
+cannot cast type ROW(f1 integer, f2 integer) to numeric
+
+onlyif flatql
+statement error
+select 1 where (1, 2)
+----
+cannot cast type ROW(f1 integer, f2 integer) to boolean
+
+onlyif flatql
+statement error
+select (1, array[]), 1
+----
+cannot determine type of empty array
+
+# no type of a parameter, a domain or a distinct type
+onlyif flatql
+statement error
+create function f (p row(x integer)) returns integer return 1
+----
+parameter "p" cannot be of a row type
+
+onlyif flatql
+statement error
+create domain d as row(x integer)
+----
+"ROW(x integer)" is not a valid base type for a domain
+
+onlyif flatql
+statement error
+create type d as row(x integer)
+----
+the source type of a distinct type is no row type (ROW(x integer))
+
+onlyif flatql
+query
+select nullif((1, null), (1, null)), nullif((1, 2), (1, 3))
+----
+{"f1":1,"f2":null},{"f1":1,"f2":2}

@@ -29,6 +29,8 @@ local function value(v) ---@return string
       t[i] = value(v[i])
     end
     return "[" .. table.concat(t, ",") .. "]"
+  elseif ty == "row" then
+    return require("flatql.rowvalue").text(v, value)
   elseif T.is_datetime(v) then
     return J.quote(require("flatql.datetime").xsd(v)) -- as PostgreSQL's to_json
   end

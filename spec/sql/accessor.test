@@ -206,7 +206,7 @@ onlyif flatql
 statement error
 update t set j.a = 1
 ----
-near ".": syntax error
+cannot assign to field "a": type json is no row
 
 # WHERE, GROUP BY, ORDER BY, joins, subqueries, aggregates, CTEs
 onlyif flatql

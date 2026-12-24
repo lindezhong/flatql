@@ -511,6 +511,9 @@ function M.new(p)
       steps[1], member = M.member(c.name), c.name
     end
     local own = #steps
+    -- The same steps one by one, for a column that is a row (sqlrow.lua walk).
+    local path = own == 1 and { { name = c.name, text = steps[1] } } or {}
+    local has_field = false
     local method, last ---@type string?, table?
     local element = c ---@type table? t.c[1][2] of an array: its element (planner.lua accessor)
     repeat
@@ -520,33 +523,38 @@ function M.new(p)
         t.accessor, last = true, t -- (not flagged)
         steps[#steps + 1] = "[" .. t.value .. "]"
         local index = element and p.subscript(t)
+        local at = element and index or p.subscript(t)
         element = index and { kind = "element", expr = element, index = index }
+        path[#path + 1] = { index = at or nil, text = steps[#steps] }
         advance(1)
       else
         expect_op(".")
         element = nil
         if accept_op("*") then
           steps[#steps + 1] = ".*"
+          path[#path + 1] = { text = ".*" }
         else
           local n, quoted = p.name(true)
           if not quoted and accept_op("(") then
             method = n:lower()
             steps[#steps + 1] = "." .. method .. method_args()
+            path[#path + 1] = { method = method, text = steps[#steps] }
           else
             member = n
             steps[#steps + 1] = M.member(n)
+            path[#path + 1], has_field = { name = n, text = steps[#steps] }, true
           end
         end
       end
     until not (is_op(".") or p.subscript())
-    local path = table.concat(steps)
-    local ok, err = pcall(jsonpath.parse, "lax $" .. path)
+    local text = table.concat(steps)
+    local ok, err = pcall(jsonpath.parse, "lax $" .. text)
     if not ok then
       p.fail_at(first, "ERROR", "%s", type(err) == "table" and err.message or tostring(err))
     end
-    local made = M.accessor(base, path, method)
+    local made = M.accessor(base, text, method)
     made.line, made.col = first.line, first.col
-    made.accessor = { name = member, element = element }
+    made.accessor = { name = member, element = element, path = path, has_field = has_field }
     if c.schema then
       made.accessor.schema = { name = c.name, tok = c.tok, steps = table.concat(steps, "", 2) }
     end

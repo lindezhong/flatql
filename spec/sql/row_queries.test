@@ -1,0 +1,255 @@
+# where rows meet: joins on rows of other field types, IN (SELECT ...), indexes on fields and
+# partial indexes, which a field of the same name as a column does not use
+onlyif flatql
+statement ok
+create table t (id integer, a row(x integer, y integer) not null, x integer)
+
+onlyif flatql
+statement ok
+insert into t values (1, (5, 1), 0), (2, (0, 1), 5), (3, (5, null), 0)
+
+onlyif flatql
+statement ok
+create index p on t (id) where x = 5
+
+onlyif flatql
+query
+select id from t where a.x = 5 and id > 0 order by id
+----
+1
+3
+
+onlyif flatql
+query
+select id from t where t.a.x = 5 and id > 0 order by id
+----
+1
+3
+
+onlyif flatql
+query
+select id from t where x = 5 and id > 0
+----
+2
+
+onlyif flatql
+statement ok
+create index e on t ((a).y)
+
+onlyif flatql
+query
+explain query plan select id from t where (a).y = 1
+----
+1,0,0,'SEARCH t USING INDEX e (<expr>=?)'
+
+onlyif flatql
+query
+explain query plan select id from t where t.a.y = 1
+----
+1,0,0,'SEARCH t USING INDEX e (<expr>=?)'
+
+onlyif flatql
+query
+select id from t where (a).y = 1 order by id
+----
+1
+2
+
+onlyif flatql
+statement ok
+create table u (a row(x text, y text), b row(x integer, y integer))
+
+onlyif flatql
+statement ok
+insert into u values (('1', '2'), (1, 2))
+
+onlyif flatql
+query
+select count(*) from u join u as v on u.a = v.b
+----
+1
+
+onlyif flatql
+query
+select count(*) from u join (values ((1, 2))) as q (r) on u.a = q.r
+----
+1
+
+onlyif flatql
+query
+select count(*) from (values ((1, 2))) as p (r) join (values ((1.0, 2))) as q (r) on p.r = q.r
+----
+1
+
+onlyif flatql
+query
+select count(*) from (values ((1, null))) as p (r) join (values ((1, null))) as q (r) on p.r = q.r
+----
+0
+
+onlyif flatql
+query
+select a in (select b from u), a not in (select b from u), a = any (select b from u), a < any (select b from u), a >= all (select b from u) from u
+----
+1,0,1,0,1
+
+onlyif flatql
+query
+select a in (select b from u where false), a in (select cast((1, null) as row(x integer, y integer))), '{"x":1,"y":2}' in (select b from u) from u
+----
+0,NULL,1
+
+onlyif flatql
+statement error
+select a in (select 1) from u
+----
+row value misused
+
+# a comparison of rows may be NULL (9075-2 7.12 SR 21 b xviii)
+onlyif flatql
+statement ok
+create view w as select a = a as p, a in (a) as q, a between a and a as r, id is null as s from t
+
+onlyif flatql
+query
+select p, q, r, s from w
+----
+1,1,1,0
+1,1,1,0
+NULL,NULL,NULL,0
+
+onlyif flatql
+query
+select column_name, is_nullable from information_schema.columns where table_name = 'w'
+----
+'p','YES'
+'q','YES'
+'r','YES'
+'s','NO'
+
+# views that are written: a field of their columns, and a column that is a field, which is not
+onlyif flatql
+statement ok
+create table j (id integer primary key, a row(x integer), js json)
+
+onlyif flatql
+statement ok
+insert into j values (1, row(1), '{"k":1}')
+
+onlyif flatql
+statement ok
+create view vv as select id, a as b, js as jj from j
+
+onlyif flatql
+statement ok
+update vv set b.x = 3 where b.x = 1
+
+onlyif flatql
+statement ok
+update vv set b.x = vv.b.x + 1 where (b).x = 3
+
+onlyif flatql
+statement ok
+update vv set b.x = 5 where vv.b.x = 4
+
+onlyif flatql
+statement ok
+delete from vv where vv.b.x = 77
+
+onlyif flatql
+statement ok
+create view v2 as select id, a, j.a.x as ax, js from j where j.a.x > 0
+
+onlyif flatql
+statement ok
+update v2 set a.x = 6 where ax = 5
+
+onlyif flatql
+statement ok
+update v2 set a.x = a.x + 1, js = null where v2.a.x = 6 and ax = 6 returning a, v2.a.x, ax
+
+onlyif flatql
+statement ok
+insert into v2 (id, a, js) values (5, row(5), null)
+
+onlyif flatql
+statement ok
+delete from v2 where ax = 5 returning a.x
+
+onlyif flatql
+query
+select * from v2
+----
+1,{"x":7},7,NULL
+
+onlyif flatql
+statement ok
+create view v3 as select * from j where j.a.x > 0 with check option
+
+onlyif flatql
+statement error
+update v3 set a.x = 0
+----
+new row violates check option for view "v3"
+
+onlyif flatql
+statement error
+insert into v3 values (8, row(0), null)
+----
+new row violates check option for view "v3"
+
+onlyif flatql
+query
+select * from j
+----
+1,{"x":7},NULL
+
+onlyif flatql
+statement error
+update v2 set ax = 5
+----
+cannot update column "ax" of view "v2"
+
+onlyif flatql
+statement ok
+create trigger t4 instead of update on v2 begin update j set a.x = new.a.x * 10 where id = new.id and old.a.x > 0; end
+
+onlyif flatql
+statement ok
+update v2 set a.x = 8
+
+onlyif flatql
+query
+select * from j
+----
+1,{"x":80},NULL
+
+onlyif flatql
+statement error
+insert into v2 (id, ax) values (4, 5)
+----
+cannot insert into column "ax" of view "v2"
+
+onlyif flatql
+statement ok
+drop trigger t4
+
+onlyif flatql
+statement ok
+create view v4 as select j.id, j.a, j.a.x as ax, k.id as kid from j join j k on j.id = k.id
+
+onlyif flatql
+statement ok
+update v4 set a.x = 70 where v4.a.x = 80
+
+onlyif flatql
+statement error
+update v4 set ax = 1
+----
+cannot update column "ax" of view "v4"
+
+onlyif flatql
+query
+select id, a from v4
+----
+1,{"x":70}

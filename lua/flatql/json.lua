@@ -1131,6 +1131,9 @@ function M.node(v)
       node[i] = M.node(v[i])
     end
     return node
+  elseif ty == "row" then
+    local node = M.parse(M.value_text(v)) --[[@as table]]
+    return node
   end
   blob_error()
   return { t = NULL }
@@ -1160,6 +1163,8 @@ function M.value_text(v)
     return quote(require("flatql.datetime").json_text(v))
   elseif ty == "array" or ty == "multiset" then
     return require("flatql.array").json_text(v --[[@as table]])
+  elseif ty == "row" then
+    return require("flatql.rowvalue").text(v --[[@as table]], M.value_text)
   end
   blob_error()
   return ""

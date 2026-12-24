@@ -719,7 +719,9 @@ function M.create(session, s)
     E.raise("ERROR", 'type "%s" already exists', s.name)
   end
   local routine = require("flatql.routine")
-  if domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true) then
+  if T.row_type(s.type) then
+    E.raise("ERROR", "the source type of a distinct type is no row type (%s)", s.type)
+  elseif domain.of_cast(session, s.type, schema) or s.type:find(".", 1, true) then
     E.raise("ERROR", "the source type of a distinct type is a built-in one, not %s", s.type)
   elseif not overload.designator(session, s.type) then
     E.raise("ERROR", 'type "%s" does not exist', s.type)

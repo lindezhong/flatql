@@ -29,6 +29,12 @@ local function value(v, flow)
       t[i] = value(v[i], true)
     end
     return "[" .. table.concat(t, ", ") .. "]"
+  elseif ty == "row" then
+    local t = {}
+    for i, name in ipairs(v.ty.names) do
+      t[i] = Y.dquote(name) .. ": " .. value(v[i], true)
+    end
+    return "{" .. table.concat(t, ", ") .. "}"
   end
   return T.totext(v)
 end

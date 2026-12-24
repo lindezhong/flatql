@@ -461,7 +461,7 @@ end
 ---@param home string? the session's name of a database
 ---@return table?
 function M.of_cast(session, typename, home)
-  if type(typename) ~= "string" then
+  if type(typename) ~= "string" or T.row_type(typename) then
     return nil
   end
   local element = T.collection_type(typename)
@@ -504,7 +504,7 @@ end
 ---@param typename string?
 ---@param schema string? the database of the column declared with it: only its unit's
 function M.known(session, typename, schema)
-  if type(typename) ~= "string" or not catalog.type_parts(typename) then
+  if type(typename) ~= "string" or T.row_type(typename) or not catalog.type_parts(typename) then
     return
   elseif not M.of_cast(session, typename) then
     E.raise("ERROR", 'type "%s" does not exist', typename)
@@ -531,6 +531,16 @@ function M.declared(session, typename, schema)
       local what = kind == "ARRAY" and "an array" or "a multiset"
       E.raise("UNSUPPORTED", "%s of the type %s is not supported", what, of)
     end
+  end
+  for _, t in ipairs((T.row_type(of) or {}).types or {}) do
+    local inner = t
+    while T.collection_type(inner) do
+      inner = T.collection_type(inner)
+    end
+    if M.of_cast(session, inner) or require("flatql.xtype").resolve(session.realm, inner) then
+      E.raise("UNSUPPORTED", "a row with a field of the type %s is not supported", inner)
+    end
+    M.declared(session, t, schema)
   end
   M.known(session, typename, schema)
   if
@@ -639,6 +649,9 @@ function M.create(session, s)
   writable(session, schema)
   if taken(session, schema, d, sc, s.name) then
     E.raise("ERROR", 'type "%s" already exists', s.name)
+  end
+  if T.row_type(s.type) then
+    E.raise("ERROR", '"%s" is not a valid base type for a domain', s.type) -- 9075-2 11.34
   end
   M.declared(session, s.type, schema)
   if require("flatql.sequence").SERIALS[lower(s.type)] then

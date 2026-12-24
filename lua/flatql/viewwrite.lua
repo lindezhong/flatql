@@ -55,7 +55,20 @@ local function references(session, probe, item, param)
   if not ok then
     error(err, 0)
   end
-  return found
+  local out = {}
+  for e, cid in pairs(found) do
+    local of = e.member_of
+    if not of or of.member then
+      out[of or e] = cid
+    end
+  end
+  return out
+end
+
+-- What stands for a node of references: the column's expression, or the field of it that the
+-- node names (t.a.x, a.x: planner.lua resolve_column).
+local function instead(e, expr)
+  return e.member and { kind = "field", expr = expr, name = e.name } or expr
 end
 
 -- An aggregate or a window function anywhere in a tree (not inside a subquery's own
@@ -184,7 +197,7 @@ function M.analyze(session, schema, vdef)
   local refs = references(session, probe, item, nil)
   for _, c in ipairs(cols) do
     local e = c.expr
-    if e.kind == "column" and refs[e] then
+    if e.kind == "column" and refs[e] and not e.member then
       c.base = bcols[refs[e]].name
     end
   end
@@ -226,7 +239,8 @@ local function view_side(info, node, qual)
       end
       c.table, c.schema, c.ttok, c.stok = qual or info.alias, nil, nil, nil
       c.name, c.quoted, c.tok = info.bcols[info.refs[e]].name, nil, nil
-      return c
+      c.member = nil
+      return instead(e, c)
     end
   end
   return copy(node, map)
@@ -333,7 +347,7 @@ function M.rewrite(session, s, param, schema, vdef, info)
     local map = {}
     for e, cid in pairs(mine) do
       map[e] = function()
-        return view_side(info, info.cols[cid].expr, qual)
+        return instead(e, view_side(info, info.cols[cid].expr, qual))
       end
     end
     return copy(node, map)

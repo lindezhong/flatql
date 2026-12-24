@@ -675,7 +675,7 @@ onlyif flatql
 statement error
 SELECT likelihood(NULL, (d, (SELECT c)));
 ----
-row value misused
+no such column: d
 
 statement error
 SELECT * FROM c;

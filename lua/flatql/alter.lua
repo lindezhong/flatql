@@ -1373,6 +1373,7 @@ local function add_column(session, s)
   if c.collate then
     c.collate = collation.check(session, c.collate, schema)
   end
+  require("flatql.sqlrow").only_null(c.type, c.default)
   if c.default then
     local cx = planner.context(session, nil, null_param)
     cx.default_of, cx.home = c.name, planner.home_of(session, def)
@@ -2043,6 +2044,7 @@ local function column_default(session, s)
   end
   local text = NULL
   if s.action == "set_default" then
+    require("flatql.sqlrow").only_null(col.type, s.default)
     local cx = planner.context(session, nil, null_param)
     cx.default_of, cx.home = col.name, planner.home_of(session, def)
     planner.compile(s.default, cx) -- constant, as CREATE TABLE's

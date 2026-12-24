@@ -310,6 +310,19 @@ NOTE["element"] = function(e, cx)
   set(cx.session, e.index, INTEGER)
 end
 
+NOTE["assign_field"] = function(e, cx)
+  local ty = T.row_type(overload.type_of(e.of, cx))
+  for _, assigned in ipairs(e.sets) do
+    local at, t = ty, nil ---@type table?, string?
+    for _, name in ipairs(assigned.path) do
+      local k = at and require("flatql.rowvalue").place(at, name)
+      t = at and k and at.types[k] or nil
+      at = T.row_type(t)
+    end
+    set(cx.session, assigned.expr, t and of_key(t) or nil)
+  end
+end
+
 NOTE["assign_element"] = function(e, cx)
   local t = overload.type_of(e.of, cx)
   set(cx.session, e.index, INTEGER)

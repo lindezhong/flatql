@@ -667,6 +667,12 @@ function M.quote(v, escape)
       out[i] = M.quote(v[i], escape)
     end
     return t:upper() .. "[" .. table.concat(out, ", ") .. "]"
+  elseif t == "row" then
+    local out = {}
+    for i = 1, v.n do
+      out[i] = M.quote(v[i], escape)
+    end
+    return "ROW(" .. table.concat(out, ", ") .. ")"
   end
   return M.format(escape and "%#Q" or "%Q", { T.totext(v) }, 1)
 end

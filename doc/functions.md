@@ -44,7 +44,7 @@ arithmetic and aggregates).
 | `substr(X, Y [, Z])`, `substring(...)` | Z characters of X from the Y-th (negative Y counts from the end) |
 | `SUBSTRING(X FROM Y [FOR Z])`, `SUBSTRING(X FOR Z)` | PostgreSQL's: the characters from the Y-th to the (Y+Z−1)-th that exist (a Y below 1 is not counted from the end); a negative Z fails |
 | `trim_array(A, N)` | an array without its last N elements |
-| `typeof(X)` | `'null'`, `'integer'`, `'decimal'`, `'real'`, `'decfloat'`, `'text'`, `'blob'`, `'boolean'`, `'json'`, `'array'`, `'multiset'`, or a [date/time](sql.md#dates-and-times)'s: `'date'`, `'time'`, `'timetz'`, `'timestamp'`, `'timestamptz'`, `'interval'` |
+| `typeof(X)` | `'null'`, `'integer'`, `'decimal'`, `'real'`, `'decfloat'`, `'text'`, `'blob'`, `'boolean'`, `'json'`, `'array'`, `'multiset'`, `'row'`, or a [date/time](sql.md#dates-and-times)'s: `'date'`, `'time'`, `'timetz'`, `'timestamp'`, `'timestamptz'`, `'interval'` |
 | `unhex(X [, Y])` | the blob X spells in hex, pairs of digits separated by characters of Y; NULL if X has others |
 | `unicode(X)` | the code point of X's first character |
 | `unistr(X)` | X with `\XXXX`, `\uXXXX`, `\+XXXXXX`, `\UXXXXXXXX` escapes made characters, `\\` a backslash |

@@ -484,6 +484,9 @@ function M.create(session, s, schema)
   check_body(s)
   local known = require("flatql.domain").known
   for _, p in ipairs(s.params) do
+    if T.row_type(p.type) then -- 9075-2 11.60 SR 12 a)
+      E.raise("ERROR", 'parameter "%s" cannot be of a row type', p.name or "")
+    end
     known(session, p.type)
   end
   known(session, s.returns)

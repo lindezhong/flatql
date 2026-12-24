@@ -315,6 +315,8 @@ M.SUBSCRIPTED = {
   subquery = true,
   array = true,
   element = true,
+  field = true,
+  vector = true,
 }
 
 -- The words an operator or a predicate of multisets starts with (parsemultiset.lua), or after NOT.
@@ -1372,11 +1374,19 @@ function M.parse(sql, file, dynamic)
 
   -- A primary expression and its subscripts: x[1], x[i + 1][2] (the standard's S091, 9075-2
   -- 6.24). SQLite's x [name] is x with an alias, which it stays when x is no array
-  -- (planner.lua subscripted).
+  -- (planner.lua subscripted). And its fields: (x).a, f(x).a (T051, 6.15).
   local function prefix()
     local e = primary()
-    while peek().quoted == "[" and M.SUBSCRIPTED[e.kind] do
+    while M.SUBSCRIPTED[e.kind] do
       local t = peek()
+      while is_op(".") and is_name(1, true) and not is_op("(", 2) do
+        i = i + 1
+        e = { kind = "field", expr = e, name = (name(true)), line = t.line, col = t.col }
+        t = peek()
+      end
+      if t.quoted ~= "[" then
+        break
+      end
       local index = bracketed(t, parse_expr)
       if not index then
         break
@@ -2718,6 +2728,14 @@ function M.parse(sql, file, dynamic)
     -- A column assigned: its name, token and subscript.
     local function column()
       local n, _, tok = name(true)
+      local path
+      while accept_op(".") do -- a.x, a field of a row (PostgreSQL's)
+        path = path or {}
+        path[#path + 1] = (name(true))
+      end
+      if path then
+        return { column = n, tok = tok, path = path }
+      end
       local t = peek()
       local index = t.quoted == "[" and bracketed(t, parse_expr) or nil
       if index then
@@ -2732,6 +2750,30 @@ function M.parse(sql, file, dynamic)
       elseif c.index then
         local of = { kind = "column", table = target, name = c.column }
         e = { kind = "assign_element", of = of, index = c.index, expr = e }
+        e.line, e.col = c.tok.line, c.tok.col
+      elseif c.path and e.kind == "default" then
+        fail_at(e.line and e or c.tok, "ERROR", "cannot set a field of a row to DEFAULT")
+      elseif c.path then
+        -- the fields of one column together: SET a.x = 1, a.y = 2
+        for _, other in ipairs(set) do
+          local o = other.expr
+          if o.kind == "assign_field" and other.column:lower() == c.column:lower() then
+            for _, x in ipairs(o.sets) do
+              for k = 1, math.min(#x.path, #c.path) do
+                if x.path[k]:lower() ~= c.path[k]:lower() then
+                  break
+                elseif k == math.min(#x.path, #c.path) then
+                  local shown = c.column .. "." .. table.concat(c.path, ".")
+                  fail_at(c.tok, "ERROR", 'multiple assignments to same field "%s"', shown)
+                end
+              end
+            end
+            o.sets[#o.sets + 1] = { path = c.path, expr = e }
+            return
+          end
+        end
+        local of = { kind = "column", table = target, name = c.column }
+        e = { kind = "assign_field", of = of, sets = { { path = c.path, expr = e } } }
         e.line, e.col = c.tok.line, c.tok.col
       end
       set[#set + 1] = { column = c.column, expr = e, tok = c.tok }
@@ -3063,9 +3105,29 @@ function M.parse(sql, file, dynamic)
     return text
   end
 
+  -- ROW (name type, ...) (the standard's T051, 9075-2 6.1 <row type>), after ROW: its name.
+  local function row_type()
+    local names, types, seen = {}, {}, {}
+    expect_op("(")
+    repeat
+      local n, _, t = name(true)
+      if seen[n:lower()] then
+        fail_at(t, "ERROR", 'field "%s" specified more than once', n)
+      end
+      seen[n:lower()], names[#names + 1] = true, n
+      types[#types + 1] = type_name() or syntax()
+    until not accept_op(",")
+    expect_op(")")
+    return T.make_row_type(names, types).name
+  end
+
   -- A type but for what makes it an array's (type_name).
   local function base_type(ends, foreign)
     local words = {}
+    if is_kw("ROW") and is_op("(", 1) then
+      i = i + 1
+      return row_type()
+    end
     while
       is_name(0, true)
       and not (ends and words[1] and ends())
@@ -4916,6 +4978,7 @@ function M.parse(sql, file, dynamic)
         local ZONES = { "WITH TIME ZONE", "WITHOUT TIME ZONE" }
         -- The end (exclusive) of the type name that starts at list[k]; the list's tokens
         -- from there on are no part of it.
+        local type_end
         local function base_end(list, k)
           local function word_at(n)
             local t = list[n]
@@ -4973,7 +5036,20 @@ function M.parse(sql, file, dynamic)
             syntax(t)
           end
           local first = word_at(k)
-          if CONSTRUCTORS[first] then
+          if first == "ROW" and op_at(k + 1, "(") then -- ROW(field type, ...)
+            local n = k + 1
+            repeat
+              local u = list[n + 1]
+              if not u or (u.type ~= "id" and u.type ~= "keyword") then
+                syntax(u or peek())
+              end
+              n = type_end(list, n + 2)
+            until not op_at(n, ",")
+            if not op_at(n, ")") then
+              syntax(list[n] or peek())
+            end
+            return n + 1
+          elseif CONSTRUCTORS[first] then
             unsupported(t, "the type " .. first)
           end
           local n = k + 1
@@ -4997,7 +5073,7 @@ function M.parse(sql, file, dynamic)
           return n
         end
         -- The end of the type name at list[k], with what makes it an array's.
-        local function type_end(list, k)
+        function type_end(list, k)
           local n = base_end(list, k)
           while true do
             local t = list[n]
@@ -7472,6 +7548,14 @@ function dump_expr(e)
     return "(array" .. (#e.list > 0 and " " or "") .. dump_list(e.list) .. ")"
   elseif k == "element" then
     return ("(element %s %s)"):format(dump_expr(e.expr), dump_expr(e.index))
+  elseif k == "field" then
+    return ("(field %s %s)"):format(dump_expr(e.expr), e.name)
+  elseif k == "assign_field" then
+    local sets = {}
+    for n, set in ipairs(e.sets) do
+      sets[n] = table.concat(set.path, ".") .. " " .. dump_expr(set.expr)
+    end
+    return ("(assign-field %s)"):format(table.concat(sets, " "))
   elseif k == "assign_element" then
     return ("(assign-element %s %s)"):format(dump_expr(e.index), dump_expr(e.expr))
   elseif k == "call" then

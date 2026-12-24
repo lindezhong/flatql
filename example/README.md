@@ -49,3 +49,4 @@ with the phase that brings it.
 | [foreign](foreign/) | SQL/MED: a foreign-data wrapper with a validator, servers and their options (`ALTER ... OPTIONS`), user mappings, `DROP ... CASCADE`; foreign tables through textkit's wrapper: read, written, joined, `EXPLAIN QUERY PLAN` (`tables.sql`); file_fdw over a CSV log (`files.sql`); flatql_fdw over another database, `IMPORT FOREIGN SCHEMA`, one transaction over both (`flatql_fdw.sql`) | 0.10.0 |
 | [window](window/) | window functions: rankings, a running total, a moving average, `lag`, a share of a partition, `RANGE` by value; `FILTER` | 3a |
 | [arrays](arrays/) | an array column, its elements read and changed, `UNNEST` and `ARRAY_AGG`, `ARRAY(SELECT ...)`, arrays compared | 0.13.0 |
+| [rows](rows/) | a column of a row type, its fields read and changed (`address.city`, `SET address.zip = ...`), rows compared, cast, from a subquery | 0.13.0 |

@@ -31,10 +31,10 @@ select array[1, date '2024-01-31']
 ARRAY types integer and date cannot be matched
 
 onlyif flatql
-statement error
+query
 select array[(1, 2)]
 ----
-row value misused
+[{"f1":1,"f2":2}]
 
 onlyif flatql
 query

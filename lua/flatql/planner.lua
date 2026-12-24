@@ -55,6 +55,7 @@ local AFFINITY = {
   INTERVAL = "interval",
   ARRAY = "array",
   MULTISET = "multiset",
+  ROW = "row",
 }
 local DATETIME_AFF = {
   date = true,
@@ -86,6 +87,9 @@ local COMPARISON =
   { ["="] = true, ["!="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
 
 local function compare_affinity(a, b)
+  if a == "row" or b == "row" then
+    return "row" -- (its fields compare as they are; a text beside one is read as its type)
+  end
   if a == "array" or b == "array" then
     if a == "multiset" or b == "multiset" then
       E.raise("ERROR", "an array cannot be compared with a multiset")
@@ -389,6 +393,9 @@ local function colref(scope, cid, cx, env)
   return {
     f = f,
     aff = AFFINITY[col.affinity],
+    t = col.affinity == "ROW" and overload.designator(cx and cx.session, col.type)
+      or col.affinity == "ROW" and col.meta and overload.of_column(cx and cx.session, col.meta)
+      or nil,
     -- A data type that orders its values does so over the column's collation (16.10).
     coll = xt and xt.coll or col.undetermined or collations.of_column(scope.realm, col),
     xtype = xt,
@@ -710,6 +717,11 @@ local function accessor_base(e, cx)
   return find_column(base, cx), nil
 end
 
+-- sqlrow.lua: what is done with values that are rows.
+local function sqlrow()
+  return require("flatql.sqlrow")
+end
+
 -- Whether a column found is JSON (a routine's parameter, with no affinity, says so).
 local function is_json(x)
   return x ~= nil and (x.aff == "json" or x.json == true)
@@ -723,6 +735,11 @@ local function accessor(e, cx)
     E.raise("ERROR", "no such column: %s", qualified(e.args[1]))
   end
   ---@cast x table
+  if x.aff == "row" or x.aff == "array" and e.accessor.has_field then
+    local r = sqlrow().walk(e, x, steps and 2 or 1, cx)
+    r.name = e.accessor.name or x.name
+    return r
+  end
   if x.aff == "array" and e.accessor.element then
     e.accessor.is_element = true
     local r = compile(e.accessor.element, cx)
@@ -776,7 +793,11 @@ local function subscripted(c, cx)
     ok = ok and overload.element_type(overload.plain(cx.session, x)) ~= nil
   else
     ok, x = pcall(accessor_base, node, cx)
-    ok = ok and (is_json(x) or x ~= nil and x.aff == "array" and node.accessor.element ~= nil)
+    if ok and x ~= nil and not is_json(x) then
+      ok = x.aff == "row" or x.aff == "array" and node.accessor.element ~= nil
+    else
+      ok = ok and x ~= nil
+    end
   end
   if ok then
     return { expr = c.accessor.expr, text = c.accessor.text }
@@ -789,19 +810,31 @@ end
 
 local function resolve_column(e, cx)
   local found = find_column(e, cx)
+  e.member = nil -- (same_expr's)
   if found then
     return found
   end
   if e.schema then
     -- a.b.c, no column c: the member c of the JSON column b of the table a.
     local base = { kind = "column", table = e.schema, name = e.table }
-    base.tok, base.ttok = e.ttok, e.stok
+    base.tok, base.ttok, base.member_of = e.ttok, e.stok, e
     local x = find_column(base, cx)
     if x and is_json(x) then
       local json = require("flatql.parsejson")
       local r = compile(json.accessor({ kind = "compiled", x = x }, json.member(e.name)), cx)
       r.name = e.name
       return r
+    elseif x and x.aff == "row" then -- the field c of the column b
+      e.member = true
+      return (sqlrow().field(x, e.name, cx.session))
+    end
+  elseif e.table then
+    -- a.b, no column b of a table a: the field b of the column a.
+    local base = { kind = "column", name = e.table, tok = e.ttok, member_of = e }
+    local x = find_column(base, cx)
+    if x and x.aff == "row" then
+      e.member = true
+      return (sqlrow().field(x, e.name, cx.session))
     end
   end
   if not e.table then
@@ -1323,6 +1356,7 @@ local NO_ROW = setmetatable({}, {
 -- that row.
 local function subquery_items(e, cx)
   local plan = sub_plan(e, cx, true)
+  plan.last.names = plan.names -- (overload.lua type_of)
   overload.note_columns(e, plan.last)
   local get = for_row(cx, rows_of(cx, plan, 1))
   local cur
@@ -1350,12 +1384,43 @@ local function vector_items(e, cx)
   end
   local xs = {}
   for i, a in ipairs(e.list) do
-    if a.kind == "vector" then
-      E.raise("ERROR", "row value misused")
+    if a.kind == "array" then
+      a.assigned = a.assigned or e.assigned
+    elseif a.kind == "vector" then
+      a.assigned = e.assigned
     end
     xs[i] = compile(a, cx)
   end
   return xs
+end
+
+-- The two sides of a comparison of rows, each as its fields' expressions: a row value's items, or
+-- the fields of an expression that gives rows; beside the latter a text, a parameter and NULL are
+-- read as rows of its type. Nil when neither side is a row; then the sides compiled.
+local function row_sides(le, re, cx)
+  local ls, rs = vector_items(le, cx), vector_items(re, cx)
+  if ls and rs then
+    return ls, rs
+  end
+  local l, r = not ls and compile(le, cx) or nil, not rs and compile(re, cx) or nil
+  local lrow, rrow = l and l.aff == "row", r and r.aff == "row"
+  if not (ls or rs or lrow or rrow) then
+    return nil, nil, l, r
+  end
+  local function side(xs, x, row, other)
+    if xs then
+      return xs
+    elseif row then
+      return sqlrow().split(x, cx)
+    elseif x.param or x.const and (x.value == NULL or type(x.value) == "string") then
+      local ty = other and sqlrow().type(other)
+      if ty then
+        return sqlrow().split(x, cx, ty)
+      end
+    end
+    E.raise("ERROR", "row value misused")
+  end
+  return side(ls, l, lrow, rrow and r), side(rs, r, rrow, lrow and l)
 end
 
 -- A row value's IS NULL (the standard's <null predicate>, F481): true when every element
@@ -1410,6 +1475,11 @@ local function vector_compare(op, ls, rs)
     if type(a) == "table" then
       if equality and T.unknown(a, b) then
         return nil, false
+      elseif ordering and T.is_row(a) and T.is_row(b) then
+        ---@cast b table
+        if require("flatql.rowvalue").unknown(a, b, true) then
+          return nil, false
+        end
       elseif ordering and T.is_multiset(a) then
         T.no_multiset(op)
       end
@@ -2579,7 +2649,14 @@ end
 -- with that comparison's affinity and collation, the base computed once per row; without,
 -- each WHEN is a truth value. No WHEN matching: ELSE, or NULL.
 local function case(e, cx)
-  if e.base and is_row(e.base, cx) then
+  if
+    e.base
+    and (
+      e.base.kind == "vector"
+      or is_row(e.base, cx)
+      or T.rows and compile(e.base, cx).aff == "row"
+    )
+  then
     -- CASE (a, b) WHEN (x, y): each WHEN a row value comparison, the row value computed for
     -- each (expr.c sqlite3ExprCodeTarget TK_CASE compares with each WHEN).
     local whens = {}
@@ -2646,18 +2723,11 @@ local function inlist(e, cx)
   if e.select or e.table then
     return in_select(e, cx)
   end
-  if e.expr.kind == "subquery" and is_row(e.expr, cx) then
-    E.raise("ERROR", "row value misused") -- (SELECT a, b) IN (list): SQLite refuses it
-  end
-  local ls = vector_items(e.expr, cx)
-  if ls then
+  if is_row(e.expr, cx) or T.rows and compile(e.expr, cx).aff == "row" then
     -- (a, b) IN ((1, 2), (3, 4)): the equalities joined by OR.
     local r = const(0)
     for _, item in ipairs(e.list) do
-      local rs = vector_items(item, cx)
-      if not rs then
-        E.raise("ERROR", "row value misused")
-      end
+      local ls, rs = row_sides(e.expr, item, cx)
       r = logical("OR", r, vector_compare("=", ls, rs))
     end
     if e.negated then
@@ -2737,6 +2807,10 @@ end
 -- (SELECT ...): its first row's value, NULL without rows; the affinity of its column
 -- (expr.c sqlite3ExprAffinity, TK_SELECT), no collation.
 function subquery(e, cx)
+  if is_row(e, cx) then -- a row subquery (9075-2 7.15): NULLs without rows
+    local xs = subquery_items(e, cx)
+    return sqlrow().value(xs, overload.type_of(e, cx))
+  end
   local plan = sub_plan(e, cx, true)
   if #plan.names ~= 1 then
     E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
@@ -2840,19 +2914,34 @@ function exists(e, cx)
   }
 end
 
+-- The left side of a comparison with the rows of a subquery of n columns: a row value's items, the
+-- fields of an expression that gives rows, or the one expression.
+local function left_items(e, cx, n)
+  local xs = vector_items(e, cx)
+  if xs then
+    return xs
+  end
+  local x = compile(e, cx)
+  return n > 1 and x.aff == "row" and sqlrow().split(x, cx) or { x }
+end
+
 -- x op ANY | SOME | ALL (SELECT ...) (SQL-92 8.8; PostgreSQL nodeSubplan.c ExecScanSubPlan):
 -- ANY is 1 when a row's comparison is true, else NULL when one is NULL, else 0; ALL is 0
 -- when one is false, else NULL when one is NULL, else 1; without rows, ANY is 0 and ALL 1.
 -- = ANY is IN and <> ALL is NOT IN (in_select, its hash set). Each comparison is the
 -- operator's with x (a row value too) and the row's columns, their affinities and
 -- collations.
-local function quantified(e, cx)
-  if e.op == "=" and not e.all or e.op == "!=" and e.all then
+---@param plan table? the subquery's, planned
+---@param lhs table[]? the left side, compiled
+local function quantified(e, cx, plan, lhs)
+  if not plan and (e.op == "=" and not e.all or e.op == "!=" and e.all) then
     return in_select({ expr = e.left, select = e.select, negated = e.all }, cx)
+  elseif not plan then
+    plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
+    overload.note_columns(e.select, plan.last)
   end
-  local plan = planned_sub(cx, e, e.select, "LIST SUBQUERY")
-  overload.note_columns(e.select, plan.last)
-  local lhs = vector_items(e.left, cx) or { compile(e.left, cx) }
+  ---@cast plan table
+  lhs = lhs or left_items(e.left, cx, #plan.names)
   local n = #lhs
   if #plan.names ~= n then
     E.raise("ERROR", "sub-select returns %d columns - expected %d", #plan.names, n)
@@ -2868,10 +2957,15 @@ local function quantified(e, cx)
       aff = m.aff,
       coll = m.coll, -- (a query's column: no explicit one)
       column = m.column,
+      t = m.t,
     }
   end
   local x
-  if e.left.kind == "vector" then
+  if n == 1 and (lhs[1].aff == "row" or rhs[1].aff == "row") then
+    local l = { kind = "compiled", x = lhs[1] }
+    local ls, rs = row_sides(l, { kind = "compiled", x = rhs[1] }, cx)
+    x = vector_compare(e.op, ls, rs)
+  elseif n > 1 or e.left.kind == "vector" then
     x = vector_compare(e.op, lhs, rhs)
   else
     x = comparison(e.op, lhs[1], rhs[1])
@@ -2915,10 +3009,15 @@ function in_select(e, cx)
     }
   local plan = planned_sub(cx, e, sel, "LIST SUBQUERY")
   overload.note_columns(e.select or e, plan.last)
-  local lhs = vector_items(e.expr, cx) or { compile(e.expr, cx) }
+  local lhs = left_items(e.expr, cx, #plan.names)
   local n = #lhs
   if #plan.names ~= n then
     E.raise("ERROR", "sub-select returns %d columns - expected %d", #plan.names, n)
+  end
+  if n == 1 and (lhs[1].aff == "row" or plan.last[1].aff == "row") then
+    -- Rows: field by field, as their comparison is.
+    local all = e.negated
+    return quantified({ op = all and "!=" or "=", all = all, left = e.expr }, cx, plan, lhs)
   end
   local affs, cmps, keyfns, lfs = {}, {}, {}, {}
   for i = 1, n do
@@ -3005,6 +3104,9 @@ function in_select(e, cx)
   }
 end
 
+-- The expressions that give the values of others, rows too, and say no affinity.
+local MAY_BE_ROW = { case = true, call = true, element = true, subquery = true, multiset = true }
+
 local function compile_node(e, cx)
   local k = e.kind
   local gs = cx.gsets
@@ -3017,7 +3119,9 @@ local function compile_node(e, cx)
   if k == "compiled" then
     return e.x
   elseif k == "vector" then
-    E.raise("ERROR", "row value misused")
+    local xs = vector_items(e, cx) --[[@as table]]
+    local r = sqlrow().value(xs, overload.type_of(e, cx))
+    return fold(r, r.f)
   elseif k == "case" then
     return case(e, cx)
   elseif k == "cast" then
@@ -3051,7 +3155,7 @@ local function compile_node(e, cx)
         distinct = dom.key and dom or nil,
       }
     end
-    if e.expr.kind == "array" then
+    if e.expr.kind == "array" or e.expr.kind == "vector" then
       e.expr.assigned = true
     end
     local x = compile(e.expr, cx)
@@ -3172,16 +3276,26 @@ local function compile_node(e, cx)
     return fold(r, r.f)
   elseif k == "binary" then
     local op = e.op
-    -- A row value in another operator: misused, or (a subquery) of too many columns.
-    local vector = e.left.kind == "vector" or e.right.kind == "vector"
-    if vector or COMPARISON[op] and (is_row(e.left, cx) or is_row(e.right, cx)) then
-      local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
-      if not (ls and rs) or not COMPARISON[op] then
-        E.raise("ERROR", "row value misused")
+    local l, r
+    if COMPARISON[op] then
+      local ls, rs
+      ls, rs, l, r = row_sides(e.left, e.right, cx)
+      if ls then
+        return vector_compare(op, ls, rs)
       end
-      return vector_compare(op, ls, rs)
+    else
+      -- A row value in another operator: misused, or (a subquery) of too many columns.
+      for _, a in ipairs({ e.left, e.right }) do
+        if a.kind == "vector" then
+          E.raise("ERROR", "row value misused")
+        elseif is_row(a, cx) then
+          E.raise("ERROR", "sub-select returns %d columns - expected 1", #sub_plan(a, cx).names)
+        end
+      end
+      l, r = compile(e.left, cx), compile(e.right, cx)
     end
-    local l, r = compile(e.left, cx), compile(e.right, cx)
+    ---@cast l table
+    ---@cast r table
     if op == "AND" or op == "OR" then
       return logical(op, l, r)
     elseif op == "||" and (COLLECTION[l.aff] or COLLECTION[r.aff]) then
@@ -3254,22 +3368,25 @@ local function compile_node(e, cx)
         return fold(r, r.f)
       end
     end
-    if
-      e.left.kind == "vector"
-      or re.kind == "vector"
-      or not isnull and (is_row(e.left, cx) or is_row(re, cx))
-    then
-      local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
-      if not (ls and rs) then
+    local l, r
+    local lrow = e.left.kind == "vector" or not isnull and is_row(e.left, cx)
+    local rrow = re.kind == "vector" or not isnull and is_row(re, cx)
+    if not (lrow and rrow) then
+      l, r = compile(e.left, cx), compile(re, cx)
+      if l.aff == "row" and isnull and not e.distinct_from then
+        local n = vector_isnull(sqlrow().split(l, cx), e.negated)
+        return fold(n, n.f)
+      elseif lrow and r.aff ~= "row" or rrow and l.aff ~= "row" then
         E.raise("ERROR", "row value misused")
       end
+    else
+      local ls, rs = vector_items(e.left, cx), vector_items(e.right, cx)
       local want = not e.negated
       if e.distinct_from then
         want = not want
       end
       return vector_compare(want and "is" or "is not", ls, rs)
     end
-    local l, r = compile(e.left, cx), compile(e.right, cx)
     l, r = typed_const(l, r), typed_const(r, l)
     local aff, coll = compare_affinity(l.aff, r.aff), cmpfn(collation(l, r))
     local lf, rf = l.f, r.f
@@ -3310,6 +3427,10 @@ local function compile_node(e, cx)
       return fold(r, r.f)
     end
     local x = compile(e.expr, cx)
+    if x.aff == "row" then
+      local r = vector_isnull(sqlrow().split(x, cx), e.negated)
+      return fold(r, r.f)
+    end
     local f, neg = x.f, e.negated
     local r = {
       f = function(row)
@@ -3334,7 +3455,12 @@ local function compile_node(e, cx)
       end
       return compile(either, cx)
     end
-    if is_row(e.expr, cx) or is_row(e.low, cx) or is_row(e.high, cx) then
+    if
+      is_row(e.expr, cx)
+      or is_row(e.low, cx)
+      or is_row(e.high, cx)
+      or T.rows and compile(e.expr, cx).aff == "row"
+    then
       -- (a, b) BETWEEN x AND y: x <= (a, b) AND (a, b) <= y, the row value computed twice.
       local both = {
         kind = "binary",
@@ -3405,6 +3531,10 @@ local function compile_node(e, cx)
     return require("flatql.sqlmultiset").compile(e, cx, fold, element_cast)
   elseif k == "assign_element" then
     return assign_element(e, cx)
+  elseif k == "field" then
+    return sqlrow().compile(e, cx)
+  elseif k == "assign_field" then
+    return sqlrow().assign(e, cx)
   elseif k == "call" and e.accessor then
     return accessor(e, cx)
   elseif k == "call" then
@@ -3414,6 +3544,13 @@ local function compile_node(e, cx)
 end
 function compile(e, cx)
   local x = compile_node(e, cx)
+  if T.rows and not x.t and (x.aff == "row" or x.aff == nil and MAY_BE_ROW[e.kind]) then
+    local t = overload.type_of(e, cx)
+    if T.row_type(t) then
+      x.aff, x.t = "row", t
+      x.type = x.type or e.kind == "cast" and e.type or nil
+    end
+  end
   if distinct.any(cx.session) then
     distinct.check(e, cx)
   end
@@ -4039,6 +4176,7 @@ end
 local PLACE = { line = true, col = true, quoted = true, pos = true, stop = true, sql = true }
 PLACE.tok, PLACE.ttok, PLACE.stok, PLACE.ntok = true, true, true, true
 PLACE.home, PLACE.bound = true, true
+PLACE.t = true -- (a type that overload.lua noted)
 
 -- Whether two calls of one name have the same functions of CREATE FUNCTION to be of.
 local function same_functions(session, a, b)
@@ -4053,6 +4191,11 @@ local function same_functions(session, a, b)
     end
   end
   return true
+end
+
+-- t.a.x and a.x that are no column but a field of one (resolve_column): (a).x.
+local function field_of(e)
+  return { kind = "field", expr = { kind = "column", name = e.table }, name = e.name }
 end
 
 ---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
@@ -4070,6 +4213,7 @@ function M.same_expr(a, b, session)
   if type(a) ~= "table" or type(b) ~= "table" then
     return false
   end
+  a, b = a.member and field_of(a) or a, b.member and field_of(b) or b
   local ma, mb = getmetatable(a), getmetatable(b)
   if ma or mb then -- values: a REAL, a blob
     return ma == mb and T.key(a) == T.key(b)
@@ -4176,7 +4320,7 @@ function M.returning_in(cx, cols)
       end
     else
       local x = compile(c.expr, cx)
-      local named = c.expr.kind == "column" or c.expr.accessor
+      local named = c.expr.kind == "column" or c.expr.accessor or c.expr.kind == "field"
       names[#names + 1] = c.alias or (named and x.name) or c.text
       fs[#fs + 1] = x.f
       last[#fs] = { ast = c.expr, cx = cx }
@@ -4287,6 +4431,9 @@ local function index_terms(where, cx)
     end
     local l, lfree = side(le)
     local r, rfree = side(re)
+    if l.aff == "row" or r.aff == "row" then
+      return -- nor is one with an expression that gives rows
+    end
     l, r = typed_const(l, r), typed_const(r, l)
     local coll, aff = collation(l, r), compare_affinity(l.aff, r.aff)
     if lfree and not rfree then
@@ -4304,7 +4451,7 @@ local function index_terms(where, cx)
       compared(e.left, e.right, "is")
     elseif k == "isnull" and not e.negated then
       local x, free = side(e.expr)
-      if not free then
+      if not free and x.aff ~= "row" then
         add(x, e.expr, "is", {
           function()
             return NULL
@@ -4336,7 +4483,7 @@ local function index_terms(where, cx)
       and not is_row(e.expr, cx)
     then
       local x, free = side(e.expr)
-      if not free then
+      if not free and x.aff ~= "row" then
         local vals, ys, all = {}, {}, true
         for i, a in ipairs(e.list) do
           local y, yfree = side(a)
@@ -4901,7 +5048,11 @@ local function order_compare(terms)
           c = (x == NULL) == t.nulls_first and -1 or 1
         end
       else
-        c = compare(x, y, t.cmp)
+        if t.nulls_first == (t.desc == true) and T.is_row(x) and T.is_row(y) then
+          c = require("flatql.rowvalue").compare(x, y, true) -- NULLS LAST of its fields too
+        else
+          c = compare(x, y, t.cmp)
+        end
         if t.desc then
           c = -c
         end
@@ -4978,6 +5129,7 @@ local AFF_NAME = {
   interval = "INTERVAL",
   array = "ARRAY",
   multiset = "MULTISET",
+  row = "ROW",
 }
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.
@@ -5086,6 +5238,7 @@ local function column_meta(x)
     cid = x.cid,
     src = x.src,
     distinct = x.distinct,
+    t = x.aff == "row" and x.t or nil,
   }
 end
 
@@ -6603,7 +6756,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     else
       c.x = compile(c.ast, cx)
     end
-    local named = c.ast.kind == "column" or c.ast.accessor
+    local named = c.ast.kind == "column" or c.ast.accessor or c.ast.kind == "field"
     names[i] = c.alias or c.name or (named and c.x.name) or c.text
     if s.distinct then
       groupable(c.ast, c.x, cx, "DISTINCT")

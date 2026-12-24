@@ -313,7 +313,7 @@ local function row_node(...)
         return texts[a] < texts[b]
       end)
       node[i] = list
-    elseif T.is_boxed(v) then
+    elseif T.is_boxed(v) or T.is_row(v) then
       local text = T.totext(v) --[[@as string]]
       node[i] = jv.parse(text) or { t = "s", v = text }
     else

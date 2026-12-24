@@ -314,6 +314,9 @@ function M.put_type(r, declared)
     r.data_type, r.declared_data_type = kind, kind
     r.maximum_cardinality = kind == "ARRAY" and (max or require("flatql.array").MAX) or nil
     return
+  elseif T.row_type(declared) then
+    r.data_type, r.declared_data_type = "ROW", "ROW"
+    return
   end
   local length, octets = require("flatql.types").length_of(u:match("%((.-)%)"))
   local n, scale = tonumber(a) or length, tonumber(b)

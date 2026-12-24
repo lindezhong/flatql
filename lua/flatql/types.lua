@@ -11,6 +11,7 @@
 --   { c = n, x = exponent, p = 16 or 34 } DECFLOAT_MT -> DECFLOAT (decfloat.lua; s and n too)
 --   { n = cardinality, [1..n] } ARRAY_MT -> an array (array.lua; its text is s)
 --   the same, MULTISET_MT -> a multiset (multiset.lua)
+--   { n = degree, [1..n], ty = its type } ROW_MT -> a row (rowvalue.lua)
 --
 -- INTEGER values are Lua numbers that may be floats on Lua 5.3+ (arithmetic is done in
 -- floating point so that it never wraps): they are never printed with tostring (see
@@ -91,11 +92,21 @@ M.ARRAY_MT = {
 }
 -- A multiset (multiset.lua).
 M.MULTISET_MT = { __index = M.ARRAY_MT.__index, __tostring = M.ARRAY_MT.__tostring }
+-- A row (rowvalue.lua).
+M.ROW_MT = {
+  __index = function(v, k)
+    if k == "s" then
+      return M.row_text(v)
+    end
+    return nil
+  end,
+  __tostring = M.ARRAY_MT.__tostring,
+}
 M.DECIMAL_MT = N.MT
 M.DECFLOAT_MT = F.MT
 local REAL_MT, BLOB_MT, JSON_MT, DT_MT = M.REAL_MT, M.BLOB_MT, M.JSON_MT, M.DATETIME_MT
 local DEC_MT, DF_MT = M.DECIMAL_MT, M.DECFLOAT_MT
-local ARRAY_MT, MULTISET_MT = M.ARRAY_MT, M.MULTISET_MT
+local ARRAY_MT, MULTISET_MT, ROW_MT = M.ARRAY_MT, M.MULTISET_MT, M.ROW_MT
 
 -- datetime.lua, loaded when first needed (it needs this module).
 local dt_module
@@ -116,6 +127,23 @@ local multiset_module
 local function multisets()
   multiset_module = multiset_module or require("flatql.multiset")
   return multiset_module
+end
+
+-- rowvalue.lua, the same.
+local row_module
+local function rows()
+  row_module = row_module or require("flatql.rowvalue")
+  return row_module
+end
+
+---The text of a row: {"x":1,"y":null}.
+function M.row_text(v)
+  return rows().text(v)
+end
+
+---Whether a value is a row.
+function M.is_row(v)
+  return getmetatable(v) == ROW_MT
 end
 
 ---The text of an array or a multiset: [1,null,"a b"].
@@ -140,24 +168,24 @@ function M.is_collection(v)
 end
 
 ---Whether text beside a value is read as the value's type (M.beside), so that they may be equal
----though their keys are not: a date/time value, an array or a multiset.
+---though their keys are not: a date/time value, an array, a multiset or a row.
 ---@param v any
 ---@return boolean
 function M.reads_text(v)
   local mt = getmetatable(v)
-  return mt == DT_MT or mt == ARRAY_MT or mt == MULTISET_MT
+  return mt == DT_MT or mt == ARRAY_MT or mt == MULTISET_MT or mt == ROW_MT
 end
 
----Whether = of a value and any other is never true: NULL, and an array or a multiset with a NULL
----element.
+---Whether = of a value and any other is never true: NULL, and an array, a multiset or a row with
+---a NULL in it.
 ---@param v any
 ---@return boolean
 function M.equals_none(v)
-  return v == NULL or M.is_collection(v) and v.hole == true
+  return v == NULL or (M.is_collection(v) or M.is_row(v)) and v.hole == true
 end
 
 ---Whether = of two values, neither NULL, is unknown: arrays with NULL elements (array.lua), and
----multisets (multiset.lua).
+---multisets (multiset.lua) and rows (rowvalue.lua).
 ---@param a any
 ---@param b any
 ---@return boolean
@@ -168,6 +196,7 @@ function M.unknown(a, b)
   end
   return mt == ARRAY_MT and arrays().unknown(a, b)
     or mt == MULTISET_MT and multisets().unknown(a, b)
+    or mt == ROW_MT and rows().unknown(a, b)
 end
 
 ---The text of a TIMESTAMPTZ in the session's zone.
@@ -262,6 +291,12 @@ function M.beside(a, b)
   elseif ta == "string" and tb == "table" and M.is_collection(b) then
     local ok, v = pcall(arrays().parse, a, b.t or "TEXT", getmetatable(b))
     return ok and v or a, b
+  elseif ta == "table" and tb == "string" and getmetatable(a) == ROW_MT then
+    local ok, v = pcall(rows().cast, b, a.ty.name)
+    return a, ok and v or b
+  elseif ta == "string" and tb == "table" and getmetatable(b) == ROW_MT then
+    local ok, v = pcall(rows().cast, a, b.ty.name)
+    return ok and v or a, b
   elseif ta == "table" and tb == "string" and getmetatable(a) == DT_MT then
     local ok, v = pcall(dt().parse, a.k, b)
     return a, ok and v or b
@@ -354,8 +389,8 @@ function M.parse_json(s)
 end
 
 ---The SQL type of a value: "null", "integer", "decimal", "real", "decfloat", "text", "blob",
----"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz", "interval" or
----"array" (the result of typeof(); design 13.10, 13.11).
+---"boolean", "json", "date", "time", "timetz", "timestamp", "timestamptz", "interval",
+---"array", "multiset" or "row" (the result of typeof(); design 13.10, 13.11).
 ---@param v any
 ---@return string
 function M.typeof(v)
@@ -386,6 +421,8 @@ function M.typeof(v)
     return "array"
   elseif mt == MULTISET_MT then
     return "multiset"
+  elseif mt == ROW_MT then
+    return "row"
   end
   error("not a flatql value: " .. tostring(v), 2)
 end
@@ -414,6 +451,8 @@ function M.type_name(v)
     return (v.t or "text"):lower() .. "[]"
   elseif t == "multiset" then
     return (v.t or "text"):lower() .. " multiset"
+  elseif t == "row" then
+    return require("flatql.overload").name(v.ty.name)
   end
   return PG_NAMES[t] or t
 end
@@ -531,7 +570,7 @@ function M.numeric(v)
     return "dec", v
   elseif getmetatable(v) == DF_MT then
     return "dec", F.decimal(v --[[@as flatql.Decfloat]])
-  elseif M.is_collection(v) then
+  elseif M.is_collection(v) or M.is_row(v) then
     no_number(v, "numeric")
   end
   local s = t == "string" and v or v.s
@@ -626,7 +665,7 @@ function M.realvalue(v)
   local mt = getmetatable(v)
   if mt == REAL_MT or mt == DEC_MT or mt == DF_MT then
     return v.n
-  elseif mt == ARRAY_MT or mt == MULTISET_MT then
+  elseif mt == ARRAY_MT or mt == MULTISET_MT or mt == ROW_MT then
     no_number(v, "double precision")
   end
   return (M.atof(v.s))
@@ -651,7 +690,7 @@ function M.intvalue(v)
     return N.trunc(v, 0).c or (N.compare(v, 0) < 0 and -MAXINT or MAXINT)
   elseif getmetatable(v) == DF_MT then
     return M.intvalue(F.decimal(v --[[@as flatql.Decfloat]]))
-  elseif M.is_collection(v) then
+  elseif M.is_collection(v) or M.is_row(v) then
     no_number(v, "integer")
   end
   return (M.atoi(v.s))
@@ -673,7 +712,7 @@ function M.truth(v)
     return not N.is_zero(v)
   elseif t == "table" and getmetatable(v) == DF_MT then
     return not F.is_zero(v)
-  elseif t == "table" and M.is_collection(v) then
+  elseif t == "table" and (M.is_collection(v) or M.is_row(v)) then
     no_number(v, "boolean")
   end
   return M.realvalue(v) ~= 0
@@ -1283,6 +1322,8 @@ local function class(v)
     return 8
   elseif mt == MULTISET_MT then
     return 9
+  elseif mt == ROW_MT then
+    return 10
   end
   return 3
 end
@@ -1292,7 +1333,7 @@ end
 ---is the number M.shortest is) < text < blobs; text by the collation's
 ---compare (bytes by default); then JSON, then dates and timestamps (one time line), times,
 ---intervals, then arrays, then multisets (of which two that are the same give 0; they have no
----order, and what needs one refuses them before). -1, 0 or 1.
+---order, and what needs one refuses them before), then rows. -1, 0 or 1.
 ---@param a flatql.Value
 ---@param b flatql.Value
 ---@param collate (fun(a: string, b: string): integer)?
@@ -1334,6 +1375,8 @@ function M.compare(a, b, collate)
     return arrays().compare(a --[[@as table]], b --[[@as table]])
   elseif ca == 9 then
     return multisets().compare(a --[[@as table]], b --[[@as table]])
+  elseif ca == 10 then
+    return rows().compare(a --[[@as table]], b --[[@as table]])
   elseif ca >= 5 then
     return dt().compare(a, b)
   end
@@ -1375,6 +1418,8 @@ function M.key(v)
     return arrays().key(v)
   elseif mt == MULTISET_MT then
     return multisets().key(v)
+  elseif mt == ROW_MT then
+    return rows().key(v)
   end
   return "\255b" .. v.s
 end
@@ -1502,6 +1547,97 @@ function M.collection_type(name)
   return nil
 end
 
+-- name -> its row type or false
+local row_types = {}
+
+---Whether a type name of a row, or a row value, was met since the start.
+M.rows = false
+
+-- The name at i in a row type's name, quoted or not, and where it ends.
+local function field_name(s, i)
+  if sub(s, i, i) ~= '"' then
+    local _, e, name = find(s, "^([^%s,()]+)%s", i)
+    return name, e
+  end
+  local j = i + 1
+  while true do
+    local e = find(s, '"', j, true)
+    if not e then
+      return nil
+    elseif sub(s, e + 1, e + 1) ~= '"' then
+      return (sub(s, i + 1, e - 1):gsub('""', '"')), e + 1
+    end
+    j = e + 2
+  end
+end
+
+---The row type of these fields, known by its name from now on.
+---@param names string[]
+---@param types string[] the names of the fields' types, or their designators (overload.lua)
+---@return table ty { n, name, names, types, pad = { [i] = whether it is CHAR(n) } }
+function M.make_row_type(names, types)
+  local quote, parts = require("flatql.catalog").quote_name, {}
+  for i, name in ipairs(names) do
+    parts[i] = quote(name) .. " " .. types[i]
+  end
+  local name = "ROW(" .. table.concat(parts, ", ") .. ")"
+  local ty = row_types[name]
+  if not ty then
+    local pad = {}
+    for i, t in ipairs(types) do
+      pad[i] = M.padded(t) or nil
+    end
+    ty = { n = #names, name = name, names = names, types = types, pad = pad }
+    row_types[name] = ty
+    M.rows = true
+  end
+  return ty
+end
+
+---The row type a type's name names, ROW(x INTEGER, y VARCHAR(5)); nil for another type.
+---@param name string?
+---@return table? ty make_row_type's
+function M.row_type(name)
+  if not name then
+    return nil
+  end
+  local ty = row_types[name]
+  if ty == nil then
+    ty = false
+    local open = find(name, "^%s*[rR][oO][wW]%s*%(") and find(name, "(", 1, true)
+    if open and find(name, "%)%s*$") then
+      local names, types, i, good = {}, {}, open + 1, true
+      local stop = #name:match("^(.*)%)%s*$")
+      while good and i <= stop do
+        i = find(name, "%S", i) --[[@as integer]]
+        local field, e = field_name(name, i)
+        local from, depth, quoted = (e or 0) + 1, 0, false
+        local j = from
+        while field and j <= stop do
+          local c = sub(name, j, j)
+          if c == '"' then
+            quoted = not quoted
+          elseif not quoted and c == "(" then
+            depth = depth + 1
+          elseif not quoted and c == ")" then
+            depth = depth - 1
+          elseif not quoted and c == "," and depth == 0 then
+            break
+          end
+          j = j + 1
+        end
+        local of = field and sub(name, from, j - 1):match("^%s*(.-)%s*$") or ""
+        good = of ~= "" and depth == 0
+        names[#names + 1], types[#types + 1] = field, of
+        i = j + 1
+      end
+      ty = good and #names > 0 and M.make_row_type(names, types) or false
+    end
+    row_types[name] = ty
+  end
+  return ty or nil
+end
+
 ---An error: a multiset where an order or a grouping of values is needed (9075-2 9.12 SR 3, 9.14 SR
 ---3).
 ---@param what string the clause or the operator
@@ -1519,6 +1655,9 @@ function M.groupable(col, what)
     if kind == "MULTISET" then
       M.no_multiset(what)
     end
+    for _, t in ipairs(not of and (M.row_type(name) or {}).types or {}) do
+      M.groupable({ type = t }, what)
+    end
     name = of or nil
   end
 end
@@ -1532,7 +1671,7 @@ function M.collection_name(name)
   if not of then
     return name
   end
-  of = M.collection_type(of) and M.collection_name(of) or of:lower()
+  of = M.collection_type(of) and M.collection_name(of) or M.row_type(of) and of or of:lower()
   return of .. (kind == "MULTISET" and " multiset" or ("[%s]"):format(max or ""))
 end
 
@@ -1552,13 +1691,16 @@ local BINARY = {
 ---CHAR, CLOB, TEXT -> TEXT; BLOB, and the standard's BINARY and VARBINARY -> BLOB; REAL,
 ---FLOA, DOUB -> REAL; the standard's DECIMAL, DEC and NUMERIC -> DECIMAL, exact, and DECFLOAT;
 ---any other name (DATETIME, ...) -> NUMERIC; no type -> ANY (SQLite's BLOB affinity: no
----conversion). An array type -> ARRAY, a multiset type -> MULTISET (collection_type).
+---conversion). An array type -> ARRAY, a multiset type -> MULTISET (collection_type), a row type ->
+---ROW (row_type).
 ---@param name string? the type name, with its parameters (VARCHAR(20))
 ---@return string
 function M.affinity(name)
   local _, _, collection = M.collection_type(name)
   if collection then
     return collection
+  elseif M.row_type(name) then
+    return "ROW"
   end
   local dtype = M.datetime_type(name)
   if dtype then
@@ -1690,10 +1832,17 @@ function M.coerce(v, decl)
       return M.json(arrays().json_text(v))
     end
     return decl == "TEXT" and v.s or nil
+  elseif t == "table" and getmetatable(v) == ROW_MT then
+    if decl == "ROW" then
+      return v
+    elseif decl == "JSON" then
+      return M.json(rows().text(v, require("flatql.json").value_text))
+    end
+    return decl == "TEXT" and v.s or nil
   elseif v == NULL or decl == "ANY" then
     return v
-  elseif decl == "ARRAY" or decl == "MULTISET" then
-    -- (its type's name says what of: array.lua store)
+  elseif decl == "ARRAY" or decl == "MULTISET" or decl == "ROW" then
+    -- (its type's name says what of: array.lua and rowvalue.lua store)
     return (t == "string" or getmetatable(v) == JSON_MT) and v or nil
   end
   local kind = KINDS[decl]
@@ -2079,6 +2228,13 @@ function M.check_parameters(name)
     end
     return M.check_parameters(of)
   end
+  local row = M.row_type(name)
+  if row then
+    for _, t in ipairs(row.types) do
+      M.check_parameters(t)
+    end
+    return
+  end
   local base, args = name:upper():match("^%s*([^%(]-)%s*%((.*)%)%s*$")
   if not base then
     return
@@ -2129,6 +2285,10 @@ function M.misfit(v, col)
     limit = function(x)
       return arrays().store(x, name)
     end
+  elseif v ~= NULL and name and M.row_type(name) then
+    limit = function(x)
+      return rows().store(x, name)
+    end
   end
   if limit then
     local ok, e = pcall(limit, v)
@@ -2153,6 +2313,11 @@ function fit_of(name)
   if fit == nil and M.collection_type(name) then
     fit = function(v, loose)
       return arrays().store(v, name, loose)
+    end
+    fits[name] = fit
+  elseif fit == nil and M.row_type(name) then
+    fit = function(v, loose)
+      return rows().store(v, name, loose)
     end
     fits[name] = fit
   elseif fit == nil then
@@ -2199,7 +2364,7 @@ function M.store(v, col, loose)
     end
     return c
   elseif type(v) == "string" then
-    if col.affinity == "ARRAY" then
+    if col.affinity == "ARRAY" or col.affinity == "ROW" then
       return fit(v, loose)
     end
     local ok, x = pcall(fit, v) -- (an interval's text is read with its fields)
@@ -2243,7 +2408,14 @@ local function cast(v, name, assign)
   local t = type(v)
   if aff == "ARRAY" or aff == "MULTISET" then
     return arrays().cast(v, name, assign)
-  elseif t == "table" and M.is_collection(v) and aff ~= "TEXT" and aff ~= "JSON" then
+  elseif aff == "ROW" then
+    return rows().cast(v, name, assign)
+  elseif
+    t == "table"
+    and (M.is_collection(v) or getmetatable(v) == ROW_MT)
+    and aff ~= "TEXT"
+    and aff ~= "JSON"
+  then
     require("flatql.error").raise(
       "ERROR",
       "cannot cast type %s to %s",
@@ -2401,6 +2573,8 @@ function M.tolua(v)
       return v.n
     elseif mt == ARRAY_MT or mt == MULTISET_MT then
       return arrays().tolua(v)
+    elseif mt == ROW_MT then
+      return rows().tolua(v)
     elseif mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == DEC_MT or mt == DF_MT then
       return v.s -- JSON, a date/time, a decimal, a DECFLOAT: its text (design 13.7)
     end
@@ -2441,7 +2615,9 @@ function M.fromlua(v)
     return v
   elseif t == "table" then
     local mt = getmetatable(v)
-    if M.is_boxed(v) or mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or M.is_collection(v) then
+    if mt == BLOB_MT or mt == JSON_MT or mt == DT_MT or mt == ROW_MT then
+      return v
+    elseif M.is_boxed(v) or M.is_collection(v) then
       return v
     end
     -- Any other table is JSON (design 13.7, 13.11), but a list with a value JSON has not (a BLOB,

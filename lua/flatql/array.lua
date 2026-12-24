@@ -62,20 +62,27 @@ function M.type_of(items, n)
   return nil
 end
 
----The text of an array: a JSON array, a blob in it in base64 as in a file.
+---The text of an element, or of a row's field: JSON, a blob in base64 as in a file.
+---@param x any
+---@return string
+function M.item_text(x)
+  if T.is_blob(x) then
+    return jsonvalue.quote(require("flatql.storage.base64").encode(x.s))
+  elseif T.is_collection(x) then
+    return M.text(x)
+  elseif T.is_row(x) then
+    return require("flatql.rowvalue").text(x)
+  end
+  return require("flatql.json").value_text(x)
+end
+
+---The text of an array: a JSON array.
 ---@param v table
 ---@return string
 function M.text(v)
-  local json, out = require("flatql.json"), {}
+  local out = {}
   for i = 1, v.n do
-    local x = v[i]
-    if T.is_blob(x) then
-      out[i] = jsonvalue.quote(require("flatql.storage.base64").encode(x.s))
-    elseif T.is_collection(x) then
-      out[i] = M.text(x)
-    else
-      out[i] = json.value_text(x)
-    end
+    out[i] = M.item_text(v[i])
   end
   return "[" .. concat(out, ",") .. "]"
 end
@@ -165,34 +172,51 @@ end
 -- number with all its digits.
 -- file: a file's, where a blob is base64 as in a column of its own (storage).
 function from_json(node, of, file)
-  local aff = T.affinity(of)
-  local inner, _, kind = T.collection_type(of)
   local out = {}
   for i = 1, node.n or #node do
-    local x = node[i]
-    local t = x.t
-    if t == "z" then
-      out[i] = NULL
-    elseif t == "a" and inner then
-      local items, n = from_json(x, inner, file)
-      out[i] = M.new(items, n, nil, MT_OF[kind])
-    elseif aff == "JSON" then
-      out[i] = T.json(jsonvalue.encode(x, true), x)
-    elseif t == "s" and file and aff == "BLOB" then
-      local b = require("flatql.storage.base64").decode(x.v)
-      out[i] = b and T.blob(b) or x.v
-    elseif t == "b" or t == "s" then
-      out[i] = x.v
-    elseif t == "n" then
-      out[i] = aff == "DECFLOAT" and x.v or T.decimal(x.v) or T.numeric_affinity(x.v)
-      if T.is_decimal(out[i]) and out[i].e == 0 then
-        out[i] = T.numeric_affinity(x.v)
-      end
-    else
-      out[i] = T.json(jsonvalue.encode(x, true), x)
-    end
+    out[i] = M.from_node(node[i], of, file)
   end
   return out, node.n or #node
+end
+
+---One of them, or a row's field of the type of.
+---@param x table the JSON value's tree
+---@param of string
+---@param file boolean?
+---@return any
+function M.from_node(x, of, file)
+  local t = x.t
+  if t == "z" then
+    return NULL
+  end
+  local aff = T.affinity(of)
+  if t == "a" and (aff == "ARRAY" or aff == "MULTISET") then
+    local inner, _, kind = T.collection_type(of)
+    ---@cast inner string
+    local items, n = from_json(x, inner, file)
+    return M.new(items, n, nil, MT_OF[kind])
+  elseif t == "o" and aff == "ROW" then
+    local ty = T.row_type(of) --[[@as table]]
+    local rows = require("flatql.rowvalue")
+    local items = rows.members(x, ty, file)
+    if items then
+      return rows.new(items, ty)
+    end
+  elseif aff == "JSON" then
+    return T.json(jsonvalue.encode(x, true), x)
+  elseif t == "s" and file and aff == "BLOB" then
+    local b = require("flatql.storage.base64").decode(x.v)
+    return b and T.blob(b) or x.v
+  elseif t == "b" or t == "s" then
+    return x.v
+  elseif t == "n" then
+    local v = aff == "DECFLOAT" and x.v or T.decimal(x.v) or T.numeric_affinity(x.v)
+    if T.is_decimal(v) and v.e == 0 then
+      return T.numeric_affinity(x.v)
+    end
+    return v
+  end
+  return T.json(jsonvalue.encode(x, true), x)
 end
 
 -- What a collection with elements of the type of is made from: another (stored: only as kind, or a

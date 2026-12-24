@@ -215,10 +215,10 @@ local function store_value(def, cid, v, session, loose)
   end
   if c == nil then
     local kind = T.typeof(v):upper()
-    local of = T.is_collection(v) and col.affinity
+    local of = (T.is_collection(v) or T.is_row(v) or col.affinity == "ROW") and col.affinity
     E.raise_state(
       "MISMATCH",
-      (of == "ARRAY" or of == "MULTISET") and of ~= kind and "42804" or "22018",
+      (of == "ARRAY" or of == "MULTISET" or of == "ROW") and of ~= kind and "42804" or "22018",
       "cannot store %s value in %s column %s.%s",
       kind,
       col.type or col.affinity,
@@ -2517,15 +2517,16 @@ run_merge = framed(function(session, s, param)
   return merge_statement(session, s, param)
 end)
 
--- The type of a query's column that is an array or a multiset, else nil: the declared one, bound
--- and all.
+-- The type of a query's column that is an array, a multiset or a row, else nil: the declared one,
+-- bound and all.
+local COLLECTED = { array = true, multiset = true, row = true }
 local function collection_type_of(session, m, cast)
   local name = m.type or cast
-  if name and T.collection_type(name) then
+  if name and (T.collection_type(name) or T.row_type(name)) then
     return name
   end
-  local t = (m.aff == "array" or m.aff == "multiset") and overload.of_column(session, m)
-  return t and T.collection_type(t) and t or nil
+  local t = COLLECTED[m.aff] and overload.of_column(session, m)
+  return t and (T.collection_type(t) or T.row_type(t)) and t or nil
 end
 
 -- CREATE TABLE ... AS SELECT (build.c sqlite3EndTable, createTableStmt): its query's
@@ -2890,6 +2891,7 @@ local function run_create_table(session, s, param)
     if c.collate then
       c.collate = collation.check(session, c.collate, schema)
     end
+    require("flatql.sqlrow").only_null(c.type, c.default)
     if c.default then
       local cx = planner.context(session, nil, function()
         return NULL

@@ -77,6 +77,7 @@ SQLite lacks) over text files.
 | `DECFLOAT(16)`, `DECFLOAT(34)`: decimal floating point | 0.13.0 |
 | arrays: `INTEGER ARRAY[10]` columns (JSON arrays in the file), `ARRAY[1, 2]`, `x[1]`, `SET x[1] = 5`, `ARRAY(SELECT ...)`, `ARRAY_AGG`, `UNNEST ... WITH ORDINALITY` | 0.13.0 |
 | multisets: `MULTISET[1, 1, 2]`, `MEMBER OF`, `SUBMULTISET OF`, `IS A SET`, `MULTISET UNION`, `MULTISET(SELECT ...)`, `COLLECT`, `FUSION`, columns, parameters of routines | 0.13.0 |
+| rows: `ROW(x INTEGER, y TEXT)` columns (JSON objects in the file), `ROW(1, 'a')`, `t.a.x`, `(a).x`, `SET a.x = 5` | 0.13.0 |
 | your own collations: `CREATE COLLATION label FROM nocase PAD SPACE`, `DROP COLLATION`; `SET COLLATION`, `COLLATION FOR (x)` | 0.13.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
 | your own casts of them: `CREATE CAST (usd AS integer) WITH FUNCTION f (usd)`, `DROP CAST` | 0.13.0 |

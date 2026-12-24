@@ -1065,11 +1065,11 @@ SELECT * FROM (SELECT k, count(*) AS n FROM u GROUP BY k) AS s WHERE n > 1
   a `CAST`'s; none for others) and collation.
 - `x = (SELECT ...)` with a column of a `PRIMARY KEY` or `UNIQUE` index finds the row
   through it, as `x = constant` does; a correlated subquery does so for each outer row.
-- A subquery of several columns is a row value, its first row (`NULL`s without one):
+- A subquery of several columns is a [row](#rows), its first row (`NULL`s without one):
   `(a, b) = (SELECT x, y ...)`, `(SELECT x, y ...) < (1, 2)`, in `IS`, `BETWEEN`,
-  `CASE`, `IS NULL` and `IN (SELECT ...)`. It is computed once for each row it is compared in. In
-  any other place it is SQLite's error, `sub-select returns 2 columns - expected 1`, or
-  `row value misused`.
+  `CASE`, `IS NULL` and `IN (SELECT ...)`, and a value elsewhere (SQLite and PostgreSQL have an
+  error). It is computed once for each row it is compared in. Where a number is needed it is
+  SQLite's error, `sub-select returns 2 columns - expected 1`.
 - An aggregate that reads only an outer query's columns is that query's, as in SQLite:
   `SELECT (SELECT count(t.x) FROM u) FROM t` counts the rows of `t`, and `t`'s query is
   then an aggregate query (one row without `GROUP BY`). Of several outer queries it is
@@ -1524,7 +1524,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 - Row values compare element by element: `=` is every pair equal, `<` decides by the
   first pair that differs (`NULL` when that pair has a `NULL`), `IS` takes `NULL` as a
   value. They go in comparisons, `IN`, `BETWEEN` and `CASE x WHEN`, with the same number
-  of elements on each side. A subquery of several columns is one ([Subqueries](#subqueries)).
+  of elements on each side. A subquery of several columns is one ([Subqueries](#subqueries)), and
+  so is any expression that gives a [row](#rows).
 
 ## Types
 
@@ -1862,12 +1863,65 @@ none): an array's elements without an order, each as often as it was put in.
   values are operands as they are, and `=` takes only its own. A multiset of a distinct type's
   values has only such members. [Routines](#routines) have parameters and results of multisets,
   overloaded by the elements' type, and apart from arrays. The elements cannot be of a domain or of
-  an extension's type, nor rows: there is no `TABLE(SELECT ...)` as a value (`T326`).
+  an extension's type; there is no `TABLE(SELECT ...)` as a value (`T326`).
 - Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
   compare them is an error, as in the standard (9075-2 9.13).
 - Text is JSON, read and written as an [array's](#arrays); `typeof()` is `'multiset'`.
 - `multiset`, `member` and the other words are still names: `SELECT x multiset` is an alias, before
   `UNION SELECT` too.
+
+### Rows
+
+```sql
+CREATE TABLE people (id INTEGER PRIMARY KEY, home ROW(street VARCHAR(20), city VARCHAR(20)));
+INSERT INTO people VALUES (1, ROW('Main St', 'Bonn')), (2, ('Elm St', NULL)), (3, NULL);
+SELECT home, people.home.city, (home).street FROM people WHERE home.city = 'Bonn';
+-- {"street":"Main St","city":"Bonn"} | Bonn | Main St
+UPDATE people SET home.city = 'Mainz' WHERE id = 2;
+SELECT id FROM people WHERE home = ('Elm St', 'Mainz');
+-- 2
+SELECT ROW(1, 'a'), (1, 2).f2, (SELECT 1 AS x, 2 AS y).y;
+-- {"f1":1,"f2":"a"} | 2 | 2
+SELECT CAST((1, 2.5) AS ROW(x INTEGER, y TEXT)), CAST('{"y":"b"}' AS ROW(x INTEGER, y TEXT)).y;
+-- {"x":1,"y":"2.5"} | b
+```
+
+The standard's row types (`T051`). PostgreSQL's nearest are the composite types that `CREATE TYPE`
+names; SQLite has rows only in comparisons.
+
+- **The type** is `ROW(name type, ...)`: a column's, a `CAST`'s, a routine's result. The fields may
+  be arrays and rows. Two fields of one name are an error.
+- **A row** is `ROW(x, ...)`, `(x, y, ...)` or a [subquery](#subqueries) of several columns. Its
+  fields have no names of their own but `f1`, `f2`, ... as in PostgreSQL; a subquery's have the
+  columns' names.
+- **A field** is `t.a.x`, `a.x` or `(a).x`, in a row in a row `t.a.x.y`; of any other expression
+  `(...).x`. The field of a NULL row is NULL. A column `x` of a table `a` is meant before a field
+  `x` of a column `a`. PostgreSQL has the form with parentheses only.
+- **A column** stores each field as a column of its type would, by position: the names need not
+  agree. Its `DEFAULT` can only be NULL, as in the standard. A row can be a key, be indexed (a field
+  too: `CREATE INDEX i ON people ((home).city)`, which `home.city = 'Bonn'` uses) and joined by.
+- **`NOT NULL`** refuses NULL in place of the row, not a row with NULL fields, as in PostgreSQL. In
+  the standard it is `CHECK (a IS NOT NULL)`, which refuses a row with any NULL field; written
+  out, that check does so here too.
+- **`IS NULL`** is true when every field is NULL, `IS NOT NULL` when none is. A row in a row counts
+  as a value there, as in PostgreSQL.
+- **`SET a.x = v`** sets one field, in `UPDATE`, `MERGE` and `ON CONFLICT DO UPDATE`, or several:
+  `SET a.x = 1, a.y = 2`; those of a NULL row become a row whose other fields are NULL. It is
+  PostgreSQL's, not the standard's ([Flagging](#flagging)). `INSERT INTO t (a.x)` is an error.
+- **Comparisons** are those of [row values](#expressions), field by field, with a
+  NULL field unknown when it decides. `DISTINCT`, `GROUP BY` and `UNION` take NULL fields as equal.
+  Rows of another number of fields are an error.
+- **`ORDER BY a`** orders by each field in turn, a NULL field as a NULL is sorted (PostgreSQL has
+  it last).
+- **`CAST`** converts each field by position; another number of fields is an error (`42846`).
+- **As text** a row is a JSON object, as in the [files](schema-and-types.md#in-the-files).
+  Such text is read by `CAST`, by a row column and beside a row in a comparison: a field it does not
+  name is NULL, a name the type has not an error (`22P02`). PostgreSQL's `(1,a)` is not read.
+- `typeof()` is `'row'`. In Lua a row is a table by field name ([Values](lua-api.md#values)).
+- A routine's parameter cannot be of a row type, as in the standard, but a row's array can.
+  A [domain](#domains) or a [distinct type](#distinct-types) cannot be made of one, and a field
+  cannot be of either (`UNSUPPORTED`).
+- `t.a.*` for all fields (`T053`) is not there yet.
 
 ### Dates and times
 
@@ -3307,7 +3361,8 @@ it would without. What is flagged:
 - **Calls** of built-in functions the standard does not have (`length()`, `substr()`,
   `group_concat()`, `nextval()`, ...): not those its syntax calls (`SUBSTRING(s FROM
   n)`), a routine of the database's or an extension's function.
-- **Writes**: `INSERT OR ...` and `REPLACE`, `ON CONFLICT`.
+- **Writes**: `INSERT OR ...` and `REPLACE`, `ON CONFLICT`, `SET column.field = v` of a
+  [row](#rows).
 - **Definitions**: `IF [NOT] EXISTS`, `TEMP` / `TEMPORARY` (the standard's are `GLOBAL` and
   `LOCAL TEMPORARY`, which flatql takes too), `CREATE` / `DROP INDEX`, `INDEXED BY`,
   `AUTOINCREMENT`, `WITHOUT ROWID`, `STRICT`, a table's `USING` and `WITH (...)`, `VIRTUAL`,

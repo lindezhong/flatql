@@ -173,6 +173,7 @@ unless the [Status](#status) table says so.
 | `SUBSTRING(s SIMILAR p ESCAPE c)` (T581): `pattern.similar_substring` | 0.13.0 | done |
 | Arrays (S090, S091, S093, S095-S099, S201, S203, S204, S301, S401, S403, S404): `ARRAY[...]`, `x[i]`, `\|\|`, `CARDINALITY`, `ARRAY_MAX_CARDINALITY`, `TRIM_ARRAY`, casts, columns: array.lua, planner.lua `array`, `element`; `SET x[i] = v` is `SET x =` an `assign_element` node over the old value (parser.lua `set_list`); a file has a JSON array (storage `encoding`); `ARRAY(SELECT ...)` is a `subquery` node with `array`; `UNNEST` is a table function without a descriptor (planner.lua `unnest_def`); an array of a distinct type is for `Catalog:domain` a type with `element` and a `key`, for overload.lua the designator `key ARRAY`; what takes an array or a multiset asks `overload.collection` for the source of a distinct type over one | 0.13.0 | done |
 | Multisets (S202, S271, S275, S281, S402, T882): the value is an array's with MULTISET_MT, its text, casts and storing array.lua's (a file has the same JSON array), what compares and combines them multiset.lua's; `MULTISET[...]` is an `array` node with `multiset`, `MULTISET(SELECT ...)` a `subquery` node with `array = "multiset"`, `COLLECT` is array_agg's (aggregates/collect.lua), the operators and predicates are `multiset` nodes (`op`, `args`) that parsemultiset.lua reads and sqlmultiset.lua compiles; `T.collection_type` and `overload.element_type` give the elements' type and which of the two kinds it is | 0.13.0 | done |
+| Row types (T051): `ROW(x T, ...)` as a type (parser.lua `row_type`, read back by `T.row_type`), `ROW(...)`, `(x, y)` and a subquery of several columns as values (a `vector` node, `MAY_BE_ROW`), `(e).x` a `field` node, `t.a.x` and `a.x` found by `resolve_column`; `SET a.x = v` is `SET a =` an `assign_field` node with all the fields set in one statement; a file has a JSON object (storage `encoding`); NOT NULL asks for a value, as PostgreSQL's | 0.13.0 | done |
 | The simplified accessor (T860–T864): the parser makes `t.j.a[1].integer()` the call of `JSON_QUERY` or `JSON_VALUE` it stands for (parsejson.lua `P.accessor`), marked `accessor`; planner.lua finds its column (`find_column`: `schema.table.column` first) and checks that it is JSON; a bare `a.b.c` is tried as a member when no such column exists; a result column ending in `[1]` keeps both readings (`accessor` of the column, `subscripted`) | 0.13.0 | done |
 | `JSON_TABLE` (T821, T824, T827, T838): parsejson.lua reads it in FROM into the item's `args` (the document, `PASSING`'s values, the `DEFAULT`s) and `json_table` (columns, the plan as scans in scans and joins of them); planner.lua `json_table_def` makes its columns, `table_functions` compiles its arguments over the tables before it, as a table-valued function's; sqljson.lua `json_table` makes its rows, a column's value when a row has it | 0.13.0 | done |
 | Datetime templates, `CAST(x AS type FORMAT '...')` (T839), and a path's date and time methods (T867, T873-T878): template.lua reads and writes by a template (cached by its text), after PostgreSQL's formatting.c in its standard mode; planner.lua `cast_format`, not constant when the template takes the current date | 0.13.0 | done |
@@ -745,6 +746,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
 | `{ c = n, x = exponent, p = 16 or 34 }`, or `{ a = limbs, neg, x, p }`, with DECFLOAT_MT | DECFLOAT(p): n × 10^x (`decfloat.lua`) |
 | `{ n = cardinality, [1..n], t = type name, hole }` with ARRAY_MT | an array (`array.lua`); `hole`: it has a NULL element |
 | the same with MULTISET_MT | a multiset (`multiset.lua`) |
+| `{ n = degree, [1..n], ty = row type, hole }` with ROW_MT | a row (`rowvalue.lua`); `hole`: it has a NULL field |
 | `string` | TEXT (valid UTF-8 at every entry point) |
 | `{ s = bytes }` with BLOB_MT | BLOB |
 | `boolean` | BOOLEAN (acts as 1 / 0 in arithmetic and comparison) |
@@ -782,6 +784,12 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   `UNIQUE`, but equals nothing (`T.equals_none`): `=` looked up by key leaves it out. `[...]` is
   one token, SQLite's name; where a subscript or `ARRAY`'s list may stand the parser reads what
   is in it (`bracketed`), and `subscripted` decides between an element and an alias.
+- Rows (`rowvalue.lua`): `ty` is `T.row_type`'s, one table for each type's name, with the fields'
+  names and types. A written row stays its items (`vector_items`) in a comparison and becomes a
+  value elsewhere; beside a row's expression `row_sides` takes both apart into fields, so that each
+  pair has its own affinity and collation. Rows are a join's hash key only with the same field types
+  (`sqlrow.alike`). `t.a.x` is a column first, then a field: `resolve_column` marks its node
+  (`member`), which `same_expr` compares as `(a).x`, never as a column `x`.
 - Multisets (`multiset.lua`): elements are matched by their keys, in linear time (dates and times
   also as they compare); a multiset's key is its elements' keys sorted, so that a hash join finds
   the equal ones. A NULL element is a partner for anything left without one: `=` is then unknown.
@@ -1579,6 +1587,7 @@ lua/flatql/
   types.lua, bigint.lua, utf8util.lua, pattern.lua, printf.lua, date.lua  values (P1, P2)
   numeric.lua         DECIMAL: exact decimals as values, over decimal.lua (0.13.0)
   array.lua           arrays: text, comparison, casts, operations (0.13.0)
+  rowvalue.lua, sqlrow.lua  rows: values and types; fields, SET a.x (0.13.0)
   multiset.lua, parsemultiset.lua, sqlmultiset.lua  multisets: values, syntax, operators (0.13.0)
   decfloat.lua        DECFLOAT: decimal floating point, over decimal.lua's limbs (0.13.0)
   regex.lua, unicode.lua  the standard's regular expressions, Unicode's data

@@ -534,44 +534,39 @@ select upper(cast('héllo' as varchar(10)))
 'HÉLLO'
 
 feature T051
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 create table t (id integer, a row(x integer, y varchar(5)))
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (1, row(1, 'a')), (2, (2, 'b'))
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select t.a.x, t.a.y from t order by id
 ----
 1,'a'
 2,'b'
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id from t where t.a.x = 2
 ----
 2
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select id from t where a = row(1, 'a')
 ----
 1
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no t.a.*
 skipif postgresql
 xfail flatql
 query
@@ -580,23 +575,20 @@ select t.a.* from t order by id
 1,'a'
 2,'b'
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select cast(row(1, 'a') as row(x integer, y varchar(5))).y
 ----
 'a'
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 update t set a = row(3, 'c') where id = 1
 
-# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none; no row types
+# by hand: 9075-2, 6.1, 6.2, 6.15; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select t.a.x from t where id = 1
 ----
@@ -609,19 +601,17 @@ create table u (a row(x integer, x integer))
 ----
 
 feature T053
-# by hand: 9075-2, 7.12; no row types, no names for all fields
+# by hand: 9075-2, 7.12
 skipif postgresql
-xfail flatql
 statement ok
 create table t (a row(x integer, y varchar(5)))
 
-# by hand: 9075-2, 7.12; no row types, no names for all fields
+# by hand: 9075-2, 7.12
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (row(1, 'a'))
 
-# by hand: 9075-2, 7.12; no row types, no names for all fields
+# by hand: 9075-2, 7.12; no names for all fields
 skipif postgresql
 xfail flatql
 query

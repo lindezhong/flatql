@@ -134,13 +134,14 @@ time it appears, and keeps it.
 | JSON | its text (a string) | a table (encoded as JSON) |
 | [array](sql.md#arrays) | a table of its elements, each as in this table, NULL as `flatql.NULL` | a table, for an array column or in a `CAST` to an array type |
 | [multiset](sql.md#multisets) | a table, as an array's | a table, in a `CAST` to a multiset type |
+| [row](sql.md#rows) | a table by field name, each as in this table, NULL as `flatql.NULL` | a table by field name, for a row column or in a `CAST` to a row type |
 | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
 
 A row's numbers do not say whether they were INTEGER or REAL:
 `flatql.typeof(row, column)` gives the SQL type (`"integer"`, `"real"`, `"decimal"`,
 `"decfloat"`, `"text"`, `"blob"`, `"boolean"`, `"null"`; `"json"`, `"date"`, `"time"`,
-`"timetz"`, `"timestamp"`, `"timestamptz"`, `"interval"`, `"array"`, `"multiset"`), by name
-or number.
+`"timetz"`, `"timestamp"`, `"timestamptz"`, `"interval"`, `"array"`, `"multiset"`, `"row"`), by
+name or number.
 
 For JSON, `flatql.json_decode(text)` gives Lua tables (null as `flatql.NULL`; arrays and
 objects marked so that `[]` and `{}` stay apart); `flatql.json_array(t)` and

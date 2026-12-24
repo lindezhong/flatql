@@ -118,6 +118,18 @@ do
   NEVER[name] = true
 end
 
+local COMPARING = {}
+for op in ("= == <> != < <= > >="):gmatch("%S+") do
+  COMPARING[op] = true
+end
+
+-- Whether an operand of a comparison is a row, which can have a NULL field: the comparison may be
+-- NULL though no operand is (9075-2 7.12 SR 21 b xviii).
+local function composite(e, cx)
+  local ok, x = pcall(planner.compile, e, cx)
+  return ok and x.aff == "row"
+end
+
 local function all(list, cx, plan)
   for _, e in ipairs(list) do
     if not known(e, cx, plan) then
@@ -142,6 +154,8 @@ local KINDS = {
   binary = function(e, cx, plan)
     if not STRICT[e.op] and not (ARITHMETIC[e.op] and exact(e, cx)) then
       return false
+    elseif COMPARING[e.op] and (composite(e.left, cx) or composite(e.right, cx)) then
+      return false
     end
     return known(e.left, cx, plan) and known(e.right, cx, plan)
   end,
@@ -163,10 +177,16 @@ local KINDS = {
     return true
   end,
   inlist = function(e, cx, plan)
-    return e.list ~= nil and known(e.expr, cx, plan) and all(e.list, cx, plan)
+    return e.list ~= nil
+      and not composite(e.expr, cx)
+      and known(e.expr, cx, plan)
+      and all(e.list, cx, plan)
   end,
   between = function(e, cx, plan)
-    return known(e.expr, cx, plan) and known(e.low, cx, plan) and known(e.high, cx, plan)
+    return not composite(e.expr, cx)
+      and known(e.expr, cx, plan)
+      and known(e.low, cx, plan)
+      and known(e.high, cx, plan)
   end,
   case = function(e, cx, plan)
     for _, w in ipairs(e.whens) do

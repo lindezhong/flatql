@@ -438,6 +438,12 @@ function M.plan(cx, where, using)
     if e.kind == "binary" and e.op == "=" and not (is_row(e.left, cx) or is_row(e.right, cx)) then
       t.lx, t.lu = compile_used(e.left, cx)
       t.rx, t.ru = compile_used(e.right, cx)
+      if
+        (t.lx.aff == "row" or t.rx.aff == "row")
+        and not require("flatql.sqlrow").alike(t.lx, t.rx)
+      then
+        t.lx, t.lu, t.rx, t.ru = nil, nil, nil, nil -- equal rows may have different keys
+      end
     end
     terms[#terms + 1] = t
   end

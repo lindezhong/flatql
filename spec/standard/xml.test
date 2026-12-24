@@ -146,9 +146,8 @@ select (c).id, xmlserialize(document (c).doc as varchar(50)) from t
 1,'<a>b</a>'
 
 feature X015
-# by hand: 9075-14, 6.2; no SQL/XML
+# by hand: 9075-14, 6.2 (a type's name that is unknown is taken, as in SQLite)
 skipif postgresql
-xfail flatql
 statement ok
 create table t (r row(id integer, doc xml))
 
