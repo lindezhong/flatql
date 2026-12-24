@@ -1,7 +1,7 @@
 -- The syntax of cursors and of dynamic SQL (ISO/IEC 9075-2 14.1 to 14.5 and chapter 20;
 -- PostgreSQL gram.y's DeclareCursorStmt, FetchStmt, PrepareStmt, ExecuteStmt, DeallocateStmt), for
 -- parser.lua, whose helpers it gets as p: the statements cursor.lua and dynamic.lua run. Made at
--- the first use (parser.lua dynamic_parsers).
+-- the first use (parser.lua later_parsers).
 local M = {}
 
 ---$n is the nth parameter of a prepared text, in whatever order they are written (PostgreSQL's).

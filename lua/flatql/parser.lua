@@ -329,6 +329,19 @@ do
   DYNAMIC[w] = true
 end
 
+-- Whether token k is [SQL] DESCRIPTOR.
+local function is_descriptor(is_word, k)
+  return is_word("DESCRIPTOR", k) or is_word("SQL", k) and is_word("DESCRIPTOR", k + 1)
+end
+
+-- A statement without its table is a positioned one (9075-2 20.23, 20.25).
+local function positioned(s, syntax)
+  if not s.table and not (s.where and s.where.kind == "current_of") then
+    syntax()
+  end
+  return s
+end
+
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
@@ -891,12 +904,7 @@ function M.parse(sql, file, dynamic)
   -- closures of M.parse again, each finding its upvalues): SQL/MED's statements' (no kind),
   -- the standard's string forms' ("std"), MERGE's ("merge"), typed literals' ("typed").
   -- Below.
-  local later_parsers, dynamic_parsers
-
-  -- Whether token k is [SQL] DESCRIPTOR.
-  local function is_descriptor(k)
-    return is_word("DESCRIPTOR", k) or is_word("SQL", k) and is_word("DESCRIPTOR", k + 1)
-  end
+  local later_parsers
   local parse_statement -- (a routine's BEGIN ATOMIC body has statements)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
@@ -2919,17 +2927,9 @@ function M.parse(sql, file, dynamic)
     if is_kw("CURRENT") and is_kw("OF", 1) and (is_name(2) or DYNAMIC_NAME[peek(2).type]) then
       local t = peek()
       i = i + 2
-      return dynamic_parsers().current_of(t, dynamic)
+      return later_parsers("dynamic").current_of(t, dynamic)
     end
     return nil
-  end
-
-  -- A statement without its table is a positioned one (9075-2 20.23, 20.25).
-  local function positioned(s)
-    if not s.table and not (s.where and s.where.kind == "current_of") then
-      syntax()
-    end
-    return s
   end
 
   local function parse_update()
@@ -2958,7 +2958,7 @@ function M.parse(sql, file, dynamic)
     if not in_trigger then
       order_limit(s)
     end
-    return positioned(s)
+    return positioned(s, syntax)
   end
 
   local function parse_delete()
@@ -2981,7 +2981,7 @@ function M.parse(sql, file, dynamic)
     if not in_trigger then
       order_limit(s)
     end
-    return positioned(s)
+    return positioned(s, syntax)
   end
 
   -- The standard's type constructors flatql has not: as words of a type's name they would
@@ -4248,10 +4248,9 @@ function M.parse(sql, file, dynamic)
   end
 
   -- Functions made at their first use (later_parsers): SQL/MED's (gram.y), the standard's
-  -- string forms', MERGE's, typed literals'.
-
-  local med_built, std_built, merge_built, typed_built, routine_built, json_built
-  local dynamic_built
+  -- string forms', MERGE's, typed literals', dynamic SQL's. They are one closure, as each parse
+  -- makes it anew.
+  local built = {} -- by kind
 
   -- A ":" after a key of JSON_OBJECT (T814), which the lexer may have read as a parameter's
   -- (:x, :1, :f(x)): that token is then the ":" and the tokens of the rest.
@@ -4282,55 +4281,52 @@ function M.parse(sql, file, dynamic)
     return true
   end
 
-  -- Cursors' and dynamic SQL's (parsedynamic.lua): apart from later_parsers, which has its 60
-  -- upvalues.
-  function dynamic_parsers()
-    dynamic_built = dynamic_built
-      or require("flatql.parsedynamic").new({
-        peek = peek,
-        is_kw = is_kw,
-        is_word = is_word,
-        is_op = is_op,
-        is_name = is_name,
-        accept_kw = accept_kw,
-        accept_word = accept_word,
-        accept_op = accept_op,
-        expect_kw = expect_kw,
-        expect_op = expect_op,
-        syntax = syntax,
-        fail_at = fail_at,
-        nonstd = nonstd,
-        name = name,
-        qualified = qualified,
-        word = word,
-        expect_word = expect_word,
-        parse_expr = parse_expr,
-        parse_select = parse_select,
-        query_start = query_start,
-        expr_list = expr_list,
-        file = file,
-        signature = function()
-          return later_parsers("routine").signature()
-        end,
-        advance = function(n)
-          i = i + n
-        end,
-        -- A statement with parameters of its own.
-        statement = function()
-          local n, names = nvar, varnames
-          nvar, varnames = 0, {}
-          local s = parse_statement()
-          s.nparams = nvar
-          nvar, varnames = n, names
-          return s
-        end,
-      })
-    return dynamic_built
-  end
-
   later_parsers = function(kind)
+    if kind == "dynamic" then -- cursors' and dynamic SQL's
+      built.dynamic = built.dynamic
+        or require("flatql.parsedynamic").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          is_op = is_op,
+          is_name = is_name,
+          accept_kw = accept_kw,
+          accept_word = accept_word,
+          accept_op = accept_op,
+          expect_kw = expect_kw,
+          expect_op = expect_op,
+          syntax = syntax,
+          fail_at = fail_at,
+          nonstd = nonstd,
+          name = name,
+          qualified = qualified,
+          word = word,
+          expect_word = expect_word,
+          parse_expr = parse_expr,
+          parse_select = parse_select,
+          query_start = query_start,
+          expr_list = expr_list,
+          file = file,
+          signature = function()
+            return later_parsers("routine").signature()
+          end,
+          advance = function(n)
+            i = i + n
+          end,
+          -- A statement with parameters of its own.
+          statement = function()
+            local n, names = nvar, varnames
+            nvar, varnames = 0, {}
+            local s = parse_statement()
+            s.nparams = nvar
+            nvar, varnames = n, names
+            return s
+          end,
+        })
+      return built.dynamic
+    end
     if kind == "json" then
-      json_built = json_built
+      built.json = built.json
         or require("flatql.parsejson").new({
           peek = peek,
           is_kw = is_kw,
@@ -4369,10 +4365,10 @@ function M.parse(sql, file, dynamic)
             i, nvar, varnames = at[1], at[2], at[3]
           end,
         })
-      return json_built
+      return built.json
     end
     if kind == "typed" then
-      if not typed_built then
+      if not built.typed then
         -- A typed literal: DATE '...', TIME [(p)] [WITH[OUT] TIME ZONE] '...', TIMESTAMP ...,
         -- TIMETZ '...', TIMESTAMPTZ '...', INTERVAL [(p)] '...' [fields] (gram.y AexprConst:
         -- ConstDatetime Sconst, ConstInterval Sconst opt_interval): a CAST of the text, or nil
@@ -4466,16 +4462,16 @@ function M.parse(sql, file, dynamic)
           return { kind = "cast", expr = x, type = fields, line = t.line, col = t.col }
         end
 
-        typed_built = function(x)
+        built.typed = function(x)
           if x then
             return interval_primary(x)
           end
           return typed_literal()
         end
       end
-      return typed_built
+      return built.typed
     elseif kind == "std" then
-      if not std_built then
+      if not built.std then
         -- The standard's forms of SUBSTRING, TRIM, POSITION and OVERLAY (PostgreSQL gram.y
         -- func_expr_common_subexpr), after the "(": a call node, or nil (the cursor where it
         -- was) for an ordinary call of a function of that name.
@@ -4727,11 +4723,11 @@ function M.parse(sql, file, dynamic)
           return nil
         end
 
-        std_built = std_call
+        built.std = std_call
       end
-      return std_built
+      return built.std
     elseif kind == "merge" then
-      if not merge_built then
+      if not built.merge then
         -- MERGE INTO t [[AS] a] USING source [[AS] s [(columns)]] ON cond WHEN ... [RETURNING
         -- ...] (PostgreSQL gram.y MergeStmt, 20devel): the source a table, a table-valued
         -- function or a subquery; each WHEN clause MATCHED, NOT MATCHED BY SOURCE or NOT
@@ -4834,11 +4830,11 @@ function M.parse(sql, file, dynamic)
           return s
         end
 
-        merge_built = parse_merge
+        built.merge = parse_merge
       end
-      return merge_built
+      return built.merge
     elseif kind == "routine" then
-      if not routine_built then
+      if not built.routine then
         -- The words that end a routine's RETURNS type: its characteristics and body.
         local ENDS = {
           LANGUAGE = true,
@@ -5503,13 +5499,13 @@ function M.parse(sql, file, dynamic)
           return s
         end
 
-        routine_built = { create = create, drop = drop, signature = signature }
-        routine_built.create_cast, routine_built.drop_cast = create_cast, drop_cast
+        built.routine = { create = create, drop = drop, signature = signature }
+        built.routine.create_cast, built.routine.drop_cast = create_cast, drop_cast
       end
-      return routine_built
+      return built.routine
     end
-    if med_built then
-      return med_built
+    if built.med then
+      return built.med
     end
 
     -- OPTIONS ( name 'value' [, ...] ) (gram.y create_generic_options): a name or keyword
@@ -6248,7 +6244,7 @@ function M.parse(sql, file, dynamic)
       return nil
     end
 
-    med_built = {
+    built.med = {
       generic = generic,
       seq_option = seq_option,
       seq_options = seq_options,
@@ -6256,7 +6252,7 @@ function M.parse(sql, file, dynamic)
       alter = parse_alter_med,
       drop = parse_drop_med,
     }
-    return med_built
+    return built.med
   end
 
   local function parse_create()
@@ -6609,8 +6605,8 @@ function M.parse(sql, file, dynamic)
       accept_kw("SAVEPOINT")
       return { kind = "release", name = (name(true)) }
     elseif kw == "SET" then
-      if is_descriptor(0) then
-        return dynamic_parsers().SET()
+      if is_descriptor(is_word, 0) then
+        return later_parsers("dynamic").SET()
       elseif accept_word("CONSTRAINTS") then
         -- SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE (the standard's F721,
         -- PostgreSQL's gram.y ConstraintsSetStmt)
@@ -7002,10 +6998,10 @@ function M.parse(sql, file, dynamic)
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2
       return transaction_modes({ kind = "begin" })
-    elseif is_word("GET") and is_descriptor(1) then
-      return dynamic_parsers().GET()
+    elseif is_word("GET") and is_descriptor(is_word, 1) then
+      return later_parsers("dynamic").GET()
     elseif t.type == "id" and not t.quoted and DYNAMIC[t.value:upper()] then
-      return dynamic_parsers()[t.value:upper()]()
+      return later_parsers("dynamic")[t.value:upper()]()
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
       -- CALL name ([[name =>] expr, ...]) (the standard's <call statement>, T321-04)
       i = i + 1
@@ -7234,7 +7230,7 @@ function M.parse(sql, file, dynamic)
       nvar, varnames, flags = 0, {}, {}
       local s = parse_statement()
       if dynamic and s and s.kind == "select" and is_kw("FOR") then
-        dynamic_parsers().updatability(s) -- (a cursor's: a <cursor specification>)
+        later_parsers("dynamic").updatability(s) -- (a cursor's: a <cursor specification>)
       end
       local t = peek()
       if t.type ~= "eof" and not is_op(";") then
