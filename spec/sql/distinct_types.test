@@ -1737,3 +1737,50 @@ query
 select coalesce(m, array[2]), cardinality(l), array_agg(l), count(l), typeof(l), l || l, trim_array(l, 1), max(l) from held
 ----
 [1.00],1,[[1.00]],1,'array',[1.00,1.00],[],[1.00]
+
+# a type with a name in quotes, in an array or a row of a routine's too (9075-2 5.2)
+onlyif flatql
+statement ok
+create type "a b" as integer
+
+onlyif flatql
+statement ok
+create function quoted (p "a b" array[3], "q r" "a b" multiset) returns table ("v w" "a b" array, x row(y "a b")) return table (select p, row(p[1]))
+
+onlyif flatql
+query
+select "v w"[1] = "a b"(1), t.x.y = "a b"(1) from table(quoted(array["a b"(1)], null)) as t
+----
+1,1
+
+onlyif flatql
+statement ok
+create function back (p "a b" array) returns "a b" array return p
+
+onlyif flatql
+query
+select back(array["a b"(9)])
+----
+[9]
+
+onlyif flatql
+statement error
+select back(array[9])
+----
+function back(integer[]) does not exist
+
+onlyif flatql
+statement ok
+create function typed (p "integer" array) returns integer return p[1]
+
+onlyif flatql
+query
+select typed(array[3])
+----
+3
+
+onlyif flatql
+statement error
+drop type "a b"
+----
+cannot drop type a b because other objects depend on it

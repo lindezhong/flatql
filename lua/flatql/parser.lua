@@ -5149,6 +5149,16 @@ function M.parse(sql, file, dynamic)
               .. list[k + 2].value
               .. sql:sub(list[k + 2].stop + 1, list[#list].stop)
           end
+          for j = k, #list do
+            if list[j].quoted and #list > k and list[j].type == "id" then
+              -- (an array of "a b", ROW(x "a b"): the name without its quotes, as a column's)
+              local after = i
+              i = i - #list + k - 1
+              text = type_name() or text
+              i = after
+              break
+            end
+          end
           return text, { pos = first.pos, stop = list[#list].stop, quoted = first.quoted }
         end
 
