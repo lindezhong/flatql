@@ -5071,6 +5071,8 @@ function M.parse(sql, file, dynamic)
             if accept_op("(") then
               src.args = is_op(")") and {} or expr_list(")")
               expect_op(")")
+            elseif is_kw("FOR") and is_word("SYSTEM_TIME", 1) then
+              src.system_time = versions_clause()
             end
           end
           if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then

@@ -882,7 +882,8 @@ SELECT id, balance FROM account
 - Statements read and write the current rows, and keys, foreign keys and `CHECK`s are of those only.
   No trigger fires for an old version. A key, a foreign key and a `CHECK` may not have the
   system's columns.
-- `FOR SYSTEM_TIME` after the table's name, before its alias, asks for versions:
+- `FOR SYSTEM_TIME` after the table's name, before its alias, asks for versions, in `FROM` and in
+  `MERGE ... USING`:
 
   | | the rows current |
   |---|---|

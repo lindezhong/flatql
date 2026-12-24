@@ -619,3 +619,65 @@ pragma table_xinfo(r)
 ----
 0,'id','INTEGER',0,NULL,1,0
 1,'a','INTEGER',0,NULL,0,0
+
+# MERGE ... USING, whose source is a table reference (14.12)
+onlyif flatql
+statement ok
+create table h (id integer primary key, a integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+insert into h (id, a) values (1, 1)
+
+onlyif flatql
+statement ok
+update h set a = 2
+
+onlyif flatql
+statement ok
+create table copy (id integer, a integer)
+
+onlyif flatql
+statement ok
+merge into copy using h for system_time from '2000-01-01' to '9000-01-01' as v on copy.a = v.a when not matched then insert values (v.id, v.a)
+
+onlyif flatql
+statement ok
+merge into copy using h for system_time as of '2000-01-01' v (x, y, z, w) on true when matched then delete
+
+onlyif flatql
+query
+select * from copy order by a
+----
+1,1
+1,2
+
+onlyif flatql
+statement error
+merge into copy using copy for system_time as of '2000-01-01' v on true when matched then delete
+----
+FOR SYSTEM_TIME takes a system-versioned table: copy is not one
+
+onlyif flatql
+statement ok
+create trigger ct after insert on copy for each row begin atomic merge into copy using h for system_time as of '2000-01-01' v on true when matched then delete; end
+
+onlyif flatql
+statement ok
+insert into copy values (5, 5)
+
+onlyif flatql
+query
+select trigger_name, table_name from information_schema.trigger_period_usage where trigger_name = 'ct'
+----
+'ct','h'
+
+onlyif flatql
+statement error
+alter table h drop system versioning
+----
+error in trigger ct after drop system versioning: FOR SYSTEM_TIME takes a system-versioned table: h is not one
+
+onlyif flatql
+statement ok
+alter table h drop system versioning cascade

@@ -1714,6 +1714,25 @@ statement error
 select * from h for system_time as of 5
 ----
 
+# by hand: 9075-2, 14.12; PostgreSQL has none
+skipif postgresql
+statement ok
+create table mc (id integer, a integer)
+
+# by hand: 9075-2, 14.12; PostgreSQL has none
+skipif postgresql
+statement ok
+merge into mc using h for system_time from timestamp '1901-01-01 00:00:00' to timestamp '9000-01-01 00:00:00' as v on mc.a = v.a when not matched then insert values (v.id, v.a)
+
+# by hand: 9075-2, 14.12; PostgreSQL has none
+skipif postgresql
+query
+select id, a from mc order by a
+----
+1,10
+1,11
+2,20
+
 # by hand: 9075-2, 11.29; PostgreSQL has none
 skipif postgresql
 statement ok
