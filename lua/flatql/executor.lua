@@ -2434,16 +2434,22 @@ function merge_statement(session, s, param, explain)
   end
   local touched = {}
   local ACTION = { insert = "INSERT", update = "UPDATE", delete = "DELETE" }
+  local function value_at(row, i) -- NULL without a row (false is a value)
+    if row and row[i] ~= nil then
+      return row[i]
+    end
+    return NULL
+  end
   for _, p in ipairs(jplan.run()) do
     local trow = p[1] ~= NULL and trs[p[1]] or nil
     local srow = p[2] ~= NULL and srows[p[2]] or nil
     local kind = (trow and srow) and "matched" or trow and "source" or "target"
     both = {}
     for i = 1, n do
-      both[i] = trow and trow[i] or NULL
+      both[i] = value_at(trow, i)
     end
     for j = 1, ns do
-      both[n + j] = srow and srow[j] or NULL
+      both[n + j] = value_at(srow, j)
     end
     local row = both
     local cl

@@ -1311,6 +1311,13 @@ local function is_row(e, cx)
 end
 M.is_row = is_row
 
+-- The row of a subquery without rows: NULLs.
+local NO_ROW = setmetatable({}, {
+  __index = function()
+    return NULL
+  end,
+})
+
 -- The items of a subquery as a row value: its first row's columns, NULLs without one. The
 -- first item runs it (a comparison reads its items from the first), the others read
 -- that row.
@@ -1324,10 +1331,10 @@ local function subquery_items(e, cx)
     local m = plan.last[k]
     xs[k] = {
       f = k == 1 and function(row)
-        cur = get(row)[1] or false
-        return cur and cur[1] or NULL
+        cur = get(row)[1] or NO_ROW
+        return cur[1]
       end or function()
-        return cur and cur[k] or NULL
+        return cur[k]
       end,
       aff = m.aff,
     }
@@ -2771,7 +2778,7 @@ local function select_column(e, cx)
       get = function(row)
         if row ~= last or row == nil or at ~= session.runs then
           last, at = row, session.runs
-          values = get(row)[1] or false
+          values = get(row)[1] or NO_ROW
         end
         return values
       end,
@@ -2781,8 +2788,7 @@ local function select_column(e, cx)
   local get, k = sq.get, e.index
   return {
     f = function(row)
-      local r = get(row)
-      return r and r[k] or NULL
+      return get(row)[k]
     end,
     aff = sq.plan.last[k].aff,
   }

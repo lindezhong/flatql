@@ -244,7 +244,10 @@ function M.element(v)
   if v.n > 1 then
     E.raise("ERROR", "ELEMENT() of a multiset of %d elements: it must have one", v.n)
   end
-  return v.n == 1 and v[1] or NULL
+  if v.n == 1 then
+    return v[1] -- (which may be false)
+  end
+  return NULL
 end
 
 return M

@@ -895,7 +895,10 @@ function M.plan(cx, where, using)
             for g, some in ipairs(rparts) do
               if not met[g] then
                 for i = 1, ncol do
-                  scratch[off + i] = sc.parted[i] and some[i] or NULL
+                  scratch[off + i] = NULL
+                  if sc.parted[i] then
+                    scratch[off + i] = some[i] -- (which may be false)
+                  end
                 end
                 emit(copy())
               end
