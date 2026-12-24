@@ -196,7 +196,7 @@ local function by_name(session, name, home)
   local dom = require("flatql.domain").of_cast(session, name, home)
   if dom and dom.distinct then
     return { distinct = dom }
-  elseif dom and not dom.element then
+  elseif dom and not dom.composite then
     return by_name(session, dom.base, home)
   end
   return { declared = name }

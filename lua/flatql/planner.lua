@@ -403,7 +403,9 @@ local function colref(scope, cid, cx, env)
     cid = cid,
     src = scope.index,
     name = col.name,
-    type = col.type, -- its declared type (a view's columns show it: select.c:2040)
+    -- its declared type (a view's columns show it: select.c:2040); an array's of a domain its base
+    type = col.domain and col.domain.composite and not col.domain.key and col.domain.base
+      or col.type,
     meta = col.meta, -- (overload.lua type_of)
     distinct = col.domain and col.domain.key and col.domain or nil,
     column = true,

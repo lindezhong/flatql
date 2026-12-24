@@ -697,7 +697,9 @@ function ROWS.columns(cx, emit)
       if dom and dom.distinct then
         put_distinct(r, dschema, dom)
         declared = nil
-      elseif dom and not dom.element then
+      elseif dom and dom.composite then
+        declared = dom.key and declared or dom.base
+      elseif dom then
         declared = dom.base
         r.domain_catalog, r.domain_schema, r.domain_name = OWNER, dschema, dom.name
       end
@@ -1015,7 +1017,7 @@ function ROWS.column_domain_usage(cx, emit)
   for _, rel in ipairs(relations(cx)) do
     for _, c in ipairs(rel.system and {} or columns_of(cx, rel)) do
       local dom, dschema = domain_of(rel, c.type)
-      if dom and not dom.key then
+      if dom and not dom.key and not dom.composite then
         emit({
           domain_catalog = OWNER,
           domain_schema = dschema,
@@ -1238,7 +1240,7 @@ end
 local function put_elements(cx, emit, about, declared, id, s, schema)
   local dom = s.unit and s.unit.catalog:domain(s.inner, declared)
     or require("flatql.domain").of_cast(cx.session, declared, schema)
-  if dom and not dom.element then
+  if dom and not dom.composite then
     declared = not dom.distinct and dom.base or nil
   end
   local of = declared and T.collection_type(declared)
@@ -1256,6 +1258,7 @@ local function put_elements(cx, emit, about, declared, id, s, schema)
     if el and el.distinct then
       put_distinct(r, require("flatql.distinct").home(cx.session, el), el)
     else
+      of = el and not el.composite and el.base or of -- a domain's: its base type's
       put_type(r, of)
     end
     emit(r)

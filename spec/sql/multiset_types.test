@@ -245,10 +245,14 @@ select cast('[5,6]' as dbag), cast(multiset[1, 2, 3] as dbag)
 value for domain dbag violates check constraint "dbag_check"
 
 onlyif flatql
-statement error
+statement ok
 create table dx (d dbag multiset)
+
+onlyif flatql
+statement error
+insert into dx values (multiset[multiset[1], multiset[1, 2, 3]])
 ----
-a multiset of the type dbag is not supported
+value for domain dbag violates check constraint "dbag_check"
 
 # Collections in collections
 onlyif flatql
@@ -346,6 +350,8 @@ select object_name, collection_type_identifier, data_type from information_schem
 'bag','1','integer'
 'dbag','1','integer'
 'dd','2','integer'
+'dx','1','MULTISET'
+'dx','a1','integer'
 'nest','1','MULTISET'
 'nest','2','ARRAY'
 'nest','3','MULTISET'

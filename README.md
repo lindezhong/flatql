@@ -73,7 +73,7 @@ SQLite lacks) over text files.
 | `TRUNCATE` (`CASCADE`, `RESTART IDENTITY`) | 0.12.0 |
 | `COMMENT ON`, `obj_description`, `col_description` | 0.12.0 |
 | sequences: `CREATE` / `ALTER` / `DROP SEQUENCE`, `nextval`, `currval`, `setval`, `lastval` (PostgreSQL's: outside transactions) | 0.12.0 |
-| domains: `CREATE` / `ALTER` / `DROP DOMAIN`, `NOT NULL` and `CHECK (VALUE ...)` checked on writes and `CAST` | 0.12.0 |
+| domains: `CREATE` / `ALTER` / `DROP DOMAIN`, `NOT NULL` and `CHECK (VALUE ...)` checked on writes and `CAST`, of the elements of `d ARRAY` too | 0.12.0 |
 | `DECFLOAT(16)`, `DECFLOAT(34)`: decimal floating point | 0.13.0 |
 | arrays: `INTEGER ARRAY[10]` columns (JSON arrays in the file), `ARRAY[1, 2]`, `x[1]`, `SET x[1] = 5`, `ARRAY(SELECT ...)`, `ARRAY_AGG`, `UNNEST ... WITH ORDINALITY` | 0.13.0 |
 | multisets: `MULTISET[1, 1, 2]`, `MEMBER OF`, `SUBMULTISET OF`, `IS A SET`, `MULTISET UNION`, `MULTISET(SELECT ...)`, `TABLE(SELECT ...)`, `COLLECT`, `FUSION`, columns, parameters of routines | 0.13.0 |

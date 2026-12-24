@@ -1782,7 +1782,8 @@ of an array type: its `CHECK`s hold when an element is assigned too. A
 ARRAY[3]`): `x[i]`, `SET x[i] = v`, `||`, `UNNEST` and the functions above take its values as
 arrays, and `||` gives an array (9075-2 6.36); it is compared with its own type only. An array of a
 distinct type's values is compared, joined and stored as they are: with its own type only. The
-elements cannot be of a domain or of an extension's type (`UNSUPPORTED`).
+elements may be of a [domain](#domains) (`posint ARRAY`), not of an extension's type
+(`UNSUPPORTED`).
 
 ### Multisets
 
@@ -1866,7 +1867,7 @@ none): an array's elements without an order, each as often as it was put in.
   [distinct type](#distinct-types) made of one (`CREATE TYPE bag AS INTEGER MULTISET`, `S402`): its
   values are operands as they are, and `=` takes only its own. A multiset of a distinct type's
   values has only such members. [Routines](#routines) have parameters and results of multisets,
-  overloaded by the elements' type, and apart from arrays. The elements cannot be of a domain or of
+  overloaded by the elements' type, and apart from arrays. The elements may be of a domain, not of
   an extension's type.
 - Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
   compare them is an error, as in the standard (9075-2 9.13).
@@ -1938,8 +1939,8 @@ The standard's row types (`T051`, `T053`). PostgreSQL's nearest are the composit
   + 1` is an error, and two rows are compared, joined and converted as their fields are, by [casts
   of your own](#casts-of-your-own) too. `DROP TYPE` finds the columns and routines that have one.
 - A routine's parameter cannot be of a row type, as in the standard, but an array of rows can.
-  A [domain](#domains) or a distinct type cannot be made of one, and a column's field cannot be of
-  a domain (`UNSUPPORTED`).
+  A [domain](#domains) or a distinct type cannot be made of one. A field may be of a domain, not
+  of an extension's type (`UNSUPPORTED`).
 
 ### Dates and times
 
@@ -2663,6 +2664,11 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
   checks them.
 - A domain over a domain has its base's constraints too, checked first, and takes its
   `DEFAULT` and collation when it gives none.
+- **In an array, a multiset or a row**: `posint ARRAY`, `ROW(n posint)`, `CAST(x AS posint
+  ARRAY)`, a routine's parameter or result. Each element and field passes the domain's
+  constraints, and one that is NULL its `NOT NULL`, as in PostgreSQL; the standard has only data
+  types there, no domains (9075-2 6.1). The values are of the base type, without the domain's
+  collation. A domain may be over such an array.
 - A constraint without a name is `posint_check` (with 1, 2... after it when the name is
   taken) or `posint_not_null`. `CREATE DOMAIN` refuses what PostgreSQL does, with its
   messages: `UNIQUE`, `PRIMARY KEY`, `REFERENCES`, `GENERATED`, `DEFERRABLE`, `NO
@@ -2685,7 +2691,8 @@ PostgreSQL's (`typecmds.c`, `domains.c`): a named type over a base type, with a
 - `ALTER DOMAIN ... ADD` a constraint checks the rows of every column of the domain and of
   the domains over it (`column "qty" of table "stock" contains values that violate the
   new constraint`), unless `NOT VALID`: `VALIDATE CONSTRAINT` checks them later. `SET NOT
-  NULL` checks them too (`... contains null values`). `SET DEFAULT` and `DROP DEFAULT`
+  NULL` checks them too (`... contains null values`). They look into arrays, multisets and rows
+  with the domain in them, where PostgreSQL refuses the `ALTER`. `SET DEFAULT` and `DROP DEFAULT`
   change the rows inserted later: a JSON or YAML record without the key, which read as the
   old `DEFAULT`, gets the key with that value.
 - `RENAME TO` renames it where it is named: the columns' types, the domains over it, a `CAST`

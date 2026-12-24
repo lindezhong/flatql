@@ -116,6 +116,23 @@ local function mentions(typename, is)
   return not ty and is(typename)
 end
 
+-- A type with those in it renamed by fn (nil: as it is).
+local function retyped(typename, fn)
+  local of, max, kind = T.collection_type(typename)
+  if of then
+    return retyped(of, fn) .. " " .. kind .. (max and ("[%d]"):format(max) or "")
+  end
+  local ty = T.row_type(typename)
+  if ty then
+    local types = {}
+    for i, t in ipairs(ty.types) do
+      types[i] = retyped(t, fn)
+    end
+    return T.make_row_type(ty.names, types).name
+  end
+  return fn(typename) or typename
+end
+
 -- Whether a type is the one of the domain's row or has it in it.
 local function made_of(cat, schema, typename, row)
   return mentions(typename, function(t)
@@ -216,7 +233,8 @@ M.NAMES = NAMES
 
 -- The places in a text that name the type (lname, of the database sc): { pos, stop, quoted }
 -- in the text, the last first, each with its token (tok), and whether it has the database's
--- name (at, as written); second, the text parsed.
+-- name (at, as written), or the type that has it in it (typename) and what is it there (is);
+-- second, the text parsed.
 local function casts_in(x, sc, lname)
   if not lower(x.text):find(lname, 1, true) then
     return {}
@@ -232,6 +250,10 @@ local function casts_in(x, sc, lname)
   end
   local offset = x.full and 0 or #"SELECT "
   local found, seen = {}, {}
+  local function is(t)
+    t = lower(t)
+    return t == lower(sc) .. "." .. lname or t == lname and x.near
+  end
   local function walk(node)
     seen[node] = true
     for at, name in pairs(NAMES) do
@@ -241,6 +263,10 @@ local function casts_in(x, sc, lname)
       if typename and (far or typename == lname and x.near) then
         local place = { pos = tok.pos - offset, stop = tok.stop - offset, quoted = tok.quoted }
         place.tok, place.at = tok, far and node[name]:sub(1, #sc) or nil
+        found[#found + 1] = place
+      elseif typename and mentions(node[name], is) then
+        local place = { pos = tok.pos - offset, stop = tok.stop - offset, tok = tok, is = is }
+        place.typename = node[name]
         found[#found + 1] = place
       end
     end
@@ -289,6 +315,9 @@ end
 -- distinct: a distinct type's name (distinct.lua), which a table may have too.
 local function taken(session, schema, d, sc, name, distinct)
   local ln = lower(name)
+  local function is_name(t)
+    return type(t) == "string" and lower(t) == ln
+  end
   if BUILTIN[ln] or row_in(d, sc, ln) then
     return true
   end
@@ -305,12 +334,12 @@ local function taken(session, schema, d, sc, name, distinct)
     return true
   end
   for _, c in ipairs(d.catalog.rows.columns) do
-    if near(sc, c[1]) and type(c[5]) == "string" and lower(c[5]) == ln then
+    if near(sc, c[1]) and type(c[5]) == "string" and mentions(c[5], is_name) then
       return true
     end
   end
   for _, r in ipairs(d.catalog.rows.domains) do
-    if near(sc, r[D.schema]) and lower(tostring(r[D.type])) == ln then
+    if near(sc, r[D.schema]) and mentions(tostring(r[D.type]), is_name) then
       return true
     end
   end
@@ -401,11 +430,21 @@ local function checks_of(session, dom)
 end
 
 ---A value made one of a domain (domains.c domain_check): its NOT NULL, then its CHECKs
----(a base domain's first); a CHECK that gives NULL passes.
+---(a base domain's first); a CHECK that gives NULL passes. Of an array, a multiset or a row with
+---domains in it: each element and field, NULLs too, as in PostgreSQL.
 ---@param session table
 ---@param dom table Catalog:domain's
 ---@param v any
 function M.check(session, dom, v)
+  if dom.checked and v ~= NULL then
+    ---@cast v table
+    for i = 1, v.n do
+      local of = dom.fields and dom.fields[i] or not dom.fields and dom.element
+      if of then
+        M.check(session, of, v[i])
+      end
+    end
+  end
   if v == NULL and dom.notnull then
     local about = { domain = dom, name = dom.notnull_name }
     constraint.fail(about, "domain %s does not allow null values", dom.name)
@@ -486,7 +525,7 @@ function M.of_cast(session, typename, home)
   local element = T.collection_type(typename)
   if element then
     local dom = M.of_cast(session, element, home)
-    return dom and dom.key and catalog.collection_of(dom, typename) or nil
+    return dom and catalog.collection_of(dom, typename) or nil
   end
   local u = session.default_unit
   if u and u.d.catalog then
@@ -535,6 +574,18 @@ function M.known(session, typename, schema)
   end
 end
 
+-- An extension's type, or a domain over one, is refused in an array, a multiset or a row (what).
+local function refuse_extension(session, typename, what)
+  local xtype = require("flatql.xtype")
+  local dom = M.of_cast(session, typename)
+  if
+    xtype.resolve(session.realm, typename)
+    or dom and not dom.key and xtype.resolve(session.realm, dom.base)
+  then
+    E.raise("UNSUPPORTED", "%s the type %s is not supported", what, typename)
+  end
+end
+
 ---The type a column, a domain or a distinct type is declared with: known, and its length or
 ---precision one the type has (9075-2 6.1).
 ---@param session table
@@ -545,21 +596,14 @@ function M.declared(session, typename, schema)
   while T.collection_type(of) do
     local inner, _, kind = T.collection_type(of)
     of = inner
-    local dom = M.of_cast(session, of)
-    if dom and not dom.key or require("flatql.xtype").resolve(session.realm, of) then
-      local what = kind == "ARRAY" and "an array" or "a multiset"
-      E.raise("UNSUPPORTED", "%s of the type %s is not supported", what, of)
-    end
+    refuse_extension(session, of, (kind == "ARRAY" and "an array" or "a multiset") .. " of")
   end
   for _, t in ipairs((T.row_type(of) or {}).types or {}) do
     local inner = t
     while T.collection_type(inner) do
       inner = T.collection_type(inner)
     end
-    local dom = M.of_cast(session, inner)
-    if dom and not dom.key or require("flatql.xtype").resolve(session.realm, inner) then
-      E.raise("UNSUPPORTED", "a row with a field of the type %s is not supported", inner)
-    end
+    refuse_extension(session, inner, "a row with a field of")
     M.declared(session, t, schema)
   end
   M.known(session, typename, schema)
@@ -747,6 +791,36 @@ local function stores(session, x, rows, read)
   return out
 end
 
+-- Whether test holds for a value of a domain of doms in v, a value of the type dom, at any depth.
+local function any_value(dom, v, doms, test)
+  if doms[dom] and test(v) then
+    return true
+  elseif v ~= NULL and dom.element then
+    ---@cast v table
+    for i = 1, v.n do
+      local of = dom.fields and dom.fields[i] or not dom.fields and dom.element
+      if of and any_value(of, v[i], doms, test) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- The domain and those over it (not of arrays of it), as Catalog:domain gives them: [dom] = true.
+local function over(d, row)
+  local cat, list, doms = d.catalog, { row }, {}
+  for _, r in ipairs(list) do
+    doms[cat:domain(r[D.schema], tostring(r[D.name]))] = true
+    for _, other in ipairs(cat.rows.domains) do
+      if other ~= r and cat:domain_row(other[D.schema], other[D.type]) == r then
+        list[#list + 1] = other
+      end
+    end
+  end
+  return doms
+end
+
 -- The rows there must pass a new constraint (typecmds.c validateDomainNotNullConstraint,
 -- validateDomainCheckConstraint): those of every column of the domain and of domains over
 -- it.
@@ -767,10 +841,11 @@ local function validate(session, x, c)
       return fn(v) ~= nil
     end
   end
+  local doms = over(x.d, x.row)
   for _, t in ipairs(stores(session, x, chain(x.d, x.row))) do
     for _, row in ipairs(t.st and t.st.rows or {}) do
       for _, cid in ipairs(t.cids) do
-        if test(row[cid]) then
+        if any_value(t.def.columns[cid].domain, row[cid], doms, test) then
           constraint.fail(
             { def = t.def, column = cid, name = c.name },
             c.kind == "n" and 'column "%s" of table "%s" contains null values'
@@ -802,10 +877,11 @@ function M.recheck(session, d, r, plans)
   local c = { sql = tostring(r[K.sql]), name = tostring(r[K.name]), schema = schema }
   local fn = plans[r] or compile_checks(session, value_def(sc, dom.base, dom.collation), { c })
   plans[r] = fn
+  local doms = over(d, row)
   for _, t in ipairs(stores(session, x, chain(d, row), true)) do
     for _, values in ipairs(t.st and t.st.rows or {}) do
       for _, cid in ipairs(t.cids) do
-        if fn(values[cid]) then
+        if any_value(t.def.columns[cid].domain, values[cid], doms, fn) then
           constraint.fail(
             { domain = dom, name = c.name },
             'value for domain %s violates check constraint "%s"',
@@ -897,9 +973,14 @@ local function rename(session, x, new)
   local old = lower(tostring(row[D.name]))
   local columns, domains = {}, {}
   -- Its new name as a type's was written: with its database's, or not.
-  local function renamed(typename)
-    local at = lower(typename) ~= old and catalog.type_parts(typename)
-    return at and at .. "." .. new or new
+  local function renamed(schema, typename)
+    return retyped(typename, function(t)
+      if d.catalog:domain_row(schema, t) ~= row then
+        return nil
+      end
+      local at = lower(t) ~= old and catalog.type_parts(t)
+      return at and at .. "." .. new or new
+    end)
   end
   for _, c in ipairs(column_users(d, row)) do
     columns[c] = true
@@ -915,6 +996,16 @@ local function rename(session, x, new)
       local quoted = tok.quoted and not tok.at
       local name = quoted and ('"' .. new:gsub('"', '""') .. '"') or catalog.quote_name(new)
       name = tok.at and catalog.quote_name(tok.at) .. "." .. name or name
+      if tok.typename then
+        name = retyped(tok.typename, function(t)
+          local at = catalog.type_parts(t)
+          if tok.is(t) then
+            return (at and catalog.quote_name(at) .. "." or "") .. catalog.quote_name(new)
+          end
+          local r = not at and d.catalog:domain_row(sc, t) -- (a name as SQL writes it)
+          return r and catalog.quote_name(t) or nil
+        end)
+      end
       text = text:sub(1, tok.pos - 1) .. name .. text:sub(tok.stop + 1)
       places[k] = { tok.tok, name }
     end
@@ -944,11 +1035,11 @@ local function rename(session, x, new)
       copy()[col] = text
     end
     if t == "columns" and columns[r] then
-      copy()[5] = renamed(r[5])
+      copy()[5] = renamed(r[1], r[5])
     elseif t == "domains" and r == row then
       copy()[D.name] = new
     elseif t == "domains" and domains[r] then
-      copy()[D.type] = renamed(r[D.type])
+      copy()[D.type] = renamed(r[D.schema], r[D.type])
     elseif
       t == "domain_constraints"
       and r[K.schema] == sc

@@ -1,0 +1,506 @@
+# arrays, multisets and rows of domains, PostgreSQL's (the standard has none: 9075-2 6.1): the
+# constraints hold for each element and field
+onlyif flatql
+statement ok
+create domain d as integer check (value < 5)
+
+onlyif flatql
+statement ok
+create domain nn as integer not null
+
+onlyif flatql
+statement ok
+create table t (id integer, a d array, b nn array[2], r row(x d, y nn), m d multiset)
+
+onlyif flatql
+statement ok
+insert into t (id, a, b, r, m) values (1, array[1, 2], array[1], (1, 2), multiset[3])
+
+onlyif flatql
+statement error
+insert into t (id, a) values (2, array[1, 9])
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+insert into t (id, a) values (2, '[9]')
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (2, array[1, null])
+
+onlyif flatql
+statement error
+insert into t (id, b) values (3, array[1, null])
+----
+domain nn does not allow null values
+
+onlyif flatql
+statement error
+insert into t (id, r) values (3, (9, 1))
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+insert into t (id, r) values (3, (1, null))
+----
+domain nn does not allow null values
+
+onlyif flatql
+statement ok
+insert into t (id, r) values (3, null)
+
+onlyif flatql
+statement error
+insert into t (id, m) values (4, multiset[9])
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+insert into t (id, a) values (4, '["x"]')
+----
+cannot store TEXT value in d array column t.a
+
+onlyif flatql
+statement error
+update t set a[2] = 7 where id = 1
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+update t set a[1] = 3 where id = 1
+
+onlyif flatql
+statement error
+update t set r.x = 9 where id = 1
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+update t set r.y = null where id = 1
+----
+domain nn does not allow null values
+
+onlyif flatql
+statement ok
+update t set r.x = 4 where id = 1
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,[3,2],[1],{"x":4,"y":2},[3]
+2,[1,null],NULL,NULL,NULL
+3,NULL,NULL,NULL,NULL
+
+# a value is one of the base type
+onlyif flatql
+query
+select a[1] + 1, a = array[3, 2], r.x + 1, cardinality(m) from t where id = 1
+----
+4,1,5,1
+
+onlyif flatql
+statement error
+select cast(array[9] as d array)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select cast('[9]' as d array)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select cast(array[array[1], array[9]] as d array array)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select cast((9, 1) as row(x d, y integer))
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select cast(row(row(9)) as row(p row(x d)))
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+query
+select cast(array[1] as d array), cast(null as d array), cast(array[row(2)] as row(x d) array)
+----
+[1],NULL,[{"x":2}]
+
+onlyif flatql
+statement error
+create table bad (a nosuch.d array)
+----
+type "nosuch.d array" does not exist
+
+# a domain over an array of a domain
+onlyif flatql
+statement ok
+create domain few as d array check (cardinality(value) < 3)
+
+onlyif flatql
+statement error
+select cast(array[1, 2, 3] as few)
+----
+value for domain few violates check constraint "few_check"
+
+onlyif flatql
+statement error
+select cast(array[9] as few)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+create table f (id integer, v few, w few array)
+
+onlyif flatql
+statement ok
+insert into f (v, w) values (array[1], array[array[1], array[2, 3]])
+
+onlyif flatql
+statement error
+insert into f (v, w) values (array[9], null)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+insert into f (v, w) values (null, array[array[1], array[9]])
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+insert into f (v, w) values (null, array[array[1, 2, 3]])
+----
+value for domain few violates check constraint "few_check"
+
+# with a distinct type beside it
+onlyif flatql
+statement ok
+create type gbp as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create table mixed (id integer, r row(x gbp, y d))
+
+onlyif flatql
+statement ok
+insert into mixed values (1, (1, 2))
+
+onlyif flatql
+statement error
+insert into mixed values (1, (1, 9))
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select r.x + 1 from mixed
+----
+operator does not exist: gbp + integer
+
+onlyif flatql
+query
+select r.x = gbp(1), r.y + 1 from mixed
+----
+1,3
+
+onlyif flatql
+statement error
+create type ds as d array
+----
+the source type of a distinct type is a built-in one, not d array
+
+# routines
+onlyif flatql
+statement ok
+create function first_of (p d array) returns d array return p
+
+onlyif flatql
+query
+select first_of(array[1])
+----
+[1]
+
+onlyif flatql
+statement error
+select first_of(array[9])
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+create function made (n integer) returns d array return array[n]
+
+onlyif flatql
+query
+select made(1)
+----
+[1]
+
+onlyif flatql
+statement error
+select made(9)
+----
+value for domain d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+create function list (n integer) returns table (v d array) return table (select array[n])
+
+onlyif flatql
+statement error
+select * from table(list(9)) as l
+----
+value for domain d violates check constraint "d_check"
+
+# the queries of others
+onlyif flatql
+statement ok
+create table copy1 as select a, r from t where id = 1
+
+onlyif flatql
+statement ok
+create view v as select a, r from t
+
+onlyif flatql
+query
+select table_name, column_name, data_type, domain_name from information_schema.columns where table_name in ('t', 'f', 'v') order by 1, ordinal_position
+----
+'f','id','integer',NULL
+'f','v','ARRAY','few'
+'f','w','ARRAY',NULL
+'t','id','integer',NULL
+'t','a','ARRAY',NULL
+'t','b','ARRAY',NULL
+'t','r','ROW',NULL
+'t','m','MULTISET',NULL
+'v','a','ARRAY',NULL
+'v','r','ROW',NULL
+
+onlyif flatql
+query
+select object_name, dtd_identifier, data_type from information_schema.element_types where object_name in ('t', 'f') order by 1, 2
+----
+'f','a2','integer'
+'f','a3','ARRAY'
+'f','aa3','integer'
+'t','a2','integer'
+'t','a3','integer'
+'t','a5','integer'
+
+onlyif flatql
+query
+select domain_name, table_name, column_name from information_schema.column_domain_usage order by 1, 2, 3
+----
+'few','f','v'
+
+# ALTER DOMAIN looks into the values
+onlyif flatql
+statement error
+alter domain d add constraint low check (value < 4)
+----
+column "r" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement error
+alter domain d add constraint low check (value < 5 and value <> 2)
+----
+column "a" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+alter domain d add constraint low check (value > 0)
+
+onlyif flatql
+statement error
+insert into t (id, a) values (5, array[0])
+----
+value for domain d violates check constraint "low"
+
+onlyif flatql
+statement error
+insert into f (v, w) values (array[0], null)
+----
+value for domain d violates check constraint "low"
+
+onlyif flatql
+statement ok
+alter domain d drop constraint low
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (5, array[0])
+
+onlyif flatql
+statement ok
+alter domain d add constraint low check (value > 0) not valid
+
+onlyif flatql
+statement error
+alter domain d validate constraint low
+----
+column "a" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+delete from t where id = 5
+
+onlyif flatql
+statement ok
+alter domain d validate constraint low
+
+onlyif flatql
+statement error
+alter domain d set not null
+----
+column "a" of table "t" contains null values
+
+onlyif flatql
+statement ok
+delete from t where id = 2
+
+onlyif flatql
+statement ok
+delete from t where id = 3
+
+onlyif flatql
+statement ok
+delete from t where id = 4
+
+onlyif flatql
+statement ok
+alter domain d set not null
+
+onlyif flatql
+statement error
+insert into t (id, a) values (5, array[null])
+----
+domain d does not allow null values
+
+onlyif flatql
+statement ok
+alter domain d drop not null
+
+# RENAME, its new name one to be quoted
+onlyif flatql
+statement ok
+alter domain d rename to "my d"
+
+onlyif flatql
+query
+select sql from flatql.routines where name = 'first_of'
+----
+'CREATE FUNCTION first_of (p "my d" ARRAY) returns "my d" ARRAY return p'
+
+onlyif flatql
+query
+select tbl_name, name, type from flatql.columns where tbl_name in ('t', 'f', 'mixed') order by 1, cid
+----
+'f','id','integer'
+'f','v','few'
+'f','w','few array'
+'mixed','id','integer'
+'mixed','r','ROW(x gbp, y my d)'
+'t','id','integer'
+'t','a','my d ARRAY'
+'t','b','nn array[2]'
+'t','r','ROW(x my d, y nn)'
+'t','m','my d MULTISET'
+
+onlyif flatql
+statement error
+insert into t (id, a) values (6, array[8])
+----
+value for domain my d violates check constraint "d_check"
+
+onlyif flatql
+query
+select first_of(array[1]), first_of(array[2])
+----
+[1],[2]
+
+onlyif flatql
+statement error
+select first_of(array[9])
+----
+value for domain my d violates check constraint "d_check"
+
+onlyif flatql
+statement error
+select cast(array[9] as "my d" array)
+----
+value for domain my d violates check constraint "d_check"
+
+onlyif flatql
+statement ok
+create domain nosuch2 as integer
+
+# a name a column has in its type already
+onlyif flatql
+statement ok
+create table early (a array_of_x array)
+
+onlyif flatql
+statement error
+create domain array_of_x as integer
+----
+type "array_of_x" already exists
+
+# DROP
+onlyif flatql
+statement error
+drop domain "my d"
+----
+cannot drop type my d because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function first_of
+
+onlyif flatql
+statement ok
+drop function made
+
+onlyif flatql
+statement ok
+drop function list
+
+onlyif flatql
+statement error
+drop domain "my d"
+----
+cannot drop type my d because other objects depend on it
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop domain "my d" cascade
+
+onlyif flatql
+query
+select column_name from information_schema.columns where table_name = 't' order by ordinal_position
+----
+'id'
+'b'

@@ -545,7 +545,11 @@ statement ok
 create domain pos as int check (value > 0)
 
 onlyif flatql
-statement error
+statement ok
 create table z (x pos array)
+
+onlyif flatql
+statement error
+insert into z values (array[1, 0])
 ----
-an array of the type pos is not supported
+value for domain pos violates check constraint "pos_check"

@@ -542,8 +542,14 @@ end
 
 local serials = 0
 
----The type of arrays or multisets of a distinct type's values (usd ARRAY[3]), as Catalog:domain
----gives a type: its base one of the source type's, element the distinct type, or another of these.
+-- Whether values made of a type are to be checked (domain.lua check).
+local function checked(dom)
+  return dom.checked or dom.notnull or dom.checks[1] ~= nil
+end
+
+---The type of arrays or multisets of a distinct type's or a domain's values (usd ARRAY[3]), as
+---Catalog:domain gives a type: its base one of the source type's, element the type, or another of
+---these; its key only with a distinct type in it.
 ---@param dom table
 ---@param typename string
 ---@return table
@@ -556,23 +562,27 @@ function M.collection_of(dom, typename)
     notnull = false,
     checks = {},
     element = dom,
-    key = dom.key .. " " .. kind,
+    composite = true,
+    checked = checked(dom),
+    key = dom.key and dom.key .. " " .. kind,
   }
 end
 
----A row type with fields of distinct types (ROW(x usd, y integer)), as Catalog:domain gives a type:
----its base one of the source types. fields: the distinct types by the fields' places, element the
----first.
+---A row type with fields of distinct types or domains (ROW(x usd, y integer)), as Catalog:domain
+---gives a type: its base one of the source types. fields: these types by the fields' places,
+---element the first of them, the first distinct one if any is.
 ---@param ty table types.row_type's
 ---@param doms table [i] = a field's, or nil
 ---@return table
 function M.row_of(ty, doms)
-  local bases, keys, first = {}, {}, nil
+  local bases, keys, first, any = {}, {}, nil, false
   local builtin = require("flatql.overload").builtin
   for i, t in ipairs(ty.types) do
     local dom = doms[i]
-    first = first or dom
-    bases[i], keys[i] = dom and dom.base or t, dom and dom.key or builtin(t) or t:upper()
+    first = (not first or dom and dom.key and not first.key) and dom or first
+    any = any or dom and checked(dom)
+    bases[i] = dom and dom.base or t
+    keys[i] = dom and dom.key or builtin(bases[i]) or bases[i]:upper()
   end
   return {
     schema = first.schema,
@@ -582,20 +592,21 @@ function M.row_of(ty, doms)
     checks = {},
     element = first,
     fields = doms,
-    key = T.make_row_type(ty.names, keys).name,
+    composite = true,
+    checked = any,
+    key = first.key and T.make_row_type(ty.names, keys).name,
   }
 end
 
 ---What a type named by find makes of a row type: M.row_of's, nil when no field is of a distinct
----type.
+---type or a domain.
 ---@param typename string
 ---@param find fun(typename: string): table?
 ---@return table?
 function M.row_domain(typename, find)
   local ty, doms = T.row_type(typename), {}
   for i, t in ipairs(ty and ty.types or {}) do
-    local dom = find(t)
-    doms[i] = dom and dom.key and dom or nil
+    doms[i] = find(t)
   end
   return ty and next(doms) and M.row_of(ty, doms) or nil
 end
@@ -612,14 +623,15 @@ end
 function Catalog:domain(schema, typename)
   local row, distinct = self:domain_row(schema, typename)
   if not row then
-    local of = type(typename) == "string" and self.rows.types[1] and T.collection_type(typename)
+    local any = type(typename) == "string" and (self.rows.types[1] or self.rows.domains[1])
+    local of = any and T.collection_type(typename)
     local dom = of and self:domain(schema, of)
-    if not of and self.rows.types[1] and T.row_type(typename) then
+    if any and not of and T.row_type(typename) then
       return M.row_domain(typename, function(t)
         return self:domain(schema, t)
       end)
     end
-    return dom and dom.key and M.collection_of(dom, typename) or nil
+    return dom and M.collection_of(dom, typename) or nil
   end
   local key = row[1] .. "\1" .. lower(tostring(row[2]))
   local info = self.defs[key]
@@ -664,6 +676,10 @@ function Catalog:domain(schema, typename)
     seen[r], chain[#chain + 1] = true, r
     info.base = tostring(r[3])
     r = self:domain_row(r[1], r[3])
+  end
+  local inner = self:domain(chain[#chain][1], info.base)
+  if inner and not inner.key then -- over arrays of a domain
+    info.base, info.element, info.checked = inner.base, inner.element, inner.checked
   end
   for i = #chain, 1, -1 do
     local lv, list = chain[i], {}

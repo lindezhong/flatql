@@ -108,7 +108,9 @@ end
 local function key_of(dom)
   if dom.fields then -- (a row type's: Catalog.row_of)
     for _, d in pairs(dom.fields) do
-      key_of(d)
+      if d.key then
+        key_of(d)
+      end
     end
   elseif dom.element then -- (a collection type's: Catalog.collection_of)
     key_of(dom.element)

@@ -291,16 +291,30 @@ select cast('[5,6]' as pos)[2]
 6
 
 onlyif flatql
-statement error
+statement ok
 create domain pa as pos array
+
+onlyif flatql
+query
+select cast(array[array[1], array[2, -1]] as pa)[2]
 ----
-an array of the type pos is not supported
+[2,-1]
+
+onlyif flatql
+statement ok
+create table tq (x pos array)
 
 onlyif flatql
 statement error
-create table tq (x pos array)
+insert into tq values (array[array[1], array[-1]])
 ----
-an array of the type pos is not supported
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement error
+select cast(array[array[-1]] as pa)
+----
+value for domain pos violates check constraint "pos_check"
 
 # Overloads by the elements' type.
 onlyif flatql
