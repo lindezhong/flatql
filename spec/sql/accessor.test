@@ -403,3 +403,35 @@ query
 select * from v2
 ----
 '1','[4,5,6]','4','5'
+
+# a member is not the column of its name to a partial index
+reset
+onlyif flatql
+statement ok
+create table t (id integer, x integer, j json)
+
+onlyif flatql
+statement ok
+insert into t values (1, null, '{"x":5}'), (2, 5, '{"y":0}')
+
+onlyif flatql
+statement ok
+create index p on t (id) where x is not null
+
+onlyif flatql
+query
+select id from t where t.j.x is not null and id > 0
+----
+1
+
+onlyif flatql
+query
+select id from t where x is not null and id > 0
+----
+2
+
+onlyif flatql
+query
+select id from t where t.j.x is not null and x is null and id > 0
+----
+1

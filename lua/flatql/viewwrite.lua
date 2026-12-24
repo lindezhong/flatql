@@ -58,7 +58,7 @@ local function references(session, probe, item, param)
   local out = {}
   for e, cid in pairs(found) do
     local of = e.member_of
-    if not of or of.member then
+    if not of or of.member == true then
       out[of or e] = cid
     end
   end

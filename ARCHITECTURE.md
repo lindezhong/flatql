@@ -789,7 +789,7 @@ At run time a SQL value is a Lua value, told apart by type and metatable
   value elsewhere; beside a row's expression `row_sides` takes both apart into fields, so that each
   pair has its own affinity and collation. Rows are a join's hash key only with the same field types
   (`sqlrow.alike`). `t.a.x` is a column first, then a field: `resolve_column` marks its node
-  (`member`), which `same_expr` compares as `(a).x`, never as a column `x`.
+  (`member`), which `same_expr` compares as `(a).x`, never as a column `x`; so too a JSON member.
 - Multisets (`multiset.lua`): elements are matched by their keys, in linear time (dates and times
   also as they compare); a multiset's key is its elements' keys sorted, so that a hash join finds
   the equal ones. A NULL element is a partner for anything left without one: `=` is then unknown.

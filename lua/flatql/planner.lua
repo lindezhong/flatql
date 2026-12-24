@@ -820,6 +820,7 @@ local function resolve_column(e, cx)
     base.tok, base.ttok, base.member_of = e.ttok, e.stok, e
     local x = find_column(base, cx)
     if x and is_json(x) then
+      e.member = "json"
       local json = require("flatql.parsejson")
       local r = compile(json.accessor({ kind = "compiled", x = x }, json.member(e.name)), cx)
       r.name = e.name
@@ -4193,9 +4194,14 @@ local function same_functions(session, a, b)
   return true
 end
 
--- t.a.x and a.x that are no column but a field of one (resolve_column): (a).x.
+-- t.a.x and a.x that are no column but in one (resolve_column): the field (a).x, or a member of
+-- JSON, whose name is as written.
 local function field_of(e)
-  return { kind = "field", expr = { kind = "column", name = e.table }, name = e.name }
+  local of = { kind = "column", name = e.table }
+  if e.member == "json" then
+    return { kind = "member", expr = of, member_name = e.name }
+  end
+  return { kind = "field", expr = of, name = e.name }
 end
 
 ---Whether two parsed expressions over one table are the same (expr.c sqlite3ExprCompare,
