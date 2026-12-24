@@ -106,11 +106,15 @@ function M.distinct(t)
 end
 
 local function key_of(dom)
-  local d = dom
-  while d.element do -- (a collection type's: Catalog.collection_of)
-    d = d.element
+  if dom.fields then -- (a row type's: Catalog.row_of)
+    for _, d in pairs(dom.fields) do
+      key_of(d)
+    end
+  elseif dom.element then -- (a collection type's: Catalog.collection_of)
+    key_of(dom.element)
+  else
+    DISTINCT[dom.key] = dom
   end
-  DISTINCT[d.key] = d
   return dom.key
 end
 
@@ -134,6 +138,8 @@ function M.name(t)
   end
   return t and (DISTINCT[t] and DISTINCT[t].name or SHOWN[t] or lower(t)) or "unknown"
 end
+
+local builtin
 
 ---The designator of a type (its length and precision do not count), a domain's its base
 ---type's, a distinct type's its own; nil for a name that is no type's of flatql.
@@ -169,6 +175,23 @@ local function designator(session, name, d, sc, home)
   if require("flatql.xtype").resolve(session.realm, name) then
     return (name:upper():gsub("%s*%b()", ""))
   end
+  return builtin(name)
+end
+
+-- The designator of a type that is no database's.
+function builtin(name)
+  local of, _, collection = T.collection_type(name)
+  if of then
+    return (builtin(of) or of:upper()) .. " " .. collection
+  end
+  local row = T.row_type(name)
+  if row then
+    local types = {}
+    for i, t in ipairs(row.types) do
+      types[i] = builtin(t) or t:upper()
+    end
+    return T.make_row_type(row.names, types).name
+  end
   local u = name:upper():gsub("%s+", " ")
   local kind = T.datetime_type(name)
   if kind == "INTERVAL" then
@@ -191,6 +214,7 @@ local function designator(session, name, d, sc, home)
 end
 
 M.designator = designator
+M.builtin = builtin
 
 ---A routine's parameters' type designators.
 ---@param session table
@@ -409,6 +433,15 @@ end
 function M.typed(t)
   local of, kind = element_type(t)
   local dom = of and M.typed(of)
+  local row = M.distinct_in(t) and T.row_type(t)
+  if row then
+    local doms, types = {}, {}
+    for i, u in ipairs(row.types) do
+      doms[i] = M.typed(u)
+      types[i] = doms[i] and doms[i].name or u
+    end
+    return require("flatql.catalog").row_of(T.make_row_type(row.names, types), doms)
+  end
   return dom and require("flatql.catalog").collection_of(dom, dom.name .. " " .. kind)
     or M.distinct(t)
 end
@@ -664,8 +697,9 @@ function type_of(e, cx)
     if not ok then
       return nil
     end
+    local own = x.distinct or x.meta and x.meta.distinct
     return x.t
-      or x.distinct and key_of(x.distinct)
+      or own and key_of(own)
       or designator(session, x.type)
       or x.meta and of_column(session, x.meta)
       or x.const and of_value(x.value)
@@ -719,12 +753,13 @@ function type_of(e, cx)
     return of_call(e, cx)
   elseif k == "subquery" then
     local cols = COLUMNS[e]
-    if cols and #cols > 1 then
+    if cols and (#cols > 1 or e.whole) then
       local types = {}
       for i, m in ipairs(cols) do
         types[i] = of_column(session, m)
       end
-      return M.row_of(cols.names, types, #cols)
+      local row = M.row_of(cols.names, types, #cols)
+      return e.whole and row .. " MULTISET" or row -- (TABLE(SELECT ...))
     end
     local t = cols and cols[1] and of_column(session, cols[1]) or nil
     return t and e.array and t .. (e.array == "multiset" and " MULTISET" or " ARRAY") or t

@@ -114,9 +114,32 @@ local function no_operator(op, a, b)
   E.raise("ERROR", "operator does not exist: %s%s %s", what, op, overload.name(b))
 end
 
+-- Whether values of two types do not go together because of a distinct type in one: rows as their
+-- fields, whose names do not count, arrays and multisets as their elements.
+local function clash(a, b)
+  if not a or not b or a == b or a == "ANY" or b == "ANY" then
+    return false
+  end
+  local x, y = T.row_type(a), T.row_type(b)
+  if x and y and x.n == y.n then
+    for i = 1, x.n do
+      if clash(x.types[i], y.types[i]) then
+        return true
+      end
+    end
+    return false
+  end
+  local of, kind = overload.element_type(a)
+  local other, k = overload.element_type(b)
+  if of and other and kind == k then
+    return clash(of, other)
+  end
+  return overload.distinct_in(a) ~= nil or overload.distinct_in(b) ~= nil
+end
+
 -- Two types that an operator compares: a distinct type only with itself.
 local function compared(op, a, b)
-  if a and b and a ~= b and (overload.distinct_in(a) or overload.distinct_in(b)) then
+  if clash(a, b) then
     no_operator(op, a, b)
   end
 end
@@ -126,7 +149,7 @@ local function matched(what, types, n)
   local t
   for k = 1, n do
     local u = types[k]
-    if u and t and u ~= t and (overload.distinct_in(u) or overload.distinct_in(t)) then
+    if clash(t, u) then
       local a, b = overload.name(t), overload.name(u)
       E.raise("ERROR", "%s types %s and %s cannot be matched", what, a, b)
     end
@@ -156,7 +179,12 @@ end
 
 local function compare_all(op, left, right, cx)
   local a, n = elements(left, cx)
-  local b = elements(right, cx)
+  local b, m = elements(right, cx)
+  if n ~= m then -- a row beside the fields of one
+    local x, y = n == 1 and T.row_type(a[1]), m == 1 and T.row_type(b[1])
+    a, b = x and x.types or a, y and y.types or b
+    n = math.min(#a, #b)
+  end
   for i = 1, n do
     compared(op, a[i], b[i])
   end
@@ -275,7 +303,7 @@ CHECK["multiset"] = function(e, cx)
     b = overload.collection(session, b)
     if e.op == "member" then
       local of = overload.element_type(b)
-      if a and of and a ~= of and (overload.distinct_in(a) or overload.distinct_in(of)) then
+      if clash(a, of) then
         no_operator(op, a, b)
       end
     else
@@ -358,6 +386,9 @@ local function castable(session, from, to, assign)
   if a and b then
     return castable(session, a, b, assign)
   end
+  if T.row_type(from) and T.row_type(to) and clash(from, to) then
+    return (require("flatql.usercast").planned(session, from, to, assign)) or false
+  end
   if overload.distinct(to) or overload.distinct(from) then
     if not from or not to or from == to then
       return from == nil or from == to
@@ -378,7 +409,7 @@ CHECK["cast"] = function(e, cx)
   local by = castable(session, from, to, e.assign)
   if not by then
     E.raise("ERROR", "cannot cast type %s to %s", overload.name(from), e.type)
-  elseif type(by) == "string" then
+  elseif by ~= true then
     require("flatql.usercast").note(e, by)
   end
 end
@@ -541,7 +572,7 @@ local function into(session, name, type, want, t, node)
   local cast, depth = usercast.stored(session, t, want)
   if cast then
     if node then
-      usercast.note(node, cast.key)
+      usercast.note(node, cast)
     end
     return cast.row and usercast.converter(session, cast, depth) or nil
   elseif cast == nil then
@@ -583,6 +614,20 @@ function M.element(e, cx)
   end
   local want = overload.element_type(overload.collection(session, array))
   return into(session, e.of.name, overload.name(array), want, t, e.expr)
+end
+
+---What SET a.x = v stores of a v (assign), its type the field's.
+---@param e table the parser's assign_field
+---@param node table v
+---@param want string? the field's
+---@param cx table
+---@return (fun(v: any): any)?
+function M.field(e, node, want, cx)
+  local t = overload.type_of(node, cx)
+  if not t then
+    return nil
+  end
+  return into(cx.session, e.of.name, overload.name(overload.type_of(e.of, cx)), want, t, node)
 end
 
 ---A value converted by what assign gave.

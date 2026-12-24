@@ -45,6 +45,15 @@ SELECT (SELECT MIN(id) AS first, MAX(id) AS last FROM customers) AS ids;
 -- ids
 -- {"first":1,"last":3}
 
+-- A query's rows as one value, and back.
+SELECT CARDINALITY(TABLE(SELECT name, address FROM customers)) AS n;
+-- n
+-- 3
+SELECT c.name, c.town FROM UNNEST(TABLE(SELECT name, customers.address.city FROM customers))
+  AS c (name, town) WHERE c.town = 'Bonn';
+-- name | town
+-- Ana  | Bonn
+
 -- All fields as columns, under other names.
 SELECT id, customers.address.* AS (line1, town, code) FROM customers ORDER BY id;
 -- id | line1     | town  | code

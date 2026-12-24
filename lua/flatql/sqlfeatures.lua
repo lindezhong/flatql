@@ -645,7 +645,7 @@ local M = {
   },
   { "T324", "Explicit security for SQL routines", "yes" },
   { "T325", "Qualified SQL parameter references", "yes" },
-  { "T326", "Table functions", "partial", "no TABLE(query) as a value, a multiset of rows" },
+  { "T326", "Table functions", "yes" },
   { "T331", "Basic roles", "no", "no roles" },
   { "T332", "Extended roles", "no", "no roles" },
   { "T341", "Overloading of SQL-invoked functions and SQL-invoked procedures", "yes" },

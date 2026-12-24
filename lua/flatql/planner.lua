@@ -393,7 +393,8 @@ local function colref(scope, cid, cx, env)
   return {
     f = f,
     aff = AFFINITY[col.affinity],
-    t = col.affinity == "ROW" and overload.designator(cx and cx.session, col.type)
+    t = col.affinity == "ROW" and col.domain and col.domain.key
+      or col.affinity == "ROW" and overload.designator(cx and cx.session, col.type)
       or col.affinity == "ROW" and col.meta and overload.of_column(cx and cx.session, col.meta)
       or nil,
     -- A data type that orders its values does so over the column's collation (16.10).
@@ -1455,7 +1456,7 @@ local function row_sides(le, re, cx)
     elseif row then
       return sqlrow().split(x, cx)
     elseif x.param or x.const and (x.value == NULL or type(x.value) == "string") then
-      local ty = other and sqlrow().type(other)
+      local ty = other and sqlrow().type(other, cx.session)
       if ty then
         return sqlrow().split(x, cx, ty)
       end
@@ -2831,6 +2832,7 @@ local function array_query(e, cx, plan)
   T.multisets = T.multisets or mt ~= nil
   local of = overload.plain(cx.session, overload.element_type(overload.type_of(e, cx)))
   local convert = of and element_cast(of)
+  local whole = e.whole and T.row_type(of) -- TABLE(SELECT ...): each row whole (6.41 SR 1)
   local get = for_row(cx, rows_of(cx, plan))
   return {
     f = function(row)
@@ -2838,6 +2840,9 @@ local function array_query(e, cx, plan)
       local items, n = {}, #rows
       for i = 1, n do
         local v = rows[i][1]
+        if whole then
+          v = require("flatql.rowvalue").new(rows[i], whole)
+        end
         items[i] = convert and convert(v) or v
       end
       return arrays.new(items, n, of or arrays.type_of(items, n), mt)
@@ -2851,10 +2856,28 @@ end
 function subquery(e, cx)
   if is_row(e, cx) then -- a row subquery (9075-2 7.15): NULLs without rows
     local xs = subquery_items(e, cx)
-    return sqlrow().value(xs, overload.type_of(e, cx))
+    return sqlrow().value(xs, overload.type_of(e, cx), cx.session)
   end
   local plan = sub_plan(e, cx, true)
-  if #plan.names ~= 1 then
+  if e.whole then
+    local names, seen = {}, {}
+    for i, name in ipairs(plan.names) do
+      seen[lower(name)] = (seen[lower(name)] or 0) + 1
+      names[i] = name
+    end
+    for i, name in ipairs(names) do -- (each its own: 6.41 SR 1 d)
+      local own, k = name, i
+      while seen[lower(name)] > 1 and (own == name or seen[lower(own)]) do
+        own, k = "f" .. k, k + #names
+      end
+      if own ~= name then
+        names[i], seen[own] = own, 1
+      end
+    end
+    plan.last.names = names
+    overload.note_columns(e, plan.last)
+    return array_query(e, cx, plan)
+  elseif #plan.names ~= 1 then
     E.raise("ERROR", "sub-select returns %d columns - expected 1", #plan.names)
   end
   overload.note_columns(e, plan.last)
@@ -3162,7 +3185,7 @@ local function compile_node(e, cx)
     return e.x
   elseif k == "vector" then
     local xs = vector_items(e, cx) --[[@as table]]
-    local r = sqlrow().value(xs, overload.type_of(e, cx))
+    local r = sqlrow().value(xs, overload.type_of(e, cx), cx.session)
     return fold(r, r.f)
   elseif k == "case" then
     return case(e, cx)
@@ -5880,8 +5903,13 @@ local function unnest_def(f, cx)
       widths[i], of_rows = ty.n, true
       for k = 1, ty.n do
         local type = ty.types[k] ~= "ANY" and ty.types[k] or nil
-        columns[#columns + 1] =
-          { name = ty.names[k], type = type, affinity = type and T.affinity(type) or "ANY" }
+        local own = plain ~= of and T.row_type(of).types[k] or nil
+        columns[#columns + 1] = {
+          name = ty.names[k],
+          type = type,
+          affinity = type and T.affinity(type) or "ANY",
+          domain = own and overload.typed(own) or nil,
+        }
       end
     else
       widths[i] = 1

@@ -105,10 +105,16 @@ end
 local USED = setmetatable({}, { __mode = "k" }) -- the keys of the casts a node converts by
 
 ---@param node table
----@param key string
-function M.note(node, key)
+---@param cast string|table a cast's key, or planned's
+function M.note(node, cast)
   USED[node] = USED[node] or {}
-  USED[node][key] = true
+  if type(cast) == "table" and cast.fields then
+    for _, f in pairs(cast.fields) do
+      M.note(node, f.cast)
+    end
+  else
+    USED[node][type(cast) == "table" and cast.key or cast] = true
+  end
 end
 
 local function specific(d, sc, name)
@@ -161,15 +167,38 @@ local function mapped(fn)
   end
 end
 
----The cast that converts a value of type t for a place of type want, and in how many collections
----one inside the other its values are; nil when the value is stored as it is, false when it
----cannot be.
+-- The casts of a row's fields, each to the one in its place (6.13 SR 5): { fields = { [i] = { cast,
+-- depth } }, row (one has a function) }; as M.planned.
+local function of_fields(session, a, b, assign, mine)
+  if a.n ~= b.n then
+    return not mine and nil
+  end
+  local out
+  for i = 1, a.n do
+    local from = a.types[i] ~= "ANY" and a.types[i] or nil
+    local cast, depth = nil, 0
+    if from then
+      cast, depth = M.planned(session, from, b.types[i], assign)
+    end
+    if cast == false then
+      return false
+    elseif cast then
+      out = out or { fields = {} }
+      out.fields[i], out.row = { cast = cast, depth = depth }, out.row or cast.row
+    end
+  end
+  return out
+end
+
+---The cast that converts a value of type t to the type want, and in how many collections one inside
+---the other its values are; nil when the value stays as it is, false when it cannot be converted.
 ---@param session table
 ---@param t string
 ---@param want string?
+---@param assign boolean? the value is stored
 ---@return table|false|nil cast
 ---@return integer depth
-function M.stored(session, t, want)
+function M.planned(session, t, want, assign)
   local mine, depth = overload.distinct_in(t), 0
   local from, to = t, want
   while from ~= to and to do
@@ -182,15 +211,58 @@ function M.stored(session, t, want)
     end
     from, to, depth = a, b, depth + 1
   end
+  local x, y = T.row_type(from), T.row_type(to)
   if from == to then
     return nil, depth
+  elseif x and y then
+    return of_fields(session, x, y, assign, mine), depth
   elseif not to or not (overload.distinct(from) or overload.distinct(to)) then
     if mine then
       return false, depth
     end
     return nil, depth -- no distinct type's
   end
-  return M.pick(session, from, to, true) or false, depth
+  return M.pick(session, from, to, assign) or false, depth
+end
+
+---planned for a value that is stored.
+---@param session table
+---@param t string
+---@param want string?
+---@return table|false|nil cast
+---@return integer depth
+function M.stored(session, t, want)
+  return M.planned(session, t, want, true)
+end
+
+-- What a cast of planned's makes of a value, its functions called in cx.
+local function made(cx, cast, depth, compile)
+  local fn
+  if cast.fields then
+    local fns = {}
+    for i, f in pairs(cast.fields) do
+      fns[i] = f.cast.row and made(cx, f.cast, f.depth, compile) or nil
+    end
+    function fn(v)
+      if not T.is_row(v) then
+        return v
+      end
+      local out = {}
+      for i = 1, v.n do
+        out[i] = v[i]
+        if fns[i] then
+          out[i] = fns[i](v[i])
+        end
+      end
+      return require("flatql.rowvalue").new(out, v.ty)
+    end
+  else
+    fn = calls(cx, cast, compile)
+  end
+  for _ = 1, depth do
+    fn = mapped(fn)
+  end
+  return fn
 end
 
 ---What a cast makes of a value that is stored.
@@ -203,11 +275,7 @@ function M.converter(session, cast, depth)
   local cx = planner.context(session, nil, function()
     return NULL
   end)
-  local fn = calls(cx, cast, planner.compile)
-  for _ = 1, depth do
-    fn = mapped(fn)
-  end
-  return fn
+  return made(cx, cast, depth, planner.compile)
 end
 
 ---CAST(x AS t) by a cast function, compiled; nil when none is its.
@@ -222,34 +290,26 @@ function M.compile(e, cx, compile)
   while overload.element_type(last) do
     last = overload.element_type(last)
   end
-  local any = false
+  local any, fields = false, T.row_type(last)
   each(session, function(x)
-    any = any or x.row[C.routine] ~= NULL and x.to == same(last)
+    any = any or x.row[C.routine] ~= NULL and (fields ~= nil or x.to == same(last))
   end)
   if not any then
     return nil
   end
-  if e.expr.kind == "array" then
+  if e.expr.kind == "array" or e.expr.kind == "vector" then
     e.expr.assigned = true
   end
   local x = compile(e.expr, cx)
-  local from, depth = overload.type_of(e.expr, cx), 0
-  while overload.element_type(from) and overload.element_type(to) do
-    from, to = overload.element_type(from), overload.element_type(to)
-    depth = depth + 1
-  end
-  if not from or not to or from == to then
+  local from = overload.type_of(e.expr, cx)
+  if not from or not to then
     return nil
   end
-  local cast = (overload.distinct(from) or overload.distinct(to))
-    and M.pick(session, from, to, e.assign)
+  local cast, depth = M.planned(session, from, to, e.assign)
   if not cast or not cast.row then
     return nil
   end
-  local g, fn = x.f, calls(cx, cast, compile)
-  for _ = 1, depth do
-    fn = mapped(fn)
-  end
+  local g, fn = x.f, made(cx, cast, depth, compile)
   local node = { kind = "cast", type = e.type, home = e.home, assign = e.assign, within = true }
   node.expr = {
     kind = "compiled",

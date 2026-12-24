@@ -17,10 +17,13 @@ function M.new(p)
 
   local P = {}
 
-  ---MULTISET[...], MULTISET(SELECT ...) or SET(m) at the cursor, else nil.
+  ---MULTISET[...], MULTISET(SELECT ...), TABLE(SELECT ...) or SET(m) at the cursor, else nil.
   function P.primary()
     local t = peek()
-    if t.type == "keyword" then -- SET
+    local rows = t.type == "keyword" and t.value == "TABLE" -- its rows, whole (6.41, T326)
+    if rows and not p.paren_query(1) then
+      return nil
+    elseif t.type == "keyword" and not rows then -- SET
       if not is_op("(", 1) then
         return nil
       end
@@ -36,9 +39,10 @@ function M.new(p)
       if e.kind ~= "subquery" then
         p.syntax(t)
       elseif e.select.order_by then
-        p.fail_at(t, "SYNTAX", "MULTISET(SELECT ...) takes no ORDER BY")
+        local what = rows and "TABLE" or "MULTISET"
+        p.fail_at(t, "SYNTAX", "%s(SELECT ...) takes no ORDER BY", what)
       end
-      e.array, e.line, e.col = "multiset", t.line, t.col
+      e.array, e.line, e.col, e.whole = "multiset", t.line, t.col, rows or nil
       return e
     end
     local b = peek(1)

@@ -10,6 +10,7 @@ local E = require("flatql.error")
 local T = require("flatql.types")
 local overload = require("flatql.overload")
 local rows = require("flatql.rowvalue")
+local distinct = require("flatql.distinct")
 
 local NULL = T.NULL
 
@@ -22,8 +23,14 @@ end
 ---The row type of a compiled expression, of its declared type when it has one (whose fields have
 ---lengths, a designator's have none).
 ---@param x table
+---@param session table?
 ---@return table? ty types.row_type's
-function M.type(x)
+function M.type(x, session)
+  if x.distinct then
+    return T.row_type(x.distinct.base)
+  elseif session and overload.distinct_in(x.t) then
+    return T.row_type(overload.plain(session, x.t))
+  end
   return T.row_type(x.type) or T.row_type(x.t)
 end
 
@@ -38,17 +45,22 @@ function M.type_of(e, cx)
   return e.t or nil
 end
 
--- What a field of the type ty at i is to the planner, its value given by f.
-local function described(f, ty, i, session)
+-- What a field of the type ty at i is to the planner, its value given by f; own: the designator of
+-- the rows' type, read, whose fields may be of distinct types.
+local function described(f, ty, i, session, own)
   local type, realm = ty.types[i], session and session.realm
   local aff = type ~= "ANY" and planner().AFFINITY[T.affinity(type)] or nil
+  local t = own and own.types[i] ~= "ANY" and own.types[i]
+    or type ~= "ANY" and (overload.designator(session, type) or type)
+    or nil
   return {
     f = f,
     aff = aff,
     coll = ty.pad[i] and realm and realm:collation("type:char") or nil,
     name = ty.names[i],
     type = type ~= "ANY" and type or nil,
-    t = type ~= "ANY" and (overload.designator(session, type) or type) or nil,
+    t = t,
+    distinct = overload.distinct_in(t) and overload.typed(t --[[@as string]]) or nil,
   }
 end
 
@@ -60,7 +72,7 @@ end
 ---@param at integer? its place, when another has the name too
 ---@return table?
 function M.field(x, name, session, at)
-  local ty = x.aff == "row" and M.type(x)
+  local ty = x.aff == "row" and M.type(x, session)
   if not ty then
     return nil
   end
@@ -76,7 +88,7 @@ function M.field(x, name, session, at)
       return NULL
     end
     return v[i] -- (which may be false)
-  end, ty, i, session)
+  end, ty, i, session, T.row_type(x.t))
   r.const, r.param = x.const, x.param
   return r
 end
@@ -108,7 +120,7 @@ local function row_type_of(e, cx)
   local ty = ok and T.row_type(t) or nil
   if not ty and e.kind == "call" and not e.accessor then -- a routine's
     local found, x = pcall(planner().compile, e, cx)
-    ty = found and x.aff == "row" and M.type(x) or nil
+    ty = found and x.aff == "row" and M.type(x, cx.session) or nil
   end
   return ty
 end
@@ -168,7 +180,7 @@ end
 ---@return table[]
 function M.split(x, cx, ty)
   local own = ty == nil
-  local of = ty or M.type(x) --[[@as table]]
+  local of = ty or M.type(x, cx.session) --[[@as table]]
   local f, cur = x.f, NULL ---@type function, any
   local xs = {}
   for i = 1, of.n do
@@ -183,7 +195,7 @@ function M.split(x, cx, ty)
         return NULL
       end
       return cur[i]
-    end, of, i, cx.session)
+    end, of, i, cx.session, own and T.row_type(x.t) or nil)
     xs[i].const = x.const
   end
   return xs
@@ -193,10 +205,11 @@ end
 ---of the type t.
 ---@param xs table[] the fields
 ---@param t string?
+---@param session table
 ---@return table
-function M.value(xs, t)
+function M.value(xs, t, session)
   T.rows = true
-  local ty = T.row_type(t) --[[@as table]]
+  local ty = T.row_type(overload.plain(session, t)) --[[@as table]]
   local n, const = #xs, true
   for i = 1, n do
     const = const and xs[i].const or false
@@ -223,7 +236,7 @@ end
 function M.assign(e, cx)
   local compile, session = planner().compile, cx.session
   local base = compile(e.of, cx)
-  local ty = base.aff == "row" and M.type(base)
+  local ty = base.aff == "row" and M.type(base, session)
   if not ty then
     local t = overload.type_of(e.of, cx)
     local name = t and overload.name(t) or "unknown"
@@ -243,7 +256,11 @@ function M.assign(e, cx)
       end
       at = inner --[[@as table]]
     end
-    fs[i] = compile(set.expr, cx).f
+    local x = compile(set.expr, cx).f
+    local conv = distinct.any(session) and distinct.field(e, set.expr, at.t, cx)
+    fs[i] = conv and function(row)
+      return conv(x(row))
+    end or x
   end
   local f, sets = base.f, e.sets
   return {
@@ -256,6 +273,7 @@ function M.assign(e, cx)
     end,
     aff = "row",
     type = base.type,
+    distinct = base.distinct,
     t = base.t,
   }
 end
@@ -353,9 +371,10 @@ end
 ---types, field by field, no text beside a number.
 ---@param l table
 ---@param r table
+---@param session table
 ---@return boolean
-function M.alike(l, r)
-  local a, b = M.type(l), M.type(r)
+function M.alike(l, r, session)
+  local a, b = M.type(l, session), M.type(r, session)
   if not a or not b or a.n ~= b.n then
     return false
   end

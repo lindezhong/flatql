@@ -1,0 +1,559 @@
+# arrays and multisets of rows: columns, elements, aggregates, set operators
+onlyif flatql
+statement ok
+create table t (id integer, r row(x integer, y text) array[2], m row(x integer) multiset, n row(a row(b integer) array))
+
+onlyif flatql
+statement ok
+insert into t values (1, array[(1, 'a'), (2, 'b')], multiset[row(1), row(1)], row(array[row(5), row(6)]))
+
+onlyif flatql
+statement ok
+insert into t values (2, '[{"x":3}]', '[{"x":1},{"x":null}]', '{"a":[{"b":7}]}')
+
+onlyif flatql
+statement error
+insert into t values (3, array[(1, 'a'), (2, 'b'), (3, 'c')], null, null)
+----
+array data, right truncation: 3 elements for type ROW(x integer, y text)[2]
+
+onlyif flatql
+query
+select * from t order by id
+----
+1,[{"x":1,"y":"a"},{"x":2,"y":"b"}],[{"x":1},{"x":1}],{"a":[{"b":5},{"b":6}]}
+2,[{"x":3,"y":null}],[{"x":1},{"x":null}],{"a":[{"b":7}]}
+
+onlyif flatql
+query
+select r[1].x, t.r[1].y, (r[1]).x, t.n.a[1].b, (n).a[1].b from t order by id
+----
+1,'a',1,5,5
+3,NULL,3,7,7
+
+onlyif flatql
+statement ok
+update t set r[1] = (9, 'z') where id = 1
+
+onlyif flatql
+statement ok
+update t set n.a = array[row(8)] where id = 1
+
+onlyif flatql
+query
+select r, n from t where id = 1
+----
+[{"x":9,"y":"z"},{"x":2,"y":"b"}],{"a":[{"b":8}]}
+
+onlyif flatql
+query
+select array_agg(row(id, 'k') order by id) from t
+----
+[{"f1":1,"f2":"k"},{"f1":2,"f2":"k"}]
+
+onlyif flatql
+query
+select collect((id, 1)) from t where id = 1
+----
+[{"f1":1,"f2":1}]
+
+onlyif flatql
+query
+select array(select (id, 'a') from t order by id)
+----
+[{"f1":1,"f2":"a"},{"f1":2,"f2":"a"}]
+
+onlyif flatql
+query
+select element(multiset(select row(id, r[1].x) from t where id = 2)).f2
+----
+3
+
+onlyif flatql
+query
+select multiset[(1, 2), (1, 2), (3, null)] multiset union distinct multiset[(1, 2)]
+----
+[{"f1":1,"f2":2},{"f1":3,"f2":null}]
+
+onlyif flatql
+query
+select set(multiset[(1, 2), (1, 2)]), (1, 2) member of multiset[(1, 2)], (1, null) member of multiset[(1, 2)]
+----
+[{"f1":1,"f2":2}],1,NULL
+
+onlyif flatql
+query
+select multiset[(1, 2), (3, 4)] = multiset[(3, 4), (1, 2)], array[(1, null)] = array[(1, 2)]
+----
+1,NULL
+
+onlyif flatql
+statement error
+select array[(1, 2), (3, 'x')]
+----
+ARRAY types ROW(f1 integer, f2 integer) and ROW(f1 integer, f2 text) cannot be matched
+
+onlyif flatql
+statement error
+select array[(1, 2), (3, 4, 5)]
+----
+ARRAY types ROW(f1 integer, f2 integer) and ROW(f1 integer, f2 integer, f3 integer) cannot be matched
+
+onlyif flatql
+query
+select cast(array[(1, 2)] as row(a text, b text) array), cast('[{"a":1}]' as row(a integer) multiset)
+----
+[{"a":"1","b":"2"}],[{"a":1}]
+
+onlyif flatql
+query
+select trim_array(array[(1, 2), (3, 4)], 1), cardinality(array[(1, 2)] || array[(3, 4)])
+----
+[{"f1":1,"f2":2}],2
+
+onlyif flatql
+query
+select count(*) from t where m = multiset[row(1), row(1)]
+----
+1
+
+onlyif flatql
+statement error
+select m from t group by m
+----
+GROUP BY cannot be used with a multiset
+
+onlyif flatql
+query
+select intersection(m), fusion(m) from t where id = 1
+----
+[{"x":1},{"x":1}],[{"x":1},{"x":1}]
+
+# TABLE(query): a multiset of its rows, whose fields have the columns' names (9075-2 6.41)
+onlyif flatql
+query
+select table(select 1 as a, 'x' as b), table(values (5)), table(select 1 as a where false)
+----
+[{"a":1,"b":"x"}],[{"column1":5}],[]
+
+onlyif flatql
+query
+select element(table(select 3 as q, 4 as r)).r, (table(select 1 as a))
+----
+4,[{"a":1}]
+
+onlyif flatql
+query
+select cardinality(table(select id, n from t)), row(2) member of table(select id from t)
+----
+2,1
+
+onlyif flatql
+query
+select table(select 1 as a) multiset union table(select 2 as b), table(select 1) = multiset[row(1)]
+----
+[{"f1":1},{"f1":2}],1
+
+onlyif flatql
+query
+select table(select 1) in (table(select 2), table(select 1)), table(table t) is null
+----
+1,0
+
+onlyif flatql
+query
+select table(with c as (select 1 as x) select * from c)
+----
+[{"x":1}]
+
+onlyif flatql
+query
+select u.* from unnest(table(select 1 as a, 'b' as c)) as u
+----
+1,'b'
+
+onlyif flatql
+statement error
+select table(select id from t order by id)
+----
+TABLE(SELECT ...) takes no ORDER BY
+
+onlyif flatql
+statement error
+select table(1)
+----
+near "table": syntax error
+
+onlyif flatql
+statement error
+select table
+----
+near "table": syntax error
+
+onlyif flatql
+statement ok
+create table s (id integer, m row(p integer, q text) multiset)
+
+onlyif flatql
+statement ok
+insert into s values (1, table(select 1, 'a')), (2, table(select 2, 'b'))
+
+onlyif flatql
+statement error
+insert into s values (3, table(select 1))
+----
+cannot store MULTISET value in ROW(p integer, q text) multiset column s.m
+
+onlyif flatql
+statement ok
+create view v as select id, table(select p, q from unnest(s.m)) as t from s
+
+onlyif flatql
+query
+select * from v order by id
+----
+1,[{"p":1,"q":"a"}]
+2,[{"p":2,"q":"b"}]
+
+onlyif flatql
+query
+select element(t).q from v order by id
+----
+'a'
+'b'
+
+# routines
+onlyif flatql
+statement ok
+create function f (p row(x integer, y text) array) returns row(x integer, y text) return p[1]
+
+onlyif flatql
+query
+select f(array[(1, 'q')]).y, f(table_array) from (select array[(7, 'r')] as table_array) as s
+----
+'q',{"x":7,"y":"r"}
+
+onlyif flatql
+statement ok
+create function f (p row(x date) array) returns integer return 5
+
+onlyif flatql
+query
+select f(array[row(date '2024-01-01')])
+----
+5
+
+onlyif flatql
+statement ok
+create function h () returns table (a integer, r row(x integer)) return table (select 1, row(2))
+
+onlyif flatql
+query
+select a, h.r.x from table(h()) as h
+----
+1,2
+
+onlyif flatql
+statement ok
+create function k () returns row(x integer, y integer) array return array[(1, 2), (3, 4)]
+
+onlyif flatql
+query
+select x + y from unnest(k()) as u order by 1
+----
+3
+7
+
+onlyif flatql
+statement ok
+drop function f (row(x integer, y text) array)
+
+onlyif flatql
+statement error
+create function bad (p row(x integer)) returns integer return 1
+----
+parameter "p" cannot be of a row type
+
+# fields of distinct types
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create type eur as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create table p (id integer primary key, a row(x usd, y integer), b row(x decimal(10, 2), y integer))
+
+onlyif flatql
+statement ok
+insert into p values (1, (usd(1.5), 2), (3, 4)), (2, (2.5, 3), null), (3, null, null)
+
+onlyif flatql
+statement error
+insert into p values (4, (eur(1), 2), null)
+----
+column "a" is of type ROW(x usd, y integer) but expression is of type ROW(f1 eur, f2 integer)
+
+onlyif flatql
+statement error
+insert into p values (4, ('abc', 3), null)
+----
+cannot store ROW value in ROW(x usd, y integer) column p.a
+
+onlyif flatql
+statement error
+select a.x + 1 from p
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select id, p.a.x = usd(1.5), a = (usd(1.5), 2), cast(a.x as decimal(10, 2)) + 1 from p order by id
+----
+1,1,1,2.50
+2,0,0,3.50
+3,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+select a = (1.5, 2) from p
+----
+operator does not exist: usd = numeric
+
+onlyif flatql
+statement error
+select id from p where a = b
+----
+operator does not exist: ROW(x usd, y integer) = ROW(x numeric, y integer)
+
+onlyif flatql
+statement error
+select id from p where a in (select b from p)
+----
+operator does not exist: ROW(x usd, y integer) = ROW(x numeric, y integer)
+
+onlyif flatql
+query
+select id from p where a in ((usd(2.5), 3))
+----
+2
+
+onlyif flatql
+statement ok
+update p set a.x = usd(9) where id = 2
+
+onlyif flatql
+statement ok
+update p set a.x = 7.25 where id = 3
+
+onlyif flatql
+query
+select a from p order by id
+----
+{"x":1.50,"y":2}
+{"x":9.00,"y":3}
+{"x":7.25,"y":null}
+
+onlyif flatql
+statement error
+update p set a.x = eur(1)
+----
+column "a" is of type ROW(x usd, y integer) but expression is of type eur
+
+onlyif flatql
+statement ok
+update p set b = a where id = 1
+
+onlyif flatql
+statement ok
+update p set a = b where id = 1
+
+onlyif flatql
+query
+select a, b from p where id = 1
+----
+{"x":1.50,"y":2},{"x":1.50,"y":2}
+
+onlyif flatql
+query
+select cast((usd(1), 2) as row(p decimal(10, 2), q integer)), cast((1, 2) as row(x usd, y integer)).x = usd(1)
+----
+{"p":1.00,"q":2},1
+
+onlyif flatql
+statement error
+select cast(a as row(x eur, y integer)) from p
+----
+cannot cast type ROW(x usd, y integer) to ROW(x eur, y integer)
+
+onlyif flatql
+statement error
+select case when id = 1 then a else (eur(1), 2) end from p
+----
+CASE types ROW(x usd, y integer) and ROW(f1 eur, f2 integer) cannot be matched
+
+onlyif flatql
+statement error
+select a from p union select (eur(1), 2)
+----
+UNION types ROW(x usd, y integer) and ROW(f1 eur, f2 integer) cannot be matched
+
+onlyif flatql
+query
+select a, count(*) from p group by a order by a
+----
+{"x":1.50,"y":2},1
+{"x":7.25,"y":null},1
+{"x":9.00,"y":3},1
+
+onlyif flatql
+query
+select max(a.x), sum(decimal(a.x)) from p
+----
+9.00,17.75
+
+onlyif flatql
+statement error
+select sum(a.x) from p
+----
+function sum(usd) does not exist
+
+onlyif flatql
+statement ok
+create view w as select a, p.a.x as ax from p
+
+onlyif flatql
+statement error
+select ax + 1 from w
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+query
+select count(*) from w where ax = usd(9)
+----
+1
+
+onlyif flatql
+statement error
+insert into w (a) values ((eur(1), 2))
+----
+column "a" is of type ROW(x usd, y integer) but expression is of type ROW(f1 eur, f2 integer)
+
+onlyif flatql
+query
+select u.x = usd(1) from unnest(array[(usd(1), 2)]) as u (x, y)
+----
+1
+
+onlyif flatql
+statement ok
+create function g (p row(x usd) array) returns integer return 1
+
+onlyif flatql
+statement ok
+create function g (p row(x eur) array) returns integer return 2
+
+onlyif flatql
+query
+select g(array[row(usd(1))]), g(array[row(eur(1))])
+----
+1,2
+
+onlyif flatql
+statement ok
+create function r () returns row(x usd, y integer) return (1, 2)
+
+onlyif flatql
+query
+select r().x = usd(1)
+----
+1
+
+onlyif flatql
+statement ok
+create table q (l row(x usd array, y row(z usd)) array)
+
+onlyif flatql
+statement ok
+insert into q values (array[(array[usd(1), usd(2)], row(usd(3)))])
+
+onlyif flatql
+query
+select q.l[1].x[2] = usd(2), l[1], q.l[1].y.z = usd(3) from q
+----
+1,{"x":[1.00,2.00],"y":{"z":3.00}},1
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+create table one (id integer, z row(c integer array, d row(e eur)))
+
+onlyif flatql
+statement ok
+insert into one values (1, (array[1], row(eur(2))))
+
+onlyif flatql
+statement error
+drop type eur
+----
+cannot drop type eur because other objects depend on it
+
+onlyif flatql
+statement ok
+drop function g (row(x eur) array)
+
+onlyif flatql
+statement ok
+drop type eur cascade
+
+onlyif flatql
+query
+select * from one
+----
+1
+
+# a cast of one's own converts the fields
+onlyif flatql
+statement ok
+create type cm as integer
+
+onlyif flatql
+statement ok
+create function cm_text (x cm) returns text deterministic return cast(x as integer) || ' cm'
+
+onlyif flatql
+statement ok
+create cast (cm as text) with function cm_text (cm) as assignment
+
+onlyif flatql
+statement ok
+create table l (a row(c text, d integer))
+
+onlyif flatql
+statement ok
+insert into l values ((cm(5), 1))
+
+onlyif flatql
+query
+select a, cast((cm(2), 7) as row(c text, d integer)), cast(array[row(cm(3))] as row(c text) array) from l
+----
+{"c":"5 cm","d":1},{"c":"2 cm","d":7},[{"c":"3 cm"}]
+
+onlyif flatql
+statement error
+drop type cm
+----
+cannot drop type cm because other objects depend on it
+
+onlyif flatql
+statement ok
+drop cast (cm as text)

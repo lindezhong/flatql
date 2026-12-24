@@ -102,19 +102,32 @@ local function near(sc, s)
   return s == sc or (sc == "main" and s == "temp")
 end
 
--- The type of the elements of an array type, at any depth; another type itself.
-local function innermost(typename)
+-- Whether is(t) holds for a type, or for one that its elements or its fields are of, at any depth.
+local function mentions(typename, is)
   while type(typename) == "string" and T.collection_type(typename) do
     typename = T.collection_type(typename)
   end
-  return typename
+  local ty = type(typename) == "string" and T.row_type(typename)
+  for _, t in ipairs(ty and ty.types or {}) do
+    if mentions(t, is) then
+      return true
+    end
+  end
+  return not ty and is(typename)
 end
 
--- The rows of flatql.columns declared with the domain's row, or as arrays of the type's.
+-- Whether a type is the one of the domain's row or has it in it.
+local function made_of(cat, schema, typename, row)
+  return mentions(typename, function(t)
+    return cat:domain_row(schema, t) == row
+  end)
+end
+
+-- The rows of flatql.columns declared with the domain's row, or with a type that has it in it.
 local function column_users(d, row)
   local cat, out = d.catalog, {}
   for _, c in ipairs(cat.rows.columns) do
-    if cat:domain_row(c[1], innermost(c[5])) == row then
+    if made_of(cat, c[1], c[5], row) then
       out[#out + 1] = c
     end
   end
@@ -125,7 +138,7 @@ end
 local function domain_users(d, row)
   local cat, out = d.catalog, {}
   for _, r in ipairs(cat.rows.domains) do
-    if r ~= row and cat:domain_row(r[D.schema], innermost(r[D.type])) == row then
+    if r ~= row and made_of(cat, r[D.schema], r[D.type], row) then
       out[#out + 1] = r
     end
   end
@@ -423,7 +436,9 @@ function M.uses(session, x, calls, word)
     callers.each_node(tree, function(node)
       for at, name in pairs(NAMES) do
         if not found and node[at] and type(node[name]) == "string" then
-          found = M.of_cast(session, innermost(node[name]), node.home or home) == dom
+          found = mentions(node[name], function(t)
+            return M.of_cast(session, t, node.home or home) == dom
+          end)
         end
       end
       found = found or calls ~= nil and calls(node, home)
@@ -461,8 +476,12 @@ end
 ---@param home string? the session's name of a database
 ---@return table?
 function M.of_cast(session, typename, home)
-  if type(typename) ~= "string" or T.row_type(typename) then
+  if type(typename) ~= "string" then
     return nil
+  elseif T.row_type(typename) then
+    return catalog.row_domain(typename, function(t)
+      return M.of_cast(session, t, home)
+    end)
   end
   local element = T.collection_type(typename)
   if element then
@@ -537,7 +556,8 @@ function M.declared(session, typename, schema)
     while T.collection_type(inner) do
       inner = T.collection_type(inner)
     end
-    if M.of_cast(session, inner) or require("flatql.xtype").resolve(session.realm, inner) then
+    local dom = M.of_cast(session, inner)
+    if dom and not dom.key or require("flatql.xtype").resolve(session.realm, inner) then
       E.raise("UNSUPPORTED", "a row with a field of the type %s is not supported", inner)
     end
     M.declared(session, t, schema)

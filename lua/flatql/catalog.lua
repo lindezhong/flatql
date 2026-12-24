@@ -560,6 +560,46 @@ function M.collection_of(dom, typename)
   }
 end
 
+---A row type with fields of distinct types (ROW(x usd, y integer)), as Catalog:domain gives a type:
+---its base one of the source types. fields: the distinct types by the fields' places, element the
+---first.
+---@param ty table types.row_type's
+---@param doms table [i] = a field's, or nil
+---@return table
+function M.row_of(ty, doms)
+  local bases, keys, first = {}, {}, nil
+  local builtin = require("flatql.overload").builtin
+  for i, t in ipairs(ty.types) do
+    local dom = doms[i]
+    first = first or dom
+    bases[i], keys[i] = dom and dom.base or t, dom and dom.key or builtin(t) or t:upper()
+  end
+  return {
+    schema = first.schema,
+    name = ty.name,
+    base = T.make_row_type(ty.names, bases).name,
+    notnull = false,
+    checks = {},
+    element = first,
+    fields = doms,
+    key = T.make_row_type(ty.names, keys).name,
+  }
+end
+
+---What a type named by find makes of a row type: M.row_of's, nil when no field is of a distinct
+---type.
+---@param typename string
+---@param find fun(typename: string): table?
+---@return table?
+function M.row_domain(typename, find)
+  local ty, doms = T.row_type(typename), {}
+  for i, t in ipairs(ty and ty.types or {}) do
+    local dom = find(t)
+    doms[i] = dom and dom.key and dom or nil
+  end
+  return ty and next(doms) and M.row_of(ty, doms) or nil
+end
+
 ---What a domain a declared type names is (domain.lua): { schema, name, base (the type
 ---that is no domain), collation?, default? (its DEFAULT's text), notnull (one of its chain
 ---is NOT NULL), checks ({ name, sql, schema } of the chain: a base domain's first, each domain's
@@ -574,6 +614,11 @@ function Catalog:domain(schema, typename)
   if not row then
     local of = type(typename) == "string" and self.rows.types[1] and T.collection_type(typename)
     local dom = of and self:domain(schema, of)
+    if not of and self.rows.types[1] and T.row_type(typename) then
+      return M.row_domain(typename, function(t)
+        return self:domain(schema, t)
+      end)
+    end
     return dom and dom.key and M.collection_of(dom, typename) or nil
   end
   local key = row[1] .. "\1" .. lower(tostring(row[2]))

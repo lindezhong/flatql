@@ -702,7 +702,10 @@ function M.parse(sql, file, dynamic)
 
   -- Whether a query starts at offset k: SELECT, VALUES, WITH, or TABLE name (F661).
   local function query_start(k)
-    return is_kw("SELECT", k) or is_kw("VALUES", k) or is_kw("WITH", k) or is_kw("TABLE", k)
+    return is_kw("SELECT", k)
+      or is_kw("VALUES", k)
+      or is_kw("WITH", k)
+      or is_kw("TABLE", k) and not is_op("(", (k or 0) + 1) -- (TABLE(SELECT ...): a value)
   end
 
   -- A query that a WITH [NO] DATA may follow (CREATE TABLE / MATERIALIZED VIEW ... AS): the
@@ -1090,7 +1093,10 @@ function M.parse(sql, file, dynamic)
       end
       e.array, e.line, e.col = true, t.line, t.col
       return e
-    elseif t.type == "keyword" and t.value == "SET" or t.type == "id" and is_word("MULTISET") then
+    elseif
+      t.type == "keyword" and (t.value == "SET" or t.value == "TABLE" and is_op("(", 1))
+      or t.type == "id" and is_word("MULTISET")
+    then
       local e = multiset_parsers().primary()
       if e then
         return e
@@ -1407,7 +1413,10 @@ function M.parse(sql, file, dynamic)
     if ty == "op" then
       return t.value == "("
     elseif ty == "keyword" then
-      return t.value == "CASE" or t.value == "CAST" or t.value == "NULL"
+      return t.value == "CASE"
+        or t.value == "CAST"
+        or t.value == "NULL"
+        or t.value == "TABLE" and is_op("(", k + 1)
     end
     return ty == "string" or ty == "id" or ty == "variable"
   end
@@ -7545,7 +7554,7 @@ function dump_expr(e)
     end
     return ("(%sin %s %s)"):format(e.negated and "not-" or "", dump_expr(e.expr), rhs)
   elseif k == "subquery" then
-    return (e.array and (e.array == "multiset" and e.array or "array") or "")
+    return (e.array and (e.whole and "table" or e.array == "multiset" and e.array or "array") or "")
       .. M.dump_inline(e.select)
   elseif k == "exists" then
     return "("

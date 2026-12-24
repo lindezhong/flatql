@@ -1843,6 +1843,10 @@ none): an array's elements without an order, each as often as it was put in.
   tighter. NULL when a or b is.
 - **`MULTISET(SELECT x ...)`** has the values of a query of one column, which may not have an
   `ORDER BY` of its own (6.41); without rows it is empty.
+- **`TABLE(SELECT x, y ...)`** (`T326`) has the query's rows, each a [row](#rows) even of one
+  column: `CARDINALITY(TABLE(SELECT * FROM t))`. The fields have the columns' names, but `f1`,
+  `f2`, ... where two columns have the same. It may not have an `ORDER BY` either. In `FROM`,
+  `TABLE(f())` calls a [table function](#routines).
 - **`UNNEST(m)`** in `FROM` has a row for each element, as for an array, but only of one multiset
   and not `WITH ORDINALITY` (7.6).
 - **`COLLECT(x)`** is the multiset of a group's values, NULLs too, and NULL without rows.
@@ -1863,7 +1867,7 @@ none): an array's elements without an order, each as often as it was put in.
   values are operands as they are, and `=` takes only its own. A multiset of a distinct type's
   values has only such members. [Routines](#routines) have parameters and results of multisets,
   overloaded by the elements' type, and apart from arrays. The elements cannot be of a domain or of
-  an extension's type; there is no `TABLE(SELECT ...)` as a value (`T326`).
+  an extension's type.
 - Elements that are arrays or multisets are kept and joined by `MULTISET UNION`, but whatever would
   compare them is an error, as in the standard (9075-2 9.13).
 - Text is JSON, read and written as an [array's](#arrays); `typeof()` is `'multiset'`.
@@ -1928,9 +1932,14 @@ The standard's row types (`T051`, `T053`). PostgreSQL's nearest are the composit
   Such text is read by `CAST`, by a row column and beside a row in a comparison: a field it does not
   name is NULL, a name the type has not an error (`22P02`). PostgreSQL's `(1,a)` is not read.
 - `typeof()` is `'row'`. In Lua a row is a table by field name ([Values](lua-api.md#values)).
-- A routine's parameter cannot be of a row type, as in the standard, but a row's array can.
-  A [domain](#domains) or a [distinct type](#distinct-types) cannot be made of one, and a field
-  cannot be of either (`UNSUPPORTED`).
+- **Arrays and multisets** have rows as elements: `ROW(x INTEGER, y TEXT) ARRAY`, `ARRAY[(1, 'a'),
+  (2, 'b')]`, `array_agg((x, y))`; `t.r[1].x` is a field of one.
+- **A field of a [distinct type](#distinct-types)**, `ROW(price usd, item TEXT)`, keeps it: `a.price
+  + 1` is an error, and two rows are compared, joined and converted as their fields are, by [casts
+  of your own](#casts-of-your-own) too. `DROP TYPE` finds the columns and routines that have one.
+- A routine's parameter cannot be of a row type, as in the standard, but an array of rows can.
+  A [domain](#domains) or a distinct type cannot be made of one, and a column's field cannot be of
+  a domain (`UNSUPPORTED`).
 
 ### Dates and times
 

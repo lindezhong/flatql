@@ -355,9 +355,9 @@ select object_name, collection_type_identifier, data_type from information_schem
 'nm','1','USER-DEFINED'
 'size_2','1','integer'
 
-# TABLE(query) as a value is a multiset of rows
+# TABLE(query) as a value is a multiset of rows, one of a column too
 onlyif flatql
-statement error
-select table(select 1)
+query
+select table(select 1 as x)
 ----
-near "table": syntax error
+[{"x":1}]

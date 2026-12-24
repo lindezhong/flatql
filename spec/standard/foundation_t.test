@@ -2748,13 +2748,44 @@ select data_type from information_schema.routines where lower(routine_name) = 'g
 ----
 'MULTISET'
 
-# by hand: 9075-2, 6.41 SR 1 and CR 2: a multiset of a query's rows; flatql has no row types
+# by hand: 9075-2, 6.41 SR 1 and CR 2: a multiset of a query's rows
 skipif postgresql
-xfail flatql
 query
 select cardinality(table (select a, b from u))
 ----
 3
+
+# by hand: 9075-2, 6.41 SR 1: MULTISET (SELECT ROW (...) FROM ...), of one column too
+skipif postgresql
+query rowsort
+select u.a, row (u.a, 'y') member of table (select a, b from u), row (4) member of table (select a from u) from u
+----
+1,0,0
+2,1,0
+3,0,0
+
+# by hand: 9075-2, 6.41, 6.42: without rows the multiset is empty, not null
+skipif postgresql
+query
+select cardinality(table (select a from u where a > 9))
+----
+0
+
+# by hand: 9075-2, 6.41 format: a table subquery, whose ORDER BY this one may not have (SR 1)
+skipif postgresql
+statement error
+select table (select a from u order by a)
+----
+42601
+
+# by hand: 9075-2, 7.6 SR 7: the rows' fields are the columns
+skipif postgresql
+query rowsort
+select x, y from unnest(table (select a, b from u)) as t (x, y)
+----
+1,'x'
+2,'y'
+3,'z'
 
 feature T331
 # no roles
