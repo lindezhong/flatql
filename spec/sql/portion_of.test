@@ -1,0 +1,366 @@
+# UPDATE and DELETE ... FOR PORTION OF (T181; 9075-2 14.9, 14.14, 15.7, 15.13)
+onlyif flatql
+statement ok
+create table t (id integer, a integer, s date not null, e date not null, period for p (s, e), primary key (id, p without overlaps))
+
+onlyif flatql
+statement ok
+insert into t values (1, 10, date '2024-01-01', date '2024-12-31')
+
+# the row is cut to the portion, what is left before and after it inserted; both and count are of the row changed
+onlyif flatql
+query
+update t for portion of p from date '2024-03-01' to date '2024-04-01' set a = 11 where id = 1 returning a, s, e
+----
+11,2024-03-01,2024-04-01
+
+onlyif flatql
+query
+select changes()
+----
+1
+
+onlyif flatql
+query
+select * from t order by s
+----
+1,10,2024-01-01,2024-03-01
+1,11,2024-03-01,2024-04-01
+1,10,2024-04-01,2024-12-31
+
+# a correlation name with AS or without, and it is all of several rows
+onlyif flatql
+query
+delete from t for portion of p from date '2024-02-01' to date '2024-05-01' as x where x.id = 1 returning a, s, e
+----
+11,2024-03-01,2024-04-01
+10,2024-01-01,2024-03-01
+10,2024-04-01,2024-12-31
+
+onlyif flatql
+query
+select * from t order by s
+----
+1,10,2024-01-01,2024-02-01
+1,10,2024-05-01,2024-12-31
+
+onlyif flatql
+statement ok
+update t for portion of p from date '2024-01-10' to date '2024-01-20' z set a = z.a + 1 where z.id = 1
+
+onlyif flatql
+query
+select * from t order by s
+----
+1,10,2024-01-01,2024-01-10
+1,11,2024-01-10,2024-01-20
+1,10,2024-01-20,2024-02-01
+1,10,2024-05-01,2024-12-31
+
+# an empty portion has no row
+onlyif flatql
+query
+update t for portion of p from date '2024-01-20' to date '2024-01-20' set a = 0 returning *
+----
+
+onlyif flatql
+query
+update t for portion of p from null to date '2024-01-20' set a = 0 returning *
+----
+
+# the points name no column; the period's columns are not set
+onlyif flatql
+statement error
+update t for portion of p from s to date '2024-01-20' set a = 0
+----
+no such column: s
+
+onlyif flatql
+statement error
+update t for portion of q from date '2024-01-02' to date '2024-01-20' set a = 0
+----
+no such period: q
+
+onlyif flatql
+statement error
+update t for portion of p from date '2024-01-02' to date '2024-01-20' set s = date '2024-01-01'
+----
+cannot SET column "s" of the period of FOR PORTION OF
+
+onlyif flatql
+statement error
+update t for portion of p from 1 to date '2024-01-20' set a = 0
+----
+FOR PORTION OF takes dates or timestamps, not type integer
+
+onlyif flatql
+statement error
+delete from t for portion of p from date '2024-07-01' to date '2024-07-02' where current of c
+----
+near "current": syntax error
+
+onlyif flatql
+statement error
+select * from final table (update t for portion of p from date '2024-01-01' to date '2024-01-02' set a = 1)
+----
+FOR PORTION OF may not be in a data change delta table
+
+# an INTERVAL before TO is not DAY TO SECOND
+onlyif flatql
+statement ok
+update t for portion of p from date '2024-06-01' + interval '1' day to date '2024-06-05' set a = 6
+
+onlyif flatql
+query
+select * from t where s > '2024-04-01' order by s
+----
+1,10,2024-05-01,2024-06-02
+1,6,2024-06-02,2024-06-05
+1,10,2024-06-05,2024-12-31
+
+# ORDER BY and LIMIT, FROM, WITH
+onlyif flatql
+statement ok
+delete from t for portion of p from date '2024-10-01' to date '2024-10-02' order by s limit 1
+
+onlyif flatql
+statement ok
+update t for portion of p from date '2024-10-05' to date '2024-10-06' set a = b.n from (select 5 as n) b
+
+onlyif flatql
+query
+with w as (select 7 as k) update t for portion of p from date '2024-11-05' to date '2024-11-06' set a = (select k from w)
+----
+
+onlyif flatql
+query
+select * from t where s > '2024-06-01' order by s
+----
+1,6,2024-06-02,2024-06-05
+1,10,2024-06-05,2024-10-01
+1,10,2024-10-02,2024-10-05
+1,5,2024-10-05,2024-10-06
+1,10,2024-10-06,2024-11-05
+1,7,2024-11-05,2024-11-06
+1,10,2024-11-06,2024-12-31
+
+onlyif flatql
+statement ok
+explain query plan delete from t for portion of p from date '2024-01-02' to date '2024-01-20' where id = 1
+
+# triggers: the UPDATE's or the DELETE's, and INSERT's of what is left
+onlyif flatql
+statement ok
+delete from t
+
+onlyif flatql
+statement ok
+insert into t values (1, 10, '2024-05-01', '2024-12-31')
+
+onlyif flatql
+statement ok
+create table log (n integer primary key, x text)
+
+onlyif flatql
+statement ok
+create trigger t1 after insert on t for each row begin insert into log (x) values ('ins ' || new.a || ' ' || new.s || ' ' || new.e); end
+
+onlyif flatql
+statement ok
+create trigger t2 after update on t for each row begin insert into log (x) values ('upd ' || old.s || ' ' || old.e || ' to ' || new.s || ' ' || new.e); end
+
+onlyif flatql
+statement ok
+create trigger t3 after delete on t for each row begin insert into log (x) values ('del ' || old.s || ' ' || old.e); end
+
+onlyif flatql
+statement ok
+update t for portion of p from date '2024-06-01' to date '2024-07-01' set a = 5
+
+onlyif flatql
+statement ok
+delete from t for portion of p from date '2024-06-10' to date '2024-06-20'
+
+onlyif flatql
+query
+select x from log
+----
+'upd 2024-05-01 2024-12-31 to 2024-06-01 2024-07-01'
+'ins 10 2024-05-01 2024-06-01'
+'ins 10 2024-07-01 2024-12-31'
+'del 2024-06-01 2024-07-01'
+'ins 5 2024-06-01 2024-06-10'
+'ins 5 2024-06-20 2024-07-01'
+
+onlyif flatql
+statement ok
+drop trigger t1
+
+onlyif flatql
+statement ok
+drop trigger t2
+
+onlyif flatql
+statement ok
+drop trigger t3
+
+# in a trigger, and in a dynamic statement
+onlyif flatql
+statement ok
+create trigger t4 after insert on log for each row when new.n = 100 begin update t for portion of p from date '2024-08-01' to date '2024-08-02' set a = new.n; end
+
+onlyif flatql
+statement ok
+insert into log values (100, '2024-08-01')
+
+onlyif flatql
+query
+select * from t where a = 100
+----
+1,100,2024-08-01,2024-08-02
+
+onlyif flatql
+statement ok
+alter table t drop period for p cascade
+
+onlyif flatql
+query
+select count(*) from flatql.tables where type = 'trigger'
+----
+0
+
+onlyif flatql
+statement ok
+alter table t add period for p (s, e)
+
+onlyif flatql
+statement ok
+alter table t add unique (id, p without overlaps)
+
+onlyif flatql
+statement ok
+prepare q from 'update t for portion of p from ? to ? set a = ?'
+
+onlyif flatql
+statement ok
+execute q using '2024-08-01', '2024-08-05', 99
+
+onlyif flatql
+query
+select * from t where a = 99 order by s
+----
+1,99,2024-08-01,2024-08-02
+1,99,2024-08-02,2024-08-05
+
+onlyif flatql
+statement ok
+deallocate prepare q
+
+# identity and generated columns are made anew
+onlyif flatql
+statement ok
+create table g (id integer generated always as identity, k integer, d integer as (k * 2) stored, s timestamp not null, e timestamp not null, period for p (s, e))
+
+onlyif flatql
+statement ok
+insert into g (k, s, e) values (1, '2024-01-01 00:00:00', '2024-01-02 00:00:00')
+
+onlyif flatql
+statement ok
+update g for portion of p from timestamp '2024-01-01 06:00:00' to timestamp '2024-01-01 07:00:00' set k = 3
+
+onlyif flatql
+query
+select * from g order by s
+----
+2,1,2,2024-01-01 00:00:00,2024-01-01 06:00:00
+1,3,6,2024-01-01 06:00:00,2024-01-01 07:00:00
+3,1,2,2024-01-01 07:00:00,2024-01-02 00:00:00
+
+# a key without the period has room for one row
+onlyif flatql
+statement ok
+create table r (id integer primary key, s date not null, e date not null, period for p (s, e))
+
+onlyif flatql
+statement ok
+insert into r values (1, '2024-01-01', '2024-02-01')
+
+onlyif flatql
+statement error
+delete from r for portion of p from date '2024-01-10' to date '2024-01-12'
+----
+UNIQUE constraint failed: r.id
+
+onlyif flatql
+statement ok
+delete from r for portion of p from date '2024-01-10' to date '2024-03-01'
+
+onlyif flatql
+query
+select * from r
+----
+1,2024-01-01,2024-01-10
+
+# a view has no period
+onlyif flatql
+statement ok
+create view v as select * from t
+
+onlyif flatql
+statement error
+update v for portion of p from date '2024-01-01' to date '2024-01-02' set a = 1
+----
+no such period: p
+
+onlyif flatql
+statement error
+delete from v for portion of p from date '2024-01-01' to date '2024-01-02'
+----
+no such period: p
+
+# foreign keys: RESTRICT looks at the portion only
+onlyif flatql
+statement ok
+delete from t
+
+onlyif flatql
+statement ok
+insert into t values (1, 10, '2024-01-01', '2024-12-31')
+
+onlyif flatql
+statement ok
+create table u (id integer, s date not null, e date not null, period for q (s, e), foreign key (id, period q) references t (id, period p) on update restrict on delete restrict)
+
+onlyif flatql
+statement ok
+insert into u values (1, '2024-08-01', '2024-08-05')
+
+onlyif flatql
+statement ok
+update t for portion of p from date '2024-08-02' to date '2024-08-03' set a = 98
+
+onlyif flatql
+statement error
+update t for portion of p from date '2024-08-02' to date '2024-08-03' set id = 2
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement error
+delete from t for portion of p from date '2024-07-02' to date '2024-08-02'
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+delete from t for portion of p from date '2024-07-02' to date '2024-08-01'
+
+onlyif flatql
+query
+select * from t order by s
+----
+1,10,2024-01-01,2024-07-02
+1,10,2024-08-01,2024-08-02
+1,98,2024-08-02,2024-08-03
+1,10,2024-08-03,2024-12-31

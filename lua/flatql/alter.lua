@@ -417,6 +417,17 @@ function plan_step(session, st)
     end
     return result
   end
+  if st.portion then
+    local per = tdef.periods and tdef.periods[lower(st.portion.name)]
+    if not per then
+      E.raise("ERROR", "no such period: %s", st.portion.name)
+    end
+    local cx = planner.context(session, nil, null_param)
+    for _, e in ipairs({ st.portion.from, st.portion.to }) do
+      planner.compile(e, cx)
+      stored(tdef.columns[per.from].name, e, typed and overload.type_of(e, cx) or nil)
+    end
+  end
   local cols = {}
   for i, a in ipairs(st.set or {}) do
     cols[i] = { expr = is_default(a.expr) and { kind = "literal", value = 1 } or a.expr }
@@ -731,7 +742,9 @@ end
 -- row (constraint) and its label for a notice.
 local function dependent(x)
   local e = { x = x, name = x.name, schema = x.schema, matview = x.row[3] == "matview" }
-  if x.kind == "assertion" then
+  if x.kind == "trigger" then
+    e.trigger, e.matview, e.label = true, false, "trigger " .. x.name
+  elseif x.kind == "assertion" then
     e.constraint, e.d, e.matview, e.label = x.row, x.d, false, "assertion " .. x.name
   elseif x.kind == "domain" then
     e.constraint, e.d, e.matview, e.label = x.row, x.d, false, "constraint " .. x.row[3]
@@ -777,16 +790,17 @@ end
 
 -- Plan every text again, after the change: the first that fails fails the statement.
 -- cascade (the session's name of the database): a view that fails is dropped instead (DROP
--- COLUMN ... CASCADE), with a notice. failing (a rename's, renamed_texts): the routines are
+-- COLUMN ... CASCADE), with a notice; triggers: a trigger too (DROP PERIOD's: 9075-2 11.28 GR
+-- 1 d v). failing (a rename's, renamed_texts): the routines are
 -- planned too, but for the procedures' statements that did not plan before.
-function M.check_texts(session, d, sc, def, after, cascade, failing)
+function M.check_texts(session, d, sc, def, after, cascade, failing, triggers)
   local gone = {}
   for _, x in ipairs(texts_of(session, d, sc, def.name, failing ~= nil)) do
     x.done = failing and function(k)
       return failing[statement_key(x, k)]
     end
     local ok, err = plans(session, x, def)
-    if not ok and cascade and (x.kind == "view" or x.of) then
+    if not ok and cascade and (x.kind == "view" or x.of or triggers and x.kind == "trigger") then
       gone[#gone + 1] = dependent(x)
     elseif not ok then
       E.raise("ERROR", "error in %s %s after %s: %s", WHAT[x.kind], x.name, after, message(err))
@@ -2480,7 +2494,7 @@ local function drop_period(session, s)
     return not (t == "periods" and row == per.row)
   end))
   local ndef = assert(d.catalog:def(sc, def.name))
-  M.check_texts(session, d, sc, ndef, "drop period", s.cascade and schema or nil)
+  M.check_texts(session, d, sc, ndef, "drop period", s.cascade and schema or nil, nil, true)
   return 0
 end
 

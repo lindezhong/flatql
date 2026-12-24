@@ -1572,15 +1572,13 @@ statement error
 insert into t values (2, 20, date '2024-06-01', date '2024-06-01')
 ----
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 update t for portion of p from date '2024-03-01' to date '2024-04-01' set a = 11 where id = 1
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 query
 select a, s, e from t order by s
 ----
@@ -1588,15 +1586,13 @@ select a, s, e from t order by s
 11,2024-03-01,2024-04-01
 10,2024-04-01,2024-12-31
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement ok
 delete from t for portion of p from date '2024-02-01' to date '2024-05-01' where id = 1
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 query
 select a, s, e from t order by s
 ----
@@ -1613,9 +1609,8 @@ skipif postgresql
 statement ok
 insert into u values (1, date '2024-01-05', date '2024-01-10')
 
-# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead; no FOR PORTION OF
+# by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead
 skipif postgresql
-xfail flatql
 statement error
 insert into u values (1, date '2024-01-05', date '2024-03-10')
 ----
@@ -1714,6 +1709,65 @@ skipif postgresql
 statement error
 select * from wv
 ----
+
+# by hand: 9075-2, 14.14 SR 7 a ii: the columns of the period are not set; PostgreSQL has range types instead
+skipif postgresql
+statement error
+update t for portion of p from date '2024-01-02' to date '2024-01-03' set s = date '2024-01-01'
+----
+
+# by hand: 9075-2, 14.14 SR 7 a iii: a point names no column of the table; PostgreSQL has range types instead
+skipif postgresql
+statement error
+update t for portion of p from s to date '2024-01-03' set a = 1
+----
+
+# by hand: 9075-2, 14.9 SR 7 a: a period of the table; PostgreSQL has range types instead
+skipif postgresql
+statement error
+delete from t for portion of q from date '2024-01-02' to date '2024-01-03'
+----
+
+# by hand: 9075-2, 14.9 SR 7 a iv: an empty portion has no row; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+delete from t for portion of p from date '2024-01-03' to date '2024-01-03'
+
+# by hand: 9075-2, 14.9 SR 7 a iv: an empty portion has no row; PostgreSQL has range types instead
+skipif postgresql
+query
+select count(*) from t where p contains date '2024-01-03' and id = 1
+----
+1
+
+# by hand: 9075-2, 7.6: no FOR PORTION OF in a data change delta table; PostgreSQL has range types instead
+skipif postgresql
+statement error
+select * from final table (delete from t for portion of p from date '2024-01-02' to date '2024-01-03')
+----
+
+# by hand: 9075-2, 15.7 GR 8 b i: an identity column of a row left over is made anew; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+create table pg (n integer generated always as identity, s date not null, e date not null, period for p (s, e))
+
+# by hand: 9075-2, 15.7 GR 8 b i: an identity column of a row left over is made anew; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+insert into pg (s, e) values (date '2024-01-01', date '2024-02-01')
+
+# by hand: 9075-2, 15.7 GR 8 b i: an identity column of a row left over is made anew; PostgreSQL has range types instead
+skipif postgresql
+statement ok
+delete from pg for portion of p from date '2024-01-10' to date '2024-01-12'
+
+# by hand: 9075-2, 15.7 GR 8 b i: an identity column of a row left over is made anew; PostgreSQL has range types instead
+skipif postgresql
+query
+select n, s, e from pg order by s
+----
+2,2024-01-01,2024-01-10
+3,2024-01-12,2024-02-01
 
 feature T191
 statement ok

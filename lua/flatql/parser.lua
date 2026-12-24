@@ -23,9 +23,10 @@
 --     alg: "rollback" | "abort" | "fail" | "ignore" | "replace" (OR ..., REPLACE INTO)
 --     upsert: { { target? = order terms, target_where?, set? (nil: DO NOTHING), where? } }
 --   { kind = "update", alg?, schema?, table, alias?, set = { { column, expr } }, from?,
---     where?, returning?, order_by?, limit?, offset? }
+--     where?, returning?, order_by?, limit?, offset?, portion? }
 --   { kind = "delete", schema?, table, alias?, where?, returning?, order_by?, limit?,
---     offset? }
+--     offset?, portion? }
+--     portion: FOR PORTION OF name FROM from TO to = { name, from, to, line, col }
 --     returning: result columns as a SELECT's; from, order_by, limit, offset: as a
 --     SELECT's
 --   { kind = "create_table", schema?, name, temp, if_not_exists, columns, primary_key?,
@@ -357,6 +358,7 @@ function M.parse(sql, file, dynamic)
   local nvar, varnames = 0, {}
   -- parsing a trigger's body: true SQLite's (parse.y trigger_cmd), "standard" the standard's
   local in_trigger = false ---@type boolean | "standard"
+  local in_portion = false -- in the FROM of FOR PORTION OF, which a TO ends
 
   local function peek(k)
     return toks[i + (k or 0)]
@@ -3015,6 +3017,39 @@ function M.parse(sql, file, dynamic)
     return nil
   end
 
+  -- FOR PORTION OF p FROM x TO y (9075-2 14.9, 14.14, T181) after a statement's table, and its
+  -- correlation name, whose AS may be left out here (after AS alone elsewhere: parse.y).
+  local function portion(s)
+    if is_kw("FOR") and is_word("PORTION", 1) then
+      i = i + 2
+      expect_kw("OF")
+      local t = peek()
+      s.portion = { name = name(true), line = t.line, col = t.col }
+      expect_kw("FROM")
+      in_portion = true
+      s.portion.from = parse_expr()
+      in_portion = false
+      expect_kw("TO")
+      s.portion.to = parse_expr()
+      if not is_kw("AS") and is_name() then
+        s.alias = name(true)
+      end
+    end
+    if not s.alias and accept_kw("AS") then
+      s.alias = name(true)
+    end
+  end
+
+  -- WHERE's condition of a statement: CURRENT OF, but with FOR PORTION OF.
+  local function rows_of(s)
+    local t = peek()
+    local current = current_of()
+    if current and s.portion then
+      syntax(t)
+    end
+    return current or parse_expr()
+  end
+
   local function parse_update()
     expect_kw("UPDATE")
     local alg = accept_kw("OR") and conflict_algorithm() or nil
@@ -3024,9 +3059,7 @@ function M.parse(sql, file, dynamic)
     end
     local s = { kind = "update", schema = schema, table = tname, alg = alg }
     s.ttok, s.stok = ttok, stok
-    if accept_kw("AS") then -- only with AS (parse.y xfullname)
-      s.alias = name(true)
-    end
+    portion(s)
     trigger_indexed(s)
     expect_kw("SET")
     s.set = set_list(s.alias or s.table or "")
@@ -3035,7 +3068,7 @@ function M.parse(sql, file, dynamic)
       s.from = from_list(true)
     end
     if accept_kw("WHERE") then
-      s.where = current_of() or parse_expr()
+      s.where = rows_of(s)
     end
     returning_clause(s)
     if not in_trigger then
@@ -3053,12 +3086,10 @@ function M.parse(sql, file, dynamic)
     end
     local s = { kind = "delete", schema = schema, table = tname }
     s.ttok, s.stok = ttok, stok
-    if accept_kw("AS") then -- only with AS (parse.y xfullname)
-      s.alias = name(true)
-    end
+    portion(s)
     trigger_indexed(s)
     if accept_kw("WHERE") then
-      s.where = current_of() or parse_expr()
+      s.where = rows_of(s)
     end
     returning_clause(s)
     if not in_trigger then
@@ -3134,7 +3165,10 @@ function M.parse(sql, file, dynamic)
       return n, t
     end
     local from = field(true)
-    if from and from < INTERVAL_FIELDS.SECOND and is_kw("TO") then
+    -- (FOR PORTION OF p FROM x + INTERVAL '1' DAY TO y: the TO is not the interval's)
+    local after = peek(1)
+    local ends = in_portion and not (after.type == "id" and INTERVAL_FIELDS[after.value:upper()])
+    if from and from < INTERVAL_FIELDS.SECOND and is_kw("TO") and not ends then
       text = text .. " " .. sql:sub(peek().pos, peek().stop)
       i = i + 1
       local to, t = field()

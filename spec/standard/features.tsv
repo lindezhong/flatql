@@ -454,7 +454,7 @@ T176	Sequence generator support	yes
 T177	Sequence generator support: simple restart option	yes	
 T178	Identity columns: simple restart option	yes	
 T180	System-versioned tables	no	no system-versioned tables
-T181	Application-time period tables	partial	no UPDATE and DELETE FOR PORTION OF
+T181	Application-time period tables	yes	
 T191	Referential action RESTRICT	yes	
 T200	Trigger DDL	yes	
 T201	Comparable data types for referential constraints	yes	

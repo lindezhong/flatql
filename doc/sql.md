@@ -812,6 +812,14 @@ CREATE TABLE sale (n INTEGER PRIMARY KEY, id INTEGER, s DATE NOT NULL, e DATE NO
   PERIOD FOR open (s, e), FOREIGN KEY (id, PERIOD open) REFERENCES price (id, PERIOD valid));
 INSERT INTO sale VALUES (1, 1, '2024-02-01', '2024-04-01');  -- two prices have its days
 DELETE FROM price WHERE amount = 12;                         -- FOREIGN KEY constraint failed
+
+UPDATE price FOR PORTION OF valid FROM DATE '2024-05-01' TO DATE '2024-05-15' SET amount = 9
+  WHERE id = 1;
+SELECT amount, s, e FROM price WHERE s >= '2024-03-01' ORDER BY s;
+-- 12 | 2024-03-01 | 2024-05-01
+--  9 | 2024-05-01 | 2024-05-15
+-- 12 | 2024-05-15 | 2024-06-01
+DELETE FROM price FOR PORTION OF valid FROM DATE '2024-05-15' TO DATE '2025-01-01';
 ```
 
 - The two columns are both `DATE` or both the same timestamp type, `NOT NULL`, not generated. Each
@@ -826,9 +834,19 @@ DELETE FROM price WHERE amount = 12;                         -- FOREIGN KEY cons
   must have every moment of the child's period between them, one or several. The parent's key is one
   `WITHOUT OVERLAPS` of that period, named. `MATCH`, `DEFERRABLE` and `NOT ENFORCED` are as for
   [others](#foreign-keys); the actions are `NO ACTION` and `RESTRICT` only.
+- `UPDATE t FOR PORTION OF p FROM x TO y [[AS] c] SET ...` and `DELETE FROM t FOR PORTION OF p FROM
+  x TO y [[AS] c] ...` change the rows that hold at some time from `x` to before `y`, and only for
+  that time: a row is cut to it, and what it had before `x` and from `y` on is inserted as rows of
+  its own. `x` and `y` are dates or timestamps, a `?` too, and name no column of the table; with
+  `x` not before `y`, or `NULL`, no row changes. `SET` may not name the period's columns.
+  - The rows left over are inserted by an `INSERT`: its triggers fire, identity and generated
+    columns get new values, and a key without the period (`id INTEGER PRIMARY KEY`) has no room for
+    them (`UNIQUE constraint failed`). `RETURNING` and the count of changes leave them out.
+  - `RESTRICT` of a `PERIOD` foreign key looks at the portion only.
+  - Not for a view, nor with `WHERE CURRENT OF`, nor in `FINAL TABLE (...)` and the like.
 - `ALTER TABLE t ADD PERIOD FOR p (s, e)` and `DROP PERIOD FOR p [RESTRICT | CASCADE]`: dropped, the
-  columns stay; what names the period (a key, a view, a `CHECK`) keeps it, or goes with it
-  (`CASCADE`). The columns of a period cannot be dropped, nor take `NULL` or another type.
+  columns stay; what names the period (a key, a view, a `CHECK`, a trigger) keeps it, or goes with
+  it (`CASCADE`). The columns of a period cannot be dropped, nor take `NULL` or another type.
 - A temporary table and a foreign one have no periods. `CREATE TABLE ... LIKE` and `AS` take the
   columns only. Periods are rows of [`flatql.periods`](metadata.md).
 

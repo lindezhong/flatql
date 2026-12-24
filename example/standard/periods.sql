@@ -32,3 +32,16 @@ SELECT tenant, price, r.s, r.e
 -- Ann    | 950   | 2024-07-01 | 2025-01-01
 DELETE FROM rent WHERE price = 950;
 -- error: FOREIGN KEY constraint failed
+
+-- Another price for a part of the time: the row is cut, the rest of it stays.
+UPDATE rent FOR PORTION OF valid FROM DATE '2024-12-01' TO DATE '2025-01-01'
+  SET price = 800 WHERE flat = '1A';
+DELETE FROM rent FOR PORTION OF valid FROM DATE '2024-03-01' TO DATE '2024-05-01'
+  WHERE flat = '1B';
+SELECT * FROM rent ORDER BY flat, s;
+-- flat | price | s          | e
+-- 1A   | 900   | 2024-01-01 | 2024-07-01
+-- 1A   | 950   | 2024-07-01 | 2024-12-01
+-- 1A   | 800   | 2024-12-01 | 2025-01-01
+-- 1B   | 700   | 2024-01-01 | 2024-03-01
+-- 1B   | 700   | 2024-05-01 | 2025-01-01

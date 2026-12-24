@@ -395,6 +395,7 @@ local function writer(session, def, st, alg, upsert)
   -- writes; the DELETE triggers of rows REPLACE deletes (with recursive_triggers).
   w.tb, w.ta, w.rdb, w.rda, w.moving, w.set_cids = nil, nil, nil, nil, nil, nil
   w.refired, w.updating, w.fk, w.skip, w.view_checks = nil, nil, nil, nil, nil
+  w.portion = nil
   -- NEXT VALUE FOR's memories (planner's next_row): an INSERT's rows of VALUES, the row
   -- being written, a SET list's.
   w.memos, w.next_row, w.set_row = nil, {}, nil
@@ -1145,6 +1146,9 @@ end
 -- delete.c with a view). Without one that fires: "cannot modify v because it is a view".
 -- Its changes are 0, as SQLite's; RETURNING gives NEW (OLD for DELETE).
 function instead_of(session, s, param, schema, vdef)
+  if s.portion then
+    E.raise("ERROR", "no such period: %s", s.portion.name) -- a view has none
+  end
   local k = s.kind
   if k == "insert" and s.upsert then
     E.raise("ERROR", "cannot UPSERT a view") -- upsert.c
@@ -1345,7 +1349,10 @@ local function insert_statement(session, s, param)
   for i, cid in ipairs(typed and targets or {}) do
     typed[i] = def.columns[cid]
   end
-  local sources, memos = insert_sources(session, s, param, def.name, #targets, ncols, typed)
+  local sources, memos = s.given, nil
+  if not sources then
+    sources, memos = insert_sources(session, s, param, def.name, #targets, ncols, typed)
+  end
   generated_targets(def, targets, s.rows and sources)
   local up = s.upsert and plan_upsert(session, s, def, schema, st, param)
   local ret, out = returning(session, s, def, schema, st, param)
@@ -1375,6 +1382,94 @@ local function insert_statement(session, s, param)
     end
   end
   return result(each_row(w, sources, insert_values, ret, out), ret, out)
+end
+
+-- FOR PORTION OF p FROM x TO y (9075-2 14.9, 14.14): the statement with its WHERE for the rows
+-- whose period has a time of the portion, and the portion: { from, to (as written), start, stop (as
+-- the columns store them), per, rows (the rows changed, as they were) }. An empty portion (x not
+-- before y, or NULL) has no row.
+local function portioned(session, s, def, param)
+  local p = s.portion
+  local per = def.periods and def.periods[p.name:lower()]
+  if not per then
+    E.raise("ERROR", "no such period: %s", p.name)
+  elseif s.delta then
+    E.raise("ERROR", "FOR PORTION OF may not be in a data change delta table") -- 7.6 SR
+  end
+  for _, a in ipairs(s.set or {}) do
+    local cid = def.by_name[a.column:lower()]
+    if cid == per.from or cid == per.to then
+      E.raise("ERROR", 'cannot SET column "%s" of the period of FOR PORTION OF', a.column)
+    end
+  end
+  local cx = planner.context(session, nil, param)
+  local col = def.columns[per.from]
+  local function point(e)
+    local v = planner.value(e, cx)
+    if v == NULL then
+      return NULL, NULL
+    end
+    local kind = T.typeof(v)
+    if type(v) == "string" then
+      v = store_value(def, per.from, v, session)
+    elseif kind ~= "date" and kind ~= "timestamp" and kind ~= "timestamptz" then
+      E.raise("ERROR", "FOR PORTION OF takes dates or timestamps, not type %s", T.type_name(v))
+    end
+    local cast = { kind = "cast", expr = { kind = "literal", value = v }, type = col.type }
+    return v, planner.value(cast, cx)
+  end
+  local from, start = point(p.from)
+  local to, stop = point(p.to)
+  local function bound(cid, op, v)
+    local name = def.columns[cid].name
+    local c = { kind = "column", table = s.alias or s.table, schema = nil, name = name }
+    return { kind = "binary", op = op, left = c, right = { kind = "literal", value = v } }
+  end
+  local where
+  if from == NULL or to == NULL or T.compare(from, to) >= 0 then
+    where = { kind = "literal", value = 0 }
+  else
+    local lo, hi = bound(per.to, ">", from), bound(per.from, "<", to)
+    where = { kind = "binary", op = "AND", left = lo, right = hi }
+  end
+  if s.where then
+    where = { kind = "binary", op = "AND", left = s.where, right = where }
+  end
+  return setmetatable({ where = where }, { __index = s }),
+    { from = from, to = to, start = start, stop = stop, per = per, rows = {} }
+end
+
+-- What the portion of a statement leaves of each row it changed (15.7 GR 8, 15.13 GR 10): inserted,
+-- each by an INSERT, before the portion and after it. Identity and generated columns are made anew.
+local function leave(session, schema, def, portion, param)
+  local per, cids, names = portion.per, {}, {}
+  for cid, c in ipairs(def.columns) do
+    if not c.generated and not c.identity then
+      cids[#cids + 1], names[#names + 1] = cid, c.name
+    end
+  end
+  local function put(row, at, v)
+    local vals = {}
+    for i, cid in ipairs(cids) do
+      if cid == at then
+        vals[i] = v
+      else
+        vals[i] = row[cid]
+      end
+    end
+    local s = { kind = "insert", schema = schema, table = def.name, columns = names }
+    s.given = { vals }
+    trigger.statement(session, insert_statement, session, s, param)
+  end
+  for _, row in ipairs(portion.rows) do
+    local s, e = row[per.from], row[per.to]
+    if T.compare(s, portion.from) < 0 and T.compare(portion.from, e) < 0 then
+      put(row, per.to, portion.start)
+    end
+    if T.compare(s, portion.to) < 0 and T.compare(portion.to, e) < 0 then
+      put(row, per.from, portion.stop)
+    end
+  end
 end
 
 -- The rows of a table a WHERE selects: by index when it can, else by scan.
@@ -1548,6 +1643,16 @@ local function update_values(w, old)
   for _, a in ipairs(sets) do
     new[a.cid] = store_value(def, a.cid, new[a.cid], session)
   end
+  local portion = w.portion
+  if portion then -- the row is cut to it
+    local per = portion.per
+    if T.compare(new[per.from], portion.from) <= 0 then
+      new[per.from] = portion.start
+    end
+    if T.compare(new[per.to], portion.to) >= 0 then
+      new[per.to] = portion.stop
+    end
+  end
   if w.gen then
     w.gen(new)
   end
@@ -1564,6 +1669,9 @@ local function update_values(w, old)
     end
   end
   if update_row(w, row_now, new, w.alg) then
+    if portion then
+      portion.rows[#portion.rows + 1] = row_now
+    end
     if w.view_checks then
       w.view_checks(new) -- WITH CHECK OPTION (ExecUpdate: after the constraints)
     end
@@ -1601,6 +1709,10 @@ local function update_statement(session, s, param)
     if med.outermost(session, st) then
       med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
     end
+  end
+  local portion
+  if s.portion then
+    s, portion = portioned(session, s, def, param)
   end
   s = with_set(s, set_defaults(s.set, def, st))
   local sets = {}
@@ -1674,7 +1786,14 @@ local function update_statement(session, s, param)
   for i, a in ipairs(sets) do
     cids[i] = a.cid
   end
+  w.portion = portion
+  if portion then
+    cids[#cids + 1], cids[#cids + 2] = portion.per.from, portion.per.to
+  end
   w.fk = fkey.plan(session, schema, def, "update", cids)
+  if w.fk then
+    w.fk.portion = portion
+  end
   local trigs = trigger.of(session, schema, def)
   w.moving = trigs ~= nil or fkey.acts(w.fk) or s.picked ~= nil
   if trigs then
@@ -1683,7 +1802,11 @@ local function update_statement(session, s, param)
     replace_triggers(session, w, trigs, def)
     trigger.begin(session, trigs, "update", def, cids)
   end
-  return result(each_row(w, olds, update_values, ret, out), ret, out)
+  local n = each_row(w, olds, update_values, ret, out)
+  if portion then
+    leave(session, schema, def, portion, param)
+  end
+  return result(n, ret, out)
 end
 
 -- A DELETE's rows deleted one at a time, firing its triggers (delete.c
@@ -1693,7 +1816,8 @@ end
 -- between two rows but the foreign keys' actions, which fkey.children and the settling
 -- points of databases.mark_dead see to), a row leaves st.rows when the statement ends;
 -- else at once, where the table's triggers may find it gone or moved.
-local function delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
+-- gone: a list the rows deleted are put in.
+local function delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy, gone)
   if def.autoincrement then
     fold_seq(st) -- before its largest id may go
   end
@@ -1722,6 +1846,9 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
         st.maxid = saved_max
       end)
       n = n + 1
+      if gone then
+        gone[#gone + 1] = row
+      end
       if ret then
         out[#out + 1] = ret.values(row)
       end
@@ -1778,6 +1905,9 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
         st.maxid = saved_max
       end)
       n = n + 1
+      if gone then
+        gone[#gone + 1] = cur
+      end
       if ret then
         out[#out + 1] = ret.values(cur)
       end
@@ -1792,22 +1922,24 @@ local function delete_loop(session, def, st, removed, before, after, ret, out, f
   return result(n, ret, out)
 end
 
-local function delete_rows(session, def, st, removed, before, after, ret, out, fk)
+local function delete_rows(session, def, st, removed, before, after, ret, out, fk, gone)
   local lazy = not before and not after and not (ret and ret.per_row) and not st.foreign
   if not lazy or session.pending then
-    return delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy)
+    return delete_loop(session, def, st, removed, before, after, ret, out, fk, lazy, gone)
   end
   -- The first such DELETE of the statement: the one whose end settles them all.
   local pending = {}
   session.pending = pending
-  local ok, a, b = pcall(delete_loop, session, def, st, removed, before, after, ret, out, fk, true)
+  local ok, a = pcall(function()
+    return delete_loop(session, def, st, removed, before, after, ret, out, fk, true, gone)
+  end)
   session.pending = nil
   if not ok then
     databases.forget_dead(pending)
     error(a, 0)
   end
   databases.settle_all(session, pending)
-  return a, b
+  return a
 end
 
 -- A foreign key's action on its child rows (fkey.actions): deleted (vals nil), or their
@@ -1875,6 +2007,9 @@ end
 -- or picked's SELECT), then its SET's subqueries; nothing written.
 local function explain_write(session, s, param)
   local schema, def, st = session.dbs:find(s.schema, s.table)
+  if s.portion then
+    s = portioned(session, s, def, param)
+  end
   if def.view then
     eqp.add(session, "SCAN " .. (s.alias or def.name), s, "scan")
     return
@@ -1959,6 +2094,10 @@ local function delete_statement(session, s, param)
       med.fill(session, schema, def, st) -- else a trigger's: the rows the outer one writes
     end
   end
+  local portion
+  if s.portion then
+    s, portion = portioned(session, s, def, param)
+  end
   local match, removed
   if s.only then
     -- flatql_fdw's: the rows themselves, without a pass over the table (one statement a
@@ -2011,7 +2150,14 @@ local function delete_statement(session, s, param)
     return result(0, ret, out)
   end
   local fk = fkey.plan(session, schema, def, "delete")
-  if before or after or fk or st.foreign or began then
+  if portion then
+    if fk then
+      fk.portion = portion
+    end
+    local res = delete_rows(session, def, st, removed, before, after, ret, out, fk, portion.rows)
+    leave(session, schema, def, portion, param)
+    return res
+  elseif before or after or fk or st.foreign or began then
     return delete_rows(session, def, st, removed, before, after, ret, out, fk)
   end
   pinned({ session = session, st = st }) -- a DELETE without triggers
@@ -3182,7 +3328,9 @@ function M.drop_dependents(session, schema, views, fks)
   for _, v in ipairs(views) do
     local vs = v.schema == "temp" and "temp" or schema
     -- CASCADE: what depends on it fails already, so it drops alone
-    if v.constraint then
+    if v.trigger then
+      M.drop_trigger(session, { schema = vs, name = v.name })
+    elseif v.constraint then
       local kept = { "constraints", "domain_constraints", "assertions" }
       session.journal:push(v.d.catalog:edit(kept, function(_, r)
         if r == v.constraint then
@@ -3376,7 +3524,7 @@ end
 
 -- DROP TRIGGER: the TEMP one of that name, else the current database's (or the named
 -- database's).
-local function run_drop_trigger(session, s)
+function M.drop_trigger(session, s)
   local dbs = session.dbs
   local schemas = s.schema and { dbs:need_database(s.schema) } or { "temp", dbs.current }
   for _, schema in ipairs(schemas) do
@@ -4967,7 +5115,7 @@ local SYS_EXEC = {
   create_view = run_create_view,
   drop_view = run_drop_view,
   create_trigger = run_create_trigger,
-  drop_trigger = run_drop_trigger,
+  drop_trigger = M.drop_trigger,
   drop_table = run_drop_table,
   drop_index = run_drop_index,
   store_value = store_value,
@@ -5280,7 +5428,7 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "create_trigger" then
     return { changes = run_create_trigger(session, s) }
   elseif k == "drop_trigger" then
-    return { changes = run_drop_trigger(session, s) }
+    return { changes = M.drop_trigger(session, s) }
   elseif k == "create_index" then
     return { changes = run_create_index(session, s) }
   elseif k == "drop_index" then

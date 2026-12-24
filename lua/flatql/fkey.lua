@@ -820,9 +820,23 @@ local function act_in_part(fp, l, action, old, new)
   require("flatql.trigger").nest(session, M.apply, session, part, kids, vals, fp.marks)
 end
 
--- Whether a child row has a time of a parent row's key that the row no longer has.
-local function needed_period(l, old, new)
+-- Whether a child row has a time of a parent row's key that the row no longer has. portion: a
+-- statement's FOR PORTION OF (executor.lua), outside which no time goes: rows are left over there.
+local function needed_period(l, old, new, portion)
   local c, p = l.period.child, l.period.parent
+  if portion then
+    local cut = {}
+    for i, v in ipairs(old) do
+      cut[i] = v
+    end
+    if T.compare(cut[p.from], portion.start) < 0 then
+      cut[p.from] = portion.start
+    end
+    if T.compare(cut[p.to], portion.stop) > 0 then
+      cut[p.to] = portion.stop
+    end
+    old = cut
+  end
   local kept = new and not partial.is(l) and same_key(l, old, new)
   local period = require("flatql.period")
   local part = partial.is(l)
@@ -866,7 +880,7 @@ function M.actions(fp, old, new)
     end
     if l.period then
       -- RESTRICT (15.17 GR 9 a iv): no row may need what it had, even until COMMIT.
-      if action and needed_period(l, old, new) then
+      if action and needed_period(l, old, new, fp.portion) then
         constraint.fail({ def = l.cdef, item = l.fk }, "FOREIGN KEY constraint failed")
       end
     elseif action and partial.is(l) then
