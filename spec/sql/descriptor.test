@@ -1270,3 +1270,66 @@ create table descriptor (sql integer)
 onlyif flatql
 statement ok
 update descriptor set sql = 1
+
+# An array of a distinct type is an array, whose element is of it (20.9 GR 7, Table 25)
+onlyif flatql
+statement ok
+allocate descriptor nested with max 20
+
+onlyif flatql
+statement ok
+create type pence as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create table priced (l pence array[3], m pence multiset, u pence)
+
+onlyif flatql
+statement ok
+prepare h from 'select l, m, u, l[1] as e from priced where l = ?'
+
+onlyif flatql
+statement ok
+describe h using descriptor nested with nesting
+
+onlyif flatql
+query
+get descriptor nested n = count, top = top_level_count
+----
+6,4
+
+onlyif flatql
+query
+get descriptor nested value 1 t = type, l = level, c = cardinality, u = user_defined_type_name
+----
+50,0,3,NULL
+
+onlyif flatql
+query
+get descriptor nested value 2 t = type, l = level, u = user_defined_type_name
+----
+17,1,'pence'
+
+onlyif flatql
+query
+get descriptor nested value 3 t = type, l = level
+----
+55,0
+
+onlyif flatql
+query
+get descriptor nested value 4 t = type, l = level, u = user_defined_type_name
+----
+17,1,'pence'
+
+onlyif flatql
+query
+get descriptor nested value 5 t = type, l = level, u = user_defined_type_name
+----
+17,0,'pence'
+
+onlyif flatql
+query
+get descriptor nested value 6 t = type, l = level, n = name, u = user_defined_type_name
+----
+17,0,'e','pence'

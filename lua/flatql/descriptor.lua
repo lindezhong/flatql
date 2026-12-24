@@ -229,7 +229,9 @@ end
 
 ---@param m table a column of a plan's last (overload.of_column)
 function describe(session, m)
-  if m.distinct then
+  if m.distinct and m.distinct.composite then -- an array's of one, a row's with one
+    return { declared = m.distinct.name }
+  elseif m.distinct then
     return { distinct = m.distinct }
   elseif type(m.type) == "string" and m.type ~= "" then
     return by_name(session, m.type)
