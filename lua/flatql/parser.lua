@@ -320,11 +320,15 @@ M.SUBSCRIPTED = {
 -- The words an operator or a predicate of multisets starts with (parsemultiset.lua), or after NOT.
 M.MULTISET_WORDS = { MULTISET = true, MEMBER = true, SUBMULTISET = true }
 
+-- The statements of dynamic SQL, by their first words (later_parsers "dynamic").
+local DYNAMIC = { PREPARE = true, EXECUTE = true, DEALLOCATE = true }
+
 ---Parse SQL text into statements (empty statements between semicolons are skipped).
 ---@param sql string
 ---@param file string? the name used in errors (default "<sql>")
+---@param dynamic boolean? a prepared text (dynamic.lua): $n is its nth parameter
 ---@return table[]
-function M.parse(sql, file)
+function M.parse(sql, file, dynamic)
   file = file or "<sql>"
   local toks = lexer.tokenize(sql, file)
   local i = 1
@@ -4222,6 +4226,7 @@ function M.parse(sql, file)
   -- string forms', MERGE's, typed literals'.
 
   local med_built, std_built, merge_built, typed_built, routine_built, cursor_built, json_built
+  local dynamic_built
 
   -- A ":" after a key of JSON_OBJECT (T814), which the lexer may have read as a parameter's
   -- (:x, :1, :f(x)): that token is then the ":" and the tokens of the rest.
@@ -4250,6 +4255,44 @@ function M.parse(sql, file)
       end
     end
     return true
+  end
+
+  -- Dynamic SQL's (parsedynamic.lua): apart from later_parsers, which has its 60 upvalues.
+  local function dynamic_parsers()
+    dynamic_built = dynamic_built
+      or require("flatql.parsedynamic").new({
+        peek = peek,
+        is_kw = is_kw,
+        is_word = is_word,
+        is_op = is_op,
+        is_name = is_name,
+        accept_kw = accept_kw,
+        accept_word = accept_word,
+        accept_op = accept_op,
+        expect_kw = expect_kw,
+        expect_op = expect_op,
+        syntax = syntax,
+        nonstd = nonstd,
+        name = name,
+        parse_expr = parse_expr,
+        expr_list = expr_list,
+        signature = function()
+          return later_parsers("routine").signature()
+        end,
+        advance = function(n)
+          i = i + n
+        end,
+        -- A statement with parameters of its own.
+        statement = function()
+          local n, names = nvar, varnames
+          nvar, varnames = 0, {}
+          local s = parse_statement()
+          s.nparams = nvar
+          nvar, varnames = n, names
+          return s
+        end,
+      })
+    return dynamic_built
   end
 
   later_parsers = function(kind)
@@ -7089,6 +7132,8 @@ function M.parse(sql, file)
       return transaction_modes({ kind = "begin" })
     elseif is_word("DECLARE") and is_name(1) and t.type == "id" then
       return later_parsers("cursor").declare()
+    elseif t.type == "id" and not t.quoted and DYNAMIC[t.value:upper()] then
+      return dynamic_parsers()[t.value:upper()]()
     elseif (is_word("FETCH") or is_word("MOVE")) and t.type == "id" and not is_op("(", 1) then
       return later_parsers("cursor").fetch()
     elseif is_word("ALLOCATE") and is_name(1) and (is_word("CURSOR", 2) or is_kw("FOR", 2)) then
@@ -7363,10 +7408,33 @@ function M.parse(sql, file)
       s.pos, s.line = first.pos, first.line
       s.sql = sql:sub(first.pos, toks[i - 1].stop)
       s.nparams = nvar
+      if nvar > 0 and dynamic then
+        require("flatql.parsedynamic").numbered(s --[[@as table]])
+      end
       statements[#statements + 1] = s
     end
   end
   return statements
+end
+
+---Whether a text has a -- comment, which a prepared one may not (9075-2 20.6 GR 6).
+---@param sql string that parses
+---@return boolean
+function M.simple_comment(sql)
+  local at = 1
+  for _, t in ipairs(lexer.tokenize(sql)) do
+    local stop, depth = t.type == "eof" and #sql or t.pos - 1, 0
+    while at < stop do -- (between tokens: spaces and comments)
+      local two = sql:sub(at, at + 1)
+      if two == "--" and depth == 0 then
+        return true
+      end
+      depth = depth + (two == "/*" and 1 or two == "*/" and -1 or 0)
+      at = at + ((two == "/*" or two == "*/") and 2 or 1)
+    end
+    at = (t.stop or #sql) + 1
+  end
+  return false
 end
 
 -- AST dumps --------------------------------------------------------------------------
@@ -7401,6 +7469,11 @@ local function dump_list(list)
     out[k] = dump_expr(e)
   end
   return table.concat(out, " ")
+end
+
+-- A name of dynamic SQL.
+local function dump_name(x)
+  return x.name or (x.scope and x.scope .. " " or "") .. dump_expr(x.value)
 end
 
 -- A call's arguments, the named ones with their names.
@@ -8455,6 +8528,23 @@ function M.dump(s)
       s.specific and "specific " or "",
       q(s.schema, s.procedure)
     )
+  elseif k == "prepare" then
+    lines[1] = "(prepare " .. dump_name(s.name)
+    if s.statement then
+      lines[1] = lines[1] .. (s.types and " (" .. table.concat(s.types, ", ") .. ")" or "") .. " as"
+      add("%s", M.dump_inline(s.statement))
+    else
+      lines[1] = lines[1] .. " " .. dump_expr(s.text)
+    end
+  elseif k == "execute_immediate" then
+    lines[1] = "(execute-immediate " .. dump_expr(s.text)
+  elseif k == "execute" then
+    lines[1] = "(execute " .. dump_name(s.name)
+    if s.args or s.using then
+      add("(%s %s)", s.args and "args" or "using", dump_list(s.args or s.using))
+    end
+  elseif k == "deallocate" then
+    lines[1] = "(deallocate " .. (s.all and "all" or dump_name(s.name))
   elseif k == "open_cursor" then
     lines[1] = "(open " .. s.name
   elseif k == "close_cursor" then

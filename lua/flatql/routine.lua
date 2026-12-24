@@ -221,6 +221,7 @@ function M.choose(cx, e, home, kind, compile)
   end
   ---@cast found table
   overload.note(e, found.r)
+  M.typing(session, e, found.r)
   return found.r, setmetatable({ args = xs }, { __index = e })
 end
 
@@ -1004,6 +1005,48 @@ function M.call(e, cx, r, compile)
     coll = shape.coll,
     xtype = shape.xtype,
   }
+end
+
+---The parameters of a routine as a call's parameter markers have their types from them, while a
+---text is prepared (paramtype.lua).
+---@param session table
+---@param e table the call
+---@param r table find's
+---@return table[]? params
+---@return integer[]? at the parameter of each argument
+function M.typing(session, e, r)
+  if not session.typing then
+    return nil
+  end
+  local entry = entry_of(session, r)
+  local at = overload.places(entry.params, e) or {}
+  for k, a in ipairs(at[1] and e.args or {}) do
+    local p = entry.params[at[k]]
+    require("flatql.paramtype").stored(session, a, p.type, p.home)
+  end
+  return entry.params, at
+end
+
+---A CALL of a prepared text: its routine's parameters, and which one each argument is for.
+---@param session table
+---@param s table
+---@return table[]? params
+---@return integer[]? at
+function M.typing_call(session, s)
+  local planner = require("flatql.planner")
+  local null = function()
+    return NULL
+  end
+  local cx = planner.context(session, nil, null)
+  for _, a in ipairs(s.args) do
+    planner.compile(a, cx)
+  end
+  local r = M.choose(cx, s, s.home, "procedure", planner.compile)
+  if not r then
+    E.raise("ERROR", "procedure %s does not exist", s.name)
+  end
+  ---@cast r table
+  return M.typing(session, s, r)
 end
 
 -- The row a CALL gives: the OUT and INOUT parameters' values, the first row of the body's

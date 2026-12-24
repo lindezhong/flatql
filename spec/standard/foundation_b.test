@@ -6,25 +6,79 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 prepare p from 'insert into t values (?)'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 execute p using 1
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
 1
+
+# by hand: 20.6 GR 9, a name in use gets the new statement
+skipif postgresql
+statement ok
+prepare p from 'insert into t values (?), (?)'
+
+skipif postgresql
+statement ok
+execute p using 2, 3
+
+skipif postgresql
+query rowsort
+select a from t
+----
+1
+2
+3
+
+# by hand: 20.10 GR 1, 2: no USING, and a number of values that is not the parameters'
+skipif postgresql
+statement error
+execute p
+----
+07004
+
+skipif postgresql
+statement error
+execute p using 2
+----
+07001
+
+# by hand: 20.6 GR 6, neither two statements, nor a simple comment, nor a dynamic one
+skipif postgresql
+statement error
+prepare p from 'delete from t; delete from t'
+----
+42601
+
+skipif postgresql
+statement error
+prepare p from 'delete from t -- all'
+----
+42601
+
+skipif postgresql
+statement error
+prepare p from 'execute p'
+----
+42601
+
+# by hand: 20.8, the statement is gone
+skipif postgresql
+statement ok
+deallocate prepare p
+
+skipif postgresql
+statement error
+execute p using 2, 3
+----
+26000
 
 feature B031
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -32,19 +86,38 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 execute immediate 'insert into t values (1)'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
 1
+
+# by hand: 20.14 SR, no parameters
+skipif postgresql
+statement error
+execute immediate 'insert into t values (?)'
+----
+42601
+
+skipif postgresql
+statement ok
+prepare p from 'select a from t'
+
+# no descriptor areas
+skipif postgresql
+xfail flatql
+statement ok
+allocate descriptor 'd'
+
+# no descriptor areas
+skipif postgresql
+xfail flatql
+statement ok
+describe output p using sql descriptor 'd'
 
 feature B032
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -52,25 +125,49 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 prepare global 'p' from 'insert into t values (1)'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 execute global 'p'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
 1
+
+# by hand: 4.25.2, the names of the scopes, and identifiers, are apart
+skipif postgresql
+statement error
+execute 'p'
+----
+26000
+
+skipif postgresql
+statement error
+execute p
+----
+26000
+
+# by hand: 20.6 GR 2, a value that is no identifier
+skipif postgresql
+statement error
+prepare '1 p' from 'delete from t'
+----
+30000
+
+skipif postgresql
+statement ok
+deallocate prepare global 'p'
+
+# no cursors of extended names
+skipif postgresql
+xfail flatql
+statement ok
+allocate 'c' cursor for 'q'
 
 feature B033
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -82,21 +179,16 @@ skipif postgresql
 statement ok
 create function f (n integer) returns integer return n
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 prepare p from 'insert into t values (f(?))'
 
-# no dynamic SQL statements
+# by hand: 20.6 GR 5 a, 20.10 GR 6: the value is cast to the parameter's type
 skipif postgresql
-xfail flatql
 statement ok
-execute p using 1
+execute p using '1'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 query
 select a from t
 ----
@@ -108,20 +200,20 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
+# no ATTRIBUTES
 skipif postgresql
 xfail flatql
 statement ok
 prepare p attributes 'scroll' from 'select a from t'
 
 feature B035
-# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand; flatql: no dynamic SQL statements
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand; flatql: no descriptor areas
 skipif postgresql
 xfail flatql
 statement ok
 allocate descriptor d with max 5
 
-# no dynamic SQL statements
+# no descriptor areas
 skipif postgresql
 xfail flatql
 statement ok
@@ -133,19 +225,17 @@ skipif postgresql
 statement ok
 create table t (a integer)
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
 prepare p from 'insert into t values (?)'
 
-# no dynamic SQL statements
+# no descriptor areas
 skipif postgresql
 xfail flatql
 statement ok
 allocate descriptor 'd'
 
-# no dynamic SQL statements
+# no descriptor areas
 skipif postgresql
 xfail flatql
 statement ok

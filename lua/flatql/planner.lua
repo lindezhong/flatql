@@ -21,6 +21,7 @@ local lower = require("flatql.catalog").lower
 local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local index = require("flatql.index")
 local distinct = require("flatql.distinct")
+local paramtype = require("flatql.paramtype")
 local usercast = require("flatql.usercast")
 local collations = require("flatql.collation")
 local overload = require("flatql.overload")
@@ -3409,6 +3410,9 @@ function compile(e, cx)
   local x = compile_node(e, cx)
   if distinct.any(cx.session) then
     distinct.check(e, cx)
+  end
+  if cx.session and cx.session.typing then
+    paramtype.note(e, cx)
   end
   local set = e.session_coll or cx.session_coll
   if set and not x.explicit and not x.xtype then
@@ -7532,6 +7536,9 @@ local function compound(session, s, param, outer, rec)
     end
     m.aff, m.mixed = compound_affinity(cores, i, #cores)
     meta[i] = m
+    if session.typing then
+      paramtype.columns(session, { m })
+    end
     keyfns[i] = m.coll and m.coll.key or false
     sorted[i] = { cmp = cmpfn(m.coll), nulls_first = true }
   end
@@ -7932,11 +7939,17 @@ end
 ---@param rec table? the CTE it is the query of
 ---@return table plan { names, run, stream?, cols, last, correlated }
 function M.select(session, s, param, outer, rec)
+  local plan
   if s.ctes then
     local ctes = s.ctes
-    return M.with_ctes(session, ctes, outer, plan_select, session, s, param, outer, rec)
+    plan = M.with_ctes(session, ctes, outer, plan_select, session, s, param, outer, rec)
+  else
+    plan = plan_select(session, s, param, outer, rec)
   end
-  return plan_select(session, s, param, outer, rec)
+  if session.typing then
+    paramtype.columns(session, plan.last)
+  end
+  return plan
 end
 
 return M

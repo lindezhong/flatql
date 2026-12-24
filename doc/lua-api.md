@@ -100,6 +100,12 @@ A `SELECT` is planned once, and again when something it depends on changed: a ta
 file changed by another process, a `CREATE`, `DROP` or `USE`, a rollback of one (as SQLite
 prepares a statement again on `SQLITE_SCHEMA`). Parameters are read on each run.
 
+SQL's own [`PREPARE` and `EXECUTE`](sql.md#dynamic-sql) keep statements under names, for the
+session. They check a statement when it is prepared, `db:prepare` only its syntax; and they
+convert each value to the type its place asks for, where the values of `params` stay as they
+are: with `WHERE id = ?`, `'1'` is the number 1 by the column's affinity only. In a text of
+`PREPARE`, `$1` is the first value; here it is a name.
+
 ## Parameters
 
 `?`, `?N`, `:name`, `@name` and `$name` take their values from `params`:
@@ -227,6 +233,7 @@ if not ok and err.sqlstate == "23505" then print("there is a note 1") end
 | `22...` | a value is wrong: `22012` division by zero, `22001` text too long, `22003` a number out of range, `22008` a date or time out of range, `22P02` text that is no value of the type, `22030` ... `2203F` of JSON |
 | `23...` | a constraint failed: `23502` NOT NULL, `23503` FOREIGN KEY, `23505` UNIQUE or PRIMARY KEY, `23514` CHECK; `44000` a view's `WITH CHECK OPTION` |
 | `25...`, `24000`, `34000`, `36001`, `02001`, `0M000`, `3B001` | the state of the transaction, of a cursor, of result sets, a savepoint: `25006` a write in a read-only one |
+| `07001`, `07004`, `26000`, `30000` | [dynamic SQL](sql.md#dynamic-sql): the values are not as many as the parameters, there are none, no such statement, a name that is none |
 | `35000` | [`GET DIAGNOSTICS`](sql.md#get-diagnostics)' condition number: there is no such condition |
 | `40001` | the transaction met another process's writes: run it again |
 | `42...` | the statement is wrong: `42601` its syntax, `42P01` no such table, `42703` no such column, `42883` no such function; `42000` anything else |

@@ -203,4 +203,25 @@ describe("flagging", function()
     assert.same({ "RETURNING" }, flags(db, "DELETE FROM t WHERE a = 9 RETURNING a"))
     db:close()
   end)
+
+  it(
+    "flags PostgreSQL's forms of dynamic SQL, values that are no variables, and the text",
+    function()
+      local db = open()
+      local text = "SELECT a FROM t WHERE a = ?"
+      db:exec("PREPARE p FROM ?", { text })
+      db:exec("EXECUTE p USING ?", { 1 })
+      db:exec("DEALLOCATE PREPARE p")
+      assert.same({}, db:events())
+      assert.same(
+        { "PREPARE FROM an expression" },
+        flags(db, "PREPARE p FROM 'SELECT a FROM t LIMIT 1'")
+      )
+      assert.same({ "LIMIT" }, flags(db, "EXECUTE p"))
+      assert.same({ "DEALLOCATE without PREPARE" }, flags(db, "DEALLOCATE p"))
+      assert.same({ "PREPARE ... AS" }, flags(db, "PREPARE p AS SELECT a FROM t"))
+      assert.same({ "EXECUTE name (...)" }, flags(db, "EXECUTE p ()"))
+      db:close()
+    end
+  )
 end)

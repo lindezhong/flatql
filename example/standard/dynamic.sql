@@ -1,0 +1,36 @@
+-- Dynamic SQL: statements in a text, prepared under a name and run with other values each time.
+
+CREATE TABLE stock (item TEXT, price DECIMAL(6, 2), since DATE);
+PREPARE enter FROM 'INSERT INTO stock VALUES (?, ?, ?)';
+EXECUTE enter USING 'tea', 4, DATE '2026-01-05';
+EXECUTE enter USING 'milk', '1.20', '2026-02-10';
+
+-- A value is converted to the type its ? has from its place: a number, a date, an interval.
+PREPARE dearer FROM 'SELECT item, price FROM stock WHERE price > ? ORDER BY item';
+EXECUTE dearer USING 1;
+-- item | price
+-- milk | 1.20
+-- tea  | 4.00
+EXECUTE dearer USING '1.20';
+-- item | price
+-- tea  | 4.00
+PREPARE later FROM 'SELECT item, since + ? AS review FROM stock ORDER BY item';
+EXECUTE later USING INTERVAL '1' MONTH;
+-- item | review
+-- milk | 2026-03-10 00:00:00
+-- tea  | 2026-02-05 00:00:00
+
+-- A text run once, made of parts.
+EXECUTE IMMEDIATE 'UPDATE stock SET price = price ' || '+ 1';
+EXECUTE dearer USING 2;
+-- item | price
+-- milk | 2.20
+-- tea  | 5.00
+
+-- PostgreSQL's forms.
+PREPARE one (text) AS SELECT price FROM stock WHERE item = $1;
+EXECUTE one ('tea');
+-- price
+-- 5.00
+DEALLOCATE one;
+DEALLOCATE PREPARE dearer;

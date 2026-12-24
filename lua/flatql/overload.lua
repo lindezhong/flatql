@@ -575,6 +575,10 @@ function type_of(e, cx)
   local session, k = cx.session, e.kind
   if k == "literal" then
     return of_value(e.value)
+  elseif k == "param" then
+    local typing = session.typing -- (a prepared text's: paramtype.lua)
+    local p = e.ptype or typing and typing[e.index]
+    return p and p.key or nil
   elseif k == "cast" then
     return designator(session, e.type, nil, nil, e.home or cx.home)
   elseif k == "column" or k == "colref" or k == "routine_param" then

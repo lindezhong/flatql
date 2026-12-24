@@ -1,0 +1,925 @@
+# Dynamic SQL (the standard's B030 to B033; 9075-2 chapter 20): PREPARE keeps a statement of a
+# text, EXECUTE runs it with values for its ?, EXECUTE IMMEDIATE runs a text once, DEALLOCATE
+# PREPARE forgets one; and PostgreSQL's PREPARE ... AS, EXECUTE name (...), DEALLOCATE, whose
+# results were checked against PostgreSQL 19. SQLite has no such statements: every record is
+# flatql's.
+onlyif flatql
+statement ok
+create table dt (i integer primary key, v varchar(3), d date, c decimal(5, 2))
+
+onlyif flatql
+statement ok
+insert into dt values (1, 'a', date '2020-01-31', 1.5), (2, 'b', date '2021-01-31', 2.5)
+
+# EXECUTE of a query gives its rows
+onlyif flatql
+statement ok
+prepare p from 'select i, v from dt where i = ?'
+
+onlyif flatql
+query
+execute p using 1
+----
+1,'a'
+
+onlyif flatql
+query
+execute p using 2
+----
+2,'b'
+
+# A value is converted to its parameter's type (20.10 GR 6)
+onlyif flatql
+query
+execute p using '2'
+----
+2,'b'
+
+onlyif flatql
+statement error
+execute p using 'x'
+----
+invalid input syntax for type integer: "x"
+
+onlyif flatql
+statement ok
+execute p using null
+
+# As many values as parameters: 07004 without any, 07001
+onlyif flatql
+statement error
+execute p
+----
+using clause required for dynamic parameters
+
+onlyif flatql
+statement error
+execute p using 1, 2
+----
+using clause does not match dynamic parameter specifications: 2 values for 1
+
+onlyif flatql
+statement error
+execute nosuch using 1
+----
+prepared statement "nosuch" does not exist
+
+# PREPARE ... FROM of a name in use replaces its statement (20.6 GR 9)
+onlyif flatql
+statement ok
+prepare p from 'select v from dt where d < ? order by i'
+
+onlyif flatql
+query
+execute p using '2020-06-01'
+----
+'a'
+
+onlyif flatql
+query
+execute P using date '2022-01-01'
+----
+'a'
+'b'
+
+# A PREPARE that fails keeps it
+onlyif flatql
+statement error
+prepare p from 'select nosuch from dt'
+----
+no such column: nosuch
+
+onlyif flatql
+statement error
+prepare p from 'select'
+----
+incomplete input
+
+onlyif flatql
+query
+execute p using '2020-06-01'
+----
+'a'
+
+# The text: one statement, no -- comment (20.6 GR 6), and one that can be prepared
+onlyif flatql
+statement error
+prepare q from 'select 1; select 2'
+----
+a prepared text has one statement, not 2
+
+onlyif flatql
+statement error
+prepare q from ''
+----
+a prepared text has one statement, not 0
+
+onlyif flatql
+statement error
+prepare q from 'select 1 -- one'
+----
+a prepared text has no -- comment: use /* */
+
+onlyif flatql
+statement ok
+prepare q from 'select /* a /* -- */ b */ ''--'''
+
+onlyif flatql
+query
+execute q
+----
+'--'
+
+onlyif flatql
+statement error
+prepare q from 'execute p'
+----
+EXECUTE cannot be prepared
+
+onlyif flatql
+statement error
+prepare q from 'prepare z from ''select 1'''
+----
+PREPARE cannot be prepared
+
+onlyif flatql
+statement error
+prepare q from null
+----
+the text of a statement must be a character string
+
+onlyif flatql
+statement error
+prepare q from 5
+----
+the text of a statement must be a character string
+
+# The text may be any expression without columns
+onlyif flatql
+statement ok
+prepare q from 'select ' || '40 + 2'
+
+onlyif flatql
+query
+execute q
+----
+42
+
+# Writes, with their RETURNING, counts and constraints
+onlyif flatql
+statement ok
+prepare w from 'insert into dt (i, v) values (?, ?) returning i, v'
+
+onlyif flatql
+query
+execute w using 3, 'c'
+----
+3,'c'
+
+onlyif flatql
+statement error
+execute w using 3, 'c'
+----
+UNIQUE constraint failed: dt.i
+
+onlyif flatql
+statement error
+execute w using 4, 'long'
+----
+value too long for type character varying(3)
+
+onlyif flatql
+statement ok
+prepare w from 'update dt set v = ? where i = ?'
+
+onlyif flatql
+statement ok
+execute w using 'z', 3
+
+onlyif flatql
+query
+select changes()
+----
+1
+
+onlyif flatql
+statement ok
+prepare w from 'delete from dt where i = ? returning v'
+
+onlyif flatql
+query
+execute w using '3'
+----
+'z'
+
+onlyif flatql
+statement ok
+prepare w from 'merge into dt using (values (?)) s (x) on i = s.x when matched then update set v = ? when not matched then insert (i, v) values (x, ?)'
+
+onlyif flatql
+statement ok
+execute w using 2, 'm', 'n'
+
+onlyif flatql
+statement ok
+execute w using 5, 'm', 'n'
+
+onlyif flatql
+query
+select i, v from dt order by i
+----
+1,'a'
+2,'m'
+5,'n'
+
+onlyif flatql
+statement ok
+prepare w from 'select i from final table (insert into dt (i) values (?)) f'
+
+onlyif flatql
+query
+select count(*) from dt where i = 6
+----
+0
+
+onlyif flatql
+query
+execute w using 6
+----
+6
+
+onlyif flatql
+statement ok
+prepare w from 'delete from dt where i > ?'
+
+onlyif flatql
+statement ok
+execute w using 2
+
+onlyif flatql
+statement ok
+prepare w from 'merge into dt as t using (values (1, ''a''), (8, ''b'')) s (i, v) on t.i = s.i when matched then update set v = default when not matched then insert (i, v) values (i, ?) returning merge_action(), t.i, t.v'
+
+onlyif flatql
+query
+execute w using 'q'
+----
+'UPDATE',1,NULL
+'INSERT',8,'q'
+
+onlyif flatql
+statement ok
+prepare w from 'update dt set v = ?, c = default where i = ? returning i, v, c'
+
+onlyif flatql
+query
+execute w using 'm', 2
+----
+2,'m',NULL
+
+onlyif flatql
+statement ok
+prepare w from 'insert into dt (i, v) values (?, ?) on conflict (i) do update set v = excluded.v, c = default returning v, c'
+
+onlyif flatql
+query
+execute w using 8, 'r'
+----
+'r',NULL
+
+onlyif flatql
+statement ok
+prepare w from 'with n as (select max(i) as m from dt), a as (select i from new table (insert into dt (i, v) select m + ?, ? from n)) select a.i, n.m from a, n'
+
+onlyif flatql
+query
+execute w using 1, 's'
+----
+9,8
+
+onlyif flatql
+statement ok
+execute immediate 'delete from dt where i > 7'
+
+onlyif flatql
+statement ok
+execute immediate 'update dt set v = ''a'' where i = 1'
+
+onlyif flatql
+statement error
+prepare w from 'update dt set nosuch = ?'
+----
+no such column: nosuch
+
+# A column of INSERT that is not there
+onlyif flatql
+statement error
+prepare w from 'insert into dt (nosuch) values (?)'
+----
+table dt has no column named nosuch
+
+onlyif flatql
+statement error
+prepare w from 'insert into nosuch values (?)'
+----
+no such table: nosuch
+
+# PREPARE runs nothing
+onlyif flatql
+statement ok
+prepare n from 'delete from dt'
+
+onlyif flatql
+query
+select count(*) from dt
+----
+2
+
+# Extended names (5.4): values, of the session's (LOCAL) or GLOBAL; not those of identifiers
+onlyif flatql
+statement ok
+prepare 'p' from 'select ''extended'''
+
+onlyif flatql
+query
+execute 'p'
+----
+'extended'
+
+onlyif flatql
+statement ok
+prepare global 'p' from 'select ''global'''
+
+onlyif flatql
+query
+execute global 'p'
+----
+'global'
+
+onlyif flatql
+query
+execute local 'P'
+----
+'extended'
+
+onlyif flatql
+query
+execute ' p '
+----
+'extended'
+
+onlyif flatql
+query
+execute p using '2020-06-01'
+----
+'a'
+
+onlyif flatql
+statement error
+execute global 'q'
+----
+prepared statement "q" does not exist
+
+onlyif flatql
+statement error
+prepare '1x' from 'select 1'
+----
+invalid SQL statement identifier "1x"
+
+onlyif flatql
+statement error
+prepare '' from 'select 1'
+----
+invalid SQL statement identifier ""
+
+onlyif flatql
+statement ok
+prepare '"1 x"' from 'select 1'
+
+onlyif flatql
+query
+execute '"1 x"'
+----
+1
+
+# EXECUTE IMMEDIATE: no query, no parameters (20.13 SR)
+onlyif flatql
+statement ok
+execute immediate 'create table di (a integer)'
+
+onlyif flatql
+statement ok
+execute immediate 'insert into di values (' || '7)'
+
+onlyif flatql
+query
+select a from di
+----
+7
+
+onlyif flatql
+statement error
+execute immediate 'select a from di'
+----
+EXECUTE IMMEDIATE does not run a query: PREPARE it
+
+onlyif flatql
+statement error
+execute immediate 'insert into di values (?)'
+----
+EXECUTE IMMEDIATE takes no parameters: PREPARE the statement
+
+onlyif flatql
+statement error
+execute immediate 'insert into nosuch values (1)'
+----
+no such table: nosuch
+
+onlyif flatql
+statement ok
+execute immediate 'drop table di'
+
+onlyif flatql
+statement error
+select a from di
+----
+no such table: di
+
+# Statements of any other kind
+onlyif flatql
+statement ok
+prepare c from 'create table di (a integer)'
+
+onlyif flatql
+statement ok
+execute c
+
+onlyif flatql
+statement error
+execute c
+----
+table di already exists
+
+onlyif flatql
+statement ok
+insert into di values (1)
+
+onlyif flatql
+statement ok
+prepare s from 'select * from di'
+
+onlyif flatql
+query
+execute s
+----
+1
+
+onlyif flatql
+statement ok
+drop table di
+
+onlyif flatql
+statement error
+execute s
+----
+no such table: di
+
+onlyif flatql
+statement ok
+create table di (b text, c text)
+
+onlyif flatql
+statement ok
+insert into di values ('x', 'y')
+
+onlyif flatql
+query
+execute s
+----
+'x','y'
+
+# They stay after a ROLLBACK, as PostgreSQL's
+onlyif flatql
+statement ok
+prepare b from 'begin'
+
+onlyif flatql
+statement ok
+execute b
+
+onlyif flatql
+statement ok
+prepare r from 'select ''kept'''
+
+onlyif flatql
+statement ok
+execute immediate 'insert into di values (''gone'', 1)'
+
+onlyif flatql
+statement ok
+execute immediate 'rollback'
+
+onlyif flatql
+query
+execute r
+----
+'kept'
+
+onlyif flatql
+query
+select count(*) from di
+----
+1
+
+# The types of parameters: one of the other side, of the column, else a text
+onlyif flatql
+statement ok
+prepare t from 'select 1 + ?, ? || 1, typeof(?), typeof(coalesce(?, 1))'
+
+onlyif flatql
+query
+execute t using '2', 3, 5, '5'
+----
+3,'31','integer','integer'
+
+onlyif flatql
+statement ok
+prepare t from 'select date ''2020-01-01'' + ?, interval ''1'' day * ?, ? - date ''2020-01-01'''
+
+onlyif flatql
+query
+execute t using interval '1' month, '3', '2020-01-05'
+----
+2020-02-01 00:00:00,3 days,4
+
+onlyif flatql
+statement ok
+prepare t from 'select i from dt where (i, v) = (?, ?)'
+
+onlyif flatql
+query
+execute t using '1', 'a'
+----
+1
+
+onlyif flatql
+statement ok
+prepare t from 'select i from dt where i between ? and ? order by i'
+
+onlyif flatql
+query
+execute t using '1', '10'
+----
+1
+2
+
+onlyif flatql
+statement ok
+prepare t from 'select i from dt union all select ? order by 1'
+
+onlyif flatql
+query
+execute t using '9'
+----
+1
+2
+9
+
+onlyif flatql
+statement ok
+prepare t from 'select array[?, 1.5]'
+
+onlyif flatql
+query
+execute t using '2'
+----
+[2,1.5]
+
+onlyif flatql
+statement ok
+prepare t from 'select case when ? then ? else 1 end'
+
+onlyif flatql
+query
+execute t using 'true', '4'
+----
+4
+
+onlyif flatql
+statement ok
+prepare t from 'select i from dt where c = ? order by i limit ? offset ?'
+
+onlyif flatql
+query
+execute t using '1.5', '5', '0'
+----
+1
+
+# A value longer than the column is refused where it is stored, not cut before
+onlyif flatql
+statement ok
+prepare t from 'update dt set v = ?'
+
+onlyif flatql
+statement error
+execute t using 'long'
+----
+value too long for type character varying(3)
+
+# $1 is one parameter, wherever it stands
+onlyif flatql
+statement ok
+prepare t from 'select $2 || $1 || $1'
+
+onlyif flatql
+query
+execute t using 'a', 'b'
+----
+'baa'
+
+onlyif flatql
+statement error
+prepare t from 'insert into dt (i, v) values ($1, $1)'
+----
+inconsistent types deduced for parameter $1: integer and character varying
+
+# The parameter's type chooses the routine (B033)
+onlyif flatql
+statement ok
+create function df (x integer) returns text language sql return 'integer'
+
+onlyif flatql
+statement ok
+create function df (x text) returns text language sql return 'text'
+
+onlyif flatql
+statement ok
+prepare f from 'select df(cast(? as integer)), df(cast(? as text))'
+
+onlyif flatql
+query
+execute f using '1', 1
+----
+'integer','text'
+
+onlyif flatql
+statement error
+prepare f from 'select df(?)'
+----
+function df(unknown) is not unique: CAST its arguments
+
+onlyif flatql
+statement ok
+create function dg (x smallint) returns integer language sql return x + 1
+
+onlyif flatql
+statement ok
+prepare f from 'select dg(?)'
+
+onlyif flatql
+query
+execute f using '5'
+----
+6
+
+onlyif flatql
+statement ok
+create procedure dp (in a integer, out b integer) language sql begin atomic select a * 2; end
+
+onlyif flatql
+statement ok
+prepare f from 'call dp(?, null)'
+
+onlyif flatql
+query
+execute f using '21'
+----
+42
+
+onlyif flatql
+statement error
+prepare f from 'call nosuch(?)'
+----
+procedure nosuch does not exist
+
+# A distinct type's
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2) final
+
+onlyif flatql
+statement ok
+create table dm (x usd)
+
+onlyif flatql
+statement ok
+prepare m from 'insert into dm values (?)'
+
+onlyif flatql
+statement ok
+execute m using 5
+
+onlyif flatql
+statement ok
+prepare m from 'select x from dm where x = ?'
+
+onlyif flatql
+query
+execute m using '5'
+----
+5.00
+
+# A session's collation is that of the text's literals
+onlyif flatql
+statement ok
+set collation 'nocase'
+
+onlyif flatql
+statement ok
+prepare m from 'select ''a'' = ''A'', ? = ''B'''
+
+onlyif flatql
+query
+execute m using 'b'
+----
+1,1
+
+onlyif flatql
+statement ok
+set no collation
+
+onlyif flatql
+query
+execute m using 'b'
+----
+0,0
+
+# DEALLOCATE
+onlyif flatql
+statement ok
+deallocate prepare m
+
+onlyif flatql
+statement error
+execute m using 5
+----
+prepared statement "m" does not exist
+
+onlyif flatql
+statement error
+deallocate prepare m
+----
+prepared statement "m" does not exist
+
+onlyif flatql
+statement ok
+deallocate prepare 'p'
+
+onlyif flatql
+statement error
+execute 'p'
+----
+prepared statement "p" does not exist
+
+onlyif flatql
+query
+execute global 'p'
+----
+'global'
+
+# PostgreSQL's forms
+onlyif flatql
+statement ok
+prepare pg as select i, v from dt where i = $1
+
+onlyif flatql
+query
+execute pg (1)
+----
+1,'a'
+
+onlyif flatql
+query
+execute pg ('2')
+----
+2,'m'
+
+onlyif flatql
+statement error
+execute pg
+----
+using clause required for dynamic parameters
+
+onlyif flatql
+statement error
+execute pg (1, 2)
+----
+wrong number of parameters for prepared statement "pg"
+
+onlyif flatql
+statement error
+prepare pg as select 1
+----
+prepared statement "pg" already exists
+
+onlyif flatql
+statement ok
+prepare pt (integer, text) as select $2 || $1 as x
+
+onlyif flatql
+query
+execute pt ('1', 'z')
+----
+'z1'
+
+onlyif flatql
+statement error
+execute pt ('q', 'z')
+----
+invalid input syntax for type integer: "q"
+
+onlyif flatql
+statement ok
+prepare pi (integer) as insert into dt (i) values ($1) returning i
+
+onlyif flatql
+query
+execute pi (30)
+----
+30
+
+onlyif flatql
+statement error
+prepare pc as create table x (a integer)
+----
+near "create": syntax error
+
+onlyif flatql
+statement error
+prepare pc (nosuch) as select $1
+----
+type "nosuch" does not exist
+
+onlyif flatql
+query
+execute pg using 1
+----
+1,'a'
+
+onlyif flatql
+statement ok
+deallocate pg
+
+onlyif flatql
+statement error
+execute pg (1)
+----
+prepared statement "pg" does not exist
+
+onlyif flatql
+statement ok
+deallocate pt
+
+onlyif flatql
+statement ok
+deallocate all
+
+onlyif flatql
+statement error
+execute pi (31)
+----
+prepared statement "pi" does not exist
+
+onlyif flatql
+statement error
+execute p
+----
+prepared statement "p" does not exist
+
+# None in a trigger's or a routine's body of these
+onlyif flatql
+statement error
+create trigger dtr after insert on dt begin execute p; end
+----
+near "execute": syntax error
+
+onlyif flatql
+statement error
+create function dh () returns integer language sql begin atomic execute p; end
+----
+EXECUTE is not allowed in a function's body
+
+# The words are names elsewhere
+onlyif flatql
+statement ok
+create table prepare (execute integer, deallocate integer, immediate integer)
+
+onlyif flatql
+statement ok
+insert into prepare values (1, 2, 3)
+
+onlyif flatql
+query
+select execute, deallocate, immediate from prepare
+----
+1,2,3

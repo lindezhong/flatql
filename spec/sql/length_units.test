@@ -20,7 +20,7 @@ insert into big (a) values (zeroblob(1024))
 
 onlyif flatql
 statement error
-insert into big (a) values (randomblob(1025))
+insert into big (a) values (cast(printf('%1025d', 1) as blob))
 ----
 value too long for type blob(1024)
 

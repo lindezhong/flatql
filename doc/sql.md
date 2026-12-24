@@ -160,6 +160,13 @@ DECLARE name [SENSITIVE | ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR
   [WITH HOLD | WITHOUT HOLD] [WITH RETURN | WITHOUT RETURN]
   FOR query [FOR READ ONLY | FOR UPDATE [OF column, ...]]
 OPEN name
+PREPARE name FROM text                          -- dynamic SQL; name: an identifier, or
+EXECUTE name [USING value, ...]                 -- [GLOBAL | LOCAL] and a value
+EXECUTE IMMEDIATE text
+DEALLOCATE PREPARE name
+PREPARE name [(type, ...)] AS statement         -- PostgreSQL's forms
+EXECUTE name (value, ...)
+DEALLOCATE [PREPARE] name | ALL
 FETCH | MOVE [NEXT | PRIOR | FIRST | LAST | ABSOLUTE n | RELATIVE n | n | ALL
   | FORWARD [n | ALL] | BACKWARD [n | ALL]] [FROM | IN] name
   [INTO param, ...]                                            -- in a procedure's body
@@ -3114,6 +3121,52 @@ COMMIT;
 - With more than n open there is a warning event (`0100E`), and the first n are returned. As
   `DECLARE` opens a cursor, one `WITH RETURN` that is not to be returned is closed.
 
+### Dynamic SQL
+
+A statement that is made when it is needed, or run many times with other values, is a text
+(the standard's B030 to B033):
+
+```sql
+CREATE TABLE prices (item text, price decimal(6, 2));
+PREPARE enter FROM 'INSERT INTO prices VALUES (?, ?)';
+EXECUTE enter USING 'tea', 4;
+EXECUTE enter USING 'milk', '1.20';
+PREPARE above FROM 'SELECT item, price FROM prices WHERE price > ?';
+EXECUTE above USING 2;                       -- tea, 4.00
+DEALLOCATE PREPARE above;
+EXECUTE IMMEDIATE 'DROP TABLE prices';
+```
+
+- **PREPARE** reads and plans the text, and runs nothing of it: a table or a column that is
+  not there is an error then. A name in use gets the new statement; when `PREPARE` fails, it
+  keeps the one it had. The text is any expression without columns, `'SELECT ' || '1'` too.
+  It has one statement and no `--` comment (`/* */` is allowed), and that statement is none
+  of these, nor of cursors, nor `GET DIAGNOSTICS`.
+- **EXECUTE** runs the statement as if it stood there: a query gives its rows, a write its
+  `RETURNING`'s and its count, a `CALL` its procedure's. After a change of the tables it is
+  planned again.
+- **EXECUTE IMMEDIATE** runs a text once: no query, and no `?`.
+- **Parameters** are `?`, as many as the values of `USING` (SQLSTATE `07001`; `07004` without
+  `USING`). Each has the type its place asks for: that of the other side of an operator, of
+  the column it is stored in, of the routine's parameter (which so chooses between
+  [overloaded](#overloading) ones), an interval next to a date. `EXECUTE` converts the value
+  to it by a `CAST`, without the type's length, so `'1.20'` above is a number, and `'x'` there
+  an error. Where nothing tells the type, as in `SELECT ?`, it is a text, as PostgreSQL's (the
+  standard refuses it). `$1`, `$2` are the first and the second value, wherever they stand and
+  however often; one that would need two types is an error (`42P08`).
+- **Names** are identifiers, or values (`PREPARE 'p' FROM ...`, `EXECUTE GLOBAL ?`): the
+  standard's extended names, which are apart from the identifiers, and those of `GLOBAL` from
+  those of `LOCAL`, the default. The value is itself an identifier's text (`30000` if not).
+- The statements are the session's: another handle does not see them, and a `ROLLBACK` keeps
+  them.
+- PostgreSQL's forms name the same statements. `PREPARE p (integer) AS SELECT $1 + 1` takes a
+  query or a write only, and a name in use is an error (`42P05`); `EXECUTE p (5)`;
+  `DEALLOCATE p`, `DEALLOCATE ALL`.
+
+They do not stand in a routine's or a trigger's body yet. The Lua API has
+[prepared statements](lua-api.md#prepared-statements) of its own; its parameters may give the
+names, texts and values of these.
+
 ### Flagging
 
 With `PRAGMA flagging = on` (for the session), or `flatql.open(path, { flagging = true })`,
@@ -3143,6 +3196,8 @@ it would without. What is flagged:
   `PRAGMA`, `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `EXPLAIN`, `MOVE`,
   `FETCH n | ALL | FORWARD | BACKWARD`, `CLOSE ALL`, `SET TIME ZONE` with `DEFAULT`, a number
   or a text.
+- **Dynamic SQL**: PostgreSQL's forms, and a name, a text or a value of `USING` that is no
+  parameter. What is in the text is flagged when it runs.
 
 Not flagged: type names (SQLite's `TEXT`, a column without a type), and what fails anyway. A
 keyword used as a name is not its keyword.

@@ -5262,6 +5262,10 @@ function dispatch(session, s, param, cache, autocommit)
     return require("flatql.routine").run(session, s, param, function(st)
       return dispatch(session, st, null, nil, autocommit)
     end)
+  elseif k == "prepare" or k == "deallocate" then
+    return require("flatql.dynamic").run(session, s, param, function(st, par)
+      return dispatch(session, st, par, nil, autocommit)
+    end)
   elseif k == "savepoint" or k == "release" or k == "rollback_to" then -- (in a CALL)
     return body_savepoint(session, s)
   elseif k == "create_schema" then
@@ -5479,6 +5483,18 @@ end
 ---@param cache table?
 ---@return table
 function M.run(session, s, param, cache)
+  if s.kind == "execute" or s.kind == "execute_immediate" then
+    if session.flagging then
+      require("flatql.flagging").statement(session, s)
+    end
+    local ok, res = pcall(require("flatql.dynamic").execute, session, s, param, function(...)
+      return M.run(session, ...)
+    end)
+    if not ok then
+      error(located(res, s), 0)
+    end
+    return res
+  end
   local before = T.east
   T.east = session.east or 0
   if session.collation or s.session_coll then

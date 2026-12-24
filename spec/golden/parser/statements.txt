@@ -389,6 +389,27 @@
   (declare-cursor c hold with-return (select (column (col x)) (from t)))
   (allocate d s.q)
   (allocate e specific q1))
+-- PREPARE p FROM 'SELECT ?'
+(prepare p 'SELECT ?')
+-- PREPARE GLOBAL 'p' FROM 'SELECT ' || '1'
+(prepare global 'p' (|| 'SELECT ' '1'))
+-- PREPARE p (integer, text) AS SELECT a FROM t WHERE a = $2
+(prepare p (integer, text) as
+  (select (column (col a)) (from t) (where (= (col a) (param $2 2)))))
+-- EXECUTE p USING 1, 'x'
+(execute p
+  (using 1 'x'))
+-- EXECUTE LOCAL ?
+(execute local (param ? 1))
+-- EXECUTE p (1, 2)
+(execute p
+  (args 1 2))
+-- EXECUTE IMMEDIATE 'DROP TABLE t'
+(execute-immediate 'DROP TABLE t')
+-- DEALLOCATE PREPARE 'p'
+(deallocate 'p')
+-- DEALLOCATE ALL
+(deallocate all)
 -- CREATE PROCEDURE s () NEW SAVEPOINT LEVEL SQL SECURITY DEFINER BEGIN ATOMIC SAVEPOINT a; CREATE TABLE z (a int); ROLLBACK TO a; RELEASE a; END
 (create-procedure s ()
   (savepoint a)

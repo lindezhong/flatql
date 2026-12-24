@@ -14,6 +14,7 @@ local catalog = require("flatql.catalog")
 local collation = require("flatql.collation")
 local distinct = require("flatql.distinct")
 local overload = require("flatql.overload")
+local paramtype = require("flatql.paramtype")
 local constraint = require("flatql.constraint")
 local parser = require("flatql.parser")
 local planner = require("flatql.planner")
@@ -202,11 +203,12 @@ local function parse_text(x)
 end
 
 -- A trigger's statement planned as it would run (an UPDATE's or a DELETE's expressions as
--- a SELECT over its table and FROM), noting its table's and columns' names (renaming). Gives a
--- SELECT's plan, or a cursor's query's.
+-- a SELECT over its table and FROM), noting its table's and columns' names (renaming), and the
+-- types of a prepared text's parameters (paramtype.lua). Gives a SELECT's plan, or a cursor's
+-- query's, a RETURNING's.
 local plan_step
 function plan_step(session, st)
-  local typed = distinct.any(session)
+  local typed = distinct.any(session) or session.typing ~= nil
   if st.kind == "select" or st.kind == "insert" and st.select then
     st = require("flatql.delta").described(session, st, function(change)
       plan_step(session, change)
@@ -215,7 +217,7 @@ function plan_step(session, st)
   if st.kind == "select" then
     return planner.select(session, st, null_param)
   elseif st.ctes then -- (the standard's form: a WITH before a write)
-    planner.with_ctes(
+    return planner.with_ctes(
       session,
       st.ctes,
       nil,
@@ -223,7 +225,6 @@ function plan_step(session, st)
       session,
       setmetatable({ ctes = false }, { __index = st })
     )
-    return
   elseif st.kind == "call" then
     local cx = planner.context(session, nil, null_param)
     for _, e in pairs(st.args) do
@@ -244,10 +245,13 @@ function plan_step(session, st)
     tdef = planner.view_def(session, tschema, tdef) -- an INSTEAD OF trigger's target
   end
   local rn = session.renaming
-  local function names(list, toks)
+  local function names(list, toks, set)
     for k, n in ipairs(list) do
       local cid = tdef.by_name[lower(n)]
       if not cid then
+        if set then
+          E.raise("ERROR", "no such column: %s", n)
+        end
         E.raise("ERROR", "table %s has no column named %s", tdef.name, n)
       end
       if rn and toks[k] then
@@ -260,7 +264,7 @@ function plan_step(session, st)
     for k, a in ipairs(set or {}) do
       list[k], toks[k] = a.column, a.tok
     end
-    names(list, toks)
+    names(list, toks, true)
   end
   if st.kind == "declare_cursor" then
     names(st.for_update_of, st.for_update_toks)
@@ -278,12 +282,15 @@ function plan_step(session, st)
   -- RETURNING's list, over the table's columns.
   local function returning()
     if st.returning then
-      planner.returning(session, st.returning, tdef, tschema, nil, null_param)
+      return planner.returning(session, st.returning, tdef, tschema, nil, null_param)
     end
   end
   local function stored(column, node, t)
     local cid = type(column) == "string" and tdef.by_name[lower(column)] or places[column]
     local col = tdef.columns[cid]
+    if session.typing and col then
+      paramtype.stored(session, node, col.type, planner.home_of(session, tdef))
+    end
     if typed and col then
       pcall(distinct.assign, session, distinct.column(session, col), t, node)
     end
@@ -297,7 +304,8 @@ function plan_step(session, st)
     if st.select then
       local plan = planner.select(session, st.select, null_param)
       for i, m in ipairs(typed and plan.last or {}) do
-        stored((st.columns or {})[i] or i, st.select, overload.of_column(session, m))
+        local node = session.typing and m.ast or st.select
+        stored((st.columns or {})[i] or i, node, overload.of_column(session, m))
       end
     else
       local cx = planner.context(session, nil, null_param)
@@ -343,8 +351,7 @@ function plan_step(session, st)
         planner.compile(c.where, cx)
       end
     end
-    returning()
-    return
+    return returning()
   end
   if st.kind == "merge" then
     -- Each clause's condition and values, read from the target joined with the source, or from
@@ -360,11 +367,12 @@ function plan_step(session, st)
       { kind = "select", columns = { one }, from = { target, joined } },
       null_param
     )
+    local result
     if st.returning then
       local outer = planner.context(session, nil, null_param)
       outer.merge_state = {} -- merge_action()
       local q = { kind = "select", columns = st.returning, from = { target, joined } }
-      planner.select(session, q, null_param, outer)
+      result = planner.select(session, q, null_param, outer)
     end
     for _, c in ipairs(st.clauses) do
       local cols = { { expr = c.cond or { kind = "literal", value = 1 } } }
@@ -392,7 +400,7 @@ function plan_step(session, st)
       set_names(c.set)
       names(c.columns or {}, c.column_toks or {})
     end
-    return
+    return result
   end
   local cols = {}
   for i, a in ipairs(st.set or {}) do
@@ -422,7 +430,7 @@ function plan_step(session, st)
     end
   end
   set_names(st.set)
-  returning()
+  return returning()
 end
 
 -- A trigger planned as it would fire (trigger.lua): its table, UPDATE OF's columns, WHEN
@@ -485,6 +493,8 @@ function M.check_trigger(session, def, s)
     error(err, 0)
   end
 end
+
+M.plan_step = plan_step
 
 -- What a routine's statement gives to its result or its parameters, as it is stored: the casts
 -- that convert it are noted by the statement (usercast.lua). cursors: the plans of the body's.
