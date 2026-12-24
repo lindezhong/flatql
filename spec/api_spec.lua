@@ -172,6 +172,42 @@ describe("the Lua API", function()
     assert.are.equal("MISUSE", assert(perr).code)
   end)
 
+  it("numbers each ? once, where the parser reads its tokens again", function()
+    assert(
+      db:exec("CREATE TABLE p (i integer, v text, w text); INSERT INTO p VALUES (1, 'a', 'b')")
+    )
+    local function row(sql, params)
+      local out, r = {}, db:rows(sql, params)()
+      for k = 1, #getmetatable(r).names do
+        out[k] = tostring(r[k])
+      end
+      return table.concat(out, "|")
+    end
+    for _, c in ipairs({
+      { "UPDATE p SET (i, v) = (?, ?)", { 2, "x" }, "2|x|b" },
+      { "UPDATE p SET w = ?, (i, v) = (?, ?) WHERE i = ?", { "c", 3, "y", 2 }, "3|y|c" },
+      { "UPDATE p SET (i) = (?), v = ?", { 4, "z" }, "4|z|c" },
+      { "UPDATE p SET (i, v) = (?, DEFAULT), w = ?", { 5, "d" }, "5|NULL|d" },
+      {
+        [[MERGE INTO p USING (VALUES (?)) s (k) ON i = k
+          WHEN MATCHED THEN UPDATE SET (i, v) = (?, ?)]],
+        { 5, 6, "m" },
+        "6|m|d",
+      },
+      { "UPDATE p SET (i, v) = (:i, :v), w = :i", { i = 7, v = "n" }, "7|n|7" },
+    }) do
+      assert(db:exec(c[1], c[2]))
+      assert.are.equal(c[3], row("SELECT * FROM p"))
+    end
+    -- What starts as a query in parentheses and is an expression, or a join.
+    assert.are.equal("11|2", row("SELECT ((SELECT ?) + 1), ?", { 10, 2 }))
+    assert.are.equal("1", row("SELECT 2 IN ((SELECT ?) + 1, ?)", { 10, 2 }))
+    assert.are.equal(
+      "1|2|3",
+      row("SELECT *, ? FROM ((SELECT ? AS a) x CROSS JOIN (SELECT ? AS b) y)", { 3, 1, 2 })
+    )
+  end)
+
   it("gives RETURNING rows from rows(), exec() and prepared statements", function()
     local rows =
       all(db, "INSERT INTO t (name) VALUES ('a'), ('b') RETURNING id, upper(name), name AS n")

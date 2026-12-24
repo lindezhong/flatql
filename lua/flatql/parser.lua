@@ -723,6 +723,18 @@ function M.parse(sql, file)
     return k > 0 and query_start(k)
   end
 
+  -- Where the parser is: the token and the parameters' numbering; what restores it, for tokens
+  -- that are read again.
+  local function bookmark()
+    local at, n, names = i, nvar, {}
+    for k, v in pairs(varnames) do
+      names[k] = v
+    end
+    return function()
+      i, nvar, varnames = at, n, names
+    end
+  end
+
   -- At "(": a query in parentheses, read as one when it is and ")" follows, else nil and
   -- nothing read (an expression or a FROM term in parentheses that starts with a query).
   -- A place tried in vain is not tried again, so that nesting stays linear.
@@ -731,7 +743,7 @@ function M.parse(sql, file)
     if not paren_query(0) or not_query[i] then
       return nil
     end
-    local from = i
+    local from, back = i, bookmark()
     local ok, q = pcall(function()
       expect_op("(")
       local q = parse_select()
@@ -741,7 +753,7 @@ function M.parse(sql, file)
     if ok then
       return q
     end
-    i = from
+    back()
     not_query[from] = true
     return nil
   end
@@ -2716,7 +2728,7 @@ function M.parse(sql, file)
         if is_op("(") and not (is_kw("SELECT", 1) or is_kw("VALUES", 1) or is_kw("WITH", 1)) then
           -- (a, b) = (x, DEFAULT): a row of values, DEFAULT among them; without one, read
           -- again as an expression
-          local from = i
+          local back = bookmark()
           i = i + 1
           local list = values_list(")")
           expect_op(")")
@@ -2728,7 +2740,7 @@ function M.parse(sql, file)
             e = #list == 1 and list[1]
               or { kind = "vector", list = list, line = t.line, col = t.col }
           else
-            i = from
+            back()
           end
         end
         -- (a) = x: a row of one value may be the value alone (9075-2 7.1)
