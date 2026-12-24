@@ -51,6 +51,7 @@ local RULES = {
   ERROR = {
     -- 22: data exceptions.
     { "^division by zero$", "22012" },
+    { "^invalid period value", "22020" },
     { "^invalid condition number$", "35000" }, -- GET DIAGNOSTICS'
     { "^null value not allowed for object key$", "22004" },
     { "parameter cannot be null$", "22004" },

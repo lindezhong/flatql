@@ -355,6 +355,13 @@ NOTE["array"] = function(e, cx)
   alike(e.list or {}, cx)
 end
 
+NOTE["period"] = function(e, cx)
+  alike(e.args, cx)
+  for _, a in ipairs(e.args) do
+    set(cx.session, a, TIMESTAMPTZ)
+  end
+end
+
 NOTE["element"] = function(e, cx)
   set(cx.session, e.index, INTEGER)
 end

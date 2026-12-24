@@ -661,7 +661,7 @@ local M = {
   { "T491", "LATERAL derived table", "yes" },
   { "T495", "Combined data change and retrieval", "yes" },
   { "T501", "Enhanced EXISTS predicate", "yes" },
-  { "T502", "Period predicates", "no", "no periods" },
+  { "T502", "Period predicates", "partial", "no periods of tables: PERIOD (a, b) only" },
   { "T511", "Transaction counts", "yes" },
   { "T521", "Named arguments in CALL statement", "yes" },
   { "T522", "Default values for IN parameters of SQL-invoked procedures", "yes" },

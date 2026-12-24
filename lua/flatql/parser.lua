@@ -1629,6 +1629,12 @@ function M.parse(sql, file, dynamic)
           escape = flag,
           negated = negated,
         }
+      elseif t.type == "id" and not t.quoted and require("flatql.period").WORDS[v:upper()] then
+        local e = require("flatql.period").infix(multiset_parsers().helpers, left, min)
+        if not e then
+          break
+        end
+        left = e
       elseif
         t.type == "id" and not t.quoted and M.MULTISET_WORDS[v:upper()]
         or t.type == "keyword"
@@ -7593,6 +7599,8 @@ function dump_expr(e)
     return "(array" .. (#e.list > 0 and " " or "") .. dump_list(e.list) .. ")"
   elseif k == "element" then
     return ("(element %s %s)"):format(dump_expr(e.expr), dump_expr(e.index))
+  elseif k == "period" then
+    return require("flatql.period").dump(e, dump_expr)
   elseif k == "field" then
     return ("(field %s %s)"):format(dump_expr(e.expr), e.name)
   elseif k == "assign_field" then

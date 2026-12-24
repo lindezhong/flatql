@@ -1,0 +1,226 @@
+# PERIOD (a, b): from a to b, b not in it (9075-2 8.20)
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-01-31', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-02-01', date '2024-03-01')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') equals period (date '2024-01-01', date '2024-02-01'), period (date '2024-01-01', date '2024-02-01') equals period (date '2024-01-01', date '2024-02-02')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') contains period (date '2024-01-01', date '2024-02-01'), period (date '2024-01-02', date '2024-02-01') contains period (date '2024-01-01', date '2024-01-03')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') contains date '2024-01-01', period (date '2024-01-01', date '2024-02-01') contains date '2024-02-01', period (date '2024-01-01', date '2024-02-01') contains cast(null as date)
+----
+1,0,NULL
+
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') precedes period (date '2024-02-01', date '2024-03-01'), period (date '2024-01-01', date '2024-02-02') precedes period (date '2024-02-01', date '2024-03-01')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-02-01', date '2024-03-01') succeeds period (date '2024-01-01', date '2024-02-01'), period (date '2024-01-31', date '2024-03-01') succeeds period (date '2024-01-01', date '2024-02-01')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-01-01', date '2024-02-01') immediately precedes period (date '2024-02-01', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') immediately precedes period (date '2024-02-02', date '2024-03-01')
+----
+1,0
+
+onlyif flatql
+query
+select period (date '2024-02-01', date '2024-03-01') immediately succeeds period (date '2024-01-01', date '2024-02-01'), period (date '2024-02-02', date '2024-03-01') immediately succeeds period (date '2024-01-01', date '2024-02-01')
+----
+1,0
+
+# a predicate, below arithmetic and above NOT, AND
+onlyif flatql
+query
+select not period (date '2024-01-01', date '2024-02-01') contains date '2024-01-15' + interval '20' day and true
+----
+1
+
+onlyif flatql
+query
+select period (timestamp '2024-01-01 00:00:00', timestamp '2024-02-01 00:00:00') equals period (date '2024-01-01', date '2024-02-01')
+----
+1
+
+# NULL, then a period that does not start before it ends
+onlyif flatql
+query
+select period (date '2024-02-01', date '2024-01-01') equals period (null, date '2024-02-01')
+----
+NULL
+
+onlyif flatql
+statement error
+select period (date '2024-02-01', date '2024-01-01') equals period (date '2024-01-01', date '2024-02-01')
+----
+invalid period value: a period starts before it ends
+
+onlyif flatql
+statement error
+select period (date '2024-02-01', date '2024-02-01') contains date '2024-02-01'
+----
+invalid period value: a period starts before it ends
+
+# types
+onlyif flatql
+statement error
+select period (date '2024-02-01', timestamp '2024-03-01 00:00:00') contains date '2024-02-01'
+----
+the start and the end of a PERIOD are of types date and timestamp
+
+onlyif flatql
+statement error
+select period (time '10:00', time '11:00') contains time '10:30'
+----
+CONTAINS takes periods of dates or timestamps, not type time
+
+onlyif flatql
+statement error
+select period ('2024-01-01', '2024-02-01') contains date '2024-01-02'
+----
+CONTAINS takes periods of dates or timestamps, not type character
+
+onlyif flatql
+statement error
+select period (1, 2) contains 1
+----
+CONTAINS takes periods of dates or timestamps, not type integer
+
+onlyif flatql
+statement error
+select period (date '2024-01-01', date '2024-02-01') overlaps date '2024-01-02'
+----
+OVERLAPS takes a period on each side
+
+# the words are not reserved
+onlyif flatql
+query
+select 1 contains, 2 as equals, 3 overlaps from (select 1) precedes
+----
+1,2,3
+
+onlyif flatql
+statement error
+select period (date '2024-01-01', date '2024-02-01')
+----
+no such function: period
+
+onlyif flatql
+statement ok
+create function period (a integer, b integer) returns integer return a + b
+
+onlyif flatql
+query
+select period (1, 2) contains, "period"(1, 2) from (select 1)
+----
+3,3
+
+# in tables, views, indexes and constraints; a column's new name
+onlyif flatql
+statement ok
+create table stays (id integer, s date, e date, check (period (s, e) overlaps period (date '2020-01-01', date '2030-01-01')))
+
+onlyif flatql
+statement ok
+insert into stays values (1, '2024-01-01', '2024-02-01'), (2, '2024-01-15', null)
+
+onlyif flatql
+statement error
+insert into stays values (3, '2019-01-01', '2020-01-01')
+----
+CHECK constraint failed: period (s, e) overlaps period (date '2020-01-01', date '2030-01-01')
+
+onlyif flatql
+query
+select id from stays where period (s, e) contains date '2024-01-20'
+----
+1
+
+onlyif flatql
+query
+select id, period (t.s, t.e) contains date '2024-01-01' as c from stays t
+----
+1,1
+2,NULL
+
+onlyif flatql
+statement ok
+create view new_year as select id, period (s, e) contains date '2024-01-01' as c from stays
+
+onlyif flatql
+statement ok
+create index some on stays (id) where period (s, e) contains date '2024-01-20'
+
+onlyif flatql
+statement ok
+alter table stays rename column s to start
+
+onlyif flatql
+query
+select * from new_year
+----
+1,1
+2,NULL
+
+# a parameter is a time
+onlyif flatql
+statement ok
+prepare q from 'select period (?, ?) contains ?'
+
+onlyif flatql
+statement ok
+allocate descriptor d
+
+onlyif flatql
+statement ok
+describe input q using descriptor d
+
+onlyif flatql
+query
+get descriptor d value 1 t = type, c = datetime_interval_code
+----
+9,5
+
+onlyif flatql
+statement ok
+prepare q from 'select period (?, date ''2024-01-01'') contains ?'
+
+onlyif flatql
+statement ok
+describe input q using descriptor d
+
+onlyif flatql
+query
+get descriptor d value 1 t = type, c = datetime_interval_code
+----
+9,1
+
+onlyif flatql
+query
+execute q using '2023-01-01', '2023-12-31'
+----
+1
+
+onlyif flatql
+statement error
+execute q using '2023-01-01', 'x'
+----
+invalid input syntax for type date: "x"

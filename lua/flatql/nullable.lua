@@ -177,6 +177,9 @@ local KINDS = {
   exists = function()
     return true
   end,
+  period = function(e, cx, plan)
+    return all(e.args, cx, plan)
+  end,
   inlist = function(e, cx, plan)
     return e.list ~= nil
       and not composite(e.expr, cx)

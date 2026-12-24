@@ -3597,6 +3597,8 @@ local function compile_node(e, cx)
     return element(e, cx)
   elseif k == "multiset" then
     return require("flatql.sqlmultiset").compile(e, cx, fold, element_cast)
+  elseif k == "period" then
+    return require("flatql.period").compile(e, cx, fold)
   elseif k == "assign_element" then
     return assign_element(e, cx)
   elseif k == "field" then

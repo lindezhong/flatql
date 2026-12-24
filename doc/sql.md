@@ -1484,6 +1484,8 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
 - `(s1, e1) OVERLAPS (s2, e2)`: whether two periods overlap, each a start and an end or a
   start and an interval, as PostgreSQL's (a period's ends in either order; a `NULL` end
   makes it `NULL` unless the other ends decide).
+- `PERIOD (s1, e1) OVERLAPS PERIOD (s2, e2)` and the other
+  [period predicates](#period-predicates), on dates and timestamps.
 - A row value `IS NULL` when every element is `NULL`, and `IS NOT NULL` when none is (the
   standard's; SQLite has neither): `(1, NULL)` is neither, so `NOT ((1, NULL) IS NULL)`
   is not `(1, NULL) IS NOT NULL`.
@@ -1526,6 +1528,33 @@ percentile_cont(0.5) WITHIN GROUP (ORDER BY pay)            -- percentile_cont(p
   value. They go in comparisons, `IN`, `BETWEEN` and `CASE x WHEN`, with the same number
   of elements on each side. A subquery of several columns is one ([Subqueries](#subqueries)), and
   so is any expression that gives a [row](#rows).
+
+#### Period predicates
+
+`PERIOD (a, b)` is the time from `a` up to `b`, `b` not in it: two dates, or two timestamps of one
+type. PostgreSQL and SQLite have no such predicates (the standard's T502).
+
+```sql
+SELECT PERIOD (DATE '2024-01-01', DATE '2024-02-01') CONTAINS DATE '2024-01-15';           -- 1
+SELECT PERIOD (DATE '2024-01-01', DATE '2024-02-01')
+  OVERLAPS PERIOD (DATE '2024-02-01', DATE '2024-03-01');                                  -- 0
+SELECT PERIOD (DATE '2024-01-01', DATE '2024-02-01')
+  IMMEDIATELY PRECEDES PERIOD (DATE '2024-02-01', DATE '2024-03-01');                      -- 1
+```
+
+| Predicate | True when |
+|---|---|
+| `p OVERLAPS q` | they have a time in common |
+| `p EQUALS q` | they start and end alike |
+| `p CONTAINS q`, `p CONTAINS t` | all of `q` is in `p`; the date or timestamp `t` is |
+| `p PRECEDES q`, `p SUCCEEDS q` | `p` ends when `q` starts, or before; starts when it ends, or after |
+| `p IMMEDIATELY PRECEDES q`, `p IMMEDIATELY SUCCEEDS q` | `p` ends just when `q` starts; starts just when it ends |
+
+- A `NULL` start, end or time makes the predicate `NULL`; else a period that does not start before
+  it ends is an error (`22020`).
+- A date beside a timestamp is its midnight, in the session's time zone.
+- None of the words is reserved: without a predicate after it, `PERIOD (a, b)` calls a function of
+  that name.
 
 ## Types
 

@@ -15,7 +15,7 @@ function M.new(p)
   local is_kw, is_word, is_op = p.is_kw, p.is_word, p.is_op
   local peek, advance, parse_expr, PREC = p.peek, p.advance, p.parse_expr, p.PREC
 
-  local P = {}
+  local P = { helpers = p } -- (period.lua's too)
 
   ---MULTISET[...], MULTISET(SELECT ...), TABLE(SELECT ...) or SET(m) at the cursor, else nil.
   function P.primary()

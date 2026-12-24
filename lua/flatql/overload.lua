@@ -365,6 +365,7 @@ local TRUTH = {
   like = true,
   exists = true,
   quantified = true,
+  period = true,
 }
 
 -- The type of a value.

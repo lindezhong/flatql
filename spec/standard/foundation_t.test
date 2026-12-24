@@ -3346,41 +3346,36 @@ select exists (select 1, 2 union select 3, 4)
 TRUE
 
 feature T502
-# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+# by hand: 9075-2, 8.20; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-01-15', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') overlaps period (date '2024-02-01', date '2024-03-01')
 ----
 TRUE,FALSE
 
-# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+# by hand: 9075-2, 8.20; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select period (date '2024-01-01', date '2024-02-01') equals period (date '2024-01-01', date '2024-02-01'), period (date '2024-01-01', date '2024-02-01') contains period (date '2024-01-05', date '2024-02-01'), period (date '2024-01-01', date '2024-02-01') contains date '2024-02-01'
 ----
 TRUE,TRUE,FALSE
 
-# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+# by hand: 9075-2, 8.20; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select period (date '2024-01-01', date '2024-02-01') precedes period (date '2024-02-01', date '2024-03-01'), period (date '2024-01-01', date '2024-02-01') succeeds period (date '2024-02-01', date '2024-03-01')
 ----
 TRUE,FALSE
 
-# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+# by hand: 9075-2, 8.20; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select period (date '2024-01-01', date '2024-02-01') immediately precedes period (date '2024-02-02', date '2024-03-01'), period (date '2024-02-01', date '2024-03-01') immediately succeeds period (date '2024-01-01', date '2024-02-01')
 ----
 FALSE,TRUE
 
-# by hand: 9075-2, 8.20; PostgreSQL has none; no periods
+# by hand: 9075-2, 8.20; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select period (date '2024-01-01', cast(null as date)) overlaps period (date '2024-01-15', date '2024-03-01')
 ----
@@ -3390,6 +3385,45 @@ NULL
 skipif postgresql
 statement error
 select period (date '2024-02-01', date '2024-01-01') overlaps period (date '2024-01-15', date '2024-03-01')
+----
+
+# by hand: 9075-2, 8.20 GR 4: both sides CAST to TIMESTAMP WITH TIME ZONE; PostgreSQL has none
+skipif postgresql
+query
+select period (date '2024-01-01', date '2024-02-01') equals period (timestamp '2024-01-01 00:00:00', timestamp '2024-02-01 00:00:00'), period (date '2024-01-01', date '2024-02-01') contains timestamp '2024-01-31 23:59:59'
+----
+TRUE,TRUE
+
+# by hand: 9075-2, 8.20 GR 2 a: a null value first, then an invalid period; PostgreSQL has none
+skipif postgresql
+query
+select period (date '2024-02-01', date '2024-01-01') overlaps period (cast(null as date), date '2024-03-01')
+----
+NULL
+
+# by hand: 9075-2, 8.20 SR 1 b; PostgreSQL has none
+skipif postgresql
+statement error
+select period (date '2024-01-01', timestamp '2024-02-01 00:00:00') contains date '2024-01-05'
+----
+
+# by hand: 9075-2, 8.20 SR 1 a; PostgreSQL has none
+skipif postgresql
+statement error
+select period (time '10:00:00', time '11:00:00') contains time '10:30:00'
+----
+
+# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none; no periods of tables
+skipif postgresql
+xfail flatql
+statement ok
+create table with_period (id integer, s date not null, e date not null, period for p (s, e))
+
+# by hand: 9075-2, 8.20, 11.3: a table's period; PostgreSQL has none; no periods of tables
+skipif postgresql
+xfail flatql
+query
+select id from with_period as t where t.p contains date '2024-01-05'
 ----
 
 feature T511
