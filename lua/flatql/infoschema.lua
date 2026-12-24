@@ -686,6 +686,14 @@ function ROWS.columns(cx, emit)
       ---@type string|false|nil
       local declared = c.type or rel.def.view and c.affinity ~= "ANY" and c.affinity
       local dom, dschema = domain_of(rel, declared)
+      if rel.def.view and c.meta and not (dom and dom.distinct) then
+        -- an expression's of a distinct type, which is no name in the view's database perhaps
+        local overload = require("flatql.overload")
+        local own = overload.distinct(overload.of_column(cx.session, c.meta))
+        if own then
+          dom, dschema = own, require("flatql.distinct").home(cx.session, own)
+        end
+      end
       if dom and dom.distinct then
         put_distinct(r, dschema, dom)
         declared = nil

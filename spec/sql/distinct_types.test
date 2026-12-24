@@ -1784,3 +1784,28 @@ statement error
 drop type "a b"
 ----
 cannot drop type a b because other objects depend on it
+
+# a view's column that an expression gives is of the expression's type (9075-2 11.32)
+onlyif flatql
+statement ok
+create type inch as integer
+
+onlyif flatql
+statement ok
+create table lengths (id integer, l inch array, n integer)
+
+onlyif flatql
+statement ok
+create view measured as select l[1] as e, max(l[1]) as m, cast(1 as inch) as c, coalesce(l[1], l[2]) as d, max(n) as n, n + 1 as p, l from lengths
+
+onlyif flatql
+query
+select column_name, data_type, udt_name from information_schema.columns where lower(table_name) = 'measured' order by ordinal_position
+----
+'e','USER-DEFINED','inch'
+'m','USER-DEFINED','inch'
+'c','USER-DEFINED','inch'
+'d','USER-DEFINED','inch'
+'n',NULL,NULL
+'p',NULL,NULL
+'l','ARRAY',NULL
