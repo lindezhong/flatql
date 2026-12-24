@@ -1,0 +1,1272 @@
+# SQL descriptor areas (the standard's B031, B032, B035, B036, T472; 9075-2 20.1 to 20.11).
+# PostgreSQL has them in its C preprocessor only, SQLite not: every record is flatql's, by the
+# standard's rules. NULL is a length or precision without a limit.
+onlyif flatql
+statement ok
+create table t (a integer primary key, b varchar(10) not null unique, c decimal(6, 2), d date, i interval day(3) to second(2), x blob(5), f float(20), g integer array[4], ts timestamp(3), t text, j json, h char(3), tz time(0) with time zone, w bigint, dd double precision, bo boolean)
+
+onlyif flatql
+statement ok
+create type usd as decimal(8, 2)
+
+onlyif flatql
+statement ok
+create table m (p usd, a integer references t (a), q integer, primary key (a, q))
+
+# The areas and their names: 33000 (20.2, 20.3)
+onlyif flatql
+statement ok
+allocate descriptor 'd' with max 12
+
+onlyif flatql
+statement error
+allocate descriptor 'd'
+----
+SQL descriptor area "d" already exists
+
+onlyif flatql
+statement ok
+allocate sql descriptor d with max 30
+
+onlyif flatql
+statement ok
+allocate descriptor global 'd' with max 1
+
+onlyif flatql
+statement error
+allocate descriptor 'x y'
+----
+invalid SQL descriptor name "x y"
+
+onlyif flatql
+statement error
+allocate descriptor 'x' with max 0
+----
+invalid descriptor index: WITH MAX is from 1 to 10000
+
+onlyif flatql
+statement error
+allocate descriptor 'x' with max 1.5
+----
+WITH MAX must be an integer, not numeric
+
+onlyif flatql
+statement error
+allocate descriptor 'x' with max 1000000
+----
+invalid descriptor index: WITH MAX is from 1 to 10000
+
+onlyif flatql
+statement error
+deallocate descriptor 'x'
+----
+SQL descriptor area "x" does not exist
+
+onlyif flatql
+statement ok
+deallocate sql descriptor global 'd'
+
+onlyif flatql
+statement error
+deallocate descriptor global 'd'
+----
+SQL descriptor area "d" does not exist
+
+# The columns of a query: the codes of Tables 25 to 27 (20.9 GR 7)
+onlyif flatql
+statement ok
+prepare p from 'select t.*, a + 1, a as z, ''abc'', count(*) over (), 1.50, cast(a as varchar(7)), cast(1 as usd) from t where a > ? and b = ?'
+
+onlyif flatql
+statement error
+describe output nosuch using descriptor d
+----
+prepared statement "nosuch" does not exist
+
+onlyif flatql
+statement error
+describe output p using descriptor nosuch
+----
+SQL descriptor area "nosuch" does not exist
+
+onlyif flatql
+statement ok
+describe output p using sql descriptor d
+
+onlyif flatql
+query
+get descriptor d n = count, top = top_level_count, k = key_type, f = dynamic_function, c = dynamic_function_code
+----
+23,23,1,'SELECT CURSOR',85
+
+onlyif flatql
+query
+get descriptor d value 1 n = name, un = unnamed, t = type, p = precision, s = scale, nl = nullable, km = key_member, l = level
+----
+'a',1,4,32,0,0,1,0
+
+onlyif flatql
+query
+get descriptor d value 2 n = name, t = type, l = length, o = octet_length, nl = nullable, km = key_member, cs = character_set_name, co = collation_name
+----
+'b',12,10,40,0,0,'UTF8',''
+
+onlyif flatql
+query
+get descriptor d value 3 n = name, t = type, p = precision, s = scale, nl = nullable
+----
+'c',3,6,2,1
+
+onlyif flatql
+query
+get descriptor d value 4 n = name, t = type, l = length, c = datetime_interval_code, p = precision
+----
+'d',9,10,1,0
+
+onlyif flatql
+query
+get descriptor d value 5 n = name, t = type, l = length, c = datetime_interval_code, p = precision, dp = datetime_interval_precision
+----
+'i',10,15,10,2,3
+
+onlyif flatql
+query
+get descriptor d value 6 n = name, t = type, l = length, o = octet_length
+----
+'x',30,5,5
+
+onlyif flatql
+query
+get descriptor d value 7 n = name, t = type, p = precision
+----
+'f',6,24
+
+onlyif flatql
+query
+get descriptor d value 8 n = name, t = type, c = cardinality
+----
+'g',50,4
+
+onlyif flatql
+query
+get descriptor d value 9 n = name, t = type, l = length, c = datetime_interval_code, p = precision
+----
+'ts',9,23,3,3
+
+onlyif flatql
+query
+get descriptor d value 10 n = name, t = type, l = length
+----
+'t',40,NULL
+
+onlyif flatql
+query
+get descriptor d value 11 n = name, t = type
+----
+'j',-1
+
+onlyif flatql
+query
+get descriptor d value 12 n = name, t = type, l = length
+----
+'h',1,3
+
+onlyif flatql
+query
+get descriptor d value 13 n = name, t = type, l = length, c = datetime_interval_code
+----
+'tz',9,14,4
+
+onlyif flatql
+query
+get descriptor d value 14 n = name, t = type
+----
+'w',25
+
+onlyif flatql
+query
+get descriptor d value 15 n = name, t = type, p = precision
+----
+'dd',8,53
+
+onlyif flatql
+query
+get descriptor d value 16 n = name, t = type
+----
+'bo',16
+
+onlyif flatql
+query
+get descriptor d value 17 n = name, un = unnamed, t = type
+----
+'a + 1',1,4
+
+onlyif flatql
+query
+get descriptor d value 18 n = name, un = unnamed, t = type, nl = nullable
+----
+'z',0,4,0
+
+onlyif flatql
+query
+get descriptor d value 19 un = unnamed, t = type, l = length
+----
+1,1,3
+
+onlyif flatql
+query
+get descriptor d value 20 un = unnamed, t = type
+----
+1,25
+
+onlyif flatql
+query
+get descriptor d value 21 t = type, p = precision, s = scale
+----
+2,3,2
+
+onlyif flatql
+query
+get descriptor d value 22 t = type, l = length
+----
+12,7
+
+onlyif flatql
+query
+get descriptor d value 23 t = type, ca = user_defined_type_catalog, s = user_defined_type_schema, n = user_defined_type_name, c = user_defined_type_code
+----
+17,'flatql','main','usd',1
+
+# After COUNT: no data; outside the area: 07009 (20.4 GR 2, 3)
+onlyif flatql
+query
+get descriptor d value 24 n = name
+----
+
+onlyif flatql
+statement error
+get descriptor d value 31 n = name
+----
+invalid descriptor index 31: the area has 30 items
+
+onlyif flatql
+statement error
+get descriptor d value 0 n = name
+----
+invalid descriptor index 0: the area has 30 items
+
+# An area too small is given COUNT only (GR 6 e, f)
+onlyif flatql
+statement ok
+describe output p using descriptor 'd'
+
+onlyif flatql
+query
+get descriptor 'd' n = count
+----
+23
+
+onlyif flatql
+query
+get descriptor 'd' value 1 n = name, l = level
+----
+NULL,0
+
+# With nesting, an array is followed by its element
+onlyif flatql
+statement ok
+prepare g from 'select g, a from t'
+
+onlyif flatql
+statement ok
+describe g using descriptor d with nesting
+
+onlyif flatql
+query
+get descriptor d n = count, top = top_level_count
+----
+3,2
+
+onlyif flatql
+query
+get descriptor d value 1 t = type, l = level
+----
+50,0
+
+onlyif flatql
+query
+get descriptor d value 2 t = type, l = level, un = unnamed
+----
+4,1,1
+
+onlyif flatql
+query
+get descriptor d value 3 n = name, t = type, l = level
+----
+'a',4,0
+
+onlyif flatql
+statement ok
+describe g using descriptor d without nesting
+
+onlyif flatql
+query
+get descriptor d n = count, top = top_level_count
+----
+2,2
+
+# The parameters of a statement
+onlyif flatql
+statement ok
+describe input p using descriptor d
+
+onlyif flatql
+query
+get descriptor d n = count, k = key_type
+----
+2,0
+
+onlyif flatql
+query
+get descriptor d value 1 t = type, un = unnamed, nl = nullable
+----
+4,1,1
+
+onlyif flatql
+query
+get descriptor d value 2 t = type, l = length
+----
+12,10
+
+onlyif flatql
+statement ok
+prepare p from 'insert into m values (?, ?, ?)'
+
+onlyif flatql
+statement ok
+describe input p using descriptor d
+
+onlyif flatql
+query
+get descriptor d value 1 t = type, n = user_defined_type_name
+----
+17,'usd'
+
+onlyif flatql
+query
+get descriptor d f = dynamic_function, c = dynamic_function_code
+----
+'INSERT',50
+
+onlyif flatql
+statement ok
+describe output p using descriptor d
+
+onlyif flatql
+query
+get descriptor d n = count
+----
+0
+
+# USING DESCRIPTOR: values by SET, whose items are set in the standard's order (20.5 GR 3)
+onlyif flatql
+statement ok
+allocate descriptor v with max 6
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 4, data = 5
+
+onlyif flatql
+statement ok
+set descriptor v value 2 data = 'xyz', length = 3, type = 12
+
+onlyif flatql
+statement ok
+set descriptor v value 3 type = 3, precision = 3, scale = 1, data = 2.5
+
+onlyif flatql
+statement ok
+set descriptor v value 4 type = 9, datetime_interval_code = 1, data = date '2026-01-02'
+
+onlyif flatql
+statement ok
+set descriptor v value 5 type = 10, datetime_interval_code = 10, data = interval '1 02:03:04' day to second
+
+onlyif flatql
+query
+get descriptor v value 3 t = type, v = data, i = indicator
+----
+
+onlyif flatql
+statement ok
+prepare p from 'insert into t (a, b, c, d, i) values (?, ?, ?, ?, ?)'
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+using clause does not match dynamic parameter specifications: the descriptor has 0 for 5
+
+onlyif flatql
+statement ok
+set descriptor v count = 5
+
+onlyif flatql
+statement ok
+execute p using descriptor v
+
+onlyif flatql
+query
+select a, b, c, d, i from t
+----
+5,'xyz',2.50,2026-01-02,1 day 02:03:04
+
+onlyif flatql
+statement ok
+set descriptor v value 1 data = 6
+
+onlyif flatql
+statement ok
+set descriptor v value 2 data = 'b'
+
+onlyif flatql
+statement ok
+set descriptor v value 3 indicator = -1
+
+onlyif flatql
+statement ok
+execute p using sql descriptor v
+
+onlyif flatql
+query
+select a, b, c from t order by a
+----
+5,'xyz',2.50
+6,'b',NULL
+
+onlyif flatql
+statement ok
+set descriptor v count = 7
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+invalid descriptor count 7: the area has 6 items
+
+onlyif flatql
+statement ok
+set descriptor v count = -1
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+invalid descriptor count -1: the area has 6 items
+
+# DATA is a value of the item's type, and goes when another item is set
+onlyif flatql
+statement error
+set descriptor v value 1 data = 6.5
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement error
+set descriptor v value 1 data = 'x'
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement error
+set descriptor v value 2 data = 'abcd'
+----
+error in assignment: DATA is no value of the type of item 2
+
+onlyif flatql
+statement error
+set descriptor v value 6 data = 1
+----
+error in assignment: DATA is no value of the type of item 6
+
+onlyif flatql
+statement error
+set descriptor v value 1 type = 3, data = 2.5
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement ok
+set descriptor v value 1 precision = 3
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+
+onlyif flatql
+statement ok
+set descriptor v count = 1
+
+onlyif flatql
+statement ok
+prepare p from 'select ?'
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+using clause does not match dynamic parameter specifications: item 1 of the descriptor has no DATA
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 99
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+using clause does not match dynamic parameter specifications: item 1 of the descriptor has no valid type
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 16, data = true
+
+onlyif flatql
+statement ok
+prepare p from 'update t set d = ?'
+
+onlyif flatql
+statement error
+execute p using descriptor v
+----
+restricted data type attribute violation: cannot cast type boolean to date
+
+# What SET does not take, or not twice (20.5 SR 1, 2)
+onlyif flatql
+statement error
+set descriptor v value 1 name = 'x'
+----
+near "name": syntax error
+
+onlyif flatql
+statement error
+set descriptor v key_type = 1
+----
+near "key_type": syntax error
+
+onlyif flatql
+statement error
+set descriptor v value 1 type = 4, type = 5
+----
+near "type": syntax error
+
+onlyif flatql
+statement error
+set descriptor v value 1 type = 'x'
+----
+TYPE must be an integer, not text
+
+onlyif flatql
+statement error
+set descriptor v value 1 type = 17, user_defined_type_name = 5
+----
+USER_DEFINED_TYPE_NAME must be a character string, not integer
+
+onlyif flatql
+statement error
+set descriptor v value 7 type = 4
+----
+invalid descriptor index 7: the area has 6 items
+
+onlyif flatql
+statement error
+set descriptor nosuch count = 1
+----
+SQL descriptor area "nosuch" does not exist
+
+onlyif flatql
+statement error
+get descriptor v value 1 n = count
+----
+near "count": syntax error
+
+onlyif flatql
+statement error
+get descriptor v n = name
+----
+near "name": syntax error
+
+# Date and time codes, levels
+onlyif flatql
+statement error
+set descriptor v value 4 type = 9, datetime_interval_code = 9
+----
+invalid DATETIME_INTERVAL_CODE 9
+
+onlyif flatql
+statement error
+set descriptor v value 4 type = 10, datetime_interval_code = 14
+----
+invalid DATETIME_INTERVAL_CODE 14
+
+onlyif flatql
+statement error
+set descriptor v value 4 type = 4, datetime_interval_code = 1
+----
+invalid DATETIME_INTERVAL_CODE 1
+
+onlyif flatql
+statement error
+set descriptor v value 1 level = 1
+----
+invalid LEVEL value 1 of item 1
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 50, cardinality = 4
+
+onlyif flatql
+statement error
+set descriptor v value 2 level = 2
+----
+invalid LEVEL value 2 of item 2
+
+onlyif flatql
+statement ok
+set descriptor v value 2 level = 1, type = 4
+
+onlyif flatql
+statement error
+set descriptor v value 2 data = 4
+----
+invalid DATA target: item 2 is of an array or a multiset
+
+onlyif flatql
+statement ok
+set descriptor v count = 2
+
+onlyif flatql
+statement error
+get descriptor v value 2 v = data
+----
+undefined DATA value: item 2 is of an array or a multiset
+
+onlyif flatql
+statement error
+set descriptor v value 3 level = 1
+----
+invalid LEVEL value 1 of item 3
+
+onlyif flatql
+statement error
+set descriptor v value 1 data = array[1, 2, 3, 4, 5]
+----
+error in assignment: DATA is no value of the type of item 1
+
+onlyif flatql
+statement ok
+set descriptor v value 1 data = array[1, 2]
+
+onlyif flatql
+statement ok
+prepare p from 'update t set g = ? where a = 5'
+
+onlyif flatql
+statement ok
+execute p using descriptor v
+
+onlyif flatql
+query
+select g from t where a = 5
+----
+[1,2]
+
+# INTO DESCRIPTOR: one row, cast to the items' types (20.11)
+onlyif flatql
+statement ok
+prepare p from 'select a, b, c, d from t where a = ?'
+
+onlyif flatql
+statement error
+execute p into descriptor v using 5
+----
+using clause does not match target specifications: the descriptor has 1 for 4
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+statement ok
+execute p into descriptor v using 5
+
+onlyif flatql
+query
+get descriptor v value 1 v = data, i = indicator
+----
+5,0
+
+onlyif flatql
+query
+get descriptor v value 2 v = data, l = returned_length, o = returned_octet_length
+----
+'xyz',3,3
+
+onlyif flatql
+query
+get descriptor v value 3 v = data
+----
+2.50
+
+onlyif flatql
+statement ok
+execute p into sql descriptor v using 6
+
+onlyif flatql
+statement error
+get descriptor v value 3 v = data
+----
+null value, no indicator parameter: item 3 of the descriptor
+
+onlyif flatql
+query
+get descriptor v value 3 v = data, i = indicator
+----
+NULL,-1
+
+onlyif flatql
+statement ok
+execute p into descriptor v using 7
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+6
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 12, length = 5
+
+onlyif flatql
+statement ok
+set descriptor v value 3 type = 2, precision = 5, scale = 0
+
+onlyif flatql
+statement ok
+execute p into descriptor v using 5
+
+onlyif flatql
+query
+get descriptor v value 1 v = data, l = returned_length
+----
+'5',1
+
+onlyif flatql
+query
+get descriptor v value 3 v = data
+----
+3
+
+onlyif flatql
+statement ok
+set descriptor v count = 3
+
+onlyif flatql
+statement error
+execute p into descriptor v using 5
+----
+using clause does not match target specifications: the descriptor has 3 for 4
+
+onlyif flatql
+statement ok
+prepare p from 'select a, b, c, d from t'
+
+onlyif flatql
+statement ok
+set descriptor v count = 4
+
+onlyif flatql
+statement error
+execute p into descriptor v
+----
+EXECUTE or FETCH ... INTO DESCRIPTOR takes one row, not 2
+
+onlyif flatql
+statement ok
+prepare p from 'insert into t (a, b) values (?, ?) returning b'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 16
+
+onlyif flatql
+statement error
+execute p into descriptor v using 8, 'k'
+----
+invalid input syntax for type boolean: "k"
+
+onlyif flatql
+query
+select count(*) from t
+----
+2
+
+onlyif flatql
+statement ok
+set descriptor v value 1 type = 12, length = 9
+
+onlyif flatql
+statement ok
+execute p into descriptor v using 8, 'k'
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'k'
+
+# Cursors
+onlyif flatql
+statement ok
+prepare p from 'select b from t where a >= ? order by a'
+
+onlyif flatql
+statement ok
+declare c scroll cursor with hold for p
+
+onlyif flatql
+statement ok
+describe input p using descriptor v
+
+onlyif flatql
+statement ok
+set descriptor v value 1 data = 6
+
+onlyif flatql
+statement ok
+open c using descriptor v
+
+onlyif flatql
+statement ok
+describe output p using descriptor v
+
+onlyif flatql
+query
+fetch next from c into descriptor v
+----
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'b'
+
+onlyif flatql
+query
+fetch last from c into sql descriptor v
+----
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'k'
+
+onlyif flatql
+query
+fetch next from c into descriptor v
+----
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'k'
+
+onlyif flatql
+query
+fetch all from c into descriptor v
+----
+
+onlyif flatql
+statement ok
+close c
+
+# A CALL: its OUT parameters take no value (20.6 GR 7, 20.9 GR 7 e)
+onlyif flatql
+statement ok
+create procedure pr (x integer, inout y varchar(5), out z decimal(4, 1)) begin atomic select y || 'k', x + 0.5; end
+
+onlyif flatql
+statement ok
+prepare p from 'call pr(?, ?, ?)'
+
+onlyif flatql
+statement ok
+describe input p using descriptor v
+
+onlyif flatql
+query
+get descriptor v n = count, f = dynamic_function, c = dynamic_function_code
+----
+2,'CALL',7
+
+onlyif flatql
+query
+get descriptor v value 1 t = type, m = parameter_mode, o = parameter_ordinal_position
+----
+4,1,1
+
+onlyif flatql
+query
+get descriptor v value 2 t = type, l = length, m = parameter_mode, o = parameter_ordinal_position, s = parameter_specific_schema, n = parameter_specific_name
+----
+12,5,2,2,'main','pr'
+
+onlyif flatql
+statement ok
+describe output p using descriptor v
+
+onlyif flatql
+query
+get descriptor v n = count
+----
+2
+
+onlyif flatql
+query
+get descriptor v value 2 t = type, p = precision, s = scale, m = parameter_mode, o = parameter_ordinal_position
+----
+3,4,1,4,3
+
+onlyif flatql
+statement ok
+execute p into descriptor v using 3, 'ab'
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'abk'
+
+onlyif flatql
+query
+get descriptor v value 2 v = data
+----
+3.5
+
+onlyif flatql
+query
+execute p using 3, 'ab'
+----
+'abk',3.5
+
+onlyif flatql
+statement error
+execute p using 3, 'ab', null
+----
+using clause does not match dynamic parameter specifications: 3 values for 2
+
+# DESCRIBE CURSOR of a received one (T472)
+onlyif flatql
+statement ok
+create procedure rs () dynamic result sets 2 begin atomic declare z cursor with return for select b as bb, a from t; declare y cursor with return for select count(*) from t; end
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+call rs()
+
+onlyif flatql
+statement ok
+allocate r cursor for procedure rs
+
+onlyif flatql
+statement ok
+describe cursor r structure using descriptor v
+
+onlyif flatql
+query
+get descriptor v n = count, k = key_type
+----
+2,1
+
+onlyif flatql
+query
+get descriptor v value 1 n = name, t = type, l = length, nl = nullable
+----
+'bb',12,10,0
+
+onlyif flatql
+query
+get descriptor v value 2 n = name, km = key_member
+----
+'a',1
+
+onlyif flatql
+query
+fetch next from r into descriptor v
+----
+
+onlyif flatql
+query
+get descriptor v value 1 v = data
+----
+'xyz'
+
+onlyif flatql
+statement ok
+close r
+
+onlyif flatql
+statement ok
+describe cursor r structure using descriptor v
+
+onlyif flatql
+query
+get descriptor v value 1 t = type
+----
+25
+
+onlyif flatql
+statement ok
+close r
+
+onlyif flatql
+statement error
+describe cursor r structure using descriptor v
+----
+cursor "r" is not open
+
+onlyif flatql
+statement error
+describe cursor nosuch structure using descriptor v
+----
+cursor "nosuch" does not exist
+
+onlyif flatql
+statement ok
+declare s cursor for select 1
+
+onlyif flatql
+statement error
+describe cursor s structure using descriptor v
+----
+cursor "s" is not a received cursor: ALLOCATE one FOR PROCEDURE
+
+onlyif flatql
+statement ok
+rollback
+
+# KEY_TYPE: 1 with a primary key, 2 with another key, else 0 (4.19, 4.20)
+onlyif flatql
+statement ok
+prepare p from 'select b from t'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+2
+
+onlyif flatql
+query
+get descriptor v value 1 km = key_member
+----
+1
+
+onlyif flatql
+statement ok
+prepare p from 'select c from t'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+0
+
+onlyif flatql
+statement ok
+prepare p from 'select m.p, m.q, t.a from m join t on t.a = m.a'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+0
+
+onlyif flatql
+query
+get descriptor v value 2 km = key_member
+----
+0
+
+onlyif flatql
+query
+get descriptor v value 3 km = key_member
+----
+0
+
+onlyif flatql
+statement ok
+prepare p from 'select x.a from t x join t y on x.c = y.c'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+0
+
+onlyif flatql
+statement ok
+prepare p from 'select a, count(*) from m group by a'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+1
+
+onlyif flatql
+statement ok
+prepare p from 'select a, max(b) from t group by a'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+1
+
+onlyif flatql
+statement ok
+prepare p from 'select a from (select a, c from t where c > 1) as s'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+1
+
+onlyif flatql
+statement ok
+prepare p from 'select a from t union select 1'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+0
+
+onlyif flatql
+statement ok
+prepare p from 'select c, a from t intersect select 1, 2'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v k = key_type
+----
+1
+
+# Other statements: their codes of Table 32
+onlyif flatql
+statement ok
+prepare p from 'create table zz (a integer)'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v n = count, f = dynamic_function, c = dynamic_function_code
+----
+0,'CREATE TABLE',77
+
+onlyif flatql
+statement ok
+prepare p from 'values (1, true)'
+
+onlyif flatql
+statement ok
+describe p using descriptor v
+
+onlyif flatql
+query
+get descriptor v value 2 n = name, un = unnamed, t = type, nl = nullable
+----
+'column2',1,16,0
+
+# Not prepared, and a parameter or a name of their words
+onlyif flatql
+statement error
+prepare p from 'describe p using descriptor v'
+----
+DESCRIBE cannot be prepared
+
+onlyif flatql
+statement ok
+prepare descriptor from 'select 7'
+
+onlyif flatql
+query
+execute descriptor
+----
+7
+
+onlyif flatql
+statement ok
+deallocate prepare descriptor
+
+onlyif flatql
+statement ok
+create table descriptor (sql integer)
+
+onlyif flatql
+statement ok
+update descriptor set sql = 1

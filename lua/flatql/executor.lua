@@ -5097,6 +5097,15 @@ local function on_commit_actions(session)
   end
 end
 
+-- The statements about SQL descriptor areas (descriptor.lua).
+local DESCRIPTORS = {
+  allocate_descriptor = true,
+  deallocate_descriptor = true,
+  get_descriptor = true,
+  set_descriptor = true,
+  describe = true,
+}
+
 function dispatch(session, s, param, cache, autocommit)
   local k = s.kind
   if k == "select" or k == "insert" and s.select then
@@ -5144,8 +5153,13 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "fetch" then
     if s.into then
       E.raise("ERROR", "FETCH ... INTO can only be used in a procedure's body")
+    elseif s.into_descriptor then
+      local into = require("flatql.descriptor").into(session, s.into_descriptor, param)
+      return into(cursor.fetch(session, s, param))
     end
     return cursor.fetch(session, s, param)
+  elseif DESCRIPTORS[k] then
+    return require("flatql.descriptor").run(session, s, param)
   elseif k == "close_cursor" then
     return cursor.close(session, s, param)
   elseif k == "truncate" then
@@ -5305,7 +5319,7 @@ function dispatch(session, s, param, cache, autocommit)
 end
 
 -- A statement run (M.run) in the session's time zone.
-local function run_statement(session, s, param, cache)
+local function run_statement(session, s, param, cache, into)
   T.refresh_locale()
   session.now = nil -- a statement's own time (date.lua)
   if session.flagging then
@@ -5363,6 +5377,9 @@ local function run_statement(session, s, param, cache)
   end
   assertion.reset(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
+  if ok and into then -- (EXECUTE ... INTO: part of the statement)
+    ok, res = pcall(into, res)
+  end
   if ok or (E.is(res) and res.resolve == "fail") then
     -- Violations of immediate foreign keys left by the statement (vdbe.c OP_FkCheck),
     -- what FAIL keeps too (vdbeaux.c sqlite3VdbeHalt); outside a transaction, of deferred
@@ -5484,8 +5501,9 @@ end
 ---@param s table a parsed statement
 ---@param param fun(e: table): flatql.Value the value of a parameter
 ---@param cache table?
+---@param into (fun(res: table): table)? what takes the rows it gives
 ---@return table
-function M.run(session, s, param, cache)
+function M.run(session, s, param, cache, into)
   if s.kind == "execute" or s.kind == "execute_immediate" then
     if session.flagging then
       require("flatql.flagging").statement(session, s)
@@ -5503,7 +5521,7 @@ function M.run(session, s, param, cache)
   if session.collation or s.session_coll then
     collation.mark(session, s)
   end
-  local ok, res = pcall(run_statement, session, s, param, cache)
+  local ok, res = pcall(run_statement, session, s, param, cache, into)
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end

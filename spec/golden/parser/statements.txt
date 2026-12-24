@@ -422,6 +422,47 @@
 (fetch backward 1 global (param ? 1))
 -- CLOSE 'c'
 (close 'c')
+-- ALLOCATE SQL DESCRIPTOR GLOBAL 'd' WITH MAX 5
+(allocate-descriptor global 'd'
+  (max 5))
+-- DEALLOCATE DESCRIPTOR d
+(deallocate-descriptor d)
+-- DEALLOCATE descriptor
+(deallocate descriptor)
+-- GET DESCRIPTOR d n = COUNT, p.k = KEY_TYPE
+(get-descriptor d
+  (n COUNT)
+  (p.k KEY_TYPE))
+-- GET SQL DESCRIPTOR 'd' VALUE 1 n = NAME
+(get-descriptor 'd'
+  (value 1)
+  (n NAME))
+-- SET DESCRIPTOR d COUNT = 2
+(set-descriptor d
+  (COUNT 2))
+-- SET DESCRIPTOR d VALUE ? TYPE = 4, DATA = ?
+(set-descriptor d
+  (value (param ? 1))
+  (TYPE 4)
+  (DATA (param ? 2)))
+-- DESCRIBE p USING DESCRIPTOR d
+(describe p
+  (descriptor d))
+-- DESCRIBE INPUT 'p' USING SQL DESCRIPTOR 'd' WITH NESTING
+(describe input 'p'
+  (descriptor 'd' nesting))
+-- DESCRIBE CURSOR c STRUCTURE USING DESCRIPTOR d WITHOUT NESTING
+(describe cursor c
+  (descriptor d))
+-- EXECUTE p INTO DESCRIPTOR d USING DESCRIPTOR e
+(execute p
+  (into-descriptor d)
+  (using-descriptor e))
+-- OPEN c USING SQL DESCRIPTOR d
+(open c
+  (using-descriptor d))
+-- FETCH c INTO DESCRIPTOR d
+(fetch forward 1 c)
 -- DELETE FROM t WHERE CURRENT OF GLOBAL 'c'
 (delete t
   (where (current-of global 'c')))

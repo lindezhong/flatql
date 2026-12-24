@@ -23,6 +23,11 @@ local function of_name(session, name, home)
   return { type = name, key = overload.designator(session, name, nil, nil, home), home = home }
 end
 
+local INTERVALS = {
+  ["INTERVAL DAY"] = "interval day to second",
+  ["INTERVAL YEAR"] = "interval year to month",
+}
+
 -- A type by its designator alone.
 local function of_key(key)
   if not key then
@@ -33,14 +38,17 @@ local function of_key(key)
     return { type = of_key(of).type .. " " .. kind, key = key }
   end
   -- A literal's length is not its other side's.
-  return (key == "CHAR" or key == "TEXT") and TEXT or { type = overload.name(key), key = key }
+  return (key == "CHAR" or key == "TEXT") and TEXT
+    or { type = INTERVALS[key] or overload.name(key), key = key }
 end
 
 ---The name of a type for a value to be converted to, without a length.
 ---@param key string its designator
 ---@return string
 function M.named(key)
-  return (key == "CHAR" or key == "VARCHAR") and "text" or of_key(key).type
+  return (key == "CHAR" or key == "VARCHAR") and "text"
+    or INTERVALS[key] and "interval" -- (of any field)
+    or of_key(key).type
 end
 
 local function param(e)

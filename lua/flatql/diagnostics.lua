@@ -65,6 +65,54 @@ local COMMANDS = {
 local WRITES = { insert = true, update = true, delete = true, merge = true }
 local POSITIONED = { update = { "UPDATE CURSOR", 81 }, delete = { "DELETE CURSOR", 18 } }
 
+-- The rest of Table 32's, for a prepared statement (DESCRIBE's DYNAMIC_FUNCTION, 20.9 GR 6 c).
+local OTHERS = {
+  alter_domain = { "ALTER DOMAIN", 3 },
+  alter_sequence = { "ALTER SEQUENCE", 134 },
+  alter_table = { "ALTER TABLE", 4 },
+  create_assertion = { "CREATE ASSERTION", 6 },
+  create_collation = { "CREATE COLLATION", 10 },
+  commit = { "COMMIT WORK", 11 },
+  create_domain = { "CREATE DOMAIN", 23 },
+  drop_assertion = { "DROP ASSERTION", 24 },
+  drop_collation = { "DROP COLLATION", 26 },
+  drop_type = { "DROP TYPE", 35 },
+  drop_domain = { "DROP DOMAIN", 27 },
+  drop_routine = { "DROP ROUTINE", 30 },
+  drop_schema = { "DROP SCHEMA", 31 },
+  drop_sequence = { "DROP SEQUENCE", 135 },
+  drop_table = { "DROP TABLE", 32 },
+  drop_trigger = { "DROP TRIGGER", 34 },
+  drop_cast = { "DROP CAST", 78 },
+  drop_view = { "DROP VIEW", 36 },
+  rollback = { "ROLLBACK WORK", 62 },
+  create_schema = { "CREATE SCHEMA", 64 },
+  create_routine = { "CREATE ROUTINE", 14 },
+  create_sequence = { "CREATE SEQUENCE", 133 },
+  set_constraints = { "SET CONSTRAINT", 68 },
+  begin = { "START TRANSACTION", 111 },
+  create_table = { "CREATE TABLE", 77 },
+  create_trigger = { "CREATE TRIGGER", 80 },
+  truncate = { "TRUNCATE TABLE", 139 },
+  create_cast = { "CREATE CAST", 52 },
+  create_type = { "CREATE TYPE", 83 },
+  create_view = { "CREATE VIEW", 84 },
+}
+
+---What Table 32 calls a prepared statement, and its code: none ("", 0) for one it has not.
+---@param st table
+---@return table { identifier, code }
+function M.prepared(st)
+  local k = st.kind
+  if st.where and st.where.kind == "current_of" then
+    local update = k == "update"
+    return { "PREPARABLE DYNAMIC " .. k:upper() .. " CURSOR", update and 55 or 54 }
+  elseif k == "select" then
+    return { "SELECT CURSOR", 85 } -- (a <dynamic select statement>)
+  end
+  return COMMANDS[k] or OTHERS[k] or { "", 0 }
+end
+
 ---A CALL begins: its area, empty.
 ---@param session table
 ---@param routine table { name, specific, schema }

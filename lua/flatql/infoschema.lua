@@ -297,7 +297,9 @@ local DECLARED = { DECIMAL = "decimal", DEC = "decimal", FLOAT = "float" }
 -- Put what a declared type is in a row's data type columns (COLUMNS, DOMAINS, ROUTINES,
 -- PARAMETERS have the same). A type the standard has not is given as declared; none
 -- (or ANY: any value) is NULL.
-local function put_type(r, declared)
+---@param r table
+---@param declared any
+function M.put_type(r, declared)
   if type(declared) ~= "string" or declared == "" then
     return
   end
@@ -357,6 +359,8 @@ local function put_type(r, declared)
     r.datetime_precision = t.time > 0 and n and math.min(n, 6) or t.time
   end
 end
+
+local put_type = M.put_type
 
 -- The relations -------------------------------------------------------------------------
 

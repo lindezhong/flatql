@@ -228,4 +228,12 @@ function M.never(plan, i)
   return true
 end
 
+---Whether an expression of a planned SELECT is known never to be NULL.
+---@param e table
+---@param plan table
+---@return boolean
+function M.known(e, plan)
+  return known(e, plan.cx, plan)
+end
+
 return M

@@ -3125,7 +3125,7 @@ COMMIT;
 ### Dynamic SQL
 
 A statement that is made when it is needed, or run many times with other values, is a text
-(the standard's B030 to B034):
+(the standard's B030 to B036):
 
 ```sql
 CREATE TABLE prices (item text, price decimal(6, 2));
@@ -3155,7 +3155,9 @@ EXECUTE IMMEDIATE 'DROP TABLE prices';
   an error. Where nothing tells the type, as in `SELECT ?`, it is a text, as PostgreSQL's (the
   standard refuses it). `$1`, `$2` are the first and the second value, wherever they stand and
   however often; one that would need two types is an error (`42P08`).
-- **Dynamic cursors**, those of a prepared query: [below](#dynamic-cursors).
+- **Dynamic cursors**, those of a prepared query, and **descriptor areas**, which tell its columns
+  and parameters: [below](#dynamic-cursors).
+- An `OUT` argument of a `CALL` that is a `?` takes no value of `USING`.
 - **Names** are identifiers, or values (`PREPARE 'p' FROM ...`, `EXECUTE GLOBAL ?`): the
   standard's extended names, which are apart from the identifiers, and those of `GLOBAL` from
   those of `LOCAL`, the default. The value is itself an identifier's text (`30000` if not).
@@ -3206,6 +3208,54 @@ COMMIT;
 - While a cursor of it is open, a statement is neither deallocated nor prepared again
   (`24000`). With the statement go the cursors allocated for it, and the statements prepared for
   the cursors.
+
+#### Descriptor areas
+
+An SQL descriptor area is told what the columns of a statement are, or its parameters, and holds
+their values (the standard's B031, B032, B035, B036):
+
+```sql
+CREATE TABLE prices (item varchar(20) PRIMARY KEY, price decimal(6, 2));
+INSERT INTO prices VALUES ('tea', 4);
+PREPARE p FROM 'SELECT item, price FROM prices WHERE price > ?';
+ALLOCATE DESCRIPTOR i WITH MAX 5;
+ALLOCATE DESCRIPTOR o WITH MAX 5;
+DESCRIBE INPUT p USING DESCRIPTOR i;
+SET DESCRIPTOR i VALUE 1 DATA = 3.5;
+DESCRIBE OUTPUT p USING DESCRIPTOR o;
+GET DESCRIPTOR o n = COUNT, k = KEY_TYPE;                  -- n | k: 2 | 1
+GET DESCRIPTOR o VALUE 1 n = NAME, t = TYPE, l = LENGTH;   -- n | t | l: item | 12 | 20
+EXECUTE p INTO DESCRIPTOR o USING DESCRIPTOR i;
+GET DESCRIPTOR o VALUE 2 v = DATA;                         -- v: 4.00
+DEALLOCATE DESCRIPTOR o;
+```
+
+- **ALLOCATE [SQL] DESCRIPTOR** makes an area of `WITH MAX` items (100, and 10000 at most), whose
+  name is an identifier or a value, as a statement's. It is the session's until `DEALLOCATE`.
+- **DESCRIBE** `[OUTPUT] p` tells the columns of a query (or of a write's `RETURNING`), or the `OUT`
+  and `INOUT` parameters of a `CALL`; `DESCRIBE INPUT p` the statement's `?`; `DESCRIBE CURSOR c
+  STRUCTURE` (T472) the result set of a cursor of `ALLOCATE ... FOR PROCEDURE`. With more columns
+  than items only `COUNT` is given, and a warning event.
+- **GET DESCRIPTOR** gives a row with a column for each target, `COUNT`, `TOP_LEVEL_COUNT`,
+  `KEY_TYPE`, `DYNAMIC_FUNCTION` and `DYNAMIC_FUNCTION_CODE` of the area, or with `VALUE n` the
+  item's; no row for an item after `COUNT`. What the item has not is NULL, so the `LENGTH` or
+  `PRECISION` of a type without a limit.
+- **SET DESCRIPTOR** puts `COUNT`, or an item's `TYPE`, `LENGTH`, `PRECISION`, `SCALE`,
+  `DATETIME_INTERVAL_CODE`, `INDICATOR` (below 0: NULL), `DATA`, ... in the standard's order,
+  whatever theirs: `TYPE` puts its defaults into the others (`LENGTH` 1, `SCALE` 0), and `DATA` is
+  last. It goes when another is set later. A value that is none of the type is an error
+  (`22005`).
+- `USING DESCRIPTOR` of `EXECUTE` and `OPEN` takes the values of the first `COUNT` items, and `INTO
+  DESCRIPTOR` of `EXECUTE` and `FETCH` puts one row (`21000` for more) into them, cast to the types
+  they have: so `DESCRIBE` comes first, and a `SET` of `TYPE` converts. Without a row they stay.
+- `TYPE` has the standard's codes, `4` for `integer`, `12` for `varchar`, `40` for `text`, ...;
+  below 0 those the standard has none for: `-1` JSON, `-2` `DECFLOAT`, `-3` any value, `-4` an
+  extension's type. `PRECISION` of `integer` is in bits, as in `INFORMATION_SCHEMA`.
+- `WITH NESTING` lets the item of an array or a multiset be followed by one of its element, with
+  `LEVEL` 1. Without it such an item takes and gives no value.
+- `KEY_TYPE` is 1 when the columns have the table's primary key, 2 for another key, else 0, and
+  `KEY_MEMBER` 1 for the columns of it. (To the letter, all columns together are a key of any query;
+  here they are none.)
 
 ### Flagging
 

@@ -80,7 +80,7 @@ SQLite lacks) over text files.
 | your own collations: `CREATE COLLATION label FROM nocase PAD SPACE`, `DROP COLLATION`; `SET COLLATION`, `COLLATION FOR (x)` | 0.13.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
 | your own casts of them: `CREATE CAST (usd AS integer) WITH FUNCTION f (usd)`, `DROP CAST` | 0.13.0 |
-| dynamic SQL: `PREPARE p FROM '...'`, `EXECUTE p USING 1`, `EXECUTE IMMEDIATE`; `DECLARE c CURSOR FOR p`, `OPEN c USING 1`; PostgreSQL's `PREPARE p AS` | 0.13.0 |
+| dynamic SQL: `PREPARE p FROM '...'`, `EXECUTE p USING 1`, `EXECUTE IMMEDIATE`; `DECLARE c CURSOR FOR p`, `OPEN c USING 1`; `DESCRIBE`, descriptor areas; PostgreSQL's `PREPARE p AS` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |

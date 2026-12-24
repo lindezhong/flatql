@@ -1034,6 +1034,7 @@ end
 ---@param s table
 ---@return table[]? params
 ---@return integer[]? at
+---@return table? r the routine (M.find's)
 function M.typing_call(session, s)
   local planner = require("flatql.planner")
   local null = function()
@@ -1048,7 +1049,8 @@ function M.typing_call(session, s)
     E.raise("ERROR", "procedure %s does not exist", s.name)
   end
   ---@cast r table
-  return M.typing(session, s, r)
+  local params, at = M.typing(session, s, r)
+  return params, at, r
 end
 
 -- The row a CALL gives: the OUT and INOUT parameters' values, the first row of the body's

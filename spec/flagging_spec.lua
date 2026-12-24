@@ -224,6 +224,11 @@ describe("flagging", function()
       db:exec("PREPARE q ATTRIBUTES ? FROM ?", { "SCROLL", text })
       assert.same({}, flags(db, "DECLARE c CURSOR WITH HOLD FOR q"))
       assert.same({ "USING an expression" }, flags(db, "OPEN c USING 1"))
+      assert.same({}, flags(db, "ALLOCATE DESCRIPTOR d WITH MAX 3"))
+      assert.same(
+        { "DATA an expression" },
+        flags(db, "SET DESCRIPTOR d VALUE 1 TYPE = 4, DATA = 5")
+      )
       db:close()
     end
   )

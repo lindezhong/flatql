@@ -74,6 +74,24 @@ local function key_of(x, param, run)
   return key_with(x, x.value and values({ x.value }, param, run)[1])
 end
 
+---A value by a CAST to a type.
+---@param session table
+---@param v flatql.Value
+---@param name string
+---@return flatql.Value
+function M.cast(session, v, name)
+  local e = { kind = "cast", expr = { kind = "literal", value = v }, type = name }
+  local ok, res = pcall(function()
+    return planner.compile(e, planner.context(session, nil, null_param)).f(nil)
+  end)
+  if ok then
+    return res
+  elseif E.is(res) and res.message:find("^cannot cast type ") then
+    E.raise("ERROR", "restricted data type attribute violation: %s", res.message)
+  end
+  error(res, 0)
+end
+
 -- What messages call the statement of a key.
 local function shown(key)
   return key:match("^%a*=(.*)$")
@@ -155,6 +173,11 @@ local NOT_PREPARABLE = {
   fetch = "FETCH",
   close_cursor = "CLOSE",
   get_diagnostics = "GET DIAGNOSTICS",
+  allocate_descriptor = "ALLOCATE DESCRIPTOR",
+  deallocate_descriptor = "DEALLOCATE DESCRIPTOR",
+  get_descriptor = "GET DESCRIPTOR",
+  set_descriptor = "SET DESCRIPTOR",
+  describe = "DESCRIBE",
 }
 
 -- The one statement of a text (20.6 GR 6).
@@ -227,7 +250,37 @@ local function plan(session, st)
   return require("flatql.alter").plan_step(session, st)
 end
 
--- What PREPARE keeps: { stmt, n = its parameters, types, box = the values of a run, cache }.
+-- The parameters of a statement that take a value (20.6 GR 7): all of them, but one that is an
+-- OUT argument of a CALL. Each { index, and of a CALL mode, position, schema, specific: its
+-- routine's parameter }.
+local function inputs(st, n, params, at, r)
+  local out, of = {}, {}
+  for k, a in ipairs(params and st.args or {}) do
+    local place = at and at[k] or k
+    local p = params[place]
+    require("flatql.callers").each_node(a, function(node)
+      if node.kind == "param" and not of[node.index] then
+        of[node.index] = {
+          mode = p.mode or "in",
+          position = place,
+          schema = r.schema,
+          specific = require("flatql.routine").specific(r.row),
+        }
+      end
+    end)
+  end
+  for k = 1, n do
+    local x = of[k] or {}
+    x.index = k
+    if x.mode ~= "out" then
+      out[#out + 1] = x
+    end
+  end
+  return out
+end
+
+-- What PREPARE keeps: { stmt, n = its parameters, types, inputs, box = the values of a run,
+-- cache }.
 -- given: the types PostgreSQL's PREPARE writes; attributes: a cursor's of it.
 local function prepare(session, st, given, attrs)
   local typing = {}
@@ -244,10 +297,10 @@ local function prepare(session, st, given, attrs)
   if session.collation then
     require("flatql.collation").mark(session, st)
   end
-  local ok, err = pcall(plan, session, st)
+  local ok, res, params, at, r = pcall(plan, session, st)
   session.typing = outer
   if not ok then
-    error(err, 0)
+    error(res, 0)
   end
   local n = math.max(st.nparams or 0, #(given or {}))
   local known = st.kind == "select" or WRITES[st.kind] or st.kind == "call"
@@ -265,6 +318,7 @@ local function prepare(session, st, given, attrs)
     stmt = st,
     n = n,
     types = types,
+    inputs = inputs(st, n, params, at, r),
     box = box,
     cache = {},
     attributes = attrs or {},
@@ -280,32 +334,84 @@ end
 -- any length, which the place it goes to checks.
 local function converted(session, v, t)
   local key = v ~= NULL and overload.plain(session, t.key)
-  if not key then
-    return v
-  end
-  local name = paramtype.named(key)
-  local e = { kind = "cast", expr = { kind = "literal", value = v }, type = name }
-  return planner.compile(e, planner.context(session, nil, null_param)).f(nil)
+  return key and M.cast(session, v, paramtype.named(key)) or v
 end
 
 local function count(p, n)
-  if p.n > 0 and n == 0 then
+  local want = #p.inputs
+  if want > 0 and n == 0 then
     E.raise("ERROR", "using clause required for dynamic parameters")
-  elseif n ~= p.n then
+  elseif n ~= want then
     E.raise(
       "ERROR",
       "using clause does not match dynamic parameter specifications: %d values for %d",
       n,
-      p.n
+      want
     )
   end
 end
 
+-- The values as the parameters of a statement have them, by their numbers.
 local function convert(session, p, vals)
+  local out = {}
   for k, v in ipairs(vals) do
-    vals[k] = converted(session, v, p.types[k])
+    local index = p.inputs[k].index
+    out[index] = converted(session, v, p.types[index])
+  end
+  return out
+end
+
+---The values of USING, a list or an SQL descriptor area's.
+---@param session table
+---@param p table M.query's
+---@param s table the statement
+---@param param fun(e: table): flatql.Value
+---@return flatql.Value[]
+function M.given(session, p, s, param)
+  if s.using_descriptor then
+    return require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
+  end
+  local vals = {}
+  for k, e in ipairs(s.using or {}) do
+    vals[k] = M.eval(session, e, param)
   end
   return vals
+end
+
+---What DESCRIBE tells of a prepared statement, as the tables are now: { stmt, plan (of the rows
+---it gives), inputs (with the type of each one, paramtype.lua's), outputs (the parameters a CALL
+---gives) }.
+---@param session table
+---@param key string
+---@return table
+function M.described(session, key)
+  local p = find(session, key)
+  local outer = session.typing
+  session.typing = {}
+  local ok, res, params, at, r = pcall(plan, session, p.stmt)
+  session.typing = outer
+  if not ok then
+    error(res, 0)
+  end
+  local out = { stmt = p.stmt, plan = res, inputs = {}, outputs = {} }
+  for k, x in ipairs(inputs(p.stmt, p.n, params, at, r)) do
+    x.type = p.types[x.index]
+    out.inputs[k] = x
+  end
+  for k, x in ipairs(params or {}) do
+    if x.mode and r then
+      out.outputs[#out.outputs + 1] = {
+        name = x.name or ("column" .. #out.outputs + 1),
+        type = x.type,
+        home = x.home,
+        mode = x.mode,
+        position = k,
+        schema = r.schema,
+        specific = require("flatql.routine").specific(r.row),
+      }
+    end
+  end
+  return out
 end
 
 ---The parameters of a prepared query for one OPEN of its cursor.
@@ -315,7 +421,7 @@ end
 ---@return fun(e: table): flatql.Value param
 function M.bound(session, p, vals)
   count(p, #vals)
-  convert(session, p, vals)
+  vals = convert(session, p, vals)
   return function(e)
     return vals[e.index] or NULL
   end
@@ -339,15 +445,21 @@ function M.execute(session, s, param, run)
   end
   local key = key_of(s.name, param, run)
   local p, list = find(session, key), s.args or s.using or {}
-  if not s.args then
+  if s.using_descriptor then
+    list = nil
+  elseif not s.args then
     count(p, #list)
   elseif #list ~= p.n then
     E.raise("ERROR", 'wrong number of parameters for prepared statement "%s"', shown(key))
   end
-  local vals = convert(session, p, values(list, param, run))
+  local given = list and values(list, param, run)
+    or require("flatql.descriptor").values(session, s.using_descriptor, #p.inputs, param)
+  local vals = convert(session, p, given)
+  local into = s.into_descriptor
+    and require("flatql.descriptor").into(session, s.into_descriptor, param)
   local saved = p.box.vals
   p.box.vals = vals
-  local ok, res = pcall(run, p.stmt, p.param, p.cache)
+  local ok, res = pcall(run, p.stmt, p.param, p.cache, into)
   p.box.vals = saved
   if not ok then
     error(res, 0)

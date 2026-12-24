@@ -92,20 +92,40 @@ function M.new(p)
     return s
   end
 
-  -- USING value, ... of EXECUTE and OPEN, or nil.
-  local function using()
-    if not p.accept_kw("USING") then
+  -- [SQL] DESCRIPTOR and a name at token k: how many tokens the words are, or nil.
+  local function descriptor_at(k)
+    local n = is_word("SQL", k) and is_word("DESCRIPTOR", k + 1) and 2
+      or is_word("DESCRIPTOR", k) and 1
+    if not n or at_end(k + n) then
       return nil
     end
-    local list = {}
-    repeat
-      list[#list + 1] = given("USING an expression")
-    until not p.accept_op(",")
-    return list
+    local t = peek(k + n)
+    return (p.is_name(k + n) or t.type == "string" or t.type == "variable") and n or nil
   end
 
-  -- EXECUTE IMMEDIATE text; EXECUTE name [USING value, ...]; PostgreSQL's EXECUTE name (value,
-  -- ...).
+  -- The name after [SQL] DESCRIPTOR.
+  local function descriptor_name()
+    p.accept_word("SQL")
+    p.expect_word("DESCRIPTOR")
+    return dynamic_name()
+  end
+
+  -- USING value, ... | USING [SQL] DESCRIPTOR name of EXECUTE and OPEN, into s.
+  local function using(s)
+    if not p.accept_kw("USING") then
+      return
+    elseif descriptor_at(0) then
+      s.using_descriptor = descriptor_name()
+      return
+    end
+    s.using = {}
+    repeat
+      s.using[#s.using + 1] = given("USING an expression")
+    until not p.accept_op(",")
+  end
+
+  -- EXECUTE IMMEDIATE text; EXECUTE name [INTO [SQL] DESCRIPTOR name] [USING ...]; PostgreSQL's
+  -- EXECUTE name (value, ...).
   local function execute()
     advance(1)
     if is_word("IMMEDIATE") and not (at_end(1) or is_op("(", 1) or is_kw("USING", 1)) then
@@ -118,14 +138,95 @@ function M.new(p)
       s.args = is_op(")") and {} or p.expr_list(")")
       p.expect_op(")")
     else
-      s.using = using()
+      if p.accept_kw("INTO") then
+        s.into_descriptor = descriptor_name()
+      end
+      using(s)
     end
     return s
   end
 
-  -- DEALLOCATE PREPARE name; PostgreSQL's DEALLOCATE [PREPARE] name | ALL.
+  -- ALLOCATE [SQL] DESCRIPTOR name [WITH MAX n] (20.2)
+  local function allocate_descriptor()
+    local s = { kind = "allocate_descriptor", name = descriptor_name() }
+    if p.accept_kw("WITH") then
+      p.expect_word("MAX")
+      s.max = p.parse_expr()
+    end
+    return s
+  end
+
+  -- GET | SET [SQL] DESCRIPTOR name [VALUE n] item, ...: target = ITEM of GET (20.4), ITEM = value
+  -- of SET (20.5).
+  local function descriptor_items(kind)
+    local s = { kind = kind, name = descriptor_name(), items = {} }
+    if is_word("VALUE") and not is_op("=", 1) and not is_op(".", 1) then
+      advance(1)
+      s.number = p.parse_expr(TIGHT)
+    end
+    local is_item = require("flatql.descriptor").is_item
+    local set, seen = kind == "set_descriptor", {}
+    local function item()
+      local t = peek()
+      local word = tostring(t.value):upper()
+      if t.quoted or not is_item(word, s.number ~= nil, set) or set and seen[word] then
+        p.syntax(t)
+      end
+      advance(1)
+      seen[word] = true
+      return word
+    end
+    repeat
+      local x = {}
+      if set then
+        x.item = item()
+        p.expect_op("=")
+        local from = peek()
+        x.value = x.item == "DATA" and given("DATA an expression") or p.parse_expr()
+        x.line, x.col = from.line, from.col
+      else
+        x.qualifier, x.target = p.qualified()
+        p.expect_op("=")
+        x.item = item()
+      end
+      s.items[#s.items + 1] = x
+    until not p.accept_op(",")
+    return s
+  end
+
+  -- DESCRIBE [INPUT | OUTPUT] name | CURSOR name STRUCTURE USING [SQL] DESCRIPTOR name [WITH |
+  -- WITHOUT NESTING] (20.9)
+  local function describe()
+    advance(1)
+    local s = { kind = "describe" }
+    if (is_word("INPUT") or is_word("OUTPUT")) and not is_kw("USING", 1) then
+      s.input = p.word() == "INPUT" or nil
+    end
+    if not s.input and is_word("CURSOR") and not is_kw("USING", 1) then
+      advance(1)
+      s.cursor = p.name():lower()
+      p.expect_word("STRUCTURE")
+    else
+      s.statement = dynamic_name()
+    end
+    p.expect_kw("USING")
+    s.descriptor = descriptor_name()
+    if p.accept_kw("WITH") then
+      p.expect_word("NESTING")
+      s.nesting = true
+    elseif p.accept_kw("WITHOUT") then
+      p.expect_word("NESTING")
+    end
+    return s
+  end
+
+  -- DEALLOCATE [SQL] DESCRIPTOR name; DEALLOCATE PREPARE name; PostgreSQL's DEALLOCATE [PREPARE]
+  -- name | ALL.
   local function deallocate()
     advance(1)
+    if descriptor_at(0) then
+      return { kind = "deallocate_descriptor", name = descriptor_name() }
+    end
     local s = { kind = "deallocate" }
     if is_word("PREPARE") and not at_end(1) then
       advance(1)
@@ -295,7 +396,10 @@ function M.new(p)
       p.accept_kw("IN")
     end
     cursor_name(s)
-    if not s.move and p.accept_kw("INTO") then
+    if not s.move and is_kw("INTO") and descriptor_at(1) then
+      advance(1)
+      s.into_descriptor = descriptor_name()
+    elseif not s.move and p.accept_kw("INTO") then
       -- a procedure's OUT and INOUT parameters (the standard's <fetch target list>)
       s.into = {}
       repeat
@@ -318,7 +422,7 @@ function M.new(p)
     advance(1)
     local s = { kind = "open_cursor" }
     cursor_name(s)
-    s.using = using()
+    using(s)
     return s
   end
 
@@ -339,6 +443,10 @@ function M.new(p)
   -- PROCEDURE p | [SPECIFIC] PROCEDURE p (20.16).
   local function allocate()
     advance(1)
+    local cursor = is_kw("FOR", 1) or is_word("CURSOR", 1) and is_kw("FOR", 2) -- (its name)
+    if descriptor_at(0) and not cursor then
+      return allocate_descriptor()
+    end
     local s = { kind = "allocate_cursor" }
     cursor_name(s)
     if s.ext then
@@ -385,6 +493,14 @@ function M.new(p)
     OPEN = open,
     CLOSE = close,
     ALLOCATE = allocate,
+    DESCRIBE = describe,
+    GET = function()
+      advance(1)
+      return descriptor_items("get_descriptor")
+    end,
+    SET = function() -- (the word read)
+      return descriptor_items("set_descriptor")
+    end,
     current_of = current_of,
     updatability = updatability,
   }

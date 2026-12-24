@@ -166,6 +166,17 @@ describe("dynamic SQL", function()
       { "FETCH FROM 'c'", "34000" },
       { "OPEN c", "34000" },
       { "PREPARE q FROM 'DELETE WHERE CURRENT OF c'", "34000" },
+      { "ALLOCATE DESCRIPTOR '1 d'", "33000" },
+      { "GET DESCRIPTOR d n = COUNT", "33000" },
+      { "ALLOCATE DESCRIPTOR d WITH MAX 0", "07009" },
+      { "ALLOCATE DESCRIPTOR d WITH MAX 2; SET DESCRIPTOR d VALUE 3 TYPE = 4", "07009" },
+      { "SET DESCRIPTOR d VALUE 1 DATA = 1", "22005" },
+      { "SET DESCRIPTOR d VALUE 1 LEVEL = 1", "0700E" },
+      { "SET DESCRIPTOR d VALUE 1 TYPE = 9, DATETIME_INTERVAL_CODE = 6", "0700F" },
+      { "SET DESCRIPTOR d COUNT = 3; EXECUTE p USING DESCRIPTOR d", "07008" },
+      { "PREPARE two FROM 'SELECT 1, 2'; EXECUTE two INTO DESCRIPTOR d", "07008" },
+      { "SET DESCRIPTOR d COUNT = 1; EXECUTE two INTO DESCRIPTOR d", "07002" },
+      { "DESCRIBE CURSOR c STRUCTURE USING DESCRIPTOR d", "34000" },
       { "EXECUTE IMMEDIATE 'SELECT 1'", "42601" },
       { "EXECUTE IMMEDIATE 'DELETE FROM t WHERE i = ?'", "42601" },
     }) do
@@ -220,6 +231,49 @@ describe("dynamic SQL", function()
     assert(db:exec("CLOSE c; USE o; ALTER TABLE o.z ADD COLUMN w integer DEFAULT 8; OPEN c"))
     local r = assert(db:rows("FETCH c")())
     assert.same({ 7, 8 }, { r.k, r.w })
+  end)
+
+  it("takes any interval for a parameter of one", function()
+    local db = open()
+    assert(db:exec("CREATE TABLE v (s interval day(3) to second, m interval year to month)"))
+    assert(db:exec("PREPARE p FROM 'INSERT INTO v VALUES (?, ?)'"))
+    assert(
+      db:exec("EXECUTE p USING INTERVAL '1 02:03' DAY TO MINUTE, INTERVAL '3-2' YEAR TO MONTH")
+    )
+    local r = assert(db:rows("SELECT CAST(s AS text) AS s, CAST(m AS text) AS m FROM v")())
+    assert.same({ "1 day 02:03:00", "3 years 2 mons" }, { r.s, r.m })
+  end)
+
+  it("fills descriptor areas, a warning with one too small", function()
+    local db = open()
+    assert(db:exec("INSERT INTO t (i, v) VALUES (1, 'a')"))
+    assert(db:exec("ALLOCATE DESCRIPTOR ? WITH MAX ?", { "d", 1 }))
+    assert(db:exec("PREPARE p FROM 'SELECT i, v FROM t WHERE i = ?'"))
+    db:events()
+    assert(db:exec("DESCRIBE p USING DESCRIPTOR ?", { "d" }))
+    assert.same(
+      { { kind = "warning", message = "insufficient item descriptor areas: 1 of 2" } },
+      db:events()
+    )
+    assert(db:exec("DEALLOCATE DESCRIPTOR 'd'; ALLOCATE DESCRIPTOR 'd'"))
+    assert(db:exec("DESCRIBE INPUT p USING DESCRIPTOR 'd'"))
+    assert(db:exec("SET DESCRIPTOR 'd' VALUE ? DATA = ?", { 1, 1 }))
+    assert(db:exec("ALLOCATE DESCRIPTOR o; DESCRIBE p USING DESCRIPTOR o"))
+    assert(db:exec("EXECUTE p INTO DESCRIPTOR o USING DESCRIPTOR 'd'"))
+    local r = assert(db:rows("GET DESCRIPTOR o VALUE 2 v = DATA, l = LENGTH")())
+    assert.same({ "a", 10 }, { r.v, r.l })
+    assert.is_nil(db:rows("GET DESCRIPTOR o VALUE 3 v = DATA")())
+  end)
+
+  it("names the database of a distinct type and of a routine", function()
+    local db = open()
+    assert(db:exec("ATTACH ':memory:' AS o; CREATE TYPE o.eur AS integer; USE o"))
+    assert(db:exec("CREATE TABLE o.e (x eur); PREPARE p FROM 'SELECT x FROM o.e'"))
+    assert(db:exec("ALLOCATE DESCRIPTOR d; DESCRIBE p USING DESCRIPTOR d"))
+    local r =
+      db:rows("GET DESCRIPTOR d VALUE 1 s = USER_DEFINED_TYPE_SCHEMA, n = USER_DEFINED_TYPE_NAME")()
+    assert(r)
+    assert.same({ "o", "eur" }, { r.s, r.n })
   end)
 
   it("runs a prepared statement while its rows are read", function()

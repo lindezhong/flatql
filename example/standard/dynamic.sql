@@ -46,6 +46,19 @@ EXECUTE dearer USING 1;
 -- milk | 2.00
 -- tea  | 5.00
 
+-- What a query gives is asked of a descriptor area: the columns' names, types (12: VARCHAR or 40:
+-- TEXT, 3: DECIMAL, 9: a date or time) and lengths.
+PREPARE all_of FROM 'SELECT * FROM stock';
+ALLOCATE DESCRIPTOR d WITH MAX 10;
+DESCRIBE all_of USING DESCRIPTOR d;
+GET DESCRIPTOR d columns = COUNT;
+-- columns
+-- 3
+GET DESCRIPTOR d VALUE 2 name = NAME, type = TYPE, digits = PRECISION, scale = SCALE;
+-- name  | type | digits | scale
+-- price | 3    | 6      | 2
+DEALLOCATE DESCRIPTOR d;
+
 -- PostgreSQL's forms.
 PREPARE one (text) AS SELECT price FROM stock WHERE item = $1;
 EXECUTE one ('tea');

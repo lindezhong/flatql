@@ -186,17 +186,95 @@ skipif postgresql
 statement ok
 commit
 
-# no descriptor areas
 skipif postgresql
-xfail flatql
 statement ok
-allocate descriptor 'd'
+allocate descriptor 'd' with max 3
 
-# no descriptor areas
+# by hand: 20.2 GR 3 a, the name has an area
 skipif postgresql
-xfail flatql
+statement error
+allocate descriptor 'd'
+----
+33000
+
+skipif postgresql
 statement ok
 describe output p using sql descriptor 'd'
+
+# by hand: 20.9 GR 6, 7; Table 25: 4 is INTEGER
+skipif postgresql
+query
+get descriptor 'd' n = count, k = key_type
+----
+1,0
+
+skipif postgresql
+query
+get descriptor 'd' value 1 n = name, u = unnamed, t = type, o = nullable
+----
+'a',0,4,1
+
+# by hand: 20.4 GR 2
+skipif postgresql
+statement error
+get descriptor 'd' value 4 n = name
+----
+07009
+
+# by hand: 20.4 GR 1
+skipif postgresql
+statement error
+get descriptor 'e' n = count
+----
+33000
+
+skipif postgresql
+statement ok
+set descriptor 'd' value 1 type = 4, data = 7
+
+skipif postgresql
+statement ok
+prepare i from 'insert into t values (?)'
+
+skipif postgresql
+statement ok
+execute i using sql descriptor 'd'
+
+skipif postgresql
+query
+select a from t order by a
+----
+2
+7
+
+skipif postgresql
+statement ok
+set descriptor 'd' count = 4
+
+# by hand: 20.10 GR 5 b
+skipif postgresql
+statement error
+execute i using sql descriptor 'd'
+----
+07008
+
+# by hand: 20.5 GR 4 a iii, no value of the type
+skipif postgresql
+statement error
+set descriptor 'd' value 1 data = 'x'
+----
+22005
+
+skipif postgresql
+statement ok
+deallocate descriptor 'd'
+
+# by hand: 20.3 GR 1 a
+skipif postgresql
+statement error
+deallocate descriptor 'd'
+----
+33000
 
 feature B032
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -330,11 +408,38 @@ skipif postgresql
 statement ok
 commit
 
-# no descriptor areas
 skipif postgresql
-xfail flatql
 statement ok
 allocate descriptor global 'd'
+
+skipif postgresql
+statement ok
+prepare s from 'select a from t where a = ?'
+
+skipif postgresql
+statement ok
+describe s using descriptor global 'd'
+
+skipif postgresql
+statement ok
+execute s into descriptor global 'd' using 5
+
+skipif postgresql
+query
+get descriptor global 'd' value 1 v = data, i = indicator
+----
+5,0
+
+skipif postgresql
+statement ok
+set descriptor global 'd' count = 0
+
+# by hand: 20.11 GR 4 e
+skipif postgresql
+statement error
+execute s into descriptor global 'd' using 5
+----
+07002
 
 feature B033
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -421,17 +526,35 @@ statement ok
 prepare p attributes '' from 'select a from t'
 
 feature B035
-# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand; flatql: no descriptor areas
+# PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
 skipif postgresql
-xfail flatql
 statement ok
 allocate descriptor d with max 5
 
-# no descriptor areas
+# by hand: 20.2 GR 3 a
 skipif postgresql
-xfail flatql
+statement error
+allocate descriptor d
+----
+33000
+
+# by hand: 4.25.2: no extended name of the same text
+skipif postgresql
+statement error
+deallocate descriptor 'd'
+----
+33000
+
+skipif postgresql
 statement ok
 deallocate descriptor d
+
+# by hand: 20.3 GR 1 a
+skipif postgresql
+statement error
+deallocate descriptor d
+----
+33000
 
 feature B036
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
@@ -443,14 +566,23 @@ skipif postgresql
 statement ok
 prepare p from 'insert into t values (?)'
 
-# no descriptor areas
 skipif postgresql
-xfail flatql
 statement ok
 allocate descriptor 'd'
 
-# no descriptor areas
 skipif postgresql
-xfail flatql
 statement ok
 describe input p using sql descriptor 'd'
+
+# by hand: 20.9 GR 5 a, 7 c ii
+skipif postgresql
+query
+get descriptor 'd' n = count, k = key_type
+----
+1,0
+
+skipif postgresql
+query
+get descriptor 'd' value 1 t = type, o = nullable, u = unnamed
+----
+4,1,1

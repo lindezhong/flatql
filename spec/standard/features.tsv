@@ -13,12 +13,12 @@ B016	Embedded Pascal	host	embedded SQL: flatql has no precompiler
 B017	Embedded PL/I	host	embedded SQL: flatql has no precompiler
 B021	Direct SQL	yes	
 B030	Enhanced dynamic SQL	yes	
-B031	Basic dynamic SQL	partial	no descriptor areas
-B032	Extended dynamic SQL	partial	no descriptor areas
+B031	Basic dynamic SQL	yes	
+B032	Extended dynamic SQL	yes	
 B033	Untyped SQL-invoked function arguments	yes	
 B034	Dynamic specification of cursor attributes	yes	
-B035	Non-extended descriptor names	no	no descriptor areas
-B036	Describe input statement	no	no descriptor areas
+B035	Non-extended descriptor names	yes	
+B036	Describe input statement	yes	
 B041	Extensions to embedded SQL exception declarations	host	embedded SQL exception declarations
 B051	Enhanced execution rights	host	modules
 B111	Module language Ada	host	module language
@@ -501,7 +501,7 @@ T434	GROUP BY DISTINCT	yes
 T441	ABS and MOD functions	yes	
 T461	Symmetric BETWEEN predicate	yes	
 T471	Result sets return value	yes	
-T472	DESCRIBE CURSOR	no	no DESCRIBE CURSOR
+T472	DESCRIBE CURSOR	yes	
 T491	LATERAL derived table	yes	
 T495	Combined data change and retrieval	yes	
 T501	Enhanced EXISTS predicate	yes	

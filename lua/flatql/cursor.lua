@@ -157,7 +157,7 @@ local function open(session, c)
   if c.of then
     c.columns = updatable(c.of, plan.cursor)
   end
-  c.names, c.rows, c.base = plan.names, rows, plan.cursor
+  c.names, c.rows, c.base, c.plan = plan.names, rows, plan.cursor, plan
   c.changed, c.between, c.last = nil, nil, plan.last
   session.cursors_opened = (session.cursors_opened or 0) + 1
   c.opening = session.cursors_opened -- the order of result sets
@@ -282,11 +282,7 @@ local function bind(session, c, s, param)
   end
   configure(c, x, p.stmt)
   c.select, c.current = for_cursor(p.stmt), session.dbs.current
-  local vals = {}
-  for k, e in ipairs(s.using or {}) do
-    vals[k] = dynamic.eval(session, e, param)
-  end
-  c.param = dynamic.bound(session, p, vals)
+  c.param = dynamic.bound(session, p, dynamic.given(session, p, s, param))
 end
 
 ---A prepared statement cannot go, nor be prepared again, while a cursor of it is open (20.8
@@ -358,7 +354,7 @@ function M.open(session, s, param)
     E.raise("ERROR", 'cursor "%s" is already open', shown(name))
   elseif c.statement then
     bind(session, c, s, param)
-  elseif s.using then
+  elseif s.using or s.using_descriptor then
     E.raise("ERROR", "using clause does not match dynamic parameter specifications: none is there")
   end
   if not c.hold and session.journal.depth == 0 and not session.body_cursors then
@@ -401,7 +397,7 @@ local function refresh(session, c)
     end
   end
   local plan, rows = compute(session, c)
-  c.names, c.rows, c.base = plan.names, rows, plan.cursor
+  c.names, c.rows, c.base, c.plan = plan.names, rows, plan.cursor, plan
   if c.at_start then
     return
   elseif not c.at_end then
@@ -601,7 +597,7 @@ end
 -- A received cursor has the next result set of its sequence.
 local function receive(c)
   local set = table.remove(c.sequence, 1)
-  c.names, c.rows, c.no_scroll = set.names, set.rows, set.no_scroll
+  c.names, c.rows, c.no_scroll, c.plan = set.names, set.rows, set.no_scroll, set.plan
   c.cur, c.pos, c.at_start, c.at_end, c.between =
     set.cur, set.pos, set.at_start, set.at_end, set.between
   c.hold, c.held, c.savepoints, c.last = set.hold, set.held, set.savepoints, set.last
@@ -645,7 +641,7 @@ function M.returned(session, max)
   for i = 1, math.min(max, #open_ones) do
     local c = open_ones[i]
     refresh(session, c)
-    local set = { names = c.names, rows = {}, hold = c.hold, last = c.last }
+    local set = { names = c.names, rows = {}, hold = c.hold, last = c.last, plan = c.plan }
     if c.scroll then -- all its rows, and its place
       set.cur, set.pos, set.between = c.cur, c.pos, c.between
       set.at_start, set.at_end = c.at_start, c.at_end
@@ -694,6 +690,22 @@ function M.allocate(session, s, key)
   receive(c)
   cs[s.name] = c
   return {}
+end
+
+---The result set a received cursor is on, for DESCRIBE CURSOR (20.9 SR 3, GR 2).
+---@param session table
+---@param name string
+---@return table c its names, last and plan
+function M.structure(session, name)
+  local c = cursors(session)[name]
+  if not c then
+    E.raise("ERROR", 'cursor "%s" does not exist', name)
+  elseif not c.origin then
+    E.raise("ERROR", 'cursor "%s" is not a received cursor: ALLOCATE one FOR PROCEDURE', name)
+  elseif not c.rows then
+    E.raise("ERROR", 'cursor "%s" is not open', name)
+  end
+  return c
 end
 
 ---CLOSE name | ALL.

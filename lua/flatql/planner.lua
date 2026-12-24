@@ -7113,6 +7113,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
   for i, c in ipairs(cols) do
     meta[i] = column_meta(c.x)
     meta[i].ast, meta[i].cx, meta[i].of = c.ast, cx, c.x.meta
+    meta[i].unnamed = not c.alias and c.ast.kind ~= "column" or nil
   end
   for name, a in pairs(aliases) do
     alias_index[name] = a.index
@@ -7166,6 +7167,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
     grouped = s.group_by and #s.group_by > 0 and not s.grouping_sets, -- (nullable.lua)
     win = nwin > 0,
     cursor = cursor,
+    sel = s, -- (viewjoin.lua key)
   }
 end
 

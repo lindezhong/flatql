@@ -323,7 +323,9 @@ M.MULTISET_WORDS = { MULTISET = true, MEMBER = true, SUBMULTISET = true }
 -- The first words of cursors' statements and dynamic SQL's (parsedynamic.lua).
 local DYNAMIC_NAME = { string = true, variable = true } -- an extended name's token
 local DYNAMIC = {}
-for w in ("DECLARE OPEN FETCH MOVE CLOSE ALLOCATE PREPARE EXECUTE DEALLOCATE"):gmatch("%a+") do
+for w in
+  ([[DECLARE OPEN FETCH MOVE CLOSE ALLOCATE PREPARE EXECUTE DEALLOCATE DESCRIBE]]):gmatch("%a+")
+do
   DYNAMIC[w] = true
 end
 
@@ -890,6 +892,11 @@ function M.parse(sql, file, dynamic)
   -- the standard's string forms' ("std"), MERGE's ("merge"), typed literals' ("typed").
   -- Below.
   local later_parsers, dynamic_parsers
+
+  -- Whether token k is [SQL] DESCRIPTOR.
+  local function is_descriptor(k)
+    return is_word("DESCRIPTOR", k) or is_word("SQL", k) and is_word("DESCRIPTOR", k + 1)
+  end
   local parse_statement -- (a routine's BEGIN ATOMIC body has statements)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
@@ -6601,7 +6608,9 @@ function M.parse(sql, file, dynamic)
       accept_kw("SAVEPOINT")
       return { kind = "release", name = (name(true)) }
     elseif kw == "SET" then
-      if accept_word("CONSTRAINTS") then
+      if is_descriptor(0) then
+        return dynamic_parsers().SET()
+      elseif accept_word("CONSTRAINTS") then
         -- SET CONSTRAINTS ALL | [db.]name, ... DEFERRED | IMMEDIATE (the standard's F721,
         -- PostgreSQL's gram.y ConstraintsSetStmt)
         local s = { kind = "set_constraints" }
@@ -6992,6 +7001,8 @@ function M.parse(sql, file, dynamic)
       -- START TRANSACTION [modes] (the standard's T241): BEGIN's
       i = i + 2
       return transaction_modes({ kind = "begin" })
+    elseif is_word("GET") and is_descriptor(1) then
+      return dynamic_parsers().GET()
     elseif t.type == "id" and not t.quoted and DYNAMIC[t.value:upper()] then
       return dynamic_parsers()[t.value:upper()]()
     elseif t.type == "id" and t.value:upper() == "CALL" and not t.quoted and is_name(1) then
@@ -8391,8 +8402,34 @@ function M.dump(s)
     end
   elseif k == "execute_immediate" then
     lines[1] = "(execute-immediate " .. dump_expr(s.text)
+  elseif k == "allocate_descriptor" then
+    lines[1] = "(allocate-descriptor " .. dump_name(s.name)
+    if s.max then
+      add("(max %s)", dump_expr(s.max))
+    end
+  elseif k == "deallocate_descriptor" then
+    lines[1] = "(deallocate-descriptor " .. dump_name(s.name)
+  elseif k == "get_descriptor" or k == "set_descriptor" then
+    lines[1] = ("(%s-descriptor %s"):format(k:match("^%a+"), dump_name(s.name))
+    if s.number then
+      add("(value %s)", dump_expr(s.number))
+    end
+    for _, x in ipairs(s.items) do
+      local target = x.target and (x.qualifier and x.qualifier .. "." or "") .. x.target
+      add("(%s %s)", target or x.item, target and x.item or dump_expr(x.value))
+    end
+  elseif k == "describe" then
+    local what = s.cursor and "cursor " .. s.cursor or dump_name(s.statement)
+    lines[1] = "(describe " .. (s.input and "input " or "") .. what
+    add("(descriptor %s%s)", dump_name(s.descriptor), s.nesting and " nesting" or "")
   elseif k == "execute" then
     lines[1] = "(execute " .. dump_name(s.name)
+    if s.into_descriptor then
+      add("(into-descriptor %s)", dump_name(s.into_descriptor))
+    end
+    if s.using_descriptor then
+      add("(using-descriptor %s)", dump_name(s.using_descriptor))
+    end
     if s.args or s.using then
       add("(%s %s)", s.args and "args" or "using", dump_list(s.args or s.using))
     end
@@ -8402,6 +8439,8 @@ function M.dump(s)
     lines[1] = "(open " .. dump_cursor(s)
     if s.using then
       add("(using %s)", dump_list(s.using))
+    elseif s.using_descriptor then
+      add("(using-descriptor %s)", dump_name(s.using_descriptor))
     end
   elseif k == "close_cursor" then
     lines[1] = "(close " .. (s.all and "all" or dump_cursor(s))

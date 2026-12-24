@@ -1103,4 +1103,145 @@ function M.stage(session, s, param, schema, vdef, info, exec)
   end
 end
 
+-- Keys of a query -----------------------------------------------------------------------
+
+local keys_of_plan -- below
+
+-- The keys of the table k of a FROM (its cids), those of its PRIMARY KEY with primary.
+local function keys_of_scope(session, sc)
+  if sc.def.plan then -- a view's, a subquery's, a CTE's
+    return keys_of_plan(session, sc.def.plan)
+  elseif not sc.def.indexes then
+    return {}
+  end
+  local primary = {}
+  for _, ix in ipairs(sc.def.indexes) do
+    if ix.origin == "pk" then
+      primary[table.concat(ix.cols, ",")] = true
+    end
+  end
+  local out = {}
+  for _, key in ipairs(table_keys(sc.def)) do
+    key.primary = primary[table.concat(key, ",")] or #key == 1 and key[1] == sc.def.rowid
+    table.insert(out, key.primary and 1 or #out + 1, key)
+  end
+  return out
+end
+
+-- The keys of one SELECT.
+local function keys_of_select(session, plan)
+  local sel, cx = plan.sel, plan.cx
+  if not (sel and cx) or #cx.scopes == 0 or sel.grouping_sets then
+    return {}
+  end
+  local tables = {}
+  for k, sc in ipairs(cx.scopes) do
+    if sc.left and sc.right or sc.parted then
+      return {}
+    end
+    tables[k] = { keys = keys_of_scope(session, sc), def = sc.def }
+  end
+  local shown = {} -- [k] = { [cid] = the query's column }
+  for i, e in ipairs(plan.exprs) do
+    local at = place(e, cx)
+    if at then
+      shown[at.k] = shown[at.k] or {}
+      shown[at.k][at.cid] = shown[at.k][at.cid] or i
+    end
+  end
+  local eqs, found = equalities(sel, cx), {}
+  for k in ipairs(tables) do
+    if not extended(cx.scopes, k) and determines(k, tables, eqs) then
+      for _, key in ipairs(tables[k].keys) do
+        found[#found + 1] = { k = k, cids = key, primary = key.primary }
+      end
+    end
+  end
+  if plan.grouped then
+    -- The grouping columns, all of them never NULL (4.19.13).
+    local groups, primary = {}, false
+    for n, e in ipairs(sel.group_by) do
+      groups[n] = place(e, cx)
+      if not (groups[n] and require("flatql.nullable").known(e, plan)) then
+        return {}
+      end
+    end
+    for _, f in ipairs(found) do
+      local within = f.primary
+      for _, g in ipairs(groups) do
+        local has = false
+        for _, cid in ipairs(f.cids) do
+          has = has or g.k == f.k and g.cid == cid
+        end
+        within = within and has
+      end
+      primary = primary or within
+    end
+    found = { { groups = groups, primary = primary } }
+  elseif plan.agg then
+    return {}
+  end
+  local out = {}
+  for _, f in ipairs(found) do
+    local key = { primary = f.primary }
+    for _, x in ipairs(f.groups or f.cids) do
+      local k, cid = f.k, x
+      if f.groups then
+        k, cid = x.k, x.cid
+      end
+      key[#key + 1] = shown[k] and shown[k][cid]
+    end
+    if #key == #(f.groups or f.cids) then
+      out[#out + 1] = key
+    end
+  end
+  return out
+end
+
+-- The keys known of a query's rows (9075-2 4.19), each a list of its columns; primary: of a
+-- PRIMARY KEY's.
+function keys_of_plan(session, plan)
+  if not plan.cores then
+    return keys_of_select(session, plan)
+  elseif plan.recursive then
+    return {}
+  end
+  local keys = {}
+  for k, core in ipairs(plan.cores) do
+    local op = plan.ops[k]
+    if k == 1 then
+      keys = keys_of_plan(session, core)
+    elseif op == "intersect" then
+      for _, key in ipairs(keys_of_plan(session, core)) do
+        keys[#keys + 1] = key
+      end
+    elseif op:find("^union") then
+      keys = {}
+    end
+  end
+  return keys
+end
+
+---The primary key of a query's rows, or else its preferred candidate key (4.20: here only one
+---that is unique, not the row as a whole): { type = 1 | 2, [column] = true }, or nil.
+---@param session table
+---@param plan table
+---@return table?
+function M.key(session, plan)
+  local best
+  for _, key in ipairs(keys_of_plan(session, plan)) do
+    if not best or key.primary and not best.primary then
+      best = key
+    end
+  end
+  if not best then
+    return nil
+  end
+  local out = { type = best.primary and 1 or 2 }
+  for _, i in ipairs(best) do
+    out[i] = true
+  end
+  return out
+end
+
 return M

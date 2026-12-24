@@ -3061,23 +3061,68 @@ feature T472
 # PostgreSQL's direct SQL has another PREPARE, and no EXECUTE IMMEDIATE or descriptors: by hand
 skipif postgresql
 statement ok
+create table t (a integer)
+
+skipif postgresql
+statement ok
+create procedure p () language sql reads sql data dynamic result sets 1
+  begin atomic
+    declare c cursor with return for select a, a + 1 as b from t;
+  end
+
+skipif postgresql
+statement ok
 start transaction
 
 skipif postgresql
 statement ok
-declare c cursor for select 1 as a
+call p()
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
+statement ok
+allocate r cursor for procedure p
+
+skipif postgresql
 statement ok
 allocate descriptor 'd'
 
-# no dynamic SQL statements
 skipif postgresql
-xfail flatql
 statement ok
-describe cursor c structure using sql descriptor 'd'
+describe cursor r structure using sql descriptor 'd'
+
+skipif postgresql
+query
+get descriptor 'd' n = count
+----
+2
+
+skipif postgresql
+query
+get descriptor 'd' value 2 n = name, t = type
+----
+'b',4
+
+skipif postgresql
+statement ok
+declare s cursor for select 1 as a
+
+# by hand: 20.9 SR 3, a received cursor only
+skipif postgresql
+statement error
+describe cursor s structure using sql descriptor 'd'
+----
+42809
+
+skipif postgresql
+statement ok
+close r
+
+# by hand: 20.9 GR 2 a
+skipif postgresql
+statement error
+describe cursor r structure using sql descriptor 'd'
+----
+24000
 
 feature T491
 query
