@@ -706,7 +706,9 @@ end
 -- a.b.c.d the column c of the table b in the schema a if there is one, else b of the table a.
 local function accessor_base(e, cx)
   local base, s = e.args[1], e.accessor.schema
-  if s then
+  if base.kind ~= "column" then -- a view's column, an expression there (viewwrite.lua)
+    return compile(base, cx), nil
+  elseif s then
     local full = { kind = "column", schema = base.table, table = base.name, name = s.name }
     full.tok, full.ttok, full.stok = s.tok, base.tok, base.ttok
     local x = find_column(full, cx)

@@ -1,0 +1,102 @@
+# Members of JSON and fields of rows in the UPDATE, DELETE and RETURNING of a view, and in the
+# WHERE of the view itself: of its columns, also those that are expressions.
+onlyif flatql
+statement ok
+create table j (id integer primary key, js json, s text)
+
+onlyif flatql
+statement ok
+insert into j values (1, '{"k":1,"l":{"m":[7,8]}}', '{"k":5}')
+
+onlyif flatql
+statement ok
+create view v as select id, js as jj, cast(s as json) as sj from j
+
+onlyif flatql
+statement ok
+update v set id = 3 where v.jj.k is not null returning v.jj.k, v.jj.l.m[1].integer()
+
+onlyif flatql
+statement ok
+update v set id = 4 where v.jj.l.m[0].integer() = 7
+
+onlyif flatql
+statement ok
+update v set id = 5 where v.sj.k.integer() = 5
+
+onlyif flatql
+statement ok
+update v set id = 6 where v.sj.k is not null returning v.sj.k
+
+onlyif flatql
+statement ok
+create view w as select id, js from j where j.js.k is not null and j.js.l.m[0].integer() = 7
+
+onlyif flatql
+statement ok
+update w set id = 7
+
+onlyif flatql
+statement ok
+update w set id = 8 where w.js.k.integer() = 1
+
+onlyif flatql
+statement ok
+update w set js = '{}' where w.js.K is null
+
+onlyif flatql
+statement ok
+delete from v where v.jj.z is not null
+
+onlyif flatql
+query
+select * from j
+----
+8,'{}','{"k":5}'
+
+onlyif flatql
+statement ok
+insert into w values (9, '{"k":2,"l":{"m":7}}')
+
+onlyif flatql
+statement ok
+update v set id = v.jj.k.integer() + 100 where id = 9
+
+onlyif flatql
+query
+select id from j
+----
+8
+102
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop view w
+
+onlyif flatql
+statement ok
+delete from j
+
+onlyif flatql
+statement ok
+alter table j add column a row(x integer array, y row(z integer))
+
+onlyif flatql
+statement ok
+insert into j values (1, '{"x":[1,2]}', '{"x":[1,2],"y":null}', (array[4,5], row(6)))
+
+onlyif flatql
+statement ok
+create view v as select id, a, js, cast(s as row(x integer array, y row(z integer))) as c from j
+
+onlyif flatql
+statement ok
+update v set id = 2 where v.a.x[2] = 5 and v.c.x[1] = 1 and v.a.y.z = 6 returning v.c.x[2], v.a.y.z
+
+onlyif flatql
+statement ok
+update v set id = 3 returning v.js.x[1], v.js.x[0].integer(), v.id [1], a[1]

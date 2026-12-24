@@ -57,17 +57,18 @@ local function references(session, probe, item, param)
   end
   local out = {}
   for e, cid in pairs(found) do
-    local of = e.member_of
-    if not of or of.member == true then
-      out[of or e] = cid
-    end
+    out[e.member_of or e] = cid
   end
   return out
 end
 
--- What stands for a node of references: the column's expression, or the field of it that the
--- node names (t.a.x, a.x: planner.lua resolve_column).
+-- What stands for a node of references: the column's expression, or the field or the member of JSON
+-- of it that the node names (t.a.x, a.x: planner.lua resolve_column).
 local function instead(e, expr)
+  if e.member == "json" then
+    local json = require("flatql.parsejson")
+    return json.accessor(expr, json.member(e.name))
+  end
   return e.member and { kind = "field", expr = expr, name = e.name } or expr
 end
 
@@ -296,10 +297,11 @@ function M.rewrite(session, s, param, schema, vdef, info)
   local vitem = { schema = s.schema, name = s.table, alias = s.alias }
   local ritem = { schema = s.schema, name = s.table }
   local probe, rprobe = probe_of(vitem), probe_of(ritem)
-  local function look(e, p)
+  local function look(e, p, accessor)
     if e and e.kind ~= "default" then
       p = p or probe
-      p.columns[#p.columns + 1] = { expr = e.kind == "select_column" and e.sub or e }
+      e = e.kind == "select_column" and e.sub or e
+      p.columns[#p.columns + 1] = { expr = e, accessor = accessor }
     end
   end
   -- RETURNING *: the view's columns, named as the view names them.
@@ -317,7 +319,7 @@ function M.rewrite(session, s, param, schema, vdef, info)
       end
     end
     for _, c in ipairs(returning) do
-      look(c.expr, rprobe)
+      look(c.expr, rprobe, c.accessor)
     end
   end
   for _, a in ipairs(k == "update" and s.set or {}) do
