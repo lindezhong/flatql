@@ -1,0 +1,621 @@
+# FOR SYSTEM_TIME and ALTER TABLE ... ADD / DROP SYSTEM VERSIONING, PERIOD FOR SYSTEM_TIME (T180).
+# the clause: 9075-2 7.6
+onlyif flatql
+statement ok
+create table t (id integer primary key, a integer, s timestamp(6) with time zone generated always as row start, e timestamp(6) with time zone generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (1, 1), (2, 2)
+
+onlyif flatql
+statement ok
+update t set a = 10 where id = 1
+
+onlyif flatql
+statement ok
+delete from t where id = 2
+
+onlyif flatql
+query
+select id, a from t for system_time from timestamp '2000-01-01 00:00:00' to timestamp '9000-01-01 00:00:00' order by e, id
+----
+1,1
+2,2
+1,10
+
+onlyif flatql
+query
+select id, a from t for system_time as of timestamp '2000-01-01 00:00:00'
+----
+
+onlyif flatql
+query
+select id, a from t for system_time as of current_timestamp + interval '1' day
+----
+1,10
+
+onlyif flatql
+query
+select x.id, x.a from t for system_time as of (select max(s) from t) as x
+----
+1,10
+2,2
+
+onlyif flatql
+query
+select x.p, x.q from t for system_time between '2000-01-01' and '9000-01-01' as x (p, q, r, u) order by p, q
+----
+1,1
+1,10
+2,2
+
+onlyif flatql
+query
+select count(*) from t for system_time between symmetric '9000-01-01' and '2000-01-01' x
+----
+3
+
+onlyif flatql
+query
+select count(*) from t for system_time between '9000-01-01' and '2000-01-01' x
+----
+0
+
+onlyif flatql
+query
+select count(*) from t for system_time as of null
+----
+0
+
+onlyif flatql
+statement error
+select count(*) from t for system_time as of 5
+----
+FOR SYSTEM_TIME takes dates or timestamps, not type integer
+
+onlyif flatql
+statement error
+select count(*) from t for system_time as of a
+----
+no such column: a
+
+onlyif flatql
+query
+select count(*) from t for system_time from date '2000-01-01' to date '2000-01-01' + interval '1' year
+----
+0
+
+onlyif flatql
+query
+select count(*) from t for system_time from interval '1' day + date '2000-01-01' to date '9000-01-01'
+----
+3
+
+onlyif flatql
+query
+select o.id, h.a from t o join t for system_time between '2000-01-01' and '9000-01-01' h on h.id = o.id order by h.a
+----
+1,1
+1,10
+
+onlyif flatql
+query
+select id, (select count(*) from t for system_time between '2000-01-01' and '9000-01-01' h where h.id = o.id) from t o
+----
+1,2
+
+onlyif flatql
+statement ok
+create view v as select id, a, s from t for system_time from '2000-01-01' to '9000-01-01'
+
+onlyif flatql
+query
+select id, a from v
+----
+1,10
+1,1
+2,2
+
+onlyif flatql
+statement error
+update v set a = 5
+----
+cannot modify v because it is a view
+
+onlyif flatql
+statement ok
+create view w as select * from t
+
+onlyif flatql
+statement error
+select * from w for system_time as of current_timestamp
+----
+FOR SYSTEM_TIME takes a system-versioned table: w is not one
+
+onlyif flatql
+statement error
+with q as (select 1 as z) select * from q for system_time as of current_timestamp
+----
+FOR SYSTEM_TIME takes a system-versioned table: q is a query
+
+onlyif flatql
+statement ok
+create table n (a integer)
+
+onlyif flatql
+statement error
+select * from n for system_time as of current_timestamp
+----
+FOR SYSTEM_TIME takes a system-versioned table: n is not one
+
+# no index has the old versions
+onlyif flatql
+statement ok
+explain query plan select * from t for system_time as of current_timestamp where id = 1
+
+onlyif flatql
+statement ok
+explain query plan select * from n, t for system_time as of current_timestamp where id = 1
+
+onlyif flatql
+query
+select count(*) from t for system_time between '2000-01-01' and '9000-01-01' tablesample bernoulli (100)
+----
+3
+
+onlyif flatql
+query
+select id, _flatql_history from t for system_time between '2000-01-01' and '9000-01-01'
+----
+1,false
+1,true
+2,true
+
+# ALTER TABLE: 11.27 to 11.30
+onlyif flatql
+statement error
+alter table t drop system versioning
+----
+error in view v after drop system versioning: FOR SYSTEM_TIME takes a system-versioned table: t is not one
+
+onlyif flatql
+statement error
+alter table t drop system versioning restrict
+----
+error in view v after drop system versioning: FOR SYSTEM_TIME takes a system-versioned table: t is not one
+
+onlyif flatql
+statement ok
+alter table t drop system versioning cascade
+
+onlyif flatql
+statement error
+select * from v
+----
+no such table: v
+
+onlyif flatql
+statement error
+select id, a from t for system_time as of current_timestamp
+----
+FOR SYSTEM_TIME takes a system-versioned table: t is not one
+
+onlyif flatql
+query
+pragma table_xinfo(t)
+----
+0,'id','INTEGER',0,NULL,1,0
+1,'a','INTEGER',0,NULL,0,0
+2,'s','timestamp(6) WITH TIME ZONE',1,NULL,0,0
+3,'e','timestamp(6) WITH TIME ZONE',1,NULL,0,0
+
+onlyif flatql
+statement error
+alter table t drop system versioning cascade
+----
+table "t" is not system-versioned
+
+onlyif flatql
+statement ok
+update t set a = 11
+
+onlyif flatql
+statement ok
+alter table t add system versioning
+
+onlyif flatql
+statement error
+alter table t add system versioning
+----
+table "t" is system-versioned already
+
+onlyif flatql
+statement ok
+update t set a = 12
+
+onlyif flatql
+query
+select a from t for system_time from '2000-01-01' to '9000-01-01'
+----
+12
+11
+
+onlyif flatql
+statement error
+alter table t drop period for system_time cascade
+----
+cannot drop the period SYSTEM_TIME of system-versioned table t
+
+onlyif flatql
+statement ok
+alter table t drop system versioning
+
+onlyif flatql
+statement ok
+alter table t drop period for system_time
+
+onlyif flatql
+statement error
+alter table t drop period for system_time cascade
+----
+no such period: system_time
+
+onlyif flatql
+query
+select * from t
+----
+1,12
+
+onlyif flatql
+query
+select * from w
+----
+1,12
+
+onlyif flatql
+query
+select * from flatql.periods
+----
+
+onlyif flatql
+statement error
+alter table t add period for system_time (s, e)
+----
+ADD PERIOD FOR SYSTEM_TIME needs an ADD COLUMN of its start and of its end
+
+onlyif flatql
+statement ok
+alter table t add period for system_time (s, e) add column s timestamp(6) generated always as row start add column e timestamp(6) generated always as row end
+
+onlyif flatql
+statement ok
+alter table t add system versioning
+
+onlyif flatql
+query
+select id, a, s < e, e from t
+----
+1,12,1,9999-12-31 23:59:59.999999
+
+onlyif flatql
+statement ok
+update t set a = 13
+
+onlyif flatql
+query
+select a from t for system_time from '2000-01-01' to '9000-01-01'
+----
+13
+12
+
+onlyif flatql
+statement error
+alter table n add period for system_time (s, e) add s date add column e date generated always as row end
+----
+column "s" of period SYSTEM_TIME must be GENERATED ALWAYS AS ROW START
+
+onlyif flatql
+statement ok
+alter table n add period for system_time (s, e) add e date generated always as row end add s date generated always as row start
+
+onlyif flatql
+statement ok
+insert into n (a) values (1)
+
+onlyif flatql
+query
+select * from n where a = 0
+----
+
+onlyif flatql
+statement error
+alter table n add period for system_time (s, e) add e date generated always as row end add s date generated always as row start
+----
+table "n" has more than one SYSTEM_TIME period
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select count(*) from tt for system_time as of current_timestamp + interval '1' day
+----
+1
+
+onlyif flatql
+statement ok
+delete from tt
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into tt (id, a) values (7, 7)
+
+onlyif flatql
+statement ok
+update tt set a = 8
+
+onlyif flatql
+query
+select a from tt for system_time from '2000-01-01' to '9000-01-01'
+----
+8
+12
+13
+
+onlyif flatql
+statement ok
+rollback
+
+# a trigger, a function; no column of a trigger's row, no parameter (7.6 SR 1 c)
+onlyif flatql
+statement ok
+create table r (id integer primary key, a integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e)) with system versioning
+
+onlyif flatql
+statement ok
+insert into r (id, a) values (1, 1)
+
+onlyif flatql
+statement ok
+create table l (x integer)
+
+onlyif flatql
+statement ok
+create trigger tr after update on r begin insert into l select count(*) from r for system_time from '2000-01-01' to '9000-01-01'; end
+
+onlyif flatql
+statement ok
+create function g() returns integer return (select count(*) from r for system_time from '2000-01-01' to '9000-01-01')
+
+onlyif flatql
+statement error
+create function f(p timestamp) returns integer return (select count(*) from r for system_time as of p)
+----
+FOR SYSTEM_TIME cannot have a parameter of a routine
+
+onlyif flatql
+statement ok
+update r set a = 5
+
+onlyif flatql
+statement ok
+update r set a = 6
+
+onlyif flatql
+query
+select * from l
+----
+2
+3
+
+onlyif flatql
+query
+select g()
+----
+3
+
+onlyif flatql
+statement error
+alter table r drop system versioning
+----
+error in trigger tr after drop system versioning: FOR SYSTEM_TIME takes a system-versioned table: r is not one
+
+onlyif flatql
+statement ok
+alter table r drop system versioning cascade
+
+onlyif flatql
+statement ok
+update r set a = 8
+
+onlyif flatql
+query
+select * from l
+----
+2
+3
+
+onlyif flatql
+statement ok
+create trigger t2 after update on n begin select a from r for system_time as of old.s; end
+
+onlyif flatql
+statement ok
+alter table r add system versioning
+
+onlyif flatql
+statement error
+update n set a = 2
+----
+no such column: old.s
+
+onlyif flatql
+statement ok
+drop trigger t2
+
+# DELETE, UPDATE ... FROM, MERGE and INSERT read them
+onlyif flatql
+statement ok
+insert into r (id, a) values (2, 2)
+
+onlyif flatql
+statement ok
+update r set a = 9 where id = 1
+
+onlyif flatql
+statement ok
+update r set a = h.a from r for system_time from '2000-01-01' to '9000-01-01' as h where h.id = 1 and h.a = 8 and r.id = 2
+
+onlyif flatql
+statement ok
+insert into l select a from r for system_time from '2000-01-01' to '9000-01-01' where id = 2
+
+onlyif flatql
+query
+select x from l order by x
+----
+2
+2
+3
+8
+
+onlyif flatql
+query
+select a from r order by id
+----
+9
+8
+
+onlyif flatql
+statement error
+update r for system_time as of current_timestamp set a = 1
+----
+near "for": syntax error
+
+onlyif flatql
+statement error
+delete from r for system_time as of current_timestamp
+----
+near "for": syntax error
+
+# names
+onlyif flatql
+statement ok
+create table nn (system_time integer)
+
+onlyif flatql
+statement error
+select system_time from nn for system_time as of current_timestamp
+----
+FOR SYSTEM_TIME takes a system-versioned table: nn is not one
+
+onlyif flatql
+statement error
+select * from (select 1) for system_time as of current_timestamp
+----
+near "for": syntax error
+
+onlyif flatql
+statement error
+select a from r for system_time as at current_timestamp
+----
+near "at": syntax error
+
+onlyif flatql
+statement error
+select a from r for system_time between '2000-01-01'
+----
+incomplete input
+
+onlyif flatql
+statement ok
+alter table nn add system integer
+
+onlyif flatql
+statement ok
+alter table nn drop system
+
+onlyif flatql
+statement error
+alter table nn add period for system_time (s, e) add s date generated always as row start add e date generated always as row end
+----
+the period "SYSTEM_TIME" has the name of a column
+
+onlyif flatql
+statement ok
+create table no (a integer)
+
+onlyif flatql
+statement error
+alter table no add period for system_time (s, e) add s date generated always as row start check (s > date '2000-01-01') add e date generated always as row end
+----
+column "s" of period SYSTEM_TIME cannot be in a CHECK
+
+onlyif flatql
+statement error
+alter table no add period for system_time (s, e) add s date generated always as row start add e timestamp generated always as row end
+----
+the columns of period "SYSTEM_TIME" are of two types
+
+onlyif flatql
+statement error
+alter table no add period for system_time (s, e) add s date generated always as row start add f date generated always as row end
+----
+column "f" is GENERATED ALWAYS AS ROW END but not of a PERIOD FOR SYSTEM_TIME
+
+onlyif flatql
+statement error
+alter table no add period for p (s, e) add s date
+----
+near "add": syntax error
+
+onlyif flatql
+statement ok
+create index i on r (s)
+
+onlyif flatql
+statement ok
+alter table r drop system versioning
+
+onlyif flatql
+statement error
+alter table r drop period for system_time
+----
+error in index i after drop column: no such column: s
+
+onlyif flatql
+statement ok
+drop index i
+
+onlyif flatql
+statement ok
+create view rs as select s from r
+
+onlyif flatql
+statement error
+alter table r drop period for system_time
+----
+error in view rs after drop period: no such column: s
+
+onlyif flatql
+statement ok
+alter table r drop period for system_time cascade
+
+onlyif flatql
+statement error
+select * from rs
+----
+no such table: rs
+
+onlyif flatql
+query
+pragma table_xinfo(r)
+----
+0,'id','INTEGER',0,NULL,1,0
+1,'a','INTEGER',0,NULL,0,0

@@ -599,12 +599,7 @@ local M = {
   { "T176", "Sequence generator support", "yes" },
   { "T177", "Sequence generator support: simple restart option", "yes" },
   { "T178", "Identity columns: simple restart option", "yes" },
-  {
-    "T180",
-    "System-versioned tables",
-    "partial",
-    "no FOR SYSTEM_TIME, no ADD and DROP SYSTEM VERSIONING",
-  },
+  { "T180", "System-versioned tables", "yes" },
   { "T181", "Application-time period tables", "yes" },
   { "T191", "Referential action RESTRICT", "yes" },
   { "T200", "Trigger DDL", "yes" },

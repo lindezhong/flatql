@@ -864,6 +864,8 @@ INSERT INTO account VALUES (1, 100, DEFAULT, DEFAULT);
 INSERT INTO account (id, balance) VALUES (2, 50);
 UPDATE account SET balance = 80 WHERE id = 1;   -- the row with 100 stays as an old version
 SELECT id, balance FROM account;                -- 1 | 80, 2 | 50
+SELECT id, balance FROM account
+  FOR SYSTEM_TIME FROM DATE '2000-01-01' TO DATE '9000-01-01' WHERE id = 1;  -- 1 | 80, 1 | 100
 ```
 
 - The two columns are the system's, `NOT NULL`, both `DATE` or both one timestamp type: from when
@@ -879,6 +881,18 @@ SELECT id, balance FROM account;                -- 1 | 80, 2 | 50
 - Statements read and write the current rows, and keys, foreign keys and `CHECK`s are of those only.
   No trigger fires for an old version. A key, a foreign key and a `CHECK` may not have the
   system's columns.
+- `FOR SYSTEM_TIME` after the table's name, before its alias, asks for versions:
+
+  | | the rows current |
+  |---|---|
+  | `t FOR SYSTEM_TIME AS OF x` | at `x` |
+  | `t FOR SYSTEM_TIME FROM x TO y` | at any time from `x` to before `y` |
+  | `t FOR SYSTEM_TIME BETWEEN x AND y` | at any time from `x` to `y`; `BETWEEN SYMMETRIC` in either order |
+
+  `x` and `y` are dates or timestamps (a text is read as one), cast to the period's type; a `NULL`
+  gives no row. They have no column and no parameter of a routine; a `?` or a subquery may be there.
+  No index serves such a query, which `EXPLAIN QUERY PLAN` shows as `SCAN t FOR SYSTEM_TIME`. A
+  view of one is not updatable. Only a system-versioned table takes it, not a view of one.
 - The old versions are in the table's own file, with a hidden column, `_flatql_history`:
   [how](tables-and-files.md#old-versions-of-rows). It is not in `SELECT *`; by its name it can be
   read, not written.
@@ -887,6 +901,12 @@ SELECT id, balance FROM account;                -- 1 | 80, 2 | 50
   `RENAME` works.
 - `PERIOD FOR SYSTEM_TIME` without `WITH SYSTEM VERSIONING` keeps the times of the rows and no old
   version. The table may have a [period](#periods) of its own beside it.
+- `ALTER TABLE t ADD PERIOD FOR SYSTEM_TIME (s, e) ADD COLUMN s ... GENERATED ALWAYS AS ROW START
+  ADD COLUMN e ... GENERATED ALWAYS AS ROW END` gives a table the period with its columns: the rows
+  there are current from then on. `ADD SYSTEM VERSIONING` starts keeping old versions.
+- `DROP SYSTEM VERSIONING [RESTRICT | CASCADE]` deletes the old versions; what asks for `FOR
+  SYSTEM_TIME` of the table (a view, a trigger, an assertion) refuses it, or goes with `CASCADE`.
+  Then `DROP PERIOD FOR SYSTEM_TIME` drops the period and its two columns.
 - Not for a temporary or a foreign table, nor as `LIKE`'s.
 
 ### Indexes
@@ -1060,6 +1080,8 @@ statement, undone together by `ROLLBACK`; the messages are SQLite's (`alter.c`).
   parent row (`FOREIGN KEY constraint failed`) and the parent its key, unless the session
   does not check [foreign keys](#foreign-keys).
 - `ADD PERIOD FOR p (s, e)` and `DROP PERIOD FOR p [CASCADE]`: [periods](#periods).
+- `ADD PERIOD FOR SYSTEM_TIME (s, e) ADD COLUMN ... ADD COLUMN ...`, `DROP PERIOD FOR SYSTEM_TIME`,
+  `ADD` and `DROP SYSTEM VERSIONING`: [system-versioned tables](#system-versioned-tables).
 - `DROP CONSTRAINT name` drops the first `CHECK` or foreign key of that name (not a
   foreign key while deferred violations are counted: `cannot drop foreign key fk: deferred
   foreign key violations are pending`), else the `PRIMARY KEY` or `UNIQUE` of that name
@@ -3912,7 +3934,5 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
-So are the standard's `ALTER TABLE ... ADD` and `DROP PERIOD FOR SYSTEM_TIME` and `ADD SYSTEM
-VERSIONING`; a column may be named `period`.
 `WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates) and
 `LISTAGG` only, as in SQLite (`sum() is not an ordered-set aggregate`).

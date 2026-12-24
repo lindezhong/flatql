@@ -175,14 +175,10 @@ end
 
 -- Times ------------------------------------------------------------------------------------
 
--- A TIMESTAMP WITH TIME ZONE as a column of the period holds it (its CAST).
+-- A date or a timestamp as a column of the period holds it (its CAST).
 local function cast(at, col)
   local datetime = require("flatql.datetime")
-  local v = at
-  if col.affinity ~= "TIMESTAMPTZ" then
-    v = datetime.cast(at, col.affinity:lower())
-  end
-  return datetime.round(v, digits(col))
+  return datetime.round(datetime.cast(at, col.affinity:lower()), digits(col))
 end
 
 ---The end of a current row: the highest value (4.15.2.2), here the year 9999's last.
@@ -247,6 +243,10 @@ function M.time(session, def, st)
   local per = def.sysperiod
   local col = def.columns[per.from]
   local last = col.affinity == "TIMESTAMPTZ" and digits(col) == 6 and latest(st, per)
+  local mine = session.dbs.sys_latest -- of this connection's last transaction
+  if mine and (not last or T.compare(mine, last) > 0) then
+    last = mine
+  end
   if last and T.compare(last, at) >= 0 then
     local ahead = (last.d - at.d) * 86400000000 + last.us - at.us
     if ahead < 1000000 then
@@ -257,7 +257,7 @@ function M.time(session, def, st)
       at = datetime.timestamptz(d, us)
     end
   end
-  session.sys_time = at
+  session.sys_time, session.dbs.sys_latest = at, at
   return at
 end
 
@@ -280,6 +280,24 @@ function M.stamp(session, def, st)
       st.sys_latest = v
     end
   end
+end
+
+---The period of rows that get one by ALTER TABLE: the columns' values by their c.system.
+---@param session table
+---@param cols table[] the two, as they will be
+---@return table
+function M.values(session, cols)
+  local out = {}
+  for _, c in ipairs(cols) do
+    local col = { affinity = T.affinity(c.type), type = c.type }
+    if c.system == "end" then
+      out["end"] = M.forever(col)
+    else
+      local time = { columns = { col }, sysperiod = { from = 1 } }
+      out.start = cast(M.time(session, time, { rows = {} }), col)
+    end
+  end
+  return out
 end
 
 ---A row an UPDATE or a DELETE takes away kept as an old version (15.7, 15.13 GR 9), ended now; not
@@ -313,6 +331,74 @@ function M.keep(session, def, st, row)
   session.journal:push(function()
     list[#list] = nil
   end)
+end
+
+-- Queries ----------------------------------------------------------------------------------
+
+---What gives the rows of FOR SYSTEM_TIME (7.6 GR 1 c ii): the table's current rows and old versions
+---that were current at a time (AS OF), or at one of a stretch of time, whose end is in it (BETWEEN)
+---or not (FROM). A NULL gives none.
+---@param session table
+---@param v table the parser's: { op, from, to, symmetric }
+---@param def table
+---@param st table
+---@param compile fun(e: table): table
+---@return fun(): table[]
+function M.query(session, v, def, st, compile)
+  local per = def.sysperiod
+  local from, to = per.from, per.to
+  local col = def.columns[from]
+  local none = {}
+  local datetime = require("flatql.datetime")
+  local function point(e)
+    local x = compile(e)
+    return function()
+      local at = x.f(none)
+      if type(at) == "string" then
+        at = datetime.parse("timestamptz", at)
+      end
+      local kind = T.typeof(at)
+      if at ~= NULL and kind ~= "date" and kind ~= "timestamp" and kind ~= "timestamptz" then
+        local got = T.type_name(at)
+        E.raise("ERROR", "FOR SYSTEM_TIME takes dates or timestamps, not type %s", got)
+      end
+      return at
+    end
+  end
+  local first, second = point(v.from), v.to and point(v.to)
+  local at, rows
+  return function()
+    if rows and at == session.runs then
+      return rows
+    end
+    local a, b = first(), second and second()
+    local out = {}
+    rows, at = out, session.runs
+    if a == NULL or b == NULL then
+      return out
+    end
+    if v.symmetric then
+      local one, two = datetime.cast(a, "timestamptz"), datetime.cast(b, "timestamptz")
+      if T.compare(one, two) > 0 then
+        a, b = b, a
+      end
+    end
+    a, b = cast(a, col), b and cast(b, col)
+    local order = b and T.compare(a, b) or 0
+    if order > 0 or order == 0 and v.op == "from" then
+      return out
+    end
+    local last = v.op == "from" and -1 or 0 -- a start at the end of BETWEEN's is in it
+    local compare = T.compare
+    for _, list in ipairs({ st.rows, st.history or none }) do
+      for _, row in ipairs(list) do
+        if compare(row[to], a) > 0 and compare(row[from], b or a) <= last then
+          out[#out + 1] = row
+        end
+      end
+    end
+    return out
+  end
 end
 
 -- Files ------------------------------------------------------------------------------------

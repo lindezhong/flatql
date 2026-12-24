@@ -1433,7 +1433,7 @@ local function add_column(session, s)
   end
   not_a_period(def, c.name)
   sysversion.check_name(c.name)
-  if c.system then
+  if c.system and not s.values then
     E.raise("ERROR", 'column "%s" is of no PERIOD FOR SYSTEM_TIME', c.name)
   end
   if def.by_name[lower(c.name)] then
@@ -1447,6 +1447,7 @@ local function add_column(session, s)
     c.collate = collation.check(session, c.collate, schema)
   end
   require("flatql.sqlrow").only_null(c.type, c.default)
+  local given = s.values and s.values[c.system] -- a system's column's (add_period)
   if c.default then
     local cx = planner.context(session, nil, null_param)
     cx.default_of, cx.home = c.name, planner.home_of(session, def)
@@ -1457,7 +1458,7 @@ local function add_column(session, s)
   if gen and gen.stored and #rows > 0 then
     E.raise("ERROR", "cannot add a STORED column") -- alter.c:470
   end
-  if #rows > 0 and not gen and not seqname then
+  if #rows > 0 and not gen and not seqname and not given then
     local null_default = not c.default or (c.default.kind == "literal" and c.default.value == NULL)
     if c.notnull and null_default then
       E.raise("ERROR", "Cannot add a NOT NULL column with default value NULL")
@@ -1535,7 +1536,9 @@ local function add_column(session, s)
   end
   if st then
     local value = NULL ---@type any
-    if not seqrow then
+    if given then
+      value = given
+    elseif not seqrow then
       value = planner.default_value(session, ndef, cid + 1)
     end
     if value ~= NULL and #rows > 0 then
@@ -1568,6 +1571,9 @@ local function add_column(session, s)
         and { op = "add", name = c.name, col = ndef.columns[cid + 1] }
       or nil
     local nst = storage.altered(st, ndef, map, value, op)
+    if given then
+      storage.write_missing(nst, cid + 1) -- no DEFAULT that a missing key would read as
+    end
     if fill then
       for _, row in ipairs(sysversion.all(nst)) do
         fill(row)
@@ -1690,7 +1696,7 @@ local function drop_column(session, s)
     end
   end))
   local ndef = assert(d.catalog:def(sc, def.name))
-  local plain = false
+  local plain = s.after ~= nil
   for _, c in ipairs(ndef.columns) do
     plain = plain or not c.generated
   end
@@ -1701,7 +1707,8 @@ local function drop_column(session, s)
       def.name
     )
   end
-  M.check_texts(session, d, sc, ndef, "drop column", s.cascade and schema or nil)
+  local cascade = s.cascade and schema or nil
+  M.check_texts(session, d, sc, ndef, s.after or "drop column", cascade, nil, s.after ~= nil)
   if st then
     local map = {}
     for k = 1, #def.columns do
@@ -1710,9 +1717,11 @@ local function drop_column(session, s)
       end
     end
     local op = { op = "drop", name = col.name }
-    session.journal:push(
-      dbs:replace_store(schema, def.name, storage.altered(st, ndef, map, nil, op))
-    )
+    local nst = storage.altered(st, ndef, map, nil, op)
+    if s.action == "drop_versioning" then
+      nst.history = nil -- 11.30 GR 2
+    end
+    session.journal:push(dbs:replace_store(schema, def.name, nst))
   end
   return 0
 end
@@ -2468,11 +2477,98 @@ local function options(session, s)
   return 0
 end
 
+-- ADD PERIOD FOR SYSTEM_TIME (s, e) with its two ADD COLUMN (11.27): the rows there are current
+-- from now on.
+local function add_system_period(session, s, def, d, sc)
+  if def.sysperiod then
+    E.raise("ERROR", 'table "%s" has more than one SYSTEM_TIME period', def.name)
+  elseif def.by_name.system_time then
+    E.raise("ERROR", 'the period "SYSTEM_TIME" has the name of a column')
+  elseif #(s.adds or {}) ~= 2 then
+    E.raise("ERROR", "ADD PERIOD FOR SYSTEM_TIME needs an ADD COLUMN of its start and of its end")
+  end
+  local cols = { s.adds[1].def, s.adds[2].def }
+  sysversion.check({ name = def.name, columns = cols, periods = { s.period } })
+  local values = sysversion.values(session, cols)
+  for _, a in ipairs(s.adds) do
+    a = setmetatable({ schema = s.schema, table = s.table, values = values }, { __index = a })
+    add_column(session, a)
+  end
+  local row = catalog.period_row(sc, def.name, s.period)
+  session.journal:push(d.catalog:insert_rows({ { "periods", row } }))
+  sysversion.check_table(assert(d.catalog:def(sc, def.name)))
+  return 0
+end
+
+-- DROP PERIOD FOR SYSTEM_TIME (11.28): its two columns go with it.
+local function drop_system_period(session, s, def, d)
+  local per = def.sysperiod
+  if per.mark then
+    E.raise("ERROR", "cannot drop the period SYSTEM_TIME of system-versioned table %s", def.name)
+  end
+  session.journal:push(d.catalog:remove_rows(function(t, row)
+    return not (t == "periods" and row == per.row)
+  end))
+  for _, cid in ipairs({ per.from, per.to }) do
+    drop_column(session, {
+      schema = s.schema,
+      table = s.table,
+      column = def.columns[cid].name,
+      cascade = s.cascade,
+      after = "drop period",
+    })
+  end
+  return 0
+end
+
+-- ADD SYSTEM VERSIONING (11.29): the hidden column, false in every row.
+local function add_versioning(session, s)
+  local schema, def, st, d, sc = target(session, s)
+  if not def.sysperiod then
+    E.raise("ERROR", "SYSTEM VERSIONING needs a PERIOD FOR SYSTEM_TIME")
+  elseif def.sysperiod.mark then
+    E.raise("ERROR", 'table "%s" is system-versioned already', def.name)
+  end
+  local c = sysversion.mark_column()
+  local row = { sc, def.name, #def.columns, c.name, c.type, c.notnull, NULL, 0, NULL, false }
+  for i = #row + 1, 16 do
+    row[i] = NULL
+  end
+  session.journal:push(d.catalog:insert_rows({ { "columns", row } }))
+  local ndef = assert(d.catalog:def(sc, def.name))
+  if st then
+    local map = identity(def)
+    map[#def.columns + 1] = false
+    local op = { op = "add", name = c.name, col = ndef.columns[#def.columns + 1] }
+    local nst = storage.altered(st, ndef, map, false, op)
+    nst.history = {}
+    storage.write_missing(nst, #ndef.columns)
+    session.journal:push(session.dbs:replace_store(schema, def.name, nst))
+  end
+  return 0
+end
+
+-- DROP SYSTEM VERSIONING (11.30): the old versions go, and the hidden column.
+local function drop_versioning(session, s)
+  local _, def = target(session, s)
+  if not (def.sysperiod and def.sysperiod.mark) then
+    E.raise("ERROR", 'table "%s" is not system-versioned', def.name)
+  end
+  return drop_column(session, {
+    action = "drop_versioning",
+    schema = s.schema,
+    table = s.table,
+    column = sysversion.MARK,
+    cascade = s.cascade,
+    after = "drop system versioning",
+  })
+end
+
 -- ADD PERIOD FOR p (s, e) (the standard's 11.27): each row's period must start before it ends.
 local function add_period(session, s)
   local _, def, st, d, sc = target(session, s)
   if s.period.system then
-    E.raise("UNSUPPORTED", "ADD PERIOD FOR SYSTEM_TIME is not supported")
+    return add_system_period(session, s, def, d, sc)
   end
   local period = require("flatql.period")
   local before = false
@@ -2503,7 +2599,7 @@ local function drop_period(session, s)
   if not per then
     E.raise("ERROR", "no such period: %s", s.name)
   elseif per.system then
-    E.raise("UNSUPPORTED", "DROP PERIOD FOR SYSTEM_TIME is not supported")
+    return drop_system_period(session, s, def, d)
   end
   local function need_cascade()
     if not s.cascade then
@@ -2542,6 +2638,8 @@ end
 
 local ACTIONS = {
   add_period = add_period,
+  add_versioning = add_versioning,
+  drop_versioning = drop_versioning,
   drop_period = drop_period,
   options = options,
   column_options = options,

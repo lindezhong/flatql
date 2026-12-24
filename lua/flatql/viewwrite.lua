@@ -152,7 +152,9 @@ local function not_updatable(session, sel)
     return NOT_SINGLE
   end
   local item = sel.from[1]
-  if #sel.from == 1 and (item.select or item.inner or item.args or not item.name) then
+  if #sel.from == 1 and item.system_time then
+    return "Views containing FOR SYSTEM_TIME are not automatically updatable."
+  elseif #sel.from == 1 and (item.select or item.inner or item.args or not item.name) then
     return NOT_SINGLE
   end
   local realm = session.realm

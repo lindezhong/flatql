@@ -284,7 +284,9 @@ function M.analyze(session, schema, vdef, sel, check)
       return nil, "Views containing a partitioned join are not automatically updatable."
     end
     local item = { k = k, keys = {}, def = sc.def }
-    if f.name and not (f.args or f.select or f.inner or f.tablesample or f.given) then
+    if
+      f.name and not (f.args or f.select or f.inner or f.tablesample or f.system_time or f.given)
+    then
       local ok, s, def = pcall(session.dbs.find, session.dbs, f.schema, f.name)
       if ok and not (def.matview or def.system) then
         item.schema, item.def, item.name = s, def, def.name

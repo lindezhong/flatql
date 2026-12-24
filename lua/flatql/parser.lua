@@ -1926,6 +1926,37 @@ function M.parse(sql, file, dynamic)
     return out
   end
 
+  -- FOR SYSTEM_TIME AS OF t | BETWEEN [ASYMMETRIC | SYMMETRIC] t AND u | FROM t TO u after a
+  -- system-versioned table's name (9075-2 7.6): { from, to, op, symmetric }.
+  local function versions_clause()
+    local v = { line = peek().line, col = peek().col }
+    i = i + 2
+    if accept_kw("AS") then
+      if not accept_word("OF") then
+        syntax()
+      end
+      v.op, v.from = "as of", parse_expr(PREC.EQ + 1)
+    elseif accept_kw("BETWEEN") then
+      v.op = "between"
+      v.symmetric = accept_word("SYMMETRIC") or nil
+      if not v.symmetric then
+        accept_word("ASYMMETRIC")
+      end
+      v.from = parse_expr(PREC.EQ + 1)
+      expect_kw("AND")
+      v.to = parse_expr(PREC.EQ + 1)
+    else
+      expect_kw("FROM")
+      v.op = "from"
+      in_portion = true
+      v.from = parse_expr(PREC.EQ + 1)
+      in_portion = false
+      expect_kw("TO")
+      v.to = parse_expr(PREC.EQ + 1)
+    end
+    return v
+  end
+
   -- FROM's list of tables (parse.y seltablist): table [AS alias], then joinop table
   -- [AS alias] [ON expr | USING (names)] ... nest: see partitioned.
   local function from_list(nest)
@@ -2010,6 +2041,13 @@ function M.parse(sql, file, dynamic)
           end
         end
       end
+      local system_time
+      if is_kw("FOR") and is_word("SYSTEM_TIME", 1) then
+        if not tname or args then
+          syntax()
+        end
+        system_time = versions_clause()
+      end
       local alias
       local function sample_next()
         return is_word("TABLESAMPLE") and is_name(1) and is_op("(", 2)
@@ -2040,6 +2078,7 @@ function M.parse(sql, file, dynamic)
       end
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
+      item.system_time = system_time
       if sample_next() then
         -- TABLESAMPLE method (percent) [REPEATABLE (seed)] (the standard's T613,
         -- PostgreSQL's gram.y tablesample_clause): of a table (planner from_scope).
@@ -3929,9 +3968,18 @@ function M.parse(sql, file, dynamic)
       elseif cname or is_kw("CHECK") then
         check_def(cname)
       elseif is_word("SYSTEM") and is_word("VERSIONING", 1) then -- not a column "system"
-        unsupported(peek(), "ADD SYSTEM VERSIONING")
+        i = i + 2
+        s.action = "add_versioning"
       elseif is_period() then
         s.action, s.period = "add_period", period_def()
+        -- PERIOD FOR SYSTEM_TIME (s, e) ADD [COLUMN] s ... ADD [COLUMN] e ... (11.27)
+        while s.period.system and #(s.adds or {}) < 2 and accept_kw("ADD") do
+          accept_kw("COLUMN")
+          local tmp = { columns = {}, unique = {}, checks = {}, name = s.table }
+          tmp.def = column_def(tmp)
+          s.adds = s.adds or {}
+          s.adds[#s.adds + 1] = tmp
+        end
       else
         accept_kw("COLUMN")
         local tmp = { columns = {}, unique = {}, checks = {}, name = s.table, foreign = foreign }
@@ -3944,6 +3992,10 @@ function M.parse(sql, file, dynamic)
       if accept_kw("CONSTRAINT") then
         s.action = "drop_constraint"
         s.name = name(true)
+        s.cascade = drop_behavior()
+      elseif is_word("SYSTEM") and is_word("VERSIONING", 1) then
+        i = i + 2
+        s.action = "drop_versioning"
         s.cascade = drop_behavior()
       elseif is_period() then
         i = i + 2

@@ -140,6 +140,44 @@ describe("a system-versioned table", function()
     assert.are.equal(3, #versions(db))
   end)
 
+  it("gives the rows of a time, a prepared statement's too", function()
+    local db = connect(":memory:")
+    exec(db, VERSIONED:format(""))
+    exec(db, "INSERT INTO t (id, a) VALUES (1, 10), (2, 20)")
+    now = now + 1000
+    exec(db, "UPDATE t SET a = 11 WHERE id = 1")
+    now = now + 1000
+    exec(db, "DELETE FROM t WHERE id = 2")
+    local function rows(clause, ...)
+      local st = assert(db:prepare("SELECT a FROM t FOR SYSTEM_TIME " .. clause .. " ORDER BY a"))
+      local out = {}
+      for row in st:rows({ ... }) do
+        out[#out + 1] = row[1]
+      end
+      return table.concat(out, " ")
+    end
+    local at = "2025-01-01 00:00:%s+00"
+    local before, first, second, third =
+      "2024-12-31 23:59:59.999999+00", at:format("00"), at:format("01"), at:format("02")
+    assert.are.equal("", rows("AS OF ?", before))
+    assert.are.equal("10 20", rows("AS OF ?", first))
+    assert.are.equal("10 20", rows("AS OF ?", at:format("00.999999")))
+    assert.are.equal("11 20", rows("AS OF ?", second))
+    assert.are.equal("11", rows("AS OF ?", third))
+    assert.are.equal("10 20", rows("FROM ? TO ?", before, second))
+    assert.are.equal("10 11 20", rows("BETWEEN ? AND ?", before, second))
+    assert.are.equal("10 11 20", rows("BETWEEN SYMMETRIC ? AND ?", second, before))
+    assert.are.equal("", rows("FROM ? TO ?", second, second))
+    assert.are.equal("11 20", rows("BETWEEN ? AND ?", second, second))
+    assert.are.equal("", rows("BETWEEN ? AND ?", third, second))
+    local one = assert(db:prepare("SELECT count(*) FROM t FOR SYSTEM_TIME AS OF ?"))
+    for _, want in ipairs({ { before, 0 }, { first, 2 }, { third, 1 }, { before, 0 } }) do
+      for row in one:rows({ want[1] }) do
+        assert.are.equal(want[2], row[1])
+      end
+    end
+  end)
+
   it("has the times without versioning too, and no old version", function()
     local db = connect(":memory:")
     exec(db, TABLE)
@@ -171,6 +209,42 @@ describe("a system-versioned table", function()
       for row in db:rows("PRAGMA integrity_check") do
         assert.are.equal("ok", row[1])
       end
+    end)
+  end
+
+  for _, format in ipairs({ "json", "csv", "yaml" }) do
+    it("starts and stops keeping versions in a " .. format .. " file", function()
+      local db = connect()
+      exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER) USING " .. format)
+      exec(db, "INSERT INTO t VALUES (1, 10), (2, 20)")
+      local plain = read(dir .. "/t." .. format)
+      now = now + 1000
+      exec(
+        db,
+        "ALTER TABLE t ADD PERIOD FOR SYSTEM_TIME (s, e) "
+          .. "ADD COLUMN s TIMESTAMP(6) GENERATED ALWAYS AS ROW START "
+          .. "ADD COLUMN e TIMESTAMP(6) GENERATED ALWAYS AS ROW END"
+      )
+      exec(db, "ALTER TABLE t ADD SYSTEM VERSIONING")
+      now = now + 1000
+      exec(db, "UPDATE t SET a = 11 WHERE id = 1")
+      local forever = "9999-12-31 23:59:59.999999"
+      local want = {
+        "1 11 2025-01-01 00:00:02 " .. forever .. " false",
+        "2 20 2025-01-01 00:00:01 " .. forever .. " false",
+        "1 10 2025-01-01 00:00:01 2025-01-01 00:00:02 true",
+      }
+      assert.are.same(want, versions(db))
+      assert.are.same(want, versions(connect()))
+      exec(db, "BEGIN")
+      exec(db, "ALTER TABLE t DROP SYSTEM VERSIONING")
+      exec(db, "ROLLBACK")
+      assert.are.same(want, versions(db))
+      exec(db, "ALTER TABLE t DROP SYSTEM VERSIONING")
+      exec(db, "ALTER TABLE t DROP PERIOD FOR SYSTEM_TIME")
+      assert.are.same({ "1 11", "2 20" }, versions(connect()))
+      exec(db, "UPDATE t SET a = 10 WHERE id = 1")
+      assert.are.equal(plain, read(dir .. "/t." .. format))
     end)
   end
 

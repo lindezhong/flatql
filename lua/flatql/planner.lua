@@ -626,6 +626,9 @@ local function routine_param(e, cx)
   if not k then
     return nil
   end
+  if root.point then -- 7.6 SR 1 c
+    E.raise("ERROR", "FOR SYSTEM_TIME cannot have a parameter of a routine")
+  end
   local rn = cx.session and cx.session.renaming
   if rn and rn.param then
     rn.param(e) -- ALTER TABLE ... RENAME: a column's new name may be a parameter's
@@ -6582,6 +6585,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         store = { idx = {}, rows = cte.rows }
       elseif cte and f.tablesample then
         E.raise("ERROR", "TABLESAMPLE clause can only be applied to tables and materialized views")
+      elseif cte and f.system_time then
+        E.raise("ERROR", "FOR SYSTEM_TIME takes a system-versioned table: %s is a query", f.name)
       elseif cte then
         local plan = cte.plan and cte_plan(session, cte, param)
           or materialized(cte.name, cte_plan, session, cte, param)
@@ -6608,6 +6613,13 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
           -- A foreign table: its rows scanned when the query runs (foreign_scans), into a
           -- store of this scope's own (a statement writing it has the table's).
           store = { idx = {}, rows = {} }
+        end
+        if f.system_time and not (def.sysperiod and def.sysperiod.mark) then
+          E.raise(
+            "ERROR",
+            "FOR SYSTEM_TIME takes a system-versioned table: %s is not one",
+            def.name
+          )
         end
         if def.view and f.tablesample then
           E.raise(
@@ -6639,10 +6651,29 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
                 stok = f.stok,
                 indexed_by = f.indexed_by,
                 not_indexed = f.not_indexed,
+                system_time = f.system_time,
               },
             },
           })
           def.periods = periods_shown(wrapped.def)
+        elseif f.system_time then
+          -- Its rows and old versions of the time asked: no index has those.
+          local get = require("flatql.sysversion").query(
+            session,
+            f.system_time,
+            def,
+            store,
+            function(e)
+              -- 7.6 SR 1 c: no column, a trigger's row's neither, no parameter of a routine.
+              local pcx, trigger = M.context(session, nil, param), session.trigger
+              pcx.point, session.trigger = true, nil
+              local ok, x = pcall(compile, e, pcx)
+              session.trigger = trigger
+              return ok and x or error(x, 0)
+            end
+          )
+          store = { idx = {}, rows = {} }
+          subs[#subs + 1] = { store = store, get = get, plan = {} }
         end
       end
     end
@@ -7018,6 +7049,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         local name, detail = name_of(sc), "SCAN " .. name_of(sc)
         if sc.def.tvf then
           detail = "SCAN " .. name .. " VIRTUAL TABLE"
+        elseif sc.from.system_time and not sc.base then
+          detail = "SCAN " .. name .. " FOR SYSTEM_TIME"
         elseif sc.def.foreign and sc.schema then
           detail = require("flatql.med").explain(session, sc.schema, sc.def, name)
         elseif step.ix then
@@ -7036,6 +7069,8 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       end
     elseif scope.def.tvf then
       put("SCAN " .. name_of(scope) .. " VIRTUAL TABLE", scope.from)
+    elseif scope.from.system_time and not scope.base then
+      put("SCAN " .. name_of(scope) .. " FOR SYSTEM_TIME", scope.from)
     elseif scope.def.foreign and scope.schema then
       put(
         require("flatql.med").explain(session, scope.schema, scope.def, name_of(scope)),

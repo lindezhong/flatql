@@ -1494,24 +1494,21 @@ select id, a, s < e, e > localtimestamp from t
 ----
 1,10,TRUE,TRUE
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a from t for system_time as of timestamp '1901-01-01 00:00:00'
 ----
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a from t for system_time from timestamp '1901-01-01 00:00:00' to timestamp '9000-01-01 00:00:00'
 ----
 10
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no FOR SYSTEM_TIME
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a from t for system_time between timestamp '1901-01-01 00:00:00' and timestamp '1902-01-01 00:00:00'
 ----
@@ -1617,9 +1614,8 @@ select id, a from t
 ----
 1,10
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no ADD or DROP SYSTEM VERSIONING
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 alter table t drop system versioning cascade
 
@@ -1629,11 +1625,179 @@ statement error
 alter table t drop system versioning cascade
 ----
 
-# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none; no ADD or DROP SYSTEM VERSIONING
+# by hand: 9075-2, 7.6, 11.3, 11.4, 11.29, 11.30; PostgreSQL has none
 skipif postgresql
-xfail flatql
 statement ok
 alter table t add system versioning
+
+# by hand: 9075-2, 11.3; PostgreSQL has none
+skipif postgresql
+statement ok
+create table h (id integer, a integer, s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e)) with system versioning
+
+# by hand: 9075-2, 15.10 GR 2; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into h (id, a) values (1, 10), (2, 20)
+
+# by hand: 9075-2, 15.13 GR 9: the old version stays; PostgreSQL has none
+skipif postgresql
+statement ok
+update h set a = 11 where id = 1
+
+# by hand: 9075-2, 15.7 GR 5: the old version stays; PostgreSQL has none
+skipif postgresql
+statement ok
+delete from h where id = 2
+
+# by hand: 9075-2, 7.6 SR 2: the current rows; PostgreSQL has none
+skipif postgresql
+query
+select id, a from h
+----
+1,11
+
+# by hand: 9075-2, 7.6 GR 1 c ii 1 D III; PostgreSQL has none
+skipif postgresql
+query
+select id, a from h for system_time from timestamp '1901-01-01 00:00:00' to timestamp '9000-01-01 00:00:00' order by a
+----
+1,10
+1,11
+2,20
+
+# by hand: 9075-2, 7.6 GR 1 c ii 1 D II; PostgreSQL has none
+skipif postgresql
+query
+select id, a from h for system_time between timestamp '1901-01-01 00:00:00' and timestamp '9000-01-01 00:00:00' order by a
+----
+1,10
+1,11
+2,20
+
+# by hand: 9075-2, 7.6 SR 1 b: ASYMMETRIC; PostgreSQL has none
+skipif postgresql
+query
+select id, a from h for system_time between timestamp '9000-01-01 00:00:00' and timestamp '1901-01-01 00:00:00'
+----
+
+# by hand: 9075-2, 7.6 GR 1 c ii 1 C I; PostgreSQL has none
+skipif postgresql
+query
+select count(*) from h for system_time between symmetric timestamp '9000-01-01 00:00:00' and timestamp '1901-01-01 00:00:00'
+----
+3
+
+# by hand: 9075-2, 7.6 GR 1 c ii 1 D I; PostgreSQL has none
+skipif postgresql
+query
+select x.id, x.a from h for system_time as of (select max(s) from h) as x where x.id = 1
+----
+1,11
+
+# by hand: 9075-2, 7.6: an old version ends where the next starts; PostgreSQL has none
+skipif postgresql
+query
+select count(*) from h for system_time from timestamp '1901-01-01 00:00:00' to timestamp '9000-01-01 00:00:00' x join h y on y.id = x.id and x.e = y.s
+----
+1
+
+# by hand: 9075-2, 7.6 SR 1 c: no column; PostgreSQL has none
+skipif postgresql
+statement error
+select * from h for system_time as of s
+----
+
+# by hand: 9075-2, 7.6 SR 3: a date or a timestamp; PostgreSQL has none
+skipif postgresql
+statement error
+select * from h for system_time as of 5
+----
+
+# by hand: 9075-2, 11.29; PostgreSQL has none
+skipif postgresql
+statement ok
+create table g (id integer)
+
+# by hand: 9075-2, 7.6 SR 1 a: a system-versioned table; PostgreSQL has none
+skipif postgresql
+statement error
+select * from g for system_time as of current_timestamp
+----
+
+# by hand: 9075-2, 11.29 SR 4: a period first; PostgreSQL has none
+skipif postgresql
+statement error
+alter table g add system versioning
+----
+
+# by hand: 9075-2, 11.27 SR 4 c: with its columns; PostgreSQL has none
+skipif postgresql
+statement error
+alter table g add period for system_time (s, e)
+----
+
+# by hand: 9075-2, 11.27; PostgreSQL has none
+skipif postgresql
+statement ok
+insert into g values (1)
+
+# by hand: 9075-2, 11.27; PostgreSQL has none
+skipif postgresql
+statement ok
+alter table g add period for system_time (s, e) add column s timestamp(6) generated always as row start add column e timestamp(6) generated always as row end
+
+# by hand: 9075-2, 11.27 GR 1 c; PostgreSQL has none
+skipif postgresql
+query
+select id, s < e from g
+----
+1,TRUE
+
+# by hand: 9075-2, 11.29; PostgreSQL has none
+skipif postgresql
+statement ok
+alter table g add system versioning
+
+# by hand: 9075-2, 11.28 SR 2 a: not while versioned; PostgreSQL has none
+skipif postgresql
+statement error
+alter table g drop period for system_time restrict
+----
+
+# by hand: 9075-2, 11.32; PostgreSQL has none
+skipif postgresql
+statement ok
+create view v (n) as select count(*) from g for system_time as of current_timestamp
+
+# by hand: 9075-2, 11.30 SR 3 a; PostgreSQL has none
+skipif postgresql
+statement error
+alter table g drop system versioning restrict
+----
+
+# by hand: 9075-2, 11.30 GR 3; PostgreSQL has none
+skipif postgresql
+statement ok
+alter table g drop system versioning cascade
+
+# by hand: 9075-2, 11.30 GR 3: the view went too; PostgreSQL has none
+skipif postgresql
+statement error
+select * from v
+----
+
+# by hand: 9075-2, 11.28 GR 1: its columns go; PostgreSQL has none
+skipif postgresql
+statement ok
+alter table g drop period for system_time restrict
+
+# by hand: 9075-2, 11.28 GR 1: its columns go; PostgreSQL has none
+skipif postgresql
+query
+select * from g
+----
+1
 
 feature T181
 # by hand: 9075-2, 11.3, 11.7, 11.8, 14.9, 14.14; PostgreSQL has range types instead

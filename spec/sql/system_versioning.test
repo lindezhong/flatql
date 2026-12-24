@@ -675,18 +675,6 @@ select id, a from mv
 11,77
 
 onlyif flatql
-statement error
-alter table m drop period for system_time
-----
-DROP PERIOD FOR SYSTEM_TIME is not supported
-
-onlyif flatql
-statement error
-alter table m add system versioning
-----
-ADD SYSTEM VERSIONING is not supported
-
-onlyif flatql
 statement ok
 create table n (a integer check (a > (select count(s) from m where s is null)), s timestamp(6) generated always as row start, e timestamp(6) generated always as row end, period for system_time (s, e))
 

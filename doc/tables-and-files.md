@@ -126,7 +126,8 @@ current row, `true` in an old version.
 - An `UPDATE` edits the row's record in place and appends the old version; a `DELETE` takes the
   record out and appends it as an old version.
 - A record without the column (one written by hand) is what its end says: current when it is the
-  year 9999's last moment. One whose column says otherwise than its end is `CORRUPT`.
+  year 9999's last moment. It needs its start and its end. One whose column says otherwise than
+  its end is `CORRUPT`.
 - Names of columns that start with `_flatql_` are reserved for such columns: `CREATE TABLE`, `ADD
   COLUMN` and `RENAME COLUMN` refuse them (`column name reserved for internal use`).
 
