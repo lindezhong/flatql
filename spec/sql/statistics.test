@@ -1,0 +1,126 @@
+# The aggregates of variance, covariance and regression (T621; foundation_t.test has PostgreSQL's
+# results): what only flatql has.
+onlyif flatql
+statement ok
+create table t (g integer, i integer, d decimal(12,3), r real, f decfloat(34), y integer)
+
+onlyif flatql
+statement ok
+insert into t values (1, 60, 1.5, 60, 1.5, 1), (1, 49, 2.250, 49, 2.25, 2), (1, 10, null, 0.1, 7, 4), (2, 5, 3.1, 5, 9, 5), (2, 5, 3.1, 5, 9, 9), (3, null, null, null, null, 1)
+
+# No DISTINCT (9075-2 10.9 SR 2)
+onlyif flatql
+statement error
+select var_pop(distinct i) from t
+----
+DISTINCT is not allowed in VAR_POP()
+
+onlyif flatql
+statement error
+select stddev_samp(distinct i) over () from t
+----
+DISTINCT is not allowed in STDDEV_SAMP()
+
+onlyif flatql
+statement error
+select corr(distinct y, i) from t
+----
+DISTINCT aggregates must have exactly one argument
+
+# The types: a decimal of exact numbers, a REAL with a REAL, a DECFLOAT(34) with a DECFLOAT
+onlyif flatql
+query
+select typeof(var_pop(i)), typeof(stddev_samp(d)), typeof(var_samp(r)), typeof(stddev_pop(f)), typeof(covar_pop(y, i)), typeof(regr_count(y, i)) from t
+----
+'decimal','decimal','real','decfloat','real','integer'
+
+onlyif flatql
+query
+select g, var_pop(f), var_samp(f), stddev_pop(f) from t group by g order by g
+----
+1,5.930555555555555555555555555555556,8.895833333333333333333333333333333,2.435273199367076259689254391356709
+2,0,0,0
+3,NULL,NULL,NULL
+
+onlyif flatql
+query
+select stddev_pop(x), var_pop(x) from (values (cast(1 as decfloat(34))), (5)) as v (x)
+----
+2,4
+
+# A REAL after exact values
+onlyif flatql
+query
+select var_pop(x), stddev_pop(x) from (values (1), (2.5), (4.0e0), (6)) as v (x)
+----
+3.421875,1.8498310733685928
+
+# Exact beyond 2^53
+onlyif flatql
+query
+select var_pop(x), stddev_pop(x) from (values (9007199254740991), (-9007199254740991), (3)) as v (x)
+----
+54086425609737775787593663774723,7354347395230781
+
+# A frame that slides, of exact numbers and of REALs
+onlyif flatql
+query
+select i, var_pop(i) over w, var_samp(d) over w, stddev_pop(r) over w, regr_sxy(y, i) over w from t where i > 5 window w as (order by i rows between 1 preceding and current row) order by i
+----
+10,0,NULL,0.0,0.0
+49,380.2500000000000000,NULL,24.45,-39.0
+60,30.2500000000000000,0.28125000000000000000,5.5,-5.5
+
+onlyif flatql
+query
+select y, var_pop(i) filter (where i < 60) over (order by y, i) from t where i is not null order by y
+----
+1,NULL
+2,0
+4,380.2500000000000000
+5,386.8888888888888889
+9,340.1875000000000000
+
+# Texts that are numbers, as sum() takes them; no dates
+onlyif flatql
+query
+select var_pop(x), regr_sxx(x, x) from (values ('1'), ('3')) as v (x)
+----
+1.00000000000000000000,2.0
+
+onlyif flatql
+statement error
+select var_pop(date '2020-01-01')
+----
+function var_pop(date) does not exist
+
+onlyif flatql
+statement error
+select covar_pop(1, interval '1' day)
+----
+function covar_pop(interval) does not exist
+
+onlyif flatql
+statement error
+select corr(1)
+----
+wrong number of arguments to function corr()
+
+# Beyond a REAL's range, as sum() and x * y: Inf; no number, NULL
+onlyif flatql
+query
+select var_pop(x), covar_pop(x, x), corr(x, x) from (values (1e200), (-1e200)) as v (x)
+----
+Inf,Inf,NULL
+
+onlyif flatql
+query
+select corr(y, x), regr_r2(y, x), regr_intercept(y, x) from (values (1e-200, 1e-200), (2e-200, 2e-200), (3e-200, 4e-200)) as v (y, x)
+----
+NULL,NULL,NULL
+
+onlyif flatql
+query
+select var_pop(x), regr_avgx(1, x), covar_samp(x, x) from (values (1e999), (1)) as v (x)
+----
+NULL,Inf,NULL

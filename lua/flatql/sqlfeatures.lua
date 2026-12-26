@@ -488,7 +488,12 @@ local M = {
   { "F869", "SQL implementation info population", "yes" },
   { "R010", "Row pattern recognition: FROM clause", "yes" },
   { "R020", "Row pattern recognition: WINDOW clause", "no", "no row pattern recognition" },
-  { "R030", "Row pattern recognition: full aggregate support", "no", "no row pattern recognition" },
+  {
+    "R030",
+    "Row pattern recognition: full aggregate support",
+    "partial",
+    "no DISTINCT, FILTER, ORDER BY in an aggregate",
+  },
   { "S011", "Distinct data types", "yes" },
   { "S011-01", "USER_DEFINED_TYPES view", "yes" },
   { "S023", "Basic structured types", "no", "no structured types" },

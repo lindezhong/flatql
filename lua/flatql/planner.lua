@@ -1269,9 +1269,11 @@ local function array_collected(ctx, of)
 end
 
 -- What an aggregate d of collections (ARRAY_AGG, COLLECT) or of multisets (FUSION, INTERSECTION)
--- needs to know of its argument.
+-- needs to know of its argument; whether the aggregate takes DISTINCT.
 local function collecting(d, e, ctx, cx)
-  if not (d.collects or d.of_multisets) then
+  if d.no_distinct and e.distinct then -- (9075-2 10.9 SR 2)
+    E.raise("ERROR", "DISTINCT is not allowed in %s()", e.name:upper())
+  elseif not (d.collects or d.of_multisets) then
     return
   end
   local t = overload.plain(cx.session, overload.type_of(e.args[1], cx))

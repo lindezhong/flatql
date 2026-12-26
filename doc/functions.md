@@ -547,6 +547,11 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
 | `any_value(X)` | one of the non-NULL values (the first); NULL with none |
 | `array_agg(X)` | an [array](sql.md#arrays) of the values, NULLs too, in the order of its `ORDER BY`; NULL with no rows |
+| `var_pop(X)`, `var_samp(X)` | the variance, of all there is or of a sample (over N − 1; NULL with fewer than two values): a decimal of INTEGERs and decimals, a REAL with a REAL among them, a `DECFLOAT(34)` with a DECFLOAT |
+| `stddev_pop(X)`, `stddev_samp(X)` | the standard deviation: the square root of the variance, of its type |
+| `covar_pop(Y, X)`, `covar_samp(Y, X)`, `corr(Y, X)` | the covariance and the correlation coefficient (−1 to 1), REALs |
+| `regr_slope(Y, X)`, `regr_intercept(Y, X)`, `regr_r2(Y, X)` | the least-squares line through the points: its slope, where it meets the Y axis, how well it fits (0 to 1); NULL when all Xs are equal |
+| `regr_count(Y, X)`, `regr_avgx(Y, X)`, `regr_avgy(Y, X)`, `regr_sxx(Y, X)`, `regr_syy(Y, X)`, `regr_sxy(Y, X)` | what the line is made of: the number of points, the means, the sums of squared differences from them and of the differences' products |
 | `collect(X)` | a [multiset](sql.md#multisets) of the values, NULLs too; NULL with no rows |
 | `fusion(M)` | the elements of all the multisets M in one; NULL with no multiset but NULLs |
 | `intersection(M)` | a multiset with each value as often as in the M that has it least; NULL likewise |
@@ -563,6 +568,17 @@ rounded to 34 digits once. `avg` is the exact sum over the count: write
 `round(avg(X), 2)` for fewer digits, `avg(CAST(X AS REAL))` for a REAL. `FILTER (WHERE expr)`
 feeds an aggregate only the rows where expr is true; every aggregate is also a window
 function ([SQL](sql.md#window-functions)).
+
+The variances and what follows them (the standard's T621; SQLite has none) give PostgreSQL's
+results. The variance of exact numbers is computed exactly and has the digits a quotient has
+(`var_pop` of 60 and 49 is `30.2500000000000000`); the functions of two arguments compute with
+REALs, Y, the dependent variable, first, over the rows where neither is NULL, and are NULL with no
+such row (`regr_count` 0). None takes `DISTINCT` (`DISTINCT is not allowed in VAR_POP()`:
+the standard's rule; PostgreSQL takes it).
+
+```sql
+SELECT region, stddev_samp(amount), regr_slope(amount, month) FROM sales GROUP BY region;
+```
 
 `median`, `percentile`, `percentile_cont` and `percentile_disc` are SQLite's
 (`SQLITE_ENABLE_PERCENTILE`). They put the non-NULL Ys in order and take the place

@@ -327,6 +327,11 @@ function M.div(a, b)
   return wrap(D.div(big(a), big(b)))
 end
 
+---The square root of v (not negative), rounded to e digits after the point.
+function M.sqrt(v, e)
+  return wrap(D.sqrt(big(v), e))
+end
+
 ---The remainder of a by b (not zero), of a's sign, at the larger scale.
 function M.mod(a, b)
   local x, ea = parts(a)

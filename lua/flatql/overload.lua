@@ -309,11 +309,12 @@ for t, names in pairs({
   INTEGER = [[length char_length character_length octet_length unicode instr position
     width_bucket ntile cardinality array_max_cardinality json_array_length json_error_position json_valid]],
   BIGINT = [[count row_number rank dense_rank random changes total_changes last_insert_rowid
-    nextval currval lastval setval unixepoch]],
+    nextval currval lastval setval unixepoch regr_count]],
   DECIMAL = "date_part extract",
   DOUBLE = [[acos acosh asin asinh atan atan2 atanh cos cosh degrees exp ln log log10 log2 pi pow
     power radians sin sinh sqrt tan tanh total julianday percent_rank cume_dist median
-    percentile percentile_cont]],
+    percentile percentile_cont covar_pop covar_samp corr regr_slope regr_intercept regr_r2
+    regr_avgx regr_avgy regr_sxx regr_syy regr_sxy]],
   VARCHAR = [[char concat concat_ws format printf hex quote soundex strftime typeof unistr
     unistr_quote date time datetime timediff group_concat string_agg listagg json_type
     json_pretty col_description obj_description sqlite_version merge_action]],
@@ -659,6 +660,11 @@ local function of_call(e, cx)
         or "BIGINT"
     end
     return first and first:find("^INTERVAL") and first or nil
+  elseif name:find("^var_") or name:find("^stddev_") then
+    if first and NUMBER[first] then
+      return first == "DECFLOAT" and first or NUMBER[first] >= NUMBER.REAL and "DOUBLE" or "DECIMAL"
+    end
+    return nil
   end
   return t
 end

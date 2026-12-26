@@ -349,6 +349,27 @@ function M.ratio(v, w, p)
   return make(na ~= nb, q, x, p) -- (rounded by the digit after the last: what r adds is less)
 end
 
+---The square root of v (not negative), at its precision: an exact root with the digits it needs.
+function M.sqrt(v)
+  local _, a, x = parts(v)
+  local p = v.p
+  if #a == 0 then
+    return make(false, a, floor(x / 2), p)
+  end
+  local up = max(0, 2 * (p + 1) - count(a))
+  up = up + (x - up) % 2
+  local n = shifted(a, up)
+  local r = D.root(n)
+  x = (x - up) / 2
+  if up > 1 and cmp(D.times(r, r), n) == 0 then
+    local zeros = min(#digits_of(r):match("0*$"), floor(up / 2))
+    if zeros > 0 then
+      r, x = divide(r, power(zeros)), x + zeros
+    end
+  end
+  return make(false, r, x, p)
+end
+
 ---v / w, w not zero.
 function M.div(v, w)
   return M.ratio(operands(v, w))

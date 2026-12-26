@@ -285,6 +285,36 @@ function M.div(a, b)
   return M.round(make(a.neg ~= b.neg, q, scale + 1), scale)
 end
 
+-- The whole square root of limbs n: Newton's steps, down to it from above.
+local function root(n)
+  if #n == 0 then
+    return n
+  end
+  local s = digits_of(n)
+  local rest = max(#s - 14, 0)
+  rest = rest + rest % 2
+  local top = floor((tonumber(s:sub(1, #s - rest)) or 0) ^ 0.5) + 1
+  local x = shifted(limbs(("%d"):format(top)), rest / 2)
+  while true do
+    local y = divide(plus(x, (divide(n, x))), { 2 })
+    if cmp(y, x) >= 0 then
+      return x
+    end
+    x = y
+  end
+end
+M.root = root
+
+---The square root of a (not negative), rounded to scale digits after the point.
+---@param a table
+---@param scale integer
+---@return table
+function M.sqrt(a, scale)
+  local up = 2 * (scale + 1) - a.scale -- one digit more, to round by
+  local n = up >= 0 and shifted(a.int, up) or (divide(a.int, power(-up)))
+  return M.round(make(false, root(n), scale + 1), scale)
+end
+
 ---The remainder of a by b (b not zero), of a's sign.
 function M.mod(a, b)
   local x, y, scale = aligned(a, b)

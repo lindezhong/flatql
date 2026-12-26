@@ -206,9 +206,8 @@ select n, d, s from ticker match_recognize (partition by symbol order by tradeda
 ----
 7,6,159
 
-# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select a, v from ticker match_recognize (partition by symbol order by tradeday measures a.price as a, var_pop(u.price) as v one row per match after match skip past last row pattern (a b) subset u = (a, b) define b as b.price < prev(b.price)) as m order by a
 ----
