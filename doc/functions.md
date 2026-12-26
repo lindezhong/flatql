@@ -187,7 +187,7 @@ shows its `-0.0` as `0.0`; only `atan2` and division tell them apart).
 | `sqlite_source_id()` | `'flatql '` and its version, where SQLite gives its check-in |
 | `sqlite_compileoption_used(X)` | 1 when X (with or without `SQLITE_`, case ignored) names an option of SQLite's build that flatql behaves as, else 0 |
 | `sqlite_compileoption_get(N)` | the Nth such option, from 0; NULL past the last |
-| `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER` | `'flatql'`: a handle has one user, with every privilege (the standard's; names without parentheses) |
+| `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER` | `'flatql'`: a handle has one user, with [every privilege](sql.md#privileges-and-roles) (the standard's; names without parentheses) |
 | `CURRENT_CATALOG` | `'flatql'`: the catalog is every database of the handle |
 | `CURRENT_SCHEMA` | the current database (`'main'`, or the one `USE` / `SET SCHEMA` chose) |
 | `CURRENT_PATH` | the databases functions are looked for in, as [`SET PATH`](sql.md#sql-paths) takes them: `'"flatql"."main","flatql"."temp"'` |

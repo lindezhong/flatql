@@ -1469,7 +1469,8 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
   its conformance annex (Foundation, SQL/MED, SQL/XML: the list PostgreSQL keeps in
   `src/backend/catalog/sql_features.txt`) with flatql's status of each: `yes`,
   `partial`, `no`, `host` (embedded SQL, modules, locators, routines and foreign-data
-  wrappers' interface written in a host language: not for a Lua API) or `network`
+  wrappers' interface written in a host language: not for a Lua API; privileges and
+  roles: a database is files, the operating system's to protect) or `network`
   (connections, out of scope), and a note saying what is missing.
   `spec/standard/*.test` hold the tests, in `spec/sqltest.lua`'s format with a `feature`
   line before each feature's records; `make golden` fills in their results by running

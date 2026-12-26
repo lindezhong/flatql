@@ -101,17 +101,17 @@ E071-02	UNION ALL table operator	yes
 E071-03	EXCEPT DISTINCT table operator	yes	
 E071-05	Columns combined via table operators need not have exactly the same data type	yes	
 E071-06	Table operators in subqueries	yes	
-E081	Basic Privileges	no	no GRANT or REVOKE
-E081-01	SELECT privilege	no	no privileges
-E081-02	DELETE privilege	no	no privileges
-E081-03	INSERT privilege at the table level	no	no privileges
-E081-04	UPDATE privilege at the table level	no	no privileges
-E081-05	UPDATE privilege at the column level	no	no privileges
-E081-06	REFERENCES privilege at the table level	no	no privileges
-E081-07	REFERENCES privilege at the column level	no	no privileges
-E081-08	WITH GRANT OPTION	no	no privileges
-E081-09	USAGE privilege	no	no privileges
-E081-10	EXECUTE privilege	no	no privileges
+E081	Basic Privileges	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-01	SELECT privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-02	DELETE privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-03	INSERT privilege at the table level	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-04	UPDATE privilege at the table level	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-05	UPDATE privilege at the column level	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-06	REFERENCES privilege at the table level	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-07	REFERENCES privilege at the column level	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-08	WITH GRANT OPTION	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-09	USAGE privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+E081-10	EXECUTE privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 E091	Set functions	yes	
 E091-01	AVG	yes	
 E091-02	COUNT	yes	
@@ -162,21 +162,21 @@ F021-03	VIEWS view	yes
 F021-04	TABLE_CONSTRAINTS view	yes	
 F021-05	REFERENTIAL_CONSTRAINTS view	yes	
 F021-06	CHECK_CONSTRAINTS view	yes	
-F031	Basic schema manipulation	partial	see its subfeatures
+F031	Basic schema manipulation	partial	GRANT and REVOKE only is missing (host); see its subfeatures
 F031-01	CREATE TABLE statement to create persistent base tables	yes	
 F031-02	CREATE VIEW statement	yes	
-F031-03	GRANT statement	no	no GRANT
+F031-03	GRANT statement	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 F031-04	ALTER TABLE statement: ADD COLUMN clause	yes	
 F031-13	DROP TABLE statement: RESTRICT clause	yes	
 F031-16	DROP VIEW statement: RESTRICT clause	yes	
-F031-19	REVOKE statement: RESTRICT clause	no	no REVOKE
+F031-19	REVOKE statement: RESTRICT clause	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 F032	CASCADE drop behavior	yes	
 F033	ALTER TABLE statement: DROP COLUMN clause	yes	
-F034	Extended REVOKE statement	no	no REVOKE
-F035	REVOKE with CASCADE	no	no REVOKE
-F036	REVOKE statement performed by non-owner	no	no REVOKE
-F037	REVOKE statement: GRANT OPTION FOR clause	no	no REVOKE
-F038	REVOKE of a WITH GRANT OPTION privilege	no	no REVOKE
+F034	Extended REVOKE statement	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+F035	REVOKE with CASCADE	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+F036	REVOKE statement performed by non-owner	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+F037	REVOKE statement: GRANT OPTION FOR clause	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+F038	REVOKE of a WITH GRANT OPTION privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 F041	Basic joined table	yes	
 F041-01	Inner join (but not necessarily the INNER keyword)	yes	
 F041-02	INNER keyword	yes	
@@ -239,12 +239,12 @@ F302	INTERSECT table operator	yes
 F303	INTERSECT DISTINCT table operator	yes	
 F304	EXCEPT ALL table operator	yes	
 F305	INTERSECT ALL table operator	yes	
-F311	Schema definition statement	partial	see its subfeatures
+F311	Schema definition statement	partial	GRANT only is missing (host); see its subfeatures
 F311-01	CREATE SCHEMA	yes	
 F311-02	CREATE TABLE for persistent base tables	yes	
 F311-03	CREATE VIEW	yes	
 F311-04	CREATE VIEW: WITH CHECK OPTION	yes	
-F311-05	GRANT statement	no	no GRANT
+F311-05	GRANT statement	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 F312	MERGE statement	yes	
 F313	Enhanced MERGE statement	yes	
 F314	MERGE statement with DELETE branch	yes	
@@ -313,7 +313,7 @@ F696	Additional translation documentation	no	no translations
 F701	Referential update actions	yes	
 F711	ALTER domain	yes	
 F721	Deferrable constraints	yes	a CHECK is never deferrable (as in PostgreSQL)
-F731	INSERT column privileges	no	no privileges
+F731	INSERT column privileges	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 F741	Referential MATCH types	yes	
 F751	View CHECK enhancements	yes	
 F761	Session management	yes	
@@ -464,7 +464,7 @@ T213	INSTEAD OF triggers	yes
 T214	BEFORE triggers	yes	
 T215	AFTER triggers	yes	
 T216	Ability to require true search condition before trigger is invoked	yes	
-T217	TRIGGER privilege	no	no privileges
+T217	TRIGGER privilege	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 T218	Multiple triggers for the same event executed in the order created	yes	
 T231	Sensitive cursors	yes	
 T241	START TRANSACTION statement	yes	
@@ -473,7 +473,7 @@ T261	Chained transactions	yes
 T262	Multiple server transactions	network	transactions across servers
 T271	Savepoints	yes	
 T272	Enhanced savepoint management	yes	
-T281	SELECT privilege with column granularity	no	no privileges
+T281	SELECT privilege with column granularity	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 T285	Enhanced derived column names	yes	
 T301	Functional dependencies	yes	
 T312	OVERLAY function	yes	
@@ -490,8 +490,8 @@ T323	Explicit security for external routines	host	external routines in a host la
 T324	Explicit security for SQL routines	yes	
 T325	Qualified SQL parameter references	yes	
 T326	Table functions	yes	
-T331	Basic roles	no	no roles
-T332	Extended roles	no	no roles
+T331	Basic roles	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
+T332	Extended roles	host	privileges and roles: a database is files, which the operating system's permissions protect; GRANT is an error
 T341	Overloading of SQL-invoked functions and SQL-invoked procedures	yes	
 T351	Bracketed comments	yes	
 T431	Extended grouping capabilities	yes	

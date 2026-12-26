@@ -327,7 +327,7 @@ onlyif flatql
 statement error
 create schema sd grant select on t to bob
 ----
-GRANT is not supported
+GRANT is not supported: the permissions of a database are those of its files
 
 onlyif flatql
 statement error

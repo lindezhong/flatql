@@ -399,6 +399,13 @@ function M.parse(sql, file, dynamic)
     fail_at(t, "UNSUPPORTED", "%s is not supported", what)
   end
 
+  -- GRANT, REVOKE and roles, at t: a privilege that whoever opens the files goes around would
+  -- only seem to protect them.
+  local function no_privileges(t, what)
+    local why = "%s is not supported: the permissions of a database are those of its files"
+    fail_at(t, "UNSUPPORTED", why, what)
+  end
+
   local function is_kw(word, k)
     local t = peek(k)
     return t.type == "keyword" and t.value == word
@@ -6708,6 +6715,9 @@ function M.parse(sql, file, dynamic)
       return parse_create_table(start, temp)
     end
     local t = peek()
+    if not temp and is_word("ROLE") and is_name(1) then
+      no_privileges(start, "CREATE ROLE")
+    end
     local med = later_parsers().create(start, temp)
     if med then
       return med
@@ -6855,7 +6865,11 @@ function M.parse(sql, file, dynamic)
   end
 
   local function parse_drop()
+    local start = peek()
     expect_kw("DROP")
+    if is_word("ROLE") and is_name(1) then
+      no_privileges(start, "DROP ROLE")
+    end
     local med = later_parsers().drop()
     if med then
       return med
@@ -7074,6 +7088,11 @@ function M.parse(sql, file, dynamic)
           return { kind = "set_session", what = what:lower(), value = parse_expr() }
         end
       end
+      if is_word("ROLE") and (is_name(1) or peek(1).type == "string") then
+        no_privileges(peek(), "SET ROLE")
+      elseif is_word("SESSION") and is_word("AUTHORIZATION", 1) then
+        no_privileges(peek(), "SET SESSION AUTHORIZATION")
+      end
       local none = is_word("NO") and is_word("COLLATION", 1)
       if none or is_word("COLLATION") then
         -- SET COLLATION value | SET NO COLLATION [FOR character sets] (F693, 19.10)
@@ -7244,7 +7263,7 @@ function M.parse(sql, file, dynamic)
         while is_kw("CREATE") or is_word("GRANT") do
           local u = peek()
           if is_word("GRANT") then
-            unsupported(u, "GRANT")
+            no_privileges(u, "GRANT")
           end
           local el = parse_statement() --[[@as table]]
           local ek = el.kind
@@ -7497,6 +7516,10 @@ function M.parse(sql, file, dynamic)
         s.items[#s.items + 1] = x
       until not accept_op(",")
       return s
+    elseif
+      (is_word("GRANT") or is_word("REVOKE")) and (is_name(1) or peek(1).type == "keyword")
+    then
+      no_privileges(t, t.value:upper())
     elseif t.type == "id" and t.value:upper() == "TRUNCATE" and not t.quoted then
       -- TRUNCATE [TABLE] [ONLY] t [*], ... [RESTART | CONTINUE IDENTITY] [CASCADE |
       -- RESTRICT] (PostgreSQL gram.y TruncateStmt).

@@ -4051,6 +4051,24 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
   in `temp` and the current database, not in every attached one as SQLite does
   ([Databases](databases.md#a-directory)).
 
+## Privileges and roles
+
+flatql has none, as SQLite, and does not mean to. A database is files: who may read or write
+them reads or writes the data, with flatql or without it, and there is no login that would say who
+runs a statement. A `GRANT` that is taken would only seem to protect something. So `GRANT`,
+`REVOKE`, `CREATE ROLE`, `DROP ROLE`, `SET ROLE` and `SET SESSION AUTHORIZATION` are errors:
+
+```
+GRANT is not supported: the permissions of a database are those of its files
+```
+
+- Protect a database with the permissions of the operating system on its files and directory.
+- A handle has one user, `flatql`, with every privilege: `CURRENT_USER`, and the privilege views
+  of [`information_schema`](metadata.md#information_schema), say so.
+- The standard has privileges (E081, and `GRANT` and `REVOKE` in F031) among its mandatory features:
+  flatql does not conform to the whole of its Core, and features.tsv has them as `host`, left to
+  what flatql runs on.
+
 ## Not yet
 
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is

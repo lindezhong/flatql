@@ -93,7 +93,8 @@ The standard's schema is flatql's database (the first part of `sales.orders`):
 - Its elements are made in it, in one statement: `CREATE TABLE`, `VIEW`, `INDEX`,
   `SEQUENCE` and `TRIGGER`, not separated by `;`. An element naming another schema fails
   (`CREATE specifies a schema (other) different from the one being created (sales)`), as
-  does `IF NOT EXISTS` with elements, and a `GRANT` is `UNSUPPORTED`.
+  does `IF NOT EXISTS` with elements, and a [`GRANT`](sql.md#privileges-and-roles)
+  is `UNSUPPORTED`.
 - `PATH name, ...` after the name is where the calls its objects keep are looked for
   ([SQL paths](sql.md#sql-paths)).
 - `AUTHORIZATION user` is taken and recorded nowhere: a handle has one user. Without a

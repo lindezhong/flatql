@@ -2493,40 +2493,6 @@ select msg from log order by n
 'big 2'
 'less 2'
 
-feature T217
-statement ok
-create table t (a integer primary key, b integer)
-
-statement ok
-insert into t values (1, 2)
-
-# no privileges
-xfail flatql
-statement ok
-create role r_t217
-
-# no privileges
-xfail flatql
-statement ok
-grant trigger on t to r_t217
-
-# no privileges
-xfail flatql
-statement ok
-set role r_t217
-
-# no privileges
-xfail flatql
-statement error
-select a from t
-----
-42501
-
-# no privileges
-xfail flatql
-statement ok
-set role none
-
 feature T218
 # PostgreSQL fires them in the order of their names
 skipif postgresql
@@ -2862,45 +2828,6 @@ skipif postgresql
 statement error
 create procedure x () language sql reads sql data new savepoint level savepoint s
 ----
-
-feature T281
-statement ok
-create table t (a integer primary key, b integer)
-
-statement ok
-insert into t values (1, 2)
-
-# no privileges
-xfail flatql
-statement ok
-create role r_t281
-
-# no privileges
-xfail flatql
-statement ok
-grant select (a) on t to r_t281
-
-# no privileges
-xfail flatql
-statement ok
-set role r_t281
-
-query
-select a from t
-----
-1
-
-# no privileges
-xfail flatql
-statement error
-select b from t
-----
-42501
-
-# no privileges
-xfail flatql
-statement ok
-set role none
 
 feature T285
 query
@@ -3281,82 +3208,6 @@ select x, y from unnest(table (select a, b from u)) as t (x, y)
 1,'x'
 2,'y'
 3,'z'
-
-feature T331
-# no roles
-xfail flatql
-statement ok
-create role r_t331
-
-# no roles
-xfail flatql
-statement ok
-create role r_t331b
-
-# no roles
-xfail flatql
-statement ok
-grant r_t331 to r_t331b
-
-# no roles
-xfail flatql
-statement ok
-set role r_t331
-
-# no roles
-xfail flatql
-query
-select current_role
-----
-'r_t331'
-
-# no roles
-xfail flatql
-statement ok
-set role none
-
-# no roles
-xfail flatql
-statement ok
-revoke r_t331 from r_t331b restrict
-
-# no roles
-xfail flatql
-statement ok
-drop role r_t331
-
-# no roles: a syntax error
-xfail flatql
-statement error
-set role r_t331
-----
-22023
-
-feature T332
-# no roles
-xfail flatql
-statement ok
-create role r_t332 with admin current_user
-
-# no roles
-xfail flatql
-statement ok
-create role r_t332b
-
-# no roles
-xfail flatql
-statement ok
-grant r_t332 to r_t332b with admin option granted by current_user
-
-# no roles
-xfail flatql
-statement ok
-revoke admin option for r_t332 from r_t332b granted by current_user restrict
-
-query
-select count(*) from information_schema.enabled_roles where role_name = 'no_such'
-----
-0
 
 feature T341
 statement ok

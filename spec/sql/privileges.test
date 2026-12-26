@@ -1,0 +1,109 @@
+# No privileges and no roles (the standard's E081, T331): a database is files.
+onlyif flatql
+statement error
+grant select on t to public
+----
+GRANT is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+grant all privileges on table t to bob with grant option
+----
+GRANT is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+grant boss to bob
+----
+GRANT is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+revoke grant option for select on t from bob cascade
+----
+REVOKE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+create role boss
+----
+CREATE ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+create role boss with admin current_user
+----
+CREATE ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+drop role boss
+----
+DROP ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+set role boss
+----
+SET ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+set role 'boss'
+----
+SET ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+set role none
+----
+SET ROLE is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+set session authorization 'bob'
+----
+SET SESSION AUTHORIZATION is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+create schema sd grant select on t to bob
+----
+GRANT is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+create function f() returns integer language sql begin atomic grant select on t to bob; return 1; end
+----
+GRANT is not supported: the permissions of a database are those of its files
+
+onlyif flatql
+statement error
+grant
+----
+near "grant": syntax error
+
+# The words are names still
+onlyif flatql
+statement ok
+create table role (role integer, "grant" integer, revoke integer)
+
+onlyif flatql
+statement ok
+insert into role values (1, 2, 3)
+
+onlyif flatql
+query
+select role, revoke from role
+----
+1,3
+
+onlyif flatql
+statement ok
+drop table role
+
+onlyif flatql
+query
+select current_user
+----
+'flatql'

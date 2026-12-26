@@ -352,7 +352,7 @@ WHERE table_schema = CURRENT_SCHEMA;
 | `routine_table_usage`, `routine_column_usage`, `routine_routine_usage`, `routine_sequence_usage` | the same of a routine's body, its names looked up in its own database |
 | `view_period_usage`, `routine_period_usage`, `trigger_period_usage` | the periods a view, a routine or a trigger names, by `FOR SYSTEM_TIME` and `FOR PORTION OF` too |
 | `column_column_usage`, `check_constraint_routine_usage` | the columns a [generated column](sql.md#generated-columns) (`dependent_column`) is made of; the functions `CHECK`s and assertions call |
-| `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and no `GRANT`: it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
+| `table_privileges`, `column_privileges`, `usage_privileges`, `routine_privileges` | flatql has one user, and [no `GRANT`](sql.md#privileges-and-roles): it has every privilege, grantable, of everything; `SELECT` alone of the `flatql` database's tables and of these views |
 | `enabled_roles`, `applicable_roles` | that user; empty: no role is granted |
 | `sql_features` | the standard's features, and whether flatql has them (`is_supported`): one it has in part is `NO`, `comments` saying what is missing. The list the test suite checks, [features.tsv](../spec/standard/features.tsv) |
 | `sql_parts` | the standard's parts: none is flatql's whole, so each is `NO` |
