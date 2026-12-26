@@ -50,9 +50,9 @@ function M.new(p)
   end
 
   -- RUNNING f(...), FINAL f(...) and f(x.*) as f(...) and f(*), f's token knowing the rest, up to
-  -- the ")" of the clause.
+  -- the ")" of the clause: the tokens after RUNNING and FINAL.
   local function rewrite()
-    local k, depth = 0, 0
+    local k, depth, marked = 0, 0, {}
     while peek(k).type ~= "eof" do
       if is_word("PATTERN", k) and is_op("(", k + 1) then -- a pattern has no calls
         local open = 0
@@ -67,6 +67,7 @@ function M.new(p)
         and is_op("(", k + 2)
       then
         peek(k + 1).semantics = peek(k).value:lower()
+        marked[#marked + 1] = peek(k + 1)
         p.remove(k, 1)
       elseif is_op("(", k) then
         depth = depth + 1
@@ -77,11 +78,12 @@ function M.new(p)
       elseif is_op(")", k) then
         depth = depth - 1
         if depth < 0 then
-          return
+          break
         end
       end
       k = k + 1
     end
+    return marked
   end
 
   local alternatives
@@ -273,7 +275,7 @@ function M.new(p)
     local t = peek()
     local m = { input = input.alias or input.name, line = t.line, col = t.col }
     p.advance(2)
-    rewrite()
+    local marked = rewrite()
     if p.accept_kw("PARTITION") then
       expect_kw("BY")
       m.partition = {}
@@ -319,6 +321,12 @@ function M.new(p)
     excluding = nil
     common(m)
     expect_op(")")
+    for _, tok in ipairs(marked) do
+      if not tok.plain_call then -- (SUBSTRING(x FROM 2), CAST ...: no aggregate)
+        local word = tok.semantics:upper()
+        p.fail_at(tok, "ERROR", "%s is for aggregates, FIRST and LAST only", word)
+      end
+    end
     if excluding and m.all == "unmatched" then
       p.fail_at(excluding, "SYNTAX", "WITH UNMATCHED ROWS takes no {- -} in PATTERN")
     end

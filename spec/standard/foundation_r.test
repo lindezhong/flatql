@@ -198,9 +198,8 @@ skipif postgresql
 statement ok
 insert into ticker values ('XYZ', date '2009-06-08', 50), ('XYZ', date '2009-06-09', 60), ('XYZ', date '2009-06-10', 49), ('XYZ', date '2009-06-11', 40), ('XYZ', date '2009-06-12', 35), ('XYZ', date '2009-06-13', 45), ('XYZ', date '2009-06-14', 45), ('ABC', date '2009-06-08', 7), ('ABC', date '2009-06-09', 8)
 
-# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select n, d, s from ticker match_recognize (partition by symbol order by tradeday measures count(*) as n, count(distinct x.price) as d, sum(x.price) filter (where x.price > 45) as s one row per match after match skip past last row pattern (x{7}) define x as x.price > 0) as m
 ----
@@ -213,3 +212,26 @@ select a, v from ticker match_recognize (partition by symbol order by tradeday m
 ----
 40,6.25
 60,30.25
+
+# by hand: ISO/IEC 9075-2:2016, as in Oracle's and Trino's manuals; PostgreSQL has none
+skipif postgresql
+query
+select n, f, d, p from ticker match_recognize (partition by symbol order by tradeday measures count(*) as n, final count(distinct price) as f, count(distinct price) as d, percentile_disc(0.5) within group (order by x.price) as p all rows per match pattern (x{3}) define x as x.price > 40) as m order by n
+----
+1,3,1,50
+2,3,2,50
+3,3,3,50
+
+# by hand: ISO/IEC 9075-2:2016, as in Oracle's and Trino's manuals; PostgreSQL has none
+skipif postgresql
+query
+select n, l from ticker match_recognize (partition by symbol order by tradeday measures count(*) filter (where classifier() = 'a') as n, listagg(cast(price as varchar(5)), '-') within group (order by price) as l pattern ((a | b)+) define a as a.price > 45, b as sum(price) < 400) as m order by n
+----
+0,'7-8'
+3,'35-40-45-45-49-50-60'
+
+# by hand: ISO/IEC 9075-2:2016, as in Oracle's and Trino's manuals; PostgreSQL has none
+skipif postgresql
+statement error
+select n from ticker match_recognize (order by tradeday measures sum(a.price + b.price) as n pattern (a b) define a as true) as m
+----

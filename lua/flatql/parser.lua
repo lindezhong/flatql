@@ -942,6 +942,7 @@ function M.parse(sql, file, dynamic)
     end
     if made then
       node = made
+      node.tok = t.semantics and t or nil
       i = i - 1 -- its ")", read below
     elseif accept_op("*") then
       node.star = true
@@ -966,6 +967,7 @@ function M.parse(sql, file, dynamic)
       end
     end
     expect_op(")")
+    t.plain_call = t.semantics -- (parsepattern.lua: RUNNING, FINAL)
     if fname:lower() == "listagg" and not node.order_by and is_kw("WITHIN") then
       -- LISTAGG(x, sep) WITHIN GROUP (ORDER BY ...) (T625): the aggregate's ORDER BY.
       i = i + 1

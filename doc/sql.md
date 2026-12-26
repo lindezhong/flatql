@@ -2471,10 +2471,11 @@ quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
   the last row of `x`; `prev(x.c [, n])` and `next(x.c [, n])` go `n` rows (default 1) back or on in
   the partition from the last row of `x`, `prev(first(x.c), 2)` from its first. The first
   argument is an expression over one variable's columns, `n` a constant.
-- An aggregate is over the rows of the variable its arguments name so far: `sum(x.c)`,
-  `count(x.*)`; without a name, `count(*)`, over the match. It takes no `prev`, `first` or other
-  aggregate, and none of these takes it; `DISTINCT`, `FILTER` and `ORDER BY` are not supported in
-  it yet.
+- Any aggregate is over the rows of the variable its arguments name so far: `sum(x.c)`,
+  `count(x.*)`; without a name, `count(*)`, over the match. `DISTINCT`, `FILTER`, `ORDER BY` and
+  `WITHIN GROUP` go with it, and name the same variable. `classifier()` may be in it
+  (`count(*) FILTER (WHERE classifier() = 'x')`); `prev`, `first` or another aggregate may not, nor
+  it in one of them.
 - `RUNNING` and `FINAL` before an aggregate, `first` or `last` say whether it sees the rows up to
   the one in question (the default) or the whole match: with `ALL ROWS PER MATCH`, `count(*)`
   numbers a match's rows and `FINAL count(*)` is their number. `FINAL` is not for `DEFINE`.

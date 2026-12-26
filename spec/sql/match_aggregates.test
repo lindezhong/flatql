@@ -1,0 +1,159 @@
+# The aggregates of MATCH_RECOGNIZE in full (the standard's R030; SQL:2016), after the same
+# sources as match_recognize.test.
+onlyif flatql
+statement ok
+create table t (i integer, v integer, w text, f boolean)
+
+onlyif flatql
+statement ok
+insert into t values (1, 3, 'c', false), (2, 1, 'A', true), (3, 3, 'a', false), (4, null, null, null), (5, 2, 'b', true)
+
+# DISTINCT, FILTER, ORDER BY: of the match, and running
+onlyif flatql
+query
+select * from t match_recognize (order by i measures count(distinct a.v) as d, sum(a.v) filter (where a.v > 1) as s, group_concat(a.w, '-' order by a.w) as o, count(*) filter (where v is null) as n pattern (a+) define a as true)
+----
+3,8,'A-a-b-c',1
+
+onlyif flatql
+query
+select i, d, s, o, x from t match_recognize (order by i measures count(distinct v) as d, sum(distinct v) filter (where i > 1) as s, array_agg(v order by v desc, i) as o, final array_agg(i order by w nulls last) as x all rows per match pattern (a+) define a as true)
+----
+1,1,NULL,[3],[2,3,5,1,4]
+2,2,1,[3,1],[2,3,5,1,4]
+3,2,4,[3,3,1],[2,3,5,1,4]
+4,2,4,[3,3,1,null],[2,3,5,1,4]
+5,3,6,[3,3,2,1,null],[2,3,5,1,4]
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures group_concat(distinct w collate nocase order by w) as g, count(distinct w) as n pattern (a+) define a as true)
+----
+'A,b,c',4
+
+# In DEFINE: at most two different values
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as a, last(i) as z, array_agg(v) as l pattern (a+) define a as count(distinct a.v) <= 2 and count(*) filter (where v is null) = 0)
+----
+1,3,[3,1,3]
+5,5,[2]
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures count(*) as n pattern (a+ b) define b as b.w > max(a.w) filter (where a.i < 3))
+----
+4
+
+# WITHIN GROUP, and every kind of aggregate
+onlyif flatql
+query
+select * from t match_recognize (order by i measures percentile_disc(0.5) within group (order by a.v) as p, listagg(a.w, ',') within group (order by a.w desc) as l, rank(2) within group (order by a.v nulls last) as r pattern (a+) define a as true)
+----
+2,'c,b,a,A',2
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures json_arrayagg(a.v order by a.i desc) as j, json_objectagg(a.i : a.w null on null) as o, json_group_array(a.v) as g, collect(a.v) as c, every(a.f) as e, any_value(a.f) as y, min(a.f) as m pattern (a+) define a as true)
+----
+'[2,3,1,3]','{"1":"c","2":"A","3":"a","4":null,"5":"b"}','[3,1,3,null,2]',[3,1,3,null,2],false,false,false
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures var_pop(a.v) as v, regr_slope(a.v, a.i) as s, avg(a.v) as a, total(a.v) as t, median(a.v) as m pattern (a+) define a as true)
+----
+0.68750000000000000000,-0.085714285714285715,2.2500000000000000,9.0,2.5
+
+onlyif flatql
+query
+select i, x, y from t match_recognize (order by i measures final json_arrayagg(v returning text) as x, running json_arrayagg(v) as y all rows per match pattern (a+) define a as true)
+----
+1,'[3,1,3,2]','[3]'
+2,'[3,1,3,2]','[3,1]'
+3,'[3,1,3,2]','[3,1,3]'
+4,'[3,1,3,2]','[3,1,3]'
+5,'[3,1,3,2]','[3,1,3,2]'
+
+# CLASSIFIER() in arguments, conditions and orders; a union's rows
+onlyif flatql
+query
+select * from t match_recognize (order by i measures group_concat(classifier(), '') as c, array_agg(u.i order by classifier(u) desc, u.i) as o, count(*) filter (where classifier() = 'b') as n pattern ((a | b)+) subset u = (a, b) define a as a.v = 3)
+----
+'ababb',[2,4,5,1,3],3
+
+# A match starts anew: partitions whose first rows are alike in number, a row given to another variable
+onlyif flatql
+query
+select * from (select 1 as g, 1 as i, 10 as v union all select 1, 2, 20 union all select 2, 1, 1 union all select 2, 2, 2) match_recognize (partition by g order by i measures sum(v) as s, count(distinct v) as d, sum(a.v) as a, array_agg(v order by v desc) as l pattern (a+) define a as true)
+----
+1,30,2,30,[20,10]
+2,3,2,3,[2,1]
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures group_concat(classifier(), '') as c pattern ((a | b)+ c) define a as count(*) filter (where classifier() = 'a') < 3, c as group_concat(classifier(), '') = 'aabbc')
+----
+'aabbc'
+
+# FALSE is a value
+onlyif flatql
+query
+select * from t match_recognize (order by i measures f as l, a.f as x, last(a.f) as y, first(a.f) as z pattern (a b a) define a as not a.f)
+----
+false,false,false,false
+
+# Text of a match without a row of the variable
+onlyif flatql
+query
+select * from t match_recognize (order by i measures count(distinct b.v) as d, array_agg(b.v order by b.i) as o, sum(b.v) filter (where true) as s pattern (a b?) define a as a.i = 1, b as false)
+----
+0,NULL,NULL
+
+# Errors
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures count(distinct a.v, a.i) as d pattern (a) define a as true)
+----
+wrong number of arguments to function count()
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures sum(a.v) filter (where b.v > 1) as d pattern (a b) define a as true)
+----
+sum() reads rows of more than one row pattern variable
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures group_concat(a.w order by b.w) as d pattern (a b) define a as true)
+----
+group_concat() reads rows of more than one row pattern variable
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures sum(a.v) filter (where count(*) > 1) as d pattern (a b) define a as true)
+----
+count() cannot be within sum()
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures var_pop(distinct a.v) as d pattern (a) define a as true)
+----
+DISTINCT is not allowed in VAR_POP()
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures upper(a.w) filter (where true) as d pattern (a) define a as true)
+----
+FILTER may not be used with non-aggregate upper()
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures final substring(a.w from 1) as d pattern (a) define a as true)
+----
+FINAL is for aggregates, FIRST and LAST only
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures final cast(a.w as text) as d pattern (a) define a as true)
+----
+FINAL is for aggregates, FIRST and LAST only

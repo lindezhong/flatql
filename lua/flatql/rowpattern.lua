@@ -17,7 +17,8 @@
 --   upto           the row the expression is computed at: what is after it is not seen, but by
 --                  FINAL
 --   map            row -> the number of its variable
---   places, stamps variable (or union) -> its rows in order, a number of each time one was put
+--   places         variable (or union) -> its rows in order
+--   stamps         row -> a number of the time it was given to its variable
 --   at             in the argument of a navigation or an aggregate: the row it is computed for
 --   hidden         row -> whether it is in {- -}: not in the result
 --   number         MATCH_NUMBER()
@@ -179,7 +180,7 @@ end
 local function new_state(n, unions)
   local st = { map = {}, hidden = {}, places = {}, stamps = {}, number = 0, stamp = 0 }
   for v = 1, n do
-    st.places[v], st.stamps[v] = {}, {}
+    st.places[v] = {}
   end
   st.lists = {}
   for v = 1, n do
@@ -193,10 +194,10 @@ local function new_state(n, unions)
   function st.give(p, v)
     st.map[p], st.last, st.upto = v, p, p
     st.stamp = st.stamp + 1
+    st.stamps[p] = st.stamp
     for _, u in ipairs(st.lists[v]) do
       local list = st.places[u]
       list[#list + 1] = p
-      st.stamps[u][#list] = st.stamp
     end
   end
 
@@ -437,7 +438,10 @@ local function column(e, cx, planner)
   local xf = x.f
   return with(x, function()
     local k = st.count(v, st.upto)
-    return k > 0 and xf(st.rows[st.place(v, k)]) or NULL
+    if k == 0 then
+      return NULL
+    end
+    return xf(st.rows[st.place(v, k)])
   end)
 end
 
@@ -537,10 +541,10 @@ end
 local function aggregate(e, cx, d, n, planner)
   local m, st = cx.match, cx.match.st
   local fname = lower(e.name)
-  if e.distinct or e.filter or e.order_by then
-    E.raise("UNSUPPORTED", "DISTINCT, FILTER and ORDER BY in MATCH_RECOGNIZE are not supported")
+  if e.distinct and n ~= 1 and not (n == 2 and fname == "listagg") then
+    E.raise("ERROR", "DISTINCT aggregates must have exactly one argument")
   end
-  local args, fs = {}, {}
+  local args, fs, filter, order = {}, {}, nil, {}
   local _, v = grouped(m, e.name .. "()", function()
     local of = e.star and e.tok and e.tok.star_of
     if of then
@@ -554,45 +558,106 @@ local function aggregate(e, cx, d, n, planner)
       args[i] = planner.compile(e.args[i], cx)
       fs[i] = args[i].f
     end
+    filter = e.filter and planner.compile(e.filter, cx).f
+    for i, o in ipairs(e.order_by or {}) do
+      local x = planner.compile(o.expr, cx)
+      planner.groupable(o.expr, x, cx, "ORDER BY")
+      order[i] = { f = x.f, cmp = planner.cmpfn(x.coll), desc = o.desc == true }
+      order[i].nulls_first = not o.desc
+      if o.nulls then
+        order[i].nulls_first = o.nulls == "first"
+      end
+    end
   end)
   v = v or ALL
   m.depends = m.depends or m.defining ~= nil
   local least = fname == "min" or fname == "max"
-  if args[1] and least then
-    planner.groupable(e.args[1], args[1], cx, e.name .. "()")
+  if least then
+    planner.array_order(cx, args[1] or {})
+  end
+  if args[1] and (least or e.distinct) then
+    planner.groupable(e.args[1], args[1], cx, e.distinct and "DISTINCT" or e.name .. "()")
+  elseif fname == "percentile_disc" then
+    planner.groupable(e.args[1], args[1], cx, "ORDER BY")
   end
   local coll = args[1] and args[1].coll
   local ctx = { types = T, name = e.name, collate = planner.cmpfn(coll), opts = e.opts }
-  planner.collecting(d, e, ctx, cx)
+  planner.collecting(d, e, ctx, cx, args)
   local state, seen, stamp -- of the first seen rows; stamp: when the last of them was put
-  local from
   local buf, upto = {}, seen_to(m, e)
+  -- DISTINCT: the values stepped; ORDER BY: the rows' arguments and keys, stepped in that order
+  -- when the value is asked for, and the value.
+  local keyfns = coll and { coll.key } or nil
+  local values, waiting, value
+  local sorted, compare = #order > 0, planner.order_compare(order)
+  local function by_order(a, b)
+    return compare(a.keys, b.keys)
+  end
+  -- A row counted, unless FILTER or DISTINCT leaves it out.
+  local function step(row)
+    for a = 1, n do
+      buf[a] = fs[a](row)
+    end
+    if filter and not T.truth(filter(row)) then
+      return
+    elseif values then
+      local key = T.tuple_key(buf, 1, keyfns)
+      if values[key] then
+        return
+      end
+      values[key] = true
+    end
+    if not waiting then
+      state = realm.step(d, ctx, state, buf, n)
+      return
+    end
+    local one = { args = {}, keys = {} }
+    for a = 1, n do
+      one.args[a] = buf[a]
+    end
+    for i, o in ipairs(order) do
+      one.keys[i] = o.f(row)
+    end
+    waiting[#waiting + 1] = one
+  end
   local function f()
     local k = st.count(v, upto())
-    local stamps = st.stamps[v]
-    local same = state ~= nil and d.trusted and seen <= k and from == st.from
-    if same and seen > 0 and stamps then
-      same = stamps[seen] == stamp
+    local same = state ~= nil and d.trusted and seen <= k
+    if same and seen > 0 then -- (the last row given as it was: those before it too)
+      same = st.stamps[st.place(v, seen)] == stamp
     end
     if not same then
-      state, seen, from = realm.init(d, ctx), 0, st.from
+      state, seen = realm.init(d, ctx), 0
+      values, waiting, value = e.distinct and {} or nil, sorted and {} or nil, nil
     end
+    local more = k > seen
     local saved = st.at
     for i = seen + 1, k do
       local p = st.place(v, i)
       st.at = p
-      local row = st.rows[p]
-      for a = 1, n do
-        buf[a] = fs[a](row)
-      end
-      state = realm.step(d, ctx, state, buf, n)
+      step(st.rows[p])
     end
     st.at = saved
-    seen, stamp = k, stamps and stamps[k]
+    seen, stamp = k, k > 0 and st.stamps[st.place(v, k)]
+    if waiting then
+      if more or value == nil then
+        local rows = {}
+        for i, one in ipairs(waiting) do
+          rows[i] = one
+        end
+        sort.sort(rows, by_order)
+        local s = realm.init(d, ctx)
+        for _, one in ipairs(rows) do
+          s = realm.step(d, ctx, s, one.args, n)
+        end
+        value = realm.final(d, ctx, s)
+      end
+      return value
+    end
     return realm.final(d, ctx, state)
   end
   local x = planner.explicit_coll({ f = f, aff = d.affinity }, args)
-  local xt = n == 1 and least and args[1].xtype
+  local xt = (n == 1 and least or fname == "percentile_disc") and args[1].xtype
   if xt then
     x.xtype, x.aff = xt, args[1].aff
     x.coll = x.explicit and x.coll or xt.coll

@@ -6517,6 +6517,7 @@ function M.match_plan(cx, f, outer)
     cmpfn = cmpfn,
     order_compare = order_compare,
     collecting = collecting,
+    array_order = array_order,
     explicit_coll = explicit_coll,
     is_constant = is_constant,
     column_meta = column_meta,
