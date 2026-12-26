@@ -825,7 +825,17 @@ function M.create(session, s)
       E.raise("ERROR", "%s is a built-in function", name)
     end
   end
-  -- What its two functions are called, of its database's routines and other types.
+  M.check_functions(session, schema, dom)
+  return 0
+end
+
+---What a distinct type's two functions are called is no routine's of its database, nor another
+---type's.
+---@param session table
+---@param schema string
+---@param dom table
+function M.check_functions(session, schema, dom)
+  local routine = require("flatql.routine")
   for _, f in ipairs({
     { dom.to_distinct, source_of(session, dom) },
     { dom.to_source, overload.key(dom) },
@@ -837,7 +847,6 @@ function M.create(session, s)
       E.raise("ERROR", "function %s already exists", f[1] .. overload.shown({ f[2] }, 1))
     end
   end
-  return 0
 end
 
 ---What names a type, or calls the function that makes its values (domain.lua uses), and its
@@ -876,6 +885,8 @@ local function find(session, schema, name)
   end
   return nil
 end
+
+M.find = find
 
 ---DROP TYPE [IF EXISTS] [db.]t, ... [RESTRICT | CASCADE] (9075-2 11.59): what names the type
 ---or calls its function keeps it, or goes with it.

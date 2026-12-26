@@ -126,7 +126,26 @@ DROP FUNCTION version_number;
 CREATE TYPE point AS (x integer, y integer) FINAL;
 CREATE ORDERING FOR point EQUALS ONLY BY STATE;
 SELECT NEW point().x(1).y(2) = NEW point().x(1).y(2) AS a, NEW point().x(1) = NEW point().x(1) AS b;
--- a    | b
--- 1    | NULL
+-- a | b
+-- 1 | NULL
 SELECT NEW point().x(1) < NEW point().x(2);
 -- error: operator does not exist: point < point
+
+-- ALTER TYPE: attributes and methods; new names, which the table's file has too.
+CREATE TYPE place AS (street text) NOT FINAL;
+ALTER TYPE place ADD ATTRIBUTE zip integer DEFAULT 1000;
+ALTER TYPE place ADD METHOD label () RETURNS text;
+CREATE METHOD label () FOR place RETURN SELF.street || ' ' || SELF.zip;
+CREATE TABLE shops (id integer, at place);
+INSERT INTO shops VALUES (1, NEW place().street('Main'));
+ALTER TYPE place RENAME TO site;
+SELECT id, shops.at.label() AS label FROM shops;
+-- id | label
+-- 1  | Main 1000
+ALTER TYPE site DROP ATTRIBUTE zip;
+-- error: cannot alter type "site" because column "shops.at" uses it
+DROP TABLE shops;
+ALTER TYPE site DROP ATTRIBUTE zip;
+-- error: cannot drop attribute zip of type site because method label() depends on it
+DROP METHOD label () FOR site;
+ALTER TYPE site DROP ATTRIBUTE zip;

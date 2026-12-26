@@ -102,6 +102,7 @@ build = {
     ["flatql.databases"] = "lua/flatql/databases.lua",
     ["flatql.date"] = "lua/flatql/date.lua",
     ["flatql.datetime"] = "lua/flatql/datetime.lua",
+    ["flatql.altertype"] = "lua/flatql/altertype.lua",
     ["flatql.array"] = "lua/flatql/array.lua",
     ["flatql.decfloat"] = "lua/flatql/decfloat.lua",
     ["flatql.decimal"] = "lua/flatql/decimal.lua",

@@ -602,7 +602,7 @@ local M = {
   { "S011", "Distinct data types", "yes" },
   { "S011-01", "USER_DEFINED_TYPES view", "yes" },
   { "S023", "Basic structured types", "yes" },
-  { "S024", "Enhanced structured types", "partial", "no ALTER TYPE" },
+  { "S024", "Enhanced structured types", "yes" },
   { "S025", "Final structured types", "yes" },
   { "S026", "Self-referencing structured types", "no", "no structured types" },
   { "S027", "Create method by specific method name", "yes" },

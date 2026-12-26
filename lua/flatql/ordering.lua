@@ -339,9 +339,11 @@ local function keyed(def)
 end
 
 ---The orderings of a session whose statement starts, or whose types have changed: the indexes of
----the tables it has read are filled again when they are others than before.
+---the tables it has read are filled again when they are others than before. renamed: their types
+---have other names only, and the tables with values of them are replaced after it.
 ---@param session table
-function M.enter(session)
+---@param renamed boolean?
+function M.enter(session, renamed)
   local had = session.orderings
   if not had and not require("flatql.distinct").any(session) then
     rows.orderings = nil
@@ -358,7 +360,7 @@ function M.enter(session)
     end
     session.orderings = { gen = gen, map = map, text = text }
     rows.orderings = map
-    if had and had.text ~= text then
+    if had and had.text ~= text and not renamed then
       for _, d in ipairs(require("flatql.distinct").units(session)) do
         for _, st in pairs(d.stores) do
           if st.def and st.idx and keyed(st.def) then
@@ -526,8 +528,8 @@ local function check_function(session, r, dom, by, super)
   end
 end
 
--- The function EQUALS of a type by STATE (11.65 GR 1): its CREATE statement.
-local function equals_function(session, x, dom, specific)
+-- The CREATE statement of the function EQUALS of a type by STATE (11.65 GR 1).
+local function equals_text(dom, specific)
   local quote = catalog.quote_name
   local terms = { "TRUE", "udt1.SPECIFICTYPE = udt2.SPECIFICTYPE" }
   for i, a in ipairs(dom.attributes) do
@@ -542,17 +544,45 @@ local function equals_function(session, x, dom, specific)
     terms[#terms + 1] = ("udt1.%s = udt2.%s"):format(n, n)
   end
   local name = quote(dom.name)
-  local text = ("CREATE FUNCTION equals (udt1 %s, udt2 %s) RETURNS boolean %sDETERMINISTIC"):format(
+  local head = ("CREATE FUNCTION equals (udt1 %s, udt2 %s) RETURNS boolean %sDETERMINISTIC"):format(
     name,
     name,
     specific and "SPECIFIC " .. quote(specific) .. " " or ""
   )
-  local s = require("flatql.parser").parse(
-    text .. " CONTAINS SQL RETURN (" .. table.concat(terms, " AND ") .. ")"
-  )[1]
+  return head .. " CONTAINS SQL RETURN (" .. table.concat(terms, " AND ") .. ")"
+end
+
+-- That function made; its specific name.
+local function equals_function(session, x, dom, specific)
+  local s = require("flatql.parser").parse(equals_text(dom, specific))[1]
   require("flatql.routine").create(session, s, x.schema)
   local list = x.d.catalog.rows.routines
   return list[#list][12]
+end
+
+---After ALTER TYPE changed the attributes of a type: the function EQUALS of its ordering by STATE
+---compares those there are.
+---@param session table
+---@param x table altertype.lua's
+function M.remake(session, x)
+  local form = M.form(x.row)
+  local r = form and form.by == "STATE" and M.routine_of(x.d, x.row, x.schema)
+  if not r then
+    return
+  end
+  local named = require("flatql.parser").parse(r.row[9])[1].specific
+  local text = equals_text(x.dom, named)
+  session.journal:push(x.d.catalog:edit({ "routines" }, function(_, row)
+    if row ~= r.row then
+      return nil
+    end
+    local copy = {}
+    for k = 1, #catalog.SYSTEM.routines do
+      copy[k] = row[k] == nil and NULL or row[k]
+    end
+    copy[9], copy[11] = text, catalog.now(session)
+    return copy
+  end))
 end
 
 -- The rows of types, a set, with other values in the two places.

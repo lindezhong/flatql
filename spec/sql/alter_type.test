@@ -1,0 +1,935 @@
+# ALTER TYPE (S024; 9075-2 11.53 to 11.58): the attributes and the methods of structured types, and
+# PostgreSQL's RENAME TO, RENAME ATTRIBUTE and ALTER ATTRIBUTE. PostgreSQL has no subtypes, methods
+# or defaults here.
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer default 1) not final
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final
+
+onlyif flatql
+statement ok
+create view v as select new person().name('a').age() as n
+
+onlyif flatql
+statement ok
+alter type person add attribute city text default 'x' collate nocase
+
+onlyif flatql
+query
+select new student()
+----
+{"name":null,"age":1,"city":"x","school":null}
+
+onlyif flatql
+statement error
+alter type person add attribute school text
+----
+attribute "school" of type student already exists
+
+onlyif flatql
+statement error
+alter type person add attribute age integer
+----
+attribute "age" of type person already exists
+
+onlyif flatql
+statement error
+alter type person add attribute p person
+----
+type person cannot be made an attribute of itself
+
+onlyif flatql
+statement error
+alter type person add attribute p student
+----
+type person cannot be made an attribute of itself
+
+onlyif flatql
+statement ok
+alter type student add attribute boss person
+
+onlyif flatql
+query
+select new student().boss(new person())
+----
+{"name":null,"age":1,"city":"x","school":null,"boss":{"name":null,"age":1,"city":"x"}}
+
+onlyif flatql
+statement ok
+alter type student drop attribute boss restrict
+
+onlyif flatql
+statement error
+alter type student drop attribute name
+----
+cannot drop inherited attribute "name"
+
+onlyif flatql
+statement ok
+alter type student drop attribute school
+
+onlyif flatql
+statement error
+alter type student drop attribute nope
+----
+attribute "nope" of type student does not exist
+
+onlyif flatql
+statement ok
+alter type student drop attribute if exists nope cascade
+
+onlyif flatql
+statement error
+alter type person drop attribute age
+----
+cannot drop attribute age of type person because view v depends on it
+
+onlyif flatql
+statement ok
+alter type person drop attribute city restrict
+
+onlyif flatql
+query
+select new student()
+----
+{"name":null,"age":1}
+
+onlyif flatql
+statement ok
+create type one as (a integer)
+
+onlyif flatql
+statement error
+alter type one drop attribute a
+----
+cannot drop attribute a, the only one of type one
+
+onlyif flatql
+statement ok
+alter type person alter attribute age type text
+
+onlyif flatql
+statement ok
+alter type person alter attribute name set data type varchar(20) collate "nocase", add attribute z integer
+
+onlyif flatql
+query
+select cast(new person().name('0123456789abcdef') as text)
+----
+'{"name":"0123456789abcdef","age":"1","z":null}'
+
+onlyif flatql
+statement ok
+alter type person rename attribute z to zz
+
+onlyif flatql
+statement error
+alter type person rename attribute age to years
+----
+cannot alter type "person" because view v uses it
+
+onlyif flatql
+statement ok
+alter type person rename attribute zz to school
+
+onlyif flatql
+statement ok
+alter type person rename attribute school to zz
+
+onlyif flatql
+statement ok
+alter type student add attribute school text
+
+onlyif flatql
+statement error
+alter type person rename attribute zz to school
+----
+attribute "school" of type student already exists
+
+onlyif flatql
+statement ok
+create table t (id integer, p person)
+
+onlyif flatql
+statement ok
+insert into t values (1, new person().name('Ann')), (2, new student().name('Bob').school('mit'))
+
+onlyif flatql
+statement error
+alter type person add attribute q integer
+----
+cannot alter type "person" because column "t.p" uses it
+
+onlyif flatql
+statement error
+alter type student add attribute q integer
+----
+cannot alter type "student" because column "t.p" uses it
+
+onlyif flatql
+statement error
+alter type person drop attribute zz restrict
+----
+cannot alter type "person" because column "t.p" uses it
+
+onlyif flatql
+statement ok
+alter type person rename attribute zz to zip
+
+onlyif flatql
+query
+select id, p, p.zip from t
+----
+1,{"name":"Ann","age":"1","zip":null},NULL
+2,{"name":"Bob","age":"1","zip":null,"school":"mit"},NULL
+
+onlyif flatql
+query
+select p.specifictype from t
+----
+'"flatql"."main"."person"'
+'"flatql"."main"."student"'
+
+onlyif flatql
+statement ok
+alter type student rename to pupil
+
+onlyif flatql
+query
+select id, p, p.specifictype from t
+----
+1,{"name":"Ann","age":"1","zip":null},'"flatql"."main"."person"'
+2,{"name":"Bob","age":"1","zip":null,"school":"mit"},'"flatql"."main"."pupil"'
+
+onlyif flatql
+statement ok
+alter type person rename to human
+
+onlyif flatql
+query
+select id, p, p.specifictype from t where p is of (pupil)
+----
+2,{"name":"Bob","age":"1","zip":null,"school":"mit"},'"flatql"."main"."pupil"'
+
+onlyif flatql
+query
+select * from v
+----
+'1'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select new human().name(''a'').age() as n'
+
+onlyif flatql
+statement ok
+insert into t values (3, new pupil())
+
+onlyif flatql
+statement error
+drop type pupil
+----
+cannot drop type pupil because column p of table t has values of it
+
+onlyif flatql
+statement ok
+create type usd as integer
+
+onlyif flatql
+statement ok
+create table m (x usd)
+
+onlyif flatql
+statement ok
+insert into m values (usd(5))
+
+onlyif flatql
+statement ok
+create view mv as select usd(7) as u
+
+onlyif flatql
+statement ok
+alter type usd rename to eur
+
+onlyif flatql
+query
+select x, eur(6) from m where x = eur(5)
+----
+5,6
+
+onlyif flatql
+query
+select * from mv
+----
+7
+
+onlyif flatql
+statement error
+alter type usd rename to a
+----
+type "usd" does not exist
+
+onlyif flatql
+statement error
+alter type eur add attribute x integer
+----
+type eur is no structured type
+
+onlyif flatql
+statement error
+alter type human rename to eur
+----
+type "eur" already exists
+
+reset
+
+# what names a type or an attribute, and what is made of a method
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer default 1) not final constructor method person (n text) returns person self as result, method older (n integer) returns integer
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final
+
+onlyif flatql
+statement ok
+create constructor method person (n text) for person return self.name(n)
+
+onlyif flatql
+statement ok
+create method older (n integer) for person return self.age + n
+
+onlyif flatql
+statement ok
+create ordering for person equals only by state
+
+onlyif flatql
+statement ok
+create table t (id integer, p person, l person array, r row(a person, b integer) default null)
+
+onlyif flatql
+statement ok
+insert into t values (1, new person('Ann'), array[new person('A')], null), (2, new student().name('Bob').school('mit'), array[new student().name('C')], row(new student().name('D'), 4))
+
+onlyif flatql
+statement ok
+create view v as select id, p.age, equals(p, new person('Ann')) as e, person() as c, treat(p as student) as s from t
+
+onlyif flatql
+statement ok
+create function f (x person) returns student return treat(x as student)
+
+onlyif flatql
+statement error
+create cast (person as integer) with method older (integer) for person
+----
+cast function older must have one parameter, of type person
+
+onlyif flatql
+statement ok
+create function g (x person) returns integer deterministic return x.age
+
+onlyif flatql
+statement ok
+create cast (person as integer) with function g (person)
+
+onlyif flatql
+query
+select id, cast(p as integer) from t
+----
+1,1
+2,1
+
+onlyif flatql
+statement ok
+alter type student rename to pupil
+
+onlyif flatql
+statement ok
+alter type person rename to human
+
+onlyif flatql
+query
+select id, p, l, r, p.specifictype, p.older(3), cast(p as integer) from t
+----
+1,{"name":"Ann","age":1},[{"name":"A","age":1}],NULL,'"flatql"."main"."human"',4,1
+2,{"name":"Bob","age":1,"school":"mit"},[{"name":"C","age":1,"school":null}],{"a":{"name":"D","age":1,"school":null},"b":4},'"flatql"."main"."pupil"',4,1
+
+onlyif flatql
+statement error
+select * from v
+----
+invalid target type specification: a value of type human is not of type pupil
+
+onlyif flatql
+query
+select name, sql from flatql.tables where name = 'v'
+----
+'v','CREATE VIEW v AS select id, p.age, equals(p, new human(''Ann'')) as e, human() as c, treat(p as pupil) as s from t'
+
+onlyif flatql
+query
+select name, params, returns, sql from flatql.routines
+----
+'human','[{"name": "SELF", "type": "human"}, {"name": "n", "type": "text"}]','human','CREATE constructor method human (n text) for human return self.name(n)'
+'older','[{"name": "SELF", "type": "human"}, {"name": "n", "type": "integer"}]','integer','CREATE method older (n integer) for human return self.age + n'
+'equals','[{"name": "udt1", "type": "human"}, {"name": "udt2", "type": "human"}]','boolean','CREATE FUNCTION equals (udt1 human, udt2 human) RETURNS boolean DETERMINISTIC CONTAINS SQL RETURN (TRUE AND udt1.SPECIFICTYPE = udt2.SPECIFICTYPE AND udt1.name = udt2.name AND udt1.age = udt2.age)'
+'f','[{"name": "x", "type": "human"}]','pupil','CREATE FUNCTION f (x human) returns pupil return treat(x as pupil)'
+'g','[{"name": "x", "type": "human"}]','integer','CREATE FUNCTION g (x human) returns integer deterministic return x.age'
+
+onlyif flatql
+query
+select * from flatql.types
+----
+'main','human',NULL,NULL,NULL,'[{"name": "name", "type": "varchar(10)"}, {"name": "age", "type": "integer", "default": "1"}]',false,true,NULL,'[{"name": "human", "kind": "constructor", "params": [{"name": "n", "type": "text"}], "returns": "human", "specific": "person", "result": true}, {"name": "older", "kind": "instance", "params": [{"name": "n", "type": "integer"}], "returns": "integer", "specific": "older"}]','EQUALS ONLY BY STATE','equals'
+'main','pupil',NULL,NULL,NULL,'[{"name": "school", "type": "text"}]',false,true,'human',NULL,NULL,NULL
+
+onlyif flatql
+query
+select * from flatql.casts
+----
+'main','human','integer','g',false
+
+onlyif flatql
+statement error
+alter type human rename attribute age to years
+----
+cannot alter type "human" because view v uses it
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+drop method older (integer) for human
+
+onlyif flatql
+statement error
+alter type human rename attribute age to years
+----
+cannot alter type "human" because function g() uses it
+
+onlyif flatql
+statement ok
+drop cast (human as integer)
+
+onlyif flatql
+statement ok
+drop function g
+
+onlyif flatql
+statement ok
+alter type human rename attribute age to years
+
+onlyif flatql
+statement error
+select id, p, l, r, p.years, f(p) from t
+----
+invalid target type specification: a value of type human is not of type pupil
+
+onlyif flatql
+query
+select a.id, b.id from t a join t b on a.p = b.p
+----
+1,1
+2,2
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter type human rename attribute years to y
+
+onlyif flatql
+query
+select p.y from t
+----
+1
+1
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select p.years from t
+----
+1
+1
+
+onlyif flatql
+statement ok
+update t set p.years = 7 where id = 2
+
+onlyif flatql
+query
+select p from t where p = new pupil().name('Bob').school('mit').years(7)
+----
+{"name":"Bob","years":7,"school":"mit"}
+
+onlyif flatql
+query
+select name, sql from flatql.routines where name = 'equals'
+----
+'equals','CREATE FUNCTION equals (udt1 human, udt2 human) RETURNS boolean DETERMINISTIC CONTAINS SQL RETURN (TRUE AND udt1.SPECIFICTYPE = udt2.SPECIFICTYPE AND udt1.name = udt2.name AND udt1.years = udt2.years)'
+
+onlyif flatql
+statement ok
+alter type human drop method older (integer) restrict
+
+onlyif flatql
+statement error
+alter type human drop method older (integer) restrict
+----
+type human specifies no method human.older(integer)
+
+onlyif flatql
+statement ok
+alter type human add method nick () returns text
+
+onlyif flatql
+statement error
+alter type human add method school () returns text
+----
+method human.school() already exists
+
+onlyif flatql
+statement ok
+alter type human add static method mk (n integer) returns human deterministic
+
+onlyif flatql
+statement error
+alter type pupil add method nick () returns text
+----
+method human.nick() already exists: write OVERRIDING
+
+onlyif flatql
+statement error
+alter type pupil add overriding method nick () returns integer
+----
+method pupil.nick() returns type integer, the one it overrides text
+
+onlyif flatql
+statement ok
+alter type pupil add overriding method nick () returns text
+
+onlyif flatql
+statement error
+alter type human drop method nick ()
+----
+cannot drop method human.nick() because other objects depend on it
+
+onlyif flatql
+statement ok
+create method nick () for pupil return 'p'
+
+onlyif flatql
+statement ok
+create method nick () for human return 'h'
+
+onlyif flatql
+query
+select p.nick() from t
+----
+'h'
+'p'
+
+onlyif flatql
+statement error
+alter type pupil drop method nick
+----
+cannot drop method pupil.nick() because other objects depend on it
+
+onlyif flatql
+statement ok
+drop method nick () for pupil
+
+onlyif flatql
+statement ok
+alter type pupil drop method nick
+
+onlyif flatql
+query
+select p.nick() from t
+----
+'h'
+'h'
+
+onlyif flatql
+statement error
+alter type human drop specific method nick
+----
+cannot drop method human.nick() because other objects depend on it
+
+onlyif flatql
+statement ok
+alter type human drop static method mk
+
+onlyif flatql
+statement error
+alter type human drop constructor method human
+----
+cannot drop method human.human(text) because other objects depend on it
+
+onlyif flatql
+statement error
+create type b under human as (nick integer)
+----
+method human.nick() already exists
+
+onlyif flatql
+statement ok
+alter table t drop column l
+
+onlyif flatql
+statement ok
+drop table t
+
+onlyif flatql
+statement ok
+alter type human add attribute zip integer
+
+onlyif flatql
+query
+select sql from flatql.routines where name = 'equals'
+----
+'CREATE FUNCTION equals (udt1 human, udt2 human) RETURNS boolean DETERMINISTIC CONTAINS SQL RETURN (TRUE AND udt1.SPECIFICTYPE = udt2.SPECIFICTYPE AND udt1.name = udt2.name AND udt1.years = udt2.years AND udt1.zip = udt2.zip)'
+
+onlyif flatql
+statement error
+alter type human drop attribute zip
+----
+cannot drop attribute zip of type human because function equals() depends on it
+
+onlyif flatql
+statement ok
+drop ordering for human restrict
+
+onlyif flatql
+statement ok
+alter type human drop attribute zip
+
+reset
+
+# an attached database, a system-versioned table, a type in others, texts that keep a value
+onlyif flatql
+statement ok
+attach ':memory:' as aux
+
+onlyif flatql
+statement ok
+create type aux.p as (a integer) not final
+
+onlyif flatql
+statement ok
+create type aux.c under p as (b integer)
+
+onlyif flatql
+statement ok
+create table aux.t (id integer, x p)
+
+onlyif flatql
+statement ok
+insert into aux.t values (1, new aux.p().a(1)), (2, new aux.c().a(2).b(3))
+
+onlyif flatql
+statement ok
+alter type aux.c rename to d
+
+onlyif flatql
+statement ok
+alter type aux.p rename to q
+
+onlyif flatql
+statement ok
+alter type aux.q rename attribute a to aa
+
+onlyif flatql
+query
+select id, t.x.aa, t.x.specifictype from aux.t
+----
+1,1,'"flatql"."aux"."q"'
+2,2,'"flatql"."aux"."d"'
+
+onlyif flatql
+statement error
+alter type aux.q add attribute z integer
+----
+cannot alter type "q" because column "t.x" uses it
+
+onlyif flatql
+statement ok
+create temp table tt (x int)
+
+onlyif flatql
+statement ok
+create type w as (a integer) not final
+
+onlyif flatql
+statement ok
+create table s (id integer, x w, a timestamp(3) generated always as row start, b timestamp(3) generated always as row end, period for system_time (a, b)) with system versioning
+
+onlyif flatql
+statement ok
+insert into s (id, x) values (1, new w().a(1))
+
+onlyif flatql
+statement ok
+update s set x = new w().a(2)
+
+onlyif flatql
+statement ok
+alter type w rename to ww
+
+onlyif flatql
+statement ok
+alter type ww rename attribute a to c
+
+onlyif flatql
+query
+select id, s.x.c from s for system_time from timestamp '2000-01-01' to timestamp '2100-01-01' order by 2
+----
+1,2
+
+onlyif flatql
+statement error
+create table g (a integer, k integer generated always as (new e1().a(a).a()) stored)
+----
+type "e1" does not exist
+
+onlyif flatql
+statement ok
+create type e1 as (a integer)
+
+onlyif flatql
+statement ok
+create table g (a integer, k integer generated always as (new e1().a(a).a()) stored)
+
+onlyif flatql
+statement ok
+create index gi on g (cast(cast(new e1().a(a) as text) as varchar(50)))
+
+onlyif flatql
+statement error
+alter type e1 add attribute b integer
+----
+cannot alter type "e1" because index gi uses it
+
+onlyif flatql
+statement ok
+alter table g drop column k
+
+onlyif flatql
+statement error
+alter type e1 add attribute b integer
+----
+cannot alter type "e1" because index gi uses it
+
+onlyif flatql
+statement ok
+drop index gi
+
+onlyif flatql
+statement ok
+alter type e1 add attribute b integer
+
+onlyif flatql
+statement ok
+create view mv as select new ww().c(1) as x
+
+onlyif flatql
+statement ok
+alter type ww rename to vv
+
+onlyif flatql
+query
+select mv.x from mv
+----
+{"c":1}
+
+onlyif flatql
+statement ok
+create materialized view mm as select new vv().c(1) as x
+
+onlyif flatql
+statement ok
+alter type vv rename to uu
+
+onlyif flatql
+query
+select mm.x, mm.x.specifictype from mm
+----
+{"c":1},'"flatql"."main"."uu"'
+
+onlyif flatql
+statement error
+alter type uu add attribute f integer
+----
+cannot alter type "uu" because column "s.x" uses it
+
+onlyif flatql
+statement ok
+refresh materialized view mm
+
+onlyif flatql
+statement ok
+create type inner1 as (a integer)
+
+onlyif flatql
+statement ok
+create type outer1 as (i inner1, r row(z inner1, y integer))
+
+onlyif flatql
+statement ok
+create table o (x outer1 array)
+
+onlyif flatql
+statement ok
+insert into o values (array[new outer1().i(new inner1().a(5)).r(row(new inner1().a(6), 7))])
+
+onlyif flatql
+statement ok
+alter type inner1 rename attribute a to b
+
+onlyif flatql
+statement ok
+alter type inner1 rename to inner2
+
+onlyif flatql
+query
+select x, x[1].i.b, x[1].r.z.b from o
+----
+[{"i":{"b":5},"r":{"z":{"b":6},"y":7}}],5,6
+
+onlyif flatql
+statement error
+alter type inner2 add attribute c integer
+----
+cannot alter type "inner2" because column "o.x" uses it
+
+onlyif flatql
+statement error
+alter type inner2 add attribute c outer1
+----
+type inner2 cannot be made an attribute of itself
+
+onlyif flatql
+statement ok
+create function zip (x inner2) returns integer return 1
+
+onlyif flatql
+statement error
+alter type inner2 add attribute zip integer
+----
+function zip(inner2) already exists
+
+onlyif flatql
+statement error
+alter type inner2 rename attribute b to zip
+----
+function zip(inner2) already exists
+
+onlyif flatql
+statement error
+alter type inner2 rename attribute b to b
+----
+attribute "b" of type inner2 already exists
+
+onlyif flatql
+statement error
+alter type inner2 rename to inner2
+----
+type "inner2" already exists
+
+onlyif flatql
+statement error
+alter type nope add attribute a integer
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+alter type inner2 add attribute a nope
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+alter type inner2 add attribute a integer default 'x'
+----
+cannot alter type "inner2" because column "o.x" uses it
+
+onlyif flatql
+statement error
+alter type inner2 add attribute a integer collate nocase
+----
+collations are not supported by type integer
+
+onlyif flatql
+statement ok
+create domain dd as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type h as (a integer)
+
+onlyif flatql
+statement ok
+alter type h add attribute d dd default 5
+
+onlyif flatql
+statement error
+alter type h add attribute dz dd default 0
+----
+value for domain dd violates check constraint "dd_check"
+
+onlyif flatql
+statement ok
+alter domain dd rename to de
+
+onlyif flatql
+query
+select new h()
+----
+{"a":null,"d":5}
+
+onlyif flatql
+statement error
+alter type dd rename to x
+----
+type "dd" does not exist
+
+onlyif flatql
+statement ok
+create or replace function eq2 (x h) returns integer return x.d
+
+onlyif flatql
+statement error
+alter type h drop attribute d
+----
+cannot drop attribute d of type h because function eq2() depends on it
+
+onlyif flatql
+statement ok
+prepare p from 'alter type h add attribute q integer'
+
+onlyif flatql
+statement ok
+execute p
+
+onlyif flatql
+query
+select new h()
+----
+{"a":null,"d":5,"q":null}

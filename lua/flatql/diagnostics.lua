@@ -93,6 +93,7 @@ local OTHERS = {
   create_domain = { "CREATE DOMAIN", 23 },
   drop_assertion = { "DROP ASSERTION", 24 },
   drop_collation = { "DROP COLLATION", 26 },
+  alter_type = { "ALTER TYPE", 60 },
   drop_type = { "DROP TYPE", 35 },
   drop_domain = { "DROP DOMAIN", 27 },
   drop_routine = { "DROP ROUTINE", 30 },

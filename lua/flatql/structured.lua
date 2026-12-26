@@ -45,6 +45,7 @@ local function encoded(attributes)
   end
   return jsonvalue.encode(tree, true)
 end
+M.encoded = encoded
 
 ---The attributes a row of flatql.types has: { name, type, default?, collate? }...; nil for a
 ---distinct type's row.
@@ -85,7 +86,7 @@ function M.retyped(row, fn)
 end
 
 local describing = {} -- those being described, by their designators
-local known = {} -- the types' ty by their designators, kept while a definition is the same
+local known = {} -- the types' ty by their designators and definitions, the same for the same
 
 ---What Catalog:domain gives for a structured type's row, into info: base, attributes, fields (what
 ---those of a type of the catalog are, by their places), checked.
@@ -132,13 +133,12 @@ function M.describe(cat, row, info)
   end
   describing[info.key] = nil
   local text = table.concat(same, "\1")
-  local ty = known[info.key]
-  if not ty or ty.text ~= text then
-    local serial = (ty and ty.serial or 0) + 1
+  local ty = known[info.key .. "\2" .. text]
+  if not ty then
     ty =
       { n = #names, names = names, types = types, pad = pad, colls = colls, own = { types = own } }
-    ty.object, ty.title, ty.key, ty.text, ty.serial = true, info.name, info.key, text, serial
-    known[info.key] = ty
+    ty.object, ty.title, ty.key = true, info.name, info.key
+    known[info.key .. "\2" .. text] = ty
     T.object_type(ty)
   end
   info.structured, info.base, info.attributes, info.ty = true, ty.name, attributes, ty
@@ -171,6 +171,19 @@ function M.actual(dom, v)
     return of_key(v.ty.key) or dom
   end
   return dom
+end
+
+---Whether a type is the one of a designator, or under it.
+---@param ty table
+---@param key string
+---@return boolean
+function M.under(ty, key)
+  for _, p in ipairs(ty.path) do
+    if p.key == key then
+      return true
+    end
+  end
+  return false
 end
 
 ---The rows of flatql.types of a structured type's, those it is under and its subtypes.
@@ -583,6 +596,46 @@ end
 
 -- CREATE TYPE -----------------------------------------------------------------------------
 
+---An attribute CREATE TYPE or ALTER TYPE makes is one (11.52): its name, type and collation. d, sc,
+---schema: the database of its type.
+---@param session table
+---@param a table { name, type, collate? }
+---@param d table
+---@param sc string
+---@param schema string
+function M.check_attribute(session, a, d, sc, schema)
+  require("flatql.sysversion").check_name(a.name)
+  local dom = d.catalog:domain(sc, a.type)
+  local other = not dom and require("flatql.domain").of_cast(session, a.type)
+  if other or not dom and not overload.designator(session, a.type) then
+    E.raise("ERROR", 'type "%s" does not exist', a.type)
+  elseif not dom and require("flatql.xtype").resolve(session.realm, a.type) then
+    E.raise("UNSUPPORTED", "an attribute of the type %s is not supported", a.type)
+  end
+  T.check_parameters(dom and dom.base or a.type)
+  if a.collate then
+    if T.affinity(dom and dom.base or a.type) ~= "TEXT" then
+      E.raise("ERROR", "collations are not supported by type %s", a.type)
+    end
+    require("flatql.collation").check(session, a.collate, schema)
+  end
+end
+
+---The defaults of a type's attributes are values of their types.
+---@param session table
+---@param dom table
+---@param schema string
+function M.check_defaults(session, dom, schema)
+  local planner = require("flatql.planner")
+  local cx = planner.context(session, nil, function()
+    return NULL
+  end)
+  cx.home = schema
+  if dom.instantiable then
+    construct({ kind = "call", name = ".new", args = {} }, dom, cx, planner.compile).f({})
+  end
+end
+
 ---CREATE TYPE [db.]t AS (name type, ...) options (9075-2 11.51). schema, d, sc: its database, where
 ---nothing has its name.
 ---@param session table
@@ -612,37 +665,15 @@ function M.create(session, s, schema, d, sc)
     end
   end
   for _, a in ipairs(s.attributes) do
-    require("flatql.sysversion").check_name(a.name)
-    local dom = d.catalog:domain(sc, a.type)
-    local other = not dom and domain.of_cast(session, a.type)
-    if other or not dom and not overload.designator(session, a.type) then
-      E.raise("ERROR", 'type "%s" does not exist', a.type)
-    elseif not dom and require("flatql.xtype").resolve(session.realm, a.type) then
-      E.raise("UNSUPPORTED", "an attribute of the type %s is not supported", a.type)
-    end
-    T.check_parameters(dom and dom.base or a.type)
-    if a.collate then
-      if T.affinity(dom and dom.base or a.type) ~= "TEXT" then
-        E.raise("ERROR", "collations are not supported by type %s", a.type)
-      end
-      require("flatql.collation").check(session, a.collate, schema)
-    end
+    M.check_attribute(session, a, d, sc, schema)
   end
   local row = { sc, s.name, NULL, NULL, NULL, encoded(s.attributes) }
   row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
   row[10] = require("flatql.method").specified(s, d, sc, schema, session)
   row[11], row[12] = NULL, NULL
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
-  -- The defaults are values of the attributes' types.
   local dom = assert(d.catalog:domain(sc, s.name))
-  local planner = require("flatql.planner")
-  local cx = planner.context(session, nil, function()
-    return NULL
-  end)
-  cx.home = schema
-  if dom.instantiable then
-    construct({ kind = "call", name = ".new", args = {} }, dom, cx, planner.compile).f({})
-  end
+  M.check_defaults(session, dom, schema)
   require("flatql.method").check(session, dom)
 end
 

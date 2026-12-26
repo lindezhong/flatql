@@ -131,11 +131,12 @@ function M.specified_by(types, row)
 end
 
 ---The specifications of a row of flatql.types, as it has them, their types changed by fn; NULL
----without any.
+---without any. name: the constructor methods' name from now on, the type's.
 ---@param row table
 ---@param fn fun(typename: string): string
+---@param name string?
 ---@return any
-function M.retyped(row, fn)
+function M.retyped(row, fn, name)
   if type(row[SPECS]) ~= "string" then
     return NULL
   end
@@ -146,6 +147,7 @@ function M.retyped(row, fn)
       params[k] = { name = p.name, type = fn(p.type) }
     end
     out[i] = setmetatable({ params = params, returns = fn(m.returns) }, { __index = m })
+    out[i].name = m.kind == "constructor" and name or nil
   end
   return encoded(out)
 end
@@ -297,19 +299,24 @@ function M.specific_names(d, sc, taken)
   end
 end
 
----What flatql.types keeps of the methods CREATE TYPE specifies, each with its specific name.
+---What flatql.types keeps of the methods CREATE TYPE specifies, each with its specific name. row:
+---the one of the type that ALTER TYPE adds one to, whose others it has.
 ---@param s table parsetype.lua's
 ---@param d table
 ---@param sc string
 ---@param schema string
 ---@param session table
+---@param row table?
 ---@return any
-function M.specified(s, d, sc, schema, session)
+function M.specified(s, d, sc, schema, session, row)
   if not s.methods then
     return NULL
   end
   local taken = require("flatql.routine").specific_names(d, sc)
   local out = {}
+  for i, m in ipairs(row and M.specs(row) or {}) do
+    out[i] = m
+  end
   for _, m in ipairs(s.methods) do
     if m.specific_schema and session.dbs:need_database(m.specific_schema) ~= schema then
       E.raise("ERROR", "the specific name of a method is of its type's database")
@@ -318,14 +325,14 @@ function M.specified(s, d, sc, schema, session)
     end
     taken[lower(m.specific or "")] = true
   end
-  for i, m in ipairs(s.methods) do
+  for _, m in ipairs(s.methods) do
     local name, n = m.specific or m.name, 1
     while not m.specific and taken[lower(name)] do
       n = n + 1
       name = m.name .. "_" .. n
     end
     taken[lower(name)] = true
-    out[i] = setmetatable({ kind = m.method_kind, specific = name }, { __index = m })
+    out[#out + 1] = setmetatable({ kind = m.method_kind, specific = name }, { __index = m })
   end
   return encoded(out)
 end
@@ -378,12 +385,118 @@ local function like_function(session, x, name, types)
   return nil
 end
 
----The methods a type made just now specifies are as 11.51 SR 9 b has them.
+-- The method made of a specification, a row of flatql.routines, or nil.
+local function made(x, m)
+  for _, row in ipairs(x.d.catalog.rows.routines) do
+    if
+      row[3] == "method"
+      and row[1] == x.sc
+      and lower(tostring(row[SPECIFIC])) == lower(m.specific)
+    then
+      return row
+    end
+  end
+  return nil
+end
+
+-- An attribute and a method, not a constructor, are not alike: what named gives of the methods of a
+-- type, for an attribute of its family (types: its own type's designator).
+local function refuse_alike(x, name, list, types)
+  for _, o in ipairs(list) do
+    if o.m.specific and o.m.kind ~= "constructor" then
+      if #o.types == 0 or compatible(o.types, types) then
+        E.raise("ERROR", "method %s already exists", shown(x, name, o.types))
+      end
+    end
+  end
+end
+
+---An attribute ALTER TYPE adds, or gives another name or type, is like no method of the type's
+---family, and no function of a value of one (11.54 SR 6, 7).
+---@param session table
+---@param dom table
+---@param a table { name, type }
+function M.refuse_attribute(session, dom, a)
+  local x = place(session, dom)
+  local types = signature(session, x, { a })
+  for _, row in ipairs(require("flatql.structured").family(x.d.catalog, x.row)) do
+    local of = { d = x.d, sc = x.sc, schema = x.schema, row = row }
+    of.dom = x.d.catalog:domain(x.sc, row[2])
+    refuse_alike(of, a.name, named(session, of, a.name), types)
+    local f = like_function(session, of, a.name, {}) or like_function(session, of, a.name, types)
+    if f then
+      E.raise("ERROR", "function %s already exists", a.name .. overload.shown(f, #f))
+    end
+  end
+end
+
+---The specifications of a type without the one ALTER TYPE ... DROP names (11.58): there is no
+---method made of it, and none that overrides it.
+---@param session table
+---@param x table altertype.lua's
+---@param w table { name, specific_method?, method_kind, types? }
+---@return any
+function M.without(session, x, w)
+  local found, types
+  if not w.specific_method and w.types then
+    local params = {}
+    for k, t in ipairs(w.types) do
+      params[k] = { type = t }
+    end
+    types = signature(session, x, params)
+  end
+  for _, m in ipairs(M.specs(x.row) or {}) do
+    local own = signature(session, x, m.params)
+    local is = w.specific_method and lower(m.specific) == lower(w.name)
+      or not w.specific_method
+        and lower(m.name) == lower(w.name)
+        and m.kind == w.method_kind
+        and (not types or same(types, own))
+    if is and found then
+      E.raise("ERROR", "method name %s is not unique: give its parameters' types", w.name)
+    end
+    found = is and { m = m, types = own } or found
+  end
+  if not found then
+    local kind = (w.specific_method or w.method_kind == "instance") and "" or w.method_kind .. " "
+    local text = types and shown(x, w.name, types) or w.name
+    E.raise("ERROR", "type %s specifies no %smethod %s", x.dom.name, kind, text)
+  end
+  ---@cast found table
+  local depends = made(x, found.m) ~= nil
+  for _, row in ipairs(require("flatql.structured").family(x.d.catalog, x.row)) do
+    local dom = x.d.catalog:domain(x.sc, row[2])
+    local of = { d = x.d, sc = x.sc, schema = x.schema, row = row, dom = dom }
+    if overload.supertype(dom.key, x.dom.key) == x.dom.key and found.m.kind == "instance" then
+      for _, o in ipairs(row ~= x.row and named(session, of, found.m.name) or {}) do
+        depends = depends or o.m.overriding and same(o.types, found.types) or false
+      end
+    end
+  end
+  if depends then
+    local text = "cannot drop method %s because other objects depend on it"
+    E.raise("ERROR", text, shown(x, found.m.name, found.types))
+  end
+  local out = {}
+  for _, m in ipairs(M.specs(x.row) or {}) do
+    out[#out + 1] = m ~= found.m and m or nil
+  end
+  return out[1] and encoded(out) or NULL
+end
+
+---The methods a type made just now specifies are as 11.51 SR 9 b has them, its attributes like none
+---of a supertype's (11.52 SR 7, 8).
 ---@param session table
 ---@param dom table
 function M.check(session, dom)
   local x = place(session, dom)
   local specs = M.specs(x.row) or {}
+  for _, a in ipairs(require("flatql.structured").attributes(x.row) or {}) do
+    local types = signature(session, x, { a })
+    for _, up in ipairs(above(x)) do
+      refuse_alike(up, a.name, named(session, up, a.name), types)
+    end
+  end
   local function known(name)
     if not x.d.catalog:domain(x.sc, name) and not overload.designator(session, name) then
       E.raise("ERROR", 'type "%s" does not exist', name)
@@ -507,20 +620,6 @@ end
 function M.schema(session, s)
   local x = specification(session, s)
   return x.schema
-end
-
--- The method made of a specification, a row of flatql.routines, or nil.
-local function made(x, m)
-  for _, row in ipairs(x.d.catalog.rows.routines) do
-    if
-      row[3] == "method"
-      and row[1] == x.sc
-      and lower(tostring(row[SPECIFIC])) == lower(m.specific)
-    then
-      return row
-    end
-  end
-  return nil
 end
 
 ---CREATE [OR REPLACE] METHOD (9075-2 11.60 SR 5, GR 4), its body checked by routine.lua: the row of

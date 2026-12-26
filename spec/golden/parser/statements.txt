@@ -232,6 +232,14 @@
   (column (col static))
   (column (col constructor))
   (from t))
+-- ALTER TYPE db.a ADD ATTRIBUTE b varchar(5) DEFAULT 'x' COLLATE nocase CASCADE; ALTER TYPE a DROP ATTRIBUTE IF EXISTS b RESTRICT, ALTER ATTRIBUTE c SET DATA TYPE integer; ALTER TYPE a RENAME ATTRIBUTE b TO c; ALTER TYPE a RENAME TO b; ALTER TYPE a ADD OVERRIDING METHOD m (x integer) RETURNS integer; ALTER TYPE a DROP STATIC METHOD m (integer) RESTRICT; ALTER TYPE a DROP SPECIFIC METHOD m
+(alter-type db.a (add-attribute (attribute b varchar(5) (default 'x') (collate nocase)) cascade))
+(alter-type a (drop-attribute if-exists b) (alter-attribute (attribute c integer)))
+(alter-type a (rename-attribute b to=c))
+(alter-type a (rename to=b))
+(alter-type a (add-method (overriding instance m (x integer) returns=integer)))
+(alter-type a (drop-method static m (integer)))
+(alter-type a (drop-method specific m))
 -- CREATE ORDERING FOR db.addr EQUALS ONLY BY STATE; CREATE ORDERING FOR a EQUALS ONLY BY STATE db.s; CREATE ORDERING FOR a ORDER FULL BY MAP WITH FUNCTION db.f (a); CREATE ORDERING FOR a ORDER FULL BY RELATIVE WITH SPECIFIC FUNCTION f; CREATE ORDERING FOR a EQUALS ONLY BY MAP WITH METHOD m () FOR a; DROP ORDERING FOR db.a RESTRICT; DROP ORDERING FOR a CASCADE; SELECT ordering, state, map, relative FROM t
 (create-ordering db.addr equals state)
 (create-ordering a equals state specific=db.s)

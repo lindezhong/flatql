@@ -365,11 +365,140 @@ select st::make(3)
 ----
 42883
 
-# by hand; flatql: no ALTER TYPE
+# by hand: ALTER TYPE (11.53 to 11.58); a column has values of a supertype (11.54 SR 4)
 skipif postgresql
-xfail flatql
-statement ok
+statement error
 alter type square add attribute angle integer
+----
+0A000
+
+skipif postgresql
+statement ok
+drop table s
+
+skipif postgresql
+statement ok
+alter type square add attribute angle integer default 90
+
+skipif postgresql
+query
+select new square().side(2).angle()
+----
+90
+
+# by hand: not one that a supertype has (SR 6, 7)
+skipif postgresql
+statement error
+alter type square add attribute name integer
+----
+42701
+
+# by hand: an inherited attribute is dropped where it is defined (11.55 SR 3)
+skipif postgresql
+statement error
+alter type square drop attribute name restrict
+----
+42P16
+
+# by hand: a view calls the observer (11.55 SR 8)
+skipif postgresql
+statement ok
+create view av as select new square().angle() as n
+
+skipif postgresql
+statement error
+alter type square drop attribute angle restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop view av
+
+skipif postgresql
+statement ok
+alter type square drop attribute angle restrict
+
+skipif postgresql
+statement error
+select new square().angle()
+----
+42883
+
+# by hand: an original method, and one that overrides it (11.56, 11.57)
+skipif postgresql
+statement ok
+alter type shape add method area () returns integer
+
+skipif postgresql
+statement error
+alter type square add method area () returns integer
+----
+42723
+
+skipif postgresql
+statement ok
+alter type square add overriding method area () returns integer
+
+skipif postgresql
+statement ok
+create method area () for square return self.side * self.side
+
+skipif postgresql
+query
+select new square().side(3).area()
+----
+9
+
+# by hand: a method is made of it, one overrides it (11.58 SR 4)
+skipif postgresql
+statement error
+alter type square drop method area () restrict
+----
+2BP01
+
+skipif postgresql
+statement error
+alter type shape drop instance method area () restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop method area () for square restrict
+
+skipif postgresql
+statement ok
+alter type square drop method area () restrict
+
+skipif postgresql
+statement ok
+alter type shape drop method area () restrict
+
+# PostgreSQL's composite types have the attributes' part
+statement ok
+create type alt as (a integer)
+
+statement ok
+alter type alt add attribute b varchar(5)
+
+query
+select (cast(row(1, 'x') as alt)).b
+----
+'x'
+
+statement error
+alter type alt add attribute a integer
+----
+42701
+
+statement ok
+alter type alt drop attribute a restrict
+
+statement error
+alter type alt drop attribute a restrict
+----
+42703
 
 feature S025
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand

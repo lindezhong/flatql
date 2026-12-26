@@ -313,6 +313,7 @@ local SCHEMA_STATEMENTS = {
   alter_domain = true,
   drop_domain = true,
   create_type = true,
+  alter_type = true,
   drop_type = true,
   create_collation = true,
   create_cast = true,

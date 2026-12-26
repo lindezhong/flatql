@@ -133,6 +133,13 @@ ALTER DOMAIN [db.]name RENAME CONSTRAINT name TO new | VALIDATE CONSTRAINT name
 ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
+ALTER TYPE [db.]name ADD ATTRIBUTE a type [DEFAULT value] [COLLATE c]
+ALTER TYPE [db.]name DROP ATTRIBUTE [IF EXISTS] a [RESTRICT]
+ALTER TYPE [db.]name ADD method_specification
+ALTER TYPE [db.]name DROP [kind] METHOD m [(types)] | SPECIFIC METHOD m [RESTRICT]
+ALTER TYPE [db.]name ALTER ATTRIBUTE a [SET DATA] TYPE type [COLLATE c]
+ALTER TYPE [db.]name RENAME ATTRIBUTE a TO new | RENAME TO new
+
 CREATE CAST (type AS type) WITH [SPECIFIC] FUNCTION f [(type)] [AS ASSIGNMENT]
 CREATE CAST (type AS type) WITH [kind] METHOD m [()] FOR type | SPECIFIC METHOD m [AS ASSIGNMENT]
 DROP CAST [IF EXISTS] (type AS type) [CASCADE | RESTRICT]
@@ -3047,8 +3054,9 @@ type with constraints; a distinct type has no constraints, and is not its source
   a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and
   `CHECK`s, casts. `DROP SCHEMA` does the same for what other databases have of its types.
 - The source is a built-in type or an [array](#arrays) of one: not a domain, nor a distinct
-  type. `FINAL` may be written, as every one is; there is no `ALTER TYPE` and no `COMMENT ON
-  TYPE`. `CREATE TYPE point AS (x integer, ...)` makes a [structured type](#structured-types).
+  type. `FINAL` may be written, as every one is; `ALTER TYPE usd RENAME TO eur` is the only
+  [`ALTER TYPE`](#alter-type), and there is no `COMMENT ON TYPE`. `CREATE TYPE point AS (x integer,
+  ...)` makes a [structured type](#structured-types).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 
@@ -3105,7 +3113,7 @@ other type.
   `DROP TYPE [CASCADE]` are as of distinct types; an attribute of a type keeps that, too, and a
   domain.
 - A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
-- Not there: `ALTER TYPE` and references (`0A000`).
+- Not there: references (`0A000`).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 
@@ -3244,6 +3252,45 @@ classes for that. Without one they are compared attribute by attribute, as above
   by it (`2BP01`), `CASCADE` drops that; so are `DROP FUNCTION` of its function and an `EQUALS ONLY`
   over what orders the type.
 - A [distinct type](#distinct-types) keeps the ordering of its source type (`0A000`).
+
+#### ALTER TYPE
+
+```sql
+CREATE TYPE place AS (street text) NOT FINAL;
+ALTER TYPE place ADD ATTRIBUTE zip integer DEFAULT 1000;
+ALTER TYPE place ADD METHOD label () RETURNS text;
+CREATE METHOD label () FOR place RETURN SELF.street || ' ' || SELF.zip;
+CREATE TABLE shops (id integer, at place);
+INSERT INTO shops VALUES (1, NEW place().street('Main'));
+ALTER TYPE place RENAME TO site;                                 -- the method and the table follow
+SELECT id, shops.at.label() FROM shops;                          -- 1 | Main 1000
+ALTER TYPE site DROP ATTRIBUTE zip;
+-- error: cannot alter type "site" because column "shops.at" uses it
+```
+
+`ALTER TYPE` (the standard's S024) changes the attributes and the methods of a structured type;
+`RENAME` and `ALTER ATTRIBUTE` are PostgreSQL's.
+
+- **`ADD ATTRIBUTE`, `DROP ATTRIBUTE`, `ALTER ATTRIBUTE`** are refused while a column may have
+  values of the type (`0A000`): one of the type, of a supertype or a subtype, or of a type, an array
+  or a row with one of these in it; so while an index or a generated column computes one. PostgreSQL
+  refuses only the last of the three.
+- The subtypes have the change too. An attribute is dropped, altered and renamed in the type that
+  defines it (`42P16`), and is not the last one dropped. Its name is no other attribute's nor a
+  method's in the types above and below (`42701`, `42723`).
+- **`DROP ATTRIBUTE`** is refused while a view, a routine, a trigger, a `CHECK` or an assertion uses
+  the attribute (`2BP01`), also the function `equals` of an ordering `BY STATE`. The other changes
+  are refused when one of these would no longer be valid (`0A000`): `RENAME ATTRIBUTE` does not
+  rewrite what uses the old name.
+- **`RENAME TO`** and **`RENAME ATTRIBUTE`** are for types in use too: the files with values of the
+  type are written with the new names. `RENAME TO` rewrites what names the type, its constructor's
+  calls and its constructor methods; a distinct type's function has the new name as well, unless
+  `CREATE TYPE` gave it one.
+- **`ADD METHOD`**, with `STATIC`, `CONSTRUCTOR` or `OVERRIDING` as in `CREATE TYPE`, is followed by
+  `CREATE METHOD`. **`DROP METHOD`** is refused while there is a method made of it, or one that
+  overrides it (`2BP01`): `DROP METHOD m FOR t` comes first.
+- Several changes but `RENAME` may be in one statement, with commas. `CASCADE` after a change of an
+  attribute, PostgreSQL's for typed tables, is read; it drops nothing.
 
 ### Casts of your own
 

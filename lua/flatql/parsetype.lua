@@ -18,6 +18,27 @@ function M.new(p)
 
   local P = {}
 
+  -- What comes after an attribute's name (11.52), into a: type [DEFAULT x] [COLLATE c].
+  local function attribute(a, stop)
+    a.type = p.type_name(stop) or syntax()
+    while true do
+      local t = peek()
+      if accept_kw("DEFAULT") then
+        if a.default_sql or is_op("(") then -- (a literal or a value function: 11.5)
+          syntax(a.default_sql and t or nil)
+        end
+        a.default, a.default_sql = p.default_value()
+      elseif accept_kw("COLLATE") then
+        if a.collate then
+          syntax(t)
+        end
+        a.collate = p.collation_name()
+      else
+        return a
+      end
+    end
+  end
+
   -- (name type [DEFAULT x] [COLLATE c], ...), after AS (11.52): { { name, type, default?,
   -- default_sql?, collate? }... }
   local function attributes()
@@ -29,24 +50,7 @@ function M.new(p)
         fail_at(t, "ERROR", 'attribute "%s" specified more than once', n)
       end
       seen[n:lower()] = true
-      local a = { name = n, type = p.type_name() or syntax() }
-      while true do
-        t = peek()
-        if accept_kw("DEFAULT") then
-          if a.default_sql or is_op("(") then -- (a literal or a value function: 11.5)
-            syntax(a.default_sql and t or nil)
-          end
-          a.default, a.default_sql = p.default_value()
-        elseif accept_kw("COLLATE") then
-          if a.collate then
-            syntax(t)
-          end
-          a.collate = p.collation_name()
-        else
-          break
-        end
-      end
-      out[#out + 1] = a
+      out[#out + 1] = attribute({ name = n })
     until not accept_op(",")
     expect_op(")")
     return out
@@ -202,7 +206,7 @@ function M.new(p)
   -- name (parameters) [RETURNS type], after METHOD, into s.
   local function signature(s)
     local t = peek()
-    s.name = name(true)
+    s.name, s.method_tok = name(true), t
     s.params = {}
     p.routine().parameters(s)
     for _, x in ipairs(s.params) do
@@ -259,6 +263,84 @@ function M.new(p)
     end
     m.line, m.col = t.line, t.col
     return m
+  end
+
+  local function behavior_next()
+    return is_kw("CASCADE") or is_kw("RESTRICT")
+  end
+
+  -- [RESTRICT | CASCADE] after a change of an attribute: PostgreSQL's CASCADE is for typed tables.
+  local function behavior(a)
+    a.cascade = behavior_next() and p.drop_behavior() or nil
+    return a
+  end
+
+  -- One of ALTER TYPE's actions but RENAME.
+  local function alter_action()
+    if accept_kw("ADD") then
+      if P.method_next() then
+        return { action = "add_method", method = P.method_specification() }
+      end
+      expect_word("ATTRIBUTE")
+      local a = attribute({ name = (name(true)) }, behavior_next)
+      return behavior({ action = "add_attribute", attribute = a })
+    elseif accept_kw("DROP") then
+      if accept_word("ATTRIBUTE") then
+        local s = { action = "drop_attribute" }
+        if accept_kw("IF") then
+          expect_kw("EXISTS")
+          s.if_exists = true
+        end
+        s.name = name(true)
+        return behavior(s)
+      end
+      local s = { action = "drop_method", specific_method = accept_word("SPECIFIC") or nil }
+      if not P.method_next() or is_word("OVERRIDING") then
+        syntax()
+      end
+      s.method_kind = P.method_kind()
+      s.name = name(true)
+      s.types = not s.specific_method and p.routine().signature() or nil
+      accept_kw("RESTRICT")
+      return s
+    end
+    expect_kw("ALTER")
+    expect_word("ATTRIBUTE")
+    p.nonstd("ALTER ATTRIBUTE")
+    local n = name(true)
+    if accept_kw("SET") then
+      expect_word("DATA")
+    end
+    expect_word("TYPE")
+    local a = { name = n, type = p.type_name(behavior_next) or syntax() }
+    a.collate = accept_kw("COLLATE") and p.collation_name() or nil
+    return behavior({ action = "alter_attribute", attribute = a })
+  end
+
+  ---[db.]t action, ... after ALTER TYPE (9075-2 11.53): ADD ATTRIBUTE, DROP ATTRIBUTE, ADD and DROP
+  ---of a method's specification; PostgreSQL's ALTER ATTRIBUTE, RENAME ATTRIBUTE a TO b, RENAME TO.
+  ---@return table s { kind, schema?, name, actions = { { action, attribute?, name?, new? }... } }
+  function P.alter()
+    local s = { kind = "alter_type", actions = {} }
+    s.schema, s.name = p.qualified()
+    if accept_kw("RENAME") then
+      p.nonstd("ALTER TYPE ... RENAME")
+      local a = { action = "rename" }
+      if not is_kw("TO") then
+        expect_word("ATTRIBUTE")
+        a.action, a.name = "rename_attribute", name(true)
+      end
+      expect_kw("TO")
+      a.new = name(true)
+      s.actions[1] = a.name and behavior(a) or a
+      return s
+    end
+    s.actions[1] = alter_action()
+    while accept_op(",") do
+      p.nonstd("ALTER TYPE with several actions")
+      s.actions[#s.actions + 1] = alter_action()
+    end
+    return s
   end
 
   -- [db.]t, a user-defined type's name, into node as a CAST's.

@@ -116,6 +116,8 @@ local function mentions(typename, is)
   return not ty and is(typename)
 end
 
+M.mentions = mentions
+
 -- A type with those in it renamed by fn (nil: as it is).
 local function retyped(typename, fn)
   local of, max, kind = T.collection_type(typename)
@@ -277,8 +279,8 @@ M.NAMES = NAMES
 -- The places in a text that name the type (lname, of the database sc): { pos, stop, quoted }
 -- in the text, the last first, each with its token (tok), and whether it has the database's
 -- name (at, as written), or the type that has it in it (typename) and what is it there (is);
--- second, the text parsed.
-local function casts_in(x, sc, lname)
+-- second, the text parsed. calls(node): whether a call is of the type's function.
+local function casts_in(x, sc, lname, calls)
   if not lower(x.text):find(lname, 1, true) then
     return {}
   end
@@ -299,6 +301,11 @@ local function casts_in(x, sc, lname)
   end
   local function walk(node)
     seen[node] = true
+    local called = calls and (node.tok or node.method_tok)
+    if called and calls(node) then
+      local place = { pos = called.pos - offset, stop = called.stop - offset }
+      place.tok, place.quoted, found[#found + 1] = called, called.quoted, place
+    end
     for at, name in pairs(NAMES) do
       local tok = node[at]
       local typename = tok and type(node[name]) == "string" and lower(node[name])
@@ -326,12 +333,16 @@ local function casts_in(x, sc, lname)
   return found, tree
 end
 
--- The texts that name any of the domains' rows: { x, toks }.
-local function cast_users(d, sc, rows)
+-- The texts that name any of the domains' rows: { x, toks }. calls(node, sc): as casts_in's, in an
+-- object of the database sc.
+local function cast_users(d, sc, rows, calls)
   local out = {}
   for _, x in ipairs(texts(d, sc)) do
     for _, row in ipairs(rows) do
-      local toks, tree = casts_in(x, row[D.schema], lower(tostring(row[D.name])))
+      local toks, tree =
+        casts_in(x, row[D.schema], lower(tostring(row[D.name])), calls and function(node)
+          return calls(node, x.row[1])
+        end)
       if #toks > 0 then
         out[#out + 1] = { x = x, toks = toks, row = row, tree = tree }
       end
@@ -1065,10 +1076,11 @@ local function set_default(session, x, s)
   end
 end
 
--- RENAME TO new (typecmds.c RenameType): the texts that name it changed with it.
-local function rename(session, x, new)
+-- RENAME TO new (typecmds.c RenameType): the texts that name it changed with it. calls: of a type
+-- (CREATE TYPE), as cast_users'.
+local function rename(session, x, new, calls)
   local d, sc, row = x.d, x.sc, x.row
-  if taken(session, x.schema, d, sc, new) then
+  if taken(session, x.schema, d, sc, new, calls ~= nil) then
     E.raise("ERROR", 'type "%s" already exists', new)
   end
   local old = lower(tostring(row[D.name]))
@@ -1099,9 +1111,19 @@ local function rename(session, x, new)
       [10] = require("flatql.method").retyped(r, fn),
     }
   end
+  local constructors = {}
+  if calls and type(row[6]) == "string" then
+    local function fn(typename)
+      return renamed(row[1], typename)
+    end
+    attributed[row] = { [6] = row[6], [10] = require("flatql.method").retyped(row, fn, new) }
+    for _, m in ipairs(require("flatql.method").specs(row) or {}) do
+      constructors[lower(m.specific)] = m.kind == "constructor" or nil
+    end
+  end
   -- The texts that name it, as { [row] = { [col] = text } }.
   local edits = {}
-  for _, u in ipairs(cast_users(d, sc, { row })) do
+  for _, u in ipairs(cast_users(d, sc, { row }, calls)) do
     local text, places = u.x.text, {}
     for k, tok in ipairs(u.toks) do
       local quoted = tok.quoted and not tok.at
@@ -1128,6 +1150,10 @@ local function rename(session, x, new)
     end
   end
   for _, r in ipairs(d.catalog.rows.routines) do
+    if r[3] == "method" and constructors[lower(tostring(r[12]))] and r[1] == sc then
+      edits[r] = edits[r] or {}
+      edits[r][2] = new
+    end
     for col, v in
       pairs(r[3] == "method" and require("flatql.method").retyped_row(r, function(t)
         return renamed(r[1], t)
@@ -1139,7 +1165,7 @@ local function rename(session, x, new)
       end
     end
   end
-  local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
+  local names = { "casts", "tables", "columns", "constraints", "indexes", "index_columns" }
   local more = { "domains", "domain_constraints", "comments", "assertions", "routines", "types" }
   for _, t in ipairs(more) do
     names[#names + 1] = t
@@ -1175,8 +1201,37 @@ local function rename(session, x, new)
     elseif t == "types" and attributed[r] then
       copy()[6], copy()[10] = attributed[r][6], attributed[r][10]
     end
+    if t == "types" and calls then
+      if r == row then
+        copy()[2] = new
+      elseif type(r[9]) == "string" and d.catalog:domain_row(r[1], r[9]) == row then
+        copy()[9] = renamed(r[1], r[9])
+      end
+    elseif calls and t == "casts" then
+      copy()[2], copy()[3] = renamed(r[1], r[2]), renamed(r[1], r[3])
+    end
     return n
   end))
+end
+
+---ALTER TYPE [db.]t RENAME TO new: what names it, and what calls its function or its constructor.
+---@param session table
+---@param x table { schema, d, sc, row, dom }
+---@param new string
+function M.rename_type(session, x, new)
+  local distinct, structured = require("flatql.distinct"), require("flatql.structured")
+  rename(session, x, new, function(node, sc)
+    if node.of and node.method_kind == "constructor" then -- (CREATE CONSTRUCTOR METHOD t)
+      return x.d.catalog:domain_row(sc, node.of.type) == x.row
+    elseif node.kind ~= "call" or type(node.name) ~= "string" then
+      return false
+    elseif lower(node.name) ~= lower(x.dom.name) then
+      return false
+    end
+    local home = sc ~= "temp" and session.dbs:name_of(x.d, sc) or nil
+    local dom = distinct.called(session, node, home) or structured.called(session, node, home)
+    return dom ~= nil and dom.key == x.dom.key
+  end)
 end
 
 ---ALTER DOMAIN [db.]d ... (typecmds.c AlterDomainDefault, AlterDomainNotNull,

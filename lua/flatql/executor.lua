@@ -5122,6 +5122,7 @@ local WRITES = {
   alter_domain = true,
   drop_domain = true,
   create_type = true,
+  alter_type = true,
   drop_type = true,
   create_collation = true,
   create_cast = true,
@@ -5437,6 +5438,8 @@ function dispatch(session, s, param, cache, autocommit)
     end))
   elseif k == "create_type" then
     return result(distinct.create(session, s))
+  elseif k == "alter_type" then
+    return result(require("flatql.altertype").run(session, s))
   elseif k == "drop_type" then
     return result(distinct.drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)

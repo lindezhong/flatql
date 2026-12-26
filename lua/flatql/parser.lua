@@ -102,6 +102,8 @@
 --   { kind = "create_type", schema?, name, type (its source), final?, to_distinct?,
 --     to_source? } (a distinct type: distinct.lua); attributes ({ name, type, default?,
 --     default_sql?, collate? }), under?, instantiable?, methods? (a structured one: parsetype.lua)
+--   { kind = "alter_type", schema?, name, actions ({ action, attribute?, method?, name?, new?,
+--     cascade? }...) } (parsetype.lua, altertype.lua)
 --   { kind = "drop_type", if_exists, names ({ schema?, name }), cascade }
 --   { kind = "create_cast", source, target (types), routine ({ schema?, name, types?,
 --     specific? }), assignment? } (usercast.lua)
@@ -6653,6 +6655,8 @@ function M.parse(sql, file, dynamic)
         return parse_sequence("alter")
       elseif accept_word("DOMAIN") then
         return parse_domain("alter")
+      elseif accept_word("TYPE") then
+        return later_parsers("type").alter()
       elseif is_kw("FOREIGN") and is_word("DATA", 1) then
         i = i + 2
         if not accept_word("WRAPPER") then
@@ -8369,6 +8373,39 @@ MED_DUMP.create_domain = function(s)
   end
   return table.concat(out)
 end
+local function dump_attribute(a)
+  local default = a.default and " (default " .. dump_expr(a.default) .. ")" or ""
+  local coll = a.collate and " (collate " .. a.collate .. ")" or ""
+  return " (attribute " .. a.name .. " " .. a.type .. default .. coll .. ")"
+end
+local function dump_method(m)
+  local out = { " (" .. (m.overriding and "overriding " or "") .. m.method_kind .. " " .. m.name }
+  for _, x in ipairs(m.params) do
+    out[#out + 1] = " (" .. x.name .. " " .. x.type .. ")"
+  end
+  out[#out + 1] = " returns=" .. m.returns
+  out[#out + 1] = m.specific and " specific=" .. q(m.specific_schema, m.specific) or nil
+  out[#out + 1] = m.result and " self-as-result" or nil
+  out[#out + 1] = m.deterministic and " deterministic" or nil
+  out[#out + 1] = m.null_call == false and " strict" or nil
+  out[#out + 1] = (m.data_access and " " .. m.data_access or "") .. ")"
+  return table.concat(out)
+end
+MED_DUMP.alter_type = function(s)
+  local out = { "(alter-type " .. q(s.schema, s.name) }
+  for _, a in ipairs(s.actions) do
+    out[#out + 1] = " (" .. a.action:gsub("_", "-")
+    out[#out + 1] = a.if_exists and " if-exists" or nil
+    out[#out + 1] = a.specific_method and " specific" or a.method_kind and " " .. a.method_kind
+    out[#out + 1] = a.name and " " .. a.name or nil
+    out[#out + 1] = a.types and " (" .. table.concat(a.types, ", ") .. ")" or nil
+    out[#out + 1] = a.new and " to=" .. a.new or nil
+    out[#out + 1] = a.attribute and dump_attribute(a.attribute) or nil
+    out[#out + 1] = a.method and dump_method(a.method) or nil
+    out[#out + 1] = (a.cascade and " cascade" or "") .. ")"
+  end
+  return table.concat(out)
+end
 MED_DUMP.create_type = function(s)
   if s.attributes then
     local out = { "(create-type " .. q(s.schema, s.name) }
@@ -8376,28 +8413,13 @@ MED_DUMP.create_type = function(s)
       out[#out + 1] = " under=" .. q(s.under.schema, s.under.name)
     end
     for _, a in ipairs(s.attributes) do
-      local default = a.default and " (default " .. dump_expr(a.default) .. ")" or ""
-      local coll = a.collate and " (collate " .. a.collate .. ")" or ""
-      out[#out + 1] = " (attribute " .. a.name .. " " .. a.type .. default .. coll .. ")"
+      out[#out + 1] = dump_attribute(a)
     end
     for _, k in ipairs({ "final", "instantiable" }) do
       out[#out + 1] = s[k] ~= nil and " " .. (s[k] and "" or "not-") .. k or nil
     end
     for _, m in ipairs(s.methods or {}) do
-      out[#out + 1] = " ("
-        .. (m.overriding and "overriding " or "")
-        .. m.method_kind
-        .. " "
-        .. m.name
-      for _, x in ipairs(m.params) do
-        out[#out + 1] = " (" .. x.name .. " " .. x.type .. ")"
-      end
-      out[#out + 1] = " returns=" .. m.returns
-      out[#out + 1] = m.specific and " specific=" .. q(m.specific_schema, m.specific) or nil
-      out[#out + 1] = m.result and " self-as-result" or nil
-      out[#out + 1] = m.deterministic and " deterministic" or nil
-      out[#out + 1] = m.null_call == false and " strict" or nil
-      out[#out + 1] = (m.data_access and " " .. m.data_access or "") .. ")"
+      out[#out + 1] = dump_method(m)
     end
     return table.concat(out)
   end
