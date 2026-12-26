@@ -218,7 +218,7 @@ function M.planned(session, t, want, assign)
     from, to, depth = a, b, depth + 1
   end
   local x, y = T.row_type(from), T.row_type(to)
-  if from == to then
+  if from == to or to and overload.supertype(from, to) == to then
     return nil, depth
   elseif x and y then
     return of_fields(session, x, y, assign, mine), depth

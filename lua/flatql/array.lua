@@ -197,10 +197,8 @@ function M.from_node(x, of, file)
     return M.new(items, n, nil, MT_OF[kind])
   elseif t == "o" and (aff == "ROW" or aff == "OBJECT") then
     local ty = T.row_type(of) --[[@as table]]
-    local rows = require("flatql.rowvalue")
-    local items = rows.members(x, ty, file)
-    if items then
-      local row = rows.new(items, ty)
+    local row = require("flatql.rowvalue").of_node(x, ty, file)
+    if row then
       row.raw = true
       return row
     end

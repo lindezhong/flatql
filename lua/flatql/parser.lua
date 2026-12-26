@@ -1379,6 +1379,9 @@ function M.parse(sql, file, dynamic)
     if is_name(0, false) then
       local n1, q1, t1 = name(false)
       if is_op("(") then
+        if #n1 == 5 and not q1 and n1:lower() == "treat" and later_parsers("type").treat_next() then
+          return later_parsers("type").treat(t)
+        end
         return call(n1, t)
       elseif #n1 == 3 and not q1 and n1:lower() == "new" and is_name(0, false) then
         i = i - 1
@@ -1770,6 +1773,8 @@ function M.parse(sql, file, dynamic)
           elseif not distinct and is_word("A") and is_kw("SET", 1) then
             i = i + 2 -- (S271: multiset.lua)
             is_set = true
+          elseif not distinct and is_kw("OF") and is_op("(", 1) then
+            is_set = later_parsers("type").is_of(left, negated) -- (S151)
           else
             right = parse_expr(PREC.EQ + 1)
           end
@@ -1800,6 +1805,8 @@ function M.parse(sql, file, dynamic)
             left = negated and { kind = "unary", op = "NOT", expr = left } or left
           elseif is_json then
             left = later_parsers("json").is_json(left, negated)
+          elseif type(is_set) == "table" then
+            left = is_set
           elseif is_set then
             left = { kind = "multiset", op = "isset", args = { left }, negated = negated }
           else
@@ -4816,6 +4823,7 @@ function M.parse(sql, file, dynamic)
           default_value = default_value,
           nonstd = nonstd,
           expr_list = expr_list,
+          parse_expr = parse_expr,
           collation_name = function()
             return (qualified(true))
           end,
@@ -7961,6 +7969,9 @@ function dump_expr(e)
     end
     if e.over then
       order = order .. " (over " .. dump_window(e.over) .. ")"
+    end
+    for _, x in ipairs(e.types or { e.type and e }) do -- (NEW, TREAT, IS OF: parsetype.lua)
+      order = order .. (x.only and " only " or " ") .. x.type
     end
     local name = q(e.schema, e.std and (e.name .. "-std") or e.name)
     if e.std == "measure" then

@@ -360,7 +360,7 @@ R030	Row pattern recognition: full aggregate support	yes
 S011	Distinct data types	yes	
 S011-01	USER_DEFINED_TYPES view	yes	
 S023	Basic structured types	partial	no methods of the user's
-S024	Enhanced structured types	partial	no ALTER TYPE; no subtypes
+S024	Enhanced structured types	partial	no ALTER TYPE
 S025	Final structured types	yes	
 S026	Self-referencing structured types	no	no structured types
 S027	Create method by specific method name	no	no structured types
@@ -381,8 +381,8 @@ S097	Array element assignment	yes
 S098	ARRAY_AGG	yes	
 S099	Array expressions	yes	
 S111	ONLY in query expressions	no	no ONLY
-S151	Type predicate	no	no type predicate
-S161	Subtype treatment	no	no subtypes
+S151	Type predicate	yes	
+S161	Subtype treatment	yes	
 S162	Subtype treatment for references	no	no subtypes
 S201	SQL-invoked routines on arrays	yes	
 S202	SQL-invoked routines on multisets	yes	
@@ -395,7 +395,7 @@ S233	Multiset locators	host	locators
 S241	Transform functions	no	no transforms
 S242	Alter transform statement	no	no transforms
 S251	User-defined orderings	no	no user-defined orderings
-S261	Specific type method	no	no methods
+S261	Specific type method	yes	
 S271	Basic multiset support	yes	
 S272	Multisets of user-defined types	yes	
 S274	Multisets of reference types	no	no multisets

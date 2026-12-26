@@ -219,6 +219,7 @@ local RULES = {
     -- 2B: what depends on an object.
     { " depends? on it", "2BP01" },
     { " because other objects depend on ", "2BP01" },
+    { "^cannot drop type .* has values of it$", "2BP01" },
     { " requires it", "2BP01" },
     { "^error in .- after drop column", "2BP01" },
     { "deferred foreign key violations are pending$", "55006" },
@@ -271,7 +272,9 @@ local RULES = {
     { "^field .- specified more than once$", "42701" },
     { "^attribute .- specified more than once$", "42701" },
     { "^null value substituted for mutator subject parameter$", "2202D" },
+    { "^invalid target type specification", "0D000" },
     { " is final: it has no subtypes$", "42809" },
+    { "^type .* is no subtype of ", "42809" },
     { " has no subtypes: it is no structured type$", "42809" },
     { "^a FINAL type cannot be NOT INSTANTIABLE$", "42P17" },
     { "^type .- has no methods$", "42809" },

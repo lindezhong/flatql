@@ -347,6 +347,26 @@ end
 ---tables, syswrite.lua), ERROR naming the system table.
 ---@param sql boolean?
 function M.validate(self, sql)
+  -- Whether the types above a row of flatql.types, by their names, are structured and none twice.
+  local function supertype(types, row)
+    local seen = {}
+    while type(row[9]) == "string" and not seen[row] do
+      seen[row] = true
+      local at, name = catalog.type_parts(catalog.lower(row[9]))
+      local up
+      for _, r in ipairs(types) do
+        local l = catalog.lower(tostring(r[2]))
+        if r[1] == row[1] and l == catalog.lower(row[9]) or r[1] == at and l == name then
+          up = r
+        end
+      end
+      if not up or type(up[6]) ~= "string" then
+        return false
+      end
+      row = up
+    end
+    return not seen[row]
+  end
   local parser = require("flatql.parser")
   local function fail(t, row, fmt, ...)
     if sql then
@@ -753,6 +773,8 @@ function M.validate(self, sql)
       fail("types", row, "a type needs its schema and name")
     elseif type(row[3]) ~= "string" and not require("flatql.structured").attributes(row) then
       fail("types", row, "type %s needs its source, or its attributes as a JSON array", row[2])
+    elseif type(row[9]) == "string" and not supertype(r.types, row) then
+      fail("types", row, "type %s is under %s, which is no structured type", row[2], row[9])
     end
     local key = row[1] .. "\0" .. catalog.lower(row[2])
     if domains[key] then

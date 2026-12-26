@@ -4,7 +4,8 @@
 --
 -- A method's call is a call node with method, its name, whose first argument is the value
 -- (args[1]); its own name is no function's (".street"), so that nothing takes it for one. NEW
--- t(...) is one named ".new", type the type's name, tytok where it is.
+-- t(...) is one named ".new", type the type's name, tytok where it is; TREAT and IS OF are calls
+-- with subtype, the function of structured.lua that compiles them.
 local M = {}
 
 function M.new(p)
@@ -194,6 +195,62 @@ function M.new(p)
     e.tytok, e.args, e.new = tytok, arguments(), true
     e.distinct, e.star, e.line, e.col = false, false, t.line, t.col
     return e
+  end
+
+  ---Whether what is in the parentheses at the cursor is x AS t: TREAT's, no function's arguments.
+  ---@return boolean
+  function P.treat_next()
+    local depth, k = 0, 0
+    repeat
+      if depth == 1 and is_kw("AS", k) then
+        return true
+      end
+      depth = depth + ((is_op("(", k) or is_op("[", k)) and 1 or 0)
+      depth = depth - ((is_op(")", k) or is_op("]", k)) and 1 or 0)
+      k = k + 1
+    until depth == 0 or peek(k).type == "eof"
+    return false
+  end
+
+  -- [db.]t, a user-defined type's name, into node as a CAST's.
+  local function type_into(node)
+    local t = peek()
+    local schema, n = p.qualified()
+    node.type = (schema and schema .. "." or "") .. n
+    node.tytok = { pos = t.pos, stop = peek(-1).stop, quoted = t.quoted }
+    return node
+  end
+
+  ---TREAT(x AS t) (9075-2 6.16), at its parenthesis.
+  ---@param t table the token errors are at
+  ---@return table node
+  function P.treat(t)
+    expect_op("(")
+    local node = { kind = "call", name = ".treat", subtype = "treat", args = { p.parse_expr(0) } }
+    node.distinct, node.star, node.line, node.col = false, false, t.line, t.col
+    expect_kw("AS")
+    type_into(node)
+    expect_op(")")
+    return node
+  end
+
+  ---x IS [NOT] OF ([ONLY] t, ...) (9075-2 8.19), at the word OF.
+  ---@param x table
+  ---@param negated boolean
+  ---@return table node
+  function P.is_of(x, negated)
+    local t = peek()
+    advance(1)
+    expect_op("(")
+    local types = {}
+    repeat
+      local only = is_word("ONLY") and p.is_name(1, false) and accept_word("ONLY")
+      types[#types + 1] = type_into({ only = only or nil })
+    until not accept_op(",")
+    expect_op(")")
+    local node = { kind = "call", name = ".is_of", subtype = "is_of", types = types, args = { x } }
+    node.distinct, node.star, node.line, node.col = false, false, t.line, t.col
+    return negated and { kind = "unary", op = "NOT", expr = node } or node
   end
 
   ---The method n of the value e, its arguments after the "(" at the cursor (6.17).

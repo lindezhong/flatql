@@ -439,6 +439,26 @@ function M.distinct_in(t)
   return M.distinct(t)
 end
 
+---The nearest type two structured types are both subtypes of (9075-2 4.7.3.4), nil when they are of
+---two families.
+---@param a string? a designator
+---@param b string?
+---@return string?
+function M.supertype(a, b)
+  local x, y = M.distinct(a), M.distinct(b)
+  if not (x and y and x.structured and y.structured) then
+    return nil
+  end
+  local t
+  for k, p in ipairs(x.ty.path) do
+    if not y.ty.path[k] or y.ty.path[k].key ~= p.key then
+      break
+    end
+    t = p.key
+  end
+  return t
+end
+
 ---What Catalog:domain gives for a designator with a distinct type in it.
 ---@param t string
 ---@return table?
@@ -536,7 +556,10 @@ function common(types, n)
       elseif RANK[t] and RANK[t][u == "TEXT" and "CLOB" or u] then
         t = u
       elseif not (RANK[u] and RANK[u][t == "TEXT" and "CLOB" or t]) then
-        return nil
+        t = M.supertype(t, u)
+        if not t then
+          return nil
+        end
       end
     else
       t = u or t
@@ -931,6 +954,9 @@ function precedence(from, t)
       worst = p and worst and math.max(p, worst) or nil
     end
     return worst
+  end
+  if t ~= from and M.supertype(from, t) == t then -- (SR 4: a supertype, the nearest first)
+    return #M.distinct(from).ty.path - #M.distinct(t).ty.path + 1
   end
   local ranks = RANK[from]
   return ranks and ranks[t] or t == from and 1 or nil

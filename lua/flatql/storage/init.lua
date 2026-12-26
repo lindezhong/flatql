@@ -613,12 +613,13 @@ end
 -- In a column of type ANY a REAL has an exponent (1.5e0), since a number with a point alone is a
 -- decimal; a DECFLOAT there is written as the decimal it is read back as. An array or a multiset
 -- is the JSON array (a tree) of what a column of its elements' type has, a row the object of its
--- fields.
+-- fields; one of a structured type that is a subtype of the declared one has its type's name too.
 local encoding
+local TYPE = require("flatql.rowvalue").TYPE
 
 -- The tree of a value in one of them, whose type is of.
 local function subtree(x, fmt, of)
-  local kind, data = encoding(x, fmt, { affinity = of and T.affinity(of) })
+  local kind, data = encoding(x, fmt, { affinity = of and T.affinity(of), type = of })
   if kind == "tree" then
     return data
   elseif kind == "json" then
@@ -669,8 +670,11 @@ function encoding(v, fmt, col) ---@return string, any
   elseif t == "row" then
     ---@cast v table
     local tree = { t = "o", keys = {}, map = {} }
+    if v.ty.object and T.row_type(col and (col.domain and col.domain.base or col.type)) ~= v.ty then
+      tree.keys[1], tree.map[TYPE] = TYPE, { t = "s", v = v.ty.title } -- (a subtype's)
+    end
     for i, name in ipairs(v.ty.names) do
-      tree.keys[i], tree.map[name] = name, subtree(v[i], fmt, v.ty.types[i])
+      tree.keys[#tree.keys + 1], tree.map[name] = name, subtree(v[i], fmt, v.ty.types[i])
     end
     return "tree", tree
   elseif t == "json" then
@@ -686,13 +690,29 @@ function encoding(v, fmt, col) ---@return string, any
   error("cannot encode " .. t)
 end
 
+-- Whether two values of the same text are of the same types: a value of a structured type and one
+-- of its subtype may have one text.
+local function typed_alike(a, b)
+  if not (T.is_row(a) or T.is_collection(a)) then
+    return true
+  elseif a.ty ~= b.ty then
+    return false
+  end
+  for i = 1, a.n do
+    if not typed_alike(a[i], b[i]) then
+      return false
+    end
+  end
+  return true
+end
+
 -- Whether a value is the one the file has: 1.5 is not 1.50, nor 1E+2 100. A multiset is with its
 -- elements in the order the file has them.
 local function same(a, b)
   if T.typeof(a) ~= T.typeof(b) then
     return false
   elseif T.is_multiset(a) or T.is_row(a) then
-    return T.totext(a) == T.totext(b)
+    return T.totext(a) == T.totext(b) and typed_alike(a, b)
   elseif T.compare(a, b) ~= 0 then
     return false
   end

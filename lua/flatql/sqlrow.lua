@@ -79,7 +79,9 @@ function M.field(x, name, session, at)
     return nil
   end
   local i = at or rows.place(ty, name)
-  if not i then
+  if not i and ty.object and name:lower() == "specifictype" then
+    return require("flatql.structured").specific_type(x, session)
+  elseif not i then
     E.raise("ERROR", 'column "%s" not found in data type %s', name, overload.name(ty.name))
   end
   ---@cast i integer

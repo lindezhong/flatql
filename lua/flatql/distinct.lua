@@ -121,7 +121,7 @@ end
 -- Whether values of two types do not go together because of a distinct type in one: rows as their
 -- fields, whose names do not count, arrays and multisets as their elements.
 local function clash(a, b)
-  if not a or not b or a == b or a == "ANY" or b == "ANY" then
+  if not a or not b or a == b or a == "ANY" or b == "ANY" or overload.supertype(a, b) then
     return false
   end
   local x, y = T.row_type(a), T.row_type(b)
@@ -157,7 +157,7 @@ local function matched(what, types, n)
       local a, b = overload.name(t), overload.name(u)
       E.raise("ERROR", "%s types %s and %s cannot be matched", what, a, b)
     end
-    t = t or u
+    t = t and u and overload.supertype(t, u) or t or u
   end
 end
 M.matched = matched
@@ -391,12 +391,18 @@ local function castable(session, from, to, assign)
   if a and b then
     return castable(session, a, b, assign)
   end
-  if T.row_type(from) and T.row_type(to) and clash(from, to) then
-    return (require("flatql.usercast").planned(session, from, to, assign)) or false
+  if T.row_type(from) and T.row_type(to) and overload.distinct_in(to) then
+    local cast = require("flatql.usercast").planned(session, from, to, assign)
+    if cast == nil then -- (its fields stay as they are, or are cast as any other value)
+      return T.row_type(from).n == T.row_type(to).n
+    end
+    return cast
   end
   if overload.distinct(to) or overload.distinct(from) then
     if not from or not to or from == to then
       return from == nil or from == to
+    elseif overload.supertype(from, to) == to then
+      return true
     end
     local cast = require("flatql.usercast").pick(session, from, to, assign)
     return cast and cast.key
@@ -415,7 +421,7 @@ CHECK["cast"] = function(e, cx)
   if not by then
     E.raise("ERROR", "cannot cast type %s to %s", overload.name(from), e.type)
   elseif by ~= true then
-    require("flatql.usercast").note(e, by)
+    require("flatql.usercast").note(e, by --[[@as table]])
   end
 end
 
@@ -783,7 +789,8 @@ function M.create(session, s)
     E.raise("ERROR", 'type "%s" does not exist', s.type)
   end
   domain.declared(session, s.type, schema)
-  local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL, NULL, NULL }
+  local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL }
+  row[6], row[7], row[8], row[9] = NULL, NULL, NULL, NULL
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
   if dom.to_distinct == dom.to_source and s.to_source then
@@ -873,6 +880,7 @@ function M.drop(session, s, run)
           return uses(session, x)[1]
         end, run)
       end
+      require("flatql.domain").refuse_values(session, x)
       local dom = x.d.catalog:domain(x.sc, tostring(x.row[2]))
       local cast_of = require("flatql.usercast").rows_of(session, dom)
       session.journal:push(x.d.catalog:edit({ "types", "casts" }, function(_, r)

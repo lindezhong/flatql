@@ -213,9 +213,8 @@ skipif postgresql
 statement ok
 create type shape as (name varchar(10)) not instantiable not final
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type square under shape as (side integer default 1) not final
 
@@ -223,26 +222,30 @@ skipif postgresql
 statement ok
 create table s (x shape)
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into s values (new square().name('q'))
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 query
 select s.x.name() from s
 ----
 'q'
 
-# a type NOT INSTANTIABLE has no constructor (flatql: no structured types)
+# a type NOT INSTANTIABLE has no constructor
 skipif postgresql
 statement error
 select new shape()
 ----
 0A000
+
+# by hand; flatql: no ALTER TYPE
+skipif postgresql
+xfail flatql
+statement ok
+alter type square add attribute angle integer
 
 feature S025
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -477,9 +480,8 @@ skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 
-# no subtables
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type student under person as (school varchar(10)) not final
 
@@ -760,9 +762,8 @@ skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 
-# no type predicate
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type student under person as (school varchar(10)) not final
 
@@ -770,27 +771,43 @@ skipif postgresql
 statement ok
 create table t (p person)
 
-# no type predicate
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (new student().name('Ann')), (new person().name('Bob'))
 
-# no type predicate
+# by hand
 skipif postgresql
-xfail flatql
 query
 select t.p.name() from t where p is of (student)
 ----
 'Ann'
 
-# no type predicate
+# by hand
 skipif postgresql
-xfail flatql
 query
 select t.p.name() from t where p is of (only person)
 ----
 'Bob'
+
+# by hand: IS OF of NULL is unknown (9075-2 8.19 GR 3); a subtype is of its supertypes
+skipif postgresql
+query
+select cast(null as person) is of (person), cast(new student() as person) is of (person), cast(new student() as person) is of (only person), new person() is not of (student)
+----
+NULL,TRUE,FALSE,TRUE
+
+# by hand: a type of another family (8.19 SR 5)
+skipif postgresql
+statement ok
+create type other as (a integer) final
+
+# by hand
+skipif postgresql
+statement error
+select p is of (other) from t
+----
+42809
 
 feature S161
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -798,9 +815,8 @@ skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 
-# no subtypes
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type student under person as (school varchar(10)) not final
 
@@ -808,19 +824,38 @@ skipif postgresql
 statement ok
 create table t (p person)
 
-# no subtypes
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (new student().name('Ann').school('X'))
 
-# no subtypes
+# by hand
 skipif postgresql
-xfail flatql
 query
 select treat(p as student).school() from t
 ----
 'X'
+
+# by hand: a value of no such type (9075-2 6.16 GR 2)
+skipif postgresql
+statement error
+select treat(new person() as student)
+----
+0D000
+
+# by hand
+skipif postgresql
+query
+select treat(cast(null as person) as student).school()
+----
+NULL
+
+# by hand: a supertype is no target (6.16 SR 3)
+skipif postgresql
+statement error
+select treat(new student() as person)
+----
+42809
 
 feature S162
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -828,19 +863,18 @@ skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 
-# no subtypes
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type student under person as (school varchar(10)) not final
 
-# no subtypes
+# no reference types
 skipif postgresql
 xfail flatql
 statement ok
 create table t (r ref (person))
 
-# no subtypes
+# no reference types
 skipif postgresql
 xfail flatql
 query
@@ -1103,13 +1137,19 @@ skipif postgresql
 statement ok
 create type num as (n integer) final
 
-# no methods
+# by hand
 skipif postgresql
-xfail flatql
 query
 select new num().specifictype() is not null
 ----
 TRUE
+
+# by hand: "catalog"."schema"."type" (9075-2 6.30 GR 12); NULL of NULL
+skipif postgresql
+query
+select new num().specifictype like '%"."num"', cast(null as num).specifictype()
+----
+TRUE,NULL
 
 feature S271
 # by hand: 9075-2, 6.25, 6.40, 6.41, 8.16, 8.18

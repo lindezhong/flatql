@@ -617,9 +617,9 @@ onlyif flatql
 query
 select * from flatql.types
 ----
-'main','eur','decimal(10,2)',NULL,NULL,NULL,NULL,NULL
-'main','name_t','varchar(20)',NULL,NULL,NULL,NULL,NULL
-'main','day_t','date',NULL,NULL,NULL,NULL,NULL
+'main','eur','decimal(10,2)',NULL,NULL,NULL,NULL,NULL,NULL
+'main','name_t','varchar(20)',NULL,NULL,NULL,NULL,NULL,NULL
+'main','day_t','date',NULL,NULL,NULL,NULL,NULL,NULL
 
 onlyif flatql
 statement error

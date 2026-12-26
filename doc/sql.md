@@ -3054,9 +3054,10 @@ UPDATE people SET home.street = 'Side' WHERE name = 'Bob';
 SELECT name FROM people WHERE home = NEW addr().street('Side');                       -- Bob
 ```
 
-The standard's S023, S025 and S028: a type whose values have attributes. PostgreSQL's composite
-types are these without methods; SQLite has none. A [row type](#rows) is written where it is used
-and is its fields; a structured type has a name, and is mixed up with no other type.
+The standard's S023, S025, S028, S151, S161 and S261: a type whose values have attributes.
+PostgreSQL's composite types are these without methods; SQLite has none. A [row type](#rows) is
+written where it is used and is its fields; a structured type has a name, and is mixed up with no
+other type.
 
 - **`CREATE TYPE t AS (name type [DEFAULT x] [COLLATE c], ...)`**: the attributes, then, in any
   order and each once, `FINAL` or `NOT FINAL`, `INSTANTIABLE` or `NOT INSTANTIABLE`. The standard
@@ -3094,9 +3095,50 @@ and is its fields; a structured type has a name, and is mixed up with no other t
   `DROP TYPE [CASCADE]` are as of distinct types; an attribute of a type keeps that, too, and a
   domain.
 - A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
-- Not there: subtypes (`UNDER`), methods of your own, `ALTER TYPE` and references (`0A000`).
+- Not there: methods of your own, `ALTER TYPE` and references (`0A000`).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
+
+#### Subtypes
+
+```sql
+CREATE TYPE person AS (name varchar(20)) NOT FINAL;
+CREATE TYPE student UNDER person AS (school text) FINAL;
+CREATE TABLE members (id integer PRIMARY KEY, who person);
+INSERT INTO members VALUES (1, NEW person().name('Ann')),
+  (2, NEW student().name('Bob').school('MIT'));
+SELECT id, who.name() FROM members WHERE who IS OF (student);                       -- 2 | Bob
+SELECT TREAT(who AS student).school() FROM members WHERE id = 2;                    -- MIT
+SELECT who.SPECIFICTYPE FROM members WHERE id = 1;                -- "flatql"."main"."person"
+```
+
+`UNDER` makes a subtype of a type that is `NOT FINAL`, of the same database, with the attributes of
+that type and its own after them, whose names must be others. PostgreSQL and SQLite have none.
+
+- **A value of a subtype goes wherever its supertype is declared**: a column, an element, an
+  attribute, a parameter. It stays what it is, with all its attributes, and `SET who.name = 'x'`
+  keeps them. Of an expression only the attributes of its declared type are read: `who.school()` is
+  an error (`42883`). A type `NOT INSTANTIABLE` is for that: it has values of its subtypes only.
+- **`TREAT(x AS t)`** is `x` declared as the subtype `t`: an error when its value is not of `t` or a
+  subtype of it (`0D000`). `CAST` goes the other way, and changes no value.
+- **`x IS [NOT] OF (t, ONLY u, ...)`**: whether the value is of the type `t` or a subtype of it, or
+  of `u` itself; `NULL` when `x` is. Each is the declared type of `x` or a subtype of it, or it is
+  an error (`42809`).
+- **`x.SPECIFICTYPE`**, or `x.SPECIFICTYPE()`, is the name of its value's own type, with the
+  catalog's and the database's: text.
+- `CASE`, `COALESCE`, `ARRAY[...]`, `UNION` and others over several types give the nearest supertype
+  they share. Of two functions, `f(person)` and `f(student)`, a call takes the nearest to the
+  declared type of its argument.
+- **Two values of different types are not equal**, whatever their attributes. They are ordered by
+  the attributes they share, then the one of the supertype comes first, then by the names of the
+  types.
+- In a file such a value has a member more with its type's name, where another type is declared:
+  `{"_flatql_type":"student","name":"Bob","school":"MIT"}`. JSON that is cast, stored or a parameter
+  may have it too; `CAST(who AS json)` and Lua's tables have the attributes only. Names that start
+  with `_flatql_` are no attribute's.
+- `DROP TYPE student` is an error while a type is under it, `CASCADE` drops that too; also, with
+  `CASCADE` as well, while a column of a supertype has a value of it (`cannot drop type student
+  because column who of table members has values of it`, `2BP01`).
 
 ### Casts of your own
 

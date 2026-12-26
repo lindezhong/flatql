@@ -141,24 +141,33 @@ local function made_of(cat, schema, typename, row)
 end
 
 -- The rows of flatql.columns declared with the domain's row, or with a type that has it in it.
--- deep: or with a structured type that has it in an attribute.
+-- deep: or with a structured type whose values may have it in an attribute: the type's, those
+-- of the types it is under, those of its subtypes.
 local function column_users(d, row, deep)
   local cat, out = d.catalog, {}
+  local seen = {}
   local function within(schema, typename)
     return mentions(typename, function(t)
       local r, distinct = cat:domain_row(schema, t)
       if r == row then
         return true
       end
-      for _, a in ipairs(deep and distinct and require("flatql.structured").attributes(r) or {}) do
-        if within(r[1], a.type) then
-          return true
+      if not (deep and distinct) or seen[r] then
+        return false
+      end
+      seen[r] = true
+      for _, u in ipairs(require("flatql.structured").family(cat, r)) do
+        for _, a in ipairs(require("flatql.structured").attributes(u) or {}) do
+          if within(u[1], a.type) then
+            return true
+          end
         end
       end
       return false
     end)
   end
   for _, c in ipairs(cat.rows.columns) do
+    seen = {}
     if within(c[1], c[5]) then
       out[#out + 1] = c
     end
@@ -465,6 +474,9 @@ end
 ---@param dom table Catalog:domain's
 ---@param v any
 function M.check(session, dom, v)
+  if dom.structured then
+    dom = require("flatql.structured").actual(dom, v)
+  end
   if dom.checked and v ~= NULL then
     ---@cast v table
     for i = 1, v.n do
@@ -535,6 +547,12 @@ function M.uses(session, x, calls, word)
   for _, r in ipairs(attribute_users(d, x.row)) do
     local drop = { kind = "drop_type", names = { { name = r[2] } }, cascade = true }
     add(r, "type " .. r[2], drop)
+  end
+  for _, r in ipairs(d.catalog.rows.types) do -- (its subtypes)
+    if type(r[9]) == "string" and d.catalog:domain_row(r[1], r[9]) == x.row then
+      local drop = { kind = "drop_type", names = { { name = r[2] } }, cascade = true }
+      add(r, "type " .. r[2], drop)
+    end
   end
   return out
 end
@@ -826,6 +844,9 @@ end
 
 -- Whether test holds for a value of a domain of doms in v, a value of the type dom, at any depth.
 local function any_value(dom, v, doms, test)
+  if dom.structured then
+    dom = require("flatql.structured").actual(dom, v)
+  end
   if doms[dom] and test(v) then
     return true
   elseif v ~= NULL and (dom.element or dom.structured) then
@@ -852,6 +873,38 @@ local function over(d, row)
     end
   end
   return doms
+end
+
+---Refuse to drop a structured type that a column of one of its supertypes has a value of, at any
+---depth: nothing could read it.
+---@param session table
+---@param x table { d, sc, row, schema }
+function M.refuse_values(session, x)
+  local cat = x.d.catalog
+  local dom = cat:domain(x.sc, tostring(x.row[2]))
+  local above, up = {}, cat:domain_row(x.row[1], x.row[9])
+  while up do
+    above[#above + 1], up = up, cat:domain_row(up[1], up[9])
+  end
+  local function always()
+    return true
+  end
+  for _, t in ipairs(above[1] and stores(session, x, above, true) or {}) do
+    for _, row in ipairs(t.st and require("flatql.sysversion").all(t.st) or {}) do
+      for _, cid in ipairs(t.cids) do
+        local col = t.def.columns[cid]
+        if any_value(col.domain, row[cid], { [dom] = true }, always) then
+          E.raise(
+            "ERROR",
+            "cannot drop type %s because column %s of table %s has values of it",
+            dom.name,
+            col.name,
+            t.def.name
+          )
+        end
+      end
+    end
+  end
 end
 
 -- The rows there must pass a new constraint (typecmds.c validateDomainNotNullConstraint,

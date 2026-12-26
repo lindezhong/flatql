@@ -9,11 +9,16 @@
 --
 --   { n, names, types = what they are stored as, name = the base type's, object = true,
 --     title = the type's name, key = its designator, own = { types = the attributes' designators },
---     pad, colls = { [i] = a collation } }
+--     pad, colls = { [i] = a collation }, instantiable, find = a type of its database by its name,
+--     path = { its supertypes, the farthest first, then itself: { key, title, n }... } }
 --
 -- known to types.row_type by a name no user can write; their affinity is OBJECT, a compiled
 -- expression's aff "object". They are compared whole, attribute by attribute, NULLs equal and after
 -- the others, as PostgreSQL's composite types (the standard refuses it without CREATE ORDERING).
+--
+-- A type UNDER another has the attributes of that one first, so that they are at the same places in
+-- the values of both: one of a subtype is stored as it is where the supertype is declared, its ty
+-- its most specific type (4.7.3.4).
 local E = require("flatql.error")
 local T = require("flatql.types")
 local overload = require("flatql.overload")
@@ -88,6 +93,7 @@ local known = {} -- the types' ty by their designators, kept while a definition 
 ---@param info table { schema, name, key }
 function M.describe(cat, row, info)
   local attributes = M.attributes(row) or {}
+  local path = {}
   local names, types, own, pad, colls, same = {}, {}, {}, {}, {}, { info.key }
   info.fields = {}
   if describing[info.key] then -- (written so by hand)
@@ -95,6 +101,21 @@ function M.describe(cat, row, info)
     E.raise("CORRUPT", "type %s has itself as an attribute", info.name)
   end
   describing[info.key] = true
+  local super = type(row[9]) == "string" and cat:domain(row[1], row[9])
+  if super then
+    local all = {}
+    for i, a in ipairs(super.attributes) do
+      all[i] = a
+    end
+    for _, a in ipairs(attributes) do
+      all[#all + 1] = a
+    end
+    attributes, info.super = all, super
+    for i, p in ipairs(super.ty.path) do
+      path[i], same[#same + 1] = p, p.key .. p.n
+    end
+  end
+  path[#path + 1] = { key = info.key, title = info.name, n = #attributes }
   for i, a in ipairs(attributes) do
     local dom = cat:domain(row[1], a.type)
     names[i], types[i] = a.name, dom and dom.base or a.type
@@ -121,7 +142,13 @@ function M.describe(cat, row, info)
   end
   info.structured, info.base, info.attributes, info.ty = true, ty.name, attributes, ty
   info.final = row[7] ~= false
+  info.checked = info.checked or not info.final or nil -- (those of a subtype may be)
   info.instantiable = row[8] ~= false
+  ty.path, ty.instantiable = path, info.instantiable
+  function ty.find(name)
+    local dom = cat:domain(row[1], name)
+    return dom and dom.ty
+  end
   overload.key(info) -- (known by its designator from now on)
 end
 
@@ -133,6 +160,43 @@ local function of_key(t)
   return dom and dom.structured and dom or nil
 end
 M.of = of_key
+
+---What Catalog:domain gives for the most specific type of a value of the type dom.
+---@param dom table
+---@param v any
+---@return table
+function M.actual(dom, v)
+  if v ~= NULL and v.ty and v.ty.key ~= dom.key then
+    return of_key(v.ty.key) or dom
+  end
+  return dom
+end
+
+---The rows of flatql.types of a structured type's, those it is under and its subtypes.
+---@param cat table the catalog
+---@param row table
+---@return table[]
+function M.family(cat, row)
+  local out, up = { row }, row
+  local seen = { [row] = true }
+  local k = 1
+  while out[k] do
+    for _, r in ipairs(cat.rows.types) do
+      if type(r[9]) == "string" and not seen[r] and cat:domain_row(r[1], r[9]) == out[k] then
+        out[#out + 1], seen[r] = r, true
+      end
+    end
+    k = k + 1
+  end
+  while type(up[9]) == "string" do
+    up = cat:domain_row(up[1], up[9])
+    if not up or seen[up] then
+      break
+    end
+    out[#out + 1], seen[up] = up, true
+  end
+  return out
+end
 
 -- Casts -----------------------------------------------------------------------------------
 
@@ -148,7 +212,7 @@ function M.makes(session, from, dom)
   local row = T.row_type(from)
   if not row then
     return TEXTS[from] == true
-  elseif row.n ~= dom.ty.n then
+  elseif row.n ~= dom.ty.n or not dom.instantiable then
     return false
   end
   for i = 1, row.n do
@@ -322,7 +386,10 @@ function M.method(e, cx, compile)
   end
   ---@cast dom table
   local i = rows.place(dom.ty, e.method)
-  if not i or #e.args > 2 then
+  if not i and #e.args == 1 and e.method:lower() == "specifictype" then
+    overload.note_cast(e, "VARCHAR")
+    return M.specific_type(x, cx.session)
+  elseif not i or #e.args > 2 then
     local types = {}
     for k = 2, #e.args do
       compile(e.args[k], cx)
@@ -331,6 +398,101 @@ function M.method(e, cx, compile)
     none(dom.name .. "." .. e.method, types, #e.args - 1)
   end
   return attribute(e, x, dom, i, cx, compile)
+end
+
+---x.SPECIFICTYPE (9075-2 6.30 GR 12): the name of the most specific type of its value.
+---@param x table compiled
+---@param session table
+---@return table
+function M.specific_type(x, session)
+  local f, quote = x.f, function(s)
+    return '"' .. s:gsub('"', '""') .. '"'
+  end
+  return {
+    f = function(row)
+      local v = f(row)
+      if v == NULL then
+        return NULL
+      end
+      local dom = of_key(v.ty.key) --[[@as table]]
+      local schema = require("flatql.distinct").home(session, dom)
+      return quote("flatql") .. "." .. quote(schema) .. "." .. quote(dom.name)
+    end,
+    aff = "text",
+    t = "VARCHAR",
+  }
+end
+
+-- A value's structured type and a type that is to be a subtype of it, by its name.
+local function subtype(e, name, x, cx)
+  local dom = named(cx.session, name, e.home or cx.home)
+  if not dom then
+    E.raise("ERROR", 'type "%s" does not exist', name)
+  end
+  ---@cast dom table
+  local t = overload.type_of(x, cx)
+  if overload.supertype(t, dom.key) ~= t then
+    E.raise("ERROR", "type %s is no subtype of %s", dom.name, overload.name(t))
+  end
+  return dom
+end
+
+---TREAT(x AS t) (9075-2 6.16): x, which must be of the type t or a subtype of it.
+---@param e table
+---@param cx table
+---@param compile function
+---@return table
+function M.treat(e, cx, compile)
+  local x = compile(e.args[1], cx)
+  local dom, f = subtype(e, e.type, e.args[1], cx), x.f
+  overload.note_cast(e, dom.key)
+  return {
+    f = function(row)
+      local v = f(row)
+      if v ~= NULL and not rows.is_a(v.ty, dom.ty) then
+        E.raise(
+          "ERROR",
+          "invalid target type specification: a value of type %s is not of type %s",
+          v.ty.title,
+          dom.name
+        )
+      end
+      return v
+    end,
+    aff = "object",
+    t = dom.key,
+    distinct = dom,
+    const = x.const,
+  }
+end
+
+---x IS OF (t, ONLY u, ...) (9075-2 8.19).
+---@param e table
+---@param cx table
+---@param compile function
+---@return table
+function M.is_of(e, cx, compile)
+  local x = compile(e.args[1], cx)
+  local f, types = x.f, {}
+  for i, t in ipairs(e.types) do
+    types[i] = subtype(e, t.type, e.args[1], cx).ty
+  end
+  overload.note_cast(e, "BOOLEAN")
+  return {
+    f = function(row)
+      local v = f(row)
+      if v == NULL then
+        return NULL
+      end
+      for i, ty in ipairs(types) do
+        if v.ty == ty or not e.types[i].only and rows.is_a(v.ty, ty) then
+          return true
+        end
+      end
+      return false
+    end,
+    const = x.const,
+  }
 end
 
 ---The type whose constructor a call without arguments is, t() (9075-2 11.51 GR 2), or nil.
@@ -383,19 +545,27 @@ end
 ---@param sc string
 function M.create(session, s, schema, d, sc)
   local domain = require("flatql.domain")
-  if s.under then
-    local of =
-      domain.of_cast(session, (s.under.schema and s.under.schema .. "." or "") .. s.under.name)
+  local super = s.under and (s.under.schema and s.under.schema .. "." or "") .. s.under.name
+  if super then
+    local of = domain.of_cast(session, super)
     if not of then
       E.raise("ERROR", 'type "%s" does not exist', s.under.name)
     elseif not of.structured then
       E.raise("ERROR", "type %s has no subtypes: it is no structured type", of.name)
     elseif of.final then
       E.raise("ERROR", "type %s is final: it has no subtypes", of.name)
+    elseif d.catalog:domain(sc, super) ~= of then
+      E.raise("UNSUPPORTED", "a subtype of a type of another database is not supported")
     end
-    E.raise("UNSUPPORTED", "a subtype is not supported")
+    ---@cast of table
+    for _, a in ipairs(s.attributes) do
+      if rows.place(of.ty, a.name) then
+        E.raise("ERROR", 'attribute "%s" of type %s specified more than once', a.name, of.name)
+      end
+    end
   end
   for _, a in ipairs(s.attributes) do
+    require("flatql.sysversion").check_name(a.name)
     local dom = d.catalog:domain(sc, a.type)
     local other = not dom and domain.of_cast(session, a.type)
     if other or not dom and not overload.designator(session, a.type) then
@@ -412,7 +582,7 @@ function M.create(session, s, schema, d, sc)
     end
   end
   local row = { sc, s.name, NULL, NULL, NULL, encoded(s.attributes) }
-  row[7], row[8] = s.final ~= false, s.instantiable ~= false
+  row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   -- The defaults are values of the attributes' types.
   local dom = assert(d.catalog:domain(sc, s.name))

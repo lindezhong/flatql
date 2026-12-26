@@ -1,0 +1,959 @@
+# Subtypes of structured types (S151, S161, S261; 9075-2 4.7.3, 6.16, 6.30, 8.19, 11.51).
+# PostgreSQL has none.
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer default 1) not final
+
+onlyif flatql
+statement ok
+create type student under person as (school varchar(10) default 'X') not final
+
+onlyif flatql
+statement ok
+create type grad under student as (thesis text) final
+
+onlyif flatql
+statement ok
+create type teacher under person not final
+
+onlyif flatql
+statement ok
+create type shape as (name varchar(10)) not instantiable not final
+
+onlyif flatql
+statement ok
+create type square under shape as (side integer default 1) final
+
+onlyif flatql
+statement error
+create type x under grad as (a integer) final
+----
+type grad is final: it has no subtypes
+
+onlyif flatql
+statement error
+create type x under student as (Name integer) final
+----
+attribute "Name" of type student specified more than once
+
+onlyif flatql
+statement error
+create type x under nope final
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create type x as (_flatql_type integer) final
+----
+column name reserved for internal use: _flatql_type
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, p person, l person array)
+
+onlyif flatql
+statement ok
+insert into t values (1, new person().name('Bob'), null), (2, new student().name('Ann'), array[new grad(), new person()]), (3, new grad().name('Ann').thesis('T'), null), (4, new teacher().name('Ann'), null), (5, null, null)
+
+onlyif flatql
+query
+select id, p, p.specifictype(), p.specifictype from t
+----
+1,{"name":"Bob","age":1},'"flatql"."main"."person"','"flatql"."main"."person"'
+2,{"name":"Ann","age":1,"school":"X"},'"flatql"."main"."student"','"flatql"."main"."student"'
+3,{"name":"Ann","age":1,"school":"X","thesis":"T"},'"flatql"."main"."grad"','"flatql"."main"."grad"'
+4,{"name":"Ann","age":1},'"flatql"."main"."teacher"','"flatql"."main"."teacher"'
+5,NULL,NULL,NULL
+
+onlyif flatql
+query
+select id from t order by p, id
+----
+5
+2
+3
+4
+1
+
+onlyif flatql
+query
+select id from t where p is of (student) order by id
+----
+2
+3
+
+onlyif flatql
+query
+select id from t where p is of (only student, teacher) order by id
+----
+2
+4
+
+onlyif flatql
+query
+select id from t where p is not of (student) order by id
+----
+1
+4
+
+onlyif flatql
+query
+select id, treat(p as student).school() from t where p is of (student) order by id
+----
+2,'X'
+3,'X'
+
+onlyif flatql
+statement error
+select treat(p as student) from t where id = 1
+----
+invalid target type specification: a value of type person is not of type student
+
+onlyif flatql
+statement error
+select treat(p as shape) from t
+----
+type shape is no subtype of person
+
+onlyif flatql
+statement error
+select treat(5 as person)
+----
+type person is no subtype of integer
+
+onlyif flatql
+statement error
+select p is of (shape) from t
+----
+type shape is no subtype of person
+
+onlyif flatql
+statement error
+select treat(new student() as person)
+----
+type person is no subtype of student
+
+onlyif flatql
+query
+select l[1].specifictype(), l[2].specifictype(), l from t where id = 2
+----
+'"flatql"."main"."grad"','"flatql"."main"."person"',[{"name":null,"age":1,"school":"X","thesis":null},{"name":null,"age":1}]
+
+onlyif flatql
+statement ok
+update t set p.name = 'Zed' where id = 3
+
+onlyif flatql
+query
+select p, p.specifictype(), treat(p as grad).thesis from t where id = 3
+----
+{"name":"Zed","age":1,"school":"X","thesis":"T"},'"flatql"."main"."grad"','T'
+
+onlyif flatql
+statement ok
+update t set p = new student() where id = 1
+
+onlyif flatql
+query
+select p.name(), (p).specifictype from t where id = 1
+----
+NULL,'"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+select new shape()
+----
+type shape is not instantiable
+
+onlyif flatql
+statement ok
+create table s (x shape)
+
+onlyif flatql
+statement ok
+insert into s values (new square().name('q'))
+
+onlyif flatql
+statement error
+insert into s values (row('a'))
+----
+column "x" is of type shape but expression is of type ROW(f1 text)
+
+onlyif flatql
+statement error
+insert into s values ('{"name":"a"}')
+----
+type shape is not instantiable
+
+onlyif flatql
+statement ok
+insert into s values ('{"_flatql_type":"square","name":"a"}')
+
+onlyif flatql
+query
+select x.name(), treat(x as square).side() from s
+----
+'q',1
+'a',NULL
+
+onlyif flatql
+statement error
+select new person() = new student(), new person().name('a') < new student().name('b'), new teacher() = new shape()
+----
+type shape is not instantiable
+
+onlyif flatql
+statement error
+select new grad() = new square()
+----
+operator does not exist: grad = square
+
+onlyif flatql
+statement ok
+create table g (s student)
+
+onlyif flatql
+statement error
+insert into g values (new person())
+----
+column "s" is of type student but expression is of type person
+
+onlyif flatql
+statement error
+insert into g select p from t
+----
+column "s" is of type student but expression is of type person
+
+onlyif flatql
+statement ok
+insert into g values (new grad())
+
+onlyif flatql
+statement error
+select cast(new grad() as person).specifictype(), cast(new person() as student)
+----
+cannot cast type person to student
+
+onlyif flatql
+query
+select case when 1 = 1 then new student() else new teacher() end.specifictype()
+----
+'"flatql"."main"."student"'
+
+onlyif flatql
+query
+select x.specifictype() from (select new student() as x union all select new teacher()) q
+----
+'"flatql"."main"."student"'
+'"flatql"."main"."teacher"'
+
+onlyif flatql
+query
+select count(distinct p), min(p).specifictype(), max(p).name() from t
+----
+4,'"flatql"."main"."student"',NULL
+
+onlyif flatql
+statement ok
+create function f (x person) returns text return 'p'
+
+onlyif flatql
+statement ok
+create function f (x student) returns text return 's'
+
+onlyif flatql
+query
+select f(new person()), f(new student()), f(new grad()), f(new teacher()), f(p) from t where id < 3
+----
+'p','s','s','p','p'
+'p','s','s','p','p'
+
+onlyif flatql
+statement ok
+create view v as select treat(p as grad) as g, p is of (teacher) as te from t where p is of (grad)
+
+onlyif flatql
+query
+select g.thesis(), te from v
+----
+'T',false
+
+onlyif flatql
+statement error
+drop type teacher
+----
+cannot drop type teacher because other objects depend on it
+
+onlyif flatql
+statement error
+drop type grad
+----
+cannot drop type grad because other objects depend on it
+
+onlyif flatql
+statement error
+drop type person
+----
+cannot drop type person because other objects depend on it
+
+onlyif flatql
+statement error
+drop type person cascade
+----
+cannot drop column "s": no other columns exist
+
+onlyif flatql
+query
+select name, supertype from flatql.types
+----
+'person',NULL
+'student','person'
+'grad','student'
+'teacher','person'
+'shape',NULL
+'square','shape'
+
+# In every place a value goes
+reset
+
+onlyif flatql
+statement ok
+create domain pos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type usd as decimal(5,2)
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10) collate nocase, born date) not final
+
+onlyif flatql
+statement ok
+create type student under person as (n pos default 3, fee usd default 5) not final
+
+onlyif flatql
+statement ok
+create type grad under student as (boss person) final
+
+onlyif flatql
+statement ok
+create type club as (head person, all_of person array, r row(p person)) final
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, p person, c club)
+
+onlyif flatql
+statement ok
+insert into t values (1, new student().name('ann').n(4), new club().head(new grad().boss(new student().name('b'))).all_of(array[new student(), new person(), null]).r(row(new grad())))
+
+onlyif flatql
+statement ok
+insert into t values (2, new person().name('ANN'), null), (3, new student().name('ANN').n(4), null)
+
+onlyif flatql
+query
+select id, c.head().specifictype(), t.c.head.name, treat(c.head() as grad).boss().specifictype(), t.c.all_of[1].specifictype(), t.c.r.p.specifictype() from t where id = 1
+----
+1,'"flatql"."main"."grad"',NULL,'"flatql"."main"."student"','"flatql"."main"."student"','"flatql"."main"."grad"'
+
+onlyif flatql
+query
+select a.id, b.id from t a join t b on a.p = b.p and a.id < b.id
+----
+1,3
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where a.p = b.p and a.id < b.id
+----
+1,3
+
+onlyif flatql
+query
+select count(*) from t group by p order by 1
+----
+1
+2
+
+onlyif flatql
+query
+select id from t where p in (select p from t where id = 1) order by id
+----
+1
+3
+
+onlyif flatql
+statement ok
+create index i on t (p)
+
+onlyif flatql
+query
+select id from t where p = new student().name('ann').n(4) order by id
+----
+1
+3
+
+onlyif flatql
+query
+select id from t where p > new person().name('ann') order by id
+----
+1
+3
+
+onlyif flatql
+statement error
+update t set p = treat(p as student).n(0) where id = 1
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+update t set p = treat(p as student).n(9).name('z') where id = 1
+
+onlyif flatql
+query
+select id, p, p.specifictype() from t where id = 1
+----
+1,{"name":"z","born":null,"n":9,"fee":5.00},'"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+update t set p.n = 5 where id = 1
+----
+column "n" not found in data type person
+
+onlyif flatql
+statement error
+select p.n() from t
+----
+function person.n() does not exist
+
+onlyif flatql
+statement ok
+insert into t (id, p) values (4, '{"_flatql_type":"grad","name":"g","boss":{"_flatql_type":"student","name":"s"}}')
+
+onlyif flatql
+statement error
+insert into t (id, p) values (5, '{"_flatql_type":"club"}')
+----
+cannot store TEXT value in person column t.p
+
+onlyif flatql
+statement error
+insert into t (id, p) values (5, '{"_flatql_type":"student","n":-1}')
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into t (id, p) values (6, '{"_flatql_type":"student","n":"6"}')
+
+onlyif flatql
+query
+select id, treat(p as student).n() + 1, treat(p as student).fee() from t where p is of (student) and id > 3 order by id
+----
+4,NULL,NULL
+6,7,NULL
+
+onlyif flatql
+query
+select treat(p as grad).boss().specifictype() from t where id = 4
+----
+'"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+select cast('{"_flatql_type":"grad"}' as person) is of (grad), cast('{"_flatql_type":"person"}' as student)
+----
+malformed row literal: "{"_flatql_type":"person"}"
+
+onlyif flatql
+query
+select cast(p as text) from t where id = 4
+----
+'{"name":"g","born":null,"n":null,"fee":null,"boss":{"name":"s","born":null,"n":null,"fee":null}}'
+
+onlyif flatql
+query
+select id from t where p is of (grad) is true
+----
+4
+
+onlyif flatql
+query
+select p is of (person) and p is not of (only person) from t where id = 2
+----
+0
+
+onlyif flatql
+query
+select cast(null as person) is of (person) is null, treat(cast(null as person) as student) is null
+----
+1,1
+
+onlyif flatql
+statement error
+select p is of () from t
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select treat(p) from t
+----
+no such function: treat
+
+onlyif flatql
+statement ok
+create function treat (x integer) returns integer return x + 1
+
+onlyif flatql
+query
+select treat(5), treat(cast(5 as integer))
+----
+6,6
+
+onlyif flatql
+query
+select treat(new student() as student).n
+----
+3
+
+onlyif flatql
+statement ok
+create view vv as select treat(p as student) as s from t where p is of (only student, grad)
+
+onlyif flatql
+query
+select column_name, data_type, udt_name from information_schema.columns where table_name = 'vv'
+----
+'s','USER-DEFINED','student'
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'vv'
+----
+'CREATE VIEW vv AS select treat(p as student) as s from t where p is of (only student, grad)'
+
+onlyif flatql
+statement ok
+create table made as select treat(p as student) as s, p from t where id = 4
+
+onlyif flatql
+query
+select name, type from flatql.columns where tbl_name = 'made'
+----
+'s','student'
+'p','person'
+
+onlyif flatql
+query
+select s.specifictype(), p.specifictype() from made
+----
+'"flatql"."main"."grad"','"flatql"."main"."grad"'
+
+onlyif flatql
+statement error
+create procedure pr (x person, out y text) begin atomic set y = x.specifictype(); end
+----
+near "y": syntax error
+
+onlyif flatql
+statement ok
+create function mk (k integer) returns person return case when k = 1 then new grad().boss(new person()) else new person() end
+
+onlyif flatql
+query
+select mk(1).specifictype(), mk(2).specifictype(), mk(1).name() is null
+----
+'"flatql"."main"."grad"','"flatql"."main"."person"',1
+
+onlyif flatql
+statement ok
+create function st (x student) returns text return 'student'
+
+onlyif flatql
+statement error
+select st(mk(1))
+----
+function st(person) does not exist
+
+onlyif flatql
+query
+select st(treat(mk(1) as student))
+----
+'student'
+
+onlyif flatql
+query
+select array[new student(), new person()][1].specifictype(), array[new grad(), new student()]
+----
+'"flatql"."main"."student"',[{"name":null,"born":null,"n":3,"fee":5.00,"boss":null},{"name":null,"born":null,"n":3,"fee":5.00}]
+
+onlyif flatql
+query
+select coalesce(cast(null as student), new person()).specifictype(), nullif(new student(), new person()).specifictype()
+----
+'"flatql"."main"."person"','"flatql"."main"."student"'
+
+onlyif flatql
+query
+select unnest_x.specifictype() from t, unnest(t.c.all_of) as u(unnest_x) where id = 1
+----
+'"flatql"."main"."student"'
+'"flatql"."main"."person"'
+NULL
+
+onlyif flatql
+query
+select cardinality(multiset[new person(), new student()] multiset union distinct multiset[new person()])
+----
+2
+
+onlyif flatql
+query
+select new student() member of multiset[new person(), new student()], new grad() member of multiset[new person()]
+----
+1,0
+
+onlyif flatql
+statement ok
+create type a under person as (x integer) not final
+
+onlyif flatql
+statement ok
+alter domain pos add constraint c5 check (value <> 5)
+
+onlyif flatql
+statement ok
+alter domain pos rename to positive
+
+onlyif flatql
+query
+select name, supertype, attributes from flatql.types where name in ('student', 'a')
+----
+'student','person','[{"name": "n", "type": "positive", "default": "3"}, {"name": "fee", "type": "usd", "default": "5"}]'
+'a','person','[{"name": "x", "type": "integer"}]'
+
+onlyif flatql
+statement error
+drop domain positive
+----
+cannot drop type positive because other objects depend on it
+
+onlyif flatql
+statement error
+drop type student
+----
+cannot drop type student because other objects depend on it
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+create table k (p person primary key, u person unique)
+
+onlyif flatql
+statement ok
+insert into k values (new person().name('a'), new person()), (new student().name('a'), new student())
+
+onlyif flatql
+statement error
+insert into k values (new student().name('A'), null)
+----
+UNIQUE constraint failed: k.p
+
+onlyif flatql
+statement ok
+create table fk (r person references k (p))
+
+onlyif flatql
+statement ok
+insert into fk values (new student().name('a'))
+
+onlyif flatql
+statement error
+insert into fk values (new grad().name('a'))
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+create table ch (p person check (p is of (student)))
+
+onlyif flatql
+statement ok
+insert into ch values (new grad())
+
+onlyif flatql
+statement error
+insert into ch values (new person())
+----
+CHECK constraint failed: p is of (student)
+
+onlyif flatql
+statement error
+create type z under person as (treat integer) final not instantiable
+----
+a FINAL type cannot be NOT INSTANTIABLE
+
+onlyif flatql
+statement error
+create type loop under loop final
+----
+type "loop" does not exist
+
+onlyif flatql
+statement ok
+create table grp (p person)
+
+onlyif flatql
+statement ok
+insert into grp values (new student()), (new student()), (new person())
+
+onlyif flatql
+query
+select p.specifictype(), count(*) from grp group by p.specifictype() order by 1
+----
+'"flatql"."main"."person"',1
+'"flatql"."main"."student"',2
+
+onlyif flatql
+query
+select p.specifictype(), count(*) from grp group by p order by 1
+----
+'"flatql"."main"."person"',1
+'"flatql"."main"."student"',2
+
+# What the attributes of a subtype hold is checked, and a type with values is kept
+reset
+
+onlyif flatql
+statement ok
+create domain pos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type usd as decimal(5,2)
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+onlyif flatql
+statement ok
+create type student under person as (n pos default 3) not final
+
+onlyif flatql
+statement ok
+create type grad under student as (boss person, fee usd) final
+
+onlyif flatql
+statement ok
+create type club as (all_of person array) final
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, p person, c club)
+
+onlyif flatql
+statement error
+insert into t values (1, '{"_flatql_type":"student","n":-1}', null)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement error
+insert into t values (1, '{"_flatql_type":"grad","n":1,"boss":{"_flatql_type":"student","n":-1}}', null)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+insert into t values (1, '{"_flatql_type":"grad","n":1,"boss":{"_flatql_type":"student","n":7}}', null)
+
+onlyif flatql
+statement ok
+insert into t values (2, null, new club().all_of(array[null, new student().n(8)]))
+
+onlyif flatql
+statement error
+alter domain pos add constraint c7 check (value <> 7)
+----
+column "p" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement error
+alter domain pos add constraint c8 check (value <> 8)
+----
+column "c" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement ok
+alter domain pos add constraint c9 check (value <> 9)
+
+onlyif flatql
+statement error
+drop type usd cascade
+----
+cannot drop type grad because column p of table t has values of it
+
+onlyif flatql
+statement error
+drop type grad
+----
+cannot drop type grad because column p of table t has values of it
+
+onlyif flatql
+statement error
+drop type student cascade
+----
+cannot drop type grad because column p of table t has values of it
+
+onlyif flatql
+statement ok
+update t set p = null
+
+onlyif flatql
+statement ok
+drop type grad
+
+onlyif flatql
+statement error
+drop type student cascade
+----
+cannot drop type student because column c of table t has values of it
+
+onlyif flatql
+statement ok
+update t set c = null
+
+onlyif flatql
+statement ok
+drop type student
+
+onlyif flatql
+query
+select name from flatql.types
+----
+'usd'
+'person'
+'club'
+
+onlyif flatql
+statement ok
+create type a under person as (x pos) not final
+
+onlyif flatql
+statement ok
+create type b under a final
+
+onlyif flatql
+statement ok
+create table u (b b)
+
+onlyif flatql
+statement ok
+insert into u values (new b().x(1))
+
+onlyif flatql
+statement error
+alter domain pos add constraint c1 check (value <> 1)
+----
+column "b" of table "u" contains values that violate the new constraint
+
+onlyif flatql
+statement error
+drop domain pos
+----
+cannot drop type pos because other objects depend on it
+
+onlyif flatql
+statement error
+drop domain pos cascade
+----
+cannot drop column "b": no other columns exist
+
+onlyif flatql
+query
+select name, attributes from flatql.types
+----
+'usd',NULL
+'person','[{"name": "name", "type": "varchar(10)"}]'
+'club','[{"name": "all_of", "type": "person array"}]'
+'a','[{"name": "x", "type": "pos"}]'
+'b','[]'
+
+onlyif flatql
+query
+select * from u
+----
+{"name":null,"x":1}
+
+# A routine takes a value of a subtype of its parameter's type, also where it is the only one of
+# its name (9075-2 9.7); a row of one is cast to a row of the supertype (6.13 SR 5)
+reset
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10)) not final
+
+onlyif flatql
+statement ok
+create type student under person as (n integer) not final
+
+onlyif flatql
+statement ok
+create function one (x person) returns text return x.specifictype()
+
+onlyif flatql
+statement ok
+create function many (x person array) returns integer return cardinality(x)
+
+onlyif flatql
+statement ok
+create function pupil (x student) returns person return x
+
+onlyif flatql
+query
+select one(new student()), one(new person()), one(null)
+----
+'"flatql"."main"."student"','"flatql"."main"."person"',NULL
+
+onlyif flatql
+query
+select many(array[new student()]), pupil(new student()).specifictype()
+----
+1,'"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+select pupil(new person())
+----
+function pupil(person) does not exist
+
+onlyif flatql
+query
+select cast(row(1, new student()) as row(n text, p person)).p.specifictype()
+----
+'"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+select cast(row(new student()) as row(p person, q person))
+----
+cannot cast type ROW(f1 student) to ROW(p person, q person)
+
+onlyif flatql
+statement error
+select cast(row(new person()) as row(p student))
+----
+cannot cast type ROW(f1 person) to ROW(p student)

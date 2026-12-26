@@ -49,3 +49,28 @@ SELECT * FROM people;
 -- name
 -- Ann
 -- Bob
+
+-- Subtypes: a value of one goes where its supertype is declared, and stays what it is.
+CREATE TYPE person AS (name varchar(20)) NOT FINAL;
+CREATE TYPE student UNDER person AS (school text) FINAL;
+CREATE TABLE members (id integer PRIMARY KEY, who person);
+INSERT INTO members VALUES
+  (1, NEW person().name('Ann')), (2, NEW student().name('Bob').school('MIT'));
+SELECT id, who FROM members;
+-- id | who
+-- 1  | {"name":"Ann"}
+-- 2  | {"name":"Bob","school":"MIT"}
+SELECT who.name() AS name, TREAT(who AS student).school() AS school FROM members
+  WHERE who IS OF (student);
+-- name | school
+-- Bob  | MIT
+SELECT who.school() FROM members;
+-- error: function person.school() does not exist
+SELECT TREAT(who AS student) FROM members;
+-- error: invalid target type specification: a value of type person is not of type student
+SELECT who.SPECIFICTYPE AS type FROM members;
+-- type
+-- "flatql"."main"."person"
+-- "flatql"."main"."student"
+DROP TYPE student;
+-- error: cannot drop type student because column who of table members has values of it

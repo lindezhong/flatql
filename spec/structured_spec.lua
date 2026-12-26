@@ -73,6 +73,8 @@ describe("structured types", function()
       ["CREATE TYPE s AS (x integer, X integer)"] = "42701",
       ["CREATE TYPE s AS (x integer) FINAL NOT INSTANTIABLE"] = "42P17",
       ["SELECT NEW addr().town()"] = "42883",
+      ["SELECT TREAT(NEW addr() AS town)"] = "42704",
+      ["SELECT TREAT(5 AS addr)"] = "42809",
       ["SELECT NEW town()"] = "42704",
       ["SELECT NEW addr() + 1"] = "42883",
       ["SELECT CAST(1 AS addr)"] = "42846",
@@ -86,6 +88,55 @@ describe("structured types", function()
     end
     db:close()
   end)
+
+  for _, format in ipairs({ "json", "yaml", "csv" }) do
+    it(
+      "have the name of a subtype in the file where a supertype is declared: " .. format,
+      function()
+        local dir = helpers.tmpdir()
+        local db = assert(flatql.open(dir))
+        assert(
+          db:exec(
+            [[
+        CREATE TYPE person AS (name text) NOT FINAL;
+        CREATE TYPE student UNDER person AS (friend person) FINAL;
+        CREATE TABLE t (id integer PRIMARY KEY, p person, s student, l person ARRAY) USING ]]
+              .. format
+          )
+        )
+        assert(
+          db:exec(
+            [[INSERT INTO t VALUES (1, NEW person().name('a'), NEW student(), NULL),
+        (2, NEW student().friend(NEW student()), NULL, ARRAY[NEW student(), NEW person()])]]
+          )
+        )
+        local sql = [[SELECT id, CAST(p AS text), p.specifictype,
+        CASE WHEN p IS OF (student) THEN TREAT(p AS student).friend().specifictype() END,
+        s.specifictype(), l[1].specifictype(), l[2].specifictype() FROM t
+        WHERE p IS OF (person) ORDER BY id]]
+        local before = texts(db, sql)
+        db:close()
+        local f = assert(io.open(dir .. "/t." .. format, "rb"))
+        local text = f:read("*a")
+        f:close()
+        assert.are.equal(3, select(2, text:gsub("_flatql_type", "")))
+        db = assert(flatql.open(dir))
+        assert.same(before, texts(db, sql))
+        assert.same({ "ok" }, texts(db, "PRAGMA integrity_check"))
+        -- An UPDATE from one type to another with the same text is written.
+        assert(db:exec("UPDATE t SET p = NEW person().name('b') WHERE id = 1"))
+        assert(db:exec("CREATE TYPE plain UNDER person FINAL"))
+        assert(db:exec("UPDATE t SET p = NEW plain().name('b') WHERE id = 1"))
+        db:close()
+        db = assert(flatql.open(dir))
+        assert.same(
+          { '"flatql"."main"."plain"' },
+          texts(db, "SELECT p.specifictype() FROM t WHERE id = 1")
+        )
+        db:close()
+      end
+    )
+  end
 
   it("are refused when written wrong by hand", function()
     local dir = helpers.tmpdir()

@@ -58,6 +58,49 @@ function M.named(v, ty)
   return same and v or M.new(items, T.make_row_type(ty.names, v.ty.types))
 end
 
+-- Subtypes (structured.lua) --------------------------------------------------------------
+
+-- The member of a JSON object, in a file, that names the type of a value whose type is a subtype
+-- of the one it is declared with.
+M.TYPE = "_flatql_type"
+
+---Whether the structured type ty is of, or a subtype of it (9075-2 4.7.3.4).
+---@param ty table
+---@param of table
+---@return boolean
+function M.is_a(ty, of)
+  if ty == of then
+    return true
+  end
+  local at = ty.path and of.path and ty.path[#of.path]
+  return at ~= nil and at ~= false and at.key == of.key
+end
+
+-- The type a JSON object is of where one of the type ty is: the subtype it names, else ty; nil when
+-- it names none of its subtypes.
+local function named_type(tree, ty)
+  local name = tree.t == "o" and ty.object and tree.map[M.TYPE]
+  if not name then
+    return ty
+  end
+  local of = name.t == "s" and ty.find(name.v)
+  return of and M.is_a(of, ty) and of or nil
+end
+
+---The value of the type ty, or of a subtype it names, that a JSON object's tree is; nil for none.
+---@param node table
+---@param ty table
+---@param file boolean?
+---@return table?
+function M.of_node(node, ty, file)
+  local of = named_type(node, ty)
+  local items = of and M.members(node, of, file)
+  if not of or not items then
+    return nil
+  end
+  return M.new(items, of)
+end
+
 -- Text ---------------------------------------------------------------------------------
 
 ---The text of a row: a JSON object, its fields' names as the type has them.
@@ -100,11 +143,13 @@ function M.members(node, ty, file)
   end
   local out = {}
   for _, key in ipairs(node.keys) do
-    local at = M.place(ty, key)
-    if not at or out[at] ~= nil then
-      return nil
+    if key ~= M.TYPE or not ty.object then
+      local at = M.place(ty, key)
+      if not at or out[at] ~= nil then
+        return nil
+      end
+      out[at] = arrays.from_node(node.map[key], ty.types[at], file)
     end
-    out[at] = arrays.from_node(node.map[key], ty.types[at], file)
   end
   for i = 1, ty.n do
     if out[i] == nil then
@@ -147,11 +192,10 @@ function M.objects(a, b)
   return a, b
 end
 
--- Two values of structured types: attribute by attribute, NULLs equal and after the others, as
--- PostgreSQL's record_cmp; texts by their attribute's collation.
-local function compare_objects(a, b)
+-- The attributes from to upto of two values of structured types, as compare_objects.
+local function compare_attributes(a, b, from, upto)
   local colls = a.ty.colls or {}
-  for i = 1, math.min(a.n, b.n) do
+  for i = from, upto do
     if a[i] == NULL or b[i] == NULL then
       if a[i] ~= b[i] then
         return a[i] == NULL and 1 or -1
@@ -167,7 +211,32 @@ local function compare_objects(a, b)
       end
     end
   end
-  return a.n < b.n and -1 or a.n > b.n and 1 or 0
+  return 0
+end
+
+-- Two values of structured types: attribute by attribute, NULLs equal and after the others, as
+-- PostgreSQL's record_cmp; texts by their attribute's collation. Two of different types are not
+-- equal: after the attributes of each supertype they share, the one of that type comes first, then
+-- by the names of the subtypes they are of.
+local function compare_objects(a, b)
+  if a.ty == b.ty then
+    return compare_attributes(a, b, 1, a.n)
+  end
+  local from = 1
+  for k = 1, math.max(#a.ty.path, #b.ty.path) do
+    local p, q = a.ty.path[k], b.ty.path[k]
+    if not p or not q then
+      return p and 1 or -1
+    elseif p.key ~= q.key then
+      return lower(p.title) < lower(q.title) and -1 or 1
+    end
+    local c = compare_attributes(a, b, from, math.min(p.n, q.n))
+    if c ~= 0 then
+      return c
+    end
+    from = p.n + 1
+  end
+  return 0
 end
 
 ---Compare two rows by the first fields that differ, NULLs equal and before the others (after them
@@ -245,22 +314,36 @@ function M.key(v)
       fns[i] = trimmed
     end
   end
-  return "\255r" .. v.n .. ":" .. T.tuple_key(v, v.n, fns)
+  local of = v.ty.object and v.ty.path[2] and lower(v.ty.title) .. "\0" or ""
+  return "\255r" .. of .. v.n .. ":" .. T.tuple_key(v, v.n, fns)
 end
 
 -- Conversion ---------------------------------------------------------------------------
 
 -- What a row of the type ty is made from: another of its degree, whose names do not matter
--- (9075-2 4.8), a JSON object or its text; nil for anything else. file: as members'.
+-- (9075-2 4.8), a JSON object or its text; nil for anything else. file: as members'. Second, the
+-- type it is made one of: ty, or the subtype of it that the object names.
 local function fields(v, ty, file)
-  if T.is_row(v) then
-    return v.n == ty.n and v or nil
+  if T.is_row(v) and v.raw and ty.object and M.is_a(v.ty, ty) then
+    return v, v.ty
+  elseif T.is_row(v) then
+    return v.n == ty.n and v or nil, ty
   end
+  local tree
   if type(v) == "string" then
-    local tree = jsonvalue.parse(v, true)
-    return tree and M.members(tree, ty, true) or nil
+    tree, file = jsonvalue.parse(v, true), true
+  elseif T.is_json(v) then
+    tree = T.json_tree(v)
   end
-  return T.is_json(v) and M.members(T.json_tree(v), ty, file) or nil
+  local of = tree and named_type(tree, ty)
+  return tree and of and M.members(tree, of, file) or nil, of or ty
+end
+
+-- No value is of a type NOT INSTANTIABLE (9075-2 4.7.1).
+local function instantiable(ty)
+  if ty.object and not ty.instantiable then
+    E.raise("UNSUPPORTED", "type %s is not instantiable", ty.title)
+  end
 end
 
 ---A value as a row of the type name (CAST; 9075-2 6.13): each field cast to the one in its place.
@@ -270,10 +353,10 @@ end
 ---@return table
 function M.cast(v, name, assign)
   local ty = T.row_type(name) ---@type any
-  if type(v) == "table" and v.ty == ty and not v.raw then
+  if T.is_row(v) and not v.raw and (v.ty == ty or ty.object and M.is_a(v.ty, ty)) then
     return v
   end
-  local from = fields(v, ty)
+  local from, of = fields(v, ty)
   if not from then
     if type(v) == "string" then
       E.raise("ERROR", 'malformed row literal: "%s"', v)
@@ -284,6 +367,8 @@ function M.cast(v, name, assign)
   end
   ---@cast from table
   local out = {}
+  ty = of
+  instantiable(ty)
   for i = 1, ty.n do
     out[i] = from[i] == NULL and NULL or T.cast(from[i], ty.types[i], assign)
   end
@@ -304,10 +389,17 @@ end
 ---@return table?
 function M.store(v, name, loose)
   local ty = T.row_type(name) ---@type any
-  local from = fields(v, ty, loose)
-  if not from then
+  if T.is_row(v) and v.ty ~= ty and not v.raw and ty.object and M.is_a(v.ty, ty) then
+    if #v.ty.path > #ty.path then
+      return v -- (its attributes were stored as such when it was made)
+    end
+  end
+  local from, of = fields(v, ty, loose)
+  if not from or loose and ty.object and not of.instantiable then
     return nil
   end
+  ty = of
+  instantiable(ty)
   local out = {}
   for i = 1, ty.n do
     local x = stored(from[i], ty, i, loose)
@@ -346,6 +438,7 @@ function M.assign(v, ty, path, x, k)
   if v == NULL and ty.object then -- (9075-2 14.15: v = v.x(...), a mutator)
     E.raise("ERROR", "null value substituted for mutator subject parameter")
   end
+  ty = ty.object and v.ty or ty -- (the value's own: a subtype's)
   local at = M.place(ty, path[k]) --[[@as integer]]
   local out = {}
   for i = 1, ty.n do

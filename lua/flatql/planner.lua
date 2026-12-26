@@ -2318,6 +2318,8 @@ local function call(e, cx)
     return require("flatql.structured").method(e, cx, compile)
   elseif e.new then
     return require("flatql.structured").new_value(e, cx, compile)
+  elseif e.subtype then
+    return require("flatql.structured")[e.subtype](e, cx, compile)
   end
   local special = cx.match and cx.match.call(e, cx, lname) -- (rowpattern.lua)
   if special then

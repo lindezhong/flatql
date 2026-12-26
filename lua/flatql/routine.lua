@@ -177,7 +177,7 @@ local function strict(session, r, e, params, types)
   for k in ipairs(e.args or {}) do
     local to = params[at[k]].mode ~= "out" and sig[at[k]] or nil
     local any = overload.distinct_in(types[k]) or overload.distinct_in(to)
-    if any and types[k] and to and types[k] ~= to and to ~= "ANY" then
+    if any and types[k] and to and not overload.precedence(types[k], to) then
       return false
     end
   end
