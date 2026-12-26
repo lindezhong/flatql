@@ -2434,13 +2434,16 @@ SELECT * FROM ticker MATCH_RECOGNIZE (
 ```
 t [AS a [(columns)]] MATCH_RECOGNIZE (
   [PARTITION BY column, ...] [ORDER BY column [ASC | DESC] [NULLS FIRST | LAST], ...]
-  [MEASURES expr AS name, ...] [ONE ROW PER MATCH]
+  [MEASURES expr AS name, ...]
+  [ONE ROW PER MATCH
+   | ALL ROWS PER MATCH [SHOW EMPTY MATCHES | OMIT EMPTY MATCHES | WITH UNMATCHED ROWS]]
   [AFTER MATCH SKIP PAST LAST ROW | TO NEXT ROW | TO [FIRST | LAST] variable]
   PATTERN (pattern) [SUBSET variable = (variable, ...), ...] DEFINE variable AS condition, ...
 ) [[AS] alias [(columns)]]
 
 pattern:  element ...  |  pattern | pattern
-element:  (variable | (pattern) | () | ^ | $ | PERMUTE(pattern, ...)) [quantifier [?]]
+element:  (variable | (pattern) | () | {- pattern -} | ^ | $ | PERMUTE(pattern, ...))
+          [quantifier [?]]
 quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
 ```
 
@@ -2450,12 +2453,18 @@ quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
   the alternative written first, the most repetitions (with `?` after the quantifier the
   fewest), the order in which `PERMUTE` lists its elements. `^` and `$` are the partition's
   start and end.
-- The columns are those of `PARTITION BY`, then the measures; two of one name are an error.
+- `ONE ROW PER MATCH`, the default, gives the columns of `PARTITION BY`, then the measures.
+  `ALL ROWS PER MATCH` gives each row of a match: the columns of `PARTITION BY` and `ORDER BY`,
+  the measures, the other columns. Two columns of one name are an error.
+- What is in `{- -}` is matched, and counted by the measures, but `ALL ROWS PER MATCH` leaves its
+  rows out.
 - `AFTER MATCH SKIP` says where the next match may start: after the match's last row (the
   default), at its second row, or at the first or last (the default) row of a variable. To go
   to a variable without a row, or to the match's first row, is an error when it happens.
 - A pattern may match no row (`x*`): such an empty match has a number and a row in the result,
-  its measures are NULL and its counts 0. The search goes on at the next row.
+  its measures are NULL and its counts 0. The search goes on at the next row. `ALL ROWS PER
+  MATCH` shows the row it starts at, unless `OMIT EMPTY MATCHES`; `WITH UNMATCHED ROWS` also shows
+  each row that is in no match, with all measures NULL (not with `{- -}`).
 - In conditions and measures `x.c` is the column `c` of the last row given to `x` so far, and `c`
   of the last row of the match: in `DEFINE` the row in question. NULL without such a row.
   `first(x.c [, n])` and `last(x.c [, n])` count `n` rows (default 0) from the first or back from
@@ -2466,6 +2475,9 @@ quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
   `count(x.*)`; without a name, `count(*)`, over the match. It takes no `prev`, `first` or other
   aggregate, and none of these takes it; `DISTINCT`, `FILTER` and `ORDER BY` are not supported in
   it yet.
+- `RUNNING` and `FINAL` before an aggregate, `first` or `last` say whether it sees the rows up to
+  the one in question (the default) or the whole match: with `ALL ROWS PER MATCH`, `count(*)`
+  numbers a match's rows and `FINAL count(*)` is their number. `FINAL` is not for `DEFINE`.
 - `match_number()` counts the matches of a partition from 1. `classifier()` is the name of the
   variable a row was given to, `classifier(u)` that of `u`'s last row, spelled as in `PATTERN`.
   (The standard has it in upper case unless quoted: `'A'` for `a`.)

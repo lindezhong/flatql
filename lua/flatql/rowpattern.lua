@@ -14,10 +14,12 @@
 --
 --   rows, lo, hi   the partition's rows; a match reads those from lo to hi
 --   from, last     the match's first row and the last one it has so far
---   upto           the row the expression is computed at: what is after it is not seen
+--   upto           the row the expression is computed at: what is after it is not seen, but by
+--                  FINAL
 --   map            row -> the number of its variable
 --   places, stamps variable (or union) -> its rows in order, a number of each time one was put
 --   at             in the argument of a navigation or an aggregate: the row it is computed for
+--   hidden         row -> whether it is in {- -}: not in the result
 --   number         MATCH_NUMBER()
 local M = {}
 
@@ -42,10 +44,12 @@ local CALLS = { classifier = true, match_number = true }
 -- The matcher -----------------------------------------------------------------------------
 
 -- The program of a pattern: steps { op, x, y } run from the first. "var" x gives the row to the
--- variable x, "split" goes on at x, and at y when that fails, "jump" goes to x; "enter" and
--- "again" are around the body of a loop that may match no row: such a round is its last.
+-- variable x (y: within {- -}), "split" goes on at x, and at y when that fails, "jump" goes to
+-- x; "enter" and "again" are around the body of a loop that may match no row: such a round is
+-- its last.
 local function program(pattern, vars)
   local steps, registers = {}, 0
+  local excluded = false
   local function add(op, x, y)
     if #steps >= MAX_STEPS then
       E.raise("TOOBIG", "the row pattern is too large")
@@ -62,6 +66,8 @@ local function program(pattern, vars)
       return false
     elseif k == "repeat" then
       return e.min == 0 or may_be_empty(e.of)
+    elseif k == "exclude" then
+      return may_be_empty(e.of)
     elseif not e.list then
       return true
     end
@@ -111,7 +117,12 @@ local function program(pattern, vars)
   function put(e)
     local k = e.kind
     if k == "var" then
-      add("var", vars[lower(e.name)])
+      add("var", vars[lower(e.name)], excluded)
+    elseif k == "exclude" then
+      local within = excluded
+      excluded = true
+      put(e.of)
+      excluded = within
     elseif k == "start" or k == "finish" then
       add(k)
     elseif k == "seq" then
@@ -166,7 +177,7 @@ end
 
 -- The state of a matcher of n variables. unions: variable -> the unions it is in.
 local function new_state(n, unions)
-  local st = { map = {}, places = {}, stamps = {}, number = 0, stamp = 0 }
+  local st = { map = {}, hidden = {}, places = {}, stamps = {}, number = 0, stamp = 0 }
   for v = 1, n do
     st.places[v], st.stamps[v] = {}, {}
   end
@@ -257,6 +268,7 @@ local function attempt(st, steps, conditions, p, failed)
       ok = p <= hi
       if ok then
         st.give(p, v)
+        st.hidden[p] = s[3]
         local f = conditions[v]
         ok = not f or T.truth(f(rows[p])) == true
       end
@@ -334,6 +346,21 @@ local function with(x, f)
     distinct = x.distinct,
     column = x.column,
   }
+end
+
+-- The row up to which a call sees the match: RUNNING, the default, or FINAL.
+local function seen_to(m, call)
+  local st = m.st
+  if not (call.tok and call.tok.semantics == "final") then
+    return function()
+      return st.upto
+    end
+  elseif m.defining then
+    E.raise("ERROR", "FINAL is not allowed in DEFINE")
+  end
+  return function()
+    return st.last
+  end
 end
 
 -- What the arguments of a navigation or an aggregate read: rows of one variable (group.var).
@@ -482,9 +509,9 @@ local function navigation(e, cx, name, planner)
   local nth = (of ~= e or not physical) and of.args[2]
   nth = nth and offset_of(nth, logical:upper(), cx, planner)
   local sign = physical == "prev" and -1 or 1
-  local xf = x.f
+  local xf, upto = x.f, seen_to(m, of)
   return with(x, function()
-    local k = st.count(v, st.upto)
+    local k = st.count(v, upto())
     local skip = nth and nth() or 0
     k = logical == "first" and (skip < k and skip + 1 or 0) or k - skip
     if k < 1 then
@@ -539,9 +566,9 @@ local function aggregate(e, cx, d, n, planner)
   planner.collecting(d, e, ctx, cx)
   local state, seen, stamp -- of the first seen rows; stamp: when the last of them was put
   local from
-  local buf = {}
+  local buf, upto = {}, seen_to(m, e)
   local function f()
-    local k = st.count(v, st.upto)
+    local k = st.count(v, upto())
     local stamps = st.stamps[v]
     local same = state ~= nil and d.trusted and seen <= k and from == st.from
     if same and seen > 0 and stamps then
@@ -575,6 +602,13 @@ end
 
 ---What a call in a context with match is, if it is one only MATCH_RECOGNIZE has; else nil.
 local function call(e, cx, name, planner)
+  local semantics = e.tok and e.tok.semantics
+  if semantics and not (name == "first" or name == "last") then
+    local ok, kind = pcall(cx.realm.find_function, cx.realm, e.name, e.star and 0 or #e.args)
+    if not ok or kind ~= "aggregate" then
+      E.raise("ERROR", "%s is for aggregates, FIRST and LAST only", semantics:upper())
+    end
+  end
   if e.schema or e.std or e.accessor then
     return nil
   elseif NAVIGATION[name] then
@@ -712,14 +746,19 @@ function M.plan(cx, spec, scope, get, planner)
     if not x then
       E.raise("ERROR", "no such column: %s", e.table and e.table .. "." .. e.name or e.name)
     end
-    planner.groupable(e, x, pcx, what)
+    if what then
+      planner.groupable(e, x, pcx, what)
+    end
     return x
   end
   local pfs, pterms, ofs, oterms = {}, {}, {}, {}
+  -- Of the input's row: the columns before the measures, and those after them.
+  local before, after, given = {}, {}, {}
   for i, e in ipairs(spec.partition or {}) do
     local x = input_column(e, "PARTITION BY")
     pfs[i], pterms[i] = x.f, { cmp = planner.cmpfn(x.coll), nulls_first = true }
     origin[output(x.name, x, e, pcx, true)] = { scope, x.cid }
+    before[i], given[x.cid] = x.f, true
   end
   for i, o in ipairs(spec.order or {}) do
     local x = input_column(o.expr, "ORDER BY")
@@ -730,6 +769,10 @@ function M.plan(cx, spec, scope, get, planner)
     end
     ofs[i] = x.f
     oterms[i] = { cmp = planner.cmpfn(x.coll), desc = desc, nulls_first = nulls_first }
+    if spec.all and not given[x.cid] then
+      origin[output(x.name, x, o.expr, pcx, true)] = { scope, x.cid }
+      before[#before + 1], given[x.cid] = x.f, true
+    end
   end
 
   local m = new_match(spec)
@@ -765,6 +808,14 @@ function M.plan(cx, spec, scope, get, planner)
     measures[i] = c.f
     output(x.name, c, x.expr, mcx, true)
   end
+  for cid, col in ipairs(spec.all and scope.def.columns or {}) do
+    if not given[cid] then
+      local e = { kind = "column", name = col.name }
+      local x = input_column(e, nil)
+      origin[output(x.name, x, e, pcx, true)] = { scope, cid }
+      after[#after + 1] = x.f
+    end
+  end
   if #names == 0 then
     E.raise("ERROR", "MATCH_RECOGNIZE without PARTITION BY and MEASURES has no columns")
   end
@@ -781,26 +832,55 @@ function M.plan(cx, spec, scope, get, planner)
 
   local steps, loops = program(spec.pattern, m.vars)
   local st = m.st
-  local np = #pfs
+  local nb, nm = #before, #measures
+
+  -- A row of the result: the input's row and the measures, NULL when it is of no match.
+  local function put(out, row, matched)
+    local r = {}
+    for i = 1, nb do
+      r[i] = before[i](row)
+    end
+    for i = 1, nm do
+      if matched then
+        r[nb + i] = measures[i](row)
+      else
+        r[nb + i] = NULL
+      end
+    end
+    for i, f in ipairs(after) do
+      r[nb + nm + i] = f(row)
+    end
+    out[#out + 1] = r
+  end
 
   local function partition(out)
     local failed = not m.depends and not loops and {} or nil
-    local p = 1
+    local p, rows = 1, st.rows
+    local covered = 0 -- the last row of the matches so far
     st.number = 1
     while p <= st.hi do
       if attempt(st, steps, conditions, p, failed) then
-        local row, first = {}, st.rows[st.from]
-        for i = 1, np do
-          row[i] = pfs[i](first)
+        local last = st.last
+        if not spec.all or last < p then
+          if spec.all ~= "omit" then
+            put(out, rows[p], true)
+          end
+        else
+          for q = p, last do
+            if not st.hidden[q] then
+              st.upto = q
+              put(out, rows[q], true)
+            end
+          end
         end
-        for i, f in ipairs(measures) do
-          row[np + i] = f(first)
-        end
-        out[#out + 1] = row
+        covered = math.max(covered, last)
         p = next_start(st, spec.skip, target)
         st.number = st.number + 1
         failed = failed and {}
       else
+        if spec.all == "unmatched" and p > covered then
+          put(out, rows[p], false)
+        end
         p = p + 1
       end
     end
@@ -819,7 +899,7 @@ function M.plan(cx, spec, scope, get, planner)
       end
       list[i] = { row = row, pv = pv, ov = ov }
     end
-    if np + #ofs > 0 then
+    if #pfs + #ofs > 0 then
       sort.sort(list, function(a, b)
         local c = pcmp(a.pv, b.pv)
         return c ~= 0 and c or ocmp(a.ov, b.ov)

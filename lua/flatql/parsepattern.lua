@@ -3,13 +3,18 @@
 -- (...) is the FROM term SELECT * FROM t with match:
 --
 --   { input = t's name there, partition = { columns }, order = { ORDER BY terms },
---     measures = { { name, expr, tok } }, skip = { to = "past" | "next" | "first" | "last", var },
+--     measures = { { name, expr, tok } }, all = nil | "show" | "omit" | "unmatched",
+--     skip = { to = "past" | "next" | "first" | "last", var },
 --     pattern, subset = { { name, vars } }, define = { { name, expr, tok } } }
 --
 -- which rowpattern.lua plans. A pattern is a tree of
 --
 --   { kind = "var", name } { kind = "seq" | "alt" | "permute", list } { kind = "empty" }
 --   { kind = "repeat", of, min, max?, reluctant? } { kind = "start" } { kind = "finish" }
+--   { kind = "exclude", of }
+--
+-- The name's token of a call knows what is written around it: semantics "running" or "final"
+-- before it, star_of the variable in count(x.*).
 --
 -- None of the words is reserved: MATCH_RECOGNIZE is an alias or a column list's unless one of its
 -- clauses follows the "(".
@@ -44,12 +49,26 @@ function M.new(p)
     return CLAUSES[w] and not (is_op(",", 3) or is_op(")", 3)) or false
   end
 
-  -- x.* in count(x.*): one * token, whose function's name knows the variable, up to the ")" of
-  -- the clause.
+  -- RUNNING f(...), FINAL f(...) and f(x.*) as f(...) and f(*), f's token knowing the rest, up to
+  -- the ")" of the clause.
   local function rewrite()
     local k, depth = 0, 0
     while peek(k).type ~= "eof" do
-      if is_op("(", k) then
+      if is_word("PATTERN", k) and is_op("(", k + 1) then -- a pattern has no calls
+        local open = 0
+        repeat
+          k = k + 1
+          open = open + (is_op("(", k) and 1 or is_op(")", k) and -1 or 0)
+        until open == 0 or peek(k).type == "eof"
+      elseif
+        (is_word("RUNNING", k) or is_word("FINAL", k))
+        and p.is_name(k + 1)
+        and not is_word("PATTERN", k + 1)
+        and is_op("(", k + 2)
+      then
+        peek(k + 1).semantics = peek(k).value:lower()
+        p.remove(k, 1)
+      elseif is_op("(", k) then
         depth = depth + 1
         if is_op(".", k + 2) and is_op("*", k + 3) and is_op(")", k + 4) then
           peek(k - 1).star_of = peek(k + 1)
@@ -66,6 +85,7 @@ function M.new(p)
   end
 
   local alternatives
+  local excluding -- the first {- of the pattern read
 
   local function whole()
     local t = peek()
@@ -125,6 +145,13 @@ function M.new(p)
       return { kind = "start", tok = t }
     elseif accept_op("$") then
       return { kind = "finish", tok = t }
+    elseif is_op("{") and is_op("-", 1) then
+      p.advance(2)
+      local inner = alternatives()
+      expect_op("-")
+      expect_op("}")
+      excluding = excluding or t
+      return { kind = "exclude", of = inner }
     elseif accept_op("(") then
       if accept_op(")") then
         return { kind = "empty", tok = t }
@@ -274,11 +301,27 @@ function M.new(p)
       expect_word("ROW")
       expect_word("PER")
       expect_kw("MATCH")
-    elseif is_kw("ALL") then
-      p.unsupported(peek(), "ALL ROWS PER MATCH")
+    elseif p.accept_kw("ALL") then
+      expect_word("ROWS")
+      expect_word("PER")
+      expect_kw("MATCH")
+      m.all = "show"
+      if is_word("SHOW") or is_word("OMIT") then
+        m.all = p.word():lower()
+        expect_word("EMPTY")
+        expect_word("MATCHES")
+      elseif p.accept_kw("WITH") then
+        expect_word("UNMATCHED")
+        expect_word("ROWS")
+        m.all = "unmatched"
+      end
     end
+    excluding = nil
     common(m)
     expect_op(")")
+    if excluding and m.all == "unmatched" then
+      p.fail_at(excluding, "SYNTAX", "WITH UNMATCHED ROWS takes no {- -} in PATTERN")
+    end
     return m
   end
 
@@ -287,12 +330,13 @@ function M.new(p)
   ---@return table
   function P.term(input)
     local t = peek()
+    local m = clause(input)
     return {
-      match = clause(input),
+      match = m,
       select = {
         kind = "select",
         distinct = false,
-        columns = { { star = true, quiet = true } }, -- (quiet: planner.lua, session.renaming)
+        columns = { { star = true, quiet = not m.all } }, -- (planner.lua, session.renaming)
         from = { input },
         line = t.line,
         col = t.col,
@@ -316,6 +360,8 @@ local function dump_pattern(e)
       e.reluctant and "?" or "",
       dump_pattern(e.of)
     )
+  elseif k == "exclude" then
+    return "(exclude " .. dump_pattern(e.of) .. ")"
   elseif not e.list then
     return "(" .. k .. ")"
   end
@@ -343,6 +389,9 @@ function M.dump(m, dump_expr)
   end
   for _, x in ipairs(m.measures) do
     parts[#parts + 1] = ("(measure %s as %s)"):format(dump_expr(x.expr), x.name)
+  end
+  if m.all then
+    parts[#parts + 1] = "(all-rows " .. m.all .. ")"
   end
   parts[#parts + 1] = ("(skip-to %s%s)"):format(m.skip.to, m.skip.var and " " .. m.skip.var or "")
   parts[#parts + 1] = "(pattern " .. dump_pattern(m.pattern) .. ")"

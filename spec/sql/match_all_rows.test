@@ -1,0 +1,367 @@
+# MATCH_RECOGNIZE with ALL ROWS PER MATCH (the standard's R010; SQL:2016), after the same sources
+# as match_recognize.test: the first queries and their results are Oracle's manual's.
+onlyif flatql
+statement ok
+create table ticker (symbol text, day integer, price integer)
+
+onlyif flatql
+statement ok
+insert into ticker values ('ACME', 1, 12), ('ACME', 2, 17), ('ACME', 3, 19), ('ACME', 4, 21), ('ACME', 5, 25), ('ACME', 6, 12), ('ACME', 7, 15), ('ACME', 8, 20), ('ACME', 9, 24), ('ACME', 10, 25), ('ACME', 11, 19), ('ACME', 12, 15), ('ACME', 13, 25), ('ACME', 14, 25), ('ACME', 15, 14), ('ACME', 16, 12), ('ACME', 17, 14), ('ACME', 18, 24), ('ACME', 19, 23), ('ACME', 20, 22)
+
+onlyif flatql
+query
+select * from ticker match_recognize (partition by symbol order by day measures strt.day as s, final last(down.day) as bottom, final last(up.day) as e, match_number() as n, classifier() as c all rows per match after match skip to last up pattern (strt down+ up+) define down as down.price < prev(down.price), up as up.price > prev(up.price)) mr order by symbol, n, day
+----
+'ACME',5,5,6,10,1,'strt',25
+'ACME',6,5,6,10,1,'down',12
+'ACME',7,5,6,10,1,'up',15
+'ACME',8,5,6,10,1,'up',20
+'ACME',9,5,6,10,1,'up',24
+'ACME',10,5,6,10,1,'up',25
+'ACME',10,10,12,13,2,'strt',25
+'ACME',11,10,12,13,2,'down',19
+'ACME',12,10,12,13,2,'down',15
+'ACME',13,10,12,13,2,'up',25
+'ACME',14,14,16,18,3,'strt',25
+'ACME',15,14,16,18,3,'down',14
+'ACME',16,14,16,18,3,'down',12
+'ACME',17,14,16,18,3,'up',14
+'ACME',18,14,16,18,3,'up',24
+
+onlyif flatql
+query
+select * from ticker match_recognize (partition by symbol order by day measures match_number() as n, classifier() as c, strt.day as s, final last(up.day) as e all rows per match after match skip to last up pattern (strt down+ up+ down+ up+) define down as down.price < prev(down.price), up as up.price > prev(up.price)) mr
+----
+'ACME',5,1,'strt',5,13,25
+'ACME',6,1,'down',5,13,12
+'ACME',7,1,'up',5,13,15
+'ACME',8,1,'up',5,13,20
+'ACME',9,1,'up',5,13,24
+'ACME',10,1,'up',5,13,25
+'ACME',11,1,'down',5,13,19
+'ACME',12,1,'down',5,13,15
+'ACME',13,1,'up',5,13,25
+
+# The columns: PARTITION BY's, ORDER BY's, the measures, the others
+onlyif flatql
+statement ok
+create table t (v text, i integer, g text)
+
+onlyif flatql
+statement ok
+insert into t values ('a', 1, 'x'), ('a', 2, 'x'), ('b', 3, 'x'), ('c', 4, 'x'), ('b', 5, 'x'), ('a', 1, 'y'), ('d', 2, 'y')
+
+onlyif flatql
+query
+select * from t match_recognize (partition by g order by i measures count(*) as n all rows per match pattern (a+ b) define a as v = 'a', b as v = 'b') as m
+----
+'x',1,1,'a'
+'x',2,2,'a'
+'x',3,3,'b'
+
+onlyif flatql
+statement ok
+create table names as select * from t match_recognize (partition by g order by g, i measures count(*) as n all rows per match pattern (a+ b) define a as v = 'a', b as v = 'b') as m
+
+onlyif flatql
+query
+select name from pragma_table_info('names')
+----
+'g'
+'i'
+'n'
+'v'
+
+onlyif flatql
+query
+select * from t match_recognize (all rows per match pattern (a) define a as v = 'c')
+----
+'c',4,'x'
+
+onlyif flatql
+query
+select p, q, v from t match_recognize (partition by g order by i measures count(*) as n all rows per match pattern (a+ b) define a as v = 'a', b as v = 'b') as m (p, q)
+----
+'x',1,'a'
+'x',2,'a'
+'x',3,'b'
+
+# RUNNING, the default, and FINAL
+onlyif flatql
+query
+select i, r, f, a, l, x, n, w from t match_recognize (partition by g order by i measures running count(*) as r, final count(*) as f, b.i as a, final last(b.i) as l, first(i, 1) as x, final first(i, 1) as n, prev(final last(i), 1) as w all rows per match pattern (a+ b) define a as v = 'a', b as v = 'b')
+----
+1,1,3,NULL,3,NULL,2,2
+2,2,3,NULL,3,2,2,2
+3,3,3,3,3,2,2,2
+
+onlyif flatql
+query
+select i, s, z, c, d, u from t match_recognize (partition by g order by i measures sum(a.i) as s, final sum(a.i) as z, classifier(u) as c, final last(classifier()) as d, last(u.i) as u all rows per match pattern (a+ b c) subset u = (a, c) define a as v = 'a', b as v = 'b')
+----
+1,1,3,'a','c',1
+2,3,3,'a','c',2
+3,3,3,'a','c',2
+4,3,3,'c','c',4
+
+# One row: the last one's, whichever is written
+onlyif flatql
+query
+select * from t match_recognize (partition by g order by i measures running count(*) as r, final count(*) as f, running last(a.i) as a pattern (a+ b) define a as v = 'a', b as v = 'b')
+----
+'x',3,3,2
+
+# Empty matches: shown, unless omitted; their numbers stay
+onlyif flatql
+query
+select i, n, c, k, l from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k, last(v) as l all rows per match pattern (a*) define a as v = 'a')
+----
+1,1,'a',1,'a'
+2,1,'a',2,'a'
+3,2,NULL,0,NULL
+4,3,NULL,0,NULL
+5,4,NULL,0,NULL
+1,1,'a',1,'a'
+2,2,NULL,0,NULL
+
+onlyif flatql
+query
+select i, n, c, k, l from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k, last(v) as l all rows per match show empty matches pattern (a*) define a as v = 'a')
+----
+1,1,'a',1,'a'
+2,1,'a',2,'a'
+3,2,NULL,0,NULL
+4,3,NULL,0,NULL
+5,4,NULL,0,NULL
+1,1,'a',1,'a'
+2,2,NULL,0,NULL
+
+onlyif flatql
+query
+select i, n, c, k, l from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k, last(v) as l all rows per match omit empty matches pattern (a*) define a as v = 'a')
+----
+1,1,'a',1,'a'
+2,1,'a',2,'a'
+1,1,'a',1,'a'
+
+onlyif flatql
+query
+select i, n, c, k, l from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k, last(v) as l all rows per match with unmatched rows pattern (a*) define a as v = 'a')
+----
+1,1,'a',1,'a'
+2,1,'a',2,'a'
+3,2,NULL,0,NULL
+4,3,NULL,0,NULL
+5,4,NULL,0,NULL
+1,1,'a',1,'a'
+2,2,NULL,0,NULL
+
+# Rows of no match, once and with NULL measures
+onlyif flatql
+query
+select g, i, n, c, k from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k all rows per match with unmatched rows pattern (a+) define a as v = 'a')
+----
+'x',1,1,'a',1
+'x',2,1,'a',2
+'x',3,NULL,NULL,NULL
+'x',4,NULL,NULL,NULL
+'x',5,NULL,NULL,NULL
+'y',1,1,'a',1
+'y',2,NULL,NULL,NULL
+
+onlyif flatql
+query
+select g, i, n, c, k from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k all rows per match with unmatched rows after match skip to next row pattern (a b | c b) define a as v = 'a', b as v = 'b', c as v = 'c')
+----
+'x',1,NULL,NULL,NULL
+'x',2,1,'a',1
+'x',3,1,'b',2
+'x',4,2,'c',1
+'x',5,2,'b',2
+'y',1,NULL,NULL,NULL
+'y',2,NULL,NULL,NULL
+
+onlyif flatql
+query
+select g, i, n, c from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c all rows per match with unmatched rows after match skip to next row pattern (a+ b) define b as v = 'b')
+----
+'x',1,1,'a'
+'x',2,1,'a'
+'x',3,1,'a'
+'x',4,1,'a'
+'x',5,1,'b'
+'x',2,2,'a'
+'x',3,2,'a'
+'x',4,2,'a'
+'x',5,2,'b'
+'x',3,3,'a'
+'x',4,3,'a'
+'x',5,3,'b'
+'x',4,4,'a'
+'x',5,4,'b'
+'y',1,NULL,NULL
+'y',2,NULL,NULL
+
+# Matches that overlap: a row for each match
+onlyif flatql
+query
+select i, n, c, k from t match_recognize (partition by g order by i measures match_number() as n, classifier() as c, count(*) as k all rows per match after match skip to next row pattern (a+ b) define b as v = 'b')
+----
+1,1,'a',1
+2,1,'a',2
+3,1,'a',3
+4,1,'a',4
+5,1,'b',5
+2,2,'a',1
+3,2,'a',2
+4,2,'a',3
+5,2,'b',4
+3,3,'a',1
+4,3,'a',2
+5,3,'b',3
+4,4,'a',1
+5,4,'b',2
+
+# {- -}: rows of the match, not of the result
+onlyif flatql
+query
+select i, c, k, f from t match_recognize (partition by g order by i measures classifier() as c, count(*) as k, final count(*) as f all rows per match pattern (a {- a -} b) define a as v = 'a', b as v = 'b')
+----
+1,'a',1,3
+3,'b',3,3
+
+onlyif flatql
+query
+select i, c, k from t match_recognize (partition by g order by i measures classifier() as c, count(*) as k all rows per match pattern ({- a+ -} b {- (c | {-d-})? -} b?) define a as v = 'a', b as v = 'b', c as v = 'c')
+----
+3,'b',3
+5,'b',5
+
+onlyif flatql
+query
+select i, c, k from t match_recognize (partition by g order by i measures classifier() as c, count(*) as k all rows per match pattern (({- a -} | b){3}) define a as v = 'a', b as v = 'b')
+----
+3,'b',3
+
+onlyif flatql
+query
+select * from t match_recognize (partition by g order by i measures count(*) as k pattern ({- a+ -} b) define a as v = 'a', b as v = 'b')
+----
+'x',3
+
+onlyif flatql
+query
+select count(*) from t match_recognize (order by i all rows per match pattern ({- a* -}) define a as true)
+----
+0
+
+# A view of it, and what it reads
+onlyif flatql
+statement ok
+create view w as select g, n, v from t match_recognize (partition by g order by i measures match_number() as n all rows per match pattern (a+) define a as v = 'a')
+
+onlyif flatql
+statement ok
+alter table t rename column g to grp
+
+onlyif flatql
+statement ok
+alter table t rename column v to val
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select * from w
+----
+'x',1,'a'
+'x',1,'a'
+'y',1,'a'
+
+onlyif flatql
+query
+select view_definition from information_schema.views where table_name = 'w'
+----
+'select grp, n, val from tt match_recognize (partition by grp order by i measures match_number() as n all rows per match pattern (a+) define a as val = ''a'')'
+
+onlyif flatql
+statement error
+insert into w values ('q', 1, 'v')
+----
+cannot modify w because it is a view
+
+# Not a word before a call: a column
+onlyif flatql
+query
+select running from (select 1 as running) match_recognize (measures running as running pattern (a) define a as running = 1)
+----
+1
+
+# Errors
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i all rows per match with unmatched rows pattern (a {- b -}) define a as true)
+----
+WITH UNMATCHED ROWS takes no {- -} in PATTERN
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i all rows per match show pattern (a) define a as true)
+----
+near "pattern": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i all rows per match pattern (a {- -}) define a as true)
+----
+near "-": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i all rows per match pattern (a {- b) define a as true)
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i all rows per match pattern (a) define a as final count(*) > 1)
+----
+FINAL is not allowed in DEFINE
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures final prev(i) as n all rows per match pattern (a) define a as true)
+----
+FINAL is for aggregates, FIRST and LAST only
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures final classifier() as n all rows per match pattern (a) define a as true)
+----
+FINAL is for aggregates, FIRST and LAST only
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures running upper(val) as n all rows per match pattern (a) define a as true)
+----
+RUNNING is for aggregates, FIRST and LAST only
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures final i as n all rows per match pattern (a) define a as true)
+----
+near "i": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures 1 as val all rows per match pattern (a) define a as true)
+----
+duplicate column name in MATCH_RECOGNIZE: val
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by i measures 1 as i all rows per match pattern (a) define a as true)
+----
+duplicate column name in MATCH_RECOGNIZE: i

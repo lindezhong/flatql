@@ -4653,8 +4653,8 @@ function M.parse(sql, file, dynamic)
           expect_word = expect_word,
           expect_op = expect_op,
           syntax = syntax,
-          unsupported = unsupported,
           fail_at = fail_at,
+          word = word,
           name = name,
           parse_expr = parse_expr,
           order_terms = order_terms,
@@ -7878,6 +7878,9 @@ function dump_expr(e)
     end
     if e.filter then
       order = order .. " (filter " .. dump_expr(e.filter) .. ")"
+    end
+    if e.tok and e.tok.semantics then
+      order = order .. " (" .. e.tok.semantics .. ")"
     end
     if e.over then
       order = order .. " (over " .. dump_window(e.over) .. ")"

@@ -838,6 +838,10 @@
   (*)
   (from (select (*) (from t as q)) (match-recognize (partition-by (col a)) (partition-by (col q.b)) (order-by (col c) desc nulls-last) (measure (match_number) as n) (measure (prev (last (col x.c) 1) 2) as p) (measure (count x.*) as k) (skip-to first y) (pattern (seq (start) (repeat{0,1}? x) (repeat{1,} (alt y (repeat{2,3}? z))) (repeat{0,4} (permute x (seq y z))) (empty) (repeat{5} x) (finish))) (subset u x y) (define x (> (col c) (param ? 1))) (define y (col TRUE))) as m (columns d e))
   (join inner s (on (col TRUE))))
+-- SELECT * FROM t MATCH_RECOGNIZE (MEASURES FINAL last(x.c) AS l, RUNNING count(*) AS n ALL ROWS PER MATCH OMIT EMPTY MATCHES PATTERN (x {- y+ -}) DEFINE x AS TRUE)
+(select
+  (*)
+  (from (select (*) (from t)) (match-recognize (measure (last (col x.c) (final)) as l) (measure (count * (running)) as n) (all-rows omit) (skip-to past) (pattern (seq x (exclude (repeat{1,} y)))) (define x (col TRUE)))))
 -- SELECT match_recognize.a FROM t match_recognize (a, b), u AS match_recognize
 (select
   (column (col match_recognize.a))

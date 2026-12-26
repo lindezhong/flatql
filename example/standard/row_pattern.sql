@@ -31,3 +31,16 @@ SELECT * FROM ticker MATCH_RECOGNIZE (
 ) ORDER BY days DESC, total DESC LIMIT 1;
 -- symbol | day | days | total
 -- ABC    | 1   | 3    | 20
+
+-- Every day, with the number of the fall it is in and how long that is; no fall: NULL.
+SELECT day, price, n, days FROM ticker MATCH_RECOGNIZE (
+  PARTITION BY symbol ORDER BY day
+  MEASURES match_number() AS n, FINAL count(*) AS days
+  ALL ROWS PER MATCH WITH UNMATCHED ROWS
+  PATTERN (a b+)
+  DEFINE b AS b.price < prev(b.price)
+) WHERE symbol = 'ABC';
+-- day | price | n    | days
+-- 1   | 7     | 1    | 2
+-- 2   | 5     | 1    | 2
+-- 3   | 8     | NULL | NULL
