@@ -1558,6 +1558,7 @@ local function lookup(self, sc, name)
   end
   if st then
     st.key = key -- its key, which a commit records its AUTOINCREMENT id under
+    st.owner = self -- (a :memory: unit's too: its sequences are here, not in main)
     needs(self, st.def, st)
     local tick = (self.cache_tick or 0) + 1
     self.cache_tick, st.used = tick, tick
