@@ -3009,7 +3009,7 @@ type with constraints; a distinct type has no constraints, and is not its source
   where `usd(5)` would need a `decimal` argument.
 - **Its values** compare with, and are sorted and grouped among, those of the type only, in
   its source's order. `NULL`, a parameter (`?`) and a column without a type go with every one.
-  `count`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
+  `count`, `grouping`, `min`, `max`, `any_value`, `coalesce`, `nullif`, `greatest`, `least`, `CASE`,
   `lag`, `lead`, `first_value`, `last_value`, `nth_value` and `percentile_disc` take them and
   give the type; every other operator and built-in function refuses them (`function sum(usd)
   does not exist`, `42883`): `sum(decimal(price))`; but one over an [array](#arrays) or a

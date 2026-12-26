@@ -1803,3 +1803,50 @@ select column_name, data_type, udt_name from information_schema.columns where lo
 'n',NULL,NULL
 'p',NULL,NULL
 'l','ARRAY',NULL
+
+# GROUPING takes a column of any type (9075-2 6.9)
+reset
+
+onlyif flatql
+statement ok
+create type usd as decimal(5,2)
+
+onlyif flatql
+statement ok
+create type addr as (zip integer) final
+
+onlyif flatql
+statement ok
+create table q (p usd, a addr, n integer)
+
+onlyif flatql
+statement ok
+insert into q values (1, new addr().zip(1), 1), (1, new addr().zip(1), 2), (2, null, 3)
+
+onlyif flatql
+query
+select grouping(p), p, count(*) from q group by rollup(p) order by 1, 2
+----
+0,1.00,2
+0,2.00,1
+1,NULL,3
+
+onlyif flatql
+query
+select grouping(p, a), count(*) from q group by cube(p, a) order by 1, 2
+----
+0,1
+0,2
+1,1
+1,2
+2,1
+2,2
+3,3
+
+onlyif flatql
+query
+select grouping(a), a, sum(n) from q group by rollup(a) order by 1, 3
+----
+0,NULL,3
+0,{"zip":1},3
+1,NULL,6

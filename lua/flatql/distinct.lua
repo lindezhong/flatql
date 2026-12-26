@@ -230,6 +230,7 @@ local COMPARISON = {
 -- the call's (true: all of them).
 local TAKES = {
   count = {},
+  grouping = {},
   typeof = {},
   min = true,
   max = true,
