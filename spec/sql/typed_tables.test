@@ -98,12 +98,6 @@ a subtable is not supported
 
 onlyif flatql
 statement error
-create table t2 of addr (ref is oid system generated)
-----
-a self-referencing column is not supported
-
-onlyif flatql
-statement error
 alter table t add column x integer
 ----
 cannot add column to typed table

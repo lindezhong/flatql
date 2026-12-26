@@ -81,7 +81,16 @@ function M.pick(session, from, to, assign)
     end
   end)
   local source, p
-  if dom and dom.structured and not other then
+  if dom and dom.ref or other and other.ref then
+    -- A user-defined representation's two (11.51 GR 3 d), not AS ASSIGNMENT; no other's.
+    local ref = dom and dom.ref and dom or other --[[@as table]]
+    local t = dom and dom.ref and from or to
+    if ref.rep.using and not assign and not (dom and other) then
+      source = dom and same(distinct.source_of(session, dom)) or from
+      p = dom and distinct.makes(session, t, ref) and 1000 or nil
+      p = p or t == same(distinct.source_of(session, ref)) and 1 or nil
+    end
+  elseif dom and dom.structured and not other then
     source = same(distinct.source_of(session, dom))
     p = require("flatql.structured").makes(session, from, dom) and 1000 or nil
   elseif other and other.structured and not dom then
@@ -218,7 +227,7 @@ function M.planned(session, t, want, assign)
     from, to, depth = a, b, depth + 1
   end
   local x, y = T.row_type(from), T.row_type(to)
-  if from == to or to and overload.supertype(from, to) == to then
+  if from == to or overload.is_under(from, to) then
     return nil, depth
   elseif x and y then
     return of_fields(session, x, y, assign, mine), depth
@@ -622,7 +631,10 @@ function M.create(session, s)
   end
   distinct.writable(session, schema)
   local source_type = same(distinct.source_of(session, dom or other))
-  local is_own = not (dom and other) and source_type == (dom and from or to)
+  local ref = (dom or other).ref and (dom or other) -- (own: with REF USING only)
+  local is_own = not (dom and other)
+    and not (ref and not ref.rep.using)
+    and source_type == (dom and from or to)
   local old
   each(session, function(x)
     old = x.from == from and x.to == to and x.row or old
@@ -702,7 +714,7 @@ function M.drop(session, s, run)
       end
     end)
     local one = dom or other
-    if one and not (dom and other) then
+    if one and not (dom and other) and not (one.ref and not one.rep.using) then
       is_own = same(distinct.source_of(session, one)) == (dom and from or to)
     end
   end

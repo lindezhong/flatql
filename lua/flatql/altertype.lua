@@ -70,7 +70,7 @@ local function reaches(cat, schema, typename, set, wide, seen)
       end
     end
     return false
-  end)
+  end, true)
 end
 
 local function set_of(list)
@@ -173,7 +173,7 @@ end
 -- The type with other attributes: their defaults are values of their types, the function EQUALS of
 -- an ordering by STATE compares them all.
 local function put_attributes(session, x, list, keep_equals)
-  put(session, x, { [6] = structured.encoded(list) })
+  put(session, x, { [6] = structured.encoded(list), [13] = x.reference })
   local now = again(session, x)
   for _, r in ipairs(now.family) do
     structured.check_defaults(session, now.d.catalog:domain(r[1], r[2]), now.schema)
@@ -217,6 +217,22 @@ local function refuse_name(session, x, a)
   method.refuse_attribute(session, x.dom, a)
 end
 
+-- The attributes references to the type are made of (REF FROM): whether a is one of them; an error
+-- with verb.
+local function represents(x, name, verb)
+  local rep = require("flatql.reference").representation(x.row) or {}
+  for i, n in ipairs(rep.from or {}) do
+    if lower(n) == lower(name) then
+      if verb then
+        local text = "cannot %s attribute %s: references to type %s are made of it"
+        E.raise("ERROR", text, verb, n, x.dom.name)
+      end
+      return i, rep
+    end
+  end
+  return nil, rep
+end
+
 local ACTIONS = {}
 
 -- ADD ATTRIBUTE a type [DEFAULT x] [COLLATE c] (11.54).
@@ -257,6 +273,7 @@ function ACTIONS.drop_attribute(session, x, s)
   if x.dom.ty.n == 1 then
     E.raise("ERROR", "cannot drop attribute %s, the only one of type %s", s.name, x.dom.name)
   end
+  represents(x, s.name, "drop")
   unused(session, x)
   local follow = typed_tables(session, x, s)
   guarded(session, x, function()
@@ -276,6 +293,7 @@ function ACTIONS.alter_attribute(session, x, s)
     E.raise("ERROR", "type %s cannot be made an attribute of itself", x.dom.name)
   end
   method.refuse_attribute(session, x.dom, a)
+  represents(x, a.name, "alter")
   unused(session, x)
   local follow = typed_tables(session, x, s)
   guarded(session, x, function()
@@ -385,6 +403,11 @@ function ACTIONS.rename_attribute(session, x, s)
     return rows.place(ty, s.new) ~= nil and structured.under(ty, x.dom.key)
   end)
   local follow = typed_tables(session, x, s)
+  local k, rep = represents(x, s.name)
+  if k then
+    rep.from[k] = s.new
+    x.reference = require("flatql.reference").written({ reference = rep })
+  end
   guarded(session, x, function()
     list[i].name = s.new
     put_stores(put_attributes(session, x, list))

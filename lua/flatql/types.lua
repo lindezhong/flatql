@@ -1571,6 +1571,75 @@ local function field_name(s, i)
   end
 end
 
+local ref_types = {} -- by their names, false: a name of none
+
+---Whether a type name of a reference was met since the start.
+M.refs = false
+
+---REF(t) [SCOPE s] as a type is written: t and s's parts quoted where they need to be.
+---@param of string the type, as other declared types are
+---@param scope string[]? { schema or false, name }
+---@return string
+function M.make_ref_type(of, scope)
+  local catalog = require("flatql.catalog")
+  local at, name = catalog.type_parts(of)
+  local quote = catalog.quote_name
+  local text = "REF(" .. (at and quote(at) .. "." or "") .. quote(name or of) .. ")"
+  if scope then
+    text = text .. " SCOPE " .. (scope[1] and quote(scope[1]) .. "." or "") .. quote(scope[2])
+  end
+  M.refs = true
+  return text
+end
+
+---What the type REF(t) [SCOPE s] (the standard's S041; reference.lua) names: { of = t, scope? = {
+---schema or false, name } }; nil for another type.
+---@param name string?
+---@return table?
+function M.ref_type(name)
+  if not name then
+    return nil
+  end
+  local r = ref_types[name]
+  if r == nil then
+    r = false
+    local open = find(name, "^%s*[rR][eE][fF]%s*%(") and find(name, "(", 1, true)
+    if open then
+      -- a[.b] at i, each quoted or not, and where it ends
+      local function part(i)
+        if sub(name, i, i) == '"' then
+          return field_name(name, i)
+        end
+        local _, e, text = find(name, '^([^%s,()."]+)', i)
+        return text, e and e + 1
+      end
+      local function dotted(i)
+        local a, e = part(find(name, "%S", i) or #name + 1)
+        if a and e and sub(name, e, e) == "." then
+          local b, after = part(e + 1)
+          return b and { a, b }, after
+        end
+        return a and { false, a }, e
+      end
+      ---@type table?, integer?
+      local of, e = dotted(open + 1)
+      local close = of and find(name, "^%s*%)", e) and find(name, ")", e, true)
+      local rest = close and sub(name, close + 1)
+      local at = rest and rest:match("^%s*[sS][cC][oO][pP][eE]%s+()")
+      local scope, stop
+      if at then
+        scope, stop = dotted(close + at --[[@as integer]])
+      end
+      if of and rest and (scope and not find(name, "%S", stop) or not find(rest, "%S")) then
+        r = { of = (of[1] and of[1] .. "." or "") .. of[2], scope = scope or nil }
+        M.refs = true
+      end
+    end
+    ref_types[name] = r
+  end
+  return r or nil
+end
+
 ---The row type of these fields, known by its name from now on.
 ---@param names string[]
 ---@param types string[] the names of the fields' types, or their designators (overload.lua)
@@ -1660,8 +1729,9 @@ end
 ---@param col table { type, domain }
 ---@param what string
 function M.groupable(col, what)
-  if rows().orderings then
-    require("flatql.ordering").check(col.domain and col.domain.key or col.type, what, true)
+  local key = col.domain and col.domain.key or col.type
+  if rows().orderings and not (col.domain and col.domain.ref) then
+    require("flatql.ordering").check(key, what, true)
   end
   local name = M.multisets and (col.domain and col.domain.base or col.type) or nil ---@type string?
   while name do

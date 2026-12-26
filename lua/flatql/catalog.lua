@@ -220,8 +220,9 @@ M.SYSTEM = {
   -- not given: the type's own name, and its source type's (9075-2 9.9). A structured type
   -- (structured.lua) has no source but its attributes, a JSON array of { name, type, default?,
   -- collate? }, whether it is FINAL and INSTANTIABLE, and the type it is UNDER, whose attributes
-  -- come before its own; the methods specified, a JSON array (method.lua); and its ordering, with
-  -- the specific name of its function (ordering.lua).
+  -- come before its own; the methods specified, a JSON array (method.lua); its ordering, with
+  -- the specific name of its function (ordering.lua); and what references to it are made of when
+  -- the system does not generate them, USING type or FROM [attributes] (reference.lua).
   types = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
@@ -235,6 +236,7 @@ M.SYSTEM = {
     { "methods", "TEXT", omit = true },
     { "ordering", "TEXT", omit = true },
     { "ordering_routine", "TEXT", omit = true },
+    { "reference", "TEXT", omit = true },
   },
   -- User-defined casts (the standard's S211, CREATE CAST; usercast.lua): the two types as
   -- written, a distinct type by its name; the specific name of the function; whether it converts
@@ -580,6 +582,17 @@ end
 
 local serials = 0
 
+---The designator of a distinct or a structured type by its row: its alone, of every catalog's.
+---@param row table
+---@return string
+function Catalog:type_key(row)
+  if not self.serial then
+    serials = serials + 1
+    self.serial = serials
+  end
+  return ("=%d.%s"):format(self.serial, row[1] .. "\1" .. lower(tostring(row[2])))
+end
+
 -- Whether values made of a type are to be checked (domain.lua check).
 local function checked(dom)
   return dom.checked or dom.notnull or dom.checks[1] ~= nil
@@ -666,6 +679,13 @@ function Catalog:domain(schema, typename)
   local row, distinct = self:domain_row(schema, typename)
   if not row then
     local any = type(typename) == "string" and (self.rows.types[1] or self.rows.domains[1])
+    local ref = any and T.ref_type(typename)
+    if ref then
+      local at = schema .. "\2" .. typename
+      local dom = self.defs[at] or require("flatql.reference").describe(self, schema, ref)
+      self.defs[at] = dom
+      return dom
+    end
     local of = any and T.collection_type(typename)
     local dom = of and self:domain(schema, of)
     if any and not of and T.row_type(typename) then
@@ -681,10 +701,6 @@ function Catalog:domain(schema, typename)
     return info
   end
   if distinct then
-    if not self.serial then
-      serials = serials + 1
-      self.serial = serials
-    end
     info = {
       schema = row[1],
       name = row[2],
@@ -692,7 +708,7 @@ function Catalog:domain(schema, typename)
       notnull = false,
       checks = {},
       distinct = true,
-      key = ("=%d.%s"):format(self.serial, key),
+      key = self:type_key(row),
     }
     if type(row[6]) == "string" then
       require("flatql.structured").describe(self, row, info)
@@ -2116,6 +2132,9 @@ function Catalog:def(schema, name)
   if type(trow[12]) == "string" then -- a typed table (typedtable.lua)
     local dom = self:domain(schema, trow[12])
     d.of_type, d.of_attributes = trow[12], dom and dom.attributes or {}
+    if columns[1] and require("flatql.reference").self_column(d) then
+      columns[1].self_ref = true
+    end
   end
   if trow[3] == "matview" then
     -- A materialized view (matview.lua): a table its query fills.
@@ -2535,7 +2554,9 @@ function M.create_sql(def)
     -- (column_def); but AUTOINCREMENT is only a column's.
     local cname = ix.constraint and ("CONSTRAINT " .. quote_name(ix.constraint) .. " ") or ""
     local named = ix.constraint and not (c and ix.origin == "pk" and c.autoincrement)
-    if
+    if ix.origin ~= "c" and c and c.self_ref then
+      inline[ix.cols[1]] = false -- (REF IS says it)
+    elseif
       ix.origin ~= "c"
       and one
       and same_coll
@@ -2561,6 +2582,10 @@ function M.create_sql(def)
         .. onconf
     end
   end
+  local ref = def.of_type and require("flatql.reference").self_column(def)
+  if ref then
+    parts[1] = "REF IS " .. quote_name(ref.name) .. " " .. ref.generation
+  end
   for cid, c in columns_shown(def) do
     local t = { quote_name(c.name) }
     local of = def.of_type and { name = c.name } -- (its type's attribute: only what differs)
@@ -2569,6 +2594,13 @@ function M.create_sql(def)
     end
     if of then
       t[#t + 1] = "WITH OPTIONS"
+      local scope = c.type and c.type ~= of.type and T.ref_type(c.type)
+      scope = scope and scope.scope
+      if scope then
+        t[#t + 1] = "SCOPE "
+          .. (scope[1] and quote_name(scope[1]) .. "." or "")
+          .. quote_name(scope[2])
+      end
     elseif c.type then
       t[#t + 1] = c.type
     end
@@ -2628,7 +2660,7 @@ function M.create_sql(def)
           .. fkey_sql(fk)
       end
     end
-    if not of or #t > 2 then
+    if not c.self_ref and (not of or #t > 2) then
       parts[#parts + 1] = table.concat(t, " ")
     end
   end

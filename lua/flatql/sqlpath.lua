@@ -222,8 +222,14 @@ function M.bind(session, s)
           mine = domain.of_cast(session, name, own)
         end
         if not (mine and mine.key == dom.key) and own then
-          toks[#toks + 1] =
-            { node[at], require("flatql.catalog").quote_name(distinct.home(session, dom)) .. "." }
+          local db = require("flatql.catalog").quote_name(distinct.home(session, dom)) .. "."
+          local ref = require("flatql.types").ref_type(name)
+          if ref then -- (REF(t): the name in it)
+            local whole = require("flatql.types").make_ref_type(db .. ref.of, ref.scope)
+            toks[#toks + 1] = { node[at], whole, true }
+          else
+            toks[#toks + 1] = { node[at], db }
+          end
         end
       end
     end

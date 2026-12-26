@@ -576,6 +576,18 @@ end
 -- A distinct type's columns: prefix type_ of a ROUTINES row, whose udt_* are a method's.
 local function put_distinct(r, schema, dom, prefix)
   prefix = prefix or ""
+  if dom.ref then
+    r.data_type, r.declared_data_type = "REF", "REF"
+    r[prefix .. "udt_catalog"], r[prefix .. "udt_schema"] = OWNER, schema
+    r[prefix .. "udt_name"] = dom.of
+    if dom.scope then
+      r.scope_catalog, r.scope_schema, r.scope_name = OWNER, schema, dom.scope.name
+      if dom.scope.schema == "temp" then
+        r.scope_schema = "temp"
+      end
+    end
+    return
+  end
   r.data_type, r.declared_data_type = "USER-DEFINED", "USER-DEFINED"
   r[prefix .. "udt_catalog"] = OWNER
   r[prefix .. "udt_schema"] = schema
@@ -675,6 +687,7 @@ function ROWS.tables(cx, emit)
     elseif rel.def.sysperiod and rel.def.sysperiod.mark then
       kind = "SYSTEM VERSIONED"
     end
+    local ref = rel.def.of_type and require("flatql.reference").self_column(rel.def)
     local of = rel.def.of_type and rel.unit.catalog:domain(rel.inner, rel.def.of_type)
     emit({
       table_catalog = OWNER,
@@ -686,6 +699,8 @@ function ROWS.tables(cx, emit)
       user_defined_type_catalog = of and OWNER or nil,
       user_defined_type_schema = of and cx.dbs:name_of(rel.unit, of.schema) or nil,
       user_defined_type_name = of and of.name or nil,
+      self_referencing_column_name = ref and ref.name or nil,
+      reference_generation = ref and ref.generation or nil,
     })
   end
 end
@@ -720,7 +735,7 @@ function ROWS.columns(cx, emit)
         ordinal_position = place,
         column_default = c.default_sql,
         dtd_identifier = ("%d"):format(place),
-        is_self_referencing = "NO",
+        is_self_referencing = yes(c.self_ref),
         is_generated = c.generated and "ALWAYS" or "NEVER",
         generation_expression = c.generated and c.generated.sql,
         is_system_time_period_start = yes(c.system == "start"),
@@ -1338,7 +1353,11 @@ function ROWS.user_defined_types(cx, emit)
       source_dtd_identifier = "1",
     }
     if dom.structured then
-      r.user_defined_type_category, r.reference_type = "STRUCTURED", "SYSTEM GENERATED"
+      local rep = s.unit.catalog:domain(s.inner, T.make_ref_type(row[2])).rep
+      r.user_defined_type_category = "STRUCTURED"
+      r.reference_type = rep.using and "USER GENERATED"
+        or rep.from and "DERIVED"
+        or "SYSTEM GENERATED"
       r.is_instantiable, r.is_final = yes(dom.instantiable), yes(dom.final)
       r.ordering_form, r.ordering_category, r.source_dtd_identifier = "NONE", nil, nil
       r.ordering_routine_catalog, r.ordering_routine_schema = nil, nil

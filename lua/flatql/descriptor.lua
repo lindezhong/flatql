@@ -90,7 +90,7 @@ local CODE = {
   ["json"] = -1,
   ["decfloat"] = -2,
 }
-local ANY, EXTENSION, DISTINCT = -3, -4, 17
+local ANY, EXTENSION, DISTINCT, REFERENCE = -3, -4, 17, 20
 local DATETIME = {
   ["date"] = 1,
   ["time without time zone"] = 2,
@@ -273,7 +273,15 @@ local function add_type(session, items, x, nesting)
   local dom, declared = x.of.distinct, x.of.declared
   x.of = nil
   items[#items + 1] = x
-  if dom then
+  if dom and dom.ref then
+    x.TYPE, x.USER_DEFINED_TYPE_CATALOG = REFERENCE, OWNER
+    x.USER_DEFINED_TYPE_SCHEMA, x.USER_DEFINED_TYPE_NAME = home_of(session, dom), dom.of
+    if dom.scope then
+      x.SCOPE_CATALOG, x.SCOPE_SCHEMA = OWNER, x.USER_DEFINED_TYPE_SCHEMA
+      x.SCOPE_NAME = dom.scope.name
+    end
+    return
+  elseif dom then
     x.TYPE, x.USER_DEFINED_TYPE_CODE = DISTINCT, dom.structured and 2 or 1
     x.USER_DEFINED_TYPE_CATALOG, x.USER_DEFINED_TYPE_SCHEMA = OWNER, home_of(session, dom)
     x.USER_DEFINED_TYPE_NAME = dom.name

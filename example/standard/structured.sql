@@ -163,3 +163,25 @@ ALTER TYPE book ADD ATTRIBUTE isbn text CASCADE;
 SELECT title, isbn FROM ONLY (books);
 -- title | isbn
 -- Faust | NULL
+
+-- References: a column refers to a row of a typed table, and is followed by ->.
+CREATE TYPE human AS (name varchar(20), age integer) NOT FINAL;
+CREATE TABLE humans OF human (REF IS oid SYSTEM GENERATED);
+INSERT INTO humans (name, age) VALUES ('Ann', 30), ('Bob', 40);
+CREATE TABLE cats (cat text, owner REF(human) SCOPE humans);
+INSERT INTO cats SELECT 'Tom', oid FROM humans WHERE name = 'Ann';
+SELECT cat, owner->name, owner->age + 1 AS next FROM cats;
+-- cat | owner->name | next
+-- Tom | Ann         | 31
+SELECT DEREF(owner) AS owner FROM cats;
+-- owner
+-- {"name":"Ann","age":30}
+DROP TABLE humans;
+-- error: cannot drop table humans because other objects depend on it
+DELETE FROM humans WHERE name = 'Ann';
+SELECT owner IS NULL AS none, owner->name FROM cats;
+-- none | owner->name
+-- 0    | NULL
+ALTER TABLE cats ALTER COLUMN owner DROP SCOPE;
+SELECT owner->name FROM cats;
+-- error: a reference of type REF(human) has no scope

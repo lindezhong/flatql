@@ -287,7 +287,7 @@ onlyif flatql
 statement error
 CREATE TABLE tc_ref (a REF(t))
 ----
-the type REF is not supported
+type "t" does not exist
 
 # The standard's period definitions (T180, T181): not a column named period.
 onlyif flatql

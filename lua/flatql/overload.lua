@@ -108,6 +108,11 @@ end
 local function key_of(dom)
   if dom.structured then
     DISTINCT[dom.key] = dom
+  elseif dom.ref then
+    DISTINCT[dom.key] = dom
+    if dom.plain ~= dom then
+      key_of(dom.plain)
+    end
   elseif dom.fields then -- (a row type's: Catalog.row_of)
     for _, d in pairs(dom.fields) do
       if d.key then
@@ -448,7 +453,9 @@ end
 ---@return string?
 function M.supertype(a, b)
   local x, y = M.distinct(a), M.distinct(b)
-  if not (x and y and x.structured and y.structured) then
+  if x and y and x.ref and y.ref then
+    return a == b and a or require("flatql.reference").supertype(x, y)
+  elseif not (x and y and x.structured and y.structured) then
     return nil
   end
   local t
@@ -459,6 +466,19 @@ function M.supertype(a, b)
     t = p.key
   end
   return t
+end
+
+---Whether a value of a type is one of another as it is: a subtype's (9075-2 4.7.3.4), or a
+---reference to one's, whatever the scopes (4.9.1).
+---@param from string?
+---@param to string?
+---@return boolean
+function M.is_under(from, to)
+  local x, y = M.distinct(from), M.distinct(to)
+  if x and y and x.ref and y.ref then
+    return require("flatql.reference").above(x, y) ~= nil
+  end
+  return to ~= nil and M.supertype(from, to) == to
 end
 
 ---What Catalog:domain gives for a designator with a distinct type in it.
@@ -754,7 +774,7 @@ function type_of(e, cx)
       or BY_AFFINITY[x.aff]
       or x.gives
   elseif k == "binary" then
-    return of_binary(e, cx)
+    return e.deref and type_of(e.deref, cx) or of_binary(e, cx)
   elseif k == "unary" then
     return e.op:upper() == "NOT" and "BOOLEAN" or type_of(e.expr, cx)
   elseif TRUTH[k] then
@@ -957,7 +977,11 @@ function precedence(from, t)
     end
     return worst
   end
-  if t ~= from and M.supertype(from, t) == t then -- (SR 4: a supertype, the nearest first)
+  local x, y = M.distinct(from), M.distinct(t)
+  if x and y and x.ref and y.ref then -- (SR 17)
+    local n = require("flatql.reference").above(x, y)
+    return n and n + 1
+  elseif t ~= from and M.supertype(from, t) == t then -- (SR 4: a supertype, the nearest first)
     return #M.distinct(from).ty.path - #M.distinct(t).ty.path + 1
   end
   local ranks = RANK[from]

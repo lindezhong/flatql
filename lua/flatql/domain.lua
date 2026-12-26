@@ -102,38 +102,51 @@ local function near(sc, s)
   return s == sc or (sc == "main" and s == "temp")
 end
 
--- Whether is(t) holds for a type, or for one that its elements or its fields are of, at any depth.
-local function mentions(typename, is)
+-- Whether is(t) holds for a type, or for one that its elements or its fields are of, at any depth,
+-- or that they refer to, unless only values count (values).
+local function mentions(typename, is, values)
   while type(typename) == "string" and T.collection_type(typename) do
     typename = T.collection_type(typename)
   end
   local ty = type(typename) == "string" and T.row_type(typename)
   for _, t in ipairs(ty and ty.types or {}) do
-    if mentions(t, is) then
+    if mentions(t, is, values) then
       return true
     end
   end
-  return not ty and is(typename)
+  local ref = not ty and type(typename) == "string" and T.ref_type(typename)
+  return not ty and not (ref and values) and is(ref and ref.of or typename)
 end
 
 M.mentions = mentions
 
--- A type with those in it renamed by fn (nil: as it is).
-local function retyped(typename, fn)
+-- A type with those in it renamed by fn (nil: as it is), the scopes of references by scoped (false:
+-- none).
+local function retyped(typename, fn, scoped)
   local of, max, kind = T.collection_type(typename)
   if of then
-    return retyped(of, fn) .. " " .. kind .. (max and ("[%d]"):format(max) or "")
+    return retyped(of, fn, scoped) .. " " .. kind .. (max and ("[%d]"):format(max) or "")
   end
   local ty = T.row_type(typename)
   if ty then
     local types = {}
     for i, t in ipairs(ty.types) do
-      types[i] = retyped(t, fn)
+      types[i] = retyped(t, fn, scoped)
     end
     return T.make_row_type(ty.names, types).name
   end
+  local ref = T.ref_type(typename)
+  if ref then
+    local scope = ref.scope
+    if scope and scoped then
+      scope = scoped(scope) or nil
+    end
+    return T.make_ref_type(fn(ref.of) or ref.of, scope)
+  end
   return fn(typename) or typename
 end
+
+M.retyped = retyped
 
 -- Whether a type is the one of the domain's row or has it in it.
 local function made_of(cat, schema, typename, row)
@@ -166,7 +179,7 @@ local function column_users(d, row, deep)
         end
       end
       return false
-    end)
+    end, deep)
   end
   for _, c in ipairs(cat.rows.columns) do
     seen = {}
@@ -279,6 +292,8 @@ local function texts(d, sc)
   end
   return out
 end
+
+M.texts = texts
 
 -- What names a type in a parsed text, by where it does: a CAST, a routine's parameter or
 -- column, JSON_TABLE's column; JSON's RETURNING; a function's RETURNS.
@@ -618,6 +633,25 @@ function M.of_cast(session, typename, home)
     local dom = M.of_cast(session, element, home)
     return dom and catalog.collection_of(dom, typename) or nil
   end
+  local ref = T.ref_type(typename)
+  if ref then
+    -- Of the database its type is found in, a scope without another's name too.
+    local dom = M.of_cast(session, ref.of, home)
+    if not dom then
+      return nil
+    end
+    ---@cast dom table
+    for _, u in ipairs(require("flatql.distinct").units(session)) do
+      local found = u.catalog:domain(dom.schema, dom.name)
+      if found and found.key == dom.key then
+        local at = ref.scope and ref.scope[1]
+        local ok, d, sc = pcall(session.dbs.unit_of, session.dbs, at or dom.schema)
+        local scope = ref.scope and { at and ok and d == u and sc or at, ref.scope[2] }
+        return u.catalog:domain(dom.schema, T.make_ref_type(dom.name, scope))
+      end
+    end
+    return nil
+  end
   local u = session.default_unit
   if u and u.d.catalog then
     local dom = u.d.catalog:domain(u.sc, typename)
@@ -653,7 +687,9 @@ end
 ---@param typename string?
 ---@param schema string? the database of the column declared with it: only its unit's
 function M.known(session, typename, schema)
-  if type(typename) ~= "string" or T.row_type(typename) or not catalog.type_parts(typename) then
+  if type(typename) == "string" and T.ref_type(typename) then
+    return require("flatql.reference").check(session, typename, schema)
+  elseif type(typename) ~= "string" or T.row_type(typename) or not catalog.type_parts(typename) then
     return
   elseif not M.of_cast(session, typename) then
     E.raise("ERROR", 'type "%s" does not exist', typename)
@@ -682,7 +718,8 @@ end
 ---@param session table
 ---@param typename string?
 ---@param schema string? as known's
-function M.declared(session, typename, schema)
+---@param own string? the name of the table being made
+function M.declared(session, typename, schema, own)
   local of = typename
   while T.collection_type(of) do
     local inner, _, kind = T.collection_type(of)
@@ -695,9 +732,16 @@ function M.declared(session, typename, schema)
       inner = T.collection_type(inner)
     end
     refuse_extension(session, inner, "a row with a field of")
-    M.declared(session, t, schema)
+    M.declared(session, t, schema, own)
   end
-  M.known(session, typename, schema)
+  if not T.refs then
+    M.known(session, typename, schema)
+  else
+    require("flatql.reference").check(session, typename, schema, own)
+    if not T.ref_type(typename) then
+      M.known(session, typename, schema)
+    end
+  end
   if
     type(typename) == "string" and not require("flatql.xtype").resolve(session.realm, typename)
   then

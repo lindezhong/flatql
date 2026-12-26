@@ -136,6 +136,7 @@ time it appears, and keeps it.
 | [multiset](sql.md#multisets) | a table, as an array's | a table, in a `CAST` to a multiset type |
 | [row](sql.md#rows) | a table by field name, each as in this table, NULL as `flatql.NULL` | a table by field name, for a row column or in a `CAST` to a row type |
 | of a [structured type](sql.md#structured-types) | a table by attribute name, as a row's | a table by attribute name, for a column of the type, beside a value of it or in a `CAST` to it |
+| [reference](sql.md#references) | its integer or string | the same, as a parameter for a column of references or beside one |
 | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | its text, PostgreSQL's (`"2024-01-31 08:00:00+00"`) | its text, which the column or the comparison reads |
 
 A row's numbers do not say whether they were INTEGER or REAL:

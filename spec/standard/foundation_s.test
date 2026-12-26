@@ -521,11 +521,43 @@ create type h as (a integer) not instantiable final
 42P17
 
 feature S026
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type emp as (name varchar(10), boss ref (emp)) not final
+
+# by hand: a scope as a column option (11.3 SR 11 g iv)
+skipif postgresql
+statement ok
+create table staff of emp (ref is id system generated, boss with options scope staff)
+
+skipif postgresql
+statement ok
+insert into staff (name) values ('top')
+
+skipif postgresql
+statement ok
+insert into staff (name, boss) select 'mid', id from staff
+
+skipif postgresql
+statement ok
+insert into staff (name, boss) select 'low', id from staff where name = 'mid'
+
+# by hand
+skipif postgresql
+query rowsort
+select name, boss -> name, boss -> boss -> name from staff
+----
+'low','mid','top'
+'mid','top',NULL
+'top',NULL,NULL
+
+# by hand: a type has no attribute of itself but by a reference (11.51, 6.1 SR 40 b)
+skipif postgresql
+statement error
+create type part as (a integer, whole part) not final
+----
+42704
 
 feature S027
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -570,76 +602,221 @@ create type o3 as (a integer) not final instantiable final
 42601
 
 feature S041
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no reference types
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final ref is system generated
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
 create table people of person (ref is oid system generated)
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
 insert into people (name) values ('Ann')
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
 create table pets (owner ref (person) scope people)
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
 insert into pets select oid from people
 
-# no reference types
 skipif postgresql
-xfail flatql
 query
 select owner -> name from pets
 ----
 'Ann'
 
-feature S043
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no reference types
+# by hand: references are compared by = (8.2)
 skipif postgresql
-xfail flatql
-statement ok
-create type person as (name varchar(10)) not final ref is system generated
+query
+select count(*) from pets inner join people on owner = oid
+----
+1
 
-# no reference types
+# by hand: and not ordered (9.14 SR 3)
 skipif postgresql
-xfail flatql
+statement error
+select 1 from pets where owner < owner
+----
+42883
+
+# by hand: a self-referencing column cannot be updated (4.15.9)
+skipif postgresql
+statement error
+update people set oid = null
+----
+428C9
+
+# by hand: a value that is no reference is not assignable (9.2 SR 6)
+skipif postgresql
+statement error
+insert into pets values (1)
+----
+42804
+
+# by hand: a scope of a column (11.31 SR 8)
+skipif postgresql
+statement error
+drop table people restrict
+----
+2BP01
+
+# by hand: there is no such type (6.1 SR 40)
+skipif postgresql
+statement error
+create table bad (r ref (nope))
+----
+42704
+
+# by hand: a scope is a typed table of the type (6.1 SR 41)
+skipif postgresql
+statement error
+create table bad (r ref (person) scope pets)
+----
+42809
+
+skipif postgresql
+statement ok
+delete from people
+
+# by hand: what a reference referred to is gone (4.9.2)
+skipif postgresql
+query
+select owner is null, owner -> name from pets
+----
+FALSE,NULL
+
+feature S043
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
+skipif postgresql
+statement ok
+create type person as (name varchar(10), age integer) not final ref is system generated method older (n integer) returns integer
+
+skipif postgresql
+statement ok
+create method older (n integer) for person return self.age + n
+
+skipif postgresql
 statement ok
 create table people of person (ref is oid system generated)
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
-insert into people (name) values ('Ann')
+insert into people (name, age) values ('Ann', 30)
 
-# no reference types
+# by hand: 6.22, 6.23
 skipif postgresql
-xfail flatql
 query
-select deref(oid).name() from people
+select deref(oid).name(), oid -> older(5) from people
+----
+'Ann',35
+
+# by hand: REF USING (11.51)
+skipif postgresql
+statement ok
+create type k as (a integer) not final ref using integer
+
+skipif postgresql
+statement ok
+create table ks of k (ref is id user generated)
+
+# by hand: 6.13
+skipif postgresql
+statement ok
+insert into ks (id, a) values (cast(7 as ref (k)), 1)
+
+skipif postgresql
+query
+select cast(id as integer), a from ks
+----
+7,1
+
+# by hand: the self-referencing column is unique (11.3 SR 11 c vii)
+skipif postgresql
+statement error
+insert into ks (id, a) values (cast(7 as ref (k)), 2)
+----
+23505
+
+# by hand: REF FROM
+skipif postgresql
+statement ok
+create type d as (a integer, b varchar(5)) not final ref from (a)
+
+skipif postgresql
+statement ok
+create table ds of d (ref is id derived, primary key (a))
+
+skipif postgresql
+statement ok
+insert into ds (a, b) values (1, 'x')
+
+skipif postgresql
+query
+select id -> b from ds
+----
+'x'
+
+# by hand: the attributes are a key (11.3 SR 11 c vi)
+skipif postgresql
+statement error
+create table bad of d (ref is id derived)
+----
+42P16
+
+# by hand: the representation is the type's (11.3 SR 11 c)
+skipif postgresql
+statement error
+create table bad of d (ref is id system generated, primary key (a))
+----
+42P16
+
+skipif postgresql
+statement ok
+create table pets (owner ref (person) scope people)
+
+skipif postgresql
+statement ok
+insert into pets select oid from people
+
+# by hand: it has one (11.17 SR 3)
+skipif postgresql
+statement error
+alter table pets alter column owner add scope people
+----
+42710
+
+# by hand: 11.18
+skipif postgresql
+statement ok
+alter table pets alter column owner drop scope restrict
+
+# by hand: without a scope (6.21 SR 1)
+skipif postgresql
+statement error
+select owner -> name from pets
+----
+42809
+
+# by hand: 11.17
+skipif postgresql
+statement ok
+alter table pets alter column owner add scope people
+
+skipif postgresql
+query
+select owner -> name from pets
 ----
 'Ann'
 
-# no reference types
+# by hand: a referenceable view (11.32); flatql: none
 skipif postgresql
 xfail flatql
 statement ok
-create type k as (a integer) not final ref using integer
+create view old of person (ref is oid user generated) as select oid, name, age from people
 
 feature S051
 statement ok
@@ -719,11 +896,35 @@ skipif postgresql
 statement ok
 create type node as (n integer) not final
 
-# by hand: a self-referencing column (11.3 SR 11 b); flatql: no references
+# by hand: a self-referencing column (11.3 SR 11 c)
 skipif postgresql
-xfail flatql
 statement ok
 create table nodes of node (ref is oid system generated)
+
+skipif postgresql
+statement ok
+insert into nodes (n) values (5), (6)
+
+# by hand: each row has another (4.15.9)
+skipif postgresql
+query
+select count(distinct oid) from nodes
+----
+2
+
+# by hand: 9075-11, TABLES
+skipif postgresql
+query
+select self_referencing_column_name, reference_generation from information_schema.tables where table_name = 'nodes'
+----
+'oid','SYSTEM GENERATED'
+
+# by hand: it keeps what it is (11.12 SR 5)
+skipif postgresql
+statement error
+alter table nodes alter column oid drop scope
+----
+42809
 
 feature S071
 # PostgreSQL has search_path, not SET PATH or CURRENT_PATH: by hand
@@ -804,9 +1005,8 @@ skipif postgresql
 statement ok
 create type student under person as (school varchar(10)) not final
 
-# no subtables
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create table people of person (ref is oid system generated)
 
@@ -919,16 +1119,46 @@ select cast(x[1] as integer) from t
 5
 
 feature S094
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; 
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
 statement ok
-create type person as (name varchar(10)) not final
+create type person as (name varchar(10)) not final ref is system generated
 
-# no arrays
 skipif postgresql
-xfail flatql
 statement ok
-create table t (x ref (person) array[2])
+create table people of person (ref is oid system generated)
+
+skipif postgresql
+statement ok
+insert into people (name) values ('Ann')
+
+skipif postgresql
+statement ok
+create table pets (owner ref (person) scope people)
+
+skipif postgresql
+statement ok
+insert into pets select oid from people
+
+skipif postgresql
+statement ok
+create table t (x ref (person) scope people array[2])
+
+skipif postgresql
+statement ok
+insert into t select array[oid] from people
+
+skipif postgresql
+query
+select cardinality(x), x[1] -> name from t
+----
+1,'Ann'
+
+skipif postgresql
+query
+select u.r -> name from t, unnest(x) as u (r)
+----
+'Ann'
 
 feature S095
 query
@@ -1204,23 +1434,46 @@ skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 
-# by hand
 skipif postgresql
 statement ok
 create type student under person as (school varchar(10)) not final
 
-# no reference types
 skipif postgresql
-xfail flatql
 statement ok
-create table t (r ref (person))
+create table people of person (ref is oid system generated)
 
-# no reference types
 skipif postgresql
-xfail flatql
+statement ok
+create table t (r ref (person) scope people)
+
+skipif postgresql
+statement ok
+insert into people (name) values ('Ann')
+
+skipif postgresql
+statement ok
+insert into t select oid from people
+
+# by hand: 6.16
+skipif postgresql
 query
+select treat(r as ref (person)) = r, treat(cast(null as ref (person) scope people) as ref (student)) is null from t
+----
+TRUE,TRUE
+
+# by hand: what it refers to is no student (6.16)
+skipif postgresql
+statement error
 select treat(r as ref (student)) from t
 ----
+0D000
+
+# by hand: the type is a subtype (6.16)
+skipif postgresql
+statement error
+select treat(cast(null as ref (student)) as ref (person)) from t
+----
+42809
 
 feature S201
 statement ok
@@ -1832,13 +2085,44 @@ feature S274
 # PostgreSQL has no multisets: by hand
 skipif postgresql
 statement ok
-create type person as (name varchar(10)) not final
+create type person as (name varchar(10)) not final ref is system generated
 
-# no multisets
 skipif postgresql
-xfail flatql
 statement ok
-create table t (m ref (person) multiset)
+create table people of person (ref is oid system generated)
+
+skipif postgresql
+statement ok
+insert into people (name) values ('Ann')
+
+skipif postgresql
+statement ok
+create table pets (owner ref (person) scope people)
+
+skipif postgresql
+statement ok
+insert into pets select oid from people
+
+skipif postgresql
+statement ok
+create table t (m ref (person) scope people multiset)
+
+skipif postgresql
+statement ok
+insert into t select multiset[oid, oid] from people
+
+skipif postgresql
+query
+select cardinality(m), cardinality(set(m)), element(set(m)) -> name from t
+----
+2,1,'Ann'
+
+# by hand
+skipif postgresql
+query
+select oid member of m from people, t
+----
+TRUE
 
 feature S275
 # by hand: 9075-2, 8.2 GR 1: the order does not count; unknown with a NULL that could be the partner

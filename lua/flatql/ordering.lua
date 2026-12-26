@@ -232,7 +232,7 @@ end
 
 -- The first type in a type (its designator) whose ordering test(o) holds for: its name.
 local function find(t, test)
-  if not rows.orderings or not t then
+  if not (rows.orderings or T.refs) or not t then
     return nil
   end
   local of_elements = overload.element_type(t)
@@ -240,7 +240,10 @@ local function find(t, test)
     return find(of_elements, test)
   end
   local ty, dom = T.row_type(t), overload.distinct(t)
-  if dom and dom.structured then
+  if dom and dom.ref then
+    -- (9.14 SR 3: references have no order)
+    return test({ equals = true, ref = true }) and dom.name or nil
+  elseif dom and dom.structured then
     ty = dom.ty
     local o = of(ty)
     if o then
@@ -261,6 +264,10 @@ local function equals_only(o)
   return o.equals
 end
 
+local function ungrouped(o)
+  return o.equals and not o.ref
+end
+
 local function reading(o)
   return o.reads
 end
@@ -279,7 +286,9 @@ end
 ---@param index boolean?
 function M.check(t, what, index)
   local name = M.unordered(t)
-  if name then
+  if name and not find(t, ungrouped) then
+    E.raise("ERROR", "%s cannot be used with type %s: references have no order", what, name)
+  elseif name then
     E.raise("ERROR", "%s cannot be used with type %s: its ordering is EQUALS ONLY", what, name)
   end
   local reads = index and find(t, reading)
@@ -292,7 +301,9 @@ end
 ---@param t string?
 ---@param what string
 function M.group(t, what)
-  M.check(t, what, what == "an index")
+  if what == "ORDER BY" or find(t, ungrouped) or not M.unordered(t) then
+    M.check(t, what, what == "an index")
+  end
   M.note(t)
 end
 

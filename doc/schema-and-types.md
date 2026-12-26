@@ -58,6 +58,7 @@ An inferred type widens on a write instead of refusing it: INTEGER to REAL, else
 | BLOB | base64 text | base64 text | base64 text |
 | an [array](sql.md#arrays) | an array of its elements, each as in this table | a nested block or flow collection | the JSON array's text |
 | a [row](sql.md#rows), a value of a [structured type](sql.md#structured-types) | an object of its fields or attributes, each as in this table | a nested block or flow collection | the JSON object's text |
+| a [reference](sql.md#references) | the integer or the string it is | the same | the same |
 | DATE, TIME, TIMETZ, TIMESTAMP, TIMESTAMPTZ, INTERVAL | a string: its text | a string, quoted when needed | its text |
 
 Integers in a file must be within ±(2⁵³−1): a larger one is an error, but in a `DECIMAL`

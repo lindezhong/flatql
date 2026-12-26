@@ -8,6 +8,7 @@
 -- t(...) is one named ".new", type the type's name, tytok where it is; t::m(...) one named "::m",
 -- with static, m; TREAT and IS OF are calls with subtype, the function of structured.lua that
 -- compiles them. (x AS t).m(...) and f(x AS t) have a CAST node with general for x.
+local T = require("flatql.types")
 local M = {}
 
 function M.new(p)
@@ -17,6 +18,27 @@ function M.new(p)
   local peek, advance, name, syntax, fail_at = p.peek, p.advance, p.name, p.syntax, p.fail_at
 
   local P = {}
+
+  ---SCOPE [db.]t (6.1 <scope clause>), if it is next: { schema or false, name }.
+  ---@return string[]?
+  function P.scope()
+    if not (is_word("SCOPE") and p.is_name(1)) then
+      return nil
+    end
+    advance(1)
+    local schema, n = p.qualified()
+    return { schema or false, n }
+  end
+
+  ---REF ([db.]t) [SCOPE [db.]s] (6.1 <reference type>), at the word REF: its name.
+  ---@return string
+  function P.ref_type()
+    advance(1)
+    expect_op("(")
+    local schema, n = p.qualified()
+    expect_op(")")
+    return T.make_ref_type((schema and schema .. "." or "") .. n, P.scope())
+  end
 
   -- What comes after an attribute's name (11.52), into a: type [DEFAULT x] [COLLATE c].
   local function attribute(a, stop)
@@ -89,6 +111,35 @@ function M.new(p)
       or is_kw("NOT")
   end
 
+  -- REF USING type | REF FROM (a, ...) | REF IS SYSTEM GENERATED (11.51 <reference type
+  -- specification>), at the word REF: { using? , from? }.
+  local function representation(s, t)
+    advance(1)
+    if s.type or s.under then
+      local what = s.type and "a distinct type has no references"
+        or "the references to a subtype are its supertype's"
+      fail_at(t, "SYNTAX", what)
+    elseif accept_kw("USING") then
+      return { using = p.type_name(type_ends) or syntax() }
+    elseif accept_kw("FROM") then
+      local from, seen = {}, {}
+      expect_op("(")
+      repeat
+        local n, _, at = name(true)
+        if seen[n:lower()] then
+          fail_at(at, "ERROR", 'attribute "%s" specified more than once', n)
+        end
+        seen[n:lower()], from[#from + 1] = true, n
+      until not accept_op(",")
+      expect_op(")")
+      return { from = from }
+    end
+    expect_kw("IS")
+    expect_word("SYSTEM")
+    expect_kw("GENERATED")
+    return {}
+  end
+
   ---[db.]t [UNDER s] [AS type | (attributes)] options, after CREATE TYPE. The options come in any
   ---order, each once (S028).
   ---@return table s
@@ -141,7 +192,8 @@ function M.new(p)
         s.instantiable = no == 0
         advance(no + 1)
       elseif is_word("REF") then
-        p.unsupported(t, "the representation of references")
+        once("reference", t)
+        s.reference = representation(s, t)
       elseif is_kw("CAST") and is_op("(", 1) then
         local way, n = cast_option()
         once(way, t)
@@ -152,13 +204,14 @@ function M.new(p)
             "this CAST is not one of a %s type",
             s.type and "distinct" or "structured"
           )
-        elseif not s.type then
-          p.unsupported(t, "the representation of references")
         end
         s[way] = n
       else
         break
       end
+    end
+    if (s.to_ref or s.to_type) and not s.under and not (s.reference and s.reference.using) then
+      fail_at(peek(-1), "SYNTAX", "this CAST is one of a type with REF USING")
     end
     if s.final and s.instantiable == false then
       fail_at(peek(-1), "ERROR", "a FINAL type cannot be NOT INSTANTIABLE")
@@ -343,9 +396,14 @@ function M.new(p)
     return s
   end
 
-  -- [db.]t, a user-defined type's name, into node as a CAST's.
-  local function type_into(node)
+  -- [db.]t, a user-defined type's name, into node as a CAST's; with ref also REF(t).
+  local function type_into(node, ref)
     local t = peek()
+    if ref and is_word("REF") and is_op("(", 1) then
+      node.type = P.ref_type()
+      node.tytok = { pos = t.pos, stop = peek(-1).stop }
+      return node
+    end
     local schema, n = p.qualified()
     node.type = (schema and schema .. "." or "") .. n
     node.tytok = { pos = t.pos, stop = peek(-1).stop, quoted = t.quoted }
@@ -391,11 +449,28 @@ function M.new(p)
     return of
   end
 
-  ---Whether REF IS, the self-referencing column's, is next.
-  function P.ref_is()
-    if is_word("REF") and is_kw("IS", 1) then
-      p.unsupported(peek(), "a self-referencing column")
+  ---REF IS name [SYSTEM GENERATED | USER GENERATED | DERIVED] (11.3 <self-referencing column
+  ---specification>), if it is next, into s.ref.
+  ---@param s table
+  ---@return boolean
+  function P.ref_is(s)
+    if not (is_word("REF") and is_kw("IS", 1)) then
+      return false
     end
+    local t = peek()
+    advance(2)
+    if s.ref then
+      fail_at(t, "SYNTAX", 'table "%s" has two self-referencing columns', s.name)
+    end
+    s.ref = { name = (name(true)) }
+    if accept_word("DERIVED") then
+      s.ref.generation = "DERIVED"
+    elseif is_word("SYSTEM") or is_word("USER") then
+      s.ref.generation = accept_word("SYSTEM") and "SYSTEM GENERATED"
+        or accept_word("USER") and "USER GENERATED"
+      expect_kw("GENERATED")
+    end
+    return true
   end
 
   ---FOR [db.]t.
@@ -544,7 +619,7 @@ function M.new(p)
     local node = { kind = "call", name = ".treat", subtype = "treat", args = { p.parse_expr(0) } }
     node.distinct, node.star, node.line, node.col = false, false, t.line, t.col
     expect_kw("AS")
-    type_into(node)
+    type_into(node, true)
     expect_op(")")
     return node
   end

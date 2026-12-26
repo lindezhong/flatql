@@ -313,6 +313,7 @@ build = {
     ["flatql.realm"] = "lua/flatql/realm.lua",
     ["flatql.regex"] = "lua/flatql/regex.lua",
     ["flatql.routine"] = "lua/flatql/routine.lua",
+    ["flatql.reference"] = "lua/flatql/reference.lua",
     ["flatql.rowpattern"] = "lua/flatql/rowpattern.lua",
     ["flatql.rowvalue"] = "lua/flatql/rowvalue.lua",
     ["flatql.sequence"] = "lua/flatql/sequence.lua",

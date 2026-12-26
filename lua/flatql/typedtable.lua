@@ -15,6 +15,79 @@ local M = {}
 
 local OF_TYPE = 12 -- the place in a row of flatql.tables
 
+-- What REF IS oid says of the type's references (11.3 SR 11 c iii to v), whose way is implicit
+-- without it.
+local function generation(dom)
+  local ref = dom.cat:domain(dom.schema, T.make_ref_type(dom.name))
+  return ref.rep.using and "USER GENERATED" or ref.rep.from and "DERIVED" or "SYSTEM GENERATED", ref
+end
+
+-- The self-referencing column (11.3 SR 11 c vii): UNIQUE NOT NULL, its scope the table.
+local function self_column(s, dom)
+  local way, ref = generation(dom)
+  if s.ref.generation and s.ref.generation ~= way then
+    local what = "the references to type %s are %s, not %s"
+    E.raise("ERROR", what, dom.name, way, s.ref.generation)
+  end
+  for _, a in ipairs(dom.attributes) do
+    if lower(a.name) == lower(s.ref.name) then
+      E.raise("ERROR", 'column "%s" specified more than once', a.name)
+    end
+  end
+  ---@type table
+  local c = { name = s.ref.name, notnull = true, unique = true, autoincrement = false }
+  c.self_ref = true
+  local scope = { false, s.name } ---@type table
+  c.type = T.make_ref_type(s.of.type, scope)
+  if way == "SYSTEM GENERATED" then
+    c.identity = { when = "always", options = { as = "integer" } }
+  elseif way == "DERIVED" then
+    local names = {}
+    for i, n in ipairs(ref.rep.from) do
+      names[i] = catalog.quote_name(n)
+    end
+    local sql = names[2] and "json_array(" .. table.concat(names, ", ") .. ")" or names[1]
+    local expr = require("flatql.parser").parse("SELECT " .. sql)[1].columns[1].expr
+    c.generated = { expr = expr, sql = sql, stored = true }
+  end
+  return c
+end
+
+-- A derived representation's attributes are a key of the table, in their order, NOT NULL (11.3 SR
+-- 11 c vi).
+local function key_of_attributes(s, dom, columns)
+  local _, ref = generation(dom)
+  local from = ref.rep.from
+  if not from then
+    return
+  end
+  local function same(key)
+    local ok = key ~= nil and #key.columns == #from
+    for i, n in ipairs(from) do
+      ok = ok and lower(key.columns[i].name) == lower(n)
+    end
+    return ok
+  end
+  local found = same(s.primary_key)
+  local nullable
+  for _, u in ipairs(not found and s.unique or {}) do
+    found = found or same(u)
+  end
+  for _, c in ipairs(columns) do
+    for _, n in ipairs(from) do
+      if lower(c.name) == lower(n) and not c.notnull and not same(s.primary_key) then
+        nullable = nullable or c.name
+      end
+    end
+  end
+  local list = table.concat(from, ", ")
+  if not found then
+    E.raise("ERROR", "table %s needs a key of the columns its references are: %s", s.name, list)
+  elseif nullable then
+    E.raise("ERROR", 'column "%s" must be NOT NULL: references are made of it', nullable)
+  end
+end
+
 ---CREATE TABLE ... OF, its columns made: the type's attributes with their options.
 ---@param session table
 ---@param s table the parser's: of, columns (the options, without a type), checks
@@ -22,7 +95,6 @@ local OF_TYPE = 12 -- the place in a row of flatql.tables
 ---@param sc string
 ---@return table s
 function M.columns(session, s, d, sc)
-  local structured = require("flatql.structured")
   local dom = d.catalog:domain(sc, s.of.type)
   if not dom then
     if require("flatql.domain").of_cast(session, s.of.type) then
@@ -44,6 +116,10 @@ function M.columns(session, s, d, sc)
     given[lower(c.name)] = c
   end
   local columns = {}
+  if s.ref then
+    columns[1] = self_column(s, dom)
+  end
+  local first = #columns
   for i, a in ipairs(dom.attributes) do
     local o = given[lower(a.name)]
     local c = { notnull = false, unique = false, autoincrement = false }
@@ -51,12 +127,20 @@ function M.columns(session, s, d, sc)
       c[k] = v
     end
     c.name, c.type = a.name, a.type
+    if c.scope then
+      local ref = T.ref_type(a.type)
+      if not ref then
+        E.raise("ERROR", 'column "%s" of type %s has no scope', a.name, a.type)
+      end
+      ---@cast ref table
+      c.type = T.make_ref_type(ref.of, c.scope)
+    end
     c.collate = c.collate or a.collate
     if a.default and not c.default then
       c.default_sql = a.default
       c.default = require("flatql.parser").parse("SELECT " .. a.default)[1].columns[1].expr
     end
-    columns[i], given[lower(a.name)] = c, nil
+    columns[first + i], given[lower(a.name)] = c, nil
     if o then
       copies[o] = c
     end
@@ -70,11 +154,23 @@ function M.columns(session, s, d, sc)
   for i, k in ipairs(s.checks) do
     checks[i] = setmetatable({ column = copies[k.column] }, { __index = k })
   end
-  if structured.of(dom.key) == nil then
-    error("a structured type without its designator")
+  local unique = s.unique
+  if s.ref then
+    key_of_attributes(s, dom, columns)
+    unique = { { columns = { { name = s.ref.name } } } }
+    for _, u in ipairs(s.unique) do
+      unique[#unique + 1] = u
+    end
   end
-  return setmetatable({ columns = columns, checks = checks }, { __index = s })
+  local out = {}
+  for k, v in pairs(s) do
+    out[k] = v
+  end
+  out.columns, out.checks, out.unique = columns, checks, unique
+  return out
 end
+
+local represents -- below
 
 local REFUSED = {
   add_column = "cannot add column to typed table",
@@ -84,10 +180,53 @@ local REFUSED = {
   set_type = "cannot alter column type of typed table",
 }
 
+-- The columns a derived self-referencing column is made of, by their numbers; nil without one.
+local function made_of(def)
+  local ref = def.columns[1] and def.columns[1].self_ref and def.columns[1].domain
+  local out = ref and ref.rep.from and {} or nil
+  for i, n in ipairs(out and ref.rep.from or {}) do
+    out[i] = def.by_name[lower(n)]
+  end
+  return out
+end
+
+function represents(def, cid)
+  for _, n in ipairs(made_of(def) or {}) do
+    if n == cid then
+      return true
+    end
+  end
+  return false
+end
+
+---A key that stays with a self-referencing column (11.26 SR 9, 11): its own, and that of the
+---columns it is made of.
+---@param def table
+---@param ix table
+function M.refuse_key(def, ix)
+  local cols = def.columns[1] and def.columns[1].self_ref and made_of(def)
+  local own = #ix.cols == 1 and def.columns[ix.cols[1]] and def.columns[ix.cols[1]].self_ref
+  local same = cols and #cols == #ix.cols
+  for i, cid in ipairs(cols or {}) do
+    same = same and ix.cols[i] == cid
+  end
+  if own or same then
+    local text = 'cannot drop constraint %s: self-referencing column "%s" needs it'
+    E.raise("ERROR", text, ix.constraint or ix.name, def.columns[1].name)
+  end
+end
+
 ---What ALTER TABLE does not do to a typed table (11.11 SR 3, 11.18 SR 2; tablecmds.c).
 ---@param def table
 ---@param s table
 function M.refuse(def, s)
+  local column = s.column and def.by_name[lower(s.column)]
+  if column and def.columns[column].self_ref and not REFUSED[s.action] then
+    -- (11.12 SR 5, 11.20 SR 3, 4.15.9)
+    E.raise("ERROR", 'cannot alter self-referencing column "%s"', def.columns[column].name)
+  elseif s.action == "drop_not_null" and column and represents(def, column) then
+    E.raise("ERROR", 'column "%s" must be NOT NULL: references are made of it', s.column)
+  end
   if def.of_type and REFUSED[s.action] and not s.by_type then
     E.raise("ERROR", "%s", REFUSED[s.action])
   elseif def.of_type and s.action == "add_identity" then

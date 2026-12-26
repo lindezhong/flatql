@@ -96,6 +96,7 @@ local known = {} -- the types' ty by their designators and definitions, the same
 function M.describe(cat, row, info)
   local attributes = M.attributes(row) or {}
   local path = {}
+  info.cat = cat
   local names, types, own, pad, colls, same = {}, {}, {}, {}, {}, { info.key }
   info.fields = {}
   if describing[info.key] then -- (written so by hand)
@@ -502,6 +503,9 @@ end
 ---@param compile function
 ---@return table
 function M.treat(e, cx, compile)
+  if T.ref_type(e.type) then
+    return require("flatql.reference").treat(e, cx, compile)
+  end
   local x = compile(e.args[1], cx)
   local dom, f = subtype(e, e.type, e.args[1], cx), x.f
   overload.note_cast(e, dom.key)
@@ -613,6 +617,7 @@ function M.check_attribute(session, a, d, sc, schema)
     E.raise("UNSUPPORTED", "an attribute of the type %s is not supported", a.type)
   end
   T.check_parameters(dom and dom.base or a.type)
+  require("flatql.reference").check(session, a.type, schema)
   if a.collate then
     if T.affinity(dom and dom.base or a.type) ~= "TEXT" then
       E.raise("ERROR", "collations are not supported by type %s", a.type)
@@ -664,15 +669,38 @@ function M.create(session, s, schema, d, sc)
       end
     end
   end
+  -- An attribute that is a reference to the type itself (S026) is checked when it is there.
+  local later = {}
   for _, a in ipairs(s.attributes) do
-    M.check_attribute(session, a, d, sc, schema)
+    local own = T.refs
+      and domain.mentions(a.type, function(t)
+        local at, name = require("flatql.catalog").type_parts(t)
+        return (name or t):lower() == s.name:lower() and (not at or at:lower() == schema:lower())
+      end)
+    if
+      own
+      and not T.ref_type(a.type)
+      and not T.collection_type(a.type)
+      and not T.row_type(a.type)
+    then
+      own = false
+    end
+    if own then
+      later[#later + 1] = a
+    else
+      M.check_attribute(session, a, d, sc, schema)
+    end
   end
   local row = { sc, s.name, NULL, NULL, NULL, encoded(s.attributes) }
   row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
   row[10] = require("flatql.method").specified(s, d, sc, schema, session)
-  row[11], row[12] = NULL, NULL
+  row[11], row[12], row[13] = NULL, NULL, require("flatql.reference").written(s)
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
+  for _, a in ipairs(later) do
+    M.check_attribute(session, a, d, sc, schema)
+  end
+  require("flatql.reference").check_made(session, s, dom)
   M.check_defaults(session, dom, schema)
   require("flatql.method").check(session, dom)
 end

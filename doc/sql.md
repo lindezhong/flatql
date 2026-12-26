@@ -69,6 +69,7 @@ ALTER TABLE [db.]table ALTER [COLUMN] column SET DEFAULT expr | DROP DEFAULT
 ALTER TABLE [db.]table ALTER [COLUMN] column [SET DATA] TYPE type [COLLATE c] [USING expr]
 ALTER TABLE [db.]table ALTER [COLUMN] column ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY
   [(sequence options)]
+ALTER TABLE [db.]table ALTER [COLUMN] column ADD SCOPE table | DROP SCOPE [RESTRICT | CASCADE]
 ALTER TABLE [db.]table ALTER [COLUMN] column SET GENERATED ALWAYS | BY DEFAULT
   | SET sequence option | RESTART [[WITH] n] ...
 ALTER TABLE [db.]table ALTER [COLUMN] column DROP IDENTITY [IF EXISTS]
@@ -1837,10 +1838,10 @@ A [data type from an extension](extensions.md#data-types) also orders and groups
 values (as a collation does) and makes constants compared with them its values; a name
 it does not provide is an ordinary type name.
 
-A type's name is free, as in SQLite, but for the standard's constructors flatql has not:
-a name with the word `REF`, `ROW` or `DATALINK` is `UNSUPPORTED`, where SQLite makes it an
-ordinary type name. `ARRAY` and brackets (`INT[3]`) make an [array type](#arrays), `MULTISET` a
-[multiset type](#multisets).
+A type's name is free, as in SQLite, but for the standard's constructors flatql has not: a name
+with the word `REF`, `ROW` or `DATALINK` is `UNSUPPORTED`, where SQLite makes it an ordinary type
+name, but for [`REF(t)`](#references) and [`ROW(...)`](#rows). `ARRAY` and brackets (`INT[3]`) make
+an [array type](#arrays), `MULTISET` a [multiset type](#multisets).
 
 `NULL` goes in any column without `NOT NULL`; `PRIMARY KEY` columns are `NOT NULL`. An
 `INTEGER PRIMARY KEY` given `NULL` takes the largest value plus one (with
@@ -3115,7 +3116,7 @@ other type.
   `DROP TYPE [CASCADE]` are as of distinct types; an attribute of a type keeps that, too, and a
   domain.
 - A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
-- Not there: references (`0A000`).
+- An attribute may refer to a row of a table, `REF(t)`: [references](#references).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 
@@ -3319,12 +3320,62 @@ structured type, inherited ones first: its type, `DEFAULT` and collation.
   TYPE ... CASCADE` does. Constraints and defaults are the table's own.
 - `DROP TYPE` is refused while the type has a table (`2BP01`); `CASCADE` drops it.
 - `INFORMATION_SCHEMA.TABLES` has `is_typed` and the type's name, `flatql.tables` the `of_type`.
-- Not there: a self-referencing column (`REF IS`), which the standard asks for, and subtables
-  (`UNDER`; `0A000`).
+- `REF IS c` makes a column of [references](#references) to its rows; the standard asks for one,
+  PostgreSQL has none.
+- Not there: subtables (`UNDER`; `0A000`).
 
 `ONLY (t)` (S111) in `FROM`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` is the table without the
 rows of its subtables: every row as yet. `ONLY t` is PostgreSQL's. A table may still be named
 `only`, but `FROM only x` is the table `x`, not `only` with an alias.
+
+#### References
+
+```sql
+CREATE TYPE human AS (name varchar(20), age integer) NOT FINAL;
+CREATE TABLE humans OF human (REF IS oid SYSTEM GENERATED);
+INSERT INTO humans (name, age) VALUES ('Ann', 30), ('Bob', 40);
+CREATE TABLE cats (cat text, owner REF(human) SCOPE humans);
+INSERT INTO cats SELECT 'Tom', oid FROM humans WHERE name = 'Ann';
+SELECT cat, owner->name, owner->age + 1 FROM cats;                                 -- Tom | Ann | 31
+SELECT DEREF(owner) FROM cats;                                          -- {"name":"Ann","age":30}
+DELETE FROM humans WHERE name = 'Ann';
+SELECT owner IS NULL, owner->name FROM cats;                                       -- 0 | NULL
+```
+
+The standard's S026, S041, S094, S162 and S274, and S043 in part: a value of the type `REF(t)`
+refers to a row of a table of the structured type `t`. PostgreSQL and SQLite have none.
+
+- **`REF IS c`** among the elements of a [typed table](#typed-tables) makes its self-referencing
+  column, the first, which is `UNIQUE` and `NOT NULL`: the reference to each row. It is never
+  updated (`428C9`), nor altered or dropped, nor is its key.
+- **What references are** is the type's: `CREATE TYPE ... REF IS SYSTEM GENERATED`, also without
+  it, the integers 1, 2, 3, ..., as an [identity column](#identity-columns-and-serial)'s; `REF
+  USING varchar(8)`, values of that type, given by `INSERT`; `REF FROM (a, b)`, made of these
+  attributes, of which each table needs a `PRIMARY KEY` or `UNIQUE` key, `NOT NULL`. `REF IS c` may
+  repeat it: `SYSTEM GENERATED`, `USER GENERATED` or `DERIVED`. A subtype's are its supertype's.
+- **With `REF USING`**, `t('x')` and `CAST('x' AS REF(t))` make a reference, `varchar(r)` and
+  `CAST(r AS varchar(8))` its value; `CAST (SOURCE AS REF) WITH f` and `CAST (REF AS SOURCE) WITH
+  g` in `CREATE TYPE` name the two functions. Others are converted by [casts of your
+  own](#casts-of-your-own) only: a plain value is not stored in a column of references (`42804`),
+  but for a parameter's.
+- **`SCOPE table`** after the type says whose rows it refers to: a table of the type `t` with a
+  self-referencing column, of the same database. In a typed table it is a column's option (`boss
+  WITH OPTIONS SCOPE staff`). Only a reference with a scope can be followed (`42809`).
+- **`r->a`** is an attribute of the row, **`r->m(...)`** a [method](#methods) called on it, and
+  **`DEREF(r)`** the row as a value of its type; `NULL` when `r` is or its row is gone. They are
+  subqueries: not for an index, a generated column or a `DEFAULT`; a `CHECK` with one is checked at
+  the end of the statement, also of one that changes the table referred to. After any other value
+  `->` is [JSON's](functions.md#json).
+- **Compared** by `=` and `<>`, grouped and made `DISTINCT`, but without an order: `<`, `ORDER BY`
+  and `max()` are errors (`42883`). `REF(t) ARRAY` and `REF(t) MULTISET` are types; a domain is not
+  made of one.
+- **`TREAT(r AS REF(student))`** is the reference when its row is of the subtype (`0D000`).
+- **`ALTER TABLE t ALTER COLUMN c ADD SCOPE s`** gives a column without a scope one, `DROP SCOPE`
+  takes it away: refused while a view, a routine, a trigger or a condition follows the column
+  (`2BP01`), with `CASCADE` these go too. `DROP TABLE` of a scope is refused as well; `CASCADE`
+  leaves the references without one. `ALTER TABLE ... RENAME TO` changes the scopes.
+- A file has a reference as its integer or text (of several attributes, a JSON array as text), and
+  Lua gets that.
 
 ### Casts of your own
 
@@ -3935,10 +3986,10 @@ event for each such thing, once, before it runs: `{ kind = "warning", message =
 "non-standard SQL: LIMIT" }` (to `on_event`, else `db:events()`). The statement runs as
 it would without. What is flagged:
 
-- **Operators**: `==`, `!=`, `%`, the bitwise ones (`&`, `|`, `~`, `<<`, `>>`), `->` and
-  `->>`; `x IS y` other than `IS [NOT] NULL | TRUE | FALSE | UNKNOWN | JSON` and `IS [NOT]
-  DISTINCT FROM`; `x NOT NULL`, `ISNULL`, `NOTNULL`, `GLOB`, `REGEXP`, `MATCH` (but a
-  foreign key's).
+- **Operators**: `==`, `!=`, `%`, the bitwise ones (`&`, `|`, `~`, `<<`, `>>`), `->` of JSON (not
+  of a [reference](#references)) and `->>`; `x IS y` other than `IS [NOT] NULL | TRUE | FALSE |
+  UNKNOWN | JSON` and `IS [NOT] DISTINCT FROM`; `x NOT NULL`, `ISNULL`, `NOTNULL`, `GLOB`,
+  `REGEXP`, `MATCH` (but a foreign key's).
 - **Names and values**: `` `quoted` `` and `[quoted]` names (not a JSON column's `[1]`), a
   `"double-quoted"` name taken as a string (when the statement is planned: a prepared query's
   first run), and parameters but `?` (`?N`, `:a`, `@a`, `$a`).

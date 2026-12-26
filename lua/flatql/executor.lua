@@ -132,6 +132,8 @@ end
 local function identity_update(col, a)
   if col.hidden then
     E.raise("ERROR", 'column "%s" is flatql\'s own: it cannot be written', col.name)
+  elseif col.self_ref then -- (9075-2 4.15.9)
+    E.raise("ERROR", 'self-referencing column "%s" cannot be updated', col.name)
   elseif (col.system or col.identity == "always") and a.expr.kind ~= "column_default" then
     E.raise("ERROR", 'column "%s" can only be updated to DEFAULT', col.name)
   end
@@ -2984,7 +2986,7 @@ local function serial_columns(session, schema, s)
         n.default_sql = "(nextval('" .. name:gsub("'", "''") .. "'))"
         n.default = require("flatql.parser").parse("SELECT " .. n.default_sql)[1].columns[1].expr
       else
-        local ty = seqmod.type_of(c.type or "", true)
+        local ty = c.self_ref and "integer" or seqmod.type_of(c.type or "", true)
         o.as = o.as or ty
       end
       n.notnull = true
@@ -3084,7 +3086,7 @@ local function run_create_table(session, s, param)
   end
   -- Collations exist, DEFAULTs are constant.
   for _, c in ipairs(s.columns) do
-    require("flatql.domain").declared(session, c.type, schema)
+    require("flatql.domain").declared(session, c.type, schema, s.name)
     if c.collate then
       c.collate = collation.check(session, c.collate, schema)
     end
@@ -3414,9 +3416,15 @@ local function with_dependents(session, schema, def, s, what, drop)
   local function refuse()
     E.raise("ERROR", "cannot drop %s %s because other objects depend on it", what, def.name)
   end
-  if #fks > 0 and not s.cascade then
+  local reference, scopes = require("flatql.reference"), nil
+  if what == "table" then
+    scopes = select(2, reference.scoped(d, sc, def.name))
+  end
+  if (#fks > 0 or scopes) and not s.cascade then
     refuse()
   end
+  -- (a routine does not keep a table: what it reads is looked for when it runs)
+  local broken = scopes and reference.watch(session, "routine")
   local alter = require("flatql.alter")
   local mine = {}
   for _, v in ipairs(alter.views_planning(session, d, sc)) do
@@ -3429,11 +3437,19 @@ local function with_dependents(session, schema, def, s, what, drop)
   end
   drop_fks(session, schema, fks) -- CASCADE: first, so that its rows have no children then
   drop()
+  if scopes then
+    reference.write(session, d, (reference.scoped(d, sc, def.name))) -- (rows the drop left)
+  end
   local views = alter.views_failing(session, mine)
   if #views > 0 and not s.cascade then
     refuse()
   end
   M.drop_dependents(session, schema, views, fks)
+  if broken then
+    require("flatql.callers").drop(session, broken, function(st)
+      M.cascade(session, st)
+    end)
+  end
 end
 
 local function run_drop_view(session, s)
@@ -5172,6 +5188,15 @@ local WRITES = {
   import_foreign_schema = true,
 }
 
+---A statement of CASCADE.
+---@param session table
+---@param s table
+function M.cascade(session, s)
+  dispatch(session, s, function()
+    return NULL
+  end)
+end
+
 -- What a write to a system table does as DDL (syswrite.lua).
 local SYS_EXEC = {
   create_view = run_create_view,
@@ -5513,7 +5538,10 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "analyze" then
     return { changes = run_analyze(session, s) }
   elseif k == "alter_table" then
-    return { changes = require("flatql.alter").run(session, s) }
+    local changes = require("flatql.alter").run(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end)
+    return { changes = changes }
   elseif k == "vacuum" then
     return { changes = require("flatql.vacuum").run(session, s, param) }
   elseif k == "pragma" then

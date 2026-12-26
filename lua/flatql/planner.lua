@@ -1204,14 +1204,14 @@ local function groupable(e, x, cx, what)
       T.no_multiset(what)
     end
   end
-  if require("flatql.rowvalue").orderings then
+  if require("flatql.rowvalue").orderings or T.refs then
     require("flatql.ordering").group(overload.type_of(e, cx), what)
   end
 end
 
 -- The same for the columns of a query (its plan's cols).
 local function groupable_columns(session, cols, n, what)
-  for i = 1, require("flatql.rowvalue").orderings and n or 0 do
+  for i = 1, (require("flatql.rowvalue").orderings or T.refs) and n or 0 do
     require("flatql.ordering").group(cols[i] and overload.of_column(session, cols[i]), what)
   end
   for i = 1, T.multisets and n or 0 do
@@ -2366,6 +2366,12 @@ local function call(e, cx)
     local max = overload.max_cardinality(e.args[1], cx) or require("flatql.array").MAX
     return const(max)
   end
+  if lname == "deref" and n == 1 and not e.star and not e.schema and T.refs then
+    local x = require("flatql.reference").deref(e, cx, compile)
+    if x then
+      return x
+    end
+  end
   if lname == "element" and n == 1 and not e.star and is_element(e, cx) then
     e.multiset = { kind = "multiset", op = "element", args = e.args }
     return compile(e.multiset, cx)
@@ -3476,6 +3482,12 @@ local function compile_node(e, cx)
   elseif k == "binary" then
     local op = e.op
     local l, r
+    if op == "->" and T.refs then
+      local x = require("flatql.reference").arrow(e, cx, compile)
+      if x then
+        return x
+      end
+    end
     if COMPARISON[op] then
       local ls, rs
       ls, rs, l, r = row_sides(e.left, e.right, cx)
@@ -3523,6 +3535,9 @@ local function compile_node(e, cx)
       return fold(x, x.f)
     elseif op == "->" or op == "->>" then
       -- json.c jsonExtractFunc with JSON_ABPATH: -> gives JSON, ->> an SQL value.
+      if op == "->" and cx.session.flagging and require("flatql.reference").named(e) then
+        require("flatql.flagging").warn(cx.session, "-> and ->>") -- (no reference's)
+      end
       local arrow, sql = require("flatql.json").arrow, op == "->>"
       local lf, rf = l.f, r.f
       local x = {
@@ -4004,6 +4019,7 @@ local function check_allowed(node, where, what)
     or k == "exists"
     or k == "quantified"
     or (k == "inlist" and (node.select or node.table))
+    or not where and T.refs and require("flatql.reference").reads(node)
     or false
   if sub and where then
     E.raise("ERROR", "subqueries prohibited in %s", where)

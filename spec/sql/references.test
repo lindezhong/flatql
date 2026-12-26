@@ -1,0 +1,1739 @@
+# Reference types (S026, S041, S094, S162, S274; 9075-2 4.9, 6.21 to 6.23, 11.17, 11.18): REF(t),
+# its three representations, SCOPE, ->, DEREF.
+onlyif flatql
+statement ok
+create type emp as (name varchar(10), boss ref (emp)) not final
+
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer) not final ref is system generated method older (n integer) returns integer
+
+onlyif flatql
+statement ok
+create method older (n integer) for person return self.age + n
+
+onlyif flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+onlyif flatql
+statement ok
+insert into people (name, age) values ('Ann', 30), ('Bob', 40)
+
+onlyif flatql
+query
+select * from people
+----
+1,'Ann',30
+2,'Bob',40
+
+onlyif flatql
+statement ok
+create table pets (pet text, owner ref (person) scope people)
+
+onlyif flatql
+statement ok
+insert into pets select 'rex', oid from people where name = 'Ann'
+
+onlyif flatql
+statement ok
+insert into pets select 'tom', oid from people where name = 'Bob'
+
+onlyif flatql
+statement ok
+insert into pets values ('nobody', null)
+
+onlyif flatql
+statement error
+insert into pets values ('x', 1)
+----
+column "owner" is of type REF(person) SCOPE people but expression is of type integer
+
+onlyif flatql
+query
+select pet, owner -> name, owner->age + 1 from pets
+----
+'rex','Ann',31
+'tom','Bob',41
+'nobody',NULL,NULL
+
+onlyif flatql
+query
+select pet from pets where owner->name = 'Bob'
+----
+'tom'
+
+onlyif flatql
+query
+select 'of ' || owner->name || '!' from pets
+----
+'of Ann!'
+'of Bob!'
+NULL
+
+onlyif flatql
+query
+select -owner->age from pets
+----
+-30
+-40
+NULL
+
+onlyif flatql
+query
+select owner->older(5) from pets
+----
+35
+45
+NULL
+
+onlyif flatql
+query
+select deref(owner) from pets
+----
+{"name":"Ann","age":30}
+{"name":"Bob","age":40}
+NULL
+
+onlyif flatql
+query
+select deref(owner).name, deref(owner).older(1) from pets where owner is not null
+----
+'Ann',31
+'Bob',41
+
+onlyif flatql
+statement error
+select owner->nope from pets
+----
+function person.nope() does not exist
+
+onlyif flatql
+query
+select p.pet, q.name from pets p join people q on p.owner = q.oid
+----
+'rex','Ann'
+'tom','Bob'
+
+onlyif flatql
+statement error
+select owner from pets order by owner
+----
+ORDER BY cannot be used with type REF(person) SCOPE people: references have no order
+
+onlyif flatql
+query
+select count(distinct owner), count(*) from pets group by owner
+----
+0,1
+1,1
+1,1
+
+onlyif flatql
+statement error
+select max(owner) from pets
+----
+max() cannot be used with type REF(person) SCOPE people: references have no order
+
+onlyif flatql
+statement error
+select owner < owner from pets
+----
+operator does not exist: REF(person) SCOPE people < REF(person) SCOPE people
+
+onlyif flatql
+statement error
+select cast(owner as integer) from pets
+----
+cannot cast type REF(person) SCOPE people to integer
+
+onlyif flatql
+statement error
+select cast(1 as ref (person)) from pets
+----
+cannot cast type integer to REF(person)
+
+onlyif flatql
+statement ok
+delete from people where name = 'Ann'
+
+onlyif flatql
+query
+select pet, owner->name, deref(owner) from pets
+----
+'rex',NULL,NULL
+'tom','Bob',{"name":"Bob","age":40}
+'nobody',NULL,NULL
+
+onlyif flatql
+statement error
+insert into people values (1, 'x', 2)
+----
+column "oid" is of type REF(person) SCOPE people but expression is of type integer
+
+onlyif flatql
+statement error
+insert into people (oid, name) values (1, 'x')
+----
+column "oid" is of type REF(person) SCOPE people but expression is of type integer
+
+onlyif flatql
+statement error
+update people set oid = 5
+----
+self-referencing column "oid" cannot be updated
+
+onlyif flatql
+statement error
+update people set oid = default
+----
+self-referencing column "oid" cannot be updated
+
+onlyif flatql
+statement ok
+insert into people (name) overriding system value values ('z')
+
+onlyif flatql
+query
+select oid, name from people
+----
+2,'Bob'
+3,'z'
+
+onlyif flatql
+statement error
+select pets.owner->name, pets.owner->boss from pets
+----
+function person.boss() does not exist
+
+onlyif flatql
+query
+select (select owner->name from pets q where q.pet = p.pet) from pets p
+----
+NULL
+'Bob'
+NULL
+
+onlyif flatql
+statement ok
+create view v as select pet, owner->name as n, owner from pets
+
+onlyif flatql
+query
+select n, owner->age from v
+----
+NULL,NULL
+'Bob',40
+NULL,NULL
+
+onlyif flatql
+statement error
+drop table people
+----
+cannot drop table people because other objects depend on it
+
+onlyif flatql
+statement error
+drop type person
+----
+cannot drop type person because other objects depend on it
+
+onlyif flatql
+query
+select owner->name from (select owner from pets) as x
+----
+NULL
+'Bob'
+NULL
+
+onlyif flatql
+query
+select coalesce(owner, owner)->name from pets
+----
+NULL
+'Bob'
+NULL
+
+onlyif flatql
+statement ok
+create table staff of emp (ref is id, boss with options scope staff)
+
+onlyif flatql
+statement ok
+insert into staff (name) values ('top')
+
+onlyif flatql
+statement ok
+insert into staff (name, boss) select 'mid', id from staff
+
+onlyif flatql
+statement ok
+insert into staff (name, boss) select 'low', id from staff where name = 'mid'
+
+onlyif flatql
+query
+select name, boss->name, boss->boss->name from staff
+----
+'top',NULL,NULL
+'mid','top',NULL
+'low','mid','top'
+
+onlyif flatql
+statement error
+create table bad (r ref (nope))
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create table bad (r ref (person) scope nope)
+----
+no such table: nope
+
+onlyif flatql
+statement error
+create table bad (r ref (person) scope staff)
+----
+table staff is no table of the type person with references
+
+onlyif flatql
+statement ok
+create type u as (n integer) ref using varchar(5) not final
+
+onlyif flatql
+statement ok
+create table us of u (ref is k user generated)
+
+onlyif flatql
+statement ok
+insert into us (k, n) values (u('a'), 1)
+
+onlyif flatql
+statement ok
+insert into us values (cast('b' as ref (u)), 2)
+
+onlyif flatql
+statement error
+insert into us values ('c', 3)
+----
+column "k" is of type REF(u) SCOPE us but expression is of type character
+
+onlyif flatql
+statement error
+insert into us values (u('a'), 3)
+----
+UNIQUE constraint failed: us.k
+
+onlyif flatql
+statement error
+insert into us (n) values (3)
+----
+NOT NULL constraint failed: us.k
+
+onlyif flatql
+query
+select varchar(k), cast(k as varchar(5)), n from us
+----
+'a','a',1
+'b','b',2
+
+onlyif flatql
+statement ok
+create type d as (a integer, b varchar(5), c text) ref from (a, b) not final
+
+onlyif flatql
+statement error
+create table ds of d (ref is k derived)
+----
+table ds needs a key of the columns its references are: a, b
+
+onlyif flatql
+statement error
+create table ds of d (ref is k derived, unique (a, b))
+----
+column "a" must be NOT NULL: references are made of it
+
+onlyif flatql
+statement ok
+create table ds of d (ref is k derived, primary key (a, b))
+
+onlyif flatql
+statement ok
+insert into ds (a, b, c) values (1, 'x', 'one')
+
+onlyif flatql
+query
+select * from ds
+----
+'[1,"x"]',1,'x','one'
+
+onlyif flatql
+statement ok
+create table dr (r ref (d) scope ds)
+
+onlyif flatql
+statement ok
+insert into dr select k from ds
+
+onlyif flatql
+query
+select r->c from dr
+----
+'one'
+
+onlyif flatql
+statement error
+create table ds2 of d (ref is k user generated, primary key (a, b))
+----
+the references to type d are DERIVED, not USER GENERATED
+
+onlyif flatql
+statement ok
+create table arr (x ref (person) scope people array[2], m ref (person) multiset)
+
+onlyif flatql
+statement ok
+insert into arr select array[oid], multiset[oid] from people where name = 'Bob'
+
+onlyif flatql
+query
+select x[1]->name, cardinality(m) from arr
+----
+'Bob',1
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name in ('pets', 'arr', 'people')
+----
+'REF(person) SCOPE people'
+'varchar(10)'
+'integer'
+'text'
+'REF(person) SCOPE people'
+'REF(person) SCOPE people array[2]'
+'REF(person) multiset'
+
+reset
+
+# Scopes and representations when tables and types change.
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer) not final
+
+onlyif flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+onlyif flatql
+statement ok
+insert into people (name, age) values ('Ann', 30), ('Bob', 40)
+
+onlyif flatql
+statement ok
+create table pets (pet text, owner ref (person) scope people)
+
+onlyif flatql
+statement ok
+insert into pets select name, oid from people
+
+onlyif flatql
+query
+select 'of ' || owner->name || '!' from pets
+----
+'of Ann!'
+'of Bob!'
+
+onlyif flatql
+query
+select -owner->age, 2 * owner->age from pets
+----
+-30,60
+-40,80
+
+onlyif flatql
+query
+select owner->name || owner->name from pets
+----
+'AnnAnn'
+'BobBob'
+
+onlyif flatql
+statement ok
+alter table people rename to folk
+
+onlyif flatql
+query
+select owner->name from pets
+----
+'Ann'
+'Bob'
+
+onlyif flatql
+query
+select type from flatql.columns where type like '%SCOPE%'
+----
+'REF(person) SCOPE folk'
+'REF(person) SCOPE folk'
+
+onlyif flatql
+statement ok
+create view v as select pet, owner->name as n from pets
+
+onlyif flatql
+statement ok
+create view w as select cast(owner as ref (person) scope folk)->age as a from pets
+
+onlyif flatql
+statement ok
+alter table folk rename to people
+
+onlyif flatql
+query
+select * from w
+----
+30
+40
+
+onlyif flatql
+query
+select sql from flatql.tables where type = 'view'
+----
+'CREATE VIEW v AS select pet, owner->name as n from pets'
+'CREATE VIEW w AS select cast(owner as REF(person) SCOPE people)->age as a from pets'
+
+onlyif flatql
+statement error
+drop table people
+----
+cannot drop table people because other objects depend on it
+
+onlyif flatql
+statement error
+alter table pets alter column owner drop scope
+----
+cannot drop the scope of column owner of table pets because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table pets alter column owner drop scope cascade
+
+onlyif flatql
+statement error
+select owner->name from pets
+----
+a reference of type REF(person) has no scope
+
+onlyif flatql
+query
+select * from w
+----
+30
+40
+
+onlyif flatql
+statement error
+alter table pets alter column owner add scope pets
+----
+table pets is no table of the type person with references
+
+onlyif flatql
+statement ok
+alter table pets alter column owner add scope people
+
+onlyif flatql
+statement error
+alter table pets alter column owner add scope people
+----
+column "owner" has a scope already: REF(person) SCOPE people
+
+onlyif flatql
+query
+select owner->name from pets
+----
+'Ann'
+'Bob'
+
+onlyif flatql
+statement error
+alter table people alter column oid drop scope
+----
+cannot alter self-referencing column "oid"
+
+onlyif flatql
+statement error
+alter table people alter column oid drop identity
+----
+cannot alter self-referencing column "oid"
+
+onlyif flatql
+statement error
+alter table people alter column oid drop not null
+----
+cannot alter self-referencing column "oid"
+
+onlyif flatql
+statement error
+alter table people rename column oid to x
+----
+cannot rename column of typed table
+
+onlyif flatql
+statement error
+alter table people drop column oid
+----
+cannot drop column from typed table
+
+onlyif flatql
+statement error
+alter table people drop constraint people_oid_key
+----
+cannot drop constraint flatql_autoindex_people_1: self-referencing column "oid" needs it
+
+onlyif flatql
+statement error
+alter table pets alter column pet add scope people
+----
+column "pet" of type text has no scope
+
+onlyif flatql
+statement ok
+alter type person add attribute mail text cascade
+
+onlyif flatql
+query
+select owner->mail, deref(owner) from pets
+----
+NULL,{"name":"Ann","age":30,"mail":null}
+NULL,{"name":"Bob","age":40,"mail":null}
+
+onlyif flatql
+statement ok
+alter type person rename attribute name to nick cascade
+
+onlyif flatql
+query
+select owner->nick, deref(owner) from pets
+----
+'Ann',{"nick":"Ann","age":30,"mail":null}
+'Bob',{"nick":"Bob","age":40,"mail":null}
+
+onlyif flatql
+statement ok
+alter type person rename to human
+
+onlyif flatql
+query
+select owner->nick, deref(owner) from pets
+----
+'Ann',{"nick":"Ann","age":30,"mail":null}
+'Bob',{"nick":"Bob","age":40,"mail":null}
+
+onlyif flatql
+query
+select name, type from flatql.columns
+----
+'oid','REF(human) SCOPE people'
+'nick','varchar(10)'
+'age','integer'
+'pet','text'
+'owner','REF(human) SCOPE people'
+'mail','text'
+
+onlyif flatql
+statement ok
+alter table people rename to ppl
+
+onlyif flatql
+statement error
+drop table ppl
+----
+cannot drop table ppl because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table ppl cascade
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'pets'
+----
+'text'
+'REF(human)'
+
+onlyif flatql
+query
+select owner from pets
+----
+1
+2
+
+onlyif flatql
+statement error
+select owner->nick from pets
+----
+a reference of type REF(human) has no scope
+
+onlyif flatql
+statement error
+drop type human
+----
+cannot drop type human because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type human cascade
+
+onlyif flatql
+query
+select * from pets
+----
+'Ann'
+'Bob'
+
+onlyif flatql
+statement ok
+create type d as (a integer, b integer, c text) ref from (b, a) not final
+
+onlyif flatql
+statement ok
+create table ds of d (ref is k derived, constraint pk primary key (b, a), c with options not null)
+
+onlyif flatql
+statement ok
+insert into ds (a, b, c) values (1, 2, 'x')
+
+onlyif flatql
+query
+select * from ds
+----
+'[2,1]',1,2,'x'
+
+onlyif flatql
+statement error
+alter table ds drop constraint pk
+----
+cannot drop constraint pk: self-referencing column "k" needs it
+
+onlyif flatql
+statement error
+alter type d drop attribute a cascade
+----
+cannot drop attribute a: references to type d are made of it
+
+onlyif flatql
+statement ok
+alter type d rename attribute a to z cascade
+
+onlyif flatql
+query
+select k, z from ds
+----
+'[2,1]',1
+
+onlyif flatql
+statement ok
+insert into ds (z, b, c) values (3, 4, 'y')
+
+onlyif flatql
+query
+select * from ds
+----
+'[2,1]',1,2,'x'
+'[4,3]',3,4,'y'
+
+onlyif flatql
+statement ok
+update ds set z = 9 where z = 3
+
+onlyif flatql
+query
+select * from ds
+----
+'[2,1]',1,2,'x'
+'[4,9]',9,4,'y'
+
+onlyif flatql
+query
+select reference from flatql.types
+----
+'FROM ["b", "z"]'
+
+onlyif flatql
+statement ok
+create type s as (a varchar(5)) ref from (a) not final
+
+onlyif flatql
+statement ok
+create table ss of s (ref is k, unique (a), a with options not null)
+
+onlyif flatql
+statement ok
+insert into ss (a) values ('q')
+
+onlyif flatql
+query
+select k from ss
+----
+'q'
+
+onlyif flatql
+statement error
+create type t1 under d as (e integer) ref using integer
+----
+the references to a subtype are its supertype's
+
+onlyif flatql
+statement ok
+create type t1 as (a integer) ref using text cast (source as ref) with mk cast (ref as source) with un not final
+
+onlyif flatql
+statement ok
+create table tt of t1 (ref is k)
+
+onlyif flatql
+statement ok
+insert into tt values (mk('x'), 1)
+
+onlyif flatql
+query
+select un(k) from tt
+----
+'x'
+
+onlyif flatql
+statement error
+create type t2 as (a integer) cast (source as ref) with mk not final
+----
+this CAST is one of a type with REF USING
+
+onlyif flatql
+statement error
+create type t2 as (a integer) ref using blob
+----
+references are not made of the type blob
+
+onlyif flatql
+statement error
+create type t2 as (a integer) ref from (x)
+----
+attribute "x" of type t2 does not exist
+
+onlyif flatql
+statement error
+create table bad of t1 (ref is a)
+----
+column "a" specified more than once
+
+onlyif flatql
+statement error
+create table bad of t1 (ref is k, ref is j)
+----
+table "bad" has two self-referencing columns
+
+onlyif flatql
+statement error
+create table bad of t1 (ref is k system generated)
+----
+the references to type t1 are USER GENERATED, not SYSTEM GENERATED
+
+onlyif flatql
+query
+select table_name, self_referencing_column_name, reference_generation from information_schema.tables where is_typed = 'YES'
+----
+'ds','k','DERIVED'
+'ss','k','DERIVED'
+'tt','k','USER GENERATED'
+
+onlyif flatql
+query
+select table_name, column_name, data_type, udt_name, scope_name, is_self_referencing from information_schema.columns where data_type = 'REF'
+----
+'ds','k','REF','d','ds','YES'
+'ss','k','REF','s','ss','YES'
+'tt','k','REF','t1','tt','YES'
+
+onlyif flatql
+query
+select user_defined_type_name, reference_type from information_schema.user_defined_types
+----
+'d','DERIVED'
+'s','DERIVED'
+'t1','USER GENERATED'
+
+reset
+
+# Routines, methods, TREAT, subtypes, keys, MERGE, TEMP tables, copies.
+onlyif flatql
+statement ok
+create type human as (nick varchar(10), age integer) not final method up (r ref (human)) returns integer
+
+onlyif flatql
+statement ok
+create table people of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create type kid under human as (toy text) not final
+
+onlyif flatql
+statement ok
+insert into people values (default, 'Ann', 3)
+
+onlyif flatql
+statement ok
+insert into people default values
+
+onlyif flatql
+statement ok
+create table pets (id integer, owner ref (human) scope people)
+
+onlyif flatql
+statement ok
+insert into pets select 1, oid from people where nick = 'Ann'
+
+onlyif flatql
+statement ok
+create function nick (r ref (human) scope people) returns text reads sql data return r->nick
+
+onlyif flatql
+statement ok
+create function who (n integer) returns ref (human) scope people reads sql data return (select owner from pets where id = n)
+
+onlyif flatql
+statement ok
+create function anyref (ref (human)) returns integer return 1
+
+onlyif flatql
+query
+select nick(owner), anyref(owner), who(1)->nick, typeof(who(1)) from pets
+----
+'Ann',1,'Ann','integer'
+
+onlyif flatql
+statement error
+select nick(1)
+----
+function nick(integer) does not exist
+
+onlyif flatql
+statement ok
+create method up (r ref (human)) for human return self.age
+
+onlyif flatql
+query
+select deref(owner).up(owner) from pets
+----
+3
+
+onlyif flatql
+statement ok
+alter table people rename to ppl
+
+onlyif flatql
+query
+select nick(owner), who(1)->nick from pets
+----
+'Ann','Ann'
+
+onlyif flatql
+query
+select sql, params, returns from flatql.routines
+----
+'CREATE FUNCTION nick (r REF(human) SCOPE ppl) returns text reads sql data return r->nick','[{"name": "r", "type": "REF(human) SCOPE ppl"}]','text'
+'CREATE FUNCTION who (n integer) returns REF(human) SCOPE ppl reads sql data return (select owner from pets where id = n)','[{"name": "n", "type": "integer"}]','REF(human) SCOPE ppl'
+'CREATE FUNCTION anyref (ref (human)) returns integer return 1','[{"type": "ref (human)"}]','integer'
+'CREATE method up (r ref (human)) for human return self.age','[{"name": "SELF", "type": "human"}, {"name": "r", "type": "ref (human)"}]','integer'
+
+onlyif flatql
+statement error
+drop table ppl
+----
+cannot drop table ppl because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table ppl cascade
+
+onlyif flatql
+statement error
+select nick(owner) from pets
+----
+a reference of type REF(human) has no scope
+
+onlyif flatql
+statement ok
+create table people of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table kids (r ref (kid), h ref (human) scope people)
+
+onlyif flatql
+statement ok
+insert into kids select null, oid from people
+
+onlyif flatql
+statement error
+insert into kids (r) select owner from pets
+----
+column "r" is of type REF(kid) but expression is of type REF(human)
+
+onlyif flatql
+statement ok
+insert into kids (h) select cast(r as ref (kid)) from kids
+
+onlyif flatql
+query
+select treat(owner as ref (kid)) from pets
+----
+1
+
+onlyif flatql
+query
+select treat(h as ref (kid)) from kids
+----
+
+onlyif flatql
+statement error
+select treat(owner as human) from pets
+----
+type human is no subtype of REF(human)
+
+onlyif flatql
+query
+select treat(owner as ref (human) scope people)->nick from pets
+----
+NULL
+
+onlyif flatql
+statement error
+select treat(1 as ref (human))
+----
+type REF(human) is no subtype of integer
+
+onlyif flatql
+statement error
+select treat(r as ref (human)) from kids
+----
+type REF(human) is no subtype of REF(kid)
+
+onlyif flatql
+query
+select case when true then r else h end from kids
+----
+
+onlyif flatql
+query
+select h->nick from kids union select h->nick from kids
+----
+
+onlyif flatql
+statement error
+select x->nick from (select h from kids union select owner from pets) as q (x)
+----
+a reference of type REF(human) has no scope
+
+onlyif flatql
+query
+select * from pets where owner in (select oid from people)
+----
+
+onlyif flatql
+query
+select row(owner, 1) = row(owner, 1), array[owner] from pets
+----
+1,[1]
+
+onlyif flatql
+statement ok
+create table fk (o ref (human) scope people references people (oid))
+
+onlyif flatql
+statement ok
+insert into fk select null
+
+onlyif flatql
+statement ok
+create index i on pets (owner)
+
+onlyif flatql
+statement ok
+create unique index iu on pets (owner)
+
+onlyif flatql
+query
+select distinct owner from pets
+----
+1
+
+onlyif flatql
+statement ok
+merge into people as p using pets as q on p.oid = q.owner when matched then update set nick = 'M' when not matched then insert (nick) values ('new')
+
+onlyif flatql
+query
+select * from people
+----
+1,'new',NULL
+
+onlyif flatql
+statement error
+update pets set owner = (select max(cast(1 as integer)) from pets)
+----
+column "owner" is of type REF(human) but expression is of type integer
+
+onlyif flatql
+statement error
+update pets set owner = (select oid from people limit 1) returning owner->nick
+----
+a reference of type REF(human) has no scope
+
+onlyif flatql
+statement ok
+delete from people where oid = (select owner from pets)
+
+onlyif flatql
+statement ok
+create view pv as select * from people
+
+onlyif flatql
+query
+select * from pv
+----
+
+onlyif flatql
+statement ok
+create table chk (o ref (human) scope people check (o->age > 1))
+
+onlyif flatql
+statement ok
+create trigger tr after insert on pets begin insert into people (nick) select new.owner->nick; end
+
+onlyif flatql
+statement error
+insert into pets select 2, oid from people
+----
+a reference of type REF(human) has no scope
+
+onlyif flatql
+query
+select * from people
+----
+
+onlyif flatql
+statement ok
+create temp table tp of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create temp table tq (r ref (human) scope tp)
+
+onlyif flatql
+statement ok
+insert into tp (nick) values ('temp')
+
+onlyif flatql
+statement ok
+insert into tq select oid from tp
+
+onlyif flatql
+query
+select r->nick from tq
+----
+'temp'
+
+onlyif flatql
+statement error
+create table notemp (r ref (human) scope tp)
+----
+no such table: tp
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+insert into people (nick) values ('rolled')
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+insert into people (nick) values ('after')
+
+onlyif flatql
+query
+select oid, nick from people
+----
+3,'after'
+
+onlyif flatql
+statement error
+truncate people
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement error
+truncate people restart identity
+----
+cannot truncate a table referenced in a foreign key constraint
+
+onlyif flatql
+statement ok
+insert into people (nick) values ('again')
+
+onlyif flatql
+query
+select oid, nick from people
+----
+3,'after'
+4,'again'
+
+onlyif flatql
+statement ok
+create table lk (like people)
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'lk'
+----
+'REF(human) SCOPE people'
+'varchar(10)'
+'integer'
+
+onlyif flatql
+statement ok
+create table ct as select owner from pets
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'ct'
+----
+'REF(human)'
+
+onlyif flatql
+statement error
+select json_array(owner), cast(owner as json) from pets
+----
+function json_array(REF(human)) does not exist
+
+onlyif flatql
+statement error
+select owner || '' from pets
+----
+operator does not exist: REF(human) || character
+
+onlyif flatql
+statement error
+select sum(owner) from pets
+----
+function sum(REF(human)) does not exist
+
+onlyif flatql
+statement error
+create cast (ref (human) as integer) with function anyref (ref (human))
+----
+cast function anyref must be DETERMINISTIC
+
+onlyif flatql
+statement error
+select cast(owner as integer) from pets
+----
+cannot cast type REF(human) to integer
+
+onlyif flatql
+query
+select j -> '$.a', j->a from (select json('{"a":5}') as j, 'a' as a) as x
+----
+'5','5'
+
+reset
+
+# Conditions that read what a reference refers to, casts of one's own, triggers.
+onlyif flatql
+statement ok
+create type human as (nick varchar(10), age integer) not final
+
+onlyif flatql
+statement ok
+create table people of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+insert into people (nick, age) values ('Ann', 30), ('Bob', 5)
+
+onlyif flatql
+statement ok
+create table chk (o ref (human) scope people check (o->age > 10))
+
+onlyif flatql
+statement ok
+insert into chk select oid from people where nick = 'Ann'
+
+onlyif flatql
+statement error
+insert into chk select oid from people where nick = 'Bob'
+----
+CHECK constraint failed: o->age > 10
+
+onlyif flatql
+statement error
+update people set age = 3 where nick = 'Ann'
+----
+CHECK constraint failed: o->age > 10
+
+onlyif flatql
+query
+select count(*) from chk
+----
+1
+
+onlyif flatql
+statement ok
+create assertion a1 check (not exists (select 1 from chk where o->age > 100))
+
+onlyif flatql
+statement error
+update people set age = 200 where nick = 'Ann'
+----
+assertion "a1" violated
+
+onlyif flatql
+statement ok
+create table chk2 (o ref (human) scope people, constraint big check (deref(o).age > 10))
+
+onlyif flatql
+statement error
+insert into chk2 select oid from people where nick = 'Bob'
+----
+CHECK constraint failed: big
+
+onlyif flatql
+statement error
+create index ib on chk (o->age)
+----
+subqueries prohibited in index expressions
+
+onlyif flatql
+statement error
+create index ib on chk (o) where o->age > 1
+----
+subqueries prohibited in partial index WHERE clauses
+
+onlyif flatql
+statement error
+create table gen (o ref (human) scope people, a integer generated always as (o->age) stored)
+----
+subqueries prohibited in generated columns
+
+onlyif flatql
+statement ok
+create table js (j json, k text, check (j->k > 1))
+
+onlyif flatql
+statement ok
+insert into js values ('{"a":2}', 'a')
+
+onlyif flatql
+statement ok
+insert into js values ('{"a":0}', 'a')
+
+onlyif flatql
+statement ok
+create temp table tp of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create temp table tq (r ref (human) scope tp, s ref (human) scope people)
+
+onlyif flatql
+statement ok
+insert into tp (nick) values ('temp')
+
+onlyif flatql
+statement ok
+insert into tq select tp.oid, people.oid from tp, people
+
+onlyif flatql
+query
+select r->nick, s->nick from tq
+----
+'temp','Ann'
+'temp','Bob'
+
+onlyif flatql
+statement error
+create table notemp (r ref (human) scope tp)
+----
+no such table: tp
+
+onlyif flatql
+statement error
+drop table tp
+----
+cannot drop table tp because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table tp cascade
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'tq'
+----
+'REF(human)'
+'REF(human) SCOPE people'
+
+onlyif flatql
+statement error
+select cast(o as integer) from chk
+----
+cannot cast type REF(human) SCOPE people to integer
+
+onlyif flatql
+statement ok
+create function num (ref (human)) returns integer deterministic return 77
+
+onlyif flatql
+statement ok
+create cast (ref (human) as integer) with function num (ref (human))
+
+onlyif flatql
+query
+select cast(o as integer) from chk
+----
+77
+
+onlyif flatql
+statement ok
+drop cast (ref (human) as integer)
+
+onlyif flatql
+statement error
+create domain dr as ref (human) scope people
+----
+"REF(human) SCOPE people" is not a valid base type for a domain
+
+onlyif flatql
+statement ok
+create table dt (r dr)
+
+onlyif flatql
+statement error
+insert into dt select oid from people
+----
+column "r" is of type dr but expression is of type REF(human) SCOPE people
+
+onlyif flatql
+statement error
+select r->nick from dt
+----
+no such column: nick
+
+onlyif flatql
+statement error
+create domain dc as ref (human) scope people check (value->age > 1)
+----
+"REF(human) SCOPE people" is not a valid base type for a domain
+
+onlyif flatql
+statement ok
+create trigger tr after insert on chk begin insert into people (nick, age) select new.o->nick, 11; end
+
+onlyif flatql
+statement ok
+insert into chk select oid from people where age = 30
+
+onlyif flatql
+query
+select * from people
+----
+1,'Ann',30
+2,'Bob',5
+3,'Ann',11
+
+onlyif flatql
+statement ok
+create table arr (a ref (human) scope people array)
+
+onlyif flatql
+statement ok
+insert into arr select array_agg(oid) from people
+
+onlyif flatql
+query
+select a[1]->nick, u.r->nick from arr, unnest(a) as u (r)
+----
+'Ann','Ann'
+'Ann','Bob'
+'Ann','Ann'
+
+onlyif flatql
+statement error
+update people set oid = default
+----
+self-referencing column "oid" cannot be updated
+
+onlyif flatql
+statement ok
+update people set age = age + 1 where oid = (select o from chk limit 1) returning oid->nick, age
+
+onlyif flatql
+statement ok
+create view vv (o) as select o from chk
+
+onlyif flatql
+query
+select o->nick from vv
+----
+'Ann'
+'Ann'
+
+onlyif flatql
+statement ok
+update vv set o = null
+
+onlyif flatql
+query
+select o is null from chk
+----
+1
+1
+
+reset
+
+# In an attached database.
+onlyif flatql
+statement ok
+attach ':memory:' as x
+
+onlyif flatql
+statement ok
+create type x.human as (zz integer)
+
+onlyif flatql
+statement ok
+create table x.q4 of human (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table x.q5 (r ref (human) scope q4)
+
+onlyif flatql
+statement ok
+insert into x.q4 (zz) values (4)
+
+onlyif flatql
+statement ok
+insert into x.q5 select oid from x.q4
+
+onlyif flatql
+query
+select r->zz from x.q5
+----
+4
+
+onlyif flatql
+statement error
+drop table x.q4
+----
+cannot drop table q4 because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table x.q4 rename to q9
+
+onlyif flatql
+query
+select r->zz from x.q5
+----
+4
+
+onlyif flatql
+statement ok
+drop table x.q9 cascade
+
+reset
+
+# DROP SCOPE and DROP TABLE with what dereferences a column (11.18 GR 1 to 5, 11.31 GR 4).
+onlyif flatql
+statement ok
+create type person as (name varchar(10), age integer) not final
+
+onlyif flatql
+statement ok
+create table people of person (ref is oid system generated)
+
+onlyif flatql
+statement ok
+insert into people (name, age) values ('Ann', 30)
+
+onlyif flatql
+statement ok
+create table pets (n integer, owner ref (person) scope people, constraint grown check (owner->age > 1), constraint pos check (n > 0))
+
+onlyif flatql
+statement ok
+create table other (r ref (person) scope people)
+
+onlyif flatql
+statement ok
+insert into pets select 1, oid from people
+
+onlyif flatql
+statement ok
+create function who (k integer) returns text reads sql data return (select owner->name from pets where n = k)
+
+onlyif flatql
+statement ok
+create view v as select owner->name as n from pets
+
+onlyif flatql
+statement ok
+create view w as select n from v
+
+onlyif flatql
+statement ok
+create view z as select owner from pets
+
+onlyif flatql
+statement ok
+create assertion a1 check (not exists (select 1 from pets where deref(owner).age < 0))
+
+onlyif flatql
+statement ok
+create trigger tr after insert on pets begin update people set name = new.owner->name; end
+
+onlyif flatql
+statement ok
+create trigger tz after insert on pets begin update people set age = 31; end
+
+onlyif flatql
+statement error
+alter table pets alter column owner drop scope
+----
+cannot drop the scope of column owner of table pets because other objects depend on it
+
+onlyif flatql
+statement error
+alter table pets alter column owner drop scope restrict
+----
+cannot drop the scope of column owner of table pets because other objects depend on it
+
+onlyif flatql
+statement ok
+alter table pets alter column owner drop scope cascade
+
+onlyif flatql
+query
+select type, name from flatql.tables
+----
+'table','people'
+'table','pets'
+'table','other'
+'view','z'
+'trigger','tz'
+
+onlyif flatql
+query
+select name from flatql.routines
+----
+
+onlyif flatql
+query
+select name from flatql.assertions
+----
+
+onlyif flatql
+query
+select name from flatql.constraints where tbl_name = 'pets'
+----
+'pos'
+
+onlyif flatql
+statement ok
+insert into pets select 2, oid from people
+
+onlyif flatql
+statement error
+select n, owner->name from z, people as p where false
+----
+no such column: n
+
+onlyif flatql
+query
+select age from people
+----
+31
+
+onlyif flatql
+statement ok
+alter table other alter column r drop scope restrict
+
+onlyif flatql
+statement ok
+create table p2 of person (ref is oid system generated)
+
+onlyif flatql
+statement ok
+create table q2 (n integer, o ref (person) scope p2 check (o->age > 1), constraint pos2 check (n > 0))
+
+onlyif flatql
+statement ok
+create trigger t2 after insert on q2 begin update people set name = new.o->name; end
+
+onlyif flatql
+statement ok
+create trigger t3 after insert on q2 begin update people set age = 32; end
+
+onlyif flatql
+statement ok
+create assertion a2 check (not exists (select 1 from q2 where cast(o as ref (person) scope p2)->age < 0))
+
+onlyif flatql
+statement error
+drop table p2
+----
+cannot drop table p2 because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table p2 cascade
+
+onlyif flatql
+statement ok
+insert into q2 values (1, null)
+
+onlyif flatql
+query
+select name from flatql.constraints where tbl_name = 'q2'
+----
+'pos2'
+
+onlyif flatql
+query
+select type, name from flatql.tables
+----
+'table','people'
+'table','pets'
+'table','other'
+'view','z'
+'trigger','tz'
+'table','q2'
+'trigger','t3'
+
+onlyif flatql
+query
+select name from flatql.assertions
+----
+
+onlyif flatql
+query
+select type from flatql.columns where tbl_name = 'q2'
+----
+'integer'
+'REF(person)'

@@ -149,7 +149,7 @@ local function compared(op, a, b)
   if clash(a, b) then
     no_operator(op, a, b)
   end
-  if require("flatql.rowvalue").orderings and op ~= "||" then
+  if (require("flatql.rowvalue").orderings or T.refs) and op ~= "||" then
     local ordering = require("flatql.ordering")
     if ORDERS[op] and (ordering.unordered(a) or ordering.unordered(b)) then
       no_operator(op, a or b, b or a)
@@ -279,6 +279,9 @@ local CHECK = {}
 
 CHECK["binary"] = function(e, cx)
   local op = e.op
+  if e.deref then
+    return
+  end
   if op == "AND" or op == "OR" then
     condition(e.left, cx, op)
     condition(e.right, cx, op)
@@ -414,7 +417,7 @@ local function castable(session, from, to, assign)
   if overload.distinct(to) or overload.distinct(from) then
     if not from or not to or from == to then
       return from == nil or from == to
-    elseif overload.supertype(from, to) == to then
+    elseif overload.is_under(from, to) then
       return true
     end
     local cast = require("flatql.usercast").pick(session, from, to, assign)
@@ -475,7 +478,7 @@ CHECK["call"] = function(e, cx)
     end
   end
   matched(name:upper(), same, n)
-  if require("flatql.rowvalue").orderings then
+  if require("flatql.rowvalue").orderings or T.refs then
     local ordering = require("flatql.ordering")
     for k = 1, EXTREME[name] and n or 0 do
       ordering.check(same[k], name .. "()")
@@ -507,6 +510,9 @@ local function each_type(session, home, schema, fn)
     local ok, d, sc = pcall(dbs.unit_of, dbs, at)
     for _, row in ipairs(ok and d.catalog and d.catalog.rows.types or {}) do
       local x = row[1] == sc and fn(d.catalog:domain(sc, tostring(row[2])), at)
+      if not x and row[1] == sc and type(row[6]) == "string" then
+        x = fn(d.catalog:domain(sc, T.make_ref_type(tostring(row[2]))), at)
+      end
       if x then
         return x
       end
@@ -548,6 +554,10 @@ function M.convert(e, cx, compile)
   for _, u in ipairs(M.units(session)) do
     for _, row in ipairs(u.catalog.rows.types) do
       back = back or u.catalog:domain(row[1], tostring(row[2])).to_source == name
+      if type(row[6]) == "string" then
+        local ref = u.catalog:domain(row[1], T.make_ref_type(tostring(row[2])))
+        back = back or ref.to_source == name
+      end
     end
   end
   if not dom and not back then
@@ -596,7 +606,8 @@ end
 ---@return string?
 function M.of_column(session, col)
   local dom = col.domain
-  return dom and dom.key or overload.designator(session, dom and dom.base or col.type)
+  return dom and dom.key and overload.key(dom)
+    or overload.designator(session, dom and dom.base or col.type)
 end
 
 -- What a value of type t is converted by for the column name (of type), whose values are want's.
@@ -631,7 +642,7 @@ local into = M.into
 ---@param node table? the value's expression, which the cast is noted by (usercast.lua)
 ---@return (fun(v: any): any)?
 function M.assign(session, col, t, node)
-  if not t or not col.type then
+  if not t or not col.type or col.self_ref and col.generated then
     return nil
   end
   return into(session, col.name, col.type, M.of_column(session, col), t, node)
@@ -711,6 +722,9 @@ end
 function M.comparable(a, b)
   local x = a.domain and a.domain.key
   local y = b.domain and b.domain.key
+  if x and y and a.domain.ref and b.domain.ref then
+    return overload.supertype(overload.key(a.domain), overload.key(b.domain)) ~= nil
+  end
   return (x or nil) == (y or nil)
 end
 
@@ -812,7 +826,7 @@ function M.create(session, s)
   end
   domain.declared(session, s.type, schema)
   local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL }
-  for k = 6, 12 do
+  for k = 6, 13 do
     row[k] = NULL
   end
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))

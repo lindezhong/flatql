@@ -3397,6 +3397,8 @@ function M.parse(sql, file, dynamic)
     if is_kw("ROW") and is_op("(", 1) then
       i = i + 1
       return row_type()
+    elseif is_word("REF") and is_op("(", 1) then
+      return later_parsers("type").ref_type()
     end
     while
       is_name(0, true)
@@ -3795,6 +3797,7 @@ function M.parse(sql, file, dynamic)
       if accept_kw("WITH") then
         expect_word("OPTIONS")
       end
+      c.scope = later_parsers("type").scope()
     else
       c.type = type_name(nil, s.foreign)
     end
@@ -4268,8 +4271,13 @@ function M.parse(sql, file, dynamic)
             break
           end
         end
+      elseif is_kw("ADD") and is_word("SCOPE", 1) then
+        i = i + 1
+        s.action, s.scope = "add_scope", later_parsers("type").scope() or syntax(peek(1))
       elseif accept_kw("DROP") then
-        if accept_word("IDENTITY") then
+        if accept_word("SCOPE") then
+          s.action, s.cascade = "drop_scope", drop_behavior()
+        elseif accept_word("IDENTITY") then
           s.action = "drop_identity"
           if accept_kw("IF") then
             expect_kw("EXISTS")
@@ -4413,10 +4421,9 @@ function M.parse(sql, file, dynamic)
         s.likes = s.likes or {}
         s.likes[#s.likes + 1] = like
       else
-        if s.of then
-          later_parsers("type").ref_is()
+        if not (s.of and later_parsers("type").ref_is(s)) then
+          column_def(s)
         end
-        column_def(s)
       end
       -- table constraints need no comma between them (parse.y tconscomma)
       local next_tcons = in_tcons
@@ -5542,6 +5549,20 @@ function M.parse(sql, file, dynamic)
               syntax(list[n] or peek())
             end
             return n + 1
+          elseif first == "REF" and op_at(k + 1, "(") then -- REF([db.]type) [SCOPE [db.]table]
+            local function dotted(n)
+              n = op_at(n + 1, ".") and n + 2 or n
+              local u = list[n]
+              if not u or (u.type ~= "id" and u.type ~= "keyword") then
+                syntax(u or peek())
+              end
+              return n + 1
+            end
+            local n = dotted(k + 2)
+            if not op_at(n, ")") then
+              syntax(list[n] or peek())
+            end
+            return word_at(n + 1) == "SCOPE" and dotted(n + 2) or n + 1
           elseif CONSTRUCTORS[first] then
             unsupported(t, "the type " .. first)
           end
@@ -7844,7 +7865,10 @@ function M.parse(sql, file, dynamic)
       end
       for k = from, i - 1 do
         local u = toks[k]
-        local label = u.type == "op" and NONSTANDARD_OPS[u.value]
+        local after = u.value == "->" and toks[k + 1] or nil -- (a name: a reference's, perhaps)
+        local label = u.type == "op"
+            and not (after and (after.type == "id" or after.type == "keyword"))
+            and NONSTANDARD_OPS[u.value]
           or u.type == "keyword" and not u.named and NONSTANDARD_KEYWORDS[u.value]
           or u.type == "id" and not u.accessor and NONSTANDARD_QUOTES[u.quoted]
           or u.type == "variable" and u.value ~= "?" and "parameters other than ?"

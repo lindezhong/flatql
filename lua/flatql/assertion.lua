@@ -40,7 +40,7 @@ end
 ---@return table
 function M.reads(session, schema, tree)
   local dbs = session.dbs
-  local out, seen = {}, {}
+  local out, seen, refs = {}, {}, false
   local walk
   local function reads(sc, name)
     if type(name) ~= "string" then
@@ -70,6 +70,14 @@ function M.reads(session, schema, tree)
     for _, f in ipairs(type(node.from) == "table" and node.from or {}) do
       if not f.select then
         reads(f.schema, f.name)
+      end
+    end
+    if require("flatql.reference").reads(node) and not refs then
+      refs = true -- (which of the tables: known when planned)
+      for _, d in ipairs(units(session)) do
+        require("flatql.reference").each_table(d, function(inner, name)
+          reads(dbs:name_of(d, inner), name)
+        end)
       end
     end
     if node.kind == "inlist" and node.table then

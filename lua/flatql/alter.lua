@@ -884,7 +884,7 @@ function M.retyped_routine(text, s, toks)
 end
 
 ---A statement's text with a text put before some of its tokens (sqlpath.lua): toks { token,
----text }.
+---text }, or { token, text, true }: the text in its place.
 ---@param s table a statement parsed alone
 ---@param toks table[]
 ---@return string
@@ -893,7 +893,7 @@ function M.qualified(s, toks)
   local inner = s.text_body and owned(s.body, {}) or {}
   for k, t in ipairs(toks) do
     local from = inner[t[1]] and s.text_body.value or s.sql
-    list[k] = { t[1], t[2] .. from:sub(t[1].pos, t[1].stop) }
+    list[k] = { t[1], t[2] .. (t[3] and "" or from:sub(t[1].pos, t[1].stop)) }
   end
   if s.kind == "create_routine" then
     return replaced_routine({ text = s.sql, col = 1 }, s, list)[1]
@@ -1216,6 +1216,11 @@ local function rename_table(session, s)
     end
     return r
   end)
+  require("flatql.reference").write(
+    session,
+    d,
+    (require("flatql.reference").scoped(d, sc, old, new))
+  )
   local ndef = assert(d.catalog:def(sc, new))
   if st then
     local nst = storage.altered(st, ndef, identity(ndef), nil, nil, path or nil)
@@ -1980,6 +1985,7 @@ end
 -- NULL (both PostgreSQL's).
 local function drop_key(session, s, schema, def, st, d, sc, ix)
   local pk = ix.origin == "pk"
+  require("flatql.typedtable").refuse_key(def, ix)
   if pk and def.without_rowid then
     E.raise("ERROR", "cannot drop the PRIMARY KEY of a WITHOUT ROWID table: %s", def.name)
   elseif pk and def.autoincrement then
@@ -2645,7 +2651,15 @@ local function drop_period(session, s)
   return 0
 end
 
+-- ALTER [COLUMN] c ADD SCOPE s | DROP SCOPE (reference.lua).
+local function column_scope(session, s, run)
+  local schema, def, _, d, sc = target(session, s)
+  return require("flatql.reference").alter_scope(session, s, schema, def, d, sc, run)
+end
+
 local ACTIONS = {
+  add_scope = column_scope,
+  drop_scope = column_scope,
   add_period = add_period,
   add_versioning = add_versioning,
   drop_versioning = drop_versioning,
@@ -2677,8 +2691,9 @@ M.plain_default = plain_default
 ---Run an ALTER TABLE statement; returns its changes (0).
 ---@param session table
 ---@param s table the alter_table statement
+---@param run fun(s: table)? runs a statement of CASCADE
 ---@return integer
-function M.run(session, s)
+function M.run(session, s, run)
   if s.matview and s.if_exists then
     local ok = pcall(session.dbs.find, session.dbs, s.schema, s.table)
     if not ok then
@@ -2712,7 +2727,7 @@ function M.run(session, s)
     local what = s.action:upper():gsub("_", " ")
     E.raise("UNSUPPORTED", "ALTER TABLE ... %s is not supported", what)
   end
-  return fn(session, s)
+  return fn(session, s, run)
 end
 
 return M

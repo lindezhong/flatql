@@ -278,7 +278,7 @@ SELECT name, type, ncol FROM flatql.table_list WHERE schema = 'flatql'
 'settings','table',2
 'table_list','virtual',8
 'tables','table',12
-'types','table',12
+'types','table',13
 'user_mappings','table',3
 
 onlyif flatql
