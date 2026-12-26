@@ -56,6 +56,7 @@ local AFFINITY = {
   ARRAY = "array",
   MULTISET = "multiset",
   ROW = "row",
+  OBJECT = "object",
 }
 local DATETIME_AFF = {
   date = true,
@@ -68,6 +69,7 @@ local DATETIME_AFF = {
 M.DATETIME_AFF = DATETIME_AFF
 local NUMERIC_AFF = { integer = true, real = true, decimal = true, numeric = true, decfloat = true }
 M.AFFINITY = AFFINITY
+M.ROWS = { row = true, object = true } -- the affinities of values with fields
 
 local function const(v)
   return {
@@ -89,6 +91,8 @@ local COMPARISON =
 local function compare_affinity(a, b)
   if a == "row" or b == "row" then
     return "row" -- (its fields compare as they are; a text beside one is read as its type)
+  elseif a == "object" or b == "object" then
+    return "object"
   end
   if a == "array" or b == "array" then
     if a == "multiset" or b == "multiset" then
@@ -204,6 +208,8 @@ local function apply(aff, a, b)
   elseif DATETIME_AFF[aff] then
     a, b = datetime_aff(aff, a), datetime_aff(aff, b)
     return T.alike(a, b)
+  elseif aff == "object" then
+    return require("flatql.rowvalue").objects(a, b)
   end
   return a, b
 end
@@ -395,9 +401,12 @@ local function colref(scope, cid, cx, env)
   return {
     f = f,
     aff = AFFINITY[col.affinity],
-    t = col.affinity == "ROW" and col.domain and col.domain.key
+    t = (col.affinity == "ROW" or col.affinity == "OBJECT") and col.domain and col.domain.key
       or col.affinity == "ROW" and overload.designator(cx and cx.session, col.type)
-      or col.affinity == "ROW" and col.meta and overload.of_column(cx and cx.session, col.meta)
+      or (col.affinity == "ROW" or col.affinity == "OBJECT") and col.meta and overload.of_column(
+        cx and cx.session,
+        col.meta
+      )
       or nil,
     -- A data type that orders its values does so over the column's collation (16.10).
     coll = xt and xt.coll or col.undetermined or collations.of_column(scope.realm, col),
@@ -758,7 +767,7 @@ local function accessor(e, cx)
     E.raise("ERROR", "no such column: %s", qualified(e.args[1]))
   end
   ---@cast x table
-  if x.aff == "row" or x.aff == "array" and e.accessor.has_field then
+  if M.ROWS[x.aff] or x.aff == "array" and e.accessor.has_field then
     local r = sqlrow().walk(e, x, steps and 2 or 1, cx)
     r.name = e.accessor.name or x.name
     return r
@@ -769,7 +778,9 @@ local function accessor(e, cx)
     r.name = x.name
     return r
   end
-  if not is_json(x) then
+  if e.accessor.failed then
+    error(e.accessor.failed, 0)
+  elseif not is_json(x) then
     E.raise("ERROR", "the column %s is not JSON: it has no members", qualified(e.args[1]))
   end
   local path = steps and { kind = "literal", value = "lax $" .. steps } or e.args[2]
@@ -817,7 +828,7 @@ local function subscripted(c, cx)
   else
     ok, x = pcall(accessor_base, node, cx)
     if ok and x ~= nil and not is_json(x) then
-      ok = x.aff == "row" or x.aff == "array" and node.accessor.element ~= nil
+      ok = M.ROWS[x.aff] or x.aff == "array" and node.accessor.element ~= nil
     else
       ok = ok and x ~= nil
     end
@@ -887,7 +898,7 @@ local function resolve_column(e, cx)
       local r = compile(json.accessor({ kind = "compiled", x = x }, json.member(e.name)), cx)
       r.name = e.name
       return r
-    elseif x and x.aff == "row" then -- the field c of the column b
+    elseif x and M.ROWS[x.aff] then -- the field c of the column b
       e.member = true
       return (sqlrow().field(x, e.name, cx.session))
     end
@@ -895,7 +906,7 @@ local function resolve_column(e, cx)
     -- a.b, no column b of a table a: the field b of the column a.
     local base = { kind = "column", name = e.table, tok = e.ttok, member_of = e }
     local x = find_column(base, cx)
-    if x and x.aff == "row" then
+    if x and M.ROWS[x.aff] then
       e.member = true
       return (sqlrow().field(x, e.name, cx.session))
     end
@@ -2303,6 +2314,11 @@ end
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
+  if e.method then
+    return require("flatql.structured").method(e, cx, compile)
+  elseif e.new then
+    return require("flatql.structured").new_value(e, cx, compile)
+  end
   local special = cx.match and cx.match.call(e, cx, lname) -- (rowpattern.lua)
   if special then
     return special
@@ -2376,7 +2392,8 @@ local function call(e, cx)
     return const(collations.name(session, x))
   end
   if not e.std and session and session.dbs then
-    local converted = distinct.any(session) and distinct.convert(e, cx, compile)
+    local converted = distinct.any(session)
+      and (require("flatql.structured").call(e, cx, compile) or distinct.convert(e, cx, compile))
     if converted then
       return converted
     end
@@ -3715,9 +3732,12 @@ local function compile_node(e, cx)
 end
 function compile(e, cx)
   local x = compile_node(e, cx)
-  if T.rows and not x.t and (x.aff == "row" or x.aff == nil and MAY_BE_ROW[e.kind]) then
+  if T.rows and not x.t and (M.ROWS[x.aff] or x.aff == nil and MAY_BE_ROW[e.kind]) then
     local t = overload.type_of(e, cx)
-    if T.row_type(t) then
+    local dom = overload.distinct(t)
+    if dom and dom.structured then
+      x.aff, x.t, x.distinct = "object", t, dom
+    elseif T.row_type(t) then
       x.aff, x.t = "row", t
       x.type = x.type or e.kind == "cast" and e.type or nil
       if e.kind == "case" or e.kind == "call" then -- of branches, of coalesce()'s arguments
@@ -5311,6 +5331,7 @@ local AFF_NAME = {
   array = "ARRAY",
   multiset = "MULTISET",
   row = "ROW",
+  object = "OBJECT",
 }
 -- quals: the tables of the columns of joins in parentheses (their select's quals), whose
 -- names stay as they are (select.c:6716, SF_NestedFrom), each found by its table.
@@ -5436,7 +5457,7 @@ local function column_meta(x)
     cid = x.cid,
     src = x.src,
     distinct = x.distinct,
-    t = x.aff == "row" and x.t or nil,
+    t = M.ROWS[x.aff] and x.t or nil,
   }
 end
 
@@ -6003,7 +6024,7 @@ local function unnest_def(f, cx)
     return nil
   end
   local columns, by_name = {}, {}
-  local widths, of_rows = {}, false -- of an array of rows: a column for each field (7.6 SR 7 m)
+  local widths, of_rows = {}, {} -- of an array of rows: a column for each field (7.6 SR 7 m)
   local saved = cx.used
   cx.used = {}
   for i, a in ipairs(f.args) do
@@ -6025,8 +6046,8 @@ local function unnest_def(f, cx)
     end
     local plain = overload.plain(cx.session, of)
     local ty = T.row_type(plain)
-    if ty then
-      widths[i], of_rows = ty.n, true
+    if ty and not ty.object then -- (a structured type's values are one column: 7.6 SR 8)
+      widths[i], of_rows[i] = ty.n, true
       for k = 1, ty.n do
         local type = ty.types[k] ~= "ANY" and ty.types[k] or nil
         local own = plain ~= of and T.row_type(of).types[k] or nil
@@ -6080,7 +6101,7 @@ local function unnest_def(f, cx)
           if v and k <= v.n then
             x = v[k]
           end
-          if of_rows and T.is_row(x) then
+          if of_rows[i] and T.is_row(x) then
             for j = 1, widths[i] do
               r[at + j] = x[j]
             end

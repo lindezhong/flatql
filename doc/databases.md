@@ -100,9 +100,9 @@ The standard's schema is flatql's database (the first part of `sales.orders`):
 - `AUTHORIZATION user` is taken and recorded nowhere: a handle has one user. Without a
   name the schema is named after the user, as in PostgreSQL.
 - `DROP SCHEMA [IF EXISTS] name, ...` is `RESTRICT` unless `CASCADE`: a schema that
-  holds a table, a view, a materialized view, a sequence, a domain, a distinct type, an
-  assertion, a function or a procedure is not dropped (`cannot drop schema sales because other
-  objects depend on it`). `CASCADE` drops it as
+  holds a table, a view, a materialized view, a sequence, a domain, a distinct or a
+  structured type, an assertion, a function or a procedure is not dropped (`cannot drop schema
+  sales because other objects depend on it`). `CASCADE` drops it as
   `DROP DATABASE` does, with PostgreSQL's notice (`drop cascades to table sales.orders`).
 - `SET SCHEMA 'name'` is `USE name`, but takes a schema that does not exist, as the standard
   and PostgreSQL do: `CURRENT_SCHEMA` gives it, a name without a schema is then in none

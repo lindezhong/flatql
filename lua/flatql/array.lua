@@ -195,7 +195,7 @@ function M.from_node(x, of, file)
     ---@cast inner string
     local items, n = from_json(x, inner, file)
     return M.new(items, n, nil, MT_OF[kind])
-  elseif t == "o" and aff == "ROW" then
+  elseif t == "o" and (aff == "ROW" or aff == "OBJECT") then
     local ty = T.row_type(of) --[[@as table]]
     local rows = require("flatql.rowvalue")
     local items = rows.members(x, ty, file)

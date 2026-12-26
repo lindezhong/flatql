@@ -1309,7 +1309,7 @@ function ROWS.triggered_update_columns(cx, emit)
 end
 
 -- Distinct types: ordered by the function that gives the source type's value (9075-2 11.51
--- GR 1). flatql has no structured types.
+-- GR 1). Structured types have no ordering of the user's.
 function ROWS.user_defined_types(cx, emit)
   each_row(cx, "types", function(schema, row, s)
     local dom = s.unit.catalog:domain(s.inner, row[2])
@@ -1327,7 +1327,14 @@ function ROWS.user_defined_types(cx, emit)
       ordering_routine_name = dom.to_source,
       source_dtd_identifier = "1",
     }
-    put_type(r, dom.base)
+    if dom.structured then
+      r.user_defined_type_category, r.reference_type = "STRUCTURED", "SYSTEM GENERATED"
+      r.is_instantiable, r.is_final = yes(dom.instantiable), yes(dom.final)
+      r.ordering_form, r.ordering_category, r.source_dtd_identifier = "NONE", nil, nil
+      r.ordering_routine_catalog, r.ordering_routine_schema = nil, nil
+    else
+      put_type(r, dom.base)
+    end
     emit(r)
   end)
 end
@@ -1402,7 +1409,9 @@ local function inner_types(cx, emit, what)
   end)
   each_row(cx, "types", function(schema, row, s)
     local about = { schema = schema, name = row[2], type = "USER-DEFINED TYPE" }
-    put_inner(cx, emit, about, row[3], "1", s, schema, what)
+    if row[3] ~= NULL then -- (a distinct type's)
+      put_inner(cx, emit, about, row[3], "1", s, schema, what)
+    end
   end)
   each_row(cx, "routines", function(schema, row, s)
     local r, ast = routine_of(schema, row)

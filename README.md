@@ -82,6 +82,7 @@ SQLite lacks) over text files.
 | rows: `ROW(x INTEGER, y TEXT)` columns (JSON objects in the file), `ROW(1, 'a')`, `t.a.x`, `(a).x`, `t.a.* AS (p, q)`, `SET a.x = 5` | 0.13.0 |
 | your own collations: `CREATE COLLATION label FROM nocase PAD SPACE`, `DROP COLLATION`; `SET COLLATION`, `COLLATION FOR (x)` | 0.13.0 |
 | distinct types: `CREATE TYPE usd AS decimal(10, 2)`, `DROP TYPE` | 0.13.0 |
+| structured types: `CREATE TYPE addr AS (street text, zip integer) NOT FINAL`, `NEW addr().zip(5)`, `a.zip()`, `SET a.zip = 6`; columns (JSON objects in the file), arrays | 0.13.0 |
 | your own casts of them: `CREATE CAST (usd AS integer) WITH FUNCTION f (usd)`, `DROP CAST` | 0.13.0 |
 | dynamic SQL: `PREPARE p FROM '...'`, `EXECUTE p USING 1`, `EXECUTE IMMEDIATE`; `DECLARE c CURSOR FOR p`, `OPEN c USING 1`; `DESCRIBE`, descriptor areas; in procedures `EXECUTE p INTO x`; PostgreSQL's `PREPARE p AS` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |

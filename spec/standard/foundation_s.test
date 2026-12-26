@@ -154,9 +154,8 @@ select data_type, udt_name from information_schema.columns where table_name = 't
 'USER-DEFINED','usd'
 
 feature S023
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type addr as (street varchar(20), zip integer) not final
 
@@ -164,24 +163,53 @@ skipif postgresql
 statement ok
 create table p (a addr)
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into p values (new addr().street('Main').zip(5))
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 query
 select p.a.zip(), p.a.street() from p
 ----
 5,'Main'
 
-feature S024
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+# by hand: NULL of NULL; a mutator of NULL is an error (9075-2 11.52 GR 5, 6)
+skipif postgresql
+query
+select a.zip() from (select cast(null as addr) as a) as x
+----
+NULL
+
+# by hand
+skipif postgresql
+statement error
+select cast(null as addr).zip(1)
+----
+2202D
+
+# by hand: SET a.zip = 6 is a = a.zip(6) (14.15)
+skipif postgresql
+statement ok
+update p set a.zip = 6
+
+# by hand
+skipif postgresql
+query
+select p.a.zip(), addr().zip() from p
+----
+6,NULL
+
+# by hand; flatql: no methods of the user's
 skipif postgresql
 xfail flatql
+statement ok
+create type m as (a integer) not final method twice () returns integer
+
+feature S024
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
+skipif postgresql
 statement ok
 create type shape as (name varchar(10)) not instantiable not final
 
@@ -211,26 +239,30 @@ select s.x.name() from s
 
 # a type NOT INSTANTIABLE has no constructor (flatql: no structured types)
 skipif postgresql
-xfail flatql
 statement error
 select new shape()
 ----
 0A000
 
 feature S025
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type f as (a integer) final
 
-# a FINAL type has no subtypes; flatql: no structured types
+# a FINAL type has no subtypes
 skipif postgresql
-xfail flatql
 statement error
 create type g under f as (b integer) not final
 ----
 42809
+
+# by hand: a FINAL type is instantiable (9075-2 11.51 SR 6)
+skipif postgresql
+statement error
+create type h as (a integer) not instantiable final
+----
+42P17
 
 feature S026
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
@@ -261,17 +293,22 @@ select new c().r(4).twice()
 8
 
 feature S028
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no structured types
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type o1 as (a integer) not final instantiable
 
-# no structured types
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type o2 as (a integer) instantiable not final
+
+# by hand: each option once (9075-2 11.51 SR 4)
+skipif postgresql
+statement error
+create type o3 as (a integer) not final instantiable final
+----
+42601
 
 feature S041
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no reference types
@@ -346,8 +383,6 @@ statement ok
 create type k as (a integer) not final ref using integer
 
 feature S051
-# no typed tables
-xfail flatql
 statement ok
 create type addr as (street varchar(20), zip integer)
 
@@ -437,9 +472,8 @@ statement ok
 drop schema s1 cascade
 
 feature S081
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtables
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final
 
@@ -514,25 +548,31 @@ select x[1], cardinality(x) from t
 'a',2
 
 feature S092
-# no structured types
-xfail flatql
 statement ok
 create type addr as (street varchar(20), zip integer)
 
 statement ok
 create table t (x addr array[2])
 
-# no structured types
-xfail flatql
 statement ok
 insert into t values (array[cast(row('Main', 5) as addr)])
 
-# no structured types
-xfail flatql
 query
 select cardinality(x) from t
 ----
 1
+
+query
+select x[1] = cast(row('Main', 5) as addr) from t
+----
+TRUE
+
+# by hand
+skipif postgresql
+query
+select x[1].zip(), new addr().zip() is null from t
+----
+5,TRUE
 
 feature S093
 # PostgreSQL has no distinct types: by hand
@@ -560,7 +600,6 @@ select cast(x[1] as integer) from t
 feature S094
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; 
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final
 
@@ -716,9 +755,8 @@ select a from only (t)
 1
 
 feature S151
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no type predicate
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final
 
@@ -755,9 +793,8 @@ select t.p.name() from t where p is of (only person)
 'Bob'
 
 feature S161
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtypes
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final
 
@@ -786,9 +823,8 @@ select treat(p as student).school() from t
 'X'
 
 feature S162
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no subtypes
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type person as (name varchar(10)) not final
 
@@ -979,21 +1015,18 @@ select cast(cast(5 as usd) as decimal(10, 2))
 42846
 
 feature S241
-# PostgreSQL's transforms are for its procedural languages: by hand; flatql: no transforms
+# PostgreSQL's transforms are for its procedural languages: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type num as (n integer) final
 
-# no transforms
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function num_out (m num) returns integer return m.n()
 
-# no transforms
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function num_in (i integer) returns num return new num().n(i)
 
@@ -1010,21 +1043,18 @@ statement ok
 drop transform g for num
 
 feature S242
-# PostgreSQL's transforms are for its procedural languages: by hand; flatql: no transforms
+# PostgreSQL's transforms are for its procedural languages: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type num as (n integer) final
 
-# no transforms
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function num_out (m num) returns integer return m.n()
 
-# no transforms
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 create function num_in (i integer) returns num return new num().n(i)
 
@@ -1041,9 +1071,8 @@ statement ok
 alter transform for num g (drop to sql)
 
 feature S251
-# PostgreSQL has no CREATE ORDERING: by hand; flatql: no user-defined orderings
+# PostgreSQL has no CREATE ORDERING: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type num as (n integer) final
 
@@ -1053,25 +1082,24 @@ xfail flatql
 statement ok
 create ordering for num equals only by state
 
-# no user-defined orderings
+# by hand
 skipif postgresql
-xfail flatql
 query
 select new num().n(1) = new num().n(1)
 ----
 TRUE
 
-# EQUALS ONLY
+# EQUALS ONLY; flatql: no user-defined orderings
 skipif postgresql
+xfail flatql
 statement error
 select new num().n(1) < new num().n(2)
 ----
 42883
 
 feature S261
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no methods
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type num as (n integer) final
 
@@ -1265,9 +1293,8 @@ select collect(x) from (values (1)) as v (x) where x > 1
 NULL
 
 feature S272
-# PostgreSQL has no multisets: by hand; flatql: no multisets
+# PostgreSQL has no multisets: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type num as (n integer) final
 
@@ -1276,24 +1303,28 @@ skipif postgresql
 statement ok
 create table t (m num multiset)
 
-# no multisets
+# by hand
 skipif postgresql
-xfail flatql
 statement ok
 insert into t values (multiset[new num().n(1)])
 
-# no multisets
+# by hand
 skipif postgresql
-xfail flatql
 query
 select cardinality(m) from t
 ----
 1
 
-feature S274
-# PostgreSQL has no multisets: by hand; flatql: no multisets
+# by hand
 skipif postgresql
-xfail flatql
+query
+select new num().n(1) member of m, m = multiset[new num().n(1)], new num() member of m from t
+----
+TRUE,TRUE,FALSE
+
+feature S274
+# PostgreSQL has no multisets: by hand
+skipif postgresql
 statement ok
 create type person as (name varchar(10)) not final
 

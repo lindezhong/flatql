@@ -106,7 +106,9 @@ function M.distinct(t)
 end
 
 local function key_of(dom)
-  if dom.fields then -- (a row type's: Catalog.row_of)
+  if dom.structured then
+    DISTINCT[dom.key] = dom
+  elseif dom.fields then -- (a row type's: Catalog.row_of)
     for _, d in pairs(dom.fields) do
       if d.key then
         key_of(d)
@@ -131,7 +133,9 @@ function M.name(t)
     return M.name(of) .. (kind == "MULTISET" and " multiset" or "[]")
   end
   local row = T.row_type(t)
-  if row then
+  if row and row.object then
+    return row.title
+  elseif row then
     local out = {}
     for i, u in ipairs(row.types) do
       out[i] = row.names[i] .. " " .. M.name(u)
@@ -167,7 +171,9 @@ local function designator(session, name, d, sc, home)
     return (designator(session, of, d, sc, home) or of:upper()) .. " " .. collection
   end
   local row = T.row_type(name)
-  if row then
+  if row and row.object then
+    return name
+  elseif row then
     local types = {}
     for i, t in ipairs(row.types) do
       types[i] = designator(session, t, d, sc, home) or t:upper()
@@ -187,7 +193,9 @@ function builtin(name)
     return (builtin(of) or of:upper()) .. " " .. collection
   end
   local row = T.row_type(name)
-  if row then
+  if row and row.object then
+    return name
+  elseif row then
     local types = {}
     for i, t in ipairs(row.types) do
       types[i] = builtin(t) or t:upper()
@@ -386,7 +394,7 @@ local function of_value(v)
   elseif T.is_collection(v) then
     return v.t and v.t .. " " .. T.typeof(v):upper()
   elseif T.is_row(v) then
-    return v.ty.name
+    return v.ty.key or v.ty.name
   end
   return BY_AFFINITY[T.typeof(v)]
 end
@@ -422,7 +430,7 @@ function M.distinct_in(t)
     t = element_type(t)
   end
   local row = T.row_type(t)
-  for _, u in ipairs(row and row.types or {}) do
+  for _, u in ipairs(row and not row.object and row.types or {}) do
     local dom = M.distinct_in(u)
     if dom then
       return dom

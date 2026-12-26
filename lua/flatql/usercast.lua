@@ -81,7 +81,13 @@ function M.pick(session, from, to, assign)
     end
   end)
   local source, p
-  if dom and not other then
+  if dom and dom.structured and not other then
+    source = same(distinct.source_of(session, dom))
+    p = require("flatql.structured").makes(session, from, dom) and 1000 or nil
+  elseif other and other.structured and not dom then
+    source = from
+    p = require("flatql.structured").gives(to, assign) and 1 or nil
+  elseif dom and not other then
     source = same(distinct.source_of(session, dom))
     p = overload.precedence(from, source)
     p = p or (assign or distinct.makes(session, from, dom)) and 1000 or nil

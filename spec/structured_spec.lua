@@ -1,0 +1,127 @@
+-- Structured types (doc/sql.md#structured-types) where a script does not see them: the three
+-- formats' files, Lua's values, SQLSTATEs, two sessions, what a prepared statement's markers are.
+local flatql = require("flatql")
+local helpers = require("spec.helpers")
+
+local SETUP = [[
+  CREATE TYPE usd AS decimal(5, 2);
+  CREATE TYPE addr AS (street varchar(5), "Zip c" integer DEFAULT 7, b blob, d date, p usd) NOT FINAL;
+  CREATE TYPE deep AS (a addr, l addr ARRAY, r ROW(x addr)) FINAL;
+]]
+
+local function texts(db, sql)
+  local out = {}
+  for row in db:rows(sql) do
+    local r = {}
+    for i = 1, #row do
+      r[i] = flatql.typeof(row, i) == "null" and "NULL" or tostring(row[i])
+    end
+    out[#out + 1] = table.concat(r, " ")
+  end
+  return out
+end
+
+describe("structured types", function()
+  for _, format in ipairs({ "json", "yaml", "csv" }) do
+    it("have values that are the same when read again: " .. format, function()
+      local dir = helpers.tmpdir()
+      local db = assert(flatql.open(dir))
+      assert(db:exec(SETUP))
+      assert(db:exec("CREATE TABLE t (id integer PRIMARY KEY, a addr, d deep) USING " .. format))
+      assert(db:exec([[INSERT INTO t VALUES (1, NULL, NULL), (2, NEW addr(), NEW deep()),
+        (3, NEW addr().street('x').b(x'00ff').d(DATE '2024-01-31').p(1.5),
+          NEW deep().a(addr()).l(ARRAY[addr(), NULL]).r(ROW(addr())))]]))
+      local sql = [[SELECT id, CAST(a AS text), CAST(d AS text), t.d.l[1]."Zip c", a.b(), a.d(),
+        a.p(), a = NEW addr() FROM t ORDER BY id]]
+      local before = texts(db, sql)
+      assert.are.equal(3, #before)
+      db:close()
+      db = assert(flatql.open(dir))
+      assert.same(before, texts(db, sql))
+      assert(db:exec("UPDATE t SET a.street = 'y', d.a.street = 'z' WHERE id = 3"))
+      local after = texts(db, sql)
+      assert.is_not.same(before, after)
+      db:close()
+      db = assert(flatql.open(dir))
+      assert.same(after, texts(db, sql))
+      assert.same({ "ok" }, texts(db, "PRAGMA integrity_check"))
+      db:close()
+    end)
+  end
+
+  it("have Lua tables by the attributes' names as values", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TYPE addr AS (street text, zip integer); CREATE TABLE t (a addr)"))
+    assert(db:exec("INSERT INTO t VALUES (?)", { { street = "Main", zip = 5 } }))
+    for row in db:rows("SELECT a, a.zip() FROM t") do
+      assert.are.equal("Main", row[1].street)
+      assert.are.equal(5, row[1].zip)
+      assert.are.equal(5, row[2])
+      for n in db:rows("SELECT count(*) FROM t WHERE a = ?", { row[1] }) do
+        assert.are.equal(1, n[1])
+      end
+    end
+    db:close()
+  end)
+
+  it("have the standard's SQLSTATEs", function()
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TYPE addr AS (zip integer); CREATE TABLE t (a addr)"))
+    for sql, state in pairs({
+      ["SELECT CAST(NULL AS addr).zip(1)"] = "2202D",
+      ["CREATE TYPE s UNDER addr AS (x integer) FINAL"] = "42809",
+      ["CREATE TYPE s AS (x integer, X integer)"] = "42701",
+      ["CREATE TYPE s AS (x integer) FINAL NOT INSTANTIABLE"] = "42P17",
+      ["SELECT NEW addr().town()"] = "42883",
+      ["SELECT NEW town()"] = "42704",
+      ["SELECT NEW addr() + 1"] = "42883",
+      ["SELECT CAST(1 AS addr)"] = "42846",
+      ["INSERT INTO t VALUES (1)"] = "42804",
+      ["CREATE TYPE addr AS (zip integer)"] = "42710",
+      ["DROP TYPE addr"] = "2BP01",
+    }) do
+      local ok, err = db:exec(sql)
+      assert(not ok and err, sql)
+      assert.are.equal(state, err.sqlstate, sql)
+    end
+    db:close()
+  end)
+
+  it("are refused when written wrong by hand", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec("CREATE TYPE addr AS (zip integer)"))
+    db:close()
+    for attributes, said in pairs({
+      ["x"] = "type addr needs its source, or its attributes as a JSON array",
+      ["[1]"] = "type addr needs its source, or its attributes as a JSON array",
+      ['[{\\"name\\":\\"a\\"}]'] = "type addr needs its source, or its attributes",
+      ['[{\\"name\\":\\"a\\",\\"type\\":\\"addr\\"}]'] = "type addr has itself as an attribute",
+      ['[{\\"name\\":\\"a\\",\\"type\\":\\"addr ARRAY\\"}]'] = "has itself as an attribute",
+    }) do
+      local f = assert(io.open(dir .. "/.flatql/types.json", "wb"))
+      f:write('[{"schema": "main", "name": "addr", "attributes": "' .. attributes .. '"}]')
+      f:close()
+      local d, e = flatql.open(dir)
+      if d then
+        d, e = d:exec("SELECT NEW addr()")
+      end
+      assert.is_nil(d)
+      assert.truthy(tostring(e):find(said, 1, true))
+    end
+  end)
+
+  it("are read anew when another session changes them", function()
+    local dir = helpers.tmpdir()
+    local a, b = assert(flatql.open(dir)), assert(flatql.open(dir))
+    assert(a:exec("CREATE TYPE addr AS (zip integer); CREATE TABLE t (a addr)"))
+    assert(a:exec("INSERT INTO t VALUES (NEW addr().zip(1))"))
+    assert.same({ "1" }, texts(b, "SELECT a.zip() FROM t WHERE a = NEW addr().zip(1)"))
+    assert(b:exec("CREATE TYPE other AS (x integer); INSERT INTO t VALUES (NEW addr().zip(2))"))
+    assert.same({ "1", "2" }, texts(a, "SELECT a.zip() FROM t ORDER BY a"))
+    assert(b:exec("INSERT INTO t VALUES (NEW addr().zip(1))"))
+    assert.same({ "1 2", "2 1" }, texts(a, "SELECT a.zip(), count(*) FROM t GROUP BY a ORDER BY a"))
+    a:close()
+    b:close()
+  end)
+end)

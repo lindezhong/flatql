@@ -1594,6 +1594,17 @@ function M.make_row_type(names, types)
   return ty
 end
 
+local objects = 0
+
+---A structured type's ty (structured.lua) known by a name made for it, its name.
+---@param ty table
+function M.object_type(ty)
+  objects = objects + 1
+  ty.name = ("=OBJECT %d"):format(objects)
+  row_types[ty.name] = ty
+  M.rows = true
+end
+
 ---The row type a type's name names, ROW(x INTEGER, y VARCHAR(5)); nil for another type.
 ---@param name string?
 ---@return table? ty make_row_type's
@@ -1699,8 +1710,10 @@ function M.affinity(name)
   local _, _, collection = M.collection_type(name)
   if collection then
     return collection
-  elseif M.row_type(name) then
-    return "ROW"
+  end
+  local row = M.row_type(name)
+  if row then
+    return row.object and "OBJECT" or "ROW"
   end
   local dtype = M.datetime_type(name)
   if dtype then
@@ -1833,7 +1846,7 @@ function M.coerce(v, decl)
     end
     return decl == "TEXT" and v.s or nil
   elseif t == "table" and getmetatable(v) == ROW_MT then
-    if decl == "ROW" then
+    if decl == "ROW" or decl == "OBJECT" then
       return v
     elseif decl == "JSON" then
       return M.json(rows().text(v, require("flatql.json").value_text))
@@ -1841,7 +1854,7 @@ function M.coerce(v, decl)
     return decl == "TEXT" and v.s or nil
   elseif v == NULL or decl == "ANY" then
     return v
-  elseif decl == "ARRAY" or decl == "MULTISET" or decl == "ROW" then
+  elseif decl == "ARRAY" or decl == "MULTISET" or decl == "ROW" or decl == "OBJECT" then
     -- (its type's name says what of: array.lua and rowvalue.lua store)
     return (t == "string" or getmetatable(v) == JSON_MT) and v or nil
   end
@@ -2364,7 +2377,7 @@ function M.store(v, col, loose)
     end
     return c
   elseif type(v) == "string" then
-    if col.affinity == "ARRAY" or col.affinity == "ROW" then
+    if col.affinity == "ARRAY" or col.affinity == "ROW" or col.affinity == "OBJECT" then
       return fit(v, loose)
     end
     local ok, x = pcall(fit, v) -- (an interval's text is read with its fields)
@@ -2408,7 +2421,7 @@ local function cast(v, name, assign)
   local t = type(v)
   if aff == "ARRAY" or aff == "MULTISET" then
     return arrays().cast(v, name, assign)
-  elseif aff == "ROW" then
+  elseif aff == "ROW" or aff == "OBJECT" then
     return rows().cast(v, name, assign)
   elseif
     t == "table"

@@ -3037,8 +3037,64 @@ type with constraints; a distinct type has no constraints, and is not its source
   a table's last, a key's or an index's: it fails), views, triggers, routines, `DEFAULT`s and
   `CHECK`s, casts. `DROP SCHEMA` does the same for what other databases have of its types.
 - The source is a built-in type or an [array](#arrays) of one: not a domain, nor a distinct
-  type. `FINAL` may be written, as every one is; there are no structured types (`CREATE TYPE
-  point AS (x integer, ...)`, `0A000`), no `ALTER TYPE` and no `COMMENT ON TYPE`.
+  type. `FINAL` may be written, as every one is; there is no `ALTER TYPE` and no `COMMENT ON
+  TYPE`. `CREATE TYPE point AS (x integer, ...)` makes a [structured type](#structured-types).
+- They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
+  `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
+
+### Structured types
+
+```sql
+CREATE TYPE addr AS (street varchar(20), zip integer DEFAULT 1000) NOT FINAL;
+CREATE TABLE people (name text, home addr);
+INSERT INTO people VALUES ('Ann', NEW addr().street('Main').zip(1234)), ('Bob', addr());
+SELECT name, home.zip(), home.street() FROM people;       -- Ann | 1234 | Main, Bob | 1000 | NULL
+SELECT home FROM people WHERE name = 'Ann';               -- {"street":"Main","zip":1234}
+UPDATE people SET home.street = 'Side' WHERE name = 'Bob';
+SELECT name FROM people WHERE home = NEW addr().street('Side');                       -- Bob
+```
+
+The standard's S023, S025 and S028: a type whose values have attributes. PostgreSQL's composite
+types are these without methods; SQLite has none. A [row type](#rows) is written where it is used
+and is its fields; a structured type has a name, and is mixed up with no other type.
+
+- **`CREATE TYPE t AS (name type [DEFAULT x] [COLLATE c], ...)`**: the attributes, then, in any
+  order and each once, `FINAL` or `NOT FINAL`, `INSTANTIABLE` or `NOT INSTANTIABLE`. The standard
+  wants one of the first two, PostgreSQL has neither; a type without is `FINAL`. An attribute is of
+  any built-in type, an array, a multiset or a row, or of a domain, a distinct or a structured type
+  of the same database, not of a type of an extension. Its default is a literal, `NULL` or a value
+  function such as `CURRENT_DATE`.
+- **A value** is made by `NEW addr()`, or `addr()`: its attributes are their defaults, `NULL`
+  without one. `NEW` finds the type also when a function has its name. A type `NOT INSTANTIABLE` has
+  no values (`0A000`).
+- **`x.zip()`** is an attribute, `NULL` when `x` is; **`x.zip(5)`** is `x` with another one, and of
+  the type again, so that they follow one another. `x` is any expression: a column (`home.zip()`,
+  `people.home.zip()`), an element of an array (`l[1].zip()`), a call, `(SELECT ...)` or another
+  expression in parentheses. `x.zip` is the same as `x.zip()`, and `(x).*` all attributes, as of a
+  row. `home.zip(...)` is a function of the database `home` when that has one named `zip`; the
+  attribute is `(home).zip(...)` then.
+- **`SET home.zip = 5`** is `SET home = home.zip(5)`. Both are an error when `home` is `NULL`: `null
+  value substituted for mutator subject parameter` (`2202D`), where PostgreSQL's `SET` makes a value
+  whose other attributes are `NULL`.
+- **`IS NULL`** is true of `NULL` only, not of a value whose attributes are all `NULL` (in
+  PostgreSQL it is, as of a row).
+- **Compared** attribute by attribute, in their order, each by its type and collation; a `NULL`
+  attribute equals another and comes after the others, as in PostgreSQL. So they have an order, are
+  grouped and made `DISTINCT`, and may be a key's or an index's column. The standard has none of
+  this for a type without an ordering of its own. Another type beside one is an error (`operator
+  does not exist: addr = integer`, `42883`), and the functions that take a value are those that take
+  one of a [distinct type](#distinct-types).
+- **`CAST`** makes one of a row with as many fields, each by its place (`CAST(ROW('Main', 5) AS
+  addr)`), and of JSON or its text, by the attributes' names, the missing ones `NULL`; and JSON or
+  text of one. A column takes the same. [Casts of your own](#casts-of-your-own) go to and from them
+  too.
+- **Columns, domains and others**: `addr ARRAY`, `addr MULTISET` and `ROW(a addr)` are types;
+  [`UNNEST`](#arrays) gives the values as one column, where PostgreSQL gives one for each attribute.
+  A domain is not made of one. Parameters and results of routines, `CREATE TABLE ... AS`, views and
+  `DROP TYPE [CASCADE]` are as of distinct types; an attribute of a type keeps that, too, and a
+  domain.
+- A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
+- Not there: subtypes (`UNDER`), methods of your own, `ALTER TYPE` and references (`0A000`).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 
@@ -3055,37 +3111,37 @@ DROP TABLE whole;
 DROP CAST (usd AS integer);
 ```
 
-The standard's S211: a function converts from or to a [distinct type](#distinct-types) where
-`CAST` is written and, `AS ASSIGNMENT`, where a value is stored. PostgreSQL has the statements
-for its own kinds of types, SQLite none.
+The standard's S211: a function converts from or to a [distinct type](#distinct-types), or a
+[structured one](#structured-types), where `CAST` is written and, `AS ASSIGNMENT`, where a value is
+stored. PostgreSQL has the statements for its own kinds of types, SQLite none.
 
-- **The types**: one of the two, or both, is a distinct type; neither is a domain, an array or a
-  multiset (`42P17`). Their lengths do not count: `decimal` and `decimal(10, 2)` are one. The
-  result is converted to the length `CAST` writes, and a domain's `CHECK`s hold for `CAST(price AS
-  posint)`. An array and a multiset are converted element by element.
+- **The types**: one of the two, or both, is a distinct or a structured type; neither is a domain,
+  an array or a multiset (`42P17`). Their lengths do not count: `decimal` and `decimal(10, 2)` are
+  one. The result is converted to the length `CAST` writes, and a domain's `CHECK`s hold for
+  `CAST(price AS posint)`. An array and a multiset are converted element by element.
 - **The function** is of the types' database and has one parameter, of the first type; it returns
   the second, is `DETERMINISTIC`, and neither reads nor writes a table, itself or by a function it
-  calls (`cast function usd_int must be DETERMINISTIC`, `42P17`). PostgreSQL has let go of the
-  last two. `CREATE OR REPLACE FUNCTION` holds to the same. A `NULL` gives `NULL` without a call.
+  calls (`cast function usd_int must be DETERMINISTIC`, `42P17`). PostgreSQL has let go of the last
+  two. `CREATE OR REPLACE FUNCTION` holds to the same. A `NULL` gives `NULL` without a call.
 - **Which cast**: the one from the type of the value, else from the first type it is promoted to
   (`smallint`, `integer`, `bigint`, `decimal`, ...; `char`, `varchar`, `text`): with a cast from
-  `integer`, `CAST(CAST(5 AS smallint) AS code)` uses it, a `bigint` does not. PostgreSQL takes
-  the very type only. A second cast for two types is an error (`cast from type usd to type
-  integer already exists`, `42710`).
+  `integer`, `CAST(CAST(5 AS smallint) AS code)` uses it, a `bigint` does not. PostgreSQL takes the
+  very type only. A second cast for two types is an error (`cast from type usd to type integer
+  already exists`, `42710`).
 - **A distinct type comes with two**, from and to its source type; they can be dropped, and others
   made for the same types: `DROP CAST (decimal AS usd)`, after which `CAST(5 AS usd)` is an error,
   and then `CREATE CAST (decimal AS usd) WITH FUNCTION checked_usd (decimal)`. The type's functions
-  `usd(5)` and `decimal(price)` stay as they are; `WITH FUNCTION usd (decimal)` makes the first
-  cast again.
+  `usd(5)` and `decimal(price)` stay as they are; `WITH FUNCTION usd (decimal)` makes the first cast
+  again.
 - **What converts by a cast keeps it**: `DROP CAST` is refused while a view, a trigger, a routine,
   an index, a generated column, a `CHECK`, a `DEFAULT` or an assertion does (`2BP01`), or with
   `CASCADE` drops that; `DROP FUNCTION` and `DROP TYPE` are the same to a cast. A cast that would go
   before the one such an object uses is refused.
 - **`AS ASSIGNMENT`**: the cast converts a value that is stored, too: by `INSERT`, `UPDATE` and
-  `MERGE`, a `DEFAULT`, a generated column, `ALTER COLUMN ... TYPE`, into a view, and as a
-  routine's result, `OUT` parameter, parameter's `DEFAULT` or target of `FETCH ... INTO`. `NOT
-  NULL`, `CHECK`s and keys are of the converted value. A cast without it does not: a `usd` is no
-  `integer` then (`42804`), and a `5` stored as a `usd` is converted by the type's own.
+  `MERGE`, a `DEFAULT`, a generated column, `ALTER COLUMN ... TYPE`, into a view, and as a routine's
+  result, `OUT` parameter, parameter's `DEFAULT` or target of `FETCH ... INTO`. `NOT NULL`, `CHECK`s
+  and keys are of the converted value. A cast without it does not: a `usd` is no `integer` then
+  (`42804`), and a `5` stored as a `usd` is converted by the type's own.
 - `WITHOUT FUNCTION`, `WITH INOUT` and `AS IMPLICIT`, PostgreSQL's, are `UNSUPPORTED`. The function
   of a cast is not called for an argument of a routine or an operator.
 - They are kept in [`flatql.casts`](metadata.md#stored-flatql).

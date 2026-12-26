@@ -28,7 +28,7 @@ function M.new(items, ty)
     local x = items[i]
     v[i] = x
     if x == NULL or type(x) == "table" and T.equals_none(x) then
-      hole = true
+      hole = not ty.object or nil -- (NULLs of a structured type's value are equal)
     end
   end
   v.hole = hole
@@ -41,7 +41,7 @@ end
 ---@param ty table
 ---@return any
 function M.named(v, ty)
-  if not T.is_row(v) or v.ty == ty or v.n ~= ty.n then
+  if not T.is_row(v) or v.ty == ty or v.n ~= ty.n or v.ty.object then
     return v
   end
   local items, same = {}, true
@@ -128,6 +128,46 @@ local function beside(a, b, i)
   return T.beside(x, y)
 end
 
+---Two values to compare, one of a structured type: JSON beside it (a parameter's Lua table) is read
+---as one.
+---@param a any
+---@param b any
+---@return any
+---@return any
+function M.objects(a, b)
+  if T.is_json(b) and T.is_row(a) then
+    local ok, v = pcall(M.cast, b, a.ty.name)
+    return a, ok and v or b
+  elseif T.is_json(a) and T.is_row(b) then
+    local ok, v = pcall(M.cast, a, b.ty.name)
+    return ok and v or a, b
+  end
+  return a, b
+end
+
+-- Two values of structured types: attribute by attribute, NULLs equal and after the others, as
+-- PostgreSQL's record_cmp; texts by their attribute's collation.
+local function compare_objects(a, b)
+  local colls = a.ty.colls or {}
+  for i = 1, math.min(a.n, b.n) do
+    if a[i] == NULL or b[i] == NULL then
+      if a[i] ~= b[i] then
+        return a[i] == NULL and 1 or -1
+      end
+    else
+      local x, y = beside(a, b, i)
+      local coll = type(x) == "string" and type(y) == "string" and colls[i]
+      local c = coll and coll.compare(x, y)
+        or T.is_row(x) and T.is_row(y) and M.compare(x, y, true)
+        or T.compare(x, y)
+      if c ~= 0 then
+        return c
+      end
+    end
+  end
+  return a.n < b.n and -1 or a.n > b.n and 1 or 0
+end
+
 ---Compare two rows by the first fields that differ, NULLs equal and before the others (after them
 ---with last), as the sort of each field in turn (9075-2 10.10): -1, 0 or 1.
 ---@param a table
@@ -135,6 +175,9 @@ end
 ---@param last boolean?
 ---@return integer
 function M.compare(a, b, last)
+  if a.ty.object and b.ty.object then
+    return compare_objects(a, b)
+  end
   for i = 1, math.min(a.n, b.n) do
     if a[i] == NULL or b[i] == NULL then
       if a[i] ~= b[i] then
@@ -192,7 +235,10 @@ end
 function M.key(v)
   local fns
   for i = 1, v.n do
-    if v.ty.pad[i] then
+    if v.ty.object and v.ty.colls[i] then
+      fns = fns or {}
+      fns[i] = v.ty.colls[i].key
+    elseif v.ty.pad[i] then
       fns = fns or {}
       fns[i] = trimmed
     end
@@ -230,9 +276,9 @@ function M.cast(v, name, assign)
     if type(v) == "string" then
       E.raise("ERROR", 'malformed row literal: "%s"', v)
     elseif T.is_row(v) then
-      E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), ty.name)
+      E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), ty.title or ty.name)
     end
-    E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), ty.name)
+    E.raise("ERROR", "cannot cast type %s to %s", T.type_name(v), ty.title or ty.name)
   end
   ---@cast from table
   local out = {}
@@ -271,6 +317,20 @@ function M.store(v, name, loose)
   return M.new(out, ty)
 end
 
+---A value of a structured type with x, stored already, as its i-th attribute.
+---@param v table
+---@param i integer
+---@param x any
+---@return table
+function M.with(v, i, x)
+  local out = {}
+  for k = 1, v.n do
+    out[k] = v[k]
+  end
+  out[i] = x
+  return M.new(out, v.ty)
+end
+
 ---v, a row of the type ty or NULL, with x as its field at path[k] (and the fields in it after
 ---that): SET a.x = 1. A NULL row becomes one whose other fields are NULL, as PostgreSQL's.
 ---@param v any
@@ -281,6 +341,9 @@ end
 ---@return table
 function M.assign(v, ty, path, x, k)
   k = k or 1
+  if v == NULL and ty.object then -- (9075-2 14.15: v = v.x(...), a mutator)
+    E.raise("ERROR", "null value substituted for mutator subject parameter")
+  end
   local at = M.place(ty, path[k]) --[[@as integer]]
   local out = {}
   for i = 1, ty.n do
@@ -292,7 +355,13 @@ function M.assign(v, ty, path, x, k)
   local y = stored(x, ty, at)
   if y == nil then
     local kind = T.typeof(x):upper()
-    E.raise("MISMATCH", "cannot store %s value in field %s of %s", kind, ty.names[at], ty.name)
+    E.raise(
+      "MISMATCH",
+      "cannot store %s value in field %s of %s",
+      kind,
+      ty.names[at],
+      ty.title or ty.name
+    )
   end
   out[at] = y
   return M.new(out, ty)

@@ -216,13 +216,18 @@ M.SYSTEM = {
   },
   -- Distinct types (the standard's S011, CREATE TYPE; distinct.lua): the type whose values
   -- they have, as written; the names of the functions that convert to and from it, NULL when
-  -- not given: the type's own name, and its source type's (9075-2 9.9).
+  -- not given: the type's own name, and its source type's (9075-2 9.9). A structured type
+  -- (structured.lua) has no source but its attributes, a JSON array of { name, type, default?,
+  -- collate? }, and whether it is FINAL and INSTANTIABLE.
   types = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
     { "source", "TEXT" },
     { "to_distinct", "TEXT" },
     { "to_source", "TEXT" },
+    { "attributes", "TEXT", omit = true },
+    { "final", "BOOLEAN", omit = true },
+    { "instantiable", "BOOLEAN", omit = true },
   },
   -- User-defined casts (the standard's S211, CREATE CAST; usercast.lua): the two types as
   -- written, a distinct type by its name; the specific name of the function; whether it converts
@@ -629,6 +634,9 @@ end
 ---@return table?
 function M.row_domain(typename, find)
   local ty, doms = T.row_type(typename), {}
+  if ty and ty.object then
+    return nil -- (a structured type's own: structured.lua)
+  end
   for i, t in ipairs(ty and ty.types or {}) do
     doms[i] = find(t)
   end
@@ -640,7 +648,8 @@ end
 ---is NOT NULL), checks ({ name, sql, schema } of the chain: a base domain's first, each domain's
 ---by name: typcache.c load_domaintype_info) }; nil for another type. Kept with the
 ---definitions, made again when the catalog changes. A distinct type (distinct.lua) is one
----too, of no constraints: { distinct = true, key (of it alone), to_distinct, to_source }.
+---too, of no constraints: { distinct = true, key (of it alone), to_distinct, to_source }; a
+---structured type one with structured set (structured.lua describe).
 ---@param schema string
 ---@param typename any
 ---@return table?
@@ -675,11 +684,14 @@ function Catalog:domain(schema, typename)
       checks = {},
       distinct = true,
       key = ("=%d.%s"):format(self.serial, key),
-      to_distinct = lower(tostring(row[4] ~= NULL and row[4] or row[2])),
-      to_source = lower(
-        row[5] ~= NULL and tostring(row[5]) or require("flatql.distinct").source_name(row[3])
-      ),
     }
+    if type(row[6]) == "string" then
+      require("flatql.structured").describe(self, row, info)
+    else
+      info.to_distinct = lower(tostring(row[4] ~= NULL and row[4] or row[2]))
+      info.to_source =
+        lower(row[5] ~= NULL and tostring(row[5]) or require("flatql.distinct").source_name(row[3]))
+    end
     self.defs[key] = info
     return info
   end

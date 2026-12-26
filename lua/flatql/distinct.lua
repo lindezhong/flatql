@@ -16,7 +16,11 @@ local NULL = T.NULL
 local lower = string.lower
 local M = {}
 
----Whether a database of the session has a distinct type.
+local function structured()
+  return require("flatql.structured")
+end
+
+---Whether a database of the session has a distinct type, or a structured one.
 ---@param session table?
 ---@return boolean
 function M.any(session)
@@ -567,7 +571,7 @@ function M.of_column(session, col)
 end
 
 -- What a value of type t is converted by for the column name (of type), whose values are want's.
-local function into(session, name, type, want, t, node)
+function M.into(session, name, type, want, t, node)
   local usercast = require("flatql.usercast")
   local cast, depth = usercast.stored(session, t, want)
   if cast then
@@ -586,6 +590,8 @@ local function into(session, name, type, want, t, node)
     overload.name(t)
   )
 end
+
+local into = M.into
 
 ---A value of type t stored in a column: a distinct type's in one of its own or of its source
 ---type; any other in any (9075-2 9.2, 4.7.5); else by a cast AS ASSIGNMENT (4.11). What that
@@ -747,7 +753,8 @@ function M.taken(session, schema, name, types)
   return x ~= nil
 end
 
----CREATE TYPE [db.]t AS type [FINAL] [CAST (...) WITH f]... (9075-2 11.51).
+---CREATE TYPE [db.]t AS type [FINAL] [CAST (...) WITH f]... (9075-2 11.51); AS (attributes): a
+---structured one (structured.lua).
 ---@param session table
 ---@param s table
 ---@return integer
@@ -762,6 +769,9 @@ function M.create(session, s)
   writable(session, schema)
   if domain.taken(session, schema, d, sc, s.name, true) then
     E.raise("ERROR", 'type "%s" already exists', s.name)
+  elseif s.attributes then
+    structured().create(session, s, schema, d, sc)
+    return 0
   end
   local routine = require("flatql.routine")
   if T.row_type(s.type) then
@@ -772,7 +782,7 @@ function M.create(session, s)
     E.raise("ERROR", 'type "%s" does not exist', s.type)
   end
   domain.declared(session, s.type, schema)
-  local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL }
+  local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL, NULL, NULL }
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
   if dom.to_distinct == dom.to_source and s.to_source then
@@ -810,6 +820,7 @@ function M.uses(session, x)
       return false
     end
     local t = M.called(session, node, node.home or home)
+      or structured().called(session, node, node.home or home)
     return t ~= nil and t.key == dom.key
   end, dom.to_distinct)
   for _, c in ipairs(require("flatql.usercast").of_type(session, dom)) do

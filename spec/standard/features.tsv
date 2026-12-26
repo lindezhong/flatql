@@ -359,12 +359,12 @@ R020	Row pattern recognition: WINDOW clause	yes
 R030	Row pattern recognition: full aggregate support	yes	
 S011	Distinct data types	yes	
 S011-01	USER_DEFINED_TYPES view	yes	
-S023	Basic structured types	no	no structured types
-S024	Enhanced structured types	no	no structured types
-S025	Final structured types	no	no structured types
+S023	Basic structured types	partial	no methods of the user's
+S024	Enhanced structured types	partial	no ALTER TYPE; no subtypes
+S025	Final structured types	yes	
 S026	Self-referencing structured types	no	no structured types
 S027	Create method by specific method name	no	no structured types
-S028	Permutable UDT options list	no	no structured types
+S028	Permutable UDT options list	yes	
 S041	Basic reference types	no	no reference types
 S043	Enhanced reference types	no	no reference types
 S051	Create table of type	no	no typed tables
@@ -372,7 +372,7 @@ S071	SQL paths in function and type name resolution	yes
 S081	Subtables	no	no subtables
 S090	Minimal array support	yes	
 S091	Basic array support	yes	
-S092	Arrays of user-defined types	no	no structured types
+S092	Arrays of user-defined types	yes	
 S093	Arrays of distinct types	yes	
 S094	Arrays of reference types	no	no reference types
 S095	Array constructors by query	yes	
@@ -397,7 +397,7 @@ S242	Alter transform statement	no	no transforms
 S251	User-defined orderings	no	no user-defined orderings
 S261	Specific type method	no	no methods
 S271	Basic multiset support	yes	
-S272	Multisets of user-defined types	no	no multisets
+S272	Multisets of user-defined types	yes	
 S274	Multisets of reference types	no	no multisets
 S275	Advanced multiset support	yes	
 S281	Nested collection types	yes	

@@ -617,9 +617,9 @@ onlyif flatql
 query
 select * from flatql.types
 ----
-'main','eur','decimal(10,2)',NULL,NULL
-'main','name_t','varchar(20)',NULL,NULL
-'main','day_t','date',NULL,NULL
+'main','eur','decimal(10,2)',NULL,NULL,NULL,NULL,NULL
+'main','name_t','varchar(20)',NULL,NULL,NULL,NULL,NULL
+'main','day_t','date',NULL,NULL,NULL,NULL,NULL
 
 onlyif flatql
 statement error
@@ -651,12 +651,6 @@ a distinct type is FINAL
 
 onlyif flatql
 statement error
-create type a4 as (x integer) not final
-----
-a structured type is not supported
-
-onlyif flatql
-statement error
 create type a5 as integer final final
 ----
 near "final": syntax error
@@ -665,7 +659,7 @@ onlyif flatql
 statement error
 create type a6 under a1
 ----
-a structured type is not supported
+type a1 has no subtypes: it is no structured type
 
 onlyif flatql
 statement ok

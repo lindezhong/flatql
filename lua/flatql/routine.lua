@@ -734,6 +734,7 @@ function M.scope(session, name, params, read)
         json = p and p.type and is_json(session, p.type, p.home) or nil, -- (planner accessor)
         type = p and p.type or nil,
         distinct = dom and dom.key and dom or nil,
+        aff = dom and dom.structured and "object" or nil, -- (its attributes and methods)
         f = function()
           return read(k)
         end,

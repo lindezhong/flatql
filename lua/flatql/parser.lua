@@ -100,7 +100,8 @@
 --     if_exists?, cascade?, new? }
 --   { kind = "drop_domain", if_exists, names ({ schema?, name }), cascade }
 --   { kind = "create_type", schema?, name, type (its source), final?, to_distinct?,
---     to_source? } (a distinct type: distinct.lua)
+--     to_source? } (a distinct type: distinct.lua); attributes ({ name, type, default?,
+--     default_sql?, collate? }), under?, instantiable? (a structured one: parsetype.lua)
 --   { kind = "drop_type", if_exists, names ({ schema?, name }), cascade }
 --   { kind = "create_cast", source, target (types), routine ({ schema?, name, types?,
 --     specific? }), assignment? } (usercast.lua)
@@ -1379,6 +1380,12 @@ function M.parse(sql, file, dynamic)
       local n1, q1, t1 = name(false)
       if is_op("(") then
         return call(n1, t)
+      elseif #n1 == 3 and not q1 and n1:lower() == "new" and is_name(0, false) then
+        i = i - 1
+        if later_parsers("type").new_next() then
+          return later_parsers("type").new_value()
+        end
+        i = i + 1
       end
       -- tok, ttok, stok: the tokens of the name, the table's and the schema's.
       if accept_op(".") then
@@ -1387,7 +1394,9 @@ function M.parse(sql, file, dynamic)
         end
         local n2, q2, t2 = name(true)
         if is_op("(") then
-          return call(n2, t, n1) -- a function of a database's (sqlpath.lua)
+          local c = call(n2, t, n1) -- a function of a database's (sqlpath.lua)
+          c.schema_tok = t1 -- or a method of the column's (structured.lua)
+          return c
         elseif accept_op(".") then
           if n1:lower() == "flatql" and is_name(0, true) and is_op("(", 1) then
             return call(name(true), t, n2) -- with the catalog's name
@@ -1446,14 +1455,20 @@ function M.parse(sql, file, dynamic)
 
   -- A primary expression and its subscripts: x[1], x[i + 1][2] (the standard's S091, 9075-2
   -- 6.24). SQLite's x [name] is x with an alias, which it stays when x is no array
-  -- (planner.lua subscripted). And its fields: (x).a, f(x).a (T051, 6.15).
+  -- (planner.lua subscripted). And its fields: (x).a, f(x).a (T051, 6.15); its methods, (x).a()
+  -- (S023, 6.17).
   local function prefix()
     local e = primary()
     while M.SUBSCRIPTED[e.kind] do
       local t = peek()
-      while is_op(".") and is_name(1, true) and not is_op("(", 2) do
+      while is_op(".") and is_name(1, true) do
         i = i + 1
-        e = { kind = "field", expr = e, name = (name(true)), line = t.line, col = t.col }
+        local n = name(true)
+        if is_op("(") then
+          e = later_parsers("type").method(e, n, t)
+        else
+          e = { kind = "field", expr = e, name = n, line = t.line, col = t.col }
+        end
         t = peek()
       end
       if t.quoted ~= "[" then
@@ -4754,6 +4769,9 @@ function M.parse(sql, file, dynamic)
           type_name = type_name,
           name = name,
           subscript = subscript,
+          arguments = function()
+            return later_parsers("type").arguments()
+          end,
           source = function(t)
             return sql:sub(t.pos, t.stop)
           end,
@@ -4774,6 +4792,38 @@ function M.parse(sql, file, dynamic)
           end,
         })
       return built.json
+    end
+    if kind == "type" then
+      built.type = built.type
+        or require("flatql.parsetype").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          is_op = is_op,
+          is_name = is_name,
+          accept_kw = accept_kw,
+          accept_word = accept_word,
+          accept_op = accept_op,
+          expect_kw = expect_kw,
+          expect_word = expect_word,
+          expect_op = expect_op,
+          syntax = syntax,
+          fail_at = fail_at,
+          unsupported = unsupported,
+          name = name,
+          qualified = qualified,
+          type_name = type_name,
+          default_value = default_value,
+          nonstd = nonstd,
+          expr_list = expr_list,
+          collation_name = function()
+            return (qualified(true))
+          end,
+          advance = function(n)
+            i = i + n
+          end,
+        })
+      return built.type
     end
     if kind == "typed" then
       if not built.typed then
@@ -6176,61 +6226,6 @@ function M.parse(sql, file, dynamic)
       return (name(true))
     end
 
-    -- [db.]t AS type [FINAL] [CAST (SOURCE AS DISTINCT) WITH f] [CAST (DISTINCT AS SOURCE)
-    -- WITH g] (the standard's S011; distinct.lua), after CREATE TYPE.
-    local function parse_type()
-      local s = { kind = "create_type" }
-      s.schema, s.name = qualified()
-      local t = peek()
-      if is_word("UNDER") or not accept_kw("AS") or is_op("(") then
-        unsupported(t, "a structured type")
-      elseif is_word("ENUM") or is_word("RANGE") then
-        unsupported(peek(), "the type " .. peek().value:upper())
-      end
-      t = peek()
-      s.type = type_name(function()
-        return is_word("FINAL")
-          or is_word("INSTANTIABLE")
-          or is_word("REF")
-          or is_kw("CAST")
-          or is_kw("NOT")
-      end)
-      if not s.type then
-        syntax(t)
-      end
-      s.tytok = { pos = t.pos, stop = toks[i - 1].stop, quoted = t.quoted }
-      while true do
-        t = peek()
-        if accept_word("FINAL") then
-          if s.final then
-            syntax(t)
-          end
-          s.final = true
-        elseif is_kw("NOT") and is_word("FINAL", 1) then
-          fail_at(t, "SYNTAX", "a distinct type is FINAL")
-        elseif is_kw("CAST") and is_op("(", 1) then
-          i = i + 2
-          local way = is_word("SOURCE") and "to_distinct" or "to_source"
-          if not accept_word(way == "to_distinct" and "SOURCE" or "DISTINCT") then
-            syntax()
-          end
-          expect_kw("AS")
-          if not accept_word(way == "to_distinct" and "DISTINCT" or "SOURCE") then
-            syntax()
-          end
-          expect_op(")")
-          expect_kw("WITH")
-          if s[way] then
-            syntax(t)
-          end
-          s[way] = (name(true))
-        else
-          break
-        end
-      end
-      return s
-    end
-
     -- What follows CREATE FOREIGN DATA WRAPPER name / ALTER ...: HANDLER h | NO HANDLER,
     -- VALIDATOR v | NO VALIDATOR (gram.y fdw_options), into s.
     local function fdw_options(s)
@@ -6497,7 +6492,7 @@ function M.parse(sql, file, dynamic)
       elseif not temp and accept_word("DOMAIN") then
         return parse_domain("create")
       elseif not temp and accept_word("TYPE") then
-        return parse_type()
+        return later_parsers("type").create()
       elseif not temp and accept_word("COLLATION") then
         return parse_collation()
       elseif not temp and accept_word("ASSERTION") then
@@ -8270,6 +8265,21 @@ MED_DUMP.create_domain = function(s)
   return table.concat(out)
 end
 MED_DUMP.create_type = function(s)
+  if s.attributes then
+    local out = { "(create-type " .. q(s.schema, s.name) }
+    if s.under then
+      out[#out + 1] = " under=" .. q(s.under.schema, s.under.name)
+    end
+    for _, a in ipairs(s.attributes) do
+      local default = a.default and " (default " .. dump_expr(a.default) .. ")" or ""
+      local coll = a.collate and " (collate " .. a.collate .. ")" or ""
+      out[#out + 1] = " (attribute " .. a.name .. " " .. a.type .. default .. coll .. ")"
+    end
+    for _, k in ipairs({ "final", "instantiable" }) do
+      out[#out + 1] = s[k] ~= nil and " " .. (s[k] and "" or "not-") .. k or nil
+    end
+    return table.concat(out) .. ")"
+  end
   return "(create-type "
     .. q(s.schema, s.name)
     .. " source="

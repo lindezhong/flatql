@@ -120,7 +120,7 @@ describe("distinct types", function()
     db:close()
     local good = '{"schema": "main", "name": "usd", "source": "integer"}'
     for text, said in pairs({
-      ['[{"schema": "main", "name": "usd"}]'] = "a type needs its schema, name and source",
+      ['[{"schema": "main", "name": "usd"}]'] = "type usd needs its source, or its attributes",
       ["[" .. good .. ", " .. good .. "]"] = "type usd is there twice",
     }) do
       write(text)

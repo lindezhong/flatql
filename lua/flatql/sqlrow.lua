@@ -13,6 +13,7 @@ local rows = require("flatql.rowvalue")
 local distinct = require("flatql.distinct")
 
 local NULL = T.NULL
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 
 local planner_module
 local function planner()
@@ -57,7 +58,7 @@ local function described(f, ty, i, session, own)
   return {
     f = f,
     aff = aff,
-    coll = ty.pad[i] and realm and realm:collation("type:char") or nil,
+    coll = ty.colls and ty.colls[i] or ty.pad[i] and realm and realm:collation("type:char") or nil,
     name = ty.names[i],
     type = dom and dom.name or type ~= "ANY" and type or nil,
     t = t,
@@ -73,7 +74,7 @@ end
 ---@param at integer? its place, when another has the name too
 ---@return table?
 function M.field(x, name, session, at)
-  local ty = x.aff == "row" and M.type(x, session)
+  local ty = (x.aff == "row" or x.aff == "object") and M.type(x, session)
   if not ty then
     return nil
   end
@@ -89,7 +90,7 @@ function M.field(x, name, session, at)
       return NULL
     end
     return v[i] -- (which may be false)
-  end, ty, i, session, T.row_type(x.t))
+  end, ty, i, session, ty.own or T.row_type(x.t))
   r.const, r.param = x.const, x.param
   return r
 end
@@ -118,10 +119,11 @@ local function row_type_of(e, cx)
     end
     return overload.type_of(e, cx)
   end)
-  local ty = ok and T.row_type(t) or nil
+  local ty = ok and T.row_type(overload.distinct_in(t) and overload.plain(cx.session, t) or t)
+    or nil
   if not ty and e.kind == "call" and not e.accessor then -- a routine's
     local found, x = pcall(planner().compile, e, cx)
-    ty = found and x.aff == "row" and M.type(x, cx.session) or nil
+    ty = found and (x.aff == "row" or x.aff == "object") and M.type(x, cx.session) or nil
   end
   return ty
 end
@@ -229,24 +231,24 @@ function M.value(xs, t, session)
   }
 end
 
----SET a.x = v, a.y.z = w (PostgreSQL's; the standard has it for structured types only, 14.15): the
----row a with these fields.
+---SET a.x = v, a.y.z = w (for rows PostgreSQL's; the standard has it for structured types only,
+---14.15): the row a with these fields.
 ---@param e table { kind = "assign_field", of, sets = { { path = { name... }, expr }... } }
 ---@param cx table
 ---@return table
 function M.assign(e, cx)
   local compile, session = planner().compile, cx.session
   local base = compile(e.of, cx)
-  local ty = base.aff == "row" and M.type(base, session)
+  local ty = (base.aff == "row" or base.aff == "object") and M.type(base, session)
   if not ty then
     local t = overload.type_of(e.of, cx)
     local name = t and overload.name(t) or "unknown"
     E.raise("ERROR", 'cannot assign to field "%s": type %s is no row', e.sets[1].path[1], name)
   end
-  if session and session.flagging then
+  ---@cast ty table
+  if session and session.flagging and not ty.object then
     require("flatql.flagging").warn(session, "SET column.field")
   end
-  ---@cast ty table
   local fs = {}
   for i, set in ipairs(e.sets) do
     local at = base
@@ -272,7 +274,7 @@ function M.assign(e, cx)
       end
       return v
     end,
-    aff = "row",
+    aff = base.aff,
     type = base.type,
     distinct = base.distinct,
     t = base.t,
@@ -291,6 +293,10 @@ function M.walk(e, x, from, cx)
   local path = e.accessor.path
   for k = from, #path do
     local step = path[k]
+    local text = e.accessor.failed
+    if text and (x.json or x.aff == "json") then
+      error(text, 0) -- (not what SQL/JSON's path language has)
+    end
     if x.json or x.aff == "json" then
       local json, texts = require("flatql.parsejson"), {}
       for j = k, #path do
@@ -304,6 +310,16 @@ function M.walk(e, x, from, cx)
       break
     elseif step.index and x.aff == "array" then
       local node = { kind = "element", expr = { kind = "compiled", x = x }, index = step.index }
+      local r = compile(node, cx)
+      r.t = overload.type_of(node, cx)
+      x = r
+    elseif step.method and x.aff == "object" then
+      local args = step.args
+      if step.first then -- (the accessor's own arguments: parsejson.lua)
+        args = { unpack(e.args, step.first, step.first + step.count - 1) }
+      end
+      local of = { kind = "compiled", x = x }
+      local node = require("flatql.parsetype").call(of, step.method, args, e)
       local r = compile(node, cx)
       r.t = overload.type_of(node, cx)
       x = r

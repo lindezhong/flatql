@@ -285,7 +285,7 @@ local function check_columns(columns, def, file)
 end
 
 -- The types whose values a file has as JSON (encoding).
-local STRUCTURED = { ARRAY = true, MULTISET = true, ROW = true }
+local STRUCTURED = { ARRAY = true, MULTISET = true, ROW = true, OBJECT = true }
 
 -- The definition (declared, or inferred from the raw values) and the rows by column
 -- number, converted to the columns' types; where(r) reports an error at record r.

@@ -183,6 +183,18 @@
   (column a type=db.len))
 (select
   (column (cast (col x) db.len)))
+-- CREATE TYPE db.addr AS (street text COLLATE nocase, zip integer DEFAULT 7) INSTANTIABLE NOT FINAL; CREATE TYPE s UNDER addr NOT INSTANTIABLE NOT FINAL; SELECT NEW db.addr().zip(5).street, a.zip(), t.a.b.zip(x + 1).street(), (a).zip(1), l[1].zip() FROM t; UPDATE t SET a.zip = 5
+(create-type db.addr (attribute street text (collate nocase)) (attribute zip integer (default 7)) not-final instantiable))
+(create-type s under=addr not-final not-instantiable))
+(select
+  (column (field (.zip (.new) 5) street))
+  (column (a.zip))
+  (column (json_query-std{returning=JSON wrapper=conditional} (col t.a) 'lax $' (+ (col x) 1)))
+  (column (.zip (col a) 1))
+  (column (.zip (element (col l) 1)))
+  (from t))
+(update t
+  (set a (assign-field zip 5)))
 -- CREATE CAST (usd AS decimal(10, 2)) WITH SPECIFIC FUNCTION f AS ASSIGNMENT; CREATE CAST (integer AS db.len) WITH FUNCTION db.f (integer); DROP CAST (usd AS double precision); DROP CAST IF EXISTS (usd AS db.len) CASCADE; SELECT CAST(x AS usd)
 (create-cast usd as decimal(10,2) with specific f assignment)
 (create-cast integer as db.len with db.f (integer))

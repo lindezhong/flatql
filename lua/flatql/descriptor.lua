@@ -274,7 +274,7 @@ local function add_type(session, items, x, nesting)
   x.of = nil
   items[#items + 1] = x
   if dom then
-    x.TYPE, x.USER_DEFINED_TYPE_CODE = DISTINCT, 1
+    x.TYPE, x.USER_DEFINED_TYPE_CODE = DISTINCT, dom.structured and 2 or 1
     x.USER_DEFINED_TYPE_CATALOG, x.USER_DEFINED_TYPE_SCHEMA = OWNER, home_of(session, dom)
     x.USER_DEFINED_TYPE_NAME = dom.name
     return

@@ -368,13 +368,17 @@ NOTE["element"] = function(e, cx)
 end
 
 NOTE["assign_field"] = function(e, cx)
-  local ty = T.row_type(overload.type_of(e.of, cx))
+  local function fields(t) -- a row's, or a structured type's attributes
+    local dom = overload.distinct(t)
+    return T.row_type(t) or dom and dom.ty or nil
+  end
+  local ty = fields(overload.type_of(e.of, cx))
   for _, assigned in ipairs(e.sets) do
     local at, t = ty, nil ---@type table?, string?
     for _, name in ipairs(assigned.path) do
       local k = at and require("flatql.rowvalue").place(at, name)
-      t = at and k and at.types[k] or nil
-      at = T.row_type(t)
+      t = at and k and (at.own or at).types[k] or nil
+      at = fields(t)
     end
     set(cx.session, assigned.expr, t and of_key(t) or nil)
   end
@@ -395,6 +399,12 @@ local function range_type(w, cx)
 end
 
 NOTE["call"] = function(e, cx)
+  if e.method then -- (a mutator's value is of its attribute's type)
+    local dom = overload.distinct(overload.type_of(e.args[1], cx))
+    local k = dom and dom.ty and require("flatql.rowvalue").place(dom.ty, e.method)
+    set(cx.session, e.args[2], dom and k and of_key(dom.ty.own.types[k]) or nil)
+    return
+  end
   local name, args = lower(e.name or ""), e.args or {}
   local session = cx.session
   set(session, e.filter, BOOLEAN)

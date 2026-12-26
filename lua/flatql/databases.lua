@@ -82,6 +82,9 @@ local function with_types(self)
     generation = function()
       return realm.generation
     end,
+    collation = function(name)
+      return realm:collation(name)
+    end,
   })
 end
 
@@ -743,10 +746,13 @@ function M.validate(self, sql)
       fail("domain_constraints", row, "the validated of %s is true or false", row[3])
     end
   end
-  -- Distinct types: a name of their database's no other and no domain has, a source type.
+  -- Distinct types: a name of their database's no other and no domain has, a source type; a
+  -- structured type's attributes in its place.
   for _, row in ipairs(r.types) do
-    if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[3]) ~= "string" then
-      fail("types", row, "a type needs its schema, name and source")
+    if type(row[1]) ~= "string" or type(row[2]) ~= "string" then
+      fail("types", row, "a type needs its schema and name")
+    elseif type(row[3]) ~= "string" and not require("flatql.structured").attributes(row) then
+      fail("types", row, "type %s needs its source, or its attributes as a JSON array", row[2])
     end
     local key = row[1] .. "\0" .. catalog.lower(row[2])
     if domains[key] then

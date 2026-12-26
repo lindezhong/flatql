@@ -239,10 +239,11 @@ local function store_value(def, cid, v, session, loose)
   end
   if c == nil then
     local kind = T.typeof(v):upper()
-    local of = (T.is_collection(v) or T.is_row(v) or col.affinity == "ROW") and col.affinity
+    local own = col.affinity == "ROW" or col.affinity == "OBJECT"
+    local of = (T.is_collection(v) or T.is_row(v) or own) and col.affinity
     E.raise_state(
       "MISMATCH",
-      (of == "ARRAY" or of == "MULTISET" or of == "ROW") and of ~= kind and "42804" or "22018",
+      (own or of == "ARRAY" or of == "MULTISET") and of ~= kind and "42804" or "22018",
       "cannot store %s value in %s column %s.%s",
       kind,
       col.type or col.affinity,
@@ -2710,7 +2711,7 @@ end)
 
 -- The type of a query's column that is an array, a multiset or a row, else nil: the declared one,
 -- bound and all.
-local COLLECTED = { array = true, multiset = true, row = true }
+local COLLECTED = { array = true, multiset = true, row = true, object = true }
 local function collection_type_of(session, m, cast)
   local name = m.type or cast
   if name and (T.collection_type(name) or T.row_type(name)) then
@@ -5419,7 +5420,9 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "create_assertion" or k == "drop_assertion" then
     return result(assertion[k:match("^(%a+)_")](session, s))
   elseif k == "create_domain" or k == "alter_domain" or k == "drop_domain" then
-    return result(require("flatql.domain")[k:match("^(%a+)_")](session, s))
+    return result(require("flatql.domain")[k:match("^(%a+)_")](session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
   elseif k == "create_collation" then
     return result(collation.create(session, s))
   elseif k == "drop_collation" then

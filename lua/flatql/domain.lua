@@ -141,10 +141,25 @@ local function made_of(cat, schema, typename, row)
 end
 
 -- The rows of flatql.columns declared with the domain's row, or with a type that has it in it.
-local function column_users(d, row)
+-- deep: or with a structured type that has it in an attribute.
+local function column_users(d, row, deep)
   local cat, out = d.catalog, {}
+  local function within(schema, typename)
+    return mentions(typename, function(t)
+      local r, distinct = cat:domain_row(schema, t)
+      if r == row then
+        return true
+      end
+      for _, a in ipairs(deep and distinct and require("flatql.structured").attributes(r) or {}) do
+        if within(r[1], a.type) then
+          return true
+        end
+      end
+      return false
+    end)
+  end
   for _, c in ipairs(cat.rows.columns) do
-    if made_of(cat, c[1], c[5], row) then
+    if within(c[1], c[5]) then
       out[#out + 1] = c
     end
   end
@@ -157,6 +172,20 @@ local function domain_users(d, row)
   for _, r in ipairs(cat.rows.domains) do
     if r ~= row and made_of(cat, r[D.schema], r[D.type], row) then
       out[#out + 1] = r
+    end
+  end
+  return out
+end
+
+-- The structured types with an attribute of the type of the row, or of one that has it in it.
+local function attribute_users(d, row)
+  local cat, out = d.catalog, {}
+  for _, r in ipairs(cat.rows.types) do
+    for _, a in ipairs(r ~= row and require("flatql.structured").attributes(r) or {}) do
+      if made_of(cat, r[1], a.type, row) then
+        out[#out + 1] = r
+        break
+      end
     end
   end
   return out
@@ -503,6 +532,10 @@ function M.uses(session, x, calls, word)
     local drop = { kind = "drop_domain", names = { { name = r[D.name] } } }
     add(r, "type " .. r[D.name], drop)
   end
+  for _, r in ipairs(attribute_users(d, x.row)) do
+    local drop = { kind = "drop_type", names = { { name = r[2] } }, cascade = true }
+    add(r, "type " .. r[2], drop)
+  end
   return out
 end
 
@@ -768,7 +801,7 @@ end
 local function stores(session, x, rows, read)
   local by, out = {}, {}
   for _, row in ipairs(rows) do
-    for _, c in ipairs(column_users(x.d, row)) do
+    for _, c in ipairs(column_users(x.d, row, true)) do
       local schema = table_schema(session, x, c)
       local key = schema .. "\0" .. lower(c[2])
       local t = by[key]
@@ -795,7 +828,7 @@ end
 local function any_value(dom, v, doms, test)
   if doms[dom] and test(v) then
     return true
-  elseif v ~= NULL and dom.element then
+  elseif v ~= NULL and (dom.element or dom.structured) then
     ---@cast v table
     for i = 1, v.n do
       local of = dom.fields and dom.fields[i] or not dom.fields and dom.element
@@ -988,6 +1021,12 @@ local function rename(session, x, new)
   for _, r in ipairs(domain_users(d, row)) do
     domains[r] = true
   end
+  local attributed = {}
+  for _, r in ipairs(attribute_users(d, row)) do
+    attributed[r] = require("flatql.structured").retyped(r, function(typename)
+      return renamed(r[1], typename)
+    end)
+  end
   -- The texts that name it, as { [row] = { [col] = text } }.
   local edits = {}
   for _, u in ipairs(cast_users(d, sc, { row })) do
@@ -1017,7 +1056,8 @@ local function rename(session, x, new)
     end
   end
   local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
-  for _, t in ipairs({ "domains", "domain_constraints", "comments", "assertions", "routines" }) do
+  local more = { "domains", "domain_constraints", "comments", "assertions", "routines", "types" }
+  for _, t in ipairs(more) do
     names[#names + 1] = t
   end
   session.journal:push(d.catalog:edit(names, function(t, r)
@@ -1048,6 +1088,8 @@ local function rename(session, x, new)
       copy()[K.domain] = new
     elseif t == "comments" and r[1] == sc and r[3] == "domain" and lower(tostring(r[2])) == old then
       copy()[2] = new
+    elseif t == "types" and attributed[r] then
+      copy()[6] = attributed[r]
     end
     return n
   end))
@@ -1147,7 +1189,7 @@ end
 
 -- DROP of one domain: the columns and the domains that use it, with CASCADE (dependency.c
 -- reportDependentObjects' notices); a text that names one of them keeps it.
-local function drop_one(session, x, cascade)
+local function drop_one(session, x, cascade, run)
   local d, sc = x.d, x.sc
   local rows = chain(d, x.row)
   local deps = {}
@@ -1157,6 +1199,9 @@ local function drop_one(session, x, cascade)
     end
     for _, c in ipairs(column_users(d, row)) do
       deps[#deps + 1] = { label = "column " .. c[4] .. " of table " .. c[2], column = c }
+    end
+    for _, r in ipairs(attribute_users(d, row)) do
+      deps[#deps + 1] = { label = "type " .. r[2], type = r }
     end
   end
   local name = tostring(x.row[D.name])
@@ -1171,7 +1216,10 @@ local function drop_one(session, x, cascade)
   local alter = require("flatql.alter")
   for _, dep in ipairs(deps) do
     local c = dep.column
-    if c then
+    if dep.type then
+      local names = { { schema = session.dbs:name_of(d, dep.type[1]), name = dep.type[2] } }
+      run({ kind = "drop_type", if_exists = true, names = names, cascade = true })
+    elseif c then
       alter.run(session, {
         kind = "alter_table",
         action = "drop_column",
@@ -1207,8 +1255,9 @@ end
 ---DROP DOMAIN [IF EXISTS] [db.]d, ... [CASCADE | RESTRICT] (typecmds.c, dropcmds.c).
 ---@param session table
 ---@param s table
+---@param run fun(s: table)
 ---@return integer
-function M.drop(session, s)
+function M.drop(session, s, run)
   for _, n in ipairs(s.names) do
     local x = lookup(session, n.schema, n.name)
     if not x then
@@ -1218,7 +1267,7 @@ function M.drop(session, s)
       declare.notify(session, "notice", 'type "%s" does not exist, skipping', n.name)
     else
       writable(session, x.schema)
-      drop_one(session, x, s.cascade)
+      drop_one(session, x, s.cascade, run)
     end
   end
   return 0

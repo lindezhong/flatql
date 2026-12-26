@@ -514,7 +514,7 @@ function M.new(p)
     -- The same steps one by one, for a column that is a row (sqlrow.lua walk).
     local path = own == 1 and { { name = c.name, text = steps[1] } } or {}
     local has_field = false
-    local method, last ---@type string?, table?
+    local method, last, failed ---@type string?, table?, any
     local element = c ---@type table? t.c[1][2] of an array: its element (planner.lua accessor)
     repeat
       local t = peek()
@@ -535,10 +535,21 @@ function M.new(p)
           path[#path + 1] = { text = ".*" }
         else
           local n, quoted = p.name(true)
-          if not quoted and accept_op("(") then
+          if is_op("(") then
+            -- The arguments of a method of a structured type (parsetype.lua), and, as the path
+            -- language writes them, of an item method.
+            advance(1)
+            local at = p.save()
+            local args = p.arguments()
+            local after = p.save()
+            p.restore(at)
+            local ok, text = pcall(quoted and p.syntax or method_args)
+            p.restore(after)
             method = n:lower()
-            steps[#steps + 1] = "." .. method .. method_args()
-            path[#path + 1] = { method = method, text = steps[#steps] }
+            failed = failed or not ok and text or nil
+            steps[#steps + 1] = "." .. method .. (ok and text or "()")
+            path[#path + 1] = { method = n, args = args, text = steps[#steps] }
+            has_field = true
           else
             member = n
             steps[#steps + 1] = M.member(n)
@@ -549,12 +560,27 @@ function M.new(p)
     until not (is_op(".") or p.subscript())
     local text = table.concat(steps)
     local ok, err = pcall(jsonpath.parse, "lax $" .. text)
-    if not ok then
-      p.fail_at(first, "ERROR", "%s", type(err) == "table" and err.message or tostring(err))
+    if not ok and not failed then
+      local message = type(err) == "table" and err.message or tostring(err)
+      failed = select(2, pcall(p.fail_at, first, "ERROR", "%s", message))
     end
-    local made = M.accessor(base, text, method)
+    local called = false
+    for _, step in ipairs(path) do
+      called = called or step.method ~= nil
+    end
+    if failed and not called then
+      error(failed, 0)
+    end
+    local made = M.accessor(base, failed and "" or text, method)
+    for _, step in ipairs(failed and path or {}) do -- (nodes that are walked: the call's own)
+      for k, a in ipairs(step.args or {}) do
+        made.args[#made.args + 1] = a
+        step.first, step.count = step.first or #made.args, k
+      end
+    end
     made.line, made.col = first.line, first.col
     made.accessor = { name = member, element = element, path = path, has_field = has_field }
+    made.accessor.failed = failed
     if c.schema then
       made.accessor.schema = { name = c.name, tok = c.tok, steps = table.concat(steps, "", 2) }
       made.accessor.column_node = c

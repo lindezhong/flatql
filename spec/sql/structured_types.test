@@ -1,0 +1,573 @@
+# Structured types (S023, S025, S028; structured.lua): CREATE TYPE ... AS (attributes), values, their
+# constructor, observers and mutators
+onlyif flatql
+statement ok
+create type addr as (street varchar(20), zip integer default 7) not final instantiable
+
+onlyif flatql
+statement ok
+create table p (id integer primary key, a addr)
+
+onlyif flatql
+statement ok
+insert into p values (1, new addr().street('Main').zip(5)), (2, addr()), (3, null)
+
+onlyif flatql
+query
+select id, a from p
+----
+1,{"street":"Main","zip":5}
+2,{"street":null,"zip":7}
+3,NULL
+
+onlyif flatql
+query
+select p.a.zip(), p.a.street(), (a).zip, p.a.street from p
+----
+5,'Main',5,'Main'
+7,NULL,7,NULL
+NULL,NULL,NULL,NULL
+
+# a mutator of NULL (9075-2 11.52 GR 6)
+onlyif flatql
+statement error
+select p.a.zip(1) from p where id = 3
+----
+null value substituted for mutator subject parameter
+
+onlyif flatql
+statement error
+select new addr().street('a street with a long, long name')
+----
+value too long for type character varying(20)
+
+onlyif flatql
+statement error
+select new addr().town()
+----
+function addr.town() does not exist
+
+# compared attribute by attribute, NULLs equal, as PostgreSQL's
+onlyif flatql
+query
+select new addr() = new addr(), new addr().zip(1) < new addr().zip(2)
+----
+1,1
+
+onlyif flatql
+statement error
+select a + 1 from p
+----
+operator does not exist: addr + integer
+
+onlyif flatql
+query
+select cast(row('Side', 9) as addr), cast('{"zip":3}' as addr)
+----
+{"street":"Side","zip":9},{"street":null,"zip":3}
+
+onlyif flatql
+statement ok
+update p set a.zip = 8 where id = 1
+
+onlyif flatql
+query
+select id from p where a = new addr().street('Main').zip(8)
+----
+1
+
+# a value whose attributes are all NULL is not NULL
+onlyif flatql
+query
+select id from p where a is null
+----
+3
+
+onlyif flatql
+statement error
+create type t2 as (x integer, x text) final
+----
+attribute "x" specified more than once
+
+onlyif flatql
+statement error
+create type t2 as (x integer) final not instantiable
+----
+a FINAL type cannot be NOT INSTANTIABLE
+
+onlyif flatql
+statement error
+drop type addr
+----
+cannot drop type addr because other objects depend on it
+
+onlyif flatql
+statement ok
+drop table p
+
+onlyif flatql
+statement ok
+drop type addr
+
+# Attributes of every kind of type, in every place a value goes
+reset
+
+onlyif flatql
+statement ok
+create type usd as decimal(10, 2)
+
+onlyif flatql
+statement ok
+create domain pos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type addr as (street varchar(20) collate nocase, zip integer default 7, price usd default 5, n pos, tags text array, code char(4)) not final
+
+onlyif flatql
+statement ok
+create type deep as (a addr, r row(x integer, a addr), ok boolean default false) final
+
+onlyif flatql
+query
+select new deep(), deep().ok()
+----
+{"a":null,"r":null,"ok":false},false
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, a addr, d deep, l addr array, m addr multiset)
+
+onlyif flatql
+statement ok
+insert into t values (1, new addr().street('Main').zip(5).code('ab'), new deep().a(new addr().zip(9)), array[new addr(), new addr().zip(1)], multiset[addr()])
+
+onlyif flatql
+query
+select t.d.a.zip, t.d.a().zip(), t.d.a.zip(8).zip(), t.l[2].zip(), l[1].zip from t
+----
+9,9,8,1,7
+
+onlyif flatql
+statement error
+select a.price() + 1 from t
+----
+operator does not exist: usd + integer
+
+onlyif flatql
+statement error
+select a.n(0) from t
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+query
+select (a).*, t.a.* from t
+----
+'Main',5,5.00,NULL,NULL,'ab  ','Main',5,5.00,NULL,NULL,'ab  '
+
+onlyif flatql
+query
+select id from t where a = new addr().street('MAIN').zip(5).code('ab  ')
+----
+1
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (2, new addr().zip(1)), (3, new addr().zip(1)), (4, null)
+
+onlyif flatql
+query
+select id from t order by a, id desc
+----
+4
+1
+3
+2
+
+onlyif flatql
+query
+select a.zip(), count(*) from t group by a order by 1
+----
+NULL,1
+1,2
+5,1
+
+onlyif flatql
+query
+select a.zip() from (select distinct a from t) s
+----
+5
+1
+NULL
+
+onlyif flatql
+query
+select max(a).zip(), min(a).zip(), count(distinct a) from t
+----
+1,5,2
+
+onlyif flatql
+query
+select x.id, y.id from t x join t y on x.a = y.a and x.id < y.id
+----
+2,3
+
+onlyif flatql
+query
+select case when id = 1 then a else addr() end.zip(), coalesce(a, addr()).zip() from t
+----
+5,5
+7,1
+7,1
+7,7
+
+onlyif flatql
+query
+select (select a from t where id = 1).zip()
+----
+5
+
+onlyif flatql
+query
+select a.zip() from (select a from t union select new addr()) s order by 1
+----
+NULL
+1
+5
+7
+
+onlyif flatql
+query
+select id, rank() over (order by a) r, lag(a.zip()) over (order by id) from t
+----
+4,1,1
+1,2,NULL
+2,3,5
+3,3,1
+
+onlyif flatql
+statement ok
+update t set a.zip = a.zip + 1, a.street = 'x' where id = 2
+
+onlyif flatql
+query
+select a from t where id = 2
+----
+{"street":"x","zip":2,"price":5.00,"n":null,"tags":null,"code":null}
+
+onlyif flatql
+statement error
+update t set a.zip = 1 where id = 4
+----
+null value substituted for mutator subject parameter
+
+onlyif flatql
+statement ok
+update t set l[1] = new addr().zip(77) where id = 1
+
+onlyif flatql
+query
+select u.zip() from t, unnest(t.l) as z(u)
+----
+77
+1
+
+onlyif flatql
+query
+select id from t where a in (new addr().zip(1), new addr())
+----
+3
+
+onlyif flatql
+query
+select cast(a as text), cast(a as json) from t where id = 3
+----
+'{"street":null,"zip":1,"price":5.00,"n":null,"tags":null,"code":null}','{"street":null,"zip":1,"price":5.00,"n":null,"tags":null,"code":null}'
+
+onlyif flatql
+statement error
+select cast(row(1, 2) as addr)
+----
+cannot cast type ROW(f1 integer, f2 integer) to addr
+
+onlyif flatql
+statement error
+select cast(5 as addr)
+----
+cannot cast type integer to addr
+
+onlyif flatql
+statement error
+insert into t (id, a) values (9, 5)
+----
+column "a" is of type addr but expression is of type integer
+
+onlyif flatql
+statement error
+insert into t (id, a) values (9, 'x')
+----
+cannot store TEXT value in addr column t.a
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (9, '{"zip":4}'), (10, row('S', 1, 2, 3, array['u'], 'q'))
+
+onlyif flatql
+query
+select a from t where id > 8
+----
+{"street":null,"zip":4,"price":null,"n":null,"tags":null,"code":null}
+{"street":"S","zip":1,"price":2.00,"n":3,"tags":["u"],"code":"q   "}
+
+onlyif flatql
+statement error
+select a = 5 from t
+----
+operator does not exist: addr = integer
+
+onlyif flatql
+statement error
+select sum(a) from t
+----
+function sum(addr) does not exist
+
+onlyif flatql
+statement error
+select 'x' || a from t
+----
+operator does not exist: character || addr
+
+onlyif flatql
+statement error
+select addr(1)
+----
+no such function: addr
+
+onlyif flatql
+statement error
+select new addr(1)
+----
+function addr(integer) does not exist
+
+onlyif flatql
+statement error
+select new nope()
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+select (5).zip()
+----
+near ".": syntax error
+
+onlyif flatql
+statement ok
+create view v as select id, a, a.zip() as z from t
+
+onlyif flatql
+statement ok
+update v set a = a.zip(55) where a.zip() = 5
+
+onlyif flatql
+query
+select v.a.zip(), z from v where id = 1
+----
+55,55
+
+onlyif flatql
+statement ok
+alter table t rename column a to aa
+
+onlyif flatql
+query
+select sql from flatql.tables where name = 'v'
+----
+'CREATE VIEW v AS select id, aa, aa.zip() as z from t'
+
+onlyif flatql
+statement ok
+create index i on t (aa)
+
+onlyif flatql
+query
+select id from t where aa = new addr().zip(1)
+----
+3
+
+onlyif flatql
+statement ok
+create index j on t (aa.zip())
+
+onlyif flatql
+query
+select id from t where aa.zip() = 1
+----
+3
+10
+
+onlyif flatql
+statement ok
+create function f(x addr) returns addr return x.zip(x.zip() + 1)
+
+onlyif flatql
+query
+select f(f(aa)).zip from t where id = 3
+----
+3
+
+onlyif flatql
+statement ok
+create table x as select aa, l from t
+
+onlyif flatql
+query
+select name, type from flatql.columns where tbl_name = 'x'
+----
+'aa','addr'
+'l','addr ARRAY'
+
+onlyif flatql
+statement ok
+create table g (a addr, z integer generated always as (a.zip()) stored, check (a.zip() > 0))
+
+onlyif flatql
+statement ok
+insert into g (a) values (new addr())
+
+onlyif flatql
+statement error
+insert into g (a) values (new addr().zip(-1))
+----
+CHECK constraint failed: a.zip() > 0
+
+onlyif flatql
+statement ok
+create trigger tr after insert on g when new.a.zip() > 50 begin insert into x (aa) values (new.a.zip(0)); end
+
+onlyif flatql
+statement ok
+insert into g (a) values (new addr().zip(51))
+
+onlyif flatql
+query
+select z from g
+----
+7
+51
+
+onlyif flatql
+query
+select aa.zip() from x where aa.zip() = 0
+----
+0
+
+onlyif flatql
+statement error
+drop domain pos
+----
+cannot drop type pos because other objects depend on it
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+alter domain pos rename to positive
+
+onlyif flatql
+query
+select attributes from flatql.types where name = 'addr'
+----
+'[{"name": "street", "type": "varchar(20)", "collate": "nocase"}, {"name": "zip", "type": "integer", "default": "7"}, {"name": "price", "type": "usd", "default": "5"}, {"name": "n", "type": "positive"}, {"name": "tags", "type": "text ARRAY"}, {"name": "code", "type": "char(4)"}]'
+
+onlyif flatql
+statement error
+alter domain positive add constraint big check (value > 100)
+----
+column "aa" of table "t" contains values that violate the new constraint
+
+onlyif flatql
+statement error
+drop type deep
+----
+cannot drop type deep because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type deep cascade
+
+onlyif flatql
+statement error
+drop type addr
+----
+cannot drop type addr because other objects depend on it
+
+onlyif flatql
+statement error
+create type e as (a integer default 1 default 2)
+----
+near "default": syntax error
+
+onlyif flatql
+statement error
+create type e as (a nope)
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create type e as (a integer collate nocase)
+----
+collations are not supported by type integer
+
+onlyif flatql
+statement error
+create type e as (a integer default 'x')
+----
+cannot store TEXT value in attribute a of e
+
+onlyif flatql
+statement error
+create type e as (a integer) cast (source as distinct) with f
+----
+this CAST is not one of a structured type
+
+onlyif flatql
+statement error
+create type e under usd as (a integer)
+----
+type usd has no subtypes: it is no structured type
+
+onlyif flatql
+statement ok
+create type e not final
+
+onlyif flatql
+query
+select new e(), new e() = new e()
+----
+{},1
+
+onlyif flatql
+statement ok
+create type "Odd T" as ("a b" integer default -1)
+
+onlyif flatql
+query
+select new "Odd T"()."a b", new "Odd T"()."a b"(5)
+----
+-1,{"a b":5}
+
+onlyif flatql
+query
+select user_defined_type_name, user_defined_type_category, is_instantiable, is_final, ordering_form from information_schema.user_defined_types order by 1
+----
+'Odd T','STRUCTURED','YES','YES','NONE'
+'addr','STRUCTURED','YES','NO','NONE'
+'e','STRUCTURED','YES','NO','NONE'
+'usd','DISTINCT','YES','YES','FULL'
