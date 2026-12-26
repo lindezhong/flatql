@@ -1,11 +1,13 @@
 -- The syntax of user-defined types (9075-2 11.51; PostgreSQL's CREATE TYPE t AS (...)), for
--- parser.lua, whose helpers it gets as p: CREATE TYPE, NEW t(...) and x.method(...). Made at the
--- first use (parser.lua later_parsers).
+-- parser.lua, whose helpers it gets as p: CREATE TYPE and its methods' specifications, what names
+-- a method in other statements, NEW t(...), x.method(...), (x AS t).method(...), t::method(...).
+-- Made at the first use (parser.lua later_parsers).
 --
 -- A method's call is a call node with method, its name, whose first argument is the value
 -- (args[1]); its own name is no function's (".street"), so that nothing takes it for one. NEW
--- t(...) is one named ".new", type the type's name, tytok where it is; TREAT and IS OF are calls
--- with subtype, the function of structured.lua that compiles them.
+-- t(...) is one named ".new", type the type's name, tytok where it is; t::m(...) one named "::m",
+-- with static, m; TREAT and IS OF are calls with subtype, the function of structured.lua that
+-- compiles them. (x AS t).m(...) and f(x AS t) have a CAST node with general for x.
 local M = {}
 
 function M.new(p)
@@ -78,6 +80,7 @@ function M.new(p)
     return is_word("FINAL")
       or is_word("INSTANTIABLE")
       or is_word("REF")
+      or is_word("METHOD")
       or is_kw("CAST")
       or is_kw("NOT")
   end
@@ -159,12 +162,160 @@ function M.new(p)
     if s.attributes and s.final == nil then
       p.nonstd("CREATE TYPE without FINAL or NOT FINAL")
     end
-    for k, words in pairs({ INSTANCE = 1, STATIC = 1, CONSTRUCTOR = 1, OVERRIDING = 2, METHOD = 0 }) do
-      if is_word(k) and (words == 0 or is_word("METHOD", 1) or words == 2) then
-        p.unsupported(peek(), "a method")
+    if P.method_next() then
+      if s.type then
+        p.unsupported(peek(), "a method of a distinct type")
       end
+      s.methods = {}
+      repeat
+        s.methods[#s.methods + 1] = P.method_specification()
+      until not accept_op(",")
     end
     return s
+  end
+
+  -- Methods -------------------------------------------------------------------------------
+
+  ---Whether a method's specification is next.
+  ---@return boolean
+  function P.method_next()
+    return is_word("METHOD")
+      or (is_word("INSTANCE") or is_word("STATIC") or is_word("CONSTRUCTOR")) and is_word(
+        "METHOD",
+        1
+      )
+      or is_word("OVERRIDING")
+  end
+
+  ---[INSTANCE | STATIC | CONSTRUCTOR] METHOD: which, instance without one.
+  ---@return string
+  function P.method_kind()
+    local kind = "instance"
+    if not is_word("METHOD") then
+      kind = peek().value:lower()
+      advance(1)
+    end
+    expect_word("METHOD")
+    return kind
+  end
+
+  -- name (parameters) [RETURNS type], after METHOD, into s.
+  local function signature(s)
+    local t = peek()
+    s.name = name(true)
+    s.params = {}
+    p.routine().parameters(s)
+    for _, x in ipairs(s.params) do
+      if x.name:lower() == "self" then
+        fail_at(t, "ERROR", 'parameter name "%s" used more than once', x.name)
+      end
+    end
+    if accept_word("RETURNS") then
+      s.returns, s.returns_tok = p.routine().result_type(true)
+    end
+    return s
+  end
+
+  ---[OVERRIDING] [kind] METHOD name (parameters) RETURNS type [SPECIFIC name] [SELF AS RESULT]
+  ---[characteristics] (9075-2 11.51 <method specification>).
+  ---@return table m { kind, name, params, returns, specific?, overriding?, result?, deterministic?,
+  ---data_access?, null_call? }
+  function P.method_specification()
+    local t = peek()
+    local m = { routine = "method", overriding = accept_word("OVERRIDING") or nil }
+    m.method_kind = P.method_kind()
+    signature(m)
+    if not m.returns then
+      syntax()
+    elseif accept_word("SPECIFIC") then
+      m.specific_schema, m.specific = p.qualified()
+    end
+    while is_word("SELF") do
+      advance(1)
+      expect_kw("AS")
+      if is_word("LOCATOR") then
+        p.unsupported(peek(), "AS LOCATOR")
+      end
+      expect_word("RESULT")
+      m.result = true
+    end
+    local specific = m.specific
+    p.routine().characteristics(m)
+    if specific and m.specific ~= specific then
+      syntax()
+    end
+    local original = m.result
+      or m.deterministic ~= nil
+      or m.null_call ~= nil
+      or m.data_access ~= nil
+    if m.overriding and (original or m.method_kind ~= "instance") then
+      fail_at(
+        t,
+        "SYNTAX",
+        "an overriding method is an instance method, its characteristics those of the one it overrides"
+      )
+    elseif m.result and m.method_kind == "static" then
+      fail_at(t, "SYNTAX", "a static method has no SELF")
+    end
+    m.line, m.col = t.line, t.col
+    return m
+  end
+
+  -- [db.]t, a user-defined type's name, into node as a CAST's.
+  local function type_into(node)
+    local t = peek()
+    local schema, n = p.qualified()
+    node.type = (schema and schema .. "." or "") .. n
+    node.tytok = { pos = t.pos, stop = peek(-1).stop, quoted = t.quoted }
+    return node
+  end
+
+  ---FOR [db.]t.
+  ---@return table { type, tytok }
+  function P.method_of()
+    expect_kw("FOR")
+    return type_into({})
+  end
+
+  ---What names the method in CREATE METHOD (9075-2 11.60 <method specification designator>), into
+  ---s: specific_method, or method_kind, name, params, returns?, of (its type).
+  ---@param s table
+  function P.method_named(s)
+    if accept_word("SPECIFIC") then
+      expect_word("METHOD")
+      s.schema, s.name = p.qualified()
+      s.specific_method = true
+      return
+    end
+    s.method_kind = P.method_kind()
+    signature(s)
+    s.of = P.method_of()
+  end
+
+  ---x AS t, t at the word AS: x as a value of its supertype t (9075-2 6.17, 10.4 <generalized
+  ---expression>), a CAST that keeps the value (general).
+  ---@param x table
+  ---@param t table the token errors are at
+  ---@return table node
+  function P.as_type(x, t)
+    expect_kw("AS")
+    local node = { kind = "cast", expr = x, general = true, line = t.line, col = t.col }
+    return type_into(node)
+  end
+
+  ---t::m [(arguments)], a static method of the type t (9075-2 6.18), at the "::".
+  ---@param typename string
+  ---@param first table the token t starts at
+  ---@param t table the token errors are at
+  ---@return table node
+  function P.static(typename, first, t)
+    local tytok = { pos = first.pos, stop = peek(-1).stop, quoted = first.quoted }
+    expect_op("::")
+    local n = name(true)
+    local node = { kind = "call", name = "::" .. n, static = n, type = typename, tytok = tytok }
+    node.args = accept_op("(") and P.arguments() or {}
+    node.distinct, node.star, node.line, node.col = false, false, t.line, t.col
+    return node
   end
 
   ---Whether NEW t( or NEW db.t( is next.
@@ -210,15 +361,6 @@ function M.new(p)
       k = k + 1
     until depth == 0 or peek(k).type == "eof"
     return false
-  end
-
-  -- [db.]t, a user-defined type's name, into node as a CAST's.
-  local function type_into(node)
-    local t = peek()
-    local schema, n = p.qualified()
-    node.type = (schema and schema .. "." or "") .. n
-    node.tytok = { pos = t.pos, stop = peek(-1).stop, quoted = t.quoted }
-    return node
   end
 
   ---TREAT(x AS t) (9075-2 6.16), at its parenthesis.

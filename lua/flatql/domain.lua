@@ -186,12 +186,17 @@ local function domain_users(d, row)
   return out
 end
 
--- The structured types with an attribute of the type of the row, or of one that has it in it.
+-- The structured types with an attribute of the type of the row, or of one that has it in it, or a
+-- method with a parameter or a result of it.
 local function attribute_users(d, row)
   local cat, out = d.catalog, {}
   for _, r in ipairs(cat.rows.types) do
+    local types = r ~= row and require("flatql.method").types_of(r) or {}
     for _, a in ipairs(r ~= row and require("flatql.structured").attributes(r) or {}) do
-      if made_of(cat, r[1], a.type, row) then
+      types[#types + 1] = a.type
+    end
+    for _, t in ipairs(types) do
+      if made_of(cat, r[1], t, row) then
         out[#out + 1] = r
         break
       end
@@ -547,6 +552,16 @@ function M.uses(session, x, calls, word)
   for _, r in ipairs(attribute_users(d, x.row)) do
     local drop = { kind = "drop_type", names = { { name = r[2] } }, cascade = true }
     add(r, "type " .. r[2], drop)
+  end
+  for _, r in ipairs(d.catalog.rows.routines) do -- (methods, whose texts may not name their types)
+    local label, names = r[3] .. " " .. r[2] .. "()", false
+    for _, t in ipairs(require("flatql.method").types_in(r)) do
+      names = names or made_of(d.catalog, r[1], t, x.row)
+    end
+    if names and not (seen[r] and seen[r][label]) and not (session.dropping or {})[r] then
+      local specific = { name = require("flatql.routine").specific(r), specific = true }
+      add(r, label, { kind = "drop_routine", routine = r[3], names = { specific } })
+    end
   end
   for _, r in ipairs(d.catalog.rows.types) do -- (its subtypes)
     if type(r[9]) == "string" and d.catalog:domain_row(r[1], r[9]) == x.row then
@@ -1076,9 +1091,13 @@ local function rename(session, x, new)
   end
   local attributed = {}
   for _, r in ipairs(attribute_users(d, row)) do
-    attributed[r] = require("flatql.structured").retyped(r, function(typename)
+    local function fn(typename)
       return renamed(r[1], typename)
-    end)
+    end
+    attributed[r] = {
+      [6] = require("flatql.structured").retyped(r, fn),
+      [10] = require("flatql.method").retyped(r, fn),
+    }
   end
   -- The texts that name it, as { [row] = { [col] = text } }.
   local edits = {}
@@ -1106,6 +1125,18 @@ local function rename(session, x, new)
       edits[u.x.row] = require("flatql.alter").retyped_routine(u.x.text, u.tree, places)
     else
       edits[u.x.row][u.x.col] = text
+    end
+  end
+  for _, r in ipairs(d.catalog.rows.routines) do
+    for col, v in
+      pairs(r[3] == "method" and require("flatql.method").retyped_row(r, function(t)
+        return renamed(r[1], t)
+      end) or {})
+    do
+      if v ~= r[col] then
+        edits[r] = edits[r] or {}
+        edits[r][col] = v
+      end
     end
   end
   local names = { "tables", "columns", "constraints", "indexes", "index_columns" }
@@ -1142,7 +1173,7 @@ local function rename(session, x, new)
     elseif t == "comments" and r[1] == sc and r[3] == "domain" and lower(tostring(r[2])) == old then
       copy()[2] = new
     elseif t == "types" and attributed[r] then
-      copy()[6] = attributed[r]
+      copy()[6], copy()[10] = attributed[r][6], attributed[r][10]
     end
     return n
   end))

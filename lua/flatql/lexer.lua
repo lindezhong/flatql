@@ -494,6 +494,13 @@ function M.tokenize(sql, file, within)
       and (c == "{" or c == "}" or c == "^" or c == "$" and not find(sql, "^" .. IDCHARS, i + 1))
     then
       stop, is_op = i, true
+    elseif
+      c == ":"
+      and sub(sql, i + 1, i + 1) == ":"
+      and tokens[1]
+      and tokens[#tokens].type == "id"
+    then
+      stop, is_op = i + 1, true -- t::m(), a type's static method (9075-2 6.18)
     elseif c == ":" or c == "@" or c == "$" then
       local _, e = find(sql, "^" .. IDCHARS .. "+", i + 1)
       if not e and c ~= ":" then

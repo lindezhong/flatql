@@ -5511,7 +5511,9 @@ function dispatch(session, s, param, cache, autocommit)
   elseif k == "drop_database" then
     return { changes = run_drop_database(session, s) }
   elseif k == "create_routine" then
-    local schema = s.schema and dbs:need_database(s.schema) or dbs.current
+    local schema = s.routine == "method" and require("flatql.method").schema(session, s)
+      or s.schema and dbs:need_database(s.schema)
+      or dbs.current
     dbs:holds(schema, s.routine)
     if dbs:readonly_schema(schema) then
       E.raise("READONLY", "attempt to write a readonly database")

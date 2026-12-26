@@ -201,11 +201,95 @@ select p.a.zip(), addr().zip() from p
 ----
 6,NULL
 
-# by hand; flatql: no methods of the user's
+# by hand: a method, specified by the type and made by CREATE METHOD (11.51, 11.60)
 skipif postgresql
-xfail flatql
 statement ok
-create type m as (a integer) not final method twice () returns integer
+create type m as (a integer) not final
+  method twice () returns integer language sql deterministic contains sql,
+  method plus (n integer) returns m self as result language sql contains sql,
+  constructor method m (n integer) returns m self as result language sql contains sql
+
+skipif postgresql
+statement ok
+create method twice () returns integer for m return self.a * 2
+
+skipif postgresql
+statement ok
+create instance method plus (n integer) for m return self.a(self.a + n)
+
+skipif postgresql
+statement ok
+create constructor method m (n integer) for m return self.a(n)
+
+# by hand: its argument list may be left out when it has no arguments (6.17)
+skipif postgresql
+query
+select new m(4).twice(), new m(4).plus(3).twice, cast(null as m).twice()
+----
+8,14,NULL
+
+# by hand: an overriding method runs for the values of its type (10.4 GR 2)
+skipif postgresql
+statement ok
+create type m2 under m as (b integer) not final
+  overriding method twice () returns integer
+
+skipif postgresql
+statement ok
+create method twice () for m2 return 0
+
+skipif postgresql
+statement ok
+create table ms (x m)
+
+skipif postgresql
+statement ok
+insert into ms values (new m(1)), (new m2().a(1))
+
+# by hand: (x AS m).twice() is the method of m (6.17 <generalized invocation>)
+skipif postgresql
+query rowsort
+select ms.x.twice(), (x as m).twice() from ms
+----
+0,2
+2,2
+
+# by hand: f(x AS m), 10.4 <generalized expression>
+skipif postgresql
+statement ok
+create function f (x m) returns integer language sql contains sql static dispatch return x.a
+
+skipif postgresql
+query
+select f(new m2().a(7) as m)
+----
+7
+
+# by hand: no method of the name, or of the arguments (10.4 SR 10)
+skipif postgresql
+statement error
+select new m(1).twice(2)
+----
+42883
+
+# by hand: SELF AS RESULT gives a value of its argument's type (10.4 GR 9)
+skipif postgresql
+statement ok
+create type p1 as (a integer) not final method f () returns p1 self as result
+
+skipif postgresql
+statement ok
+create type p2 under p1 not final
+
+skipif postgresql
+statement ok
+create method f () for p1 return new p2()
+
+skipif postgresql
+statement error
+select new p1().f()
+----
+2200G
 
 feature S024
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
@@ -241,6 +325,46 @@ select new shape()
 ----
 0A000
 
+# by hand: a static method (6.18), also of a subtype
+skipif postgresql
+statement ok
+create type st as (a integer) not final static method make (n integer) returns st
+
+skipif postgresql
+statement ok
+create type st2 under st not final
+
+skipif postgresql
+statement ok
+create static method make (n integer) for st return new st().a(n)
+
+skipif postgresql
+query
+select st::make(3).a, st2::make(4).a()
+----
+3,4
+
+# by hand: DROP METHOD (11.62), refused while something calls it
+skipif postgresql
+statement ok
+create view sv as select st::make(1).a as a
+
+skipif postgresql
+statement error
+drop static method make (integer) for st restrict
+----
+2BP01
+
+skipif postgresql
+statement ok
+drop static method make (integer) for st cascade
+
+skipif postgresql
+statement error
+select st::make(3)
+----
+42883
+
 # by hand; flatql: no ALTER TYPE
 skipif postgresql
 xfail flatql
@@ -275,25 +399,28 @@ statement ok
 create type emp as (name varchar(10), boss ref (emp)) not final
 
 feature S027
-# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand; flatql: no methods
+# PostgreSQL's composite types lack finality, methods, subtypes and references: by hand
 skipif postgresql
-xfail flatql
 statement ok
 create type c as (r integer) not final method twice () returns integer specific c_twice
 
-# no methods
 skipif postgresql
-xfail flatql
 statement ok
 create specific method c_twice return self.r * 2
 
-# no methods
+# by hand
 skipif postgresql
-xfail flatql
 query
 select new c().r(4).twice()
 ----
 8
+
+# by hand: no method has the specific name
+skipif postgresql
+statement error
+create specific method c_thrice return self.r * 3
+----
+42883
 
 feature S028
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand

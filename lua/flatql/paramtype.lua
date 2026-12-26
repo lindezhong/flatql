@@ -399,7 +399,9 @@ local function range_type(w, cx)
 end
 
 NOTE["call"] = function(e, cx)
-  if e.method then -- (a mutator's value is of its attribute's type)
+  if (e.method or e.static or e.new) and overload.noted(e) then
+    return -- (routine.lua typing)
+  elseif e.method then -- (a mutator's value is of its attribute's type)
     local dom = overload.distinct(overload.type_of(e.args[1], cx))
     local k = dom and dom.ty and require("flatql.rowvalue").place(dom.ty, e.method)
     set(cx.session, e.args[2], dom and k and of_key(dom.ty.own.types[k]) or nil)

@@ -1,0 +1,993 @@
+# Methods of structured types (S023, S027; 9075-2 4.7.4, 6.17 to 6.19, 10.4, 11.51, 11.60). PostgreSQL
+# has none.
+onlyif flatql
+statement ok
+create type person as (name varchar(10), born date) not final method age (d date) returns integer deterministic, method greet () returns text specific hello, method copy () returns person self as result, static method make (n varchar(10)) returns person, constructor method person (n varchar(10), b date) returns person self as result
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final overriding method greet () returns text
+
+# A specification alone is no method (10.4 SR 5)
+onlyif flatql
+statement error
+select new person().greet()
+----
+method person.greet has no body: CREATE METHOD makes it
+
+onlyif flatql
+statement ok
+create method age (d date) for person return extract(year from d) - extract(year from self.born)
+
+onlyif flatql
+statement ok
+create specific method hello return 'I am ' || self.name
+
+onlyif flatql
+statement ok
+create method greet () for student begin atomic return (self as person).greet() || ' of ' || self.school; end
+
+onlyif flatql
+statement ok
+create method copy () for person return self.name('two')
+
+onlyif flatql
+statement ok
+create static method make (n varchar(10)) for person return new person().name(n)
+
+onlyif flatql
+statement ok
+create constructor method person (n varchar(10), b date) for person return self.name(n).born(b)
+
+onlyif flatql
+statement ok
+create table t (id integer, p person)
+
+onlyif flatql
+statement ok
+insert into t values (1, new person('Ann', date '1990-05-05')), (2, new student().name('Bob').school('MIT')), (3, null)
+
+# The method of the value's most specific type runs, NULL is NULL's (10.4 GR 2); the parentheses may be left out
+onlyif flatql
+query
+select id, t.p.greet(), p.greet, (p as person).greet(), t.p.age(date '2020-01-01') from t order by id
+----
+1,'I am Ann','I am Ann','I am Ann',30
+2,'I am Bob of MIT','I am Bob of MIT','I am Bob',NULL
+3,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select person::make('Zed').greet(), student::make('Yan').name
+----
+'I am Zed','Yan'
+
+# SELF AS RESULT: of the type the argument is declared (10.4 SR 10)
+onlyif flatql
+query
+select new student().school('s').copy().greet(), new student().copy().school('x').school
+----
+'I am two of s','x'
+
+onlyif flatql
+query
+select name, kind, params, returns, specific, type from flatql.routines
+----
+'age','method','[{"name": "SELF", "type": "person"}, {"name": "d", "type": "date"}]','integer','age','person'
+'greet','method','[{"name": "SELF", "type": "person"}]','text','hello','person'
+'greet','method','[{"name": "SELF", "type": "student"}]','text','greet','student'
+'copy','method','[{"name": "SELF", "type": "person"}]','person','copy','person'
+'make','method','[{"name": "n", "type": "varchar(10)"}]','person','make','person'
+'person','method','[{"name": "SELF", "type": "person"}, {"name": "n", "type": "varchar(10)"}, {"name": "b", "type": "date"}]','person','person','person'
+
+onlyif flatql
+query
+select name, methods from flatql.types
+----
+'person','[{"name": "age", "kind": "instance", "params": [{"name": "d", "type": "date"}], "returns": "integer", "specific": "age", "deterministic": true}, {"name": "greet", "kind": "instance", "params": [], "returns": "text", "specific": "hello"}, {"name": "copy", "kind": "instance", "params": [], "returns": "person", "specific": "copy", "result": true}, {"name": "make", "kind": "static", "params": [{"name": "n", "type": "varchar(10)"}], "returns": "person", "specific": "make"}, {"name": "person", "kind": "constructor", "params": [{"name": "n", "type": "varchar(10)"}, {"name": "b", "type": "date"}], "returns": "person", "specific": "person", "result": true}]'
+'student','[{"name": "greet", "kind": "instance", "params": [], "returns": "text", "specific": "greet", "overriding": true}]'
+
+onlyif flatql
+statement ok
+create view v as select id, t.p.greet() as g from t
+
+onlyif flatql
+statement error
+drop method greet () for person
+----
+cannot drop method greet because other objects depend on it
+
+onlyif flatql
+statement error
+drop specific method hello
+----
+cannot drop method greet because other objects depend on it
+
+onlyif flatql
+statement ok
+drop method greet () for student
+
+onlyif flatql
+query
+select * from v order by id
+----
+1,'I am Ann'
+2,'I am Bob'
+3,NULL
+
+onlyif flatql
+statement ok
+drop method greet () for person cascade
+
+onlyif flatql
+statement error
+select * from v
+----
+no such table: v
+
+onlyif flatql
+statement error
+drop type person
+----
+cannot drop type person because other objects depend on it
+
+# A function is not like a method, nor an attribute (11.60 SR 18)
+onlyif flatql
+statement error
+create function greet (x student) returns text return 1
+----
+method student.greet() already exists
+
+onlyif flatql
+statement error
+create function born (x person) returns date return null
+----
+method person.born() already exists
+
+# f(x AS t), a generalized expression (10.4)
+onlyif flatql
+statement ok
+create function one (x person) returns text return x.specifictype
+
+onlyif flatql
+statement ok
+create function one (x student) returns text return 'student'
+
+onlyif flatql
+query
+select one(new student()), one(new student() as person)
+----
+'student','"flatql"."main"."student"'
+
+onlyif flatql
+statement error
+select one(1 as person)
+----
+type integer is no subtype of person
+
+onlyif flatql
+statement error
+select one(new person() as student)
+----
+type person is no subtype of student
+
+onlyif flatql
+statement error
+select one(null as person)
+----
+type unknown is no subtype of person
+
+reset
+
+# Overriding, constructors, overloading by types
+onlyif flatql
+statement ok
+create type shape as (name varchar(10)) not instantiable not final method area () returns decimal(8,2), method bigger (o shape) returns shape
+
+onlyif flatql
+statement ok
+create type square under shape as (side integer) not final constructor method square (s integer) returns square self as result, overriding method area () returns decimal(8,2)
+
+onlyif flatql
+statement ok
+create type cube under square not final overriding method area () returns decimal(8,2), overriding method bigger (o shape) returns cube
+
+onlyif flatql
+statement ok
+create method area () for shape return 0
+
+onlyif flatql
+statement ok
+create method bigger (o shape) for shape return case when o.area() > self.area() then o else self end
+
+onlyif flatql
+statement ok
+create method area () for square return self.side * self.side
+
+onlyif flatql
+statement ok
+create method area () for cube return 6 * (self as square).area()
+
+onlyif flatql
+statement ok
+create constructor method square (s integer) for square return self.side(s)
+
+onlyif flatql
+statement ok
+create method bigger (o shape) for cube return self
+
+onlyif flatql
+statement ok
+create table s (id integer primary key, x shape, check (x.area() >= 0))
+
+onlyif flatql
+statement ok
+insert into s values (1, new square(3)), (2, new cube().side(3)), (3, null)
+
+onlyif flatql
+query
+select id, s.x.area(), s.x.bigger(new square(5)).area(), s.x.bigger(new square(5)).specifictype from s order by id
+----
+1,9.00,25.00,'"flatql"."main"."square"'
+2,54.00,54.00,'"flatql"."main"."cube"'
+3,NULL,NULL,NULL
+
+onlyif flatql
+query
+select id, x.area from s where s.x.area() > 1 order by x.area() desc
+----
+2,54.00
+1,9.00
+
+onlyif flatql
+query
+select max(s.x.area()), sum(x.area) from s
+----
+54.00,63.00
+
+onlyif flatql
+query
+select new square(2).bigger(new square(4)).name('x').area()
+----
+16.00
+
+# (what an overriding method returns: a cube)
+onlyif flatql
+query
+select new cube().side(1).bigger(new square(4)).side()
+----
+1
+
+onlyif flatql
+statement error
+select new square('a')
+----
+method square.square(character) does not exist
+
+onlyif flatql
+statement error
+select new square(1, 2)
+----
+method square.square(integer, integer) does not exist
+
+onlyif flatql
+statement error
+select new cube(1)
+----
+method cube.cube(integer) does not exist
+
+onlyif flatql
+query
+select new square().side
+----
+NULL
+
+onlyif flatql
+statement error
+select square::area()
+----
+method square.area() does not exist
+
+onlyif flatql
+statement error
+select new square(2).area(1)
+----
+method square.area(integer) does not exist
+
+onlyif flatql
+statement error
+select new square(2).volume()
+----
+function square.volume() does not exist
+
+onlyif flatql
+statement error
+select new square(2).volume
+----
+column "volume" not found in data type square
+
+onlyif flatql
+statement error
+select (new square(2) as cube).area()
+----
+type square is no subtype of cube
+
+onlyif flatql
+statement error
+select (5 as square).area()
+----
+type integer is no subtype of square
+
+onlyif flatql
+statement error
+select (new square(2) as nosuch).area()
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+select (new square(2) as square)
+----
+incomplete input
+
+onlyif flatql
+statement ok
+alter table s rename column x to y
+
+onlyif flatql
+statement ok
+insert into s values (4, new square(1))
+
+onlyif flatql
+statement ok
+prepare p (integer) as select new square(?).area()
+
+onlyif flatql
+query
+execute p(4)
+----
+16.00
+
+reset
+
+# What CREATE TYPE may specify (11.51 SR 9) and CREATE METHOD make (11.60 SR 5)
+onlyif flatql
+statement error
+create type a as (x integer) not final method x () returns integer
+----
+method a.x() already exists
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method x (v integer) returns a
+----
+method a.x(integer) already exists
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v integer) returns integer, method m (v smallint) returns integer
+----
+method a.m(integer) already exists
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v integer, V integer) returns integer
+----
+parameter name "V" used more than once
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (self integer) returns integer
+----
+parameter name "self" used more than once
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (integer) returns integer
+----
+a method's parameter has a name
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v integer default 1) returns integer
+----
+a method's parameter has no default value
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v integer)
+----
+incomplete input
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v row(a integer)) returns integer
+----
+parameter "v" cannot be of a row type
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m (v nosuch) returns integer
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+create type a as (x integer) not final static method m () returns a self as result
+----
+a static method has no SELF
+
+onlyif flatql
+statement error
+create type a as (x integer) not final overriding static method m () returns a
+----
+an overriding method is an instance method, its characteristics those of the one it overrides
+
+onlyif flatql
+statement error
+create type a as (x integer) not final constructor method a () returns a
+----
+constructor method a.a() must be declared SELF AS RESULT
+
+onlyif flatql
+statement error
+create type a as (x integer) not final constructor method b () returns a self as result
+----
+constructor method a.b() must have its type's name, a
+
+onlyif flatql
+statement error
+create type a as (x integer) not final method m () returns integer self as result
+----
+method a.m() with SELF AS RESULT must return type a
+
+onlyif flatql
+statement error
+create type a as (x integer) not final overriding method m () returns integer
+----
+method a.m() overrides no method of a supertype
+
+onlyif flatql
+statement error
+create type a as integer final method m () returns integer
+----
+a method of a distinct type is not supported
+
+onlyif flatql
+statement ok
+create function twice (v a) returns integer return 1
+
+onlyif flatql
+statement ok
+create type a as (x integer) not final method m (v integer) returns integer, method m (w text) returns integer, method x (v text) returns text
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final method m (v integer) returns integer
+----
+method a.m(integer) already exists: write OVERRIDING
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final static method m (v integer) returns integer
+----
+method a.m(integer) already exists
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final overriding method m (z integer) returns integer
+----
+method b.m(integer) names its parameter v, not z
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final overriding method m (v integer) returns text
+----
+method b.m(integer) returns type text, the one it overrides integer
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final overriding method n (v integer) returns integer
+----
+method b.n(integer) overrides no method of a supertype
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final overriding method m (v integer) returns integer deterministic
+----
+an overriding method is an instance method, its characteristics those of the one it overrides
+
+onlyif flatql
+statement error
+create type b under a as (y integer) not final method n () returns integer specific m
+----
+specific name m already exists
+
+onlyif flatql
+statement ok
+create method m (v integer) for a return 1
+
+onlyif flatql
+statement error
+create method m (v integer) for a return 2
+----
+method a.m(integer) already exists
+
+onlyif flatql
+statement ok
+create or replace method m (v integer) for a return 3
+
+onlyif flatql
+statement error
+create method m (v text) for a return 2
+----
+method a.m(text) names its parameter w, not v
+
+onlyif flatql
+statement ok
+create method m (w text) for a return 2
+
+onlyif flatql
+statement error
+create method m (w text) for a return $1
+----
+there is no parameter $1
+
+onlyif flatql
+statement ok
+create method x (v text) for a return v || self.x
+
+onlyif flatql
+statement error
+create method m (v integer) returns text for a return 'x'
+----
+method a.m(integer) returns type integer, not text
+
+onlyif flatql
+statement error
+create method nosuch () for a return 3
+----
+type a specifies no method a.nosuch()
+
+onlyif flatql
+statement error
+create static method m (v integer) for a return 3
+----
+type a specifies no static method a.m(integer)
+
+onlyif flatql
+statement error
+create method m () for nosuch return 3
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+create specific method nosuch return 3
+----
+no method has the specific name nosuch
+
+# (x(5) is the attribute's, x('a') the method's)
+onlyif flatql
+query
+select new a().m(1), new a().m('a'), new a().x(5).x('a')
+----
+3,2,'a5'
+
+onlyif flatql
+statement error
+select new a().m(null)
+----
+method a.m(unknown) is not unique: CAST its arguments
+
+onlyif flatql
+statement error
+drop method m for a
+----
+method name m is not unique: give its parameters' types
+
+onlyif flatql
+statement ok
+drop method m (integer) for a
+
+onlyif flatql
+statement ok
+drop method if exists m (integer) for a
+
+onlyif flatql
+statement error
+drop method m (integer) for a
+----
+method a.m(integer) does not exist
+
+onlyif flatql
+statement error
+drop routine x
+----
+routine x does not exist
+
+onlyif flatql
+statement ok
+create type c as (x integer) not final method f () returns c self as result
+
+onlyif flatql
+statement ok
+create type d under c not final
+
+onlyif flatql
+statement ok
+create method f () for c return new d()
+
+onlyif flatql
+statement error
+select new c().f()
+----
+most specific type mismatch: method f gives a d, not a c
+
+onlyif flatql
+query
+select new d().f().specifictype
+----
+'"flatql"."main"."d"'
+
+reset
+
+# What names a method: domains renamed, casts, generated columns, indexes, triggers, assertions
+onlyif flatql
+statement ok
+create domain pos as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type acc as (n integer) not final method plus (p pos) returns acc deterministic, method tot (o acc array) returns pos, static method mk (p pos) returns acc, method n2 () returns integer deterministic, method fact (k integer) returns integer returns null on null input
+
+onlyif flatql
+statement ok
+create specific method plus return self.n(self.n + p)
+
+onlyif flatql
+statement ok
+create method tot (o acc array) for acc return self.n + cardinality(o)
+
+onlyif flatql
+statement ok
+create static method mk (p pos) for acc return new acc().n(p)
+
+onlyif flatql
+statement ok
+create method n2 () for acc return self.n * 2
+
+onlyif flatql
+statement ok
+create method fact (k integer) for acc return case when k < 2 then 1 else k * self.fact(k - 1) end
+
+onlyif flatql
+query
+select new acc().n(1).plus(2).n(), acc::mk(4).n2(), new acc().fact(10), new acc().fact(null)
+----
+3,8,3628800,NULL
+
+onlyif flatql
+statement error
+select acc::mk(-1)
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement error
+select new acc().n(-5).tot(array[new acc()])
+----
+value for domain pos violates check constraint "pos_check"
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, a acc, g integer generated always as (a.n2()) stored, h integer default (acc::mk(3).n2()))
+
+onlyif flatql
+statement error
+create table bad (a acc, g integer generated always as (a.fact(3)) stored)
+----
+non-deterministic functions prohibited in generated columns
+
+onlyif flatql
+statement ok
+create index ti on t ((a.n2()))
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (1, acc::mk(1)), (2, acc::mk(2))
+
+onlyif flatql
+query
+select id, g, h, t.a.n2 from t where t.a.n2() = 4
+----
+2,4,6,4
+
+onlyif flatql
+statement ok
+update t set a = a.plus(10) where a.n2() = 2
+
+onlyif flatql
+query
+select id, t.a.n, g from t order by a.n2()
+----
+2,2,4
+1,11,22
+
+onlyif flatql
+statement ok
+alter domain pos rename to posi
+
+onlyif flatql
+query
+select params, returns, type from flatql.routines where name = 'plus'
+----
+'[{"name": "SELF", "type": "acc"}, {"name": "p", "type": "posi"}]','acc','acc'
+
+onlyif flatql
+query
+select acc::mk(4).plus(1).n()
+----
+5
+
+onlyif flatql
+statement error
+select acc::mk(-1)
+----
+value for domain posi violates check constraint "pos_check"
+
+onlyif flatql
+statement error
+drop domain posi
+----
+cannot drop type posi because other objects depend on it
+
+onlyif flatql
+statement error
+drop method n2 () for acc
+----
+cannot drop method n2 because other objects depend on it
+
+onlyif flatql
+statement ok
+create view v as select x.a.n2 as y from t as x
+
+onlyif flatql
+statement ok
+create table log (a acc)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t begin insert into log values (new.a.plus(1)); end
+
+onlyif flatql
+statement ok
+insert into t (id, a) values (5, acc::mk(7))
+
+onlyif flatql
+query
+select log.a.n from log
+----
+8
+
+onlyif flatql
+statement error
+drop method plus (posi) for acc
+----
+cannot drop method plus because other objects depend on it
+
+onlyif flatql
+statement ok
+drop method n2 () for acc cascade
+
+onlyif flatql
+statement error
+select * from v
+----
+no such table: v
+
+onlyif flatql
+query
+select id from t order by id
+----
+1
+2
+5
+
+onlyif flatql
+statement ok
+create type c as (r integer) not final method str () returns text deterministic specific c_str, method low () returns integer deterministic
+
+onlyif flatql
+statement ok
+create method str () for c return 'c' || self.r
+
+onlyif flatql
+statement ok
+create method low () for c return self.r
+
+onlyif flatql
+statement error
+create cast (c as varchar(20)) with method str () for c
+----
+cast function str must return type character varying
+
+onlyif flatql
+statement ok
+create cast (c as text) with specific method c_str as assignment
+
+onlyif flatql
+statement ok
+create cast (c as integer) with method low for c
+
+onlyif flatql
+statement error
+create cast (c as smallint) with method nosuch for c
+----
+method c.nosuch() does not exist
+
+onlyif flatql
+statement ok
+create type c2 under c not final overriding method str () returns text
+
+onlyif flatql
+statement ok
+create specific method str return 'sub'
+
+onlyif flatql
+query
+select cast(new c().r(3) as text), cast(new c2() as text), cast(new c().r(4) as integer)
+----
+'c3','sub',4
+
+onlyif flatql
+statement error
+drop method str () for c
+----
+cannot drop method str because other objects depend on it
+
+onlyif flatql
+statement ok
+drop method low () for c cascade
+
+onlyif flatql
+statement error
+select cast(new c().r(4) as integer)
+----
+cannot cast type c to integer
+
+onlyif flatql
+statement ok
+create type rd as (v integer) not final method cnt () returns integer
+
+onlyif flatql
+statement ok
+create method cnt () for rd return (select count(*) from log)
+
+onlyif flatql
+statement ok
+create assertion few check (new rd().cnt() < 2)
+
+onlyif flatql
+statement error
+insert into log values (null)
+----
+assertion "few" violated
+
+onlyif flatql
+statement ok
+alter table log rename to logs
+
+onlyif flatql
+query
+select new rd().cnt()
+----
+1
+
+onlyif flatql
+statement error
+drop table logs
+----
+cannot drop table logs because other objects depend on it
+
+reset
+
+# In another database, and in CREATE SCHEMA
+onlyif flatql
+statement ok
+create schema x create type pt as (a integer, b integer) not final method len () returns integer, static method origin () returns pt, constructor method pt (v integer) returns pt self as result create method len () for pt return self.a + self.b create static method origin () for pt return new pt().a(0).b(0) create constructor method pt (v integer) for pt return self.a(v) create type sub under pt not final
+
+onlyif flatql
+statement ok
+create table x.t (id integer, p pt)
+
+onlyif flatql
+statement ok
+insert into x.t values (1, new x.pt(3).b(4))
+
+onlyif flatql
+query
+select id, t.p.len(), p.len, x.pt::origin().len() from x.t
+----
+1,7,7,0
+
+onlyif flatql
+statement ok
+create view x.v as select t.p.len() as l, new pt(9).a as n, pt::origin() as o from t
+
+onlyif flatql
+query
+select * from x.v
+----
+7,9,{"a":0,"b":0}
+
+onlyif flatql
+statement ok
+create or replace method len () for x.pt return self.a * self.b
+
+onlyif flatql
+query
+select * from x.v
+----
+12,9,{"a":0,"b":0}
+
+onlyif flatql
+statement ok
+set path 'x'
+
+onlyif flatql
+query
+select pt::origin().len(), new pt(1).a, new sub().specifictype
+----
+0,1,'"flatql"."x"."sub"'
+
+onlyif flatql
+statement error
+drop schema x
+----
+cannot drop schema x because other objects depend on it
+
+onlyif flatql
+statement ok
+drop schema x cascade
+
+onlyif flatql
+query
+select name, type from flatql.routines
+----
+
+reset
+
+# INFORMATION_SCHEMA
+onlyif flatql
+statement ok
+create type person as (name varchar(10)) not final method age (d date) returns integer, static method make () returns person, constructor method person (n text) returns person self as result
+
+onlyif flatql
+statement ok
+create method age (d date) for person return 1
+
+onlyif flatql
+statement ok
+create static method make () for person return new person()
+
+onlyif flatql
+statement ok
+create constructor method person (n text) for person return self
+
+onlyif flatql
+query
+select routine_name, routine_type, udt_name, data_type, is_null_call, specific_name from information_schema.routines
+----
+'age','INSTANCE METHOD','person','integer','NO','age'
+'make','STATIC METHOD','person','USER-DEFINED','NO','make'
+'person','CONSTRUCTOR METHOD','person','USER-DEFINED','NO','person'
+
+onlyif flatql
+query
+select specific_name, ordinal_position, parameter_name, is_result, data_type, udt_name from information_schema.parameters
+----
+'age',1,'SELF','NO','USER-DEFINED','person'
+'age',2,'d','NO','date',NULL
+'person',1,'SELF','YES','USER-DEFINED','person'
+'person',2,'n','NO','text',NULL

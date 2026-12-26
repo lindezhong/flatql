@@ -773,6 +773,8 @@ function M.validate(self, sql)
       fail("types", row, "a type needs its schema and name")
     elseif type(row[3]) ~= "string" and not require("flatql.structured").attributes(row) then
       fail("types", row, "type %s needs its source, or its attributes as a JSON array", row[2])
+    elseif not require("flatql.method").specs(row) then
+      fail("types", row, "the methods of type %s are not as CREATE TYPE writes them", row[2])
     elseif type(row[9]) == "string" and not supertype(r.types, row) then
       fail("types", row, "type %s is under %s, which is no structured type", row[2], row[9])
     end
@@ -832,12 +834,17 @@ function M.validate(self, sql)
   for _, row in ipairs(r.routines) do
     if type(row[1]) ~= "string" or type(row[2]) ~= "string" or type(row[9]) ~= "string" then
       fail("routines", row, "a routine needs its schema, name and sql")
-    elseif row[3] ~= "function" and row[3] ~= "procedure" then
-      fail("routines", row, "routine %s is a function or a procedure", row[2])
+    elseif row[3] ~= "function" and row[3] ~= "procedure" and row[3] ~= "method" then
+      fail("routines", row, "routine %s is a function, a procedure or a method", row[2])
+    elseif row[3] == "method" and not require("flatql.method").specified_by(r.types, row) then
+      fail("routines", row, "method %s is specified by no type", row[2])
     elseif not (is_time(row[10]) and is_time(row[11])) then
       fail("routines", row, "the created and altered of %s are times, or NULL", row[2])
     end
     local key = { row[1], catalog.lower(row[2]) }
+    if row[3] == "method" then
+      key[3] = "\0" .. tostring(row[12]) -- (told apart by its specification)
+    end
     for t in tostring(row[4]):gmatch('"type": "([^"]*)"') do
       key[#key + 1] = t:lower()
     end

@@ -790,7 +790,7 @@ function M.create(session, s)
   end
   domain.declared(session, s.type, schema)
   local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL }
-  row[6], row[7], row[8], row[9] = NULL, NULL, NULL, NULL
+  row[6], row[7], row[8], row[9], row[10] = NULL, NULL, NULL, NULL, NULL
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
   if dom.to_distinct == dom.to_source and s.to_source then

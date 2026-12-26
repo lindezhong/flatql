@@ -86,7 +86,7 @@ function M.pick(session, from, to, assign)
     p = require("flatql.structured").makes(session, from, dom) and 1000 or nil
   elseif other and other.structured and not dom then
     source = from
-    p = require("flatql.structured").gives(to, assign) and 1 or nil
+    p = require("flatql.structured").gives(to, assign) and 1000 or nil
   elseif dom and not other then
     source = same(distinct.source_of(session, dom))
     p = overload.precedence(from, source)
@@ -625,7 +625,9 @@ function M.create(session, s)
   local f = s.routine
   local at = f.schema and dbs:need_database(f.schema) or schema
   local x = { schema = at, name = f.name, types = f.types, specific = f.specific }
-  local found, shown = require("flatql.routine").designated(session, x, "function")
+  x.of, x.method_kind = f.of, f.method_kind
+  local kind = f.method_kind and "method" or "function"
+  local found, shown = require("flatql.routine").designated(session, x, kind)
   local name = NULL ---@type any
   if found then
     if found.d ~= d or found.sc ~= sc then
@@ -634,7 +636,8 @@ function M.create(session, s)
     check_function(session, found, from, to)
     name = require("flatql.routine").specific(found.row)
   elseif not (is_own and own_function(session, x, from, to, dom, other)) then
-    E.raise("ERROR", "function %s does not exist", shown)
+    local of = kind == "method" and "method %s does not exist" or "function %s does not exist"
+    E.raise("ERROR", of, shown)
   end
   local row = {
     sc,

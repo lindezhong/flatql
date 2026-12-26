@@ -900,7 +900,7 @@ local function resolve_column(e, cx)
       return r
     elseif x and M.ROWS[x.aff] then -- the field c of the column b
       e.member = true
-      return (sqlrow().field(x, e.name, cx.session))
+      return (sqlrow().field(x, e.name, cx.session, nil, cx, e))
     end
   elseif e.table then
     -- a.b, no column b of a table a: the field b of the column a.
@@ -908,7 +908,7 @@ local function resolve_column(e, cx)
     local x = find_column(base, cx)
     if x and M.ROWS[x.aff] then
       e.member = true
-      return (sqlrow().field(x, e.name, cx.session))
+      return (sqlrow().field(x, e.name, cx.session, nil, cx, e))
     end
   end
   if not e.table then
@@ -2316,8 +2316,8 @@ local function call(e, cx)
   local lname = lower(e.name)
   if e.method then
     return require("flatql.structured").method(e, cx, compile)
-  elseif e.new then
-    return require("flatql.structured").new_value(e, cx, compile)
+  elseif e.new or e.static then
+    return require("flatql.structured")[e.new and "new_value" or "static"](e, cx, compile)
   elseif e.subtype then
     return require("flatql.structured")[e.subtype](e, cx, compile)
   end
@@ -3313,6 +3313,9 @@ local function compile_node(e, cx)
   elseif k == "case" then
     return case(e, cx)
   elseif k == "cast" then
+    if e.general then
+      require("flatql.method").general(e, cx, compile)
+    end
     local by_function = not e.within
       and not e.format
       and usercast.any(cx.session)

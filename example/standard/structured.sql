@@ -74,3 +74,30 @@ SELECT who.SPECIFICTYPE AS type FROM members;
 -- "flatql"."main"."student"
 DROP TYPE student;
 -- error: cannot drop type student because column who of table members has values of it
+
+-- Methods: CREATE TYPE specifies them, CREATE METHOD gives them their bodies. A subtype may have
+-- its own (OVERRIDING), and the value's own type decides which one runs.
+CREATE TYPE shape AS (name varchar(10)) NOT FINAL
+  METHOD area () RETURNS decimal(8, 2);
+CREATE TYPE square UNDER shape AS (side integer) NOT FINAL
+  CONSTRUCTOR METHOD square (s integer) RETURNS square SELF AS RESULT,
+  STATIC METHOD unit () RETURNS square,
+  OVERRIDING METHOD area () RETURNS decimal(8, 2);
+SELECT NEW square().area();
+-- error: method square.area has no body: CREATE METHOD makes it
+CREATE METHOD area () FOR shape RETURN 0;
+CREATE METHOD area () FOR square RETURN SELF.side * SELF.side;
+CREATE CONSTRUCTOR METHOD square (s integer) FOR square RETURN SELF.side(s).name('square');
+CREATE STATIC METHOD unit () FOR square RETURN NEW square(1);
+CREATE TABLE shapes (id integer PRIMARY KEY, s shape);
+INSERT INTO shapes VALUES (1, NEW square(3)), (2, square::unit());
+SELECT id, shapes.s.name() AS name, shapes.s.area() AS area, (s AS shape).area() AS none FROM shapes;
+-- id | name   | area | none
+-- 1  | square | 9.00 | 0.00
+-- 2  | square | 1.00 | 0.00
+DROP METHOD area () FOR square;
+SELECT max(shapes.s.area()) AS area FROM shapes;
+-- area
+-- 0.00
+DROP TYPE square;
+-- error: cannot drop type square because other objects depend on it

@@ -134,6 +134,7 @@ ALTER DOMAIN [db.]name RENAME TO new
 DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 
 CREATE CAST (type AS type) WITH [SPECIFIC] FUNCTION f [(type)] [AS ASSIGNMENT]
+CREATE CAST (type AS type) WITH [kind] METHOD m [()] FOR type | SPECIFIC METHOD m [AS ASSIGNMENT]
 DROP CAST [IF EXISTS] (type AS type) [CASCADE | RESTRICT]
 
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
@@ -146,7 +147,12 @@ CREATE [OR REPLACE] FUNCTION [db.]name ([[IN] [param] type [DEFAULT expr], ...])
   RETURNS type | TABLE (column type, ...) [characteristic ...]
   RETURN expr | RETURN TABLE (query) | BEGIN ATOMIC stmt; ... END | AS 'text'
 DROP FUNCTION | ROUTINE [IF EXISTS] [db.]name [(types)], ... [CASCADE | RESTRICT]
-DROP SPECIFIC FUNCTION | PROCEDURE | ROUTINE [IF EXISTS] [db.]specific_name, ...
+DROP SPECIFIC FUNCTION | PROCEDURE | ROUTINE | METHOD [IF EXISTS] [db.]specific_name, ...
+  [CASCADE | RESTRICT]
+CREATE [OR REPLACE] [INSTANCE | STATIC | CONSTRUCTOR] METHOD name ([param type, ...])
+  [RETURNS type] FOR [db.]type body
+CREATE [OR REPLACE] SPECIFIC METHOD [db.]specific_name body
+DROP [INSTANCE | STATIC | CONSTRUCTOR] METHOD [IF EXISTS] name [(types)] FOR [db.]type
   [CASCADE | RESTRICT]
 CREATE [OR REPLACE] PROCEDURE [db.]name
   ([[IN | OUT | INOUT] [param] type [DEFAULT expr], ...])
@@ -3054,7 +3060,7 @@ UPDATE people SET home.street = 'Side' WHERE name = 'Bob';
 SELECT name FROM people WHERE home = NEW addr().street('Side');                       -- Bob
 ```
 
-The standard's S023, S025, S028, S151, S161 and S261: a type whose values have attributes.
+The standard's S023, S025, S027, S028, S151, S161 and S261: a type whose values have attributes.
 PostgreSQL's composite types are these without methods; SQLite has none. A [row type](#rows) is
 written where it is used and is its fields; a structured type has a name, and is mixed up with no
 other type.
@@ -3095,7 +3101,7 @@ other type.
   `DROP TYPE [CASCADE]` are as of distinct types; an attribute of a type keeps that, too, and a
   domain.
 - A file has the value as a JSON object; Lua gets and gives a table by the attributes' names.
-- Not there: methods of your own, `ALTER TYPE` and references (`0A000`).
+- Not there: `ALTER TYPE` and references (`0A000`).
 - They are kept in [`flatql.types`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.USER_DEFINED_TYPES`.
 
@@ -3139,6 +3145,60 @@ that type and its own after them, whose names must be others. PostgreSQL and SQL
 - `DROP TYPE student` is an error while a type is under it, `CASCADE` drops that too; also, with
   `CASCADE` as well, while a column of a supertype has a value of it (`cannot drop type student
   because column who of table members has values of it`, `2BP01`).
+
+#### Methods
+
+```sql
+CREATE TYPE shape AS (name varchar(10)) NOT FINAL
+  METHOD area () RETURNS decimal(8, 2),
+  METHOD label (unit text) RETURNS text;
+CREATE TYPE square UNDER shape AS (side integer) NOT FINAL
+  CONSTRUCTOR METHOD square (s integer) RETURNS square SELF AS RESULT,
+  STATIC METHOD unit () RETURNS square,
+  OVERRIDING METHOD area () RETURNS decimal(8, 2);
+CREATE METHOD area () FOR shape RETURN 0;
+CREATE METHOD label (unit text) FOR shape RETURN SELF.name || ' ' || SELF.area() || unit;
+CREATE METHOD area () FOR square RETURN SELF.side * SELF.side;
+CREATE CONSTRUCTOR METHOD square (s integer) FOR square RETURN SELF.side(s).name('square');
+CREATE STATIC METHOD unit () FOR square RETURN NEW square(1);
+CREATE TABLE shapes (id integer PRIMARY KEY, s shape);
+INSERT INTO shapes VALUES (1, NEW square(3)), (2, square::unit());
+SELECT s.label('m') FROM shapes WHERE shapes.s.area() > 1;                 -- square 9.00m
+SELECT (s AS shape).area() FROM shapes WHERE id = 1;                       -- 0.00
+```
+
+A method is a function that belongs to a structured type. PostgreSQL and SQLite have none.
+
+- **`CREATE TYPE` specifies it**, last, after the other options: `[INSTANCE | STATIC | CONSTRUCTOR |
+  OVERRIDING] METHOD name (param type, ...) RETURNS type`, then `SPECIFIC name`, `SELF AS RESULT`
+  and the characteristics of a [function](#functions). Parameters have names and no defaults.
+- **`CREATE METHOD` gives it its body**, that of a function: `RETURN expr` or `BEGIN ATOMIC ...
+  END`. It names the specification by the parameters, whose names and types are the same, and `FOR
+  type`, or `CREATE SPECIFIC METHOD` by its specific name. Until then a call is an error (`method
+  shape.area has no body: CREATE METHOD makes it`, `42883`). `CREATE OR REPLACE METHOD` is flatql's.
+- **`x.m(...)`** calls an instance method of the type of `x`, or of a supertype; `x.m` does without
+  arguments. In the body `SELF` is `x`. A `NULL` gives `NULL`, and the body does not run. As with
+  attributes, `x` is any expression.
+- **`OVERRIDING`**: a subtype's own body for a method of its supertype, with the same parameters.
+  The value's own type decides which one runs, whatever type `x` is declared of. **`(x AS
+  t).m(...)`** is the one of the supertype `t`, and `f(x AS t)` calls the function `f` for a `t`.
+- **`t::m(...)`** calls a `STATIC` method, which has no `SELF`.
+- **`NEW t(...)`** with arguments calls a `CONSTRUCTOR` method: it has the type's name, returns it,
+  is `SELF AS RESULT`, and its `SELF` is a new value of the defaults. `NEW t()` needs none.
+- **`SELF AS RESULT`**: the result is of the type `x` is declared of, so that a method of the
+  supertype gives a `student` for a `student`. A body that gives a value of another type than
+  `SELF`'s is an error (`2200G`).
+- **Several of a name** differ in their parameters' types, and a call takes one as of
+  [functions](#overloading). None may be like another of the type or its supertypes, an attribute's
+  own `zip()` and `zip(5)` included, nor like a function whose first parameter is the type
+  (`42723`).
+- **`DROP METHOD name (types) FOR t`** takes the body away, the specification stays. It is an error
+  while something calls the method, `CASCADE` drops that. `DROP TYPE` is refused while its methods
+  have bodies, `CASCADE` drops them.
+- A [cast](#casts-of-your-own) may be one: `CREATE CAST (square AS integer) WITH METHOD m () FOR
+  square`.
+- They are kept in [`flatql.types` and `flatql.routines`](metadata.md#stored-flatql), and shown by
+  `INFORMATION_SCHEMA.ROUTINES` and `PARAMETERS`.
 
 ### Casts of your own
 

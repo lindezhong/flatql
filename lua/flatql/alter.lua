@@ -575,6 +575,7 @@ end
 -- each. One that does not plan fails; a procedure's fails unless done says it may (its
 -- tables need not be there before it runs).
 local function plan_routine(session, x, s, done)
+  require("flatql.method").complete(s, x.row)
   if x.db then
     planner.fix_schema(s.body, x.db)
     for _, p in ipairs(s.params) do
@@ -872,6 +873,9 @@ end
 function M.retyped_routine(text, s, toks)
   local new = replaced_routine({ text = text, col = 9 }, s, toks)[9]
   local made = parser.parse(new)[1]
+  if made.routine == "method" then
+    return { [9] = new } -- (its types: method.lua retyped_row)
+  end
   return {
     [4] = require("flatql.routine").params_json(made.params),
     [5] = made.returns or NULL,

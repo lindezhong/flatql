@@ -219,7 +219,7 @@ M.SYSTEM = {
   -- not given: the type's own name, and its source type's (9075-2 9.9). A structured type
   -- (structured.lua) has no source but its attributes, a JSON array of { name, type, default?,
   -- collate? }, whether it is FINAL and INSTANTIABLE, and the type it is UNDER, whose attributes
-  -- come before its own.
+  -- come before its own; and the methods specified, a JSON array (method.lua).
   types = {
     { "schema", "TEXT" },
     { "name", "TEXT" },
@@ -230,6 +230,7 @@ M.SYSTEM = {
     { "final", "BOOLEAN", omit = true },
     { "instantiable", "BOOLEAN", omit = true },
     { "supertype", "TEXT", omit = true },
+    { "methods", "TEXT", omit = true },
   },
   -- User-defined casts (the standard's S211, CREATE CAST; usercast.lua): the two types as
   -- written, a distinct type by its name; the specific name of the function; whether it converts
@@ -285,6 +286,8 @@ M.SYSTEM = {
     { "altered", "TEXT", omit = true },
     -- Its specific name: unique in its database (NULL: before 0.13.0's overloading)
     { "specific", "TEXT", omit = true },
+    -- A method's type
+    { "type", "TEXT", omit = true },
   },
 }
 

@@ -33,6 +33,7 @@ local function definition(row, schema)
   local p = parsed[row]
   if not p or p.schema ~= schema then
     p = { s = require("flatql.parser").parse(row[9])[1], schema = schema }
+    require("flatql.method").complete(p.s, row)
     if schema ~= "temp" then
       local fix_schema = require("flatql.planner").fix_schema
       fix_schema(p.s.body, schema)
@@ -50,7 +51,7 @@ end
 
 M.definition = definition
 
--- The routines of a name in a database: each { schema, d, sc, row }.
+-- The routines of a name in a database, but for methods (method.lua): each { schema, d, sc, row }.
 local function all_in(session, at, name)
   local ok, d, sc = pcall(session.dbs.unit_of, session.dbs, at)
   local out = {}
@@ -59,12 +60,13 @@ local function all_in(session, at, name)
   end
   local ln = lower(name)
   for _, row in ipairs(d.catalog.rows.routines) do
-    if row[1] == sc and lower(tostring(row[2])) == ln then
+    if row[1] == sc and lower(tostring(row[2])) == ln and row[3] ~= "method" then
       out[#out + 1] = { schema = at, d = d, sc = sc, row = row }
     end
   end
   return out
 end
+M.of_name = all_in
 
 -- The databases a name is looked up in: one (schema), or a path (sqlpath.lua): the one of
 -- the names a database's objects keep (home: a view's, a routine's), else the session's.
@@ -102,6 +104,8 @@ local function signature(session, r)
   end
   return sig
 end
+
+M.types_of = signature
 
 ---The routines a call may be of (9075-2 10.4 SR 9, 10): those of its name along the path that
 ---its arguments fit in number, each { r, params, types, at }; one whose types an earlier
@@ -446,15 +450,26 @@ end
 
 local entry_of -- below
 
--- The specific name of a new routine: its own, the one it replaces', its name, or that and a
--- number. A database has one routine of each.
-local function specific_name(d, sc, s, old)
+---The specific names of a database's routines, but of one (old), and of its methods, in lower case.
+---@param d table
+---@param sc string
+---@param old table?
+---@return table<string, boolean>
+function M.specific_names(d, sc, old)
   local taken = {}
   for _, row in ipairs(d.catalog.rows.routines) do
     if row[1] == sc and row ~= old then
       taken[lower(M.specific(row))] = true
     end
   end
+  require("flatql.method").specific_names(d, sc, taken)
+  return taken
+end
+
+-- The specific name of a new routine: its own, the one it replaces', its name, or that and a
+-- number. A database has one routine of each.
+local function specific_name(d, sc, s, old)
+  local taken = M.specific_names(d, sc, old)
   if s.specific then
     if taken[lower(s.specific)] then
       E.raise("ERROR", "specific name %s already exists", s.specific)
@@ -471,11 +486,34 @@ local function specific_name(d, sc, s, old)
   return name
 end
 
+-- CREATE [OR REPLACE] METHOD: what it is is its type's specification (method.lua).
+local function create_method(session, s, schema)
+  local d, sc = session.dbs:unit_of(schema)
+  check_body(s)
+  local row, old = require("flatql.method").row(session, s)
+  if old then
+    row[10] = old[10]
+    session.journal:push(d.catalog:edit({ "routines" }, function(_, r)
+      return r == old and row or nil
+    end))
+  else
+    session.journal:push(d.catalog:insert_rows({ { "routines", row } }))
+  end
+  entry_of(session, { schema = schema, d = d, sc = sc, row = row })
+  if old then
+    require("flatql.usercast").replaced(session, { schema = schema, d = d, sc = sc, row = row })
+  end
+  return 0
+end
+
 ---CREATE [OR REPLACE] FUNCTION (parser create_routine) in schema.
 ---@param session table
 ---@param s table
 ---@param schema string
 function M.create(session, s, schema)
+  if s.routine == "method" then
+    return create_method(session, s, schema)
+  end
   local dbs = session.dbs
   local d, sc = dbs:unit_of(schema)
   if M.reserved(session, s.name) then
@@ -502,7 +540,7 @@ function M.create(session, s, schema)
     s.routine_sql,
   }
   local now = catalog.now(session)
-  row[10], row[11] = now, now
+  row[10], row[11], row[13] = now, now, NULL
   local new = { schema = schema, d = d, sc = sc, row = row }
   local types = signature(session, new)
   local shown = s.name .. overload.shown(types, #types)
@@ -515,6 +553,8 @@ function M.create(session, s, schema)
   end
   if s.routine == "function" and distinct.taken(session, schema, s.name, types) then
     E.raise("ERROR", "function %s already exists", shown)
+  elseif s.routine == "function" and types[1] then
+    require("flatql.method").refuse_function(session, s.name, types)
   end
   if old and not s.or_replace then
     local what = old[3] == "function" and "function %s already exists"
@@ -559,14 +599,17 @@ end
 
 ---The routine a <specific routine designator> names (9075-2 10.6): x { schema?, name, types?
 ---(their texts), specific? (the name is a specific name) } of a kind (function, procedure or
----routine). Without a database: the current one's, then temp's. Nil without one, and what
----it was looked for as.
+---routine), or a method of a type (of). Without a database: the current one's, then temp's. Nil
+---without one, and what it was looked for as.
 ---@param session table
 ---@param x table
 ---@param kind string
 ---@return table? r
 ---@return string shown
 function M.designated(session, x, kind)
+  if x.of then
+    return require("flatql.method").designated(session, x)
+  end
   local dbs = session.dbs
   local at = x.schema and dbs:need_database(x.schema)
   local list = {}
@@ -623,7 +666,7 @@ local function dropped(session, s, x)
       E.raise("ERROR", "%s %s does not exist", s.routine, shown)
     end
     local declare = require("flatql.declare")
-    shown = x.types and shown or shown .. "()"
+    shown = (x.types or x.of) and shown or shown .. "()"
     declare.notify(session, "notice", "%s %s does not exist, skipping", s.routine, shown)
     return nil
   elseif dbs:readonly_schema(found.schema) then
@@ -815,8 +858,13 @@ function entry_of(session, r)
     deterministic = row[6] == true,
     returns = s.returns,
     procedure = row[3] == "procedure",
+    r = r,
     home = r.schema ~= "temp" and r.schema or nil,
   }
+  if row[3] == "method" then -- (its own runs for a value of the type it was planned for)
+    local m, like = require("flatql.method").of_row(session, r)
+    entry.instance, entry.preserving, entry.targets = m.kind == "instance", like.result, {}
+  end
   entries[row] = entry
   entry.scope = M.scope(session, row[2], s.params, function(k)
     local st = session.routine_frames
@@ -936,18 +984,32 @@ local function arguments(entry, e, cx, compile)
   return fs
 end
 
--- The function of a row that calls a routine: none is what RETURNS NULL ON NULL INPUT gives.
-local function invoker(session, entry, fs, none)
-  local np, no_nulls, max = #entry.params, entry.strict, M.MAX_DEPTH
+-- What runs for a value of the type key where an instance method was planned: that, or one that
+-- overrides it.
+local function overriding(session, entry, key)
+  local to = entry.targets[key]
+  if not to then
+    to = entry_of(session, require("flatql.method").target(session, entry.r, key))
+    entry.targets[key] = to
+  end
+  return to
+end
+
+-- The function of a row that calls a routine: none is what RETURNS NULL ON NULL INPUT gives. as:
+-- the type an instance method is of, in the place of its value's own ((x AS t).m()).
+local function invoker(session, planned, fs, none, as)
+  local np, no_nulls, max = #planned.params, planned.strict, M.MAX_DEPTH
+  local instance, preserving = planned.instance, planned.preserving
   return function(row)
     local vals = {}
     for k = 1, np do
       local v = fs[k](row)
-      if no_nulls and v == NULL then
+      if (no_nulls or instance and k == 1) and v == NULL then
         return none
       end
       vals[k] = v
     end
+    local entry = instance and overriding(session, planned, as or vals[1].ty.key) or planned
     local st = frames(session)
     local depth = #st
     if depth >= max then
@@ -959,6 +1021,16 @@ local function invoker(session, entry, fs, none)
     st[depth + 1] = vals
     local v = entry.body()
     st[depth + 1] = nil
+    if preserving and v ~= NULL and v.ty ~= vals[1].ty then -- (10.4 GR 9 a)
+      local a, b = v.ty.title, vals[1].ty.title
+      E.raise(
+        "ERROR",
+        "most specific type mismatch: method %s gives a %s, not a %s",
+        entry.name,
+        a,
+        b
+      )
+    end
     return v
   end
 end
@@ -1032,7 +1104,7 @@ function M.call(e, cx, r, compile)
   local shape =
     compile(converted(entry.home, { kind = "literal", value = NULL }, entry.returns), cx)
   return {
-    f = invoker(session, entry, fs, NULL),
+    f = invoker(session, entry, fs, NULL, e.as),
     aff = shape.aff,
     coll = shape.coll,
     xtype = shape.xtype,

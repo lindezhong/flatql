@@ -271,10 +271,12 @@ end
 local CHOSEN = setmetatable({}, { __mode = "k" })
 local COLUMNS = setmetatable({}, { __mode = "k" })
 
----@param node table a call, or a FROM's function
----@param r table
+---@param node table? a call, or a FROM's function
+---@param r table?
 function M.note(node, r)
-  CHOSEN[node] = r
+  if node then
+    CHOSEN[node] = r
+  end
 end
 
 ---@param node table a call planned before

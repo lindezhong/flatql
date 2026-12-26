@@ -348,7 +348,7 @@ onlyif flatql
 statement error
 select new addr(1)
 ----
-function addr(integer) does not exist
+method addr.addr(integer) does not exist
 
 onlyif flatql
 statement error

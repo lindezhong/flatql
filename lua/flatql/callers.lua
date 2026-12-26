@@ -36,7 +36,10 @@ end
 ---@return table[]
 function M.called(session, node, home)
   local routine = require("flatql.routine")
-  if node.kind == "allocate_cursor" then
+  local methods = require("flatql.method").called(session, node)
+  if methods[1] then
+    return methods
+  elseif node.kind == "allocate_cursor" then
     local x = { schema = node.schema or home, name = node.procedure }
     x.types, x.specific = node.types, node.specific
     local ok, r = pcall(routine.designated, session, x, "procedure")
@@ -225,7 +228,7 @@ function M.of(session, row)
       end
     end)
     out[#out + 1] = found and x or nil
-  end)
+  end, row[3] == "method")
   for _, x in ipairs(require("flatql.usercast").of_routine(session, row)) do
     out[#out + 1] = x
   end

@@ -72,8 +72,11 @@ end
 ---@param name string
 ---@param session table
 ---@param at integer? its place, when another has the name too
+---@param cx table? where it is read: a method without arguments may have the name (6.17), which
+---the node e notes
+---@param e table?
 ---@return table?
-function M.field(x, name, session, at)
+function M.field(x, name, session, at, cx, e)
   local ty = (x.aff == "row" or x.aff == "object") and M.type(x, session)
   if not ty then
     return nil
@@ -81,7 +84,13 @@ function M.field(x, name, session, at)
   local i = at or rows.place(ty, name)
   if not i and ty.object and name:lower() == "specifictype" then
     return require("flatql.structured").specific_type(x, session)
-  elseif not i then
+  elseif not i and ty.object and cx then
+    local r = require("flatql.structured").member(x, name, cx, e)
+    if r then
+      return r
+    end
+  end
+  if not i then
     E.raise("ERROR", 'column "%s" not found in data type %s', name, overload.name(ty.name))
   end
   ---@cast i integer
@@ -103,7 +112,8 @@ end
 ---@return table
 function M.compile(e, cx)
   local x = planner().compile(e.expr, cx)
-  local r = M.field(x, e.name, cx.session, e.at)
+  x.t = x.t or overload.type_of(e.expr, cx)
+  local r = M.field(x, e.name, cx.session, e.at, cx, e)
   if not r then
     local t = overload.type_of(e.expr, cx)
     E.raise("ERROR", "type %s has no fields: it is no row", overload.name(t))
@@ -324,9 +334,10 @@ function M.walk(e, x, from, cx)
       local node = require("flatql.parsetype").call(of, step.method, args, e)
       local r = compile(node, cx)
       r.t = overload.type_of(node, cx)
+      overload.note(step, overload.noted(node))
       x = r
     else
-      local r = step.name and M.field(x, step.name, cx.session)
+      local r = step.name and M.field(x, step.name, cx.session, nil, cx, step)
       if not r then
         local what = step.index and "cannot subscript type %s: it is no array"
           or "type %s has no fields: it is no row"

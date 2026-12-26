@@ -74,7 +74,11 @@ function M.reads(session, schema, tree)
     end
     if node.kind == "inlist" and node.table then
       reads(node.table.schema, node.table.name)
-    elseif node.kind == "call" and type(node.name) == "string" then
+    end
+    for _, r in ipairs(require("flatql.method").called(session, node)) do
+      walk(require("flatql.routine").definition(r.row, r.schema).body)
+    end
+    if node.kind == "call" and type(node.name) == "string" then
       local routine = require("flatql.routine")
       local home = node.home or schema ~= "temp" and schema or nil
       for _, c in ipairs((routine.fitting(session, node, home, "function"))) do

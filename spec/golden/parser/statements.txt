@@ -184,8 +184,8 @@
 (select
   (column (cast (col x) db.len)))
 -- CREATE TYPE db.addr AS (street text COLLATE nocase, zip integer DEFAULT 7) INSTANTIABLE NOT FINAL; CREATE TYPE s UNDER addr NOT INSTANTIABLE NOT FINAL; SELECT NEW db.addr().zip(5).street, a.zip(), t.a.b.zip(x + 1).street(), (a).zip(1), l[1].zip() FROM t; UPDATE t SET a.zip = 5
-(create-type db.addr (attribute street text (collate nocase)) (attribute zip integer (default 7)) not-final instantiable))
-(create-type s under=addr not-final not-instantiable))
+(create-type db.addr (attribute street text (collate nocase)) (attribute zip integer (default 7)) not-final instantiable)
+(create-type s under=addr not-final not-instantiable)
 (select
   (column (field (.zip (.new db.addr) 5) street))
   (column (a.zip))
@@ -196,7 +196,7 @@
 (update t
   (set a (assign-field zip 5)))
 -- CREATE TYPE s UNDER db.addr AS (n int) FINAL; SELECT TREAT(a AS db.s).n(), a IS OF (s), a IS NOT OF (ONLY s, db.addr), a.SPECIFICTYPE, a.SPECIFICTYPE(), treat(1) FROM t
-(create-type s under=db.addr (attribute n int) final))
+(create-type s under=db.addr (attribute n int) final)
 (select
   (column (.n (.treat (col a) db.s)))
   (column (.is_of (col a) s))
@@ -204,6 +204,33 @@
   (column (col a.SPECIFICTYPE))
   (column (a.SPECIFICTYPE))
   (column (treat 1))
+  (from t))
+-- CREATE TYPE p AS (n int) NOT FINAL METHOD m (a int, b text) RETURNS int SPECIFIC s SELF AS RESULT LANGUAGE SQL DETERMINISTIC RETURNS NULL ON NULL INPUT, STATIC METHOD o () RETURNS p, OVERRIDING METHOD v () RETURNS text, CONSTRUCTOR METHOD p (n int) RETURNS p SELF AS RESULT; SELECT NEW p(1).m(2, 'x'), db.p::o().n, p::o, (a AS p).m(1), f(a AS db.p, 2), a :: int FROM t
+(create-type p (attribute n int) not-final (instance m (a int) (b text) returns=int specific=s self-as-result deterministic strict) (static o returns=p) (overriding instance v returns=text) (constructor p (n int) returns=p self-as-result))
+(select
+  (column (.m (.new 1 p) 2 'x'))
+  (column (field (::o db.p) n))
+  (column (::o p))
+  (column (.m (cast (col a) p) 1))
+  (column (f (cast (col a) db.p) 2))
+  (column (::int a))
+  (from t))
+-- CREATE METHOD m (a int) RETURNS int FOR db.p RETURN SELF.n + a; CREATE OR REPLACE STATIC METHOD o () FOR p BEGIN ATOMIC RETURN 1; END; CREATE SPECIFIC METHOD db.s RETURN 1; DROP METHOD m (int) FOR p CASCADE; DROP STATIC METHOD IF EXISTS o FOR db.p; DROP SPECIFIC METHOD s; CREATE CAST (p AS int) WITH METHOD m () FOR p; CREATE CAST (p AS text) WITH SPECIFIC METHOD s; SELECT method, static, constructor FROM t
+(create-instance-method m for db.p (a int) returns int
+  (return (+ (col SELF.n) (col a))))
+(create-static-method or-replace o for p ()
+  (return 1))
+(create-method db.s specific ()
+  (return 1))
+(drop-method cascade m(int) for p)
+(drop-method if-exists static o for db.p)
+(drop-specific-method s)
+(create-cast p as int with m () for p)
+(create-cast p as text with specific s)
+(select
+  (column (col method))
+  (column (col static))
+  (column (col constructor))
   (from t))
 -- CREATE CAST (usd AS decimal(10, 2)) WITH SPECIFIC FUNCTION f AS ASSIGNMENT; CREATE CAST (integer AS db.len) WITH FUNCTION db.f (integer); DROP CAST (usd AS double precision); DROP CAST IF EXISTS (usd AS db.len) CASCADE; SELECT CAST(x AS usd)
 (create-cast usd as decimal(10,2) with specific f assignment)

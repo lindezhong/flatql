@@ -25,6 +25,7 @@ local overload = require("flatql.overload")
 local rows = require("flatql.rowvalue")
 
 local NULL = T.NULL
+local unpack = rawget(_G, "unpack") or rawget(table, "unpack")
 local M = {}
 
 -- The type as the catalog has it ----------------------------------------------------------
@@ -331,15 +332,50 @@ function M.new_value(e, cx, compile)
     E.raise("ERROR", 'type "%s" does not exist', e.type)
   end
   ---@cast dom table
-  if #e.args > 0 then
-    local types = {}
-    for k, a in ipairs(e.args) do
-      compile(a, cx)
-      types[k] = overload.type_of(a, cx)
-    end
-    none(dom.name, types, #e.args)
+  local method, n = require("flatql.method"), #e.args
+  if n == 0 and not method.has(cx.session, dom, "constructor", dom.name, 0) then
+    return construct(e, dom, cx, compile)
   end
-  return construct(e, dom, cx, compile)
+  local x = construct({}, dom, cx, compile)
+  local args = { { kind = "compiled", x = x }, unpack(e.args) }
+  return method.call(e, dom, "constructor", dom.name, args, cx, compile)
+end
+
+---t::m(...) (9075-2 6.18).
+---@param e table parsetype.lua's
+---@param cx table
+---@param compile function
+---@return table
+function M.static(e, cx, compile)
+  local dom = named(cx.session, e.type, e.home or cx.home)
+  if not dom then
+    E.raise("ERROR", 'type "%s" does not exist', e.type)
+  end
+  ---@cast dom table
+  return require("flatql.method").call(e, dom, "static", e.static, e.args, cx, compile)
+end
+
+---x.m of a compiled x that has no attribute m: a method without arguments (9075-2 6.17), compiled;
+---nil when its type has none. e: the node its routine is noted by.
+---@param x table
+---@param name string
+---@param cx table
+---@param e table?
+---@return table?
+function M.member(x, name, cx, e)
+  local dom = of_key(x.t or overload.type_of({ kind = "compiled", x = x }, cx))
+  if not dom then
+    return nil
+  end
+  local method = require("flatql.method")
+  if not method.has(cx.session, dom, "instance", name, 0) then
+    return nil
+  end
+  local args = { { kind = "compiled", x = x } }
+  local r = method.call(e, dom, "instance", name, args, cx, require("flatql.planner").compile)
+  r.t = r.t or overload.type_of(setmetatable({ kind = "call" }, { __index = e }), cx)
+  r.name = name
+  return r
 end
 
 -- x.a (an observer): NULL of NULL; x.a(v) (a mutator): 9075-2 11.52 GR 5, 6.
@@ -386,7 +422,17 @@ function M.method(e, cx, compile)
   end
   ---@cast dom table
   local i = rows.place(dom.ty, e.method)
-  if not i and #e.args == 1 and e.method:lower() == "specifictype" then
+  local method, n = require("flatql.method"), #e.args - 1
+  if i and n == 1 and method.has(cx.session, dom, "instance", e.method, 1) then
+    compile(e.args[2], cx) -- (a value the attribute may not have is the method's)
+    local a, b = overload.type_of(e.args[2], cx), dom.ty.own.types[i]
+    if a and not overload.precedence(a, b) and not overload.precedence(b, a) then
+      i = nil
+    end
+  end
+  if (not i or n > 1) and method.has(cx.session, dom, "instance", e.method) then
+    return method.call(e, dom, "instance", e.method, e.args, cx, compile)
+  elseif not i and #e.args == 1 and e.method:lower() == "specifictype" then
     overload.note_cast(e, "VARCHAR")
     return M.specific_type(x, cx.session)
   elseif not i or #e.args > 2 then
@@ -531,6 +577,7 @@ function M.call(e, cx, compile)
   local node = require("flatql.parsetype").call(of, e.name, e.args, e)
   local r = compile(node, cx)
   overload.note_cast(e, overload.type_of(node, cx))
+  overload.note(e, overload.noted(node))
   return r
 end
 
@@ -547,7 +594,7 @@ function M.create(session, s, schema, d, sc)
   local domain = require("flatql.domain")
   local super = s.under and (s.under.schema and s.under.schema .. "." or "") .. s.under.name
   if super then
-    local of = domain.of_cast(session, super)
+    local of = domain.of_cast(session, super, schema) or domain.of_cast(session, super)
     if not of then
       E.raise("ERROR", 'type "%s" does not exist', s.under.name)
     elseif not of.structured then
@@ -583,6 +630,7 @@ function M.create(session, s, schema, d, sc)
   end
   local row = { sc, s.name, NULL, NULL, NULL, encoded(s.attributes) }
   row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
+  row[10] = require("flatql.method").specified(s, d, sc, schema, session)
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   -- The defaults are values of the attributes' types.
   local dom = assert(d.catalog:domain(sc, s.name))
@@ -594,6 +642,7 @@ function M.create(session, s, schema, d, sc)
   if dom.instantiable then
     construct({ kind = "call", name = ".new", args = {} }, dom, cx, planner.compile).f({})
   end
+  require("flatql.method").check(session, dom)
 end
 
 return M

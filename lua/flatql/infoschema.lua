@@ -1137,7 +1137,7 @@ local function routine_of(schema, row)
   local s = parsed[row]
   if not s then
     s = require("flatql.parser").parse(tostring(row[9]))[1]
-    parsed[row] = s
+    parsed[row] = require("flatql.method").complete(s, row)
   end
   local specific = require("flatql.routine").specific(row)
   return {
@@ -1172,6 +1172,11 @@ function ROWS.routines(cx, emit)
   each_row(cx, "routines", function(schema, row, s)
     local r, ast = routine_of(schema, row)
     r.routine_type = tostring(row[3]):upper()
+    local about = require("flatql.method").about(cx.session, schema, s, row)
+    if about then
+      r.routine_type = about.m.kind:upper() .. " METHOD"
+      r.udt_catalog, r.udt_schema, r.udt_name = OWNER, schema, about.dom.name
+    end
     if ast.returns_table then
       r.data_type = "MULTISET" -- of rows (9075-2 11.60 SR 4)
       r.dtd_identifier = "0"
@@ -1182,13 +1187,13 @@ function ROWS.routines(cx, emit)
     r.routine_body, r.routine_definition = "SQL", ast.body_sql
     r.is_deterministic = yes(row[6] == true)
     r.sql_data_access = tostring(row[8]):gsub(" SQL.*$", "")
-    r.is_null_call = row[3] == "function" and yes(row[7] ~= true) or nil
+    r.is_null_call = row[3] ~= "procedure" and yes(row[7] ~= true) or nil
     r.schema_level_routine, r.max_dynamic_result_sets = "YES", ast.result_sets or 0
     r.new_savepoint_level = row[3] == "procedure" and yes(ast.savepoint_level == "new") or nil
     r.security_type = ast.security or "DEFINER"
     r.sql_path = sqlpath.format(sqlpath.of(cx.dbs, schema)) -- (its calls are bound by it)
     r.created, r.last_altered = recorded(row[10]), recorded(row[11])
-    if row[3] == "function" then
+    if row[3] ~= "procedure" then
       local is, stored = require("flatql.usercast").function_of(cx.session, row)
       r.is_user_defined_cast = yes(is)
       r.is_implicitly_invocable = is and yes(stored) or nil
@@ -1203,7 +1208,8 @@ function ROWS.parameters(cx, emit)
     for i, p in ipairs(ast.params) do
       local r = routine_of(schema, row)
       r.ordinal_position, r.parameter_mode = i, (p.mode or "in"):upper()
-      r.is_result, r.as_locator = "NO", "NO"
+      local about = i == 1 and require("flatql.method").about(cx.session, schema, s, row)
+      r.is_result, r.as_locator = yes(about and about.like.result or false), "NO"
       r.parameter_name, r.parameter_default = p.name, p.default_sql
       r.dtd_identifier = ("%d"):format(i)
       put_routine_type(cx, r, s, schema, p.type)
@@ -1613,6 +1619,7 @@ local function each_routine(cx, fn)
   each_row(cx, "routines", function(schema, row)
     local r = routine_of(schema, row)
     local s = require("flatql.parser").parse(tostring(row[9]))[1] -- its own copy
+    require("flatql.method").complete(s, row)
     if schema ~= "temp" then
       planner.fix_schema(s.body, schema)
     end

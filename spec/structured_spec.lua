@@ -138,6 +138,61 @@ describe("structured types", function()
     )
   end
 
+  it("have methods that other sessions and a later one call", function()
+    local dir = helpers.tmpdir()
+    local a, b = assert(flatql.open(dir)), assert(flatql.open(dir))
+    assert(a:exec([[
+      CREATE TYPE p AS (n integer) NOT FINAL METHOD m (k integer) RETURNS integer;
+      CREATE TYPE c UNDER p NOT FINAL OVERRIDING METHOD m (k integer) RETURNS integer;
+      CREATE METHOD m (k integer) FOR p RETURN SELF.n * k;
+      CREATE TABLE t (id integer, x p);
+      INSERT INTO t VALUES (1, NEW p().n(3)), (2, NEW c().n(3))]]))
+    local sql = "SELECT id, t.x.m(2) FROM t ORDER BY id"
+    assert.same({ "1 6", "2 6" }, texts(b, sql))
+    assert(a:exec("CREATE METHOD m (k integer) FOR c RETURN -k"))
+    assert.same({ "1 6", "2 -2" }, texts(b, sql))
+    a:close()
+    b:close()
+    a = assert(flatql.open(dir))
+    assert.same({ "1 6", "2 -2" }, texts(a, sql))
+    assert.same({ "ok" }, texts(a, "PRAGMA integrity_check"))
+    for row in a:rows("SELECT NEW p().n(?).m(?)", { 3, 4 }) do
+      assert.are.equal(12, row[1])
+    end
+    a:close()
+  end)
+
+  it("have methods only as CREATE TYPE writes them", function()
+    local dir = helpers.tmpdir()
+    local db = assert(flatql.open(dir))
+    assert(db:exec("CREATE TYPE p AS (n integer) NOT FINAL METHOD m () RETURNS integer"))
+    assert(db:exec("CREATE METHOD m () FOR p RETURN 1"))
+    db:close()
+    local function altered(file, from, to)
+      local path = dir .. "/.flatql/" .. file .. ".json"
+      local f = assert(io.open(path, "rb"))
+      local text = f:read("*a")
+      f:close()
+      local at, stop = assert(text:find(from, 1, true))
+      f = assert(io.open(path, "wb"))
+      f:write(text:sub(1, at - 1), to, text:sub(stop + 1))
+      f:close()
+      local d, e = flatql.open(dir)
+      if d then
+        d, e = d:exec("SELECT NEW p().m()")
+      end
+      f = assert(io.open(path, "wb"))
+      f:write(text)
+      f:close()
+      assert.is_nil(d)
+      return tostring(e)
+    end
+    local e = altered("types", '\\"kind\\": \\"instance\\"', '\\"kind\\": \\"odd\\"')
+    assert.truthy(e:find("the methods of type p are not as CREATE TYPE writes them", 1, true))
+    e = altered("routines", '"specific": "m"', '"specific": "z"')
+    assert.truthy(e:find("method m is specified by no type", 1, true))
+  end)
+
   it("are refused when written wrong by hand", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir))
