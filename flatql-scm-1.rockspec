@@ -76,6 +76,7 @@ build = {
     ["flatql.callers"] = "lua/flatql/callers.lua",
     ["flatql.catalog"] = "lua/flatql/catalog.lua",
     ["flatql.cli"] = "lua/flatql/cli.lua",
+    ["flatql.dbcopy"] = "lua/flatql/dbcopy.lua",
     ["flatql.cli.modes.csv"] = "lua/flatql/cli/modes/csv.lua",
     ["flatql.cli.modes.json"] = "lua/flatql/cli/modes/json.lua",
     ["flatql.cli.modes.line"] = "lua/flatql/cli/modes/line.lua",

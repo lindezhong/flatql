@@ -426,6 +426,16 @@ local function update(session, seq, fn, id)
   E.raise("BUSY", "database is locked")
 end
 
+---Give a sequence the value another has (dbcopy.lua).
+---@param session table
+---@param seq table
+---@param value table
+function M.put(session, seq, value)
+  update(session, seq, function()
+    return value
+  end)
+end
+
 -- The session's: { [seqid] = { last, cached?, entry } } (currval, and the cache: the last
 -- value of the block taken from entry, the seqvalue it was taken under), and the
 -- sequence nextval last gave a value of.

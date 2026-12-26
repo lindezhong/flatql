@@ -249,6 +249,103 @@ describe("cli", function()
     assert.are.equal("2\r\n", read(dir .. "/out.txt"))
   end)
 
+  it(".save copies every object, the values of sequences and the rows as they are", function()
+    local made = table.concat({
+      [=[CREATE DOMAIN posint AS integer CHECK (value > 0);]=],
+      [=[CREATE TYPE usd AS decimal(10, 2);]=],
+      [=[CREATE TYPE addr AS (street text, zip integer) NOT FINAL METHOD z2 () RETURNS integer;]=],
+      [=[CREATE METHOD z2 () FOR addr RETURN SELF.zip * 2;]=],
+      [=[CREATE TYPE xaddr UNDER addr AS (more text) NOT FINAL;]=],
+      [=[CREATE SEQUENCE sq START 5;]=],
+      [=[SELECT nextval('sq');]=],
+      [=[CREATE FUNCTION twice (n integer) RETURNS integer DETERMINISTIC RETURN n * 2;]=],
+      [=[CREATE TABLE log (m text);]=],
+      [=[CREATE TABLE a (n posint PRIMARY KEY, w text DEFAULT 'dd', UNIQUE (w, n));]=],
+      [=[CREATE TRIGGER tr AFTER INSERT ON a BEGIN INSERT INTO log VALUES ('new'); END;]=],
+      [=[CREATE TABLE b (p usd, h addr, g integer GENERATED ALWAYS AS (twice(k)) STORED, k]=],
+      [=[  integer, r integer REFERENCES a (n));]=],
+      [=[CREATE INDEX bi ON b (k) WHERE k > 0;]=],
+      [=[CREATE TABLE d (i integer GENERATED ALWAYS AS IDENTITY, x serial, y integer);]=],
+      [=[CREATE TABLE au (id integer PRIMARY KEY AUTOINCREMENT, y integer);]=],
+      [=[CREATE TABLE people OF addr (REF IS oid SYSTEM GENERATED);]=],
+      [=[CREATE TABLE rr (r REF(addr) SCOPE people);]=],
+      [=[CREATE TABLE ver (a integer, s timestamp(6) GENERATED ALWAYS AS ROW START, e]=],
+      [=[  timestamp(6) GENERATED ALWAYS AS ROW END, PERIOD FOR SYSTEM_TIME (s, e)) WITH SYSTEM]=],
+      [=[  VERSIONING;]=],
+      [=[INSERT INTO a (n) VALUES (1), (2);]=],
+      [=[INSERT INTO b (p, h, k, r) VALUES (CAST(5 AS usd), NEW addr().zip(3), 4, 1), (NULL, NEW]=],
+      [=[  xaddr().zip(7).more('m'), 5, 2);]=],
+      [=[INSERT INTO d (y) VALUES (1), (2);]=],
+      [=[INSERT INTO au (y) VALUES (1), (2), (3);]=],
+      [=[DELETE FROM au WHERE id = 3;]=],
+      [=[INSERT INTO people (street) VALUES ('Main');]=],
+      [=[INSERT INTO rr SELECT oid FROM people;]=],
+      [=[INSERT INTO ver (a) VALUES (1);]=],
+      [=[UPDATE ver SET a = 2;]=],
+      [=[CREATE VIEW v AS SELECT twice(y) AS t FROM d;]=],
+      [=[CREATE MATERIALIZED VIEW mv AS SELECT y FROM d;]=],
+      [=[CREATE ASSERTION aa CHECK (NOT EXISTS (SELECT 1 FROM d WHERE y > 100));]=],
+      [=[COMMENT ON TABLE a IS 'a table';]=],
+      [=[CREATE DATABASE sales;]=],
+      [=[CREATE DOMAIN sales.neg AS integer CHECK (value < 0);]=],
+      [=[CREATE TABLE sales.o (n sales.neg, v integer GENERATED ALWAYS AS IDENTITY);]=],
+      [=[INSERT INTO sales.o (n) VALUES (-1);]=],
+    }, "\n")
+    local asked = table.concat({
+      [=[SELECT * FROM a;]=],
+      [=[SELECT count(*) FROM log;]=],
+      [=[INSERT INTO a (n) VALUES (-1);]=],
+      [=[INSERT INTO a (n) VALUES (9);]=],
+      [=[SELECT count(*) FROM log;]=],
+      [=[SELECT p, h, h.z2(), h IS OF (xaddr), g, k, r FROM b;]=],
+      [=[INSERT INTO b (r) VALUES (77);]=],
+      [=[INSERT INTO d (y) VALUES (3);]=],
+      [=[SELECT * FROM d;]=],
+      [=[INSERT INTO au (y) VALUES (4);]=],
+      [=[SELECT * FROM au;]=],
+      [=[SELECT nextval('sq');]=],
+      [=[SELECT r->street FROM rr;]=],
+      [=[INSERT INTO people (street) VALUES ('Side');]=],
+      [=[SELECT * FROM people;]=],
+      [=[SELECT a FROM ver;]=],
+      [=[SELECT count(*) FROM ver FOR SYSTEM_TIME FROM timestamp '2000-01-01 00:00:00' TO]=],
+      [=[  timestamp '2999-01-01 00:00:00';]=],
+      [=[SELECT * FROM v;]=],
+      [=[SELECT * FROM mv;]=],
+      [=[INSERT INTO d (y) VALUES (300);]=],
+      [=[SELECT description FROM flatql.comments;]=],
+      [=[INSERT INTO sales.o (n) VALUES (1);]=],
+      [=[INSERT INTO sales.o (n) VALUES (-2);]=],
+      [=[SELECT * FROM sales.o;]=],
+      [=[PRAGMA integrity_check;]=],
+    }, "\n")
+    local at = dir .. "/whole"
+    local rc, _, err = run({}, made .. "\n.save " .. at)
+    assert.are.equal("0 ", rc .. " " .. err)
+    -- What the copy answers is what the session does.
+    local _, all = run({}, made .. "\n" .. asked)
+    local _, first = run({}, made)
+    local _, copy, wrong = run({ at }, asked)
+    assert.are.equal(all:sub(#first + 1), copy)
+    local count = select(2, wrong:gsub("Error: near", ""))
+    assert.are.equal(4, count) -- the domains', the foreign key and the assertion
+    -- Not over what is there; and without the rows of servers.
+    _, _, err = run({}, "CREATE TABLE a (n integer);\n.save " .. at)
+    assert.are.equal("Error: a already exists\n", err)
+    _, _, err = run(
+      {},
+      "CREATE FOREIGN DATA WRAPPER w HANDLER file_fdw_handler;\n"
+        .. "CREATE SERVER s FOREIGN DATA WRAPPER w;\n"
+        .. "CREATE FOREIGN TABLE f (a integer) SERVER s OPTIONS (filename 'x.csv');\n"
+        .. "CREATE TABLE own (a integer);\n.save "
+        .. at
+        .. "2"
+    )
+    assert.are.equal("note: foreign table f not saved\n", err)
+    local _, tables = run({ at .. "2" }, ".tables")
+    assert.are.equal("own\n", tables)
+  end)
+
   it("reports errors with their lines, and stops at the first with -bail", function()
     transcript("errors", {
       { args = { dir }, input = "SELECT 1;\nSELECT\n  nope;\nSELECT 2;" },

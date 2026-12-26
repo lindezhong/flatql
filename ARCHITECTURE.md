@@ -1562,7 +1562,7 @@ the examples by `spec/meta/doc_spec.lua` and `spec/meta/example_spec.lua`:
 ```
 lua/flatql/
   init.lua            the public API (P1); the version (P0)
-  cli.lua             the command line (P1); complete.lua (sqlite3_complete)
+  cli.lua             the command line (P1); complete.lua (sqlite3_complete); dbcopy.lua (.save)
   lexer.lua, parser.lua, planner.lua, executor.lua, sort.lua     SQL (P1)
   window.lua          window functions: partitions, peers, frames (P3a)
   index.lua           a table's indexes in memory: keys, places, UNIQUE maps (P3b, P3c)

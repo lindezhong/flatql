@@ -79,7 +79,7 @@ that names only it: `.tab` is `.tables`.
 | `.schema ?PATTERN?` | the `CREATE TABLE` of each table (`CREATE FOREIGN TABLE ... SERVER s` of a [foreign table](sql.md#foreign-tables), `CREATE MATERIALIZED VIEW` of a [materialized view](sql.md#materialized-views)), then its indexes and triggers; an inferred table's as `-- inferred from FILE` and the statement that would declare it |
 | `.use NAME` | make NAME the current database (as `USE NAME`) |
 | `.open ?--readonly? PATH` | close this database and open PATH |
-| `.save PATH` | copy the tables and views of `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed); not foreign tables (a note says so), whose rows are their servers', nor wrappers and servers |
+| `.save PATH` | copy `main` and its other databases (not `temp`, nor attached ones) to a directory database at PATH (made if needed): tables with their rows and indexes, views, triggers, domains, types, routines, casts, collations, assertions, comments, sequences with their values, and the settings. Nothing is computed or fired again. An object of a name PATH has already is an error; foreign tables (a note says so), whose rows are their servers', wrappers and servers are not copied |
 | `.import FILE TABLE` | add the rows of a `.json` / `.csv` / `.yaml` file to TABLE, in one transaction; a new TABLE is created with the types inferred from the file |
 | `.load NAME` | load the extension NAME for this session (`LOAD NAME`); its output modes join `.mode`'s. Notices (an extension declared by a table that uses it) are printed to stderr as `notice: ...` |
 | `.mode ?MODE?` | set (or show) the output mode |

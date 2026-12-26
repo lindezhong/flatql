@@ -10,11 +10,11 @@ local flatql = require("flatql")
 local E = require("flatql.error")
 local T = require("flatql.types")
 local catalog = require("flatql.catalog")
+local dbcopy = require("flatql.dbcopy")
 local executor = require("flatql.executor")
 local parser = require("flatql.parser")
 local realm = require("flatql.realm")
 local storage = require("flatql.storage")
-local sysversion = require("flatql.sysversion")
 local complete = require("flatql.complete").complete
 
 local NULL = T.NULL
@@ -603,31 +603,15 @@ function DOT.import(S, args)
   end)
 end
 
--- A table of .save: its declaration, in its format, and its rows.
+-- A table of .save that has no declaration (inferred from its file): one of its columns as they
+-- are read, in its format, and its rows.
 local function save_table(target, def, st)
-  local format = def.format or (st.fmt and st.fmt.name)
-  assert(target:exec(catalog.create_sql(declaration(def, "main", nil, format))))
-  if def.sysperiod then
-    -- The times of its rows and its old versions, which no INSERT writes, as they are.
-    local _, tdef, tst = target.dbs:find("main", def.name)
-    target:transaction(function()
-      sysversion.copy(target, def, st, tdef, tst)
-    end)
-  else
-    local cols = {}
-    for i, c in ipairs(def.columns) do
-      cols[i] = c.name
-    end
-    insert_all(target, nil, def.name, cols, st.rows)
+  assert(target:exec(catalog.create_sql(declaration(def, "main", nil, st.fmt and st.fmt.name))))
+  local cols = {}
+  for i, c in ipairs(def.columns) do
+    cols[i] = c.name
   end
-  local copy = {}
-  for k, v in pairs(def) do
-    copy[k] = v
-  end
-  copy.schema = "main"
-  for _, sql in ipairs(catalog.index_sqls(copy)) do
-    assert(target:exec(sql))
-  end
+  insert_all(target, nil, def.name, cols, st.rows)
 end
 
 function DOT.save(S, args)
@@ -654,6 +638,7 @@ function DOT.save(S, args)
     dbnames[#dbnames + 1] = r[1]
   end
   target:transaction(function()
+    dbcopy.unit(db, target)
     for _, name in ipairs(dbnames) do
       local key = db.dbs:database(name)
       if name ~= "main" then
@@ -661,22 +646,15 @@ function DOT.save(S, args)
         assert(target:exec("CREATE DATABASE IF NOT EXISTS " .. q .. "; USE " .. q))
       end
       local list = query(S, "SELECT name FROM flatql.table_list WHERE schema = ?", { name })
-      local views = {}
       for _, r in ipairs(list) do
         local _, def, st = db.dbs:find(key, r[1])
-        if def.view then
-          views[#views + 1] = def -- created after the tables they read
-        elseif def.foreign then
-          -- A foreign table is left out: its rows are its server's, which the copy lacks.
-          S.env.stderr:write("note: foreign table ", def.name, " not saved\n")
-        else
-          ---@cast st -nil
+        if st and not db.dbs.catalog:def(key, r[1]) then
           save_table(target, def, st)
         end
       end
-      for _, def in ipairs(views) do
-        assert(target:exec(catalog.create_sql(def)))
-      end
+      dbcopy.database(db, target, name, function(foreign)
+        S.env.stderr:write("note: foreign table ", foreign, " not saved\n")
+      end)
       assert(target:exec("USE main"))
     end
   end)
