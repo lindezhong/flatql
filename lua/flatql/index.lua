@@ -339,7 +339,7 @@ local CLAUSE = { pk = "PRIMARY KEY", u = "UNIQUE" }
 ---@param def table
 ---@param d table
 function M.groupable(def, d)
-  for _, cid in ipairs(T.multisets and d.cols or {}) do
+  for _, cid in ipairs((T.multisets or T.rows) and d.cols or {}) do
     if cid then
       T.groupable(def.columns[cid], CLAUSE[d.origin] or "an index")
     end

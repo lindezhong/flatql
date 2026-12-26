@@ -1315,7 +1315,7 @@ function ROWS.triggered_update_columns(cx, emit)
 end
 
 -- Distinct types: ordered by the function that gives the source type's value (9075-2 11.51
--- GR 1). Structured types have no ordering of the user's.
+-- GR 1). Structured types by the user's (ordering.lua).
 function ROWS.user_defined_types(cx, emit)
   each_row(cx, "types", function(schema, row, s)
     local dom = s.unit.catalog:domain(s.inner, row[2])
@@ -1338,6 +1338,13 @@ function ROWS.user_defined_types(cx, emit)
       r.is_instantiable, r.is_final = yes(dom.instantiable), yes(dom.final)
       r.ordering_form, r.ordering_category, r.source_dtd_identifier = "NONE", nil, nil
       r.ordering_routine_catalog, r.ordering_routine_schema = nil, nil
+      r.ordering_routine_name = nil
+      local form = require("flatql.ordering").form(row)
+      if form then
+        r.ordering_form, r.ordering_category = form.equals and "EQUALS" or "FULL", form.by
+        r.ordering_routine_catalog, r.ordering_routine_schema = OWNER, schema
+        r.ordering_routine_name = row[12]
+      end
     else
       put_type(r, dom.base)
     end

@@ -542,6 +542,15 @@ local function reads(session, s, home, seen)
   return found
 end
 
+---Whether the body of a routine reads a table or writes one, itself or by a function it calls.
+---@param session table
+---@param r table routine.lua's { schema, row }
+---@return boolean
+function M.reads(session, r)
+  local s = require("flatql.routine").definition(r.row, r.schema)
+  return reads(session, s, r.schema, { [r.row] = true })
+end
+
 -- What a cast function must be (11.63 SR 10).
 local function check_function(session, r, from, to)
   local routine = require("flatql.routine")

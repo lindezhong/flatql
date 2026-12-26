@@ -1083,6 +1083,8 @@ local function comparison(op, l, r)
           return NULL -- arrays, multisets with NULL elements
         elseif not equality and T.is_multiset(a) then
           T.no_multiset(op)
+        elseif not equality and T.is_row(a) and a.ty.object and T.unknown(a, b) then
+          return NULL -- by the function of an ordering
         end
       end
       return test(compare(a, b, coll)) and 1 or 0
@@ -1202,10 +1204,16 @@ local function groupable(e, x, cx, what)
       T.no_multiset(what)
     end
   end
+  if require("flatql.rowvalue").orderings then
+    require("flatql.ordering").group(overload.type_of(e, cx), what)
+  end
 end
 
 -- The same for the columns of a query (its plan's cols).
 local function groupable_columns(session, cols, n, what)
+  for i = 1, require("flatql.rowvalue").orderings and n or 0 do
+    require("flatql.ordering").group(cols[i] and overload.of_column(session, cols[i]), what)
+  end
   for i = 1, T.multisets and n or 0 do
     local t = cols[i] and overload.plain(session, overload.of_column(session, cols[i]))
     if cols[i] and cols[i].aff == "multiset" or t and (t .. " "):find(" MULTISET ", 1, true) then

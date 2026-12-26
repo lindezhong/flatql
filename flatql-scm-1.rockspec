@@ -292,6 +292,7 @@ build = {
     ["flatql.meta"] = "lua/flatql/meta.lua",
     ["flatql.method"] = "lua/flatql/method.lua",
     ["flatql.multiset"] = "lua/flatql/multiset.lua",
+    ["flatql.ordering"] = "lua/flatql/ordering.lua",
     ["flatql.overload"] = "lua/flatql/overload.lua",
     ["flatql.paramtype"] = "lua/flatql/paramtype.lua",
     ["flatql.parsedynamic"] = "lua/flatql/parsedynamic.lua",

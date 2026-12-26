@@ -214,13 +214,53 @@ local function compare_attributes(a, b, from, upto)
   return 0
 end
 
--- Two values of structured types: attribute by attribute, NULLs equal and after the others, as
--- PostgreSQL's record_cmp; texts by their attribute's collation. Two of different types are not
--- equal: after the attributes of each supertype they share, the one of that type comes first, then
--- by the names of the subtypes they are of.
+---The orderings of the user's of the session that runs a statement (ordering.lua enter); nil
+---without one.
+---@type table<string, table>?
+M.orderings = nil
+
+-- ordering.lua, when a type has one.
+local function by_ordering()
+  return require("flatql.ordering")
+end
+
+-- Whether a = b is unknown, of two values of structured types: never but by an ordering, by whose
+-- STATE a NULL attribute makes it so.
+local function unknown_objects(a, b)
+  local u = false ---@type boolean?
+  if M.orderings then
+    u = by_ordering().unknown(a, b)
+  end
+  if u ~= nil then
+    return u
+  elseif a.ty ~= b.ty then
+    return false
+  end
+  for i = 1, by_ordering().state(a) or a.n do
+    if a[i] == NULL or b[i] == NULL then
+      u = true
+    else
+      local x, y = beside(a, b, i)
+      if type(x) == "table" and T.unknown(x, y) then
+        u = true
+      elseif compare_attributes(a, b, i, i) ~= 0 then
+        return false
+      end
+    end
+  end
+  return u or false
+end
+
+-- Two values of structured types, by the user's ordering, else attribute by attribute, NULLs equal
+-- and after the others, as PostgreSQL's record_cmp; texts by their attribute's collation. Two of
+-- different types are not equal: after the attributes of each supertype they share, the one of that
+-- type comes first, then by the names of the subtypes they are of.
 local function compare_objects(a, b)
-  if a.ty == b.ty then
-    return compare_attributes(a, b, 1, a.n)
+  local by = M.orderings and by_ordering().compare(a, b)
+  if by then
+    return by
+  elseif a.ty == b.ty then
+    return compare_attributes(a, b, 1, M.orderings and by_ordering().state(a) or a.n)
   end
   local from = 1
   for k = 1, math.max(#a.ty.path, #b.ty.path) do
@@ -273,7 +313,9 @@ end
 ---@param ordering boolean?
 ---@return boolean
 function M.unknown(a, b, ordering)
-  if a.n ~= b.n or not (a.hole or b.hole) then
+  if a.ty.object and b.ty.object then
+    return unknown_objects(a, b)
+  elseif a.n ~= b.n or not (a.hole or b.hole or M.orderings) then
     return false
   end
   local unknown = false
@@ -304,6 +346,10 @@ end
 ---@param v table
 ---@return string
 function M.key(v)
+  local k = M.orderings and v.ty.object and by_ordering().key(v)
+  if k then
+    return k
+  end
   local fns
   for i = 1, v.n do
     if v.ty.object and v.ty.colls[i] then
@@ -315,7 +361,8 @@ function M.key(v)
     end
   end
   local of = v.ty.object and v.ty.path[2] and lower(v.ty.title) .. "\0" or ""
-  return "\255r" .. of .. v.n .. ":" .. T.tuple_key(v, v.n, fns)
+  local n = M.orderings and v.ty.object and by_ordering().state(v) or v.n
+  return "\255r" .. of .. n .. ":" .. T.tuple_key(v, n, fns)
 end
 
 -- Conversion ---------------------------------------------------------------------------

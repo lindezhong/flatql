@@ -277,6 +277,51 @@ function M.new(p)
     return type_into({})
   end
 
+  ---CREATE ORDERING FOR t EQUALS ONLY BY | ORDER FULL BY (RELATIVE | MAP) WITH a routine | STATE
+  ---[name] (9075-2 11.65), and DROP ORDERING FOR t RESTRICT | CASCADE (11.66).
+  ---@param what string create or drop
+  ---@return table s
+  function P.ordering(what)
+    advance(2)
+    expect_kw("FOR")
+    local s = type_into({ kind = what .. "_ordering" })
+    if what == "drop" then
+      s.cascade = p.drop_behavior()
+      return s
+    end
+    if accept_word("EQUALS") then
+      expect_word("ONLY")
+      s.equals = true
+    else
+      expect_kw("ORDER")
+      expect_word("FULL")
+      s.equals = false
+    end
+    expect_kw("BY")
+    local t = peek()
+    if accept_word("STATE") then
+      s.by = "STATE"
+      if not s.equals then
+        fail_at(t, "SYNTAX", "an ordering by STATE is EQUALS ONLY")
+      elseif p.is_name(0, true) then
+        s.specific_schema, s.specific = p.qualified()
+      end
+      return s
+    end
+    s.by = accept_word("MAP") and "MAP" or accept_word("RELATIVE") and "RELATIVE" or syntax()
+    expect_kw("WITH")
+    local f = { specific = accept_word("SPECIFIC") or nil }
+    local method = p.method_at(peek(), peek(1))
+    f.method_kind = method and P.method_kind() or nil
+    f.kind = method and "method" or accept_word("FUNCTION") and "function"
+    f.kind = f.kind or accept_word("ROUTINE") and "routine" or syntax()
+    f.schema, f.name = p.qualified()
+    f.types = not f.specific and p.routine().signature() or nil
+    f.of = method and not f.specific and P.method_of() or nil
+    s.routine = f
+    return s
+  end
+
   ---What names the method in CREATE METHOD (9075-2 11.60 <method specification designator>), into
   ---s: specific_method, or method_kind, name, params, returns?, of (its type).
   ---@param s table

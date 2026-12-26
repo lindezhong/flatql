@@ -101,3 +101,32 @@ SELECT max(shapes.s.area()) AS area FROM shapes;
 -- 0.00
 DROP TYPE square;
 -- error: cannot drop type square because other objects depend on it
+
+-- An ordering of its own: values are compared by what a function gives for each.
+CREATE TYPE version AS (major integer, minor integer, note text) NOT FINAL;
+CREATE FUNCTION version_number (v version) RETURNS integer DETERMINISTIC
+  RETURN v.major * 1000 + v.minor;
+CREATE ORDERING FOR version ORDER FULL BY MAP WITH FUNCTION version_number (version);
+CREATE TABLE releases (id integer PRIMARY KEY, v version UNIQUE);
+INSERT INTO releases VALUES (1, NEW version().major(2).minor(10)),
+  (2, NEW version().major(2).minor(9).note('old'));
+SELECT id FROM releases ORDER BY v;
+-- id
+-- 2
+-- 1
+SELECT id FROM releases WHERE v = NEW version().major(2).minor(9);
+-- id
+-- 2
+INSERT INTO releases VALUES (3, NEW version().major(2).minor(9).note('again'));
+-- error: UNIQUE constraint failed: releases.v
+DROP FUNCTION version_number;
+-- error: cannot drop function version_number because other objects depend on it
+
+-- EQUALS ONLY: no order, and a NULL attribute makes = unknown.
+CREATE TYPE point AS (x integer, y integer) FINAL;
+CREATE ORDERING FOR point EQUALS ONLY BY STATE;
+SELECT NEW point().x(1).y(2) = NEW point().x(1).y(2) AS a, NEW point().x(1) = NEW point().x(1) AS b;
+-- a    | b
+-- 1    | NULL
+SELECT NEW point().x(1) < NEW point().x(2);
+-- error: operator does not exist: point < point

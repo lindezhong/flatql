@@ -775,6 +775,8 @@ function M.validate(self, sql)
       fail("types", row, "type %s needs its source, or its attributes as a JSON array", row[2])
     elseif not require("flatql.method").specs(row) then
       fail("types", row, "the methods of type %s are not as CREATE TYPE writes them", row[2])
+    elseif require("flatql.ordering").form(row) == false then
+      fail("types", row, "the ordering of type %s is not as CREATE ORDERING writes it", row[2])
     elseif type(row[9]) == "string" and not supertype(r.types, row) then
       fail("types", row, "type %s is under %s, which is no structured type", row[2], row[9])
     end

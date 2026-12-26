@@ -631,6 +631,7 @@ function M.create(session, s, schema, d, sc)
   local row = { sc, s.name, NULL, NULL, NULL, encoded(s.attributes) }
   row[7], row[8], row[9] = s.final ~= false, s.instantiable ~= false, super or NULL
   row[10] = require("flatql.method").specified(s, d, sc, schema, session)
+  row[11], row[12] = NULL, NULL
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   -- The defaults are values of the attributes' types.
   local dom = assert(d.catalog:domain(sc, s.name))

@@ -162,6 +162,45 @@ describe("structured types", function()
     a:close()
   end)
 
+  it("are compared by an ordering that another session makes", function()
+    local dir = helpers.tmpdir()
+    local a, b = assert(flatql.open(dir)), assert(flatql.open(dir))
+    assert(a:exec([[
+      CREATE TYPE n AS (v integer) NOT FINAL;
+      CREATE FUNCTION f (x n) RETURNS integer DETERMINISTIC RETURN x.v % 10;
+      CREATE TABLE t (id integer PRIMARY KEY, x n UNIQUE);
+      INSERT INTO t VALUES (1, NEW n().v(3)), (2, NEW n().v(14))]]))
+    local sql = "SELECT id FROM t WHERE x = NEW n().v(13)"
+    assert.same({}, texts(b, sql))
+    assert(a:exec("CREATE ORDERING FOR n ORDER FULL BY MAP WITH FUNCTION f"))
+    assert.same({ "1" }, texts(b, sql))
+    local ok, e = b:exec("INSERT INTO t VALUES (3, NEW n().v(13))")
+    assert.is_nil(ok)
+    ---@cast e flatql.Error
+    assert.are.equal("23505", e.sqlstate)
+    local f = "CREATE OR REPLACE FUNCTION f (x n) RETURNS integer DETERMINISTIC RETURN x.v % "
+    assert(b:exec(f .. "100"))
+    assert.same({}, texts(a, sql))
+    assert(a:exec("INSERT INTO t VALUES (3, NEW n().v(13))"))
+    -- Values that would be equal again keep the function as it is.
+    ok, e = b:exec(f .. "10")
+    assert.is_nil(ok)
+    ---@cast e flatql.Error
+    assert.are.equal("23505", e.sqlstate)
+    assert.same({ "3" }, texts(b, sql))
+    -- What a ROLLBACK undoes is undone in the indexes.
+    assert(a:exec("BEGIN; DROP ORDERING FOR n RESTRICT"))
+    assert.same({}, texts(a, "SELECT id FROM t WHERE x = NEW n().v(103)"))
+    assert(a:exec("ROLLBACK"))
+    assert.same({ "1" }, texts(a, "SELECT id FROM t WHERE x = NEW n().v(103)"))
+    a:close()
+    b:close()
+    a = assert(flatql.open(dir))
+    assert.same({ "1" }, texts(a, "SELECT id FROM t WHERE x = NEW n().v(103)"))
+    assert.same({ "ok" }, texts(a, "PRAGMA integrity_check"))
+    a:close()
+  end)
+
   it("have methods only as CREATE TYPE writes them", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir))

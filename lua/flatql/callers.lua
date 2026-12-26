@@ -232,6 +232,9 @@ function M.of(session, row)
   for _, x in ipairs(require("flatql.usercast").of_routine(session, row)) do
     out[#out + 1] = x
   end
+  for _, x in ipairs(require("flatql.ordering").of_routine(session, row)) do
+    out[#out + 1] = x
+  end
   return out
 end
 

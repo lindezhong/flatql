@@ -141,10 +141,20 @@ local function clash(a, b)
   return overload.distinct_in(a) ~= nil or overload.distinct_in(b) ~= nil
 end
 
--- Two types that an operator compares: a distinct type only with itself.
+local ORDERS = { ["<"] = true, ["<="] = true, [">"] = true, [">="] = true }
+
+-- Two types that an operator compares: a distinct type only with itself, one whose ordering is
+-- EQUALS ONLY by = and <>.
 local function compared(op, a, b)
   if clash(a, b) then
     no_operator(op, a, b)
+  end
+  if require("flatql.rowvalue").orderings and op ~= "||" then
+    local ordering = require("flatql.ordering")
+    if ORDERS[op] and (ordering.unordered(a) or ordering.unordered(b)) then
+      no_operator(op, a or b, b or a)
+    end
+    ordering.note(a or b)
   end
 end
 
@@ -252,6 +262,9 @@ local TAKES = {
   iif = { false, true, true },
 }
 TAKES["if"] = TAKES.iif
+
+-- Those that order their arguments.
+local EXTREME = { min = true, max = true, greatest = true, least = true }
 
 -- The functions of arrays and multisets take a distinct type over one as it is.
 local COLLECTIONS = {
@@ -462,6 +475,15 @@ CHECK["call"] = function(e, cx)
     end
   end
   matched(name:upper(), same, n)
+  if require("flatql.rowvalue").orderings then
+    local ordering = require("flatql.ordering")
+    for k = 1, EXTREME[name] and n or 0 do
+      ordering.check(same[k], name .. "()")
+    end
+    for k = 1, (EXTREME[name] or name == "nullif") and n or 0 do
+      ordering.note(same[k])
+    end
+  end
 end
 
 ---An expression just compiled takes no distinct type's value where it may not.
@@ -790,7 +812,9 @@ function M.create(session, s)
   end
   domain.declared(session, s.type, schema)
   local row = { sc, s.name, s.type, s.to_distinct or NULL, s.to_source or NULL, NULL }
-  row[6], row[7], row[8], row[9], row[10] = NULL, NULL, NULL, NULL, NULL
+  for k = 6, 12 do
+    row[k] = NULL
+  end
   session.journal:push(d.catalog:insert_rows({ { "types", row } }))
   local dom = assert(d.catalog:domain(sc, s.name))
   if dom.to_distinct == dom.to_source and s.to_source then

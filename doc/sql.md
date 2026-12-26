@@ -136,6 +136,10 @@ DROP DOMAIN [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
 CREATE CAST (type AS type) WITH [SPECIFIC] FUNCTION f [(type)] [AS ASSIGNMENT]
 CREATE CAST (type AS type) WITH [kind] METHOD m [()] FOR type | SPECIFIC METHOD m [AS ASSIGNMENT]
 DROP CAST [IF EXISTS] (type AS type) [CASCADE | RESTRICT]
+CREATE ORDERING FOR type EQUALS ONLY BY STATE [specific_name]
+CREATE ORDERING FOR type EQUALS ONLY | ORDER FULL BY MAP | RELATIVE
+  WITH [SPECIFIC] FUNCTION f [(types)] | WITH METHOD m [()] FOR type
+DROP ORDERING FOR type [CASCADE | RESTRICT]
 
 CREATE COLLATION [IF NOT EXISTS] [db.]name [FOR charset] FROM collation [NO PAD | PAD SPACE]
 DROP COLLATION [IF EXISTS] [db.]name, ... [CASCADE | RESTRICT]
@@ -3088,9 +3092,9 @@ other type.
 - **Compared** attribute by attribute, in their order, each by its type and collation; a `NULL`
   attribute equals another and comes after the others, as in PostgreSQL. So they have an order, are
   grouped and made `DISTINCT`, and may be a key's or an index's column. The standard has none of
-  this for a type without an ordering of its own. Another type beside one is an error (`operator
-  does not exist: addr = integer`, `42883`), and the functions that take a value are those that take
-  one of a [distinct type](#distinct-types).
+  this for a type without an [ordering](#orderings) of its own. Another type beside one is an error
+  (`operator does not exist: addr = integer`, `42883`), and the functions that take a value are
+  those that take one of a [distinct type](#distinct-types).
 - **`CAST`** makes one of a row with as many fields, each by its place (`CAST(ROW('Main', 5) AS
   addr)`), and of JSON or its text, by the attributes' names, the missing ones `NULL`; and JSON or
   text of one. A column takes the same. [Casts of your own](#casts-of-your-own) go to and from them
@@ -3199,6 +3203,47 @@ A method is a function that belongs to a structured type. PostgreSQL and SQLite 
   square`.
 - They are kept in [`flatql.types` and `flatql.routines`](metadata.md#stored-flatql), and shown by
   `INFORMATION_SCHEMA.ROUTINES` and `PARAMETERS`.
+
+#### Orderings
+
+```sql
+CREATE TYPE version AS (major integer, minor integer, note text) NOT FINAL;
+CREATE FUNCTION version_number (v version) RETURNS integer DETERMINISTIC
+  RETURN v.major * 1000 + v.minor;
+CREATE ORDERING FOR version ORDER FULL BY MAP WITH FUNCTION version_number (version);
+CREATE TABLE releases (id integer PRIMARY KEY, v version UNIQUE);
+INSERT INTO releases VALUES (1, NEW version().major(2).minor(10)),
+  (2, NEW version().major(2).minor(9).note('old'));
+SELECT id FROM releases ORDER BY v;                                                 -- 2, 1
+SELECT id FROM releases WHERE v = NEW version().major(2).minor(9);                  -- 2
+DROP ORDERING FOR version CASCADE;
+```
+
+`CREATE ORDERING` (the standard's S251) says how the values of a structured type are compared, by
+every operator, `ORDER BY`, `GROUP BY`, `DISTINCT`, `max()`, key and index. PostgreSQL has operator
+classes for that. Without one they are compared attribute by attribute, as above.
+
+- **`BY MAP WITH FUNCTION f`**: `x < y` is `f(x) < f(y)`. `f` takes one value and returns a built-in
+  type. It may be a method without arguments: `WITH METHOD area () FOR shape`.
+- **`BY RELATIVE WITH FUNCTION f`**: `f(x, y)` returns an `integer`: negative when `x` comes first,
+  0 when they are equal, positive otherwise.
+- **`BY STATE`**, with `EQUALS ONLY`: attribute by attribute, but a `NULL` attribute makes `=`
+  unknown. It makes the function `equals(x, y)`, which `DROP ORDERING` drops. An attribute of a
+  structured type needs an ordering too. Two values of a subtype are equal when the attributes of
+  the type with the ordering are, whatever their others.
+- **`ORDER FULL`** orders the values. **`EQUALS ONLY`** leaves them `=` and `<>`, also in `IN` and
+  joins: `<`, `ORDER BY`, `GROUP BY`, `DISTINCT`, `UNION`, `max()`, `UNIQUE` and an index are errors
+  (`42883`).
+- The function is `DETERMINISTIC` and writes nothing (`42P17`). One that reads tables is taken, but
+  no index and no key is over the type then. Where it gives `NULL` the comparison is unknown.
+- **Subtypes** are compared by the ordering of their supertype. One has its own only when that is
+  `BY MAP`, and then it is `BY MAP` too, `EQUALS ONLY` or `ORDER FULL` as that one.
+- Tables may have values already: their indexes are made again, and a `UNIQUE` one whose values are
+  equal now is an error. So is `CREATE OR REPLACE` of the function.
+- `DROP ORDERING` is refused while a view, a routine, a trigger, a `CHECK` or an assertion compares
+  by it (`2BP01`), `CASCADE` drops that; so are `DROP FUNCTION` of its function and an `EQUALS ONLY`
+  over what orders the type.
+- A [distinct type](#distinct-types) keeps the ordering of its source type (`0A000`).
 
 ### Casts of your own
 

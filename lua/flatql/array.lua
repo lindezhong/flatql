@@ -139,7 +139,7 @@ end
 ---@param b table
 ---@return boolean
 function M.unknown(a, b)
-  if a.n ~= b.n or not (a.hole or b.hole) then
+  if a.n ~= b.n or not (a.hole or b.hole or require("flatql.rowvalue").orderings) then
     return false
   end
   local unknown = false

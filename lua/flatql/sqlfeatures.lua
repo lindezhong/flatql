@@ -636,7 +636,7 @@ local M = {
   { "S233", "Multiset locators", "host", "locators" },
   { "S241", "Transform functions", "no", "no transforms" },
   { "S242", "Alter transform statement", "no", "no transforms" },
-  { "S251", "User-defined orderings", "no", "no user-defined orderings" },
+  { "S251", "User-defined orderings", "partial", "a distinct type keeps its own ordering" },
   { "S261", "Specific type method", "yes" },
   { "S271", "Basic multiset support", "yes" },
   { "S272", "Multisets of user-defined types", "yes" },

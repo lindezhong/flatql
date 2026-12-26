@@ -1660,6 +1660,9 @@ end
 ---@param col table { type, domain }
 ---@param what string
 function M.groupable(col, what)
+  if rows().orderings then
+    require("flatql.ordering").check(col.domain and col.domain.key or col.type, what, true)
+  end
   local name = M.multisets and (col.domain and col.domain.base or col.type) or nil ---@type string?
   while name do
     local of, _, kind = M.collection_type(name)

@@ -317,6 +317,8 @@ local SCHEMA_STATEMENTS = {
   create_collation = true,
   create_cast = true,
   drop_cast = true,
+  create_ordering = true,
+  drop_ordering = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -501,7 +503,9 @@ local function create_method(session, s, schema)
   end
   entry_of(session, { schema = schema, d = d, sc = sc, row = row })
   if old then
-    require("flatql.usercast").replaced(session, { schema = schema, d = d, sc = sc, row = row })
+    local new = { schema = schema, d = d, sc = sc, row = row }
+    require("flatql.usercast").replaced(session, new)
+    require("flatql.ordering").replaced(session, new)
   end
   return 0
 end
@@ -579,6 +583,7 @@ function M.create(session, s, schema)
   entry_of(session, new)
   if old then
     require("flatql.usercast").replaced(session, new)
+    require("flatql.ordering").replaced(session, new)
   end
   if callers and before then
     -- What calls a routine calls the one it was made with (9075-2 10.4: found once).

@@ -12,6 +12,7 @@ local planner = require("flatql.planner")
 local databases = require("flatql.databases")
 local assertion = require("flatql.assertion")
 local collation = require("flatql.collation")
+local ordering = require("flatql.ordering")
 local constraint = require("flatql.constraint")
 local storage = require("flatql.storage")
 local sysversion = require("flatql.sysversion")
@@ -3138,7 +3139,7 @@ local function run_create_table(session, s, param)
   if ndef.has_generated then
     planner.generated(session, ndef)
   end
-  for _, ix in ipairs(T.multisets and ndef.indexes or {}) do
+  for _, ix in ipairs((T.multisets or T.rows) and ndef.indexes or {}) do
     index.groupable(ndef, ix)
   end
   for _, fk in ipairs(T.multisets and s.foreign_keys or {}) do
@@ -5125,6 +5126,8 @@ local WRITES = {
   create_collation = true,
   create_cast = true,
   drop_cast = true,
+  create_ordering = true,
+  drop_ordering = true,
   drop_collation = true,
   create_assertion = true,
   drop_assertion = true,
@@ -5358,6 +5361,9 @@ local DESCRIPTORS = {
 }
 
 function dispatch(session, s, param, cache, autocommit)
+  if session.orderings then
+    ordering.enter(session) -- (a statement of a body too: what a function reads may be other rows)
+  end
   local k = s.kind
   if k == "select" or k == "insert" and s.select then
     -- FINAL | NEW | OLD TABLE (a change) in its FROM: the change first
@@ -5439,6 +5445,12 @@ function dispatch(session, s, param, cache, autocommit)
     return result(require("flatql.usercast").create(session, s))
   elseif k == "drop_cast" then
     return result(require("flatql.usercast").drop(session, s, function(st)
+      dispatch(session, st, param, nil, autocommit)
+    end))
+  elseif k == "create_ordering" then
+    return result(ordering.create(session, s))
+  elseif k == "drop_ordering" then
+    return result(ordering.drop(session, s, function(st)
       dispatch(session, st, param, nil, autocommit)
     end))
   elseif k == "comment" then
@@ -5598,6 +5610,7 @@ local function run_statement(session, s, param, cache, into)
   local k = s.kind
   local control = CONTROL[k]
   if control then
+    ordering.enter(session)
     local ok, res = pcall(control, session, s)
     if not ok then
       constraint.name(session, res)
@@ -5635,6 +5648,7 @@ local function run_statement(session, s, param, cache, into)
     savepoints[i] = sp
   end
   assertion.reset(session)
+  ordering.enter(session)
   local ok, res = pcall(dispatch, session, s, param, cache, autocommit)
   if ok and put_back and k == "prepare" then
     put_back(res)
@@ -5785,7 +5799,10 @@ function M.run(session, s, param, cache, into)
   if session.collation or s.session_coll then
     collation.mark(session, s)
   end
+  local values = require("flatql.rowvalue")
+  local orderings = values.orderings
   local ok, res = pcall(run_statement, session, s, param, cache, into)
+  values.orderings = orderings
   if ok and (T.east ~= 0 or before ~= 0) then
     show(res)
   end

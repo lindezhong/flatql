@@ -1,0 +1,944 @@
+# User-defined orderings of structured types (S251; 9075-2 4.7.5, 8.2, 11.65, 11.66). PostgreSQL has
+# none.
+
+onlyif flatql
+statement ok
+create type num as (n integer, u varchar(5)) not final method v () returns integer deterministic
+
+onlyif flatql
+statement ok
+create method v () for num return self.n
+
+onlyif flatql
+statement ok
+create function num_abs (x num) returns integer deterministic return abs(x.n)
+
+onlyif flatql
+statement ok
+create function num_rel (a num, b num) returns integer deterministic return case when a.n is null or b.n is null then null when a.n % 10 < b.n % 10 then -1 when a.n % 10 = b.n % 10 then 0 else 1 end
+
+onlyif flatql
+statement ok
+create table t (id integer primary key, x num)
+
+onlyif flatql
+statement ok
+insert into t values (1, new num().n(3).u('a')), (2, new num().n(-3).u('b')), (3, new num().n(13).u('c')), (4, new num().n(1)), (5, null), (6, new num())
+
+onlyif flatql
+statement ok
+create index ti on t (x)
+
+onlyif flatql
+query
+select id from t order by x, id
+----
+5
+2
+4
+1
+3
+6
+
+onlyif flatql
+statement ok
+create ordering for num order full by map with function num_abs (num)
+
+onlyif flatql
+query
+select id from t order by x, id
+----
+5
+4
+1
+2
+3
+6
+
+onlyif flatql
+query
+select id from t where x = new num().n(3) order by id
+----
+1
+2
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where a.x = b.x and a.id < b.id
+----
+1,2
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where a.x < b.x and a.id < b.id
+----
+1,3
+2,3
+
+onlyif flatql
+query
+select count(*), min(id) from t group by x order by 2
+----
+2,1
+1,3
+1,4
+1,5
+1,6
+
+onlyif flatql
+query
+select distinct t.x.n from t where x in (select x from t where id = 2)
+----
+3
+-3
+
+onlyif flatql
+query
+select count(distinct x), max(x), min(x) from t
+----
+4,{"n":null,"u":null},{"n":1,"u":null}
+
+onlyif flatql
+query
+select x = x from t
+----
+1
+1
+1
+1
+NULL
+NULL
+
+onlyif flatql
+statement ok
+create view v as select id from t where x > new num().n(2)
+
+onlyif flatql
+query
+select * from v
+----
+1
+2
+3
+
+onlyif flatql
+statement error
+create ordering for num order full by map with method v for num
+----
+type num already has an ordering
+
+onlyif flatql
+statement error
+drop ordering for num restrict
+----
+cannot drop the ordering of type num because other objects depend on it
+
+onlyif flatql
+statement ok
+drop ordering for num cascade
+
+onlyif flatql
+statement error
+select * from v
+----
+no such table: v
+
+onlyif flatql
+statement error
+drop ordering for num restrict
+----
+type num has no ordering
+
+onlyif flatql
+query
+select id from t where x = new num().n(3) order by id
+----
+
+onlyif flatql
+query
+select id from t where x = new num().n(3).u('a') order by id
+----
+1
+
+onlyif flatql
+statement ok
+create ordering for num order full by relative with function num_rel (num, num)
+
+onlyif flatql
+query
+select id from t order by x, id
+----
+5
+2
+4
+1
+3
+6
+
+onlyif flatql
+query
+select id from t where x = new num().n(23) order by id
+----
+1
+3
+
+onlyif flatql
+query
+select count(*), min(id) from t group by x order by 2
+----
+2,1
+1,2
+1,4
+1,5
+1,6
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where a.x = b.x and a.id < b.id
+----
+1,3
+
+onlyif flatql
+statement error
+drop function num_rel
+----
+cannot drop function num_rel because other objects depend on it
+
+onlyif flatql
+statement ok
+create or replace function num_rel (a num, b num) returns integer deterministic return case when a.n < b.n then -1 when a.n = b.n then 0 when a.n > b.n then 1 end
+
+onlyif flatql
+query
+select id from t where x = new num().n(3) order by id
+----
+1
+
+onlyif flatql
+statement error
+create or replace function num_rel (a num, b num) returns integer return 1
+----
+ordering function num_rel must be DETERMINISTIC
+
+onlyif flatql
+statement ok
+drop function num_rel cascade
+
+onlyif flatql
+statement error
+create ordering for num equals only by state
+----
+an index cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement ok
+drop index ti
+
+onlyif flatql
+statement ok
+create view w as select id from t order by x
+
+onlyif flatql
+statement error
+create ordering for num equals only by state
+----
+cannot create an ordering for type num: view w orders it
+
+onlyif flatql
+statement ok
+drop view w
+
+onlyif flatql
+statement ok
+create ordering for num equals only by state num_eq
+
+onlyif flatql
+query
+select id, x = new num().n(3).u('a'), equals(x, new num().n(3)), x = new num().n(4) from t
+----
+1,1,NULL,0
+2,0,false,0
+3,0,false,0
+4,0,false,0
+5,NULL,NULL,NULL
+6,NULL,NULL,NULL
+
+onlyif flatql
+statement error
+select 1 from t where x < x
+----
+operator does not exist: num < num
+
+onlyif flatql
+statement error
+select 1 from t order by x
+----
+ORDER BY cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select distinct x from t
+----
+DISTINCT cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select max(x) from t
+----
+max() cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select greatest(x, x) from t
+----
+greatest() cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select x between x and x from t
+----
+operator does not exist: num >= num
+
+onlyif flatql
+statement error
+select 1 from t group by x
+----
+GROUP BY cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select row_number() over (partition by x) from t
+----
+PARTITION BY cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+select x from t union select x from t
+----
+UNION cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+create index ti on t (x)
+----
+an index cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+statement error
+create table bad (x num primary key)
+----
+PRIMARY KEY cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+query
+select 1 from t where array[x] = array[x]
+----
+1
+1
+1
+
+onlyif flatql
+statement error
+select 1 from t order by array[x]
+----
+ORDER BY cannot be used with type num: its ordering is EQUALS ONLY
+
+onlyif flatql
+query
+select id from t where x in (new num().n(3).u('a'), new num().n(1).u('z'))
+----
+1
+
+onlyif flatql
+query
+select id from t where x is not distinct from new num().n(1)
+----
+4
+
+onlyif flatql
+query
+select name, ordering, ordering_routine from flatql.types
+----
+'num','EQUALS ONLY BY STATE','num_eq'
+
+onlyif flatql
+query
+select user_defined_type_name, ordering_form, ordering_category, ordering_routine_name from information_schema.user_defined_types
+----
+'num','EQUALS','STATE','num_eq'
+
+onlyif flatql
+statement error
+drop function equals
+----
+cannot drop function equals because other objects depend on it
+
+onlyif flatql
+statement error
+create or replace function equals (udt1 num, udt2 num) returns boolean return true
+----
+cannot replace function equals: the ordering of type num made it
+
+onlyif flatql
+statement ok
+drop ordering for num restrict
+
+onlyif flatql
+statement error
+select equals(x, x) from t
+----
+no such function: equals
+
+onlyif flatql
+statement error
+create ordering for nosuch equals only by state
+----
+type "nosuch" does not exist
+
+onlyif flatql
+statement error
+create ordering for num order full by state
+----
+an ordering by STATE is EQUALS ONLY
+
+onlyif flatql
+statement error
+create ordering for num order full by map with function nosuch
+----
+function nosuch does not exist
+
+onlyif flatql
+statement error
+create ordering for num order full by relative with function num_abs
+----
+ordering function num_abs must have two parameters, of type num
+
+onlyif flatql
+statement ok
+create ordering for num order full by map with method v () for num
+
+onlyif flatql
+statement error
+drop type num
+----
+cannot drop type num because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type num cascade
+
+reset
+
+onlyif flatql
+statement ok
+create type shape as (name varchar(10)) not final method size () returns decimal(8,2) deterministic
+
+onlyif flatql
+statement ok
+create type square under shape as (side integer) not final overriding method size () returns decimal(8,2)
+
+onlyif flatql
+statement ok
+create type rect under shape as (a integer, b integer) not final
+
+onlyif flatql
+statement ok
+create method size () for shape return 0
+
+onlyif flatql
+statement ok
+create method size () for square return self.side * self.side
+
+onlyif flatql
+statement ok
+create function rect_size (r rect) returns integer deterministic return r.a * r.b
+
+onlyif flatql
+statement error
+create ordering for square order full by map with function rect_size
+----
+type shape must have an ordering, as a supertype of square
+
+onlyif flatql
+statement ok
+create function sq (r square) returns integer deterministic return r.side
+
+onlyif flatql
+statement error
+create ordering for square order full by map with function sq
+----
+type shape must have an ordering, as a supertype of square
+
+onlyif flatql
+statement ok
+create ordering for shape order full by map with method size () for shape
+
+onlyif flatql
+statement error
+create ordering for rect equals only by map with function rect_size
+----
+the ordering of type rect must be ORDER FULL BY MAP, as its supertype's
+
+onlyif flatql
+statement ok
+create ordering for rect order full by map with function rect_size (rect)
+
+onlyif flatql
+statement ok
+create table s (id integer primary key, x shape unique)
+
+onlyif flatql
+statement ok
+insert into s values (1, new square().side(3)), (2, new rect().a(2).b(5)), (3, new shape()), (4, new rect().a(1))
+
+onlyif flatql
+statement error
+insert into s values (5, new rect().a(9).b(1))
+----
+UNIQUE constraint failed: s.x
+
+onlyif flatql
+statement ok
+insert into s values (5, new rect().a(7).b(1))
+
+onlyif flatql
+query
+select id, s.x.specifictype from s order by x
+----
+3,'"flatql"."main"."shape"'
+5,'"flatql"."main"."rect"'
+1,'"flatql"."main"."square"'
+2,'"flatql"."main"."rect"'
+4,'"flatql"."main"."rect"'
+
+onlyif flatql
+query
+select id from s where x > new rect().a(1).b(7) order by id
+----
+1
+2
+
+onlyif flatql
+query
+select id from s where x > new rect().a(1).b(7) and x < new square().side(50) order by id
+----
+1
+2
+
+onlyif flatql
+query
+select id from s where not x > new rect().a(1).b(7) order by id
+----
+3
+5
+
+onlyif flatql
+query
+select id from s where x between new shape() and new square().side(3) order by id
+----
+1
+3
+5
+
+onlyif flatql
+query
+select id from s where x = new square().side(3)
+----
+1
+
+onlyif flatql
+statement ok
+create index si on s (x desc)
+
+onlyif flatql
+statement ok
+explain query plan select id from s where x > new rect().a(1).b(7)
+
+onlyif flatql
+statement error
+drop ordering for shape restrict
+----
+cannot drop the ordering of type shape because other objects depend on it
+
+onlyif flatql
+statement ok
+create view v as select * from s where x = new square().side(3)
+
+onlyif flatql
+statement ok
+drop ordering for shape cascade
+
+onlyif flatql
+query
+select user_defined_type_name, ordering_form, ordering_category, ordering_routine_name from information_schema.user_defined_types
+----
+'shape','NONE',NULL,NULL
+'square','NONE',NULL,NULL
+'rect','NONE',NULL,NULL
+
+onlyif flatql
+query
+select count(*) from s where x = new square().side(3)
+----
+1
+
+onlyif flatql
+statement ok
+insert into s values (6, new rect().a(9).b(1))
+
+onlyif flatql
+statement error
+create ordering for shape order full by map with method size for shape
+----
+UNIQUE constraint failed: s.x
+
+onlyif flatql
+statement ok
+create table a (l shape array, r row(q shape, w integer))
+
+onlyif flatql
+statement error
+create ordering for rect order full by map with function rect_size (rect)
+----
+type shape must have an ordering, as a supertype of rect
+
+onlyif flatql
+statement ok
+delete from s where id = 6
+
+onlyif flatql
+statement error
+create ordering for shape order full by map with method size for shape
+----
+UNIQUE constraint failed: s.x
+
+onlyif flatql
+statement error
+create ordering for rect order full by map with function rect_size (rect)
+----
+type shape must have an ordering, as a supertype of rect
+
+onlyif flatql
+statement ok
+insert into a values (array[new square().side(3)], row(new square().side(2), 1)), (array[new rect().a(3).b(3)], row(new rect().a(2).b(2), 1)), (array[new rect().a(3)], row(new rect(), 1))
+
+onlyif flatql
+query
+select count(*) from a group by l
+----
+1
+1
+1
+
+onlyif flatql
+query
+select count(*) from a group by r order by 1
+----
+1
+1
+1
+
+onlyif flatql
+query
+select x.l = y.l, x.r = y.r from a x, a y
+----
+1,1
+0,0
+0,0
+0,0
+1,1
+0,0
+0,0
+0,0
+1,1
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+drop table s
+
+onlyif flatql
+statement error
+drop ordering for shape cascade
+----
+type shape has no ordering
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+statement ok
+insert into s values (7, new rect().a(9).b(1))
+
+onlyif flatql
+query
+select x from s where x in (new rect().a(9).b(1))
+----
+{"name":null,"a":9,"b":1}
+
+onlyif flatql
+query
+select max(x) from s
+----
+{"name":null,"side":3}
+
+onlyif flatql
+statement ok
+create type two as (s shape, k integer) final
+
+onlyif flatql
+query
+select new two().s(new square().side(3)) = new two().s(new rect().a(9).b(1)), new two().s(new square().side(3)) < new two().s(new rect().a(9).b(2))
+----
+0,0
+
+onlyif flatql
+statement error
+create ordering for two equals only by state
+----
+attribute s is of type shape, which has no ordering
+
+onlyif flatql
+query
+select new two().s(new square().side(3)).k(1) = new two().s(new rect().a(9).b(1)).k(1), new two().s(new square().side(3)) = new two().s(new rect().a(9).b(1)), new two().k(1) = new two().k(2)
+----
+0,0,0
+
+onlyif flatql
+statement ok
+create type three as (s square, n rect array) final
+
+onlyif flatql
+statement ok
+create type plain as (i integer) final
+
+onlyif flatql
+statement ok
+create type four as (p plain) final
+
+onlyif flatql
+statement error
+create ordering for four equals only by state
+----
+attribute p is of type plain, which has no ordering
+
+onlyif flatql
+statement ok
+create type usd as decimal(10,2) final
+
+onlyif flatql
+statement error
+create ordering for usd order full by map with function f
+----
+an ordering of its own for the distinct type usd is not supported
+
+onlyif flatql
+statement error
+drop ordering for usd restrict
+----
+an ordering of its own for the distinct type usd is not supported
+
+onlyif flatql
+statement error
+drop ordering for plain
+----
+type plain has no ordering
+
+onlyif flatql
+statement ok
+prepare p as select id from s where x = ?
+
+onlyif flatql
+query
+execute p ('{"name":null,"_flatql_type":"square","side":3}')
+----
+1
+
+reset
+
+onlyif flatql
+statement ok
+create type n as (v integer) not final
+
+onlyif flatql
+statement ok
+create table k (m integer)
+
+onlyif flatql
+statement ok
+insert into k values (5)
+
+onlyif flatql
+statement ok
+create function f (x n) returns integer deterministic reads sql data return (select x.v % m from k)
+
+onlyif flatql
+statement ok
+create ordering for n order full by map with function f
+
+onlyif flatql
+statement ok
+create table t (id integer, x n)
+
+onlyif flatql
+statement ok
+insert into t values (1, new n().v(1)), (2, new n().v(6)), (3, new n().v(8))
+
+onlyif flatql
+query
+select count(*) from t group by x order by 1
+----
+1
+2
+
+onlyif flatql
+statement ok
+update k set m = 7
+
+onlyif flatql
+query
+select count(*) from t group by x order by 1
+----
+1
+2
+
+onlyif flatql
+query
+select id from t order by x
+----
+1
+3
+2
+
+onlyif flatql
+statement error
+create table t2 (x n unique)
+----
+UNIQUE cannot be used with type n: its ordering reads tables
+
+onlyif flatql
+statement error
+insert into t2 values (new n())
+----
+no such table: t2
+
+onlyif flatql
+statement error
+create index i on t ((array[x]))
+----
+an index cannot be used with type n: its ordering reads tables
+
+onlyif flatql
+statement ok
+create procedure pp () begin atomic update k set m = 5; update t set id = id + 10 where x = new n().v(1); end
+
+onlyif flatql
+statement ok
+call pp()
+
+onlyif flatql
+query
+select id from t
+----
+11
+12
+3
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t when new.x > new n().v(3) begin delete from k; end
+
+onlyif flatql
+statement error
+drop ordering for n restrict
+----
+cannot drop the ordering of type n because other objects depend on it
+
+onlyif flatql
+statement ok
+create table c (x n check (x > new n().v(0)))
+
+onlyif flatql
+statement ok
+drop ordering for n cascade
+
+onlyif flatql
+statement ok
+insert into c values (new n().v(0))
+
+onlyif flatql
+statement ok
+create schema x create type z as (i integer) not final create function zf (a z) returns integer deterministic return a.i create ordering for z order full by map with function zf
+
+onlyif flatql
+statement ok
+create table x.zt (z z)
+
+onlyif flatql
+statement ok
+insert into x.zt values (new x.z().i(3)), (new x.z().i(1))
+
+onlyif flatql
+query
+select zt.z.i from x.zt order by z desc
+----
+3
+1
+
+onlyif flatql
+statement ok
+drop schema x cascade
+
+reset
+
+# STATE compares the attributes of its type, not a subtype's, and the types themselves
+onlyif flatql
+statement ok
+create type person as (name varchar(10) collate nocase, age integer) not final
+
+onlyif flatql
+statement ok
+create type student under person as (school text) not final
+
+onlyif flatql
+statement ok
+create ordering for person equals only by state
+
+onlyif flatql
+statement ok
+create table t (id integer, p person)
+
+onlyif flatql
+statement ok
+insert into t values (1, new person().name('Ann').age(5)), (2, new student().name('ann').age(5).school('a')), (3, new student().name('Ann').age(5).school('b')), (4, new person().name('ANN').age(5))
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where a.p = b.p and a.id < b.id
+----
+1,4
+2,3
+
+onlyif flatql
+query
+select a.id, b.id from t a, t b where equals(a.p, b.p) and a.id < b.id
+----
+1,4
+2,3
+
+onlyif flatql
+query
+select id from t where p in (select p from t where id = 2)
+----
+2
+3
+
+onlyif flatql
+statement error
+create ordering for student equals only by state
+----
+type student is a subtype: its ordering must be by MAP

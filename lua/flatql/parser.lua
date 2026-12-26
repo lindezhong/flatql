@@ -106,6 +106,9 @@
 --   { kind = "create_cast", source, target (types), routine ({ schema?, name, types?,
 --     specific? }), assignment? } (usercast.lua)
 --   { kind = "drop_cast", if_exists, source, target, cascade }
+--   { kind = "create_ordering", type, tytok, equals, by ("RELATIVE", "MAP", "STATE"), routine
+--     (as create_cast's, with kind)?, specific? }, { kind = "drop_ordering", type, tytok,
+--     cascade } (ordering.lua)
 --   { kind = "create_collation", schema?, name, if_not_exists?, charset?, source ("c",
 --     "db.c"), pad? (PAD SPACE: true, NO PAD: false) }
 --   { kind = "drop_collation", if_exists, names ({ schema?, name }), cascade }
@@ -4846,6 +4849,8 @@ function M.parse(sql, file, dynamic)
           qualified = qualified,
           type_name = type_name,
           default_value = default_value,
+          drop_behavior = drop_behavior,
+          method_at = M.method_at,
           nonstd = nonstd,
           expr_list = expr_list,
           parse_expr = parse_expr,
@@ -6084,6 +6089,7 @@ function M.parse(sql, file, dynamic)
 
         built.routine = { create = create, drop = drop, signature = signature }
         built.routine.create_cast, built.routine.drop_cast = create_cast, drop_cast
+        built.routine.signature = signature
         built.routine.parameters, built.routine.result_type = parameters, result_type
         built.routine.characteristics = characteristics
       end
@@ -7362,6 +7368,7 @@ function M.parse(sql, file, dynamic)
             and ek ~= "create_type"
             and ek ~= "create_collation"
             and ek ~= "create_cast"
+            and ek ~= "create_ordering"
           then
             fail_at(
               u,
@@ -7390,6 +7397,8 @@ function M.parse(sql, file, dynamic)
         return later_parsers("routine").create(t)
       elseif kw == "CREATE" and is_kw("CAST", 1) then
         return later_parsers("routine").create_cast()
+      elseif is_word("ORDERING", 1) and (kw == "CREATE" or kw == "DROP") then
+        return later_parsers("type").ordering(kw:lower())
       elseif kw == "CREATE" then
         return parse_create()
       elseif kw == "DROP" and is_word("SCHEMA", 1) then
@@ -8473,6 +8482,21 @@ MED_DUMP.create_cast = function(s)
     f.of and " for " .. f.of.type or "",
     s.assignment and " assignment" or ""
   )
+end
+MED_DUMP.create_ordering = function(s)
+  local f = s.routine or {}
+  return ("(create-ordering %s %s %s%s%s%s%s"):format(
+    s.type,
+    s.equals and "equals" or "full",
+    s.by:lower(),
+    s.specific and " specific=" .. q(s.specific_schema, s.specific) or "",
+    f.name and (" with%s %s"):format(f.specific and " specific" or "", q(f.schema, f.name)) or "",
+    f.types and " (" .. table.concat(f.types, ", ") .. ")" or "",
+    f.of and " for " .. f.of.type or ""
+  )
+end
+MED_DUMP.drop_ordering = function(s)
+  return "(drop-ordering " .. s.type .. (s.cascade and " cascade" or "")
 end
 MED_DUMP.drop_cast = function(s)
   return med_head("drop-cast", s, "if_exists")
