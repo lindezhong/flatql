@@ -6,6 +6,8 @@
 -- NULL fields are types.NULL; hole says there is one (or in a field that is a row or an array):
 -- such a row equals nothing for certain. A value is never changed: an operation makes another. Its
 -- field s, made when asked for, is its text, a JSON object ({"x":1,"y":"a"}), as in the files.
+-- One with raw is a part of a JSON value just read (array.lua from_node), its fields not yet made
+-- values of their types.
 -- types.lua calls this module for the values it finds to be rows.
 local M = {}
 
@@ -268,7 +270,7 @@ end
 ---@return table
 function M.cast(v, name, assign)
   local ty = T.row_type(name) ---@type any
-  if type(v) == "table" and v.ty == ty then
+  if type(v) == "table" and v.ty == ty and not v.raw then
     return v
   end
   local from = fields(v, ty)

@@ -200,7 +200,9 @@ function M.from_node(x, of, file)
     local rows = require("flatql.rowvalue")
     local items = rows.members(x, ty, file)
     if items then
-      return rows.new(items, ty)
+      local row = rows.new(items, ty)
+      row.raw = true
+      return row
     end
   elseif aff == "JSON" then
     return T.json(jsonvalue.encode(x, true), x)

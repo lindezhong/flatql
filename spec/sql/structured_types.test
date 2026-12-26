@@ -571,3 +571,32 @@ select user_defined_type_name, user_defined_type_category, is_instantiable, is_f
 'addr','STRUCTURED','YES','NO','NONE'
 'e','STRUCTURED','YES','NO','NONE'
 'usd','DISTINCT','YES','YES','FULL'
+
+# The attributes of a value in another are cast too
+reset
+
+onlyif flatql
+statement ok
+create type inner_t as (x integer) final
+
+onlyif flatql
+statement ok
+create type outer_t as (i inner_t, l inner_t array) final
+
+onlyif flatql
+query
+select cast('{"i":{"x":"5"},"l":[{"x":"6"}]}' as outer_t), cast('{"i":{"x":"5"}}' as outer_t).i.x() + 1
+----
+{"i":{"x":5},"l":[{"x":6}]},6
+
+onlyif flatql
+statement error
+select cast('{"i":{"x":"abc"}}' as outer_t)
+----
+invalid input syntax for type integer: "abc"
+
+onlyif flatql
+statement error
+select cast('{"l":[{"x":"abc"}]}' as outer_t)
+----
+invalid input syntax for type integer: "abc"

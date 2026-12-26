@@ -244,3 +244,74 @@ query
 select nullif((1, null), (1, null)), nullif((1, 2), (1, 3))
 ----
 {"f1":1,"f2":null},{"f1":1,"f2":2}
+
+# The fields of a row in a row, or in an array, are cast too (9075-2 6.13 GR)
+reset
+
+onlyif flatql
+statement error
+select cast('{"r":{"x":"abc"}}' as row(r row(x integer)))
+----
+invalid input syntax for type integer: "abc"
+
+onlyif flatql
+statement error
+select cast('[{"x":"abc"}]' as row(x integer) array)
+----
+invalid input syntax for type integer: "abc"
+
+onlyif flatql
+query
+select cast('{"r":{"x":"5"}}' as row(r row(x integer))), typeof(cast('{"r":{"x":"5"}}' as row(r row(x integer))).r.x)
+----
+{"r":{"x":5}},'integer'
+
+onlyif flatql
+query
+select cast('[{"x":"5"},{"x":1.7},null]' as row(x integer) array), cast('{"r":{"x":1.7}}' as row(r row(x integer)))
+----
+[{"x":5},{"x":1},null],{"r":{"x":1}}
+
+onlyif flatql
+query
+select cast('[{"x":"5"},{"x":"5"}]' as row(x integer) multiset) = multiset[row(5), row(5)]
+----
+1
+
+onlyif flatql
+query
+select cast('{"a":[{"r":{"d":"2024-01-31","s":12}}]}' as row(a row(r row(d date, s varchar(5))) array))
+----
+{"a":[{"r":{"d":"2024-01-31","s":"12"}}]}
+
+onlyif flatql
+query
+select cast('{"r":{"s":"abcdef"}}' as row(r row(s varchar(3)))), cast('{"s":"abcdef"}' as row(s varchar(3)))
+----
+{"r":{"s":"abc"}},{"s":"abc"}
+
+onlyif flatql
+statement error
+select cast(cast('{"r":{"x":"abc"}}' as json) as row(r row(x integer)))
+----
+invalid input syntax for type integer: "abc"
+
+onlyif flatql
+statement ok
+create table w (a row(r row(x integer)), l row(x integer) array)
+
+onlyif flatql
+statement ok
+insert into w values ('{"r":{"x":"5"}}', '[{"x":"6"}]')
+
+onlyif flatql
+statement error
+insert into w (a) values ('{"r":{"x":"abc"}}')
+----
+cannot store TEXT value in ROW(r ROW(x integer)) column w.a
+
+onlyif flatql
+query
+select a, l, typeof(w.a.r.x), typeof(l[1].x) from w
+----
+{"r":{"x":5}},[{"x":6}],'integer','integer'
