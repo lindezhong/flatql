@@ -237,6 +237,31 @@ describe("structured types", function()
     end)
   end
 
+  it("have typed tables whose CREATE TABLE says the same again", function()
+    local create_sql = require("flatql.catalog").create_sql
+    local db = assert(flatql.open(":memory:"))
+    assert(db:exec("CREATE TYPE a AS (s varchar(9) COLLATE nocase, z integer DEFAULT 4, n text)"))
+    for made, sql in pairs({
+      ["(z DEFAULT 5 NOT NULL UNIQUE, PRIMARY KEY (s), CHECK (z > 0), n COLLATE rtrim)"] = " (s "
+        .. "WITH OPTIONS PRIMARY KEY, z WITH OPTIONS NOT NULL UNIQUE DEFAULT 5, "
+        .. "n WITH OPTIONS COLLATE rtrim, CHECK (z > 0))",
+      ["(n CHECK (n <> ''), UNIQUE (z, n))"] = " (n WITH OPTIONS CHECK (n <> ''), UNIQUE (z, n))",
+      [""] = "",
+    }) do
+      assert(db:exec("CREATE TABLE t OF main.a " .. made))
+      local _, def = db.dbs:find(nil, "t")
+      assert.are.equal("CREATE TABLE t OF main.a" .. sql, create_sql(def))
+      assert(db:exec("DROP TABLE t; " .. create_sql(def)))
+      _, def = db.dbs:find(nil, "t")
+      assert.are.equal("CREATE TABLE t OF main.a" .. sql, create_sql(def))
+      assert(db:exec("DROP TABLE t"))
+    end
+    assert(db:exec("CREATE TABLE t OF a; ALTER TABLE t ALTER z DROP DEFAULT"))
+    local _, def = db.dbs:find(nil, "t")
+    assert.are.equal("CREATE TABLE t OF a (z WITH OPTIONS DEFAULT NULL)", create_sql(def))
+    db:close()
+  end)
+
   it("keep the layout of a file that a new name does not change", function()
     local dir = helpers.tmpdir()
     local db = assert(flatql.open(dir))

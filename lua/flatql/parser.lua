@@ -2081,6 +2081,7 @@ function M.parse(sql, file, dynamic)
       local schema, tname, sub, ntok, stok, inner, args, ordinality
       local json_table -- the standard's: what parsejson.lua reads
       local arg_names -- a table function's (routine.lua)
+      local only -- (S111)
       local delta -- FINAL | NEW | OLD TABLE (a change): delta.lua
       -- LATERAL (subquery) and LATERAL f(args) (PostgreSQL gram.y table_ref; SQL:1999):
       -- a word, so that a table named lateral stays one.
@@ -2144,8 +2145,12 @@ function M.parse(sql, file, dynamic)
         i = i + 2
         args, json_table = later_parsers("json").json_table()
       else
-        schema, tname, ntok, stok = qualified()
-        if accept_op("(") then
+        if is_word("ONLY") then
+          schema, tname, ntok, stok, only = later_parsers("type").only()
+        else
+          schema, tname, ntok, stok = qualified()
+        end
+        if not only and accept_op("(") then
           -- A table-valued function (parse.y seltablist's nm dbnm LP exprlist RP).
           args, arg_names = arguments()
           expect_op(")")
@@ -2202,7 +2207,7 @@ function M.parse(sql, file, dynamic)
       alias_columns()
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
-      item.system_time = system_time
+      item.system_time, item.one_table = system_time, only
       if sample_next() then
         -- TABLESAMPLE method (percent) [REPEATABLE (seed)] (the standard's T613,
         -- PostgreSQL's gram.y tablesample_clause): of a table (planner from_scope).
@@ -3235,11 +3240,15 @@ function M.parse(sql, file, dynamic)
   local function parse_update()
     expect_kw("UPDATE")
     local alg = accept_kw("OR") and conflict_algorithm() or nil
-    local schema, tname, ttok, stok
+    local schema, tname, ttok, stok, only
     if not (dynamic and is_kw("SET")) then -- (its cursor's table: dynamic.lua)
-      schema, tname, ttok, stok = qualified()
+      if is_word("ONLY") then
+        schema, tname, ttok, stok, only = later_parsers("type").only()
+      else
+        schema, tname, ttok, stok = qualified()
+      end
     end
-    local s = { kind = "update", schema = schema, table = tname, alg = alg }
+    local s = { kind = "update", one_table = only, schema = schema, table = tname, alg = alg }
     s.ttok, s.stok = ttok, stok
     portion(s)
     trigger_indexed(s)
@@ -3261,12 +3270,16 @@ function M.parse(sql, file, dynamic)
 
   local function parse_delete()
     expect_kw("DELETE")
-    local schema, tname, ttok, stok
+    local schema, tname, ttok, stok, only
     if not (dynamic and is_kw("WHERE")) then
       expect_kw("FROM")
-      schema, tname, ttok, stok = qualified()
+      if is_word("ONLY") then
+        schema, tname, ttok, stok, only = later_parsers("type").only()
+      else
+        schema, tname, ttok, stok = qualified()
+      end
     end
-    local s = { kind = "delete", schema = schema, table = tname }
+    local s = { kind = "delete", one_table = only, schema = schema, table = tname }
     s.ttok, s.stok = ttok, stok
     portion(s)
     trigger_indexed(s)
@@ -3778,7 +3791,13 @@ function M.parse(sql, file, dynamic)
     c.name, c.quoted, nt = name(true)
     c.line, c.col = nt.line, nt.col
     local t0 = peek()
-    c.type = type_name(nil, s.foreign)
+    if s.of then -- name [WITH OPTIONS] ... (S051)
+      if accept_kw("WITH") then
+        expect_word("OPTIONS")
+      end
+    else
+      c.type = type_name(nil, s.foreign)
+    end
     c.tytok = c.type and { pos = t0.pos, stop = toks[i - 1].stop, quoted = t0.quoted } or nil
     local ccname -- holds for the column's next constraints too (build.c sqlite3AddColumn)
     local kname -- the CONSTRAINT name right before a PRIMARY KEY or UNIQUE: theirs
@@ -4315,8 +4334,15 @@ function M.parse(sql, file, dynamic)
       s.if_not_exists = true
     end
     s.schema, s.name = qualified()
+    if not foreign and is_word("OF") and is_name(1) then
+      s.of = later_parsers("type").of_type()
+    end
     if foreign and not is_op("(") then
       syntax()
+    elseif s.of and not is_op("(") then
+      table_options(s)
+      s.line, s.col = start.line, start.col
+      return s
     elseif not is_op("(") then
       -- CREATE TABLE t [USING fmt [WITH (...)]] AS SELECT ... (parse.y create_table_args;
       -- USING and WITH are flatql's, as after a column list)
@@ -4354,12 +4380,12 @@ function M.parse(sql, file, dynamic)
         else
           table_foreign_key(s, cname, s.likes ~= nil) -- a LIKE's are known when it is run
         end
-      elseif is_period() then
+      elseif not s.of and is_period() then
         s.periods = s.periods or {}
         s.periods[#s.periods + 1] = period_def()
-      elseif in_tcons then
+      elseif in_tcons and not s.of then
         syntax()
-      elseif is_kw("LIKE") then
+      elseif is_kw("LIKE") and not s.of then
         -- LIKE t [INCLUDING | EXCLUDING DEFAULTS | IDENTITY | GENERATED]... (the standard's
         -- <like clause>, T171 and T173; gram.y TableLikeClause): t's columns, put here by
         -- the executor (a column named like is written "like").
@@ -4387,6 +4413,9 @@ function M.parse(sql, file, dynamic)
         s.likes = s.likes or {}
         s.likes[#s.likes + 1] = like
       else
+        if s.of then
+          later_parsers("type").ref_is()
+        end
         column_def(s)
       end
       -- table constraints need no comma between them (parse.y tconscomma)
@@ -4856,6 +4885,9 @@ function M.parse(sql, file, dynamic)
           nonstd = nonstd,
           expr_list = expr_list,
           parse_expr = parse_expr,
+          join_word = function(k)
+            return JOIN_KW[peek(k).value] ~= nil
+          end,
           collation_name = function()
             return (qualified(true))
           end,
@@ -5273,7 +5305,11 @@ function M.parse(sql, file, dynamic)
           end
           i = i + 1 -- MERGE
           expect_kw("INTO")
-          s.schema, s.table, s.ttok, s.stok = qualified()
+          if is_word("ONLY") then
+            s.schema, s.table, s.ttok, s.stok, s.one_table = later_parsers("type").only()
+          else
+            s.schema, s.table, s.ttok, s.stok = qualified()
+          end
           if accept_kw("AS") or (is_name(0, true) and not is_kw("USING")) then
             s.alias = name(true)
           end
@@ -5283,8 +5319,12 @@ function M.parse(sql, file, dynamic)
             src.select = parse_select()
             expect_op(")")
           else
-            src.schema, src.name, src.ntok, src.stok = qualified()
-            if accept_op("(") then
+            if is_word("ONLY") then
+              src.schema, src.name, src.ntok, src.stok, src.one_table = later_parsers("type").only()
+            else
+              src.schema, src.name, src.ntok, src.stok = qualified()
+            end
+            if not src.one_table and accept_op("(") then
               src.args = is_op(")") and {} or expr_list(")")
               expect_op(")")
             elseif is_kw("FOR") and is_word("SYSTEM_TIME", 1) then
@@ -7628,10 +7668,14 @@ function M.parse(sql, file, dynamic)
       accept_kw("TABLE")
       local s = { kind = "truncate", tables = {} }
       repeat
-        accept_word("ONLY")
-        local schema, tname = qualified()
+        local schema, tname, only, _
+        if is_word("ONLY") then
+          schema, tname, _, _, only = later_parsers("type").only()
+        else
+          schema, tname = qualified()
+        end
         accept_op("*")
-        s.tables[#s.tables + 1] = { schema = schema, name = tname }
+        s.tables[#s.tables + 1] = { schema = schema, name = tname, one_table = only }
       until not accept_op(",")
       if accept_word("RESTART") then
         s.restart = true
@@ -8119,6 +8163,9 @@ local function dump_from(s, add)
     end
     if f.lateral then
       parts[#parts + 1] = "lateral"
+    end
+    if f.one_table then
+      parts[#parts + 1] = "only"
     end
     if f.delta then
       parts[#parts + 1] = ("(%s-table %s)"):format(f.delta.delta, M.dump_inline(f.delta))
@@ -8657,6 +8704,7 @@ function M.dump(s)
   elseif k == "update" then
     lines[1] = "(update "
       .. (s.alg and ("or-" .. s.alg .. " ") or "")
+      .. (s.one_table and "only " or "")
       .. q(s.schema, s.table)
       .. (s.alias and (" as " .. s.alias) or "")
     for _, a in ipairs(s.set) do
@@ -8723,7 +8771,10 @@ function M.dump(s)
     end
     dump_returning(s, add)
   elseif k == "delete" then
-    lines[1] = "(delete " .. q(s.schema, s.table) .. (s.alias and (" as " .. s.alias) or "")
+    lines[1] = "(delete "
+      .. (s.one_table and "only " or "")
+      .. q(s.schema, s.table)
+      .. (s.alias and (" as " .. s.alias) or "")
     if s.where then
       add("(where %s)", dump_expr(s.where))
     end
@@ -8738,6 +8789,9 @@ function M.dump(s)
       s.without_rowid and " without-rowid" or "",
       s.no_data and " no-data" or ""
     )
+    if s.of then
+      add("(of %s)", s.of.type)
+    end
     for _, c in ipairs(s.columns) do
       local f = { c.name }
       if c.type then

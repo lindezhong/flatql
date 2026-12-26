@@ -232,6 +232,31 @@
   (column (col static))
   (column (col constructor))
   (from t))
+-- CREATE TABLE t OF db.a; CREATE TEMP TABLE IF NOT EXISTS t OF a (b WITH OPTIONS DEFAULT 1 NOT NULL, UNIQUE (b), c CHECK (c > 0)) USING csv; SELECT a FROM ONLY (db.t) AS x, only, ONLY u JOIN only ON 1; UPDATE ONLY (t) SET a = 1; DELETE FROM ONLY (t) WHERE a = 1; MERGE INTO ONLY (t) USING ONLY (u) ON 1 WHEN MATCHED THEN DELETE; TRUNCATE ONLY (t), u *
+(create-table t
+  (of db.a))
+(create-table temp if-not-exists t
+  (of a)
+  (column b not-null default=1 [1])
+  (column c)
+  (unique b)
+  (check (> (col c) 0) [c > 0])
+  (using csv))
+(select
+  (column (col a))
+  (from only db.t as x)
+  (join comma only)
+  (join comma only u)
+  (join inner only (on 1)))
+(update only t
+  (set a 1))
+(delete only t
+  (where (= (col a) 1)))
+(merge t
+  (using u)
+  (on 1)
+  (when matched (delete)))
+(truncate t u)
 -- ALTER TYPE db.a ADD ATTRIBUTE b varchar(5) DEFAULT 'x' COLLATE nocase CASCADE; ALTER TYPE a DROP ATTRIBUTE IF EXISTS b RESTRICT, ALTER ATTRIBUTE c SET DATA TYPE integer; ALTER TYPE a RENAME ATTRIBUTE b TO c; ALTER TYPE a RENAME TO b; ALTER TYPE a ADD OVERRIDING METHOD m (x integer) RETURNS integer; ALTER TYPE a DROP STATIC METHOD m (integer) RESTRICT; ALTER TYPE a DROP SPECIFIC METHOD m
 (alter-type db.a (add-attribute (attribute b varchar(5) (default 'x') (collate nocase)) cascade))
 (alter-type a (drop-attribute if-exists b) (alter-attribute (attribute c integer)))

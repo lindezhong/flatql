@@ -21,6 +21,8 @@ CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name (
   [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]
 CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name [USING format] [WITH (...)] AS SELECT ...
   [WITH [NO] DATA]
+CREATE [TEMP] TABLE [IF NOT EXISTS] [db.]name OF type
+  [(column [WITH OPTIONS] constraints... | table constraint, ...)] [options as above]
 
 DROP TABLE [IF EXISTS] [db.]name [RESTRICT | CASCADE]
 
@@ -93,16 +95,16 @@ TABLE [db.]name                   -- SELECT * FROM name: a query, a compound's o
 (query) [UNION ...] [ORDER BY ...]  -- a query in parentheses: an operand, with its own
                                    -- WITH, ORDER BY, LIMIT, OFFSET, FETCH
 
-[WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table [AS alias]
+[WITH ...] UPDATE [OR ROLLBACK|ABORT|FAIL|IGNORE|REPLACE] [db.]table | ONLY ([db.]table) [AS alias]
   SET column = expr | (columns) = (exprs) | (columns) = (SELECT ...), ...   -- (a) = 5 too
   [FROM tables] [WHERE ...] [RETURNING columns]
   [ORDER BY ...] [LIMIT n [OFFSET m]]
 
-[WITH ...] DELETE FROM [db.]table [AS alias] [WHERE ...] [RETURNING columns]
+[WITH ...] DELETE FROM [db.]table | ONLY ([db.]table) [AS alias] [WHERE ...] [RETURNING columns]
   [ORDER BY ...] [LIMIT n [OFFSET m]]
 
-[WITH ...] MERGE INTO [db.]table [[AS] alias] USING table | f(args) | (SELECT ...)
-  [[AS] alias [(columns)]] ON expr
+[WITH ...] MERGE INTO [db.]table | ONLY ([db.]table) [[AS] alias]
+  USING table | ONLY (table) | f(args) | (SELECT ...) [[AS] alias [(columns)]] ON expr
   WHEN MATCHED [AND expr] THEN UPDATE SET ... | DELETE | DO NOTHING
   WHEN NOT MATCHED BY SOURCE [AND expr] THEN UPDATE SET ... | DELETE | DO NOTHING
   WHEN NOT MATCHED [BY TARGET] [AND expr] THEN
@@ -2747,7 +2749,7 @@ PostgreSQL's (20devel's `NOT MATCHED BY SOURCE` and `RETURNING` included):
   (`unreachable WHEN clause specified after unconditional WHEN clause`), both tables of
   one name (`name "t" specified more than once`), `WITH RECURSIVE`, a view, a foreign or
   a system table as the target (`cannot execute MERGE on relation "v"`).
-- Not taken: `OVERRIDING`, `ONLY`, `RETURNING old.*` / `new.*`
+- Not taken: `OVERRIDING`, `RETURNING old.*` / `new.*`
   (PostgreSQL 18), an updatable view as the target.
 
 ### TRUNCATE
@@ -2770,7 +2772,7 @@ PostgreSQL's (`ExecuteTruncate`):
   (`CONTINUE IDENTITY`, the default); `RESTART IDENTITY` starts it again at 1, and
   restarts the [sequences](#sequences) its columns own (identity and `SERIAL` ones) at
   their `START`, in the transaction: a `ROLLBACK` takes that back too.
-- `ONLY` and `*` are taken and change nothing (flatql has no inheritance).
+- `ONLY` and `*` are taken and change nothing: no table has [subtables](#typed-tables).
 - Refused: a view (`"v" is not a table`), a foreign table (`cannot truncate foreign table
   "t"`: no wrapper truncates), a system table (`permission denied: "tables" is a system
   catalog`).
@@ -3289,8 +3291,40 @@ ALTER TYPE site DROP ATTRIBUTE zip;
 - **`ADD METHOD`**, with `STATIC`, `CONSTRUCTOR` or `OVERRIDING` as in `CREATE TYPE`, is followed by
   `CREATE METHOD`. **`DROP METHOD`** is refused while there is a method made of it, or one that
   overrides it (`2BP01`): `DROP METHOD m FOR t` comes first.
-- Several changes but `RENAME` may be in one statement, with commas. `CASCADE` after a change of an
-  attribute, PostgreSQL's for typed tables, is read; it drops nothing.
+- Several changes but `RENAME` may be in one statement, with commas.
+- A type with a [typed table](#typed-tables) keeps its attributes (`2BP01`): `CASCADE` after the
+  change, PostgreSQL's, changes the columns of these tables too, also of those of the subtypes. It
+  drops nothing: a view that uses the column refuses it.
+
+#### Typed tables
+
+```sql
+CREATE TYPE book AS (title varchar(40), pages integer DEFAULT 100) NOT FINAL;
+CREATE TABLE books OF book (title WITH OPTIONS PRIMARY KEY, CHECK (pages > 0));
+INSERT INTO books (title) VALUES ('Faust');
+SELECT * FROM books;                                  -- Faust | 100
+ALTER TABLE books ADD COLUMN isbn text;               -- error: cannot add column to typed table
+ALTER TYPE book ADD ATTRIBUTE isbn text CASCADE;
+SELECT title, isbn FROM ONLY (books);                 -- Faust | NULL
+```
+
+`CREATE TABLE t OF type` (the standard's S051) makes a table with a column for each attribute of a
+structured type, inherited ones first: its type, `DEFAULT` and collation.
+
+- After the type come, in parentheses, options of the columns (`zip WITH OPTIONS DEFAULT 5 NOT
+  NULL`; `WITH OPTIONS` may be left out, as in PostgreSQL) and table constraints. A `DEFAULT`
+  replaces the attribute's. No column is generated or an identity (`0A000`).
+- Its rows are those of any table: an `INSERT` has a value for each column, not one of the type.
+- `ALTER TABLE` does not add, drop or rename its columns, nor change their types (`42809`): `ALTER
+  TYPE ... CASCADE` does. Constraints and defaults are the table's own.
+- `DROP TYPE` is refused while the type has a table (`2BP01`); `CASCADE` drops it.
+- `INFORMATION_SCHEMA.TABLES` has `is_typed` and the type's name, `flatql.tables` the `of_type`.
+- Not there: a self-referencing column (`REF IS`), which the standard asks for, and subtables
+  (`UNDER`; `0A000`).
+
+`ONLY (t)` (S111) in `FROM`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` is the table without the
+rows of its subtables: every row as yet. `ONLY t` is PostgreSQL's. A table may still be named
+`only`, but `FROM only x` is the table `x`, not `only` with an alias.
 
 ### Casts of your own
 

@@ -1051,6 +1051,7 @@ local function target(session, s)
     end
     E.raise("ERROR", 'cannot edit constraints of view "%s"', def.name)
   end
+  require("flatql.typedtable").refuse(def, s)
   if def.sysperiod and def.sysperiod.mark and UNVERSIONED[s.action] then
     -- 11.12 SR 2, 11.19 SR 3: the old versions have the columns as they were
     E.raise("ERROR", "cannot alter a column of system-versioned table %s", def.name)

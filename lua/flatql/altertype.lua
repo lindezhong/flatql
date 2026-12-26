@@ -111,6 +111,22 @@ local function unused(session, x)
   end
 end
 
+-- The tables of the type and of its subtypes, which only CASCADE changes with it: follow(change),
+-- an ALTER TABLE of each.
+local function typed_tables(session, x, s)
+  local set = {}
+  for _, r in ipairs(x.family) do
+    set[r] = structured.under(x.d.catalog:domain(r[1], r[2]).ty, x.dom.key) or nil
+  end
+  local list = require("flatql.typedtable").of(x.d.catalog, set)
+  if list[1] and not s.cascade then
+    E.raise("ERROR", 'cannot alter type "%s" because it is the type of a typed table', x.dom.name)
+  end
+  return function(change)
+    require("flatql.typedtable").follow(session, x, list, change)
+  end
+end
+
 -- change(), after which every object plans that did before.
 local function guarded(session, x, change, dropped)
   local callers, before = require("flatql.callers"), {}
@@ -217,10 +233,15 @@ function ACTIONS.add_attribute(session, x, s)
     E.raise("ERROR", "type %s cannot be made an attribute of itself", x.dom.name)
   end
   unused(session, x)
+  local follow = typed_tables(session, x, s)
   guarded(session, x, function()
     local _, list = attribute(x, a.name, "add")
     list[#list + 1] = a
     put_attributes(session, x, list)
+    local def = { notnull = false, unique = false, autoincrement = false }
+    def.name, def.type, def.collate = a.name, a.type, a.collate
+    def.default, def.default_sql = a.default, a.default_sql
+    follow({ action = "add_column", def = def, unique = {}, checks = {} })
   end)
 end
 
@@ -237,9 +258,11 @@ function ACTIONS.drop_attribute(session, x, s)
     E.raise("ERROR", "cannot drop attribute %s, the only one of type %s", s.name, x.dom.name)
   end
   unused(session, x)
+  local follow = typed_tables(session, x, s)
   guarded(session, x, function()
     table.remove(list, i)
     put_attributes(session, x, list, true)
+    follow({ action = "drop_column", column = s.name })
   end, s.name)
 end
 
@@ -254,9 +277,11 @@ function ACTIONS.alter_attribute(session, x, s)
   end
   method.refuse_attribute(session, x.dom, a)
   unused(session, x)
+  local follow = typed_tables(session, x, s)
   guarded(session, x, function()
     list[i] = a
     put_attributes(session, x, list)
+    follow({ action = "set_type", column = a.name, type = a.type, collate = a.collate })
   end)
 end
 
@@ -359,9 +384,11 @@ function ACTIONS.rename_attribute(session, x, s)
   local put_stores = stores(session, x, function(ty)
     return rows.place(ty, s.new) ~= nil and structured.under(ty, x.dom.key)
   end)
+  local follow = typed_tables(session, x, s)
   guarded(session, x, function()
     list[i].name = s.new
     put_stores(put_attributes(session, x, list))
+    follow({ action = "rename_column", column = s.name, new = s.new })
   end)
 end
 

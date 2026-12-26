@@ -177,6 +177,16 @@ local function column_users(d, row, deep)
   return out
 end
 
+-- Those of column_users but a typed table's columns, which go with their type's attribute.
+local function own_columns(d, row)
+  local out = {}
+  for _, c in ipairs(column_users(d, row)) do
+    local def = d.catalog:def(c[1], c[2])
+    out[#out + 1] = not (def and def.of_type) and c or nil
+  end
+  return out
+end
+
 -- The domains over the domain's row.
 local function domain_users(d, row)
   local cat, out = d.catalog, {}
@@ -552,7 +562,11 @@ function M.uses(session, x, calls, word)
     local schema = dbs:name_of(d, row[1])
     out[#out + 1] = { unit = d, row = row, schema = schema, label = label, drop = drop }
   end
-  for _, c in ipairs(column_users(d, x.row)) do
+  for _, r in ipairs(require("flatql.typedtable").of(d.catalog, { [x.row] = true })) do
+    local names = { { name = r[2] } }
+    add(r, "table " .. r[2], { kind = "drop_table", name = r[2], names = names, tables = names })
+  end
+  for _, c in ipairs(own_columns(d, x.row)) do
     local drop = { kind = "alter_table", action = "drop_column", table = c[2], column = c[4] }
     add(c, "column " .. c[4] .. " of table " .. c[2], drop)
   end
@@ -1184,6 +1198,11 @@ local function rename(session, x, new, calls)
     for col, text in pairs(edits[r] or {}) do
       copy()[col] = text
     end
+    if t == "tables" and calls and type(r[12]) == "string" then
+      copy()[12] = require("flatql.typedtable").retyped(r, function(typename)
+        return renamed(r[1], typename)
+      end)
+    end
     if t == "columns" and columns[r] then
       copy()[5] = renamed(r[1], r[5])
     elseif t == "domains" and r == row then
@@ -1336,7 +1355,7 @@ local function drop_one(session, x, cascade, run)
     if row ~= x.row then
       deps[#deps + 1] = { label = "type " .. tostring(row[D.name]) }
     end
-    for _, c in ipairs(column_users(d, row)) do
+    for _, c in ipairs(own_columns(d, row)) do
       deps[#deps + 1] = { label = "column " .. c[4] .. " of table " .. c[2], column = c }
     end
     for _, r in ipairs(attribute_users(d, row)) do

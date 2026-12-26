@@ -645,22 +645,85 @@ feature S051
 statement ok
 create type addr as (street varchar(20), zip integer)
 
-# no typed tables
-xfail flatql
 statement ok
 create table t of addr
 
-# no typed tables
-xfail flatql
 statement ok
 insert into t values ('Main', 5)
 
-# no typed tables
-xfail flatql
 query
 select zip from t
 ----
 5
+
+# column options (11.3 SR 11 g)
+statement ok
+create table t1 of addr (zip with options default 7 not null, primary key (street), check (zip > 0))
+
+statement ok
+insert into t1 (street) values ('a')
+
+query
+select street, zip from t1
+----
+'a',7
+
+statement error
+insert into t1 values ('b', 0)
+----
+23514
+
+statement error
+insert into t1 values ('a', 1)
+----
+23505
+
+statement error
+create table t2 of addr (nope with options default 5)
+----
+42703
+
+statement error
+create table t2 of addr (zip with options default 5, zip with options not null)
+----
+42701
+
+statement error
+create table t2 of nope
+----
+42704
+
+# its columns are its type's (11.11 SR 3, 11.18 SR 2)
+statement error
+alter table t add column x integer
+----
+42809
+
+statement error
+alter table t drop column zip restrict
+----
+42809
+
+statement error
+drop type addr restrict
+----
+2BP01
+
+query rowsort
+select table_name, is_typed, user_defined_type_name from information_schema.tables where table_name in ('t', 't1')
+----
+'t','YES','addr'
+'t1','YES','addr'
+
+skipif postgresql
+statement ok
+create type node as (n integer) not final
+
+# by hand: a self-referencing column (11.3 SR 11 b); flatql: no references
+skipif postgresql
+xfail flatql
+statement ok
+create table nodes of node (ref is oid system generated)
 
 feature S071
 # PostgreSQL has search_path, not SET PATH or CURRENT_PATH: by hand
@@ -1005,12 +1068,34 @@ create table t (a integer)
 statement ok
 insert into t values (1)
 
-# no ONLY
-xfail flatql
 query
 select a from only (t)
 ----
 1
+
+query
+select x.a from only (t) as x where x.a = 1
+----
+1
+
+statement ok
+update only (t) set a = 2 where a = 1
+
+statement ok
+merge into only (t) as x using (values (2)) as y (b) on x.a = y.b when matched then update set a = 3
+
+query
+select a from t
+----
+3
+
+statement ok
+delete from only (t) where a = 3
+
+query
+select count(*) from t
+----
+0
 
 feature S151
 # PostgreSQL's composite types lack finality, methods, subtypes and references: by hand

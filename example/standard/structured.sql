@@ -149,3 +149,17 @@ ALTER TYPE site DROP ATTRIBUTE zip;
 -- error: cannot drop attribute zip of type site because method label() depends on it
 DROP METHOD label () FOR site;
 ALTER TYPE site DROP ATTRIBUTE zip;
+
+-- A typed table: a column for each attribute.
+CREATE TYPE book AS (title varchar(40), pages integer DEFAULT 100) NOT FINAL;
+CREATE TABLE books OF book (title WITH OPTIONS PRIMARY KEY, CHECK (pages > 0));
+INSERT INTO books (title) VALUES ('Faust');
+SELECT * FROM books;
+-- title | pages
+-- Faust | 100
+ALTER TABLE books ADD COLUMN isbn text;
+-- error: cannot add column to typed table
+ALTER TYPE book ADD ATTRIBUTE isbn text CASCADE;
+SELECT title, isbn FROM ONLY (books);
+-- title | isbn
+-- Faust | NULL

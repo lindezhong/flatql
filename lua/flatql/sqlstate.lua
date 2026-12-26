@@ -295,6 +295,8 @@ local RULES = {
     { "^field .- specified more than once$", "42701" },
     { "^attribute .- specified more than once$", "42701" },
     { "^attribute .- already exists$", "42701" },
+    { "^cannot %a+ column .- typed table$", "42809" },
+    { "^cannot alter type .- because it is the type of a typed table$", "2BP01" },
     { "^attribute .- does not exist$", "42703" },
     { "^cannot %a+ inherited attribute ", "42P16" },
     { "^cannot drop attribute .- the only one of type ", "42P16" },

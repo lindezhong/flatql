@@ -31,6 +31,7 @@ M.SYSTEM = {
     { "populated", "BOOLEAN", omit = true },
     -- When a trigger was made (UTC; NULL: before 0.13.0, and for all else)
     { "created", "TEXT", omit = true },
+    { "of_type", "TEXT", omit = true }, -- a typed table's type (typedtable.lua)
   },
   columns = {
     { "schema", "TEXT" },
@@ -982,6 +983,7 @@ function Catalog:add_table(schema, s, format)
       med.encode(med.apply({}, s.options)),
       NULL,
       NULL,
+      NULL,
     }
   else
     local mv = s.matview
@@ -1001,6 +1003,7 @@ function Catalog:add_table(schema, s, format)
       NULL,
       populated,
       NULL,
+      s.of and s.of.type or NULL,
     }
   end
   for i, c in ipairs(s.columns) do
@@ -1342,7 +1345,7 @@ function Catalog:add_view(schema, s)
     s.check_option and (" WITH %s CHECK OPTION"):format(s.check_option:upper()) or ""
   )
   r.tables[#r.tables + 1] =
-    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL }
+    { schema, s.name, "view", NULL, NULL, sql, NULL, NULL, NULL, NULL, NULL, NULL }
   return undo
 end
 
@@ -1356,8 +1359,9 @@ function Catalog:add_trigger(schema, s, created)
   local undo = self:snapshot()
   self:drop_comments(schema, "trigger", lower(s.name))
   local r = self.rows
-  r.tables[#r.tables + 1] =
-    { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL, created }
+  local row = { schema, s.name, "trigger", NULL, NULL, s.trigger_sql, NULL, NULL, NULL, NULL }
+  row[11], row[12] = created, NULL
+  r.tables[#r.tables + 1] = row
   return undo
 end
 
@@ -2109,6 +2113,10 @@ function Catalog:def(schema, name)
     fkeys = fks[1] and fks or nil,
     without_rowid = trow[7] == true or nil,
   }
+  if type(trow[12]) == "string" then -- a typed table (typedtable.lua)
+    local dom = self:domain(schema, trow[12])
+    d.of_type, d.of_attributes = trow[12], dom and dom.attributes or {}
+  end
   if trow[3] == "matview" then
     -- A materialized view (matview.lua): a table its query fills.
     d.matview = { sql = tostring(trow[6]), populated = trow[10] == true }
@@ -2470,6 +2478,12 @@ local function columns_shown(def)
   end
 end
 
+-- A type's name as written, with its database's or not, quoted where it needs to be.
+local function type_sql(typename)
+  local at, name = M.type_parts(typename)
+  return (at and quote_name(at) .. "." or "") .. quote_name(name or typename)
+end
+
 ---The CREATE TABLE statement of a definition (the catalog keeps rows, not the text: it is
 ---made from them, as .schema shows it). Single-column keys are written on their column.
 ---@param def table a definition from Catalog:def
@@ -2549,7 +2563,13 @@ function M.create_sql(def)
   end
   for cid, c in columns_shown(def) do
     local t = { quote_name(c.name) }
-    if c.type then
+    local of = def.of_type and { name = c.name } -- (its type's attribute: only what differs)
+    for _, a in ipairs(of and def.of_attributes or {}) do
+      of = lower(a.name) == lower(c.name) and a or of
+    end
+    if of then
+      t[#t + 1] = "WITH OPTIONS"
+    elseif c.type then
       t[#t + 1] = c.type
     end
     local k = inline[cid]
@@ -2571,10 +2591,16 @@ function M.create_sql(def)
     if k and not k.pk then
       t[#t + 1] = "UNIQUE" .. k.onconf
     end
-    if c.default_sql then
+    if c.default_sql and not (of and of.default == c.default_sql) then
       t[#t + 1] = "DEFAULT " .. c.default_sql
+    elseif of and of.default and not c.default_sql then
+      t[#t + 1] = "DEFAULT NULL"
     end
-    if c.collation and c.collation ~= "type:char" then
+    if
+      c.collation
+      and c.collation ~= "type:char"
+      and not (of and lower(of.collate or "") == lower(c.coll_name or c.collation))
+    then
       t[#t + 1] = "COLLATE " .. quote_collation(c.coll_name or c.collation)
     end
     if c.generated then
@@ -2602,7 +2628,9 @@ function M.create_sql(def)
           .. fkey_sql(fk)
       end
     end
-    parts[#parts + 1] = table.concat(t, " ")
+    if not of or #t > 2 then
+      parts[#parts + 1] = table.concat(t, " ")
+    end
   end
   local periods = { def.sysperiod }
   for _, c in ipairs(def.checks or {}) do
@@ -2641,11 +2669,12 @@ function M.create_sql(def)
     end
   end
   local temp = def.schema == "temp"
-  local sql = ("CREATE %sTABLE %s%s (%s)"):format(
+  local sql = ("CREATE %sTABLE %s%s%s%s"):format(
     def.foreign and "FOREIGN " or temp and "TEMP " or "",
     def.schema and def.schema ~= "main" and not temp and (quote_name(def.schema) .. ".") or "",
     quote_name(def.name),
-    table.concat(parts, ", ")
+    def.of_type and " OF " .. type_sql(def.of_type) or "",
+    parts[1] and " (" .. table.concat(parts, ", ") .. ")" or ""
   )
   if def.without_rowid then
     sql = sql .. " WITHOUT ROWID"

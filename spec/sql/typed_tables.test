@@ -1,0 +1,598 @@
+# Typed tables (S051; 9075-2 11.3), ALTER TYPE ... CASCADE, ONLY (S111).
+
+onlyif flatql
+statement ok
+create type addr as (street varchar(20), zip integer default 7) not final
+
+onlyif flatql
+statement ok
+create table t of addr
+
+onlyif flatql
+statement ok
+create table if not exists t of addr
+
+onlyif flatql
+statement ok
+create table t1 of addr (zip with options default 5 not null, primary key (street), check (zip > 0))
+
+onlyif flatql
+statement ok
+insert into t1 (street) values ('a')
+
+onlyif flatql
+query
+select * from t1
+----
+'a',5
+
+onlyif flatql
+statement error
+insert into t1 values ('b', 0)
+----
+CHECK constraint failed: zip > 0
+
+onlyif flatql
+statement ok
+insert into t default values
+
+onlyif flatql
+query
+select * from t
+----
+NULL,7
+
+onlyif flatql
+statement error
+create table t2 of addr (nope with options default 5)
+----
+column "nope" does not exist
+
+onlyif flatql
+statement error
+create table t2 of addr (zip default 5, zip with options not null)
+----
+column "zip" specified more than once
+
+onlyif flatql
+statement error
+create table t2 of addr (zip integer)
+----
+near "integer": syntax error
+
+onlyif flatql
+statement error
+create table t2 of addr (zip generated always as (5) stored)
+----
+generated columns are not supported on typed tables
+
+onlyif flatql
+statement error
+create table t2 of addr (zip generated always as identity)
+----
+identity columns are not supported on typed tables
+
+onlyif flatql
+statement error
+create table t2 of integer
+----
+type "integer" does not exist
+
+onlyif flatql
+statement error
+create table t2 of nope
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create table t2 of addr (like t)
+----
+near "t": syntax error
+
+onlyif flatql
+statement error
+create table t2 of addr under t
+----
+a subtable is not supported
+
+onlyif flatql
+statement error
+create table t2 of addr (ref is oid system generated)
+----
+a self-referencing column is not supported
+
+onlyif flatql
+statement error
+alter table t add column x integer
+----
+cannot add column to typed table
+
+onlyif flatql
+statement error
+alter table t drop column zip
+----
+cannot drop column from typed table
+
+onlyif flatql
+statement error
+alter table t rename column zip to z
+----
+cannot rename column of typed table
+
+onlyif flatql
+statement error
+alter table t alter column zip type text
+----
+cannot alter column type of typed table
+
+onlyif flatql
+statement ok
+alter table t alter column zip set default 8
+
+onlyif flatql
+statement ok
+alter table t alter column zip set not null
+
+onlyif flatql
+statement error
+alter table t alter column zip add generated always as identity
+----
+identity columns are not supported on typed tables
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+statement error
+alter type addr add attribute x integer
+----
+cannot alter type "addr" because it is the type of a typed table
+
+onlyif flatql
+statement error
+alter type addr rename attribute zip to z
+----
+cannot alter type "addr" because it is the type of a typed table
+
+onlyif flatql
+statement error
+alter type addr drop attribute zip restrict
+----
+cannot alter type "addr" because it is the type of a typed table
+
+onlyif flatql
+statement ok
+alter type addr add attribute x integer default 3 cascade
+
+onlyif flatql
+statement ok
+alter type addr rename attribute zip to z cascade
+
+onlyif flatql
+query
+select * from t1
+----
+'a',5,3
+
+onlyif flatql
+statement ok
+insert into tt (street) values ('n')
+
+onlyif flatql
+query
+select * from tt
+----
+NULL,7,3
+'n',8,3
+
+onlyif flatql
+statement ok
+create view v as select x from tt
+
+onlyif flatql
+statement error
+alter type addr drop attribute x cascade
+----
+error in view v after drop column: no such column: x
+
+onlyif flatql
+statement ok
+drop view v
+
+onlyif flatql
+statement ok
+alter type addr drop attribute x cascade
+
+onlyif flatql
+statement error
+alter table t1 drop constraint t1_check
+----
+no such constraint: t1_check
+
+onlyif flatql
+statement ok
+alter type addr alter attribute z type varchar(5) cascade
+
+onlyif flatql
+statement ok
+insert into tt values ('b', 'c')
+
+onlyif flatql
+query
+select tt.z from only (tt)
+----
+'7'
+'8'
+'c'
+
+onlyif flatql
+query
+select z from only tt
+----
+'7'
+'8'
+'c'
+
+onlyif flatql
+query
+select z from only (main.tt) as q where q.z = 'c'
+----
+'c'
+
+onlyif flatql
+statement ok
+update only (tt) set z = 'd' where z = 'c'
+
+onlyif flatql
+statement ok
+delete from only tt where z = 'e'
+
+onlyif flatql
+statement ok
+merge into only (tt) as a using only (t1) as b on a.street = b.street when matched then update set z = 'm'
+
+onlyif flatql
+statement ok
+truncate only (t1), only t1
+
+onlyif flatql
+statement ok
+create table only (a integer)
+
+onlyif flatql
+query
+select * from only
+----
+
+onlyif flatql
+query
+select a from only where a = 1
+----
+
+onlyif flatql
+statement ok
+insert into only values (1)
+
+onlyif flatql
+statement ok
+update only set a = 2
+
+onlyif flatql
+statement ok
+delete from only
+
+onlyif flatql
+statement error
+select only from only (tt) as only
+----
+no such column: only
+
+onlyif flatql
+query
+select * from only tt join t1 on true
+----
+
+onlyif flatql
+query
+select table_name, is_typed, user_defined_type_name, user_defined_type_schema from information_schema.tables where table_name in ('tt', 'only') order by 1
+----
+'only','NO',NULL,NULL
+'tt','YES','addr','main'
+
+onlyif flatql
+statement ok
+alter type addr rename to address
+
+onlyif flatql
+query
+select name, of_type from flatql.tables where type = 'table' order by name
+----
+'only',NULL
+'t1','address'
+'tt','address'
+
+onlyif flatql
+statement ok
+create type sub under address as (more text)
+
+onlyif flatql
+statement ok
+create table st of sub
+
+onlyif flatql
+statement ok
+alter type address add attribute y integer cascade
+
+onlyif flatql
+statement ok
+insert into st (street, z, y, more) values ('s', 'z', 1, 'm')
+
+onlyif flatql
+query
+select * from st
+----
+'s','z','m',1
+
+onlyif flatql
+statement error
+drop type sub
+----
+cannot drop type sub because other objects depend on it
+
+onlyif flatql
+statement ok
+drop type sub cascade
+
+onlyif flatql
+statement error
+select * from st
+----
+no such table: st
+
+onlyif flatql
+statement error
+drop type address
+----
+cannot drop type address because other objects depend on it
+
+onlyif flatql
+statement ok
+create table l (like tt)
+
+onlyif flatql
+statement ok
+drop type address cascade
+
+onlyif flatql
+statement error
+select * from tt
+----
+no such table: tt
+
+onlyif flatql
+query
+select * from l
+----
+
+onlyif flatql
+statement error
+create temp table ttemp of nope
+----
+type "nope" does not exist
+
+onlyif flatql
+statement error
+create type a2 as (b integer check (b > 1))
+----
+near "check": syntax error
+
+onlyif flatql
+statement ok
+create type a2 as (b integer)
+
+onlyif flatql
+statement ok
+create temp table ttemp of a2 (unique (b))
+
+onlyif flatql
+statement error
+insert into ttemp values (1), (1)
+----
+UNIQUE constraint failed: ttemp.b
+
+onlyif flatql
+statement ok
+alter type a2 rename to a3
+
+onlyif flatql
+statement ok
+insert into ttemp values (4)
+
+onlyif flatql
+query
+select * from ttemp
+----
+4
+
+reset
+
+# what a type of an attribute, the type and the table keep
+onlyif flatql
+statement ok
+create type addr as (street varchar(20) collate nocase, zip integer)
+
+onlyif flatql
+statement ok
+create table t of addr
+
+onlyif flatql
+statement error
+update flatql.tables set of_type = 'x' where name = 't'
+----
+flatql.tables: the of_type of t cannot be changed
+
+onlyif flatql
+statement error
+update flatql.columns set name = 'z' where tbl_name = 't' and name = 'zip'
+----
+cannot rename column of typed table
+
+onlyif flatql
+statement ok
+insert into t values ('Main', 5)
+
+onlyif flatql
+query
+select street from t where street = 'MAIN'
+----
+'Main'
+
+onlyif flatql
+statement ok
+drop type addr cascade
+
+onlyif flatql
+statement error
+select * from t
+----
+no such table: t
+
+onlyif flatql
+statement ok
+create domain dd as integer check (value > 0)
+
+onlyif flatql
+statement ok
+create type p as (a dd)
+
+onlyif flatql
+statement ok
+create table tp of p
+
+onlyif flatql
+statement error
+insert into tp values (0)
+----
+value for domain dd violates check constraint "dd_check"
+
+onlyif flatql
+statement ok
+alter domain dd rename to de
+
+onlyif flatql
+statement error
+insert into tp values (0)
+----
+value for domain de violates check constraint "dd_check"
+
+onlyif flatql
+statement error
+drop domain de
+----
+cannot drop type de because other objects depend on it
+
+onlyif flatql
+statement ok
+drop domain de cascade
+
+onlyif flatql
+statement error
+select * from tp
+----
+no such table: tp
+
+onlyif flatql
+statement ok
+create type usd as integer
+
+onlyif flatql
+statement ok
+create type q as (m usd)
+
+onlyif flatql
+statement ok
+create table tq of q
+
+onlyif flatql
+statement ok
+insert into tq values (usd(5))
+
+onlyif flatql
+statement error
+drop type usd
+----
+cannot drop type usd because other objects depend on it
+
+onlyif flatql
+statement ok
+alter type usd rename to eur
+
+onlyif flatql
+query
+select tq.m from tq where m = eur(5)
+----
+5
+
+onlyif flatql
+statement ok
+drop type eur cascade
+
+onlyif flatql
+statement error
+select * from tq
+----
+no such table: tq
+
+onlyif flatql
+statement error
+select * from q
+----
+no such table: q
+
+onlyif flatql
+statement ok
+prepare c from 'create table pt of r (b with options default 2, unique (a))'
+
+onlyif flatql
+statement ok
+create type r as (a integer, b integer)
+
+onlyif flatql
+statement ok
+execute c
+
+onlyif flatql
+statement ok
+insert into pt (a) values (1)
+
+onlyif flatql
+query
+select * from pt
+----
+1,2
+
+onlyif flatql
+statement ok
+begin
+
+onlyif flatql
+statement ok
+alter type r add attribute c integer cascade
+
+onlyif flatql
+query
+select * from pt
+----
+1,2,NULL
+
+onlyif flatql
+statement ok
+rollback
+
+onlyif flatql
+query
+select * from pt
+----
+1,2

@@ -675,13 +675,17 @@ function ROWS.tables(cx, emit)
     elseif rel.def.sysperiod and rel.def.sysperiod.mark then
       kind = "SYSTEM VERSIONED"
     end
+    local of = rel.def.of_type and rel.unit.catalog:domain(rel.inner, rel.def.of_type)
     emit({
       table_catalog = OWNER,
       table_schema = rel.schema,
       table_name = rel.def.name,
       table_type = kind,
       is_insertable_into = yes(writes_of(cx, rel).insert),
-      is_typed = "NO",
+      is_typed = yes(of),
+      user_defined_type_catalog = of and OWNER or nil,
+      user_defined_type_schema = of and cx.dbs:name_of(rel.unit, of.schema) or nil,
+      user_defined_type_name = of and of.name or nil,
     })
   end
 end

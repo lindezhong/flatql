@@ -352,6 +352,52 @@ function M.new(p)
     return node
   end
 
+  ---[db.]t or ONLY ([db.]t) (9075-2 7.6, 15.x; S111), PostgreSQL's ONLY t too, at the word ONLY,
+  ---which may be a table's name.
+  ---@return string? schema
+  ---@return string name
+  ---@return table ntok
+  ---@return table? stok
+  ---@return boolean? only
+  function P.only()
+    if peek(1).type == "eof" then
+      return p.qualified()
+    end
+    local named = is_op("(", 1)
+      and p.is_name(2)
+      and (is_op(")", 3) or is_op(".", 3) and is_op(")", 5))
+    if named then
+      advance(2)
+      local schema, n, ntok, stok = p.qualified()
+      expect_op(")")
+      return schema, n, ntok, stok, true
+    elseif p.is_name(1) and not p.join_word(1) then
+      p.nonstd("ONLY without parentheses")
+      advance(1)
+      local schema, n, ntok, stok = p.qualified()
+      return schema, n, ntok, stok, true
+    end
+    return p.qualified()
+  end
+
+  ---OF [db.]t, after CREATE TABLE's name (11.3 <typed table clause>).
+  ---@return table { type, tytok }
+  function P.of_type()
+    advance(1)
+    local of = type_into({})
+    if is_word("UNDER") then
+      p.unsupported(peek(), "a subtable")
+    end
+    return of
+  end
+
+  ---Whether REF IS, the self-referencing column's, is next.
+  function P.ref_is()
+    if is_word("REF") and is_kw("IS", 1) then
+      p.unsupported(peek(), "a self-referencing column")
+    end
+  end
+
   ---FOR [db.]t.
   ---@return table { type, tytok }
   function P.method_of()

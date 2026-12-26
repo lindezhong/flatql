@@ -3030,6 +3030,8 @@ local function run_create_table(session, s, param)
   local rows
   if s.likes then
     s = like_columns(session, s)
+  elseif s.of then
+    s = require("flatql.typedtable").columns(session, s, d, sc)
   end
   if s.as_select then
     s, rows = as_select(session, s, param)
