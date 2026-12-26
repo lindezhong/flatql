@@ -543,6 +543,7 @@ A path is `[lax | strict]` and an expression. The path is any text: a column's t
 | `percentile_cont(Y, P)` | the same with P a fraction (0 to 1): `percentile(Y, P * 100)` |
 | `percentile_disc(Y, P)` | the first value in order with at least the fraction P of the values up to it, as it is: a number, a text, a date |
 | `listagg(X [, Y]) WITHIN GROUP (ORDER BY ...)` | the standard's `string_agg`: the values in that order joined by Y (`''` without Y); `ON OVERFLOW ERROR` after Y is accepted (no limit to overflow), `TRUNCATE` is not |
+| `rank(A, ...) WITHIN GROUP (ORDER BY X, ...)`, `dense_rank`, `percent_rank`, `cume_dist` | what the [window function](#window-functions) of that name would give a row of the values A among the group's rows |
 | `every(X)`, `bool_and(X)` | TRUE when each non-NULL X is true; NULL with none |
 | `any(X)`, `some(X)`, `bool_or(X)` | TRUE when some non-NULL X is true; NULL with none |
 | `any_value(X)` | one of the non-NULL values (the first); NULL with none |
@@ -598,6 +599,17 @@ in memory.
 ```sql
 SELECT region, median(amount), percentile_cont(0.9) WITHIN GROUP (ORDER BY amount)
 FROM sales GROUP BY region;
+```
+
+`rank(A) WITHIN GROUP (ORDER BY X)` is the standard's hypothetical set function (T612;
+PostgreSQL's too, SQLite has none): where a row with the value A would stand. It takes a value for
+each `ORDER BY` term, the same for all rows of a group (`the arguments of rank() are not the same
+for all input rows`), compared with it as `=` does; without rows the rank is 1. NULLs stand
+where `ORDER BY` has them. `FILTER` goes with it, `DISTINCT` and `OVER` do not.
+
+```sql
+-- the place an amount of 100 would have in each region
+SELECT region, rank(100) WITHIN GROUP (ORDER BY amount DESC) FROM sales GROUP BY region;
 ```
 
 `grouping(X, ...)`, in a query with `GROUP BY`, tells which of its arguments, each a

@@ -4018,5 +4018,6 @@ CREATE FOREIGN TABLE readings (at TEXT, sensor TEXT, celsius REAL)
 Virtual tables (`CREATE VIRTUAL TABLE`: SQL/MED's [foreign data](#foreign-data-sqlmed) is
 flatql's way) and `EXPLAIN` without `QUERY PLAN` (SQLite's program: flatql has none) are
 recognized and refused with `UNSUPPORTED` (`virtual tables is not supported`).
-`WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates) and
-`LISTAGG` only, as in SQLite (`sum() is not an ordered-set aggregate`).
+`WITHIN GROUP` is taken by the [percentile aggregates](functions.md#aggregates), `LISTAGG`,
+`rank`, `dense_rank`, `percent_rank` and `cume_dist` only (`sum() is not an ordered-set
+aggregate`).

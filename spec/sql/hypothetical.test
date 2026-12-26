@@ -1,0 +1,116 @@
+# rank(a) WITHIN GROUP (ORDER BY x) and the like (T612; foundation_t.test has PostgreSQL's results)
+onlyif flatql
+statement ok
+create table t (g integer, x integer, y text, d date)
+
+onlyif flatql
+statement ok
+insert into t values (1, 1, 'a', '2026-01-01'), (1, 2, 'B', '2026-02-01'), (1, null, 'c', null), (2, 4, null, '2026-03-01')
+
+# NULLs where ORDER BY has them, first unless DESC
+onlyif flatql
+query
+select rank(1) within group (order by x), rank(1) within group (order by x nulls last), rank(1) within group (order by x desc), rank(null) within group (order by x desc) from t
+----
+2,1,3,4
+
+# The value compares as x = value does: a text as a date, by the column's collation
+onlyif flatql
+query
+select rank('2026-02-01') within group (order by d nulls last), rank('b') within group (order by y nulls last), rank('b') within group (order by y collate nocase nulls last), cume_dist('b') within group (order by y collate nocase nulls last) from t
+----
+2,3,2,0.6
+
+# Of the group's own columns; one value a group
+onlyif flatql
+query
+select x, rank(x) within group (order by g desc) from t group by x order by x
+----
+NULL,2
+1,1
+2,1
+4,1
+
+onlyif flatql
+statement error
+select rank(x) within group (order by g) from t
+----
+the arguments of rank() are not the same for all input rows
+
+# The result's type; the column's name; views
+onlyif flatql
+query
+select typeof(rank(1) within group (order by x)), typeof(dense_rank(1) within group (order by x)), typeof(percent_rank(1) within group (order by x)), typeof(cume_dist(1) within group (order by x)) from t
+----
+'integer','integer','real','real'
+
+onlyif flatql
+statement ok
+create view v as select g, rank(2) within group (order by x desc) as r from t group by g having rank(2) within group (order by x desc) < 3
+
+onlyif flatql
+query
+select * from v order by g
+----
+1,1
+2,2
+
+onlyif flatql
+statement ok
+alter table t rename column x to z
+
+onlyif flatql
+query
+select * from v order by g
+----
+1,1
+2,2
+
+# Errors
+onlyif flatql
+statement error
+select rank(1, 2) within group (order by z) from t
+----
+rank() WITHIN GROUP takes a value for each ORDER BY term
+
+onlyif flatql
+statement error
+select rank() within group (order by z) from t
+----
+rank() WITHIN GROUP takes a value for each ORDER BY term
+
+onlyif flatql
+statement error
+select rank(distinct 1) within group (order by z) from t
+----
+DISTINCT is not allowed in RANK()
+
+onlyif flatql
+statement error
+select rank(1) within group (order by z) over () from t
+----
+OVER is not supported for RANK WITHIN GROUP
+
+onlyif flatql
+statement error
+select rank(max(z)) within group (order by z) from t
+----
+misuse of aggregate function max()
+
+onlyif flatql
+statement error
+select row_number(1) within group (order by z) from t
+----
+row_number() is not an ordered-set aggregate
+
+onlyif flatql
+statement error
+select rank(1) from t
+----
+misuse of window function rank()
+
+onlyif flatql
+statement error
+select g from t where rank(1) within group (order by z) = 1
+----
+misuse of aggregate function rank within group()

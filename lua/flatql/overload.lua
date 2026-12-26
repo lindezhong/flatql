@@ -636,7 +636,7 @@ local function of_call(e, cx)
     end
     return common(types, n)
   end
-  t = GIVES[name]
+  t = GIVES[name] or GIVES[name:match("^(%S+) within group$")]
   local first = args[1] and type_of(args[1], cx)
   if t == "c" then
     return first and RANK.BINARY[first] and "VARBINARY" or "VARCHAR"

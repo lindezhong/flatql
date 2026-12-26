@@ -4178,6 +4178,49 @@ select percentile_disc(0.5) within group (order by x), percentile_disc(0.5) with
 ----
 12345678901234567.89,'a',2026-03-01
 
+# the hypothetical set functions
+statement ok
+create table s (g int, x int, y varchar(3))
+
+statement ok
+insert into s values (1, 1, 'a'), (1, 2, 'a'), (1, 2, 'c'), (1, 2, 'c'), (1, 4, 'z'), (2, 5, 'b')
+
+query
+select rank(3) within group (order by x), dense_rank(3) within group (order by x), percent_rank(3) within group (order by x), cume_dist(3) within group (order by x) from s where g = 1
+----
+5,3,0.8,0.8333333333333334
+
+query
+select g, rank(2, 'b') within group (order by x, y desc), dense_rank(2, 'b') within group (order by x, y desc) from s group by g order by g
+----
+1,4,3
+2,1,1
+
+query
+select rank(3) within group (order by x) filter (where x > 1), rank(3) within group (order by x desc nulls last) from s
+----
+4,3
+
+query
+select rank(1) within group (order by x), dense_rank(1) within group (order by x), percent_rank(1) within group (order by x), cume_dist(1) within group (order by x) from s where g = 3
+----
+1,1,0,1
+
+statement error
+select rank(1, 2) within group (order by x) from s
+----
+42883
+
+statement error
+select rank(distinct 1) within group (order by x) from s
+----
+42601
+
+statement error
+select rank(1) within group (order by x) over () from s
+----
+0A000
+
 feature T613
 statement ok
 create table smp (g int, x int)

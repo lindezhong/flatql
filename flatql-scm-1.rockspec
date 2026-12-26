@@ -276,6 +276,7 @@ build = {
     ["flatql.functions.upper"] = "lua/flatql/functions/upper.lua",
     ["flatql.functions.width_bucket"] = "lua/flatql/functions/width_bucket.lua",
     ["flatql.functions.zeroblob"] = "lua/flatql/functions/zeroblob.lua",
+    ["flatql.hypothetical"] = "lua/flatql/hypothetical.lua",
     ["flatql.index"] = "lua/flatql/index.lua",
     ["flatql.index_types.hash"] = "lua/flatql/index_types/hash/init.lua",
     ["flatql.index_types.ordered"] = "lua/flatql/index_types/ordered/init.lua",

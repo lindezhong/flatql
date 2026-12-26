@@ -630,6 +630,7 @@ end
 function Realm:find_function(name, n)
   local key = name:lower()
   local agg, fn = get(self, "aggregates", key), get(self, "functions", key)
+  agg = agg or require("flatql.hypothetical").find(key)
   if agg and takes(agg, n) then
     return "aggregate", agg
   elseif fn and takes(fn, n) then

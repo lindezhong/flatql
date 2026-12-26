@@ -989,15 +989,31 @@ function M.parse(sql, file, dynamic)
       expect_kw("BY")
       local terms = order_terms()
       expect_op(")")
-      if not ORDERED_SET[fname:lower()] then
+      local hypothetical = require("flatql.hypothetical")
+      local ranks = hypothetical.has(fname:lower())
+      if ranks then
+        if node.distinct then
+          fail_at(w, "ERROR", "DISTINCT is not allowed in %s()", fname:upper())
+        elseif #node.args ~= #terms then
+          fail_at(w, "ERROR", "%s() WITHIN GROUP takes a value for each ORDER BY term", fname)
+        end
+        node.name = fname .. hypothetical.SUFFIX
+        node.opts = { terms = {} }
+        for k, term in ipairs(terms) do
+          node.args[#terms + k] = term.expr
+          node.opts.terms[k] = { desc = term.desc == true, nulls = term.nulls }
+        end
+      elseif not ORDERED_SET[fname:lower()] then
         fail_at(w, "ERROR", "%s() is not an ordered-set aggregate", fname)
       elseif node.distinct then
         fail_at(w, "ERROR", "DISTINCT not allowed on ordered-set aggregate %s()", fname)
       elseif #terms > 1 then
         fail_at(w, "ERROR", "%s() takes one ORDER BY term", fname)
       end
-      table.insert(node.args, 1, terms[1].expr)
-      node.opts = terms[1].desc and { desc = true } or nil
+      if not ranks then
+        table.insert(node.args, 1, terms[1].expr)
+        node.opts = terms[1].desc and { desc = true } or nil
+      end
     end
     if accept_kw("FILTER") then
       expect_op("(")

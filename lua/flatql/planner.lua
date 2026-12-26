@@ -1268,11 +1268,45 @@ local function array_collected(ctx, of)
   ctx.of, ctx.convert = of, of and element_cast(of)
 end
 
+-- How rank(a, ...) WITHIN GROUP (ORDER BY x, ...) orders each x against its a (hypothetical.lua):
+-- as a comparison of the two, NULLs where the ORDER BY term has them.
+local function hypothetical(e, ctx, cx, d, args)
+  local terms, k = {}, #args / 2
+  ctx.name, ctx.dense, ctx.keyfns = e.name:match("^%S+"), d.dense, {}
+  for i, o in ipairs(e.opts.terms) do
+    local a, x = args[i], args[k + i]
+    groupable(e.args[k + i], x, cx, "ORDER BY")
+    local coll = collation(a, x)
+    ctx.keyfns[i] = coll and coll.key or false
+    local first = not o.desc
+    if o.nulls then
+      first = o.nulls == "first"
+    end
+    terms[i] =
+      { aff = compare_affinity(a.aff, x.aff), cmp = cmpfn(coll), desc = o.desc, first = first }
+  end
+  function ctx.compare(i, x, a)
+    local t = terms[i]
+    if x == NULL or a == NULL then
+      return x == a and 0 or (x == NULL) == t.first and -1 or 1
+    end
+    x, a = apply(t.aff, x, a)
+    local c = compare(x, a, t.cmp)
+    return t.desc and -c or c
+  end
+  function ctx.same(i, a, b)
+    return a == b or a ~= NULL and b ~= NULL and compare(a, b, terms[i].cmp) == 0
+  end
+end
+
 -- What an aggregate d of collections (ARRAY_AGG, COLLECT) or of multisets (FUSION, INTERSECTION)
--- needs to know of its argument; whether the aggregate takes DISTINCT.
-local function collecting(d, e, ctx, cx)
+-- needs to know of its argument, or rank(a) WITHIN GROUP (ORDER BY x) of its (args, compiled);
+-- whether the aggregate takes DISTINCT.
+local function collecting(d, e, ctx, cx, args)
   if d.no_distinct and e.distinct then -- (9075-2 10.9 SR 2)
     E.raise("ERROR", "DISTINCT is not allowed in %s()", e.name:upper())
+  elseif d.hypothetical then
+    return hypothetical(e, ctx, cx, d, args)
   elseif not (d.collects or d.of_multisets) then
     return
   end
@@ -1906,6 +1940,8 @@ local function window_call(e, cx, lname, n)
     kind, d = cx.realm:find_function(e.name, n)
     if kind ~= "aggregate" then
       E.raise("ERROR", "%s() may not be used as a window function", e.name)
+    elseif d.hypothetical then -- (9075-2 4.16.3)
+      E.raise("ERROR", "OVER is not supported for %s", e.name:upper())
     end
   end
   local W = cx.win
@@ -1950,7 +1986,7 @@ local function window_call(e, cx, lname, n)
   local k = #fns + 1
   local ctx = d and { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
   if ctx then
-    collecting(d, e, ctx, cx)
+    collecting(d, e, ctx, cx, xs)
   end
   fns[k] = {
     window = w,
@@ -2392,7 +2428,7 @@ local function call(e, cx)
       groupable(e.args[1], args[1], cx, "ORDER BY")
     end
     local ctx = { types = T, name = e.name, collate = cmpfn(coll), opts = e.opts }
-    collecting(d, e, ctx, cx)
+    collecting(d, e, ctx, cx, args)
     slots[k] = {
       d = d,
       ast = e.args[1],
