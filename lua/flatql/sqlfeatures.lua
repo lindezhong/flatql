@@ -486,7 +486,7 @@ local M = {
   { "F867", "FETCH FIRST clause: WITH TIES option", "yes" },
   { "F868", "ORDER BY in grouped table", "yes" },
   { "F869", "SQL implementation info population", "yes" },
-  { "R010", "Row pattern recognition: FROM clause", "no", "no row pattern recognition" },
+  { "R010", "Row pattern recognition: FROM clause", "partial", "ONE ROW PER MATCH only" },
   { "R020", "Row pattern recognition: WINDOW clause", "no", "no row pattern recognition" },
   { "R030", "Row pattern recognition: full aggregate support", "no", "no row pattern recognition" },
   { "S011", "Distinct data types", "yes" },

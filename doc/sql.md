@@ -2414,6 +2414,76 @@ SELECT place.ordinality, place.value FROM json_each('["cho", "ben"]') WITH ORDIN
   functions](#table-valued-functions)).
 - `EXPLAIN QUERY PLAN` shows a lateral subquery as `CORRELATED MATERIALIZE`.
 
+### Row pattern recognition
+
+`MATCH_RECOGNIZE` in FROM (the standard's, SQL:2016; Oracle's and Trino's too, neither
+SQLite's nor PostgreSQL's) finds runs of consecutive rows that match a pattern, as a regular
+expression finds text, and gives a row for each:
+
+```sql
+SELECT * FROM ticker MATCH_RECOGNIZE (
+  PARTITION BY symbol ORDER BY day
+  MEASURES match_number() AS n, a.price AS start, last(b.price) AS low, last(c.price) AS high
+  ONE ROW PER MATCH
+  AFTER MATCH SKIP PAST LAST ROW
+  PATTERN (a b+ c+)
+  DEFINE b AS b.price < prev(b.price), c AS c.price > prev(c.price)
+) AS v;   -- each fall of a price and the rise after it
+```
+
+```
+t [AS a [(columns)]] MATCH_RECOGNIZE (
+  [PARTITION BY column, ...] [ORDER BY column [ASC | DESC] [NULLS FIRST | LAST], ...]
+  [MEASURES expr AS name, ...] [ONE ROW PER MATCH]
+  [AFTER MATCH SKIP PAST LAST ROW | TO NEXT ROW | TO [FIRST | LAST] variable]
+  PATTERN (pattern) [SUBSET variable = (variable, ...), ...] DEFINE variable AS condition, ...
+) [[AS] alias [(columns)]]
+
+pattern:  element ...  |  pattern | pattern
+element:  (variable | (pattern) | () | ^ | $ | PERMUTE(pattern, ...)) [quantifier [?]]
+quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
+```
+
+- The rows of each partition are read in their order. From a row on, the pattern gives
+  consecutive rows to its variables; a row can be a variable's when the variable's `DEFINE`
+  condition is true for it, or it has none. Of several ways to match, the preferred is taken:
+  the alternative written first, the most repetitions (with `?` after the quantifier the
+  fewest), the order in which `PERMUTE` lists its elements. `^` and `$` are the partition's
+  start and end.
+- The columns are those of `PARTITION BY`, then the measures; two of one name are an error.
+- `AFTER MATCH SKIP` says where the next match may start: after the match's last row (the
+  default), at its second row, or at the first or last (the default) row of a variable. To go
+  to a variable without a row, or to the match's first row, is an error when it happens.
+- A pattern may match no row (`x*`): such an empty match has a number and a row in the result,
+  its measures are NULL and its counts 0. The search goes on at the next row.
+- In conditions and measures `x.c` is the column `c` of the last row given to `x` so far, and `c`
+  of the last row of the match: in `DEFINE` the row in question. NULL without such a row.
+  `first(x.c [, n])` and `last(x.c [, n])` count `n` rows (default 0) from the first or back from
+  the last row of `x`; `prev(x.c [, n])` and `next(x.c [, n])` go `n` rows (default 1) back or on in
+  the partition from the last row of `x`, `prev(first(x.c), 2)` from its first. The first
+  argument is an expression over one variable's columns, `n` a constant.
+- An aggregate is over the rows of the variable its arguments name so far: `sum(x.c)`,
+  `count(x.*)`; without a name, `count(*)`, over the match. It takes no `prev`, `first` or other
+  aggregate, and none of these takes it; `DISTINCT`, `FILTER` and `ORDER BY` are not supported in
+  it yet.
+- `match_number()` counts the matches of a partition from 1. `classifier()` is the name of the
+  variable a row was given to, `classifier(u)` that of `u`'s last row, spelled as in `PATTERN`.
+  (The standard has it in upper case unless quoted: `'A'` for `a`.)
+- `SUBSET u = (x, y)` names the rows of `x` and `y` together.
+- Subqueries may be in conditions and measures; they and the clause itself do not see the
+  variables, nor the columns of queries outside: these may be in the input, `(SELECT ... WHERE
+  i = o.i) MATCH_RECOGNIZE (...)`. A join is taken as a query in parentheses.
+- None of the words is reserved. `PATTERN`'s `{`, `}`, `^` and `$` are tokens only there.
+- A pattern that does not match is given up in a time that grows with the rows when the
+  conditions read their own row, `prev` and `next` only; with aggregates, `first` or other
+  variables in them, a pattern of nested repetitions may try very many ways. `{n,m}` and
+  `PERMUTE` are written out: a pattern of over 100,000 steps is an error (`the row pattern is
+  too large`).
+
+The standard's text of these rules is not public as a whole. flatql follows ISO/IEC TR
+19075-5:2016 as far as it is, and Oracle's and Trino's manuals; that two columns of one name are an
+error is flatql's own choice.
+
 ### IS JSON
 
 ```sql

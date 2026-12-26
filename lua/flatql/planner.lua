@@ -477,7 +477,13 @@ function lookup_name(e, cx, env)
   local rn = cnt > 0 and cx.session and cx.session.renaming
   if rn then -- ALTER TABLE ... RENAME notes the names it renames (rename.lua)
     local base = msc.base
-    if base and mcid > #msc.from.columns then
+    local from = msc.origin and msc.origin[mcid] -- (MATCH_RECOGNIZE's: rowpattern.lua)
+    while from and from[1].base and from[2] > #from[1].from.columns do
+      from = { from[1].base, from[2] }
+    end
+    if from then
+      rn.column({ kind = "column", name = e.name, tok = e.tok }, from[1], from[2])
+    elseif base and mcid > #msc.from.columns then
       -- A column of a table with AS alias (columns) that the list leaves its name: the
       -- table's own.
       rn.column(e, base, mcid)
@@ -644,6 +650,13 @@ end
 -- What a column's name is, or nil: a column of this query, an alias, a column of an outer
 -- query, a trigger's row's, a routine's parameter.
 local function find_column(e, cx)
+  if cx.match then -- in MATCH_RECOGNIZE (rowpattern.lua): no alias, no query outside it
+    local x = cx.match.column(e, cx)
+    if x then
+      return x
+    end
+    cx = cx.match.outer
+  end
   local found = lookup_name(e, cx)
   if found then
     return found
@@ -1356,7 +1369,8 @@ local function planned_sub(cx, node, sel, word)
     line.n = eqp.next_subquery(session)
   end
   eqp.push(session, line)
-  local ok, plan = pcall(M.select, session, sel, cx.param, cx)
+  -- (MATCH_RECOGNIZE's columns are not a subquery's to read: rowpattern.lua)
+  local ok, plan = pcall(M.select, session, sel, cx.param, cx.match and cx.match.outer or cx)
   eqp.pop(session, line)
   if not ok then
     error(plan, 0)
@@ -2213,7 +2227,10 @@ end
 local function call(e, cx)
   local n = e.star and 0 or #e.args
   local lname = lower(e.name)
-  if e.opts and e.opts.marker then
+  local special = cx.match and cx.match.call(e, cx, lname) -- (rowpattern.lua)
+  if special then
+    return special
+  elseif e.opts and e.opts.marker then
     return nested_window(e, cx)
   elseif e.over then
     return window_call(e, cx, lname, n)
@@ -2304,6 +2321,9 @@ local function call(e, cx)
   end
   if e.star and lower(e.name) ~= "count" then
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
+  end
+  if kind == "aggregate" and cx.match then
+    return cx.match.aggregate(e, cx, d, n)
   end
   local home = kind == "aggregate" and not cx.in_agg and agg_home(e, cx)
   if home then
@@ -6435,6 +6455,36 @@ end
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of). oaggs: the aggregates of subqueries that are this
 -- query's (outer_aggregate), { list = { node... } }; at.cx is set to its context.
+-- t MATCH_RECOGNIZE (...), f of FROM: the plan of its query of t, then of the matches in it.
+function M.match_plan(cx, f, outer)
+  local session, param = cx.session, cx.param
+  local plan = M.select(session, f.select, param, outer)
+  if plan.correlated then
+    cx.correlated = true
+  end
+  local input, inner = f.select.from[1], plan.cx.scopes[1]
+  if inner.base then -- (t AS a (columns))
+    inner = { def = inner.def, base = inner.base, from = input }
+  else
+    inner = { def = inner.def, base = inner, from = { columns = {} } }
+  end
+  inner.def = subquery_def(plan, input.alias or input.name, 1)
+  eqp.add(session, "MATCH_RECOGNIZE", f, "match")
+  local rows = rows_of(cx, plan)
+  return require("flatql.rowpattern").plan(cx, f.match, inner, rows, {
+    compile = compile,
+    context = M.context,
+    lookup_name = lookup_name,
+    groupable = groupable,
+    cmpfn = cmpfn,
+    order_compare = order_compare,
+    collecting = collecting,
+    explicit_coll = explicit_coll,
+    is_constant = is_constant,
+    column_meta = column_meta,
+  })
+end
+
 local function select_once(session, s, param, outer, whole, oaggs, at)
   local rlm = session.realm
   local cx = M.context(session, nil, param)
@@ -6535,7 +6585,17 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       end
       -- (A column of a query outside this one marked this one correlated on the way.)
     end
-    if f.select and f.lateral then
+    local origin -- of the columns of MATCH_RECOGNIZE: the input's they are
+    if f.match then
+      local name = f.alias or ("(subquery-" .. k .. ")")
+      local plan = materialized(name, M.match_plan, cx, f, outer)
+      def = subquery_def(plan, f.alias, k, column_list(f.columns, #plan.names, f.alias))
+      store, origin = { idx = {}, rows = {} }, plan.origin
+      for i = 1, #(f.columns or {}) do
+        origin[i] = nil
+      end
+      subs[#subs + 1] = { store = store, get = rows_of(cx, plan), plan = plan }
+    elseif f.select and f.lateral then
       lateral_term(f.select)
     elseif f.select then
       subquery_term(f.select)
@@ -6698,6 +6758,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
       base = wrapped, -- a table with AS alias (columns): its own scope, for RENAME
       from = f,
       lateral = lateral,
+      origin = origin,
     }
     ncols = ncols + #def.columns
   end
@@ -6745,7 +6806,7 @@ local function select_once(session, s, param, outer, whole, oaggs, at)
         end
         if only or not c.table or scope_matches(sc, c.schema, c.table) then
           seen = true
-          if session.renaming then
+          if session.renaming and not c.quiet then -- (MATCH_RECOGNIZE's names what it reads)
             session.renaming.star(c, sc) -- t.* (RENAME TO), and * (ALTER COLUMN ... TYPE)
           end
           -- With a RIGHT or FULL JOIN after it, a USING column is the name (coalesce()).

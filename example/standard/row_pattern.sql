@@ -1,0 +1,33 @@
+-- Row patterns (0.13.0, doc/sql.md#row-pattern-recognition): MATCH_RECOGNIZE finds runs of rows as
+-- a regular expression finds text. Run it with
+--   flatql < example/standard/row_pattern.sql
+
+CREATE TABLE ticker (symbol TEXT, day INTEGER, price INTEGER);
+INSERT INTO ticker VALUES
+  ('XYZ', 1, 50), ('XYZ', 2, 60), ('XYZ', 3, 49), ('XYZ', 4, 40), ('XYZ', 5, 35), ('XYZ', 6, 45),
+  ('XYZ', 7, 44), ('XYZ', 8, 52), ('ABC', 1, 7), ('ABC', 2, 5), ('ABC', 3, 8);
+
+-- Falling prices, then rising ones: where each V starts, its lowest price and its last.
+SELECT * FROM ticker MATCH_RECOGNIZE (
+  PARTITION BY symbol ORDER BY day
+  MEASURES match_number() AS n, a.day AS day, a.price AS start, last(b.price) AS low,
+           last(c.price) AS high
+  ONE ROW PER MATCH
+  AFTER MATCH SKIP TO LAST c          -- a V may start at the end of another
+  PATTERN (a b+ c+)
+  DEFINE b AS b.price < prev(b.price), c AS c.price > prev(c.price)
+) AS v;
+-- symbol | n | day | start | low | high
+-- ABC    | 1 | 1   | 7     | 5   | 8
+-- XYZ    | 1 | 2   | 60    | 35  | 45
+-- XYZ    | 2 | 6   | 45    | 44  | 52
+
+-- The longest run of days whose prices add up to no more than 100.
+SELECT * FROM ticker MATCH_RECOGNIZE (
+  PARTITION BY symbol ORDER BY day
+  MEASURES first(day) AS day, count(*) AS days, sum(price) AS total
+  PATTERN (a+)
+  DEFINE a AS sum(a.price) <= 100
+) ORDER BY days DESC, total DESC LIMIT 1;
+-- symbol | day | days | total
+-- ABC    | 1   | 3    | 20

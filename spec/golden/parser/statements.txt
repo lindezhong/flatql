@@ -833,3 +833,13 @@
   (column (col filter))
   (from t as window)
   (where (= (col over) (col filter))))
+-- SELECT * FROM t AS q MATCH_RECOGNIZE (PARTITION BY a, q.b ORDER BY c DESC NULLS LAST MEASURES match_number() AS n, prev(last(x.c, 1), 2) AS p, count(x.*) AS k ONE ROW PER MATCH AFTER MATCH SKIP TO FIRST y PATTERN (^ x?? (y | z{2,3}?)+ PERMUTE(x, y z){,4} () x{5}$) SUBSET u = (x, y) DEFINE x AS c > ?, y AS TRUE) AS m (d, e) JOIN s ON TRUE
+(select
+  (*)
+  (from (select (*) (from t as q)) (match-recognize (partition-by (col a)) (partition-by (col q.b)) (order-by (col c) desc nulls-last) (measure (match_number) as n) (measure (prev (last (col x.c) 1) 2) as p) (measure (count x.*) as k) (skip-to first y) (pattern (seq (start) (repeat{0,1}? x) (repeat{1,} (alt y (repeat{2,3}? z))) (repeat{0,4} (permute x (seq y z))) (empty) (repeat{5} x) (finish))) (subset u x y) (define x (> (col c) (param ? 1))) (define y (col TRUE))) as m (columns d e))
+  (join inner s (on (col TRUE))))
+-- SELECT match_recognize.a FROM t match_recognize (a, b), u AS match_recognize
+(select
+  (column (col match_recognize.a))
+  (from t as match_recognize (columns a b))
+  (join comma u as match_recognize))

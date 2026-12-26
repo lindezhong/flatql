@@ -2428,6 +2428,7 @@ function merge_statement(session, s, param, explain)
     alias = src.alias,
     columns = src.columns,
     system_time = src.system_time,
+    match = src.match,
     ntok = src.ntok,
     stok = src.stok,
   }

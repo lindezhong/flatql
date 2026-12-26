@@ -52,6 +52,7 @@ local RULES = {
     -- 22: data exceptions.
     { "^division by zero$", "22012" },
     { "^invalid period value", "22020" },
+    { "^AFTER MATCH SKIP TO ", "22000" }, -- (SQL:2016 has states of their own for it)
     { "^invalid row version", "2201H" },
     { "^invalid condition number$", "35000" }, -- GET DIAGNOSTICS'
     { "^null value not allowed for object key$", "22004" },

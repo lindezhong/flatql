@@ -232,6 +232,9 @@ function M.tokenize(sql, file, within)
   file = file or "<sql>"
   local tokens = {}
   local contextual = {} -- where WINDOW, OVER and FILTER are (below)
+  -- In PATTERN ( ... ) of a row pattern (parsepattern.lua) {, }, ^ and $ are tokens: how many
+  -- parentheses are open there; the number of the token PATTERN, which a "(" may follow.
+  local in_pattern, pattern_at ---@type integer?, integer?
   local n = #sql
   local i = 1
   local line, line_start = 1, 1
@@ -486,6 +489,11 @@ function M.tokenize(sql, file, within)
       local _, e = find(sql, "^%d*", i + 1)
       stop = e
       push("variable", sub(sql, i, stop), start, stop)
+    elseif
+      in_pattern
+      and (c == "{" or c == "}" or c == "^" or c == "$" and not find(sql, "^" .. IDCHARS, i + 1))
+    then
+      stop, is_op = i, true
     elseif c == ":" or c == "@" or c == "$" then
       local _, e = find(sql, "^" .. IDCHARS .. "+", i + 1)
       if not e and c ~= ":" then
@@ -517,6 +525,10 @@ function M.tokenize(sql, file, within)
       tokens[#tokens].bad = bad
     elseif find(c, IDSTART) then
       local _, e = find(sql, "^" .. IDCHARS .. "*", i)
+      ---@cast e integer
+      if in_pattern and sub(sql, e, e) == "$" then
+        e = e - 1 -- (a$: a, then the end of the partition)
+      end
       stop = e
       local word = sub(sql, i, stop)
       local upper = word:upper()
@@ -527,6 +539,9 @@ function M.tokenize(sql, file, within)
         end
       else
         push("id", word, start, stop)
+        if upper == "PATTERN" then
+          pattern_at = #tokens
+        end
       end
     elseif OPS3[sub(sql, i, i + 2)] then
       stop, is_op = i + 2, true
@@ -543,6 +558,11 @@ function M.tokenize(sql, file, within)
       fail(start, "unrecognized token: %s", c)
     end
     if is_op then
+      if c == "(" and (in_pattern or pattern_at == #tokens) then
+        in_pattern = (in_pattern or 0) + 1
+      elseif c == ")" and in_pattern then
+        in_pattern = in_pattern > 1 and in_pattern - 1 or nil
+      end
       push("op", sub(sql, start, stop), start, stop)
     end
     advance_lines(i, stop)

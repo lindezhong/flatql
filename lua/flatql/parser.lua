@@ -2052,6 +2052,10 @@ function M.parse(sql, file, dynamic)
       local function sample_next()
         return is_word("TABLESAMPLE") and is_name(1) and is_op("(", 2)
       end
+      -- MATCH_RECOGNIZE (the clause), not an alias of that name with its columns
+      local function match_next()
+        return is_word("MATCH_RECOGNIZE") and later_parsers("pattern").starts()
+      end
       local function partition_next()
         return is_kw("PARTITION") and is_kw("BY", 1) and is_op("(", 2)
       end
@@ -2063,19 +2067,24 @@ function M.parse(sql, file, dynamic)
         and not limit_word()
         and not sample_next()
         and not partition_next()
+        and not match_next()
       then
         alias = name(true)
       end
       local columns
-      if alias and accept_op("(") then
-        -- AS alias (columns): the term's columns renamed (SQL-92 derived column list;
-        -- PostgreSQL gram.y alias_clause).
-        columns = {}
-        repeat
-          columns[#columns + 1] = (name(true))
-        until not accept_op(",")
-        expect_op(")")
+      -- AS alias (columns): the term's columns renamed (SQL-92 derived column list;
+      -- PostgreSQL gram.y alias_clause).
+      local function alias_columns()
+        columns = nil
+        if alias and accept_op("(") then
+          columns = {}
+          repeat
+            columns[#columns + 1] = (name(true))
+          until not accept_op(",")
+          expect_op(")")
+        end
       end
+      alias_columns()
       local item = { schema = schema, name = tname, select = sub, alias = alias, join = join }
       item.ntok, item.stok, item.args, item.columns = ntok, stok, args, columns
       item.system_time = system_time
@@ -2102,6 +2111,25 @@ function M.parse(sql, file, dynamic)
       item.lateral, item.ordinality, item.json_table = lateral or nil, ordinality, json_table
       item.arg_names = arg_names
       item.delta = delta
+      if match_next() then
+        -- t MATCH_RECOGNIZE (...) [[AS] alias [(columns)]] (the standard's R010): a query of t.
+        local mt = peek()
+        if inner then
+          fail_at(mt, "SYNTAX", "MATCH_RECOGNIZE takes a table or a query, not a join")
+        elseif lateral or delta or item.tablesample then
+          syntax()
+        end
+        item.join = nil
+        item = later_parsers("pattern").term(item)
+        item.join, alias = join, nil
+        if
+          accept_kw("AS") or is_name(0, true) and not JOIN_KW[peek().value] and not limit_word()
+        then
+          alias = name(true)
+        end
+        alias_columns()
+        item.alias, item.columns = alias, columns
+      end
       if inner and #inner == 1 then
         -- One term in parentheses is that term (parse.y:780), with the alias given here.
         item = inner[1]
@@ -4610,6 +4638,38 @@ function M.parse(sql, file, dynamic)
         })
       return built.dynamic
     end
+    if kind == "pattern" then
+      built.pattern = built.pattern
+        or require("flatql.parsepattern").new({
+          peek = peek,
+          is_kw = is_kw,
+          is_word = is_word,
+          is_op = is_op,
+          is_name = is_name,
+          accept_kw = accept_kw,
+          accept_word = accept_word,
+          accept_op = accept_op,
+          expect_kw = expect_kw,
+          expect_word = expect_word,
+          expect_op = expect_op,
+          syntax = syntax,
+          unsupported = unsupported,
+          fail_at = fail_at,
+          name = name,
+          parse_expr = parse_expr,
+          order_terms = order_terms,
+          advance = function(n)
+            i = i + n
+          end,
+          -- n tokens taken out, from the kth after the cursor on
+          remove = function(k, n)
+            for _ = 1, n do
+              table.remove(toks, i + k)
+            end
+          end,
+        })
+      return built.pattern
+    end
     if kind == "json" then
       built.json = built.json
         or require("flatql.parsejson").new({
@@ -5075,14 +5135,25 @@ function M.parse(sql, file, dynamic)
               src.system_time = versions_clause()
             end
           end
-          if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then
-            src.alias = name(true)
-            if accept_op("(") then
-              src.columns = {}
-              repeat
-                src.columns[#src.columns + 1] = (name(true))
-              until not accept_op(",")
-              expect_op(")")
+          for pass = 1, 2 do
+            local match = is_word("MATCH_RECOGNIZE") and later_parsers("pattern").starts()
+            if match then -- (its input is src with the alias read before)
+              src = later_parsers("pattern").term(src)
+            elseif pass == 2 then
+              break
+            end
+            if accept_kw("AS") or (is_name(0, true) and not is_kw("ON")) then
+              src.alias = name(true)
+              if accept_op("(") then
+                src.columns = {}
+                repeat
+                  src.columns[#src.columns + 1] = (name(true))
+                until not accept_op(",")
+                expect_op(")")
+              end
+            end
+            if match then
+              break
             end
           end
           s.source = src
@@ -7796,7 +7867,8 @@ function dump_expr(e)
   elseif k == "assign_element" then
     return ("(assign-element %s %s)"):format(dump_expr(e.index), dump_expr(e.expr))
   elseif k == "call" then
-    local args = e.star and "*" or dump_args(e)
+    local of = e.star and e.tok and e.tok.star_of -- count(x.*) (parsepattern.lua)
+    local args = e.star and (of and of.value .. ".*" or "*") or dump_args(e)
     local order = ""
     for _, o in ipairs(e.order_by or {}) do
       order = order .. " (order-by " .. dump_expr(o.expr) .. (o.desc and " desc" or "") .. ")"
@@ -7859,6 +7931,9 @@ local function dump_from(s, add)
       parts[#parts + 1] = ("(%s-table %s)"):format(f.delta.delta, M.dump_inline(f.delta))
     else
       parts[#parts + 1] = f.select and M.dump_inline(f.select) or q(f.schema, f.name)
+    end
+    if f.match then
+      parts[#parts + 1] = require("flatql.parsepattern").dump(f.match, dump_expr)
     end
     if f.ordinality then
       parts[#parts + 1] = "with-ordinality"

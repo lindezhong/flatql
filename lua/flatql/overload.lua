@@ -607,7 +607,10 @@ end
 
 local function of_call(e, cx)
   local r = CHOSEN[e]
-  if CASTS[e] then
+  local t = cx.match and require("flatql.rowpattern").type_of(e, cx)
+  if t then
+    return t
+  elseif CASTS[e] then
     return CASTS[e]
   elseif r then
     return designator(cx.session, r.row[5], r.d, r.sc)
@@ -632,7 +635,7 @@ local function of_call(e, cx)
     end
     return common(types, n)
   end
-  local t = GIVES[name]
+  t = GIVES[name]
   local first = args[1] and type_of(args[1], cx)
   if t == "c" then
     return first and RANK.BINARY[first] and "VARBINARY" or "VARCHAR"

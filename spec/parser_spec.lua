@@ -229,6 +229,8 @@ describe("parser", function()
         "SELECT sum(a - value_of(a AT CURRENT_ROW - 1, 0) + row_number(frame_row)) OVER (ORDER BY a) FROM t",
         "SELECT first_value(a) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING EXCLUDE NO OTHERS), lag(a) OVER (ORDER BY a ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW), last_value(a) OVER (ORDER BY a GROUPS 1 PRECEDING EXCLUDE GROUP) FROM t",
         "SELECT window, over, filter FROM t AS window WHERE over = filter",
+        "SELECT * FROM t AS q MATCH_RECOGNIZE (PARTITION BY a, q.b ORDER BY c DESC NULLS LAST MEASURES match_number() AS n, prev(last(x.c, 1), 2) AS p, count(x.*) AS k ONE ROW PER MATCH AFTER MATCH SKIP TO FIRST y PATTERN (^ x?? (y | z{2,3}?)+ PERMUTE(x, y z){,4} () x{5}$) SUBSET u = (x, y) DEFINE x AS c > ?, y AS TRUE) AS m (d, e) JOIN s ON TRUE",
+        "SELECT match_recognize.a FROM t match_recognize (a, b), u AS match_recognize",
       })
     )
   end)

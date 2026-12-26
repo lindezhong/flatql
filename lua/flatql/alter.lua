@@ -375,7 +375,7 @@ function plan_step(session, st)
     local src = st.source
     local source = { schema = src.schema, name = src.name, ntok = src.ntok, stok = src.stok }
     source.select, source.args, source.columns = src.select, src.args, src.columns
-    source.alias, source.system_time = src.alias, src.system_time
+    source.alias, source.system_time, source.match = src.alias, src.system_time, src.match
     local joined = setmetatable({ join = "inner", on = st.on }, { __index = source })
     local one = { expr = { kind = "literal", value = 1 } }
     planner.select(

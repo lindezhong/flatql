@@ -85,6 +85,7 @@ SQLite lacks) over text files.
 | your own casts of them: `CREATE CAST (usd AS integer) WITH FUNCTION f (usd)`, `DROP CAST` | 0.13.0 |
 | dynamic SQL: `PREPARE p FROM '...'`, `EXECUTE p USING 1`, `EXECUTE IMMEDIATE`; `DECLARE c CURSOR FOR p`, `OPEN c USING 1`; `DESCRIBE`, descriptor areas; in procedures `EXECUTE p INTO x`; PostgreSQL's `PREPARE p AS` | 0.13.0 |
 | updatable views of joins and of `UNION ALL` | 0.13.0 |
+| row patterns: `FROM t MATCH_RECOGNIZE (PARTITION BY ... ORDER BY ... MEASURES ... PATTERN (a b+ c+) DEFINE ...)`, a row for each match | 0.13.0 |
 | nested window functions: `sum(x - VALUE_OF(x AT CURRENT_ROW)) OVER w` | 0.13.0 |
 | Assertions (`CREATE ASSERTION`), subqueries in `CHECK`, constraints `NOT ENFORCED` | 0.13.0 |
 | materialized views: `CREATE MATERIALIZED VIEW ... [WITH [NO] DATA]`, `REFRESH` (in the transaction), indexes on them; their rows a data file of the database | 0.12.0 |

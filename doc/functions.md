@@ -641,6 +641,9 @@ computed again over each frame, so a large frame takes time. Elsewhere, in `FILT
 window function or in an aggregate inside the argument they are an error: `misuse of nested
 window function value_of()`.
 
+The functions of a row pattern, `prev`, `next`, `first`, `last`, `classifier` and `match_number`,
+are only within [`MATCH_RECOGNIZE`](sql.md#row-pattern-recognition).
+
 ## Collations
 
 `BINARY` (the default: bytes), `NOCASE` (ASCII letters without case) and `RTRIM`

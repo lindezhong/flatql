@@ -1,0 +1,906 @@
+# MATCH_RECOGNIZE with ONE ROW PER MATCH (the standard's R010; SQL:2016). SQLite and PostgreSQL
+# have none: the rules are those of ISO/IEC TR 19075-5:2016 as far as it is public, of Oracle's
+# and Trino's manuals.
+#
+# The prices of Oracle's manual (Data Warehousing Guide, SQL for Pattern Matching).
+onlyif flatql
+statement ok
+create table ticker (symbol text, day integer, price integer)
+
+onlyif flatql
+statement ok
+insert into ticker values ('ACME', 1, 12), ('ACME', 2, 17), ('ACME', 3, 19), ('ACME', 4, 21), ('ACME', 5, 25), ('ACME', 6, 12), ('ACME', 7, 15), ('ACME', 8, 20), ('ACME', 9, 24), ('ACME', 10, 25), ('ACME', 11, 19), ('ACME', 12, 15), ('ACME', 13, 25), ('ACME', 14, 25), ('ACME', 15, 14), ('ACME', 16, 12), ('ACME', 17, 14), ('ACME', 18, 24), ('ACME', 19, 23), ('ACME', 20, 22)
+
+# V shapes, each starting where the one before ends
+onlyif flatql
+query
+select * from ticker match_recognize (partition by symbol order by day measures strt.day as s, last(down.day) as bottom, last(up.day) as e one row per match after match skip to last up pattern (strt down+ up+) define down as down.price < prev(down.price), up as up.price > prev(up.price)) mr
+----
+'ACME',5,6,10
+'ACME',10,12,13
+'ACME',14,16,18
+
+# a union variable
+onlyif flatql
+query
+select * from ticker match_recognize (partition by symbol order by day measures first(strt.day) as s, last(down.day) as bottom, avg(stdn.price) as average after match skip to last up pattern (strt down+ up+) subset stdn = (strt, down) define down as down.price < prev(down.price), up as up.price > prev(up.price)) mr
+----
+'ACME',5,6,18.5000000000000000
+'ACME',10,12,19.6666666666666667
+'ACME',14,16,17.0000000000000000
+
+# W shapes
+onlyif flatql
+query
+select * from ticker match_recognize (order by day measures first(price) as s, first(day) as d, last(day) as e, count(*) as n pattern (strt down+ up+ down+ up+) define down as price < prev(price), up as price > prev(price)) mr
+----
+25,5,13,9
+
+# Quantifiers: greedy, reluctant, bounded
+onlyif flatql
+statement ok
+create table t (i integer, v text)
+
+onlyif flatql
+statement ok
+insert into t values (1, 'a'), (2, 'a'), (3, 'a'), (4, 'b'), (5, 'a'), (6, 'c')
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(x.*) as xs, count(y.*) as ys pattern (x* y*) define x as v = 'a', y as v <> 'c')
+----
+1,3,2
+NULL,0,0
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(x.*) as xs, count(y.*) as ys pattern (x*? y+) define x as v = 'a', y as v <> 'c')
+----
+1,0,5
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(x.*) as xs, count(y.*) as ys pattern (x+? y) define x as v = 'a', y as v <> 'a')
+----
+1,3,1
+5,1,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(x.*) as xs, count(y.*) as ys pattern (x? y) define x as v = 'a', y as v <> 'c')
+----
+1,1,1
+3,1,1
+5,0,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(x.*) as xs, count(y.*) as ys pattern (x?? y) define x as v = 'a', y as v <> 'c')
+----
+1,0,1
+2,0,1
+3,0,1
+4,0,1
+5,0,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x{2}) define x as v = 'a')
+----
+1,2
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x{2,}) define x as v = 'a')
+----
+1,3
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x{1,2}) define x as v = 'a')
+----
+1,2
+3,1
+5,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x{1,2}?) define x as v = 'a')
+----
+1,1
+2,1
+3,1
+5,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x{,2} y) define x as v = 'a', y as v = 'b')
+----
+2,3
+
+# Alternatives: the first that leads to a match; PERMUTE in the order of its list
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, classifier() as c, count(*) as n pattern (x | y | x y) define x as v = 'a')
+----
+1,'x',1
+2,'x',1
+3,'x',1
+4,'y',1
+5,'x',1
+6,'y',1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n, last(x.i) as x, last(y.i) as y, last(z.i) as z pattern (permute(x, y, z)) define z as v = 'b')
+----
+2,3,2,3,4
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n, x.i as x, y.i as y, z.i as z pattern (permute(x, y z) | y) define z as v = 'b', x as i > 2)
+----
+1,1,NULL,1,NULL
+2,1,NULL,2,NULL
+3,3,5,3,4
+6,1,NULL,6,NULL
+
+# Anchors, and the empty pattern
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (^ x+) define x as v = 'a')
+----
+1,3
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+ $) define x as v <> 'b')
+----
+5,2
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (^x x+$) define x as true)
+----
+1,6
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures match_number() as m, count(*) as n pattern (x | ()) define x as v = 'b')
+----
+1,0
+2,0
+3,0
+4,1
+5,0
+6,0
+
+# An empty match: a number and no row, one for each row it can start at; loops of nothing end
+onlyif flatql
+query
+select * from t match_recognize (order by i measures match_number() as m, count(*) as n, i as i, x.v as v, sum(i) as s, first(i) as f, prev(i) as p, classifier() as c pattern (x*) define x as v = 'b')
+----
+1,0,NULL,NULL,NULL,NULL,NULL,NULL
+2,0,NULL,NULL,NULL,NULL,NULL,NULL
+3,0,NULL,NULL,NULL,NULL,NULL,NULL
+4,1,4,'b',4,4,3,'x'
+5,0,NULL,NULL,NULL,NULL,NULL,NULL
+6,0,NULL,NULL,NULL,NULL,NULL,NULL
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern ((x*)* (y??)+ z) define x as v = 'a', z as v = 'c')
+----
+1,6
+
+# Partitions: NULLs are one; the numbers start again in each
+onlyif flatql
+statement ok
+create table p (g text, i integer, v integer)
+
+onlyif flatql
+statement ok
+insert into p values ('x', 1, 5), (null, 1, 1), ('y', 1, 7), (null, 2, 2), ('x', 2, 4), ('y', 2, 9), ('x', null, 8)
+
+onlyif flatql
+query
+select * from p match_recognize (partition by g order by i measures match_number() as m, first(v) as f, last(v) as l pattern (a b) define b as v <> prev(v)) as m (part, number, f)
+----
+NULL,1,1,2
+'x',1,8,5
+'y',1,7,9
+
+onlyif flatql
+query
+select * from p match_recognize (partition by p.g order by p.i desc nulls first measures match_number() as m, v as v pattern (a) define a as true)
+----
+NULL,1,2
+NULL,2,1
+'x',1,8
+'x',2,4
+'x',3,5
+'y',1,9
+'y',2,7
+
+onlyif flatql
+query
+select count(*), sum(n) from p match_recognize (measures count(*) as n pattern (a+) define a as true)
+----
+1,7
+
+onlyif flatql
+query
+select * from p match_recognize (partition by g order by i measures 1 as one pattern (a) define a as false)
+----
+
+# AFTER MATCH SKIP
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip to next row pattern (x x) define x as i < 5)
+----
+1,2
+2,3
+3,4
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip past last row pattern (x x) define x as i < 5)
+----
+1,2
+3,4
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip to first y pattern (x y y) define x as i < 5)
+----
+1,3
+2,4
+3,5
+4,6
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip to last y pattern (x y y) define x as i < 5)
+----
+1,3
+3,5
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip to y pattern (x y y) define x as i < 5)
+----
+1,3
+3,5
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, last(i) as l after match skip to u pattern (x (y | z)) subset u = (y, z) define y as v = 'b')
+----
+1,2
+2,3
+3,4
+4,5
+5,6
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f after match skip to first pattern (x first) define x as true)
+----
+1
+2
+3
+4
+5
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures first(i) as f after match skip to x pattern (x y) define x as true)
+----
+AFTER MATCH SKIP TO x: it is the first row of the match
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures first(i) as f after match skip to first x pattern (x+) define x as true)
+----
+AFTER MATCH SKIP TO x: it is the first row of the match
+
+onlyif flatql
+statement error
+select * from t match_recognize (order by i measures first(i) as f after match skip to y pattern (x y?) define y as v = 'z')
+----
+AFTER MATCH SKIP TO y: no row of the match is y
+
+onlyif flatql
+query
+select count(*) from t match_recognize (order by i measures first(i) as f after match skip to y pattern (y?) define y as v = 'z')
+----
+6
+
+# FIRST, LAST, PREV and NEXT with offsets, and one in the other
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, first(i, 1) as f1, first(i, 9) as f9, last(i) as l, last(i, 2) as l2, first(x.i, 1) as fx, last(y.i, 0) as ly pattern (x+ y) define y as v = 'b')
+----
+1,2,NULL,4,2,2,4
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures prev(i) as p, prev(i, 0) as p0, next(i) as n, next(i, 2) as n2, next(i, 3) as n3, prev(x.i, 2) as px, next(first(x.i), 2) as nf, prev(last(i, 1)) as pl, next(first(x.i + 10, 1), 1) as nx pattern (x+ y) define y as v = 'b')
+----
+3,4,5,6,NULL,1,3,2,13
+
+# A condition sees the rows up to its own, and any row by PREV and NEXT
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+) define x as count(*) <= 2)
+----
+1,2
+3,2
+5,2
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+) define x as sum(x.i) < 7)
+----
+1,3
+4,1
+5,1
+6,1
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+) define x as next(v) = v)
+----
+1,2
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+ y) define x as y.i is null, y as y.i > first(x.i) + 1 and classifier() = 'y' and match_number() < 3)
+----
+1,6
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x y) define x as count(y.*) > 0)
+----
+
+# CLASSIFIER gives a variable's name as PATTERN writes it; names are found in any case
+onlyif flatql
+query
+select * from t match_recognize (order by i measures classifier() as c, classifier(u) as cu, first(classifier()) as f, last(classifier(X)) as l, prev(classifier(), 3) as p pattern (X+ "Yy" z) subset U = (x, YY) define YY as v = 'b')
+----
+'z','Yy','X','X','X'
+
+# Expressions around them
+onlyif flatql
+query
+select * from t match_recognize (order by i measures case when count(*) > 2 then upper(classifier()) || '!' else 'few' end as c, last(x.i) - first(x.i) + 1 as n, x.i between 2 and 3 as b, x.v in ('a', 'q') as q, (select max(i) from t) as m pattern (x+ y?) define x as v = 'a' and i < (select max(i) from t), y as v = 'b')
+----
+'Y!',3,1,1,6
+'few',1,0,1,6
+
+onlyif flatql
+query
+select * from t match_recognize (order by i measures min(x.i) as lo, max(x.i) as hi, avg(x.i) as a, group_concat(v, '-') as g, array_agg(i) as l, count(y.v) as n pattern (x+ y) define y as v = 'b')
+----
+1,3,2.0000000000000000,'a-a-a-b',[1,2,3,4],1
+
+# The input: a table, a query, a CTE, a view, VALUES; its name and columns
+onlyif flatql
+query
+select * from t as q match_recognize (order by q.i measures count(*) as n pattern (x+) define x as true)
+----
+6
+
+onlyif flatql
+query
+select * from t as q (j, w) match_recognize (partition by w order by j measures count(*) as n, last(j) as j pattern (x+) define x as true) order by w
+----
+'a',4,5
+'b',1,4
+'c',1,6
+
+onlyif flatql
+query
+select * from (select i * 2 as d from t where i < 4) match_recognize (order by d measures sum(d) as s pattern (x+) define x as true)
+----
+12
+
+onlyif flatql
+query
+with c as (select i from t) select * from c match_recognize (order by i measures sum(i) as s pattern (x+) define x as true)
+----
+21
+
+onlyif flatql
+query
+select * from (values (3), (1), (2)) as c (n) match_recognize (order by n desc measures first(n) as f, last(n) as l pattern (x+) define x as true)
+----
+3,1
+
+onlyif flatql
+query
+select a.n, b.n from t match_recognize (order by i measures count(*) as n pattern (x+) define x as v = 'a') a join t match_recognize (order by i measures count(*) as n pattern (x+) define x as v = 'a') as b on a.n < b.n
+----
+1,3
+
+onlyif flatql
+query
+select (select n from (select * from t where i <= o.i) match_recognize (order by i measures count(*) as n pattern (^ x+) define x as true)) as n from t o
+----
+1
+2
+3
+4
+5
+6
+
+# It is a table of the query: WHERE, GROUP BY, and in statements that write
+onlyif flatql
+query
+select n, count(*) from t match_recognize (order by i measures count(*) as n pattern (x+ | y) define x as v = 'a') where n > 0 group by n having count(*) >= 1 order by n desc
+----
+3,1
+1,3
+
+onlyif flatql
+statement ok
+create table o (f integer primary key, n integer)
+
+onlyif flatql
+statement ok
+insert into o select * from t match_recognize (order by i measures first(i) as f, count(*) as n pattern (x+) define x as v = 'a')
+
+onlyif flatql
+statement ok
+update o set n = m.n from t match_recognize (order by i measures first(i) as f, count(*) * 10 as n pattern (x+) define x as v = 'a') as m where o.f = m.f
+
+onlyif flatql
+statement ok
+merge into o using t as q match_recognize (order by q.i measures first(i) as f, 7 as n pattern (x) define x as i >= 5) as m on o.f = m.f when matched then update set n = m.n when not matched then insert values (m.f, m.n)
+
+onlyif flatql
+query
+select * from o order by f
+----
+1,30
+5,7
+6,7
+
+# A view, a trigger and a function; renaming what they read
+onlyif flatql
+statement ok
+create view w as select m.v, m.n from t match_recognize (partition by t.v order by i measures count(*) as n pattern (x+) define x as x.i > 0 and v <> 'c') as m
+
+onlyif flatql
+statement ok
+create function longest(least integer) returns integer language sql as 'select max(n) from t match_recognize (order by i measures count(*) as n pattern (x+) define x as i >= least and v = ''a'')'
+
+onlyif flatql
+statement ok
+create table log (n integer)
+
+onlyif flatql
+statement ok
+create trigger tr after insert on t begin insert into log select n from t match_recognize (order by i measures count(*) as n pattern (^ x+) define x as v = new.v); end
+
+onlyif flatql
+statement ok
+insert into t values (7, 'a')
+
+onlyif flatql
+query
+select * from log
+----
+3
+
+onlyif flatql
+query
+select longest(1), longest(3)
+----
+3,1
+
+onlyif flatql
+statement ok
+alter table t rename column v to val
+
+onlyif flatql
+statement ok
+alter table t rename column i to id
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select * from w order by val
+----
+'a',5
+'b',1
+
+onlyif flatql
+query
+select longest(1), longest(2)
+----
+3,2
+
+onlyif flatql
+statement ok
+insert into tt values (8, 'a')
+
+onlyif flatql
+query
+select * from log
+----
+3
+3
+
+onlyif flatql
+query
+select view_definition from information_schema.views where table_name = 'w'
+----
+'select m.val, m.n from tt match_recognize (partition by tt.val order by id measures count(*) as n pattern (x+) define x as x.id > 0 and val <> ''c'') as m'
+
+onlyif flatql
+statement error
+alter table tt drop column val
+----
+error in view w after drop column: no such column: tt.val
+
+onlyif flatql
+statement error
+alter table tt alter column id type text
+----
+cannot alter type of a column used by a view or rule
+
+onlyif flatql
+query
+select column_name from information_schema.view_column_usage where view_name = 'w' order by 1
+----
+'id'
+'val'
+
+onlyif flatql
+statement error
+insert into w values (1, 2)
+----
+cannot modify w because it is a view
+
+onlyif flatql
+statement error
+drop table tt
+----
+cannot drop table tt because other objects depend on it
+
+onlyif flatql
+statement ok
+create procedure mp() language sql begin atomic merge into log using tt as a match_recognize (order by id measures last(id) as z pattern (x+) define x as val = 'a') as k on false when not matched then insert values (k.z); end
+
+onlyif flatql
+statement ok
+alter table tt rename column val to v
+
+onlyif flatql
+statement ok
+alter table tt rename column v to val
+
+onlyif flatql
+statement ok
+call mp()
+
+onlyif flatql
+query
+select * from log
+----
+3
+3
+3
+5
+8
+
+# Its place in the plan
+onlyif flatql
+query
+explain query plan select * from tt match_recognize (order by id measures 1 as n pattern (x? y?) define x as true) as m
+----
+1,0,0,'MATERIALIZE m'
+2,1,0,'SCAN tt'
+3,1,0,'MATCH_RECOGNIZE'
+4,0,0,'SCAN m'
+
+# Not reserved: an alias with its columns
+onlyif flatql
+query
+select match_recognize.a from (select 1, 2) match_recognize (a, b)
+----
+1
+
+onlyif flatql
+query
+select pattern, "define" from (select 1 as pattern, 2 as define)
+----
+1,2
+
+# Errors
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x) define y as true)
+----
+DEFINE names y, which is no variable of PATTERN
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x) define x as true, X as false)
+----
+row pattern variable X is defined more than once
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x) subset x = (x) define x as true)
+----
+row pattern variable x is defined more than once
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x) subset u = (y) define x as true)
+----
+SUBSET names y, which is no variable of PATTERN
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x y) subset u = (x, y), w = (u) define x as true)
+----
+SUBSET names u, which is no variable of PATTERN
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x) subset u = (x, x) define x as true)
+----
+SUBSET u names x more than once
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n after match skip to y pattern (x) define x as true)
+----
+no such row pattern variable: y
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n, 2 as N pattern (x) define x as true)
+----
+duplicate column name in MATCH_RECOGNIZE: N
+
+onlyif flatql
+statement error
+select * from tt match_recognize (partition by val measures 1 as val pattern (x) define x as true)
+----
+duplicate column name in MATCH_RECOGNIZE: val
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id pattern (x) define x as true)
+----
+MATCH_RECOGNIZE without PARTITION BY and MEASURES has no columns
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x))
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n define x as true)
+----
+near "define": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (partition by val || 'x' measures 1 as n pattern (x) define x as true)
+----
+PARTITION BY of MATCH_RECOGNIZE takes columns
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id + 1 measures 1 as n pattern (x) define x as true)
+----
+ORDER BY of MATCH_RECOGNIZE takes columns
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by nope measures 1 as n pattern (x) define x as true)
+----
+no such column: nope
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures x.nope as n pattern (x) define x as true)
+----
+no such column: x.nope
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures tt.id as n pattern (x) define x as true)
+----
+a column in MATCH_RECOGNIZE is qualified by a row pattern variable, not by "tt"
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures z.id as n pattern (x) define x as true)
+----
+no such column: z.id
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures last(x.id + y.id) as n pattern (x y) define x as true)
+----
+LAST() reads rows of more than one row pattern variable
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures sum(x.id + id) as n pattern (x y) define x as true)
+----
+sum() reads rows of more than one row pattern variable
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures last(1) as n pattern (x) define x as true)
+----
+the argument of LAST() must have a column or CLASSIFIER()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures first(prev(id)) as n pattern (x) define x as true)
+----
+PREV() cannot be within FIRST()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures prev(next(id)) as n pattern (x) define x as true)
+----
+NEXT() cannot be within PREV()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures sum(last(id)) as n pattern (x) define x as true)
+----
+LAST() cannot be within sum()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures last(sum(id)) as n pattern (x) define x as true)
+----
+sum() cannot be within LAST()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures sum(sum(id)) as n pattern (x) define x as true)
+----
+sum() cannot be within sum()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures prev(id, -1) as n pattern (x) define x as true)
+----
+the offset of PREV() must be a non-negative integer
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures prev(id, 1.5) as n pattern (x) define x as true)
+----
+the offset of PREV() must be a non-negative integer
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures prev(id, id) as n pattern (x) define x as true)
+----
+the offset of PREV() must be a constant
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures prev(id, 1, 2) as n pattern (x) define x as true)
+----
+wrong number of arguments to function PREV()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures classifier(id) as n pattern (x) define x as true)
+----
+classifier() takes a row pattern variable
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures match_number(1) as n pattern (x) define x as true)
+----
+wrong number of arguments to function match_number()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures count(z.*) as n pattern (x) define x as true)
+----
+no such row pattern variable: z
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures row_number() over () as n pattern (x) define x as true)
+----
+misuse of window function row_number()
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures (select x.id) as n pattern (x) define x as true)
+----
+no such column: x.id
+
+onlyif flatql
+statement error
+select (select n from tt match_recognize (order by id measures o.id as n pattern (x) define x as true)) from tt o
+----
+no such column: o.id
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x{0}) define x as true)
+----
+a quantifier's upper bound must be greater than zero
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x{3,2}) define x as true)
+----
+a quantifier's lower bound must not exceed its upper bound
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x{,}) define x as true)
+----
+near "}": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x**) define x as true)
+----
+near "*": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern (x |) define x as true)
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select * from tt match_recognize (order by id measures 1 as n pattern ((x{1000}){1000}) define x as true)
+----
+the row pattern is too large
+
+onlyif flatql
+statement error
+select * from (tt a join tt b on true) match_recognize (measures 1 as n pattern (x) define x as true)
+----
+MATCH_RECOGNIZE takes a table or a query, not a join
+
+onlyif flatql
+statement error
+select * from tt match_recognize (measures 1 as n pattern (x) define x as true) match_recognize (measures 1 as n pattern (x) define x as true)
+----
+near "1": syntax error
+
+onlyif flatql
+statement error
+with recursive c (n) as (select 1 union all select k from c match_recognize (measures n + 1 as k pattern (x) define x as true) where k < 3) select * from c
+----
+circular reference: c
+
+onlyif flatql
+statement error
+select prev(id) from tt
+----
+no such function: prev
+
+onlyif flatql
+statement error
+select classifier() from tt
+----
+no such function: classifier
