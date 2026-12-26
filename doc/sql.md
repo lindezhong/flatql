@@ -81,7 +81,7 @@ ALTER TABLE [db.]table ALTER [COLUMN] column DROP EXPRESSION [IF EXISTS]
 
 [WITH [RECURSIVE] cte, ...]
 SELECT [DISTINCT] columns [FROM tables] [WHERE ...] [GROUP BY [DISTINCT] group, ... [HAVING ...]]
-  [WINDOW name AS (window), ...]
+  [WINDOW name AS (window), ...]   -- a window may have a PATTERN
   [UNION | INTERSECT | EXCEPT [ALL | DISTINCT] [CORRESPONDING [BY (columns)]]
     SELECT ... | VALUES ... | TABLE t | (query)]...
   [ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST], ...] [LIMIT n [OFFSET m]]   -- or LIMIT m, n
@@ -1312,6 +1312,8 @@ WINDOW w AS (ORDER BY start);
   CURRENT_ROW)` and `ROW_NUMBER(FRAME_ROW)`](functions.md#window-functions), the standard's.
 - `WINDOW` names windows; `OVER name` uses one as it is, `OVER (name ...)` adds an `ORDER
   BY` (when it has none) and a frame (when it has none) to it.
+- A window may have a row pattern, the standard's: the frame of a row is then the match that
+  begins at it, and `m OVER w` a measure of it ([Row pattern recognition](#in-a-window)).
 - Without `ORDER BY`, rows come in the order of the first window (its partitions and
   order), as in SQLite.
 - Errors as SQLite's: `misuse of window function f()` (in `WHERE`, `GROUP BY`, `HAVING`,
@@ -2493,9 +2495,44 @@ quantifier:  *  +  ?  {n}  {n,}  {n,m}  {,m}
   `PERMUTE` are written out: a pattern of over 100,000 steps is an error (`the row pattern is
   too large`).
 
+#### In a window
+
+```sql
+SELECT day, price, low OVER w AS low, count(*) OVER w AS days FROM ticker
+WINDOW w AS (
+  PARTITION BY symbol ORDER BY day
+  MEASURES last(b.price) AS low
+  ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
+  AFTER MATCH SKIP PAST LAST ROW
+  PATTERN (a b+) DEFINE b AS b.price < prev(b.price)
+);   -- at the first day of a fall its lowest price and its days, at the others NULL and 0
+```
+
+```
+(... [ORDER BY ...] [MEASURES expr AS name, ...]
+  ROWS BETWEEN CURRENT ROW AND CURRENT ROW | n FOLLOWING | UNBOUNDED FOLLOWING
+  [AFTER MATCH SKIP ...] [INITIAL | SEEK]
+  PATTERN (pattern) [SUBSET ...] DEFINE ...)
+```
+
+- From each row of a partition a match is looked for among the rows of its frame: one that begins
+  at the row (`INITIAL`, the default) or the first there is (`SEEK`). `prev` and `next` do not
+  leave the frame.
+- Aggregates, `first_value`, `last_value` and `nth_value` over the window then read the rows of the
+  match only; without a match, no row. `rank`, `lag` and the others that read no frame are as ever.
+- `m OVER w` is the measure `m` at the match's last row, NULL without a match. It stands where a
+  window function may.
+- `AFTER MATCH SKIP` leaves rows out as in `MATCH_RECOGNIZE`: they have no match. With `TO NEXT ROW`
+  every row is tried.
+- The frame starts at `CURRENT ROW`, counts `ROWS`, and takes no `EXCLUDE`. `match_number()`,
+  `^`, `$`, `()` and `ONE` or `ALL ROWS PER MATCH` are not for a window.
+- With `n FOLLOWING`, or `prev` in a condition, each row's frame is searched anew.
+
 The standard's text of these rules is not public as a whole. flatql follows ISO/IEC TR
-19075-5:2016 as far as it is, and Oracle's and Trino's manuals; that two columns of one name are an
-error is flatql's own choice.
+19075-5:2016 as far as it is, and Oracle's and Trino's manuals. Not checked against the standard:
+that two columns or measures of one name are an error; in a window, that `()` is refused, that
+`{- -}` is taken without effect, that a match without rows has its measures computed (`count(*)` is
+0), and that `SKIP TO NEXT ROW` with `SEEK` goes on after the row the search began at.
 
 ### IS JSON
 

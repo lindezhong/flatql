@@ -44,3 +44,17 @@ SELECT day, price, n, days FROM ticker MATCH_RECOGNIZE (
 -- 1   | 7     | 1    | 2
 -- 2   | 5     | 1    | 2
 -- 3   | 8     | NULL | NULL
+
+-- In a window: at the first day of each fall, its lowest price and how many days it has.
+SELECT symbol, day, low OVER w AS low, count(*) OVER w AS days FROM ticker
+WHERE symbol = 'XYZ'
+WINDOW w AS (
+  ORDER BY day
+  MEASURES last(b.price) AS low
+  ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
+  PATTERN (a b+) DEFINE b AS b.price < prev(b.price)
+) ORDER BY day LIMIT 3;
+-- symbol | day | low  | days
+-- XYZ    | 1   | NULL | 0
+-- XYZ    | 2   | 35   | 4
+-- XYZ    | 3   | NULL | 0

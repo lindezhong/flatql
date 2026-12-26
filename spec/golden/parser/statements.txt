@@ -842,6 +842,13 @@
 (select
   (*)
   (from (select (*) (from t)) (match-recognize (measure (last (col x.c) (final)) as l) (measure (count * (running)) as n) (all-rows omit) (skip-to past) (pattern (seq x (exclude (repeat{1,} y)))) (define x (col TRUE)))))
+-- SELECT m OVER w, m OVER (w MEASURES first(x.a) AS m ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING PATTERN (x+) DEFINE x AS TRUE), a over FROM t WINDOW w AS (ORDER BY a MEASURES last(a) AS m ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING AFTER MATCH SKIP TO x SEEK PATTERN (x y) DEFINE y AS TRUE)
+(select
+  (column (measure m (over w)))
+  (column (measure m (over (window w (rows current (following 2)) (match-recognize (measure (first (col x.a)) as m) (skip-to past) (pattern (repeat{1,} x)) (define x (col TRUE)))))))
+  (column (col a) as over)
+  (from t)
+  (window-def w (window (order-by (col a)) (rows current unbounded) (match-recognize (measure (last (col a)) as m) (seek) (skip-to last x) (pattern (seq x y)) (define y (col TRUE))))))
 -- SELECT match_recognize.a FROM t match_recognize (a, b), u AS match_recognize
 (select
   (column (col match_recognize.a))

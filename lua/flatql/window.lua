@@ -5,11 +5,14 @@
 --
 -- A window, as the planner gives it:
 --   { partition = { fs, terms }, order = { fs, terms }, frame = { type = "rows" | "range"
---     | "groups", start, finish, exclude }, offsets = function giving the frame's offsets }
+--     | "groups", start, finish, exclude }, offsets = function giving the frame's offsets,
+--     match? }
+--   match (R020, rowpattern.lua M.window): the frame of a row is then what the row pattern matches
+--   from it on, nothing without a match; compute() keeps those of a partition in w.reduced.
 --   (fs: functions of a row; terms: order_compare's terms; a bound is { kind, x })
 -- A function:
 --   { window, name (built-in) or d (an aggregate) and ctx, args = { f... }, filter?,
---     nested? }
+--     nested? } or { window, measure }: the match's measure of that number
 -- nested (T619): the arguments have nested window functions (planner.lua nested_window). They
 -- read there the partition's rows and the places in it of the rows their markers name.
 local M = {}
@@ -116,6 +119,9 @@ end
 -- when first > last). peer: position -> its peer group; gs, ge: a group's first and last
 -- positions; ov: position -> ORDER BY values; cmp1: the first ORDER BY term's comparison.
 local function frame_of(w, j, m, peer, gs, ge, ngroups, ov, cmp1, off)
+  if w.reduced then
+    return w.reduced.first[j], w.reduced.last[j]
+  end
   local f = w.frame
   local ty = f.type
   local g = peer[j]
@@ -220,7 +226,16 @@ local function partition_values(fn, k, rows, m, peer, gs, ge, ngroups, ov, cmp1,
       end
     end
   end
-  if name == "row_number" then
+  if fn.measure then
+    for j = 1, m do
+      local v = w.reduced.values[j]
+      if v then
+        out[rows[j]][k] = v[fn.measure]
+      else
+        out[rows[j]][k] = NULL
+      end
+    end
+  elseif name == "row_number" then
     for j = 1, m do
       out[rows[j]][k] = j
     end
@@ -577,12 +592,26 @@ function M.compute(rows, fns, order_compare)
       }
     end
     local off
+    if w.match then
+      off = w.offsets()
+      local whole = w.frame.finish.kind == "unbounded"
+      for _, part in ipairs(parts) do
+        local n = #part.rows
+        w.reduced = nil
+        local first, last, values = w.match.reduce(part.rows, function(j)
+          local _, e = frame_of(w, j, n, part.peer, part.gs, part.ge, part.ng, part.ov, cmp1, off)
+          return e
+        end, whole)
+        part.reduced = { first = first, last = last, values = values }
+      end
+    end
     for _, k in ipairs(of[w]) do
       local fn = fns[k]
       if not fn.name or M.BUILTIN[fn.name].framed then
         off = off or w.offsets()
       end
       for _, part in ipairs(parts) do
+        w.reduced = part.reduced
         partition_values(
           fn,
           k,

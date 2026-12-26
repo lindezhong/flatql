@@ -7,7 +7,8 @@
 --     skip = { to = "past" | "next" | "first" | "last", var },
 --     pattern, subset = { { name, vars } }, define = { { name, expr, tok } } }
 --
--- which rowpattern.lua plans. A pattern is a tree of
+-- which rowpattern.lua plans. A window's (R020) has window = true, seek (SEEK) and only measures,
+-- skip, pattern, subset and define. A pattern is a tree of
 --
 --   { kind = "var", name } { kind = "seq" | "alt" | "permute", list } { kind = "empty" }
 --   { kind = "repeat", of, min, max?, reluctant? } { kind = "start" } { kind = "finish" }
@@ -199,7 +200,7 @@ function M.new(p)
   end
 
   -- AFTER MATCH SKIP ...
-  local function skip_to()
+  local function skip_to(window)
     expect_kw("MATCH")
     expect_word("SKIP")
     if accept_word("PAST") then
@@ -213,7 +214,11 @@ function M.new(p)
       return { to = "next" }
     end
     local to = "last"
-    if p.is_name(1) and not (is_word("PATTERN", 1) and is_op("(", 2)) then
+    local k = 1 -- the word after a variable alone: PATTERN, in a window INITIAL or SEEK before it
+    if window and (is_word("INITIAL", 1) or is_word("SEEK", 1)) and is_word("PATTERN", 2) then
+      k = 2
+    end
+    if p.is_name(1) and not (is_word("PATTERN", k) and is_op("(", k + 1)) then
       if accept_word("FIRST") then
         to = "first"
       else
@@ -236,9 +241,12 @@ function M.new(p)
     return list
   end
 
-  -- [AFTER MATCH ...] PATTERN (...) [SUBSET ...] DEFINE ...
+  -- [AFTER MATCH ...] [INITIAL | SEEK] PATTERN (...) [SUBSET ...] DEFINE ...
   local function common(m)
-    m.skip = accept_word("AFTER") and skip_to() or { to = "past" }
+    m.skip = accept_word("AFTER") and skip_to(m.window) or { to = "past" }
+    if m.window and not accept_word("INITIAL") then
+      m.seek = accept_word("SEEK")
+    end
     expect_word("PATTERN")
     expect_op("(")
     if is_op(")") then
@@ -268,6 +276,16 @@ function M.new(p)
       expect_kw("AS")
       m.define[#m.define + 1] = { name = n, expr = p.parse_expr(), tok = t }
     until not accept_op(",")
+  end
+
+  -- RUNNING and FINAL stood before calls of the usual form: the others are no aggregates.
+  local function check_marked(marked)
+    for _, tok in ipairs(marked) do
+      if not tok.plain_call then -- (SUBSTRING(x FROM 2), CAST ...)
+        local word = tok.semantics:upper()
+        p.fail_at(tok, "ERROR", "%s is for aggregates, FIRST and LAST only", word)
+      end
+    end
   end
 
   -- MATCH_RECOGNIZE (...) at the cursor, of the FROM term input.
@@ -321,16 +339,47 @@ function M.new(p)
     excluding = nil
     common(m)
     expect_op(")")
-    for _, tok in ipairs(marked) do
-      if not tok.plain_call then -- (SUBSTRING(x FROM 2), CAST ...: no aggregate)
-        local word = tok.semantics:upper()
-        p.fail_at(tok, "ERROR", "%s is for aggregates, FIRST and LAST only", word)
-      end
-    end
+    check_marked(marked)
     if excluding and m.all == "unmatched" then
       p.fail_at(excluding, "SYNTAX", "WITH UNMATCHED ROWS takes no {- -} in PATTERN")
     end
     return m
+  end
+
+  ---Whether a window's MEASURES or row pattern is at the cursor (after its frame: framed).
+  ---@param framed boolean
+  ---@return boolean
+  function P.in_window(framed)
+    if framed then
+      return is_word("AFTER") or is_word("INITIAL") or is_word("SEEK") or is_word("PATTERN")
+    end
+    return is_word("MEASURES")
+  end
+
+  ---The row pattern of a window (R020): frame() reads its frame, which stands between the
+  ---MEASURES and the rest.
+  ---@param frame fun(): table?
+  ---@return table? match nil without a pattern
+  ---@return table? frame
+  function P.window(frame)
+    local t = peek()
+    local m = { window = true, line = t.line, col = t.col, measures = {} }
+    local marked
+    if P.in_window(false) then
+      marked = rewrite()
+      p.advance(1)
+      m.measures = measures()
+    end
+    local f = frame()
+    if not marked and not P.in_window(true) then
+      return nil, f
+    elseif not f then
+      syntax()
+    end
+    marked = marked or rewrite()
+    common(m)
+    check_marked(marked)
+    return m, f
   end
 
   ---The FROM term that input MATCH_RECOGNIZE (...) is, at the cursor at that word.
@@ -400,6 +449,9 @@ function M.dump(m, dump_expr)
   end
   if m.all then
     parts[#parts + 1] = "(all-rows " .. m.all .. ")"
+  end
+  if m.seek then
+    parts[#parts + 1] = "(seek)"
   end
   parts[#parts + 1] = ("(skip-to %s%s)"):format(m.skip.to, m.skip.var and " " .. m.skip.var or "")
   parts[#parts + 1] = "(pattern " .. dump_pattern(m.pattern) .. ")"

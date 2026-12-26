@@ -213,6 +213,8 @@ local PREC = {
   UNARY = 12, -- BITNOT, unary + -
 }
 
+local FRAME = { RANGE = "range", ROWS = "rows", GROUPS = "groups" } -- a window frame's units
+
 -- The aggregates that take WITHIN GROUP (func.c: SQLITE_SELFORDER1).
 local ORDERED_SET =
   { median = true, percentile = true, percentile_cont = true, percentile_disc = true }
@@ -849,12 +851,61 @@ function M.parse(sql, file, dynamic)
   -- frame is ROWS | RANGE | GROUPS, a start or BETWEEN start AND end (the end CURRENT ROW
   -- by default), [EXCLUDE NO OTHERS | CURRENT ROW | GROUP | TIES]; without one, the frame
   -- is RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (implicit: a window based on this
-  -- one may give its own).
+  -- one may give its own). With [MEASURES ...] before the frame and a row pattern after it, the
+  -- standard's R020 (parsepattern.lua).
+  local later_parsers -- below
+  local function window_frame()
+    local t = peek()
+    if t.type ~= "keyword" or not FRAME[t.value] then
+      return nil
+    end
+    i = i + 1
+    local f = { type = FRAME[t.value] }
+    if accept_kw("BETWEEN") then
+      f.start = frame_bound(true)
+      expect_kw("AND")
+      f.finish = frame_bound(false)
+    else
+      f.start = frame_bound(true)
+      f.finish = { kind = "current" }
+    end
+    if accept_kw("EXCLUDE") then
+      if accept_kw("NO") then
+        expect_kw("OTHERS")
+        f.exclude = "no others"
+      elseif accept_kw("CURRENT") then
+        expect_kw("ROW")
+        f.exclude = "current row"
+      elseif accept_kw("GROUP") then
+        f.exclude = "group"
+      else
+        expect_kw("TIES")
+        f.exclude = "ties"
+      end
+    end
+    -- A start may not come after the end in UNBOUNDED PRECEDING, n PRECEDING, CURRENT
+    -- ROW, n FOLLOWING, UNBOUNDED FOLLOWING (window.c sqlite3WindowAlloc).
+    local s, e = f.start.kind, f.finish.kind
+    if
+      (s == "current" and e == "preceding")
+      or (s == "following" and (e == "preceding" or e == "current"))
+    then
+      fail_at(t, "ERROR", "unsupported frame specification")
+    end
+    return f
+  end
+
   local function window_spec()
     local w = {}
-    local FRAME = { RANGE = "range", ROWS = "rows", GROUPS = "groups" }
     local t = peek()
-    if is_name() and not (t.type == "keyword" and (t.value == "PARTITION" or FRAME[t.value])) then
+    local measures = is_word("MEASURES")
+      and not (is_op(")", 1) or is_kw("PARTITION", 1) or is_kw("ORDER", 1))
+      and not (peek(1).type == "keyword" and FRAME[peek(1).value])
+    if
+      is_name()
+      and not measures
+      and not (t.type == "keyword" and (t.value == "PARTITION" or FRAME[t.value]))
+    then
       w.base = (name())
     end
     if accept_kw("PARTITION") then
@@ -868,42 +919,16 @@ function M.parse(sql, file, dynamic)
       expect_kw("BY")
       w.order_by = order_terms()
     end
-    t = peek()
-    if t.type == "keyword" and FRAME[t.value] then
-      i = i + 1
-      local f = { type = FRAME[t.value] }
-      if accept_kw("BETWEEN") then
-        f.start = frame_bound(true)
-        expect_kw("AND")
-        f.finish = frame_bound(false)
-      else
-        f.start = frame_bound(true)
-        f.finish = { kind = "current" }
-      end
-      if accept_kw("EXCLUDE") then
-        if accept_kw("NO") then
-          expect_kw("OTHERS")
-          f.exclude = "no others"
-        elseif accept_kw("CURRENT") then
-          expect_kw("ROW")
-          f.exclude = "current row"
-        elseif accept_kw("GROUP") then
-          f.exclude = "group"
-        else
-          expect_kw("TIES")
-          f.exclude = "ties"
-        end
-      end
-      -- A start may not come after the end in UNBOUNDED PRECEDING, n PRECEDING, CURRENT
-      -- ROW, n FOLLOWING, UNBOUNDED FOLLOWING (window.c sqlite3WindowAlloc).
-      local s, e = f.start.kind, f.finish.kind
-      if
-        (s == "current" and e == "preceding")
-        or (s == "following" and (e == "preceding" or e == "current"))
-      then
-        fail_at(t, "ERROR", "unsupported frame specification")
-      end
-      w.frame = f
+    local frame = window_frame
+    if is_word("MEASURES") then
+      w.match, w.frame = later_parsers("pattern").window(frame)
+      return w
+    end
+    w.frame = frame()
+    if w.frame and is_name() then
+      w.match = later_parsers("pattern").window(function()
+        return w.frame
+      end)
     end
     return w
   end
@@ -912,7 +937,6 @@ function M.parse(sql, file, dynamic)
   -- closures of M.parse again, each finding its upvalues): SQL/MED's statements' (no kind),
   -- the standard's string forms' ("std"), MERGE's ("merge"), typed literals' ("typed").
   -- Below.
-  local later_parsers
   local parse_statement -- (a routine's BEGIN ATOMIC body has statements)
 
   -- A function call after its name: f(args), f(DISTINCT x), count(*), then FILTER (WHERE
@@ -1393,6 +1417,20 @@ function M.parse(sql, file, dynamic)
         end
         local c = { kind = "column", table = n1, name = n2, quoted = q2, tok = t2, ttok = t1 }
         return subscript() and later_parsers("json").accessor(c) or c
+      end
+      if is_word("OVER") and (is_op("(", 1) or is_name(1) and not is_kw("WINDOW", 1)) then
+        -- m OVER w: a measure of the window's row pattern (R020)
+        i = i + 1
+        local m =
+          { kind = "call", name = n1, std = "measure", args = {}, line = t.line, col = t.col }
+        m.distinct, m.star = false, false
+        if accept_op("(") then
+          m.over = window_spec()
+          expect_op(")")
+        else
+          m.over = { name = (name()) }
+        end
+        return m
       end
       return { kind = "column", name = n1, quoted = q1, line = t.line, col = t.col, tok = t1 }
     end
@@ -7789,6 +7827,9 @@ local function dump_window(w)
       f.exclude and (" (exclude " .. f.exclude .. ")") or ""
     )
   end
+  if w.match then
+    parts[#parts + 1] = require("flatql.parsepattern").dump(w.match, dump_expr)
+  end
   return table.concat(parts, " ") .. ")"
 end
 
@@ -7903,8 +7944,12 @@ function dump_expr(e)
     if e.over then
       order = order .. " (over " .. dump_window(e.over) .. ")"
     end
+    local name = q(e.schema, e.std and (e.name .. "-std") or e.name)
+    if e.std == "measure" then
+      name = "measure " .. e.name
+    end
     return ("(%s%s%s%s)"):format(
-      q(e.schema, e.std and (e.name .. "-std") or e.name) .. (e.opts and dump_opts(e.opts) or ""),
+      name .. (e.opts and dump_opts(e.opts) or ""),
       e.distinct and " distinct" or "",
       args ~= "" and (" " .. args) or "",
       order

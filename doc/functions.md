@@ -670,7 +670,7 @@ window function or in an aggregate inside the argument they are an error: `misus
 window function value_of()`.
 
 The functions of a row pattern, `prev`, `next`, `first`, `last`, `classifier` and `match_number`,
-are only within [`MATCH_RECOGNIZE`](sql.md#row-pattern-recognition).
+are only within [`MATCH_RECOGNIZE`](sql.md#row-pattern-recognition) and a window's `PATTERN`.
 
 ## Collations
 

@@ -406,7 +406,7 @@ end
 ---The context's column e, x.c of the variable x or c of any row, or nil (planner.lua
 ---find_column): in an argument of a navigation or an aggregate its value in the row asked for,
 ---elsewhere in the variable's last row.
-local function column(e, cx, planner)
+local function column(e, cx)
   local m, st = cx.match, cx.match.st
   local v = ALL
   if e.schema then
@@ -424,7 +424,7 @@ local function column(e, cx, planner)
       return nil
     end
   end
-  local x = planner.lookup_name(
+  local x = m.lookup(
     { kind = "column", name = e.name, tok = e.tok, quoted = e.quoted, member_of = e.member_of },
     cx
   )
@@ -509,6 +509,7 @@ local function navigation(e, cx, name, planner)
     m.depends = m.depends or m.defining ~= nil
   end
   note(m, v)
+  m.looks_back = m.looks_back or physical == "prev"
   local jump = physical and e.args[2] and offset_of(e.args[2], what:sub(1, -3), cx, planner)
   local nth = (of ~= e or not physical) and of.args[2]
   nth = nth and offset_of(nth, logical:upper(), cx, planner)
@@ -688,6 +689,9 @@ local function call(e, cx, name, planner)
     E.raise("ERROR", "wrong number of arguments to function %s()", e.name)
   end
   local st = cx.match.st
+  if cx.match.window then
+    E.raise("ERROR", "MATCH_NUMBER() is not allowed in a window")
+  end
   return {
     f = function()
       return st.number
@@ -772,6 +776,59 @@ local function next_start(st, skip, v)
   return p
 end
 
+-- The match of a clause, the context of its expressions, over the columns of scopes that lookup
+-- finds, and the conditions of its variables, by number.
+local function matcher(cx, spec, scopes, lookup, planner)
+  local session = cx.session
+  local outer = planner.context(session, nil, cx.param)
+  local root = cx
+  while root.outer do
+    root = root.outer
+  end
+  outer.routine = root.routine
+
+  local m = new_match(spec)
+  m.input, m.outer, m.lookup, m.window = spec.input, outer, lookup, spec.window
+  local mcx = planner.context(session, nil, cx.param)
+  mcx.scopes, mcx.match, mcx.clause = scopes, m, "match"
+  function m.column(e, c)
+    return column(e, c)
+  end
+  function m.call(e, c, name)
+    return call(e, c, name, planner)
+  end
+  function m.aggregate(e, c, d, n)
+    return aggregate(e, c, d, n, planner)
+  end
+
+  local conditions = {}
+  for _, d in ipairs(spec.define) do
+    local v = m.primary[lower(d.name)]
+    if not v then
+      E.raise("ERROR", "DEFINE names %s, which is no variable of PATTERN", d.name)
+    elseif conditions[v] then
+      E.raise("ERROR", "row pattern variable %s is defined more than once", d.name)
+    end
+    m.defining = v
+    conditions[v] = planner.compile(d.expr, mcx).f
+    m.defining = nil
+    distinct.condition(d.expr, mcx, "DEFINE")
+  end
+  return m, mcx, conditions
+end
+
+-- The variable of AFTER MATCH SKIP TO.
+local function skip_target(m, spec)
+  if spec.skip.var then
+    local target = m.vars[lower(spec.skip.var)]
+    if not target then
+      E.raise("ERROR", "no such row pattern variable: %s", spec.skip.var)
+    end
+    return target
+  end
+  return nil
+end
+
 ---The plan of t MATCH_RECOGNIZE (...).
 ---@param cx table the query's it is in
 ---@param spec table parsepattern.lua's
@@ -782,13 +839,6 @@ end
 function M.plan(cx, spec, scope, get, planner)
   local session = cx.session
   scope.realm, scope.index, scope.offset = session.realm, 1, 0
-  local outer = planner.context(session, nil, cx.param)
-  local root = cx
-  while root.outer do
-    root = root.outer
-  end
-  outer.routine = root.routine
-
   local names, cols, origin, taken = {}, {}, {}, {}
   local function output(name, x, ast, xcx, tok)
     local key = lower(name)
@@ -840,33 +890,7 @@ function M.plan(cx, spec, scope, get, planner)
     end
   end
 
-  local m = new_match(spec)
-  m.input, m.outer = spec.input, outer
-  local mcx = planner.context(session, nil, cx.param)
-  mcx.scopes[1], mcx.match, mcx.clause = scope, m, "match"
-  function m.column(e, c)
-    return column(e, c, planner)
-  end
-  function m.call(e, c, name)
-    return call(e, c, name, planner)
-  end
-  function m.aggregate(e, c, d, n)
-    return aggregate(e, c, d, n, planner)
-  end
-
-  local conditions = {}
-  for _, d in ipairs(spec.define) do
-    local v = m.primary[lower(d.name)]
-    if not v then
-      E.raise("ERROR", "DEFINE names %s, which is no variable of PATTERN", d.name)
-    elseif conditions[v] then
-      E.raise("ERROR", "row pattern variable %s is defined more than once", d.name)
-    end
-    m.defining = v
-    conditions[v] = planner.compile(d.expr, mcx).f
-    m.defining = nil
-    distinct.condition(d.expr, mcx, "DEFINE")
-  end
+  local m, mcx, conditions = matcher(cx, spec, { scope }, planner.lookup_name, planner)
   local measures = {}
   for i, x in ipairs(spec.measures) do
     local c = planner.compile(x.expr, mcx)
@@ -884,14 +908,8 @@ function M.plan(cx, spec, scope, get, planner)
   if #names == 0 then
     E.raise("ERROR", "MATCH_RECOGNIZE without PARTITION BY and MEASURES has no columns")
   end
-  local target
-  if spec.skip.var then
-    target = m.vars[lower(spec.skip.var)]
-    if not target then
-      E.raise("ERROR", "no such row pattern variable: %s", spec.skip.var)
-    end
-  end
-  if mcx.correlated or outer.correlated then
+  local target = skip_target(m, spec)
+  if mcx.correlated or m.outer.correlated then
     cx.correlated = true
   end
 
@@ -996,5 +1014,98 @@ function M.plan(cx, spec, scope, get, planner)
     correlated = cx.correlated,
   }
 end
+
+-- What a window's pattern may not have.
+local function check_window(e)
+  if e.kind == "start" or e.kind == "finish" then
+    E.raise(
+      "ERROR",
+      "%s is not allowed in the PATTERN of a window",
+      e.kind == "start" and "^" or "$"
+    )
+  elseif e.kind == "empty" then
+    E.raise("ERROR", "() is not allowed in the PATTERN of a window")
+  end
+  for _, x in ipairs(e.list or { e.of }) do
+    check_window(x)
+  end
+end
+
+---The row pattern of a window (R020; window.lua): the measures by name (in lower case), { index, x,
+---ast, cx }, and reduce(rows, finish, whole), which looks for a match from each of the partition's
+---rows on, within its frame: up to the row finish(j), whole when that is always the last one.
+---It gives the first and the last row of the match by row (the last before the first without one)
+---and the measures' values, nil without a match.
+---@param cx table the query's
+---@param spec table
+---@param frame table the window's
+---@param lookup fun(e: table, cx: table): table? a column of the query
+---@param planner table
+---@return table
+function M.window(cx, spec, frame, lookup, planner)
+  if frame.type ~= "rows" or frame.start.kind ~= "current" then
+    E.raise("ERROR", "the frame of a window with PATTERN must be ROWS BETWEEN CURRENT ROW AND ...")
+  elseif frame.exclude and frame.exclude ~= "no others" then
+    E.raise("ERROR", "the frame of a window with PATTERN takes no EXCLUDE")
+  end
+  check_window(spec.pattern)
+  local m, mcx, conditions = matcher(cx, spec, cx.scopes, lookup, planner)
+  local measures, fs = {}, {}
+  for i, x in ipairs(spec.measures) do
+    local key = lower(x.name)
+    if measures[key] then
+      E.raise("ERROR", "duplicate measure in a window: %s", x.name)
+    end
+    local c = planner.compile(x.expr, mcx)
+    measures[key], fs[i] = { index = i, x = c, ast = x.expr, cx = mcx }, c.f
+  end
+  local target = skip_target(m, spec)
+  if mcx.correlated or m.outer.correlated then
+    cx.correlated = true
+  end
+  local steps, loops = program(spec.pattern, m.vars)
+  local st = m.st
+  -- What failed from one row fails from the next too, unless its frame decides it.
+  local lasting = not m.depends and not loops
+  local shared = lasting and not m.looks_back
+
+  local function reduce(rows, finish, whole)
+    if st.from then
+      st.take(st.from)
+    end
+    st.rows, st.from = rows, nil
+    local first, last, values = {}, {}, {}
+    local failed = shared and whole and {} or nil
+    local free = 1 -- the row the next match may start at
+    for j = 1, #rows do
+      first[j], last[j] = j, j - 1
+      if j >= free then
+        st.lo, st.hi = j, finish(j)
+        local known = failed or lasting and {} or nil
+        local p = j
+        local found = attempt(st, steps, conditions, p, known)
+        while not found and spec.seek and p < st.hi do
+          p = p + 1
+          found = attempt(st, steps, conditions, p, known)
+        end
+        if found then
+          first[j], last[j] = st.from, st.last
+          local v = {}
+          for i, f in ipairs(fs) do
+            v[i] = f(rows[p])
+          end
+          values[j] = v
+          free = spec.skip.to == "next" and j + 1 or next_start(st, spec.skip, target)
+          failed = failed and {}
+        end
+      end
+    end
+    return first, last, values
+  end
+  return { measures = measures, reduce = reduce }
+end
+
+-- A measure x whose value f gives.
+M.with = with
 
 return M

@@ -153,9 +153,8 @@ skipif postgresql
 statement ok
 insert into ticker values ('XYZ', date '2009-06-08', 50), ('XYZ', date '2009-06-09', 60), ('XYZ', date '2009-06-10', 49), ('XYZ', date '2009-06-11', 40), ('XYZ', date '2009-06-12', 35), ('XYZ', date '2009-06-13', 45), ('XYZ', date '2009-06-14', 45), ('ABC', date '2009-06-08', 7), ('ABC', date '2009-06-09', 8)
 
-# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select tradeday, low over w, count(*) over w, first_value(price) over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between current row and unbounded following after match skip past last row pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
 ----
@@ -167,9 +166,8 @@ select tradeday, low over w, count(*) over w, first_value(price) over w from tic
 2009-06-13,NULL,0,NULL
 2009-06-14,NULL,0,NULL
 
-# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none; no row pattern recognition
+# by hand: ISO/IEC 9075-2:2016, as in SIGMOD Record 47:2 (Michels et al.) and Trino's manual; PostgreSQL has none
 skipif postgresql
-xfail flatql
 query
 select tradeday, low over w, count(*) over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between current row and unbounded following after match skip to next row initial pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
 ----
@@ -185,6 +183,46 @@ select tradeday, low over w, count(*) over w from ticker where symbol = 'XYZ' wi
 skipif postgresql
 statement error
 select tradeday, low over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between unbounded preceding and unbounded following after match skip past last row pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
+----
+
+# by hand: ISO/IEC 9075-2:2016, as in Trino's manual; PostgreSQL has none
+skipif postgresql
+query
+select tradeday, low over w, count(*) over w from ticker where symbol = 'XYZ' window w as (order by tradeday measures last(d.price) as low rows between current row and 3 following after match skip to next row seek pattern (a d+) define d as d.price < prev(d.price)) order by tradeday
+----
+2009-06-08,40,3
+2009-06-09,35,4
+2009-06-10,35,3
+2009-06-11,35,2
+2009-06-12,NULL,0
+2009-06-13,NULL,0
+2009-06-14,NULL,0
+
+# by hand: ISO/IEC 9075-2:2016, as in Trino's manual; PostgreSQL has none
+skipif postgresql
+query
+select symbol, tradeday, s over (partition by symbol order by tradeday measures sum(u.price) as s rows between current row and 1 following pattern (a b) subset u = (a, b) define b as b.price > a.price) from ticker order by symbol, tradeday
+----
+'ABC',2009-06-08,15
+'ABC',2009-06-09,NULL
+'XYZ',2009-06-08,110
+'XYZ',2009-06-09,NULL
+'XYZ',2009-06-10,NULL
+'XYZ',2009-06-11,NULL
+'XYZ',2009-06-12,80
+'XYZ',2009-06-13,NULL
+'XYZ',2009-06-14,NULL
+
+# by hand: ISO/IEC 9075-2:2016, as in Trino's manual; PostgreSQL has none
+skipif postgresql
+statement error
+select n over w from ticker window w as (order by tradeday measures match_number() as n rows between current row and unbounded following pattern (a) define a as true)
+----
+
+# by hand: ISO/IEC 9075-2:2016, as in Trino's manual; PostgreSQL has none
+skipif postgresql
+statement error
+select count(*) over w from ticker window w as (order by tradeday rows between current row and unbounded following pattern (^ a) define a as true)
 ----
 
 feature R030

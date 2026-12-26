@@ -15,11 +15,20 @@ SELECT min(x) OVER w1 FROM t1
 ----
 no such function: x_count
 
+# x OVER w1 is a measure of a window's row pattern, the standard's (R020)
+skipif flatql
 statement error
 SELECT min(x) FILTER (WHERE x_count(x) OVER w1) OVER w1 FROM t1
   WINDOW w1 AS (PARTITION BY x OVER w1);
 ----
 near "OVER": syntax error
+
+onlyif flatql
+statement error
+SELECT min(x) FILTER (WHERE x_count(x) OVER w1) OVER w1 FROM t1
+  WINDOW w1 AS (PARTITION BY x OVER w1);
+----
+misuse of the measure x
 
 reset
 statement ok

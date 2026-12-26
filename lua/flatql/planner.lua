@@ -1826,6 +1826,7 @@ local function chain_window(spec, defs)
     partition = base.partition,
     order_by = spec.order_by or base.order_by,
     frame = spec.frame,
+    match = spec.match,
   }
 end
 
@@ -1866,6 +1867,9 @@ end
 local function compile_window(spec, cx)
   local W = cx.win
   local key = ast_key({ spec.partition or false, spec.order_by or false, spec.frame or false })
+  if spec.match then -- (each its own: its variables are in tokens too)
+    key = key .. tostring(spec.match)
+  end
   local w = W.compiled[key]
   if w then
     return w
@@ -1920,6 +1924,13 @@ local function compile_window(spec, cx)
       return off
     end,
   }
+  if spec.match then
+    w.match = require("flatql.rowpattern").window(cx, spec.match, frame, function(e)
+      local gs = cx.gsets
+      local gi = gs and gs.on and gs.active and not gs.noting and grouping_term(e, cx)
+      return gi and grouping_ref(gs, gi) or lookup_name(e, cx)
+    end, M.match_planner())
+  end
   W.compiled[key] = w
   return w
 end
@@ -1928,11 +1939,38 @@ end
 local NULL_TREATMENT =
   { lead = true, lag = true, first_value = true, last_value = true, nth_value = true }
 
+-- m OVER window (R020): the measure m of the window's row pattern, compiled with it.
+function M.measure_of(e, cx)
+  local w = compile_window(chain_window(e.over, cx.win.defs), cx)
+  local m = w.match and w.match.measures[lower(e.name)]
+  if not m then
+    E.raise("ERROR", "no such measure in its window: %s", e.name)
+  end
+  return m, w
+end
+
+function M.measure(e, cx)
+  local W = cx.win
+  if not W or cx.in_agg or cx.in_window or cx.clause ~= "result" and cx.clause ~= "order" then
+    E.raise("ERROR", "misuse of the measure %s", e.name)
+  end
+  local m, w = M.measure_of(e, cx)
+  local fns = W.fns
+  local k = #fns + 1
+  fns[k] = { window = w, measure = m.index, args = {} }
+  return require("flatql.rowpattern").with(m.x, function(row)
+    return W.vals[row][k]
+  end)
+end
+
 -- f(...) [FILTER (WHERE e)] OVER window: its value for the row, which window.compute
 -- gives the query's rows before their result columns.
 -- (The window whose aggregate's arguments are being compiled notes in cx.nested where
 -- window.compute leaves the rows its nested window functions name.)
 local function window_call(e, cx, lname, n)
+  if e.std == "measure" then
+    return M.measure(e, cx)
+  end
   local builtin = window.BUILTIN[lname]
   local d
   if not builtin then
@@ -6490,6 +6528,23 @@ local function foreign_scans(session, cx, subs, where)
   end
 end
 
+-- What rowpattern.lua uses of the planner.
+function M.match_planner()
+  return {
+    compile = compile,
+    context = M.context,
+    lookup_name = lookup_name,
+    groupable = groupable,
+    cmpfn = cmpfn,
+    order_compare = order_compare,
+    collecting = collecting,
+    array_order = array_order,
+    explicit_coll = explicit_coll,
+    is_constant = is_constant,
+    column_meta = column_meta,
+  }
+end
+
 -- One SELECT (no compound): its plan. whole: it has the ORDER BY and LIMIT (else they
 -- belong to the compound it is part of). oaggs: the aggregates of subqueries that are this
 -- query's (outer_aggregate), { list = { node... } }; at.cx is set to its context.
@@ -6509,19 +6564,7 @@ function M.match_plan(cx, f, outer)
   inner.def = subquery_def(plan, input.alias or input.name, 1)
   eqp.add(session, "MATCH_RECOGNIZE", f, "match")
   local rows = rows_of(cx, plan)
-  return require("flatql.rowpattern").plan(cx, f.match, inner, rows, {
-    compile = compile,
-    context = M.context,
-    lookup_name = lookup_name,
-    groupable = groupable,
-    cmpfn = cmpfn,
-    order_compare = order_compare,
-    collecting = collecting,
-    array_order = array_order,
-    explicit_coll = explicit_coll,
-    is_constant = is_constant,
-    column_meta = column_meta,
-  })
+  return require("flatql.rowpattern").plan(cx, f.match, inner, rows, M.match_planner())
 end
 
 local function select_once(session, s, param, outer, whole, oaggs, at)

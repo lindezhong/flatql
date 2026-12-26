@@ -611,6 +611,9 @@ local function of_call(e, cx)
   local t = cx.match and require("flatql.rowpattern").type_of(e, cx)
   if t then
     return t
+  elseif e.std == "measure" then
+    local m = cx.win and require("flatql.planner").measure_of(e, cx)
+    return m and type_of(m.ast, m.cx)
   elseif CASTS[e] then
     return CASTS[e]
   elseif r then

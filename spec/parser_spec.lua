@@ -231,6 +231,7 @@ describe("parser", function()
         "SELECT window, over, filter FROM t AS window WHERE over = filter",
         "SELECT * FROM t AS q MATCH_RECOGNIZE (PARTITION BY a, q.b ORDER BY c DESC NULLS LAST MEASURES match_number() AS n, prev(last(x.c, 1), 2) AS p, count(x.*) AS k ONE ROW PER MATCH AFTER MATCH SKIP TO FIRST y PATTERN (^ x?? (y | z{2,3}?)+ PERMUTE(x, y z){,4} () x{5}$) SUBSET u = (x, y) DEFINE x AS c > ?, y AS TRUE) AS m (d, e) JOIN s ON TRUE",
         "SELECT * FROM t MATCH_RECOGNIZE (MEASURES FINAL last(x.c) AS l, RUNNING count(*) AS n ALL ROWS PER MATCH OMIT EMPTY MATCHES PATTERN (x {- y+ -}) DEFINE x AS TRUE)",
+        "SELECT m OVER w, m OVER (w MEASURES first(x.a) AS m ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING PATTERN (x+) DEFINE x AS TRUE), a over FROM t WINDOW w AS (ORDER BY a MEASURES last(a) AS m ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING AFTER MATCH SKIP TO x SEEK PATTERN (x y) DEFINE y AS TRUE)",
         "SELECT match_recognize.a FROM t match_recognize (a, b), u AS match_recognize",
       })
     )

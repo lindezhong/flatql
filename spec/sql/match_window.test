@@ -1,0 +1,437 @@
+# Row patterns in a window (the standard's R020; SQL:2016), after the same sources as
+# match_recognize.test, Trino's manual above all.
+onlyif flatql
+statement ok
+create table t (g text, i integer, v integer, f boolean)
+
+onlyif flatql
+statement ok
+insert into t values ('x', 1, 50, true), ('x', 2, 60, false), ('x', 3, 49, true), ('x', 4, 40, false), ('x', 5, 35, true), ('x', 6, 45, false), ('x', 7, 45, true), ('y', 1, 7, false), ('y', 2, 6, false)
+
+# The frame of a row is the match that begins at it; the rows of the match after it are skipped
+onlyif flatql
+query
+select g, i, low over w, count(*) over w, first_value(v) over w, last_value(i) over w, sum(v) over w from t window w as (partition by g order by i measures last(d.v) as low rows between current row and unbounded following pattern (a d+) define d as d.v < prev(d.v)) order by g, i
+----
+'x',1,NULL,0,NULL,NULL,NULL
+'x',2,35,4,60,5,184
+'x',3,NULL,0,NULL,NULL,NULL
+'x',4,NULL,0,NULL,NULL,NULL
+'x',5,NULL,0,NULL,NULL,NULL
+'x',6,NULL,0,NULL,NULL,NULL
+'x',7,NULL,0,NULL,NULL,NULL
+'y',1,6,2,7,2,13
+'y',2,NULL,0,NULL,NULL,NULL
+
+onlyif flatql
+query
+select i, low over w, count(*) over w from t where g = 'x' window w as (order by i measures last(d.v) as low rows between current row and unbounded following after match skip to next row pattern (a d+) define d as d.v < prev(d.v)) order by i
+----
+1,NULL,0
+2,35,4
+3,35,3
+4,35,2
+5,NULL,0
+6,NULL,0
+7,NULL,0
+
+onlyif flatql
+query
+select i, n over w from t where g = 'x' window w as (order by i measures count(*) as n rows between current row and unbounded following after match skip to last d pattern (a d+) define d as d.v < prev(d.v)) order by i
+----
+1,NULL
+2,4
+3,NULL
+4,NULL
+5,NULL
+6,NULL
+7,NULL
+
+# INITIAL, the default, and SEEK: a match that begins later in the frame
+onlyif flatql
+query
+select i, s over w, e over w, first_value(i) over w from t where g = 'x' window w as (order by i measures first(i) as s, last(i) as e rows between current row and 3 following after match skip to next row initial pattern (d u) define d as d.v < 45, u as u.v < 45) order by i
+----
+1,NULL,NULL,NULL
+2,NULL,NULL,NULL
+3,NULL,NULL,NULL
+4,4,5,4
+5,NULL,NULL,NULL
+6,NULL,NULL,NULL
+7,NULL,NULL,NULL
+
+onlyif flatql
+query
+select i, s over w, e over w, first_value(i) over w from t where g = 'x' window w as (order by i measures first(i) as s, last(i) as e rows between current row and 3 following after match skip to next row seek pattern (d u) define d as d.v < 45, u as u.v < 45) order by i
+----
+1,NULL,NULL,NULL
+2,4,5,4
+3,4,5,4
+4,4,5,4
+5,NULL,NULL,NULL
+6,NULL,NULL,NULL
+7,NULL,NULL,NULL
+
+onlyif flatql
+query
+select i, s over w from t where g = 'x' window w as (order by i measures first(i) as s rows between current row and unbounded following after match skip past last row seek pattern (d u) define d as d.v < 45, u as u.v < 45) order by i
+----
+1,4
+2,NULL
+3,NULL
+4,NULL
+5,NULL
+6,NULL
+7,NULL
+
+onlyif flatql
+query
+select i, n over w from t where g = 'x' window w as (order by i measures count(*) as n rows between current row and unbounded following after match skip to d seek pattern (a d+) define d as d.v < prev(d.v)) order by i
+----
+1,4
+2,NULL
+3,NULL
+4,NULL
+5,NULL
+6,NULL
+7,NULL
+
+onlyif flatql
+query
+select i, n over w from t where g = 'x' window w as (order by i measures count(*) as n rows between current row and unbounded following after match skip to first seek initial pattern (a seek+) define seek as seek.v < prev(seek.v)) order by i
+----
+1,NULL
+2,4
+3,3
+4,2
+5,NULL
+6,NULL
+7,NULL
+
+# PREV does not leave the frame: at its first row there is none
+onlyif flatql
+query
+select i, n over w from t where g = 'x' window w as (order by i measures count(*) as n rows between current row and 1 following after match skip to next row pattern (a b?) define a as prev(a.v) is null, b as b.v < prev(b.v)) order by i
+----
+1,1
+2,2
+3,2
+4,2
+5,1
+6,1
+7,1
+
+# The functions that do not read the frame, and those that do
+onlyif flatql
+query
+select i, row_number() over w, rank() over w, lag(i) over w, nth_value(i, 2) over w, max(v) over w, group_concat(i, '-') over w, count(distinct v) over w, sum(v) filter (where i > 3) over w from t where g = 'x' window w as (order by i rows between current row and unbounded following after match skip to next row pattern (a d*) define d as d.v < prev(d.v)) order by i
+----
+1,1,1,NULL,NULL,50,'1',1,NULL
+2,2,2,1,3,60,'2-3-4-5',4,75
+3,3,3,2,4,49,'3-4-5',3,75
+4,4,4,3,5,40,'4-5',2,75
+5,5,5,4,NULL,35,'5',1,35
+6,6,6,5,NULL,45,'6',1,45
+7,7,7,6,NULL,45,'7',1,45
+
+# A match without rows: no frame, its measures are computed; no match: NULL
+onlyif flatql
+query
+select i, n over w, c over w, count(*) over w from t where g = 'x' window w as (order by i measures count(*) as n, classifier() as c rows between current row and unbounded following pattern (a*) define a as a.v > 45) order by i
+----
+1,3,'a',3
+2,NULL,NULL,0
+3,NULL,NULL,0
+4,0,NULL,0
+5,0,NULL,0
+6,0,NULL,0
+7,0,NULL,0
+
+onlyif flatql
+query
+select i, n over w, count(*) over w from t where g = 'x' window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a+) define a as a.v > 45) order by i
+----
+1,3,3
+2,NULL,0
+3,NULL,0
+4,NULL,0
+5,NULL,0
+6,NULL,0
+7,NULL,0
+
+# A window without a name; more than one; one based on another
+onlyif flatql
+query
+select i, m over (order by i measures last(a.v) as m rows between current row and 1 following pattern (a a) define a as a.v < 50) as x, m over (order by i desc measures first(a.v) as m rows between current row and unbounded following pattern (a+) define a as a.v < 50) as y from t where g = 'x' order by i
+----
+1,NULL,NULL
+2,NULL,NULL
+3,40,NULL
+4,NULL,NULL
+5,45,NULL
+6,NULL,NULL
+7,NULL,45
+
+onlyif flatql
+query
+select g, i, n over v from t window w as (partition by g order by i), v as (w measures count(*) as n rows between current row and unbounded following pattern (a b) subset u = (a, b) define b as last(u.v) < first(u.v)) order by g, i
+----
+'x',1,NULL
+'x',2,2
+'x',3,NULL
+'x',4,2
+'x',5,NULL
+'x',6,NULL
+'x',7,NULL
+'y',1,2
+'y',2,NULL
+
+# The measures' types; false is a value; ORDER BY and expressions
+onlyif flatql
+query
+select i, typeof(f over w), f over w, not (f over w), (n over w) + 1 as k from t where g = 'x' window w as (order by i measures last(f) as f, avg(v) as n rows between current row and unbounded following after match skip to next row pattern (a a) define a as true) order by n over w desc, i
+----
+1,'boolean',false,1,56.0000000000000000
+2,'boolean',true,0,55.5000000000000000
+6,'boolean',true,0,46.0000000000000000
+3,'boolean',false,1,45.5000000000000000
+5,'boolean',false,1,41.0000000000000000
+4,'boolean',true,0,38.5000000000000000
+7,'null',NULL,NULL,NULL
+
+# DEFINE and MEASURES in full: PERMUTE, {- -}, FILTER, a subquery, RUNNING and FINAL (no difference)
+onlyif flatql
+query
+select i, c over w, k over w, r over w from t where g = 'x' window w as (order by i measures group_concat(classifier(), '') as c, count(*) filter (where v > (select 45)) as k, final count(*) - running count(*) as r rows between current row and unbounded following pattern (permute(a, b) {- c -}) define a as a.v = 60, b as b.v = 50) order by i
+----
+1,'bac',3,0
+2,NULL,NULL,NULL
+3,NULL,NULL,NULL
+4,NULL,NULL,NULL
+5,NULL,NULL,NULL
+6,NULL,NULL,NULL
+7,NULL,NULL,NULL
+
+# After GROUP BY, HAVING and joins: the rows are the query's
+onlyif flatql
+query
+select g, sum(v), n over w from t group by g window w as (order by g measures last(g) as n rows between current row and unbounded following pattern (a b) define b as b.g > a.g) order by g
+----
+'x',324,'y'
+'y',13,NULL
+
+onlyif flatql
+query
+select g, i, count(*), n over w from t where i < 3 group by grouping sets ((g, i), (g)) window w as (partition by g order by i nulls last measures count(*) as n rows between current row and unbounded following pattern (a+ z) define a as a.i is not null, z as z.i is null) order by g, i
+----
+'x',NULL,2,NULL
+'x',1,1,3
+'x',2,1,NULL
+'y',NULL,2,NULL
+'y',1,1,3
+'y',2,1,NULL
+
+onlyif flatql
+query
+select t.i, u.k, n over w from t join (select 3 as k union all select 4) as u on u.k >= t.i where g = 'x' window w as (order by t.i, u.k measures sum(a.k) as n rows between current row and unbounded following pattern (a a) define a as a.i < 3) order by t.i, u.k
+----
+1,3,7
+1,4,NULL
+2,3,7
+2,4,NULL
+3,3,NULL
+3,4,NULL
+4,4,NULL
+
+# Views, RENAME
+onlyif flatql
+statement ok
+create view w as select g, low over p as low, count(*) over p as n from t window p as (partition by g order by i measures last(d.v) as low rows between current row and unbounded following pattern (a d+) define d as d.v < prev(d.v))
+
+onlyif flatql
+statement ok
+alter table t rename column v to val
+
+onlyif flatql
+statement ok
+alter table t rename to tt
+
+onlyif flatql
+query
+select * from w where n > 0
+----
+'x',35,4
+'y',6,2
+
+onlyif flatql
+query
+select view_definition from information_schema.views where table_name = 'w'
+----
+'select g, low over p as low, count(*) over p as n from tt window p as (partition by g order by i measures last(d.val) as low rows between current row and unbounded following pattern (a d+) define d as d.val < prev(d.val))'
+
+onlyif flatql
+statement error
+alter table tt drop column val
+----
+error in view w after drop column: no such column: d.val
+
+# over is still a name
+onlyif flatql
+query
+select 1 over
+----
+1
+
+onlyif flatql
+query
+select over from (select 1 as over)
+----
+1
+
+onlyif flatql
+query
+select i over from tt where g = 'y' order by i
+----
+1
+2
+
+onlyif flatql
+query
+select over.i from tt over where over.i = 7
+----
+7
+
+onlyif flatql
+query
+select a.i from tt over left join tt as a on a.i = over.i and a.i = 7 where a.i is not null
+----
+7
+
+onlyif flatql
+statement ok
+create table measures (seek integer, initial integer, pattern integer)
+
+onlyif flatql
+statement ok
+insert into measures values (1, 2, 3)
+
+onlyif flatql
+query
+select seek, count(*) over measures, count(*) over (measures rows unbounded preceding) from measures window measures as (order by pattern)
+----
+1,1,1
+
+# Errors
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between unbounded preceding and current row pattern (a) define a as true)
+----
+the frame of a window with PATTERN must be ROWS BETWEEN CURRENT ROW AND ...
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n range between current row and unbounded following pattern (a) define a as true)
+----
+the frame of a window with PATTERN must be ROWS BETWEEN CURRENT ROW AND ...
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following exclude ties pattern (a) define a as true)
+----
+the frame of a window with PATTERN takes no EXCLUDE
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n pattern (a) define a as true)
+----
+near "pattern": syntax error
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following)
+----
+near ")": syntax error
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures match_number() as n rows between current row and unbounded following pattern (a) define a as true)
+----
+MATCH_NUMBER() is not allowed in a window
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (^ a) define a as true)
+----
+^ is not allowed in the PATTERN of a window
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a | ()) define a as true)
+----
+() is not allowed in the PATTERN of a window
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following one row per match pattern (a) define a as true)
+----
+near "one": syntax error
+
+onlyif flatql
+statement error
+select m over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a) define a as true)
+----
+no such measure in its window: m
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i)
+----
+no such measure in its window: n
+
+onlyif flatql
+statement error
+select n over x from tt window w as (order by i)
+----
+no such window: x
+
+onlyif flatql
+statement error
+select 1 from tt where n over w = 1 window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a) define a as true)
+----
+misuse of the measure n
+
+onlyif flatql
+statement error
+select sum(n over w) from tt window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a) define a as true)
+----
+misuse of the measure n
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n, 1 as n rows between current row and unbounded following pattern (a) define a as true)
+----
+duplicate measure in a window: n
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following pattern (a) define a as tt.i > 1)
+----
+no such column: tt.i
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures sum(row_number() over ()) as n rows between current row and unbounded following pattern (a) define a as true)
+----
+misuse of window function row_number()
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and unbounded following after match skip to a pattern (a) define a as true)
+----
+AFTER MATCH SKIP TO a: it is the first row of the match
+
+onlyif flatql
+statement error
+select n over w from tt window w as (order by i measures count(*) as n rows between current row and -1 following pattern (a) define a as true)
+----
+frame ending offset must be a non-negative integer

@@ -53,6 +53,17 @@ describe("a row pattern", function()
     assert.equal(0, one(sql:format("(a | b)* (b | c)+ z")))
   end)
 
+  it("looks from each row of a window on, in a time that grows with the rows", function()
+    local sql = "SELECT sum(k) AS n FROM (SELECT count(*) OVER w AS k FROM t WINDOW w AS (ORDER BY i "
+      .. "ROWS BETWEEN CURRENT ROW AND %s AFTER MATCH SKIP %s PATTERN (%s) DEFINE %s))"
+    assert.equal(0, one(sql:format("UNBOUNDED FOLLOWING", "TO NEXT ROW", "a* b z", "z AS v < 0")))
+    assert.equal(
+      20000,
+      one(sql:format("UNBOUNDED FOLLOWING", "PAST LAST ROW", "a+", "a AS v >= 0"))
+    )
+    assert.equal(199955, one(sql:format("9 FOLLOWING", "TO NEXT ROW", "(a | b)*", "a AS v > 3")))
+  end)
+
   it("counts parameters without its question marks", function()
     local sql = "SELECT i + ? AS n FROM t AS q MATCH_RECOGNIZE (ORDER BY i MEASURES last(i) AS i "
       .. "PATTERN (a? b?? c) DEFINE a AS v = ?) WHERE i > ? LIMIT 1"
