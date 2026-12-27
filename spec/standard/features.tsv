@@ -597,7 +597,7 @@ T879	JSON in equality operations	yes
 T880	JSON in grouping operations	yes	
 T881	JSON in ordering operations	yes	
 T882	JSON in multiset element grouping operations	yes	
-M001	Datalinks	no	no DATALINK (the name is taken as a type name)
+M001	Datalinks	no	no DATALINK, on purpose: links to outside files and control of access to them are of little use to a database of files (the name is taken as a type name)
 M002	Datalinks via SQL/CLI	host	host language
 M003	Datalinks via Embedded SQL	host	host language
 M004	Foreign data support	yes	
