@@ -830,3 +830,95 @@ query
 SELECT value FROM generate_series(1, 2) AS descriptor WHERE descriptor.value = 2
 ----
 2
+
+# several tables (B201), and the cross product of their partitions (B207)
+onlyif flatql
+statement ok
+CREATE TABLE workers (who text, dept integer)
+
+onlyif flatql
+statement ok
+CREATE TABLE depts (id integer, title text)
+
+onlyif flatql
+statement ok
+INSERT INTO workers VALUES ('a', 1), ('b', 1), ('c', 2), ('d', 9), ('e', NULL)
+
+onlyif flatql
+statement ok
+INSERT INTO depts VALUES (1, 'one'), (2, 'two'), (3, 'three'), (NULL, 'none')
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (workers) PARTITION BY dept, TABLE (depts) AS d PARTITION BY d.id, TABLE (VALUES (1), (2)))) WHERE dept < 3 AND id < 3
+----
+'2-1-2',1,1
+'2-1-2',1,2
+'1-1-2',2,1
+'1-1-2',2,2
+
+onlyif flatql
+query
+SELECT count(*) FROM TABLE (sizes(TABLE (workers) PARTITION BY dept, TABLE (depts) PARTITION BY id, TABLE (VALUES (1), (2))))
+----
+16
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(a => TABLE (workers), c => TABLE (VALUES (1)), b => TABLE (SELECT * FROM depts WHERE false) PARTITION BY id))
+----
+'5-0-1',NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (workers), TABLE (depts), TABLE (SELECT 1 WHERE false)))
+----
+
+onlyif flatql
+query
+SELECT * FROM TABLE (sizes(TABLE (workers), TABLE (SELECT * FROM depts WHERE false) PRUNE WHEN EMPTY, TABLE (VALUES (1))))
+----
+
+onlyif flatql
+statement error
+SELECT * FROM TABLE (sizes(TABLE (workers), TABLE (depts)))
+----
+sizes() needs a table for c
+
+onlyif flatql
+query
+SELECT s.*, d.* FROM TABLE (joined(TABLE (workers) AS s PARTITION BY dept, TABLE (depts) AS d PARTITION BY id)) WHERE s.dept = d.id
+----
+'a',1,1,'one'
+'b',1,1,'one'
+'c',2,2,'two'
+
+onlyif flatql
+query
+SELECT * FROM TABLE (joined(TABLE (workers), TABLE (SELECT * FROM depts WHERE false)))
+----
+'a',1,NULL,NULL
+'b',1,NULL,NULL
+'c',2,NULL,NULL
+'d',9,NULL,NULL
+'e',NULL,NULL,NULL
+
+onlyif flatql
+query
+SELECT * FROM TABLE (joined(TABLE (SELECT * FROM workers WHERE false), TABLE (depts)))
+----
+
+onlyif flatql
+statement error
+SELECT who FROM TABLE (joined(TABLE (workers) AS x, TABLE (workers) AS y))
+----
+ambiguous column name: who
+
+onlyif flatql
+query
+SELECT x.who, y.who FROM TABLE (joined(TABLE (SELECT * FROM workers WHERE dept = 1) AS x, TABLE (SELECT * FROM workers WHERE dept = 1) AS y ORDER BY who DESC))
+----
+'a','b'
+'a','a'
+'b','b'
+'b','a'

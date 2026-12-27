@@ -380,7 +380,8 @@ return {
   SQL NULL as `ctx.types.NULL`. A column of a query may have no `type`. The rows are copies.
 - **A descriptor argument** is a list of `{ name, type }`, the `type` only if one was written, or
   `ctx.types.NULL`. `columns` may give it back as the function's own columns.
-- **`rows(ctx, args)`** gives the function's own columns, as a list or an iterator. The columns of
+- **`rows(ctx, args)`** runs for each partition, or for each combination of the partitions of
+  several tables. It gives the function's own columns, as a list or an iterator. The columns of
   `PARTITION BY` are added to each row.
 - **Passing rows through**: a row has, under the parameter's name, one of the rows of `rows` it
   got; the engine adds that row's columns, or `NULL`s when there is none. `columns` may then be

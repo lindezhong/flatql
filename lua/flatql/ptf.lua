@@ -10,8 +10,9 @@
 -- list of columns are for the function's own only (7.6).
 --
 -- Each table argument is computed, split by PARTITION BY and ordered; the function runs once for
--- each partition (the standard's virtual processors), one after another. A table with row
--- semantics is one partition, as is one without PARTITION BY.
+-- each partition (the standard's virtual processors), one after another, or for each combination of
+-- the partitions of several tables (B201, B207). A table with row semantics is one partition, as is
+-- one without PARTITION BY.
 --
 -- The rules are from the grammar of SQL:2016 and the paper of its authors (SIGMOD Record 47(2)):
 -- the text of the standard was not at hand. PostgreSQL and SQLite have no such functions.
@@ -281,6 +282,14 @@ local function partitions(x)
   return out
 end
 
+-- Those partitions the function runs for.
+local function kept(x, parts)
+  if x.prune and parts[1] and #parts[1].rows == 0 then -- (only an empty table has an empty one)
+    return {}
+  end
+  return parts
+end
+
 -- A row as the function gets it: its own to change.
 local function copy(row, n)
   local out = {}
@@ -452,19 +461,28 @@ function M.def(cx, f, d, outer, planner)
           out[#out + 1] = r
         end
       end
-      local only
-      for k in pairs(inputs) do
-        only = k
-      end
-      if not only then
-        processor({})
-        return out
-      end
-      for _, part in ipairs(partitions(inputs[only])) do
-        if #part.rows > 0 or not inputs[only].prune then
-          processor({ [only] = part })
+      -- One processor for each combination of the partitions, the first table's outermost.
+      local lists = {} -- { parameter, its partitions }...
+      for k = 1, #params do
+        if inputs[k] then
+          lists[#lists + 1] = { k, kept(inputs[k], partitions(inputs[k])) }
+          if #lists[#lists][2] == 0 then
+            return out
+          end
         end
       end
+      local parts = {}
+      local function combine(n)
+        if not lists[n] then
+          processor(parts)
+          return
+        end
+        for _, part in ipairs(lists[n][2]) do
+          parts[lists[n][1]] = part
+          combine(n + 1)
+        end
+      end
+      combine(1)
       return out
     end
   end

@@ -506,9 +506,11 @@ WHERE u.field <> 'id';
   row of the table, or `NULL`s. The alias after the call, `AS u (names)`, is of its own columns
   only; the others keep the name of the argument, `o.id`, or that of its table when it has no
   alias. The two aliases must differ.
+- With several tables (B201) the function runs for each combination of their partitions (B207),
+  each table's own.
 - An empty table: the function runs once, or not at all when it is declared so (`prune`, and row
-  semantics always). `PRUNE WHEN EMPTY` and `KEEP WHEN EMPTY` (B204) say it for one call, but not
-  of row semantics.
+  semantics always); not run for one table, it is not run at all. `PRUNE WHEN EMPTY` and `KEEP
+  WHEN EMPTY` (B204) say it for one call, but not of row semantics.
 - A function with no columns of its own, only those passed through, takes no alias.
 - `DESCRIPTOR (a, b integer)` gives a function a list of columns, with types or without (B206),
   such as those it shall make: `split(TABLE (lines), DESCRIPTOR (id integer, item text))`. `CAST
