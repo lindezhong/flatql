@@ -4386,7 +4386,8 @@ function M.parse(sql, file, dynamic)
           end
           enforcement(s.checks[#s.checks])
         else
-          table_foreign_key(s, cname, s.likes ~= nil) -- a LIKE's are known when it is run
+          -- a LIKE's columns, and a type's, are known when it is run
+          table_foreign_key(s, cname, s.likes ~= nil or s.of ~= nil)
         end
       elseif not s.of and is_period() then
         s.periods = s.periods or {}

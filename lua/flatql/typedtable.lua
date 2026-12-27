@@ -185,7 +185,23 @@ function M.columns(session, s, d, sc)
   end
   local checks = {}
   for i, k in ipairs(s.checks) do
-    checks[i] = setmetatable({ column = copies[k.column] }, { __index = k })
+    local c = {}
+    for n, v in pairs(k) do
+      c[n] = v
+    end
+    c.column = copies[k.column]
+    checks[i] = c
+  end
+  local known = {}
+  for _, c in ipairs(columns) do
+    known[lower(c.name)] = true
+  end
+  for _, fk in ipairs(s.foreign_keys or {}) do
+    for _, n in ipairs(fk.columns or {}) do
+      if not known[lower(n)] then
+        E.raise("ERROR", 'unknown column "%s" in foreign key definition', n)
+      end
+    end
   end
   local unique = s.unique
   if columns[1] and columns[1].self_ref then

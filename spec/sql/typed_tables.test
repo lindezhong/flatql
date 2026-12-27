@@ -590,3 +590,66 @@ query
 select * from pt
 ----
 1,2
+
+# the constraints of a table among those of its columns (9075-2 11.3, <typed table element>)
+onlyif flatql
+statement ok
+create type part as (name text, kind int, size int) not final
+
+onlyif flatql
+statement ok
+create table kinds (id int primary key)
+
+onlyif flatql
+statement ok
+insert into kinds values (1)
+
+onlyif flatql
+statement ok
+create table parts of part (ref is oid system generated, check (size > 0), constraint small check (size < 100), foreign key (kind) references kinds (id), size with options check (size <> 13))
+
+onlyif flatql
+statement error
+insert into parts (name, kind, size) values ('a', 1, 0)
+----
+CHECK constraint failed: size > 0
+
+onlyif flatql
+statement error
+insert into parts (name, kind, size) values ('a', 1, 100)
+----
+CHECK constraint failed: small
+
+onlyif flatql
+statement error
+insert into parts (name, kind, size) values ('a', 1, 13)
+----
+CHECK constraint failed: size <> 13
+
+onlyif flatql
+statement error
+insert into parts (name, kind, size) values ('a', 2, 5)
+----
+FOREIGN KEY constraint failed
+
+onlyif flatql
+statement ok
+insert into parts (name, kind, size) values ('a', 1, 5)
+
+onlyif flatql
+statement error
+create table parts2 of part (foreign key (nope) references kinds (id))
+----
+unknown column "nope" in foreign key definition
+
+onlyif flatql
+statement error
+create table parts3 of part (unique (nope))
+----
+no such column: nope
+
+onlyif flatql
+statement error
+create table parts4 of part (check (nope > 0))
+----
+no such column: nope
